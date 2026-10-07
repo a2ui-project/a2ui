@@ -92,6 +92,7 @@
       "files": [
         "src/**/*.ts",
         "src/**/*.json",
+        "tests/**",
         "tsconfig.json",
         "tsconfig.test.json"
       ],
@@ -107,6 +108,7 @@
       "files": [
         "src/**/*.ts",
         "src/**/*.json",
+        "tests/**",
         "../../utilities/sandbox/dist/sandbox/**",
         "karma.conf.cjs",
         "tsconfig.test.json"
@@ -123,6 +125,7 @@
       "files": [
         "src/**/*.ts",
         "src/**/*.json",
+        "tests/**",
         "*.mjs",
         "*.cjs",
         "tsconfig.json",
