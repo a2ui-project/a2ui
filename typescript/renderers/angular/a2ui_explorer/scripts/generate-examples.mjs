@@ -95,6 +95,7 @@ const EXAMPLE_ORDER = [
   'modal.json',
   'native-grid.json',
   'mcp-app-3d-geometry.json',
+  'srcdoc-tip-calculator.json',
 ];
 
 const EXAMPLE_ORDER_INDEX = new Map(EXAMPLE_ORDER.map((name, index) => [name, index]));
@@ -114,6 +115,13 @@ const MCP_EXAMPLES = [
   {
     filePath: '../../../../catalogs/mcp/v1/examples/mcp-app-3d-geometry.json',
     catalog: 'mcp',
+  },
+];
+
+const IFRAME_EXAMPLES = [
+  {
+    filePath: '../../../../catalogs/iframe/examples/srcdoc-tip-calculator.json',
+    catalog: 'iframe',
   },
 ];
 
@@ -211,10 +219,12 @@ async function main() {
   const examplesV09 = [
     ...readExamples('../../../../../catalogs', catalogs, '0.9'),
     ...MCP_EXAMPLES.map(({filePath, catalog}) => readExampleFile(filePath, catalog, '0.9')),
+    ...IFRAME_EXAMPLES.map(({filePath, catalog}) => readExampleFile(filePath, catalog, '0.9')),
   ].sort((a, b) => compareExampleFilenames(a.filename, b.filename));
   const examplesV10 = [
     ...readExamples('../../../../../catalogs/basic/v1/examples', catalogs, '1.0'),
     ...MCP_EXAMPLES.map(({filePath, catalog}) => readExampleFile(filePath, catalog, '1.0')),
+    ...IFRAME_EXAMPLES.map(({filePath, catalog}) => readExampleFile(filePath, catalog, '1.0')),
   ].sort((a, b) => compareExampleFilenames(a.filename, b.filename));
 
   // Generate the file now!
