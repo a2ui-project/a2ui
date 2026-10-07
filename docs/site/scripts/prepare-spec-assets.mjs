@@ -79,7 +79,7 @@ const specDest = path.join(publicDir, 'specification');
 fs.mkdirSync(specDest, {recursive: true});
 copyRecursive(path.join(repoRoot, 'specification'), specDest);
 
-// Copy v1.0 basic, mcp, and vegachart catalogs under specification/v1_0/catalogs/
+// Copy v1.0 basic, iframe, mcp, and vegachart catalogs under specification/v1_0/catalogs/
 const basicCatalogDest = path.join(specDest, 'v1_0/catalogs/basic');
 fs.mkdirSync(basicCatalogDest, {recursive: true});
 copyRecursive(
@@ -89,6 +89,13 @@ copyRecursive(
 copyRecursive(
   path.join(repoRoot, 'catalogs/basic/v1/examples'),
   path.join(basicCatalogDest, 'examples'),
+);
+
+const iframeCatalogDest = path.join(specDest, 'v1_0/catalogs/iframe');
+fs.mkdirSync(iframeCatalogDest, {recursive: true});
+copyRecursive(
+  path.join(repoRoot, 'catalogs/iframe/catalog.json'),
+  path.join(iframeCatalogDest, 'catalog.json'),
 );
 
 const mcpCatalogV1Dest = path.join(specDest, 'v1_0/catalogs/mcp');
