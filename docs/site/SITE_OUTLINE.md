@@ -69,6 +69,7 @@ All cross-page links must target these exact Starlight routes (with `docs/site/s
 | **Guides**        | MCP Apps in A2UI Surfaces                      | **P1**   | `content/docs/guides/mcp-apps-in-a2ui.mdx`                                | `/guides/mcp-apps-in-a2ui/`                                |
 | **Guides**        | A2UI Dynamic Rendering within MCP Applications | **P1**   | `content/docs/guides/a2ui-in-mcp-apps.md`                                 | `/guides/a2ui-in-mcp-apps/`                                |
 | **Guides**        | Authoring Universal Web Components             | **P1**   | `content/docs/guides/authoring-universal-components.md`                   | `/guides/authoring-universal-components/`                  |
+| **Guides**        | Iframe Catalog                                 | **P1**   | `content/docs/guides/iframe-catalog.mdx`                                  | `/guides/iframe-catalog/`                                  |
 | **Guides**        | SDK Development                                | **P2**   | `content/docs/guides/sdk-development.md`                                  | `/guides/sdk-development/`                                 |
 | **Roadmap**       | Roadmap                                        | **P1**   | `content/docs/roadmap.mdx`                                                | `/roadmap/`                                                |
 | **Ecosystem**     | Community Projects                             | **P1**   | `content/docs/ecosystem/renderers.mdx`                                    | `/ecosystem/renderers/`                                    |
@@ -379,6 +380,13 @@ _(Where `<ver>` is `v1.0` or `v0.9.1`.)_
 #### Authoring Universal Web Components (`/guides/authoring-universal-components/`) [P1]
 
 - Document `A2uiLitElement` from `@a2ui/web_core/v0_9/universal` or `@a2ui/lit/v0_9`, consumed across React, Angular, and Lit via `WebComponentImplementation`.
+
+<a id="iframe-catalog"></a>
+
+#### Iframe Catalog (`/guides/iframe-catalog/`) [P1]
+
+- **Sources**: [`catalogs/iframe/README.md`](../../catalogs/iframe/README.md), [`catalogs/iframe/web_app_frame_specification.md`](../../catalogs/iframe/web_app_frame_specification.md), [`catalogs/iframe/examples/`](../../catalogs/iframe/examples/), [`typescript/catalogs/iframe/README.md`](../../typescript/catalogs/iframe/README.md), and [`typescript/utilities/sandbox/README.md`](../../typescript/utilities/sandbox/README.md).
+- **Content Outline**: Choosing between `WebAppFrameSrcdoc` and `WebAppFrameUrl`, peer-dependency installation (`@a2ui/catalog-iframe`, `@a2ui/web_core`, `lit`), serving `/a2ui-sandbox/` from `@a2ui/sandbox` across Vite / Angular CLI / static servers and `configureSandbox`, double-iframe isolation and inner-frame navigation blocking, multi-catalog registration across Lit / React / Angular (`provideA2UI`), v1.0 tip calculator and order tracker examples, styling CSS custom properties and 1px frame resizing, `a2ui_*` `MessagePort` handshake lifecycle, and troubleshooting.
 
 <a id="sdk-development"></a>
 

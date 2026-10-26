@@ -282,6 +282,10 @@ export default defineConfig({
               label: 'Authoring Universal Web Components',
               slug: 'guides/authoring-universal-components',
             },
+            {
+              label: 'Iframe Catalog',
+              slug: 'guides/iframe-catalog',
+            },
           ],
         },
         {
