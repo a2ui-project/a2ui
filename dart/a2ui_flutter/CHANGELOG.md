@@ -52,6 +52,14 @@
 - **Breaking:** Requires `a2ui_core` `^0.8.0`, whose types this library
   re-exports.
 
+- `A2uiSurface` takes `fallbacks`, an `A2uiFallbacks` whose `pending` and
+  `error` builders show widgets in place of a component that has not arrived
+  (including the root) or will not render (`unknown-type`, `cyclic`). Each
+  builder gets an `A2uiPendingInfo` or `A2uiErrorInfo`, and returns null to
+  show nothing. A fallback takes a slot like any other child; `buildChildOrNull`
+  lets a container lay out only the children that show something, as the basic
+  Row, Column and List do
+  ([#2013](https://github.com/a2ui-project/a2ui/issues/2013)).
 - `NodeView` reads `@accessibility` with a fallback to `accessibility` so v1.0 surfaces resolve `@`-prefixed accessibility attributes alongside custom `accessibility` component properties ([#1376](https://github.com/a2ui-project/a2ui/issues/1376), [#4037](https://github.com/a2ui-project/a2ui/pull/4037)).
 - Add explicit type annotation in `example/lib/chat_session.dart` to satisfy the `specify_nonobvious_local_variable_types` analyzer lint on Dart 3.15+ ([#4233](https://github.com/a2ui-project/a2ui/pull/4233)).
 
