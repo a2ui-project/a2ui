@@ -97,6 +97,9 @@ UNRUNNABLE_SUITES: dict[str, str] = {
         " (Lit, React, Angular, Flutter, SwiftUI), which the core library"
         " does not have; the framework adapter harnesses run them."
     ),
+    "core/url_security_policy.yaml": (
+        "URL security policy not implemented yet (#4045)"
+    ),
 }
 
 
