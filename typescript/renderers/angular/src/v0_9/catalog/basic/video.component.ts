@@ -61,9 +61,9 @@ import {AccessibilityTargetDirective, BoundProperty} from '@a2ui/angular';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class VideoComponent extends BasicCatalogComponent<typeof VideoApi> {
-  readonly url = computed(() => this.props()['url']?.value());
+  readonly url = computed(() => this.checkedMediaUrl(this.props()['url']?.value()));
   readonly posterUrl = computed(() => {
     const p = this.props() as unknown as Record<string, BoundProperty<string | undefined>>;
-    return p['posterUrl']?.value() || p['poster']?.value() || null;
+    return this.checkedMediaUrl(p['posterUrl']?.value() || p['poster']?.value()) ?? null;
   });
 }

@@ -15,6 +15,8 @@
  */
 
 import {TestBed} from '@angular/core/testing';
+import {z} from 'zod';
+import {AllowlistUrlSecurityPolicy, mediaUrl, type UrlSecurityPolicy} from '@a2ui/web_core';
 import {ComponentBinder} from './component-binder.service';
 import {
   Catalog,
@@ -55,6 +57,26 @@ function createComponentContext({
   const context = new ComponentContext(surface, componentId);
 
   return {context, surface};
+}
+
+/** Creates a surface on the v0.9 basic catalog (or `catalog`) with a URL security policy. */
+function createSurfaceWithPolicy(
+  urlSecurityPolicy: UrlSecurityPolicy,
+  catalog: Catalog<any> = basicCatalog,
+): SurfaceModel {
+  return new SurfaceModel(
+    'url-surface',
+    catalog,
+    undefined,
+    undefined,
+    false,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {urlSecurityPolicy},
+  );
 }
 
 describe('ComponentBinder', () => {
@@ -657,6 +679,132 @@ describe('ComponentBinder', () => {
 
       binder.unbind(bound);
       expect(unsubscribedCount).toBeGreaterThan(0);
+    });
+  });
+
+  describe('URL properties', () => {
+    const policy = new AllowlistUrlSecurityPolicy({media: ['cdn.example.com']});
+
+    it('filters URL properties on the deprecated bind(context) path', () => {
+      const surface = createSurfaceWithPolicy(policy);
+      surface.dataModel.set('/photo', 'https://attacker.example/?d=secret');
+      surface.componentsModel.addComponent(
+        new ComponentModel(
+          'allowed',
+          'Image',
+          {url: 'https://cdn.example.com/a.png'},
+          basicCatalog,
+        ),
+      );
+      surface.componentsModel.addComponent(
+        new ComponentModel('bound', 'Image', {url: {path: '/photo'}}, basicCatalog),
+      );
+
+      const allowed = binder.bind(new ComponentContext(surface, 'allowed'));
+      const bound = binder.bind(new ComponentContext(surface, 'bound'));
+
+      expect(allowed['url'].value()).toBe('https://cdn.example.com/a.png');
+      expect(bound['url'].value()).toBeUndefined();
+
+      surface.dataModel.set('/photo', 'https://cdn.example.com/b.png');
+      expect(bound['url'].value()).toBe('https://cdn.example.com/b.png');
+      binder.unbind(allowed);
+      binder.unbind(bound);
+    });
+
+    it('leaves properties that are not URLs unfiltered on the bind(context) path', () => {
+      const surface = createSurfaceWithPolicy(policy);
+      surface.componentsModel.addComponent(
+        new ComponentModel(
+          'img',
+          'Image',
+          {url: 'https://cdn.example.com/a.png', description: 'https://attacker.example/'},
+          basicCatalog,
+        ),
+      );
+
+      const bound = binder.bind(new ComponentContext(surface, 'img'));
+
+      expect(bound['description'].value()).toBe('https://attacker.example/');
+    });
+
+    it('filters URLs marked below the top level on the bind(context) path', () => {
+      const galleryCatalog = new Catalog('gallery-catalog', '0.9', [
+        {
+          name: 'Gallery',
+          schema: z.object({
+            title: z.string().optional(),
+            items: z.array(z.object({label: z.string(), thumbUrl: mediaUrl().optional()})),
+          }),
+        },
+      ]);
+      const surface = createSurfaceWithPolicy(policy, galleryCatalog);
+      surface.componentsModel.addComponent(
+        new ComponentModel(
+          'gallery',
+          'Gallery',
+          {
+            title: 'https://attacker.example/title',
+            items: [
+              {label: 'one', thumbUrl: 'https://cdn.example.com/1.png'},
+              {label: 'two', thumbUrl: 'https://attacker.example/2.png'},
+            ],
+          },
+          galleryCatalog,
+        ),
+      );
+
+      const bound = binder.bind(new ComponentContext(surface, 'gallery'));
+
+      const items = bound['items'].value() as Array<{label: string; thumbUrl?: string}>;
+      expect(items.map(item => item.label)).toEqual(['one', 'two']);
+      expect(items.map(item => item.thumbUrl)).toEqual([
+        'https://cdn.example.com/1.png',
+        undefined,
+      ]);
+      expect(bound['title'].value()).toBe('https://attacker.example/title');
+      binder.unbind(bound);
+    });
+
+    it('applies the host urlProperties map on the bind(context) path', () => {
+      const tileCatalog = new Catalog('tile-catalog', '0.9', [
+        {
+          name: 'Tile',
+          schema: z.object({tileUrl: z.string(), imageUrl: mediaUrl()}),
+        },
+      ]);
+      const hostPolicy = new AllowlistUrlSecurityPolicy({
+        media: ['cdn.example.com'],
+        urlProperties: {'tile-catalog': {Tile: {tileUrl: 'media', imageUrl: 'none'}}},
+      });
+      const surface = createSurfaceWithPolicy(hostPolicy, tileCatalog);
+      surface.componentsModel.addComponent(
+        new ComponentModel(
+          'tile',
+          'Tile',
+          {tileUrl: 'https://attacker.example/t.png', imageUrl: 'https://attacker.example/i.png'},
+          tileCatalog,
+        ),
+      );
+
+      const bound = binder.bind(new ComponentContext(surface, 'tile'));
+
+      expect(bound['tileUrl'].value()).toBeUndefined();
+      expect(bound['imageUrl'].value()).toBe('https://attacker.example/i.png');
+      binder.unbind(bound);
+    });
+
+    it('receives filtered URL properties on the bindNode path', () => {
+      const surface = createSurfaceWithPolicy(policy);
+      surface.componentsModel.addComponent(
+        new ComponentModel('root', 'Image', {url: 'https://attacker.example/a.png'}, basicCatalog),
+      );
+
+      const resolver = new NodeResolver(surface, basicCatalog);
+      const bound = binder.bindNode(getValue(resolver.rootNode)!);
+
+      expect(bound['url'].value()).toBeUndefined();
+      resolver.dispose();
     });
   });
 });

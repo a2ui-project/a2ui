@@ -114,4 +114,43 @@ describe('ImageComponent', () => {
     const img = fixture.nativeElement.querySelector('img') as HTMLImageElement;
     expect(img.style.objectFit).toBe('scale-down');
   });
+
+  it('runs the baseline media check even when props pass an unannotated URL', () => {
+    setComponentProps(fixture, {
+      ...defaultProps,
+      url: createBoundProperty('data:image/svg+xml,%3Csvg%20onload%3Dalert(1)%2F%3E'),
+    });
+    fixture.detectChanges();
+    const img = fixture.nativeElement.querySelector('img') as HTMLImageElement;
+    expect(img.hasAttribute('src')).toBeFalse();
+  });
+
+  it('allows SVG data URLs when the surface policy enables allowSvgDataUrls', () => {
+    const rendererService = TestBed.inject(A2uiRendererService) as unknown as {
+      surfaceGroup: {getSurface: jasmine.Spy};
+    };
+    rendererService.surfaceGroup.getSurface.and.returnValue({
+      componentsModel: new Map(),
+      catalog: {id: 'mock-catalog', components: new Map()},
+      urlSecurityPolicy: {allowSvgDataUrls: true},
+    });
+    const svg = 'data:image/svg+xml,%3Csvg%2F%3E';
+    setComponentProps(fixture, {
+      ...defaultProps,
+      url: createBoundProperty(svg),
+    });
+    fixture.detectChanges();
+    const img = fixture.nativeElement.querySelector('img') as HTMLImageElement;
+    expect(img.getAttribute('src')).toBe(svg);
+  });
+
+  it('should leave out src when the URL is absent, as when the URL policy blocks it', () => {
+    setComponentProps(fixture, {
+      ...defaultProps,
+      url: createBoundProperty(undefined),
+    });
+    fixture.detectChanges();
+    const img = fixture.nativeElement.querySelector('img') as HTMLImageElement;
+    expect(img.hasAttribute('src')).toBeFalse();
+  });
 });
