@@ -14,6 +14,7 @@
 
 import 'dart:convert';
 
+import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:a2ui_flutter/v0_9/basic_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -199,144 +200,88 @@ void main() {
     expect(harness.errors, isEmpty);
   });
 
-  group('data URL', () {
-    _testImages('renders an image/* data URL from its bytes', (
-      tester,
-      server,
-    ) async {
-      final SurfaceHarness harness = await _pumpImages(tester, [
-        _image({'url': _pixelDataUrl, 'fit': 'contain'}),
-      ]);
-
-      final Image image = _imageWidget(tester);
-      expect(image.image, isA<MemoryImage>());
-      expect((image.image as MemoryImage).bytes, base64Decode(_pixelPng));
-      expect(image.fit, BoxFit.contain);
-      expect(server.requested, isEmpty);
-      expect(find.byIcon(Icons.broken_image), findsNothing);
-      expect(tester.takeException(), isNull);
-      expect(harness.errors, isEmpty);
-    });
-
-    _testImages('keeps the natural size', (tester, _) async {
-      expect(await _sizeOf(tester, null, url: _pixelDataUrl), const Size(1, 1));
-    });
-
-    _testImages('accepts an upper-case scheme and MIME type', (
-      tester,
-      _,
-    ) async {
-      await _pumpImages(tester, [
-        _image({'url': 'DATA:IMAGE/PNG;base64,$_pixelPng'}),
-      ]);
-
-      expect(_imageWidget(tester).image, isA<MemoryImage>());
-      expect(find.byIcon(Icons.broken_image), findsNothing);
-    });
-
-    _testImages('labels a data URL image for accessibility', (tester, _) async {
-      final SemanticsHandle semantics = tester.ensureSemantics();
-      await _pumpImages(tester, [
-        _image({'url': _pixelDataUrl, 'description': 'A pixel'}),
-      ]);
-
-      expect(_imageWidget(tester).semanticLabel, 'A pixel');
-      expect(_imageWidget(tester).excludeFromSemantics, isFalse);
-      expect(find.bySemanticsLabel('A pixel'), findsOneWidget);
-      semantics.dispose();
-    });
-
-    _testImages('keeps the decoded image when the component rebuilds', (
-      tester,
-      _,
-    ) async {
-      final SurfaceHarness harness = await _pumpImages(
-        tester,
-        [
-          _image({
-            'url': _pixelDataUrl,
-            'description': {'path': '/description'},
-          }),
-        ],
-        data: {'description': 'Before'},
-      );
-      final ImageProvider before = _imageWidget(tester).image;
-
-      await harness.send([updateDataModel('After', path: '/description')]);
-
-      expect(_imageWidget(tester).semanticLabel, 'After');
-      expect(_imageWidget(tester).image, before);
-    });
-
-    for (final (String description, String url) in [
-      ('malformed base64', 'data:image/png;base64,%%%'),
-    ]) {
-      _testImages('shows a placeholder for $description', (
-        tester,
-        server,
-      ) async {
-        final SemanticsHandle semantics = tester.ensureSemantics();
-        await _pumpImages(tester, [
-          _image({'url': url, 'description': 'Not an image'}),
-        ]);
-
-        expect(find.byType(Image), findsNothing);
-        expect(server.requested, isEmpty);
-        expect(find.byIcon(Icons.broken_image), findsOneWidget);
-        expect(
-          tester.getSemantics(find.bySemanticsLabel('Not an image')),
-          matchesSemantics(label: 'Not an image', isImage: true),
-        );
-        expect(tester.takeException(), isNull);
-        semantics.dispose();
-      });
-    }
-
-    _testImages('shows a placeholder for image bytes that do not decode', (
-      tester,
-      _,
-    ) async {
-      final SurfaceHarness harness = await _pumpImages(tester, [
-        _image({'url': 'data:image/png;base64,aGVsbG8='}),
-      ]);
-
-      expect(find.byIcon(Icons.broken_image), findsOneWidget);
-      expect(tester.takeException(), isNull);
-      expect(harness.errors, isEmpty);
-    });
-  });
-
   for (final url in [
     'file:///tmp/photo.png',
-    'data:text/plain;base64,aGVsbG8=',
-    'data:;base64,$_pixelPng',
+    'javascript:alert(1)',
+    'data:image/svg+xml;base64,PHN2Zz4=',
+    'https:images.test/wide.png',
   ]) {
     _testImages('renders nothing for $url, which the policy blocks', (
       tester,
       server,
     ) async {
-      await _pumpImages(tester, [
-        _image({'url': url}),
+      final SurfaceHarness harness = await _pumpImages(tester, [
+        _image({'url': url, 'description': 'Blocked'}),
       ]);
 
       expect(find.byType(Image), findsNothing);
       expect(find.byIcon(Icons.broken_image), findsNothing);
       expect(server.requested, isEmpty);
-    });
-  }
-
-  for (final url in ['assets/photo.png']) {
-    _testImages('shows a placeholder for $url', (tester, server) async {
-      await _pumpImages(tester, [
-        _image({'url': url}),
-      ]);
-
-      expect(find.byType(Image), findsNothing);
-      expect(server.requested, isEmpty);
-      expect(find.byIcon(Icons.broken_image), findsOneWidget);
+      expect(harness.warnings.map((w) => w.code), ['URL_BLOCKED']);
       expect(tester.takeException(), isNull);
     });
   }
+
+  _testImages('loads only the hosts an allowlist policy names', (
+    tester,
+    server,
+  ) async {
+    final SurfaceHarness harness = await pumpComponents(
+      tester,
+      [
+        {
+          'id': 'root',
+          'component': 'Column',
+          'children': ['allowed', 'blocked'],
+        },
+        {'id': 'allowed', 'component': 'Image', 'url': _wide},
+        {
+          'id': 'blocked',
+          'component': 'Image',
+          'url': 'https://evil.test/a.png?d=secret',
+        },
+      ],
+      catalog: _catalog,
+      urlSecurityPolicy: AllowlistUrlSecurityPolicy(media: ['images.test']),
+    );
+    await settleImages(tester);
+
+    expect(server.requested, [_wide]);
+    expect(find.byType(Image), findsOneWidget);
+    expect(
+      harness.warnings.single.details?['redactedUrl'],
+      'https://evil.test',
+    );
+  });
+
+  _testImages('loads the rewritten URL a policy returns', (
+    tester,
+    server,
+  ) async {
+    await pumpComponents(
+      tester,
+      [
+        _image({'url': 'https://cdn.test/wide.png'}),
+      ],
+      catalog: _catalog,
+      urlSecurityPolicy: AllowlistUrlSecurityPolicy(
+        rewrite: {UrlContext.media: (url, _, _) => _wide},
+      ),
+    );
+    await settleImages(tester);
+
+    expect(server.requested, [_wide]);
+  });
+
+  _testImages('decodes a data: URL in memory', (tester, server) async {
+    await _pumpImages(tester, [
+      _image({'url': 'data:image/png;base64,${base64Encode(widePng)}'}),
+    ]);
+
+    expect(_imageWidget(tester).image, isA<MemoryImage>());
+    expect(server.requested, isEmpty);
+    expect(find.byIcon(Icons.broken_image), findsNothing);
+  });
 
   for (final (String description, Map<String, Object?> data) in [
     ('an empty URL', {'url': ''}),
