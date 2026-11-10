@@ -39,7 +39,7 @@ import {ImageApi} from '@a2ui/web_core/v0_9/basic_catalog';
   template: `
     <img
       a2uiAccessibilityTarget
-      [src]="url()"
+      [attr.src]="url() || null"
       [alt]="description()"
       [style.object-fit]="fit()"
       [class]="'a2ui-image ' + variant()"
@@ -76,7 +76,7 @@ import {ImageApi} from '@a2ui/web_core/v0_9/basic_catalog';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ImageComponent extends BasicCatalogComponent<typeof ImageApi> {
-  readonly url = computed(() => this.props()['url']?.value());
+  readonly url = computed(() => this.checkedMediaUrl(this.props()['url']?.value()));
   readonly description = computed(() => this.props()['description']?.value() || '');
   readonly fit = computed(() => {
     const val = this.props()['fit']?.value() || 'cover';

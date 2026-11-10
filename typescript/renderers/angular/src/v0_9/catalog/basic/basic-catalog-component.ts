@@ -17,6 +17,7 @@
 import {Directive, computed, HostBinding, inject} from '@angular/core';
 import {injectBasicCatalogStyles, isValidCssColor} from '@a2ui/web_core/v0_9/basic_catalog';
 import {A2uiRendererService} from '@a2ui/angular';
+import {PermissiveUrlSecurityPolicy} from '@a2ui/web_core';
 import {ComponentApi} from '@a2ui/web_core/v0_9';
 import {CatalogComponent} from '@a2ui/angular';
 import {BoundProperty} from '@a2ui/angular';
@@ -33,6 +34,11 @@ export abstract class BasicCatalogComponent<
 > extends CatalogComponent<Api> {
   protected rendererService = inject(A2uiRendererService);
 
+  private static readonly baselinePolicy = new PermissiveUrlSecurityPolicy();
+  private static readonly baselineWithSvgPolicy = new PermissiveUrlSecurityPolicy({
+    allowSvgDataUrls: true,
+  });
+
   readonly surface = computed(() => {
     return this.rendererService.surfaceGroup.getSurface(this.surfaceId());
   });
@@ -44,6 +50,21 @@ export abstract class BasicCatalogComponent<
   readonly primaryColor = computed(() => {
     return this.theme()?.primaryColor;
   });
+
+  /**
+   * Runs the URL baseline on a media URL prop before the component loads it.
+   * Keeps the baseline in force for catalogs whose schema doesn't mark the
+   * property, while returning an allowed or rewritten URL unchanged.
+   */
+  protected checkedMediaUrl(url: unknown): string | undefined {
+    if (typeof url !== 'string' || !url) {
+      return undefined;
+    }
+    const policy = this.surface()?.urlSecurityPolicy?.allowSvgDataUrls
+      ? BasicCatalogComponent.baselineWithSvgPolicy
+      : BasicCatalogComponent.baselinePolicy;
+    return policy.sanitizeUrl(url, 'media');
+  }
 
   /**
    * Weight is applied as flex css property on the component host HTML element.
