@@ -27,6 +27,7 @@ import '../core/validation_result.dart';
 import '../primitives/errors.dart';
 import '../primitives/protocol_version.dart';
 import '../primitives/reactivity.dart';
+import '../security/url_security_policy.dart';
 import '../validation/component_graph.dart' show maxFunctionCallArgs;
 import '../validation/schema_resolution.dart';
 import 'schema_defaults.dart';
@@ -108,6 +109,12 @@ class DataContext {
   final _AgentCallCache _agentCalls;
   final String path;
   final A2uiProtocolVersion? protocolVersion;
+  final UrlSanitizer? _urlSanitizer;
+
+  /// Opens the URLs `openUrl` was allowed to open, in place of the callback
+  /// the basic catalog was built with. A context bound to a surface takes
+  /// the surface's [SurfaceModel.openUrlHandler].
+  final OpenUrlCallback? openUrlHandler;
 
   /// The context this one was derived from, or null for a root context.
   final DataContext? parent;
@@ -159,6 +166,10 @@ class DataContext {
   /// chain of contexts sharing a root, when a data binding names a path that
   /// does not exist; it defaults to [parent]'s reporter. A context with a
   /// [parent] also shares its pending agent calls.
+  ///
+  /// [urlSanitizer] checks the URLs [sanitizeUrl] is given, and
+  /// [openUrlHandler] opens the URLs `openUrl` allows; both default to
+  /// [parent]'s.
   DataContext(
     this.dataModel,
     FunctionInvoker invoke,
@@ -171,7 +182,11 @@ class DataContext {
     MissingDataReporter? onMissingData,
     this.isUserActivated = false,
     this._callAgentFunction,
+    UrlSanitizer? urlSanitizer,
+    OpenUrlCallback? openUrlHandler,
   }) : _invoke = invoke,
+       _urlSanitizer = urlSanitizer ?? parent?._urlSanitizer,
+       openUrlHandler = openUrlHandler ?? parent?.openUrlHandler,
        _isAgentCall = parent?._isAgentCall ?? false,
        _precheckFunction = parent?._precheckFunction,
        _explicitIndex = index,
@@ -196,6 +211,8 @@ class DataContext {
     precheckFunction,
     required this._callAgentFunction,
     required this._agentCalls,
+    required this._urlSanitizer,
+    required this.openUrlHandler,
     this.parent,
     int? index,
     String? callCatalogId = _inheritCallCatalog,
@@ -247,6 +264,35 @@ class DataContext {
   /// Alias for [atLeastV10] indicating whether this context uses `@`-prefixed
   /// directives (`@path`, `@call`, `@index`, and `@@` escaping).
   bool get usesDirectives => atLeastV10;
+
+  /// Checks a URL that a function or component is about to open, load, or
+  /// embed against the URL security policy, and returns the URL to use
+  /// (possibly rewritten), or null when it is blocked.
+  ///
+  /// Function implementations call it on the [DataContext] they receive. A
+  /// context bound to a surface applies the surface's policy and reports a
+  /// blocked URL as a `URL_BLOCKED` warning; a context built without a
+  /// `urlSanitizer` applies [PermissiveUrlSecurityPolicy].
+  ///
+  /// ```dart
+  /// final String? url = context.sanitizeUrl(
+  ///   args['url'] as String,
+  ///   UrlContext.navigation,
+  ///   info: const UrlCheckInfo(functionName: 'share'),
+  /// );
+  /// if (url != null) share(url);
+  /// ```
+  String? sanitizeUrl(String url, UrlContext context, {UrlCheckInfo? info}) {
+    final UrlSanitizer? sanitizer = _urlSanitizer;
+    return sanitizer == null
+        ? applyUrlSecurityPolicy(
+            defaultUrlSecurityPolicy,
+            url,
+            context,
+            info: info,
+          )
+        : sanitizer(url, context, info: info);
+  }
 
   /// Returns a data-binding map for [path] using the key required by the
   /// active protocol version (`{'@path': path}` in v1.0+, `{'path': path}` in
@@ -1092,34 +1138,40 @@ class DataContext {
   void _report(Object error, String name) {
     final ExpressionErrorReporter? onError = _onError;
     if (onError == null) return;
-    onError(switch (error) {
-      _ExecutionFailure(error: final Object cause) => A2uiExpressionError(
-        "Function '$name' failed: "
-        '${cause is A2uiError ? cause.message : cause}',
-        expression: name,
-        code: 'EXECUTION_ERROR',
-        cause: cause,
-      ),
-      A2uiExpressionError() => error,
-      A2uiCatalogError() => A2uiExpressionError(
-        error.message,
-        expression: name,
-        code: error is A2uiCatalogResolutionError && error.functionName != null
-            ? 'EXPRESSION_ERROR'
-            : 'CATALOG_ERROR',
-        cause: error,
-      ),
-      A2uiError() => A2uiExpressionError(
-        error.message,
-        expression: name,
-        cause: error,
-      ),
-      _ => A2uiExpressionError(
-        error.toString(),
-        expression: name,
-        cause: error,
-      ),
-    });
+    onError(
+      switch (error) {
+        // A blocked URL keeps its own code, so a host can tell it apart from
+        // a function that failed.
+        _ExecutionFailure(error: final A2uiUrlBlockedError cause) => cause,
+        _ExecutionFailure(error: final Object cause) => A2uiExpressionError(
+            "Function '$name' failed: "
+            '${cause is A2uiError ? cause.message : cause}',
+            expression: name,
+            code: 'EXECUTION_ERROR',
+            cause: cause,
+          ),
+        A2uiExpressionError() => error,
+        A2uiCatalogError() => A2uiExpressionError(
+            error.message,
+            expression: name,
+            code: error is A2uiCatalogResolutionError &&
+                    error.functionName != null
+                ? 'EXPRESSION_ERROR'
+                : 'CATALOG_ERROR',
+            cause: error,
+          ),
+        A2uiError() => A2uiExpressionError(
+            error.message,
+            expression: name,
+            cause: error,
+          ),
+        _ => A2uiExpressionError(
+            error.toString(),
+            expression: name,
+            cause: error,
+          ),
+      },
+    );
   }
 
   /// The agent call for [call] with [args], started now if no call with the
@@ -1322,6 +1374,8 @@ class DataContext {
       isAgentCall: _isAgentCall,
       callAgentFunction: null,
       agentCalls: _agentCalls,
+      urlSanitizer: _urlSanitizer,
+      openUrlHandler: openUrlHandler,
       parent: parent,
       index: _explicitIndex,
       callCatalogId: _callCatalogId,
@@ -1759,6 +1813,8 @@ class DataContext {
     precheckFunction: _precheckFunction,
     callAgentFunction: _callAgentFunction,
     agentCalls: _agentCalls,
+    urlSanitizer: _urlSanitizer,
+    openUrlHandler: openUrlHandler,
     parent: parent,
     index: _explicitIndex,
     callCatalogId: _callCatalogId,
@@ -1782,6 +1838,8 @@ class DataContext {
     precheckFunction: _precheckFunction,
     callAgentFunction: _callAgentFunction,
     agentCalls: _agentCalls,
+    urlSanitizer: _urlSanitizer,
+    openUrlHandler: openUrlHandler,
     parent: parent,
     index: _explicitIndex,
     callCatalogId: catalogId,
@@ -1810,6 +1868,8 @@ class DataContext {
       isAgentCall: _isAgentCall,
       callAgentFunction: _callAgentFunction,
       agentCalls: _agentCalls,
+      urlSanitizer: _urlSanitizer,
+      openUrlHandler: openUrlHandler,
       parent: this,
       index: index,
     );
@@ -2192,6 +2252,8 @@ DataContext dataContextWithoutAgentCalls(DataContext context) =>
       precheckFunction: context._precheckFunction,
       callAgentFunction: null,
       agentCalls: _AgentCallCache(),
+      urlSanitizer: context._urlSanitizer,
+      openUrlHandler: context.openUrlHandler,
       parent: context.parent,
       index: context._explicitIndex,
       callCatalogId: context._callCatalogId,
@@ -2219,6 +2281,8 @@ DataContext dataContextForAgentCall(
   precheckFunction: precheckFunction ?? context._precheckFunction,
   callAgentFunction: context._callAgentFunction,
   agentCalls: context._agentCalls,
+  urlSanitizer: context._urlSanitizer,
+  openUrlHandler: context.openUrlHandler,
   parent: context.parent,
   index: context._explicitIndex,
   callCatalogId: context._callCatalogId,
@@ -2289,6 +2353,8 @@ DataContext createSurfaceDataContext(
     defaultCatalogId: surface.defaultCatalog?.id,
     maxEntries: surface.maxAgentCallCacheEntries,
   ),
+  urlSanitizer: surface.sanitizeUrl,
+  openUrlHandler: surface.openUrlHandler,
   parent: parentDataContext,
   index: index,
   onMissingData:
