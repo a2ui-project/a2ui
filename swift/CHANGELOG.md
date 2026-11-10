@@ -78,6 +78,23 @@
   dotted-decimal IPv4
   ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
   [#4121](https://github.com/a2ui-project/a2ui/pull/4121)).
+- `A2UIImage`, `A2UIVideo`, and `A2UIAudioPlayer` in `BasicCatalogSwiftUI` load the URL the
+  resolver returns after the surface's URL security policy, possibly rewritten, and only run the
+  baseline on it, so a rewritten proxy URL isn't checked against the allowlist again. They no
+  longer trim whitespace around a URL or call the deprecated `sanitizeMediaURL(_:)`
+  ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
+  [#4123](https://github.com/a2ui-project/a2ui/pull/4123)).
+- `A2UIText` in `BasicCatalogSwiftUI` can render Markdown links whose targets the surface's policy
+  allows as navigation: set `.environment(\.a2uiMarkdownURLOptions, .links)` or pass
+  `markdownURLOptions: .links`. Link syntax still renders as plain text by default, and image
+  syntax always does
+  ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
+  [#4123](https://github.com/a2ui-project/a2ui/pull/4123)).
+- `Surface` in `A2UISwiftUI` sets `\.a2uiURLSanitizer` (`A2UIURLSanitizer`), which views use to
+  check URLs they build themselves against the surface's policy; blocked URLs are reported on the
+  surface
+  ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
+  [#4123](https://github.com/a2ui-project/a2ui/pull/4123)).
 
 ## 0.13.0
 
