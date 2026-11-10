@@ -1,5 +1,6 @@
 ## Unreleased
 
+- (v0_8) `Image`, `Video`, and `AudioPlayer` render only URLs that pass the built-in media URL checks (they reject, for example, `javascript:` URLs, hostless `https:` URLs, and SVG data URLs), and render nothing otherwise. v0.8 surfaces have no URL security policy, so no host allowlist applies. [#4115](https://github.com/a2ui-project/a2ui/pull/4115)
 - Import Web Component host and Markdown registration helpers from `@a2ui/web_core/universal/host` so importing `@a2ui/react` or `@a2ui/react/v0_9` no longer loads Lit when the Basic Catalog is not imported ([#4488](https://github.com/a2ui-project/a2ui/issues/4488), [#4502](https://github.com/a2ui-project/a2ui/pull/4502)).
 
 ## 0.17.0

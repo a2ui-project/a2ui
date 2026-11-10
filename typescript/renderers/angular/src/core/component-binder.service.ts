@@ -15,9 +15,17 @@
  */
 
 import {Injectable, inject, Signal as AngularSignal, EnvironmentInjector} from '@angular/core';
+import type {z} from 'zod';
+import {
+  BASIC_CATALOG_URL_PROPERTIES,
+  urlContextOf,
+  type UrlContext,
+  type UrlPropertyMap,
+} from '@a2ui/web_core';
 import {
   ComponentContext,
   type ComponentNode,
+  GenericBinder,
   ResolvedBinding,
   computed,
   getValue,
@@ -25,6 +33,8 @@ import {
   isComponentNode,
   isWritable,
   peekValue,
+  setValue,
+  signal,
 } from '@a2ui/web_core';
 import {BoundProperty, ComponentTemplate} from './types';
 import {assertAngularSignal, initializeAngularReactivity} from './reactivity';
@@ -168,6 +178,7 @@ export class ComponentBinder {
     const props = context.componentModel.properties;
     const bound: Record<string, BoundProperty<unknown>> = {};
     const cleanups: Array<() => void> = [];
+    const nestedUrls = new NestedUrlProperties(context, cleanups);
     const checksKey = isAtLeastVersion(
       context.dataContext.surface?.protocolVersion ??
         context.dataContext.surface?.defaultCatalog?.protocolVersion,
@@ -178,7 +189,7 @@ export class ComponentBinder {
 
     for (const key of Object.keys(props)) {
       const value = props[key];
-      bound[key] = this.bindProperty(key, value, context, cleanups);
+      bound[key] = this.bindProperty(key, value, context, cleanups, nestedUrls);
 
       // Below v1.0 a component's check rules are `checks`; from v1.0 the
       // processor stores them under `@checks`, while any bare `checks` entry
@@ -201,6 +212,7 @@ export class ComponentBinder {
     value: any,
     context: ComponentContext,
     cleanups: Array<() => void>,
+    nestedUrls: NestedUrlProperties,
   ): BoundProperty<unknown> {
     const isChildListTemplate =
       value && typeof value === 'object' && 'componentId' in value && 'path' in value;
@@ -211,11 +223,20 @@ export class ComponentBinder {
       ? this.createChildListSignal(value, context, cleanups)
       : context.dataContext.resolveSignal(value);
 
-    const {valueSignal, template} = this.transformStructuralSignal(key, value, baseSignal, context);
+    const {valueSignal: structuralSignal, template} = this.transformStructuralSignal(
+      key,
+      value,
+      baseSignal,
+      context,
+    );
 
-    if (valueSignal?.unsubscribe) {
-      cleanups.push(() => valueSignal.unsubscribe!());
+    if (structuralSignal?.unsubscribe) {
+      cleanups.push(() => structuralSignal.unsubscribe!());
     }
+    const urlContext = urlContextOfProperty(context, key);
+    const valueSignal = urlContext
+      ? this.filterUrlSignal(structuralSignal, key, urlContext, context)
+      : (nestedUrls.signalFor(key) ?? structuralSignal);
 
     return {
       value: valueSignal as AngularSignal<unknown>,
@@ -225,6 +246,26 @@ export class ComponentBinder {
         ? (newValue: unknown) => context.dataContext.set(value.path, newValue)
         : () => {}, // No-op for non-bound values
     };
+  }
+
+  /**
+   * Passes every value of a URL property through the surface's URL security policy, as
+   * `GenericBinder` does on the `bindNode` path.
+   */
+  private filterUrlSignal(
+    valueSignal: unknown,
+    key: string,
+    urlContext: UrlContext,
+    context: ComponentContext,
+  ) {
+    assertAngularSignal(valueSignal);
+    return computed(() => {
+      const url = valueSignal();
+      if (url === undefined || url === null) return url;
+      return typeof url === 'string'
+        ? context.sanitizeUrl(url, urlContext, {propertyName: key})
+        : undefined;
+    });
   }
 
   private createChildListSignal(
@@ -367,6 +408,91 @@ export class ComponentBinder {
       errorMessage: (messageSig() as string) || 'Validation failed',
     };
   }
+}
+
+/**
+ * Resolves the properties whose schema marks URLs below the top level (for example
+ * `items: z.array(z.object({thumbUrl: mediaUrl()}))`) through a `GenericBinder`, which applies
+ * the surface's URL security policy to every marked value, as `bindNode(node)` does.
+ */
+class NestedUrlProperties {
+  private binder?: GenericBinder<Record<string, unknown>>;
+  private readonly schema: z.AnyZodObject | undefined;
+
+  constructor(
+    private readonly context: ComponentContext,
+    private readonly cleanups: Array<() => void>,
+  ) {
+    const {catalog, type} = context.componentModel;
+    this.schema = catalog?.components.get(type)?.schema as z.AnyZodObject | undefined;
+  }
+
+  /** Returns a signal of the filtered value, or undefined when the property marks no nested URL. */
+  signalFor(key: string) {
+    const propertySchema = this.schema?.shape?.[key] as z.ZodTypeAny | undefined;
+    if (!this.schema || !propertySchema || !hasNestedUrlMark(propertySchema)) return undefined;
+    // The binder disposes itself when its last listener unsubscribes.
+    this.binder ??= new GenericBinder<Record<string, unknown>>(this.context, this.schema);
+    const binder = this.binder;
+    const valueSignal = signal<unknown>(binder.snapshot[key]);
+    const subscription = binder.subscribe(props => setValue(valueSignal, props[key]));
+    this.cleanups.push(() => subscription.unsubscribe());
+    return valueSignal;
+  }
+}
+
+/** Whether a property schema marks a URL anywhere below its top level. */
+function hasNestedUrlMark(schema: z.ZodTypeAny, depth = 0): boolean {
+  if (depth > 32) return false;
+  const def = (schema as {_def?: Record<string, unknown>})._def ?? {};
+  const children: unknown[] = [
+    def['innerType'],
+    def['schema'],
+    def['type'],
+    def['valueType'],
+    def['left'],
+    def['right'],
+    def['in'],
+    def['out'],
+    def['catchall'],
+    ...(Array.isArray(def['options']) ? def['options'] : []),
+    ...(Array.isArray(def['items']) ? def['items'] : []),
+    ...(typeof def['shape'] === 'function'
+      ? Object.values((def['shape'] as () => Record<string, unknown>)())
+      : []),
+  ];
+  return children.some(
+    child =>
+      isZodSchema(child) &&
+      (urlContextOf(child) !== undefined || hasNestedUrlMark(child, depth + 1)),
+  );
+}
+
+function isZodSchema(value: unknown): value is z.ZodTypeAny {
+  return typeof value === 'object' && value !== null && '_def' in value;
+}
+
+/**
+ * Returns the URL context of a top-level property, with the precedence `GenericBinder` uses: the
+ * host's `UrlSecurityPolicy.urlProperties`, then the schema's mark (see `mediaUrl()`), then the
+ * built-in list for the basic catalogs.
+ */
+function urlContextOfProperty(context: ComponentContext, key: string): UrlContext | undefined {
+  const {catalog, type} = context.componentModel;
+  if (!catalog) return undefined;
+  const lookup = (map: UrlPropertyMap | undefined) => {
+    const properties = map && Object.hasOwn(map, catalog.id) ? map[catalog.id] : undefined;
+    const component = properties && Object.hasOwn(properties, type) ? properties[type] : undefined;
+    return component && Object.hasOwn(component, key) ? component[key] : undefined;
+  };
+  const schema = (catalog.components.get(type)?.schema as z.AnyZodObject | undefined)?.shape?.[
+    key
+  ] as z.ZodTypeAny | undefined;
+  const annotation =
+    lookup(context.dataContext.surface?.urlSecurityPolicy?.urlProperties) ??
+    (schema ? urlContextOf(schema) : undefined) ??
+    lookup(BASIC_CATALOG_URL_PROPERTIES);
+  return annotation === 'none' ? undefined : annotation;
 }
 
 function toChild(node: ComponentNode): Child {
