@@ -18,6 +18,8 @@ import SwiftUI
 /// paragraphs).
 struct MarkdownBlockView: View {
   let text: String
+  /// How the targets of Markdown links are treated.
+  var links: MarkdownLinkPolicy = .stripped
 
   private enum MarkdownBlock {
     case heading(level: Int, text: String)
@@ -49,14 +51,14 @@ struct MarkdownBlockView: View {
   private func renderBlock(_ block: MarkdownBlock) -> some View {
     switch block {
     case .heading(let level, let headingText):
-      Text(attributedMarkdown(headingText))
+      Text(attributedMarkdown(headingText, links: links))
         .font(A2UIText.headingFont(level: level))
         .a2uiHeading(level: level)
 
     case .unorderedList(let items):
       VStack(alignment: .leading, spacing: 4) {
         ForEach(items.indices, id: \.self) { index in
-          Text("• \(attributedMarkdown(items[index]))")
+          Text("• \(attributedMarkdown(items[index], links: links))")
             .font(.body)
         }
       }
@@ -65,7 +67,7 @@ struct MarkdownBlockView: View {
       VStack(alignment: .leading, spacing: 4) {
         ForEach(items.indices, id: \.self) { index in
           let item = items[index]
-          Text("\(item.0). \(attributedMarkdown(item.1))")
+          Text("\(item.0). \(attributedMarkdown(item.1, links: links))")
             .font(.body)
         }
       }
@@ -83,13 +85,13 @@ struct MarkdownBlockView: View {
         Rectangle()
           .fill(Color.secondary.opacity(0.4))
           .frame(width: 3)
-        Text(attributedMarkdown(quoteText))
+        Text(attributedMarkdown(quoteText, links: links))
           .font(.body)
           .foregroundStyle(.secondary)
       }
 
     case .paragraph(let paragraphText):
-      Text(attributedMarkdown(paragraphText))
+      Text(attributedMarkdown(paragraphText, links: links))
         .font(.body)
     }
   }
@@ -201,7 +203,7 @@ struct MarkdownBlockView: View {
       switch block {
       case .heading(_, let headingText):
         semantics.insert("heading")
-        let attributed = attributedMarkdown(headingText)
+        let attributed = attributedMarkdown(headingText, links: links)
         semantics.formUnion(inlineMarkdownSemantics(in: attributed))
         return String(attributed.characters)
       case .unorderedList(let items):
@@ -209,7 +211,7 @@ struct MarkdownBlockView: View {
           semantics.insert("list_item")
         }
         return items.map { item in
-          let attributed = attributedMarkdown(item)
+          let attributed = attributedMarkdown(item, links: links)
           semantics.formUnion(inlineMarkdownSemantics(in: attributed))
           return String(attributed.characters)
         }.joined(separator: " ")
@@ -218,7 +220,7 @@ struct MarkdownBlockView: View {
           semantics.insert("list_item")
         }
         return items.map { item in
-          let attributed = attributedMarkdown(item.1)
+          let attributed = attributedMarkdown(item.1, links: links)
           semantics.formUnion(inlineMarkdownSemantics(in: attributed))
           return String(attributed.characters)
         }.joined(separator: " ")
@@ -226,11 +228,11 @@ struct MarkdownBlockView: View {
         semantics.insert("code")
         return code
       case .blockquote(let quoteText):
-        let attributed = attributedMarkdown(quoteText)
+        let attributed = attributedMarkdown(quoteText, links: links)
         semantics.formUnion(inlineMarkdownSemantics(in: attributed))
         return String(attributed.characters)
       case .paragraph(let paragraphText):
-        let attributed = attributedMarkdown(paragraphText)
+        let attributed = attributedMarkdown(paragraphText, links: links)
         semantics.formUnion(inlineMarkdownSemantics(in: attributed))
         return String(attributed.characters)
       }
