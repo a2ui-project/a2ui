@@ -1,5 +1,15 @@
 # [a2ui_agent](https://pub.dev/packages/a2ui_agent) Changelog
 
+## Unreleased
+
+- The Express decompiler writes every multi-line string as a raw
+  triple-quoted string (`r"""..."""`), falling back to an escaped triple-quoted
+  string when a value contains `"""` or ends in `"`, and the Express prompt
+  tells the model to write code and long multi-line text the same way.
+  `ExpressResponseStream` now keeps the `r`/`R` raw prefix on unclosed raw
+  strings across chunk boundaries so a trailing `\` does not swallow the
+  closing `</a2ui>` tag ([#4480](https://github.com/a2ui-project/a2ui/pull/4480)).
+
 ## 0.6.0
 
 - **Breaking:** Requires `a2ui_core` `^0.10.0`, whose types this library

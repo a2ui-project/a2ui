@@ -76,7 +76,8 @@ final RegExp _token = RegExp(
   r'|/\*[\s\S]*?\*/'
   r'|\$[a-zA-Z0-9_/]*'
   r'|\?[\p{XID_Start}_]\p{XID_Continue}*'
-  r'|[\p{XID_Start}_]\p{XID_Continue}*',
+  // Let unclosed `r"`/`R"` fall through to `_isUnclosedDelimiter`.
+  r'|(?![rR]")[\p{XID_Start}_]\p{XID_Continue}*',
   unicode: true,
 );
 

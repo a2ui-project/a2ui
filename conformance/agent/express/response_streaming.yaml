@@ -1260,3 +1260,108 @@
                     text: "Bar"
         - text: "`baz` done."
   expect_matches_single_shot: true
+
+# --- 11. Raw triple-quoted code across chunk boundaries ---
+
+- name: test_express_stream_raw_triple_quoted_code_split_across_chunks
+  features: [F-AGT-22]
+  description: A raw triple-quoted string split inside its opening and closing quotes, right after a backslash, inside `${`, and inside a `</a2ui>` that is part of the code, is held until the string closes and then emitted byte for byte. Only the real closing tag ends the block, and the streamed result matches parsing the whole response at once.
+  action: parse_chunk
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+    progressive_keys: []
+  steps:
+    - input: "<a2ui>\nsurface(\"s1\")\ncode = Text(r"
+      expect: []
+    - input: '""'
+      expect: []
+    - input: "\"\n// comment -- not Express /* block */ # hash\nconst re = /^\\"
+      expect: []
+    - input: "d+\\t\\n$/, tag = \"<a2ui></a2"
+      expect: []
+    - input: "ui>\";\nsurface(\"no\"); root = Text(\"no\");\nconst s = `v=$"
+      expect: []
+    - input: "{x} $/path`, q = 'it\\'s \"ok\"';\n\"\""
+      expect: []
+    - input: "\")\nroot = Card(code)\n</a2"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              createSurface:
+                surfaceId: "s1"
+                catalogId: "conformance/simplified"
+                components:
+                  - id: "code"
+                    component: "Text"
+                    text: |
+
+                      // comment -- not Express /* block */ # hash
+                      const re = /^\d+\t\n$/, tag = "<a2ui></a2ui>";
+                      surface("no"); root = Text("no");
+                      const s = `v=${x} $/path`, q = 'it\'s "ok"';
+                  - id: "root"
+                    component: "Card"
+                    child: "code"
+    - input: "ui>\nThe app is ready."
+      expect:
+        - text: "The app is ready."
+  expect_matches_single_shot: true
+
+- name: test_express_stream_raw_triple_quoted_ending_in_backslash_split_across_chunks
+  features: [F-AGT-22]
+  description: A raw triple-quoted string split across chunks keeps its `r` prefix so a trailing backslash in a later chunk does not escape the closing `"""` or swallow `</a2ui>`.
+  action: parse_chunk
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+    progressive_keys: []
+  steps:
+    - input: "<a2ui>\nsurface(\"s1\")\nroot = Text(r\"\"\"line 1"
+      expect: []
+    - input: "\nC:\\\"\"\")\n</a2ui>\nAfter text."
+      expect:
+        - a2ui:
+            - version: "1.0"
+              createSurface:
+                surfaceId: "s1"
+                catalogId: "conformance/simplified"
+                components:
+                  - id: "root"
+                    component: "Text"
+                    text: "line 1\nC:\\"
+        - text: "After text."
+  expect_matches_single_shot: true
+
+- name: test_express_stream_progressive_raw_triple_quoted_string
+  features: [F-AGT-22]
+  description: With progressive_keys enabled, an unclosed raw triple-quoted string keeps trailing backslashes verbatim when healed, holds back when the fragment ends with `"`, and emits the final text when closed.
+  action: parse_chunk
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+    progressive_keys: ["text"]
+  steps:
+    - input: "<a2ui>\nsurface(\"s1\")\nroot = Text(r\"\"\"dir C:\\"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              createSurface:
+                surfaceId: "s1"
+                catalogId: "conformance/simplified"
+                components:
+                  - id: "root"
+                    component: "Text"
+                    text: "dir C:\\"
+    - input: "temp\nmsg = \"hi\""
+      expect: []
+    - input: ";\n\"\"\")\n</a2ui>"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              updateComponents:
+                surfaceId: "s1"
+                components:
+                  - id: "root"
+                    component: "Text"
+                    text: "dir C:\\temp\nmsg = \"hi\";\n"
