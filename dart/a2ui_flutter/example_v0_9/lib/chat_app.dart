@@ -155,16 +155,31 @@ Widget _buildEntry(BuildContext context, ChatEntry entry) {
   );
 }
 
-/// Renders [markdown] with [style] as its paragraph style, and opens a
-/// tapped link.
-Widget _markdown(BuildContext context, String markdown, TextStyle style) =>
+/// Renders [markdown] with [style] as its paragraph style, opening links and
+/// loading images only when the surface's URL security policy allows them.
+Widget _markdown(
+  BuildContext context,
+  String markdown,
+  TextStyle style,
+  A2uiMarkdownUrlSanitizer sanitizeUrl,
+) =>
     // TODO(flutter_markdown_plus#144): Remove MaterialUiCompatibilityBridge
     // once flutter_markdown_plus migrates to package:material_ui.
     // ignore: deprecated_member_use
     MaterialUiCompatibilityBridge(
       child: MarkdownBody(
         data: markdown,
-        onTapLink: _openLink,
+        onTapLink: (text, href, title) {
+          final String? url = href == null
+              ? null
+              : sanitizeUrl(href, UrlContext.navigation);
+          final Uri? uri = url == null ? null : Uri.tryParse(url);
+          if (uri != null) launchUrl(uri).ignore();
+        },
+        imageBuilder: (uri, title, alt) {
+          final String? src = sanitizeUrl('$uri', UrlContext.media);
+          return src == null ? Text(alt ?? '') : Image.network(src);
+        },
         styleSheet: MarkdownStyleSheet(p: style),
       ),
     );
