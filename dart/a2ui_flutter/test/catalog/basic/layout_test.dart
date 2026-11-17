@@ -661,6 +661,43 @@ void main() {
       });
     }
 
+    testWidgets('build each fallback once per build in Row, Column and List', (
+      tester,
+    ) async {
+      for (final type in ['Row', 'Column', 'List']) {
+        var calls = 0;
+        final SurfaceHarness harness = await pumpComponents(
+          tester,
+          [
+            _flex('root', type, ['a', 'late', 'weird']),
+            _text('a', 'A'),
+            {'id': 'weird', 'component': 'StarRating'},
+          ],
+          catalog: _catalog,
+          validationConfig: lenient,
+          fallbacks: A2uiFallbacks(
+            pending: (context, info) {
+              calls++;
+              return skeleton.pending!(context, info);
+            },
+            error: (context, info) {
+              calls++;
+              return null;
+            },
+          ),
+        );
+        expect(calls, 2, reason: type);
+
+        calls = 0;
+        await harness.send([
+          updateComponents([
+            _flex('root', type, ['a', 'late', 'weird'], align: 'start'),
+          ]),
+        ]);
+        expect(calls, 2, reason: '$type after a rebuild');
+      }
+    });
+
     testWidgets('take no slot when the builder returns null', (tester) async {
       await pumpComponents(
         tester,

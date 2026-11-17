@@ -18,9 +18,9 @@ import 'package:a2ui_core/a2ui_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../child_slots.dart';
 import '../../component_implementation.dart';
 import '../../component_props.dart';
-import '../../fallbacks.dart';
 import '../../signal_state.dart';
 
 /// The space between the children of a basic Row or Column.
@@ -55,16 +55,11 @@ CrossAxisAlignment alignOf(String? align) => switch (align) {
 /// no part in the layout: they get no slot, no gap and no flex share, so the
 /// container looks as if they were absent until they resolve. A fallback
 /// takes a slot like any other child.
-Widget flexContainer(
-  Axis direction,
-  ComponentProps props,
-  ChildWidgetBuilder buildChild,
-) => _FlexContainer(
+Widget flexContainer(Axis direction, ComponentProps props) => _FlexContainer(
   direction: direction,
   justify: justifyOf(props.string('justify')),
   align: alignOf(props.string('align')),
   children: props.children('children'),
-  buildChild: buildChild,
 );
 
 /// The flex factor of a child's `weight`: 100 per unit, from 1 to 1,000,000.
@@ -93,14 +88,12 @@ class _FlexContainer extends StatefulWidget {
     required this.justify,
     required this.align,
     required this.children,
-    required this.buildChild,
   });
 
   final Axis direction;
   final MainAxisAlignment justify;
   final CrossAxisAlignment align;
   final List<ComponentNode<ComponentImplementation>> children;
-  final ChildWidgetBuilder buildChild;
 
   @override
   State<_FlexContainer> createState() => _FlexContainerState();
@@ -159,8 +152,7 @@ class _FlexContainerState extends State<_FlexContainer> with SignalState {
     final built = <Widget>[];
     for (final ComponentNode<ComponentImplementation> child
         in widget.children) {
-      if (buildChildOrNull(context, child, widget.buildChild)
-          case final Widget view) {
+      if (buildChildOrNull(context, child) case final Widget view) {
         children.add(child);
         built.add(view);
       }

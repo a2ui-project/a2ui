@@ -263,6 +263,13 @@ The surface still reports unknown types and cycles to its error listeners, so
 the builders need not report them. A builder that throws is logged, and its
 component shows nothing.
 
+A Row, Column or List decides whether a child takes a slot when it builds,
+from what the child's builder returns. So a fallback that returns a widget
+holds its slot, with its gaps, from the start, even while that widget shows
+nothing, such as one that waits before appearing. To take no slot until it
+is ready, a fallback returns null, and its surface is rebuilt when it should
+appear.
+
 ## Defining Custom Components
 
 A v1.0 surface draws on several catalogs, so put your components in a catalog
@@ -339,13 +346,14 @@ a `ChildWidgetBuilder`:
   keep their state when the list changes.
 - Lay out a list of children with `buildChildOrNull`. It returns null for a
   child that shows nothing, so that child gets no slot or gap, and the
-  child's widget or fallback otherwise:
+  child's widget or fallback otherwise. Call it with the builder's context,
+  or a context below it in the widgets the builder returns:
 
   ```dart
   Column(
     children: [
       for (final child in props.children('children'))
-        ?buildChildOrNull(context, child, buildChild),
+        ?buildChildOrNull(context, child),
     ],
   )
   ```

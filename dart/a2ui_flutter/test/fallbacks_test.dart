@@ -309,49 +309,63 @@ void main() {
               builder: (context, node, props, buildChild) {
                 built = [
                   for (final child in props.children('children'))
-                    buildChildOrNull(context, child, buildChild),
+                    buildChildOrNull(context, child),
                 ];
                 return Column(children: built.nonNulls.toList());
               },
             ),
-            // Wraps each child in a KeyedSubtree, as the README asks of a
-            // builder that wraps its children.
+            // Builds its children from a context below the builder's.
             ComponentImplementation(
-              name: 'KeyedSpy',
+              name: 'LayoutSpy',
               schema: Schema.object(
                 properties: {'children': CommonSchemas.childList},
               ),
-              builder: (context, node, props, buildChild) {
-                Widget keyed(ComponentNode<ComponentImplementation> child) =>
-                    KeyedSubtree(
-                      key: NodeKey(child.instanceId),
-                      child: buildChild(child),
-                    );
-                built = [
-                  for (final child in props.children('children'))
-                    buildChildOrNull(context, child, keyed),
-                ];
-                return Column(children: built.nonNulls.toList());
-              },
+              builder: (context, node, props, buildChild) => LayoutBuilder(
+                builder: (context, constraints) {
+                  built = [
+                    for (final child in props.children('children'))
+                      buildChildOrNull(context, child),
+                  ];
+                  return Column(children: built.nonNulls.toList());
+                },
+              ),
             ),
           ],
         ),
       );
     });
 
-    testWidgets('looks through a KeyedSubtree the builder wraps a child in', (
-      tester,
-    ) async {
-      add('root', 'KeyedSpy', {
+    testWidgets('works from a context below the builder\'s', (tester) async {
+      add('root', 'LayoutSpy', {
         'children': ['text', 'late'],
       });
       add('text', 'Text', {'text': 'Text'});
 
       await pumpRoot(tester, A2uiFallbacks(pending: (context, info) => null));
-      expect(built, [isA<KeyedSubtree>(), isNull]);
+      expect(built, [isA<Widget>(), isNull]);
 
       await pumpRoot(tester, recording);
-      expect(built, [isA<KeyedSubtree>(), isA<KeyedSubtree>()]);
+      expect(built, [isA<Widget>(), isA<Widget>()]);
+      expect(find.text('pending late'), findsOneWidget);
+      expect(
+        infos.last,
+        isA<A2uiPendingInfo>().having(
+          (info) => info.parentComponentType,
+          'parentComponentType',
+          'LayoutSpy',
+        ),
+      );
+    });
+
+    testWidgets('builds a fallback once', (tester) async {
+      add('root', 'Spy', {
+        'children': ['late'],
+      });
+
+      await pumpRoot(tester, recording);
+
+      expect(infos, hasLength(1));
+      expect(find.text('pending late'), findsOneWidget);
     });
 
     testWidgets('returns null for a child that shows nothing', (tester) async {
