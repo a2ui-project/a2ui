@@ -2,7 +2,7 @@
 
 Embed A2UI in [MCP Apps](https://github.com/modelcontextprotocol/ext-apps): an MCP server returns A2UI v1.0 messages from its tools, and a single-file app renders them in any MCP Apps host, so the host needs no A2UI support.
 
-This package is under development. It currently provides the contract between the server and the app.
+This package is under development. It currently provides the contract between the server and the app, and the server API.
 
 ## Contract
 
@@ -32,3 +32,101 @@ return toToolResult({
   payload: {messages},
 });
 ```
+
+## Server
+
+`@a2ui/embed/mcp/server` serves an A2UI app from an MCP server built with the [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk). It runs in Node.js and needs `@modelcontextprotocol/sdk` as a peer dependency.
+
+```ts
+import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
+import {createA2uiApp} from '@a2ui/embed/mcp/server';
+import {z} from 'zod';
+
+const server = new McpServer({name: 'sales', version: '1.0.0'});
+const app = createA2uiApp(server, {
+  html: new URL('./dist/a2ui-app.html', import.meta.url),
+  catalogSchema: new URL('./dist/a2ui-app.catalog.json', import.meta.url),
+});
+
+app.tool(
+  'show_revenue',
+  {description: 'Shows the revenue of a month.', inputSchema: {month: z.string()}},
+  async ({month}) => {
+    const revenue = await getRevenue(month);
+    return {text: `Revenue in ${month} was ${revenue}.`, a2ui: revenueView(month, revenue)};
+  },
+);
+```
+
+`createA2uiApp` registers the app HTML as the `ui://a2ui/app.html` resource. Each tool registered with `app.tool` links to it, so the host renders the tool result in the app.
+
+A tool handler returns a text summary for the model and, optionally, the A2UI messages for the app. The library puts the summary in `content` and the messages in `structuredContent.a2ui`, so the model never reads the A2UI. Without `a2ui`, the result is text only.
+
+### Options
+
+```ts
+createA2uiApp(server, {
+  html: 'dist/a2ui-app.html', // Path, URL, or {text}
+  catalogSchema: 'dist/a2ui-app.catalog.json', // Path, URL, or the parsed file
+  resourceUri: 'ui://sales/app.html', // Optional (default: 'ui://a2ui/app.html')
+  resourceName: 'Sales', // Optional (default: 'A2UI app')
+  csp: {resourceDomains: ['https://cdn.example.com']}, // Optional (default: no origins)
+  prefersBorder: true, // Optional (default: the host decides)
+  maxUserMessageBytes: 4096, // Optional (default: 4096 bytes / 4 KiB; pass null to disable)
+});
+```
+
+- The HTML file is read again on every resource read, so a rebuilt app is served without restarting the server.
+- The catalog schema file is read and compiled once. `createA2uiApp` throws if it is invalid.
+- Relative paths resolve against the working directory, which MCP hosts often set to something unexpected. Prefer a URL relative to `import.meta.url` or an absolute path.
+- `csp` lists the origins the app may load resources from (`resourceDomains`) or connect to (`connectDomains`). The app built by `a2ui-embed build` inlines everything, so it needs none by default.
+
+### Validation
+
+Before a tool result is sent, its messages are validated:
+
+- Each message must be an A2UI v1.0 server-to-client message.
+- Each component must match the schema of its catalog: the `@catalogId` of the
+  component, else the `catalogId` of its surface. Updates can target a surface
+  created by an earlier tool call; when the app includes a single catalog,
+  updates to a surface the server has not seen use it as the default.
+- Component IDs, function names and argument names must be UAX #31 identifiers, as the app's renderer requires: `issue_body` is valid, `issue-body` is not.
+- A message must not define the same component ID twice, and a data model `path` must be a JSON Pointer such as `/user/name`.
+- Each surface the messages create needs a `root` component once all of them apply, and its components can only reference components it defines, without cycles. Surfaces created by earlier calls aren't checked this way.
+- Only `createSurface`, `updateComponents`, `updateDataModel` and `deleteSurface` messages reach the app.
+
+An invalid result becomes an error result that lists the problems, and nothing reaches the app:
+
+```text
+Tool "show_revenue" returned invalid A2UI, so nothing was rendered:
+- Component "kpi_value" (Text): property "variant" must be one of "caption", "body"
+```
+
+`app.validate(messages)` runs the same checks and returns `{ok, errors}`. Each error has a `message` and, when known, the `messageIndex`, `surfaceId`, `componentId`, `component` type and `property`. Use it to check A2UI that a model composed before returning it.
+
+A handler that throws also becomes an error result, with the error message.
+
+### Actions
+
+Every A2UI event in the app calls the `a2ui_action` tool, which only the app can see. The server routes the event by name to an action registered with `app.action`; any other name is rejected. The event's `context` is validated against the action's `argsSchema`.
+
+An action handler receives the validated arguments and event context, and can return in-place `a2ui` updates, a `userMessage` posted to the conversation via `ui/message`, or both:
+
+```ts
+app.action('refresh', {argsSchema: {month: z.string()}}, async ({month}, {surfaceId}) => ({
+  a2ui: revenueUpdate(surfaceId, await getRevenue(month)),
+}));
+
+app.action(
+  'breakdown',
+  {
+    description: 'Asks for a revenue breakdown by dimension.',
+    argsSchema: {month: z.string(), dimension: z.string()},
+  },
+  ({month, dimension}) => ({
+    userMessage: `Break down the revenue of ${month} by ${dimension}.`,
+  }),
+);
+```
+
+`@a2ui/embed` strips unsafe control and bidirectional formatting characters from `userMessage` and caps its UTF-8 byte length at 4 KiB by default (`maxUserMessageBytes` on `createA2uiApp` or per `app.action`, pass `null` to disable the cap). Constrain untrusted fields tightly in `argsSchema` (enums, regexes, length limits) when interpolating them into `userMessage`.
