@@ -157,6 +157,29 @@ describe('A2uiSurface fallbacks', () => {
     assert.ok(logged >= 1);
   });
 
+  it('re-renders unresolved children when fallbacks are assigned after render', async () => {
+    const surface = new SurfaceModel<LitComponentApi>('s', catalogs['v0.9']);
+    add(surface, 'root', 'Card', {child: 'list'});
+    add(surface, 'list', 'List', {children: ['a', 'late']});
+    add(surface, 'a', 'Text', {text: 'A'});
+    const el = await mount(surface);
+    const items = () => el.querySelectorAll('.a2ui-list-item-none');
+    assert.strictEqual(items().length, 1);
+
+    el.fallbacks = fallbacks;
+    await settle(el);
+    assert.strictEqual(items().length, 2);
+    assert.strictEqual(el.querySelector('.skeleton')?.textContent, 'late');
+
+    el.fallbacks = {pending: info => html`<div class="skeleton">next ${info.componentId}</div>`};
+    await settle(el);
+    assert.strictEqual(el.querySelector('.skeleton')?.textContent, 'next late');
+
+    el.fallbacks = undefined;
+    await settle(el);
+    assert.strictEqual(items().length, 1);
+  });
+
   it('renders nothing for unresolved nodes without fallbacks', async () => {
     const surface = new SurfaceModel<LitComponentApi>('s', catalogs['v0.9']);
     const el = await mount(surface);

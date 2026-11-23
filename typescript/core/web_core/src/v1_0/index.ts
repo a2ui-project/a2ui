@@ -444,6 +444,8 @@ export {
   type A2uiFallbackContext,
   type A2uiFallbackRenderer,
   fallbackHost,
+  notifyFallbacksChanged,
+  onFallbacksChanged,
   registerFallbackRenderer,
   renderFallback,
   sanitizeMediaUrl,

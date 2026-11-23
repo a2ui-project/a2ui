@@ -26,7 +26,11 @@ import {
   type ComponentNode,
   type SurfaceModel,
 } from '@a2ui/web_core';
-import {registerFallbackRenderer, renderFallback} from '@a2ui/web_core/universal';
+import {
+  notifyFallbacksChanged,
+  registerFallbackRenderer,
+  renderFallback,
+} from '@a2ui/web_core/universal';
 import {renderA2uiNode} from './render-a2ui-node.js';
 import type {LitComponentApi} from '../types.js';
 
@@ -49,7 +53,8 @@ export class A2uiSurface extends LitElement {
   /**
    * The UI for nodes that can't render yet (`pending`, including the root before it
    * arrives) or at all (`error`). A missing builder, or one that returns null or
-   * undefined, renders nothing. An element reads the builders when it renders.
+   * undefined, renders nothing. Assigning new fallbacks re-renders the elements that show
+   * one (or nothing) in place of an unresolved child.
    */
   @property({attribute: false}) accessor fallbacks: A2uiFallbacks<TemplateResult> | undefined;
 
@@ -90,6 +95,9 @@ export class A2uiSurface extends LitElement {
   protected override willUpdate(changedProperties: PropertyValues) {
     if (changedProperties.has('surface')) {
       this.subscribeToRoot();
+    } else if (changedProperties.has('fallbacks') && this.surface) {
+      // The registered renderer reads `fallbacks` live; elements showing one render again.
+      notifyFallbacksChanged(this.surface);
     }
   }
 

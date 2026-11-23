@@ -105,6 +105,8 @@ html`<a2ui-surface
 
 `pending` also covers the root before it arrives. A fallback takes a child's place in any container and is replaced in place when the component arrives. Errors still reach `surface.onError`; builders don't need to report them.
 
+Containers decide which children get a slot when they render, so a builder that returns a view holds its slot from the start, even while that view shows nothing yet (for example a spinner that waits before appearing): a `List` gives it an item. To take no slot until the fallback is ready, return `null` and assign new `fallbacks` later; elements showing a fallback, or nothing in place of a pending child, render again when `fallbacks` changes.
+
 ## Markdown in `Text`
 
 `Text` renders Markdown with a renderer the app provides. Without one, it shows

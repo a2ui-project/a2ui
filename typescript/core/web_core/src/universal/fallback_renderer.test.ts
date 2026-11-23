@@ -19,7 +19,13 @@ import {describe, it, after} from 'node:test';
 import {setupTestDom, teardownTestDom} from '../test/dom-setup.js';
 import {html, nothing, render} from 'lit';
 import {rootPendingRequest} from '../resolution/fallbacks.js';
-import {fallbackHost, registerFallbackRenderer, renderFallback} from './fallback_renderer.js';
+import {
+  fallbackHost,
+  notifyFallbacksChanged,
+  onFallbacksChanged,
+  registerFallbackRenderer,
+  renderFallback,
+} from './fallback_renderer.js';
 
 setupTestDom();
 
@@ -60,6 +66,23 @@ describe('fallback renderer registry', () => {
     registerFallbackRenderer(surface, () => 'new');
     unregisterOld();
     assert.strictEqual(renderFallback(surface, request), 'new');
+  });
+
+  it('notifies listeners of a surface when its renderer or fallbacks change', () => {
+    const surface = {};
+    let calls = 0;
+    const stop = onFallbacksChanged(surface, () => void calls++);
+    const unregisterRenderer = registerFallbackRenderer(surface, () => 'view');
+    assert.strictEqual(calls, 1);
+    notifyFallbacksChanged(surface);
+    assert.strictEqual(calls, 2);
+    notifyFallbacksChanged({});
+    assert.strictEqual(calls, 2, 'other surfaces are unaffected');
+    unregisterRenderer();
+    assert.strictEqual(calls, 3);
+    stop();
+    notifyFallbacksChanged(surface);
+    assert.strictEqual(calls, 3);
   });
 
   it('logs a renderer that throws and renders nothing', () => {
