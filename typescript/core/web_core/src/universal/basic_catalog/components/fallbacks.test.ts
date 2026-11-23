@@ -96,6 +96,11 @@ describe('universal elements render fallbacks for unresolved children', () => {
         [...container.querySelectorAll('.fb')].map(e => e.textContent),
         ['late', 'stars', 'loop'],
       );
+      assert.deepStrictEqual(
+        requests.map(r => r.info.componentId).sort(),
+        ['late', 'loop', 'stars'],
+        'one renderer call per unresolved child',
+      );
       const byId = new Map(requests.map(r => [r.info.componentId, r]));
       assert.deepStrictEqual(byId.get('late'), {
         category: 'pending',

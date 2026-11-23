@@ -29,18 +29,48 @@ export type A2uiFallbackRenderer = (request: A2uiFallbackRequest) => unknown;
 /** Keyed by surface object; core's `SurfaceModel` stays unchanged. */
 const renderers = new WeakMap<object, A2uiFallbackRenderer>();
 
+/** Elements of each surface that rendered a placeholder child, to re-render on a change. */
+const listeners = new WeakMap<object, Set<() => void>>();
+
 /**
  * Makes `renderer` the fallback renderer of `surface`, replacing any other, and returns the
- * function that removes it again (unless another has replaced it since).
+ * function that removes it again (unless another has replaced it since). Either way, the
+ * elements listening through `onFallbacksChanged` re-render.
  */
 export function registerFallbackRenderer(
   surface: object,
   renderer: A2uiFallbackRenderer,
 ): () => void {
   renderers.set(surface, renderer);
+  notifyFallbacksChanged(surface);
   return () => {
-    if (renderers.get(surface) === renderer) renderers.delete(surface);
+    if (renderers.get(surface) !== renderer) return;
+    renderers.delete(surface);
+    notifyFallbacksChanged(surface);
   };
+}
+
+/**
+ * Calls `listener` whenever what the fallback renderer of `surface` returns may have changed,
+ * until the returned function is called.
+ */
+export function onFallbacksChanged(surface: object, listener: () => void): () => void {
+  let set = listeners.get(surface);
+  if (!set) {
+    set = new Set();
+    listeners.set(surface, set);
+  }
+  set.add(listener);
+  return () => void set.delete(listener);
+}
+
+/**
+ * Tells the elements of `surface` that its fallbacks changed, so those showing a fallback (or
+ * nothing in place of an unresolved child) render again. Adapters call this when the app
+ * passes new fallbacks to an already registered renderer.
+ */
+export function notifyFallbacksChanged(surface: object): void {
+  for (const listener of [...(listeners.get(surface) ?? [])]) listener();
 }
 
 /**

@@ -42,6 +42,8 @@ export {type A2uiFallbackContext, renderA2uiNode} from './render-a2ui-node.js';
 export {
   type A2uiFallbackRenderer,
   fallbackHost,
+  notifyFallbacksChanged,
+  onFallbacksChanged,
   registerFallbackRenderer,
   renderFallback,
 } from './fallback_renderer.js';

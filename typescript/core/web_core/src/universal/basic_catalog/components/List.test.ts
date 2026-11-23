@@ -33,6 +33,7 @@ import {html} from 'lit';
 import type {A2uiFallbackRequest} from '../../../resolution/fallbacks.js';
 import {
   type A2uiWebComponentElement,
+  notifyFallbacksChanged,
   registerFallbackRenderer,
   registerUniversalElement,
   type WebComponentImplementation,
@@ -305,6 +306,45 @@ describe('List Component', () => {
       );
     });
   }
+
+  it('runs the fallback renderer once per unresolved child per render', async () => {
+    const {surface: fbSurface, root} = await pendingList('v0.9');
+    let calls = 0;
+    unregister = registerFallbackRenderer(fbSurface, () => {
+      calls++;
+      return html`<span class="fb"></span>`;
+    });
+    const el = await mountList(root);
+    assert.strictEqual(calls, 1, 'deciding the item and rendering it share one call');
+    const lit = el as unknown as {requestUpdate(): void; updateComplete: Promise<unknown>};
+    lit.requestUpdate();
+    await lit.updateComplete;
+    assert.strictEqual(calls, 2);
+  });
+
+  it('re-renders when the surface fallbacks change', async () => {
+    const {surface: fbSurface, root} = await pendingList('v0.9');
+    let label: string | null = null;
+    unregister = registerFallbackRenderer(fbSurface, () =>
+      label === null ? null : html`<span class="fb">${label}</span>`,
+    );
+    const el = await mountList(root);
+    const lit = el as unknown as {updateComplete: Promise<unknown>};
+    const items = () => el.querySelectorAll('.a2ui-list-item-none');
+    assert.strictEqual(items().length, 2);
+
+    label = 'loading';
+    notifyFallbacksChanged(fbSurface);
+    await lit.updateComplete;
+    assert.strictEqual(items().length, 3);
+    assert.strictEqual(el.querySelector('.fb')?.textContent, 'loading');
+
+    // Registering another renderer counts as a change too.
+    unregister();
+    unregister = registerFallbackRenderer(fbSurface, () => html`<span class="fb">new</span>`);
+    await lit.updateComplete;
+    assert.strictEqual(el.querySelector('.fb')?.textContent, 'new');
+  });
 
   it('gives no item to a child whose fallback renders nothing', async () => {
     const {surface: fbSurface, root} = await pendingList('v0.9');

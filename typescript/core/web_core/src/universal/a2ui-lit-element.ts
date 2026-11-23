@@ -44,6 +44,7 @@ import {
   resolveAccessibilityProps,
 } from './host_accessibility.js';
 import {renderA2uiNode, renderA2uiNodeOrNull} from './render-a2ui-node.js';
+import {onFallbacksChanged} from './fallback_renderer.js';
 import type {WebComponentImplementation} from './web_component_implementation.js';
 
 export type {CheckableResolvedProps, ResolvedAccessibilityAttributes};
@@ -117,6 +118,9 @@ export abstract class A2uiLitElement<
   private _controllerContext?: ComponentContext;
   private _controllerNode?: ComponentNode;
   private fallbackDomId?: string;
+  /** The surface of an unresolved child in the last render, if there was one. */
+  private placeholderSurface?: object;
+  private fallbackListener?: {surface: object; stop: () => void};
   private readonly _hostAccessibility = new HostAccessibility(this);
 
   /**
@@ -355,6 +359,7 @@ export abstract class A2uiLitElement<
   override connectedCallback() {
     super.connectedCallback();
     this.adoptLightDomStyles();
+    this.listenForFallbackChanges();
     dispatchA2uiElementConnected(this);
   }
 
@@ -432,6 +437,7 @@ export abstract class A2uiLitElement<
     const child = this.resolveChild(childRef, customPath);
     if (!child) return null;
     if ('node' in child) {
+      if (child.node.isPlaceholder) this.placeholderSurface = child.surface;
       return renderA2uiNodeOrNull(child.node, {
         surface: child.surface,
         parentComponentType: this.node?.type,
@@ -541,7 +547,29 @@ export abstract class A2uiLitElement<
     if (!this._controller) {
       return;
     }
+    this.placeholderSurface = undefined;
     super.update(changedProperties);
+    this.listenForFallbackChanges();
+  }
+
+  /**
+   * Re-renders this element when its surface's fallbacks change, for as long as its last
+   * render had an unresolved child (showing a fallback, or nothing in its place).
+   */
+  private listenForFallbackChanges() {
+    const surface = this.isConnected ? this.placeholderSurface : undefined;
+    if (surface === this.fallbackListener?.surface) return;
+    this.fallbackListener?.stop();
+    this.fallbackListener = surface && {
+      surface,
+      stop: onFallbacksChanged(surface, () => this.requestUpdate()),
+    };
+  }
+
+  override disconnectedCallback() {
+    super.disconnectedCallback();
+    this.fallbackListener?.stop();
+    this.fallbackListener = undefined;
   }
 
   protected override updated(changedProperties: PropertyValues) {
