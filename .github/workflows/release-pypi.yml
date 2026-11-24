@@ -33,9 +33,10 @@
 # This workflow never pushes to `main`. The "Restrict Default Branch" ruleset
 # requires a pull request and lists no bypass actors, so a direct push is
 # refused, and being refused mid-run would strand artifacts in the Artifact
-# Registry. Only tags are pushed, which no ruleset covers. The changelog edit
-# that accompanies a release is prepared on a branch at the end, for a
-# maintainer to open as an ordinary pull request.
+# Registry. Only tags are pushed, which no ruleset covers. Releases follow
+# release-PR-first order: a release pull request updates each package's
+# `CHANGELOG.md` (adding `## X.Y.Z`) and merges to `main` before this workflow
+# is dispatched.
 #
 # Because of that, tags point at a commit that is already on `main`, which is
 # what keeps `git describe --match` in python_ci.yml working.
@@ -62,21 +63,11 @@ on:
         required: true
         type: string
       bump:
-        description: Version bump
-        required: true
-        default: patch
-        type: choice
-        options:
-          - patch
-          - minor
-          - major
-      author_name:
-        description: Author name for the changelog commit (defaults to triggering GitHub actor)
+        description: >-
+          Optional version bump cross-check (patch, minor, or major). Leave
+          empty to use the merged CHANGELOG.md headings.
         required: false
-        type: string
-      author_email:
-        description: Author email for the changelog commit (must have signed the CLA)
-        required: false
+        default: ""
         type: string
       dry_run:
         description: Stage in Artifact Registry without publishing
@@ -129,6 +120,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
 
       - uses: ./.github/actions/setup-python
 
@@ -145,22 +138,23 @@ jobs:
             fi
           done
 
-      # The plan is computed from the tags that exist now, before this run
-      # creates any. Reversing these two steps would bump twice.
+      # The plan derives target versions from the merged CHANGELOG.md headings
+      # above the latest tags, before this run creates any local tags.
       - name: Build the release plan
         id: plan
         env:
           PACKAGE: ${{ inputs.package }}
           BUMP: ${{ inputs.bump }}
         run: |
-          python3 .github/scripts/release_version.py plan \
-            --package "$PACKAGE" \
-            --bump "$BUMP" \
-            --output release-plan.json
+          set -euo pipefail
+          args=(--package "$PACKAGE" --output release-plan.json)
+          if [ -n "$BUMP" ]; then
+            args+=(--bump "$BUMP")
+          fi
+          python3 .github/scripts/release_version.py plan "${args[@]}"
 
-      # Also rejects an empty `## Unreleased` section, which is what stops a
-      # release that would have nothing to say for itself. --plan lets a
-      # package depend on a version of another package from the same run.
+      # Checks merged changelogs and cross-package dependency pins. --plan lets
+      # a package depend on a version of another package from the same run.
       - name: Preflight checks
         run: |
           set -euo pipefail
@@ -168,6 +162,15 @@ jobs:
             while read -r name version; do
               python3 .github/scripts/release_version.py check \
                 --package "$name" --version "$version" --plan release-plan.json
+            done
+
+      - name: Verify release changelogs
+        run: |
+          set -euo pipefail
+          jq -r '.[] | "\(.pypi_name) \(.version)"' release-plan.json |
+            while read -r name version; do
+              python3 .github/scripts/release_notes.py verify-release \
+                --package "$name" --version "$version"
             done
 
       - name: Confirm the versions are new to PyPI
@@ -278,6 +281,15 @@ jobs:
           python3 .github/scripts/release_artifacts.py \
             --plan release-plan.json --repo-root . verify
 
+      - name: Verify release changelogs
+        run: |
+          set -euo pipefail
+          jq -r '.[] | "\(.pypi_name) \(.version)"' release-plan.json |
+            while read -r name version; do
+              python3 .github/scripts/release_notes.py verify-release \
+                --package "$name" --version "$version"
+            done
+
       # Tags are created on the checked-out commit, which is already on `main`,
       # so git push --atomic can push them once staging succeeds.
       - name: Tag locally
@@ -362,9 +374,8 @@ jobs:
           fi
 
       # Past this point the artifacts are staged and the release is going
-      # ahead, so the tags become permanent. Only tags are pushed: `main` is
-      # covered by a ruleset that requires a pull request, and the changelog
-      # edit goes through that route at the end of the job.
+      # ahead, so the tags become permanent. Only tags are pushed: the release
+      # pull request that updated CHANGELOG.md is already merged on `main`.
       #
       # --atomic, so a multi-package release cannot end up with a2ui-core
       # tagged and a2ui-agent-sdk not. Recovering from that by hand means working out which
@@ -452,77 +463,3 @@ jobs:
           python3 .github/scripts/confirm_pypi.py wait \
             --plan release-plan.json \
             --timeout-seconds 1200
-
-  # The changelog edit cannot be pushed to `main` (see the header), so it goes
-  # out as an ordinary pull request. This job prepares the branch but stops
-  # short of opening the pull request, and that is deliberate.
-  #
-  # GitHub does not start workflow runs for events caused by `GITHUB_TOKEN`, so
-  # a pull request opened here would never get `format-check`, `static-checks`,
-  # `ci-*` or `build_and_deploy`. The `Restrict Default Branch` ruleset requires
-  # all of them and allows no bypass, so that pull request could never be
-  # merged — and until it merged, the entries would stay under `## Unreleased`
-  # and every later release would repeat them. An automated pull request nobody
-  # can merge is worse than none.
-  #
-  # Pushing the branch has no such problem, because nothing needs to trigger on
-  # the push. A maintainer then opens the pull request from the link in the job
-  # summary, and because a person opened it, CI runs normally.
-  #
-  # Separate job because it is housekeeping: the packages are already published
-  # by this point, and a failure here must not stop `confirm` from linking the
-  # GitHub releases.
-  changelog:
-    name: Prepare the changelog update
-    needs: release
-    if: ${{ !inputs.dry_run }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: release-plan
-
-      - name: Push the changelog branch
-        env:
-          BRANCH: release/changelog-${{ github.run_id }}
-          AUTHOR_NAME: ${{ inputs.author_name }}
-          AUTHOR_EMAIL: ${{ inputs.author_email }}
-        run: |
-          set -euo pipefail
-          jq -r '.[] | "\(.pypi_name)\t\(.version)"' release-plan.json |
-            while IFS=$'\t' read -r name version; do
-              python3 .github/scripts/release_version.py cut-changelog \
-                --package "$name" --version "$version" --write
-            done
-
-          name="${AUTHOR_NAME:-${GITHUB_TRIGGERING_ACTOR:-github-actions[bot]}}"
-          email="${AUTHOR_EMAIL:-${GITHUB_TRIGGERING_ACTOR:-41898282+github-actions[bot]}@users.noreply.github.com}"
-          git config user.name "$name"
-          git config user.email "$email"
-          git checkout -b "$BRANCH"
-          # Only the changelogs: release-plan.json is downloaded into the
-          # workspace and must not end up in the commit.
-          jq -r '.[].directory' release-plan.json | while read -r directory; do
-            git add "${directory}/CHANGELOG.md"
-          done
-
-          released=$(jq -r '[.[] | "\(.pypi_name) \(.version)"] | join(", ")' \
-            release-plan.json)
-          git commit -m "chore(release): changelog for ${released}"
-          git push origin "HEAD:refs/heads/${BRANCH}"
-
-          compare="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/main...${BRANCH}?expand=1"
-          {
-            echo "### Changelog branch ready"
-            echo
-            echo "[Open the pull request](${compare})"
-            echo
-            echo "Merge it before the next release. Until it lands, the entries"
-            echo "stay under \`## Unreleased\` and the next release repeats them"
-            echo "in its notes."
-          } >> "$GITHUB_STEP_SUMMARY"

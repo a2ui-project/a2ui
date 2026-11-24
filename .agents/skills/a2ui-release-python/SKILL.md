@@ -1,20 +1,27 @@
 ---
 name: a2ui-release-python
-description: Releases the Python SDKs (a2ui-core, a2ui-agent-sdk, a2ui-a2a, a2ui-adk) to PyPI by running preflight checks, dispatching the release workflow as a dry run, confirming with the maintainer, publishing, and following the changelog pull request through to merge. Use when asked to cut, publish, or release a Python SDK version.
+description: >-
+  Releases the Python SDKs (a2ui-core, a2ui-agent-sdk, a2ui-a2a, a2ui-adk) to PyPI
+  by preparing and merging the release pull request first, running preflight
+  checks, dispatching the release workflow as a dry run, confirming with the
+  maintainer, and publishing. Use when asked to cut, publish, or release a
+  Python SDK version.
 metadata:
   internal: true
 ---
 
 # Releasing the A2UI Python SDKs
 
-This skill turns a one-line request such as _"release a2ui-core patch"_ or
-_"release the Python SDKs"_ into the full release sequence.
+This skill turns a request such as _"release a2ui-core patch"_ or _"release the
+Python SDKs"_ into the full release sequence.
 
-Publishing is done by the
-[Release Python SDKs](../../../.github/workflows/release-pypi.yml) workflow. This
-skill does not reimplement any of it. Its job is the part the workflow cannot do
-for itself: choosing the bump, catching the problems that a workflow run would
-discover too late, and following through afterwards.
+Releases follow release-PR-first order. First, a release pull request updates
+each released package's `CHANGELOG.md` (adding its new `## X.Y.Z` section) and
+any required dependency pins, and merges to `main`. Then the
+[Release Python SDKs](../../../.github/workflows/release-pypi.yml) workflow
+reads the target versions and release notes from those merged `## X.Y.Z`
+sections, verifies the changelogs, builds and stages distributions, pushes tags,
+and triggers publishing.
 
 Background for anything not covered here:
 [docs/contributing/release/release.md](../../../docs/contributing/release/release.md).
@@ -27,40 +34,33 @@ Background for anything not covered here:
 
 ### What runs where
 
-**The workflow performs the release. Nothing here does.** Building, tagging,
-pushing tags, staging in the Artifact Registry and triggering the Exit Gate all
-happen inside `release-pypi.yml`, and only there. It could not be otherwise: the
-Exit Gate authenticates by matching the OIDC claim
-`…/release-pypi.yml@refs/heads/main`, so a local upload has no credentials to
-use.
+**The workflow performs the publish. Nothing local does.** Building, tagging,
+pushing tags, staging in the Artifact Registry, and triggering the Exit Gate all
+happen inside `release-pypi.yml`, and only there. The Exit Gate authenticates by
+matching the OIDC claim `.../release-pypi.yml@refs/heads/main`, so a local
+upload has no credentials to use.
 
-| Run locally                                    | Run by the workflow                               |
-| :--------------------------------------------- | :------------------------------------------------ |
-| `release_version.py notes`                     | `release_version.py plan` (authoritative)         |
-| `release_version.py plan` (preview only)       | `release_version.py check`                        |
-| `release_version.py check` (preview only)      | `release_version.py cut-changelog`                |
-| `gh workflow run`, `gh run view`, `gh pr list` | `release_artifacts.py`, `confirm_pypi.py`         |
-|                                                | `uv build`, `twine upload`, `git tag`, `git push` |
+| Run locally (release PR and preview)                               | Run by the workflow                               |
+| :----------------------------------------------------------------- | :------------------------------------------------ |
+| `release_notes.py context` and `release_notes.py write-section`    | `release_version.py plan` (authoritative)         |
+| `release_version.py plan` and `release_version.py check` (preview) | `release_version.py check`                        |
+| `release_notes.py verify-release` (preview)                        | `release_notes.py verify-release`                 |
+| `gh pr create`, `gh workflow run`, `gh run view`                   | `release_artifacts.py`, `confirm_pypi.py`         |
+|                                                                    | `uv build`, `twine upload`, `git tag`, `git push` |
 
-The local calls are limited to the read-only subcommands `notes`, `next`,
-`current`, `tag`, `plan` and `check`. They exist to answer two questions before
-spending a CI run: is there anything to release, and will preflight reject it.
-
-> [!IMPORTANT]
-> A local `plan` is a **prediction**, not the release. It is computed from the
-> tags in the local checkout, so it is only as current as the last fetch — which
-> is why Step 2 fetches first. The plan the workflow computes is the one that
-> counts, and Step 4 reads it back out of the run before anyone approves it.
-
-Never run `cut-changelog --write`, `git tag`, `git push`, `uv build` or `twine`
-by hand to perform a release. If the workflow cannot do it, fix the workflow.
+The local preview calls (`current`, `next`, `tag`, `plan`, `check`, and
+`verify-release`) answer two questions before spending a CI run: which versions
+the merged changelogs declare, and whether preflight will pass.
 
 > [!IMPORTANT]
-> One exception, and it is deliberate: **the changelog pull request has to be
-> opened by a person, not by the workflow.** GitHub does not start workflow runs
-> for events caused by `GITHUB_TOKEN`, so a pull request the workflow opened
-> would never get the required checks and could never be merged. The workflow
-> pushes the branch; Step 7 opens the pull request.
+> A local `plan` is a **prediction**, not the release. It reads tags and
+> changelogs from the local checkout, so it is only as current as the last
+> fetch. Step 2 and Step 3 fetch `${REMOTE} main --tags` first. The plan the
+> workflow computes on `main` is the one that counts, and Step 4 reads it back
+> out of the run before anyone approves it.
+
+Never run `git tag`, `git push --tags`, `uv build`, or `twine` by hand to
+perform a release. If the workflow cannot do it, fix the workflow.
 
 ## Step 1: Check environment prerequisites
 
@@ -70,20 +70,19 @@ automatically and stops with an `Action needed:` message for each one that
 fails. They are skipped in GitHub Actions, where they do not apply.
 
 1. **An a2ui checkout.** Run from your clone of `a2ui-project/a2ui`. The script
-   finds the repository root itself, so a subdirectory works (it warns), but
-   the commands below use paths relative to the root.
-2. **Python 3.11+.** The script reads `pyproject.toml` with the standard
-   library `tomllib`. If your system `python3` is older, run it through the
-   project toolchain instead: `uv run python .github/scripts/release_version.py
-...`.
+   finds the repository root itself, so a subdirectory works (it warns), but the
+   commands below use paths relative to the root.
+2. **Python 3.11+.** The script reads `pyproject.toml` with the standard library
+   `tomllib`. If your system `python3` is older, run it through the project
+   toolchain instead: `uv run python .github/scripts/release_version.py ...`.
 3. **GitHub CLI (`gh`)**, installed, authenticated with `github.com`, and with
-   write access to `a2ui-project/a2ui`. It dispatches and watches the workflow
-   and opens the changelog pull request.
+   write access to `a2ui-project/a2ui`. It opens release pull requests and
+   dispatches and watches the workflow.
 4. **Git identity.** `git config user.name` and `git config user.email` must be
-   set, so the changelog commit and pull request pass CLA verification.
-5. **A remote that points at `a2ui-project/a2ui`.** It may be called `origin`
-   in a direct clone or `upstream` beside a fork; the script finds it by URL.
-   The commands below call it `${REMOTE}`:
+   set so release pull request commits pass CLA verification.
+5. **A remote that points at `a2ui-project/a2ui`.** It may be called `origin` in
+   a direct clone or `upstream` beside a fork; the script finds it by URL. The
+   commands below call it `${REMOTE}`:
 
    ```bash
    REMOTE=$(git remote -v | awk '/a2ui-project\/a2ui(\.git)?\/? \(fetch\)/ {print $1; exit}')
@@ -91,169 +90,165 @@ fails. They are skipped in GitHub Actions, where they do not apply.
 
 ---
 
-## Step 2: Work out what is being released
+## Step 2: Prepare and merge the release pull request
 
-Two things are needed: `PACKAGE` and `BUMP` (`patch`, `minor`, or `major`).
-`PACKAGE` names the packages to release, either as a comma-separated list of
-package names or as `all`:
+If a release pull request with the new `## X.Y.Z` changelog sections is already
+merged on `main`, skip directly to Step 3.
 
-- One package: `a2ui-agent-sdk`
-- Several packages: `a2ui-a2a,a2ui-adk`
-- Every package: `all` (`a2ui-core`, `a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`)
-
-The workflow publishes the listed packages in dependency order (`a2ui-core`,
-`a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`), whatever order they are listed in.
-Derive `PACKAGE` and `BUMP` from the changelogs. Never infer them from the
-phrasing of the request.
-
-Fetch first. Versions are derived from tags, so every number below is wrong if
-the checkout is behind:
+Fetch first so local tags and `main` are current:
 
 ```bash
 git fetch "${REMOTE}" main --tags
 ```
 
+Inspect pending changes for each candidate Python package (`a2ui-core`,
+`a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`, listed in dependency order):
+
 ```bash
 for package in a2ui-core a2ui-agent-sdk a2ui-a2a a2ui-adk; do
   echo "== ${package}"
-  python3 .github/scripts/release_version.py notes --package "${package}"
+  python3 .github/scripts/release_notes.py context \
+    --package "${package}" --carry-unreleased
 done
 ```
 
-**Choose the packages.** Release only those with a non-empty `## Unreleased`.
-Empty output means that package has nothing to release, whatever was asked for.
-A plural request such as _"release the Python SDKs"_ does not mean `all`. List
-exactly the packages with pending entries, for example
-`a2ui-agent-sdk,a2ui-a2a`. If only one has pending entries, that one is the
-release. If none does, stop and say so.
+For each package, inspect `current_version`, `diff_stat`, `commits`,
+`internal_dep_notes`, and `carried_unreleased` in the JSON output:
 
-Check the exit status, not just the output. The two failure shapes are
-different answers:
+1. **Choose the packages.** Select only packages with consumer-facing changes
+   since their latest tag (or a dependency constraint update required by an
+   upstream release). A plural request such as _"release the Python SDKs"_ does
+   not mean `all`. If no package has releasable changes, stop and report that.
+2. **Choose each package's version.** Fixes only take a patch bump; new
+   non-breaking features take a minor bump; breaking changes take a minor bump
+   below `1.0.0` and a major bump from `1.0.0` onward. Because each package's
+   target version lives in its own `## X.Y.Z` heading, a single release run can
+   publish packages with different bump levels (for example, a patch for
+   `a2ui-core` and a minor for `a2ui-agent-sdk`).
+3. **Draft the release notes and write the section (interim release-PR step).**
+   Create a branch from `${REMOTE}/main`. For each selected package (in
+   dependency order: `a2ui-core`, `a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`),
+   write the curated consumer-facing bullets into a temporary Markdown file
+   (for example `/tmp/${package}-bullets.md`) grounded in the `context` bundle,
+   then insert the undated `## X.Y.Z` section using `write-section`:
 
-| Result                     | Meaning                                                           | Do                                   |
-| :------------------------- | :---------------------------------------------------------------- | :----------------------------------- |
-| exit 0, output             | Entries pending                                                   | Release this package                 |
-| exit 0, no output          | `## Unreleased` is empty                                          | Skip this package                    |
-| exit 1, `error:` on stderr | Changelog is malformed, usually a missing `## Unreleased` heading | Stop. Report it and do not dispatch. |
+   ```bash
+   python3 .github/scripts/release_notes.py write-section \
+     --package "${package}" \
+     --version "${VERSION}" \
+     --since "${SINCE}" \
+     --until "${UNTIL}" \
+     --bullets-file "/tmp/${package}-bullets.md" \
+     --carry-unreleased
+   ```
 
-> [!NOTE]
-> Dispatching a package whose `## Unreleased` is empty is not dangerous, just wasteful. The
-> plan builds, then preflight rejects the empty package and the run fails
-> several minutes in. The check above costs a second.
+   Use `since` and `until` from the `context` JSON output. `write-section`
+   removes `## Unreleased`, writes the `## ${VERSION}` heading and range
+   comment, and carries any prior `## Unreleased` lines under a review marker.
+   If `<!-- carried from the Unreleased section; review and merge -->` appears,
+   fold those entries into the bullet list and delete the marker comment so
+   `verify-release` reports no warnings. Remove the temporary bullets file when
+   done and format the updated `CHANGELOG.md` files with Prettier.
 
-**Choose the bump.** Read the entries. Fixes only means `patch` and new
-features mean `minor`. A breaking change means `minor` while the package is
-below 1.0, and `major` from 1.0 on. Preview the result with `plan`,
-which returns exactly what the workflow will compute — version, tag and release
-notes for every selected package:
+4. **Update dependency pins if needed.** A minor or major bump to an upstream
+   package may fall outside a dependent's `pyproject.toml` pin:
+   - `a2ui-agent-sdk` pins `a2ui-core` in
+     [a2ui_agent/pyproject.toml](../../../python/a2ui_agent/pyproject.toml).
+   - `a2ui-a2a` and `a2ui-adk` pin `a2ui-agent-sdk` in their `pyproject.toml`.
+   - `a2ui-adk` pins `a2ui-a2a` in its `a2a` extra.
 
-```bash
-python3 .github/scripts/release_version.py plan --package "${PACKAGE}" --bump "${BUMP}"
-```
+   If a proposed version falls outside a dependent's pin, widen the pin in this
+   same release pull request and update `tool.hatch.version.fallback-version` in
+   the upstream package's `pyproject.toml` so tagless checkouts and shallow CI
+   clones (`fetch-depth: 1`) satisfy the new constraint.
 
-> [!IMPORTANT]
-> **One run applies one bump level to every listed package.** The workflow
-> takes a single `bump` input, so `build_plan` raises every version by the same
-> amount. When the packages warrant different levels — say fixes in
-> `a2ui-core` and a feature in `a2ui-agent-sdk` — there is no single right
-> answer. Put the choice to the maintainer:
->
-> - **Take the higher level for every listed package.** One release, one
->   changelog pull request. The cost is an over-bumped version on the quieter
->   packages.
-> - **Run one release per bump level.** Correct versioning, but the changelog
->   pull request from each run must be **merged before starting the next**, or
->   the Step 3 guard will block it. Release in dependency order: `a2ui-core`,
->   `a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`.
+5. **Open and merge the release pull request.** Put the proposed versions and
+   changelog entries to the maintainer before opening the PR. Use a
+   `release(python):` PR title, for example:
 
-> [!IMPORTANT]
-> **A minor or major `a2ui-core` bump may need a pin change first.**
-> `a2ui-agent-sdk` declares a range such as `a2ui-core>=0.3.0,<0.4.0` in
-> [a2ui_agent/pyproject.toml](../../../python/a2ui_agent/pyproject.toml). If
-> the proposed `a2ui-core` version falls outside it, widen the pin in its own
-> pull request and **merge it to `main` before dispatching**. When doing so,
-> also update `tool.hatch.version.fallback-version` in the dependency's
-> `pyproject.toml` (and any co-released packages) so tagless checkouts and
-> shallow CI clones (`fetch-depth: 1`) satisfy the new constraint. The workflow
-> releases `main` as it is and cannot change package files during the run.
-> Step 3 rejects the release until this is done.
->
-> The same applies down the chain: `a2ui-a2a` and `a2ui-adk` pin
-> `a2ui-agent-sdk` in their `pyproject.toml`, and `a2ui-adk` pins `a2ui-a2a`
-> in its `a2a` extra. A new version of a package must fall inside every pin on
-> it.
+   ```bash
+   gh pr create --repo a2ui-project/a2ui --base main \
+     --title "release(python): a2ui-core 0.8.0, a2ui-agent-sdk 0.13.0" \
+     --body "Prepares the changelog sections and dependency pins for the next Python SDK release."
+   ```
+
+   Wait until the release pull request is reviewed, passes CI, and merges to
+   `main`.
 
 > [!IMPORTANT]
 > **A dependent needs its dependencies on PyPI.** Releasing `a2ui-a2a` or
 > `a2ui-adk` on its own requires the released `a2ui-agent-sdk` (and, for
 > `a2ui-adk`, `a2ui-a2a`) to satisfy its pins already. If it does not, release
-> the dependency first, or list it in the same run. Step 3 reports
-> this as "has not been released yet" or "requires ..., but the latest release
-> ... is ...".
+> the dependency first, or list it in the same run. Step 3 reports this as
+> "has not been released yet" or "requires ..., but the latest release ... is
+> ...".
 >
 > **First release of a brand-new package.** A package with no tag yet starts
-> from `0.0.0`, so use a `minor` bump to release `0.1.0`. Before its first
-> release, the package name must be added to the OSS Exit Gate allowlist for
-> `a2ui/pypi` and registered as a **Pending Publisher** on
+> from `0.0.0`, so its first release PR adds `## 0.1.0` (matching a `minor`
+> bump). Before its first release, add the package name to the OSS Exit Gate
+> allowlist for `a2ui/pypi` and register it as a **Pending Publisher** on
 > `https://pypi.org/manage/account/publishing/` under the **Google** tab with
 > email `a2ui-py@oss-exit-gate-prod.iam.gserviceaccount.com` and an empty
 > subject (see `go/a2ui-release#pypi`). PyPI indexes Google Cloud Pending
 > Publishers uniquely by `(email, sub)`, so **only one Pending Publisher can be
 > registered at a time**. Do not release two brand-new packages in the same
-> manifest: register and publish them one at a time so the first upload
-> promotes its Pending Publisher to a project-scoped Trusted Publisher before
-> registering the second.
-
-Put the proposal to the maintainer with `ask_question`, showing the pending
-entries and the resulting versions, and let them correct it.
+> manifest: register and publish them one at a time so the first upload promotes
+> its Pending Publisher to a project-scoped Trusted Publisher before registering
+> the second.
 
 ---
 
 ## Step 3: Preflight locally
 
-These checks cost seconds and catch the failures that are expensive to hit
-mid-run. Run all of them before dispatching anything.
-
-**1. The environment and the checkout.** `check` runs these for you (see
-Step 1: Check environment prerequisites); this is what it looks for and why:
-
-- **No outstanding changelog branch** from a previous release on `${REMOTE}`.
-  Until the last release's changelog lands, its entries are still under
-  `## Unreleased`, and this release would repeat them. It checks the branch,
-  not the pull request, because the release stops at the branch and there may
-  be no pull request yet. The repository deletes branches on merge, so no
-  branch means the last changelog landed. If one is found, get that change
-  merged (open the pull request if nobody has), then start over from Step 2,
-  because the pending entries will have changed.
-- **The released packages match `${REMOTE}/main`.** The workflow builds from
-  `main`, so `python/a2ui_core`, `python/a2ui_agent`, `python/a2ui_a2a` and
-  `python/a2ui_adk` must be identical to it.
-  Uncommitted edits, or a local commit that is not merged yet (a widened pin,
-  say), would make the local preview describe a release that is not the one
-  that will go out. Other paths in the checkout do not matter.
-
-If it reports any of these, or any of the Environment Prerequisites, stop and
-say what was found.
-
-**2. The repository's own preflight passes.** The package checks (changelog,
-tag, and pin) are the ones the workflow runs, so a failure in them here is a
-failure there:
+Sync your checkout to `${REMOTE}/main` after the release pull request merges:
 
 ```bash
-# Check using bump level (comma-separated package names, or 'all'):
+git checkout main
+git pull "${REMOTE}" main --tags
+```
+
+Set `PACKAGE` to the comma-separated list of packages being released (for
+example `a2ui-core,a2ui-agent-sdk`, or `all`). The workflow publishes them in
+dependency order (`a2ui-core`, `a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`),
+whatever order they are listed in.
+
+Preview the plan computed from the merged `## X.Y.Z` headings:
+
+```bash
+python3 .github/scripts/release_version.py plan --package "${PACKAGE}"
+```
+
+If every package in `${PACKAGE}` uses the same bump level (`patch`, `minor`, or
+`major`), you can also pass `--bump "${BUMP}"` as an optional cross-check; `plan`
+fails if any package's heading disagrees with that bump.
+
+Run the preflight checks locally. They check both the local environment (git
+identity, `gh` access, and sync between `python/` packages and
+`${REMOTE}/main`) and the same package checks the workflow runs:
+
+```bash
+# Check heading-derived versions (comma-separated package names, or 'all'):
+python3 .github/scripts/release_version.py check --package "${PACKAGE}"
+
+# Optional: cross-check a uniform bump level across all selected packages:
 python3 .github/scripts/release_version.py check --package "${PACKAGE}" --bump "${BUMP}"
 
 # Or check a specific version directly (single package only):
 python3 .github/scripts/release_version.py check --package "${PACKAGE}" --version "${VERSION}"
 ```
 
-It rejects an empty `## Unreleased`, a version that already has a tag, a version
-outside the range that another package pins it to, and a dependency on another
-package of this repository that no released version (or no version in the same
-run) satisfies. With several packages and `--bump`, it evaluates every listed
-package and their cross-dependency pins in a single step.
+You can also run the changelog verifier directly for each package:
 
-If preflight reports a pin problem, stop: see the pin notes in Step 2.
+```bash
+python3 .github/scripts/release_notes.py verify-release \
+  --package "${package}" --version "${VERSION}"
+```
+
+Preflight rejects a missing or empty `## X.Y.Z` section, a leftover
+`## Unreleased` heading, a `--bump` mismatch, a version that already has a tag,
+a version outside a dependent's pin, and an unreleased dependency that is not in
+the same run. If any check fails, stop and fix it in a pull request to `main`
+before dispatching.
 
 ---
 
@@ -264,8 +259,12 @@ removes them again, and pushes nothing.
 
 ```bash
 gh workflow run release-pypi.yml --repo a2ui-project/a2ui --ref main \
-  -f package="${PACKAGE}" -f bump="${BUMP}" -f dry_run=true
+  -f package="${PACKAGE}" -f dry_run=true
 ```
+
+To cross-check a uniform bump level across all selected packages, add
+`-f bump="${BUMP}"`. Leave `bump` omitted when releasing packages with
+different bump levels.
 
 Wait a few seconds, then find the run and watch it:
 
@@ -281,18 +280,18 @@ gh run watch "${RUN_ID}" --repo a2ui-project/a2ui --exit-status
 If it fails, read the failing step's log and consult Troubleshooting below
 before retrying.
 
-When it passes, read back the plan the run actually computed. The dry run does
-not upload the plan artifact, and step summaries are not available over the API,
-but the plan step prints the JSON into the log:
+When it passes, read back the plan the run computed. The dry run does not upload
+the plan artifact, and step summaries are not available over the API, but the
+plan step prints the JSON into the log:
 
 ```bash
 gh run view "${RUN_ID}" --repo a2ui-project/a2ui --log \
   | grep -A 20 'Build the release plan'
 ```
 
-Compare it against the local `plan` output from Step 2. They are computed the
-same way and should agree. If they differ, a tag landed in between — stop and
-work out why before going any further.
+Compare it against the local `plan` output from Step 3. They are computed the
+same way and should agree. If they differ, a commit or tag landed in between;
+stop and investigate before going further.
 
 ---
 
@@ -300,51 +299,48 @@ work out why before going any further.
 
 **Stop here.** Show the maintainer:
 
-- the exact versions and tags from the dry run's plan,
-- the changelog entries that will become the release notes,
-- that the dry run passed.
+1. The exact versions and tags from the dry run's plan.
+2. The changelog entries that will become the GitHub release notes.
+3. That the dry run passed.
 
-Quote the version numbers in full, for example `a2ui-agent-sdk 0.7.0`. Do not
-describe the release only as "a minor bump" — the bump level is the input, the
-version is the irreversible consequence, and it is the version the maintainer
-needs to approve.
+Quote the version numbers in full, for example `a2ui-agent-sdk 0.13.0`. Do not
+describe the release only as "a minor bump": the version is the irreversible
+consequence, and it is the version the maintainer needs to approve.
 
-Then ask for explicit confirmation to publish. Proceed only on a clear yes.
+Ask for explicit confirmation to publish, and proceed only on a clear yes.
 
 ---
 
 ## Step 6: Publish
 
 ```bash
-AUTHOR_NAME=$(git config user.name)
-AUTHOR_EMAIL=$(git config user.email)
 gh workflow run release-pypi.yml --repo a2ui-project/a2ui --ref main \
-  -f package="${PACKAGE}" -f bump="${BUMP}" -f dry_run=false \
-  -f author_name="${AUTHOR_NAME}" -f author_email="${AUTHOR_EMAIL}"
+  -f package="${PACKAGE}" -f dry_run=false
 ```
 
-Watch it as in Step 4. The run pushes the tags, stages the artifacts, uploads
-the manifest that triggers the Exit Gate, and creates the GitHub releases.
+Add `-f bump="${BUMP}"` only if you want the optional uniform bump cross-check.
 
-Four jobs follow:
+Watch it as in Step 4. The run verifies the merged changelogs, pushes the tags,
+stages the artifacts, uploads the manifest that triggers the Exit Gate, and
+creates the GitHub releases.
 
-| Job         | What it does                               | If it fails                                                                                                                                      |
-| :---------- | :----------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `build`     | Runs tests and builds distributions        | Test failure or malformed distribution. See Troubleshooting.                                                                                     |
-| `release`   | Stages, tags, and triggers publishing      | Real failure. See Troubleshooting.                                                                                                               |
-| `confirm`   | Polls PyPI, then links the GitHub releases | A timeout is not a failure. The hourly [Confirm PyPI publication](../../../.github/workflows/release-verify-pypi.yml) workflow finishes the job. |
-| `changelog` | Pushes the changelog branch                | Publishing already succeeded. Cut the changelog by hand and open the PR yourself.                                                                |
+Three jobs run:
+
+| Job       | What it does                                | If it fails                                                                                                                                      |
+| :-------- | :------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `build`   | Verifies changelogs, tests, builds dists    | Preflight, test, or distribution failure. See Troubleshooting.                                                                                   |
+| `release` | Verifies changelogs, stages, tags, triggers | Real failure. See Troubleshooting.                                                                                                               |
+| `confirm` | Polls PyPI, then links the GitHub releases  | A timeout is not a failure. The hourly [Confirm PyPI publication](../../../.github/workflows/release-verify-pypi.yml) workflow finishes the job. |
 
 > [!IMPORTANT]
 > **The run stays active for several minutes after `release` goes green, and
 > that is normal.** Triggering the Exit Gate is not publishing. The Exit Gate
-> works asynchronously and reports only by email, so the `confirm` job sits and
-> polls PyPI every 30 seconds for up to 20 minutes waiting for the version to
-> appear.
+> works asynchronously and reports only by email, so the `confirm` job polls
+> PyPI every 30 seconds for up to 20 minutes waiting for the version to appear.
 >
-> `gh run watch` blocks until all three jobs finish, so it is the wait. Let it
-> run. Do not poll PyPI in a loop alongside it, and do not report the release as
-> finished — or as failed — while `confirm` is still in progress.
+> `gh run watch` blocks until all three jobs finish, so let it run. Do not poll
+> PyPI in a loop alongside it, and do not report the release as finished or
+> failed while `confirm` is still in progress.
 
 ---
 
@@ -352,80 +348,78 @@ Four jobs follow:
 
 A release is not done when the workflow goes green.
 
-1. **Confirm the version is live.** The waiting has already happened on the
-   runner, so read the `confirm` job's outcome rather than starting a fresh
-   wait:
-
-   - **`confirm` succeeded** — the version is on PyPI and the GitHub releases
+1. **Confirm the version is live.** The waiting happened on the runner, so read
+   the `confirm` job's outcome rather than starting a fresh wait:
+   - **`confirm` succeeded**: the version is on PyPI and the GitHub releases
      have been updated with links. Verify once and move on:
 
      ```bash
      curl -s -o /dev/null -w '%{http_code}\n' "https://pypi.org/pypi/${PYPI_NAME}/${VERSION}/json"
      ```
 
-     `200` confirms it. A `404` here, after `confirm` reported success, is a CDN
-     lag of a minute or two — wait briefly and check again.
+     `200` confirms it. A `404` right after `confirm` reported success is a
+     short CDN lag; wait briefly and check again.
 
-   - **`confirm` timed out** — publishing took longer than 20 minutes. **This is
+   - **`confirm` timed out**: publishing took longer than 20 minutes. **This is
      not a failed release.** The artifacts are staged and the Exit Gate still
      has them. Do not re-run the release, and do not try to publish the version
-     again: that would burn a version number. Tell the maintainer it is
-     outstanding, and leave it to the hourly
+     again, because that would burn a version number. Tell the maintainer it is
+     outstanding and leave it to the hourly
      [Confirm PyPI publication](../../../.github/workflows/release-verify-pypi.yml)
      workflow, which finds the release by its pending marker and links it once
      PyPI catches up. The Exit Gate also emails
      `a2ui-core-working-group@google.com` with the outcome either way.
 
-   - **`confirm` failed for another reason** — read the log. The publish itself
+   - **`confirm` failed for another reason**: read the log. The publish itself
      may still have succeeded, so check PyPI before concluding anything.
 
-2. **Open the changelog pull request and get it merged.** The release pushed the
-   branch but deliberately did not open the pull request — see "What runs
-   where". Open it yourself:
-
-   ```bash
-   BRANCH=$(git ls-remote --heads "${REMOTE}" 'release/changelog-*' \
-     | sed 's#.*refs/heads/##')
-   gh pr create --repo a2ui-project/a2ui --base main --head "$BRANCH" \
-     --title "chore(release): changelog for ${RELEASED}" \
-     --body "Moves the \`## Unreleased\` entries under the released versions."
-   ```
-
-   Check the diff touches only `CHANGELOG.md` files, then ask the maintainer to
-   review it. Do not leave it open: Step 3 blocks the next release until the
-   branch is gone.
-
-3. **Report** the published versions, the GitHub release links, and the
-   changelog pull request link.
+2. **Report** the published versions and GitHub release links (the changelog
+   pull request already merged in Step 2).
 
 ---
 
 ## Troubleshooting
 
-**`could not find any workflows named release-pypi.yml`** — the workflow is only
+**`could not find any workflows named release-pypi.yml`**: the workflow is only
 dispatchable once it is on `main`. Check it has merged.
 
-**HTTP 403 from Artifact Registry** — the Exit Gate allowlists
-`a2ui-project/a2ui` only. This is the expected result on a fork, and not a bug.
-On the real repository it means the builder identity no longer matches; see
+**`no '## X.Y.Z' heading newer than ...`**: the release pull request has not
+merged to `main` yet (or the local checkout is behind `${REMOTE}/main`). Merge
+the `release(python):` PR first and sync `main`.
+
+**`does not match --bump ...`**: the optional `--bump` input disagrees with the
+merged `## X.Y.Z` heading in `CHANGELOG.md`. Omit `bump` (or fix the heading in
+a new PR if the version number itself is wrong).
+
+**HTTP 403 from Artifact Registry**: the Exit Gate allowlists `a2ui-project/a2ui`
+only. This is the expected result on a fork, and not a bug. On the real
+repository it means the builder identity no longer matches; see
 `go/oss-exit-gate-builders`.
 
-**`Permission denied` or a failed OIDC exchange** — the Exit Gate matches the
+**`Permission denied` or a failed OIDC exchange**: the Exit Gate matches the
 workflow path and branch exactly:
 
-```
+```text
 github_workflow:a2ui-project/a2ui/.github/workflows/release-pypi.yml@refs/heads/main
 ```
 
 Renaming or moving the workflow file breaks releases until the internal config
 is updated. It also cannot be triggered from a branch or a tag, only `main`.
 
-**`... is already on PyPI`** — the version was published previously. It cannot be
+**`... is already on PyPI`**: the version was published previously. It cannot be
 republished. Work out why the tag series and PyPI disagree before retrying.
 
-**`One or more packages are not in the project's allowlist` or `400 Non-user identities cannot create new projects` in Exit Gate logs**: a brand-new package name must be added to the OSS Exit Gate allowlist and registered as a Pending Publisher on `https://pypi.org/manage/account/publishing/` before its first release. Because PyPI allows only one Pending Publisher at a time for `a2ui-py@oss-exit-gate-prod.iam.gserviceaccount.com`, publish brand-new packages one at a time. See [docs/contributing/release/release.md](../../../docs/contributing/release/release.md#releasing-a-new-package-for-the-first-time) and `go/a2ui-release#pypi`.
+**`One or more packages are not in the project's allowlist` or `400 Non-user identities cannot create new projects` in Exit Gate logs**:
+a brand-new package name must be added to the OSS Exit Gate allowlist and
+registered as a Pending Publisher on
+`https://pypi.org/manage/account/publishing/` before its first release. Because
+PyPI allows only one Pending Publisher at a time for
+`a2ui-py@oss-exit-gate-prod.iam.gserviceaccount.com`, publish brand-new packages
+one at a time. See
+[docs/contributing/release/release.md](../../../docs/contributing/release/release.md#releasing-a-new-package-for-the-first-time)
+and `go/a2ui-release#pypi`.
 
-**A dry run or failed staging left artifacts behind** — the cleanup step runs
+**A dry run or failed staging left artifacts behind**: the cleanup step runs
 even on partial failure, but if it was itself skipped, remove the staged version
 by hand:
 
@@ -438,11 +432,13 @@ gcloud artifacts versions delete "${VERSION}" --package="${PYPI_NAME}" \
 
 ## Rules
 
-- Never edit a version by hand. Versions come from git tags via `hatch-vcs`, and
-  the workflow verifies the built artifacts against the version it planned.
-- Never push tags or run the release scripts locally to publish. The scripts
-  under `.github/scripts/` are safe to run read-only for `notes`, `next`,
-  `current`, `tag`, and `check`. Everything else belongs to the workflow.
+- Never hand-edit a version in package source code. Versions come from git tags
+  via `hatch-vcs`, and the workflow verifies the built artifacts against the
+  version it planned from the merged `CHANGELOG.md`.
+- Never push tags or run build/upload commands locally to publish. The scripts
+  under `.github/scripts/` are for preparing the release PR (`context`,
+  `write-section`) and local read-only previews (`current`, `next`, `tag`,
+  `plan`, `check`, `verify-release`). Everything else belongs to the workflow.
 - Never dispatch `dry_run: false` without the Step 5 confirmation.
 - If the maintainer asks to skip the dry run, push back once: it is the only
   rehearsal before an irreversible publish. Defer if they insist.
