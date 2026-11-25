@@ -28,9 +28,9 @@ from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.inference_formats import to_message_models
 from a2ui.inference_formats.experimental.decision import (
     Calibration,
+    CatalogDecisionGraph,
     DecisionBackendError,
     DecisionBatch,
-    DecisionDistribution,
     DecisionQuestion,
     DecisionWireFormat,
     ExpressSurfaceSpec,
@@ -237,3 +237,178 @@ def test_kernel_entry_points_emit_experimental_warning(
     assert any(
         "[EXPERIMENTAL] create_decision_backend" in str(w.message) for w in caught
     )
+
+
+def test_create_decision_backend_does_not_cross_send_adc_or_vendor_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("JEV_API_KEY", "jev-vendor-secret")
+    monkeypatch.delenv("A2UI_DECISION_URL", raising=False)
+    monkeypatch.delenv("A2UI_DECISION_AUTH", raising=False)
+    monkeypatch.delenv("A2UI_DECISION_TOKEN", raising=False)
+
+    # auth="adc" must not silently select the hosted TypeSafe URL.
+    with pytest.raises(ValueError, match="A2UI_DECISION_URL"):
+        create_decision_backend("jev", auth="adc")
+
+    # Custom endpoint URL must not inherit the vendor key.
+    custom = create_decision_backend(
+        "jev", endpoint_url="https://internal.example.com/v1/systemone"
+    )
+    assert isinstance(custom, JevHttpBackend)
+    assert custom._auth is None
+
+
+@pytest.mark.asyncio
+async def test_step_zero_logprob_keeps_max_and_raises_on_missing_logprobs() -> None:
+    batch = DecisionBatch(
+        state="Pick one",
+        questions=(
+            DecisionQuestion(
+                id="q1",
+                kind=QuestionKind.CHOICE,
+                prompt="Choose",
+                options=("alpha", "beta"),
+            ),
+        ),
+    )
+
+    def _max_handler(request: httpx.Request) -> httpx.Response:
+        del request
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{
+                    "logprobs": {
+                        "top_logprobs": [{" A": -0.1, " B": -2.5, "B": -3.0, "A": -3.5}]
+                    }
+                }]
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_max_handler)) as client:
+        backend = StepZeroLogprobBackend(
+            "https://step0.example.com/v1/completions",
+            model="test-model",
+            client=client,
+        )
+        (ans,) = await backend.answer(batch)
+        assert ans.top()[0] == "alpha"
+        assert ans.distribution.probabilities["alpha"] > 0.85
+
+    def _null_logprobs_handler(request: httpx.Request) -> httpx.Response:
+        del request
+        return httpx.Response(200, json={"choices": [{"logprobs": None}]})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(_null_logprobs_handler)
+    ) as client:
+        backend = StepZeroLogprobBackend(
+            "https://step0.example.com/v1/completions",
+            model="test-model",
+            client=client,
+        )
+        with pytest.raises(DecisionBackendError, match="logprobs"):
+            await backend.answer(batch)
+
+
+@pytest.mark.asyncio
+async def test_jev_backend_raises_on_omitted_answer_entries() -> None:
+    batch = DecisionBatch(
+        state="Service degraded",
+        questions=(
+            DecisionQuestion(
+                id="gate:alert", kind=QuestionKind.BOOLEAN, prompt="Alert?"
+            ),
+        ),
+    )
+    for wire_fmt, body in (
+        (DecisionWireFormat.SYSTEMONE, {"answers": {}}),
+        (DecisionWireFormat.JEV, {"answers": []}),
+        (DecisionWireFormat.GEMINI_DECISIONS, {"error": "overloaded"}),
+    ):
+
+        def _handler(
+            request: httpx.Request, payload: dict[str, object] = body
+        ) -> httpx.Response:
+            del request
+            return httpx.Response(200, json=payload)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_handler)) as client:
+            backend = JevHttpBackend(
+                "https://jev.example.com/v1/systemone",
+                wire_format=wire_fmt,
+                client=client,
+            )
+            with pytest.raises(DecisionBackendError, match="omitted answer"):
+                await backend.answer(batch)
+
+
+def test_semantic_types_avoids_sql_backtracking_and_prose_false_positives() -> None:
+    import time
+
+    from a2ui.inference_formats.experimental.decision import SemanticType
+
+    start = time.perf_counter()
+    ptrs = inspect_pointers({
+        "bio": "select" + (" " * 2000) + "x",
+        "message": "Let me know when you arrive",
+        "title": "From Paris with Love",
+        "postalCode": "94103",
+    })
+    elapsed = time.perf_counter() - start
+    assert elapsed < 0.5
+    by_path = {p.path: p for p in ptrs}
+    assert by_path["/bio"].semantic_type is not SemanticType.CODE
+    assert by_path["/message"].semantic_type is not SemanticType.CODE
+    assert by_path["/title"].semantic_type is not SemanticType.CODE
+    assert by_path["/postalCode"].semantic_type is not SemanticType.CODE
+
+
+def test_payload_inspector_redaction_precision_nesting_arrays_and_group_labels() -> (
+    None
+):
+    ptrs = inspect_pointers({
+        "businessName": "Acme Corp",
+        "tokenCount": 512,
+        "passwordHint": "Pet name",
+        "secretary": "Dana",
+        "accessToken": "tok_secret_1",
+        "apiKeys": {"stripe": "sk_live_1"},
+        "secrets": {"github": "ghp_x"},
+        "authorization": "Bearer abc",
+        "privateKey": "-----BEGIN PRIVATE KEY-----",
+        "users": [{"name": "Alice", "password": "pw", "sessionId": "sid_1"}],
+        "accounts": [{"apiKey": "sk_live_SECRET", "items": [{"x": 1}]}],
+    })
+    paths = {p.path for p in ptrs}
+    assert "/businessName" in paths
+    assert "/tokenCount" in paths
+    assert "/passwordHint" in paths
+    assert "/secretary" in paths
+    assert "/accessToken" not in paths
+    assert "/apiKeys/stripe" not in paths
+    assert "/secrets/github" not in paths
+    assert "/authorization" not in paths
+    assert "/privateKey" not in paths
+
+    by_path = {p.path: p for p in ptrs}
+    assert "password" not in by_path["/users"].element_keys
+    assert "sessionId" not in by_path["/users"].element_keys
+    assert "name" in by_path["/users"].element_keys
+    assert by_path["/accounts/0/items"].label != "sk_live_SECRET"
+    assert by_path["/accounts/0/items"].hints.get("groupLabel") != "sk_live_SECRET"
+
+
+def test_catalog_decision_graph_returns_none_for_ambiguous_bare_name() -> None:
+    from a2ui.core import Catalog
+    from a2ui.core.basic_catalog import BasicCatalog
+
+    shared_comp = BasicCatalog("1.0").components["Text"]
+    comp_name = shared_comp.name
+    cat_a = Catalog("https://a.example/v1", "1.0", components=[shared_comp])
+    cat_b = Catalog("https://b.example/v1", "1.0", components=[shared_comp])
+    graph = CatalogDecisionGraph([cat_a, cat_b])
+    assert graph.get_component(comp_name) is None
+    assert graph.get_component(("https://a.example/v1", comp_name)) is not None
+    assert graph.get_component(("https://b.example/v1", comp_name)) is not None

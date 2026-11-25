@@ -838,6 +838,14 @@ def macro(
     Can be used bare (@macro), with an explicit name (@macro("SalaryCard")),
     or with keyword arguments (@macro(name="SalaryCard", description="...")).
 
+    Args:
+        name: Optional explicit macro name or the decorated callable when used bare.
+        description: Optional macro description overriding the callable docstring.
+        allowed_parents: Component names this macro may be placed under; emitted
+            as `allowedParents` in the generated macro schema when non-empty.
+        allowed_children: Component names this macro may contain; emitted as
+            `allowedChildren` in the generated macro schema when non-empty.
+
     Example:
         @macro
         def UserProfile(name: str, role: str) -> Card:

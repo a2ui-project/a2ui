@@ -23,7 +23,12 @@ from typing import Any, Literal, cast
 from a2ui.utils._experimental import experimental
 
 from .models import SemanticType
-from .semantic_types import classify_array_field, classify_scalar, humanize_key
+from .semantic_types import (
+    _split_key_tokens,
+    classify_array_field,
+    classify_scalar,
+    humanize_key,
+)
 
 PointerValueType = Literal["string", "number", "boolean", "array", "object"]
 
@@ -462,7 +467,11 @@ def _is_group_text_scalar(val: Any) -> bool:
 
 def _pick_group_label_key(elem: Mapping[str, Any], inner_key: str) -> str | None:
     """Chooses the best scalar label key from one group element mapping."""
-    lower_map = {str(k).lower(): str(k) for k in elem if str(k) != inner_key}
+    lower_map = {
+        str(k).lower(): str(k)
+        for k in elem
+        if str(k) != inner_key and not _is_secret_key_name(str(k))
+    }
     for pref in _GROUP_LABEL_PRIORITY:
         orig = lower_map.get(pref)
         if orig is not None and _is_group_text_scalar(elem.get(orig)):
@@ -470,7 +479,12 @@ def _pick_group_label_key(elem: Mapping[str, Any], inner_key: str) -> str | None
     for key, val in elem.items():
         skey = str(key)
         low = skey.lower()
-        if skey != inner_key and low != "id" and not low.endswith("id"):
+        if (
+            skey != inner_key
+            and not _is_secret_key_name(skey)
+            and low != "id"
+            and not low.endswith("id")
+        ):
             if _is_group_text_scalar(val):
                 return skey
     return None
@@ -482,8 +496,11 @@ def _pick_group_subtitle_key(
     """Chooses an optional short subtitle/description key from a group element."""
     for key, val in elem.items():
         skey = str(key)
-        if skey not in (inner_key, label_key) and (
-            skey.lower() in _GROUP_SUBTITLE_KEYS and _is_group_text_scalar(val)
+        if (
+            skey not in (inner_key, label_key)
+            and not _is_secret_key_name(skey)
+            and skey.lower() in _GROUP_SUBTITLE_KEYS
+            and _is_group_text_scalar(val)
         ):
             return skey
     return None
@@ -647,22 +664,77 @@ def inspect_payload_pointers(
     return results
 
 
+_SECRET_EXACT_TOKENS = frozenset({
+    "ssn",
+    "iban",
+    "secret",
+    "secrets",
+    "authorization",
+    "cookie",
+    "cookies",
+    "credential",
+    "credentials",
+    "passwd",
+    "passphrase",
+})
+_SECRET_SUFFIX_TOKENS = frozenset({
+    "token",
+    "tokens",
+    "password",
+    "passwords",
+    "secret",
+    "secrets",
+})
+_SECRET_TOKEN_PAIRS = frozenset({
+    ("api", "key"),
+    ("api", "keys"),
+    ("private", "key"),
+    ("private", "keys"),
+    ("access", "key"),
+    ("access", "keys"),
+    ("secret", "key"),
+    ("secret", "keys"),
+    ("session", "id"),
+    ("card", "number"),
+    ("credit", "card"),
+    ("auth", "header"),
+})
 _SECRET_FACT_AVOID_KEYS = ("ssn", "api_key", "token", "iban", "password", "secret")
 
 
+def _is_secret_key_name(key: str) -> bool:
+    """Returns whether `key` names a credential or sensitive identifier using whole-token matching."""
+    tokens = _split_key_tokens(key)
+    if not tokens:
+        return False
+    if any(tok in _SECRET_EXACT_TOKENS for tok in tokens):
+        return True
+    if tokens[-1] in _SECRET_SUFFIX_TOKENS:
+        return True
+    for idx in range(len(tokens) - 1):
+        if (tokens[idx], tokens[idx + 1]) in _SECRET_TOKEN_PAIRS:
+            return True
+    return False
+
+
+def _path_has_secret_segment(path: str) -> bool:
+    """Returns whether any segment in RFC 6901 `path` names a secret key."""
+    if not path or path == "/":
+        return False
+    for raw_seg in path.lstrip("/").split("/"):
+        if _is_secret_key_name(_unescape_pointer_segment(raw_seg)):
+            return True
+    return False
+
+
 def _is_avoided_key(ptr: PointerSummary, avoid_keys: Sequence[str]) -> bool:
-    """Returns whether `ptr.key` or `ptr.hints['keyHint']` matches `avoid_keys`."""
+    """Returns whether `ptr.key`, `ptr.path`, or `ptr.hints['keyHint']` matches a secret."""
     if not avoid_keys:
         return False
-    low = ptr.key.lower()
-    compact = low.replace("_", "").replace("-", "")
+    if _is_secret_key_name(ptr.key) or _path_has_secret_segment(ptr.path):
+        return True
     hint = str(ptr.hints.get("keyHint", "")).lower()
-    return any(
-        ak.lower() in low
-        or ak.lower().replace("_", "") in compact
-        or ak.lower() == hint
-        for ak in avoid_keys
-    )
+    return bool(hint and _is_secret_key_name(hint))
 
 
 def is_secret_pointer(ptr: PointerSummary) -> bool:
@@ -727,11 +799,42 @@ def _without_excluded(
     )
 
 
+def _filter_array_secret_keys(ptr: PointerSummary) -> PointerSummary:
+    """Filters secret keys out of an array pointer's element keys and samples."""
+    if not ptr.element_keys and not ptr.sample_pointers:
+        return ptr
+    kept_keys = tuple(k for k in ptr.element_keys if not _is_secret_key_name(k))
+    kept_samples = tuple(
+        sp for sp in ptr.sample_pointers if not _path_has_secret_segment(sp)
+    )
+    if len(kept_keys) == len(ptr.element_keys) and len(kept_samples) == len(
+        ptr.sample_pointers
+    ):
+        return ptr
+    kept_key_set = set(kept_keys)
+    return replace(
+        ptr,
+        element_keys=kept_keys,
+        sample_pointers=kept_samples,
+        sample_type_by_key={
+            k: v for k, v in ptr.sample_type_by_key.items() if k in kept_key_set
+        },
+        element_semantic_types={
+            k: v for k, v in ptr.element_semantic_types.items() if k in kept_key_set
+        },
+    )
+
+
 def _without_non_mutable_secrets(
     pointers: Sequence[PointerSummary],
 ) -> tuple[PointerSummary, ...]:
-    """Strips secret pointers unless the caller explicitly marked them mutable."""
-    return tuple(p for p in pointers if p.mutable_hint or not is_secret_pointer(p))
+    """Strips secret pointers and secret array element keys unless marked mutable."""
+    cleaned: list[PointerSummary] = []
+    for p in pointers:
+        if not p.mutable_hint and is_secret_pointer(p):
+            continue
+        cleaned.append(p if p.mutable_hint else _filter_array_secret_keys(p))
+    return tuple(cleaned)
 
 
 def _with_labels(

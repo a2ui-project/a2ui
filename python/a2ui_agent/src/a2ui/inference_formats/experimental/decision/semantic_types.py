@@ -103,11 +103,30 @@ _MARKDOWN_SYNTAX_RE = re.compile(
     re.MULTILINE,
 )
 _CODE_SYNTAX_RE = re.compile(
-    r"(?:^```|^(?:SELECT|INSERT|UPDATE|DELETE)\s+.+\s+FROM\b|"
-    r"^(?:def|class|function|import|from|const|let|var)\s+\w+|"
+    r"(?:^```|"
+    r"^(?:def|function)\s+\w+\(|"
+    r"^class\s+\w+[\s:(]|"
+    r"^(?:import|from)\s+[\w.]+\s+(?:import|as)\b|"
+    r"^(?:const|let|var)\s+\w+\s*=|"
     r"\A\s*\{[^}]*\"[^\"\n]{1,128}\"\s*:[\s\S]{0,4096}\}\s*\Z)",
-    re.IGNORECASE | re.MULTILINE,
+    re.MULTILINE,
 )
+_SQL_PREFIXES = ("SELECT ", "INSERT ", "UPDATE ", "DELETE ")
+
+
+def _looks_like_sql(text: str) -> bool:
+    """Linear-time SQL statement heuristic without regex backtracking."""
+    for raw_line in text.splitlines():
+        upper = raw_line.strip().upper()
+        if any(upper.startswith(prefix) for prefix in _SQL_PREFIXES):
+            if (
+                " FROM " in upper
+                or (upper.startswith("INSERT ") and " INTO " in upper)
+                or (upper.startswith("UPDATE ") and " SET " in upper)
+            ):
+                return True
+    return False
+
 
 _IMAGE_EXTENSIONS = frozenset({
     ".png",
@@ -472,7 +491,6 @@ _ENUM_KEY_HINTS = frozenset({
 })
 
 _CODE_KEY_HINTS = frozenset({
-    "code",
     "code_snippet",
     "script",
     "sql_query",
@@ -991,7 +1009,7 @@ def _detect_prose_or_code(
 ) -> tuple[SemanticType, dict[str, Any]] | None:
     """Detects `code`, `markdown`, or `long_text` from text content and key hints."""
     code_hint = _match_key_hint(tokens, _CODE_KEY_HINTS)
-    if code_hint is not None or _CODE_SYNTAX_RE.search(text):
+    if code_hint is not None or _CODE_SYNTAX_RE.search(text) or _looks_like_sql(text):
         return SemanticType.CODE, _hint_dict(code_hint)
 
     md_hint = _match_key_hint(tokens, _MARKDOWN_KEY_HINTS)

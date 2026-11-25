@@ -267,7 +267,11 @@ def _match_step_zero_logprobs(
 ) -> dict[str, float]:
     """Maps single-character label (`A`-`J`) or candidate token logprobs to option ids."""
     matched: dict[str, float] = {}
-    norm_logprobs = {k.strip().lower(): v for k, v in top_logprobs.items()}
+    norm_logprobs: dict[str, float] = {}
+    for k, v in top_logprobs.items():
+        nk = k.strip().lower()
+        if nk not in norm_logprobs or v > norm_logprobs[nk]:
+            norm_logprobs[nk] = v
     for idx, cand in enumerate(candidates):
         label = _STEP_ZERO_LABELS[idx]
         cand_clean = cand.strip()
@@ -342,7 +346,8 @@ def _record_token_logprob(result: dict[str, float], token: Any, logprob: Any) ->
     if not math.isfinite(lp):
         return
     token_str = str(token)
-    result[token_str] = lp
+    if token_str not in result or lp > result[token_str]:
+        result[token_str] = lp
     stripped = token_str.strip()
     if stripped and (stripped not in result or lp > result[stripped]):
         result[stripped] = lp
@@ -366,17 +371,17 @@ def _extract_chat_logprobs(logprobs_obj: Mapping[str, Any]) -> dict[str, float] 
     return result
 
 
-def _extract_top_logprobs(data: Mapping[str, Any]) -> dict[str, float]:
+def _extract_top_logprobs(data: Mapping[str, Any]) -> dict[str, float] | None:
     """Extracts token-to-logprob mappings from an OpenAI-compatible response."""
     choices = data.get("choices")
     if not isinstance(choices, list) or not choices:
-        return {}
+        return None
     first_choice = choices[0]
     if not isinstance(first_choice, Mapping):
-        return {}
+        return None
     logprobs_obj = first_choice.get("logprobs")
     if not isinstance(logprobs_obj, Mapping):
-        return {}
+        return None
 
     chat_res = _extract_chat_logprobs(logprobs_obj)
     if chat_res is not None:
@@ -384,10 +389,10 @@ def _extract_top_logprobs(data: Mapping[str, Any]) -> dict[str, float]:
 
     top_list = logprobs_obj.get("top_logprobs")
     if not isinstance(top_list, list) or not top_list:
-        return {}
+        return None
     first_step = top_list[0]
     if not isinstance(first_step, Mapping):
-        return {}
+        return None
 
     result: dict[str, float] = {}
     for token, logprob in first_step.items():
@@ -585,9 +590,7 @@ class DecisionBackend(Protocol):
     async def aclose_current_loop(self) -> None:
         """Releases resources bound to the running event loop only.
 
-        `DecisionSynthesizer.synthesize_sync` calls this before its temporary
-        loop closes; backends with no loop-scoped state implement it as a
-        no-op.
+        Backends with no loop-scoped state implement this as a no-op.
         """
         ...
 
@@ -706,21 +709,16 @@ class _AsyncClosable:
 
 
 class _HttpClientOwner(_AsyncClosable):
-    """Mixin that lazily owns an `httpx.AsyncClient` per active event loop.
+    """Mixin managing HTTP transport and ADC token caching for HTTP backends.
 
-    An `httpx.AsyncClient` opens connections on the loop that first uses it,
-    so a client created on one loop fails when used from another (for
-    example when `DecisionSynthesizer.synthesize_sync` runs synthesis on a
-    helper thread). Owned clients are keyed by their `AbstractEventLoop` so
-    concurrent loops do not overwrite each other's client, and temporary
-    loops can close their own client via `aclose_current_loop()`.
+    When a caller passes a shared `httpx.AsyncClient`, all requests reuse it for
+    connection pooling. Otherwise each request opens and closes a short-lived
+    `httpx.AsyncClient` so callers using repeated `asyncio.run(...)` calls never
+    leak sockets across closed event loops.
     """
 
     _client: httpx.AsyncClient | None
-    _owned_clients: dict[asyncio.AbstractEventLoop, httpx.AsyncClient]
-    _stale_clients: list[httpx.AsyncClient]
     _timeout_seconds: float
-    _lock: threading.Lock
     _adc_token: str | None
     _adc_expires_at: float
     _adc_lock: threading.Lock
@@ -729,111 +727,10 @@ class _HttpClientOwner(_AsyncClosable):
         self, client: httpx.AsyncClient | None, timeout_seconds: float
     ) -> None:
         self._client = client
-        self._owned_clients = {}
-        self._stale_clients = []
         self._timeout_seconds = timeout_seconds
-        self._lock = threading.Lock()
         self._adc_token = None
         self._adc_expires_at = 0.0
         self._adc_lock = threading.Lock()
-
-    @property
-    def _owned_client(self) -> httpx.AsyncClient | None:
-        """Returns the client owned by the current loop, or the most recent one."""
-        with self._lock:
-            if not self._owned_clients:
-                return None
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                return next(reversed(self._owned_clients.values()))
-            return self._owned_clients.get(loop)
-
-    def _sweep_closed_loops(self) -> None:
-        """Moves entries whose event loop is closed into `_stale_clients`."""
-        closed = [lp for lp in self._owned_clients if lp.is_closed()]
-        for lp in closed:
-            client = self._owned_clients.pop(lp, None)
-            if client is not None and not client.is_closed:
-                self._stale_clients.append(client)
-
-    def _pop_stale_clients(self) -> list[httpx.AsyncClient]:
-        """Removes and returns unclosed clients collected from closed loops."""
-        stale = [c for c in self._stale_clients if not c.is_closed]
-        self._stale_clients.clear()
-        return stale
-
-    def _get_client(self) -> httpx.AsyncClient:
-        """Returns the caller-supplied client or a loop-local owned one."""
-        if self._client is not None:
-            return self._client
-        loop = asyncio.get_running_loop()
-        with self._lock:
-            self._sweep_closed_loops()
-            client = self._owned_clients.get(loop)
-            if client is None or client.is_closed:
-                client = httpx.AsyncClient(timeout=self._timeout_seconds)
-                self._owned_clients[loop] = client
-            return client
-
-    async def aclose_current_loop(self) -> None:
-        """Closes the current loop's client and any stale clients from closed loops."""
-        loop = asyncio.get_running_loop()
-        with self._lock:
-            self._sweep_closed_loops()
-            client = self._owned_clients.pop(loop, None)
-            stale = self._pop_stale_clients()
-        errors: list[Exception] = []
-        if client is not None and not client.is_closed:
-            try:
-                await client.aclose()
-            except Exception as exc:
-                errors.append(exc)
-        for old in stale:
-            if not old.is_closed:
-                try:
-                    await old.aclose()
-                except Exception as exc:
-                    errors.append(exc)
-        if errors:
-            raise errors[0]
-
-    async def aclose(self) -> None:
-        """Closes all internally owned `httpx.AsyncClient` instances."""
-        with self._lock:
-            self._sweep_closed_loops()
-            items = list(self._owned_clients.items())
-            self._owned_clients.clear()
-            stale = self._pop_stale_clients()
-        if not items and not stale:
-            return
-        current_loop = asyncio.get_running_loop()
-        errors: list[Exception] = []
-        for loop, client in items:
-            if client.is_closed:
-                continue
-            try:
-                if loop is current_loop or loop.is_closed() or not loop.is_running():
-                    await client.aclose()
-                else:
-                    coro = client.aclose()
-                    try:
-                        fut = asyncio.run_coroutine_threadsafe(coro, loop)
-                    except RuntimeError:
-                        coro.close()
-                        await client.aclose()
-                    else:
-                        await asyncio.wrap_future(fut)
-            except Exception as exc:
-                errors.append(exc)
-        for old in stale:
-            if not old.is_closed:
-                try:
-                    await old.aclose()
-                except Exception as exc:
-                    errors.append(exc)
-        if errors:
-            raise errors[0]
 
     backend_kind: str
     model_id: str
@@ -908,16 +805,28 @@ class _HttpClientOwner(_AsyncClosable):
                 error, or a body that is not JSON.
         """
         effective_timeout = self._resolve_timeout(timeout_seconds)
-        request = _post_json(
-            endpoint_url,
-            payload,
-            client=self._get_client(),
-            timeout_seconds=effective_timeout,
-            headers=headers,
-        )
-        return await self._guard(
-            request, endpoint_url, timeout_seconds=effective_timeout
-        )
+        if self._client is not None:
+            request = _post_json(
+                endpoint_url,
+                payload,
+                client=self._client,
+                timeout_seconds=effective_timeout,
+                headers=headers,
+            )
+            return await self._guard(
+                request, endpoint_url, timeout_seconds=effective_timeout
+            )
+        async with httpx.AsyncClient(timeout=effective_timeout) as client:
+            request = _post_json(
+                endpoint_url,
+                payload,
+                client=client,
+                timeout_seconds=effective_timeout,
+                headers=headers,
+            )
+            return await self._guard(
+                request, endpoint_url, timeout_seconds=effective_timeout
+            )
 
     async def _guard(
         self,
@@ -1065,13 +974,13 @@ def _serialize_native_question(question: DecisionQuestion) -> dict[str, Any]:
 
 def _extract_native_answer_entry(
     raw_answers: Any, question_id: str, index: int
-) -> Mapping[str, Any]:
+) -> Mapping[str, Any] | None:
     """Finds the response object for `question_id` (or `index`) from `raw_answers`."""
     if isinstance(raw_answers, Mapping):
         item = raw_answers.get(question_id)
-        return item if isinstance(item, Mapping) else {}
+        return item if isinstance(item, Mapping) else None
     if not isinstance(raw_answers, list):
-        return {}
+        return None
     for elem in raw_answers:
         if (
             isinstance(elem, Mapping)
@@ -1083,7 +992,7 @@ def _extract_native_answer_entry(
         "id", indexed.get("question_id")
     ) in (None, question_id):
         return indexed
-    return {}
+    return None
 
 
 def _parse_native_question_answer(
@@ -1288,7 +1197,7 @@ def _extract_systemone_answer_entry(
     question_id: str,
     *,
     allow_fallback_q: bool,
-) -> Mapping[str, Any]:
+) -> Mapping[str, Any] | None:
     """Resolves a question's answer mapping from a systemone ``answers`` dictionary."""
     raw_entry = answers_map.get(wire_id)
     if not isinstance(raw_entry, Mapping) and wire_id != question_id:
@@ -1299,7 +1208,7 @@ def _extract_systemone_answer_entry(
         fallback_q = answers_map.get("q")
         if isinstance(fallback_q, Mapping):
             return fallback_q
-    return {}
+    return None
 
 
 def _serialize_gemini_input_parts(
@@ -1535,6 +1444,16 @@ class JevHttpBackend(_HttpClientOwner):
         self._last_call_latency_ms = None
         data: Mapping[str, Any] = {}
         if wire_questions:
+            effective_timeout = self._resolve_timeout(timeout_seconds)
+            deadline = time.monotonic() + effective_timeout
+            headers = await self._build_headers(timeout_seconds=effective_timeout)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                raise self._backend_error(
+                    f"timed out after {effective_timeout:g} s",
+                    self._endpoint_url,
+                    asyncio.TimeoutError(),
+                )
             context_key = "input" if is_gemini else "state"
             payload = {
                 "model": self.model_id,
@@ -1544,8 +1463,8 @@ class JevHttpBackend(_HttpClientOwner):
             data = await self._post(
                 self._endpoint_url,
                 payload,
-                await self._build_headers(timeout_seconds=timeout_seconds),
-                timeout_seconds=timeout_seconds,
+                headers,
+                timeout_seconds=remaining,
             )
             self._check_safety_block(data)
             self._record_server_latency(data)
@@ -1563,6 +1482,12 @@ class JevHttpBackend(_HttpClientOwner):
                 q.id,
                 allow_fallback_q=allow_fallback_q,
             )
+            if entry is None:
+                raise self._backend_error(
+                    f"omitted answer for question '{q.id}'",
+                    self._endpoint_url,
+                    ValueError(f"missing answer for '{q.id}'"),
+                )
             answer = _parse_systemone_question_answer(q, entry, data)
             results.append(_apply_calibration(q, answer, self.calibration))
         return tuple(results)
@@ -1590,24 +1515,41 @@ class JevHttpBackend(_HttpClientOwner):
             "shared_context": shared_context,
             "questions": [_serialize_native_question(q) for q in batch.questions],
         }
+        effective_timeout = self._resolve_timeout(timeout_seconds)
+        deadline = time.monotonic() + effective_timeout
+        headers = await self._build_headers(timeout_seconds=effective_timeout)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.0:
+            raise self._backend_error(
+                f"timed out after {effective_timeout:g} s",
+                self._endpoint_url,
+                asyncio.TimeoutError(),
+            )
         data = await self._post(
             self._endpoint_url,
             payload,
-            await self._build_headers(timeout_seconds=timeout_seconds),
-            timeout_seconds=timeout_seconds,
+            headers,
+            timeout_seconds=remaining,
         )
         self._record_server_latency(data)
         raw_answers = data.get("answers", data.get("questions", ()))
-        return tuple(
-            _apply_calibration(
-                q,
-                _parse_native_question_answer(
-                    q, _extract_native_answer_entry(raw_answers, q.id, idx), data
-                ),
-                self.calibration,
+        results: list[DecisionAnswer] = []
+        for idx, q in enumerate(batch.questions):
+            entry = _extract_native_answer_entry(raw_answers, q.id, idx)
+            if entry is None:
+                raise self._backend_error(
+                    f"omitted answer for question '{q.id}'",
+                    self._endpoint_url,
+                    ValueError(f"missing answer for '{q.id}'"),
+                )
+            results.append(
+                _apply_calibration(
+                    q,
+                    _parse_native_question_answer(q, entry, data),
+                    self.calibration,
+                )
             )
-            for idx, q in enumerate(batch.questions)
-        )
+        return tuple(results)
 
     async def answer(
         self,
@@ -1763,7 +1705,14 @@ class StepZeroLogprobBackend(_HttpClientOwner):
             headers,
             timeout_seconds=timeout_seconds,
         )
-        matched = _match_step_zero_logprobs(candidates, _extract_top_logprobs(data))
+        top_logprobs = _extract_top_logprobs(data)
+        if top_logprobs is None:
+            raise self._backend_error(
+                "returned no logprobs in completion response",
+                self._endpoint_url,
+                ValueError("missing logprobs"),
+            )
+        matched = _match_step_zero_logprobs(candidates, top_logprobs)
         default_floor = (min(matched.values()) - 10.0) if matched else -20.0
         logits = {c: matched.get(c, default_floor) for c in candidates}
         probabilities, top_logit_margin = _softmax_with_margin(
@@ -2084,17 +2033,39 @@ def _default_jev_url_and_model(vendor_key: str | None) -> tuple[str | None, str]
     return _DEFAULT_TYPESAFE_SYSTEMONE_URL, jev_model or DEFAULT_TYPESAFE_MODEL
 
 
+_JEV_VENDOR_HOSTS = frozenset({"api.typesafe.ai", "ai-gateway.vercel.sh"})
+_GEMINI_VENDOR_HOSTS = frozenset({"generativelanguage.googleapis.com"})
+
+
+def _url_host_matches(url: str, hosts: frozenset[str]) -> bool:
+    """Returns whether `url`'s lowercase hostname is in `hosts`."""
+    host = urllib.parse.urlparse(url).hostname
+    return bool(host and host.lower() in hosts)
+
+
 def _create_jev_backend(settings: _BackendSettings) -> JevHttpBackend:
     """Creates a `JevHttpBackend` configured for Jev, SystemOne, or Gemini Decisions."""
     _require_httpx()
-    default_url, default_model = _default_jev_url_and_model(settings.vendor_key)
+    use_hosted_default = settings.url is None and settings.auth is None
+    default_url, default_model = (
+        _default_jev_url_and_model(settings.vendor_key)
+        if use_hosted_default
+        else (None, DEFAULT_TYPESAFE_MODEL)
+    )
     endpoint = _require_url(settings.kind, settings.url or default_url)
+    effective_auth = settings.auth
+    if (
+        effective_auth is None
+        and settings.vendor_key
+        and _url_host_matches(endpoint, _JEV_VENDOR_HOSTS)
+    ):
+        effective_auth = settings.vendor_key
     if endpoint.rstrip("/").endswith("/v1beta/decisions"):
         return JevHttpBackend(
             endpoint,
             wire_format=DecisionWireFormat.GEMINI_DECISIONS,
             model=settings.model or DEFAULT_GEMINI_DECISION_MODEL,
-            auth=settings.auth,
+            auth=effective_auth,
             timeout_seconds=settings.timeout_seconds,
             calibration=settings.calibration,
         )
@@ -2107,7 +2078,7 @@ def _create_jev_backend(settings: _BackendSettings) -> JevHttpBackend:
             DecisionWireFormat.SYSTEMONE if systemone else DecisionWireFormat.JEV
         ),
         model=settings.model or (default_model if systemone else "default"),
-        auth=settings.auth,
+        auth=effective_auth,
         timeout_seconds=settings.timeout_seconds,
         calibration=settings.calibration,
     )
@@ -2116,16 +2087,26 @@ def _create_jev_backend(settings: _BackendSettings) -> JevHttpBackend:
 def _create_gemini_backend(settings: _BackendSettings) -> JevHttpBackend:
     """Creates a `JevHttpBackend` configured for the Gemini Decisions API."""
     _require_httpx()
-    default_url = _DEFAULT_GEMINI_DECISIONS_URL if settings.vendor_key else None
+    use_hosted_default = (
+        settings.url is None and settings.auth is None and bool(settings.vendor_key)
+    )
+    default_url = _DEFAULT_GEMINI_DECISIONS_URL if use_hosted_default else None
     default_model = (
         os.environ.get("GEMINI_DECISION_MODEL") or DEFAULT_GEMINI_DECISION_MODEL
     )
     endpoint = _require_url(settings.kind, settings.url or default_url)
+    effective_auth = settings.auth
+    if (
+        effective_auth is None
+        and settings.vendor_key
+        and _url_host_matches(endpoint, _GEMINI_VENDOR_HOSTS)
+    ):
+        effective_auth = settings.vendor_key
     return JevHttpBackend(
         endpoint,
         wire_format=DecisionWireFormat.GEMINI_DECISIONS,
         model=settings.model or default_model,
-        auth=settings.auth,
+        auth=effective_auth,
         timeout_seconds=settings.timeout_seconds,
         calibration=settings.calibration,
     )
@@ -2239,7 +2220,6 @@ def create_decision_backend(
             auth
             or os.environ.get("A2UI_DECISION_AUTH")
             or os.environ.get("A2UI_DECISION_TOKEN")
-            or vendor_key
         ),
         vendor_key=vendor_key,
         calibration=calibration,

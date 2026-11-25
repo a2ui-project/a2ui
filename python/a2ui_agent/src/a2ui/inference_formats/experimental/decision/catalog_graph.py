@@ -440,6 +440,8 @@ class CatalogDecisionGraph:
         """
         if isinstance(name, tuple):
             return self._components_by_key.get(name)
+        if self._bare_name_counts.get(name, 0) > 1:
+            return None
         return self._components.get(name)
 
     def get_component_by_key(self, key: ComponentKey) -> ComponentNodeSpec | None:

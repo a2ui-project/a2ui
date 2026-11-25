@@ -114,7 +114,7 @@ def lower_for_transport(
     surface_catalogs: Mapping[str, str | None] | None = None,
     renderer_state: RendererState | None = None,
 ) -> list[AgentToRendererMessage]:
-    """Lowers `@macro` components and validates transport messages without mutating shared state."""
+    """Lowers `@macro` components and validates the result, applying it to `renderer_state` when one is given (rolled back on failure)."""
     known_surfaces = _seed_surface_catalogs(
         messages, transport_catalogs, surface_catalogs
     )
