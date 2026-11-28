@@ -1,5 +1,13 @@
 ## Unreleased
 
+- **BREAKING CHANGE**: The Express compiler rejects a statement that is an
+  expression but not a call with `ExpressValidationError` instead of dropping
+  it, as the Dart SDK does. Such a statement is most often the rest of a value
+  the lexer ended early: `$/total = 42_800_000` used to set `/total` to `42`.
+  The last statement of a block that is not final is still dropped, since it
+  may be unfinished. Recommended migration: write each value as one
+  expression, and remove statements that are neither assignments nor calls.
+  [#4444](https://github.com/a2ui-project/a2ui/pull/4444)
 - `resolve_catalogs` reads the capabilities of v0.9 and v0.9.1 catalogs from
   the `v0.9.1` entry, falling back to `v0.9` when `v0.9.1` is absent or
   activates no catalog. When a renderer sends both entries, both are validated,
