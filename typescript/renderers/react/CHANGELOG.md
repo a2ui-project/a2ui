@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Set `data-a2ui-id` to the component id on each element `A2uiSurface` renders, matching `renderA2uiNode` in `@a2ui/web_core`. [#2434](https://github.com/a2ui-project/a2ui/issues/2434)
+
 ## 0.16.1
 
 - (v0_9) Fix `@a2ui/react` throwing `ReferenceError: HTMLElement is not defined` when imported without a DOM (server-side rendering, plain Node). The host element base class is now chosen when the module loads, so the import no longer needs `HTMLElement`. Regression in 0.13.0. [#3158](https://github.com/a2ui-project/a2ui/issues/3158), [#3197](https://github.com/a2ui-project/a2ui/pull/3197)
