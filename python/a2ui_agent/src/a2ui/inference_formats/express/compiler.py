@@ -968,9 +968,10 @@ class ExpressScopeSession:
         statements = self._parse_incremental_statements(
             dsl_text, is_final=is_final, cache_prefix=cache_prefix
         )
-        units = self.compiler._build_units(
-            statements, self.surface_id, ctx, is_final=is_final
-        )
+        # A stream compiles only the statements it has seen end, so the last one
+        # is complete and an expression that is not a call is rejected even
+        # before the block closes.
+        units = self.compiler._build_units(statements, self.surface_id, ctx)
         if not units:
             if is_final:
                 raise ExpressUndefinedRootError("root")
@@ -1614,8 +1615,9 @@ class ExpressCompiler:
 
         Raises:
             ExpressValidationError: If an expression that is not a call stands as
-                a statement. The last statement of a block that is not final is
-                exempt, since it may be the start of one still being written.
+                a statement. With `is_final` false, for a block cut off before it
+                closes, the last statement is exempt, since it may be the start
+                of one still being written.
         """
         units: list[_SurfaceScope | _DeleteSurface | _StandaloneCall] = []
         current_scope: _SurfaceScope | None = None

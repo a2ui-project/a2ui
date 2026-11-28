@@ -758,12 +758,9 @@ export class ExpressScopeSession {
       options.isFinal,
       options.cachePrefix ?? true,
     );
-    const units = this.compiler.buildUnits(
-      statements,
-      this.surfaceId,
-      targetMajorMinor,
-      options.isFinal,
-    );
+    // A stream compiles only the statements it has seen end, so the last one is complete and
+    // an expression that is not a call is rejected even before the block closes.
+    const units = this.compiler.buildUnits(statements, this.surfaceId, targetMajorMinor);
     if (units.length === 0) {
       if (options.isFinal) {
         throw new ExpressUndefinedRootError('root');
@@ -1608,8 +1605,8 @@ export class ExpressCompiler {
    * Groups parsed AST statements into surface scopes, deletes, and standalone calls.
    *
    * @throws {ExpressValidationError} When an expression that is not a call stands as a
-   *   statement. The last statement of a block that is not final is exempt, since it may be
-   *   the start of one still being written.
+   *   statement. With `isFinal` false, for a block cut off before it closes, the last statement
+   *   is exempt, since it may be the start of one still being written.
    */
   buildUnits(
     statements: ExpressStatement[],

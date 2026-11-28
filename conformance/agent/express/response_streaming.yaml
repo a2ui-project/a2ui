@@ -691,6 +691,40 @@
       expect_error:
         category: "ValidationError"
 
+- name: test_express_stream_value_left_on_a_complete_line_raises_validation_error
+  description: The lexer ends the number in `$/total = 42_800_000` at `42` and reads `_800_000` as a statement of its own. That statement is an expression that is not a call, and it raises a ValidationError on the chunk that completes its line, so `/total` is never sent as `42`.
+  action: parse_chunk
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+    progressive_keys: []
+  steps:
+    - input: "<a2ui>\nsurface(\"s1\")\nroot = Text(\"Total\")\n$/total = 42_800_000\n"
+      expect_error:
+        category: "ValidationError"
+
+- name: test_express_stream_name_continued_on_the_next_line_is_held
+  description: A line holding only a name is not a complete statement, since an assignment may continue on the next line. The parser holds it back rather than reject it as an expression that is not a call, and compiles the assignment once it ends.
+  action: parse_chunk
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+    progressive_keys: []
+  steps:
+    - input: "<a2ui>\nsurface(\"s1\")\nroot\n"
+      expect: []
+    - input: "= Text(\"Hi\")\n</a2ui>"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              createSurface:
+                surfaceId: "s1"
+                catalogId: "conformance/simplified"
+                components:
+                  - id: "root"
+                    component: "Text"
+                    text: "Hi"
+
 - name: test_express_stream_rootless_scope_on_uncreated_surface_raises_validation_error_on_close
   description: A rootless scope on a surface not yet created holds its updates while streaming, compiles them as incremental updates on block close, and fails surface validation with ValidationError rather than ParseError.
   action: parse_chunk
