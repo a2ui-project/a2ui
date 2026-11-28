@@ -968,7 +968,9 @@ class ExpressScopeSession:
         statements = self._parse_incremental_statements(
             dsl_text, is_final=is_final, cache_prefix=cache_prefix
         )
-        units = self.compiler._build_units(statements, self.surface_id, ctx)
+        units = self.compiler._build_units(
+            statements, self.surface_id, ctx, is_final=is_final
+        )
         if not units:
             if is_final:
                 raise ExpressUndefinedRootError("root")
@@ -1582,7 +1584,7 @@ class ExpressCompiler:
                 f" {target_version}."
             )
         statements = self._parse_statements(dsl_text, is_final)
-        units = self._build_units(statements, surface_id, ctx)
+        units = self._build_units(statements, surface_id, ctx, is_final=is_final)
         if not units:
             raise ExpressUndefinedRootError("root")
 
@@ -1601,18 +1603,38 @@ class ExpressCompiler:
         return to_message_models(result_messages)
 
     def _build_units(
-        self, statements: list[Any], surface_id: str, ctx: _CompileContext
+        self,
+        statements: list[Any],
+        surface_id: str,
+        ctx: _CompileContext,
+        *,
+        is_final: bool = True,
     ) -> list[_SurfaceScope | _DeleteSurface | _StandaloneCall]:
-        """Groups parsed AST statements into surface scopes, deletes, and standalone calls."""
+        """Groups parsed AST statements into surface scopes, deletes, and standalone calls.
+
+        Raises:
+            ExpressValidationError: If an expression that is not a call stands as
+                a statement. The last statement of a block that is not final is
+                exempt, since it may be the start of one still being written.
+        """
         units: list[_SurfaceScope | _DeleteSurface | _StandaloneCall] = []
         current_scope: _SurfaceScope | None = None
 
-        for stmt in statements:
+        for index, stmt in enumerate(statements):
             stmt_type, *stmt_args = stmt
             if stmt_type == "EXPR":
                 parsed_val = stmt_args[0]
                 if not isinstance(parsed_val, CallNode):
-                    continue
+                    if not is_final and index == len(statements) - 1:
+                        continue
+                    # Only a call does anything as a statement of its own. A value
+                    # left over is often the rest of an assigned value that the
+                    # lexer ended early, such as `_800_000` after `$/total = 42`,
+                    # so dropping it would hide the error.
+                    raise ExpressValidationError(
+                        "An expression must be assigned to a variable or a data"
+                        f" path, got {_describe_express_value(parsed_val)}."
+                    )
                 name = parsed_val.name
                 if name == _SURFACE_STATEMENT:
                     current_scope = self._open_scope(

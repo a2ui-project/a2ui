@@ -305,9 +305,10 @@ class ExpressCompiler {
                       'v0.9. Only surface(...) and deleteSurface(...) may be '
                       'written as statements of their own.',
           );
-        case ExpressionStatement():
+        case ExpressionStatement(:final ExpressNode value):
           throw A2uiValidationError(
-            'An expression must be assigned to a variable or a data path.',
+            'An expression must be assigned to a variable or a data path, '
+            'got ${_describe(value)}.',
           );
         case AssignmentStatement():
           current ??= _Surface(defaultSurfaceId, _surfaceHelper(null));
@@ -1762,24 +1763,24 @@ class _SurfaceCompiler {
       value is Map && value.length == 1 && value[_pathKey] is String;
 
   bool _isCall(Object? value) => value is Map && value[_callKey] is String;
-
-  /// Names a parsed value for an error message in the terms the model wrote
-  /// it in, rather than as the node's type.
-  String _describe(ExpressNode node) => switch (node) {
-    CallNode(:final String name) => 'a call to $name(...)',
-    CheckNode(:final String name) => 'a check (?$name)',
-    VariableNode(:final String name) => 'the variable $name',
-    PathNode(:final String path) => 'the data binding \$$path',
-    SkippedNode() => "'_'",
-    MapNode() => 'a map literal',
-    ArrayNode() => 'a list',
-    LiteralNode(value: null) => 'null',
-    LiteralNode(value: final bool value) => 'the boolean $value',
-    LiteralNode(value: final num value) => 'the number ${jsonEncode(value)}',
-    LiteralNode(value: final String value) => 'the string ${jsonEncode(value)}',
-    LiteralNode(:final Object? value) => 'a ${value.runtimeType}',
-  };
 }
+
+/// Names a parsed value for an error message in the terms the model wrote it
+/// in, rather than as the node's type.
+String _describe(ExpressNode node) => switch (node) {
+  CallNode(:final String name) => 'a call to $name(...)',
+  CheckNode(:final String name) => 'a check (?$name)',
+  VariableNode(:final String name) => 'the variable $name',
+  PathNode(:final String path) => 'the data binding \$$path',
+  SkippedNode() => "'_'",
+  MapNode() => 'a map literal',
+  ArrayNode() => 'a list',
+  LiteralNode(value: null) => 'null',
+  LiteralNode(value: final bool value) => 'the boolean $value',
+  LiteralNode(value: final num value) => 'the number ${jsonEncode(value)}',
+  LiteralNode(value: final String value) => 'the string ${jsonEncode(value)}',
+  LiteralNode(:final Object? value) => 'a ${value.runtimeType}',
+};
 
 /// Marks a context in which a component cannot be written.
 final List<Map<String, Object?>> _noHoisting = List.unmodifiable(

@@ -654,6 +654,19 @@ surface("s1")
         'root = Column([Text("x", id="dup"), Text("y", id="dup")])',
         throwsError<A2uiValidationError>(),
       ),
+      // The lexer ends the number at `42`, and `_800_000` is a statement of
+      // its own.
+      'a value left after an assigned value': (
+        r'$/total = 42_800_000; root = Text("x")',
+        throwsA(
+          isA<A2uiValidationError>().having(
+            (e) => e.message,
+            'message',
+            'An expression must be assigned to a variable or a data path, '
+                'got the variable _800_000.',
+          ),
+        ),
+      ),
     };
     for (final MapEntry<String, (String, Matcher)> entry in cases.entries) {
       test(entry.key, () {

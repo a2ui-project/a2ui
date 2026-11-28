@@ -87,6 +87,9 @@
 #   A literal outside the range of a double, such as `1e999`, is a `ParseError`.
 #   Integers are exact up to ±(2^53−1); beyond that an implementation may read
 #   them as doubles, so they are not portable and no case here relies on them.
+# - A statement is an assignment or a call. An expression that is not a call
+#   has nothing to do on its own, so it is a `ValidationError` rather than
+#   dropped: it is most often the rest of a value the lexer ended early.
 #
 # Three things the cases below rely on are the grammar's rather than this
 # suite's, and are stated here only because a reader of the cases would
@@ -1717,6 +1720,26 @@
   input: "root = Gauge(1e)"
   expect_error:
     category: "ParseError"
+
+- name: test_compile_express_value_left_after_an_assignment_is_a_validation_error
+  description: Statements need no separator, so the lexer ends `$/total = 42_800_000` at the number `42` and reads `_800_000` as a statement of its own. That statement is an expression that is not a call, and the compiler rejects it rather than drop it and set `/total` to 42.
+  action: compile
+  args:
+    format: express
+    catalog: "test_data/catalogs/custom_catalog_v1_0.json"
+  input: "$/total = 42_800_000\nroot = Gauge(1)"
+  expect_error:
+    category: "ValidationError"
+
+- name: test_compile_express_value_on_its_own_line_is_a_validation_error
+  description: A literal on a line of its own is an expression statement that is not a call, which the compiler rejects as well.
+  action: compile
+  args:
+    format: express
+    catalog: "test_data/catalogs/custom_catalog_v1_0.json"
+  input: "root = Gauge(1)\n\"done\""
+  expect_error:
+    category: "ValidationError"
 
 - name: test_compile_express_inline_id_collision_is_a_validation_error
   description: An inline child component takes the synthesized id <parent>_<property>, so a block that also assigns a variable of that name collides on the component id and fails validation rather than silently overwriting one of the two.

@@ -107,6 +107,44 @@ btnLabel = Text("Click Thread 2")
 
         self.assertEqual(errors, [], f"Concurrency errors encountered: {errors}")
 
+    def test_expression_that_is_not_a_call_is_not_a_statement(self):
+        """Rejects a value standing as a statement instead of dropping it."""
+        compiler = ExpressCompiler([self.catalog])
+        cases = [
+            ('$/total = 42_800_000\nroot = Text("Total")', "the variable _800_000"),
+            ('root = Text("Total")\n"done"', 'the string "done"'),
+            ('root = Text("Total")\n{theme: "light"}', "a map literal"),
+        ]
+        for dsl, value in cases:
+            with self.subTest(dsl=dsl):
+                with self.assertRaises(ExpressValidationError) as raised:
+                    compiler.compile(dsl)
+                self.assertEqual(
+                    str(raised.exception),
+                    "An expression must be assigned to a variable or a data path,"
+                    f" got {value}.",
+                )
+
+    def test_last_statement_of_a_block_that_is_not_final_may_be_unfinished(self):
+        """Drops only the last statement of a block that is not final."""
+        compiler = ExpressCompiler([self.catalog])
+        messages = to_message_dicts(
+            compiler.compile("$/total = 42\ntot", is_final=False)
+        )
+        self.assertEqual(
+            messages,
+            [{
+                "version": "1.0",
+                "updateDataModel": {
+                    "surfaceId": "default_surface",
+                    "path": "/total",
+                    "value": 42,
+                },
+            }],
+        )
+        with self.assertRaises(ExpressValidationError):
+            compiler.compile("$/total = 42\ntot\n$/more = 1", is_final=False)
+
     def test_semicolons_and_trailing_commas_and_line_continuation(self):
         """Verifies that optional semicolons, trailing commas, and line continuations compile correctly."""
         compiler = ExpressCompiler([self.catalog])
