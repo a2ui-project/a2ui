@@ -1,6 +1,6 @@
 ## Unreleased
 
-- Set `data-a2ui-id` to the component id on each element `A2uiSurface` renders, matching `renderA2uiNode` in `@a2ui/web_core`. [#2434](https://github.com/a2ui-project/a2ui/issues/2434)
+- Set `data-a2ui-id` to the component id on each element `A2uiSurface` renders, matching `renderA2uiNode` in `@a2ui/web_core`. [#2434](https://github.com/a2ui-project/a2ui/issues/2434), [#4445](https://github.com/a2ui-project/a2ui/pull/4445)
 
 ## 0.16.1
 
