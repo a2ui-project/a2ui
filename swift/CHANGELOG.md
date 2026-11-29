@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **BREAKING CHANGE**: `ExpressionParser` now validates non-empty, non-`@`-prefixed function names
+  and named-argument identifiers as UAX #31 identifiers (`XID_Start` or `_`, followed by
+  `XID_Continue`), throwing `FunctionError.executionFailed` for path characters (`/`, `.`, `-`),
+  digits or non-`XID_Start` starts, and empty argument names before `:`. Recommended migration:
+  rename custom expression function and argument names to start with `XID_Start` or `_` and drop
+  `/`, `.`, and `-` from function names
+  ([#2838](https://github.com/a2ui-project/a2ui/issues/2838),
+  [#4448](https://github.com/a2ui-project/a2ui/pull/4448)).
 - **BREAKING CHANGE**: (v1_0) `RPCHandler` evaluates nested `@call` objects and `${...}` template
   expressions inside `callRendererFunction.callFunction.args` under the agent's caller boundary
   instead of the renderer's, rejecting `rendererOnly` functions and unactivated
