@@ -1828,7 +1828,7 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     op: InternalUpdateComponentsOp | InternalUpdateDataModelOp | InternalDeleteSurfaceOp,
     surface: SurfaceModel<T>,
   ): void {
-    const msgVersion = (op as {version?: string}).version;
+    const msgVersion = 'version' in op && typeof op.version === 'string' ? op.version : undefined;
     if (
       !msgVersion ||
       !surface.protocolVersion ||
