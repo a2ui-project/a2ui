@@ -60,6 +60,7 @@ import {BoundProperty} from './types';
 
 import type {AngularCatalog, AngularComponentImplementation} from '../catalog/types';
 import {AngularWcHost, registerUniversalHostInjector} from '../catalog/angular_wc_host';
+import {UniversalOnlyComponent} from '../catalog/universal_only.component';
 import {CatalogComponentInstance} from './catalog_component_instance';
 
 interface UniversalComponentHostElement extends HTMLElement {
@@ -380,6 +381,11 @@ export class ComponentHostComponent {
     node: AngularNode,
   ): void {
     this.componentType.set(componentClass);
+    // Set here rather than in a host binding so it changes in step with the mounted element. A
+    // mounted Web Component carries the id itself, and the placeholder renders nothing.
+    if (componentClass !== UniversalOnlyComponent) {
+      this.elementRef.nativeElement.setAttribute('data-a2ui-id', node.componentId);
+    }
     this.updateProps();
     this.metadata.set(getValue(node.metadata));
     // A Web Component applies its own accessibility attributes; an Angular
@@ -452,6 +458,7 @@ export class ComponentHostComponent {
     const el = document.createElement(tagName) as UniversalComponentHostElement;
     el.injector = this.injector;
     el.node = node;
+    el.setAttribute('data-a2ui-id', node.componentId);
     this.mountedWcEl = el;
     this.elementRef.nativeElement.appendChild(el);
     // Lit elements report themselves on connect; this covers elements of any other base class.
@@ -475,6 +482,7 @@ export class ComponentHostComponent {
 
     this.resolvedNode = undefined;
     this.activeSurface = undefined;
+    this.elementRef.nativeElement.removeAttribute('data-a2ui-id');
 
     this.componentType.set(null);
     if (this.currentBoundProps) {
