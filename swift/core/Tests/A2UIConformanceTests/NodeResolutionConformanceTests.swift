@@ -41,6 +41,23 @@ private final class NodeResolutionActionCapture: ActionHandling, @unchecked Send
   }
 }
 
+@MainActor
+private final class WatchedBoxState {
+  let box: NodeBox
+  var lastPath: String
+  var lastPropsRevision: UInt64
+  var lastMetadataRevision: UInt64
+  var lastDisposeCount: Int
+
+  init(box: NodeBox, path: String) {
+    self.box = box
+    self.lastPath = path
+    self.lastPropsRevision = box.propsRevision
+    self.lastMetadataRevision = box.metadataRevision
+    self.lastDisposeCount = box.disposeCount
+  }
+}
+
 private final class RecordingFunctionImplementation: FunctionImplementation, @unchecked Sendable {
   let api: FunctionAPI
   private let base: (any FunctionImplementation)?
@@ -166,31 +183,49 @@ struct NodeResolutionConformanceTests {
       applyFixture(fixture, to: surface)
     }
 
+    var watchedBoxes: [ObjectIdentifier: WatchedBoxState] = [:]
     if let initialExpect = testCase["expect"] as? [String: Any] {
       try assertStepExpectations(
         initialExpect,
         surface: processor.surfaceGroupModel["s"],
-        beforeBoxes: [],
+        beforeNodes: [:],
+        watchedBoxes: &watchedBoxes,
         capture: capture,
-        caseName: name
+        caseName: name,
+        stepContext: "initial"
       )
     }
 
     let steps = (testCase["steps"] as? [[String: Any]]) ?? []
-    for step in steps {
-      let beforeBoxes = Set(
-        collectMountedNodes(from: processor.surfaceGroupModel["s"]?.rootNode)
-          .values.map { ObjectIdentifier($0.box) }
+    for (stepIndex, step) in steps.enumerated() {
+      let beforeNodes = collectMountedNodes(
+        from: processor.surfaceGroupModel["s"]?.rootNode,
+        caseName: name,
+        stepContext: "before step \(stepIndex)"
       )
+      for (path, node) in beforeNodes {
+        let id = node.identity
+        if let state = watchedBoxes[id] {
+          state.lastPath = path
+          state.lastPropsRevision = node.box.propsRevision
+          state.lastMetadataRevision = node.box.metadataRevision
+          state.lastDisposeCount = node.box.disposeCount
+        } else {
+          watchedBoxes[id] = WatchedBoxState(box: node.box, path: path)
+        }
+      }
       capture.clearStep()
       try executeStep(step, processor: processor, caseName: name)
       if let stepExpect = step["expect"] as? [String: Any] {
+        let op = step["op"] as? String ?? ""
         try assertStepExpectations(
           stepExpect,
           surface: processor.surfaceGroupModel["s"],
-          beforeBoxes: beforeBoxes,
+          beforeNodes: beforeNodes,
+          watchedBoxes: &watchedBoxes,
           capture: capture,
-          caseName: name
+          caseName: name,
+          stepContext: "step \(stepIndex) (\(op))"
         )
       }
     }
@@ -480,11 +515,24 @@ struct NodeResolutionConformanceTests {
     return nodes.indices.contains(idx) ? nodes[idx] : nil
   }
 
-  private func collectMountedNodes(from root: Node?) -> [String: Node] {
+  private func collectMountedNodes(
+    from root: Node?,
+    caseName: String,
+    stepContext: String
+  ) -> [String: Node] {
     var result: [String: Node] = [:]
+    var seenBoxes: Set<ObjectIdentifier> = []
     guard let root else { return result }
     func visit(_ value: any Resolved, path: String) {
       if let node = value as? Node {
+        #expect(
+          seenBoxes.insert(node.identity).inserted,
+          "[\(caseName)] \(stepContext): node at '\(path)' shares identity with another path"
+        )
+        #expect(
+          node.box.disposeCount == 0,
+          "[\(caseName)] \(stepContext): mounted node '\(path)' is marked disposed"
+        )
         result[path] = node
         for (key, propVal) in node.properties {
           visit(propVal, path: "\(path)/\(key)")
@@ -508,12 +556,11 @@ struct NodeResolutionConformanceTests {
   }
 
   private func collectCreatedPropsEmissions(
-    from root: Node?,
+    from currentNodes: [String: Node],
     beforeBoxes: Set<ObjectIdentifier>
   ) -> [String: Int] {
     var result: [String: Int] = [:]
-    for (path, node) in collectMountedNodes(from: root)
-    where !beforeBoxes.contains(ObjectIdentifier(node.box)) {
+    for (path, node) in currentNodes where !beforeBoxes.contains(node.identity) {
       result[path] = Int(node.box.propsRevision)
     }
     return result
@@ -522,9 +569,11 @@ struct NodeResolutionConformanceTests {
   private func assertStepExpectations(
     _ expect: [String: Any],
     surface: SurfaceViewModel?,
-    beforeBoxes: Set<ObjectIdentifier>,
+    beforeNodes: [String: Node],
+    watchedBoxes: inout [ObjectIdentifier: WatchedBoxState],
     capture: NodeResolutionActionCapture,
-    caseName: String
+    caseName: String,
+    stepContext: String
   ) throws {
     try ConformanceTestHelper.assertKnownKeys(
       expect,
@@ -532,38 +581,138 @@ struct NodeResolutionConformanceTests {
       "node_resolution.yaml expect in '\(caseName)'",
       allowMetadata: false
     )
+    let currentNodes = collectMountedNodes(
+      from: surface?.rootNode,
+      caseName: caseName,
+      stepContext: stepContext
+    )
     if let expectedNodes = expect["nodes"] as? [String: Any] {
+      #expect(
+        Set(currentNodes.keys) == Set(expectedNodes.keys),
+        """
+        [\(caseName)] \(stepContext): mounted paths mismatch: \
+        got \(Set(currentNodes.keys).sorted()), expected \(Set(expectedNodes.keys).sorted())
+        """
+      )
       try assertExpectedNodes(expectedNodes, surface: surface, caseName: caseName)
     }
+    let expectedEmissions = (expect["emissions"] as? [String: Int]) ?? [:]
+    var retainedEmissions: [String: Int] = [:]
+    for (path, node) in currentNodes {
+      if let prev = beforeNodes[path],
+        prev.identity == node.identity,
+        let state = watchedBoxes[node.identity]
+      {
+        let delta = Int(node.box.propsRevision - state.lastPropsRevision)
+        if delta > 0 {
+          retainedEmissions[path] = delta
+        }
+      }
+    }
+    #expect(
+      retainedEmissions == expectedEmissions,
+      """
+      [\(caseName)] \(stepContext): emissions mismatch: \
+      got \(retainedEmissions), expected \(expectedEmissions)
+      """
+    )
+    if expect.keys.contains("metadata_emissions") {
+      let expectedMetaEmissions = (expect["metadata_emissions"] as? [String: Int]) ?? [:]
+      var retainedMetaEmissions: [String: Int] = [:]
+      for (path, node) in currentNodes {
+        if let prev = beforeNodes[path],
+          prev.identity == node.identity,
+          let state = watchedBoxes[node.identity]
+        {
+          let delta = Int(node.box.metadataRevision - state.lastMetadataRevision)
+          if delta > 0 {
+            retainedMetaEmissions[path] = delta
+          }
+        }
+      }
+      #expect(
+        retainedMetaEmissions == expectedMetaEmissions,
+        """
+        [\(caseName)] \(stepContext): metadata_emissions mismatch: \
+        got \(retainedMetaEmissions), expected \(expectedMetaEmissions)
+        """
+      )
+    }
     if let expectedCreatedEmissions = expect["created_emissions"] as? [String: Int] {
+      let beforeBoxes = Set(beforeNodes.values.map(\.identity))
       let actualCreated = collectCreatedPropsEmissions(
-        from: surface?.rootNode,
+        from: currentNodes,
         beforeBoxes: beforeBoxes
       )
       #expect(
         actualCreated == expectedCreatedEmissions,
         """
-        [\(caseName)] created_emissions mismatch: got \(actualCreated), \
-        expected \(expectedCreatedEmissions)
+        [\(caseName)] \(stepContext): created_emissions mismatch: \
+        got \(actualCreated), expected \(expectedCreatedEmissions)
         """
+      )
+    }
+    let expectedDestroyed = (expect["destroyed"] as? [String: Int]) ?? [:]
+    var actualDestroyed: [String: Int] = [:]
+    for state in watchedBoxes.values {
+      let delta = state.box.disposeCount - state.lastDisposeCount
+      if delta > 0 {
+        #expect(
+          state.box.disposeCount == 1,
+          """
+          [\(caseName)] \(stepContext): node at '\(state.lastPath)' disposed \
+          \(state.box.disposeCount) times
+          """
+        )
+        actualDestroyed[state.lastPath, default: 0] += delta
+        state.lastDisposeCount = state.box.disposeCount
+      }
+    }
+    #expect(
+      actualDestroyed == expectedDestroyed,
+      """
+      [\(caseName)] \(stepContext): destroyed mismatch: \
+      got \(actualDestroyed), expected \(expectedDestroyed)
+      """
+    )
+    for path in (expect["same_nodes"] as? [String]) ?? [] {
+      let beforeNode = beforeNodes[path]
+      let currentNode = currentNodes[path]
+      #expect(
+        beforeNode != nil && currentNode != nil,
+        "[\(caseName)] \(stepContext): same_nodes '\(path)' missing before or after step"
+      )
+      #expect(
+        beforeNode?.identity == currentNode?.identity,
+        "[\(caseName)] \(stepContext): same_nodes '\(path)' identity changed"
+      )
+    }
+    for path in (expect["replaced_nodes"] as? [String]) ?? [] {
+      let beforeNode = beforeNodes[path]
+      let currentNode = currentNodes[path]
+      #expect(
+        beforeNode != nil && currentNode != nil,
+        "[\(caseName)] \(stepContext): replaced_nodes '\(path)' missing before or after step"
+      )
+      #expect(
+        beforeNode?.identity != currentNode?.identity,
+        "[\(caseName)] \(stepContext): replaced_nodes '\(path)' kept same identity"
       )
     }
     if let expectedData = expect["data"] as? [String: Any], let surface {
       for (path, rawVal) in expectedData {
         #expect(
           surface.dataModel.get(path) == ConformanceTestHelper.toJSONValue(rawVal),
-          "[\(caseName)] data mismatch at '\(path)'"
+          "[\(caseName)] \(stepContext): data mismatch at '\(path)'"
         )
       }
     }
-    if let expectedEvents = expect["events"] as? [[String: Any]] {
-      assertExpectedEvents(expectedEvents, actual: capture.events, caseName: caseName)
-    }
+    let expectedEvents = (expect["events"] as? [[String: Any]]) ?? []
+    assertExpectedEvents(expectedEvents, actual: capture.events, caseName: caseName)
+    let expectedFunctions = (expect["functions"] as? [[String: Any]]) ?? []
+    assertExpectedFunctions(expectedFunctions, actual: capture.functionCalls, caseName: caseName)
     if let expectedErrors = expect["errors"] as? [[String: Any]] {
       assertExpectedErrors(expectedErrors, actual: capture.errors, caseName: caseName)
-    }
-    if let expectedFunctions = expect["functions"] as? [[String: Any]] {
-      assertExpectedFunctions(expectedFunctions, actual: capture.functionCalls, caseName: caseName)
     }
   }
 
@@ -616,7 +765,8 @@ struct NodeResolutionConformanceTests {
         """
       )
     }
-    let baseID = node.id.split(separator: ":").first.map(String.init) ?? node.id
+    let unnumberedID = node.id.split(separator: "#").first.map(String.init) ?? node.id
+    let baseID = unnumberedID.split(separator: ":").first.map(String.init) ?? unnumberedID
     let strippedID = baseID.split(separator: "_").first.map(String.init) ?? baseID
     if let expectedCompID = spec["component_id"] as? String {
       #expect(
@@ -654,6 +804,14 @@ struct NodeResolutionConformanceTests {
         "[\(caseName)] \(nodePath) validationErrors mismatch"
       )
     }
+    if let expectedResults = spec["validationResults"] as? [[String: Any]] {
+      assertValidationResultsMatch(
+        node.validationResults,
+        expected: expectedResults,
+        nodePath: nodePath,
+        caseName: caseName
+      )
+    }
     if spec.keys.contains("metadata") {
       if spec["metadata"] is NSNull {
         #expect(node.metadata == nil, "[\(caseName)] \(nodePath) expected nil metadata")
@@ -673,6 +831,43 @@ struct NodeResolutionConformanceTests {
     }
   }
 
+  private func assertValidationResultsMatch(
+    _ actual: [A2UICore.ValidationResult],
+    expected: [[String: Any]],
+    nodePath: String,
+    caseName: String
+  ) {
+    #expect(
+      actual.count == expected.count,
+      """
+      [\(caseName)] \(nodePath) validationResults count mismatch: \
+      got \(actual.count), expected \(expected.count)
+      """
+    )
+    for (result, exp) in zip(actual, expected) {
+      if let expValid = exp["valid"] as? Bool {
+        #expect(
+          result.valid == expValid, "[\(caseName)] \(nodePath) validationResult.valid mismatch")
+      }
+      if let expMessage = exp["message"] as? String {
+        #expect(
+          result.message == expMessage,
+          "[\(caseName)] \(nodePath) validationResult.message mismatch"
+        )
+      }
+      if let expSeverity = exp["severity"] as? String {
+        #expect(
+          result.severity?.rawValue == expSeverity,
+          "[\(caseName)] \(nodePath) validationResult.severity mismatch"
+        )
+      }
+      if let expCode = exp["code"] as? String {
+        #expect(
+          result.code == expCode, "[\(caseName)] \(nodePath) validationResult.code mismatch")
+      }
+    }
+  }
+
   private func assertNodePropsMatch(
     node: Node,
     expectedProps: [String: Any],
@@ -680,89 +875,115 @@ struct NodeResolutionConformanceTests {
     caseName: String
   ) {
     for (propKey, rawExpectedProp) in expectedProps {
-      if let propSpec = rawExpectedProp as? [String: Any], propSpec["value"] != nil {
-        let expectedVal = ConformanceTestHelper.toJSONValue(propSpec["value"] as Any)
-        assertScalarBindingMatches(
-          node: node,
-          propKey: propKey,
-          expectedVal: expectedVal,
-          nodePath: nodePath,
-          caseName: caseName
-        )
-      } else if let propSpec = rawExpectedProp as? [String: Any],
-        propSpec["action"] as? Bool == true
-      {
-        #expect(
-          node.action(for: propKey, userActivation: true) != nil,
-          "[\(caseName)] \(nodePath).\(propKey) expected action")
-      } else if let childSpecs = rawExpectedProp as? [[String: Any]],
-        childSpecs.first?["node"] != nil
-      {
-        #expect(
-          node.children(for: propKey).count == childSpecs.count,
-          "[\(caseName)] \(nodePath).\(propKey) child count mismatch"
-        )
+      guard let rawActual = node.properties[propKey] else {
+        Issue.record("[\(caseName)] \(nodePath).\(propKey) missing from node.properties")
+        continue
       }
+      let actualNormalized = normalizeResolvedValue(rawActual, path: "\(nodePath)/\(propKey)")
+      let expectedJSON = ConformanceTestHelper.toJSONValue(rawExpectedProp)
+      #expect(
+        jsonValuesMatch(actualNormalized, expectedJSON),
+        """
+        [\(caseName)] \(nodePath).\(propKey) mismatch: \
+        got \(actualNormalized), expected \(expectedJSON)
+        """
+      )
     }
   }
 
-  private func assertScalarBindingMatches(
-    node: Node,
-    propKey: String,
-    expectedVal: JSONValue,
-    nodePath: String,
-    caseName: String
-  ) {
-    if expectedVal == .null {
-      let rawProp = node.properties[propKey]
-      let isNullOrUnsetBinding: Bool
-      switch rawProp {
-      case let b as DataBinding<JSONValue>:
-        isNullOrUnsetBinding = b.value == nil || b.value == .null
-      case let b as DataBinding<String>:
-        isNullOrUnsetBinding = b.value == nil
-      case let b as DataBinding<Double>:
-        isNullOrUnsetBinding = b.value == nil
-      case let b as DataBinding<Bool>:
-        isNullOrUnsetBinding = b.value == nil
-      case let b as DataBinding<Int>:
-        isNullOrUnsetBinding = b.value == nil
-      case let b as DataBinding<[String]>:
-        isNullOrUnsetBinding = b.value == nil
-      case let json as JSONValue:
-        isNullOrUnsetBinding = json == .null
-      default:
-        isNullOrUnsetBinding = false
+  private func normalizeResolvedValue(_ value: any Resolved, path: String) -> JSONValue {
+    if value is Node {
+      return .object(["node": .string(path)])
+    }
+    if let nodes = value as? [Node] {
+      return .array(nodes.indices.map { .object(["node": .string("\(path)/\($0)")]) })
+    }
+    if value is ResolvedAction {
+      return .object(["action": .boolean(true)])
+    }
+    if let b = value as? DataBinding<String> {
+      return normalizedBinding(value: b.value.map(JSONValue.string) ?? .null, identity: b.identity)
+    }
+    if let b = value as? DataBinding<Bool> {
+      return normalizedBinding(value: b.value.map(JSONValue.boolean) ?? .null, identity: b.identity)
+    }
+    if let b = value as? DataBinding<Double> {
+      return normalizedBinding(value: b.value.map(JSONValue.number) ?? .null, identity: b.identity)
+    }
+    if let b = value as? DataBinding<Int> {
+      return normalizedBinding(value: b.value.map(JSONValue.integer) ?? .null, identity: b.identity)
+    }
+    if let b = value as? DataBinding<[String]> {
+      return normalizedBinding(
+        value: b.value.map { .array($0.map(JSONValue.string)) } ?? .null,
+        identity: b.identity
+      )
+    }
+    if let b = value as? DataBinding<JSONValue> {
+      return normalizedBinding(value: b.value ?? .null, identity: b.identity)
+    }
+    if let str = value as? String {
+      return .string(str)
+    }
+    if let boolVal = value as? Bool {
+      return .boolean(boolVal)
+    }
+    if let intVal = value as? Int {
+      return .integer(intVal)
+    }
+    if let dblVal = value as? Double {
+      return .number(dblVal)
+    }
+    if let jsonVal = value as? JSONValue {
+      return jsonVal
+    }
+    if let arr = value as? ResolvedArray {
+      return .array(
+        arr.elements.enumerated().map {
+          normalizeResolvedValue($0.element, path: "\(path)/\($0.offset)")
+        }
+      )
+    }
+    if let dict = value as? ResolvedDictionary {
+      var ordered: OrderedDictionary<String, JSONValue> = [:]
+      for (key, elem) in dict.storage {
+        ordered[key] = normalizeResolvedValue(elem, path: "\(path)/\(key)")
       }
-      #expect(
-        isNullOrUnsetBinding,
-        "[\(caseName)] \(nodePath).\(propKey) expected null binding"
-      )
-    } else if let expStr = expectedVal.stringValue {
-      #expect(
-        node.string(for: propKey) == expStr,
-        """
-        [\(caseName)] \(nodePath).\(propKey) string mismatch: \
-        got '\(String(describing: node.string(for: propKey)))', expected '\(expStr)'
-        """
-      )
-    } else if let expBool = expectedVal.boolValue {
-      #expect(
-        node.bool(for: propKey) == expBool,
-        "[\(caseName)] \(nodePath).\(propKey) bool mismatch"
-      )
-      // DynamicNumber bindings store DataBinding<Double>, so nil node.int(for:)
-      // falls through to expectedVal.doubleValue below.
-    } else if let expInt = expectedVal.intValue, let actualInt = node.int(for: propKey) {
-      #expect(
-        actualInt == expInt,
-        "[\(caseName)] \(nodePath).\(propKey) int mismatch"
-      )
-    } else if let expDbl = expectedVal.doubleValue {
-      #expect(
-        node.double(for: propKey) == expDbl,
-        "[\(caseName)] \(nodePath).\(propKey) double mismatch"
-      )
+      return .object(ordered)
+    }
+    return .null
+  }
+
+  private func normalizedBinding<T>(
+    value: JSONValue,
+    identity: DataBinding<T>.Identity
+  ) -> JSONValue {
+    let isWritable: Bool
+    switch identity {
+    case .path:
+      isWritable = true
+    case .literal:
+      isWritable = false
+    }
+    return .object(["value": value, "writable": .boolean(isWritable)])
+  }
+
+  private func jsonValuesMatch(_ lhs: JSONValue, _ rhs: JSONValue) -> Bool {
+    switch (lhs, rhs) {
+    case (.integer(let a), .number(let b)):
+      return Double(a) == b
+    case (.number(let a), .integer(let b)):
+      return a == Double(b)
+    case (.array(let a), .array(let b)):
+      return a.count == b.count && zip(a, b).allSatisfy { jsonValuesMatch($0, $1) }
+    case (.object(let a), .object(let b)):
+      guard a.count == b.count else { return false }
+      for (k, av) in a {
+        guard let bv = b[k], jsonValuesMatch(av, bv) else { return false }
+      }
+      return true
+    default:
+      return lhs == rhs
     }
   }
 

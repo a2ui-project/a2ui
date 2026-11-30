@@ -1468,9 +1468,10 @@ struct NodeResolverTests {
     #expect(updatedB.id == "b")
     #expect(updatedC.id == "c")
     #expect(reparentedA.id == "a")
-    #expect(updatedB.box === initialB.box)
-    #expect(updatedC.box === initialC.box)
-    #expect(reparentedA.box === initialA.box)
+    #expect(reparentedA.state == .resolved)
+    #expect(updatedB.box !== initialB.box)
+    #expect(updatedC.box !== initialC.box)
+    #expect(reparentedA.box !== initialA.box)
   }
 
   @Test func siblingTemplateListsSharingComponentIDMaintainIsolatedNodes() throws {
@@ -1911,7 +1912,8 @@ struct NodeResolverTests {
     let pendingChildren = root.children(for: "children")
     #expect(pendingChildren.count == 3)
     #expect(pendingChildren.allSatisfy { $0.state == .pending })
-    #expect(pendingChildren[0].box === pendingChildren[2].box)
+    #expect(pendingChildren[0].box !== pendingChildren[2].box)
+    #expect(pendingChildren.map(\.id) == ["first", "second", "first#2"])
 
     let rootPropChanges = ObservationCounterBox()
     let rootMetaChanges = ObservationCounterBox()
@@ -1934,16 +1936,16 @@ struct NodeResolverTests {
     )
 
     _ = try #require(resolver.resolveTree())
-    #expect(resolver.lastResolvedNodeCount == 2)
+    #expect(resolver.lastResolvedNodeCount == 3)
     #expect(root.box.propsRevision == 1)
     #expect(rootPropChanges.count == 1)
     #expect(rootMetaChanges.count == 0)
 
     let resolvedChildren = root.children(for: "children")
     #expect(resolvedChildren.count == 3)
-    #expect(resolvedChildren.map(\.id) == ["first", "second", "first"])
+    #expect(resolvedChildren.map(\.id) == ["first", "second", "first#2"])
     #expect(resolvedChildren.allSatisfy { $0.state == .resolved })
-    #expect(resolvedChildren[0].box === resolvedChildren[2].box)
+    #expect(resolvedChildren[0].box !== resolvedChildren[2].box)
     #expect(resolvedChildren[0].string(for: "text") == "One")
     #expect(resolvedChildren[1].string(for: "text") == "Two")
   }
@@ -2117,7 +2119,7 @@ struct NodeResolverTests {
     let p2Shared = try #require(p2AfterArrival.children(for: "children").first)
     #expect(p1Shared.state == .resolved)
     #expect(p1Shared.string(for: "text") == "Shared")
-    #expect(p1Shared.box === p2Shared.box)
+    #expect(p1Shared.box !== p2Shared.box)
 
     let cyclicShared = ComponentModel(
       id: "shared",
@@ -2281,7 +2283,7 @@ struct NodeResolverTests {
     #expect(aChild.state == .resolved)
     #expect(wrapperChild.state == .resolved)
     #expect(wrapperChild.string(for: "text") == "Hello")
-    #expect(aChild.box === wrapperChild.box)
+    #expect(aChild.box !== wrapperChild.box)
   }
 
   @Test func incrementalFormerlySharedChildUsesLiveVisitedOnTypeAndPropertyChanges() throws {
@@ -2417,8 +2419,15 @@ struct NodeResolverTests {
 
     let initialRoot = try #require(resolver.resolveTree())
     let b1Initial = try #require(initialRoot.children(for: "children").first)
-    let closerInitial = try #require(b1Initial.children(for: "children").first)
-    #expect(closerInitial.children(for: "children").first?.state == .cyclic)
+    let b1Closer = try #require(b1Initial.children(for: "children").first)
+    let b1CloserA = try #require(b1Closer.children(for: "children").first)
+    let b1CloserMid = try #require(b1CloserA.children(for: "children").first)
+    #expect(b1CloserA.state == .resolved)
+    #expect(b1CloserMid.children(for: "children").first?.state == .cyclic)
+    let aInitial = try #require(initialRoot.children(for: "children").last)
+    let aMidInitial = try #require(aInitial.children(for: "children").first)
+    let aCloserInitial = try #require(aMidInitial.children(for: "children").first)
+    #expect(aCloserInitial.children(for: "children").first?.state == .cyclic)
 
     // Breaking the cycle at `mid` while two non-cyclic parents (`b1`, `b2`) still reference
     // `closer` must re-resolve `closer` from `.cyclic` to `.resolved`.
