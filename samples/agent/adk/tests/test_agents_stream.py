@@ -46,7 +46,7 @@ from google.genai import types
 
 from a2ui.core.schema import ProtocolVersion
 
-sample_dir, agent_class, example = sys.argv[1:]
+sample_dir, agent_class, example, mode = sys.argv[1:]
 sys.path.insert(0, sample_dir)
 agent = getattr(importlib.import_module("agent"), agent_class)(
     base_url="http://localhost"
@@ -57,6 +57,7 @@ response = (
 
 
 runner_calls = 0
+final_event_sent = False
 
 
 def event(text, partial):
@@ -68,12 +69,18 @@ def event(text, partial):
 
 
 async def run_async(**kwargs):
-    # Sends the response as ADK does in SSE mode: in partial events, and then
-    # whole again in a final event.
-    global runner_calls
+    # In "sse" mode, sends the response as ADK does in SSE mode: in partial
+    # events, and then whole again in a final event. In "one_event" mode, sends
+    # it whole in one event, as ADK does without streaming.
+    global runner_calls, final_event_sent
     runner_calls += 1
+    if mode == "one_event":
+        final_event_sent = True
+        yield event(response, partial=None)
+        return
     for start in range(0, len(response), 64):
         yield event(response[start : start + 64], partial=True)
+    final_event_sent = True
     yield event(response, partial=False)
 
 
@@ -97,6 +104,7 @@ async def main():
 
     kinds = []
     streamed = []
+    streamed_before_final_event = False
     async for item in agent.stream(
         "query", "session", ui_version=ProtocolVersion.V0_9
     ):
@@ -104,13 +112,23 @@ async def main():
             kinds.append(part.root.kind)
             if part.root.kind == "data" and not item["is_task_complete"]:
                 streamed.extend(key for key in part.root.data if key != "version")
-    print(json.dumps({"kinds": kinds, "streamed": streamed, "runner_calls": runner_calls}))
+                if not final_event_sent:
+                    streamed_before_final_event = True
+    print(
+        json.dumps({
+            "kinds": kinds,
+            "streamed": streamed,
+            "streamed_before_final_event": streamed_before_final_event,
+            "runner_calls": runner_calls,
+        })
+    )
 
 
 asyncio.run(main())
 """
 
 
+@pytest.mark.parametrize("mode", ["sse", "one_event"])
 @pytest.mark.parametrize(
     "sample, agent_class, example",
     [
@@ -118,7 +136,7 @@ asyncio.run(main())
         ("custom-components-example", "ContactAgent", "examples/0.9/contact_card.json"),
     ],
 )
-def test_sample_agent_streams_response(sample, agent_class, example):
+def test_sample_agent_streams_response(sample, agent_class, example, mode):
     result = subprocess.run(
         [
             sys.executable,
@@ -127,6 +145,7 @@ def test_sample_agent_streams_response(sample, agent_class, example):
             str(SAMPLES_DIR / sample),
             agent_class,
             example,
+            mode,
         ],
         cwd=SAMPLES_DIR,
         capture_output=True,
@@ -142,3 +161,6 @@ def test_sample_agent_streams_response(sample, agent_class, example):
     # makes the agent ask the model again.
     assert output["streamed"].count("createSurface") == 1
     assert output["runner_calls"] == 1
+    if mode == "sse":
+        # The client gets parts while the model is still sending the response.
+        assert output["streamed_before_final_event"]
