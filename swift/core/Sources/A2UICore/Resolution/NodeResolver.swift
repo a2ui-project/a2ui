@@ -2162,7 +2162,18 @@ public final class NodeResolver: Sendable {
     metadata: [String: JSONValue]? = nil,
     userActivation: Bool = true
   ) throws {
-    let rawBaseMetadata = payload["event"]?["metadata"] ?? payload["metadata"]
+    let normalizedPayload: JSONValue
+    if case .string(let name) = payload {
+      normalizedPayload = .object([
+        "event": .object([
+          "name": .string(name),
+          "context": .object([:]),
+        ])
+      ])
+    } else {
+      normalizedPayload = payload
+    }
+    let rawBaseMetadata = normalizedPayload["event"]?["metadata"] ?? normalizedPayload["metadata"]
     let validatedBase = try MetadataValidator.validate(
       rawBaseMetadata,
       pathPrefix: "action.metadata"
@@ -2177,7 +2188,7 @@ public final class NodeResolver: Sendable {
     )
     guard
       let resolved = resolveAction(
-        payload,
+        normalizedPayload,
         checks: [],
         basePath: scope,
         index: index,

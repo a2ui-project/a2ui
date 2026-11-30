@@ -1786,6 +1786,42 @@ struct SurfaceDispatchActionTests {
     #expect(invocationCount == 1)
     #expect(capturedErrors.count == 1)
   }
+
+  @Test func `dispatchAction normalizes shorthand string event payloads`() throws {
+    var dispatched: [ResolvedAction] = []
+    var capturedErrors: [RendererError] = []
+    let handler = RecordingActionHandler(
+      onAction: { action, _ in dispatched.append(action) },
+      onError: { error, _ in capturedErrors.append(error) }
+    )
+    let surface = SurfaceViewModel(
+      surfaceID: "main",
+      catalog: try makeTestCatalog(),
+      actionHandler: handler,
+      protocolVersion: .v10
+    )
+
+    try surface.dispatchAction(.string("shorthandEvent"), sourceComponentID: "shorthand_btn")
+    #expect(capturedErrors.isEmpty)
+    #expect(dispatched.count == 1)
+    if case .event(let name, let context, _) = dispatched.first?.identity {
+      #expect(name == "shorthandEvent")
+      #expect((context ?? [:]).isEmpty)
+    } else {
+      Issue.record("Expected event identity")
+    }
+    #expect(dispatched.first?.sourceComponentID == "shorthand_btn")
+
+    try surface.dispatchAction(.string(""), sourceComponentID: "empty_shorthand_btn")
+    #expect(dispatched.count == 1)
+    #expect(capturedErrors.count == 1)
+    if case .generic(let err) = capturedErrors.first {
+      #expect(err.code == "INVALID_ACTION")
+      #expect(err.surfaceID == "main")
+    } else {
+      Issue.record("Expected INVALID_ACTION generic error")
+    }
+  }
 }
 
 private final class GatedActionFunction: FunctionImplementation, @unchecked Sendable {
