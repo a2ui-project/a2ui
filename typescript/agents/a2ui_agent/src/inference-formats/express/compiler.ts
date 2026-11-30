@@ -54,6 +54,7 @@ import {
 } from './errors.js';
 import {
   CatalogSchemaHelper,
+  envelopeKey,
   expectsOptionObjects,
   isActionSlot,
   type ReservedKeys,
@@ -345,11 +346,16 @@ function classifySchemaRef(ref: unknown): 'Child' | 'ChildList' | 'Action' | und
   return undefined;
 }
 
-function crawlPropertyType(schema: unknown): 'Child' | 'ChildList' | 'Action' | undefined {
-  if (!schema || typeof schema !== 'object') {
+function crawlPropertyType(
+  schema: unknown,
+  helper?: CatalogSchemaHelper,
+  visited: Set<unknown> = new Set(),
+): 'Child' | 'ChildList' | 'Action' | undefined {
+  if (!schema || typeof schema !== 'object' || visited.has(schema)) {
     return undefined;
   }
-  const s = schema as Record<string, unknown>;
+  visited.add(schema);
+  const s = helper?.dereferenceLocalSchema(schema) ?? (schema as Record<string, unknown>);
   const direct = classifySchemaRef(s.$ref);
   if (direct) {
     return direct;
@@ -360,7 +366,7 @@ function crawlPropertyType(schema: unknown): 'Child' | 'ChildList' | 'Action' | 
       continue;
     }
     for (const sub of subList) {
-      const res = crawlPropertyType(sub);
+      const res = crawlPropertyType(sub, helper, visited);
       if (res) {
         return res;
       }
@@ -374,7 +380,7 @@ function resolvePropertyType(
   propName: string,
   propSchema: Record<string, unknown> | undefined,
 ): 'Child' | 'ChildList' | 'Action' | undefined {
-  const fromSchema = crawlPropertyType(propSchema);
+  const fromSchema = crawlPropertyType(propSchema, compHelper);
   if (fromSchema) {
     return fromSchema;
   }
@@ -586,10 +592,13 @@ class CompileContext {
   /** Variable names referenced while compiling a single node or data path. */
   readonly referencedVars: Set<string> = new Set();
   readonly keys: ReservedKeys;
+  /** The protocol version being compiled to. */
+  readonly version: string;
   readonly allowPending: boolean;
 
-  constructor(keys: ReservedKeys, allowPending = false) {
+  constructor(keys: ReservedKeys, version: string, allowPending = false) {
     this.keys = keys;
+    this.version = version;
     this.allowPending = allowPending;
   }
 }
@@ -743,7 +752,7 @@ export class ExpressScopeSession {
     }
     const defaultKeys: ReservedKeys =
       targetMajorMinor[0] >= 1 ? {path: '@path', call: '@call'} : {path: 'path', call: 'call'};
-    const ctx = new CompileContext(defaultKeys, !options.isFinal);
+    const ctx = new CompileContext(defaultKeys, this.version, !options.isFinal);
     const statements = this.parseIncrementalStatements(
       dslText,
       options.isFinal,
@@ -950,7 +959,7 @@ export class ExpressScopeSession {
           'surface() extensions require a surface-creating scope with a root component.',
         );
       }
-      if (compiledData.size > 0 && compiledComponents.length === 0) {
+      if (compiledComponents.length > 0 || compiledData.size > 0) {
         return this.compileIncrementalUpdates(
           scope,
           state,
@@ -1019,7 +1028,7 @@ export class ExpressScopeSession {
 
     const messages: AgentToRendererMessage[] = [];
     if (deltaComponents.length > 0) {
-      if (!scope.hasSurfaceDirective && !state.surfaceCreated && !surfaceExists) {
+      if (!isFinal && !scope.hasSurfaceDirective && !state.surfaceCreated && !surfaceExists) {
         throw new ExpressUndefinedRootError('root');
       }
       messages.push(
@@ -1279,6 +1288,9 @@ export class ExpressCompiler {
     this.helpers = buildSchemaHelpers(this.catalogs, this.version);
   }
 
+  /** Helpers for the system functions of versions that `compile` overrides, by version. */
+  private readonly systemFunctionHelpers = new Map<string, CatalogSchemaHelper>();
+
   /**
    * Checks whether a call names a component rather than a function across active catalogs.
    */
@@ -1291,8 +1303,14 @@ export class ExpressCompiler {
 
   /**
    * Checks whether a call names a function across active catalogs or in the named catalog.
+   *
+   * A name starting with `@` is always a function call: no component can have one, and a
+   * call to a system function, which no catalog defines, is checked when it is compiled.
    */
   private definesFunction(name: string, explicitCatalogId: unknown): boolean {
+    if (name.startsWith('@')) {
+      return true;
+    }
     if (explicitCatalogId !== undefined) {
       return (
         typeof explicitCatalogId === 'string' &&
@@ -1877,7 +1895,7 @@ export class ExpressCompiler {
 
     const defaultKeys: ReservedKeys =
       targetMajorMinor[0] >= 1 ? {path: '@path', call: '@call'} : {path: 'path', call: 'call'};
-    const ctx = new CompileContext(defaultKeys);
+    const ctx = new CompileContext(defaultKeys, targetVersion);
     const statements = this.parseStatements(dslText, isFinal);
     const units = this.buildUnits(statements, surfaceId, targetMajorMinor);
     if (units.length === 0) {
@@ -2049,6 +2067,13 @@ export class ExpressCompiler {
       return null;
     }
 
+    if (ast.name.startsWith('@')) {
+      // A variable holding a system function call is inlined wherever it is named, but the
+      // call is checked here so that one nothing names is rejected too.
+      this.systemFunctionHelper(ast.name, ast.kwargs, ctx.version);
+      return null;
+    }
+
     const compName = ast.name;
     const args = ast.args;
     const rawKwargs = {...ast.kwargs};
@@ -2097,15 +2122,16 @@ export class ExpressCompiler {
     if (!properties.includes('extensions')) {
       delete rawKwargs.extensions;
     }
+    const atLeastV10 = targetMajorMinor[0] >= 1;
     const compDict: Record<string, unknown> = {
       id: compId,
       component: compName,
     };
     if (resolvedCatalogId !== undefined) {
-      compDict.catalogId = resolvedCatalogId;
+      compDict[envelopeKey('catalogId', atLeastV10)] = resolvedCatalogId;
     }
     if (rawExtensions !== undefined) {
-      if (targetMajorMinor[0] < 1) {
+      if (!atLeastV10) {
         throw new ExpressValidationError(
           `extensions on component '${compName}' is only supported in A2UI v1.0 or later.`,
         );
@@ -2118,14 +2144,16 @@ export class ExpressCompiler {
         targetMajorMinor,
         `component '${compName}'`,
       );
-      compDict.metadata = {extensions: compiledExt};
+      compDict[envelopeKey('metadata', atLeastV10)] = {extensions: compiledExt};
     }
 
     // Sanctioned departure §5.2 item 4: check-rule property
     const checkPropName = compHelper.getCheckRuleProperty(compName);
-    const nonCheckProperties = checkPropName
-      ? properties.filter(p => p !== checkPropName)
-      : properties;
+    const customEnvelope = compHelper.getCustomEnvelopeProperties(compName);
+    const nonCheckProperties =
+      checkPropName && !customEnvelope.has(checkPropName)
+        ? properties.filter(p => p !== checkPropName)
+        : properties;
 
     const rawChecks: ExpressCheckNode[] = [];
     const propArgPairs: Array<[string, unknown]> = [];
@@ -2235,7 +2263,7 @@ export class ExpressCompiler {
       const propSchema = compHelper.getPropertySchema(compName, propName);
       const propType = resolvePropertyType(compHelper, propName, propSchema);
       // Sanctioned departure §5.2 item 1: action slot via isActionSlot
-      const isAction = isActionSlot(propSchema);
+      const isAction = isActionSlot(propSchema, compHelper);
 
       let mappedVal = this._compileValue(
         arg,
@@ -2253,20 +2281,16 @@ export class ExpressCompiler {
         {schema: propSchema, helper: compHelper},
       );
 
-      // Sanctioned departure §5.2 item 5: forbidden-binding check walking schema.
-      // Gated like Python (compiler.py:547): a property whose schema admits a path
-      // as a whole is not inspected further.
-      if (propSchema && !compHelper.admitsPath(propSchema)) {
+      // Sanctioned departure §5.2 item 5: forbidden-binding check walking schema positionally.
+      if (propSchema) {
         this._checkDataBindings(compName, propName, arg, propSchema, compHelper, rawSymbols);
       }
 
       // Sanctioned departure §5.2 item 2: option-object coercion
-      if (propSchema && !compHelper.admitsPath(propSchema)) {
-        if (Array.isArray(mappedVal) && expectsOptionObjects(propSchema)) {
-          mappedVal = mappedVal.map(opt =>
-            typeof opt === 'string' ? {label: opt, value: opt} : opt,
-          );
-        }
+      if (propSchema && Array.isArray(mappedVal) && expectsOptionObjects(propSchema, compHelper)) {
+        mappedVal = mappedVal.map(opt =>
+          typeof opt === 'string' ? {label: opt, value: opt} : opt,
+        );
       }
 
       // Enum validation (compiler.py:557-565)
@@ -2293,7 +2317,12 @@ export class ExpressCompiler {
     }
 
     for (const reqProp of requiredProps) {
-      if (reqProp === 'id' || reqProp === 'component') {
+      if (
+        reqProp === 'id' ||
+        reqProp === 'component' ||
+        (reqProp === 'checks' && !customEnvelope.has('checks')) ||
+        reqProp === '@checks'
+      ) {
         continue;
       }
       if (!seenProperties.has(reqProp)) {
@@ -2324,7 +2353,9 @@ export class ExpressCompiler {
       }
 
       if (compiledChecks.length > 0) {
-        compDict[checkPropName] = compiledChecks;
+        const wireCheckKey =
+          checkPropName === 'checks' ? envelopeKey('checks', atLeastV10) : checkPropName;
+        compDict[wireCheckKey] = compiledChecks;
       }
     }
 
@@ -2475,6 +2506,28 @@ export class ExpressCompiler {
     const fnArgs = callVal.args;
     const fnKwargs = {...callVal.kwargs};
 
+    if (fnName.startsWith('@')) {
+      if (allowCallId) {
+        throw new ExpressValidationError(
+          `System function '${fnName}' cannot be called as a standalone statement, since a` +
+            ' renderer function call names a catalog function.',
+        );
+      }
+      return [
+        this.compileSystemCall(
+          fnName,
+          fnArgs,
+          fnKwargs,
+          rawSymbols,
+          compIds,
+          ctx,
+          targetMajorMinor,
+          isAction,
+        ),
+        undefined,
+      ];
+    }
+
     const explicitCatalogId = fnKwargs.catalogId;
     delete fnKwargs.catalogId;
 
@@ -2497,6 +2550,123 @@ export class ExpressCompiler {
       targetMajorMinor,
     );
 
+    const compiledArgs = this.compileCallArgs(
+      fnHelper,
+      fnName,
+      fnArgs,
+      fnKwargs,
+      rawSymbols,
+      compIds,
+      ctx,
+      targetMajorMinor,
+      isAction,
+    );
+
+    const res: Record<string, unknown> = {
+      [fnHelper.keys.call]: fnName,
+    };
+    if (resolvedCatalogId !== undefined) {
+      res.catalogId = resolvedCatalogId;
+    }
+    res.args = compiledArgs;
+
+    return [res, explicitCallId];
+  }
+
+  /**
+   * Compiles a call to a system function, such as `@index(offset=1)`.
+   *
+   * A system function is defined by the protocol, not a catalog, so it is looked
+   * up in the protocol version's common types before any catalog, and the compiled
+   * call never carries a `catalogId`. An empty argument list is left out, since a
+   * system function's `args` are optional.
+   *
+   * @throws {ExpressValidationError} If the target version defines no system
+   *   function of that name, or the call names a `catalogId`.
+   */
+  private compileSystemCall(
+    fnName: string,
+    fnArgs: ExpressValue[],
+    fnKwargs: Record<string, ExpressValue>,
+    rawSymbols: Record<string, unknown>,
+    compIds: Map<string, string>,
+    ctx: CompileContext,
+    targetMajorMinor: [number, number],
+    isAction: boolean,
+  ): Record<string, unknown> {
+    const helper = this.systemFunctionHelper(fnName, fnKwargs, ctx.version);
+    const compiledArgs = this.compileCallArgs(
+      helper,
+      fnName,
+      fnArgs,
+      fnKwargs,
+      rawSymbols,
+      compIds,
+      ctx,
+      targetMajorMinor,
+      isAction,
+    );
+    const res: Record<string, unknown> = {[ctx.keys.call]: fnName};
+    if (Object.keys(compiledArgs).length > 0) {
+      res.args = compiledArgs;
+    }
+    return res;
+  }
+
+  /**
+   * Checks a system function call and returns the helper that reads it.
+   *
+   * The helper reads the system functions of `version`, the compilation's target, which
+   * `compile(dsl, surfaceId, version)` can set apart from the compiler's own version.
+   *
+   * @throws {ExpressValidationError} If `version` defines no system function of that
+   *   name, or the call names a `catalogId`.
+   */
+  private systemFunctionHelper(
+    fnName: string,
+    fnKwargs: Record<string, unknown>,
+    version: string,
+  ): CatalogSchemaHelper {
+    let helper: CatalogSchemaHelper | undefined;
+    if (version === this.version) {
+      helper = this.helpers.values().next().value!;
+    } else {
+      helper = this.systemFunctionHelpers.get(version);
+      if (!helper) {
+        helper = new CatalogSchemaHelper(this.catalogs[0], version);
+        this.systemFunctionHelpers.set(version, helper);
+      }
+    }
+    if (!helper.systemFunctions.has(fnName)) {
+      const known = [...helper.systemFunctions.keys()].sort();
+      throw new ExpressValidationError(
+        `Unknown system function '${fnName}' in A2UI ${version}.` +
+          ` System functions: ${known.length ? known.join(', ') : 'none'}.`,
+      );
+    }
+    if ('catalogId' in fnKwargs) {
+      throw new ExpressValidationError(
+        `System function '${fnName}' is defined by the protocol, not a catalog, so it` +
+          ' takes no catalogId.',
+      );
+    }
+    return helper;
+  }
+
+  /**
+   * Maps a function call's positional and keyword arguments to its parameters.
+   */
+  private compileCallArgs(
+    fnHelper: CatalogSchemaHelper,
+    fnName: string,
+    fnArgs: ExpressValue[],
+    fnKwargs: Record<string, ExpressValue>,
+    rawSymbols: Record<string, unknown>,
+    compIds: Map<string, string>,
+    ctx: CompileContext,
+    targetMajorMinor: [number, number],
+    isAction: boolean,
+  ): Record<string, unknown> {
     const fnProps = fnHelper.getFunctionProperties(fnName);
     const compiledArgs: Record<string, unknown> = {};
     for (let idx = 0; idx < fnArgs.length; idx++) {
@@ -2534,16 +2704,7 @@ export class ExpressCompiler {
         compiledArgs[k] = valItem;
       }
     }
-
-    const res: Record<string, unknown> = {
-      [fnHelper.keys.call]: fnName,
-    };
-    if (resolvedCatalogId !== undefined) {
-      res.catalogId = resolvedCatalogId;
-    }
-    res.args = compiledArgs;
-
-    return [res, explicitCallId];
+    return compiledArgs;
   }
 
   /**
@@ -2669,7 +2830,7 @@ export class ExpressCompiler {
     if (Array.isArray(val)) {
       // Resolved once for the array, since every item shares the schema.
       const itemsSlot = itemSlot(slot);
-      const itemIsAction = isAction || isActionSlot(itemsSlot?.schema);
+      const itemIsAction = isAction || isActionSlot(itemsSlot?.schema, itemsSlot?.helper);
       const itemPropType = itemsSlot
         ? resolvePropertyType(
             itemsSlot.helper,
@@ -2767,7 +2928,7 @@ export class ExpressCompiler {
     const dictRes: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(entries)) {
       const entrySlot = propertySlot(slot, k);
-      const entryIsAction = isAction || isActionSlot(entrySlot?.schema);
+      const entryIsAction = isAction || isActionSlot(entrySlot?.schema, entrySlot?.helper);
       const entryPropType = entrySlot
         ? resolvePropertyType(
             entrySlot.helper,

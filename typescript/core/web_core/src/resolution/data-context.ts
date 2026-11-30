@@ -47,12 +47,16 @@ import {
 } from '../common/settle_deep.js';
 
 import {FunctionInvoker} from '../catalog/function_invoker.js';
+import {assertFunctionPermissions, Catalog, CatalogInterface} from '../catalog/types.js';
+import {SpecVersion} from '../spec_versions.js';
 import {resolveSurfaceCatalog} from '../state/resolve-surface-catalog.js';
 import {SurfaceModel} from '../state/surface-model.js';
-
-import {Catalog, CatalogInterface} from '../catalog/types.js';
-import {SpecVersion} from '../spec_versions.js';
 import {IndexApi, SYSTEM_FUNCTIONS} from '../v1_0/functions/system_functions.js';
+import {
+  isInvalidFunctionCallError,
+  registerDataContextInternals,
+  type DataContextFlags,
+} from './data-context-internal.js';
 
 const schemaKeysCache = new WeakMap<z.ZodTypeAny, Set<string> | null>();
 
@@ -82,7 +86,8 @@ function getSystemFunctionCatalog(): Catalog<any> {
  * Extracts declared property keys from a Zod schema representing an object with fixed keys.
  *
  * Traverses Zod wrappers (`ZodEffects`, `ZodOptional`, `ZodNullable`, `ZodDefault`,
- * `ZodCatch`, `ZodIntersection`, `ZodUnion`) and returns the set of allowed key names.
+ * `ZodCatch`, `ZodIntersection`, `ZodUnion`, `ZodDiscriminatedUnion`) and returns the set
+ * of allowed key names.
  *
  * @param schema Zod schema to inspect.
  * @returns Set of allowed property names, or `null` if arbitrary keys are permitted or undetermined.
@@ -135,8 +140,13 @@ export function getKnownSchemaKeys(schema: z.ZodTypeAny): Set<string> | null {
         }
         return new Set([...leftKeys, ...rightKeys]);
       }
-      if (current instanceof z.ZodUnion || current._def?.typeName === 'ZodUnion') {
-        const options: z.ZodTypeAny[] = current._def.options;
+      if (
+        current instanceof z.ZodUnion ||
+        current instanceof z.ZodDiscriminatedUnion ||
+        current._def?.typeName === 'ZodUnion' ||
+        current._def?.typeName === 'ZodDiscriminatedUnion'
+      ) {
+        const options: Iterable<z.ZodTypeAny> = current._def.options;
         const allKeys = new Set<string>();
         for (const opt of options) {
           const k = getKnownSchemaKeys(opt);
@@ -402,8 +412,28 @@ export class DataContext {
   private _isActionExecution = false;
   /** Whether calls the renderer does not implement must fail instead of going to the agent. */
   private _noAgentRouting = false;
+  /** Whether evaluation was initiated by an agent `callRendererFunction` request. */
+  private _isAgentCaller = false;
+  /** Catalog ID of the currently executing catalog function, if any. */
+  private _activeCatalogId?: string;
+  /** Catalog instance of the currently executing catalog function, if any. */
+  private _activeCatalog?: Catalog<any>;
 
-  readonly surface?: SurfaceModel<any>;
+  readonly surface?: SurfaceModel<any, any>;
+
+  static {
+    registerDataContextInternals({
+      withFlags: (ctx, flags) => ctx.withFlags(flags),
+      resolveValue: (ctx, value, depth, userActivated, keepPending) =>
+        ctx.resolveValue(value, depth, userActivated, keepPending),
+      allowsAgentRouting: ctx => ctx.allowsAgentRouting,
+      isAgentCaller: ctx => ctx.isAgentCaller,
+      resolveSignalValue: (ctx, value, depth, keepPending) =>
+        ctx.resolveSignalValue(value, depth, keepPending),
+      activeCatalogId: ctx => ctx.activeCatalogId,
+      activeCatalog: ctx => ctx.activeCatalog,
+    });
+  }
 
   /**
    * Initializes a new DataContext instance.
@@ -414,7 +444,7 @@ export class DataContext {
    * @param parent Optional parent DataContext in the scope chain.
    */
   constructor(
-    surface: SurfaceModel<any> | DataModel,
+    surface: SurfaceModel<any, any> | DataModel,
     readonly path: string,
     index?: number,
     parent?: DataContext,
@@ -426,8 +456,9 @@ export class DataContext {
     } else {
       this.surface = surface;
       this.dataModel = surface.dataModel;
+      const defaultCatalog = surface.defaultCatalog ?? surface.catalog;
       this.functionInvoker =
-        surface.defaultCatalog?.invoker ??
+        defaultCatalog?.invoker ??
         ((name, ...rest) =>
           resolveSurfaceCatalog(surface, undefined, `Function call '${name}'`).invoker(
             name,
@@ -491,11 +522,16 @@ export class DataContext {
    * Protocol version of the bound surface.
    *
    * Reads the surface's own version, which is set even when the surface has
-   * no default catalog, and falls back to the default catalog's version for
-   * surface-like objects that do not carry one.
+   * no default catalog, and falls back to the default or active catalog's
+   * version for surface-like or surface-less contexts.
    */
   private get surfaceProtocolVersion(): string | undefined {
-    return this.surface?.protocolVersion ?? this.surface?.defaultCatalog?.protocolVersion;
+    return (
+      this.surface?.protocolVersion ??
+      this.surface?.defaultCatalog?.protocolVersion ??
+      this.activeCatalog?.protocolVersion ??
+      this.surface?.catalog?.protocolVersion
+    );
   }
 
   private _cachedAtLeastV10?: boolean;
@@ -707,6 +743,30 @@ export class DataContext {
     if (!targetCatalog) {
       return (keepPending ? this.failedArgument(undefined) : undefined) as V;
     }
+    // The evaluation flags are fixed on a scoped view of this context, so
+    // permission checks, the function, and error handling that run after
+    // pending arguments settle see the same flags as a synchronous call.
+    const activeCatalogId = !callName.startsWith('@') ? targetCatalog.id : undefined;
+    const scope =
+      (userActivated && !this.isUserActivated) || activeCatalogId !== undefined
+        ? this.withFlags({
+            userActivated: userActivated && !this.isUserActivated,
+            activeCatalogId,
+            activeCatalog: activeCatalogId !== undefined ? targetCatalog : undefined,
+          })
+        : this;
+    const fnDecl = !callName.startsWith('@') ? targetCatalog.functions?.get(callName) : undefined;
+    if (fnDecl) {
+      try {
+        assertFunctionPermissions(fnDecl, scope);
+      } catch (e: unknown) {
+        if (scope.isAgentCaller && isInvalidFunctionCallError(e)) {
+          throw e;
+        }
+        scope.dispatchExpressionError(e, callName);
+        return (keepPending ? scope.failedArgument(e) : undefined) as V;
+      }
+    }
     try {
       validateFunctionArgs(callName, call.args, targetCatalog);
     } catch (e: unknown) {
@@ -727,11 +787,6 @@ export class DataContext {
     }
     abortOnFailedArgument(args, abortController);
 
-    // The evaluation flags are fixed on a scoped view of this context, so
-    // the function and the error handling that run after pending arguments
-    // settle see the same flags as a synchronous call.
-    const scope =
-      userActivated && !this.isUserActivated ? this.withFlags({userActivated: true}) : this;
     const result = scope.evaluateFunctionReactive<V>(
       callName,
       args,
@@ -941,57 +996,50 @@ export class DataContext {
       if (!targetCatalog) {
         return signal((keepPending ? this.failedArgument(undefined) : undefined) as unknown as V);
       }
+      // A binding evaluates passively. The flag is fixed on a scoped view of
+      // this context, so permission checks, the function, and error handling
+      // that run after pending arguments settle see it too.
+      const activeCatalogId = !callName.startsWith('@') ? targetCatalog.id : undefined;
+      const scope = this.withFlags({
+        passive: true,
+        activeCatalogId,
+        activeCatalog: activeCatalogId !== undefined ? targetCatalog : undefined,
+      });
+      const fnDecl = !callName.startsWith('@') ? targetCatalog.functions?.get(callName) : undefined;
+      if (fnDecl) {
+        try {
+          assertFunctionPermissions(fnDecl, scope);
+        } catch (e: unknown) {
+          if (scope.isAgentCaller && isInvalidFunctionCallError(e)) {
+            throw e;
+          }
+          scope.dispatchExpressionError(e, callName);
+          return signal((keepPending ? scope.failedArgument(e) : undefined) as unknown as V);
+        }
+      }
       try {
         validateFunctionArgs(callName, call.args, targetCatalog);
       } catch (e: unknown) {
         this.dispatchExpressionError(e, callName);
         return signal((keepPending ? this.failedArgument(e) : undefined) as unknown as V);
       }
-      // A binding evaluates passively. The flag is fixed on a scoped view of
-      // this context, so the function and the error handling that run after
-      // pending arguments settle see it too.
-      const scope = this.withFlags({passive: true});
       const argSignals: Record<string, Signal<unknown>> = {};
 
       for (const [key, argVal] of Object.entries(call.args ?? {})) {
         argSignals[key] = this.resolveSignalValue(argVal, depth + 1, true);
       }
 
-      if (Object.keys(argSignals).length === 0) {
-        const abortController = new AbortController();
-        const result = scope.evaluateFunctionReactive<V>(
+      const keys = Object.keys(argSignals);
+      if (keys.length === 0 || scope.isAgentCaller) {
+        return scope.resolveImmediateFunctionSignal<V>(
           callName,
-          {},
+          keys,
+          argSignals,
           targetCatalog.invoker,
-          abortController.signal,
           keepPending,
         );
-        let sig: Signal<V>;
-        if (isSignal(result)) {
-          sig = result;
-        } else if (isThenable(result)) {
-          const pendingSig = signal<V | undefined>(undefined);
-          if (keepPending) {
-            setValue(
-              pendingSig,
-              scope.keepPendingResult(result, callName, abortController.signal, {
-                onSignal: inner => scope.forwardSignal(pendingSig, inner, abortController.signal),
-              }) as V,
-            );
-          } else {
-            scope.settleIntoSignal(pendingSig, result, callName, abortController.signal);
-          }
-          sig = pendingSig as Signal<V>;
-        } else if (result instanceof FailedArgument) {
-          sig = signal((keepPending ? result : undefined) as unknown as V);
-        } else {
-          sig = signal(result as V);
-        }
-        sig.unsubscribe = () => abortController.abort();
-        return sig;
       }
 
-      const keys = Object.keys(argSignals);
       const resultSig = signal<V | undefined>(undefined);
       let abortController: AbortController | undefined;
       let innerUnsubscribe: (() => void) | undefined;
@@ -1071,7 +1119,10 @@ export class DataContext {
             }
           } else if (res instanceof FailedArgument) {
             markFailed();
-            setValue(resultSig, (keepPending ? res : undefined) as V | undefined);
+            setValue(
+              resultSig,
+              (keepPending ? res : this.atLeastV10 ? null : undefined) as V | undefined,
+            );
           } else {
             setValue(resultSig, res);
           }
@@ -1359,16 +1410,19 @@ export class DataContext {
       }
       return getSystemFunctionCatalog();
     }
+    const effectiveCatalogId = this.atLeastV10 ? catalogId : undefined;
+    if (typeof effectiveCatalogId === 'string') {
+      const activeCatalog = this.lookupActiveCatalog(effectiveCatalogId);
+      if (activeCatalog) {
+        return activeCatalog;
+      }
+    }
     if (!this.surface) {
       throw new A2uiCatalogError(
         `No surface available to resolve catalog: ${catalogId ?? 'default'}`,
       );
     }
-    return resolveSurfaceCatalog(
-      this.surface,
-      this.atLeastV10 ? catalogId : undefined,
-      `Function call '${name}'`,
-    );
+    return resolveSurfaceCatalog(this.surface, effectiveCatalogId, `Function call '${name}'`);
   }
 
   /**
@@ -1412,18 +1466,52 @@ export class DataContext {
    * @param flags The flags to add to those of this context.
    * @returns The view.
    */
-  private withFlags(flags: {
-    userActivated?: boolean;
-    passive?: boolean;
-    action?: boolean;
-    noAgentRouting?: boolean;
-  }): this {
+  private withFlags(flags: DataContextFlags): this {
     const view = Object.create(this) as this;
     view._isUserActivated = this._isUserActivated || Boolean(flags.userActivated);
     view._isPassiveEvaluation = this._isPassiveEvaluation || Boolean(flags.passive);
     view._isActionExecution = this._isActionExecution || Boolean(flags.action);
     view._noAgentRouting = this._noAgentRouting || Boolean(flags.noAgentRouting);
+    view._isAgentCaller = this._isAgentCaller || Boolean(flags.agentCaller);
+    view._activeCatalogId = flags.activeCatalogId ?? this._activeCatalogId;
+    view._activeCatalog =
+      flags.activeCatalog !== undefined
+        ? flags.activeCatalog
+        : flags.activeCatalogId !== undefined && flags.activeCatalogId !== this._activeCatalogId
+          ? undefined
+          : this._activeCatalog;
+    if (flags.activeCatalogId !== undefined || flags.activeCatalog !== undefined) {
+      view._cachedAtLeastV10 = undefined;
+    }
     return view;
+  }
+
+  /**
+   * The catalog ID of the catalog function currently executing in this context
+   * or an ancestor context, if any.
+   */
+  private get activeCatalogId(): string | undefined {
+    return this._activeCatalogId ?? this.parent?.activeCatalogId;
+  }
+
+  /**
+   * The active `Catalog` instance attached to the nearest active catalog scope,
+   * stopping at the closest context that defines `_activeCatalogId`.
+   */
+  private get activeCatalog(): Catalog<any> | undefined {
+    if (this._activeCatalogId !== undefined) {
+      return this._activeCatalog;
+    }
+    return this.parent?.activeCatalog;
+  }
+
+  /**
+   * Looks up a scoped active `Catalog` instance matching `catalogId` on the
+   * nearest active catalog scope.
+   */
+  private lookupActiveCatalog(catalogId: string): Catalog<any> | undefined {
+    const active = this.activeCatalog;
+    return active?.id === catalogId ? active : undefined;
   }
 
   /**
@@ -1433,6 +1521,10 @@ export class DataContext {
    */
   private get allowsAgentRouting(): boolean {
     return !this._noAgentRouting && (this.parent?.allowsAgentRouting ?? true);
+  }
+
+  private get isAgentCaller(): boolean {
+    return this._isAgentCaller || Boolean(this.parent?.isAgentCaller);
   }
 
   /**
@@ -1446,6 +1538,88 @@ export class DataContext {
    */
   private failedArgument(error: unknown): FailedArgument | undefined {
     return this.atLeastV10 ? new FailedArgument(error) : undefined;
+  }
+
+  /**
+   * Evaluates a function call immediately (for zero-arg or agent-initiated
+   * calls) and wraps its result in a `Signal` that cleans up argument
+   * subscriptions and aborts pending work when unsubscribed.
+   *
+   * @template V Expected return type of the function evaluation.
+   * @param callName Name of the function to evaluate.
+   * @param keys Argument names in `argSignals`.
+   * @param argSignals Resolved argument signals to read and clean up.
+   * @param invoker Invoker of the catalog the call resolved to.
+   * @param keepPending Whether the call is nested inside a function argument.
+   * @returns A `Signal` holding the evaluated result.
+   */
+  private resolveImmediateFunctionSignal<V>(
+    callName: string,
+    keys: string[],
+    argSignals: Record<string, Signal<unknown>>,
+    invoker: FunctionInvoker,
+    keepPending: boolean,
+  ): Signal<V> {
+    const args: Record<string, unknown> = {};
+    for (let i = 0; i < keys.length; i++) {
+      defineOwn(args, keys[i], getValue(argSignals[keys[i]]));
+    }
+    const abortController = new AbortController();
+    let result: Signal<V> | V;
+    try {
+      result = this.evaluateFunctionReactive<V>(
+        callName,
+        args,
+        invoker,
+        abortController.signal,
+        keepPending,
+      );
+    } catch (e: unknown) {
+      abortController.abort();
+      for (let i = 0; i < keys.length; i++) {
+        argSignals[keys[i]].unsubscribe?.();
+      }
+      throw e;
+    }
+    if (isSignal(result)) {
+      const inner = result;
+      const prevUnsubscribe = inner.unsubscribe?.bind(inner);
+      const wrapped = computed(() => getValue(inner));
+      wrapped.unsubscribe = () => {
+        abortController.abort();
+        prevUnsubscribe?.();
+        for (let i = 0; i < keys.length; i++) {
+          argSignals[keys[i]].unsubscribe?.();
+        }
+      };
+      return wrapped;
+    }
+    let sig: Signal<V>;
+    if (isThenable(result)) {
+      const pendingSig = signal<V | undefined>(undefined);
+      if (keepPending) {
+        setValue(
+          pendingSig,
+          this.keepPendingResult(result, callName, abortController.signal, {
+            onSignal: inner => this.forwardSignal(pendingSig, inner, abortController.signal),
+          }) as V,
+        );
+      } else {
+        this.settleIntoSignal(pendingSig, result, callName, abortController.signal);
+      }
+      sig = pendingSig as Signal<V>;
+    } else if (result instanceof FailedArgument) {
+      sig = signal((keepPending ? result : this.atLeastV10 ? null : undefined) as unknown as V);
+    } else {
+      sig = signal(result as V);
+    }
+    sig.unsubscribe = () => {
+      abortController.abort();
+      for (let i = 0; i < keys.length; i++) {
+        argSignals[keys[i]].unsubscribe?.();
+      }
+    };
+    return sig;
   }
 
   /**
@@ -1473,6 +1647,9 @@ export class DataContext {
     try {
       return invoker(name, args, this, abortSignal) as Signal<V> | V;
     } catch (e: unknown) {
+      if (this.isAgentCaller && isInvalidFunctionCallError(e)) {
+        throw e;
+      }
       this.dispatchExpressionError(e, name);
       return (keepPending ? this.failedArgument(e) : undefined) as unknown as V;
     }
@@ -1551,7 +1728,7 @@ export class DataContext {
       value => {
         if (abortSignal?.aborted || this.surface?.disposed) return;
         if (value instanceof FailedArgument) {
-          setValue(sig, undefined);
+          setValue(sig, (this.atLeastV10 ? null : undefined) as V | undefined);
         } else if (isSignal(value) && abortSignal) {
           this.forwardSignal(sig, value, abortSignal);
         } else {
@@ -1561,9 +1738,10 @@ export class DataContext {
       (e: unknown) => {
         if (abortSignal?.aborted || this.surface?.disposed) return;
         // A cancelled call is not a failure: re-evaluating it sends it again.
-        if (!isCancellation(e)) onFailure?.();
+        const cancelled = isCancellation(e);
+        if (!cancelled) onFailure?.();
         this.dispatchExpressionError(e, name);
-        setValue(sig, undefined);
+        setValue(sig, (!cancelled && this.atLeastV10 ? null : undefined) as V | undefined);
       },
     );
   }
@@ -1636,6 +1814,7 @@ export class DataContext {
         code: this.isActionExecution && !isAgentFailure ? 'EXECUTION_ERROR' : 'EXPRESSION_ERROR',
         message: errObj.message ?? `An unexpected error occurred in function ${name}.`,
         expression: name,
+        ...(isAgentFailure && e.functionCallId ? {functionCallId: e.functionCallId} : {}),
       });
     }
   }

@@ -33,58 +33,130 @@ private final class ValidatorErrorCaptureHandler: ActionHandling, @unchecked Sen
 
 @MainActor
 struct ValidatorConformanceTests {
-  @Test func validatorConformance() throws {
-    try runValidatorSuite(filename: "core/validator_v0_9.yaml", versionPrefix: "v0.9")
+  private static let knownCaseKeys: Set<String> = [
+    "action",
+    "catalog",
+    "catalogPaths",
+    "expect",
+    "expectError",
+    "messages",
+    "payload",
+    "protocolVersion",
+    "steps",
+    "strictMode",
+    "validationConfig",
+  ]
+
+  private static let knownStepKeys: Set<String> = [
+    "expect",
+    "expectError",
+    "messages",
+    "payload",
+  ]
+
+  private static let knownExpectErrorKeys: Set<String> = [
+    "category",
+    "code",
+    "details",
+    "functionCallId",
+    "message",
+    "path",
+    "rendererError",
+    "surfaceId",
+  ]
+
+  @Test(arguments: ConformanceTestHelper.cases("core/validator_v0_9.yaml"))
+  func validatorConformance(_ conformanceCase: ConformanceCase) throws {
+    try ConformanceManifest.run(conformanceCase) {
+      try runSingleValidatorCase(conformanceCase, versionPrefix: "v0.9")
+    }
   }
 
-  @Test func validatorV10Conformance() throws {
-    try runValidatorSuite(filename: "core/validator_v1_0.yaml", versionPrefix: "1.0")
+  @Test(arguments: ConformanceTestHelper.cases("core/validator_v1_0.yaml"))
+  func validatorV10Conformance(_ conformanceCase: ConformanceCase) throws {
+    try ConformanceManifest.run(conformanceCase) {
+      try runSingleValidatorCase(conformanceCase, versionPrefix: "1.0")
+    }
   }
 
-  @Test func errorResponsesConformance() throws {
-    try runValidatorSuite(filename: "core/error_responses.yaml", versionPrefix: nil)
+  @Test(arguments: ConformanceTestHelper.cases("core/error_responses.yaml"))
+  func errorResponsesConformance(_ conformanceCase: ConformanceCase) throws {
+    try ConformanceManifest.run(conformanceCase) {
+      try runSingleValidatorCase(conformanceCase, versionPrefix: nil)
+    }
   }
-  private func runValidatorSuite(filename: String, versionPrefix: String?) throws {
-    let rawYAML = try ConformanceTestHelper.loadYAML(filename: filename)
-    let testCases = ConformanceTestHelper.parseTestCases(from: rawYAML)
-    #expect(!testCases.isEmpty, "\(filename) should hold test cases")
 
-    var executedSteps = 0
-
-    for testCase in testCases where matchesSuiteFilter(testCase, versionPrefix: versionPrefix) {
-      let targetVersion = resolveTargetVersion(for: testCase, versionPrefix: versionPrefix)
-      let config = makeValidationConfig(
+  private func runSingleValidatorCase(
+    _ conformanceCase: ConformanceCase,
+    versionPrefix: String?
+  ) throws {
+    try validateCaseStructure(conformanceCase)
+    let testCase = try #require(
+      conformanceCase.parsedTestCase(),
+      "[\(conformanceCase.name)] Could not parse validator case"
+    )
+    guard testCase.action == "validate" else {
+      throw UnknownConformanceKeyError(
+        "[\(conformanceCase.name)] Unknown validator action '\(testCase.action ?? "")'"
+      )
+    }
+    let targetVersion = resolveTargetVersion(for: testCase, versionPrefix: versionPrefix)
+    let config =
+      testCase.validationConfig.flatMap {
+        ConformanceTestHelper.validationConfig(from: $0, targetVersion: targetVersion)
+      }
+      ?? makeValidationConfig(
         strictMode: testCase.strictMode,
         targetVersion: targetVersion
       )
-      let catalogs = try buildCatalogsWithAliases(for: testCase)
-      let handler = ValidatorErrorCaptureHandler()
-      let processor = MessageProcessor(
-        catalogs: catalogs,
-        actionHandler: handler,
-        validationConfig: config
-      )
+    let catalogs = try buildCatalogsWithAliases(for: testCase)
+    let handler = ValidatorErrorCaptureHandler()
+    let processor = MessageProcessor(
+      catalogs: catalogs,
+      actionHandler: handler,
+      validationConfig: config
+    )
 
-      executedSteps += try executeValidationSteps(
-        for: testCase,
-        processor: processor,
-        handler: handler
-      )
-    }
-
-    #expect(executedSteps > 0, "no step of \(filename) was executed")
+    _ = try executeValidationSteps(
+      for: testCase,
+      processor: processor,
+      handler: handler
+    )
   }
 
-  private func matchesSuiteFilter(_ testCase: ConformanceTestCase, versionPrefix: String?) -> Bool {
-    guard testCase.action == "validate" else { return false }
-    guard let versionPrefix else { return true }
-    if let pv = testCase.protocolVersion {
-      if versionPrefix == "v1.0" || versionPrefix == "1.0" {
-        return pv.hasPrefix("1.0") || pv.hasPrefix("v1.0")
-      }
-      return pv.hasPrefix(versionPrefix)
+  private func validateCaseStructure(_ conformanceCase: ConformanceCase) throws {
+    let rawDict = conformanceCase.rawDictionary
+    try ConformanceTestHelper.assertKnownKeys(
+      rawDict,
+      Self.knownCaseKeys,
+      "\(conformanceCase.suite) case '\(conformanceCase.name)'"
+    )
+    if let errDict = rawDict["expectError"] as? [String: Any] {
+      try ConformanceTestHelper.assertKnownKeys(
+        errDict,
+        Self.knownExpectErrorKeys,
+        "\(conformanceCase.suite) expectError in '\(conformanceCase.name)'",
+        allowMetadata: false
+      )
     }
-    return true
+    if let steps = rawDict["steps"] as? [[String: Any]] {
+      for step in steps {
+        try ConformanceTestHelper.assertKnownKeys(
+          step,
+          Self.knownStepKeys,
+          "\(conformanceCase.suite) step in '\(conformanceCase.name)'",
+          allowMetadata: false
+        )
+        if let stepErr = step["expectError"] as? [String: Any] {
+          try ConformanceTestHelper.assertKnownKeys(
+            stepErr,
+            Self.knownExpectErrorKeys,
+            "\(conformanceCase.suite) step.expectError in '\(conformanceCase.name)'",
+            allowMetadata: false
+          )
+        }
+      }
+    }
   }
 
   private func resolveTargetVersion(
@@ -117,8 +189,7 @@ struct ValidatorConformanceTests {
   private func executeValidationSteps(
     for testCase: ConformanceTestCase,
     processor: MessageProcessor,
-    handler: ValidatorErrorCaptureHandler,
-    verifyExpectedSurfaces: Bool = false
+    handler: ValidatorErrorCaptureHandler
   ) throws -> Int {
     var executed = 0
     let lastStepIndex = testCase.steps.count - 1
@@ -138,7 +209,7 @@ struct ValidatorConformanceTests {
           testName: testCase.name,
           stepIndex: stepIndex
         )
-        assertErrorMatches(
+        try assertErrorMatches(
           error: error,
           capturedRendererError: handler.capturedErrors.last,
           expected: expectedError,
@@ -150,8 +221,7 @@ struct ValidatorConformanceTests {
           processor: processor,
           testCase: testCase,
           step: step,
-          stepIndex: stepIndex,
-          verifyExpectedSurfaces: verifyExpectedSurfaces
+          stepIndex: stepIndex
         )
       }
     }
@@ -181,8 +251,7 @@ struct ValidatorConformanceTests {
     processor: MessageProcessor,
     testCase: ConformanceTestCase,
     step: ConformanceStep,
-    stepIndex: Int,
-    verifyExpectedSurfaces: Bool
+    stepIndex: Int
   ) throws {
     do {
       try processor.processMessages(payload)
@@ -197,10 +266,19 @@ struct ValidatorConformanceTests {
     }
     // The case's expect applies to the last step only, like its expectError.
     let caseExpect = stepIndex == testCase.steps.count - 1 ? testCase.expect : nil
-    if verifyExpectedSurfaces,
-      let expectedSurfaces = (step.expect ?? caseExpect)?["surfaces"]?.objectValue
-    {
-      try assertReservedKeysSurfaces(
+    guard let expect = step.expect ?? caseExpect else { return }
+    let expectObject = try #require(
+      expect.objectValue,
+      "[\(testCase.name)] 'expect' is not an object"
+    )
+    try ConformanceTestHelper.assertKnownKeys(
+      expectObject,
+      ["surfaces"],
+      "expect in '\(testCase.name)'",
+      allowMetadata: false
+    )
+    if let expectedSurfaces = expectObject["surfaces"]?.objectValue {
+      try assertExpectedSurfaces(
         expectedSurfaces: OrderedDictionary(
           uniqueKeysWithValues: expectedSurfaces.map { ($0.key, $0.value) }
         ),
@@ -274,41 +352,53 @@ struct ValidatorConformanceTests {
     }
   }
 
-  @Test func compositionConstraintsConformance() throws {
-    let rawYaml = try ConformanceTestHelper.loadYAML(filename: "core/composition_constraints.yaml")
-    let testCases = ConformanceTestHelper.parseTestCases(from: rawYaml)
-    #expect(!testCases.isEmpty, "Should find test cases in core/composition_constraints.yaml")
+  @Test(arguments: ConformanceTestHelper.cases("core/composition_constraints.yaml"))
+  func compositionConstraintsConformance(_ conformanceCase: ConformanceCase) throws {
+    try ConformanceManifest.run(conformanceCase) {
+      try runSingleCompositionCase(conformanceCase)
+    }
+  }
 
-    for testCase in testCases {
-    for testCase in testCases {
-      let catalogs = buildCompositionCatalogs(for: testCase)
-      let handler = ValidatorErrorCaptureHandler()
-      let validationConfig: ValidationConfig
-      if let flags = testCase.validationConfig {
-        guard
-          let config = ConformanceTestHelper.validationConfig(
-            from: flags, targetVersion: "1.0")
-        else {
-          Issue.record("[\(testCase.name)] Missing or unknown validationConfig flags")
-          continue
-        }
-        validationConfig = config
-      } else {
-        validationConfig = ValidationConfig(targetVersion: "1.0")
+  private func runSingleCompositionCase(_ conformanceCase: ConformanceCase) throws {
+    try validateCaseStructure(conformanceCase)
+    let testCase = try #require(
+      conformanceCase.parsedTestCase(),
+      "[\(conformanceCase.name)] Could not parse composition case"
+    )
+    guard testCase.action == "process_messages" || testCase.action == "validate" else {
+      throw UnknownConformanceKeyError(
+        "[\(conformanceCase.name)] Unknown composition action '\(testCase.action ?? "")'"
+      )
+    }
+    let catalogs = buildCompositionCatalogs(for: testCase)
+    let handler = ValidatorErrorCaptureHandler()
+    let validationConfig: ValidationConfig
+    if let flags = testCase.validationConfig {
+      guard
+        let config = ConformanceTestHelper.validationConfig(
+          from: flags,
+          targetVersion: "1.0"
+        )
+      else {
+        throw UnknownConformanceKeyError(
+          "[\(testCase.name)] Missing or unknown validationConfig flags \(flags.keys.sorted())"
+        )
       }
-      let processor = MessageProcessor(
-        catalogs: catalogs,
-        actionHandler: handler,
-        validationConfig: validationConfig
-      )
+      validationConfig = config
+    } else {
+      validationConfig = ValidationConfig(targetVersion: "1.0")
+    }
+    let processor = MessageProcessor(
+      catalogs: catalogs,
+      actionHandler: handler,
+      validationConfig: validationConfig
+    )
 
-      _ = try executeValidationSteps(
-        for: testCase,
-        processor: processor,
-        handler: handler
-      )
-    }
-    }
+    _ = try executeValidationSteps(
+      for: testCase,
+      processor: processor,
+      handler: handler
+    )
   }
 
   private func buildCompositionCatalogs(for testCase: ConformanceTestCase) -> [AnyCatalog] {
@@ -330,32 +420,41 @@ struct ValidatorConformanceTests {
     return catalogs
   }
 
-  @Test func reservedKeysConformance() throws {
-    let rawYAML = try ConformanceTestHelper.loadYAML(filename: "core/reserved_keys.yaml")
-    let testCases = ConformanceTestHelper.parseTestCases(from: rawYAML)
-    #expect(!testCases.isEmpty, "Should find test cases in core/reserved_keys.yaml")
-
-    var executed = 0
-    for testCase in testCases {
-      let catalogs = try buildCatalogsWithAliases(for: testCase)
-      let handler = ValidatorErrorCaptureHandler()
-      let processor = MessageProcessor(
-        catalogs: catalogs,
-        actionHandler: handler,
-        validationConfig: ValidationConfig(targetVersion: "1.0")
-      )
-
-      executed += try executeValidationSteps(
-        for: testCase,
-        processor: processor,
-        handler: handler,
-        verifyExpectedSurfaces: true
-      )
+  @Test(arguments: ConformanceTestHelper.cases("core/reserved_keys.yaml"))
+  func reservedKeysConformance(_ conformanceCase: ConformanceCase) throws {
+    try ConformanceManifest.run(conformanceCase) {
+      try runSingleReservedKeysCase(conformanceCase)
     }
-    #expect(executed == testCases.count, "All cases in reserved_keys.yaml should execute")
   }
 
-  private func assertReservedKeysSurfaces(
+  private func runSingleReservedKeysCase(_ conformanceCase: ConformanceCase) throws {
+    try validateCaseStructure(conformanceCase)
+    let testCase = try #require(
+      conformanceCase.parsedTestCase(),
+      "[\(conformanceCase.name)] Could not parse reserved_keys case"
+    )
+    guard testCase.action == "process_messages" || testCase.action == "validate" else {
+      throw UnknownConformanceKeyError(
+        "[\(conformanceCase.name)] Unknown reserved_keys action '\(testCase.action ?? "")'"
+      )
+    }
+    let catalogs = try buildCatalogsWithAliases(for: testCase)
+    let handler = ValidatorErrorCaptureHandler()
+    let processor = MessageProcessor(
+      catalogs: catalogs,
+      actionHandler: handler,
+      validationConfig: ValidationConfig(targetVersion: "1.0")
+    )
+
+    let executed = try executeValidationSteps(
+      for: testCase,
+      processor: processor,
+      handler: handler
+    )
+    #expect(executed > 0, "[\(testCase.name)] Expected at least one step to execute")
+  }
+
+  private func assertExpectedSurfaces(
     expectedSurfaces: OrderedDictionary<String, JSONValue>,
     processor: MessageProcessor,
     testName: String
@@ -365,9 +464,77 @@ struct ValidatorConformanceTests {
         processor.surfaceGroupModel[surfaceID],
         "[\(testName)] Expected surface '\(surfaceID)' to exist"
       )
-      guard let expectedComps = expectedSurface["components"]?.arrayValue else { continue }
+      let surfaceObject = try #require(
+        expectedSurface.objectValue,
+        "[\(testName)] Surface '\(surfaceID)' expectation is not an object"
+      )
+      try ConformanceTestHelper.assertKnownKeys(
+        surfaceObject,
+        ["components"],
+        "expect.surfaces.\(surfaceID) in '\(testName)'",
+        allowMetadata: false
+      )
+      guard let rawComponents = surfaceObject["components"] else { continue }
+      // A map of component IDs to components states components of the surface's component
+      // model; a list states properties of resolved nodes.
+      if let expectedModels = rawComponents.objectValue {
+        try assertComponentModels(expectedModels, on: surface, testName: testName)
+        continue
+      }
+      guard let expectedComps = rawComponents.arrayValue else {
+        Issue.record("[\(testName)] Expected 'components' on '\(surfaceID)' to be a map or list")
+        continue
+      }
       for expectedComp in expectedComps {
         try assertReservedKeysComponent(expectedComp, on: surface, testName: testName)
+      }
+    }
+  }
+
+  /// Checks that `surface` holds each component of `expected`, a map from component ID to the
+  /// component's type and properties. Like every `expect`, it is a subset match: the surface may
+  /// hold other components.
+  private func assertComponentModels(
+    _ expected: OrderedDictionary<String, JSONValue>,
+    on surface: SurfaceViewModel,
+    testName: String
+  ) throws {
+    for (id, expectedComponent) in expected {
+      let actual = try #require(
+        surface.componentsModel.get(id),
+        "[\(testName)] Expected component '\(id)' on surface '\(surface.surfaceID)'"
+      )
+      let properties = try #require(
+        expectedComponent.objectValue,
+        "[\(testName)] Component '\(id)' expectation is not an object"
+      )
+      // `ComponentModel` keeps `id` and `component` out of `properties`, and on v1.0 surfaces
+      // also `@catalogId` and `@metadata`, so check those against the dedicated fields instead.
+      let isV10 = surface.protocolVersion.isAtLeastV10
+      for (key, expectedValue) in properties {
+        switch key {
+        case "id":
+          #expect(actual.id == expectedValue.stringValue, "[\(testName)] '\(id)' ID mismatch")
+        case "component":
+          #expect(actual.type == expectedValue.stringValue, "[\(testName)] '\(id)' type mismatch")
+        case "@catalogId" where isV10:
+          #expect(
+            (actual.catalogID.map(JSONValue.string) ?? .null) == expectedValue,
+            "[\(testName)] Component '\(id)' catalogId mismatch"
+          )
+        case "@metadata" where isV10:
+          let expectedMetadata =
+            expectedValue == .null ? nil : try MetadataValidator.validate(expectedValue)
+          #expect(
+            MetadataValidator.areEqual(actual.metadata, expectedMetadata),
+            "[\(testName)] Component '\(id)' metadata mismatch"
+          )
+        default:
+          #expect(
+            actual.properties[key] == expectedValue,
+            "[\(testName)] Component '\(id)' property '\(key)' mismatch"
+          )
+        }
       }
     }
   }
@@ -404,9 +571,9 @@ struct ValidatorConformanceTests {
     capturedRendererError: RendererError?,
     expected: ConformanceExpectError,
     testName: String
-  ) {
+  ) throws {
     if let category = expected.category {
-      assertErrorCategory(error: error, category: category, testName: testName)
+      try assertErrorCategory(error: error, category: category, testName: testName)
     }
     if let expectedCode = expected.code {
       assertErrorCode(
@@ -451,7 +618,7 @@ struct ValidatorConformanceTests {
     }
   }
 
-  private func assertErrorCategory(error: Error, category: String, testName: String) {
+  private func assertErrorCategory(error: Error, category: String, testName: String) throws {
     switch category {
     case "ValidationError":
       #expect(
@@ -473,8 +640,14 @@ struct ValidatorConformanceTests {
         error is A2UICatalogError,
         "[\(testName)] Expected A2UICatalogError for '\(category)', got \(type(of: error))"
       )
+    case "DataError":
+      #expect(
+        error is A2UIDataError,
+        "[\(testName)] Expected A2UIDataError for '\(category)', got \(type(of: error))"
+      )
     default:
-      break
+      Issue.record("[\(testName)] Unknown error category '\(category)'")
+      throw UnknownConformanceKeyError("[\(testName)] Unknown error category '\(category)'")
     }
   }
 

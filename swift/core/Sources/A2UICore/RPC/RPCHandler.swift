@@ -27,11 +27,18 @@ public final class RPCHandler {
   public static let defaultTimeoutSeconds: TimeInterval = 30
 
   private struct PendingCall {
+    let surfaceID: String
     let continuation: CheckedContinuation<JSONValue, any Error>
     let timeoutTask: Task<Void, Never>?
   }
 
   private var pendingCalls: [String: PendingCall] = [:]
+
+  /// The number of outbound calls still awaiting the agent's response.
+  public var pendingCallCount: Int { pendingCalls.count }
+  /// Whether ``disposeAllPendingCalls()`` has run. A disposed handler rejects new outbound
+  /// calls and answers inbound calls with `DISPOSED`.
+  public private(set) var isDisposed = false
 
   public init() {}
 
@@ -52,6 +59,16 @@ public final class RPCHandler {
     dataContext: DataContext? = nil,
     userActivationPresent: Bool = false
   ) async -> RendererFunctionResponseMessage {
+    guard !isDisposed else {
+      return RendererFunctionResponseMessage(
+        functionCallID: message.functionCallID,
+        error: FunctionErrorPayload(
+          code: FunctionError.disposed(callID: message.functionCallID).rpcCode,
+          message: "The renderer's RPC state was disposed."
+        ),
+        version: message.version
+      )
+    }
     let callName = message.callFunction.call
     let targetCatalogID = message.callFunction.catalogID
 
@@ -106,7 +123,8 @@ public final class RPCHandler {
       )
     }
 
-    guard let function = catalog.functions[callName] else {
+    // A schema-only declaration has no renderer implementation, so the renderer can't run it.
+    guard let function = catalog.functions[callName], function.hasLocalImplementation else {
       let errorPayload = FunctionErrorPayload(
         code: .invalidFunctionCall,
         message: "Function not found: \(callName)"
@@ -118,29 +136,15 @@ public final class RPCHandler {
       )
     }
 
-    // Validate allowedCallers constraint: agent must be permitted to invoke.
-    if function.api.allowedCallers == .rendererOnly {
-      let errorPayload = FunctionErrorPayload(
-        code: .invalidFunctionCall,
-        message:
-          "Function '\(callName)' cannot be called by agent (allowedCallers is rendererOnly)."
-      )
+    // Validate allowedCallers and user activation constraints.
+    if let permissionError = Self.checkExecutionPermissions(
+      function: function,
+      name: callName,
+      userActivationPresent: userActivationPresent
+    ) {
       return RendererFunctionResponseMessage(
         functionCallID: message.functionCallID,
-        error: errorPayload,
-        version: message.version
-      )
-    }
-
-    // Validate user activation requirement.
-    if function.api.requiresUserActivation && !userActivationPresent {
-      let errorPayload = FunctionErrorPayload(
-        code: .invalidFunctionCall,
-        message: "Function '\(callName)' requires user activation context to execute."
-      )
-      return RendererFunctionResponseMessage(
-        functionCallID: message.functionCallID,
-        error: errorPayload,
+        error: permissionError,
         version: message.version
       )
     }
@@ -149,33 +153,67 @@ public final class RPCHandler {
     let fallbackHandler = DummyContextFunctionHandler(catalogs: catalogs)
     let argHandler = RPCArgumentFunctionHandler(
       delegate: dataContext?.functionHandler,
-      fallback: fallbackHandler
+      fallback: fallbackHandler,
+      standaloneCatalog: catalog
     )
+    if let nestedError = Self.checkNestedArgumentPermissions(
+      in: rawArgs,
+      handler: argHandler,
+      userActivationPresent: userActivationPresent
+    ) {
+      return RendererFunctionResponseMessage(
+        functionCallID: message.functionCallID,
+        error: nestedError,
+        version: message.version
+      )
+    }
+
     let argResolutionContext = DataContext(
       dataModel: dataContext?.dataModel ?? DataModel(),
       path: dataContext?.path ?? "",
       functionHandler: argHandler,
       protocolVersion: dataContext?.protocolVersion ?? message.version,
-      index: dataContext?.index
+      index: dataContext?.index,
+      isUserActivated: userActivationPresent
     )
-    let effectiveContext =
-      dataContext
-      ?? DataContext(
-        dataModel: argResolutionContext.dataModel,
-        path: "",
-        functionHandler: argHandler,
-        protocolVersion: message.version
-      )
+    argResolutionContext.activeFunctionCatalogID = catalog.id
+    argResolutionContext.isAgentCall = true
+    // `RPCArgumentFunctionHandler` intentionally omits `agentFunctionCatalogID` and
+    // `agentFunctionValue`: an agent-initiated `callRendererFunction` cannot wait on another
+    // outbound call back to the agent, so any unimplemented nested call fails locally.
+    let executionHandler = RPCArgumentFunctionHandler(
+      delegate: dataContext?.functionHandler,
+      fallback: fallbackHandler,
+      standaloneCatalog: catalog
+    )
+    let effectiveContext = DataContext(
+      dataModel: argResolutionContext.dataModel,
+      path: dataContext?.path ?? "",
+      functionHandler: executionHandler,
+      protocolVersion: dataContext?.protocolVersion ?? message.version,
+      index: dataContext?.index,
+      isUserActivated: userActivationPresent
+    )
+    effectiveContext.activeFunctionCatalogID = catalog.id
+    effectiveContext.isAgentCall = true
 
     var resolvedArgs: [String: JSONValue] = [:]
     for (key, val) in rawArgs {
       resolvedArgs[key] = argResolutionContext.resolveDynamicValue(val)
+      if argHandler.capturedInvalidFunctionCallError != nil {
+        break
+      }
     }
 
-    if let capturedError = argHandler.capturedError {
+    if let capturedError = argHandler.capturedInvalidFunctionCallError ?? argHandler.capturedError {
+      let code: FunctionErrorPayload.Code =
+        argHandler.capturedInvalidFunctionCallError != nil ? .invalidFunctionCall : .executionError
       let errorPayload = FunctionErrorPayload(
-        code: .executionError,
-        message: String(describing: capturedError)
+        code: code,
+        message: Self.errorMessage(
+          capturedError,
+          fallback: "An argument of the function call could not be resolved."
+        )
       )
       return RendererFunctionResponseMessage(
         functionCallID: message.functionCallID,
@@ -201,15 +239,35 @@ public final class RPCHandler {
 
     do {
       let result = try function.evaluate(arguments: resolvedArgs, context: effectiveContext)
+      if let capturedError = executionHandler.capturedInvalidFunctionCallError {
+        let errorPayload = FunctionErrorPayload(
+          code: .invalidFunctionCall,
+          message: Self.errorMessage(
+            capturedError,
+            fallback: "An error occurred during function execution."
+          )
+        )
+        return RendererFunctionResponseMessage(
+          functionCallID: message.functionCallID,
+          error: errorPayload,
+          version: message.version
+        )
+      }
       return RendererFunctionResponseMessage(
         functionCallID: message.functionCallID,
         value: result,
         version: message.version
       )
     } catch {
+      let effectiveError = executionHandler.capturedInvalidFunctionCallError ?? error
+      let code: FunctionErrorPayload.Code =
+        Self.isInvalidFunctionCallError(effectiveError) ? .invalidFunctionCall : .executionError
       let errorPayload = FunctionErrorPayload(
-        code: .executionError,
-        message: "An error occurred during function execution."
+        code: code,
+        message: Self.errorMessage(
+          effectiveError,
+          fallback: "An error occurred during function execution."
+        )
       )
       return RendererFunctionResponseMessage(
         functionCallID: message.functionCallID,
@@ -217,6 +275,140 @@ public final class RPCHandler {
         version: message.version
       )
     }
+  }
+
+  fileprivate static func isInvalidFunctionCallError(_ error: any Error) -> Bool {
+    guard let fnError = error as? FunctionError else { return false }
+    switch fnError {
+    case .callerDisallowed, .userActivationRequired:
+      return true
+    default:
+      return false
+    }
+  }
+
+  private static func checkExecutionPermissions(
+    function: any FunctionImplementation,
+    name: String,
+    userActivationPresent: Bool
+  ) -> FunctionErrorPayload? {
+    if function.api.allowedCallers == .rendererOnly {
+      return FunctionErrorPayload(
+        code: .invalidFunctionCall,
+        message: "Function '\(name)' cannot be called by agent (allowedCallers is rendererOnly)."
+      )
+    }
+    if function.api.requiresUserActivation && !userActivationPresent {
+      return FunctionErrorPayload(
+        code: .invalidFunctionCall,
+        message: "Function '\(name)' requires user activation context to execute."
+      )
+    }
+    return nil
+  }
+
+  private static let maxDynamicValueDepth = 1000
+
+  private static func checkNestedArgumentPermissions(
+    in rawArgs: [String: JSONValue],
+    handler: RPCArgumentFunctionHandler,
+    userActivationPresent: Bool
+  ) -> FunctionErrorPayload? {
+    var stack: [(value: JSONValue, depth: Int)] = rawArgs.values.reversed().map { ($0, 0) }
+    var exceededMaxDepth = false
+    while let entry = stack.popLast() {
+      if entry.depth > maxDynamicValueDepth {
+        exceededMaxDepth = true
+        continue
+      }
+      let step = inspectNestedNode(
+        entry.value,
+        handler: handler,
+        userActivationPresent: userActivationPresent
+      )
+      if let error = step.error {
+        return error
+      }
+      for child in step.children.reversed() {
+        stack.append((value: child, depth: entry.depth + 1))
+      }
+    }
+    if exceededMaxDepth {
+      return FunctionErrorPayload(
+        code: .executionError,
+        message: "Maximum dynamic value nesting depth exceeded (\(maxDynamicValueDepth))."
+      )
+    }
+    return nil
+  }
+
+  private static func inspectNestedNode(
+    _ value: JSONValue,
+    handler: RPCArgumentFunctionHandler,
+    userActivationPresent: Bool
+  ) -> (error: FunctionErrorPayload?, children: [JSONValue]) {
+    switch value {
+    case .array(let items):
+      return (nil, items)
+    case .object(let dict):
+      if dict["@call"]?.stringValue != nil {
+        if let err = checkNestedCallRecord(
+          dict,
+          handler: handler,
+          userActivationPresent: userActivationPresent
+        ) {
+          return (err, [])
+        }
+        if case .object(let argDict)? = dict["args"] {
+          return (nil, Array(argDict.values))
+        }
+        if let rawArgs = dict["args"] {
+          return (nil, [rawArgs])
+        }
+        return (nil, [])
+      }
+      return (nil, Array(dict.values))
+    default:
+      return (nil, [])
+    }
+  }
+
+  private static func checkNestedCallRecord(
+    _ dict: OrderedDictionary<String, JSONValue>,
+    handler: RPCArgumentFunctionHandler,
+    userActivationPresent: Bool
+  ) -> FunctionErrorPayload? {
+    guard let callName = dict["@call"]?.stringValue, !callName.hasPrefix("@") else {
+      return nil
+    }
+    let rawCatalogID = dict["catalogId"]
+    guard rawCatalogID == nil || rawCatalogID?.stringValue != nil else { return nil }
+    let catalogID = rawCatalogID?.stringValue
+    guard (try? handler.validateFunctionCatalog(id: catalogID, functionName: callName)) != nil,
+      let fn = handler.function(named: callName, catalogID: catalogID)
+    else {
+      return nil
+    }
+    return checkExecutionPermissions(
+      function: fn,
+      name: callName,
+      userActivationPresent: userActivationPresent
+    )
+  }
+
+  /// The message of an error thrown while answering an agent-initiated call, or `fallback` when
+  /// the error has no message.
+  private static func errorMessage(_ error: any Error, fallback: String) -> String {
+    let message: String
+    if let a2uiError = error as? any A2UIError {
+      message = a2uiError.message
+    } else if let description = (error as? any LocalizedError)?.errorDescription {
+      message = description
+    } else {
+      message = String(describing: error)
+    }
+    guard message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return message }
+    return fallback
   }
 
   // MARK: - Outgoing Calls (Renderer -> Agent)
@@ -243,6 +435,9 @@ public final class RPCHandler {
     sendOutbound: @escaping @Sendable (RendererToAgentMessage) -> Void
   ) async throws -> JSONValue {
     let callID = functionCallID ?? UUID().uuidString
+    guard !isDisposed else {
+      throw FunctionError.disposed(callID: callID)
+    }
     let payload = CallFunctionPayload(
       call: functionName,
       catalogID: catalogID,
@@ -277,6 +472,7 @@ public final class RPCHandler {
         }
 
         self.pendingCalls[callID] = PendingCall(
+          surfaceID: surfaceID,
           continuation: continuation,
           timeoutTask: timeoutTask
         )
@@ -306,12 +502,28 @@ public final class RPCHandler {
 
     if let error = response.error {
       pending.continuation.resume(
-        throwing: FunctionError.remoteError(code: error.code, message: error.message)
+        throwing: FunctionError.remoteError(
+          code: error.code,
+          message: error.message,
+          callID: response.functionCallID
+        )
       )
     } else if let value = response.value {
       pending.continuation.resume(returning: value)
     } else {
       pending.continuation.resume(returning: .null)
+    }
+  }
+
+  /// Cancels all active pending calls for a specific surface, throwing
+  /// `FunctionError.surfaceCallsCancelled`.
+  public func cancelPendingCalls(forSurfaceID surfaceID: String) {
+    let error = FunctionError.surfaceCallsCancelled(surfaceID: surfaceID)
+    let callsToCancel = pendingCalls.filter { $0.value.surfaceID == surfaceID }
+    for (callID, pending) in callsToCancel {
+      pendingCalls.removeValue(forKey: callID)
+      pending.timeoutTask?.cancel()
+      pending.continuation.resume(throwing: error)
     }
   }
 
@@ -324,11 +536,13 @@ public final class RPCHandler {
     pendingCalls.removeAll()
   }
 
-  /// Disposes all active pending calls, throwing `FunctionError.disposed`.
+  /// Disposes the handler: rejects every in-flight call with `FunctionError.cancelled`
+  /// (`CANCELLED`), and makes later calls fail with `FunctionError.disposed` (`DISPOSED`).
   public func disposeAllPendingCalls() {
+    isDisposed = true
     for (callID, pending) in pendingCalls {
       pending.timeoutTask?.cancel()
-      pending.continuation.resume(throwing: FunctionError.disposed(callID: callID))
+      pending.continuation.resume(throwing: FunctionError.cancelled(callID: callID))
     }
     pendingCalls.removeAll()
   }
@@ -337,33 +551,70 @@ public final class RPCHandler {
 private final class RPCArgumentFunctionHandler: FunctionHandler {
   private let delegate: FunctionHandler?
   private let fallback: DummyContextFunctionHandler
+  private let standaloneCatalog: AnyCatalog?
   private(set) var capturedError: Error?
+  private(set) var capturedInvalidFunctionCallError: Error?
 
-  init(delegate: FunctionHandler?, fallback: DummyContextFunctionHandler) {
+  init(
+    delegate: FunctionHandler?,
+    fallback: DummyContextFunctionHandler,
+    standaloneCatalog: AnyCatalog? = nil
+  ) {
     self.delegate = delegate
     self.fallback = fallback
+    self.standaloneCatalog = standaloneCatalog
   }
 
   func function(named name: String, catalogID: String?) -> (any FunctionImplementation)? {
-    if let delegate {
+    guard let delegate else {
+      return fallback.function(named: name, catalogID: catalogID)
+    }
+    guard let catalogID,
+      let standaloneCatalog,
+      catalogID == standaloneCatalog.id,
+      (try? delegate.validateFunctionCatalog(id: catalogID, functionName: name)) == nil
+    else {
       return delegate.function(named: name, catalogID: catalogID)
     }
-    return fallback.function(named: name, catalogID: catalogID)
+    return standaloneCatalog.functions[name]
   }
 
   func handleFunctionError(_ error: Error, functionName: String) {
     if capturedError == nil {
       capturedError = error
     }
+    if capturedInvalidFunctionCallError == nil, RPCHandler.isInvalidFunctionCallError(error) {
+      capturedInvalidFunctionCallError = error
+    }
     delegate?.handleFunctionError(error, functionName: functionName)
   }
 
   func validateFunctionCatalog(id catalogID: String?, functionName: String) throws {
-    if let delegate {
-      try delegate.validateFunctionCatalog(id: catalogID, functionName: functionName)
-    } else {
+    guard let delegate else {
       try fallback.validateFunctionCatalog(id: catalogID, functionName: functionName)
+      return
     }
+    do {
+      try delegate.validateFunctionCatalog(id: catalogID, functionName: functionName)
+    } catch {
+      if let standaloneCatalog, catalogID == standaloneCatalog.id {
+        return
+      }
+      throw error
+    }
+  }
+
+  func resolvedFunctionCatalogID(forCallCatalogID catalogID: String?) -> String? {
+    if let delegate {
+      if let standaloneCatalog,
+        catalogID == standaloneCatalog.id,
+        (try? delegate.validateFunctionCatalog(id: catalogID, functionName: "")) == nil
+      {
+        return standaloneCatalog.id
+      }
+      return delegate.resolvedFunctionCatalogID(forCallCatalogID: catalogID)
+    }
+    return fallback.resolvedFunctionCatalogID(forCallCatalogID: catalogID)
   }
 }
 

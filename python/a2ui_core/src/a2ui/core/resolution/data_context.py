@@ -53,6 +53,9 @@ class MissingDataBindingWarning(UserWarning):
     pass
 
 
+MAX_DYNAMIC_VALUE_DEPTH = 1000
+
+
 # Validates the arguments of a call to a function the resolved catalog does not
 # declare, which is routed to the agent: their shape and identifiers are
 # checked, but the function itself is not looked up.
@@ -238,6 +241,9 @@ class _EvaluationScope:
     user_activated: bool
     in_action: bool
     agent_calls: _AgentCallMemory | None
+    active_catalog_id: str | None = None
+    active_catalog: Any = None
+    agent_caller: bool = False
 
 
 _T = TypeVar("_T")
@@ -433,6 +439,35 @@ class DataContext:
         self._agent_calls: _AgentCallMemory | None = None
         # Set while resolving an agent's callRendererFunction arguments.
         self._agent_disabled = False
+        # Set while evaluating an agent-initiated callRendererFunction request.
+        self._agent_caller = False
+        # The catalog ID of the currently executing catalog function, if any.
+        self._active_catalog_id: str | None = None
+        # Optional catalog instance for standalone RPC calls not in surface.available_catalogs.
+        self._active_catalog: Any = None
+
+    @property
+    def active_catalog_id(self) -> str | None:
+        """The catalog ID of the currently executing catalog function, if any."""
+        if self._active_catalog_id is not None:
+            return self._active_catalog_id
+        if self.parent is not None:
+            parent_id = getattr(self.parent, "active_catalog_id", None)
+            return parent_id if isinstance(parent_id, str) else None
+        return None
+
+    def _lookup_active_catalog(self, catalog_id: str) -> Any:
+        """Looks up a scoped catalog instance matching `catalog_id` in the nearest active call scope."""
+        ctx: Any = self
+        while isinstance(ctx, DataContext):
+            if ctx._active_catalog_id is not None:
+                return (
+                    ctx._active_catalog
+                    if ctx._active_catalog_id == catalog_id
+                    else None
+                )
+            ctx = ctx.parent
+        return None
 
     @property
     def is_user_activated(self) -> bool:
@@ -453,24 +488,61 @@ class DataContext:
             self.parent is not None and self.parent._in_action_execution
         )
 
+    @property
+    def _is_agent_caller(self) -> bool:
+        """Whether this context is evaluating an agent-initiated `callRendererFunction`."""
+        return self._agent_caller or bool(
+            self.parent is not None and self.parent._is_agent_caller
+        )
+
     def _capture_scope(
-        self, *, user_activated: bool | None = None, in_action: bool = False
+        self,
+        *,
+        user_activated: bool | None = None,
+        in_action: bool = False,
+        active_catalog_id: str | None = None,
+        active_catalog: Any = None,
     ) -> _EvaluationScope:
         """Captures the state that a later part of this evaluation runs in."""
+        effective_catalog_id = (
+            self.active_catalog_id if active_catalog_id is None else active_catalog_id
+        )
+        effective_catalog = (
+            active_catalog
+            if active_catalog is not None
+            else (
+                self._lookup_active_catalog(effective_catalog_id)
+                if effective_catalog_id is not None
+                else None
+            )
+        )
         return _EvaluationScope(
             user_activated=(
                 self.is_user_activated if user_activated is None else user_activated
             ),
             in_action=in_action or self._in_action_execution,
             agent_calls=self._agent_calls,
+            active_catalog_id=effective_catalog_id,
+            active_catalog=effective_catalog,
+            agent_caller=self._is_agent_caller,
         )
 
     def _run_in_scope(self, scope: _EvaluationScope, run: Callable[[], _T]) -> _T:
         """Runs `run` in `scope`, then restores the current state."""
-        previous = (self._user_activated, self._is_action_execution, self._agent_calls)
+        previous = (
+            self._user_activated,
+            self._is_action_execution,
+            self._agent_calls,
+            self._active_catalog_id,
+            self._active_catalog,
+            self._agent_caller,
+        )
         self._user_activated = scope.user_activated
         self._is_action_execution = scope.in_action
         self._agent_calls = scope.agent_calls
+        self._active_catalog_id = scope.active_catalog_id
+        self._active_catalog = scope.active_catalog
+        self._agent_caller = scope.agent_caller
         try:
             return run()
         finally:
@@ -478,14 +550,28 @@ class DataContext:
                 self._user_activated,
                 self._is_action_execution,
                 self._agent_calls,
+                self._active_catalog_id,
+                self._active_catalog,
+                self._agent_caller,
             ) = previous
 
     def _surface_protocol_version(self) -> Any:
         """Returns the surface's protocol version, which outlives its default catalog."""
-        return getattr(self.surface, "protocol_version", None) or getattr(
-            getattr(self.surface, "default_catalog", None),
-            "protocol_version",
-            None,
+        active_cat_id = self.active_catalog_id
+        return (
+            getattr(self.surface, "protocol_version", None)
+            or getattr(
+                getattr(self.surface, "default_catalog", None),
+                "protocol_version",
+                None,
+            )
+            or getattr(
+                self._lookup_active_catalog(active_cat_id)
+                if active_cat_id is not None
+                else None,
+                "protocol_version",
+                None,
+            )
         )
 
     @property
@@ -542,6 +628,50 @@ class DataContext:
             index=index,
             parent=self,
         )
+
+    def with_active_catalog_id(
+        self, catalog_id: str | None, *, catalog: Any = None
+    ) -> DataContext:
+        """Returns a derived context scoped to `catalog_id` as the active function catalog.
+
+        Internal: not part of the package's public API.
+        """
+        if not catalog_id or (
+            catalog_id == self.active_catalog_id
+            and (catalog is None or self._lookup_active_catalog(catalog_id) is catalog)
+        ):
+            return self
+        scoped = DataContext(
+            surface=self.surface,
+            path=self.path,
+            index=self._index,
+            parent=self,
+        )
+        scoped._agent_calls = self._agent_calls
+        scoped._agent_disabled = self._agent_disabled
+        scoped._agent_caller = self._agent_caller
+        scoped._user_activated = self._user_activated
+        scoped._active_catalog_id = catalog_id
+        scoped._active_catalog = catalog
+        scoped._cached_at_least_v10 = None
+        return scoped
+
+    def _with_agent_caller(self, *, is_user_activated: bool = False) -> DataContext:
+        """Returns a derived context marked as an agent-initiated RPC evaluation."""
+        scoped = DataContext(
+            surface=self.surface,
+            path=self.path,
+            index=self._index,
+            parent=self,
+        )
+        scoped._agent_calls = self._agent_calls
+        scoped._agent_disabled = self._agent_disabled
+        scoped._agent_caller = True
+        scoped._user_activated = self.is_user_activated or is_user_activated
+        scoped._active_catalog_id = self._active_catalog_id
+        scoped._active_catalog = self._active_catalog
+        scoped._cached_at_least_v10 = self._cached_at_least_v10
+        return scoped
 
     def resolve_path(self, absolute_or_relative: str) -> str:
         """Resolves a relative path string against this context scope path."""
@@ -689,30 +819,97 @@ class DataContext:
                     return res
                 return self._peek_value(res)
 
-        # 3. Recurse into lists/arrays
-        if isinstance(value, list):
-            return [
-                self._resolve_value(item, peek, abort_signal, keep_failed=keep_failed)
-                for item in value
-            ]
-
-        # 4. Recurse into normal objects/dictionaries (with v1.0 escaping and validation)
-        if isinstance(value, dict):
-            if at_least_v10:
-                validate_reserved_directives(value.keys(), proto_ver or "1.0")
-                return {
-                    unescape_object_key(k): self._resolve_value(
-                        v, peek, abort_signal, keep_failed=keep_failed
-                    )
-                    for k, v in value.items()
-                }
-            return {
-                k: self._resolve_value(v, peek, abort_signal, keep_failed=keep_failed)
-                for k, v in value.items()
-            }
+        # 3 & 4. Traverse lists and plain objects iteratively so deeply nested
+        # literal containers stay within Python's call stack up to
+        # MAX_DYNAMIC_VALUE_DEPTH.
+        if isinstance(value, (list, dict)):
+            return self._resolve_container_iterative(
+                value,
+                peek,
+                abort_signal,
+                keep_failed=keep_failed,
+                at_least_v10=at_least_v10,
+                proto_ver=proto_ver,
+            )
 
         # 5. Return static literals directly
         return value
+
+    @staticmethod
+    def _is_dynamic_binding_or_call(value: Any, at_least_v10: bool) -> bool:
+        if not isinstance(value, dict):
+            return False
+        if "componentId" not in value:
+            has_path = (
+                ("@path" in value and isinstance(value["@path"], str))
+                if at_least_v10
+                else ("path" in value and isinstance(value["path"], str))
+            )
+            if has_path:
+                return True
+        return (
+            ("@call" in value and isinstance(value["@call"], str))
+            if at_least_v10
+            else ("call" in value and isinstance(value["call"], str))
+        )
+
+    def _resolve_container_iterative(
+        self,
+        root: list[Any] | dict[str, Any],
+        peek: bool,
+        abort_signal: AbortSignal | None,
+        *,
+        keep_failed: bool,
+        at_least_v10: bool,
+        proto_ver: str | None,
+    ) -> Any:
+        def _prepare(container: list[Any] | dict[str, Any]) -> tuple[bool, Any, Any]:
+            if isinstance(container, dict):
+                if at_least_v10:
+                    validate_reserved_directives(container.keys(), proto_ver or "1.0")
+                return (True, iter(container.items()), {})
+            return (False, iter(container), [])
+
+        is_dict, it, result = _prepare(root)
+        stack: list[tuple[bool, Any, Any, int]] = [(is_dict, it, result, 0)]
+        while stack:
+            cur_is_dict, cur_it, cur_out, cur_depth = stack[-1]
+            try:
+                nxt = next(cur_it)
+            except StopIteration:
+                stack.pop()
+                continue
+            if cur_is_dict:
+                raw_k, child = nxt
+                out_k = unescape_object_key(raw_k) if at_least_v10 else raw_k
+            else:
+                out_k = None
+                child = nxt
+
+            if isinstance(child, (list, dict)) and not self._is_dynamic_binding_or_call(
+                child, at_least_v10
+            ):
+                child_depth = cur_depth + 1
+                if child_depth > MAX_DYNAMIC_VALUE_DEPTH:
+                    raise A2uiExpressionError(
+                        "Maximum dynamic value nesting depth exceeded"
+                        f" ({MAX_DYNAMIC_VALUE_DEPTH})."
+                    )
+                c_is_dict, c_it, c_out = _prepare(child)
+                if cur_is_dict:
+                    cur_out[out_k] = c_out
+                else:
+                    cur_out.append(c_out)
+                stack.append((c_is_dict, c_it, c_out, child_depth))
+            else:
+                resolved = self._resolve_value(
+                    child, peek, abort_signal, keep_failed=keep_failed
+                )
+                if cur_is_dict:
+                    cur_out[out_k] = resolved
+                else:
+                    cur_out.append(resolved)
+        return result
 
     def _resolve_action_values(
         self, items: list[Any], labels: list[str]
@@ -1118,13 +1315,40 @@ class DataContext:
         return Subscription(_unsubscribe_all, initial_value=state[0])
 
     @staticmethod
+    def _check_caller_boundary(fn: Any, name: str, is_agent_caller: bool) -> None:
+        if fn is None:
+            return
+        allowed = getattr(fn, "allowed_callers", None) or "rendererOnly"
+        if is_agent_caller:
+            if allowed not in ("agentOnly", "rendererOrAgent"):
+                raise A2uiExpressionError(
+                    f"Function '{name}' cannot be called by agent"
+                    f" (allowedCallers is {allowed}).",
+                    code="INVALID_FUNCTION_CALL",
+                )
+            return
+        if allowed == "agentOnly":
+            raise A2uiExpressionError(
+                f"Function '{name}' cannot be called by renderer"
+                " (allowedCallers is agentOnly).",
+                code="INVALID_FUNCTION_CALL",
+            )
+
+    @staticmethod
     def _check_action_user_activation(
-        fn: Any, name: str, is_action: bool, is_user_activated: bool
+        fn: Any,
+        name: str,
+        is_action: bool,
+        is_agent_caller: bool,
+        is_user_activated: bool,
     ) -> None:
-        if not is_action or is_user_activated:
+        if (not is_action and not is_agent_caller) or is_user_activated:
             return
         if getattr(fn, "requires_user_activation", False) or name == "openUrl":
-            raise RuntimeError(f"Function '{name}' requires user activation.")
+            raise A2uiExpressionError(
+                f"Function '{name}' requires user activation.",
+                code="INVALID_FUNCTION_CALL",
+            )
 
     @staticmethod
     def _resolve_function_error_code(
@@ -1219,22 +1443,35 @@ class DataContext:
                 if fn is None:
                     raise A2uiExpressionError(f"System function '{name}' not found.")
             else:
-                target_catalog = self.surface.resolve_catalog(
-                    catalog_id, subject=f"Function call '{name}'"
+                scoped_catalog = (
+                    self._lookup_active_catalog(catalog_id)
+                    if isinstance(catalog_id, str)
+                    else None
                 )
+                if scoped_catalog is not None:
+                    target_catalog = scoped_catalog
+                elif self.surface is not None:
+                    target_catalog = self.surface.resolve_catalog(
+                        catalog_id, subject=f"Function call '{name}'"
+                    )
+                else:
+                    raise A2uiCatalogError(
+                        "No surface available to resolve catalog:"
+                        f" {catalog_id or 'default'}"
+                    )
                 fn = (
                     target_catalog.get_function(name)
                     if hasattr(target_catalog, "get_function")
                     else None
                 )
-                # Bindings, checks and actions are renderer calls. An agentOnly
-                # function runs only for an agent's callRendererFunction, which
-                # RpcHandler executes without going through this method, so it
-                # is neither run locally nor routed back to the agent.
-                if getattr(fn, "allowed_callers", None) == "agentOnly":
-                    raise A2uiExpressionError(
-                        f"Function '{name}' cannot be called by renderer"
-                        " (allowedCallers is agentOnly)."
+                self._check_caller_boundary(fn, name, self._is_agent_caller)
+                if fn is not None:
+                    self._check_action_user_activation(
+                        fn,
+                        name,
+                        in_action,
+                        self._is_agent_caller,
+                        effective_user_activated,
                     )
                 if self._agent_disabled and self._routes_to_agent(fn):
                     raise A2uiExpressionError(
@@ -1268,17 +1505,15 @@ class DataContext:
                         f"Function '{name}' not found in {catalog_desc}."
                     )
 
-            # An event action's context and user message are imperative too,
-            # so a function in them needs the action's user activation. A
-            # refusal is not an execution failure.
-            self._check_action_user_activation(
-                fn, name, in_action, effective_user_activated
-            )
             in_body = True
             local_fn = fn
             local_catalog = target_catalog
             scope = self._capture_scope(
-                user_activated=effective_user_activated, in_action=is_action
+                user_activated=effective_user_activated,
+                in_action=is_action,
+                active_catalog_id=getattr(local_catalog, "catalog_id", None)
+                or catalog_id,
+                active_catalog=local_catalog,
             )
 
             def _run_local(args: Any) -> Any:
@@ -1301,6 +1536,11 @@ class DataContext:
         except Exception as e:
             if _is_cancellation(e):
                 return _failed_result() if _keep_failed else None
+            if (
+                self._is_agent_caller
+                and getattr(e, "code", None) == "INVALID_FUNCTION_CALL"
+            ):
+                raise
             err_code = self._resolve_function_error_code(e, in_action, in_body)
             if self._dispatch_function_error(e, name, code_override=err_code):
                 if _keep_failed:
@@ -1344,6 +1584,8 @@ class DataContext:
             "message": str(error),
             "expression": name,
         }
+        if isinstance(error, A2uiRpcError) and error.function_call_id:
+            error_payload["functionCallId"] = error.function_call_id
         if hasattr(error, "details") and getattr(error, "details"):
             error_payload["details"] = getattr(error, "details")
         self.surface.dispatch_error(error_payload)
@@ -1359,10 +1601,7 @@ class DataContext:
         """Runs a function on the renderer with its resolved arguments."""
         if resolved_args is None:
             resolved_args = {}
-        elif self.at_least_v10 and isinstance(resolved_args, dict):
-            # From v1.0 a `DynamicBoolean` argument may resolve to the
-            # `ValidationResult` a validation function returns; it is read
-            # by its validity, as the specification defines the type.
+        elif isinstance(resolved_args, dict):
             resolved_args = coerce_validation_results(
                 _function_args_schema(target_catalog, fn), resolved_args
             )

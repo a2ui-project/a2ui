@@ -19,6 +19,7 @@ import '../primitives/event_notifier.dart';
 import '../primitives/reactivity.dart';
 import '../primitives/semver.dart';
 import '../primitives/uax31.dart';
+import '../resolution/data_context.dart' show disposeSurfaceAgentCalls;
 import 'catalog.dart';
 import 'common.dart';
 import 'component_model.dart';
@@ -148,6 +149,12 @@ class SurfaceModel<T extends ComponentApi> {
 
   final AgentFunctionCaller? _callAgentFunction;
 
+  /// How many settled agent call answers the surface keeps, so a binding
+  /// that evaluates again with the same arguments reads the answer instead
+  /// of sending the call again. The oldest answer is evicted first; calls
+  /// still waiting for an answer don't count.
+  final int maxAgentCallCacheEntries;
+
   final _onAction = EventNotifier<A2uiRendererAction>();
   final _onError = EventNotifier<A2uiRendererError>();
   final _onWarning = EventNotifier<A2uiWarning>();
@@ -184,7 +191,8 @@ class SurfaceModel<T extends ComponentApi> {
   ///
   /// Throws [A2uiCatalogError] when two different catalogs share an id, or
   /// when a catalog's [Catalog.protocolVersion] is incompatible with
-  /// [protocolVersion]: one surface cannot mix protocol versions.
+  /// [protocolVersion]: one surface cannot mix protocol versions. Throws
+  /// [ArgumentError] when [maxAgentCallCacheEntries] is less than 1.
   SurfaceModel(
     this.id, {
     this.defaultCatalog,
@@ -194,20 +202,23 @@ class SurfaceModel<T extends ComponentApi> {
     this.protocolVersion,
     this.rootId = 'root',
     Map<String, Object?>? metadata,
-    AgentFunctionCaller? callAgentFunction,
-  })  : _callAgentFunction = callAgentFunction,
-        availableCatalogs = Map.unmodifiable(
-          _indexCatalogs(
-            id,
-            protocolVersion,
-            [
-              if (defaultCatalog != null) defaultCatalog,
-              ...availableCatalogs,
-            ],
-          ),
-        ),
-        dataModel = DataModel(),
-        componentsModel = SurfaceComponentsModel(catalog: defaultCatalog) {
+    this._callAgentFunction,
+    this.maxAgentCallCacheEntries = 256,
+  }) : availableCatalogs = Map.unmodifiable(
+         _indexCatalogs(id, protocolVersion, [
+           ?defaultCatalog,
+           ...availableCatalogs,
+         ]),
+       ),
+       dataModel = DataModel(),
+       componentsModel = SurfaceComponentsModel(catalog: defaultCatalog) {
+    if (maxAgentCallCacheEntries < 1) {
+      throw ArgumentError.value(
+        maxAgentCallCacheEntries,
+        'maxAgentCallCacheEntries',
+        'Must be at least 1.',
+      );
+    }
     validateMetadata(metadata);
     _metadata = signal(cloneMetadata(metadata));
   }
@@ -263,7 +274,7 @@ class SurfaceModel<T extends ComponentApi> {
   }
 
   static Map<String, Catalog<T, FunctionImplementation>>
-      _indexCatalogs<T extends ComponentApi>(
+  _indexCatalogs<T extends ComponentApi>(
     String surfaceId,
     String? protocolVersion,
     Iterable<Catalog<T, FunctionImplementation>> catalogs,
@@ -353,15 +364,17 @@ class SurfaceModel<T extends ComponentApi> {
         A2uiRendererError(
           code: 'INVALID_ACTION',
           surfaceId: id,
-          message: "Invalid action payload in component '$sourceComponentId': "
+          message:
+              "Invalid action payload in component '$sourceComponentId': "
               'missing event or action name.',
           details: payload,
         ),
       );
       return;
     }
-    final Object? payloadMetadata =
-        event.containsKey('metadata') ? event['metadata'] : payload['metadata'];
+    final Object? payloadMetadata = event.containsKey('metadata')
+        ? event['metadata']
+        : payload['metadata'];
     final A2uiMetadata? clonedMetadata = mergeActionMetadata(
       payloadMetadata,
       metadata,
@@ -373,7 +386,8 @@ class SurfaceModel<T extends ComponentApi> {
         A2uiRendererError(
           code: 'INVALID_ACTION',
           surfaceId: id,
-          message: "Invalid action payload in component '$sourceComponentId': "
+          message:
+              "Invalid action payload in component '$sourceComponentId': "
               'action name must be a non-empty string.',
           details: payload,
         ),
@@ -437,6 +451,7 @@ class SurfaceModel<T extends ComponentApi> {
   /// Disposes of the surface and its resources.
   void dispose() {
     _disposed = true;
+    disposeSurfaceAgentCalls(this);
     dataModel.dispose();
     componentsModel.dispose();
     _onMetadataChanged.dispose();
@@ -452,14 +467,14 @@ class SurfaceModel<T extends ComponentApi> {
 /// Copies maps and lists, so an action listener cannot reach the component or
 /// data model the payload was resolved from.
 Object? _detach(Object? value) => switch (value) {
-      Map() when value.keys.every((key) => key is String) => <String, dynamic>{
-          for (final MapEntry<Object?, Object?> entry in value.entries)
-            entry.key as String: _detach(entry.value),
-        },
-      Map() => <Object?, Object?>{
-          for (final MapEntry<Object?, Object?> entry in value.entries)
-            entry.key: _detach(entry.value),
-        },
-      List() => <Object?>[for (final Object? item in value) _detach(item)],
-      _ => value,
-    };
+  Map() when value.keys.every((key) => key is String) => <String, dynamic>{
+    for (final MapEntry<Object?, Object?> entry in value.entries)
+      entry.key as String: _detach(entry.value),
+  },
+  Map() => <Object?, Object?>{
+    for (final MapEntry<Object?, Object?> entry in value.entries)
+      entry.key: _detach(entry.value),
+  },
+  List() => <Object?>[for (final Object? item in value) _detach(item)],
+  _ => value,
+};

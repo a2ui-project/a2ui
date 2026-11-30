@@ -15,69 +15,26 @@
  */
 
 import {html, nothing, type TemplateResult} from 'lit';
-import type {z} from 'zod';
 
-import type {ResolveA2uiProp} from '../../../resolution/generic-binder.js';
-import type {AccessibilityAttributesSupportedSchemas} from './supported_apis.js';
+import {
+  type CheckableResolvedProps,
+  hasValidationErrors,
+  type ResolvedAccessibilityAttributes,
+  setHostAccessibilityAttributes,
+} from '../../host_accessibility.js';
 
-type ResolvedUnionMember<T> = T extends unknown ? Partial<ResolveA2uiProp<T>> : never;
-type UnionKeys<T> = T extends unknown ? keyof T : never;
-
-type SupportedAccessibilityAttributes = z.infer<AccessibilityAttributesSupportedSchemas>;
-type AccessibilityAttributeKey = UnionKeys<SupportedAccessibilityAttributes>;
-
-/** Resolved accessibility attributes inferred across supported protocol versions. */
-export type ResolvedAccessibilityAttributes = ResolvedUnionMember<SupportedAccessibilityAttributes>;
-
-/** Props that the binder adds to components with validation checks. */
-export interface CheckableResolvedProps {
-  isValid?: boolean;
-  validationErrors?: string[];
-  validationResults?: Array<{message: string; severity: 'error' | 'warning' | 'info'}>;
-}
-
-// Quoted keys survive minification and enforce completeness across AccessibilityAttributeKey.
-const HOST_ACCESSIBILITY_SETTERS: Record<
-  AccessibilityAttributeKey,
-  (host: HTMLElement, a11y: ResolvedAccessibilityAttributes | undefined) => void
-> = {
-  // Forwarded to inner semantic controls or container groups by components.
-  'label': () => {},
-  'description': () => {},
-  'live': (host, a11y) => {
-    const live = a11y && 'live' in a11y ? a11y.live : undefined;
-    if (live != null) {
-      host.setAttribute('aria-live', String(live));
-    } else {
-      host.removeAttribute('aria-live');
-    }
-  },
-  'hidden': (host, a11y) => {
-    const hidden =
-      a11y && Object.hasOwn(a11y, 'hidden') ? (a11y as {hidden?: unknown}).hidden : undefined;
-    if (typeof hidden === 'boolean') {
-      host.setAttribute('aria-hidden', String(hidden));
-    } else {
-      host.removeAttribute('aria-hidden');
-    }
-    // aria-hidden alone leaves focusable descendants in the tab order, so a
-    // hidden subtree is also made inert.
-    const isHidden = hidden === true;
-    host.inert = isHidden;
-    host.toggleAttribute('inert', isHidden);
-  },
+// The host-level setter and checkable types live with the host bindings that
+// frameworks share, so that they do not depend on the basic catalog.
+export {
+  type CheckableResolvedProps,
+  hasValidationErrors,
+  type ResolvedAccessibilityAttributes,
+  setHostAccessibilityAttributes,
 };
 
-const HOST_ACCESSIBILITY_SETTER_LIST = Object.values(HOST_ACCESSIBILITY_SETTERS);
-
-/** Sets host-level `aria-live`, `aria-hidden`, and `inert` attributes on a custom element. */
-export function setHostAccessibilityAttributes(
-  host: HTMLElement,
-  a11y?: ResolvedAccessibilityAttributes,
-): void {
-  for (const setAttribute of HOST_ACCESSIBILITY_SETTER_LIST) {
-    setAttribute(host, a11y);
-  }
+/** Checkable props plus the failed check results, which carry each result's severity. */
+interface ValidationMessageProps extends CheckableResolvedProps {
+  validationResults?: Array<{message: string; severity: 'error' | 'warning' | 'info'}>;
 }
 
 /**
@@ -118,15 +75,11 @@ export function getAccessibilityDescription(
   return hasAttributeValue(a11y?.description) ? String(a11y?.description) : nothing;
 }
 
-export function hasValidationErrors(props?: CheckableResolvedProps): boolean {
-  return props?.isValid === false && Boolean(props.validationErrors?.length);
-}
-
 /**
  * Failed `warning` and `info` check results. A blocking error takes their
  * place, so the control shows one kind of message at a time.
  */
-function getValidationHints(props?: CheckableResolvedProps) {
+function getValidationHints(props?: ValidationMessageProps) {
   if (hasValidationErrors(props)) return [];
   return (props?.validationResults ?? []).filter(
     result => result.severity === 'warning' || result.severity === 'info',
@@ -136,7 +89,7 @@ function getValidationHints(props?: CheckableResolvedProps) {
 /** The ID of the rendered error or hint block, for the control's `aria-describedby`. */
 export function getValidationMessageId(
   domId: string,
-  props?: CheckableResolvedProps,
+  props?: ValidationMessageProps,
 ): string | typeof nothing {
   if (hasValidationErrors(props)) return `${domId}-error`;
   return getValidationHints(props).length > 0 ? `${domId}-hint` : nothing;
@@ -145,7 +98,7 @@ export function getValidationMessageId(
 /** Renders the blocking error messages, or the warning and info hints when there are none. */
 export function renderValidationMessages(
   domId: string,
-  props?: CheckableResolvedProps,
+  props?: ValidationMessageProps,
 ): TemplateResult | typeof nothing {
   if (hasValidationErrors(props)) {
     return html`

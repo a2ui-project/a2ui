@@ -20,10 +20,13 @@ import 'conformance_harness.dart';
 
 class _TestActionFunction extends FunctionImplementation {
   _TestActionFunction(String name)
-      : super(
-          name: name,
-          argumentSchema: Schema.fromMap({'type': 'object'}),
-        );
+    : super(
+        name: name,
+        argumentSchema: Schema.fromMap(const {
+          'type': 'object',
+          'additionalProperties': true,
+        }),
+      );
 
   @override
   Object? execute(
@@ -46,6 +49,32 @@ class _TestActionFunction extends FunctionImplementation {
   }
 }
 
+const Map<String, Set<String>> _knownKeys = {
+  'case:dispatch_action': {
+    ...caseMetadataKeys,
+    'actionPayload',
+    'dataModel',
+    'expectDataModel',
+    'expectDispatched',
+    'expectError',
+    'metadata',
+    'protocolVersion',
+    'scope',
+    'sourceComponentId',
+    'surfaceId',
+    'userActivation',
+  },
+  'expectDispatched': {
+    'context',
+    'metadata',
+    'name',
+    'sourceComponentId',
+    'surfaceId',
+    'timestampIso8601',
+    'userMessage',
+  },
+};
+
 /// Runs the shared `conformance/core/actions.yaml` suite against
 /// [DataContext] and [SurfaceModel].
 void main() {
@@ -56,11 +85,7 @@ void main() {
   group('conformance core/actions.yaml', () {
     test('suite is not empty', () => expect(cases, isNotEmpty));
 
-    for (final testCase in cases) {
-      test(testCase['name']! as String, () async {
-        await _runCase(testCase);
-      });
-    }
+    runConformanceSuite(cases, _runCase, suite: 'core/actions.yaml');
   });
 }
 
@@ -68,6 +93,11 @@ Future<void> _runCase(Map<String, Object?> testCase) async {
   final String action = testCase['action'] as String? ?? 'dispatch_action';
   switch (action) {
     case 'dispatch_action':
+      assertKnownKeys(
+        testCase,
+        _knownKeys['case:dispatch_action']!,
+        'case:dispatch_action',
+      );
       await _runDispatchActionCase(testCase);
     default:
       throw StateError('Unsupported action: $action');
@@ -91,9 +121,12 @@ Future<void> _runDispatchActionCase(Map<String, Object?> testCase) async {
       testCase['sourceComponentId'] as String? ?? 'test_component';
   final Object? rawAction =
       testCase['actionPayload'] ?? testCase['action_data'];
-  final Map<String, Object?>? dispatchMetadata =
-      (testCase['metadata'] as Map?)?.cast<String, Object?>();
+  final Map<String, Object?>? dispatchMetadata = (testCase['metadata'] as Map?)
+      ?.cast<String, Object?>();
   final expectError = testCase['expectError'] as Map<String, Object?>?;
+  if (expectError != null) {
+    assertKnownKeys(expectError, knownExpectErrorKeys, 'expectError');
+  }
   if (expectError != null && expectError['category'] == 'ValidationError') {
     await expectLater(
       () => _executeActionPayload(
@@ -129,17 +162,18 @@ Future<void> _runDispatchActionCase(Map<String, Object?> testCase) async {
 (SurfaceModel<ComponentApi>, DataContext) _createActionTestFixture(
   Map<String, Object?> testCase,
 ) {
-  final initialData = (testCase['dataModel'] ?? testCase['data_model'])
-      as Map<String, Object?>?;
+  final initialData =
+      (testCase['dataModel'] ?? testCase['data_model'])
+          as Map<String, Object?>?;
   final versionStr = testCase['protocolVersion'] as String?;
   final A2uiProtocolVersion? protocolVersion = versionStr == null
       ? null
       : A2uiProtocolVersion.tryParseSemVer(versionStr);
   final Catalog<ComponentApi, FunctionImplementation> basic =
       (protocolVersion != null &&
-              protocolVersion.isAtLeast(A2uiProtocolVersion.v1_0))
-          ? BasicCatalog.v1_0(openUrl: (_) {})
-          : BasicCatalog.v0_9(openUrl: (_) {});
+          protocolVersion.isAtLeast(A2uiProtocolVersion.v1_0))
+      ? BasicCatalog.v1_0(openUrl: (_) {})
+      : BasicCatalog.v0_9(openUrl: (_) {});
   final catalog = Catalog<ComponentApi, FunctionImplementation>(
     id: 'test_catalog',
     components: basic.components.values.toList(),
@@ -203,7 +237,8 @@ Future<void> _executeActionPayload(
       A2uiRendererError(
         code: 'INVALID_ACTION',
         surfaceId: surface.id,
-        message: "Invalid action payload in component '$sourceComponentId': "
+        message:
+            "Invalid action payload in component '$sourceComponentId': "
             '$rawAction',
         details: rawAction,
       ),
@@ -225,9 +260,15 @@ void _assertDispatchedAction(
       testCase['expectDispatched'] == null) {
     expect(dispatched, isNull);
   }
-  final expected = (testCase['expectDispatched'] ?? testCase['expected'])
-      as Map<String, Object?>?;
+  final expected =
+      (testCase['expectDispatched'] ?? testCase['expected'])
+          as Map<String, Object?>?;
   if (expected == null) return;
+  assertKnownKeys(
+    expected,
+    _knownKeys['expectDispatched']!,
+    'expectDispatched',
+  );
   expect(dispatched, isNotNull);
   expect(dispatched!.name, equals(expected['name']));
   if (expected.containsKey('surfaceId')) {

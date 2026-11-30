@@ -14,9 +14,14 @@
  * limitations under the License.
  */
 
-import {Catalog, FunctionImplementation} from '../catalog/types.js';
-import {DataContext} from '../resolution/data-context.js';
-import {resolveArgumentValue} from '../resolution/data-context-internal.js';
+import {Catalog, type FunctionApi, FunctionImplementation} from '../catalog/types.js';
+import {DataContext, MAX_DYNAMIC_VALUE_DEPTH} from '../resolution/data-context.js';
+import {
+  isInvalidFunctionCallError,
+  resolveArgumentValue,
+  withActiveCallCatalogId,
+  withAgentCaller,
+} from '../resolution/data-context-internal.js';
 import {isSignal, getValue} from '../reactivity/signals.js';
 import {SurfaceModel} from '../state/surface-model.js';
 import {FunctionCall} from '../v1_0/schema/common-types.js';
@@ -25,9 +30,12 @@ import {
   AgentFunctionResponseMessage,
 } from '../v1_0/schema/agent-to-renderer.js';
 import {
-  RendererFunctionResponseMessage,
+  type ActionMessage,
   CallAgentFunctionMessage,
+  RendererFunctionResponseMessage,
 } from '../v1_0/schema/renderer-to-agent.js';
+import type {A2uiClientAction} from '../v0_9/schema/client-to-server.js';
+import type {RendererErrorMessage} from '../processing/message-error-mapper.js';
 import {isCatalogVersionCompatible} from '../processing/adapters/base.js';
 import {findFailedArgument, settleDeep} from '../common/settle_deep.js';
 import {PayloadValidator} from '../validation/payload-validator.js';
@@ -36,10 +44,25 @@ import {A2uiRpcError, RpcErrorCode} from '../errors.js';
 export {A2uiRpcError, RpcErrorCode};
 
 /**
+ * Outbound renderer-to-agent action message envelope across v0.9, v0.9.1, and v1.0.
+ */
+export type OutboundActionMessage =
+  | (Omit<ActionMessage, 'action'> & {action: ActionMessage['action'] & {catalogId?: string}})
+  | {
+      version: 'v0.9' | 'v0.9.1';
+      action: A2uiClientAction &
+        Pick<ActionMessage['action'], 'userMessage' | 'metadata'> & {catalogId?: string};
+    };
+
+/**
  * Callback function type receiving outbound renderer messages intended for the agent.
  */
 export type OutboundMessageListener = (
-  message: RendererFunctionResponseMessage | CallAgentFunctionMessage,
+  message:
+    | RendererFunctionResponseMessage
+    | CallAgentFunctionMessage
+    | OutboundActionMessage
+    | RendererErrorMessage,
 ) => void | Promise<void>;
 
 /**
@@ -90,7 +113,7 @@ interface NormalizedAgentCall {
  */
 export class RpcHandler {
   private readonly catalogs: Catalog<any>[];
-  private readonly outboundListener?: OutboundMessageListener;
+  private outboundListener?: OutboundMessageListener;
   private readonly defaultTimeoutMs: number;
   private readonly pendingAgentCalls = new Map<string, PendingAgentCall>();
   private isDisposed = false;
@@ -189,16 +212,35 @@ export class RpcHandler {
       return errorResponse;
     }
 
-    const effectiveContext = this.ensureDataContext(context, resolved.catalog, functionCallId);
-    const resolvedArgsResult = this.resolveDynamicArguments(
-      args,
-      effectiveContext,
+    const effectiveContext = withAgentCaller(
+      this.ensureDataContext(context, resolved.catalog, functionCallId),
       isUserActivated,
     );
+    const scopedContext = resolved.catalog.id
+      ? withActiveCallCatalogId(effectiveContext, resolved.catalog.id, resolved.catalog)
+      : effectiveContext;
+    const nestedAccessError = this.checkNestedArgumentPermissions(
+      args,
+      scopedContext,
+      resolved.catalog,
+      isUserActivated,
+    );
+    if (nestedAccessError) {
+      const errorResponse = this.createResponseError(
+        functionCallId,
+        nestedAccessError.code,
+        nestedAccessError.message,
+        version,
+      );
+      await this.emitOutboundResponse(errorResponse);
+      return errorResponse;
+    }
+
+    const resolvedArgsResult = this.resolveDynamicArguments(args, scopedContext, isUserActivated);
     if ('error' in resolvedArgsResult) {
       const errorResponse = this.createResponseError(
         functionCallId,
-        RpcErrorCode.EXECUTION_ERROR,
+        resolvedArgsResult.code,
         resolvedArgsResult.error,
         version,
       );
@@ -206,30 +248,12 @@ export class RpcHandler {
       return errorResponse;
     }
 
-    // A nested asynchronous call leaves a pending Promise in the resolved
-    // arguments; wait for it before validating them.
-    let settledArgs: Record<string, unknown> | undefined;
-    try {
-      settledArgs = (await settleDeep(resolvedArgsResult.args)) as
-        | Record<string, unknown>
-        | undefined;
-    } catch (err: unknown) {
+    const settledResult = await this.settleResolvedArguments(resolvedArgsResult.args);
+    if ('error' in settledResult) {
       const errorResponse = this.createResponseError(
         functionCallId,
-        RpcErrorCode.EXECUTION_ERROR,
-        this.extractErrorMessage(err) || 'An error occurred during function execution.',
-        version,
-      );
-      await this.emitOutboundResponse(errorResponse);
-      return errorResponse;
-    }
-    const failedArg = findFailedArgument(settledArgs);
-    if (failedArg) {
-      const errorResponse = this.createResponseError(
-        functionCallId,
-        RpcErrorCode.EXECUTION_ERROR,
-        (failedArg.error === undefined ? '' : this.extractErrorMessage(failedArg.error)) ||
-          'An argument of the function call could not be resolved.',
+        settledResult.code,
+        settledResult.error,
         version,
       );
       await this.emitOutboundResponse(errorResponse);
@@ -239,7 +263,7 @@ export class RpcHandler {
     const parsedArgsResult = this.parseArguments(
       resolved.catalog,
       resolved.funcImpl,
-      settledArgs,
+      settledResult.args,
       call,
     );
     if ('error' in parsedArgsResult) {
@@ -256,7 +280,7 @@ export class RpcHandler {
     const response = await this.executeFunctionSafely(
       resolved.funcImpl,
       parsedArgsResult.args,
-      effectiveContext,
+      scopedContext,
       functionCallId,
       version,
     );
@@ -372,15 +396,21 @@ export class RpcHandler {
   }
 
   /**
-   * Disposes the RPC handler and cancels all pending agent function calls with a `CANCELLED` error.
+   * Disposes the RPC handler: cancels all pending agent function calls with a
+   * `CANCELLED` error, rejects later calls with `DISPOSED`, and removes the
+   * outbound listener.
+   *
+   * @param reason Optional reason, added to the `CANCELLED` error messages.
    */
-  dispose(): void {
+  dispose(reason?: string): void {
     if (this.isDisposed) return;
     this.isDisposed = true;
+    this.outboundListener = undefined;
+    const suffix = reason !== undefined && reason.length > 0 ? `: ${reason}` : '.';
     for (const [id, pending] of Array.from(this.pendingAgentCalls.entries())) {
       pending.reject(
         new A2uiRpcError(
-          `RpcHandler disposed while call '${id}' was pending.`,
+          `RpcHandler disposed while call '${id}' was pending${suffix}`,
           RpcErrorCode.CANCELLED,
           id,
         ),
@@ -461,9 +491,13 @@ export class RpcHandler {
   ): {funcImpl: FunctionImplementation; catalog: Catalog<any>} | {error: string} {
     let catalog: Catalog<any> | undefined;
     if (catalogId) {
+      const surfaceCatalog = context?.surface?.availableCatalogs?.get(catalogId);
+      const handlerCatalog = this.catalogs.find(c => c.id === catalogId);
+      const surfaceFunc = surfaceCatalog?.functions?.get(call);
       catalog =
-        context?.surface?.availableCatalogs?.get(catalogId) ??
-        this.catalogs.find(c => c.id === catalogId);
+        typeof (surfaceFunc as Partial<FunctionImplementation> | undefined)?.execute === 'function'
+          ? surfaceCatalog
+          : (handlerCatalog ?? surfaceCatalog);
       if (!catalog) {
         return {error: `Catalog not found: ${catalogId}`};
       }
@@ -535,12 +569,13 @@ export class RpcHandler {
     args: Record<string, unknown> | undefined,
     context: DataContext,
     isUserActivated: boolean,
-  ): {args: Record<string, unknown> | undefined} | {error: string} {
+  ): {args: Record<string, unknown> | undefined} | {error: string; code: RpcErrorCode} {
     if (args === undefined || typeof args !== 'object' || args === null || Array.isArray(args)) {
       return {args};
     }
     const resolvedArgs: Record<string, unknown> = {};
     let expressionError: string | undefined;
+    let errorCode: RpcErrorCode = RpcErrorCode.EXECUTION_ERROR;
     const errorSub = context.surface?.onError.subscribe(err => {
       if (!expressionError && err?.code === 'EXPRESSION_ERROR') {
         expressionError = err.message || 'An error occurred during function execution.';
@@ -561,27 +596,159 @@ export class RpcHandler {
         });
       }
     } catch (err: unknown) {
+      if (isInvalidFunctionCallError(err)) {
+        errorCode = RpcErrorCode.INVALID_FUNCTION_CALL;
+      }
       expressionError =
         this.extractErrorMessage(err) || 'An error occurred during function execution.';
     } finally {
       errorSub?.unsubscribe();
     }
     if (expressionError) {
-      return {error: expressionError};
+      return {error: expressionError, code: errorCode};
     }
     return {args: resolvedArgs};
+  }
+
+  private async settleResolvedArguments(
+    rawArgs: Record<string, unknown> | undefined,
+  ): Promise<{args: Record<string, unknown> | undefined} | {error: string; code: RpcErrorCode}> {
+    let settledArgs: Record<string, unknown> | undefined;
+    try {
+      settledArgs = (await settleDeep(rawArgs)) as Record<string, unknown> | undefined;
+    } catch (err: unknown) {
+      return {
+        error: this.extractErrorMessage(err) || 'An error occurred during function execution.',
+        code: isInvalidFunctionCallError(err)
+          ? RpcErrorCode.INVALID_FUNCTION_CALL
+          : RpcErrorCode.EXECUTION_ERROR,
+      };
+    }
+    const failedArg = findFailedArgument(settledArgs);
+    if (failedArg) {
+      return {
+        error:
+          (failedArg.error === undefined ? '' : this.extractErrorMessage(failedArg.error)) ||
+          'An argument of the function call could not be resolved.',
+        code: isInvalidFunctionCallError(failedArg.error)
+          ? RpcErrorCode.INVALID_FUNCTION_CALL
+          : RpcErrorCode.EXECUTION_ERROR,
+      };
+    }
+    return {args: settledArgs};
+  }
+
+  private checkNestedArgumentPermissions(
+    args: Record<string, unknown> | undefined,
+    context: DataContext,
+    activeCatalog: Catalog<any>,
+    isUserActivated: boolean,
+  ): {code: RpcErrorCode; message: string} | null {
+    if (!args || typeof args !== 'object' || Array.isArray(args)) {
+      return null;
+    }
+    const stack: Array<{value: unknown; depth: number}> = Object.values(args)
+      .reverse()
+      .map(value => ({value, depth: 0}));
+    let exceededMaxDepth = false;
+    while (stack.length > 0) {
+      const {value, depth} = stack.pop()!;
+      if (depth > MAX_DYNAMIC_VALUE_DEPTH) {
+        exceededMaxDepth = true;
+        continue;
+      }
+      const step = this.inspectNestedNode(value, context, activeCatalog, isUserActivated);
+      if (step.error) {
+        return {code: RpcErrorCode.INVALID_FUNCTION_CALL, message: step.error};
+      }
+      for (let i = step.children.length - 1; i >= 0; i--) {
+        stack.push({value: step.children[i], depth: depth + 1});
+      }
+    }
+    if (exceededMaxDepth) {
+      return {
+        code: RpcErrorCode.EXECUTION_ERROR,
+        message: `Maximum dynamic value nesting depth exceeded (${MAX_DYNAMIC_VALUE_DEPTH})`,
+      };
+    }
+    return null;
+  }
+
+  private inspectNestedNode(
+    value: unknown,
+    context: DataContext,
+    activeCatalog: Catalog<any>,
+    isUserActivated: boolean,
+  ): {error?: string; children: unknown[]} {
+    if (Array.isArray(value)) {
+      return {children: value};
+    }
+    if (!value || typeof value !== 'object') {
+      return {children: []};
+    }
+    const rec = value as Record<string, unknown>;
+    if (typeof rec['@call'] === 'string') {
+      const error = this.checkNestedCallRecord(rec, context, activeCatalog, isUserActivated);
+      if (error) {
+        return {error, children: []};
+      }
+      const rawArgs = rec['args'];
+      if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) {
+        return {children: Object.values(rawArgs as Record<string, unknown>)};
+      }
+      return {children: rawArgs !== undefined ? [rawArgs] : []};
+    }
+    return {children: Object.values(rec)};
+  }
+
+  private checkNestedCallRecord(
+    rec: Record<string, unknown>,
+    context: DataContext,
+    activeCatalog: Catalog<any>,
+    isUserActivated: boolean,
+  ): string | null {
+    const callName = rec['@call'];
+    if (typeof callName !== 'string' || callName.startsWith('@')) {
+      return null;
+    }
+    const cat = this.resolveNestedCallCatalog(rec, context, activeCatalog);
+    const fn = cat?.functions?.get(callName);
+    if (!fn) return null;
+    return this.checkExecutionPermissions(fn, callName, isUserActivated);
+  }
+
+  private resolveNestedCallCatalog(
+    callObj: Record<string, unknown>,
+    context: DataContext,
+    activeCatalog: Catalog<any>,
+  ): Catalog<any> | undefined {
+    const rawCatalogId = callObj['catalogId'];
+    if ('catalogId' in callObj && rawCatalogId !== undefined && typeof rawCatalogId !== 'string') {
+      return undefined;
+    }
+    if (typeof rawCatalogId === 'string') {
+      if (activeCatalog.id === rawCatalogId) {
+        return activeCatalog;
+      }
+      const surface = context.surface;
+      return (
+        surface?.availableCatalogs?.get(rawCatalogId) ??
+        (surface?.defaultCatalog?.id === rawCatalogId ? surface.defaultCatalog : undefined)
+      );
+    }
+    return context.surface?.defaultCatalog;
   }
 
   /**
    * Verifies caller boundary permissions and user activation requirements for a function.
    *
-   * @param funcImpl Function implementation to inspect.
+   * @param funcImpl Function declaration or implementation to inspect.
    * @param call Function name being invoked.
    * @param isUserActivated Whether execution occurs within an active user gesture context.
    * @returns An error message if permissions are not satisfied; otherwise `null`.
    */
   private checkExecutionPermissions(
-    funcImpl: FunctionImplementation,
+    funcImpl: Pick<FunctionApi, 'allowedCallers' | 'requiresUserActivation'>,
     call: string,
     isUserActivated: boolean,
   ): string | null {
@@ -656,12 +823,15 @@ export class RpcHandler {
       };
     } catch (err: unknown) {
       const errMsg = this.extractErrorMessage(err);
+      const code = isInvalidFunctionCallError(err)
+        ? RpcErrorCode.INVALID_FUNCTION_CALL
+        : RpcErrorCode.EXECUTION_ERROR;
       return {
         version: respVersion,
         rendererFunctionResponse: {
           functionCallId,
           error: {
-            code: RpcErrorCode.EXECUTION_ERROR,
+            code,
             message: errMsg || 'An error occurred during function execution.',
           },
         },
@@ -783,8 +953,8 @@ export class RpcHandler {
   ): void {
     // callAgentFunction only exists in v1.0, whose FunctionCall names the function with
     // '@call'. Rewrite a v0.9-style `call` key so the outbound message is valid on the wire.
-    const {call: legacyCallName, '@call': callName, ...rest} = call as Record<string, unknown>;
-    const callFunction = {'@call': callName ?? legacyCallName, ...rest} as FunctionCall;
+    const {call: unprefixedCallName, '@call': callName, ...rest} = call as Record<string, unknown>;
+    const callFunction = {'@call': callName ?? unprefixedCallName, ...rest} as FunctionCall;
     const outboundMsg: CallAgentFunctionMessage = {
       version: (version || '1.0') as CallAgentFunctionMessage['version'],
       callAgentFunction: {

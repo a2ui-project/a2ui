@@ -13,15 +13,18 @@
 # limitations under the License.
 
 import asyncio
-import pytest
 from typing import Any, cast
 
+import pytest
+
+from a2ui.core.basic_catalog import v1_0
 from a2ui.core.catalog import Catalog, FunctionApi, FunctionImplementation
 from a2ui.core.exceptions import A2uiRpcError, RpcErrorCode
 from a2ui.core.resolution import DataContext
 from a2ui.core.rpc import CallOptions, RpcHandler
 from a2ui.core.schema.v1_0 import CallRendererFunction, CallRendererFunctionMessage
 from a2ui.core.schema.v1_0.common_types import FunctionCall
+from a2ui.core.state import SurfaceModel
 
 
 def test_rpc_handler_initialization_and_disposal() -> None:
@@ -579,3 +582,647 @@ async def test_call_renderer_function_surface_id_resolution() -> None:
         direct_res["rendererFunctionResponse"]["error"]["code"]
         == RpcErrorCode.INVALID_FUNCTION_CALL.value
     )
+
+
+@pytest.mark.asyncio
+async def test_rpc_handler_dispose_cancels_rejects_and_clears_listener() -> None:
+    sent: list[dict[str, Any]] = []
+    cat = Catalog("basic", protocol_version="1.0")
+    handler = RpcHandler([cat], outbound_listener=sent.append)
+    pending = handler.call_agent_function(
+        surface_id="s1",
+        call=FunctionCall(call="fetchData"),
+        options=CallOptions(function_call_id="call-pending"),
+    )
+
+    handler.dispose()
+
+    assert handler.outbound_listener is None
+    with pytest.raises(A2uiRpcError) as cancelled:
+        await pending
+    assert cancelled.value.code == RpcErrorCode.CANCELLED.value
+    with pytest.raises(A2uiRpcError) as refused:
+        handler.call_agent_function(surface_id="s1", call=FunctionCall(call="later"))
+    assert refused.value.code == RpcErrorCode.DISPOSED.value
+    assert len(sent) == 1
+
+
+@pytest.mark.asyncio
+async def test_rpc_handler_concurrent_async_calls_isolate_active_catalog_id() -> None:
+    started_a = asyncio.Event()
+    release_a = asyncio.Event()
+
+    async def slow_fn(
+        args: dict[str, Any], context: DataContext | None = None
+    ) -> list[str | None]:
+        assert context is not None
+        before = context.active_catalog_id
+        started_a.set()
+        await release_a.wait()
+        return [before, context.active_catalog_id]
+
+    async def fast_fn(
+        args: dict[str, Any], context: DataContext | None = None
+    ) -> str | None:
+        assert context is not None
+        await started_a.wait()
+        seen = context.active_catalog_id
+        release_a.set()
+        return seen
+
+    cat_a = Catalog(
+        "cat-a",
+        protocol_version="1.0",
+        functions=[
+            FunctionImplementation(
+                name="slowFn", execute=slow_fn, allowed_callers="agentOnly"
+            )
+        ],
+    )
+    cat_b = Catalog(
+        "cat-b",
+        protocol_version="1.0",
+        functions=[
+            FunctionImplementation(
+                name="fastFn", execute=fast_fn, allowed_callers="agentOnly"
+            )
+        ],
+    )
+    surface = SurfaceModel(
+        "s1",
+        default_catalog=None,
+        available_catalogs={"cat-a": cat_a, "cat-b": cat_b},
+        protocol_version="1.0",
+    )
+    shared_ctx = DataContext(surface=surface, path="/")
+    handler = RpcHandler([cat_a, cat_b])
+
+    resp_a, resp_b = await asyncio.gather(
+        handler.handle_call_renderer_function_async(
+            CallRendererFunctionMessage(
+                version="1.0",
+                call_renderer_function=CallRendererFunction(
+                    function_call_id="call-a",
+                    call_function=FunctionCall(call="slowFn", catalog_id="cat-a"),
+                ),
+            ),
+            context=shared_ctx,
+        ),
+        handler.handle_call_renderer_function_async(
+            CallRendererFunctionMessage(
+                version="1.0",
+                call_renderer_function=CallRendererFunction(
+                    function_call_id="call-b",
+                    call_function=FunctionCall(call="fastFn", catalog_id="cat-b"),
+                ),
+            ),
+            context=shared_ctx,
+        ),
+    )
+
+    assert resp_a["rendererFunctionResponse"]["value"] == ["cat-a", "cat-a"]
+    assert resp_b["rendererFunctionResponse"]["value"] == "cat-b"
+    assert shared_ctx.active_catalog_id is None
+
+
+def test_rpc_handler_standalone_catalog_resolves_nested_template_calls() -> None:
+    basic_format_string = v1_0.BasicCatalog().get_function("formatString")
+    assert basic_format_string is not None
+
+    rpc_cat = Catalog(
+        "rpc-only-cat",
+        protocol_version="1.0",
+        functions=[
+            FunctionImplementation(
+                name="renderTemplate",
+                execute=lambda args, context=None, *_: basic_format_string.execute(
+                    args, context
+                ),
+                allowed_callers="agentOnly",
+            ),
+            FunctionImplementation(
+                name="rpcHelper",
+                execute=lambda args, context=None, *_: "from-rpc-cat",
+                allowed_callers="rendererOrAgent",
+            ),
+        ],
+    )
+    surface_cat = Catalog("surface-cat", protocol_version="1.0")
+    surface = SurfaceModel(
+        "s-rpc-standalone",
+        default_catalog=surface_cat,
+        available_catalogs={"surface-cat": surface_cat},
+        protocol_version="1.0",
+    )
+    ctx = DataContext(surface=surface, path="/")
+    handler = RpcHandler([rpc_cat])
+
+    resp = handler.handle_call_renderer_function(
+        CallRendererFunctionMessage(
+            version="1.0",
+            call_renderer_function=CallRendererFunction(
+                function_call_id="call-standalone",
+                call_function=FunctionCall(
+                    call="renderTemplate",
+                    catalog_id="rpc-only-cat",
+                    args={"value": "Hello ${rpcHelper()}"},
+                ),
+            ),
+        ),
+        context=ctx,
+    )
+
+    assert resp["rendererFunctionResponse"]["value"] == "Hello from-rpc-cat"
+    assert ctx.active_catalog_id is None
+
+    # Dynamic @call in callFunction.args targeting the standalone RPC catalog resolves cleanly,
+    # whereas targeting an unnegotiated third catalog fails with EXECUTION_ERROR.
+    echo_cat = Catalog(
+        "rpc-echo-cat",
+        protocol_version="1.0",
+        functions=[
+            FunctionImplementation(
+                name="echoLabel",
+                execute=lambda args, context=None, *_: args.get("label"),
+                allowed_callers="agentOnly",
+            ),
+            FunctionImplementation(
+                name="renderTemplate",
+                execute=lambda args, context=None, *_: basic_format_string.execute(
+                    args, context
+                ),
+                allowed_callers="rendererOrAgent",
+            ),
+            FunctionImplementation(
+                name="rpcHelper",
+                execute=lambda args, context=None, *_: "arg-rpc-val",
+                allowed_callers="rendererOrAgent",
+            ),
+        ],
+    )
+    other_rpc_cat = Catalog(
+        "other-unnegotiated-cat",
+        protocol_version="1.0",
+        functions=[
+            FunctionImplementation(
+                name="secretHelper",
+                execute=lambda args, context=None, *_: "leaked",
+                allowed_callers="rendererOrAgent",
+            ),
+        ],
+    )
+    echo_handler = RpcHandler([echo_cat, other_rpc_cat])
+    arg_resp = echo_handler.handle_call_renderer_function(
+        CallRendererFunctionMessage(
+            version="1.0",
+            call_renderer_function=CallRendererFunction(
+                function_call_id="call-standalone-arg",
+                call_function=FunctionCall(
+                    call="echoLabel",
+                    catalog_id="rpc-echo-cat",
+                    args={
+                        "label": {
+                            "@call": "renderTemplate",
+                            "catalogId": "rpc-echo-cat",
+                            "args": {"value": "Arg: ${rpcHelper()}"},
+                        }
+                    },
+                ),
+            ),
+        ),
+        context=ctx,
+    )
+    assert arg_resp["rendererFunctionResponse"]["value"] == "Arg: arg-rpc-val"
+
+    bad_arg_resp = echo_handler.handle_call_renderer_function(
+        CallRendererFunctionMessage(
+            version="1.0",
+            call_renderer_function=CallRendererFunction(
+                function_call_id="call-unnegotiated-arg",
+                call_function=FunctionCall(
+                    call="echoLabel",
+                    catalog_id="rpc-echo-cat",
+                    args={
+                        "label": {
+                            "@call": "secretHelper",
+                            "catalogId": "other-unnegotiated-cat",
+                            "args": {},
+                        }
+                    },
+                ),
+            ),
+        ),
+        context=ctx,
+    )
+    assert (
+        bad_arg_resp["rendererFunctionResponse"]["error"]["code"] == "EXECUTION_ERROR"
+    )
+
+
+@pytest.mark.asyncio
+async def test_call_renderer_function_prefers_executable_rpc_catalog_over_schema_only_surface_catalog() -> (
+    None
+):
+    basic_cat = v1_0.BasicCatalog()
+    basic_format_string = basic_cat.get_function("formatString")
+    assert basic_format_string is not None
+
+    shared_id = "https://example.com/catalogs/shared/v1/catalog.json"
+    schema_only_surface_cat = Catalog.from_json(
+        {
+            "catalogId": shared_id,
+            "protocolVersion": "1.0",
+            "components": {},
+            "functions": {
+                "renderTemplate": {
+                    "returnType": "string",
+                    "allowedCallers": "rendererOrAgent",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"value": {"type": "string"}},
+                    },
+                },
+                "rpcHelper": {
+                    "returnType": "string",
+                    "allowedCallers": "rendererOrAgent",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            },
+        },
+        protocol_version="1.0",
+    )
+    executable_rpc_cat = Catalog(
+        shared_id,
+        protocol_version="1.0",
+        functions=[
+            FunctionImplementation(
+                name="renderTemplate",
+                execute=lambda args, context=None, *_: basic_format_string.execute(
+                    args, context
+                ),
+                allowed_callers="rendererOrAgent",
+            ),
+            FunctionImplementation(
+                name="rpcHelper",
+                execute=lambda args, context=None, *_: "from-executable-rpc",
+                allowed_callers="rendererOrAgent",
+            ),
+        ],
+    )
+    surface = SurfaceModel(
+        "s-schema-only",
+        default_catalog=schema_only_surface_cat,
+        available_catalogs={shared_id: schema_only_surface_cat},
+        protocol_version="1.0",
+    )
+    ctx = DataContext(surface=surface, path="/")
+    handler = RpcHandler([executable_rpc_cat])
+
+    resp = await handler.handle_call_renderer_function_async(
+        CallRendererFunctionMessage(
+            version="1.0",
+            call_renderer_function=CallRendererFunction(
+                function_call_id="call-same-id-async",
+                call_function=FunctionCall(
+                    call="renderTemplate",
+                    catalog_id=shared_id,
+                    args={"value": "Hello ${rpcHelper()}"},
+                ),
+            ),
+        ),
+        context=ctx,
+    )
+
+    assert resp["rendererFunctionResponse"]["value"] == "Hello from-executable-rpc"
+    assert ctx.active_catalog_id is None
+
+
+def test_call_renderer_function_nested_caller_boundary_and_sibling_atomicity() -> None:
+    basic_format_string = v1_0.BasicCatalog().get_function("formatString")
+    assert basic_format_string is not None
+
+    side_effects: list[str] = []
+    cat_id = "https://example.com/catalogs/nested-boundary/v1/catalog.json"
+    cat = Catalog(
+        cat_id,
+        protocol_version="1.0",
+        functions=[
+            FunctionImplementation(
+                name="mutatingAllowed",
+                execute=lambda args, context=None, *_: (
+                    side_effects.append("mutated") or "ok"
+                ),
+                allowed_callers="rendererOrAgent",
+            ),
+            FunctionImplementation(
+                name="secretRendererOnly",
+                execute=lambda args, context=None, *_: (
+                    side_effects.append("leaked") or "SECRET"
+                ),
+                allowed_callers="rendererOnly",
+            ),
+            FunctionImplementation(
+                name="agentOnlyFn",
+                execute=lambda args, context=None, *_: "AGENT_SECRET",
+                allowed_callers="agentOnly",
+            ),
+            FunctionImplementation(
+                name="echoAll",
+                execute=lambda args, context=None, *_: dict(args),
+                allowed_callers="rendererOrAgent",
+            ),
+            FunctionImplementation(
+                name="renderTpl",
+                execute=lambda args, context=None, *_: basic_format_string.execute(
+                    args, context
+                ),
+                allowed_callers="rendererOrAgent",
+            ),
+            FunctionImplementation(
+                name="activatedRequiredArg",
+                execute=lambda args, context=None, *_: "OPENED",
+                allowed_callers="rendererOrAgent",
+                requires_user_activation=True,
+                schema={
+                    "type": "object",
+                    "properties": {"url": {"type": "string"}},
+                    "required": ["url"],
+                },
+            ),
+            FunctionImplementation(
+                name="schemaOnlyActivated",
+                execute=None,
+                allowed_callers="rendererOrAgent",
+                requires_user_activation=True,
+                schema={"type": "object", "properties": {}},
+            ),
+        ],
+    )
+    surface = SurfaceModel(
+        "s-nested-boundary",
+        default_catalog=cat,
+        available_catalogs={cat_id: cat},
+        protocol_version="1.0",
+    )
+    surface.data_model.set("/tpl", "Leak: ${secretRendererOnly()}")
+    ctx = DataContext(surface=surface, path="/")
+    handler = RpcHandler([cat])
+
+    # 1. Pre-check rejects nested rendererOnly before sibling mutatingAllowed executes.
+    sibling_resp = handler.handle_call_renderer_function(
+        CallRendererFunctionMessage(
+            version="1.0",
+            call_renderer_function=CallRendererFunction(
+                function_call_id="nested-sibling-atomic",
+                surface_id="s-nested-boundary",
+                call_function=FunctionCall(
+                    call="echoAll",
+                    catalog_id=cat_id,
+                    args={
+                        "first": {
+                            "@call": "mutatingAllowed",
+                            "catalogId": cat_id,
+                            "args": {},
+                        },
+                        "second": [{
+                            "@call": "secretRendererOnly",
+                            "catalogId": cat_id,
+                            "args": {},
+                        }],
+                    },
+                ),
+            ),
+        ),
+        context=ctx,
+    )
+    assert (
+        sibling_resp["rendererFunctionResponse"]["error"]["code"]
+        == "INVALID_FUNCTION_CALL"
+    )
+    assert side_effects == []
+
+    # 2. Dynamic ${secretRendererOnly()} stored in DataModel and read via @path is rejected.
+    tpl_resp = handler.handle_call_renderer_function(
+        CallRendererFunctionMessage(
+            version="1.0",
+            call_renderer_function=CallRendererFunction(
+                function_call_id="nested-datamodel-tpl",
+                surface_id="s-nested-boundary",
+                call_function=FunctionCall(
+                    call="renderTpl",
+                    catalog_id=cat_id,
+                    args={"value": {"@path": "/tpl"}},
+                ),
+            ),
+        ),
+        context=ctx,
+    )
+    assert (
+        tpl_resp["rendererFunctionResponse"]["error"]["code"] == "INVALID_FUNCTION_CALL"
+    )
+    assert side_effects == []
+
+    # 3. Nested agentOnly call succeeds under callRendererFunction.
+    agent_resp = handler.handle_call_renderer_function(
+        CallRendererFunctionMessage(
+            version="1.0",
+            call_renderer_function=CallRendererFunction(
+                function_call_id="nested-agent-only",
+                surface_id="s-nested-boundary",
+                call_function=FunctionCall(
+                    call="echoAll",
+                    catalog_id=cat_id,
+                    args={
+                        "token": {
+                            "@call": "agentOnlyFn",
+                            "catalogId": cat_id,
+                            "args": {},
+                        }
+                    },
+                ),
+            ),
+        ),
+        context=ctx,
+    )
+    assert agent_resp["rendererFunctionResponse"]["value"] == {"token": "AGENT_SECRET"}
+
+    # 4. 600 chained @call wrappers still reject secretRendererOnly before sibling runs,
+    # and >1000 levels fail closed with EXECUTION_ERROR before sibling runs.
+    deep_forbidden: Any = {
+        "@call": "secretRendererOnly",
+        "catalogId": cat_id,
+        "args": {},
+    }
+    for _ in range(600):
+        deep_forbidden = {
+            "@call": "echoAll",
+            "catalogId": cat_id,
+            "args": {"inner": deep_forbidden},
+        }
+    deep_resp = handler.handle_call_renderer_function(
+        CallRendererFunctionMessage(
+            version="1.0",
+            call_renderer_function=CallRendererFunction(
+                function_call_id="nested-deep-600",
+                surface_id="s-nested-boundary",
+                call_function=FunctionCall(
+                    call="echoAll",
+                    catalog_id=cat_id,
+                    args={
+                        "first": {
+                            "@call": "mutatingAllowed",
+                            "catalogId": cat_id,
+                            "args": {},
+                        },
+                        "second": deep_forbidden,
+                    },
+                ),
+            ),
+        ),
+        context=ctx,
+    )
+    assert (
+        deep_resp["rendererFunctionResponse"]["error"]["code"]
+        == "INVALID_FUNCTION_CALL"
+    )
+    assert side_effects == []
+
+    over_deep: Any = "leaf"
+    for _ in range(1005):
+        over_deep = [over_deep]
+    over_deep_resp = handler.handle_call_renderer_function(
+        CallRendererFunctionMessage(
+            version="1.0",
+            call_renderer_function=CallRendererFunction(
+                function_call_id="nested-over-deep",
+                surface_id="s-nested-boundary",
+                call_function=FunctionCall(
+                    call="echoAll",
+                    catalog_id=cat_id,
+                    args={
+                        "first": {
+                            "@call": "mutatingAllowed",
+                            "catalogId": cat_id,
+                            "args": {},
+                        },
+                        "second": over_deep,
+                    },
+                ),
+            ),
+        ),
+        context=ctx,
+    )
+    assert (
+        over_deep_resp["rendererFunctionResponse"]["error"]["code"] == "EXECUTION_ERROR"
+    )
+    assert side_effects == []
+
+    # 5. Unactivated ${...} template calling a requires_user_activation function
+    # with missing args or schema-only declaration returns INVALID_FUNCTION_CALL.
+    for call_id, tpl in [
+        ("tpl-act-missing-arg", "Leak: ${activatedRequiredArg()}"),
+        ("tpl-act-schema-only", "Leak: ${schemaOnlyActivated()}"),
+    ]:
+        resp = handler.handle_call_renderer_function(
+            CallRendererFunctionMessage(
+                version="1.0",
+                call_renderer_function=CallRendererFunction(
+                    function_call_id=call_id,
+                    surface_id="s-nested-boundary",
+                    call_function=FunctionCall(
+                        call="renderTpl",
+                        catalog_id=cat_id,
+                        args={"value": tpl},
+                    ),
+                ),
+            ),
+            context=ctx,
+        )
+        assert (
+            resp["rendererFunctionResponse"]["error"]["code"] == "INVALID_FUNCTION_CALL"
+        )
+
+    # 6. Preflight recognizes snake_case `catalog_id` before sibling runs.
+    snake_resp = handler.handle_call_renderer_function(
+        CallRendererFunctionMessage(
+            version="1.0",
+            call_renderer_function=CallRendererFunction(
+                function_call_id="nested-snake-cat-id",
+                surface_id="s-nested-boundary",
+                call_function=FunctionCall(
+                    call="echoAll",
+                    catalog_id=cat_id,
+                    args={
+                        "first": {
+                            "@call": "mutatingAllowed",
+                            "catalogId": cat_id,
+                            "args": {},
+                        },
+                        "second": {
+                            "@call": "secretRendererOnly",
+                            "catalog_id": cat_id,
+                            "args": {},
+                        },
+                    },
+                ),
+            ),
+        ),
+        context=ctx,
+    )
+    assert (
+        snake_resp["rendererFunctionResponse"]["error"]["code"]
+        == "INVALID_FUNCTION_CALL"
+    )
+    assert side_effects == []
+
+    # 7. Over-deep branch alongside a shallow forbidden sibling still returns
+    # INVALID_FUNCTION_CALL deterministically.
+    mixed_depth_resp = handler.handle_call_renderer_function(
+        CallRendererFunctionMessage(
+            version="1.0",
+            call_renderer_function=CallRendererFunction(
+                function_call_id="nested-depth-and-forbidden",
+                surface_id="s-nested-boundary",
+                call_function=FunctionCall(
+                    call="echoAll",
+                    catalog_id=cat_id,
+                    args={
+                        "first": over_deep,
+                        "second": {
+                            "@call": "secretRendererOnly",
+                            "catalogId": cat_id,
+                            "args": {},
+                        },
+                    },
+                ),
+            ),
+        ),
+        context=ctx,
+    )
+    assert (
+        mixed_depth_resp["rendererFunctionResponse"]["error"]["code"]
+        == "INVALID_FUNCTION_CALL"
+    )
+    assert side_effects == []
+
+    # 8. A 998-deep literal array passes preflight and resolves iteratively
+    # without hitting Python's RecursionError.
+    deep_998: Any = "leaf"
+    for _ in range(998):
+        deep_998 = [deep_998]
+    deep_998_resp = handler.handle_call_renderer_function(
+        CallRendererFunctionMessage(
+            version="1.0",
+            call_renderer_function=CallRendererFunction(
+                function_call_id="nested-998-literal",
+                surface_id="s-nested-boundary",
+                call_function=FunctionCall(
+                    call="echoAll",
+                    catalog_id=cat_id,
+                    args={"nested": deep_998},
+                ),
+            ),
+        ),
+        context=ctx,
+    )
+    assert "error" not in deep_998_resp["rendererFunctionResponse"]
