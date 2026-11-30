@@ -41,7 +41,19 @@ import EditorJS from '@editorjs/editorjs';
 // @ts-ignore
 import Paragraph from '@editorjs/paragraph';
 
-const A2UI_MIME_TYPE = 'application/a2ui+json';
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !Array.isArray(value) && typeof value === 'object' && value !== null;
+}
+
+function firstTextContent(result: Record<string, unknown>): string | null {
+  const content = result['content'];
+  if (!Array.isArray(content)) return null;
+  const textBlock = content.find((c: unknown) => isRecord(c) && c['type'] === 'text');
+  if (isRecord(textBlock) && typeof textBlock['text'] === 'string' && textBlock['text']) {
+    return textBlock['text'];
+  }
+  return null;
+}
 
 @Component({
   selector: 'editor-mcp-app',
@@ -198,11 +210,11 @@ export class McpAppRoot implements OnInit, AfterViewInit {
         return;
       }
 
-      const content = event.data.result?.content;
-      if (!Array.isArray(content)) return;
+      const result: unknown = event.data.result;
+      if (!isRecord(result)) return;
 
       try {
-        const messages = this.getA2UIMessages(content);
+        const messages = this.getA2UIMessages(result);
         if (!messages) {
           this.status.set('Ready.');
           return;
@@ -210,7 +222,7 @@ export class McpAppRoot implements OnInit, AfterViewInit {
         this.processor.clearSurfaces();
         this.processor.processMessages(messages);
         this.status.set('UI Generated');
-      } catch (e: any) {
+      } catch {
         this.status.set('Parse Error');
       }
     };
@@ -236,7 +248,7 @@ export class McpAppRoot implements OnInit, AfterViewInit {
       method: 'ui/initialize',
       params: {
         protocolVersion: '2026-01-26',
-        clientInfo: {name: 'smart-editor-app', version: '1.0.0'},
+        appInfo: {name: 'smart-editor-app', version: '1.0.0'},
         appCapabilities: {availableDisplayModes: ['inline']},
       },
     });
@@ -308,23 +320,44 @@ export class McpAppRoot implements OnInit, AfterViewInit {
         this.isLoading.set(false);
         window.removeEventListener('message', handler);
 
-        const content = msgEvent.data.result?.content;
-        if (!content) return;
+        if (isRecord(msgEvent.data.error)) {
+          const msg =
+            typeof msgEvent.data.error['message'] === 'string'
+              ? msgEvent.data.error['message']
+              : 'Unknown error';
+          this.status.set('Error: ' + msg);
+          return;
+        }
 
-        if (!Array.isArray(content)) return;
+        const result: unknown = msgEvent.data.result;
+        if (!isRecord(result)) {
+          this.status.set('Invalid response');
+          return;
+        }
+
+        if (result['isError'] === true) {
+          this.status.set('Error: ' + (firstTextContent(result) ?? 'Tool error'));
+          return;
+        }
 
         // CASE A: The result might be standard A2UI response (chain actions)
-        const a2uiMsg = this.getA2UIMessages(content);
-        if (a2uiMsg) {
-          this.processor.processMessages(a2uiMsg);
-          this.status.set('Done.');
+        try {
+          const a2uiMsg = this.getA2UIMessages(result);
+          if (a2uiMsg) {
+            this.processor.processMessages(a2uiMsg);
+            this.status.set('Done.');
+            return;
+          }
+        } catch (e: unknown) {
+          console.error('[EditorApp] Failed to process A2UI action response', e);
+          this.status.set('Parse Error');
           return;
         }
 
         // CASE B: Plain text result (returned from smart_editor_apply)
-        const textRes = content.find((c: any) => c.type === 'text');
-        if (textRes && textRes.text) {
-          this.handleTextRevision(textRes.text);
+        const text = firstTextContent(result);
+        if (text) {
+          this.handleTextRevision(text);
         }
       };
       window.addEventListener('message', handler);
@@ -463,18 +496,14 @@ export class McpAppRoot implements OnInit, AfterViewInit {
     this.currentRevision = null;
   }
 
-  private getA2UIMessages(content: any[]): any[] | null {
-    const a2uiResource = content.find(
-      (c: any) =>
-        c.type === 'resource' &&
-        (c.resource?.mimeType === A2UI_MIME_TYPE ||
-          c.resource?.mimeType === 'application/json+a2ui'),
-    );
-    if (!a2uiResource || !a2uiResource.resource?.text) {
+  private getA2UIMessages(result: unknown): any[] | null {
+    if (!isRecord(result)) return null;
+
+    const structured = result['structuredContent'];
+    if (!isRecord(structured) || !Array.isArray(structured['a2ui'])) {
       return null;
     }
-    const text = a2uiResource.resource.text;
-    const messages = JSON.parse(text);
+    const messages = structured['a2ui'];
     this.rawJson.set(JSON.stringify(messages, null, 2));
     return messages;
   }

@@ -36,7 +36,9 @@ import {
 import {renderMarkdown} from '@a2ui/markdown-it';
 import {theme} from './theme';
 
-const A2UI_MIME_TYPE = 'application/a2ui+json';
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !Array.isArray(value) && typeof value === 'object' && value !== null;
+}
 
 @Component({
   selector: 'basic-mcp-app',
@@ -88,7 +90,7 @@ export class McpAppRoot implements OnInit, AfterViewInit {
       method: 'ui/initialize',
       params: {
         protocolVersion: '2026-01-26',
-        clientInfo: {name: 'basic-counter-app', version: '1.0.0'},
+        appInfo: {name: 'basic-counter-app', version: '1.0.0'},
         appCapabilities: {availableDisplayModes: ['inline']},
       },
     });
@@ -114,11 +116,11 @@ export class McpAppRoot implements OnInit, AfterViewInit {
       if (event.source !== window.parent) return;
       if (event.data?.method !== 'ui/notifications/tool-result') return;
 
-      const content = event.data.params?.content;
-      if (!Array.isArray(content)) return;
+      const params: unknown = event.data.params;
+      if (!isRecord(params)) return;
 
       try {
-        const messages = this.getA2UIMessages(content);
+        const messages = this.getA2UIMessages(params);
         if (!messages) return;
         this.processor.clearSurfaces();
         this.processor.processMessages(messages);
@@ -149,11 +151,11 @@ export class McpAppRoot implements OnInit, AfterViewInit {
 
         window.removeEventListener('message', handler);
 
-        const content = msgEvent.data.result?.content;
-        if (!content || !Array.isArray(content)) return;
+        const result: unknown = msgEvent.data.result;
+        if (!isRecord(result)) return;
 
         try {
-          const messages = this.getA2UIMessages(content);
+          const messages = this.getA2UIMessages(result);
           if (!messages) return;
           this.processor.processMessages(messages);
         } catch (e: unknown) {
@@ -188,11 +190,11 @@ export class McpAppRoot implements OnInit, AfterViewInit {
         return;
       }
 
-      const content = event.data.result?.content;
-      if (!Array.isArray(content)) return;
+      const result: unknown = event.data.result;
+      if (!isRecord(result)) return;
 
       try {
-        const messages = this.getA2UIMessages(content);
+        const messages = this.getA2UIMessages(result);
         if (!messages) {
           this.status.set('No A2UI payload found');
           return;
@@ -208,19 +210,14 @@ export class McpAppRoot implements OnInit, AfterViewInit {
     window.addEventListener('message', handler);
   }
 
-  private getA2UIMessages(content: any[]): any[] | null {
-    const a2uiResource = content.find(
-      (c: any) =>
-        c.type === 'resource' &&
-        (c.resource?.mimeType === A2UI_MIME_TYPE ||
-          c.resource?.mimeType === 'application/json+a2ui'),
-    );
-    if (!a2uiResource || !a2uiResource.resource?.text) {
+  private getA2UIMessages(result: unknown): any[] | null {
+    if (!isRecord(result)) return null;
+
+    const structured = result['structuredContent'];
+    if (!isRecord(structured) || !Array.isArray(structured['a2ui'])) {
       return null;
     }
-    const text = a2uiResource.resource.text;
-    this.rawJson.set(text);
-    const messages = JSON.parse(text);
+    const messages = structured['a2ui'];
     this.rawJson.set(JSON.stringify(messages, null, 2));
     return messages;
   }
