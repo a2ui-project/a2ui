@@ -52,6 +52,24 @@ export function exclusiveUnion(
 }
 
 /**
+ * Returns whether `schema` (a `ZodPipeline`) was constructed by {@link exclusiveUnion}.
+ */
+export function isExclusiveUnion(schema: unknown): boolean {
+  if (!schema || typeof schema !== 'object') return false;
+  const def = (schema as {_def?: Partial<z.ZodPipelineDef<z.ZodTypeAny, z.ZodTypeAny>>})._def;
+  return Boolean(def?.in && def?.out && exclusiveGuards.has(def.in._def));
+}
+
+/**
+ * Returns whether `schema` is the internal `superRefine` guard of an {@link exclusiveUnion}.
+ */
+export function isExclusiveUnionGuard(schema: unknown): boolean {
+  if (!schema || typeof schema !== 'object') return false;
+  const def = (schema as {_def?: z.ZodTypeDef})._def;
+  return Boolean(def && exclusiveGuards.has(def));
+}
+
+/**
  * A `zod-to-json-schema` override that writes a union made with
  * {@link exclusiveUnion} as `oneOf`, so that it keeps its semantics. Every
  * other schema, including a plain `z.union`, which `zod-to-json-schema`

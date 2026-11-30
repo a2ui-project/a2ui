@@ -1260,6 +1260,18 @@ function coerceNodeDynamicBooleans(
 }
 
 /**
+ * Coerces every `boolean` + `dynamic: true` position in `value` according to an
+ * arbitrary canonical {@link TypeDefinition}. Returns `value` itself when unchanged.
+ */
+export function coerceModelTypeDynamicBooleans(
+  typeDef: TypeDefinition,
+  value: unknown,
+  types?: Readonly<Record<string, DataTypeDefinition>>,
+): unknown {
+  return coerceNodeDynamicBooleans(typeDef, value, types, new Set(), 0);
+}
+
+/**
  * Coerces every `boolean` + `dynamic: true` position in a function's resolved
  * arguments (including arrays of dynamic booleans such as `and`/`or`).
  */

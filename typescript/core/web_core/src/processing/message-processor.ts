@@ -443,7 +443,7 @@ export class MessageProcessor<T extends ComponentApiLike = ComponentApi> {
     componentEnvelopeRef = 'common_types.json#/$defs/ComponentCommon',
   ): Record<string, unknown> {
     const legacyAdapter = getLegacySchemaAdapter();
-    const codecOpts = {protocolVersion: '0.9'};
+    const codecOpts = {protocolVersion: '0.9', commonTypesUri: ''};
     const components: Record<string, unknown> = {};
     for (const [name, comp] of catalog.components.entries()) {
       let props: Record<string, unknown> = {};
@@ -454,7 +454,10 @@ export class MessageProcessor<T extends ComponentApiLike = ComponentApi> {
           if (param.required) reqList.push(param.name);
         }
       } else if (comp.schema && legacyAdapter?.isLegacySchema(comp.schema)) {
-        const rawZod = legacyAdapter.schemaToJsonSchema(comp.schema);
+        const rawZod = typeDefinitionToJsonSchema(
+          legacyAdapter.toTypeDefinition(comp.schema).type,
+          codecOpts,
+        );
         props = (rawZod['properties'] as Record<string, unknown>) || {};
         reqList = Array.isArray(rawZod['required'])
           ? (rawZod['required'] as string[]).filter(r => r !== 'component' && r !== 'id')
@@ -491,7 +494,12 @@ export class MessageProcessor<T extends ComponentApiLike = ComponentApi> {
           ...(fnReq.length > 0 ? {required: fnReq} : {}),
         };
       } else if (fn.schema && legacyAdapter?.isLegacySchema(fn.schema)) {
-        paramSchema = legacyAdapter.schemaToJsonSchema(fn.schema);
+        const rawFn = typeDefinitionToJsonSchema(
+          legacyAdapter.toTypeDefinition(fn.schema).type,
+          codecOpts,
+        );
+        delete rawFn['additionalProperties'];
+        paramSchema = rawFn;
       }
       functions.push({
         name: fn.name,
@@ -503,7 +511,10 @@ export class MessageProcessor<T extends ComponentApiLike = ComponentApi> {
 
     let theme: Record<string, unknown> | undefined;
     if (catalog.themeSchema && legacyAdapter?.isLegacySchema(catalog.themeSchema)) {
-      const rawTheme = legacyAdapter.schemaToJsonSchema(catalog.themeSchema);
+      const rawTheme = typeDefinitionToJsonSchema(
+        legacyAdapter.toTypeDefinition(catalog.themeSchema).type,
+        codecOpts,
+      );
       theme = (rawTheme['properties'] as Record<string, unknown>) || undefined;
     } else if (catalog.surfaceProperties?.properties?.length) {
       const rawTheme = surfacePropertiesToJsonSchema(catalog.surfaceProperties, codecOpts);

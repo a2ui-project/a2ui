@@ -236,12 +236,10 @@ const KitchenJson = modelToJsonSchema(KitchenModel);
   const props = ((allOf ? allOf[allOf.length - 1] : cs)['properties'] ?? {}) as Record<string, Obj>;
   assert.ok(Array.isArray(props['mode']['oneOf']) && Array.isArray(props['branch']['anyOf']));
   is((props['range']['allOf'] as unknown[]).length, 2);
-  // Step B.2 unlock (Commit 3): json_schema_codec omits additionalProperties: true on defaultClosed
-  // function args; this self-unmasking assertion fails loudly once fixed!
+  // Verify open-arg function schema preserves additionalProperties: true even under defaultClosed.
   const fns = KitchenJson['functions'] as Record<string, Obj>;
   const aqArgs = (fns['agentQuery']['properties'] as Record<string, Obj>)['args'];
-  is(aqArgs['additionalProperties'], undefined);
-  aqArgs['additionalProperties'] = true;
+  is(aqArgs['additionalProperties'], true);
 }
 
 function buildZodSpoke(): Cat {
@@ -508,18 +506,10 @@ describe('Hub-and-Spoke Semantic Equivalence (All 5 Spokes -> All 11 Consumers)'
         is(beh.type, 'OBJECT', `${name}.${compName}`);
         is(refBeh.type, 'OBJECT');
         for (const [k, v] of Object.entries(refBeh.shape)) {
-          // Step B.1 / B.2 unlocks (Commits 2–3): self-unmasking baseline divergences.
+          // Step B.2 unlock (Commit 3): remaining baseline divergence before schema_loader removal.
           if (name === 'json-schema' && compName === 'KitchenCard' && k === 'extras') {
             const actual = beh.shape[k];
             assert.ok(actual?.type === 'OBJECT' && actual.catchall === undefined);
-          } else if (
-            (name === 'json-schema' || name === 'zod') &&
-            compName === 'KitchenCard' &&
-            k === 'mode'
-          ) {
-            is(beh.shape[k]?.type, 'DYNAMIC');
-          } else if (name === 'zod' && compName === 'KitchenCard' && k === 'checks') {
-            is(beh.shape[k], undefined);
           } else {
             is(beh.shape[k]?.type, v.type, `${name}.${compName}.${k}`);
           }
@@ -726,11 +716,14 @@ describe('Hub-and-Spoke Semantic Equivalence (All 5 Spokes -> All 11 Consumers)'
       sub.unsubscribe();
       binder.dispose();
 
-      // IntegrityChecker: dangling ref, allowedChildren, allowedParents with explicit regexes
+      // IntegrityChecker: dangling ref, allowedChildren (non-cyclic), allowedParents with explicit regexes
       const badRef = [{id: 'root', component: 'KitchenTabs', items: ['missing']}];
-      const badChild = [{id: 'root', component: 'KitchenTabs', items: ['root']}];
+      const badChild = [
+        {id: 'root', component: 'KitchenTabs', items: ['t2']},
+        {id: 't2', component: 'KitchenTabs', items: ['badgeA']},
+      ];
       assert.throws(() => updateComps(proc, badRef), /Dangling reference/i, name);
-      assert.throws(() => updateComps(proc, badChild), /Allowed children|Cycle/i, name);
+      assert.throws(() => updateComps(proc, badChild), /Allowed children/i, name);
       assert.throws(() => proc.processMessages([badRoot]), /Allowed parents/i, name);
 
       // RPC: allowedCallers (agentOnly succeeds from agent; rendererOnly -> INVALID_FUNCTION_CALL)

@@ -134,8 +134,11 @@ describe('Zod architectural dependency boundary', () => {
   const webCoreRoot = process.cwd();
   const repoRoot = resolve(webCoreRoot, '../../..');
   const decoupledFiles = [
+    'src/catalog/component_envelope.ts',
     'src/catalog/legacy_schema_adapter.ts',
     'src/catalog/pick_component_api_fields.ts',
+    'src/catalog/reference-map.ts',
+    'src/catalog/validation_result_coercion.ts',
     'src/processing/wire-validators.ts',
     'src/processing/format-zod-issue.ts',
     'src/processing/message-error-mapper.ts',
@@ -148,6 +151,7 @@ describe('Zod architectural dependency boundary', () => {
     'src/resolution/node-resolver.ts',
     'src/resolution/generic-binder.ts',
     'src/resolution/data-context.ts',
+    'src/resolution/ref-fields.ts',
   ];
 
   it('keeps src/catalog/model/* 100% free of zod and zod-to-json-schema imports (direct and transitive)', () => {
@@ -167,11 +171,18 @@ describe('Zod architectural dependency boundary', () => {
     for (const rel of decoupledFiles) {
       assertNoZodImports(join(webCoreRoot, rel));
     }
-    // Step B.1–B.4 unlock (Commits 2–3):
+    const zodToModelSrc = readFileSync(
+      join(webCoreRoot, 'src/compat/zod/zod_to_model.ts'),
+      'utf-8',
+    );
+    assert.strictEqual(
+      /\bzod-to-json-schema\b/.test(stripComments(zodToModelSrc)),
+      false,
+      'zod_to_model.ts must not import zod-to-json-schema',
+    );
+    // Step B.2–B.4 unlock (Commit 3):
     // - Extend `assertTransitiveZeroZod` to message-processor.ts, payload-validator.ts,
     //   integrity-checker.ts, node-resolver.ts, generic-binder.ts, and data-context.ts.
-    // - Add component_envelope.ts and validation_result_coercion.ts to decoupledFiles
-    //   (schema_loader.ts, schema_serializer.ts, and schema_generator.ts are deleted in Step B).
     // - Assert zero `zod-to-json-schema` imports anywhere in src/** and absence from package.json.
   });
 

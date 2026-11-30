@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import {getLegacySchemaAdapter} from '../catalog/legacy_schema_adapter.js';
 import {
   definitionToBehavior,
   extractDefinitionRefFields,
@@ -51,6 +50,7 @@ import {
   getSafeChildList,
   scrapeComponentBehavior,
 } from './generic-binder.js';
+import {extractRefFields} from './ref-fields.js';
 import {ResolvedBinding, sameBinding, WritableBinding} from './resolved-binding.js';
 
 const ROOT_COMPONENT_ID = 'root';
@@ -382,8 +382,10 @@ export class NodeResolver<
       : api.schema;
     const binder = new GenericBinder<NodeProps>(context, binderTarget, refOptions);
     const refFields = api.definition
-      ? extractDefinitionRefFields(api.definition, compCatalog?.types)
-      : (getLegacySchemaAdapter()?.extractRefFields(api.schema, refOptions) ?? EMPTY_REF_FIELDS);
+      ? extractDefinitionRefFields(api.definition, compCatalog?.types, {
+          childPropertyNames: refOptions.childPropertyNames,
+        })
+      : extractRefFields(api.schema, refOptions);
     const behavior = api.definition
       ? definitionToBehavior(api.definition, compCatalog?.types)
       : scrapeComponentBehavior(api.schema, refOptions);

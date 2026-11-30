@@ -17,9 +17,9 @@
 /**
  * Isolated Zod compatibility layer (`@a2ui/web_core/zod`).
  *
- * Houses all Zod-backed schema bridging, AST scrapers, and JSON Schema <-> Zod
- * helpers so core modules stay zero-dependency and ready for future extraction
- * into `@a2ui/zod`.
+ * Houses all Zod-backed schema bridging and direct Zod -> CatalogModel
+ * conversion so core modules stay zero-dependency and ready for future
+ * extraction into `@a2ui/zod`.
  */
 
 import {registerZodSchemaAdapter} from './zod_schema_adapter.js';
@@ -35,14 +35,6 @@ export {
   zodFunctionToDefinition,
   zodThemeToSurfaceProperties,
 } from './zod_to_model.js';
-export {scrapeZodComponentBehavior, scrapeZodSchemaBehavior} from './zod_behavior_scraper.js';
-export {getKnownZodSchemaKeys} from './zod_known_keys.js';
-export {
-  allowedReturnTypesForZodSchema,
-  zodElementSchema,
-  zodNarrowRecordSchema,
-  zodPropertySchema,
-} from './zod_return_types.js';
 export {exclusiveUnion, exclusiveUnionOverride} from '../../catalog/exclusive_union.js';
 export {JsonComponentApi, JsonFunctionApi} from '../../catalog/json_entries.js';
 export {
@@ -67,7 +59,9 @@ export {
   type RefKind,
 } from '../../resolution/ref-fields.js';
 export {
-  registerLegacySchemaAdapter,
   getLegacySchemaAdapter,
+  registerLegacySchemaAdapter,
+  type LegacyChildRefOptions,
+  type LegacyConvertedTypeModel,
   type LegacySchemaAdapter,
 } from '../../catalog/legacy_schema_adapter.js';

@@ -139,9 +139,10 @@ function declaredComponent(doc: Schema, commonDefs: Record<string, Schema>, name
   const ownCheckLists = ownProperties.flatMap(props =>
     Object.keys(props).filter(k => isCheckRuleList(props[k])),
   );
+  const reqSet = new Set(own.flatMap(s => (s.required ?? []) as string[]));
   return {
     properties,
-    required: own.flatMap(s => (s.required ?? []) as string[]),
+    required: properties.filter(p => reqSet.has(p)),
     checkable: ownCheckLists.length + commonCheckLists.length > 0,
     enums,
   };
@@ -151,9 +152,11 @@ function declaredComponent(doc: Schema, commonDefs: Record<string, Schema>, name
 function declaredFunction(doc: Schema, name: string) {
   const {own} = declaredSchemas(doc, (doc.functions as Record<string, Schema>)[name]);
   const args = own.map(s => ((s.properties ?? {}) as Record<string, Schema>).args ?? {});
+  const properties = args.flatMap(a => Object.keys(a.properties ?? {}));
+  const reqSet = new Set(args.flatMap(a => (a.required ?? []) as string[]));
   return {
-    properties: args.flatMap(a => Object.keys(a.properties ?? {})),
-    required: args.flatMap(a => (a.required ?? []) as string[]),
+    properties,
+    required: properties.filter(p => reqSet.has(p)),
   };
 }
 
@@ -220,7 +223,7 @@ describe('CatalogSchemaHelper and Express schema utilities', () => {
 
     it('does not list accessibility from the common ComponentCommon', () => {
       expect(helperV09.getComponentProperties('Image')).not.toContain('accessibility');
-      expect(helperV09.getComponentRequired('Image')).toEqual(['component', 'url']);
+      expect(helperV09.getComponentRequired('Image')).toEqual(['url']);
     });
   });
 
@@ -673,7 +676,7 @@ describe('CatalogSchemaHelper and Express schema utilities', () => {
         'weight',
         'style',
       ]);
-      expect(helper.getComponentRequired('MaterialText')).toEqual(['component', 'text', 'style']);
+      expect(helper.getComponentRequired('MaterialText')).toEqual(['text', 'style']);
     });
 
     it('finds the schema of a property of the nested allOf', () => {

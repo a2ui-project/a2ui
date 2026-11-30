@@ -25,7 +25,10 @@ import {
   peekValue,
 } from '../reactivity/signals.js';
 import {getLegacySchemaAdapter} from '../catalog/legacy_schema_adapter.js';
-import {getFunctionDefinitionParameterNames} from '../catalog/model/model_semantics.js';
+import {
+  getFunctionDefinitionParameterNames,
+  getTypeKnownKeys,
+} from '../catalog/model/model_semantics.js';
 import {DataModel, DataSubscription} from '../state/data-model.js';
 import {type FunctionCall, type Action} from '../types/common-types.js';
 import {MAX_FUNCTION_CALL_ARGS} from '../types/helpers.js';
@@ -81,11 +84,13 @@ function getSystemFunctionCatalog(): Catalog<any> {
   return systemFunctionCatalog;
 }
 
+const knownKeysCache = new WeakMap<object, Set<string> | null>();
+
 /**
  * Extracts declared property keys from a legacy Zod schema representing an object with fixed keys.
  *
- * Delegates to the registered {@link LegacySchemaAdapter} so `data-context` has no
- * direct runtime dependency on Zod.
+ * Delegates through {@link LegacySchemaAdapter} into the unified `getTypeKnownKeys`
+ * model helper so `data-context` has no direct runtime dependency on Zod.
  *
  * @param schema Legacy schema to inspect.
  * @returns Set of allowed property names, or `null` if arbitrary keys are permitted or undetermined.
@@ -94,7 +99,17 @@ export function getKnownSchemaKeys(schema: unknown): Set<string> | null {
   if (!schema || typeof schema !== 'object') {
     return null;
   }
-  return getLegacySchemaAdapter()?.getKnownSchemaKeys(schema) ?? null;
+  if (knownKeysCache.has(schema)) {
+    return knownKeysCache.get(schema) as Set<string> | null;
+  }
+  const adapter = getLegacySchemaAdapter();
+  if (!adapter?.isLegacySchema(schema)) {
+    return null;
+  }
+  const converted = adapter.toTypeDefinition(schema);
+  const result = getTypeKnownKeys(converted.type, converted.types);
+  knownKeysCache.set(schema, result);
+  return result;
 }
 
 /**

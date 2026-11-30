@@ -16,7 +16,6 @@
 
 import type {z} from 'zod';
 
-import {componentMixinLayout} from '../../catalog/component_envelope.js';
 import {
   registerLegacySchemaAdapter,
   type LegacyChildRefOptions,
@@ -24,25 +23,18 @@ import {
 } from '../../catalog/legacy_schema_adapter.js';
 import type {ValidationIssue, ValidationOutcome} from '../../catalog/model/model_validator.js';
 import {isZodSchema} from '../../catalog/schema_loader.js';
-import {extractRefFields} from '../../resolution/ref-fields.js';
-import {scrapeZodComponentBehavior, scrapeZodSchemaBehavior} from './zod_behavior_scraper.js';
-import {getKnownZodSchemaKeys} from './zod_known_keys.js';
 import {
-  allowedReturnTypesForZodSchema,
-  zodElementSchema,
-  zodNarrowRecordSchema,
-  zodPropertySchema,
-} from './zod_return_types.js';
-import {
-  legacyZodToJsonSchema,
+  hasCustomZodEffects,
   zodComponentToDefinition,
   zodFunctionToDefinition,
   zodThemeToSurfaceProperties,
+  zodToComponentEnvelopeLayout,
+  zodToTypeDef,
 } from './zod_to_model.js';
 
 /**
  * Zod implementation of {@link LegacySchemaAdapter}, isolating all runtime
- * Zod and `zod-to-json-schema` compatibility behind the core adapter boundary.
+ * Zod compatibility behind the single direct `zod_to_model` spoke.
  */
 export const zodSchemaAdapter: LegacySchemaAdapter = {
   isLegacySchema(value: unknown): boolean {
@@ -50,8 +42,7 @@ export const zodSchemaAdapter: LegacySchemaAdapter = {
   },
 
   validate(schema: unknown, value: unknown): ValidationOutcome {
-    const zodSchema = schema as z.ZodTypeAny;
-    const res = zodSchema.safeParse(value);
+    const res = (schema as z.ZodTypeAny).safeParse(value);
     if (res.success) {
       return {success: true, data: res.data};
     }
@@ -61,48 +52,20 @@ export const zodSchemaAdapter: LegacySchemaAdapter = {
     };
   },
 
-  scrapeComponentBehavior(schema: unknown, options?: LegacyChildRefOptions) {
-    return scrapeZodComponentBehavior(schema as z.ZodTypeAny | undefined, options);
+  hasCustomValidation(schema: unknown): boolean {
+    return hasCustomZodEffects(schema as z.ZodTypeAny);
   },
 
-  scrapeSchemaBehavior(schema: unknown, options?: LegacyChildRefOptions) {
-    return scrapeZodSchemaBehavior(schema as z.ZodTypeAny | undefined, options);
+  toTypeDefinition(schema: unknown, options?: LegacyChildRefOptions) {
+    return zodToTypeDef(schema as z.ZodTypeAny, options);
   },
 
-  extractRefFields(schema: unknown, options?: LegacyChildRefOptions) {
-    return extractRefFields(schema as z.ZodTypeAny | undefined, options);
+  toComponentEnvelopeLayout(schema: unknown) {
+    return zodToComponentEnvelopeLayout(schema as z.ZodTypeAny);
   },
 
-  componentMixinLayout(schema: unknown) {
-    return componentMixinLayout(schema as z.ZodTypeAny | undefined);
-  },
-
-  getKnownSchemaKeys(schema: unknown): Set<string> | null {
-    return getKnownZodSchemaKeys(schema as z.ZodTypeAny);
-  },
-
-  allowedReturnTypesForSchema(schema: unknown): ReadonlySet<string> | undefined {
-    return allowedReturnTypesForZodSchema(schema as z.ZodTypeAny | undefined);
-  },
-
-  elementSchema(schema: unknown): unknown {
-    return zodElementSchema(schema as z.ZodTypeAny | undefined);
-  },
-
-  propertySchema(schema: unknown, key: string, record?: Record<string, unknown>): unknown {
-    return zodPropertySchema(schema as z.ZodTypeAny | undefined, key, record);
-  },
-
-  narrowRecordSchema(schema: unknown, record: Record<string, unknown>): unknown {
-    return zodNarrowRecordSchema(schema as z.ZodTypeAny | undefined, record);
-  },
-
-  schemaToJsonSchema(schema: unknown): Record<string, unknown> {
-    return legacyZodToJsonSchema(schema as z.ZodTypeAny);
-  },
-
-  componentSchemaToDefinition(name, schema, meta) {
-    return zodComponentToDefinition(name, schema as z.ZodTypeAny, meta);
+  componentSchemaToDefinition(name, schema, meta, options) {
+    return zodComponentToDefinition(name, schema as z.ZodTypeAny, meta, options);
   },
 
   functionSchemaToDefinition(name, returnType, schema, meta) {

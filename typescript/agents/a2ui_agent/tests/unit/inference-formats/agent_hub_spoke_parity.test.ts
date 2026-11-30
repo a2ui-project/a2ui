@@ -64,8 +64,6 @@ type Spoke = readonly [string, CatalogApi];
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../../..');
 const {param: p, string: s, number: n} = t;
 const REQ = {required: true} as const;
-const isModel = (k: string) => k === 'builders' || k === 'catalog-doc' || k === 'catalog-doc-auto';
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function publishedSpokes(rel: string, ver: '1.0' | '0.9', extra: readonly Spoke[] = []): Spoke[] {
   const raw = JSON.parse(readFileSync(join(REPO_ROOT, rel), 'utf8')) as Record<string, unknown>;
@@ -204,14 +202,13 @@ function buildCustomRichSpokes(): readonly Spoke[] {
   ];
 }
 
-function compSnap(h: CatalogSchemaHelper, c: string, exactReq: boolean, maskCheckItem?: boolean) {
+function compSnap(h: CatalogSchemaHelper, c: string) {
   const props = h.getComponentProperties(c);
-  const rawReq = h.getComponentRequired(c);
   const custom = h.getCustomEnvelopeProperties(c);
   return {
     desc: h.getComponentDescription(c),
     props,
-    required: exactReq ? rawReq : [...rawReq.filter(r => r !== 'component')].sort(),
+    required: h.getComponentRequired(c),
     checkable: h.isCheckable(c),
     checkRuleProp: h.getCheckRuleProperty(c),
     customEnvelope: [...custom].sort(),
@@ -219,8 +216,6 @@ function compSnap(h: CatalogSchemaHelper, c: string, exactReq: boolean, maskChec
       const sc = h.getPropertySchema(c, prop);
       const item = sc ? h.resolveItemSchema(sc) : undefined;
       const lbl = item ? h.resolvePropertySchema(item, 'label') : undefined;
-      const stdChk =
-        maskCheckItem && prop === 'checks' && h.isCheckable(c) && !custom.has('checks');
       return {
         prop,
         enum: h.getPropertyEnum(c, prop),
@@ -228,19 +223,18 @@ function compSnap(h: CatalogSchemaHelper, c: string, exactReq: boolean, maskChec
         acceptsNumber: h.acceptsNumber(sc),
         actionSlot: sc ? isActionSlot(sc) : false,
         optionObjects: sc ? expectsOptionObjects(sc, h) : false,
-        hasItem: stdChk ? 'baseline-mixin-diff' : Boolean(item),
+        hasItem: Boolean(item),
         itemLabelAdmitsPath: lbl ? h.admitsPath(lbl) : false,
       };
     }),
   };
 }
 
-function fnSnap(h: CatalogSchemaHelper, f: string, exactReq: boolean) {
+function fnSnap(h: CatalogSchemaHelper, f: string) {
   const props = h.getFunctionProperties(f);
-  const rawReq = h.getFunctionRequired(f);
   return {
     props,
-    required: exactReq ? rawReq : [...rawReq].sort(),
+    required: h.getFunctionRequired(f),
     desc: h.getFunctionDescription(f),
     perProp: props.map(prop => {
       const sc = h.getFunctionPropertySchema(f, prop);
@@ -253,9 +247,8 @@ function assertCatalogParity(
   spokes: readonly Spoke[],
   ver: '1.0' | '0.9',
   expressSample: string,
-  checkableItemDiff?: boolean,
 ): void {
-  const [refName, refCat] = spokes[0];
+  const [, refCat] = spokes[0];
   const refH = new CatalogSchemaHelper(refCat, ver);
   const refComps = [...refH.components.keys()].sort();
   const refFns = [...refH.functions.keys()].sort();
@@ -267,10 +260,6 @@ function assertCatalogParity(
   const refDjBase = refDjGen.generateBaseRules();
   const verArg = ver === '0.9' ? '0.9' : undefined;
   const refModel = Catalog.fromJson(refDj.catalog, verArg).toModel();
-  const docSpoke = spokes.find(([k]) => k === 'catalog-doc');
-  const docH = docSpoke ? new CatalogSchemaHelper(docSpoke[1], ver) : refH;
-  let sawReqDiff = false;
-  let sawChkDiff = false;
 
   for (const [name, cat] of spokes.slice(1)) {
     const h = new CatalogSchemaHelper(cat, ver);
@@ -278,38 +267,11 @@ function assertCatalogParity(
     expect([...h.functions.keys()].sort(), `${name}: fns`).toEqual(refFns);
 
     for (const c of refComps) {
-      if (isModel(name) && docSpoke) {
-        expect(compSnap(h, c, true), `${name}.${c} model`).toEqual(compSnap(docH, c, true));
-      } else if (!isModel(name) && !isModel(refName)) {
-        expect(h.getComponentRequired(c), `${name}.${c} req`).toEqual(refH.getComponentRequired(c));
-      }
-      if (
-        isModel(name) !== isModel(refName) &&
-        !sameJson(h.getComponentRequired(c), refH.getComponentRequired(c))
-      ) {
-        sawReqDiff = true;
-      }
-      if (checkableItemDiff && h.isCheckable(c)) {
-        const a = Boolean(h.resolveItemSchema(h.getPropertySchema(c, 'checks')));
-        const b = Boolean(refH.resolveItemSchema(refH.getPropertySchema(c, 'checks')));
-        if (a !== b) sawChkDiff = true;
-      }
-      expect(compSnap(h, c, false, checkableItemDiff), `${name}.${c}`).toEqual(
-        compSnap(refH, c, false, checkableItemDiff),
-      );
+      expect(compSnap(h, c), `${name}.${c}`).toEqual(compSnap(refH, c));
     }
 
     for (const f of refFns) {
-      if (isModel(name) && docSpoke) {
-        expect(h.getFunctionRequired(f), `${name}.fn.${f}`).toEqual(docH.getFunctionRequired(f));
-      }
-      if (
-        isModel(name) !== isModel(refName) &&
-        !sameJson(h.getFunctionRequired(f), refH.getFunctionRequired(f))
-      ) {
-        sawReqDiff = true;
-      }
-      expect(fnSnap(h, f, false), `${name}.fn.${f}`).toEqual(fnSnap(refH, f, false));
+      expect(fnSnap(h, f), `${name}.fn.${f}`).toEqual(fnSnap(refH, f));
     }
 
     expect(new ExpressPromptGenerator([cat], ver).generate(), `${name}: express`).toBe(refExpress);
@@ -330,10 +292,6 @@ function assertCatalogParity(
       refModel.types,
     ]);
   }
-
-  // Step B.1 unlock (Commit 2): once CatalogSchemaHelper unifies on CatalogModel, these fail loudly!
-  expect(sawReqDiff, 'expected baseline required diff').toBe(true);
-  if (checkableItemDiff) expect(sawChkDiff, 'expected baseline Checkable item diff').toBe(true);
 }
 
 describe('Agent Hub-and-Spoke Parity', () => {
@@ -350,17 +308,17 @@ describe('Agent Hub-and-Spoke Parity', () => {
   const richExpr =
     'root = Container([c])\nc = PickerCard("Pick", slug="s1", count=2, metric=3, tone="good", options=[{"label": "One", "value": "1"}], onSelect=Event("picked"), checks=4)';
 
-  const suites: ReadonlyArray<[string, '1.0' | '0.9', () => readonly Spoke[], string, boolean?]> = [
-    ['Basic v1.0', '1.0', () => basicV1, basicExpr('body'), true],
-    ['Basic v0.9', '0.9', () => basicV09, basicExpr('h2'), true],
+  const suites: ReadonlyArray<[string, '1.0' | '0.9', () => readonly Spoke[], string]> = [
+    ['Basic v1.0', '1.0', () => basicV1, basicExpr('body')],
+    ['Basic v0.9', '0.9', () => basicV09, basicExpr('h2')],
     ['MCP v1.0', '1.0', mcpV1, 'root = McpApp(htmlContent="<p>hi</p>")'],
     ['VegaChart v1.0', '1.0', () => vegaV1, 'root = VegaChart(spec={"mark": "bar"})'],
     ['Custom Rich v1.0 (all 5 spokes)', '1.0', buildCustomRichSpokes, richExpr],
   ];
 
-  for (const [title, ver, getSpokes, expr, chkDiff] of suites) {
+  for (const [title, ver, getSpokes, expr] of suites) {
     it(`maintains CatalogSchemaHelper, Express, and DirectJson parity for ${title}`, () => {
-      assertCatalogParity(getSpokes(), ver, expr, chkDiff);
+      assertCatalogParity(getSpokes(), ver, expr);
     });
   }
 
@@ -397,5 +355,47 @@ describe('Agent Hub-and-Spoke Parity', () => {
     const cDoc = new ExpressCompiler([basicV1[1][1], vegaV1[1][1]], '1.0').compile(expr);
     const cJson = new ExpressCompiler([basicV1[0][1], vegaV1[0][1]], '1.0').compile(expr);
     expect(cDoc).toEqual(cJson);
+
+    // Local ref properties emit resolved target into schemaToTypeDef so helper-less lookups work.
+    const refCat = Catalog.fromDocument({
+      formatVersion: '1.0',
+      catalogId: 'https://x/ref-action',
+      protocolVersion: '1.0',
+      types: {
+        MyAction: {
+          type: 'object',
+          properties: [
+            {
+              name: 'event',
+              required: true,
+              type: 'object',
+              properties: [{name: 'name', type: 'string'}],
+            },
+          ],
+        },
+        MyOptions: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: [
+              {name: 'label', type: 'string'},
+              {name: 'value', type: 'string'},
+            ],
+          },
+        },
+      },
+      components: [
+        {
+          name: 'RefBtn',
+          parameters: [
+            {name: 'onTap', type: 'ref', ref: 'MyAction'},
+            {name: 'choices', type: 'ref', ref: 'MyOptions'},
+          ],
+        },
+      ],
+    });
+    const refHelper = new CatalogSchemaHelper(refCat, '1.0');
+    expect(isActionSlot(refHelper.getPropertySchema('RefBtn', 'onTap')!)).toBe(true);
+    expect(expectsOptionObjects(refHelper.getPropertySchema('RefBtn', 'choices')!)).toBe(true);
   });
 });

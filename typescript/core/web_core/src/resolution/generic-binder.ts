@@ -14,7 +14,10 @@
  * limitations under the License.
  */
 
-import {getLegacySchemaAdapter} from '../catalog/legacy_schema_adapter.js';
+import {
+  getLegacySchemaAdapter,
+  type LegacyChildRefOptions,
+} from '../catalog/legacy_schema_adapter.js';
 import {
   isComponentDefinition,
   type ComponentDefinition,
@@ -22,8 +25,10 @@ import {
 } from '../catalog/model/catalog_model.js';
 import type {ResolveDefinitionProps} from '../catalog/model/infer_definition_props.js';
 import {
+  componentTypeToBehavior,
   definitionEnvelopeLayout,
   definitionToBehavior,
+  schemaTypeToBehavior,
   type ModelBehaviorNode,
 } from '../catalog/model/model_semantics.js';
 import {coerceModelDynamicBoolean} from '../catalog/model/model_validator.js';
@@ -116,53 +121,78 @@ function resolveChildRefOptions(
   return V08_CHILD_REF_OPTIONS;
 }
 
-/**
- * Traverses a legacy Zod schema tree to build a `BehaviorNode` map.
- *
- * Delegates to the registered {@link LegacySchemaAdapter} so `generic-binder`
- * has no direct runtime dependency on Zod. For canonical definitions, call
- * `definitionToBehavior(def)` directly.
- */
+const DEFAULT_BEHAVIOR_OPTIONS_KEY = {};
+const DEFAULT_BEHAVIOR_ADAPTER_OPTS: LegacyChildRefOptions = {catchallDynamic: true};
+const behaviorAdapterOptsCache = new WeakMap<object, LegacyChildRefOptions>();
+const schemaBehaviorCache = new WeakMap<object, WeakMap<object, BehaviorNode>>();
+const componentBehaviorCache = new WeakMap<object, WeakMap<object, BehaviorNode>>();
+
+function toBehaviorAdapterOpts(
+  options: ChildRefAnalysisOptions | undefined,
+): LegacyChildRefOptions {
+  if (!options) return DEFAULT_BEHAVIOR_ADAPTER_OPTS;
+  let wrapped = behaviorAdapterOptsCache.get(options);
+  if (!wrapped) {
+    wrapped = {...options, catchallDynamic: true};
+    behaviorAdapterOptsCache.set(options, wrapped);
+  }
+  return wrapped;
+}
+
+function scrapeBehaviorCached(
+  schema: unknown,
+  options: ChildRefAnalysisOptions | undefined,
+  componentRoot: boolean,
+): BehaviorNode {
+  const fallback = (): BehaviorNode =>
+    componentRoot
+      ? componentTypeToBehavior({type: 'object', additionalProperties: false})
+      : {type: 'STATIC'};
+  if (!schema || typeof schema !== 'object') return fallback();
+  const root = componentRoot ? componentBehaviorCache : schemaBehaviorCache;
+  const optKey = options ?? DEFAULT_BEHAVIOR_OPTIONS_KEY;
+  let cache = root.get(optKey);
+  if (!cache) {
+    cache = new WeakMap<object, BehaviorNode>();
+    root.set(optKey, cache);
+  }
+  const cached = cache.get(schema);
+  if (cached) return cached;
+  let result: BehaviorNode;
+  if (isComponentDefinition(schema)) {
+    result = definitionToBehavior(schema);
+  } else {
+    const adapter = getLegacySchemaAdapter();
+    if (!adapter?.isLegacySchema(schema)) return fallback();
+    const converted = adapter.toTypeDefinition(schema, toBehaviorAdapterOpts(options));
+    const refOpts = {
+      childPropertyNames: options?.childPropertyNames,
+      openEmptyStub: converted.openEmptyStub,
+    };
+    const checkable =
+      componentRoot && adapter.toComponentEnvelopeLayout(schema).schemaKeys.has('checks');
+    result = componentRoot
+      ? componentTypeToBehavior(converted.type, converted.types, refOpts, checkable)
+      : schemaTypeToBehavior(converted.type, converted.types, refOpts);
+  }
+  cache.set(schema, result);
+  return result;
+}
+
+/** Traverses a canonical definition or legacy schema to build a `BehaviorNode` map. */
 export function scrapeSchemaBehavior(
   schema: unknown,
   options?: ChildRefAnalysisOptions,
 ): BehaviorNode {
-  if (!schema) {
-    return {type: 'STATIC'};
-  }
-  if (isComponentDefinition(schema)) {
-    return definitionToBehavior(schema);
-  }
-  const adapter = getLegacySchemaAdapter();
-  if (!adapter) {
-    return {type: 'STATIC'};
-  }
-  return adapter.scrapeSchemaBehavior(schema, options);
+  return scrapeBehaviorCached(schema, options, false);
 }
 
-/**
- * Builds the root object `BehaviorNode` for a component's property map.
- *
- * Accepts either a canonical {@link ComponentDefinition} (resolved directly
- * without Zod) or a legacy Zod schema (delegated to {@link LegacySchemaAdapter}).
- */
+/** Builds the root object `BehaviorNode` for a component's property map. */
 export function scrapeComponentBehavior(
   schema: unknown,
   options?: ChildRefAnalysisOptions,
 ): BehaviorNode {
-  if (isComponentDefinition(schema)) {
-    return definitionToBehavior(schema);
-  }
-  const adapter = getLegacySchemaAdapter();
-  if (!adapter) {
-    return {
-      type: 'OBJECT',
-      shape: {
-        '@checks': {type: 'CHECKABLE'},
-      },
-    };
-  }
-  return adapter.scrapeComponentBehavior(schema, options);
+  return scrapeBehaviorCached(schema, options, true);
 }
 
 /** Types recognized as dynamic data bindings or expression function calls. */
@@ -476,7 +506,11 @@ export class GenericBinder<T> {
             context.dataContext?.surface?.defaultCatalog?.protocolVersion,
         );
       this.behaviorTree = scrapeComponentBehavior(legacySchema, resolvedOptions);
-      const layout = getLegacySchemaAdapter()?.componentMixinLayout(legacySchema);
+      const adapter = getLegacySchemaAdapter();
+      const layout =
+        legacySchema && adapter?.isLegacySchema(legacySchema)
+          ? adapter.toComponentEnvelopeLayout(legacySchema)
+          : undefined;
       this.mirrorsAccessibility = !(layout?.customKeys.has('accessibility') ?? false);
     }
     this.resolveInitialProps();

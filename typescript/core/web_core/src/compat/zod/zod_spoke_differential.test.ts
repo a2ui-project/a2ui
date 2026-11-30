@@ -25,11 +25,19 @@ import {componentMixinLayout} from '../../catalog/component_envelope.js';
 import {
   Catalog,
   createFunctionImplementation,
+  defineComponent,
+  definitionEnvelopeLayout,
   spec,
   specDef,
+  t,
   validateComponentProperties,
   validateFunctionArguments,
 } from '../../catalog/index.js';
+import {
+  classifyTypeRefKind,
+  modelNarrowRecordType,
+  typeToBehavior,
+} from '../../catalog/model/model_semantics.js';
 import {MessageProcessor} from '../../processing/index.js';
 import {
   ComponentContext,
@@ -39,6 +47,7 @@ import {
 } from '../../resolution/index.js';
 import {
   CheckableSchema,
+  CheckRuleSchema,
   ComponentIdSchema,
   DynamicNumberSchema,
   DynamicStringSchema,
@@ -50,6 +59,7 @@ import {
   V10_CHILD_REF_OPTIONS,
 } from '../../validation/index.js';
 import {exclusiveUnion} from './index.js';
+import {hasCustomZodEffects, zodToComponentEnvelopeLayout, zodToTypeDef} from './zod_to_model.js';
 
 type Obj = Record<string, unknown>;
 const is: typeof assert.strictEqual = assert.strictEqual;
@@ -412,13 +422,106 @@ describe('Zod Spoke Differential Oracle & Feature Preservation', () => {
       is(lazyCalls, afterFirst, `${label}: WeakMap memoized`);
     };
     const spyCat = mkCat('S', spiedLazy);
+    assertMemo('zodToTypeDef', () => zodToTypeDef(spiedLazy));
     assertMemo('extractRefFields', () => extractRefFields(spiedLazy));
     assertMemo('scrapeComponentBehavior', () => scrapeComponentBehavior(spiedLazy));
     assertMemo('buildComponentRefMap', () => buildComponentRefMap(spyCat, V10_CHILD_REF_OPTIONS));
-    // Step B.1 unlock (Commit 2): once getKnownSchemaKeys routes via zodToTypeDef, spy ZodLazy too!
-    is(getKnownSchemaKeys(spiedLazy), null);
+    assertMemo('getKnownSchemaKeys', () => {
+      eq([...(getKnownSchemaKeys(spiedLazy) ?? [])].sort(), ['child', 'title']);
+    });
     const plainObj = z.strictObject({x: z.string()});
     is(getKnownSchemaKeys(plainObj), getKnownSchemaKeys(plainObj));
+
+    // Step A closed model_semantics parity gaps: array(union(object)), [list, nested], standard envelope mixins
+    const unionItemArr = t.array(
+      t.union([t.object([t.param('child', t.child())]), t.object([t.param('label', t.string())])]),
+    );
+    eq(classifyTypeRefKind(unionItemArr), {kind: 'nested', keys: new Set(['child'])});
+    eq(
+      classifyTypeRefKind(t.union([t.childList(), unionItemArr])),
+      classifyTypeRefKind(t.union([unionItemArr, t.childList()])),
+    );
+    const stdEnv = definitionEnvelopeLayout(
+      defineComponent({
+        name: 'StdMixins',
+        parameters: [
+          t.param('accessibility', t.accessibility()),
+          t.param('checks', t.array(t.checkRule())),
+        ],
+      }),
+    );
+    is(stdEnv.customKeys.size, 0);
+    is(stdEnv.schemaKeys.get('accessibility'), 'accessibility');
+    is(stdEnv.schemaKeys.get('checks'), 'checks');
+
+    // Regression checks (B1, B2, H3.3, H3.4): nullable object union, intersection algebra,
+    // exclusive/untranslated Zod checks, Checkable custom checks, closed-object narrowing, freeze.
+    eq(
+      typeToBehavior(
+        t.union([t.object([t.param('label', t.string({dynamic: true}))]), t.const(null)]),
+      ),
+      {
+        type: 'OBJECT',
+        shape: {label: {type: 'DYNAMIC'}},
+      },
+    );
+    const dynAndPlain = zodToTypeDef(DynamicStringSchema.and(z.string())).type;
+    is(dynAndPlain.type === 'string' && !dynAndPlain.dynamic, true);
+    const tightened = zodToTypeDef(z.string().min(5).max(10).and(z.string().min(2).max(20))).type;
+    eq(tightened, {type: 'string', minLength: 5, maxLength: 10});
+    eq(zodToTypeDef(z.literal('a').and(z.literal('b'))).type, {type: 'union', variants: []});
+    eq(zodToTypeDef(z.strictObject({a: z.string()}).and(z.object({b: z.string()}))).type, {
+      type: 'union',
+      variants: [],
+    });
+    const u5 = z.union([
+      z.literal('a'),
+      z.literal('b'),
+      z.literal('c'),
+      z.literal('d'),
+      z.literal('e'),
+    ]);
+    const capped = zodToTypeDef(
+      z.intersection(z.intersection(u5, u5), z.intersection(u5, u5)),
+    ).type;
+    assert.ok(capped.type === 'any' || (capped.type === 'union' && capped.variants.length <= 64));
+    const excl = zodToTypeDef(z.number().gt(0).lt(10));
+    is(Object.isFrozen(excl), true);
+    eq(excl.type, {type: 'number'});
+    for (const s of [
+      z.number().gt(0),
+      z.number().lt(10),
+      z.number().multipleOf(2),
+      z.string().uuid(),
+      z.string().startsWith('a'),
+      z.string().endsWith('z'),
+      z.string().includes('x'),
+    ]) {
+      is(hasCustomZodEffects(s), true);
+    }
+    for (const s of [
+      z.string().min(1).max(5).email(),
+      z.number().int().min(0).max(10),
+      exclusiveUnion([z.object({a: z.string()}), z.object({b: z.number()})]),
+    ]) {
+      is(hasCustomZodEffects(s), false);
+    }
+    const customCheckable = zodToComponentEnvelopeLayout(
+      spec(z.object({checks: z.number()}), {mixins: ['Checkable']}),
+    );
+    is(customCheckable.customKeys.has('checks'), true);
+    const dualStd = zodToComponentEnvelopeLayout(
+      z.object({'@checks': z.array(CheckRuleSchema), checks: z.array(CheckRuleSchema)}),
+    );
+    is(dualStd.customKeys.has('checks'), false);
+    const narrowed = modelNarrowRecordType(
+      t.union([
+        t.object([t.param('a', t.string())]),
+        t.object([t.param('a', t.string()), t.param('b', t.number())]),
+      ]),
+      {a: 'ok', b: 1},
+    );
+    is(narrowed?.type === 'object' && narrowed.properties?.length === 2, true);
 
     // toJson() / validationSchema fresh-copy immutability & lazy .schema non-invocation
     const fromDocAuto = Catalog.fromJson({

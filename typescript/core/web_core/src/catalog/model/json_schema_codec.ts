@@ -54,149 +54,181 @@ const SKIPPED_LOCAL_DEFS = new Set([
   'ComponentCommon',
   'Checkable',
 ]);
+const COMMON_REF_KINDS: Readonly<Record<string, string>> = {
+  dataBinding: 'DataBinding',
+  functionCall: 'FunctionCall',
+  childList: 'ChildList',
+  action: 'Action',
+  checkRule: 'CheckRule',
+  accessibility: 'AccessibilityAttributes',
+};
 
-function commonRefName(ref: unknown): string | undefined {
-  if (typeof ref !== 'string') return undefined;
-  const match = COMMON_REF_RE.exec(ref);
-  return match ? match[1] : undefined;
-}
-
-function localDefName(ref: unknown): string | undefined {
-  if (typeof ref !== 'string') return undefined;
-  const match = LOCAL_DEF_REF_RE.exec(ref);
-  return match ? match[1] : undefined;
-}
-
-function extractMeta(schema: Record<string, unknown>): TypeMeta {
-  const meta: {description?: string; deprecated?: boolean; deprecatedReason?: string} = {};
-  if (typeof schema['description'] === 'string') meta.description = schema['description'];
-  if (typeof schema['deprecated'] === 'boolean') meta.deprecated = schema['deprecated'];
-  if (typeof schema['deprecatedReason'] === 'string') {
-    meta.deprecatedReason = schema['deprecatedReason'];
+/** Internal helper returning a shallow copy omitting `undefined` entries. */
+export function pickDefined<T extends Record<string, unknown>>(obj: T): Partial<T> {
+  const out: Partial<T> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) (out as Record<string, unknown>)[k] = v;
   }
-  return meta;
+  return out;
 }
 
-function inferEnumValueType(values: readonly EnumPrimitiveValue[]): EnumValueType | undefined {
-  if (values.length === 0) return undefined;
+const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+const num = (v: unknown) => (typeof v === 'number' ? v : undefined);
+const bool = (v: unknown) => (typeof v === 'boolean' ? v : undefined);
+const cloneJson = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+const strList = (v: unknown): string[] | undefined =>
+  Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : undefined;
+const commonRefName = (ref: unknown) =>
+  typeof ref === 'string' ? COMMON_REF_RE.exec(ref)?.[1] : undefined;
+const localDefName = (ref: unknown) =>
+  typeof ref === 'string' ? LOCAL_DEF_REF_RE.exec(ref)?.[1] : undefined;
+
+const extractMeta = (s: Record<string, unknown>): TypeMeta =>
+  pickDefined({
+    description: str(s['description']),
+    deprecated: bool(s['deprecated']),
+    deprecatedReason: str(s['deprecatedReason']),
+  });
+
+/** Returns true if `v` is a finite primitive valid in a canonical enum. */
+export const isEnumPrimitive = (v: unknown): v is EnumPrimitiveValue =>
+  typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v)) || typeof v === 'boolean';
+
+/** Infers a uniform primitive enum value type, if all entries share one JS type. */
+export function inferEnumValueType(
+  values: readonly EnumPrimitiveValue[],
+): EnumValueType | undefined {
+  if (!values.length) return undefined;
   const first = typeof values[0];
-  if (
-    (first === 'string' || first === 'number' || first === 'boolean') &&
+  return (first === 'string' || first === 'number' || first === 'boolean') &&
     values.every(v => typeof v === first)
-  ) {
-    return first;
-  }
-  return undefined;
+    ? first
+    : undefined;
 }
 
 function containsComponentOnlyType(typeDef: TypeDefinition): boolean {
   if (COMPONENT_ONLY_TYPE_KINDS.has(typeDef.type)) return true;
-  if (typeDef.type === 'array' && typeDef.items) {
-    return containsComponentOnlyType(typeDef.items);
-  }
+  if (typeDef.type === 'array')
+    return Boolean(typeDef.items && containsComponentOnlyType(typeDef.items));
   if (typeDef.type === 'object') {
-    if (typeDef.properties?.some(containsComponentOnlyType)) return true;
-    if (
-      typeDef.additionalProperties &&
-      typeof typeDef.additionalProperties === 'object' &&
-      containsComponentOnlyType(typeDef.additionalProperties)
-    ) {
-      return true;
-    }
+    const addl = typeDef.additionalProperties;
+    return (
+      Boolean(typeDef.properties?.some(containsComponentOnlyType)) ||
+      (typeof addl === 'object' && containsComponentOnlyType(addl))
+    );
   }
-  if (typeDef.type === 'union') {
-    return typeDef.variants.some(containsComponentOnlyType);
-  }
-  return false;
+  return typeDef.type === 'union' && typeDef.variants.some(containsComponentOnlyType);
+}
+
+/** Child-ref naming options accepted by {@link jsonSchemaToTypeDef}. */
+export interface JsonSchemaChildRefOptions {
+  readonly childRefNames: ReadonlySet<string>;
+  readonly childListRefNames: ReadonlySet<string>;
+}
+
+/** Options for {@link jsonSchemaToTypeDef}. */
+export interface JsonSchemaToTypeDefOptions {
+  readonly childRefOptions?: JsonSchemaChildRefOptions;
+  readonly localDefs?: Readonly<Record<string, unknown>>;
+  /** When true, `{type: 'object'}` without explicit `additionalProperties`/`unevaluatedProperties` defaults to closed (`false`). */
+  readonly defaultClosedObjects?: boolean;
+}
+
+/** Extracts the trailing segment of a `$ref` fragment. */
+export function refFragmentName(ref: unknown): string {
+  if (typeof ref !== 'string' || !ref) return '';
+  const hashIdx = ref.lastIndexOf('#');
+  return (hashIdx !== -1 ? ref.slice(hashIdx + 1) : ref).split('/').filter(Boolean).pop() ?? '';
 }
 
 interface ConversionContext {
   readonly rawDefs: Readonly<Record<string, unknown>>;
   readonly localTypes: Map<string, DataTypeDefinition>;
   readonly convertingDefs: Set<string>;
+  readonly childRefOptions?: JsonSchemaChildRefOptions;
+  readonly defaultClosedObjects?: boolean;
 }
 
-function convertCommonRef(defName: string, meta: TypeMeta): TypeDefinition | undefined {
-  switch (defName) {
-    case 'DynamicString':
-      return {type: 'string', dynamic: true, ...meta};
-    case 'DynamicNumber':
-      return {type: 'number', dynamic: true, ...meta};
-    case 'DynamicBoolean':
-      return {type: 'boolean', dynamic: true, ...meta};
-    case 'DynamicStringList':
-      return {type: 'array', items: {type: 'string'}, dynamic: true, ...meta};
-    case 'DynamicValue':
-      return {type: 'any', dynamic: true, nullable: false, ...meta};
-    case 'DataBinding':
-      return {type: 'dataBinding', ...meta};
-    case 'FunctionCall':
-      return {type: 'functionCall', ...meta};
-    case 'Child':
-    case 'ComponentId':
-      return {type: 'child', ...meta};
-    case 'ChildList':
-    case 'TemplateChildList':
-      return {type: 'childList', ...meta};
-    case 'Action':
-      return {type: 'action', ...meta};
-    case 'CheckRule':
-      return {type: 'checkRule', ...meta};
-    case 'AccessibilityAttributes':
-      return {type: 'accessibility', ...meta};
-    default:
-      return undefined;
-  }
-}
+const COMMON_REF_TO_TYPE: Readonly<Record<string, TypeDefinition>> = {
+  DynamicString: {type: 'string', dynamic: true},
+  DynamicNumber: {type: 'number', dynamic: true},
+  DynamicBoolean: {type: 'boolean', dynamic: true},
+  DynamicStringList: {type: 'array', items: {type: 'string'}, dynamic: true},
+  DynamicValue: {type: 'any', dynamic: true, nullable: false},
+  DataBinding: {type: 'dataBinding'},
+  FunctionCall: {type: 'functionCall'},
+  Child: {type: 'child'},
+  ComponentId: {type: 'child'},
+  ChildList: {type: 'childList'},
+  TemplateChildList: {type: 'childList'},
+  Action: {type: 'action'},
+  CheckRule: {type: 'checkRule'},
+  AccessibilityAttributes: {type: 'accessibility'},
+};
+const DYNAMIC_BASE_TYPES = new Set([
+  'string',
+  'number',
+  'integer',
+  'boolean',
+  'enum',
+  'array',
+  'object',
+]);
+const UNTRANSLATABLE_KEYWORDS = [
+  'patternProperties',
+  'not',
+  'dependentRequired',
+  'dependentSchemas',
+  'propertyNames',
+];
+
+/** Maps a standard `common_types.json` definition name to its canonical {@link TypeDefinition}. */
+export const convertCommonRef = (defName: string, meta: TypeMeta): TypeDefinition | undefined => {
+  const base = COMMON_REF_TO_TYPE[defName];
+  return base ? ({...base, ...meta} as TypeDefinition) : undefined;
+};
 
 function extractFormatList(rawList: unknown): string[] | undefined {
-  if (!Array.isArray(rawList) || rawList.length === 0) return undefined;
+  if (!Array.isArray(rawList) || !rawList.length) return undefined;
   const formats: string[] = [];
   for (const item of rawList) {
-    if (!isPlainRecord(item) || typeof item['format'] !== 'string') {
+    if (!isPlainRecord(item) || typeof item['format'] !== 'string') return undefined;
+    if (
+      Object.keys(item).some(k => k !== 'format' && !(k === 'type' && item['type'] === 'string'))
+    ) {
       return undefined;
-    }
-    for (const k of Object.keys(item)) {
-      if (k !== 'format' && !(k === 'type' && item['type'] === 'string')) {
-        return undefined;
-      }
     }
     formats.push(item['format']);
   }
   return formats;
 }
 
-function extractConditionalFormats(branch: Record<string, unknown>): string[] | undefined {
-  const ifObj = branch['if'];
-  const thenObj = branch['then'];
-  if (!isPlainRecord(ifObj) || ifObj['type'] !== 'string' || !isPlainRecord(thenObj)) {
+/** Extracts conditional `if: {type: 'string'} / then: {format | oneOf}` formats. */
+export function extractConditionalFormats(branch: Record<string, unknown>): string[] | undefined {
+  const [ifObj, thenObj] = [branch['if'], branch['then']];
+  if (!isPlainRecord(ifObj) || ifObj['type'] !== 'string' || !isPlainRecord(thenObj))
     return undefined;
-  }
-  if (typeof thenObj['format'] === 'string') {
-    return [thenObj['format']];
-  }
-  return extractFormatList(thenObj['oneOf'] ?? thenObj['anyOf']);
+  return typeof thenObj['format'] === 'string'
+    ? [thenObj['format']]
+    : extractFormatList(thenObj['oneOf'] ?? thenObj['anyOf']);
 }
 
 function isReturnTypeConstraintBranch(branch: Record<string, unknown>): boolean {
-  const props = branch['properties'];
-  if (!isPlainRecord(props)) return false;
-  const ret = props['returnType'];
+  const ret = isPlainRecord(branch['properties']) ? branch['properties']['returnType'] : undefined;
   return isPlainRecord(ret) && typeof ret['const'] === 'string';
 }
 
-function extractSingleAtLeastOneOfGroup(anyOf: unknown): string[] | undefined {
-  if (!Array.isArray(anyOf) || anyOf.length === 0) return undefined;
+/** Extracts a single `anyOf: [{required: [k]}...]` at-least-one-of property group. */
+export function extractSingleAtLeastOneOfGroup(anyOf: unknown): string[] | undefined {
+  if (!Array.isArray(anyOf) || !anyOf.length) return undefined;
   const group: string[] = [];
-  for (const branch of anyOf) {
-    if (!isPlainRecord(branch)) return undefined;
-    const keys = Object.keys(branch);
-    if (keys.length !== 1 || keys[0] !== 'required') return undefined;
-    const req = branch['required'];
+  for (const b of anyOf) {
+    if (!isPlainRecord(b) || Object.keys(b).length !== 1) return undefined;
+    const req = b['required'];
     if (!Array.isArray(req) || req.length !== 1 || typeof req[0] !== 'string') return undefined;
     group.push(req[0]);
   }
-  return group.length > 0 ? group : undefined;
+  return group;
 }
 
 function extractAtLeastOneOf(schema: Record<string, unknown>): string[][] | undefined {
@@ -204,54 +236,46 @@ function extractAtLeastOneOf(schema: Record<string, unknown>): string[][] | unde
   const direct = extractSingleAtLeastOneOfGroup(schema['anyOf']);
   if (direct) groups.push(direct);
   if (Array.isArray(schema['allOf'])) {
-    for (const branch of schema['allOf']) {
-      if (!isPlainRecord(branch)) continue;
-      const keys = Object.keys(branch);
-      if (keys.length === 1 && keys[0] === 'anyOf') {
-        const g = extractSingleAtLeastOneOfGroup(branch['anyOf']);
+    for (const b of schema['allOf']) {
+      if (isPlainRecord(b) && Object.keys(b).length === 1 && Object.hasOwn(b, 'anyOf')) {
+        const g = extractSingleAtLeastOneOfGroup(b['anyOf']);
         if (g) groups.push(g);
       }
     }
   }
-  return groups.length > 0 ? groups : undefined;
-}
-
-function isDataBindingOrFunctionCall(typeDef: TypeDefinition): boolean {
-  return typeDef.type === 'dataBinding' || typeDef.type === 'functionCall';
+  return groups.length ? groups : undefined;
 }
 
 function collapseDynamicUnion(
   variants: TypeDefinition[],
   meta: TypeMeta,
 ): TypeDefinition | undefined {
-  const nonBinding = variants.filter(v => !isDataBindingOrFunctionCall(v));
-  const hasBinding = variants.some(v => v.type === 'dataBinding');
-  const hasCall = variants.some(v => v.type === 'functionCall');
-  if (nonBinding.length === 1 && hasBinding && hasCall) {
-    const base = nonBinding[0];
-    if (
-      base.type === 'string' ||
-      base.type === 'number' ||
-      base.type === 'integer' ||
-      base.type === 'boolean' ||
-      base.type === 'enum' ||
-      base.type === 'array' ||
-      base.type === 'object'
-    ) {
-      return {...base, dynamic: true, ...meta} as TypeDefinition;
-    }
-  }
-  return undefined;
+  const nonBinding = variants.filter(v => v.type !== 'dataBinding' && v.type !== 'functionCall');
+  const hasBoth =
+    variants.some(v => v.type === 'dataBinding') && variants.some(v => v.type === 'functionCall');
+  return hasBoth && nonBinding.length === 1 && DYNAMIC_BASE_TYPES.has(nonBinding[0].type)
+    ? ({...nonBinding[0], dynamic: true, ...meta} as TypeDefinition)
+    : undefined;
 }
 
-function hasUntranslatableKeywords(schema: Record<string, unknown>): boolean {
-  return (
-    Object.hasOwn(schema, 'patternProperties') ||
-    Object.hasOwn(schema, 'not') ||
-    Object.hasOwn(schema, 'dependentRequired') ||
-    Object.hasOwn(schema, 'dependentSchemas') ||
-    Object.hasOwn(schema, 'propertyNames')
-  );
+const hasUntranslatableKeywords = (schema: Record<string, unknown>): boolean =>
+  UNTRANSLATABLE_KEYWORDS.some(k => Object.hasOwn(schema, k));
+
+function convertProps<T extends ComponentParameterDefinition>(
+  entries: Iterable<[string, unknown]>,
+  reqSet: ReadonlySet<string>,
+  allowComp: boolean,
+  ctx: ConversionContext,
+): T[] {
+  const out: T[] = [];
+  for (const [name, propRaw] of entries) {
+    out.push({
+      name,
+      ...(reqSet.has(name) ? {required: true} : {}),
+      ...convertJsonSchemaNode(propRaw, allowComp, ctx),
+    } as T);
+  }
+  return out;
 }
 
 function convertJsonSchemaNode(
@@ -259,33 +283,33 @@ function convertJsonSchemaNode(
   allowComponentTypes: boolean,
   ctx: ConversionContext,
 ): TypeDefinition {
-  if (!isPlainRecord(raw)) {
-    return {type: 'any', dynamic: true, nullable: true};
-  }
+  if (!isPlainRecord(raw)) return {type: 'any', dynamic: true, nullable: true};
   const meta = extractMeta(raw);
 
-  // Check common_types.json $ref
-  const cRef = commonRefName(raw['$ref']);
-  if (cRef) {
-    const mapped = convertCommonRef(cRef, meta);
-    if (mapped) return mapped;
+  // Check custom childRefOptions $ref fragment before common/local $ref fallback.
+  if (ctx.childRefOptions && typeof raw['$ref'] === 'string') {
+    const frag = refFragmentName(raw['$ref']);
+    if (frag && ctx.childRefOptions.childListRefNames.has(frag))
+      return {type: 'childList', ...meta};
+    if (frag && ctx.childRefOptions.childRefNames.has(frag)) return {type: 'child', ...meta};
   }
+
+  const cRef = commonRefName(raw['$ref']);
+  const commonMapped = cRef ? convertCommonRef(cRef, meta) : undefined;
+  if (commonMapped) return commonMapped;
 
   // Check local #/$defs/<name> $ref
   const lRef = localDefName(raw['$ref']);
   if (lRef && Object.hasOwn(ctx.rawDefs, lRef)) {
     if (!SKIPPED_LOCAL_DEFS.has(lRef) && isValidUax31Identifier(lRef)) {
-      const hasDefault = Object.hasOwn(raw, 'default') && raw['default'] !== undefined;
+      const def = Object.hasOwn(raw, 'default') ? raw['default'] : undefined;
       const refNode: TypeDefinition = {
         type: 'ref',
         ref: lRef,
-        ...(hasDefault ? {default: raw['default']} : {}),
+        ...pickDefined({default: def}),
         ...meta,
       };
-      // Recursive self-reference while converting `lRef`: emit a ref node directly.
-      if (ctx.convertingDefs.has(lRef)) {
-        return refNode;
-      }
+      if (ctx.convertingDefs.has(lRef)) return refNode;
       if (!ctx.localTypes.has(lRef)) {
         ctx.convertingDefs.add(lRef);
         const converted = convertJsonSchemaNode(ctx.rawDefs[lRef], true, ctx);
@@ -294,9 +318,7 @@ function convertJsonSchemaNode(
           ctx.localTypes.set(lRef, converted as DataTypeDefinition);
         }
       }
-      if (ctx.localTypes.has(lRef)) {
-        return refNode;
-      }
+      if (ctx.localTypes.has(lRef)) return refNode;
     }
     if (!ctx.convertingDefs.has(lRef)) {
       ctx.convertingDefs.add(lRef);
@@ -315,80 +337,109 @@ function convertJsonSchemaNode(
         [branches[1], branches[0]],
       ] as const) {
         const refName = commonRefName(a['$ref']);
-        if (refName === 'DynamicString') {
-          const formats = extractConditionalFormats(b);
-          if (formats) {
-            return {
-              type: 'string',
-              dynamic: true,
-              format: formats.length === 1 ? formats[0] : formats,
-              ...meta,
-            };
-          }
+        const formats = refName === 'DynamicString' ? extractConditionalFormats(b) : undefined;
+        if (formats) {
+          return {
+            type: 'string',
+            dynamic: true,
+            format: formats.length === 1 ? formats[0] : formats,
+            ...meta,
+          };
         }
         if (refName === 'FunctionCall' && isReturnTypeConstraintBranch(b)) {
           return {type: 'functionCall', ...meta};
         }
       }
     }
-    // Single-entry allOf (when not a multi-group atLeastOneOf on an object schema)
     if (branches.length === 1 && raw['type'] !== 'object' && !isPlainRecord(raw['properties'])) {
-      const inner = convertJsonSchemaNode(branches[0], allowComponentTypes, ctx);
-      return {...inner, ...meta};
+      return {...convertJsonSchemaNode(branches[0], allowComponentTypes, ctx), ...meta};
+    }
+    if (branches.length > 0 && !extractAtLeastOneOf(raw)) {
+      const resolveLocal = (t: TypeDefinition): TypeDefinition | undefined => {
+        let cur = t;
+        const seen = new Set<string>();
+        while (cur.type === 'ref') {
+          if (ctx.convertingDefs.has(cur.ref) || seen.has(cur.ref)) return undefined;
+          seen.add(cur.ref);
+          const target = ctx.localTypes.get(cur.ref);
+          if (!target) return cur;
+          cur = target;
+        }
+        return cur;
+      };
+      const resolved = branches
+        .map(b => resolveLocal(convertJsonSchemaNode(b, allowComponentTypes, ctx)))
+        .filter((c): c is TypeDefinition => c !== undefined);
+      let [direct, rank]: [TypeDefinition | undefined, number] = [undefined, 0];
+      for (const c of resolved) {
+        const isPath =
+          c.type === 'object' &&
+          c.properties?.length === 1 &&
+          c.properties[0].name === '@path' &&
+          Boolean(c.properties[0].required);
+        const r =
+          c.type === 'childList'
+            ? 3
+            : c.type === 'child'
+              ? 2
+              : c.type === 'dataBinding' ||
+                  c.type === 'functionCall' ||
+                  c.type === 'action' ||
+                  isPath
+                ? 1
+                : 0;
+        if (r > rank) [direct, rank] = [isPath ? {type: 'dataBinding'} : c, r];
+      }
+      if (direct) return {...direct, ...meta};
+      if (isPlainRecord(raw['properties']))
+        resolved.push(convertJsonSchemaNode({...raw, allOf: undefined}, allowComponentTypes, ctx));
+      const mergedProps = new Map<string, ComponentParameterDefinition>();
+      let mergedAddl: boolean | TypeDefinition | undefined;
+      for (const c of resolved) {
+        if (c.type !== 'object') continue;
+        for (const prop of c.properties ?? []) mergedProps.set(prop.name, prop);
+        if (c.additionalProperties === true) mergedAddl = true;
+        else if (typeof c.additionalProperties === 'object' && mergedAddl !== true)
+          mergedAddl = c.additionalProperties;
+      }
+      if (mergedProps.size || mergedAddl !== undefined) {
+        return {
+          type: 'object',
+          ...(mergedProps.size ? {properties: [...mergedProps.values()]} : {}),
+          additionalProperties: mergedAddl ?? false,
+          ...meta,
+        };
+      }
+      const firstConcrete = resolved.find(c => c.type !== 'any');
+      if (firstConcrete) return {...firstConcrete, ...meta};
     }
   }
 
-  if (hasUntranslatableKeywords(raw)) {
-    return {type: 'rawJsonSchema', schema: JSON.parse(JSON.stringify(raw)), ...meta};
-  }
-
-  // Handle const
-  if (Object.hasOwn(raw, 'const')) {
-    const val = raw['const'];
-    if (
-      val === null ||
-      typeof val === 'string' ||
-      typeof val === 'number' ||
-      typeof val === 'boolean'
-    ) {
-      return {type: 'const', value: val, ...meta};
-    }
-  }
-
-  // Handle enum
-  if (Array.isArray(raw['enum']) && raw['enum'].length > 0) {
-    const values = raw['enum'].filter(
-      (v): v is EnumPrimitiveValue =>
-        typeof v === 'string' ||
-        (typeof v === 'number' && Number.isFinite(v)) ||
-        typeof v === 'boolean',
-    );
+  if (hasUntranslatableKeywords(raw))
+    return {type: 'rawJsonSchema', schema: cloneJson(raw), ...meta};
+  if (Object.hasOwn(raw, 'const') && (raw['const'] === null || isEnumPrimitive(raw['const'])))
+    return {type: 'const', value: raw['const'], ...meta};
+  if (Array.isArray(raw['enum']) && raw['enum'].length) {
+    const values = raw['enum'].filter(isEnumPrimitive);
     if (values.length === raw['enum'].length) {
       const valueType =
         raw['type'] === 'string' || raw['type'] === 'number' || raw['type'] === 'boolean'
           ? (raw['type'] as EnumValueType)
           : inferEnumValueType(values);
-      const def =
-        typeof raw['default'] === 'string' ||
-        typeof raw['default'] === 'number' ||
-        typeof raw['default'] === 'boolean'
-          ? raw['default']
-          : undefined;
       return {
         type: 'enum',
         values,
-        ...(valueType !== undefined ? {valueType} : {}),
-        ...(def !== undefined ? {default: def} : {}),
+        ...pickDefined({
+          valueType,
+          default: isEnumPrimitive(raw['default']) ? raw['default'] : undefined,
+        }),
         ...meta,
       };
     }
   }
 
-  // Handle non-dynamic multi-format StringType (`{ type: 'string', oneOf: [{ format: ... }, ...] }`)
   const multiStringFormats =
     raw['type'] === 'string' ? extractFormatList(raw['oneOf'] ?? raw['anyOf']) : undefined;
-
-  // Handle oneOf / anyOf (unions)
   const unionKey = multiStringFormats
     ? undefined
     : Array.isArray(raw['oneOf'])
@@ -397,175 +448,162 @@ function convertJsonSchemaNode(
         ? 'anyOf'
         : undefined;
   if (unionKey) {
-    const list = raw[unionKey] as unknown[];
-    const variants = list.map(item => convertJsonSchemaNode(item, allowComponentTypes, ctx));
+    const variants = (raw[unionKey] as unknown[]).map(item =>
+      convertJsonSchemaNode(item, allowComponentTypes, ctx),
+    );
     const collapsed = collapseDynamicUnion(variants, meta);
     if (collapsed) return collapsed;
-    const exclusive = unionKey === 'oneOf';
-    const hasDefault = Object.hasOwn(raw, 'default') && raw['default'] !== undefined;
     return {
       type: 'union',
       variants,
-      exclusive,
-      ...(hasDefault ? {default: raw['default']} : {}),
+      exclusive: unionKey === 'oneOf',
+      ...pickDefined({default: Object.hasOwn(raw, 'default') ? raw['default'] : undefined}),
       ...meta,
     } as TypeDefinition;
   }
 
-  // Handle JSON Schema multi-type array e.g. type: ["boolean", "object"]
   if (Array.isArray(raw['type'])) {
-    const types = raw['type'].filter((item): item is string => typeof item === 'string');
-    const nonNullTypes = types.filter(item => item !== 'null');
-    if (nonNullTypes.length > 1) {
-      const variants = nonNullTypes.map(subType => {
-        const subSchema: Record<string, unknown> = {...raw, type: subType};
-        delete subSchema['description'];
-        return convertJsonSchemaNode(subSchema, allowComponentTypes, ctx);
-      });
-      return {type: 'union', variants, exclusive: true, ...meta} as TypeDefinition;
+    const nonNull = (strList(raw['type']) ?? []).filter(item => item !== 'null');
+    if (nonNull.length > 1) {
+      const {description: _d, ...rest} = raw;
+      return {
+        type: 'union',
+        variants: nonNull.map(t =>
+          convertJsonSchemaNode({...rest, type: t}, allowComponentTypes, ctx),
+        ),
+        exclusive: true,
+        ...meta,
+      } as TypeDefinition;
     }
-    if (nonNullTypes.length === 1) {
-      return convertJsonSchemaNode({...raw, type: nonNullTypes[0]}, allowComponentTypes, ctx);
-    }
+    if (nonNull.length === 1)
+      return convertJsonSchemaNode({...raw, type: nonNull[0]}, allowComponentTypes, ctx);
   }
 
   const schemaType =
-    typeof raw['type'] === 'string'
-      ? raw['type']
-      : isPlainRecord(raw['properties']) || Object.hasOwn(raw, 'additionalProperties')
-        ? 'object'
-        : Object.hasOwn(raw, 'items')
-          ? 'array'
-          : undefined;
+    str(raw['type']) ??
+    (isPlainRecord(raw['properties']) || Object.hasOwn(raw, 'additionalProperties')
+      ? 'object'
+      : Object.hasOwn(raw, 'items')
+        ? 'array'
+        : undefined);
 
   switch (schemaType) {
     case 'string': {
-      const format: string | readonly string[] | undefined = multiStringFormats
+      const format = multiStringFormats
         ? multiStringFormats.length === 1
           ? multiStringFormats[0]
           : multiStringFormats
-        : typeof raw['format'] === 'string'
-          ? raw['format']
-          : undefined;
-      const pattern = typeof raw['pattern'] === 'string' ? raw['pattern'] : undefined;
-      const minLength = typeof raw['minLength'] === 'number' ? raw['minLength'] : undefined;
-      const maxLength = typeof raw['maxLength'] === 'number' ? raw['maxLength'] : undefined;
-      const def = typeof raw['default'] === 'string' ? raw['default'] : undefined;
+        : str(raw['format']);
       return {
         type: 'string',
-        ...(format !== undefined ? {format} : {}),
-        ...(pattern !== undefined ? {pattern} : {}),
-        ...(minLength !== undefined ? {minLength} : {}),
-        ...(maxLength !== undefined ? {maxLength} : {}),
-        ...(def !== undefined ? {default: def} : {}),
+        ...pickDefined({
+          format,
+          pattern: str(raw['pattern']),
+          minLength: num(raw['minLength']),
+          maxLength: num(raw['maxLength']),
+          default: str(raw['default']),
+        }),
         ...meta,
       };
     }
     case 'number':
-    case 'integer': {
-      const min = typeof raw['minimum'] === 'number' ? raw['minimum'] : undefined;
-      const max = typeof raw['maximum'] === 'number' ? raw['maximum'] : undefined;
-      const def = typeof raw['default'] === 'number' ? raw['default'] : undefined;
+    case 'integer':
       return {
         type: schemaType,
-        ...(min !== undefined ? {min} : {}),
-        ...(max !== undefined ? {max} : {}),
-        ...(def !== undefined ? {default: def} : {}),
+        ...pickDefined({
+          min: num(raw['minimum']),
+          max: num(raw['maximum']),
+          default: num(raw['default']),
+        }),
         ...meta,
       };
-    }
-    case 'boolean': {
-      const def = typeof raw['default'] === 'boolean' ? raw['default'] : undefined;
-      return {type: 'boolean', ...(def !== undefined ? {default: def} : {}), ...meta};
-    }
-    case 'array': {
-      const items =
-        raw['items'] !== undefined
-          ? convertJsonSchemaNode(raw['items'], allowComponentTypes, ctx)
-          : undefined;
-      const minItems = typeof raw['minItems'] === 'number' ? raw['minItems'] : undefined;
-      const maxItems = typeof raw['maxItems'] === 'number' ? raw['maxItems'] : undefined;
-      const uniqueItems = typeof raw['uniqueItems'] === 'boolean' ? raw['uniqueItems'] : undefined;
-      const def = Array.isArray(raw['default']) ? [...raw['default']] : undefined;
+    case 'boolean':
+      return {type: 'boolean', ...pickDefined({default: bool(raw['default'])}), ...meta};
+    case 'array':
       return {
         type: 'array',
-        ...(items !== undefined ? {items} : {}),
-        ...(minItems !== undefined ? {minItems} : {}),
-        ...(maxItems !== undefined ? {maxItems} : {}),
-        ...(uniqueItems !== undefined ? {uniqueItems} : {}),
-        ...(def !== undefined ? {default: def} : {}),
+        ...pickDefined({
+          items:
+            raw['items'] !== undefined
+              ? convertJsonSchemaNode(raw['items'], allowComponentTypes, ctx)
+              : undefined,
+          minItems: num(raw['minItems']),
+          maxItems: num(raw['maxItems']),
+          uniqueItems: bool(raw['uniqueItems']),
+          default: Array.isArray(raw['default']) ? [...raw['default']] : undefined,
+        }),
         ...meta,
       } as TypeDefinition;
-    }
     case 'object': {
-      const reqSet = new Set(
-        Array.isArray(raw['required'])
-          ? (raw['required'] as unknown[]).filter((r): r is string => typeof r === 'string')
-          : [],
-      );
-      let properties: ComponentParameterDefinition[] | undefined;
-      if (isPlainRecord(raw['properties'])) {
-        properties = Object.entries(raw['properties']).map(([name, propRaw]) => {
-          const propType = convertJsonSchemaNode(propRaw, allowComponentTypes, ctx);
-          return {
-            name,
-            ...(reqSet.has(name) ? {required: true} : {}),
-            ...propType,
-          };
-        });
-      }
-      // In JSON Schema, omitting additionalProperties/unevaluatedProperties allows extra keys,
-      // whereas CatalogModel defaults additionalProperties to false.
-      let additionalProperties: boolean | TypeDefinition | undefined;
-      if (typeof raw['additionalProperties'] === 'boolean') {
-        additionalProperties = raw['additionalProperties'];
-      } else if (isPlainRecord(raw['additionalProperties'])) {
-        additionalProperties = convertJsonSchemaNode(
-          raw['additionalProperties'],
-          allowComponentTypes,
-          ctx,
-        );
-      } else if (raw['unevaluatedProperties'] === false) {
-        additionalProperties = false;
-      } else {
-        additionalProperties = true;
-      }
-      const atLeastOneOf = extractAtLeastOneOf(raw);
-      const def = isPlainRecord(raw['default']) ? raw['default'] : undefined;
+      const properties = isPlainRecord(raw['properties'])
+        ? convertProps(
+            Object.entries(raw['properties']),
+            new Set(strList(raw['required']) ?? []),
+            allowComponentTypes,
+            ctx,
+          )
+        : undefined;
+      const extraRule = Object.hasOwn(raw, 'additionalProperties')
+        ? raw['additionalProperties']
+        : raw['unevaluatedProperties'];
+      const additionalProperties =
+        typeof extraRule === 'boolean'
+          ? extraRule
+          : isPlainRecord(extraRule)
+            ? convertJsonSchemaNode(extraRule, allowComponentTypes, ctx)
+            : !ctx.defaultClosedObjects;
       return {
         type: 'object',
-        ...(properties !== undefined ? {properties} : {}),
-        ...(additionalProperties !== undefined ? {additionalProperties} : {}),
-        ...(atLeastOneOf !== undefined ? {atLeastOneOf} : {}),
-        ...(def !== undefined ? {default: def} : {}),
+        ...pickDefined({
+          properties,
+          additionalProperties,
+          atLeastOneOf: extractAtLeastOneOf(raw),
+          default: isPlainRecord(raw['default']) ? raw['default'] : undefined,
+        }),
         ...meta,
       } as TypeDefinition;
     }
-    default: {
-      // Unconstrained `{}` schema (e.g. `required.args.value`).
-      const hasDefault = Object.hasOwn(raw, 'default') && raw['default'] !== undefined;
+    default:
       return {
         type: 'any',
         dynamic: true,
         nullable: true,
-        ...(hasDefault ? {default: raw['default']} : {}),
+        ...pickDefined({default: Object.hasOwn(raw, 'default') ? raw['default'] : undefined}),
         ...meta,
       };
-    }
   }
+}
+
+/**
+ * Converts a standalone raw JSON Schema fragment into a canonical {@link TypeDefinition}
+ * and any referenced local `types`, without needing a full catalog wrapper.
+ */
+export function jsonSchemaToTypeDef(
+  raw: unknown,
+  options: JsonSchemaToTypeDefOptions = {},
+): {
+  readonly type: TypeDefinition;
+  readonly types?: Readonly<Record<string, DataTypeDefinition>>;
+} {
+  const ctx: ConversionContext = {
+    rawDefs: options.localDefs ?? {},
+    localTypes: new Map(),
+    convertingDefs: new Set(),
+    childRefOptions: options.childRefOptions,
+    defaultClosedObjects: options.defaultClosedObjects,
+  };
+  const type = convertJsonSchemaNode(raw, true, ctx);
+  if (ctx.localTypes.size === 0) return {type};
+  const types: Record<string, DataTypeDefinition> = {};
+  for (const [k, v] of ctx.localTypes) types[k] = v;
+  return {type, types};
 }
 
 function collectComponentSchemaParts(
   schema: Record<string, unknown>,
   rawDefs: Readonly<Record<string, unknown>>,
   visited: Set<unknown>,
-): {
-  checkable: boolean;
-  description?: string;
-  properties: Map<string, Record<string, unknown>>;
-  required: Set<string>;
-  atLeastOneOf: string[][];
-} {
+) {
   let checkable = false;
   let description = typeof schema['description'] === 'string' ? schema['description'] : undefined;
   const properties = new Map<string, Record<string, unknown>>();
@@ -575,15 +613,12 @@ function collectComponentSchemaParts(
   const visit = (node: unknown): void => {
     if (!isPlainRecord(node) || visited.has(node)) return;
     visited.add(node);
-
     const cRef = commonRefName(node['$ref']);
     if (cRef === 'Checkable') {
       checkable = true;
       return;
     }
-    if (cRef === 'ComponentCommon') {
-      return;
-    }
+    if (cRef === 'ComponentCommon') return;
     const lRef = localDefName(node['$ref']);
     if (lRef && Object.hasOwn(rawDefs, lRef)) {
       visit(rawDefs[lRef]);
@@ -593,64 +628,52 @@ function collectComponentSchemaParts(
       description = node['description'];
     }
     if (isPlainRecord(node['properties'])) {
-      for (const [key, propSchema] of Object.entries(node['properties'])) {
+      const hasInlineId = Object.hasOwn(node['properties'], 'id');
+      for (const [key, ps] of Object.entries(node['properties'])) {
         if (FORBIDDEN_COMPONENT_PARAM_NAMES.has(key)) {
           if (key === '@checks') checkable = true;
           continue;
         }
-        if (key === 'checks' && isPlainRecord(propSchema)) {
-          const items = propSchema['items'];
-          if (
-            propSchema['type'] === 'array' &&
-            isPlainRecord(items) &&
-            commonRefName(items['$ref']) === 'CheckRule'
-          ) {
-            checkable = true;
-            continue;
-          }
+        if (!isPlainRecord(ps)) continue;
+        if (hasInlineId && key === 'catalogId' && ps['type'] === 'string') continue;
+        if (
+          hasInlineId &&
+          key === 'metadata' &&
+          ps['type'] === 'object' &&
+          isPlainRecord(ps['properties'])
+        ) {
+          const mk = Object.keys(ps['properties']);
+          if (mk.length === 1 && mk[0] === 'extensions') continue;
         }
         if (
-          key === 'accessibility' &&
-          isPlainRecord(propSchema) &&
-          commonRefName(propSchema['$ref']) === 'AccessibilityAttributes'
+          key === 'checks' &&
+          ps['type'] === 'array' &&
+          isPlainRecord(ps['items']) &&
+          commonRefName(ps['items']['$ref']) === 'CheckRule'
         ) {
+          checkable = true;
           continue;
         }
-        if (!properties.has(key) && isPlainRecord(propSchema)) {
-          properties.set(key, propSchema);
-        }
+        if (key === 'accessibility' && commonRefName(ps['$ref']) === 'AccessibilityAttributes')
+          continue;
+        if (!properties.has(key)) properties.set(key, ps);
       }
     }
-    if (Array.isArray(node['required'])) {
-      for (const r of node['required']) {
-        if (typeof r === 'string' && !FORBIDDEN_COMPONENT_PARAM_NAMES.has(r)) {
-          required.add(r);
-        }
-      }
+    for (const r of strList(node['required']) ?? []) {
+      if (!FORBIDDEN_COMPONENT_PARAM_NAMES.has(r)) required.add(r);
     }
     const extracted = extractSingleAtLeastOneOfGroup(node['anyOf']);
-    if (extracted) {
-      atLeastOneOf.push(extracted);
-    }
+    if (extracted) atLeastOneOf.push(extracted);
     if (Array.isArray(node['allOf'])) {
-      // Visit specific component sub-schemas (declaring `component`) before mixins
-      // so component-own parameter ordering is preserved.
-      const specific: unknown[] = [];
-      const mixins: unknown[] = [];
-      for (const sub of node['allOf']) {
-        if (
-          isPlainRecord(sub) &&
-          isPlainRecord(sub['properties']) &&
-          Object.hasOwn(sub['properties'], 'component')
-        ) {
-          specific.push(sub);
-        } else {
-          mixins.push(sub);
-        }
-      }
-      for (const sub of [...specific, ...mixins]) {
-        visit(sub);
-      }
+      const rank = (sub: unknown) =>
+        isPlainRecord(sub) &&
+        isPlainRecord(sub['properties']) &&
+        Object.hasOwn(sub['properties'], 'component')
+          ? 0
+          : isPlainRecord(sub) && typeof sub['$ref'] !== 'string'
+            ? 1
+            : 2;
+      for (const sub of [...node['allOf']].sort((a, b) => rank(a) - rank(b))) visit(sub);
     }
   };
 
@@ -664,39 +687,22 @@ function convertComponentSchema(
   ctx: ConversionContext,
 ): ComponentDefinition {
   const parts = collectComponentSchemaParts(schema, ctx.rawDefs, new Set());
-  const parameters: ComponentParameterDefinition[] = [];
-  for (const [paramName, propSchema] of parts.properties) {
-    const typeDef = convertJsonSchemaNode(propSchema, true, ctx);
-    parameters.push({
-      name: paramName,
-      ...(parts.required.has(paramName) ? {required: true} : {}),
-      ...typeDef,
-    });
-  }
-  const allowedParents = Array.isArray(schema['allowedParents'])
-    ? (schema['allowedParents'] as unknown[]).filter((s): s is string => typeof s === 'string')
-    : undefined;
-  const allowedChildren = Array.isArray(schema['allowedChildren'])
-    ? (schema['allowedChildren'] as unknown[]).filter((s): s is string => typeof s === 'string')
-    : undefined;
-  const metadata = isPlainRecord(schema['metadata'])
-    ? (schema['metadata'] as CatalogMetadata)
-    : undefined;
-  const deprecated = typeof schema['deprecated'] === 'boolean' ? schema['deprecated'] : undefined;
-  const deprecatedReason =
-    typeof schema['deprecatedReason'] === 'string' ? schema['deprecatedReason'] : undefined;
-
+  const parameters = convertProps(parts.properties, parts.required, true, ctx);
   return {
     name,
-    ...(parts.description !== undefined ? {description: parts.description} : {}),
-    ...(parts.checkable ? {checkable: true} : {}),
-    ...(parameters.length > 0 ? {parameters} : {}),
-    ...(parts.atLeastOneOf.length > 0 ? {atLeastOneOf: parts.atLeastOneOf} : {}),
-    ...(allowedParents !== undefined ? {allowedParents} : {}),
-    ...(allowedChildren !== undefined ? {allowedChildren} : {}),
-    ...(metadata !== undefined ? {metadata} : {}),
-    ...(deprecated !== undefined ? {deprecated} : {}),
-    ...(deprecatedReason !== undefined ? {deprecatedReason} : {}),
+    ...pickDefined({
+      description: parts.description,
+      checkable: parts.checkable ? true : undefined,
+      parameters: parameters.length ? parameters : undefined,
+      atLeastOneOf: parts.atLeastOneOf.length ? parts.atLeastOneOf : undefined,
+      allowedParents: strList(schema['allowedParents']),
+      allowedChildren: strList(schema['allowedChildren']),
+      metadata: isPlainRecord(schema['metadata'])
+        ? (schema['metadata'] as CatalogMetadata)
+        : undefined,
+      deprecated: bool(schema['deprecated']),
+      deprecatedReason: str(schema['deprecatedReason']),
+    }),
   };
 }
 
@@ -705,83 +711,56 @@ function convertFunctionSchema(
   rawFn: Record<string, unknown>,
   ctx: ConversionContext,
 ): FunctionDefinition {
-  const description = typeof rawFn['description'] === 'string' ? rawFn['description'] : undefined;
   const fnProps = isPlainRecord(rawFn['properties']) ? rawFn['properties'] : undefined;
-  const constProp = (key: string): unknown => {
-    const entry = fnProps?.[key];
-    return isPlainRecord(entry) ? entry['const'] : undefined;
-  };
-
-  const rawReturn = rawFn['returnType'] ?? constProp('returnType');
-  let returnType: FunctionReturnDefinition = 'any';
-  if (typeof rawReturn === 'string' && FUNCTION_RETURN_SHORTHANDS.has(rawReturn)) {
-    returnType = rawReturn as FunctionReturnShorthand;
-  } else if (isPlainRecord(rawReturn)) {
-    returnType = convertJsonSchemaNode(rawReturn, false, ctx) as DataTypeDefinition;
-  }
-
-  const rawCallers = rawFn['allowedCallers'] ?? constProp('allowedCallers');
+  const field = (k: string) =>
+    rawFn[k] ?? (isPlainRecord(fnProps?.[k]) ? fnProps[k]['const'] : undefined);
+  const rawReturn = field('returnType');
+  const returnType: FunctionReturnDefinition =
+    typeof rawReturn === 'string' && FUNCTION_RETURN_SHORTHANDS.has(rawReturn)
+      ? (rawReturn as FunctionReturnShorthand)
+      : isPlainRecord(rawReturn)
+        ? (convertJsonSchemaNode(rawReturn, false, ctx) as DataTypeDefinition)
+        : 'any';
+  const rawCallers = field('allowedCallers');
   const allowedCallers: AllowedCallers | undefined =
     rawCallers === 'rendererOnly' || rawCallers === 'agentOnly' || rawCallers === 'rendererOrAgent'
       ? rawCallers
       : undefined;
-
-  const rawActivation = rawFn['requiresUserActivation'] ?? constProp('requiresUserActivation');
-  const requiresUserActivation = typeof rawActivation === 'boolean' ? rawActivation : undefined;
-
   const argsSchema = isPlainRecord(fnProps?.['args'])
     ? fnProps['args']
     : isPlainRecord(rawFn['parameters'])
       ? rawFn['parameters']
       : undefined;
-
-  let parameters: DataParameterDefinition[] | undefined;
-  let atLeastOneOf: string[][] | undefined;
-  let additionalParameters: boolean | DataTypeDefinition | undefined;
-
-  if (argsSchema) {
-    const reqSet = new Set(
-      Array.isArray(argsSchema['required'])
-        ? (argsSchema['required'] as unknown[]).filter((r): r is string => typeof r === 'string')
-        : [],
-    );
-    if (isPlainRecord(argsSchema['properties'])) {
-      parameters = Object.entries(argsSchema['properties']).map(([paramName, propRaw]) => {
-        const typeDef = convertJsonSchemaNode(propRaw, false, ctx) as DataTypeDefinition;
-        return {
-          name: paramName,
-          ...(reqSet.has(paramName) ? {required: true} : {}),
-          ...typeDef,
-        };
-      });
-    }
-    atLeastOneOf = extractAtLeastOneOf(argsSchema);
-    if (typeof argsSchema['additionalProperties'] === 'boolean') {
-      if (argsSchema['additionalProperties']) additionalParameters = true;
-    } else if (isPlainRecord(argsSchema['additionalProperties'])) {
-      additionalParameters = convertJsonSchemaNode(
-        argsSchema['additionalProperties'],
-        false,
-        ctx,
-      ) as DataTypeDefinition;
-    }
-  }
-
-  const deprecated = typeof rawFn['deprecated'] === 'boolean' ? rawFn['deprecated'] : undefined;
-  const deprecatedReason =
-    typeof rawFn['deprecatedReason'] === 'string' ? rawFn['deprecatedReason'] : undefined;
-
+  const parameters =
+    argsSchema && isPlainRecord(argsSchema['properties'])
+      ? convertProps<DataParameterDefinition>(
+          Object.entries(argsSchema['properties']),
+          new Set(strList(argsSchema['required']) ?? []),
+          false,
+          ctx,
+        )
+      : undefined;
+  const atLeastOneOf = argsSchema ? extractAtLeastOneOf(argsSchema) : undefined;
+  const rawAddl = argsSchema?.['additionalProperties'];
+  const additionalParameters =
+    rawAddl === true
+      ? true
+      : isPlainRecord(rawAddl)
+        ? (convertJsonSchemaNode(rawAddl, false, ctx) as DataTypeDefinition)
+        : undefined;
   return {
     name,
-    ...(description !== undefined ? {description} : {}),
     returnType,
-    ...(allowedCallers !== undefined ? {allowedCallers} : {}),
-    ...(requiresUserActivation ? {requiresUserActivation: true} : {}),
-    ...(parameters !== undefined && parameters.length > 0 ? {parameters} : {}),
-    ...(atLeastOneOf !== undefined && atLeastOneOf.length > 0 ? {atLeastOneOf} : {}),
-    ...(additionalParameters !== undefined ? {additionalParameters} : {}),
-    ...(deprecated !== undefined ? {deprecated} : {}),
-    ...(deprecatedReason !== undefined ? {deprecatedReason} : {}),
+    ...pickDefined({
+      description: str(rawFn['description']),
+      allowedCallers,
+      requiresUserActivation: field('requiresUserActivation') === true ? true : undefined,
+      parameters: parameters?.length ? parameters : undefined,
+      atLeastOneOf: atLeastOneOf?.length ? atLeastOneOf : undefined,
+      additionalParameters,
+      deprecated: bool(rawFn['deprecated']),
+      deprecatedReason: str(rawFn['deprecatedReason']),
+    }),
   };
 }
 
@@ -790,49 +769,33 @@ function convertThemeToSurfaceProperties(
   ctx: ConversionContext,
 ): SurfacePropertiesDefinition | undefined {
   if (!isPlainRecord(rawTheme)) return undefined;
-  const description =
-    typeof rawTheme['description'] === 'string' ? rawTheme['description'] : undefined;
+  const description = str(rawTheme['description']);
   const isWrapper = rawTheme['type'] === 'object' || isPlainRecord(rawTheme['properties']);
   const propsObj = isWrapper
     ? isPlainRecord(rawTheme['properties'])
       ? rawTheme['properties']
       : {}
     : rawTheme;
-  const reqSet = new Set(
-    isWrapper && Array.isArray(rawTheme['required'])
-      ? (rawTheme['required'] as unknown[]).filter((r): r is string => typeof r === 'string')
-      : [],
+  const properties = convertProps<DataParameterDefinition>(
+    Object.entries(propsObj).filter(([n]) => isValidUax31Identifier(n)),
+    new Set(isWrapper ? (strList(rawTheme['required']) ?? []) : []),
+    false,
+    ctx,
   );
-  const properties: DataParameterDefinition[] = [];
-  for (const [name, propRaw] of Object.entries(propsObj)) {
-    if (!isValidUax31Identifier(name)) continue;
-    const typeDef = convertJsonSchemaNode(propRaw, false, ctx) as DataTypeDefinition;
-    properties.push({
-      name,
-      ...(reqSet.has(name) ? {required: true} : {}),
-      ...typeDef,
-    });
-  }
-  let additionalProperties: boolean | DataTypeDefinition | undefined;
-  if (isWrapper) {
-    if (typeof rawTheme['additionalProperties'] === 'boolean') {
-      additionalProperties = rawTheme['additionalProperties'];
-    } else if (isPlainRecord(rawTheme['additionalProperties'])) {
-      additionalProperties = convertJsonSchemaNode(
-        rawTheme['additionalProperties'],
-        false,
-        ctx,
-      ) as DataTypeDefinition;
-    }
-  }
-  if (properties.length === 0 && additionalProperties === undefined && description === undefined) {
+  const rawAddl = isWrapper ? rawTheme['additionalProperties'] : undefined;
+  const additionalProperties =
+    typeof rawAddl === 'boolean'
+      ? rawAddl
+      : isPlainRecord(rawAddl)
+        ? (convertJsonSchemaNode(rawAddl, false, ctx) as DataTypeDefinition)
+        : undefined;
+  if (!properties.length && additionalProperties === undefined && description === undefined)
     return undefined;
-  }
-  return {
-    ...(description !== undefined ? {description} : {}),
-    ...(properties.length > 0 ? {properties} : {}),
-    ...(additionalProperties !== undefined ? {additionalProperties} : {}),
-  };
+  return pickDefined({
+    description,
+    properties: properties.length ? properties : undefined,
+    additionalProperties,
+  });
 }
 
 /** Options for {@link jsonSchemaToModel}. */
@@ -878,47 +841,43 @@ export function jsonSchemaToModel(
     convertingDefs: new Set(),
   };
 
-  const components: ComponentDefinition[] = [];
-  if (isPlainRecord(rawDoc['components'])) {
-    for (const [compName, compRaw] of Object.entries(rawDoc['components'])) {
-      if (compName === 'Surface' || !isPlainRecord(compRaw)) continue;
-      components.push(convertComponentSchema(compName, compRaw, ctx));
-    }
-  }
-
-  const functions: FunctionDefinition[] = [];
-  if (Array.isArray(rawDoc['functions'])) {
-    for (const fnRaw of rawDoc['functions']) {
-      if (!isPlainRecord(fnRaw) || typeof fnRaw['name'] !== 'string') continue;
-      functions.push(convertFunctionSchema(fnRaw['name'], fnRaw, ctx));
-    }
-  } else if (isPlainRecord(rawDoc['functions'])) {
-    for (const [fnName, fnRaw] of Object.entries(rawDoc['functions'])) {
-      if (!isPlainRecord(fnRaw)) continue;
-      functions.push(convertFunctionSchema(fnName, fnRaw, ctx));
-    }
-  }
+  const components = isPlainRecord(rawDoc['components'])
+    ? Object.entries(rawDoc['components'])
+        .filter(([n, r]) => n !== 'Surface' && isPlainRecord(r))
+        .map(([n, r]) => convertComponentSchema(n, r as Record<string, unknown>, ctx))
+    : [];
+  const rawFnEntries: Array<[string, Record<string, unknown>]> = Array.isArray(rawDoc['functions'])
+    ? rawDoc['functions']
+        .filter(
+          (r): r is Record<string, unknown> => isPlainRecord(r) && typeof r['name'] === 'string',
+        )
+        .map(r => [r['name'] as string, r])
+    : isPlainRecord(rawDoc['functions'])
+      ? Object.entries(rawDoc['functions']).filter((e): e is [string, Record<string, unknown>] =>
+          isPlainRecord(e[1]),
+        )
+      : [];
+  const functions = rawFnEntries.map(([n, r]) => convertFunctionSchema(n, r, ctx));
 
   const rawTheme = rawDefs['theme'] ?? rawDoc['theme'] ?? rawDoc['styles'];
   const surfaceProperties = convertThemeToSurfaceProperties(rawTheme, ctx);
-
-  const typesObj: Record<string, DataTypeDefinition> = {};
-  for (const [k, v] of ctx.localTypes) {
-    typesObj[k] = v;
-  }
-
+  const types = ctx.localTypes.size ? Object.fromEntries(ctx.localTypes) : undefined;
   return {
     formatVersion: CATALOG_DOCUMENT_FORMAT_VERSION,
     catalogId,
     protocolVersion,
-    ...(typeof rawDoc['title'] === 'string' ? {title: rawDoc['title']} : {}),
-    ...(typeof rawDoc['description'] === 'string' ? {description: rawDoc['description']} : {}),
-    ...(typeof rawDoc['instructions'] === 'string' ? {instructions: rawDoc['instructions']} : {}),
-    ...(isPlainRecord(rawDoc['metadata']) ? {metadata: rawDoc['metadata'] as CatalogMetadata} : {}),
-    ...(Object.keys(typesObj).length > 0 ? {types: typesObj} : {}),
-    ...(surfaceProperties !== undefined ? {surfaceProperties} : {}),
-    ...(components.length > 0 ? {components} : {}),
-    ...(functions.length > 0 ? {functions} : {}),
+    ...pickDefined({
+      title: str(rawDoc['title']),
+      description: str(rawDoc['description']),
+      instructions: str(rawDoc['instructions']),
+      metadata: isPlainRecord(rawDoc['metadata'])
+        ? (rawDoc['metadata'] as CatalogMetadata)
+        : undefined,
+      types,
+      surfaceProperties,
+      components: components.length ? components : undefined,
+      functions: functions.length ? functions : undefined,
+    }),
   };
 }
 
@@ -937,27 +896,28 @@ export interface ModelToJsonSchemaOptions {
 }
 
 function attachMeta(target: Record<string, unknown>, meta: TypeMeta): Record<string, unknown> {
-  if (meta.description !== undefined) target['description'] = meta.description;
-  if (meta.deprecated !== undefined) target['deprecated'] = meta.deprecated;
-  if (meta.deprecatedReason !== undefined) target['deprecatedReason'] = meta.deprecatedReason;
-  return target;
+  return Object.assign(
+    target,
+    pickDefined({
+      'description': meta.description,
+      'deprecated': meta.deprecated,
+      'deprecatedReason': meta.deprecatedReason,
+    }),
+  );
 }
 
 function applyAtLeastOneOf(
   target: Record<string, unknown>,
   groups: readonly (readonly string[])[] | undefined,
 ): void {
-  if (!groups || groups.length === 0) return;
+  if (!groups?.length) return;
   if (groups.length === 1) {
     target['anyOf'] = groups[0].map(k => ({'required': [k]}));
     return;
   }
   const branches = groups.map(g => ({'anyOf': g.map(k => ({'required': [k]}))}));
-  if (Array.isArray(target['allOf'])) {
-    (target['allOf'] as unknown[]).push(...branches);
-  } else {
-    target['allOf'] = branches;
-  }
+  if (Array.isArray(target['allOf'])) (target['allOf'] as unknown[]).push(...branches);
+  else target['allOf'] = branches;
 }
 
 function buildObjectSchemaBody(
@@ -973,31 +933,25 @@ function buildObjectSchemaBody(
     readonly closedKeyword?: 'additionalProperties' | 'unevaluatedProperties';
   } = {},
 ): {readonly schema: Record<string, unknown>; readonly requiredCount: number} {
-  const props: Record<string, unknown> = opts.initialProps ? {...opts.initialProps} : {};
-  const required: string[] = opts.initialRequired ? [...opts.initialRequired] : [];
+  const props: Record<string, unknown> = {...opts.initialProps};
+  const required = [...(opts.initialRequired ?? [])];
   for (const param of properties ?? []) {
     props[param.name] = typeDefinitionToJsonSchema(param, options);
     if (param.required) required.push(param.name);
   }
-  const obj: Record<string, unknown> = {'type': 'object'};
-  if (opts.emitEmptyProps || Object.keys(props).length > 0) {
-    obj['properties'] = props;
-  }
-  if (required.length > 0) {
-    obj['required'] = required;
-  }
+  const hasProps = opts.emitEmptyProps || Object.keys(props).length > 0;
+  const obj: Record<string, unknown> = {
+    'type': 'object',
+    ...(hasProps ? {'properties': props} : {}),
+    ...(required.length ? {'required': required} : {}),
+  };
   applyAtLeastOneOf(obj, atLeastOneOf);
   const closedKey = opts.closedKeyword ?? 'additionalProperties';
   if (opts.additionalRule === undefined) {
-    if (opts.defaultClosed) {
-      obj[closedKey] = false;
-    }
+    if (opts.defaultClosed) obj[closedKey] = false;
   } else if (typeof opts.additionalRule === 'boolean') {
-    if (!opts.additionalRule) {
-      obj[closedKey] = false;
-    } else if (opts.defaultClosed === false) {
-      obj['additionalProperties'] = true;
-    }
+    if (!opts.additionalRule) obj[closedKey] = false;
+    else if (hasProps) obj['additionalProperties'] = true;
   } else {
     obj['additionalProperties'] = typeDefinitionToJsonSchema(opts.additionalRule, options);
   }
@@ -1026,218 +980,147 @@ export function surfacePropertiesToJsonSchema(
  * Serializes a single canonical {@link TypeDefinition} into a JSON Schema Draft 2020-12 object.
  */
 export function typeDefinitionToJsonSchema(
-  typeDef: TypeDefinition,
+  t: TypeDefinition,
   options: ModelToJsonSchemaOptions = {},
 ): Record<string, unknown> {
+  if (t.type === 'rawJsonSchema') return cloneJson(t.schema);
   const commonUri = options.commonTypesUri ?? DEFAULT_COMMON_TYPES_URI;
   const atLeastV10 = isAtLeastVersion(options.protocolVersion ?? '1.0', '1.0');
-  const commonRef = (name: string): Record<string, unknown> => ({
-    '$ref': `${commonUri}#/$defs/${name}`,
-  });
+  const cRef = (name: string): Record<string, unknown> => ({'$ref': `${commonUri}#/$defs/${name}`});
+  const emit = (lit: Record<string, unknown>, dynamic?: boolean) =>
+    attachMeta(dynamic ? {'oneOf': [lit, cRef('DataBinding'), cRef('FunctionCall')]} : lit, t);
 
-  if (typeDef.type === 'rawJsonSchema') {
-    return JSON.parse(JSON.stringify(typeDef.schema)) as Record<string, unknown>;
-  }
+  if (COMMON_REF_KINDS[t.type]) return attachMeta(cRef(COMMON_REF_KINDS[t.type]), t);
+  if (t.type === 'child') return attachMeta(cRef(atLeastV10 ? 'Child' : 'ComponentId'), t);
 
-  switch (typeDef.type) {
+  switch (t.type) {
     case 'string': {
-      const hasConstraints =
-        typeDef.pattern !== undefined ||
-        typeDef.minLength !== undefined ||
-        typeDef.maxLength !== undefined ||
-        typeDef.default !== undefined;
-      if (typeDef.dynamic) {
-        if (typeDef.format !== undefined && !hasConstraints) {
-          if (Array.isArray(typeDef.format)) {
-            return attachMeta(
-              {
-                'allOf': [
-                  commonRef('DynamicString'),
-                  {
-                    'if': {'type': 'string'},
-                    'then': {'oneOf': typeDef.format.map(f => ({'format': f}))},
-                  },
-                ],
-              },
-              typeDef,
-            );
-          }
+      const bare =
+        t.pattern === undefined &&
+        t.minLength === undefined &&
+        t.maxLength === undefined &&
+        t.default === undefined;
+      if (t.dynamic && bare) {
+        if (Array.isArray(t.format)) {
           return attachMeta(
             {
-              'oneOf': [
-                {'type': 'string', 'format': typeDef.format},
-                commonRef('DataBinding'),
-                commonRef('FunctionCall'),
+              'allOf': [
+                cRef('DynamicString'),
+                {'if': {'type': 'string'}, 'then': {'oneOf': t.format.map(f => ({'format': f}))}},
               ],
             },
-            typeDef,
+            t,
           );
         }
-        if (!hasConstraints) {
-          return attachMeta(commonRef('DynamicString'), typeDef);
-        }
+        return t.format !== undefined
+          ? emit({'type': 'string', 'format': t.format}, true)
+          : attachMeta(cRef('DynamicString'), t);
       }
-      const lit: Record<string, unknown> = {'type': 'string'};
-      if (typeDef.format !== undefined) {
-        if (Array.isArray(typeDef.format)) {
-          lit['oneOf'] = typeDef.format.map(f => ({'format': f}));
-        } else {
-          lit['format'] = typeDef.format;
-        }
-      }
-      if (typeDef.pattern !== undefined) lit['pattern'] = typeDef.pattern;
-      if (typeDef.minLength !== undefined) lit['minLength'] = typeDef.minLength;
-      if (typeDef.maxLength !== undefined) lit['maxLength'] = typeDef.maxLength;
-      if (typeDef.default !== undefined) lit['default'] = typeDef.default;
-      if (typeDef.dynamic) {
-        return attachMeta(
-          {'oneOf': [lit, commonRef('DataBinding'), commonRef('FunctionCall')]},
-          typeDef,
-        );
-      }
-      return attachMeta(lit, typeDef);
+      return emit(
+        {
+          'type': 'string',
+          ...(Array.isArray(t.format) ? {'oneOf': t.format.map(f => ({'format': f}))} : {}),
+          ...pickDefined({
+            'format': typeof t.format === 'string' ? t.format : undefined,
+            'pattern': t.pattern,
+            'minLength': t.minLength,
+            'maxLength': t.maxLength,
+            'default': t.default,
+          }),
+        },
+        t.dynamic,
+      );
     }
     case 'number':
-    case 'integer': {
-      const hasConstraints =
-        typeDef.min !== undefined || typeDef.max !== undefined || typeDef.default !== undefined;
-      if (typeDef.dynamic && typeDef.type === 'number' && !hasConstraints) {
-        return attachMeta(commonRef('DynamicNumber'), typeDef);
-      }
-      const lit: Record<string, unknown> = {'type': typeDef.type};
-      if (typeDef.min !== undefined) lit['minimum'] = typeDef.min;
-      if (typeDef.max !== undefined) lit['maximum'] = typeDef.max;
-      if (typeDef.default !== undefined) lit['default'] = typeDef.default;
-      if (typeDef.dynamic) {
-        return attachMeta(
-          {'oneOf': [lit, commonRef('DataBinding'), commonRef('FunctionCall')]},
-          typeDef,
-        );
-      }
-      return attachMeta(lit, typeDef);
-    }
-    case 'boolean': {
-      if (typeDef.dynamic && typeDef.default === undefined) {
-        return attachMeta(commonRef('DynamicBoolean'), typeDef);
-      }
-      const lit: Record<string, unknown> = {'type': 'boolean'};
-      if (typeDef.default !== undefined) lit['default'] = typeDef.default;
-      if (typeDef.dynamic) {
-        return attachMeta(
-          {'oneOf': [lit, commonRef('DataBinding'), commonRef('FunctionCall')]},
-          typeDef,
-        );
-      }
-      return attachMeta(lit, typeDef);
-    }
-    case 'enum': {
-      const lit: Record<string, unknown> = {};
-      const valueType = typeDef.valueType ?? inferEnumValueType(typeDef.values);
-      if (valueType !== undefined) lit['type'] = valueType;
-      lit['enum'] = [...typeDef.values];
-      if (typeDef.default !== undefined) lit['default'] = typeDef.default;
-      if (typeDef.dynamic) {
-        return attachMeta(
-          {'oneOf': [lit, commonRef('DataBinding'), commonRef('FunctionCall')]},
-          typeDef,
-        );
-      }
-      return attachMeta(lit, typeDef);
-    }
-    case 'const':
-      return attachMeta({'const': typeDef.value}, typeDef);
-    case 'any': {
-      if (typeDef.dynamic && typeDef.nullable === false) {
-        return attachMeta(commonRef('DynamicValue'), typeDef);
-      }
-      const out: Record<string, unknown> = {};
-      if (typeDef.default !== undefined) out['default'] = typeDef.default;
-      return attachMeta(out, typeDef);
-    }
-    case 'object': {
-      const {schema: obj} = buildObjectSchemaBody(
-        typeDef.properties,
-        typeDef.atLeastOneOf,
-        options,
+    case 'integer':
+      if (
+        t.dynamic &&
+        t.type === 'number' &&
+        t.min === undefined &&
+        t.max === undefined &&
+        t.default === undefined
+      )
+        return attachMeta(cRef('DynamicNumber'), t);
+      return emit(
         {
-          additionalRule: typeDef.additionalProperties,
-          defaultClosed: true,
-          closedKeyword: 'additionalProperties',
+          'type': t.type,
+          ...pickDefined({'minimum': t.min, 'maximum': t.max, 'default': t.default}),
         },
+        t.dynamic,
       );
-      if (typeDef.default !== undefined) obj['default'] = typeDef.default;
-      if (typeDef.dynamic) {
-        return attachMeta(
-          {'oneOf': [obj, commonRef('DataBinding'), commonRef('FunctionCall')]},
-          typeDef,
-        );
-      }
-      return attachMeta(obj, typeDef);
+    case 'boolean':
+      return t.dynamic && t.default === undefined
+        ? attachMeta(cRef('DynamicBoolean'), t)
+        : emit({'type': 'boolean', ...pickDefined({'default': t.default})}, t.dynamic);
+    case 'enum':
+      return emit(
+        {
+          ...pickDefined({'type': t.valueType ?? inferEnumValueType(t.values)}),
+          'enum': [...t.values],
+          ...pickDefined({'default': t.default}),
+        },
+        t.dynamic,
+      );
+    case 'const':
+      return attachMeta({'const': t.value}, t);
+    case 'any':
+      return t.dynamic && t.nullable === false
+        ? attachMeta(cRef('DynamicValue'), t)
+        : attachMeta(pickDefined({'default': t.default}), t);
+    case 'object': {
+      const {schema: obj} = buildObjectSchemaBody(t.properties, t.atLeastOneOf, options, {
+        additionalRule: t.additionalProperties,
+        defaultClosed: true,
+        closedKeyword: 'additionalProperties',
+      });
+      if (t.default !== undefined) obj['default'] = t.default;
+      return emit(obj, t.dynamic);
     }
     case 'array': {
-      const hasConstraints =
-        typeDef.minItems !== undefined ||
-        typeDef.maxItems !== undefined ||
-        typeDef.uniqueItems !== undefined ||
-        typeDef.default !== undefined;
-      if (
-        typeDef.dynamic &&
-        !hasConstraints &&
-        typeDef.items?.type === 'string' &&
-        !typeDef.items.dynamic &&
-        typeDef.items.format === undefined &&
-        typeDef.items.pattern === undefined &&
-        typeDef.items.minLength === undefined &&
-        typeDef.items.maxLength === undefined &&
-        typeDef.items.default === undefined
-      ) {
-        return attachMeta(commonRef('DynamicStringList'), typeDef);
-      }
-      const arr: Record<string, unknown> = {'type': 'array'};
-      if (typeDef.items !== undefined) {
-        arr['items'] = typeDefinitionToJsonSchema(typeDef.items, options);
-      }
-      if (typeDef.minItems !== undefined) arr['minItems'] = typeDef.minItems;
-      if (typeDef.maxItems !== undefined) arr['maxItems'] = typeDef.maxItems;
-      if (typeDef.uniqueItems !== undefined) arr['uniqueItems'] = typeDef.uniqueItems;
-      if (typeDef.default !== undefined) arr['default'] = typeDef.default;
-      if (typeDef.dynamic) {
-        return attachMeta(
-          {'oneOf': [arr, commonRef('DataBinding'), commonRef('FunctionCall')]},
-          typeDef,
-        );
-      }
-      return attachMeta(arr, typeDef);
+      const bare =
+        t.minItems === undefined &&
+        t.maxItems === undefined &&
+        t.uniqueItems === undefined &&
+        t.default === undefined;
+      const it = t.items;
+      const plainStr =
+        it?.type === 'string' &&
+        !it.dynamic &&
+        !it.format &&
+        !it.pattern &&
+        it.minLength === undefined &&
+        it.maxLength === undefined &&
+        it.default === undefined;
+      if (t.dynamic && bare && plainStr) return attachMeta(cRef('DynamicStringList'), t);
+      return emit(
+        {
+          'type': 'array',
+          ...pickDefined({
+            'items': it !== undefined ? typeDefinitionToJsonSchema(it, options) : undefined,
+            'minItems': t.minItems,
+            'maxItems': t.maxItems,
+            'uniqueItems': t.uniqueItems,
+            'default': t.default,
+          }),
+        },
+        t.dynamic,
+      );
     }
     case 'union': {
-      const key = typeDef.exclusive === false ? 'anyOf' : 'oneOf';
-      const variants = typeDef.variants.map(v => typeDefinitionToJsonSchema(v, options));
-      if (typeDef.dynamic) {
-        variants.push(commonRef('DataBinding'), commonRef('FunctionCall'));
-      }
-      const out: Record<string, unknown> = {[key]: variants};
-      if (typeDef.default !== undefined) out['default'] = typeDef.default;
-      return attachMeta(out, typeDef);
+      const variants = t.variants.map(v => typeDefinitionToJsonSchema(v, options));
+      if (t.dynamic) variants.push(cRef('DataBinding'), cRef('FunctionCall'));
+      return attachMeta(
+        {
+          [t.exclusive === false ? 'anyOf' : 'oneOf']: variants,
+          ...pickDefined({'default': t.default}),
+        },
+        t,
+      );
     }
-    case 'dataBinding':
-      return attachMeta(commonRef('DataBinding'), typeDef);
-    case 'functionCall':
-      return attachMeta(commonRef('FunctionCall'), typeDef);
-    case 'ref': {
-      const out: Record<string, unknown> = {'$ref': `#/$defs/${typeDef.ref}`};
-      if (typeDef.default !== undefined) out['default'] = typeDef.default;
-      return attachMeta(out, typeDef);
-    }
-    case 'child':
-      return attachMeta(commonRef(atLeastV10 ? 'Child' : 'ComponentId'), typeDef);
-    case 'childList':
-      return attachMeta(commonRef('ChildList'), typeDef);
-    case 'action':
-      return attachMeta(commonRef('Action'), typeDef);
-    case 'checkRule':
-      return attachMeta(commonRef('CheckRule'), typeDef);
-    case 'accessibility':
-      return attachMeta(commonRef('AccessibilityAttributes'), typeDef);
+    case 'ref':
+      return attachMeta({'$ref': `#/$defs/${t.ref}`, ...pickDefined({'default': t.default})}, t);
+    default:
+      return attachMeta({}, t);
   }
 }
 
@@ -1253,27 +1136,24 @@ export function componentDefinitionToJsonSchema(
     initialRequired: ['component'],
     emitEmptyProps: true,
   });
-
   const mixins: Array<Record<string, unknown>> = [];
-  if (!atLeastV10) {
-    mixins.push({'$ref': `${commonUri}#/$defs/ComponentCommon`});
-  }
-  if (comp.checkable) {
-    mixins.push({'$ref': `${commonUri}#/$defs/Checkable`});
-  }
-
-  const out: Record<string, unknown> =
-    mixins.length > 0 ? {'type': 'object', 'allOf': [...mixins, body]} : body;
-  if (!atLeastV10) {
-    out['unevaluatedProperties'] = false;
-  }
-  if (comp.description !== undefined) out['description'] = comp.description;
-  if (comp.allowedParents !== undefined) out['allowedParents'] = [...comp.allowedParents];
-  if (comp.allowedChildren !== undefined) out['allowedChildren'] = [...comp.allowedChildren];
-  if (comp.metadata !== undefined) out['metadata'] = JSON.parse(JSON.stringify(comp.metadata));
-  if (comp.deprecated !== undefined) out['deprecated'] = comp.deprecated;
-  if (comp.deprecatedReason !== undefined) out['deprecatedReason'] = comp.deprecatedReason;
-  return out;
+  if (!atLeastV10) mixins.push({'$ref': `${commonUri}#/$defs/ComponentCommon`});
+  if (comp.checkable) mixins.push({'$ref': `${commonUri}#/$defs/Checkable`});
+  const out: Record<string, unknown> = mixins.length
+    ? {'type': 'object', 'allOf': [...mixins, body]}
+    : body;
+  if (!atLeastV10) out['unevaluatedProperties'] = false;
+  return Object.assign(
+    out,
+    pickDefined({
+      'description': comp.description,
+      'allowedParents': comp.allowedParents ? [...comp.allowedParents] : undefined,
+      'allowedChildren': comp.allowedChildren ? [...comp.allowedChildren] : undefined,
+      'metadata': comp.metadata ? cloneJson(comp.metadata) : undefined,
+      'deprecated': comp.deprecated,
+      'deprecatedReason': comp.deprecatedReason,
+    }),
+  );
 }
 
 /** Serializes a canonical {@link FunctionDefinition} to a JSON Schema function entry. */
@@ -1283,7 +1163,7 @@ export function functionDefinitionToJsonSchema(
 ): Record<string, unknown> {
   const atLeastV10 = isAtLeastVersion(options.protocolVersion ?? '1.0', '1.0');
   const callKey = atLeastV10 ? '@call' : 'call';
-  const {schema: argsObj, requiredCount: argsRequiredCount} = buildObjectSchemaBody(
+  const {schema: argsObj, requiredCount} = buildObjectSchemaBody(
     fn.parameters,
     fn.atLeastOneOf,
     options,
@@ -1294,7 +1174,6 @@ export function functionDefinitionToJsonSchema(
       closedKeyword: 'unevaluatedProperties',
     },
   );
-
   const returnTypeValue =
     typeof fn.returnType === 'string'
       ? fn.returnType
@@ -1302,39 +1181,28 @@ export function functionDefinitionToJsonSchema(
         ? fn.returnType.type
         : typeDefinitionToJsonSchema(fn.returnType, options);
 
+  const commonMeta = pickDefined({
+    'description': fn.description,
+    'allowedCallers': fn.allowedCallers,
+    'requiresUserActivation': fn.requiresUserActivation ? true : undefined,
+  });
   if (options.functionsLayout === 'list') {
-    const item: Record<string, unknown> = {
-      'name': fn.name,
-      ...(fn.description !== undefined ? {'description': fn.description} : {}),
-      'returnType': returnTypeValue,
-      'parameters': argsObj,
-    };
-    if (fn.allowedCallers !== undefined) item['allowedCallers'] = fn.allowedCallers;
-    if (fn.requiresUserActivation) item['requiresUserActivation'] = true;
-    return item;
+    return {'name': fn.name, ...commonMeta, 'returnType': returnTypeValue, 'parameters': argsObj};
   }
-
-  const argsRequired = argsRequiredCount > 0 || (fn.atLeastOneOf?.length ?? 0) > 0;
-  const fnProps: Record<string, unknown> = {
-    [callKey]: {'const': fn.name},
-    'args': argsObj,
-  };
-  if (!atLeastV10) {
-    fnProps['returnType'] = {'const': returnTypeValue};
-  }
-  const out: Record<string, unknown> = {
+  const argsRequired = requiredCount > 0 || (fn.atLeastOneOf?.length ?? 0) > 0;
+  return {
     'type': 'object',
-    ...(fn.description !== undefined ? {'description': fn.description} : {}),
-    ...(atLeastV10 ? {'returnType': returnTypeValue} : {}),
-    ...(fn.allowedCallers !== undefined ? {'allowedCallers': fn.allowedCallers} : {}),
-    ...(fn.requiresUserActivation ? {'requiresUserActivation': true} : {}),
-    'properties': fnProps,
+    ...commonMeta,
+    ...pickDefined({'returnType': atLeastV10 ? returnTypeValue : undefined}),
+    'properties': {
+      [callKey]: {'const': fn.name},
+      'args': argsObj,
+      ...(!atLeastV10 ? {'returnType': {'const': returnTypeValue}} : {}),
+    },
     'required': argsRequired ? [callKey, 'args'] : [callKey],
     ...(!atLeastV10 ? {'unevaluatedProperties': false} : {}),
+    ...pickDefined({'deprecated': fn.deprecated, 'deprecatedReason': fn.deprecatedReason}),
   };
-  if (fn.deprecated !== undefined) out['deprecated'] = fn.deprecated;
-  if (fn.deprecatedReason !== undefined) out['deprecatedReason'] = fn.deprecatedReason;
-  return out;
 }
 
 /**
@@ -1351,59 +1219,50 @@ export function modelToJsonSchema(
       ? (toCanonicalVersion(model.protocolVersion) ?? model.protocolVersion)
       : '1.0');
   const resolvedOpts: ModelToJsonSchemaOptions = {...options, protocolVersion};
-
   const out: Record<string, unknown> = {
     '$schema': options.schemaUri ?? DEFAULT_JSON_SCHEMA_URI,
+    ...pickDefined({'$id': options.schemaId}),
+    'protocolVersion': protocolVersion,
+    ...pickDefined({'title': model.title, 'description': model.description}),
+    'catalogId': model.catalogId,
+    ...pickDefined({
+      'instructions': model.instructions,
+      'metadata': model.metadata ? cloneJson(model.metadata) : undefined,
+    }),
   };
-  if (options.schemaId !== undefined) out['$id'] = options.schemaId;
-  out['protocolVersion'] = protocolVersion;
-  if (model.title !== undefined) out['title'] = model.title;
-  if (model.description !== undefined) out['description'] = model.description;
-  out['catalogId'] = model.catalogId;
-  if (model.instructions !== undefined) out['instructions'] = model.instructions;
-  if (model.metadata !== undefined) out['metadata'] = JSON.parse(JSON.stringify(model.metadata));
-
-  const componentsObj: Record<string, unknown> = {};
-  const componentRefs: Array<Record<string, unknown>> = [];
-  for (const comp of model.components ?? []) {
-    componentsObj[comp.name] = componentDefinitionToJsonSchema(comp, resolvedOpts);
-    componentRefs.push({'$ref': `#/components/${comp.name}`});
+  const comps = model.components ?? [];
+  out['components'] = Object.fromEntries(
+    comps.map(c => [c.name, componentDefinitionToJsonSchema(c, resolvedOpts)]),
+  );
+  const componentRefs = comps.map(c => ({'$ref': `#/components/${c.name}`}));
+  const fns = model.functions ?? [];
+  const functionRefs =
+    fns.length && options.functionsLayout !== 'list'
+      ? fns.map(fn => ({'$ref': `#/functions/${fn.name}`}))
+      : [];
+  if (fns.length) {
+    out['functions'] =
+      options.functionsLayout === 'list'
+        ? fns.map(fn => functionDefinitionToJsonSchema(fn, resolvedOpts))
+        : Object.fromEntries(
+            fns.map(fn => [fn.name, functionDefinitionToJsonSchema(fn, resolvedOpts)]),
+          );
   }
-  out['components'] = componentsObj;
-
-  const functionRefs: Array<Record<string, unknown>> = [];
-  if (model.functions && model.functions.length > 0) {
-    if (options.functionsLayout === 'list') {
-      out['functions'] = model.functions.map(fn =>
-        functionDefinitionToJsonSchema(fn, resolvedOpts),
-      );
-    } else {
-      const functionsObj: Record<string, unknown> = {};
-      for (const fn of model.functions) {
-        functionsObj[fn.name] = functionDefinitionToJsonSchema(fn, resolvedOpts);
-        functionRefs.push({'$ref': `#/functions/${fn.name}`});
-      }
-      out['functions'] = functionsObj;
-    }
-  }
-
-  const defs: Record<string, unknown> = {};
-  defs['anyComponent'] =
-    componentRefs.length > 0
+  const defs: Record<string, unknown> = {
+    'anyComponent': componentRefs.length
       ? {'oneOf': componentRefs, 'discriminator': {'propertyName': 'component'}}
-      : {'not': {}};
-  defs['anyFunction'] = functionRefs.length > 0 ? {'oneOf': functionRefs} : {'not': {}};
-
-  if (model.types) {
-    for (const [typeName, typeDef] of Object.entries(model.types)) {
-      defs[typeName] = typeDefinitionToJsonSchema(typeDef, resolvedOpts);
-    }
-  }
-
-  if (model.surfaceProperties) {
-    defs['theme'] = surfacePropertiesToJsonSchema(model.surfaceProperties, resolvedOpts);
-  }
-
+      : {'not': {}},
+    'anyFunction': functionRefs.length ? {'oneOf': functionRefs} : {'not': {}},
+    ...Object.fromEntries(
+      Object.entries(model.types ?? {}).map(([k, v]) => [
+        k,
+        typeDefinitionToJsonSchema(v, resolvedOpts),
+      ]),
+    ),
+    ...(model.surfaceProperties
+      ? {'theme': surfacePropertiesToJsonSchema(model.surfaceProperties, resolvedOpts)}
+      : {}),
+  };
   out['$defs'] = defs;
   return out;
 }

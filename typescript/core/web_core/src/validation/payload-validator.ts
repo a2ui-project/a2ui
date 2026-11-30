@@ -27,6 +27,9 @@ import type {DataTypeDefinition, TypeDefinition} from '../catalog/model/catalog_
 import {
   allowedReturnTypesForDefinition,
   definitionEnvelopeLayout,
+  modelElementType,
+  modelNarrowRecordType,
+  modelPropertyType,
 } from '../catalog/model/model_semantics.js';
 import {
   formatValidationIssue,
@@ -102,9 +105,17 @@ export function nestedCallRunsInCatalog(
   return callCatalogId === catalogId;
 }
 
-type ValidationSlot =
-  | {readonly kind: 'model'; readonly typeDef: TypeDefinition}
-  | {readonly kind: 'legacy'; readonly schema: unknown};
+interface ValidationSlot {
+  readonly typeDef: TypeDefinition;
+  readonly types?: Readonly<Record<string, DataTypeDefinition>>;
+}
+
+function slotFromLegacySchema(schema: unknown): ValidationSlot | undefined {
+  const adapter = getLegacySchemaAdapter();
+  if (!schema || !adapter?.isLegacySchema(schema)) return undefined;
+  const converted = adapter.toTypeDefinition(schema);
+  return {typeDef: converted.type, types: converted.types};
+}
 
 const ACCESSIBILITY_TYPE_DEF: TypeDefinition = {
   type: 'object',
@@ -288,15 +299,10 @@ export class PayloadValidator {
     if (!options?.skipNestedFunctions) {
       const rootSlot: ValidationSlot | undefined = componentApi.definition
         ? {
-            kind: 'model',
-            typeDef: {
-              type: 'object',
-              properties: componentApi.definition.parameters,
-            },
+            typeDef: {type: 'object', properties: componentApi.definition.parameters},
+            types: this.catalog.types,
           }
-        : componentApi.schema
-          ? {kind: 'legacy', schema: componentApi.schema}
-          : undefined;
+        : slotFromLegacySchema(componentApi.schema);
       this.validateNestedFunctions(properties, componentCatalogId, '', rootSlot);
     }
   }
@@ -316,7 +322,6 @@ export class PayloadValidator {
       {componentType, id},
     );
     this.validateNestedFunctions(accVal, undefined, '/accessibility', {
-      kind: 'model',
       typeDef: ACCESSIBILITY_TYPE_DEF,
     });
   }
@@ -362,7 +367,6 @@ export class PayloadValidator {
             subject,
           );
           this.validateNestedFunctions(mixin.value, componentCatalogId, path, {
-            kind: 'model',
             typeDef: ACCESSIBILITY_TYPE_DEF,
           });
           break;
@@ -478,9 +482,7 @@ export class PayloadValidator {
       throw returnTypeError(rawName, fn.returnType, String(declaredReturnType));
     }
     const allowedSlotTypes = slot
-      ? slot.kind === 'model'
-        ? allowedReturnTypesForDefinition(slot.typeDef, this.catalog.types)
-        : getLegacySchemaAdapter()?.allowedReturnTypesForSchema(slot.schema)
+      ? allowedReturnTypesForDefinition(slot.typeDef, slot.types ?? this.catalog.types)
       : undefined;
     if (!allowedSlotTypes) return;
     const declaredMismatch =
@@ -579,12 +581,9 @@ export class PayloadValidator {
 
   private resolveElementSlot(slot: ValidationSlot | undefined): ValidationSlot | undefined {
     if (!slot) return undefined;
-    if (slot.kind === 'legacy') {
-      const elem = getLegacySchemaAdapter()?.elementSchema(slot.schema);
-      return elem !== undefined ? {kind: 'legacy', schema: elem} : undefined;
-    }
-    const itemDef = modelElementType(slot.typeDef, this.catalog.types);
-    return itemDef ? {kind: 'model', typeDef: itemDef} : undefined;
+    const types = slot.types ?? this.catalog.types;
+    const itemDef = modelElementType(slot.typeDef, types);
+    return itemDef ? {typeDef: itemDef, types} : undefined;
   }
 
   private narrowSlot(
@@ -592,11 +591,9 @@ export class PayloadValidator {
     record: Record<string, unknown>,
   ): ValidationSlot | undefined {
     if (!slot) return undefined;
-    if (slot.kind === 'legacy') {
-      const narrowed = getLegacySchemaAdapter()?.narrowRecordSchema(slot.schema, record);
-      return narrowed !== undefined ? {kind: 'legacy', schema: narrowed} : undefined;
-    }
-    return slot;
+    const types = slot.types ?? this.catalog.types;
+    const narrowed = modelNarrowRecordType(slot.typeDef, record, types);
+    return narrowed ? {typeDef: narrowed, types} : undefined;
   }
 
   private resolvePropertySlot(
@@ -605,12 +602,9 @@ export class PayloadValidator {
     record: Record<string, unknown>,
   ): ValidationSlot | undefined {
     if (!slot) return undefined;
-    if (slot.kind === 'legacy') {
-      const prop = getLegacySchemaAdapter()?.propertySchema(slot.schema, key, record);
-      return prop !== undefined ? {kind: 'legacy', schema: prop} : undefined;
-    }
-    const propDef = modelPropertyType(slot.typeDef, key, this.catalog.types);
-    return propDef ? {kind: 'model', typeDef: propDef} : undefined;
+    const types = slot.types ?? this.catalog.types;
+    const propDef = modelPropertyType(slot.typeDef, key, types, record);
+    return propDef ? {typeDef: propDef, types} : undefined;
   }
 
   private resolveCallArgsSlot(
@@ -622,15 +616,15 @@ export class PayloadValidator {
       if (!fn) return undefined;
       if (fn.definition) {
         return {
-          kind: 'model',
           typeDef: {
             type: 'object',
             properties: fn.definition.parameters,
             additionalProperties: fn.definition.additionalParameters,
           },
+          types: this.catalog.types,
         };
       }
-      return fn.schema ? {kind: 'legacy', schema: fn.schema} : undefined;
+      return slotFromLegacySchema(fn.schema);
     };
 
     if (!this.enforceIdentifiers) {
@@ -748,77 +742,6 @@ export class PayloadValidator {
       );
     }
   }
-}
-
-function derefModelType(
-  typeDef: TypeDefinition,
-  types: Readonly<Record<string, DataTypeDefinition>> | undefined,
-  visited: ReadonlySet<string>,
-): {
-  readonly resolved: TypeDefinition;
-  readonly nextVisited: ReadonlySet<string>;
-  readonly cyclic: boolean;
-} {
-  let current = typeDef;
-  let nextVisited = visited;
-  while (current.type === 'ref') {
-    if (nextVisited.has(current.ref)) {
-      return {resolved: {type: 'any'}, nextVisited, cyclic: true};
-    }
-    const target = types?.[current.ref];
-    if (!target) {
-      return {resolved: {type: 'any'}, nextVisited, cyclic: false};
-    }
-    if (nextVisited === visited) {
-      nextVisited = new Set(visited);
-    }
-    (nextVisited as Set<string>).add(current.ref);
-    current = target;
-  }
-  return {resolved: current, nextVisited, cyclic: false};
-}
-
-function modelElementType(
-  typeDef: TypeDefinition,
-  types: Readonly<Record<string, DataTypeDefinition>> | undefined,
-  visited: ReadonlySet<string> = new Set(),
-): TypeDefinition | undefined {
-  const {resolved, nextVisited, cyclic} = derefModelType(typeDef, types, visited);
-  if (cyclic) return undefined;
-  if (resolved.type === 'array') return resolved.items;
-  if (resolved.type === 'union') {
-    const itemVariants = resolved.variants
-      .map(v => modelElementType(v, types, nextVisited))
-      .filter((v): v is TypeDefinition => v !== undefined);
-    if (itemVariants.length === 1) return itemVariants[0];
-    if (itemVariants.length > 1) return {type: 'union', variants: itemVariants, exclusive: false};
-  }
-  return undefined;
-}
-
-function modelPropertyType(
-  typeDef: TypeDefinition,
-  key: string,
-  types: Readonly<Record<string, DataTypeDefinition>> | undefined,
-  visited: ReadonlySet<string> = new Set(),
-): TypeDefinition | undefined {
-  const {resolved, nextVisited, cyclic} = derefModelType(typeDef, types, visited);
-  if (cyclic) return undefined;
-  if (resolved.type === 'object') {
-    const declared = resolved.properties?.find(p => p.name === key);
-    if (declared) return declared;
-    if (resolved.additionalProperties && typeof resolved.additionalProperties === 'object') {
-      return resolved.additionalProperties;
-    }
-  }
-  if (resolved.type === 'union') {
-    const matches = resolved.variants
-      .map(v => modelPropertyType(v, key, types, nextVisited))
-      .filter((v): v is TypeDefinition => v !== undefined);
-    if (matches.length === 1) return matches[0];
-    if (matches.length > 1) return {type: 'union', variants: matches, exclusive: false};
-  }
-  return undefined;
 }
 
 function issuesToDetails(issues: readonly ValidationIssue[], prefix = ''): A2uiErrorDetail[] {
