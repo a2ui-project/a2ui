@@ -22,22 +22,7 @@ from pathlib import Path
 _SRC_ROOT = Path(__file__).resolve().parents[1] / "src" / "a2ui"
 _INF_EXP_ROOT = _SRC_ROOT / "inference_formats" / "experimental"
 _RPC_EXP_ROOT = _SRC_ROOT / "rpc" / "experimental"
-
-# Planner-internal modules under experimental/decision/ that sibling tracks
-# must not import directly.
-_FORBIDDEN_DECISION_INTERNALS = frozenset({
-    "archetypes",
-    "decision_block",
-    "format",
-    "layout_lint",
-    "layout_planner",
-    "parser",
-    "patterns",
-    "plan_cache",
-    "prompt_generator",
-    "synthesizer",
-    "tool",
-})
+_DECISION_BARREL_PREFIX = "a2ui.inference_formats.experimental.decision."
 
 
 def _collect_imported_modules(py_file: Path) -> list[str]:
@@ -75,7 +60,27 @@ def _iter_track_dirs() -> list[tuple[str, Path]]:
     return tracks
 
 
-def test_experimental_tracks_have_no_sibling_or_planner_internal_imports() -> None:
+def _collect_direct_module_imports(py_file: Path) -> list[str]:
+    """Returns imported module paths (excluding symbol names in `from mod import sym`)."""
+    tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+    rel_parts = list(py_file.relative_to(_SRC_ROOT.parent).with_suffix("").parts)
+    pkg_parts = rel_parts[:-1]
+    modules: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = pkg_parts[: len(pkg_parts) - node.level + 1]
+                mod = ".".join([*base, node.module] if node.module else base)
+            else:
+                mod = node.module or ""
+            if mod:
+                modules.append(mod)
+    return modules
+
+
+def test_experimental_tracks_have_no_sibling_or_deep_decision_imports() -> None:
     tracks = _iter_track_dirs()
     sibling_prefixes = {
         pkg
@@ -96,12 +101,11 @@ def test_experimental_tracks_have_no_sibling_or_planner_internal_imports() -> No
                             f"{py_file.relative_to(_SRC_ROOT)}: cross-track import"
                             f" {mod}"
                         )
-                prefix = "a2ui.inference_formats.experimental.decision."
-                if mod.startswith(prefix):
-                    sub = mod[len(prefix) :].split(".", 1)[0]
-                    if sub in _FORBIDDEN_DECISION_INTERNALS:
-                        violations.append(
-                            f"{py_file.relative_to(_SRC_ROOT)}: planner-internal import"
-                            f" {mod}"
-                        )
+            for mod in _collect_direct_module_imports(py_file):
+                if mod.startswith(_DECISION_BARREL_PREFIX):
+                    violations.append(
+                        f"{py_file.relative_to(_SRC_ROOT)}: deep decision import"
+                        f" {mod} (use a2ui.inference_formats.experimental.decision"
+                        " barrel instead)"
+                    )
     assert not violations, "\n".join(violations)
