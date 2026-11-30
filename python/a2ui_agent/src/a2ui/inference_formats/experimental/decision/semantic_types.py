@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 import re
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 from urllib.parse import urlparse
 
 from .models import SemanticType
@@ -272,7 +272,6 @@ _DURATION_UNIT_BY_TOKEN: Mapping[str, str] = {
     "sec": "seconds",
     "secs": "seconds",
     "seconds": "seconds",
-    "min": "minutes",
     "mins": "minutes",
     "minutes": "minutes",
 }
@@ -833,6 +832,7 @@ def _detect_bounded_number(
             _is_numeric_scalar(raw_min)
             and _is_numeric_scalar(raw_max)
             and raw_min < raw_max
+            and raw_min <= value <= raw_max
         ):
             return SemanticType.BOUNDED, {"min": raw_min, "max": raw_max}
     hint = _match_key_hint(tokens, _BOUNDED_KEY_HINTS)
@@ -1204,3 +1204,48 @@ def classify_array_field(
         return SemanticType.NUMBER
 
     return first_type
+
+
+@runtime_checkable
+class PointerTypeClassifier(Protocol):
+    """Protocol for classifying payload values into semantic type strings."""
+
+    def classify_scalar(
+        self,
+        value: Any,
+        key: str = "",
+        *,
+        siblings: Mapping[str, Any] | None = None,
+    ) -> tuple[str, Mapping[str, Any]]:
+        ...
+
+    def classify_array_field(
+        self,
+        values: Sequence[Any],
+        key: str = "",
+        *,
+        siblings_per_item: Sequence[Mapping[str, Any]] | None = None,
+    ) -> str:
+        ...
+
+
+class BasicEnglishTypeClassifier:
+    """Default English-heuristic `PointerTypeClassifier` implementation."""
+
+    def classify_scalar(
+        self,
+        value: Any,
+        key: str = "",
+        *,
+        siblings: Mapping[str, Any] | None = None,
+    ) -> tuple[str, Mapping[str, Any]]:
+        return classify_scalar(value, key, siblings=siblings)
+
+    def classify_array_field(
+        self,
+        values: Sequence[Any],
+        key: str = "",
+        *,
+        siblings_per_item: Sequence[Mapping[str, Any]] | None = None,
+    ) -> str:
+        return classify_array_field(values, key, siblings_per_item=siblings_per_item)

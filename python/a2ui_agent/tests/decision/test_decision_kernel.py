@@ -299,3 +299,216 @@ def test_catalog_decision_graph_returns_none_for_ambiguous_bare_name() -> None:
     assert graph.get_component(comp_name) is None
     assert graph.get_component(("https://a.example/v1", comp_name)) is not None
     assert graph.get_component(("https://b.example/v1", comp_name)) is not None
+
+
+def test_catalog_decision_graph_preserves_structured_slots_and_raw_schema() -> None:
+    from a2ui.inference_formats.experimental.decision import SlotKind
+
+    graph = CatalogDecisionGraph([BasicCatalog("v1.0")])
+    cp = graph.get_component("ChoicePicker")
+    assert cp is not None
+    opt_slot = cp.get_slot("options")
+    assert opt_slot is not None
+    assert opt_slot.kind is SlotKind.STRUCTURED
+    assert opt_slot.required is True
+    assert opt_slot.value_type == "array"
+    assert opt_slot.schema.get("type") == "array"
+    assert f"{SlotKind.CHILD}" == "child"
+
+
+def test_media_input_part_and_decision_question_validation() -> None:
+    from a2ui.inference_formats.experimental.decision import MediaInputPart
+
+    with pytest.raises(A2uiValidationError, match="base64 length"):
+        MediaInputPart(
+            modality="image",
+            mime_type="image/png",
+            data_b64="A" * 100,
+            max_inline_bytes=8,
+        )
+    with pytest.raises(A2uiValidationError, match="duplicates"):
+        DecisionQuestion(
+            id="q:dup",
+            kind=QuestionKind.CHOICE,
+            prompt="Pick",
+            options=("a", "a"),
+        )
+    with pytest.raises(A2uiValidationError, match="reserved"):
+        DecisionQuestion(
+            id="q:none",
+            kind=QuestionKind.CHOICE,
+            prompt="Pick",
+            options=("a", "none"),
+            allow_none=True,
+        )
+
+
+def test_payload_inspector_pluggable_classifier_secret_filter_and_single_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collections.abc import Mapping, Sequence
+    from a2ui.inference_formats.experimental.decision import (
+        DefaultSecretFilter,
+        PointerSummary,
+    )
+
+    with pytest.raises(TypeError, match="mutable_paths"):
+        inspect_pointers({"title": "Hi", "api_key": "sk-1"}, mutable_paths="/title")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="exclude"):
+        inspect_pointers({"title": "Hi"}, exclude="/title")  # type: ignore[arg-type]
+
+    class _CustomClassifier:
+
+        def classify_scalar(
+            self,
+            value: Any,
+            key: str = "",
+            *,
+            siblings: Mapping[str, Any] | None = None,
+        ) -> tuple[str, Mapping[str, Any]]:
+            del value, siblings
+            if key == "ticker":
+                return "ticker_symbol", {"exchange": "NASDAQ"}
+            return SemanticType.STRING, {}
+
+        def classify_array_field(
+            self,
+            values: Sequence[Any],
+            key: str = "",
+            *,
+            siblings_per_item: Sequence[Mapping[str, Any]] | None = None,
+        ) -> str:
+            del values, siblings_per_item
+            return "ticker_symbol" if key == "ticker" else SemanticType.STRING
+
+    custom_filter = DefaultSecretFilter(extra_keys=("badge",), allowlist=("/token",))
+    ptrs = inspect_pointers(
+        {"ticker": "GOOG", "badgeId": "secret-badge", "token": "public-tok"},
+        classifier=_CustomClassifier(),
+        is_secret=custom_filter,
+        detect_groups=False,
+    )
+    by_path = {p.path: p for p in ptrs}
+    assert by_path["/ticker"].semantic_type == "ticker_symbol"
+    assert "/badgeId" not in by_path
+    assert "/token" in by_path
+    assert (
+        PointerSummary(
+            path="/x", value_type="string", cardinality=1, semantic_type="icd10_code"
+        ).semantic_type
+        == "icd10_code"
+    )
+
+    monkeypatch.delenv("A2UI_SUPPRESS_EXPERIMENTAL_FEATURE_WARNINGS", raising=False)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        inspect_pointers({"title": "Hello"})
+    exp_warnings = [w for w in caught if "[EXPERIMENTAL]" in str(w.message)]
+    assert len(exp_warnings) == 1
+
+
+def test_semantic_types_price_min_and_bounded_number_range() -> None:
+    sem_min, _ = classify_scalar(10, "priceMin")
+    assert sem_min is SemanticType.CURRENCY
+
+    sem_out, _ = classify_scalar(80, "humidity", siblings={"min": 15, "max": 25})
+    assert sem_out is not SemanticType.BOUNDED
+
+    sem_in, _ = classify_scalar(20, "humidity", siblings={"min": 15, "max": 25})
+    assert sem_in is SemanticType.BOUNDED
+
+
+def test_macro_dedup_and_transport_multiturn_and_qualified_shadowing() -> None:
+    from a2ui.builder.v1_0 import Card, Column, DynamicString, Text
+    from a2ui.core.schema import ProtocolVersion
+    from a2ui.inference_formats.experimental.decision import build_inference_catalogs
+    from a2ui.inference_formats.express import ExpressFormat
+
+    @macro(
+        allowed_parents=("Column", "Column", "Card"), allowed_children=("Text", "Text")
+    )
+    def ProductTile(title: DynamicString, sku: str) -> Card:
+        """Displays a product tile."""
+        return Card(child=Column(children=[Text(text=title), Text(text=sku)]))
+
+    assert ProductTile.__a2ui_macro__.allowed_parents == ("Column", "Card")
+    assert ProductTile.__a2ui_macro__.allowed_children == ("Text",)
+
+    with pytest.raises(ValueError, match="non-empty strings"):
+
+        @macro(allowed_parents=("",))
+        def _EmptyParent(title: str) -> list[dict[str, Any]]:
+            return [{"id": "root", "component": "Text", "text": title}]
+
+    basic = BasicCatalog("v1.0")
+    inf = build_inference_catalogs(
+        [basic], macros=[ProductTile], macro_catalog_id="urn:test:macros"
+    )
+    parser = ExpressFormat(inf).create_parser()
+    state = RendererState([basic])
+
+    turn1 = lower_for_transport(
+        parser.compile('root = Column(children=[ProductTile(title="A", sku="1")])'),
+        transport_catalogs=[basic],
+        macros=[ProductTile],
+        macro_catalog_id="urn:test:macros",
+        renderer_state=state,
+    )
+    assert turn1
+    turn2 = lower_for_transport(
+        parser.compile(
+            'surface("main", update=true)\n'
+            'root = Column(children=[ProductTile(title="B", sku="2")])'
+        ),
+        transport_catalogs=[basic],
+        macros=[ProductTile],
+        macro_catalog_id="urn:test:macros",
+        renderer_state=state,
+    )
+    assert turn2
+
+    # Unrelated transport catalog sharing bare name ProductTile does not drop macro_catalog_id.
+    cst_catalog = Catalog.from_json(
+        {
+            "catalogId": "urn:test:cst",
+            "components": {
+                "ProductTile": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string"},
+                        "sku": {"type": "string"},
+                    },
+                }
+            },
+        },
+        protocol_version=ProtocolVersion.V1_0,
+    )
+    qualified_msgs = to_message_models([
+        {
+            "version": "1.0",
+            "createSurface": {"surfaceId": "s1", "catalogId": basic.catalog_id},
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s1",
+                "components": [{
+                    "id": "root",
+                    "component": "ProductTile",
+                    "@catalogId": "urn:test:macros",
+                    "title": {"@path": "/name"},
+                    "sku": "1",
+                }],
+            },
+        },
+    ])
+    lowered = lower_for_transport(
+        qualified_msgs,
+        transport_catalogs=[basic, cst_catalog],
+        macros=[ProductTile],
+        macro_catalog_id="urn:test:macros",
+    )
+    dumped = [m.model_dump(by_alias=True, exclude_none=True) for m in lowered]
+    comp_types = [c["component"] for c in dumped[1]["updateComponents"]["components"]]
+    assert "Card" in comp_types
+    assert "ProductTile" not in comp_types
