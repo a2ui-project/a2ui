@@ -749,10 +749,20 @@ class ToolPointerBinder:
             _validate_macro_registration(fn) for fn in self._macros
         ]
         self._registered_macro_names = frozenset(validated_macro_names)
+        transport_comp_names = {
+            comp_name
+            for catalog in self._transport_catalogs
+            for comp_name in catalog.components
+        }
+        unshadowed_macros = tuple(
+            fn
+            for fn, name in zip(self._macros, validated_macro_names)
+            if name not in transport_comp_names
+        )
         self._inference_catalogs = tuple(
             build_inference_catalogs(
                 self._transport_catalogs,
-                macros=self._macros,
+                macros=unshadowed_macros,
                 macro_catalog_id=self._macro_catalog_id,
             )
         )
