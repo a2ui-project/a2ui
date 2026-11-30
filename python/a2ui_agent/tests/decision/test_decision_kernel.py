@@ -16,144 +16,145 @@
 
 from __future__ import annotations
 
-import json
+import asyncio
+from pathlib import Path
+import time
 from typing import Any
 import warnings
 
-import httpx
 import pytest
 
-from a2ui.core import A2uiValidationError
+from a2ui.core import A2uiValidationError, Catalog
 from a2ui.core.basic_catalog import BasicCatalog
-from a2ui.inference_formats import to_message_models
 from a2ui.inference_formats.experimental.decision import (
     Calibration,
     CatalogDecisionGraph,
-    DecisionBackendError,
+    ConversationTurn,
+    DecisionAnswer,
     DecisionBatch,
+    DecisionDistribution,
+    DecisionModelError,
     DecisionQuestion,
-    DecisionWireFormat,
     ExpressSurfaceSpec,
-    JevHttpBackend,
+    MockDecisionModel,
     QuestionKind,
     SemanticType,
-    StepZeroLogprobBackend,
-    TextInputPart,
+    answer_from_distribution,
     classify_scalar,
-    create_decision_backend,
     inspect_pointers,
+    invoke_decision_model,
     lower_for_transport,
 )
+from a2ui.parser import to_message_models
 from a2ui.transformers.macros import macro
 from a2ui.utils import RendererState
 
 
-def test_create_decision_backend_does_not_leak_jev_key_to_step0(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("JEV_API_KEY", "secret-jev-key")
-    monkeypatch.delenv("A2UI_DECISION_AUTH", raising=False)
-    monkeypatch.delenv("A2UI_DECISION_TOKEN", raising=False)
-
-    backend = create_decision_backend(
-        "step0",
-        endpoint_url="http://localhost:8000/v1/completions",
-        model="local-model",
+@pytest.mark.asyncio
+async def test_custom_callable_decision_model_and_invoke_helper() -> None:
+    q = DecisionQuestion(id="gate", kind=QuestionKind.BOOLEAN, prompt="Needs UI?")
+    batch = DecisionBatch(
+        shared_context={"intent": "show weather"},
+        state="user asked for local forecast",
+        instructions="Prefer UI for structured forecasts.",
+        conversation=(
+            ConversationTurn(role="user", content="Hi"),
+            ConversationTurn(role="assistant", content="How can I help?"),
+            ConversationTurn(role="user", content="What's the weather?"),
+        ),
+        questions=(q,),
     )
-    assert isinstance(backend, StepZeroLogprobBackend)
-    assert backend._auth is None
+    seen_batches: list[DecisionBatch] = []
 
+    async def custom_model(b: DecisionBatch) -> list[DecisionAnswer]:
+        seen_batches.append(b)
+        return [
+            answer_from_distribution(
+                b.questions[0],
+                DecisionDistribution(probabilities={"yes": 0.9, "no": 0.1}),
+            )
+        ]
 
-def test_jev_http_backend_validates_wire_format_and_parses_query_url() -> None:
-    with pytest.raises(ValueError):
-        JevHttpBackend(
-            "https://example.invalid/v1/systemone",
-            wire_format="not-a-wire-format",
-        )
-
-    backend = JevHttpBackend(
-        "https://generativelanguage.googleapis.com/v1beta/decisions?alt=json",
-        wire_format=DecisionWireFormat.AUTO,
-    )
-    assert backend._is_gemini_decisions() is True
-    assert backend._is_systemone() is False
+    answers = await invoke_decision_model(custom_model, batch, timeout_seconds=2.0)
+    assert len(answers) == 1
+    assert answers[0].yes == pytest.approx(0.9)
+    assert seen_batches[0].state == "user asked for local forecast"
+    assert seen_batches[0].shared_context == {"intent": "show weather"}
+    assert seen_batches[0].instructions == "Prefer UI for structured forecasts."
+    assert len(seen_batches[0].conversation) == 3
 
 
 @pytest.mark.asyncio
-async def test_native_jev_and_step0_include_text_input_parts() -> None:
-    captured_native: dict[str, Any] = {}
+async def test_invoke_decision_model_enforces_timeout_and_missing_answers() -> None:
+    q = DecisionQuestion(id="gate", kind=QuestionKind.BOOLEAN, prompt="Needs UI?")
+    batch = DecisionBatch(questions=(q,))
 
-    def native_handler(request: httpx.Request) -> httpx.Response:
-        captured_native["body"] = json.loads(request.content.decode("utf-8"))
-        return httpx.Response(
-            200,
-            json={
-                "answers": [{
-                    "question_id": "q1",
-                    "probabilities": {"yes": 0.9, "no": 0.1},
-                }]
-            },
-        )
+    async def slow_model(_: DecisionBatch) -> list[DecisionAnswer]:
+        await asyncio.sleep(0.5)
+        return []
 
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(native_handler)
-    ) as client:
-        backend = JevHttpBackend(
-            "https://jev.invalid/decide",
-            wire_format=DecisionWireFormat.JEV,
-            client=client,
-        )
-        batch = DecisionBatch(
-            state="Primary state",
-            input_parts=(TextInputPart("Supplemental text"),),
-            questions=(
-                DecisionQuestion(
-                    id="q1",
-                    kind=QuestionKind.BOOLEAN,
-                    prompt="Is this valid?",
-                ),
-            ),
-        )
-        answers = await backend.answer(batch)
-        assert len(answers) == 1
-        assert "Supplemental text" in captured_native["body"]["shared_context"]["state"]
+    with pytest.raises(DecisionModelError, match="timed out"):
+        await invoke_decision_model(slow_model, batch, timeout_seconds=0.02)
 
-    captured_step0: dict[str, Any] = {}
+    async def empty_model(_: DecisionBatch) -> list[DecisionAnswer]:
+        return []
 
-    def step0_handler(request: httpx.Request) -> httpx.Response:
-        captured_step0["body"] = json.loads(request.content.decode("utf-8"))
-        return httpx.Response(
-            200,
-            json={
-                "choices": [
-                    {
-                        "logprobs": {
-                            "top_logprobs": [{"A": -0.1, "B": -2.3}],
-                        }
-                    }
-                ]
-            },
-        )
+    with pytest.raises(DecisionModelError, match="omitted answers"):
+        await invoke_decision_model(empty_model, batch)
 
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(step0_handler)
-    ) as client:
-        step0 = StepZeroLogprobBackend(
-            "http://localhost:8000/v1/completions",
-            "local-model",
-            client=client,
-        )
-        answers = await step0.answer(batch)
-        assert len(answers) == 1
-        assert "Supplemental text" in captured_step0["body"]["prompt"]
+    with pytest.raises(ValueError, match="timeout_seconds"):
+        await invoke_decision_model(empty_model, batch, timeout_seconds=0.0)
 
 
-def test_calibration_scales_distribution_deterministically() -> None:
+@pytest.mark.asyncio
+async def test_mock_decision_model_callable_scripting_and_context() -> None:
+    q_bool = DecisionQuestion(id="gate", kind=QuestionKind.BOOLEAN, prompt="Show UI?")
+    q_choice = DecisionQuestion(
+        id="tpl",
+        kind=QuestionKind.CHOICE,
+        prompt="Pick template",
+        options=("weather", "flight"),
+    )
+    q_score = DecisionQuestion(
+        id="fit",
+        kind=QuestionKind.SCORE,
+        prompt="Fit score",
+        options=("low", "mid", "high"),
+    )
+    model = MockDecisionModel(
+        scripted_answers={"gate": 0.85, "tpl": ("weather", 0.92), "fit": 1.5}
+    )
+    batch = DecisionBatch(
+        shared_context={"topic": "weather"},
+        conversation=(ConversationTurn(role="user", content="Show forecast"),),
+        questions=(q_bool, q_choice, q_score),
+    )
+    answers = await model(batch)
+    assert len(model.batches) == 1
+    assert answers[0].yes == pytest.approx(0.85)
+    assert answers[1].top() == ("weather", pytest.approx(0.92))
+    assert answers[2].expected == pytest.approx(1.5)
+
+
+def test_conversation_turn_validation() -> None:
+    turn = ConversationTurn(role="user", content="hello")
+    assert turn.role == "user"
+    with pytest.raises(A2uiValidationError, match="role"):
+        ConversationTurn(role="  ", content="hello")
+
+
+def test_calibration_scales_distribution_and_loads_profile(tmp_path: Path) -> None:
     probs = {"a": 0.8, "b": 0.2}
     sharper = Calibration(temperature=0.5).apply(probs)
     flatter = Calibration(temperature=2.0).apply(probs)
     assert sharper["a"] > probs["a"]
     assert flatter["a"] < probs["a"]
+
+    profile_path = tmp_path / "profiles.json"
+    profile_path.write_text('{"custom/v1": {"temperature": 0.25}}', encoding="utf-8")
+    loaded = Calibration.load(profile_path, profile_key="custom/v1")
+    assert loaded.temperature == pytest.approx(0.25)
+    assert Calibration.load(profile_path, profile_key="missing").temperature == 1.0
 
 
 def test_classify_scalar_and_long_camel_case_api_key_redaction() -> None:
@@ -233,122 +234,11 @@ def test_kernel_entry_points_emit_experimental_warning(
     monkeypatch.delenv("A2UI_SUPPRESS_EXPERIMENTAL_FEATURE_WARNINGS", raising=False)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        create_decision_backend("mock")
-    assert any(
-        "[EXPERIMENTAL] create_decision_backend" in str(w.message) for w in caught
-    )
-
-
-def test_create_decision_backend_does_not_cross_send_adc_or_vendor_keys(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("JEV_API_KEY", "jev-vendor-secret")
-    monkeypatch.delenv("A2UI_DECISION_URL", raising=False)
-    monkeypatch.delenv("A2UI_DECISION_AUTH", raising=False)
-    monkeypatch.delenv("A2UI_DECISION_TOKEN", raising=False)
-
-    # auth="adc" must not silently select the hosted TypeSafe URL.
-    with pytest.raises(ValueError, match="A2UI_DECISION_URL"):
-        create_decision_backend("jev", auth="adc")
-
-    # Custom endpoint URL must not inherit the vendor key.
-    custom = create_decision_backend(
-        "jev", endpoint_url="https://internal.example.com/v1/systemone"
-    )
-    assert isinstance(custom, JevHttpBackend)
-    assert custom._auth is None
-
-
-@pytest.mark.asyncio
-async def test_step_zero_logprob_keeps_max_and_raises_on_missing_logprobs() -> None:
-    batch = DecisionBatch(
-        state="Pick one",
-        questions=(
-            DecisionQuestion(
-                id="q1",
-                kind=QuestionKind.CHOICE,
-                prompt="Choose",
-                options=("alpha", "beta"),
-            ),
-        ),
-    )
-
-    def _max_handler(request: httpx.Request) -> httpx.Response:
-        del request
-        return httpx.Response(
-            200,
-            json={
-                "choices": [{
-                    "logprobs": {
-                        "top_logprobs": [{" A": -0.1, " B": -2.5, "B": -3.0, "A": -3.5}]
-                    }
-                }]
-            },
-        )
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(_max_handler)) as client:
-        backend = StepZeroLogprobBackend(
-            "https://step0.example.com/v1/completions",
-            model="test-model",
-            client=client,
-        )
-        (ans,) = await backend.answer(batch)
-        assert ans.top()[0] == "alpha"
-        assert ans.distribution.probabilities["alpha"] > 0.85
-
-    def _null_logprobs_handler(request: httpx.Request) -> httpx.Response:
-        del request
-        return httpx.Response(200, json={"choices": [{"logprobs": None}]})
-
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(_null_logprobs_handler)
-    ) as client:
-        backend = StepZeroLogprobBackend(
-            "https://step0.example.com/v1/completions",
-            model="test-model",
-            client=client,
-        )
-        with pytest.raises(DecisionBackendError, match="logprobs"):
-            await backend.answer(batch)
-
-
-@pytest.mark.asyncio
-async def test_jev_backend_raises_on_omitted_answer_entries() -> None:
-    batch = DecisionBatch(
-        state="Service degraded",
-        questions=(
-            DecisionQuestion(
-                id="gate:alert", kind=QuestionKind.BOOLEAN, prompt="Alert?"
-            ),
-        ),
-    )
-    for wire_fmt, body in (
-        (DecisionWireFormat.SYSTEMONE, {"answers": {}}),
-        (DecisionWireFormat.JEV, {"answers": []}),
-        (DecisionWireFormat.GEMINI_DECISIONS, {"error": "overloaded"}),
-    ):
-
-        def _handler(
-            request: httpx.Request, payload: dict[str, object] = body
-        ) -> httpx.Response:
-            del request
-            return httpx.Response(200, json=payload)
-
-        async with httpx.AsyncClient(transport=httpx.MockTransport(_handler)) as client:
-            backend = JevHttpBackend(
-                "https://jev.example.com/v1/systemone",
-                wire_format=wire_fmt,
-                client=client,
-            )
-            with pytest.raises(DecisionBackendError, match="omitted answer"):
-                await backend.answer(batch)
+        MockDecisionModel()
+    assert any("[EXPERIMENTAL] MockDecisionModel" in str(w.message) for w in caught)
 
 
 def test_semantic_types_avoids_sql_backtracking_and_prose_false_positives() -> None:
-    import time
-
-    from a2ui.inference_formats.experimental.decision import SemanticType
-
     start = time.perf_counter()
     ptrs = inspect_pointers({
         "bio": "select" + (" " * 2000) + "x",
@@ -401,9 +291,6 @@ def test_payload_inspector_redaction_precision_nesting_arrays_and_group_labels()
 
 
 def test_catalog_decision_graph_returns_none_for_ambiguous_bare_name() -> None:
-    from a2ui.core import Catalog
-    from a2ui.core.basic_catalog import BasicCatalog
-
     shared_comp = BasicCatalog("1.0").components["Text"]
     comp_name = shared_comp.name
     cat_a = Catalog("https://a.example/v1", "1.0", components=[shared_comp])

@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 from typing import Any
-import warnings
 
 import pytest
 
@@ -26,10 +25,10 @@ from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.core.schema import ProtocolVersion
 from a2ui.inference_formats.experimental.decision import (
     DecisionAnswer,
-    DecisionBackendError,
+    DecisionModelError,
     DecisionBatch,
     DecisionDistribution,
-    DeterministicMockBackend,
+    MockDecisionModel,
 )
 from a2ui.inference_formats.experimental.decision_cascade import (
     CascadeConfig,
@@ -85,57 +84,29 @@ def _templates() -> tuple[ExpressSurfaceSpec, ...]:
     )
 
 
-class _RecordingTimeoutBackend(DeterministicMockBackend):
+class _FailingModel(MockDecisionModel):
 
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self.timeouts: list[float | None] = []
-
-    async def answer(
-        self,
-        batch: DecisionBatch,
-        *,
-        timeout_seconds: float | None = None,
-    ) -> tuple[DecisionAnswer, ...]:
-        self.timeouts.append(timeout_seconds)
-        return await super().answer(batch, timeout_seconds=timeout_seconds)
+    async def __call__(self, batch: DecisionBatch) -> list[DecisionAnswer]:
+        del batch
+        raise DecisionModelError("decision model timed out")
 
 
-class _FailingBackend(DeterministicMockBackend):
+class _OmittingModel(MockDecisionModel):
 
-    async def answer(
-        self,
-        batch: DecisionBatch,
-        *,
-        timeout_seconds: float | None = None,
-    ) -> tuple[DecisionAnswer, ...]:
-        del batch, timeout_seconds
-        raise DecisionBackendError(
-            "backend timed out", backend_kind="jev", model_id="jev-1.14.0"
-        )
-
-
-class _OmittingBackend(DeterministicMockBackend):
-
-    async def answer(
-        self,
-        batch: DecisionBatch,
-        *,
-        timeout_seconds: float | None = None,
-    ) -> tuple[DecisionAnswer, ...]:
-        answers = await super().answer(batch, timeout_seconds=timeout_seconds)
+    async def __call__(self, batch: DecisionBatch) -> list[DecisionAnswer]:
+        answers = await super().__call__(batch)
         return answers[1:]
 
 
 @pytest.mark.asyncio
 async def test_gate_below_threshold_returns_text_only() -> None:
-    backend = _RecordingTimeoutBackend(
+    model = MockDecisionModel(
         scripted_answers={
             "gate:needs_ui": 0.49,
             "route:tier": "full_express",
         }
     )
-    router = DecisionCascadeRouter(backend, templates=_templates())
+    router = DecisionCascadeRouter(model, templates=_templates())
     decision = await router.route(
         "What is the capital of France?",
         [_basic_v1()],
@@ -148,23 +119,22 @@ async def test_gate_below_threshold_returns_text_only() -> None:
     assert decision.template is None
     assert decision.template_id is None
     assert decision.needs_ui_probability == pytest.approx(0.49)
-    assert backend.timeouts == [None]
-    assert len(backend.batches) == 1
-    assert backend.batches[0].state is not None
-    assert backend.batches[0].shared_context == {}
+    assert len(model.batches) == 1
+    assert model.batches[0].state is not None
+    assert model.batches[0].shared_context == {}
 
 
 @pytest.mark.asyncio
 async def test_tight_latency_budget_selects_confident_template_or_text_only() -> None:
     templates = _templates()
-    backend_hit = _RecordingTimeoutBackend(
+    model_hit = MockDecisionModel(
         scripted_answers={
             "gate:needs_ui": 0.90,
             "route:tier": "full_express",
             "route:template": ("flight_status", 0.72),
         }
     )
-    router_hit = DecisionCascadeRouter(backend_hit, templates=templates)
+    router_hit = DecisionCascadeRouter(model_hit, templates=templates)
     hit = await router_hit.route(
         "Check flight UA 100", [_basic_v1()], latency_budget_ms=300.0
     )
@@ -173,8 +143,6 @@ async def test_tight_latency_budget_selects_confident_template_or_text_only() ->
     assert hit.template_id == "flight_status"
     assert hit.template == templates[1]
     assert hit.template_confidence == pytest.approx(0.72)
-    # Tight routing budget does not shorten the decision backend transport timeout.
-    assert backend_hit.timeouts == [None]
 
     explicit = await router_hit.route(
         "Check flight UA 100",
@@ -183,18 +151,17 @@ async def test_tight_latency_budget_selects_confident_template_or_text_only() ->
         timeout_seconds=2.5,
     )
     assert explicit.tier is CascadeTier.TEMPLATE
-    assert backend_hit.timeouts == [None, 2.5]
-    q_ids = [q.id for q in backend_hit.batches[0].questions]
+    q_ids = [q.id for q in model_hit.batches[0].questions]
     assert not any(qid.startswith("prune:") for qid in q_ids)
 
-    backend_miss = _RecordingTimeoutBackend(
+    model_miss = MockDecisionModel(
         scripted_answers={
             "gate:needs_ui": 0.90,
             "route:tier": "full_express",
             "route:template": ("weather_card", 0.69),
         }
     )
-    router_miss = DecisionCascadeRouter(backend_miss, templates=templates)
+    router_miss = DecisionCascadeRouter(model_miss, templates=templates)
     miss = await router_miss.route(
         "Show complex analytics", [_basic_v1()], latency_budget_ms=499.0
     )
@@ -202,7 +169,7 @@ async def test_tight_latency_budget_selects_confident_template_or_text_only() ->
     assert miss.catalogs == ()
 
     # At exactly 500.0 ms, normal routing applies rather than tight-budget restriction.
-    backend_boundary = DeterministicMockBackend(
+    backend_boundary = MockDecisionModel(
         scripted_answers={
             "gate:needs_ui": 0.90,
             "route:tier": "full_express",
@@ -218,7 +185,7 @@ async def test_tight_latency_budget_selects_confident_template_or_text_only() ->
 
 @pytest.mark.asyncio
 async def test_tight_budget_with_no_templates_returns_text_only() -> None:
-    backend = DeterministicMockBackend(
+    backend = MockDecisionModel(
         scripted_answers={
             "gate:needs_ui": 0.95,
             "route:tier": "full_express",
@@ -238,7 +205,7 @@ async def test_tight_budget_with_no_templates_returns_text_only() -> None:
 async def test_normal_budget_template_none_falls_back_to_next_tier_and_sandbox_app() -> (
     None
 ):
-    backend = DeterministicMockBackend(
+    backend = MockDecisionModel(
         scripted_answers={
             "gate:needs_ui": 0.90,
             "route:tier": {
@@ -263,7 +230,7 @@ async def test_normal_budget_template_none_falls_back_to_next_tier_and_sandbox_a
 async def test_over_max_components_routes_pruned_express_to_full_express() -> None:
     comps = {f"Comp{i}": {} for i in range(129)}
     large_catalog = _custom_catalog(comps, catalog_id="urn:test:large")
-    backend = DeterministicMockBackend(
+    backend = MockDecisionModel(
         scripted_answers={
             "gate:needs_ui": 0.95,
             "route:tier": "pruned_express",
@@ -284,7 +251,7 @@ async def test_over_max_components_routes_pruned_express_to_full_express() -> No
 async def test_exact_128_components_still_runs_pruned_express() -> None:
     comps = {f"Comp{i}": {} for i in range(128)}
     boundary_catalog = _custom_catalog(comps, catalog_id="urn:test:boundary")
-    backend = DeterministicMockBackend(
+    backend = MockDecisionModel(
         scripted_answers={
             "gate:needs_ui": 0.95,
             "route:tier": "pruned_express",
@@ -326,7 +293,7 @@ async def test_pruned_express_upward_and_downward_closure_and_floor() -> None:
         },
         defs={"UnusedDef": {"type": "string"}},
     )
-    backend = DeterministicMockBackend(
+    backend = MockDecisionModel(
         scripted_answers={
             "gate:needs_ui": 0.95,
             "route:tier": "pruned_express",
@@ -368,7 +335,7 @@ async def test_multi_catalog_pruning_uses_cid_idx_isolation() -> None:
     cat1 = _custom_catalog(
         {"SharedName": {}, "OnlyOne": {}}, catalog_id="urn:test:cat1"
     )
-    backend = DeterministicMockBackend(
+    backend = MockDecisionModel(
         scripted_answers={
             "gate:needs_ui": 0.90,
             "route:tier": "pruned_express",
@@ -419,7 +386,7 @@ async def test_deterministic_tie_breaking_on_tier_template_and_children() -> Non
             }
         ),
     )
-    backend = DeterministicMockBackend(
+    backend = MockDecisionModel(
         scripted_answers={
             "gate:needs_ui": 0.90,
             "route:tier": tier_dist,
@@ -432,7 +399,7 @@ async def test_deterministic_tie_breaking_on_tier_template_and_children() -> Non
     assert res_tmpl.template_id == "weather_card"
 
     # 2. Downward closure child tie -> FirstChild (decl idx 1) beats SecondChild (decl idx 2)
-    prune_backend = DeterministicMockBackend(
+    prune_backend = MockDecisionModel(
         scripted_answers={
             "gate:needs_ui": 0.90,
             "route:tier": "pruned_express",
@@ -448,12 +415,12 @@ async def test_deterministic_tie_breaking_on_tier_template_and_children() -> Non
 
 @pytest.mark.asyncio
 async def test_backend_errors_and_omitted_answers_propagate() -> None:
-    router = DecisionCascadeRouter(_FailingBackend())
-    with pytest.raises(DecisionBackendError, match="backend timed out"):
+    router = DecisionCascadeRouter(_FailingModel())
+    with pytest.raises(DecisionModelError, match="decision model timed out"):
         await router.route("Show chart", [_basic_v1()])
 
-    omitting_router = DecisionCascadeRouter(_OmittingBackend())
-    with pytest.raises(DecisionBackendError, match="omitted answers"):
+    omitting_router = DecisionCascadeRouter(_OmittingModel())
+    with pytest.raises(DecisionModelError, match="omitted answers"):
         await omitting_router.route("Show chart", [_basic_v1()])
 
 
@@ -463,7 +430,7 @@ async def test_validation_and_experimental_warning(
 ) -> None:
     monkeypatch.delenv(SUPPRESS_ENV_VAR, raising=False)
     with pytest.warns(UserWarning, match=r"\[EXPERIMENTAL\] DecisionCascadeRouter"):
-        router = DecisionCascadeRouter(DeterministicMockBackend())
+        router = DecisionCascadeRouter(MockDecisionModel())
 
     with pytest.raises(ValueError, match="at least one catalog"):
         await router.route("hi", [])
@@ -471,11 +438,11 @@ async def test_validation_and_experimental_warning(
         await router.route("hi", [_basic_v1()], latency_budget_ms=0.0)
     with pytest.raises(ValueError, match="timeout_seconds must be positive"):
         await router.route("hi", [_basic_v1()], timeout_seconds=0.0)
-    with pytest.raises(TypeError, match="DecisionBackend"):
-        DecisionCascadeRouter("not-a-backend")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="DecisionModel"):
+        DecisionCascadeRouter("not-a-model")  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="Duplicate ExpressSurfaceSpec"):
         DecisionCascadeRouter(
-            DeterministicMockBackend(),
+            MockDecisionModel(),
             templates=(
                 ExpressSurfaceSpec(id="dup", description="First", dsl="x"),
                 ExpressSurfaceSpec(id="dup", description="Second", dsl="y"),
@@ -505,7 +472,7 @@ async def test_nested_downward_closure_and_kept_parent_short_circuit() -> None:
             "allowedParents": ["AltParent", "KeptParent"],
         },
     })
-    backend = DeterministicMockBackend(
+    backend = MockDecisionModel(
         scripted_answers={
             "gate:needs_ui": 0.90,
             "route:tier": "pruned_express",
@@ -538,7 +505,7 @@ async def test_all_zero_template_distribution_does_not_pick_first_template() -> 
         description="Weather summary",
         dsl='root = Text("Sunny")',
     )
-    backend = DeterministicMockBackend(
+    backend = MockDecisionModel(
         scripted_answers={
             "gate:needs_ui": 0.90,
             "route:tier": ("template", 0.90),
@@ -560,7 +527,7 @@ async def test_empty_pruned_catalog_falls_back_to_full_express() -> None:
         },
         catalog_id="https://example.com/empty_prune/catalog.json",
     )
-    backend = DeterministicMockBackend(
+    backend = MockDecisionModel(
         scripted_answers={
             "gate:needs_ui": 0.90,
             "route:tier": ("pruned_express", 0.90),
