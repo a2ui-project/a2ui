@@ -23,7 +23,6 @@ limits key on a transport-verified `session_id` rather than client-supplied
 
 from __future__ import annotations
 
-import asyncio
 from collections import OrderedDict, deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -42,10 +41,11 @@ from a2ui.core import (
     is_valid_uax31_identifier,
 )
 from a2ui.inference_formats.experimental.decision import (
-    DecisionBackend,
     DecisionBatch,
+    DecisionModel,
     DecisionQuestion,
     QuestionKind,
+    invoke_decision_model,
 )
 from a2ui.utils._experimental import experimental
 
@@ -242,7 +242,7 @@ def _extract_validated_value(args: Mapping[str, Any], spec: NamedPredicateSpec) 
 
 
 def _build_single_predicate_function(
-    backend: DecisionBackend,
+    decision_model: DecisionModel,
     spec: NamedPredicateSpec,
     *,
     session_id: str,
@@ -276,9 +276,8 @@ def _build_single_predicate_function(
         limiter.acquire(session_id)
         batch = DecisionBatch(state=value, questions=(question,))
         try:
-            answers = await asyncio.wait_for(
-                backend.answer(batch, timeout_seconds=spec.timeout_seconds),
-                timeout=spec.timeout_seconds,
+            answers = await invoke_decision_model(
+                decision_model, batch, timeout_seconds=spec.timeout_seconds
             )
         except Exception as exc:
             logger.warning(
@@ -293,7 +292,7 @@ def _build_single_predicate_function(
             ) from None
         if not answers:
             logger.warning(
-                "Decision backend returned no answers for predicate '%s'.",
+                "Decision model returned no answers for predicate '%s'.",
                 spec.name,
             )
             raise A2uiRpcError(
@@ -312,7 +311,7 @@ def _build_single_predicate_function(
 
 @experimental
 def build_predicate_agent_functions(
-    backend: DecisionBackend,
+    decision_model: DecisionModel,
     specs: Sequence[NamedPredicateSpec],
     *,
     session_id: str,
@@ -325,7 +324,7 @@ def build_predicate_agent_functions(
     ``RendererToAgentMessageProcessor(..., agent_function_timeout=...)``.
 
     Args:
-        backend: Decision backend answering boolean predicate batches.
+        decision_model: Async callable answering boolean predicate batches.
         specs: Server-owned predicate specifications to expose.
         session_id: Transport-verified session or principal identifier used for
             rate-limiting; never derived from client-supplied ``surfaceId``.
@@ -336,10 +335,15 @@ def build_predicate_agent_functions(
         `AgentFunction` definitions ready for `Catalog.copy_with`.
 
     Raises:
+        TypeError: If `decision_model` is not callable or an element of `specs`
+            is not a `NamedPredicateSpec`.
         ValueError: If `session_id` is empty or whitespace.
-        TypeError: If an element of `specs` is not a `NamedPredicateSpec`.
         A2uiCatalogError: If two specs declare the same `name`.
     """
+    if not callable(decision_model):
+        raise TypeError(
+            "build_predicate_agent_functions requires a callable DecisionModel."
+        )
     _validate_non_empty_str("session_id", session_id)
     limiter: _SlidingWindowLimiter = (
         rate_limiter if rate_limiter is not None else _SlidingWindowLimiter()
@@ -357,7 +361,7 @@ def build_predicate_agent_functions(
         seen_names.add(spec.name)
         functions.append(
             _build_single_predicate_function(
-                backend,
+                decision_model,
                 spec,
                 session_id=session_id,
                 limiter=limiter,
