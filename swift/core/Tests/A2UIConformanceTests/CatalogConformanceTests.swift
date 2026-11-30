@@ -13,19 +13,10 @@
 // limitations under the License.
 
 import A2UICore
-import A2UIJSON
 import BasicCatalog
 import Foundation
-import JSONSchema
-import OrderedCollections
 import OrderedJSON
 import Testing
-
-private struct LoadedCatalogInfo {
-  let catalog: AnyCatalog
-  let rawSchema: JSONValue
-  let resolvedProtocolVersion: String
-}
 
 /// Runs the shared `conformance/core/catalog.yaml` suite (non-`derive` actions).
 struct CatalogConformanceTests {
@@ -57,6 +48,7 @@ struct CatalogConformanceTests {
     "matchesBuiltinCatalog",
     "protocolVersion",
     "selfContained",
+    "theme",
     "validComponents",
   ]
 
@@ -69,15 +61,17 @@ struct CatalogConformanceTests {
   func catalogConformance(_ conformanceCase: ConformanceCase) throws {
     let testCase = conformanceCase.rawDictionary
     let version = testCase["protocolVersion"] as? String
-    let skippedReason =
-      version == "v0.8" ? "protocol version v0.8 is not supported by A2UICore" : nil
+    let action = testCase["action"] as? String ?? ""
+    let skippedReason: String? =
+      version == "v0.8" && action != "round_trip"
+      ? "protocol version v0.8 is not supported by A2UICore"
+      : nil
     try ConformanceManifest.run(conformanceCase, skippedReason: skippedReason) {
       try ConformanceTestHelper.assertKnownKeys(
         testCase,
         Self.knownCaseKeys,
         "catalog.yaml case '\(conformanceCase.name)'"
       )
-      let action = testCase["action"] as? String ?? ""
       try dispatchCatalogCase(testCase, action: action)
     }
   }
@@ -116,7 +110,7 @@ struct CatalogConformanceTests {
       assertFromJSONThrows(testCase, expectError: expectError, caseName: name)
       return
     }
-    let loaded = try loadCatalogFromTestCase(testCase)
+    let catalog = try loadCatalogFromTestCase(testCase)
     if let expect = testCase["expect"] as? [String: Any] {
       try ConformanceTestHelper.assertKnownKeys(
         expect,
@@ -124,7 +118,7 @@ struct CatalogConformanceTests {
         "catalog.yaml expect in '\(name)'",
         allowMetadata: false
       )
-      try assertFromJSONExpectations(loaded, expect: expect, caseName: name)
+      try assertFromJSONExpectations(catalog, expect: expect, caseName: name)
     }
   }
 
@@ -135,8 +129,12 @@ struct CatalogConformanceTests {
   ) {
     do {
       _ = try loadCatalogFromTestCase(testCase)
-      Issue.record("[\(caseName)] Expected CatalogError to be thrown, but succeeded")
+      Issue.record("[\(caseName)] Expected \(expectError.category ?? "error") to be thrown")
     } catch let error as A2UICatalogError {
+      #expect(
+        expectError.category == nil || expectError.category == "CatalogError",
+        "[\(caseName)] Unexpected A2UICatalogError for \(String(describing: expectError.category))"
+      )
       if let expectedMessage = expectError.message, !expectedMessage.isEmpty {
         #expect(
           ConformanceTestHelper.messageMatches(error.message, expected: expectedMessage),
@@ -163,74 +161,103 @@ struct CatalogConformanceTests {
     let name = testCase["name"] as? String ?? "<unnamed>"
     guard let expectFile = testCase["expectFile"] as? String else { return }
     let expectedJSON = try ConformanceTestHelper.loadRepositoryJSON(path: expectFile)
-    let rawVersion = testCase["protocolVersion"] as? String ?? "v1.0"
-    let version = A2UIProtocolVersion(lenientRawValue: rawVersion) ?? .v10
-    let builtin = BasicCatalog.makeCatalog(version: version)
-    assertMatchesBuiltinCatalog(loadedSchema: expectedJSON, builtin: builtin, caseName: name)
+    let catalog: AnyCatalog
+    if let builtin = testCase["builtinCatalog"] as? String {
+      guard builtin == "basic",
+        let rawVersion = testCase["protocolVersion"] as? String,
+        let version = A2UIProtocolVersion(lenientRawValue: rawVersion)
+      else {
+        throw UnknownConformanceKeyError(
+          "[\(name)] Unknown builtinCatalog '\(builtin)'"
+        )
+      }
+      catalog = BasicCatalog.makeCatalog(version: version)
+    } else {
+      catalog = try loadCatalogFromTestCase(testCase)
+    }
+
+    let differences = ConformanceTestHelper.jsonDifferences(
+      catalog.toJSON(),
+      expected: expectedJSON
+    )
+    #expect(
+      differences.isEmpty,
+      "[\(name)] toJSON() differs from \(expectFile):\n\(differences.joined(separator: "\n"))"
+    )
   }
 
   private func runRoundTripCase(_ testCase: [String: Any]) throws {
     let name = testCase["name"] as? String ?? "<unnamed>"
-    let firstLoad = try loadCatalogFromTestCase(testCase)
-    let roundTrippedData = try JSONEncoder().encode(firstLoad.rawSchema)
-    let reparsedSchema = try JSONValue.parse(roundTrippedData)
+    let source = try extractRawCatalogSchema(from: testCase)
+    let catalogID = testCase["catalogId"] as? String
+    let protocolVersion = testCase["protocolVersion"] as? String
+
+    let firstCatalog = try Catalog.fromJSON(
+      source,
+      id: catalogID,
+      protocolVersion: protocolVersion
+    )
+    let firstOut = firstCatalog.toJSON()
+    let firstDiffs = ConformanceTestHelper.jsonDifferences(firstOut, expected: source)
     #expect(
-      reparsedSchema == firstLoad.rawSchema,
-      "[\(name)] Round-tripped JSON schema should equal original"
+      firstDiffs.isEmpty,
+      "[\(name)] First toJSON() differs from source:\n\(firstDiffs.joined(separator: "\n"))"
+    )
+
+    let secondCatalog = try Catalog.fromJSON(
+      firstOut,
+      id: catalogID,
+      protocolVersion: protocolVersion
+    )
+    let secondOut = secondCatalog.toJSON()
+    let secondDiffs = ConformanceTestHelper.jsonDifferences(secondOut, expected: firstOut)
+    #expect(
+      secondDiffs.isEmpty,
+      "[\(name)] toJSON() is not idempotent:\n\(secondDiffs.joined(separator: "\n"))"
     )
   }
 
   private func runValidationSchemaCase(_ testCase: [String: Any]) throws {
     let name = testCase["name"] as? String ?? "<unnamed>"
-    guard let expectFile = testCase["expectFile"] as? String else { return }
-    let loaded = try loadCatalogFromTestCase(testCase)
-    let expectedSchema = try ConformanceTestHelper.loadRepositoryJSON(path: expectFile)
-    if let expectedID = expectedSchema["catalogId"]?.stringValue {
-      #expect(loaded.catalog.id == expectedID, "[\(name)] validation_schema catalogId mismatch")
-    }
-    if let expectedComps = expectedSchema["components"]?.objectValue {
-      #expect(
-        Set(loaded.catalog.components.keys) == Set(expectedComps.keys),
-        "[\(name)] validation_schema component keys mismatch"
+    if let errDict = (testCase["expectError"] ?? testCase["expect_error"]) as? [String: Any] {
+      try ConformanceTestHelper.assertKnownKeys(
+        errDict,
+        Self.knownExpectErrorKeys,
+        "catalog.yaml validation_schema expectError in '\(name)'",
+        allowMetadata: false
       )
+      #expect(throws: (any Error).self, "[\(name)] Expected validationSchema error") {
+        let catalog = try loadCatalogFromTestCase(testCase)
+        _ = catalog.validationSchema()
+      }
+      return
     }
-  }
-
-  // MARK: - Catalog Loading & Validation
-
-  private func loadCatalogFromTestCase(_ testCase: [String: Any]) throws -> LoadedCatalogInfo {
-    let catalogPath = testCase["catalogPath"] as? String
-    let rawSchema = try extractRawCatalogSchema(from: testCase, catalogPath: catalogPath)
-    let catalogID =
-      (testCase["catalogId"] as? String)
-      ?? rawSchema["catalogId"]?.stringValue
-      ?? rawSchema["id"]?.stringValue
-    guard let catalogID, !catalogID.isEmpty else {
-      throw A2UICatalogError("catalog_id must be provided or exist in catalog schema")
-    }
-    let resolvedVersion = resolveProtocolVersion(testCase: testCase, rawSchema: rawSchema)
-    if resolvedVersion == "1.0" || resolvedVersion == "v1.0" {
-      try validateV10CatalogIdentifiers(rawSchema)
-      try checkV10ExternalRefs(rawSchema)
-    }
-    let catalog = try buildFilteredCatalog(
-      rawSchema: rawSchema,
-      catalogID: catalogID,
-      protocolVersion: resolvedVersion,
-      catalogPath: catalogPath
+    guard let expectFile = testCase["expectFile"] as? String else { return }
+    let catalog = try loadCatalogFromTestCase(testCase)
+    let expectedSchema = try ConformanceTestHelper.loadRepositoryJSON(path: expectFile)
+    let diffs = ConformanceTestHelper.jsonDifferences(
+      catalog.validationSchema(),
+      expected: expectedSchema
     )
-    return LoadedCatalogInfo(
-      catalog: catalog,
-      rawSchema: rawSchema,
-      resolvedProtocolVersion: resolvedVersion
+    #expect(
+      diffs.isEmpty,
+      "[\(name)] validationSchema() differs from \(expectFile):\n\(diffs.joined(separator: "\n"))"
     )
   }
 
-  private func extractRawCatalogSchema(
-    from testCase: [String: Any],
-    catalogPath: String?
-  ) throws -> JSONValue {
-    if let catalogPath {
+  // MARK: - Catalog Loading
+
+  private func loadCatalogFromTestCase(_ testCase: [String: Any]) throws -> AnyCatalog {
+    let rawSchema = try extractRawCatalogSchema(from: testCase)
+    return try Catalog.fromJSON(
+      rawSchema,
+      id: testCase["catalogId"] as? String,
+      protocolVersion: testCase["protocolVersion"] as? String
+    )
+  }
+
+  private func extractRawCatalogSchema(from testCase: [String: Any]) throws -> JSONValue {
+    if let catalogPath = testCase["catalogPath"] as? String {
       return try ConformanceTestHelper.loadRepositoryJSON(path: catalogPath)
     }
     if let rawCatalog = testCase["catalog"] {
@@ -239,368 +266,144 @@ struct CatalogConformanceTests {
     throw A2UICatalogError("Missing catalog or catalogPath in test case")
   }
 
-  private func resolveProtocolVersion(
-    testCase: [String: Any],
-    rawSchema: JSONValue
-  ) -> String {
-    let raw =
-      (testCase["protocolVersion"] as? String)
-      ?? rawSchema["protocolVersion"]?.stringValue
-      ?? rawSchema["protocol_version"]?.stringValue
-      ?? "v0.9"
-    switch raw {
-    case "1.0", "v1.0":
-      return "1.0"
-    case "0.9.1", "v0.9.1":
-      return "v0.9.1"
-    case "0.8", "v0.8":
-      return "v0.8"
-    default:
-      return "v0.9"
-    }
-  }
-
-  private func validateV10CatalogIdentifiers(_ schema: JSONValue) throws {
-    if let components = schema["components"]?.objectValue {
-      for (compName, compDef) in components {
-        try validateV10ComponentIdentifiers(name: compName, definition: compDef)
-      }
-    }
-    if let functions = schema["functions"]?.objectValue {
-      for (funcName, funcDef) in functions {
-        try validateV10FunctionIdentifiers(name: funcName, definition: funcDef)
-      }
-    }
-  }
-
-  private func validateV10ComponentIdentifiers(name: String, definition: JSONValue) throws {
-    guard UnicodeIdentifierValidator.isValidIdentifier(name) else {
-      throw A2UICatalogError("Invalid UAX #31 component identifier: '\(name)'")
-    }
-    if let rawMeta = definition["metadata"] {
-      _ = try MetadataValidator.validate(rawMeta, pathPrefix: "components.\(name).metadata")
-    }
-    guard let props = definition["properties"]?.objectValue else { return }
-    for propName in props.keys where !UnicodeIdentifierValidator.isValidIdentifier(propName) {
-      throw A2UICatalogError(
-        "Invalid UAX #31 property identifier '\(propName)' in component '\(name)'"
-      )
-    }
-  }
-
-  private func validateV10FunctionIdentifiers(name: String, definition: JSONValue) throws {
-    guard !name.hasPrefix("@"), UnicodeIdentifierValidator.isValidIdentifier(name) else {
-      throw A2UICatalogError("Invalid UAX #31 function identifier: '\(name)'")
-    }
-    let paramDict =
-      definition["parameters"]?.objectValue
-      ?? definition["properties"]?["args"]?["properties"]?.objectValue
-    guard let paramDict else { return }
-    for argName in paramDict.keys where !UnicodeIdentifierValidator.isValidIdentifier(argName) {
-      throw A2UICatalogError(
-        "Invalid UAX #31 argument identifier '\(argName)' in function '\(name)'"
-      )
-    }
-  }
-
-  // MARK: - External $ref Validation
-
-  private func isSupportedV10Ref(_ ref: String) -> Bool {
-    let document =
-      ref.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(
-        String.init
-      ) ?? ""
-    if document.isEmpty || document == "catalog.json" {
-      return true
-    }
-    return document.split(separator: "/", omittingEmptySubsequences: false).last
-      == "common_types.json"
-  }
-
-  private func checkV10ExternalRefs(_ node: JSONValue, pointer: String = "") throws {
-    if let obj = node.objectValue {
-      if let ref = obj["$ref"]?.stringValue, !isSupportedV10Ref(ref) {
-        throw A2UICatalogError(
-          """
-          Unsupported external $ref '\(ref)' at \(pointer)/$ref: a v1.0 catalog may only \
-          reference its own components and functions (#/...) or common_types.json.
-          """
-        )
-      }
-      for (key, value) in obj {
-        let escapedKey = key.replacingOccurrences(of: "~", with: "~0").replacingOccurrences(
-          of: "/",
-          with: "~1"
-        )
-        try checkV10ExternalRefs(value, pointer: "\(pointer)/\(escapedKey)")
-      }
-    } else if let arr = node.arrayValue {
-      for (index, item) in arr.enumerated() {
-        try checkV10ExternalRefs(item, pointer: "\(pointer)/\(index)")
-      }
-    }
-  }
-
-  // MARK: - Building Filtered Catalog
-
-  private func buildFilteredCatalog(
-    rawSchema: JSONValue,
-    catalogID: String,
-    protocolVersion: String,
-    catalogPath: String?
-  ) throws -> AnyCatalog {
-    let commonTypes = try loadCommonTypes(
-      protocolVersion: protocolVersion,
-      catalogPath: catalogPath
-    )
-    let (remoteSchemas, allDefs) = makeSchemaContext(
-      rawSchema: rawSchema,
-      commonTypes: commonTypes
-    )
-    let context = Context(dialect: .draft2020_12, remoteSchema: remoteSchemas)
-    let allowedCompNames = extractUnionAllowedNames(
-      in: rawSchema["$defs"]?["anyComponent"],
-      prefix: "#/components/"
-    )
-    let allowedFuncNames = extractUnionAllowedNames(
-      in: rawSchema["$defs"]?["anyFunction"],
-      prefix: "#/functions/"
-    )
-    let components = buildCatalogComponents(
-      rawSchema: rawSchema,
-      allowedNames: allowedCompNames,
-      allDefinitions: allDefs,
-      context: context
-    )
-    let functions = buildCatalogFunctions(
-      rawSchema: rawSchema,
-      allowedNames: allowedFuncNames,
-      context: context
-    )
-    if A2UIProtocolVersion(rawValue: protocolVersion)?.isAtLeastV10 == true {
-      // The v1.0 caller rule covers every declared function, including one that
-      // `$defs.anyFunction` leaves out, as `fromJson` checks it in the other SDKs.
-      let declaredFunctions = buildCatalogFunctions(
-        rawSchema: rawSchema,
-        allowedNames: nil,
-        context: context
-      )
-      for function in declaredFunctions {
-        try function.api.validateCallerConstraints()
-      }
-    }
-    return Catalog(
-      id: catalogID,
-      protocolVersion: protocolVersion,
-      components: components,
-      functions: functions
-    )
-  }
-
-  private func loadCommonTypes(
-    protocolVersion: String,
-    catalogPath: String?
-  ) throws -> JSONValue? {
-    if let catalogPath,
-      let fromPath = try ConformanceTestHelper.commonTypesSchema(forCatalogPath: catalogPath)
-    {
-      return fromPath
-    }
-    return try ConformanceTestHelper.commonTypesSchema(forProtocolVersion: protocolVersion)
-  }
-
-  private func makeSchemaContext(
-    rawSchema: JSONValue,
-    commonTypes: JSONValue?
-  ) -> ([String: JSONValue], OrderedDictionary<String, JSONValue>) {
-    var remoteSchemas = A2UICommonSchema.allSchemas
-    var allDefs: OrderedDictionary<String, JSONValue> = [:]
-    if let commonTypes {
-      if let idStr = commonTypes["$id"]?.stringValue {
-        remoteSchemas[idStr] = commonTypes
-      }
-      remoteSchemas["common_types.json"] = commonTypes
-      remoteSchemas["https://a2ui.org/specification/v1_0/common_types.json"] = commonTypes
-      remoteSchemas["https://a2ui.org/specification/v0_9/common_types.json"] = commonTypes
-      remoteSchemas["https://a2ui.org/schemas/v0_9_1/common.json"] = commonTypes
-      for (k, v) in commonTypes["$defs"]?.objectValue ?? [:] {
-        allDefs[k] = v
-      }
-    }
-    for (k, v) in rawSchema["$defs"]?.objectValue ?? [:]
-    where k != "anyComponent" && k != "anyFunction" {
-      allDefs[k] = v
-    }
-    return (remoteSchemas, allDefs)
-  }
-
-  private func extractUnionAllowedNames(in unionDef: JSONValue?, prefix: String) -> Set<String>? {
-    guard let oneOf = unionDef?["oneOf"]?.arrayValue else { return nil }
-    let names = oneOf.compactMap { item -> String? in
-      guard let ref = item["$ref"]?.stringValue, ref.hasPrefix(prefix) else { return nil }
-      return String(ref.dropFirst(prefix.count))
-    }
-    return names.isEmpty ? nil : Set(names)
-  }
-
-  private func buildCatalogComponents(
-    rawSchema: JSONValue,
-    allowedNames: Set<String>?,
-    allDefinitions: OrderedDictionary<String, JSONValue>,
-    context: Context
-  ) -> [AnyComponentAPI] {
-    guard let compObj = rawSchema["components"]?.objectValue else { return [] }
-    return compObj.compactMap { name, val in
-      if let allowedNames, !allowedNames.contains(name) { return nil }
-      return makeSingleComponentAPI(
-        name: name,
-        schemaValue: val,
-        allDefinitions: allDefinitions,
-        context: context
-      )
-    }
-  }
-
-  private func makeSingleComponentAPI(
-    name: String,
-    schemaValue: JSONValue,
-    allDefinitions: OrderedDictionary<String, JSONValue>,
-    context: Context
-  ) -> AnyComponentAPI? {
-    var fullObj = schemaValue.objectValue ?? [:]
-    if !allDefinitions.isEmpty {
-      var defs = fullObj["$defs"]?.objectValue ?? [:]
-      for (k, v) in allDefinitions where defs[k] == nil {
-        defs[k] = v
-      }
-      fullObj["$defs"] = .object(defs)
-    }
-    guard let schema = try? Schema(rawSchema: .object(fullObj), context: context) else {
-      Issue.record("Failed to compile schema for component '\(name)'")
-      return nil
-    }
-    let parents = schemaValue["allowedParents"]?.arrayValue?.compactMap(\.stringValue)
-    let children = schemaValue["allowedChildren"]?.arrayValue?.compactMap(\.stringValue)
-    let meta = try? MetadataValidator.validate(
-      schemaValue["metadata"],
-      pathPrefix: "components.\(name).metadata"
-    )
-    return AnyComponentAPI(
-      name: name,
-      schema: schema,
-      allowedParents: parents,
-      allowedChildren: children,
-      metadata: meta
-    )
-  }
-
-  private func buildCatalogFunctions(
-    rawSchema: JSONValue,
-    allowedNames: Set<String>?,
-    context: Context
-  ) -> [any FunctionImplementation] {
-    guard let funcObj = rawSchema["functions"]?.objectValue else { return [] }
-    return funcObj.compactMap { name, val in
-      if let allowedNames, !allowedNames.contains(name) { return nil }
-      return makeSingleFunction(name: name, funcValue: val, context: context)
-    }
-  }
-
-  private func makeSingleFunction(
-    name: String,
-    funcValue: JSONValue,
-    context: Context
-  ) -> (any FunctionImplementation)? {
-    let argsSchemaJSON = extractFunctionArgsSchema(from: funcValue)
-    guard let schema = try? Schema(rawSchema: argsSchemaJSON, context: context) else {
-      Issue.record("Failed to compile schema for function '\(name)'")
-      return nil
-    }
-    let returnTypeString = funcValue["returnType"]?.stringValue ?? "any"
-    let returnType = FunctionReturnType(rawValue: returnTypeString) ?? .any
-    let allowedCallersString = funcValue["allowedCallers"]?.stringValue ?? "rendererOnly"
-    let callers = AllowedCallers(rawValue: allowedCallersString) ?? .rendererOnly
-    let requiresActivation = funcValue["requiresUserActivation"]?.boolValue ?? false
-    let api = FunctionAPI(
-      name: name,
-      returnType: returnType,
-      schema: schema,
-      allowedCallers: callers,
-      requiresUserActivation: requiresActivation
-    )
-    return ConformanceFunctionImplementation(api: api)
-  }
-
-  private func extractFunctionArgsSchema(from funcValue: JSONValue) -> JSONValue {
-    if let argsSchema = funcValue["properties"]?["args"], argsSchema.objectValue != nil {
-      return argsSchema
-    }
-    if let paramsObj = funcValue["parameters"]?.objectValue {
-      if paramsObj["type"]?.stringValue == "object" {
-        return .object(paramsObj)
-      }
-      return .object(["type": .string("object"), "properties": .object(paramsObj)])
-    }
-    return .object(["type": .string("object")])
-  }
-
   // MARK: - Assertions
 
   private func assertFromJSONExpectations(
-    _ loaded: LoadedCatalogInfo,
+    _ catalog: AnyCatalog,
     expect: [String: Any],
     caseName: String
   ) throws {
     if let expectedID = expect["catalogId"] as? String {
-      #expect(loaded.catalog.id == expectedID, "[\(caseName)] catalogId mismatch")
+      #expect(catalog.id == expectedID, "[\(caseName)] catalogId mismatch")
     }
     if let expectedVersion = expect["protocolVersion"] as? String {
       let normalizedExpected = expectedVersion == "v1.0" ? "1.0" : expectedVersion
       #expect(
-        loaded.resolvedProtocolVersion == normalizedExpected
-          || loaded.resolvedProtocolVersion == expectedVersion,
-        "[\(caseName)] protocolVersion mismatch"
+        catalog.protocolVersion == normalizedExpected || catalog.protocolVersion == expectedVersion,
+        "[\(caseName)] protocolVersion mismatch: got \(catalog.protocolVersion ?? "nil")"
       )
+    }
+    if expect["selfContained"] as? Bool == true {
+      assertSelfContained(catalog.validationSchema(), caseName: caseName, requireRefs: true)
+    }
+    if let expectedTheme = expect["theme"] as? [String: Any], !expectedTheme.isEmpty {
+      #expect(catalog.themeSchema != nil, "[\(caseName)] Expected non-nil themeSchema")
     }
     if expect["matchesBuiltinCatalog"] as? Bool == true {
-      let version = A2UIProtocolVersion(lenientRawValue: loaded.resolvedProtocolVersion) ?? .v10
-      let builtin = BasicCatalog.makeCatalog(version: version)
-      assertMatchesBuiltinCatalog(
-        loadedSchema: loaded.rawSchema,
-        builtin: builtin,
-        caseName: caseName
-      )
+      try assertMatchesBuiltinCatalog(loaded: catalog, caseName: caseName)
     }
     if let rawComponents = expect["components"] {
-      assertExpectedComponents(rawComponents, catalog: loaded.catalog, caseName: caseName)
+      assertExpectedComponents(rawComponents, catalog: catalog, caseName: caseName)
     }
     if let expCompMeta = expect["componentMetadata"] as? [String: Any] {
-      assertExpectedComponentMetadata(expCompMeta, catalog: loaded.catalog, caseName: caseName)
+      assertExpectedComponentMetadata(expCompMeta, catalog: catalog, caseName: caseName)
     }
     if let rawFunctions = expect["functions"] {
-      assertExpectedFunctions(rawFunctions, catalog: loaded.catalog, caseName: caseName)
+      assertExpectedFunctions(rawFunctions, catalog: catalog, caseName: caseName)
     }
-    try assertComponentValidationCases(loaded, expect: expect, caseName: caseName)
+    try assertComponentValidationCases(catalog, expect: expect, caseName: caseName)
   }
 
-  private func assertMatchesBuiltinCatalog(
-    loadedSchema: JSONValue,
-    builtin: AnyCatalog,
-    caseName: String
+  private func assertSelfContained(
+    _ document: JSONValue,
+    caseName: String,
+    requireRefs: Bool
   ) {
-    if let schemaComps = loadedSchema["components"]?.objectValue {
+    let refs = collectAllRefs(in: document)
+    if requireRefs {
+      #expect(!refs.isEmpty, "[\(caseName)] Expected validationSchema() to contain references")
+      for ref in refs {
+        #expect(ref.hasPrefix("#"), "[\(caseName)] Reference '\(ref)' leaves the document")
+      }
+    }
+    for ref in refs where ref.hasPrefix("#/") {
       #expect(
-        Set(builtin.components.keys) == Set(schemaComps.keys),
-        "[\(caseName)] Builtin catalog component names mismatch"
+        resolvesJSONPointer(ref, in: document),
+        "[\(caseName)] Dangling local reference '\(ref)'"
       )
     }
-    if let schemaFuncs = loadedSchema["functions"]?.objectValue {
-      let builtinFuncNames = Set(builtin.functions.keys.filter { !$0.hasPrefix("@") })
-      #expect(
-        builtinFuncNames == Set(schemaFuncs.keys),
-        "[\(caseName)] Builtin catalog function names mismatch"
-      )
+  }
+
+  private func collectAllRefs(in node: JSONValue) -> [String] {
+    switch node {
+    case .array(let items):
+      return items.flatMap(collectAllRefs(in:))
+    case .object(let obj):
+      var refs: [String] = []
+      if let ref = obj["$ref"]?.stringValue {
+        refs.append(ref)
+      }
+      for value in obj.values {
+        refs.append(contentsOf: collectAllRefs(in: value))
+      }
+      return refs
+    default:
+      return []
     }
+  }
+
+  private func resolvesJSONPointer(_ pointer: String, in document: JSONValue) -> Bool {
+    guard pointer.hasPrefix("#/") else { return false }
+    let segments = pointer.dropFirst(2).split(separator: "/", omittingEmptySubsequences: false)
+    var current = document
+    for rawSegment in segments {
+      let segment =
+        String(rawSegment)
+        .replacingOccurrences(of: "~1", with: "/")
+        .replacingOccurrences(of: "~0", with: "~")
+      guard let obj = current.objectValue, let next = obj[segment] else { return false }
+      current = next
+    }
+    return true
+  }
+
+  private func assertMatchesBuiltinCatalog(loaded: AnyCatalog, caseName: String) throws {
+    let version = try #require(
+      loaded.a2uiProtocolVersion,
+      "[\(caseName)] Unsupported builtin protocolVersion '\(loaded.protocolVersion ?? "nil")'"
+    )
+    let builtin = BasicCatalog.makeCatalog(version: version)
+    #expect(loaded.id == builtin.id, "[\(caseName)] Builtin catalog id mismatch")
+    #expect(
+      loaded.protocolVersion == builtin.protocolVersion,
+      "[\(caseName)] Builtin catalog protocolVersion mismatch"
+    )
+    #expect(
+      componentShapes(of: loaded) == componentShapes(of: builtin),
+      "[\(caseName)] Builtin catalog component shapes mismatch"
+    )
+    #expect(
+      functionSignatures(of: loaded) == functionSignatures(of: builtin),
+      "[\(caseName)] Builtin catalog function signatures mismatch"
+    )
+  }
+
+  private func componentShapes(of catalog: AnyCatalog) -> [String: [String: [String]]] {
+    let envelope: Set<String> = ["id", "component"]
+    let components = catalog.validationSchema()["components"]?.objectValue ?? [:]
+    var shapes: [String: [String: [String]]] = [:]
+    for (name, schema) in components {
+      let propKeys =
+        (schema["properties"]?.objectValue?.keys.filter { !envelope.contains($0) } ?? []).sorted()
+      let reqKeys =
+        (schema["required"]?.arrayValue?.compactMap(\.stringValue).filter {
+          !envelope.contains($0)
+        } ?? []).sorted()
+      shapes[name] = ["properties": propKeys, "required": reqKeys]
+    }
+    return shapes
+  }
+
+  private func functionSignatures(of catalog: AnyCatalog) -> [String: [String: String]] {
+    var signatures: [String: [String: String]] = [:]
+    for (name, fn) in catalog.functions where name != "@index" {
+      signatures[name] = [
+        "returnType": fn.api.returnType.rawValue,
+        "allowedCallers": fn.api.allowedCallers.rawValue,
+        "requiresUserActivation": String(fn.api.requiresUserActivation),
+      ]
+    }
+    return signatures
   }
 
   private func assertExpectedComponents(
@@ -639,20 +442,21 @@ struct CatalogConformanceTests {
   ) {
     if let expParents = spec["allowedParents"] as? [String] {
       #expect(
-        comp.allowedParents == expParents, "[\(caseName)] \(comp.name) allowedParents mismatch")
+        comp.allowedParents == expParents,
+        "[\(caseName)] \(comp.name) allowedParents mismatch"
+      )
     }
     if let expChildren = spec["allowedChildren"] as? [String] {
       #expect(
-        comp.allowedChildren == expChildren, "[\(caseName)] \(comp.name) allowedChildren mismatch")
+        comp.allowedChildren == expChildren,
+        "[\(caseName)] \(comp.name) allowedChildren mismatch"
+      )
     }
     if let expDesc = spec["description"] as? String {
       let actualDesc =
         comp.schema.jsonValue["description"]?.stringValue
         ?? comp.metadata?["description"]?.stringValue
-      #expect(
-        actualDesc == expDesc,
-        "[\(caseName)] \(comp.name) description mismatch"
-      )
+      #expect(actualDesc == expDesc, "[\(caseName)] \(comp.name) description mismatch")
     }
   }
 
@@ -731,25 +535,25 @@ struct CatalogConformanceTests {
   }
 
   private func assertComponentValidationCases(
-    _ loaded: LoadedCatalogInfo,
+    _ catalog: AnyCatalog,
     expect: [String: Any],
     caseName: String
   ) throws {
-    let version = A2UIProtocolVersion(lenientRawValue: loaded.resolvedProtocolVersion) ?? .v10
+    let version = catalog.a2uiProtocolVersion ?? .v10
     let config = ValidationConfig(allowUnknownElements: false, protocolVersion: version)
-    let validator = PayloadValidator(catalog: loaded.catalog, config: config)
+    let validator = PayloadValidator(catalog: catalog, config: config)
 
     if let validComps = expect["validComponents"] as? [[String: Any]] {
       for comp in validComps {
-        let jsonComp = ConformanceTestHelper.toJSONValue(comp)
-        try validator.validateComponent(jsonComp)
+        try validator.validateComponent(ConformanceTestHelper.toJSONValue(comp))
       }
     }
     if let invalidComps = expect["invalidComponents"] as? [[String: Any]] {
       for comp in invalidComps {
         let jsonComp = ConformanceTestHelper.toJSONValue(comp)
         #expect(
-          throws: (any Error).self, "[\(caseName)] Expected component \(comp) to fail validation"
+          throws: (any Error).self,
+          "[\(caseName)] Expected component \(comp) to fail validation"
         ) {
           try validator.validateComponent(jsonComp)
         }

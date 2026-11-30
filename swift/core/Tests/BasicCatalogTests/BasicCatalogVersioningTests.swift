@@ -70,4 +70,27 @@ struct BasicCatalogVersioningTests {
     #expect(V10BasicCatalogComponents.button.schema.validate(validButtonWithDecimalWeight).isValid)
     #expect(!V10BasicCatalogComponents.text.schema.validate(invalidTextWithStringWeight).isValid)
   }
+
+  @Test func basicCatalogSerializationAndValidationSchema() throws {
+    let v09 = BasicCatalog.makeCatalog(version: .v09)
+    let v09JSON = v09.toJSON()
+    #expect(v09JSON["components"]?["List"]?["allOf"] != nil)
+    #expect(v09JSON["protocolVersion"] == nil)
+    let v09Schema = v09.validationSchema()
+    #expect(v09Schema["components"]?["List"]?["properties"]?["listStyle"] != nil)
+    #expect(v09Schema["$defs"]?["DynamicString"] != nil)
+
+    let v091 = BasicCatalog.makeCatalog(version: .v091)
+    #expect(v091.toJSON()["catalogId"]?.stringValue == V09BasicCatalog.v091CatalogURI)
+    #expect(v091.validationSchema()["components"]?["List"]?["properties"]?["listStyle"] == nil)
+
+    let v10 = BasicCatalog.makeCatalog(version: .v10)
+    let v10JSON = v10.toJSON()
+    #expect(v10JSON["protocolVersion"]?.stringValue == "1.0")
+    #expect(v10JSON["instructions"]?.stringValue != nil)
+    let v10Schema = v10.validationSchema()
+    #expect(v10Schema["protocolVersion"]?.stringValue == "1.0")
+    #expect(v10Schema["functions"]?["@index"] == nil)
+    #expect(v10Schema["$defs"]?["Weight"] != nil)
+  }
 }

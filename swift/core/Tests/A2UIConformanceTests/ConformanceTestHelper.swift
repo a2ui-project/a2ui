@@ -1588,6 +1588,88 @@ extension ConformanceTestHelper {
       )
     }
   }
+
+  /// Returns JSON Pointer paths and mismatch descriptions comparing `actual` to `expected`,
+  /// ignoring dictionary key order, `"enum"` / `"required"` array element order, and numeric
+  /// representation differences between integer and floating-point JSON values.
+  public static func jsonDifferences(
+    _ actual: JSONValue,
+    expected: JSONValue,
+    path: String = "",
+    key: String? = nil
+  ) -> [String] {
+    switch (actual, expected) {
+    case (.object(let actualObj), .object(let expectedObj)):
+      var diffs: [String] = []
+      var seen: Set<String> = []
+      let allKeys = Array(actualObj.keys) + expectedObj.keys.filter { seen.insert($0).inserted }
+      seen.removeAll()
+      for childKey in allKeys where seen.insert(childKey).inserted {
+        let childPath = "\(path)/\(childKey)"
+        guard let actualChild = actualObj[childKey] else {
+          if let expectedChild = expectedObj[childKey] {
+            diffs.append("\(childPath): missing, expected \(canonicalJSONString(expectedChild))")
+          }
+          continue
+        }
+        guard let expectedChild = expectedObj[childKey] else {
+          diffs.append("\(childPath): unexpected \(canonicalJSONString(actualChild))")
+          continue
+        }
+        diffs.append(
+          contentsOf: jsonDifferences(
+            actualChild,
+            expected: expectedChild,
+            path: childPath,
+            key: childKey
+          )
+        )
+      }
+      return diffs
+
+    case (.array(let actualArr), .array(let expectedArr))
+    where actualArr.count == expectedArr.count && (key == "enum" || key == "required"):
+      let left = actualArr.map(canonicalJSONString).sorted()
+      let right = expectedArr.map(canonicalJSONString).sorted()
+      if left == right { return [] }
+      return ["\(path): \(canonicalJSONString(actual)) != \(canonicalJSONString(expected))"]
+
+    case (.array(let actualArr), .array(let expectedArr))
+    where actualArr.count == expectedArr.count:
+      var diffs: [String] = []
+      for idx in actualArr.indices {
+        diffs.append(
+          contentsOf: jsonDifferences(
+            actualArr[idx],
+            expected: expectedArr[idx],
+            path: "\(path)/\(idx)"
+          )
+        )
+      }
+      return diffs
+
+    case (.integer(let lhs), .number(let rhs)):
+      return Double(lhs) == rhs ? [] : ["\(path): \(lhs) != \(rhs)"]
+
+    case (.number(let lhs), .integer(let rhs)):
+      return lhs == Double(rhs) ? [] : ["\(path): \(lhs) != \(rhs)"]
+
+    default:
+      if actual == expected { return [] }
+      return ["\(path): \(canonicalJSONString(actual)) != \(canonicalJSONString(expected))"]
+    }
+  }
+
+  private static func canonicalJSONString(_ value: JSONValue) -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    guard let data = try? encoder.encode(value),
+      let str = String(data: data, encoding: .utf8)
+    else {
+      return String(describing: value)
+    }
+    return str
+  }
 }
 
 private final class ValidateErrorCaptureBox: @unchecked Sendable {

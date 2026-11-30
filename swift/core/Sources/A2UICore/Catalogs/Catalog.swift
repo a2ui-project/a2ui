@@ -13,6 +13,8 @@
 // limitations under the License.
 
 import JSONSchema
+import OrderedCollections
+import OrderedJSON
 
 /// A protocol representing a catalog containing component schemas, functions, and an
 /// optional theme schema.
@@ -71,6 +73,26 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
   /// alongside its components and functions.
   public var instructions: String?
 
+  /// Optional JSON Schema dialect URI (`"$schema"`).
+  public var schemaDialect: String?
+
+  /// Optional JSON Schema canonical document identifier (`"$id"`).
+  public var schemaID: String?
+
+  /// Optional human-readable catalog title.
+  public var title: String?
+
+  /// Optional human-readable catalog description.
+  public var description: String?
+
+  package var declaredProtocolVersion: String?
+  package var definitions: OrderedDictionary<String, JSONValue>
+  package var authoredFunctionAPIs: [String: FunctionAPI]
+  package var authoredThemeSchema: JSONValue?
+  package var otherFields: OrderedDictionary<String, JSONValue>
+  package var documentLayout: CatalogDocumentLayout
+  package var hasExplicitIndexFunction: Bool
+
   /// Creates a catalog from arrays of components and functions.
   ///
   /// - Parameters:
@@ -88,9 +110,60 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
     themeSchema: Schema? = nil,
     instructions: String? = nil
   ) {
+    self.init(
+      id: id,
+      protocolVersion: protocolVersion,
+      declaredProtocolVersion: protocolVersion,
+      components: components,
+      functions: functions,
+      themeSchema: themeSchema,
+      authoredThemeSchema: nil,
+      instructions: instructions,
+      schemaDialect: nil,
+      schemaID: nil,
+      title: nil,
+      description: nil,
+      definitions: [:],
+      authoredFunctionAPIs: [:],
+      otherFields: [:],
+      documentLayout: CatalogDocumentLayout(),
+      hasExplicitIndexFunction: functions.contains { $0.api.name == "@index" }
+    )
+  }
+
+  package init(
+    id: String,
+    protocolVersion: String?,
+    declaredProtocolVersion: String?,
+    components: [Component],
+    functions: [any FunctionImplementation],
+    themeSchema: Schema?,
+    authoredThemeSchema: JSONValue?,
+    instructions: String?,
+    schemaDialect: String?,
+    schemaID: String?,
+    title: String?,
+    description: String?,
+    definitions: OrderedDictionary<String, JSONValue>,
+    authoredFunctionAPIs: [String: FunctionAPI] = [:],
+    otherFields: OrderedDictionary<String, JSONValue>,
+    documentLayout: CatalogDocumentLayout,
+    hasExplicitIndexFunction: Bool
+  ) {
     self.id = id
     self.protocolVersion = protocolVersion
+    self.declaredProtocolVersion = declaredProtocolVersion
     self.instructions = instructions
+    self.schemaDialect = schemaDialect
+    self.schemaID = schemaID
+    self.title = title
+    self.description = description
+    self.definitions = definitions
+    self.authoredFunctionAPIs = authoredFunctionAPIs
+    self.authoredThemeSchema = authoredThemeSchema
+    self.otherFields = otherFields
+    self.documentLayout = documentLayout
+    self.hasExplicitIndexFunction = hasExplicitIndexFunction
     self.components = Dictionary(
       components.map { ($0.name, $0) },
       uniquingKeysWith: { _, last in last }
@@ -117,23 +190,45 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
     }
   }
 
+  /// Serializes this catalog to its unbundled catalog definition JSON document.
+  public func toJSON() -> JSONValue {
+    CatalogJSONSerializer.serialize(self)
+  }
+
+  /// Emits this catalog as a single self-contained, bundled JSON Schema.
+  public func validationSchema() -> JSONValue {
+    CatalogValidationSchemaBuilder.build(self)
+  }
+
   /// Erases this catalog's components to their name and schema.
   public func eraseToAnyCatalog() -> Catalog<AnyComponentAPI> {
     Catalog<AnyComponentAPI>(
       id: id,
       protocolVersion: protocolVersion,
+      declaredProtocolVersion: declaredProtocolVersion,
       components: components.values.map {
         AnyComponentAPI(
           name: $0.name,
           schema: $0.schema,
           allowedParents: $0.allowedParents,
           allowedChildren: $0.allowedChildren,
-          metadata: $0.metadata
+          metadata: $0.metadata,
+          authoredSchema: ($0 as? AnyComponentAPI)?.authoredSchema
         )
       },
       functions: Array(functions.values),
       themeSchema: themeSchema,
-      instructions: instructions
+      authoredThemeSchema: authoredThemeSchema,
+      instructions: instructions,
+      schemaDialect: schemaDialect,
+      schemaID: schemaID,
+      title: title,
+      description: description,
+      definitions: definitions,
+      authoredFunctionAPIs: authoredFunctionAPIs,
+      otherFields: otherFields,
+      documentLayout: documentLayout,
+      hasExplicitIndexFunction: hasExplicitIndexFunction
     )
   }
 
@@ -196,14 +291,144 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
         }
       }
     }
+    let nextComponents = derivedComponents ?? Array(self.components.values)
+    let fallbackFunctions = Array(
+      self.functions.filter { key, _ in
+        key != "@index" || hasExplicitIndexFunction
+      }.values
+    )
+    let nextFunctions = derivedFunctions ?? fallbackFunctions
+    let nextDefs = prunedDefinitions(
+      nextComponents: nextComponents,
+      nextFunctions: nextFunctions,
+      componentsChanged: components != nil,
+      functionsChanged: functions != nil
+    )
+    let nextAuthoredFunctionAPIs: [String: FunctionAPI]
+    if let functions {
+      var updated: [String: FunctionAPI] = [:]
+      for entry in functions {
+        if case .keep(let name) = entry, let authored = authoredFunctionAPIs[name] {
+          updated[name] = authored
+        }
+      }
+      nextAuthoredFunctionAPIs = updated
+    } else {
+      nextAuthoredFunctionAPIs = authoredFunctionAPIs
+    }
+    let nextLayout = CatalogDocumentLayout(
+      writesCatalogID: documentLayout.writesCatalogID,
+      writesComponents: documentLayout.writesComponents,
+      writesFunctions: documentLayout.writesFunctions,
+      listsFunctions: isAtLeastV10 ? false : documentLayout.listsFunctions,
+      writesDefs: documentLayout.writesDefs,
+      themeInDefs: documentLayout.themeInDefs,
+      writesComponentUnion: components != nil
+        ? (documentLayout.writesComponentUnion || definitions["anyComponent"] != nil)
+        : documentLayout.writesComponentUnion,
+      writesFunctionUnion: functions != nil
+        ? (definitions["anyFunction"] != nil ? true : documentLayout.writesFunctionUnion)
+        : documentLayout.writesFunctionUnion,
+      componentUnionDiscriminator: documentLayout.componentUnionDiscriminator,
+      functionUnionDiscriminator: documentLayout.functionUnionDiscriminator,
+      componentOrder: components != nil
+        ? nextComponents.map(\.name)
+        : documentLayout.componentOrder,
+      functionOrder: functions != nil
+        ? nextFunctions.map(\.api.name)
+        : documentLayout.functionOrder
+    )
     return Catalog(
       id: id,
       protocolVersion: protocolVersion,
-      components: derivedComponents ?? Array(self.components.values),
-      functions: derivedFunctions ?? Array(self.functions.values),
+      declaredProtocolVersion: declaredProtocolVersion,
+      components: nextComponents,
+      functions: nextFunctions,
       themeSchema: themeSchema,
-      instructions: instructions
+      authoredThemeSchema: authoredThemeSchema,
+      instructions: instructions,
+      schemaDialect: schemaDialect,
+      schemaID: nil,
+      title: nil,
+      description: nil,
+      definitions: nextDefs,
+      authoredFunctionAPIs: nextAuthoredFunctionAPIs,
+      otherFields: otherFields,
+      documentLayout: nextLayout,
+      hasExplicitIndexFunction: nextFunctions.contains { $0.api.name == "@index" }
     )
+  }
+
+  private func prunedDefinitions(
+    nextComponents: [Component],
+    nextFunctions: [any FunctionImplementation],
+    componentsChanged: Bool,
+    functionsChanged: Bool
+  ) -> OrderedDictionary<String, JSONValue> {
+    guard !definitions.isEmpty else { return definitions }
+    let before = referencedDefNames(
+      components: Array(self.components.values),
+      functions: Array(self.functions.values)
+    )
+    let after = referencedDefNames(
+      components: nextComponents,
+      functions: nextFunctions
+    )
+    var pruned: OrderedDictionary<String, JSONValue> = [:]
+    for (key, value) in definitions {
+      if componentsChanged && key == "anyComponent" { continue }
+      if functionsChanged && key == "anyFunction" { continue }
+      if !before.contains(key) || after.contains(key) {
+        pruned[key] = value
+      }
+    }
+    return pruned
+  }
+
+  private func referencedDefNames(
+    components: [Component],
+    functions: [any FunctionImplementation]
+  ) -> Set<String> {
+    var roots: [JSONValue] = []
+    for comp in components {
+      roots.append((comp as? AnyComponentAPI)?.authoredSchema ?? comp.schema.jsonValue)
+    }
+    for fn in functions {
+      roots.append(fn.api.authoredDefinition ?? fn.api.schema.jsonValue)
+    }
+    if let theme = authoredThemeSchema ?? themeSchema?.jsonValue {
+      roots.append(theme)
+    }
+
+    var referenced: Set<String> = []
+    var pending = roots
+    while let node = pending.popLast() {
+      switch node {
+      case .array(let items):
+        pending.append(contentsOf: items)
+      case .object(let obj):
+        if let ref = (obj["$ref"] ?? obj["catalogDefRef"])?.stringValue {
+          let fragment: String?
+          if ref.hasPrefix("#/") {
+            fragment = ref
+          } else if let base = schemaID, ref.hasPrefix("\(base)#/") {
+            fragment = String(ref.dropFirst(base.count))
+          } else {
+            fragment = nil
+          }
+          if let fragment, let name = CatalogJSONPointer.defName(from: fragment),
+            referenced.insert(name).inserted,
+            let target = definitions[name]
+          {
+            pending.append(target)
+          }
+        }
+        pending.append(contentsOf: obj.values)
+      default:
+        break
+      }
+    }
+    return referenced
   }
 
   /// Creates a catalog with an `A2UIProtocolVersion` enum.
@@ -238,13 +463,52 @@ extension CatalogProtocol {
 
   /// Whether this catalog conforms to A2UI Protocol v1.0 or later.
   public var isAtLeastV10: Bool {
-    if let a2uiProtocolVersion {
-      return a2uiProtocolVersion >= .v10
-    }
-    guard let protocolVersion else { return false }
-    let cleanVersion =
-      protocolVersion.hasPrefix("v") ? String(protocolVersion.dropFirst()) : protocolVersion
-    return cleanVersion.compare("1.0", options: .numeric) != .orderedAscending
+    CatalogJSONParser.isAtLeastV10(protocolVersion)
+  }
+}
+
+extension Catalog where Component == AnyComponentAPI {
+  /// Parses a catalog definition JSON document into an ``AnyCatalog``.
+  ///
+  /// - Parameters:
+  ///   - json: The catalog definition JSON document.
+  ///   - id: Optional catalog ID overriding `"catalogId"` in the document.
+  ///   - protocolVersion: Optional protocol version fallback or override string.
+  ///   - functions: Live function implementations to bind by name onto matching declarations.
+  ///   - themeSchema: Optional compiled theme schema override.
+  /// - Throws: ``A2UICatalogError`` or ``A2UIValidationError`` when validation fails.
+  public static func fromJSON(
+    _ json: JSONValue,
+    id: String? = nil,
+    protocolVersion: String? = nil,
+    functions: [any FunctionImplementation] = [],
+    themeSchema: Schema? = nil
+  ) throws -> AnyCatalog {
+    try CatalogJSONParser.parse(
+      json,
+      id: id,
+      protocolVersion: protocolVersion,
+      functions: functions,
+      themeSchema: themeSchema
+    )
+  }
+
+  /// Parses a catalog definition JSON document into an ``AnyCatalog`` for an
+  /// ``A2UIProtocolVersion``.
+  public static func fromJSON(
+    _ json: JSONValue,
+    id: String? = nil,
+    protocolVersion: A2UIProtocolVersion,
+    functions: [any FunctionImplementation] = [],
+    themeSchema: Schema? = nil
+  ) throws -> AnyCatalog {
+    try CatalogJSONParser.parse(
+      json,
+      id: id,
+      protocolVersion: protocolVersion.rawValue,
+      functions: functions,
+      themeSchema: themeSchema
+    )
   }
 }
 

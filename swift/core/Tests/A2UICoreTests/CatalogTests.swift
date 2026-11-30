@@ -341,4 +341,74 @@ struct CatalogTests {
       try source.derive(id: "derived", functions: ["capitalize"])
     }
   }
+
+  @Test func fromJSONAndToJSONPreserveProgrammaticAndLiveFunctions() throws {
+    let impl = ConcatFunction()
+    let rawCatalog: JSONValue = .object([
+      "$schema": .string("https://json-schema.org/draft/2020-12/schema"),
+      "$id": .string("https://example.com/custom.json"),
+      "protocolVersion": .string("1.0"),
+      "title": .string("Custom Catalog"),
+      "description": .string("Custom description"),
+      "catalogId": .string("https://example.com/custom"),
+      "instructions": .string("Follow rules."),
+      "components": .object([
+        "Badge": .object([
+          "type": .string("object"),
+          "properties": .object([
+            "component": .object(["const": .string("Badge")]),
+            "text": .object(["$ref": .string("common_types.json#/$defs/DynamicString")]),
+          ]),
+          "required": .array([.string("component"), .string("text")]),
+        ])
+      ]),
+      "functions": .object([
+        "concat": .object([
+          "type": .string("object"),
+          "description": .string("Concatenates strings."),
+          "returnType": .string("string"),
+          "properties": .object([
+            "@call": .object(["const": .string("concat")]),
+            "args": .object([
+              "type": .string("object"),
+              "properties": .object([
+                "values": .object(["type": .string("array")])
+              ]),
+              "required": .array([.string("values")]),
+            ]),
+          ]),
+          "required": .array([.string("@call"), .string("args")]),
+        ])
+      ]),
+      "$defs": .object([
+        "anyComponent": .object([
+          "oneOf": .array([.object(["$ref": .string("#/components/Badge")])]),
+          "discriminator": .object(["propertyName": .string("component")]),
+        ]),
+        "anyFunction": .object([
+          "oneOf": .array([.object(["$ref": .string("#/functions/concat")])])
+        ]),
+      ]),
+    ])
+
+    let loaded = try Catalog.fromJSON(rawCatalog, functions: [impl])
+    #expect(loaded.schemaID == "https://example.com/custom.json")
+    #expect(loaded.title == "Custom Catalog")
+    #expect(loaded.description == "Custom description")
+    #expect(loaded.functions["concat"]?.hasLocalImplementation == true)
+    #expect(loaded.toJSON() == rawCatalog)
+
+    let derived = try loaded.derive(id: "https://example.com/derived")
+    let derivedJSON = derived.toJSON()
+    #expect(derivedJSON["catalogId"]?.stringValue == "https://example.com/derived")
+    #expect(derivedJSON["$id"] == nil)
+    #expect(derivedJSON["title"] == nil)
+    #expect(derivedJSON["description"] == nil)
+    #expect(derivedJSON["instructions"] == nil)
+
+    let validation = loaded.validationSchema()
+    #expect(validation["components"]?["Badge"]?["properties"]?["id"] != nil)
+    #expect(validation["$defs"]?["DynamicString"] != nil)
+    #expect(validation["$id"] == nil)
+  }
 }
