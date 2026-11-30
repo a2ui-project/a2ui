@@ -16,6 +16,15 @@
 
 # [a2ui_flutter](https://pub.dev/packages/a2ui_flutter) Changelog
 
+## Unreleased
+
+- `DateTimeInput` shows a value that is neither a date nor a time, such as the
+  number `42`, as written, as it does other text it can't read, instead of
+  reading it as hour 42 and showing a date in January 1970. A time input
+  ignores a `min` or `max` like that
+  ([#4465](https://github.com/a2ui-project/a2ui/issues/4465),
+  [#4466](https://github.com/a2ui-project/a2ui/pull/4466)).
+
 ## 0.5.0
 
 - **Breaking:** Requires `a2ui_core` `^0.9.0`, whose types this library
