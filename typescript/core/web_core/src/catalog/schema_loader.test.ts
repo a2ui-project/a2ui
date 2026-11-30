@@ -2130,5 +2130,45 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({typedOneOf: {x: 1}}).success, true);
       assert.strictEqual(schema.safeParse({typedAllOf: {id: '123'}}).success, true);
     });
+
+    it('enforces required keys on property-less objects and when required keys are omitted from properties', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          typedReqOnly: {
+            type: 'object',
+            required: ['id'],
+          },
+          address: {
+            type: 'object',
+            properties: {
+              country: {type: 'string'},
+              state: {type: 'string'},
+              zip: {type: 'string'},
+            },
+            if: {
+              properties: {country: {const: 'US'}},
+              required: ['country'],
+            },
+            then: {
+              properties: {
+                zip: {pattern: '^[0-9]{5}$'},
+              },
+              required: ['zip', 'state'],
+            },
+          },
+        },
+      });
+
+      assert.strictEqual(schema.safeParse({typedReqOnly: {}}).success, false);
+      assert.strictEqual(schema.safeParse({typedReqOnly: {id: 'abc'}}).success, true);
+
+      // `then` narrows `zip` while requiring `state` (which is omitted from `then.properties`)
+      assert.strictEqual(schema.safeParse({address: {country: 'US', zip: '78641'}}).success, false);
+      assert.strictEqual(
+        schema.safeParse({address: {country: 'US', state: 'TX', zip: '78641'}}).success,
+        true,
+      );
+    });
   });
 });

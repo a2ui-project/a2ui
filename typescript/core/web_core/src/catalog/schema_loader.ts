@@ -755,6 +755,24 @@ function convertAllOfPropertyToZod(
 }
 
 /**
+ * Enforces that a plain object instance contains every key listed in `requiredKeys`.
+ */
+function applyRequiredKeysConstraint(
+  baseSchema: z.ZodTypeAny,
+  requiredKeys: ReadonlyArray<string>,
+): z.ZodTypeAny {
+  if (requiredKeys.length === 0) {
+    return baseSchema;
+  }
+  return baseSchema.refine(
+    (val: unknown) =>
+      isPlainObject(val) &&
+      requiredKeys.every(key => Object.prototype.hasOwnProperty.call(val, key)),
+    {message: `Object is missing required properties: ${requiredKeys.join(', ')}`},
+  );
+}
+
+/**
  * Converts an object-typed JSON Schema definition into a Zod schema.
  *
  * Builds a structured `z.object(...)` closed via `closeObjectSchema` whenever
@@ -771,22 +789,17 @@ function convertObjectSchemaToZod(
   const props = propSchema.properties;
   const hasPatterns =
     typeof propSchema.patternProperties === 'object' && propSchema.patternProperties !== null;
+  const requiredKeys = Array.isArray(propSchema.required)
+    ? propSchema.required.filter((r): r is string => typeof r === 'string')
+    : [];
   if ((typeof props === 'object' && props !== null) || hasPatterns) {
-    const required = Array.isArray(propSchema.required)
-      ? new Set(propSchema.required.filter((r): r is string => typeof r === 'string'))
-      : new Set<string>();
+    const propsObj = (props ?? {}) as Record<string, unknown>;
+    const required = new Set(requiredKeys);
     const baseObj = z.object(
-      convertPropertiesToShape(
-        (props ?? {}) as Record<string, unknown>,
-        required,
-        false,
-        rootDoc,
-        visitedPointers,
-        defCache,
-      ),
+      convertPropertiesToShape(propsObj, required, false, rootDoc, visitedPointers, defCache),
     );
     const forbidExtra = propSchema.additionalProperties === false;
-    return closeObjectSchema(
+    const closed = closeObjectSchema(
       baseObj,
       [propSchema],
       forbidExtra,
@@ -794,20 +807,11 @@ function convertObjectSchemaToZod(
       visitedPointers,
       defCache,
     );
+    const omittedRequired = requiredKeys.filter(key => !Object.hasOwn(propsObj, key));
+    return applyRequiredKeysConstraint(closed, omittedRequired);
   }
 
-  let base: z.ZodTypeAny = z.record(z.unknown());
-  const requiredKeys = Array.isArray(propSchema.required)
-    ? propSchema.required.filter((r): r is string => typeof r === 'string')
-    : [];
-  if (requiredKeys.length > 0) {
-    base = base.refine(
-      (val: unknown) =>
-        isPlainObject(val) &&
-        requiredKeys.every(key => Object.prototype.hasOwnProperty.call(val, key)),
-      {message: `Object is missing required properties: ${requiredKeys.join(', ')}`},
-    );
-  }
+  let base: z.ZodTypeAny = applyRequiredKeysConstraint(z.record(z.unknown()), requiredKeys);
   if (propSchema.additionalProperties === false) {
     base = base.refine((val: unknown) => isPlainObject(val) && Object.keys(val).length === 0, {
       message: 'Additional properties are not allowed',
@@ -938,15 +942,7 @@ function convertTypelessSchemaToZod(
         const requiredKeys = Array.isArray(propSchema.required)
           ? propSchema.required.filter((r): r is string => typeof r === 'string')
           : [];
-        let base: z.ZodTypeAny = z.record(z.unknown());
-        if (requiredKeys.length > 0) {
-          base = base.refine(
-            (val: unknown) =>
-              isPlainObject(val) &&
-              requiredKeys.every(key => Object.prototype.hasOwnProperty.call(val, key)),
-            {message: `Object is missing required properties: ${requiredKeys.join(', ')}`},
-          );
-        }
+        let base: z.ZodTypeAny = applyRequiredKeysConstraint(z.record(z.unknown()), requiredKeys);
         if (propSchema.additionalProperties === false) {
           base = base.refine(
             (val: unknown) => isPlainObject(val) && Object.keys(val).length === 0,
