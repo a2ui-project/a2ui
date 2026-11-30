@@ -1775,13 +1775,21 @@ describe('Catalog.fromJson & schema_loader', () => {
         isShorthandParameterMap({patternProperties: {'^x_': {type: 'string'}}}),
         false,
       );
+      assert.strictEqual(isShorthandParameterMap({const: {a: 1}}), false);
+      assert.strictEqual(isShorthandParameterMap({uniqueItems: true}), false);
+      assert.strictEqual(isShorthandParameterMap({readOnly: true}), false);
+      assert.strictEqual(isShorthandParameterMap({writeOnly: true}), false);
+      assert.strictEqual(isShorthandParameterMap({deprecated: true}), false);
+      assert.strictEqual(isShorthandParameterMap({default: false}), false);
 
-      // Valid shorthand parameter maps whose parameter names happen to match primitive JSON Schema keywords
+      // Valid shorthand parameter maps whose parameter names happen to match primitive or
+      // boolean-flag JSON Schema keywords when mapped to object subschemas
       assert.strictEqual(
         isShorthandParameterMap({
           title: {type: 'string'},
           format: {type: 'string'},
           pattern: {type: 'string'},
+          deprecated: {type: 'boolean'},
         }),
         true,
       );

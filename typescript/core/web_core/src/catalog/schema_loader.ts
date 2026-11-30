@@ -1782,6 +1782,7 @@ function convertComponentJsonSchemaToZod(
 // Typeless JSON Schema keywords whose values are objects or booleans (not arrays or primitives)
 // and could otherwise be mistaken for a shorthand `{ paramName: subSchema }` map.
 const SCHEMA_OBJECT_OR_BOOL_KEYWORDS = new Set([
+  'const',
   'properties',
   'patternProperties',
   'additionalProperties',
@@ -1800,6 +1801,16 @@ const SCHEMA_OBJECT_OR_BOOL_KEYWORDS = new Set([
   'contains',
   'contentSchema',
   'definitions',
+]);
+
+// JSON Schema keywords that take boolean values directly (not boolean subschemas), so a
+// boolean value under one of these keys indicates a keyword fragment rather than a parameter.
+const BOOLEAN_ONLY_SCHEMA_KEYWORDS = new Set([
+  'uniqueItems',
+  'readOnly',
+  'writeOnly',
+  'deprecated',
+  'default',
 ]);
 
 /**
@@ -1821,7 +1832,8 @@ export function isShorthandParameterMap(schema: unknown): boolean {
         !SCHEMA_OBJECT_OR_BOOL_KEYWORDS.has(key) &&
         v !== null &&
         !Array.isArray(v) &&
-        (typeof v === 'object' || typeof v === 'boolean'),
+        (typeof v === 'object' ||
+          (typeof v === 'boolean' && !BOOLEAN_ONLY_SCHEMA_KEYWORDS.has(key))),
     )
   );
 }
