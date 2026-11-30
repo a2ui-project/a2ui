@@ -2153,6 +2153,55 @@ public final class NodeResolver: Sendable {
 
   // MARK: - Action Resolution
 
+  /// Dispatches an A2UI action payload (event or local function call) on the surface.
+  package func dispatchAction(
+    _ payload: JSONValue,
+    sourceComponentID: String,
+    scope: String = "/",
+    index: Int? = nil,
+    metadata: [String: JSONValue]? = nil,
+    userActivation: Bool = true
+  ) throws {
+    let rawBaseMetadata = payload["event"]?["metadata"] ?? payload["metadata"]
+    let validatedBase = try MetadataValidator.validate(
+      rawBaseMetadata,
+      pathPrefix: "action.metadata"
+    )
+    let validatedOverride = try MetadataValidator.validate(
+      metadata,
+      pathPrefix: "action.metadata"
+    )
+    _ = try MetadataValidator.mergeActionMetadata(
+      base: validatedBase,
+      override: validatedOverride
+    )
+    guard
+      let resolved = resolveAction(
+        payload,
+        checks: [],
+        basePath: scope,
+        index: index,
+        componentID: sourceComponentID,
+        data: dataModel.data
+      )
+    else {
+      let version = effectiveProtocolVersion ?? .v10
+      actionHandler?.handle(
+        error: .generic(
+          GenericError(
+            code: "INVALID_ACTION",
+            surfaceID: surfaceID,
+            message: "Action payload is invalid or missing a valid event 'name'.",
+            version: version
+          )
+        ),
+        from: surfaceID
+      )
+      return
+    }
+    try resolved.withUserActivation(userActivation)(metadata: metadata)
+  }
+
   private func resolveAction(
     _ value: JSONValue,
     checks: [ResolvedCheck] = [],
@@ -2163,7 +2212,8 @@ public final class NodeResolver: Sendable {
   ) -> ResolvedAction? {
     guard let dict = value.dictionaryValue else { return nil }
     if let eventObj = extractEventActionObject(dict),
-      let name = eventObj["name"]?.stringValue
+      let name = eventObj["name"]?.stringValue,
+      !name.isEmpty
     {
       return makeEventResolvedAction(
         name: name,
@@ -2427,7 +2477,8 @@ public final class NodeResolver: Sendable {
       }
       switch resolveActionValue(value, in: context, actionCache: actionCache) {
       case .resolved(let resolved):
-        resolvedContext[key] = resolved
+        let outKey = atLeastV10 ? DataContext.unescapeObjectKey(key) : key
+        resolvedContext[outKey] = resolved
       case .pending(let calls):
         resumeAction(after: calls, in: actionCache, resume)
         return

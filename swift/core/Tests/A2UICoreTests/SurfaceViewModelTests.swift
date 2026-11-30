@@ -1684,6 +1684,157 @@ struct DataModelTests {
   }
 }
 
+@MainActor
+struct SurfaceDispatchActionTests {
+  @Test func `dispatchAction dispatches events, validates metadata, and gates errors`() throws {
+    var dispatched: [ResolvedAction] = []
+    var capturedErrors: [RendererError] = []
+    let handler = RecordingActionHandler(
+      onAction: { action, _ in dispatched.append(action) },
+      onError: { error, _ in capturedErrors.append(error) }
+    )
+    let surface = SurfaceViewModel(
+      surfaceID: "main",
+      catalog: try makeTestCatalog(),
+      actionHandler: handler,
+      protocolVersion: .v10
+    )
+    surface.dataModel.set("/", value: ["items": [["label": "First"], ["label": "Second"]]])
+
+    try surface.dispatchAction(
+      [
+        "event": [
+          "name": "selectItem",
+          "context": [
+            "label": ["@path": "label"],
+            "position": ["@call": "@index", "args": ["offset": 1]],
+          ],
+        ]
+      ],
+      sourceComponentID: "item_row",
+      scope: "/items/1",
+      index: 1
+    )
+    #expect(capturedErrors.isEmpty)
+    #expect(dispatched.count == 1)
+    if case .event(let name, let context, _) = dispatched.first?.identity {
+      #expect(name == "selectItem")
+      #expect(context?["label"] == .string("Second"))
+      #expect(context?["position"] == .integer(2))
+    } else {
+      Issue.record("Expected event identity")
+    }
+    #expect(dispatched.first?.sourceComponentID == "item_row")
+
+    try surface.dispatchAction(
+      ["event": ["context": ["a": 1]]],
+      sourceComponentID: "bad_btn"
+    )
+    #expect(capturedErrors.count == 1)
+    if case .generic(let err) = capturedErrors.first {
+      #expect(err.code == "INVALID_ACTION")
+      #expect(err.surfaceID == "main")
+    } else {
+      Issue.record("Expected INVALID_ACTION generic error")
+    }
+
+    #expect(throws: A2UIValidationError.self) {
+      try surface.dispatchAction(
+        ["event": ["name": "submit"]],
+        sourceComponentID: "btn",
+        metadata: ["extensions": ["bad-key": "val"]]
+      )
+    }
+  }
+
+  @Test func `dispatchAction enforces userActivation on gated function calls`() throws {
+    var capturedErrors: [RendererError] = []
+    var invocationCount = 0
+    let gatedFunction = try GatedActionFunction {
+      invocationCount += 1
+    }
+    let catalog = Catalog(
+      id: "gated",
+      protocolVersion: .v10,
+      components: Array(try makeTestCatalog().components.values),
+      functions: [gatedFunction]
+    )
+    let handler = RecordingActionHandler(
+      onAction: { _, _ in Issue.record("Local functionCall must not dispatch outbound event") },
+      onError: { error, _ in capturedErrors.append(error) }
+    )
+    let surface = SurfaceViewModel(
+      surfaceID: "main",
+      catalog: catalog,
+      actionHandler: handler,
+      protocolVersion: .v10
+    )
+
+    try surface.dispatchAction(
+      ["functionCall": ["@call": "openSensitive", "args": [:]]],
+      sourceComponentID: "link",
+      userActivation: false
+    )
+    #expect(invocationCount == 0)
+    #expect(capturedErrors.count == 1)
+
+    try surface.dispatchAction(
+      ["functionCall": ["@call": "openSensitive", "args": [:]]],
+      sourceComponentID: "link",
+      userActivation: true
+    )
+    #expect(invocationCount == 1)
+    #expect(capturedErrors.count == 1)
+  }
+}
+
+private final class GatedActionFunction: FunctionImplementation, @unchecked Sendable {
+  let api: FunctionAPI
+  private let onEvaluate: @MainActor () -> Void
+
+  init(onEvaluate: @escaping @MainActor () -> Void) throws {
+    self.api = FunctionAPI(
+      name: "openSensitive",
+      returnType: .void,
+      schema: try Schema(instance: #"{"type": "object"}"#),
+      requiresUserActivation: true
+    )
+    self.onEvaluate = onEvaluate
+  }
+
+  func evaluate(arguments: [String: JSONValue], context: DataContext) throws -> JSONValue {
+    MainActor.assumeIsolated {
+      onEvaluate()
+    }
+    return .null
+  }
+}
+
+private final class RecordingActionHandler: ActionHandling, @unchecked Sendable {
+  private let onAction: @MainActor (ResolvedAction, String) -> Void
+  private let onError: @MainActor (RendererError, String) -> Void
+
+  init(
+    onAction: @escaping @MainActor (ResolvedAction, String) -> Void,
+    onError: @escaping @MainActor (RendererError, String) -> Void
+  ) {
+    self.onAction = onAction
+    self.onError = onError
+  }
+
+  func handle(action: ResolvedAction, from surfaceID: String) {
+    MainActor.assumeIsolated {
+      onAction(action, surfaceID)
+    }
+  }
+
+  func handle(error: RendererError, from surfaceID: String) {
+    MainActor.assumeIsolated {
+      onError(error, surfaceID)
+    }
+  }
+}
+
 extension MessageProcessor {
   fileprivate func updateComponents(
     surfaceID: String,
