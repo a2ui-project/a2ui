@@ -768,6 +768,7 @@ class _MacroMetadata:
     func: Callable[..., Any]
     parameters: dict[str, _MacroParameter]
     return_type: Any
+    is_async: bool = False
     target_version: MacroVersionFamily | None = field(init=False)
 
     def __post_init__(self) -> None:
@@ -862,11 +863,7 @@ def macro(
             raw_doc = inspect.getdoc(unwrapped)
         else:
             call_fn = getattr(type(unwrapped), "__call__", None)
-            has_custom_call = (
-                call_fn is not None
-                and call_fn is not object.__call__
-                and call_fn is not type.__call__
-            )
+            has_custom_call = call_fn is not None and call_fn is not type.__call__
             hint_target = unwrapped.__call__ if has_custom_call else unwrapped
             raw_doc = (
                 inspect.getdoc(unwrapped.__call__) if has_custom_call else None
@@ -948,31 +945,16 @@ def macro(
 
         ret_type = hints.get("return", sig.return_annotation)
 
-        def _wrap_target() -> Callable[..., Any]:
-            is_async = inspect.iscoroutinefunction(hint_target)
+        is_async = inspect.iscoroutinefunction(hint_target)
 
-            def _check_bound(kwargs: dict[str, Any]) -> None:
+        def _wrap_target() -> Callable[..., Any]:
+            def _wrapper(*args: Any, **kwargs: Any) -> Any:
                 for k in kwargs:
                     if k in bound_keywords:
                         raise TypeError(
                             f"{macro_name}() got an unexpected keyword argument {k!r}"
                         )
-
-            _wrapper: Callable[..., Any]
-            if is_async:
-
-                async def _async_wrapper(*args: Any, **kwargs: Any) -> Any:
-                    _check_bound(kwargs)
-                    return await func(*args, **kwargs)
-
-                _wrapper = _async_wrapper
-            else:
-
-                def _sync_wrapper(*args: Any, **kwargs: Any) -> Any:
-                    _check_bound(kwargs)
-                    return func(*args, **kwargs)
-
-                _wrapper = _sync_wrapper
+                return func(*args, **kwargs)
 
             _wrapper.__name__ = fallback_name
             _wrapper.__qualname__ = getattr(unwrapped, "__qualname__", fallback_name)
@@ -986,18 +968,13 @@ def macro(
             func=target_func,
             parameters=params,
             return_type=ret_type,
+            is_async=is_async,
         )
         try:
             target_func.__a2ui_macro__ = meta  # type: ignore[attr-defined]
         except AttributeError:
             target_func = _wrap_target()
-            meta = _MacroMetadata(
-                name=macro_name,
-                description=doc,
-                func=target_func,
-                parameters=params,
-                return_type=ret_type,
-            )
+            meta.func = target_func
             target_func.__a2ui_macro__ = meta  # type: ignore[attr-defined]
         return target_func
 

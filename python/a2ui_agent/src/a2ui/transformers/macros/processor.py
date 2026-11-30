@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence as AbcSequence
-import functools
 import inspect
 import types
 from typing import (
@@ -524,19 +523,6 @@ def _collect_node_versions(
             _collect_node_versions(item, out, seen)
 
 
-def _is_async_callable(fn: Any) -> bool:
-    """Returns True for coroutine functions, partials wrapping them, and async callable objects."""
-    if inspect.iscoroutinefunction(fn):
-        return True
-    if isinstance(fn, functools.partial):
-        return _is_async_callable(fn.func)
-    if not inspect.isroutine(fn):
-        call_attr = getattr(fn, "__call__", None)
-        if inspect.iscoroutinefunction(call_attr):
-            return True
-    return False
-
-
 class _MacroProcessor:
     """Executes registered macros and flattens them into standard A2UI components."""
 
@@ -583,7 +569,7 @@ class _MacroProcessor:
                 f"Cannot expand v{meta.target_version} macro '{macro_name}' under"
                 f" A2UI protocol {protocol_version or env_family}."
             )
-        if reject_async and _is_async_callable(meta.func):
+        if reject_async and meta.is_async:
             raise _MacroProtocolError(
                 f"Macro '{macro_name}' is async; use 'await"
                 " MacroExpander.atransform_to_transport(...)' instead of"

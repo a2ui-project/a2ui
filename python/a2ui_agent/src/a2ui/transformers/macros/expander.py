@@ -897,7 +897,7 @@ class MacroExpander:
                     expanded = self._expand_component_list(
                         item.components, ctx=item.ctx
                     )
-                    if expanded != item.components:
+                    if expanded is not item.components:
                         item.body["components"] = expanded
                         item.body_modified = True
             result.append(self._assemble_message(msg, msg_dict, bodies))
@@ -973,7 +973,7 @@ class MacroExpander:
                     expanded = await self._aexpand_component_list(
                         item.components, ctx=item.ctx, semaphore=semaphore
                     )
-                    if expanded != item.components:
+                    if expanded is not item.components:
                         item.body["components"] = expanded
                         item.body_modified = True
             result.append(self._assemble_message(msg, msg_dict, bodies))
@@ -1190,6 +1190,7 @@ class MacroExpander:
                 f"Macro expansion exceeded maximum recursion depth of {ctx.max_depth}."
             )
 
+        changed = False
         expanded: list[dict[str, Any]] = []
         for comp in components:
             if not isinstance(comp, dict):
@@ -1206,6 +1207,8 @@ class MacroExpander:
             if inv is None:
                 expanded.append(comp)
                 continue
+
+            changed = True
 
             try:
                 expanded_macro = self.processor.expand(
@@ -1239,7 +1242,7 @@ class MacroExpander:
                     self._stamp_lowered_primitives(expanded_sub, ctx=ctx)
                 expanded.extend(expanded_sub)
 
-        return expanded
+        return expanded if changed else components
 
     async def _aexpand_component_list(
         self,
@@ -1277,7 +1280,7 @@ class MacroExpander:
             pending.append((idx, comp, inv))
 
         if not pending:
-            return list(components)
+            return components
 
         async def _expand_resolved(
             comp: dict[str, Any], inv: _ResolvedInvocation
@@ -1332,13 +1335,17 @@ class MacroExpander:
                 for task in tasks:
                     if not task.done():
                         task.cancel()
+                pending_cancel: asyncio.CancelledError | None = None
                 while any(not task.done() for task in tasks):
                     try:
                         await asyncio.gather(*tasks, return_exceptions=True)
-                    except asyncio.CancelledError:
+                    except asyncio.CancelledError as cancel_exc:
+                        pending_cancel = cancel_exc
                         for task in tasks:
                             if not task.done():
                                 task.cancel()
+                if pending_cancel is not None:
+                    raise pending_cancel
                 raise
 
             for (idx, _, _), chunk in zip(pending, chunks):

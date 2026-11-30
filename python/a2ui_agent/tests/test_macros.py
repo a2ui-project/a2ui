@@ -2375,6 +2375,45 @@ async def test_async_macros_cancel_siblings_on_failure_and_propagate_cancellatio
         await outer_task
     assert slow_cancelled.is_set()
 
+    # External cancellation arriving during sibling-failure drain must not be swallowed
+    drain_started = asyncio.Event()
+    drain_finished = asyncio.Event()
+
+    @macro
+    async def SlowCleanup() -> builder_v1_0.Text:
+        slow_started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            drain_started.set()
+            try:
+                await asyncio.sleep(0.05)
+            finally:
+                drain_finished.set()
+        return builder_v1_0.Text(text="never")
+
+    @macro
+    async def FastFail() -> builder_v1_0.Text:
+        await asyncio.wait_for(slow_started.wait(), timeout=2.0)
+        raise RuntimeError("fast-fail")
+
+    slow_started.clear()
+    drain_exp = MacroExpander([SlowCleanup, FastFail], on_error="raise")
+    drain_task = asyncio.create_task(
+        drain_exp.atransform_to_transport([
+            _v10_update_surface(
+                "main",
+                {"id": "s1", "component": "SlowCleanup"},
+                {"id": "f1", "component": "FastFail"},
+            )
+        ])
+    )
+    await asyncio.wait_for(drain_started.wait(), timeout=2.0)
+    drain_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await drain_task
+    assert drain_finished.is_set()
+
 
 @pytest.mark.asyncio
 async def test_sync_transform_fails_loud_on_async_macros_without_leaking_coroutines():
@@ -2836,6 +2875,7 @@ async def test_async_macros_edge_cases_slots_bound_method_rollback_and_mixed_pas
     """Covers __slots__/bound-method callables, inherited docstrings, sync rollback, mixed passthrough, and async generators."""
 
     class BaseCallable:
+        __slots__ = ()
 
         async def __call__(self, title: str) -> builder_v1_0.Text:
             """Inherited callable doc."""
@@ -2858,7 +2898,9 @@ async def test_async_macros_edge_cases_slots_bound_method_rollback_and_mixed_pas
             await asyncio.sleep(0)
             return builder_v1_0.Text(text=f"svc:{title}")
 
-    slots_macro = macro(SlotsCallable("S"))
+    slots_obj = SlotsCallable("S")
+    assert not hasattr(slots_obj, "__dict__")
+    slots_macro = macro(slots_obj)
     bound_macro = macro(Service().render_item)
     assert slots_macro.__a2ui_macro__.description == "Inherited callable doc."
     assert bound_macro.__a2ui_macro__.description == "Bound method doc."
