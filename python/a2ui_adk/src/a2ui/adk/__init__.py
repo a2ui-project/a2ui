@@ -14,11 +14,12 @@
 
 """A2UI extension for the Agent Development Kit (ADK).
 
-`SendA2uiToClientToolset`, `A2uiInstruction`, `A2uiProcessorStore` and
-`A2uiRendererCallsStore` only need ADK. The ADK-to-A2A converters
-(`A2uiPartConverter`, `A2uiEventConverter`), the A2UI RPC helpers
-(`a2ui_rpc_callback`, `a2ui_rpc_interceptor`, `exclude_a2ui_rpc_from_prompt`),
-the `a2a` subpackage they live in, and the A2A subagent orchestration helpers
+`SendA2uiToClientToolset`, `A2uiInstruction`, `A2uiProcessorStore`,
+`A2uiRendererCallsStore`, and `make_tool_ui_callback` only need ADK. The
+ADK-to-A2A converters (`A2uiPartConverter`, `A2uiEventConverter`), the A2UI RPC
+helpers (`a2ui_rpc_callback`, `a2ui_rpc_interceptor`,
+`exclude_a2ui_rpc_from_prompt`), `make_after_model_ui_callback`, the `a2a`
+subpackage they live in, and the A2A subagent orchestration helpers
 (`A2uiSubagentMap`, `SurfaceIdAlreadyExistsError`, the `orchestration`
 subpackage) need the `a2a` extra:
 
@@ -40,6 +41,12 @@ from .send_a2ui_to_client_toolset import (
     A2uiProcessorProvider,
     SendA2uiToClientToolset,
 )
+from .tool_ui_callback import (
+    AfterToolCallbackFn,
+    ToolUiContext,
+    ToolUiProducer,
+    make_tool_ui_callback,
+)
 
 if TYPE_CHECKING:
     from . import a2a as a2a
@@ -48,11 +55,15 @@ if TYPE_CHECKING:
         A2uiEventConverter,
         A2uiPartConverter,
         A2uiRpcCallback,
+        AfterModelCallbackFn,
+        AfterModelUiContext,
+        AfterModelUiProducer,
         CatalogsProvider,
         RendererFunctionCallsProvider,
         a2ui_rpc_callback,
         a2ui_rpc_interceptor,
         exclude_a2ui_rpc_from_prompt,
+        make_after_model_ui_callback,
     )
     from .orchestration import A2uiSubagentMap, SurfaceIdAlreadyExistsError
 
@@ -65,11 +76,15 @@ _A2A_EXPORTS: dict[str, tuple[str, str | None]] = {
     "A2uiEventConverter": (".a2a", "A2uiEventConverter"),
     "A2uiPartConverter": (".a2a", "A2uiPartConverter"),
     "A2uiRpcCallback": (".a2a", "A2uiRpcCallback"),
+    "AfterModelCallbackFn": (".a2a", "AfterModelCallbackFn"),
+    "AfterModelUiContext": (".a2a", "AfterModelUiContext"),
+    "AfterModelUiProducer": (".a2a", "AfterModelUiProducer"),
     "CatalogsProvider": (".a2a", "CatalogsProvider"),
     "RendererFunctionCallsProvider": (".a2a", "RendererFunctionCallsProvider"),
     "a2ui_rpc_callback": (".a2a", "a2ui_rpc_callback"),
     "a2ui_rpc_interceptor": (".a2a", "a2ui_rpc_interceptor"),
     "exclude_a2ui_rpc_from_prompt": (".a2a", "exclude_a2ui_rpc_from_prompt"),
+    "make_after_model_ui_callback": (".a2a", "make_after_model_ui_callback"),
     "A2uiSubagentMap": (".orchestration", "A2uiSubagentMap"),
     "SurfaceIdAlreadyExistsError": (
         ".orchestration",
@@ -123,13 +138,21 @@ __all__ = [
     "A2uiRendererCallsStore",
     "A2uiRpcCallback",
     "A2uiSubagentMap",
+    "AfterModelCallbackFn",
+    "AfterModelUiContext",
+    "AfterModelUiProducer",
+    "AfterToolCallbackFn",
     "CatalogsProvider",
     "RendererFunctionCallsProvider",
     "SendA2uiToClientToolset",
     "SurfaceIdAlreadyExistsError",
+    "ToolUiContext",
+    "ToolUiProducer",
     "a2a",
     "a2ui_rpc_callback",
     "a2ui_rpc_interceptor",
     "exclude_a2ui_rpc_from_prompt",
+    "make_after_model_ui_callback",
+    "make_tool_ui_callback",
     "orchestration",
 ]

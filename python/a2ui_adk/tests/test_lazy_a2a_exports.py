@@ -27,6 +27,9 @@ A2A_EXPORTS = [
     "A2uiPartConverter",
     "A2uiRpcCallback",
     "A2uiSubagentMap",
+    "AfterModelCallbackFn",
+    "AfterModelUiContext",
+    "AfterModelUiProducer",
     "CatalogsProvider",
     "RendererFunctionCallsProvider",
     "SurfaceIdAlreadyExistsError",
@@ -34,6 +37,7 @@ A2A_EXPORTS = [
     "a2ui_rpc_callback",
     "a2ui_rpc_interceptor",
     "exclude_a2ui_rpc_from_prompt",
+    "make_after_model_ui_callback",
     "orchestration",
 ]
 
@@ -60,6 +64,7 @@ def test_a2a_exports_resolve_with_extra() -> None:
         assert getattr(adk, name) is not None
     assert adk.A2uiPartConverter is adk.a2a.A2uiPartConverter
     assert adk.A2uiSubagentMap is adk.orchestration.A2uiSubagentMap
+    assert adk.make_after_model_ui_callback is adk.a2a.make_after_model_ui_callback
 
 
 def test_all_lists_every_export() -> None:
@@ -73,6 +78,10 @@ def test_base_exports_work_without_a2a(adk_without_a2a) -> None:
     assert adk_without_a2a.A2uiInstruction is not None
     assert adk_without_a2a.A2uiProcessorStore is not None
     assert adk_without_a2a.A2uiRendererCallsStore is not None
+    assert adk_without_a2a.ToolUiContext is not None
+    assert adk_without_a2a.ToolUiProducer is not None
+    assert adk_without_a2a.AfterToolCallbackFn is not None
+    assert adk_without_a2a.make_tool_ui_callback is not None
 
 
 @pytest.mark.parametrize("name", A2A_EXPORTS)

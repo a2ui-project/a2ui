@@ -1,0 +1,438 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Generic ADK `after_tool_callback` hook for emitting validated A2UI surfaces.
+
+`make_tool_ui_callback` turns a decision-agnostic `ToolUiProducer` into an ADK
+`after_tool_callback` that strips untrusted `A2UI_VALIDATED_JSON_KEY` entries
+from raw tool responses, allocates a collision-free surface ID, validates or
+atomically commits produced A2UI messages to the session processor's
+`RendererState`, and marks `tool_context.actions.skip_summarization = True`
+when UI is emitted.
+
+This module has no `[a2a]` dependencies, so it works with base `a2ui-adk`.
+Pair it with `A2uiPartConverter(..., allowed_a2ui_tool_names=...)` (or
+`A2uiEventConverter(..., allowed_a2ui_tool_names=...)`) when bridging to A2A.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Mapping,
+    MutableMapping,
+    Sequence,
+)
+from dataclasses import dataclass
+import inspect
+import logging
+import math
+import re
+from typing import Any, Literal, TypeAlias, TypeVar
+import uuid
+
+from google.adk.agents.readonly_context import ReadonlyContext
+from google.adk.tools.base_tool import BaseTool
+from google.adk.tools.tool_context import ToolContext
+from google.adk.utils.feature_decorator import experimental
+
+from a2ui.constants import A2UI_TOOL_NAME, A2UI_VALIDATED_JSON_KEY
+from a2ui.core import A2uiError, CatalogApi
+from a2ui.core.schema import AgentToRendererMessage
+from a2ui.inference_formats import to_message_dicts
+from a2ui.processor import A2uiRequestProcessor
+from a2ui.utils import RendererState, validate_payload
+
+from .processor_store import A2uiProcessorStore
+from .send_a2ui_to_client_toolset import A2uiProcessorProvider
+
+__all__ = [
+    "AfterToolCallbackFn",
+    "ToolUiContext",
+    "ToolUiProducer",
+    "make_tool_ui_callback",
+]
+
+logger = logging.getLogger(__name__)
+
+_NON_IDENT_RE = re.compile(r"[^A-Za-z0-9_]+")
+_ContextT = TypeVar("_ContextT")
+
+_ProcessorSource: TypeAlias = (
+    A2uiProcessorStore | A2uiRequestProcessor | A2uiProcessorProvider | None
+)
+_ProducerErrorPolicy: TypeAlias = Literal["abstain", "raise"]
+
+
+@dataclass(frozen=True)
+class ToolUiContext:
+    """Read-only context passed to a `ToolUiProducer`.
+
+    Attributes:
+        tool: The ADK tool that just ran.
+        args: Arguments passed to the tool.
+        tool_context: ADK tool context for the invocation.
+        tool_response: Sanitized tool response with any untrusted
+            `A2UI_VALIDATED_JSON_KEY` removed.
+        surface_id: Collision-free surface ID allocated for this invocation.
+        active_catalogs: Read-only tuple of active catalogs from the session
+            processor, or None when no processor store was configured.
+    """
+
+    tool: BaseTool
+    args: Mapping[str, Any]
+    tool_context: ToolContext
+    tool_response: Any
+    surface_id: str
+    active_catalogs: tuple[CatalogApi, ...] | None
+
+
+ToolUiProducer: TypeAlias = Callable[
+    [ToolUiContext],
+    Sequence[AgentToRendererMessage]
+    | None
+    | Awaitable[Sequence[AgentToRendererMessage] | None],
+]
+"""Produces validated A2UI messages from a tool call, or returns None to abstain."""
+
+AfterToolCallbackFn: TypeAlias = Callable[
+    [BaseTool, dict[str, Any], ToolContext, dict[str, Any]],
+    Awaitable[dict[str, Any] | None],
+]
+"""Async ADK `after_tool_callback` signature."""
+
+
+def _validate_callback_options(
+    timeout_seconds: float | None,
+    on_producer_error: _ProducerErrorPolicy,
+) -> None:
+    """Validates `timeout_seconds` and `on_producer_error` options."""
+    if timeout_seconds is not None and (
+        isinstance(timeout_seconds, bool)
+        or not isinstance(timeout_seconds, (int, float))
+        or not math.isfinite(timeout_seconds)
+        or timeout_seconds <= 0
+    ):
+        raise ValueError("timeout_seconds must be a finite positive number.")
+    if on_producer_error not in ("abstain", "raise"):
+        raise ValueError("on_producer_error must be 'abstain' or 'raise'.")
+
+
+def _sanitize_identifier(raw: str, *, fallback: str = "surface") -> str:
+    """Converts `raw` into a safe identifier suffix for surface IDs."""
+    cleaned = _NON_IDENT_RE.sub("_", raw).strip("_")
+    return cleaned or fallback
+
+
+def _allocate_surface_id(
+    prefix: str,
+    raw_suffix: str,
+    state: RendererState | None,
+    *,
+    fallback: str = "surface",
+) -> str:
+    """Selects a collision-free surface ID against `state`."""
+    base = f"{prefix}_{_sanitize_identifier(raw_suffix, fallback=fallback)}"
+    if state is None or state.get_surface(base) is None:
+        return base
+    for suffix in range(2, 1000):
+        candidate = f"{base}_{suffix}"
+        if state.get_surface(candidate) is None:
+            return candidate
+    return f"{base}_{uuid.uuid4().hex[:8]}"
+
+
+def _strip_untrusted_a2ui_key(tool_response: Any) -> tuple[Any, bool]:
+    """Pops untrusted `A2UI_VALIDATED_JSON_KEY` in place from mutable mappings."""
+    if isinstance(tool_response, MutableMapping):
+        had_key = A2UI_VALIDATED_JSON_KEY in tool_response
+        if had_key:
+            tool_response.pop(A2UI_VALIDATED_JSON_KEY, None)
+        return dict(tool_response), had_key
+    if isinstance(tool_response, Mapping):
+        if A2UI_VALIDATED_JSON_KEY in tool_response:
+            sanitized = {
+                k: v for k, v in tool_response.items() if k != A2UI_VALIDATED_JSON_KEY
+            }
+            return sanitized, True
+        return dict(tool_response), False
+    return tool_response, False
+
+
+async def _resolve_processor(
+    processor_store: _ProcessorSource,
+    ctx: ReadonlyContext,
+) -> A2uiRequestProcessor | None:
+    """Resolves the session's `A2uiRequestProcessor`, if configured."""
+    if processor_store is None:
+        return None
+    if isinstance(processor_store, A2uiRequestProcessor):
+        return processor_store
+    if isinstance(processor_store, A2uiProcessorStore):
+        return processor_store.get(ctx)
+    resolved = processor_store(ctx)
+    if inspect.isawaitable(resolved):
+        resolved = await resolved
+    if resolved is not None and not isinstance(resolved, A2uiRequestProcessor):
+        raise TypeError(
+            "processor_store provider returned"
+            f" {type(resolved).__name__}, not an A2uiRequestProcessor."
+        )
+    return resolved
+
+
+async def _invoke_producer(
+    producer: Callable[
+        [_ContextT],
+        Sequence[AgentToRendererMessage]
+        | None
+        | Awaitable[Sequence[AgentToRendererMessage] | None],
+    ],
+    ctx: _ContextT,
+    *,
+    timeout_seconds: float | None,
+    on_producer_error: _ProducerErrorPolicy,
+    log: logging.Logger,
+    label: str,
+) -> list[AgentToRendererMessage] | None:
+    """Invokes a sync or async UI producer with timeout and error handling."""
+    try:
+        result = producer(ctx)
+        if inspect.isawaitable(result):
+            if timeout_seconds is not None:
+                resolved = await asyncio.wait_for(result, timeout=timeout_seconds)
+            else:
+                resolved = await result
+        else:
+            resolved = result
+    except Exception as exc:
+        if on_producer_error == "raise":
+            raise
+        log.warning("UI producer failed for %s: %s", label, type(exc).__name__)
+        log.debug("UI producer error for %s: %s", label, exc, exc_info=True)
+        return None
+    return list(resolved) if resolved else None
+
+
+def _validate_and_commit_messages(
+    processor: A2uiRequestProcessor | None,
+    messages: Sequence[AgentToRendererMessage],
+    *,
+    log: logging.Logger,
+    label: str,
+) -> bool:
+    """Validates and, when stateful, atomically commits `messages`."""
+    if processor is None:
+        return True
+    try:
+        if processor.state is not None:
+            with processor.state.transaction():
+                touched = processor.state.apply(messages)
+                processor.state.check_topology(touched)
+        else:
+            validate_payload(processor.active_catalogs, messages)
+    except (A2uiError, ValueError, TypeError) as exc:
+        log.warning(
+            "Rejected invalid A2UI payload for %s: %s", label, type(exc).__name__
+        )
+        log.debug("Invalid A2UI payload error for %s: %s", label, exc)
+        return False
+    return True
+
+
+def _maybe_sanitized(
+    sanitized_response: Any, had_untrusted_key: bool
+) -> dict[str, Any] | None:
+    """Returns `sanitized_response` if an untrusted key was stripped, else None."""
+    if had_untrusted_key and isinstance(sanitized_response, dict):
+        return sanitized_response
+    return None
+
+
+def _build_tool_ui_context(
+    prefix: str,
+    tool: BaseTool,
+    args: dict[str, Any],
+    tool_context: ToolContext,
+    sanitized_response: Any,
+    processor: A2uiRequestProcessor | None,
+) -> ToolUiContext:
+    """Builds the `ToolUiContext` with a collision-free surface ID."""
+    fc_id = getattr(tool_context, "function_call_id", None)
+    raw_suffix = fc_id if isinstance(fc_id, str) and fc_id.strip() else tool.name
+    surface_id = _allocate_surface_id(
+        prefix,
+        raw_suffix,
+        processor.state if processor is not None else None,
+    )
+    active_catalogs = (
+        tuple(processor.active_catalogs) if processor is not None else None
+    )
+    return ToolUiContext(
+        tool=tool,
+        args=args,
+        tool_context=tool_context,
+        tool_response=sanitized_response,
+        surface_id=surface_id,
+        active_catalogs=active_catalogs,
+    )
+
+
+@dataclass(frozen=True)
+class _ToolUiCallbackConfig:
+    """Immutable configuration captured by `make_tool_ui_callback`."""
+
+    producer: ToolUiProducer
+    processor_store: _ProcessorSource
+    allowed_set: frozenset[str] | None
+    surface_id_prefix: str
+    timeout_seconds: float | None
+    on_producer_error: _ProducerErrorPolicy
+
+
+async def _run_tool_ui_callback(
+    config: _ToolUiCallbackConfig,
+    tool: BaseTool,
+    args: dict[str, Any],
+    tool_context: ToolContext,
+    tool_response: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Executes one `after_tool_callback` invocation with spoofing protection."""
+    if tool.name == A2UI_TOOL_NAME:
+        return None
+
+    sanitized_response, had_untrusted_key = _strip_untrusted_a2ui_key(tool_response)
+    if had_untrusted_key:
+        logger.warning(
+            "Stripped untrusted %s key from raw response of tool %r.",
+            A2UI_VALIDATED_JSON_KEY,
+            tool.name,
+        )
+
+    if config.allowed_set is not None and tool.name not in config.allowed_set:
+        return _maybe_sanitized(sanitized_response, had_untrusted_key)
+
+    processor = await _resolve_processor(config.processor_store, tool_context)
+    if config.processor_store is not None and processor is None:
+        return _maybe_sanitized(sanitized_response, had_untrusted_key)
+
+    ctx = _build_tool_ui_context(
+        config.surface_id_prefix,
+        tool,
+        args,
+        tool_context,
+        sanitized_response,
+        processor,
+    )
+    messages = await _invoke_producer(
+        config.producer,
+        ctx,
+        timeout_seconds=config.timeout_seconds,
+        on_producer_error=config.on_producer_error,
+        log=logger,
+        label=f"tool {tool.name!r}",
+    )
+    if not messages:
+        return _maybe_sanitized(sanitized_response, had_untrusted_key)
+
+    if not _validate_and_commit_messages(
+        processor, messages, log=logger, label=f"tool {tool.name!r}"
+    ):
+        return _maybe_sanitized(sanitized_response, had_untrusted_key)
+
+    tool_context.actions.skip_summarization = True
+    return {
+        A2UI_VALIDATED_JSON_KEY: to_message_dicts(messages),
+        "tool_result": sanitized_response,
+    }
+
+
+@experimental
+def make_tool_ui_callback(
+    producer: ToolUiProducer,
+    *,
+    processor_store: _ProcessorSource = None,
+    allowed_tools: Collection[str] | None = None,
+    surface_id_prefix: str = "tool_surface",
+    timeout_seconds: float | None = None,
+    on_producer_error: _ProducerErrorPolicy = "abstain",
+) -> AfterToolCallbackFn:
+    """Creates an ADK `after_tool_callback` backed by a generic UI producer.
+
+    The callback strips any untrusted `A2UI_VALIDATED_JSON_KEY` in place from
+    raw tool responses before invoking `producer`. When `producer` returns
+    non-empty A2UI messages, the callback validates them against the session
+    processor's catalogs (committing atomically to `processor.state` when
+    stateful, or checking with `validate_payload` when stateless), sets
+    `tool_context.actions.skip_summarization = True`, and returns
+    ``{A2UI_VALIDATED_JSON_KEY: ..., "tool_result": sanitized_tool_response}``.
+    On abstention, validation failure, or a caught producer error, it returns
+    the stripped dict if a spoofed key was removed and `None` otherwise.
+
+    Pair with `A2uiPartConverter(..., allowed_a2ui_tool_names=...)` (or
+    `A2uiEventConverter(..., allowed_a2ui_tool_names=...)`) listing the same
+    domain tool names so only callback-verified tools emit A2UI parts.
+
+    Args:
+        producer: Sync or async callable taking a `ToolUiContext` and returning
+            A2UI messages to emit, or None / empty sequence to abstain.
+        processor_store: Optional `A2uiProcessorStore`, `A2uiRequestProcessor`,
+            or provider returning the session's processor. When provided and it
+            resolves to None, the callback abstains without calling `producer`.
+        allowed_tools: Optional allowlist of domain tool names eligible for UI
+            production. When None, all tools except `send_a2ui_json_to_client`
+            are eligible.
+        surface_id_prefix: Prefix for generated collision-free surface IDs.
+        timeout_seconds: Optional finite positive timeout in seconds for async
+            `producer` invocations.
+        on_producer_error: Policy when `producer` raises or times out:
+            `"abstain"` (default) logs a warning and abstains; `"raise"`
+            re-raises the exception.
+
+    Returns:
+        An async ADK `after_tool_callback` function.
+
+    Raises:
+        TypeError: If `allowed_tools` is a `str` or `bytes`.
+        ValueError: If `timeout_seconds` is not a finite positive number or
+            `on_producer_error` is not `"abstain"` or `"raise"`.
+    """
+    if isinstance(allowed_tools, (str, bytes)):
+        raise TypeError(
+            "allowed_tools must be a collection of tool names, not a string."
+        )
+    _validate_callback_options(timeout_seconds, on_producer_error)
+    config = _ToolUiCallbackConfig(
+        producer=producer,
+        processor_store=processor_store,
+        allowed_set=frozenset(allowed_tools) if allowed_tools is not None else None,
+        surface_id_prefix=surface_id_prefix,
+        timeout_seconds=timeout_seconds,
+        on_producer_error=on_producer_error,
+    )
+
+    async def after_tool_callback(
+        tool: BaseTool,
+        args: dict[str, Any],
+        tool_context: ToolContext,
+        tool_response: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        return await _run_tool_ui_callback(
+            config, tool, args, tool_context, tool_response
+        )
+
+    return after_tool_callback

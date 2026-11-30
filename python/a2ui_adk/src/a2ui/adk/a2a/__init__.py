@@ -12,8 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A2UI ADK A2A integration: converters and the A2UI RPC helpers."""
+"""A2UI ADK A2A integration: converters, RPC helpers, and after-model UI hooks."""
 
+from .after_model_ui_callback import (
+    AfterModelCallbackFn,
+    AfterModelUiContext,
+    AfterModelUiProducer,
+    make_after_model_ui_callback,
+)
 from .event_converter import A2uiEventConverter
 from .part_converter import A2uiPartConverter
 from .rpc_callback import (
@@ -29,9 +35,13 @@ __all__ = [
     "A2uiEventConverter",
     "A2uiPartConverter",
     "A2uiRpcCallback",
+    "AfterModelCallbackFn",
+    "AfterModelUiContext",
+    "AfterModelUiProducer",
     "CatalogsProvider",
     "RendererFunctionCallsProvider",
     "a2ui_rpc_callback",
     "a2ui_rpc_interceptor",
     "exclude_a2ui_rpc_from_prompt",
+    "make_after_model_ui_callback",
 ]

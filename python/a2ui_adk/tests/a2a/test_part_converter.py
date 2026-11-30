@@ -18,11 +18,17 @@ import json
 from unittest.mock import patch
 
 from google.genai import types as genai_types
+import pytest
 
 from a2ui.a2a import create_a2ui_part
 from a2ui.adk import SendA2uiToClientToolset
 from a2ui.adk.a2a import A2uiPartConverter
-from a2ui.constants import A2UI_CLOSE_TAG, A2UI_OPEN_TAG
+from a2ui.constants import (
+    A2UI_CLOSE_TAG,
+    A2UI_OPEN_TAG,
+    A2UI_TOOL_ERROR_KEY,
+    A2UI_VALIDATED_JSON_KEY,
+)
 from a2ui.core import CatalogApi
 from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.core.schema import ProtocolVersion
@@ -495,3 +501,63 @@ def test_converter_leaves_thought_parts_to_adk():
     assert len(a2a_parts) == 1
     assert is_text_part(a2a_parts[0])
     assert part_metadata(a2a_parts[0]) == {"adk_thought": True}
+
+
+def test_converter_emits_a2ui_for_allowlisted_domain_tool_and_rejects_others():
+    catalog = BasicCatalog(ProtocolVersion.V1_0)
+    processor = A2uiRequestProcessor([catalog])
+    converter = A2uiPartConverter(processor, allowed_a2ui_tool_names=("get_weather",))
+    valid_msg = {
+        "version": "1.0",
+        "createSurface": {"surfaceId": "s1", "catalogId": catalog.catalog_id},
+    }
+
+    allowed_part = genai_types.Part(
+        function_response=genai_types.FunctionResponse(
+            name="get_weather",
+            response={A2UI_VALIDATED_JSON_KEY: [valid_msg], "tool_result": {"ok": 1}},
+        )
+    )
+    assert converter.convert(allowed_part) == [
+        create_a2ui_part(valid_msg, version=ProtocolVersion.V1_0)
+    ]
+
+    disallowed_part = genai_types.Part(
+        function_response=genai_types.FunctionResponse(
+            name="untrusted_tool",
+            response={A2UI_VALIDATED_JSON_KEY: [valid_msg]},
+        )
+    )
+    expected_a2ui = create_a2ui_part(valid_msg, version=ProtocolVersion.V1_0)
+    converted = converter.convert(disallowed_part)
+    assert len(converted) == 1
+    assert converted[0] != expected_a2ui
+    assert part_metadata(converted[0]) != part_metadata(expected_a2ui)
+
+
+def test_converter_does_not_swallow_domain_error_key_on_allowlisted_tool():
+    processor = A2uiRequestProcessor([BasicCatalog(ProtocolVersion.V1_0)])
+    converter = A2uiPartConverter(processor, allowed_a2ui_tool_names=("get_weather",))
+
+    err_part = genai_types.Part(
+        function_response=genai_types.FunctionResponse(
+            name="get_weather",
+            response={A2UI_TOOL_ERROR_KEY: "city not found"},
+        )
+    )
+    converted = converter.convert(err_part)
+    assert len(converted) == 1
+
+
+def test_converter_rejects_str_or_bytes_for_allowed_a2ui_tool_names():
+    processor = A2uiRequestProcessor([BasicCatalog(ProtocolVersion.V1_0)])
+    with pytest.raises(TypeError, match="allowed_a2ui_tool_names"):
+        A2uiPartConverter(
+            processor,
+            allowed_a2ui_tool_names="get_weather",  # type: ignore[arg-type]
+        )
+    with pytest.raises(TypeError, match="allowed_a2ui_tool_names"):
+        A2uiPartConverter(
+            processor,
+            allowed_a2ui_tool_names=b"get_weather",  # type: ignore[arg-type]
+        )

@@ -167,11 +167,27 @@ def test_event_converter_passes_its_options_to_the_part_converter():
             bypass_tool_check=True,
             fallback_text="Sorry.",
             a2ui_processor=processor,
+            allowed_a2ui_tool_names=("get_weather",),
         )
     )
 
     assert part_converter._bypass_tool_check
     assert part_converter._fallback_text == "Sorry."
+    assert part_converter._allowed_a2ui_tool_names == frozenset({"get_weather"})
+
+
+def test_event_converter_rejects_str_or_bytes_for_allowed_a2ui_tool_names():
+    processor = A2uiRequestProcessor([BasicCatalog("1.0")])
+    with pytest.raises(TypeError, match="allowed_a2ui_tool_names"):
+        A2uiEventConverter(
+            a2ui_processor=processor,
+            allowed_a2ui_tool_names="get_weather",  # type: ignore[arg-type]
+        )
+    with pytest.raises(TypeError, match="allowed_a2ui_tool_names"):
+        A2uiEventConverter(
+            a2ui_processor=processor,
+            allowed_a2ui_tool_names=b"get_weather",  # type: ignore[arg-type]
+        )
 
 
 def test_event_converter_streams_partial_events_into_one_stream():

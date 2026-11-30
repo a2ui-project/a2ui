@@ -1,5 +1,16 @@
 ## Unreleased
 
+- Added `allowed_a2ui_tool_names` to `A2uiPartConverter` and
+  `A2uiEventConverter` so allowlisted domain tools can emit validated A2UI
+  parts from `A2UI_VALIDATED_JSON_KEY` without swallowing domain error payloads.
+- Added `make_tool_ui_callback`, `ToolUiContext`, `ToolUiProducer`, and
+  `AfterToolCallbackFn` to `a2ui.adk` for building decision-agnostic ADK
+  `after_tool_callback` hooks with in-place spoofing protection, collision-free
+  surface IDs, and stateful or stateless A2UI validation.
+- Added `make_after_model_ui_callback`, `AfterModelUiContext`,
+  `AfterModelUiProducer`, and `AfterModelCallbackFn` to `a2ui.adk.a2a` (lazily
+  re-exported from `a2ui.adk`, requiring the `a2a` extra) for appending
+  validated A2UI parts to completed model responses.
 - `A2uiEventConverter`, `A2uiSubagentMap`, `a2ui_rpc_callback` and
   `a2ui_rpc_interceptor` work with `a2a-sdk` 1.x as well as 0.3. The `a2a`
   extra now needs `a2ui-a2a>0.4.0`; with `a2a-sdk` 1.x, use
