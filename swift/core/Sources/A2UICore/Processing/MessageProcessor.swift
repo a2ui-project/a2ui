@@ -1512,6 +1512,8 @@ public final class MessageProcessor: ObservableObject {
       throw CatalogResolutionErrors.catalogNotFound(resolvedCatalogID, path: path)
     }
 
+    // Reachable when `surface.catalogs` holds a versionless catalog kept by `filterCompatible`,
+    // or a surface built with `protocolVersion: nil` and mixed-version catalogs.
     guard isCatalogCompatible(targetCatalog, with: surface.protocolVersion) else {
       throw CatalogResolutionErrors.incompatibleCatalog(
         resolvedCatalogID,

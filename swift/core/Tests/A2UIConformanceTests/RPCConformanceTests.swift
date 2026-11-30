@@ -31,7 +31,8 @@ private final class RPCErrorCaptureHandler: ActionHandling, @unchecked Sendable 
   }
 }
 
-private final class OutboundMessageBox: @unchecked Sendable {
+@MainActor
+private final class OutboundMessageBox {
   var lastMessage: RendererToAgentMessage?
   var lastAgentCall: CallAgentFunctionMessage?
   var lastActionResult: JSONValue?
@@ -662,8 +663,10 @@ struct RPCConformanceTests {
           version: .v10,
           timeoutSeconds: 5.0,
           sendOutbound: { message in
-            box.lastMessage = message
-            started.resume()
+            Task { @MainActor in
+              box.lastMessage = message
+              started.resume()
+            }
           }
         )
       }
