@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Report `INCOMPATIBLE_CATALOG_VERSION` (`A2UICatalogError`) when a component or function call
+  names a catalog registered on `MessageProcessor` whose protocol version is incompatible with
+  the surface, rather than reporting `CATALOG_NOT_FOUND`.
+  [#3842](https://github.com/a2ui-project/a2ui/issues/3842),
+  [#4470](https://github.com/a2ui-project/a2ui/pull/4470)
 - **BREAKING CHANGE**: (v1_0) `RPCHandler` evaluates nested `@call` objects and `${...}` template
   expressions inside `callRendererFunction.callFunction.args` under the agent's caller boundary
   instead of the renderer's, rejecting `rendererOnly` functions and unactivated
