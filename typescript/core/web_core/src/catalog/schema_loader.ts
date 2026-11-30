@@ -1000,6 +1000,38 @@ const NUMBER_APPLICATOR_KEYWORDS = [
   'exclusiveMaximum',
   'multipleOf',
 ] as const;
+const ARRAY_APPLICATOR_KEYWORDS = ['items', 'minItems', 'maxItems', 'uniqueItems'] as const;
+
+function convertArraySchemaToZod(
+  propSchema: Record<string, unknown>,
+  rootDoc?: Record<string, unknown>,
+  visitedPointers = new Set<string>(),
+  defCache = new Map<string, z.ZodTypeAny>(),
+): z.ZodTypeAny {
+  const itemSchema =
+    propSchema.items && typeof propSchema.items === 'object'
+      ? convertPropertyToZod(
+          propSchema.items as Record<string, unknown>,
+          rootDoc,
+          new Set(visitedPointers),
+          defCache,
+        )
+      : z.unknown();
+  let arr: z.ZodTypeAny = z.array(itemSchema);
+  if (typeof propSchema.minItems === 'number') {
+    arr = (arr as z.ZodArray<any>).min(propSchema.minItems);
+  }
+  if (typeof propSchema.maxItems === 'number') {
+    arr = (arr as z.ZodArray<any>).max(propSchema.maxItems);
+  }
+  if (propSchema.uniqueItems === true) {
+    arr = arr.refine(
+      (items: unknown[]) => new Set(items.map(canonicalJsonStringify)).size === items.length,
+      {message: 'Array items must be unique'},
+    );
+  }
+  return arr;
+}
 
 function convertStringSchemaToZod(propSchema: Record<string, unknown>): z.ZodTypeAny {
   let s = z.string();
@@ -1061,11 +1093,12 @@ const OBJECT_APPLICATOR_KEYWORDS = [
 /**
  * Converts a JSON Schema fragment that omits an explicit `type` keyword into a Zod schema
  * by inspecting type-specific keywords (such as `required`, `properties`, `minProperties`,
- * `maxProperties`, string bounds, or numeric bounds).
+ * `maxProperties`, string bounds, numeric bounds, or array bounds).
  *
  * Per JSON Schema semantics, keywords only constrain instances of their applicable type
- * when `type` is omitted (e.g. `{"required": ["b"]}` constrains objects and `{"pattern": "^[0-9]+$"}`
- * constrains strings while allowing other types unless `type` is also specified).
+ * when `type` is omitted (e.g. `{"required": ["b"]}` constrains objects, `{"pattern": "^[0-9]+$"}`
+ * constrains strings, and `{"minItems": 1}` constrains arrays while allowing other types
+ * unless `type` is also specified).
  */
 function convertTypelessSchemaToZod(
   propSchema: Record<string, unknown>,
@@ -1076,8 +1109,9 @@ function convertTypelessSchemaToZod(
   const hasObjectKeywords = OBJECT_APPLICATOR_KEYWORDS.some(k => propSchema[k] !== undefined);
   const hasStringKeywords = STRING_APPLICATOR_KEYWORDS.some(k => propSchema[k] !== undefined);
   const hasNumberKeywords = NUMBER_APPLICATOR_KEYWORDS.some(k => propSchema[k] !== undefined);
+  const hasArrayKeywords = ARRAY_APPLICATOR_KEYWORDS.some(k => propSchema[k] !== undefined);
 
-  if (hasObjectKeywords || hasStringKeywords || hasNumberKeywords) {
+  if (hasObjectKeywords || hasStringKeywords || hasNumberKeywords || hasArrayKeywords) {
     let objectValidator: z.ZodTypeAny | undefined;
     if (hasObjectKeywords) {
       const hasPropsOrPatterns =
@@ -1110,6 +1144,9 @@ function convertTypelessSchemaToZod(
     const numberValidator = hasNumberKeywords
       ? convertNumberSchemaToZod(propSchema, false)
       : undefined;
+    const arrayValidator = hasArrayKeywords
+      ? convertArraySchemaToZod(propSchema, rootDoc, visitedPointers, defCache)
+      : undefined;
 
     const typelessSchema = z.unknown().superRefine((val, ctx) => {
       let res: z.SafeParseReturnType<unknown, unknown> | undefined;
@@ -1119,6 +1156,8 @@ function convertTypelessSchemaToZod(
         res = stringValidator.safeParse(val);
       } else if (numberValidator && typeof val === 'number') {
         res = numberValidator.safeParse(val);
+      } else if (arrayValidator && Array.isArray(val)) {
+        res = arrayValidator.safeParse(val);
       }
       if (res && !res.success) {
         for (const issue of res.error.issues) {
@@ -1200,28 +1239,7 @@ function convertPropertyToZod(
 
   // Arrays
   if (propSchema.type === 'array') {
-    const itemSchema =
-      propSchema.items && typeof propSchema.items === 'object'
-        ? convertPropertyToZod(
-            propSchema.items as Record<string, unknown>,
-            rootDoc,
-            new Set(visitedPointers),
-            defCache,
-          )
-        : z.unknown();
-    let arr: z.ZodTypeAny = z.array(itemSchema);
-    if (typeof propSchema.minItems === 'number') {
-      arr = (arr as z.ZodArray<any>).min(propSchema.minItems);
-    }
-    if (typeof propSchema.maxItems === 'number') {
-      arr = (arr as z.ZodArray<any>).max(propSchema.maxItems);
-    }
-    if (propSchema.uniqueItems === true) {
-      arr = arr.refine(
-        (items: unknown[]) => new Set(items.map(canonicalJsonStringify)).size === items.length,
-        {message: 'Array items must be unique'},
-      );
-    }
+    const arr = convertArraySchemaToZod(propSchema, rootDoc, visitedPointers, defCache);
     return finalizePropertyZod(arr, propSchema, rootDoc, visitedPointers, defCache);
   }
 

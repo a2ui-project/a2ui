@@ -2439,5 +2439,41 @@ describe('Catalog.fromJson & schema_loader', () => {
         false,
       );
     });
+
+    it('enforces typeless array constraints (items, minItems, maxItems, uniqueItems) and negated array bounds', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          typelessList: {
+            items: {type: 'string'},
+            minItems: 1,
+            maxItems: 2,
+            uniqueItems: true,
+          },
+          notNonEmpty: {
+            not: {minItems: 1},
+          },
+        },
+      });
+
+      // Empty array fails minItems: 1
+      assert.strictEqual(schema.safeParse({typelessList: []}).success, false);
+      // Valid 1-2 unique strings succeed
+      assert.strictEqual(schema.safeParse({typelessList: ['a']}).success, true);
+      assert.strictEqual(schema.safeParse({typelessList: ['a', 'b']}).success, true);
+      // Duplicate items fail uniqueItems: true
+      assert.strictEqual(schema.safeParse({typelessList: ['a', 'a']}).success, false);
+      // > 2 items fail maxItems: 2
+      assert.strictEqual(schema.safeParse({typelessList: ['a', 'b', 'c']}).success, false);
+      // Wrong item type fails items: { type: 'string' }
+      assert.strictEqual(schema.safeParse({typelessList: [123]}).success, false);
+      // Non-arrays vacuously pass typeless array constraints
+      assert.strictEqual(schema.safeParse({typelessList: 'not-an-array'}).success, true);
+
+      // { not: { minItems: 1 } } accepts empty arrays and rejects non-empty arrays and non-arrays
+      assert.strictEqual(schema.safeParse({notNonEmpty: []}).success, true);
+      assert.strictEqual(schema.safeParse({notNonEmpty: ['x']}).success, false);
+      assert.strictEqual(schema.safeParse({notNonEmpty: 'not-an-array'}).success, false);
+    });
   });
 });
