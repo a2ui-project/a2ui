@@ -28,12 +28,13 @@ from a2ui.inference_formats.experimental.decision import (
     CatalogDecisionGraph,
     ComponentNodeSpec,
     DecisionAnswer,
-    DecisionBackend,
-    DecisionBackendError,
     DecisionBatch,
+    DecisionModel,
+    DecisionModelError,
     DecisionQuestion,
     ExpressSurfaceSpec,
     QuestionKind,
+    invoke_decision_model,
 )
 from a2ui.utils._experimental import experimental
 
@@ -311,16 +312,13 @@ def _build_cascade_batch(
 def _index_answers(
     answers: Sequence[DecisionAnswer],
     expected_ids: Sequence[str],
-    backend: DecisionBackend,
 ) -> dict[str, DecisionAnswer]:
-    """Maps backend answers by question ID and fails loudly if any are missing."""
+    """Maps model answers by question ID and fails loudly if any are missing."""
     by_id = {ans.question_id: ans for ans in answers}
     missing = [qid for qid in expected_ids if qid not in by_id]
     if missing:
-        raise DecisionBackendError(
-            f"Decision backend omitted answers for questions: {missing}.",
-            backend_kind=backend.backend_kind,
-            model_id=backend.model_id,
+        raise DecisionModelError(
+            f"Decision model omitted answers for questions: {missing}."
         )
     return by_id
 
@@ -567,7 +565,7 @@ class DecisionCascadeRouter:
 
     def __init__(
         self,
-        backend: DecisionBackend,
+        decision_model: DecisionModel,
         *,
         templates: Sequence[ExpressSurfaceSpec] = (),
         config: CascadeConfig | None = None,
@@ -575,26 +573,24 @@ class DecisionCascadeRouter:
         """Initializes the cascade router.
 
         Args:
-            backend: Decision backend answering the routing batch.
+            decision_model: Async callable answering the routing batch.
             templates: Registered Express `.a2ui` surface templates.
             config: Threshold and pruning configuration. Defaults to
                 `CascadeConfig()`.
 
         Raises:
-            TypeError: If `backend` is not a `DecisionBackend`.
+            TypeError: If `decision_model` is not callable.
             ValueError: If `templates` contains duplicate template IDs.
         """
-        if not isinstance(backend, DecisionBackend):
-            raise TypeError(
-                "DecisionCascadeRouter requires a DecisionBackend instance."
-            )
+        if not callable(decision_model):
+            raise TypeError("DecisionCascadeRouter requires a callable DecisionModel.")
         seen_ids: set[str] = set()
         template_tuple = tuple(templates)
         for tmpl in template_tuple:
             if tmpl.id in seen_ids:
                 raise ValueError(f"Duplicate ExpressSurfaceSpec id {tmpl.id!r}.")
             seen_ids.add(tmpl.id)
-        self._backend = backend
+        self._decision_model = decision_model
         self._templates = template_tuple
         self._templates_by_id = {tmpl.id: tmpl for tmpl in template_tuple}
         self._config = config if config is not None else CascadeConfig()
@@ -804,10 +800,10 @@ class DecisionCascadeRouter:
             latency_budget_ms,
             allow_sandbox_app,
         )
-        answers = await self._backend.answer(batch, timeout_seconds=timeout_seconds)
-        answer_map = _index_answers(
-            answers, [q.id for q in batch.questions], self._backend
+        answers = await invoke_decision_model(
+            self._decision_model, batch, timeout_seconds=timeout_seconds
         )
+        answer_map = _index_answers(answers, [q.id for q in batch.questions])
 
         needs_ui_prob = answer_map["gate:needs_ui"].yes
         if needs_ui_prob < self._config.needs_ui_threshold:
