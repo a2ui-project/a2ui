@@ -1,0 +1,162 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Catalog-agnostic component decision graph built on `CatalogSchemaInspector`."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from types import MappingProxyType
+
+from a2ui.core import CatalogApi
+from a2ui.utils import (
+    CatalogSchemaInspector,
+    PropertyInfo,
+    PropertyKind,
+    resolve_default_catalog_id,
+)
+
+from ._warnings import experimental
+from .models import ComponentKey, ComponentNodeSpec, ComponentSlot, SlotKind
+
+_PROPERTY_KIND_TO_SLOT_KIND: Mapping[PropertyKind, SlotKind] = {
+    "child": SlotKind.CHILD,
+    "child_list": SlotKind.CHILD_LIST,
+    "named_child_array": SlotKind.NAMED_CHILD_ARRAY,
+    "action": SlotKind.ACTION,
+    "enum": SlotKind.STATIC_ENUM,
+    "data_value": SlotKind.DATA_VALUE,
+    "literal": SlotKind.LITERAL_PRIMITIVE,
+    "structured": SlotKind.STRUCTURED,
+}
+
+_CONTAINER_SLOT_KINDS = frozenset({
+    SlotKind.CHILD,
+    SlotKind.CHILD_LIST,
+    SlotKind.NAMED_CHILD_ARRAY,
+})
+
+
+def _slot_from_property_info(info: PropertyInfo) -> ComponentSlot:
+    """Converts a public `PropertyInfo` descriptor into a `ComponentSlot`."""
+    enum_values = (
+        tuple(str(val) for val in info.enum_values) if info.enum_values else ()
+    )
+    return ComponentSlot(
+        name=info.name,
+        kind=_PROPERTY_KIND_TO_SLOT_KIND[info.kind],
+        required=info.required,
+        value_type=info.value_type,
+        enum_values=enum_values,
+        child_id_key=info.child_id_key,
+        label_key=info.label_key,
+        description=info.description or "",
+    )
+
+
+def _extract_component_spec(
+    inspector: CatalogSchemaInspector, comp_name: str
+) -> ComponentNodeSpec:
+    """Builds a `ComponentNodeSpec` from `inspector` for `comp_name`."""
+    slot_tuple = tuple(
+        _slot_from_property_info(info)
+        for info in inspector.component_property_infos(comp_name)
+    )
+    return ComponentNodeSpec(
+        name=comp_name,
+        catalog_id=inspector.catalog_id,
+        description=inspector.component_description(comp_name) or "",
+        slots=slot_tuple,
+        supports_checks=inspector.is_checkable(comp_name),
+        is_container=any(s.kind in _CONTAINER_SLOT_KINDS for s in slot_tuple),
+        is_multi_view_switcher=any(
+            s.kind is SlotKind.NAMED_CHILD_ARRAY for s in slot_tuple
+        ),
+        has_action_slot=any(s.kind is SlotKind.ACTION for s in slot_tuple),
+        allowed_parents=inspector.allowed_parents(comp_name),
+        allowed_children=inspector.allowed_children(comp_name),
+    )
+
+
+@experimental
+class CatalogDecisionGraph:
+    """Catalog-agnostic component decision graph.
+
+    Attributes:
+        protocol_version: Normalized A2UI protocol version string (prefixed
+            with ``"v"``).
+        surface_catalog_id: Default catalog ID for single-catalog surfaces, or
+            None when multiple catalogs are combined.
+    """
+
+    def __init__(self, catalogs: Sequence[CatalogApi]) -> None:
+        """Initializes a catalog decision graph from one or more catalogs.
+
+        Args:
+            catalogs: Validated catalogs sharing a single protocol version.
+        """
+        self._inspectors: Mapping[str, CatalogSchemaInspector] = (
+            CatalogSchemaInspector.for_catalogs(catalogs)
+        )
+        self._catalogs: tuple[CatalogApi, ...] = tuple(catalogs)
+        raw_ver = next(iter(self._inspectors.values())).protocol_version
+        self.protocol_version: str = (
+            raw_ver if raw_ver.startswith("v") else f"v{raw_ver}"
+        )
+        self.surface_catalog_id: str | None = resolve_default_catalog_id(self._catalogs)
+
+        self._components: dict[str, ComponentNodeSpec] = {}
+        self._components_by_key: dict[ComponentKey, ComponentNodeSpec] = {}
+        self._bare_name_counts: dict[str, int] = {}
+        for catalog_id, inspector in self._inspectors.items():
+            for comp_name in inspector.component_names():
+                spec = _extract_component_spec(inspector, comp_name)
+                self._components_by_key[(catalog_id, comp_name)] = spec
+                self._bare_name_counts[comp_name] = (
+                    self._bare_name_counts.get(comp_name, 0) + 1
+                )
+                self._components.setdefault(comp_name, spec)
+
+    def get_component(self, name: str | ComponentKey) -> ComponentNodeSpec | None:
+        """Returns the `ComponentNodeSpec` for `name` or `(catalog_id, name)`, or None.
+
+        Args:
+            name: Bare component type name or qualified `(catalog_id, name)` key.
+
+        Returns:
+            The matching `ComponentNodeSpec`, or None if absent or ambiguous by
+            bare name.
+        """
+        if isinstance(name, tuple):
+            return self._components_by_key.get(name)
+        if self._bare_name_counts.get(name, 0) > 1:
+            return None
+        return self._components.get(name)
+
+    def get_component_by_key(self, key: ComponentKey) -> ComponentNodeSpec | None:
+        """Returns the `ComponentNodeSpec` for qualified `(catalog_id, name)`."""
+        return self._components_by_key.get(key)
+
+    def components_by_key(self) -> Mapping[ComponentKey, ComponentNodeSpec]:
+        """Returns all registered component specs keyed by `(catalog_id, name)`."""
+        return MappingProxyType(self._components_by_key)
+
+    @property
+    def catalogs(self) -> tuple[CatalogApi, ...]:
+        """The validated catalogs backing this decision graph."""
+        return self._catalogs
+
+    def inspectors(self) -> Mapping[str, CatalogSchemaInspector]:
+        """Returns the read-only mapping of catalog IDs to their inspectors."""
+        return self._inspectors

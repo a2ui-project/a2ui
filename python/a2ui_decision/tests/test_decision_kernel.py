@@ -1,0 +1,592 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Unit tests for the framework-neutral `a2ui.decision` kernel."""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+import subprocess
+import sys
+import time
+from typing import Any
+import warnings
+
+import pytest
+
+from a2ui.core import A2uiValidationError, Catalog
+from a2ui.core.basic_catalog import BasicCatalog
+from a2ui.core.schema import ProtocolVersion
+from a2ui.decision import (
+    Calibration,
+    CatalogDecisionGraph,
+    ConversationTurn,
+    DecisionAnswer,
+    DecisionBatch,
+    DecisionDistribution,
+    DecisionModelError,
+    DecisionQuestion,
+    DefaultSecretFilter,
+    ExpressSurfaceSpec,
+    MediaInputPart,
+    MockDecisionModel,
+    PointerSummary,
+    QuestionKind,
+    SemanticType,
+    SlotKind,
+    answer_from_distribution,
+    classify_scalar,
+    inspect_payload_pointers,
+    inspect_pointers,
+    invoke_decision_model,
+)
+from a2ui.inference_formats.express import ExpressFormat
+from a2ui.parser import to_message_models
+from a2ui.transformers.macros import (
+    build_inference_catalogs,
+    get_macro_spec,
+    lower_messages,
+    macro,
+)
+from a2ui.utils import CatalogSchemaInspector, RendererState
+
+
+def test_custom_callable_decision_model_and_invoke_helper() -> None:
+    q = DecisionQuestion(id="gate", kind=QuestionKind.BOOLEAN, prompt="Needs UI?")
+    batch = DecisionBatch(
+        shared_context={"intent": "show weather"},
+        state="user asked for local forecast",
+        instructions="Prefer UI for structured forecasts.",
+        conversation=(
+            ConversationTurn(role="user", content="Hi"),
+            ConversationTurn(role="assistant", content="How can I help?"),
+            ConversationTurn(role="user", content="What's the weather?"),
+        ),
+        questions=(q,),
+    )
+    seen_batches: list[DecisionBatch] = []
+
+    async def custom_model(b: DecisionBatch) -> list[DecisionAnswer]:
+        seen_batches.append(b)
+        return [
+            answer_from_distribution(
+                b.questions[0],
+                DecisionDistribution(probabilities={"yes": 0.9, "no": 0.1}),
+            )
+        ]
+
+    answers = asyncio.run(
+        invoke_decision_model(custom_model, batch, timeout_seconds=2.0)
+    )
+    assert len(answers) == 1
+    assert answers[0].yes == pytest.approx(0.9)
+    assert seen_batches[0].state == "user asked for local forecast"
+    assert seen_batches[0].shared_context == {"intent": "show weather"}
+    assert seen_batches[0].instructions == "Prefer UI for structured forecasts."
+    assert len(seen_batches[0].conversation) == 3
+
+
+def test_invoke_decision_model_enforces_timeout_and_missing_answers() -> None:
+    q = DecisionQuestion(id="gate", kind=QuestionKind.BOOLEAN, prompt="Needs UI?")
+    batch = DecisionBatch(questions=(q,))
+
+    async def slow_model(_: DecisionBatch) -> list[DecisionAnswer]:
+        await asyncio.sleep(0.5)
+        return []
+
+    async def empty_model(_: DecisionBatch) -> list[DecisionAnswer]:
+        return []
+
+    async def _run_checks() -> None:
+        with pytest.raises(DecisionModelError, match="timed out"):
+            await invoke_decision_model(slow_model, batch, timeout_seconds=0.02)
+
+        with pytest.raises(DecisionModelError, match="omitted answers"):
+            await invoke_decision_model(empty_model, batch)
+
+        with pytest.raises(ValueError, match="timeout_seconds"):
+            await invoke_decision_model(empty_model, batch, timeout_seconds=0.0)
+
+    asyncio.run(_run_checks())
+
+
+def test_mock_decision_model_callable_scripting_and_context() -> None:
+    q_bool = DecisionQuestion(id="gate", kind=QuestionKind.BOOLEAN, prompt="Show UI?")
+    q_choice = DecisionQuestion(
+        id="tpl",
+        kind=QuestionKind.CHOICE,
+        prompt="Pick template",
+        options=("weather", "flight"),
+    )
+    q_score = DecisionQuestion(
+        id="fit",
+        kind=QuestionKind.SCORE,
+        prompt="Fit score",
+        options=("low", "mid", "high"),
+    )
+    model = MockDecisionModel(
+        scripted_answers={"gate": 0.85, "tpl": ("weather", 0.92), "fit": 1.5}
+    )
+    batch = DecisionBatch(
+        shared_context={"topic": "weather"},
+        conversation=(ConversationTurn(role="user", content="Show forecast"),),
+        questions=(q_bool, q_choice, q_score),
+    )
+    answers = asyncio.run(model(batch))
+    assert len(model.batches) == 1
+    assert answers[0].yes == pytest.approx(0.85)
+    assert answers[1].top() == ("weather", pytest.approx(0.92))
+    assert answers[2].expected == pytest.approx(1.5)
+
+
+def test_conversation_turn_validation() -> None:
+    turn = ConversationTurn(role="user", content="hello")
+    assert turn.role == "user"
+    with pytest.raises(A2uiValidationError, match="role"):
+        ConversationTurn(role="  ", content="hello")
+
+
+def test_calibration_scales_distribution_and_loads_profile(tmp_path: Path) -> None:
+    probs = {"a": 0.8, "b": 0.2}
+    sharper = Calibration(temperature=0.5).apply(probs)
+    flatter = Calibration(temperature=2.0).apply(probs)
+    assert sharper["a"] > probs["a"]
+    assert flatter["a"] < probs["a"]
+
+    profile_path = tmp_path / "profiles.json"
+    profile_path.write_text('{"custom/v1": {"temperature": 0.25}}', encoding="utf-8")
+    loaded = Calibration.load(profile_path, profile_key="custom/v1")
+    assert loaded.temperature == pytest.approx(0.25)
+    assert Calibration.load(profile_path, profile_key="missing").temperature == 1.0
+
+
+def test_classify_scalar_and_long_camel_case_api_key_redaction() -> None:
+    sem, _ = classify_scalar("https://example.com/photo.png", key="avatarUrl")
+    assert sem is SemanticType.IMAGE_URL
+
+    long_secret = "sk_live_" + ("a" * 80)
+    pointers = inspect_pointers({
+        "title": "Dashboard",
+        "apiKey": long_secret,
+        "api-key": long_secret,
+        "userApiKey": long_secret,
+    })
+    paths = {p.path for p in pointers}
+    assert "/title" in paths
+    assert "/apiKey" not in paths
+    assert "/api-key" not in paths
+    assert "/userApiKey" not in paths
+
+
+def test_lower_messages_with_renderer_state_runs_topology_and_rolls_back() -> None:
+    basic = BasicCatalog("v1.0")
+    state = RendererState([basic])
+    invalid_messages = to_message_models([
+        {
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": "broken",
+                "catalogId": basic.catalog_id,
+            },
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "broken",
+                "components": [
+                    {"id": "root", "component": "Column", "children": ["missing_id"]}
+                ],
+            },
+        },
+    ])
+
+    with pytest.raises(A2uiValidationError):
+        lower_messages(
+            invalid_messages,
+            transport_catalogs=[basic],
+            renderer_state=state,
+        )
+    assert state.get_surface("broken") is None
+
+
+def test_bare_str_rejected_for_macro_constraints_and_express_surface_spec() -> None:
+    with pytest.raises(TypeError, match="allowed_parents"):
+
+        @macro(allowed_parents="Column")  # type: ignore[arg-type]
+        def _BadParents(title: str) -> list[dict[str, Any]]:
+            return [{"id": "root", "component": "Text", "text": title}]
+
+    with pytest.raises(TypeError, match="allowed_children"):
+
+        @macro(allowed_children="Text")  # type: ignore[arg-type]
+        def _BadChildren(title: str) -> list[dict[str, Any]]:
+            return [{"id": "root", "component": "Text", "text": title}]
+
+    with pytest.raises(TypeError, match="required_paths"):
+        ExpressSurfaceSpec(
+            id="card",
+            description="Card",
+            dsl='root = Text("hi")',
+            required_paths="/title",  # type: ignore[arg-type]
+        )
+
+
+def test_kernel_entry_points_emit_experimental_future_warning_and_suppress(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("A2UI_SUPPRESS_EXPERIMENTAL_FEATURE_WARNINGS", raising=False)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        MockDecisionModel()
+        CatalogDecisionGraph([BasicCatalog("v1.0")])
+        inspect_payload_pointers({"title": "Hello"})
+
+    exp_warnings = [w for w in caught if "[EXPERIMENTAL]" in str(w.message)]
+    assert len(exp_warnings) == 3
+    assert all(w.category is FutureWarning for w in exp_warnings)
+
+    monkeypatch.setenv("A2UI_SUPPRESS_EXPERIMENTAL_FEATURE_WARNINGS", "1")
+    with warnings.catch_warnings(record=True) as suppressed:
+        warnings.simplefilter("always")
+        MockDecisionModel()
+        inspect_pointers({"title": "Hello"})
+    assert not [w for w in suppressed if "[EXPERIMENTAL]" in str(w.message)]
+
+
+def test_semantic_types_avoids_sql_backtracking_and_prose_false_positives() -> None:
+    start = time.perf_counter()
+    ptrs = inspect_pointers({
+        "bio": "select" + (" " * 2000) + "x",
+        "message": "Let me know when you arrive",
+        "title": "From Paris with Love",
+        "postalCode": "94103",
+    })
+    elapsed = time.perf_counter() - start
+    assert elapsed < 0.5
+    by_path = {p.path: p for p in ptrs}
+    assert by_path["/bio"].semantic_type is not SemanticType.CODE
+    assert by_path["/message"].semantic_type is not SemanticType.CODE
+    assert by_path["/title"].semantic_type is not SemanticType.CODE
+    assert by_path["/postalCode"].semantic_type is not SemanticType.CODE
+
+
+def test_payload_inspector_redaction_precision_nesting_arrays_and_group_labels() -> (
+    None
+):
+    ptrs = inspect_pointers({
+        "businessName": "Acme Corp",
+        "tokenCount": 512,
+        "passwordHint": "Pet name",
+        "secretary": "Dana",
+        "accessToken": "tok_secret_1",
+        "apiKeys": {"stripe": "sk_live_1"},
+        "secrets": {"github": "ghp_x"},
+        "authorization": "Bearer abc",
+        "privateKey": "-----BEGIN PRIVATE KEY-----",
+        "users": [{"name": "Alice", "password": "pw", "sessionId": "sid_1"}],
+        "accounts": [{"apiKey": "sk_live_SECRET", "items": [{"x": 1}]}],
+    })
+    paths = {p.path for p in ptrs}
+    assert "/businessName" in paths
+    assert "/tokenCount" in paths
+    assert "/passwordHint" in paths
+    assert "/secretary" in paths
+    assert "/accessToken" not in paths
+    assert "/apiKeys/stripe" not in paths
+    assert "/secrets/github" not in paths
+    assert "/authorization" not in paths
+    assert "/privateKey" not in paths
+
+    by_path = {p.path: p for p in ptrs}
+    assert "password" not in by_path["/users"].element_keys
+    assert "sessionId" not in by_path["/users"].element_keys
+    assert "name" in by_path["/users"].element_keys
+    assert by_path["/accounts/0/items"].label != "sk_live_SECRET"
+    assert by_path["/accounts/0/items"].hints.get("groupLabel") != "sk_live_SECRET"
+
+
+def test_catalog_decision_graph_returns_none_for_ambiguous_bare_name() -> None:
+    shared_comp = BasicCatalog("1.0").components["Text"]
+    comp_name = shared_comp.name
+    cat_a = Catalog("https://a.example/v1", "1.0", components=[shared_comp])
+    cat_b = Catalog("https://b.example/v1", "1.0", components=[shared_comp])
+    graph = CatalogDecisionGraph([cat_a, cat_b])
+    assert graph.surface_catalog_id is None
+    assert graph.protocol_version == "v1.0"
+    assert graph.get_component(comp_name) is None
+    assert graph.get_component(("https://a.example/v1", comp_name)) is not None
+    assert graph.get_component(("https://b.example/v1", comp_name)) is not None
+    assert graph.get_component_by_key(("https://a.example/v1", comp_name)) is not None
+    assert len(graph.components_by_key()) == 2
+    assert len(graph.catalogs) == 2
+
+
+def test_catalog_decision_graph_structured_slots_and_inspectors() -> None:
+    basic = BasicCatalog("v1.0")
+    graph = CatalogDecisionGraph([basic])
+    assert graph.surface_catalog_id == basic.catalog_id
+    assert graph.protocol_version == "v1.0"
+
+    inspectors = graph.inspectors()
+    assert list(inspectors.keys()) == [basic.catalog_id]
+    inspector = inspectors[basic.catalog_id]
+    assert isinstance(inspector, CatalogSchemaInspector)
+    assert not hasattr(graph, "helpers")
+
+    cp = graph.get_component("ChoicePicker")
+    assert cp is not None
+    opt_slot = cp.get_slot("options")
+    assert opt_slot is not None
+    assert opt_slot.kind is SlotKind.STRUCTURED
+    assert opt_slot.required is True
+    assert opt_slot.value_type == "array"
+    assert f"{SlotKind.CHILD}" == "child"
+
+
+def test_media_input_part_and_decision_question_validation() -> None:
+    with pytest.raises(A2uiValidationError, match="base64 length"):
+        MediaInputPart(
+            modality="image",
+            mime_type="image/png",
+            data_b64="A" * 100,
+            max_inline_bytes=8,
+        )
+    with pytest.raises(A2uiValidationError, match="duplicates"):
+        DecisionQuestion(
+            id="q:dup",
+            kind=QuestionKind.CHOICE,
+            prompt="Pick",
+            options=("a", "a"),
+        )
+    with pytest.raises(A2uiValidationError, match="reserved"):
+        DecisionQuestion(
+            id="q:none",
+            kind=QuestionKind.CHOICE,
+            prompt="Pick",
+            options=("a", "none"),
+            allow_none=True,
+        )
+
+
+def test_payload_inspector_pluggable_classifier_secret_filter_and_single_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(TypeError, match="mutable_paths"):
+        inspect_pointers({"title": "Hi", "api_key": "sk-1"}, mutable_paths="/title")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="exclude"):
+        inspect_pointers({"title": "Hi"}, exclude="/title")  # type: ignore[arg-type]
+
+    class _CustomClassifier:
+
+        def classify_scalar(
+            self,
+            value: Any,
+            key: str = "",
+            *,
+            siblings: Mapping[str, Any] | None = None,
+        ) -> tuple[str, Mapping[str, Any]]:
+            del value, siblings
+            if key == "ticker":
+                return "ticker_symbol", {"exchange": "NASDAQ"}
+            return SemanticType.STRING, {}
+
+        def classify_array_field(
+            self,
+            values: Sequence[Any],
+            key: str = "",
+            *,
+            siblings_per_item: Sequence[Mapping[str, Any]] | None = None,
+        ) -> str:
+            del values, siblings_per_item
+            return "ticker_symbol" if key == "ticker" else SemanticType.STRING
+
+    custom_filter = DefaultSecretFilter(extra_keys=("badge",), allowlist=("/token",))
+    ptrs = inspect_pointers(
+        {"ticker": "GOOG", "badgeId": "secret-badge", "token": "public-tok"},
+        classifier=_CustomClassifier(),
+        is_secret=custom_filter,
+        detect_groups=False,
+    )
+    by_path = {p.path: p for p in ptrs}
+    assert by_path["/ticker"].semantic_type == "ticker_symbol"
+    assert "/badgeId" not in by_path
+    assert "/token" in by_path
+    assert (
+        PointerSummary(
+            path="/x", value_type="string", cardinality=1, semantic_type="icd10_code"
+        ).semantic_type
+        == "icd10_code"
+    )
+
+    monkeypatch.delenv("A2UI_SUPPRESS_EXPERIMENTAL_FEATURE_WARNINGS", raising=False)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        inspect_pointers({"title": "Hello"})
+    exp_warnings = [w for w in caught if "[EXPERIMENTAL]" in str(w.message)]
+    assert len(exp_warnings) == 1
+
+
+def test_semantic_types_price_min_and_bounded_number_range() -> None:
+    sem_min, _ = classify_scalar(10, "priceMin")
+    assert sem_min is SemanticType.CURRENCY
+
+    sem_out, _ = classify_scalar(80, "humidity", siblings={"min": 15, "max": 25})
+    assert sem_out is not SemanticType.BOUNDED
+
+    sem_in, _ = classify_scalar(20, "humidity", siblings={"min": 15, "max": 25})
+    assert sem_in is SemanticType.BOUNDED
+
+
+def test_macro_dedup_and_transport_multiturn_and_qualified_shadowing() -> None:
+    from a2ui.builder.v1_0 import Card, Column, DynamicString, Text
+
+    @macro(
+        allowed_parents=("Column", "Column", "Card"),
+        allowed_children=("Text", "Text"),
+    )
+    def ProductTile(title: DynamicString, sku: str) -> Card:
+        """Displays a product tile."""
+        return Card(child=Column(children=[Text(text=title), Text(text=sku)]))
+
+    spec = get_macro_spec(ProductTile)
+    assert spec is not None
+    assert spec.allowed_parents == ("Column", "Card")
+    assert spec.allowed_children == ("Text",)
+
+    with pytest.raises(ValueError, match="non-empty strings"):
+
+        @macro(allowed_parents=("",))
+        def _EmptyParent(title: str) -> list[dict[str, Any]]:
+            return [{"id": "root", "component": "Text", "text": title}]
+
+    basic = BasicCatalog("v1.0")
+    inf = build_inference_catalogs(
+        [basic], macros=[ProductTile], macro_catalog_id="urn:test:macros"
+    )
+    graph = CatalogDecisionGraph(inf)
+    tile_node = graph.get_component_by_key(("urn:test:macros", "ProductTile"))
+    assert tile_node is not None
+    assert tile_node.allowed_parents == ("Column", "Card")
+    assert tile_node.allowed_children == ("Text",)
+
+    parser = ExpressFormat(inf).create_parser()
+    state = RendererState([basic])
+
+    turn1 = lower_messages(
+        parser.compile('root = Column(children=[ProductTile(title="A", sku="1")])'),
+        transport_catalogs=[basic],
+        macros=[ProductTile],
+        macro_catalog_id="urn:test:macros",
+        renderer_state=state,
+    )
+    assert turn1
+    turn2 = lower_messages(
+        parser.compile(
+            'surface("main", update=true)\n'
+            'root = Column(children=[ProductTile(title="B", sku="2")])'
+        ),
+        transport_catalogs=[basic],
+        macros=[ProductTile],
+        macro_catalog_id="urn:test:macros",
+        renderer_state=state,
+    )
+    assert turn2
+
+    # Unrelated transport catalog sharing bare name ProductTile does not drop macro_catalog_id.
+    cst_catalog = Catalog.from_json(
+        {
+            "catalogId": "urn:test:cst",
+            "components": {
+                "ProductTile": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string"},
+                        "sku": {"type": "string"},
+                    },
+                }
+            },
+        },
+        protocol_version=ProtocolVersion.V1_0,
+    )
+    qualified_msgs = to_message_models([
+        {
+            "version": "1.0",
+            "createSurface": {"surfaceId": "s1", "catalogId": basic.catalog_id},
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s1",
+                "components": [{
+                    "id": "root",
+                    "component": "ProductTile",
+                    "@catalogId": "urn:test:macros",
+                    "title": {"@path": "/name"},
+                    "sku": "1",
+                }],
+            },
+        },
+    ])
+    lowered = lower_messages(
+        qualified_msgs,
+        transport_catalogs=[basic, cst_catalog],
+        macros=[ProductTile],
+        macro_catalog_id="urn:test:macros",
+    )
+    dumped = [m.model_dump(by_alias=True, exclude_none=True) for m in lowered]
+    comp_types = [c["component"] for c in dumped[1]["updateComponents"]["components"]]
+    assert "Card" in comp_types
+    assert "ProductTile" not in comp_types
+
+
+def _imported_modules(tree: ast.AST) -> list[str]:
+    """Returns all top-level imported module names from an AST."""
+    mods: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            mods.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            mods.append(node.module)
+    return mods
+
+
+def test_kernel_framework_neutrality() -> None:
+    src_dir = Path(__file__).resolve().parents[1] / "src" / "a2ui" / "decision"
+    forbidden = ("a2a", "google.adk", "google.genai", "httpx", "a2ui.a2a", "a2ui.adk")
+    for py_file in sorted(src_dir.rglob("*.py")):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for mod in _imported_modules(tree):
+            assert not any(
+                mod == f or mod.startswith(f + ".") for f in forbidden
+            ), f"{py_file} imports forbidden framework/http module {mod}"
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys, a2ui.decision; "
+                "bad = [m for m in ('a2a', 'google.adk', 'google.genai', 'httpx') "
+                "if m in sys.modules]; "
+                "assert not bad, bad"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Framework neutrality check failed: {proc.stderr}"

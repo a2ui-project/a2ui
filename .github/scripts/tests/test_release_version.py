@@ -449,8 +449,14 @@ class PlanTest(unittest.TestCase):
         plan = rv.build_plan("all", "minor", self.repo_root)
         self.assertEqual(
             [entry["pypi_name"] for entry in plan],
-            ["a2ui-core", "a2ui-agent-sdk", "a2ui-a2a", "a2ui-adk"],
+            ["a2ui-core", "a2ui-agent-sdk", "a2ui-a2a", "a2ui-adk", "a2ui-decision"],
         )
+
+    def test_decision_bootstrap_version_from_zero(self):
+        entry = rv.build_plan("a2ui-decision", "minor", self.repo_root)[0]
+        self.assertEqual(entry["directory"], rv.DECISION.directory)
+        self.assertEqual(entry["version"], "0.1.0")
+        self.assertEqual(entry["tag"], "python/a2ui-decision/v0.1.0")
 
     def test_a2a_is_put_before_adk(self):
         plan = rv.build_plan("a2ui-adk, a2ui-a2a", "minor", self.repo_root)
@@ -575,6 +581,13 @@ class CheckCommandTest(unittest.TestCase):
                 '  "a2ui-agent-sdk>0.7.0",\n]\n'
                 "[project.optional-dependencies]\n"
                 'a2a = ["a2ui-a2a>=0.1.0", "google-adk[a2a]>=1.28.1"]\n'
+            ),
+            rv.DECISION: (
+                '[project]\nname = "a2ui-decision"\ndependencies = [\n'
+                '  "a2ui-core>=0.2.0",\n  "a2ui-agent-sdk>0.7.0",\n]\n'
+                "[project.optional-dependencies]\n"
+                'adk = ["a2ui-adk>=0.1.0"]\n'
+                'adk-a2a = ["a2ui-adk[a2a]>=0.1.0"]\n'
             ),
         }
         for pkg, content in pyprojects.items():
