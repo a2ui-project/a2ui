@@ -1804,6 +1804,24 @@ function extractRequiredDisjunction(branches: unknown): string[][] | undefined {
 }
 
 /**
+ * Intersects two property schemas from overlapping `allOf` branches without
+ * failing Zod's intersection merge when one branch defines `.default(...)`
+ * and another leaves the same optional property as `.optional()`.
+ */
+function mergeOverlappingArgProperty(existing: z.ZodTypeAny, next: z.ZodTypeAny): z.ZodTypeAny {
+  if (existing instanceof z.ZodDefault && next instanceof z.ZodOptional) {
+    return existing._def.innerType.and(next.unwrap()).default(existing._def.defaultValue());
+  }
+  if (existing instanceof z.ZodOptional && next instanceof z.ZodDefault) {
+    return existing.unwrap().and(next._def.innerType).default(next._def.defaultValue());
+  }
+  if (existing instanceof z.ZodOptional && next instanceof z.ZodOptional) {
+    return existing.unwrap().and(next.unwrap()).optional();
+  }
+  return existing.and(next);
+}
+
+/**
  * Converts a function argument JSON schema definition into a Zod object schema.
  *
  * Maps function argument schemas to object properties, requiring fields listed in
@@ -1845,7 +1863,9 @@ export function convertFunctionArgsJsonSchemaToZod(
         defCache,
       );
       for (const [propName, propZod] of Object.entries(propShape)) {
-        shape[propName] = shape[propName] ? shape[propName].and(propZod) : propZod;
+        shape[propName] = shape[propName]
+          ? mergeOverlappingArgProperty(shape[propName], propZod)
+          : propZod;
       }
     }
   }

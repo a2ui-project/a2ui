@@ -2235,5 +2235,34 @@ describe('Catalog.fromJson & schema_loader', () => {
         assert.strictEqual(unrecognizedIssues.length, 1);
       }
     });
+
+    it('merges overlapping allOf properties when one branch specifies a default and another does not', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        allOf: [
+          {
+            type: 'object',
+            properties: {
+              mode: {type: 'string', minLength: 2, default: 'auto'},
+              format: {type: 'string', minLength: 2},
+            },
+          },
+          {
+            type: 'object',
+            properties: {
+              mode: {type: 'string', maxLength: 10},
+              format: {type: 'string', maxLength: 8, default: 'json'},
+            },
+          },
+        ],
+      });
+
+      assert.deepStrictEqual(schema.parse({}), {mode: 'auto', format: 'json'});
+      assert.deepStrictEqual(schema.parse({mode: 'manual', format: 'yaml'}), {
+        mode: 'manual',
+        format: 'yaml',
+      });
+      assert.strictEqual(schema.safeParse({mode: 'x'}).success, false);
+      assert.strictEqual(schema.safeParse({format: 'too-long-format'}).success, false);
+    });
   });
 });
