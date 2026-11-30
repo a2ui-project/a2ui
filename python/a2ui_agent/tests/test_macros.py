@@ -2115,287 +2115,269 @@ def test_stamp_lowered_primitives_respects_custom_catalog_id_property():
         "component": "CatalogBadge",
         "catalogId": "custom-prop-val",
     }]
+    from a2ui.transformers.macros.expander import _ExpansionContext
+
     expander._stamp_lowered_primitives(
         prims,
-        surface_id="s1",
-        transport_surface_catalog_id=None,
-        surface_known=True,
-        is_v1_0=True,
+        ctx=_ExpansionContext(
+            surface_id="s1",
+            surface_catalog_id=None,
+            transport_surface_catalog_id=None,
+            surface_known=True,
+            protocol_version="1.0",
+            is_v1_0=True,
+        ),
     )
     assert prims[0]["@catalogId"] == "https://example.com/custom_badge_cat.json"
     assert prims[0]["catalogId"] == "custom-prop-val"
 
 
-def test_async_macros_parallel_execution_and_deterministic_order():
+def _v10_create_surface(
+    surface_id: str,
+    catalog_id: str | None = None,
+    *components: dict[str, Any],
+) -> CreateSurfaceMessageV10:
+    return CreateSurfaceMessageV10(
+        version="1.0",
+        createSurface=CreateSurfaceV10(
+            surfaceId=surface_id,
+            catalogId=catalog_id,
+            components=list(components) if components else None,
+        ),
+    )
+
+
+def _v10_update_surface(
+    surface_id: str, *components: dict[str, Any]
+) -> UpdateComponentsMessageV10:
+    return UpdateComponentsMessageV10(
+        version="1.0",
+        updateComponents=UpdateComponentsV10(
+            surfaceId=surface_id,
+            components=list(components),
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_async_macros_parallel_execution_and_deterministic_order():
     """Verifies sibling async macros run concurrently and match sync output regardless of finish order."""
+    started_a1 = asyncio.Event()
+    started_a2 = asyncio.Event()
+    a2_finished = asyncio.Event()
 
-    async def _run() -> None:
-        started_a1 = asyncio.Event()
-        started_a2 = asyncio.Event()
-        a2_finished = asyncio.Event()
-
-        @macro
-        async def AsyncBadge(label: str) -> builder_v1_0.Card:
-            if label == "First":
-                started_a1.set()
-                await asyncio.wait_for(started_a2.wait(), timeout=2.0)
-                await asyncio.wait_for(a2_finished.wait(), timeout=2.0)
-            else:
-                started_a2.set()
-                await asyncio.wait_for(started_a1.wait(), timeout=2.0)
-                a2_finished.set()
-            return builder_v1_0.Card(
-                child=builder_v1_0.Column(
-                    children=[
-                        builder_v1_0.Text(text=f"Title: {label}"),
-                        builder_v1_0.Text(text=f"Sub: {label}", variant="caption"),
-                    ]
-                )
+    @macro
+    async def AsyncBadge(label: str) -> builder_v1_0.Card:
+        if label == "First":
+            started_a1.set()
+            await asyncio.wait_for(started_a2.wait(), timeout=2.0)
+            await asyncio.wait_for(a2_finished.wait(), timeout=2.0)
+        else:
+            started_a2.set()
+            await asyncio.wait_for(started_a1.wait(), timeout=2.0)
+            a2_finished.set()
+        return builder_v1_0.Card(
+            child=builder_v1_0.Column(
+                children=[
+                    builder_v1_0.Text(text=f"Title: {label}"),
+                    builder_v1_0.Text(text=f"Sub: {label}", variant="caption"),
+                ]
             )
-
-        @macro
-        def SyncBadge(label: str) -> builder_v1_0.Card:
-            return builder_v1_0.Card(
-                child=builder_v1_0.Column(
-                    children=[
-                        builder_v1_0.Text(text=f"Title: {label}"),
-                        builder_v1_0.Text(text=f"Sub: {label}", variant="caption"),
-                    ]
-                )
-            )
-
-        @macro
-        def SyncDivider(tag: str) -> builder_v1_0.Text:
-            return builder_v1_0.Text(text=f"Divider: {tag}")
-
-        async_expander = MacroExpander([AsyncBadge, SyncDivider], on_error="raise")
-        sync_expander = MacroExpander(
-            [
-                macro(name="AsyncBadge")(SyncBadge.__a2ui_macro__.func),
-                SyncDivider,
-            ],
-            on_error="raise",
         )
 
-        msg = UpdateComponentsMessageV10(
-            version="1.0",
-            updateComponents=UpdateComponentsV10(
-                surfaceId="main",
-                components=[
-                    {"id": "a1", "component": "AsyncBadge", "label": "First"},
-                    {"id": "mid", "component": "SyncDivider", "tag": "middle"},
-                    {"id": "a2", "component": "AsyncBadge", "label": "Second"},
-                    {"id": "plain", "component": "Text", "text": "Untouched"},
-                ],
-            ),
+    @macro(name="AsyncBadge")
+    def SyncBadge(label: str) -> builder_v1_0.Card:
+        return builder_v1_0.Card(
+            child=builder_v1_0.Column(
+                children=[
+                    builder_v1_0.Text(text=f"Title: {label}"),
+                    builder_v1_0.Text(text=f"Sub: {label}", variant="caption"),
+                ]
+            )
         )
 
-        async_out = await async_expander.atransform_to_transport([msg])
-        sync_out = sync_expander.transform_to_transport([msg])
+    @macro
+    def SyncDivider(tag: str) -> builder_v1_0.Text:
+        return builder_v1_0.Text(text=f"Divider: {tag}")
 
-        async_comps = async_out[0].update_components.components
-        sync_comps = sync_out[0].update_components.components
-        assert async_comps == sync_comps
-        assert [c["id"] for c in async_comps] == [
-            "a1__text_1",
-            "a1__text_2",
-            "a1__column_1",
-            "a1",
-            "mid",
-            "a2__text_1",
-            "a2__text_2",
-            "a2__column_1",
-            "a2",
-            "plain",
-        ]
+    async_expander = MacroExpander([AsyncBadge, SyncDivider], on_error="raise")
+    sync_expander = MacroExpander([SyncBadge, SyncDivider], on_error="raise")
 
-    asyncio.run(_run())
+    msg = _v10_update_surface(
+        "main",
+        {"id": "a1", "component": "AsyncBadge", "label": "First"},
+        {"id": "mid", "component": "SyncDivider", "tag": "middle"},
+        {"id": "a2", "component": "AsyncBadge", "label": "Second"},
+        {"id": "plain", "component": "Text", "text": "Untouched"},
+    )
+
+    async_out = await async_expander.atransform_to_transport([msg])
+    sync_out = sync_expander.transform_to_transport([msg])
+
+    async_comps = async_out[0].update_components.components
+    sync_comps = sync_out[0].update_components.components
+    assert async_comps == sync_comps
+    assert [c["id"] for c in async_comps] == [
+        "a1__text_1",
+        "a1__text_2",
+        "a1__column_1",
+        "a1",
+        "mid",
+        "a2__text_1",
+        "a2__text_2",
+        "a2__column_1",
+        "a2",
+        "plain",
+    ]
 
 
-def test_async_macros_max_concurrency_bounds_nested_non_deadlock_and_validation():
+@pytest.mark.asyncio
+async def test_async_macros_max_concurrency_bounds_nested_non_deadlock_and_validation():
     """Verifies max_concurrency caps parallelism, avoids nested deadlocks, and rejects invalid inputs."""
+    active = 0
+    peak = 0
+    reached_cap = asyncio.Event()
 
-    async def _run() -> None:
-        active = 0
-        peak = 0
-        reached_cap = asyncio.Event()
-
-        @macro
-        async def CappedMacro(idx: int) -> builder_v1_0.Text:
-            nonlocal active, peak
-            active += 1
-            peak = max(peak, active)
-            if active == 2:
-                reached_cap.set()
-            try:
-                await asyncio.wait_for(reached_cap.wait(), timeout=2.0)
-                await asyncio.sleep(0)
-                return builder_v1_0.Text(text=f"item-{idx}")
-            finally:
-                active -= 1
-
-        expander = MacroExpander([CappedMacro], on_error="raise")
-        msg = UpdateComponentsMessageV10(
-            version="1.0",
-            updateComponents=UpdateComponentsV10(
-                surfaceId="main",
-                components=[
-                    {"id": f"m{i}", "component": "CappedMacro", "idx": i}
-                    for i in range(5)
-                ],
-            ),
-        )
-
-        out = await expander.atransform_to_transport([msg], max_concurrency=2)
-        assert peak == 2
-        assert [c["text"] for c in out[0].update_components.components] == [
-            f"item-{i}" for i in range(5)
-        ]
-
-        # Nested async macros must not deadlock when max_concurrency=1
-        class InnerAsyncNode(builder_v1_0.ComponentBuilderNode):
-            component: Literal["InnerAsync"] = "InnerAsync"
-            label: str
-
-        @macro
-        async def InnerAsync(label: str) -> builder_v1_0.Text:
+    @macro
+    async def CappedMacro(idx: int) -> builder_v1_0.Text:
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        if active == 2:
+            reached_cap.set()
+        try:
+            await asyncio.wait_for(reached_cap.wait(), timeout=2.0)
             await asyncio.sleep(0)
-            return builder_v1_0.Text(text=f"inner:{label}")
+            return builder_v1_0.Text(text=f"item-{idx}")
+        finally:
+            active -= 1
 
-        @macro
-        async def OuterAsync(label: str) -> builder_v1_0.Card:
-            await asyncio.sleep(0)
-            return builder_v1_0.Card(child=InnerAsyncNode(label=label))
+    expander = MacroExpander([CappedMacro], on_error="raise")
+    msg = _v10_update_surface(
+        "main",
+        *[{"id": f"m{i}", "component": "CappedMacro", "idx": i} for i in range(5)],
+    )
 
-        nested_expander = MacroExpander([InnerAsync, OuterAsync], on_error="raise")
-        nested_msg = UpdateComponentsMessageV10(
-            version="1.0",
-            updateComponents=UpdateComponentsV10(
-                surfaceId="main",
-                components=[
-                    {"id": "o1", "component": "OuterAsync", "label": "ok"},
-                ],
-            ),
-        )
-        nested_out = await asyncio.wait_for(
-            nested_expander.atransform_to_transport([nested_msg], max_concurrency=1),
-            timeout=2.0,
-        )
-        nested_comps = nested_out[0].update_components.components
-        assert [c["component"] for c in nested_comps] == ["Text", "Card"]
-        assert nested_comps[0]["text"] == "inner:ok"
+    out = await expander.atransform_to_transport([msg], max_concurrency=2)
+    assert peak == 2
+    assert [c["text"] for c in out[0].update_components.components] == [
+        f"item-{i}" for i in range(5)
+    ]
 
-        for bad_val in (0, -1, True, False):
-            with pytest.raises(ValueError, match="max_concurrency"):
-                await expander.atransform_to_transport(
-                    [msg], max_concurrency=bad_val  # type: ignore[arg-type]
-                )
+    class InnerAsyncNode(builder_v1_0.ComponentBuilderNode):
+        component: Literal["InnerAsync"] = "InnerAsync"
+        label: str
 
-    asyncio.run(_run())
+    @macro
+    async def InnerAsync(label: str) -> builder_v1_0.Text:
+        await asyncio.sleep(0)
+        return builder_v1_0.Text(text=f"inner:{label}")
+
+    @macro
+    async def OuterAsync(label: str) -> builder_v1_0.Card:
+        await asyncio.sleep(0)
+        return builder_v1_0.Card(child=InnerAsyncNode(label=label))
+
+    nested_expander = MacroExpander([InnerAsync, OuterAsync], on_error="raise")
+    nested_msg = _v10_update_surface(
+        "main", {"id": "o1", "component": "OuterAsync", "label": "ok"}
+    )
+    nested_out = await asyncio.wait_for(
+        nested_expander.atransform_to_transport([nested_msg], max_concurrency=1),
+        timeout=2.0,
+    )
+    nested_comps = nested_out[0].update_components.components
+    assert [c["component"] for c in nested_comps] == ["Text", "Card"]
+    assert nested_comps[0]["text"] == "inner:ok"
+
+    for bad_val in (0, -1, 1.5, True, False):
+        with pytest.raises(ValueError, match="max_concurrency"):
+            await expander.atransform_to_transport(
+                [msg], max_concurrency=bad_val  # type: ignore[arg-type]
+            )
 
 
-def test_async_macros_cancel_siblings_on_failure_and_propagate_cancellation():
+@pytest.mark.asyncio
+async def test_async_macros_cancel_siblings_on_failure_and_propagate_cancellation():
     """Verifies failing sibling cancels in-flight peers and CancelledError never falls back to passthrough."""
+    slow_started = asyncio.Event()
+    slow_cancelled = asyncio.Event()
 
-    async def _run() -> None:
-        slow_started = asyncio.Event()
-        slow_cancelled = asyncio.Event()
+    @macro
+    async def SlowMacro(label: str) -> builder_v1_0.Text:
+        slow_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            slow_cancelled.set()
+            raise
+        return builder_v1_0.Text(text=label)
 
-        @macro
-        async def SlowMacro(label: str) -> builder_v1_0.Text:
-            slow_started.set()
-            try:
-                await asyncio.Event().wait()
-            except asyncio.CancelledError:
-                slow_cancelled.set()
-                raise
-            return builder_v1_0.Text(text=label)
-
-        @macro
-        async def FailingMacro(label: str) -> builder_v1_0.Text:
-            await asyncio.wait_for(slow_started.wait(), timeout=2.0)
-            raise RuntimeError(f"boom:{label}")
-
-        strict_expander = MacroExpander([SlowMacro, FailingMacro], on_error="raise")
-        fail_msg = UpdateComponentsMessageV10(
-            version="1.0",
-            updateComponents=UpdateComponentsV10(
-                surfaceId="main",
-                components=[
-                    {"id": "slow1", "component": "SlowMacro", "label": "wait"},
-                    {"id": "fail1", "component": "FailingMacro", "label": "now"},
-                ],
-            ),
-        )
-        with pytest.raises(A2uiValidationError, match="boom:now"):
-            await strict_expander.atransform_to_transport([fail_msg])
-        assert slow_cancelled.is_set()
-
-        # Structural error (A2uiCatalogError) also cancels sibling even under on_error="passthrough"
-        slow_started.clear()
-        slow_cancelled.clear()
-        basic_cat = BasicCatalog("1.0")
-
-        class UnknownAsyncPrimitive(builder_v1_0.ComponentBuilderNode):
-            component: Literal["UnknownAsyncPrimitive"] = "UnknownAsyncPrimitive"
-
-        @macro
-        async def EmitsUnknownAsync() -> UnknownAsyncPrimitive:
-            await asyncio.wait_for(slow_started.wait(), timeout=2.0)
-            return UnknownAsyncPrimitive()
-
-        passthrough_expander = MacroExpander(
-            [SlowMacro, EmitsUnknownAsync],
-            base_catalogs=[basic_cat],
-            on_error="passthrough",
-        )
-        struct_msgs = [
-            CreateSurfaceMessageV10(
-                version="1.0",
-                createSurface=CreateSurfaceV10(surfaceId="s_def"),
-            ),
-            UpdateComponentsMessageV10(
-                version="1.0",
-                updateComponents=UpdateComponentsV10(
-                    surfaceId="s_def",
-                    components=[
-                        {"id": "slow2", "component": "SlowMacro", "label": "wait"},
-                        {"id": "unk1", "component": "EmitsUnknownAsync"},
-                    ],
-                ),
-            ),
-        ]
-        with pytest.raises(
-            A2uiCatalogError, match="not found in any registered base catalog"
-        ):
-            await passthrough_expander.atransform_to_transport(struct_msgs)
-        assert slow_cancelled.is_set()
-
-        # External task cancellation propagates even under on_error="passthrough"
-        slow_started.clear()
-        slow_cancelled.clear()
-        cancel_msg = UpdateComponentsMessageV10(
-            version="1.0",
-            updateComponents=UpdateComponentsV10(
-                surfaceId="main",
-                components=[
-                    {"id": "slow3", "component": "SlowMacro", "label": "hang"},
-                ],
-            ),
-        )
-        outer_task = asyncio.create_task(
-            passthrough_expander.atransform_to_transport([cancel_msg])
-        )
+    @macro
+    async def FailingMacro(label: str) -> builder_v1_0.Text:
         await asyncio.wait_for(slow_started.wait(), timeout=2.0)
-        outer_task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await outer_task
-        assert slow_cancelled.is_set()
+        raise RuntimeError(f"boom:{label}")
 
-    asyncio.run(_run())
+    strict_expander = MacroExpander([SlowMacro, FailingMacro], on_error="raise")
+    fail_msg = _v10_update_surface(
+        "main",
+        {"id": "slow1", "component": "SlowMacro", "label": "wait"},
+        {"id": "fail1", "component": "FailingMacro", "label": "now"},
+    )
+    with pytest.raises(A2uiValidationError, match="boom:now"):
+        await strict_expander.atransform_to_transport([fail_msg])
+    assert slow_cancelled.is_set()
+
+    # Structural error (A2uiCatalogError) also cancels sibling even under on_error="passthrough"
+    slow_started.clear()
+    slow_cancelled.clear()
+    basic_cat = BasicCatalog("1.0")
+
+    class UnknownAsyncPrimitive(builder_v1_0.ComponentBuilderNode):
+        component: Literal["UnknownAsyncPrimitive"] = "UnknownAsyncPrimitive"
+
+    @macro
+    async def EmitsUnknownAsync() -> UnknownAsyncPrimitive:
+        await asyncio.wait_for(slow_started.wait(), timeout=2.0)
+        return UnknownAsyncPrimitive()
+
+    passthrough_expander = MacroExpander(
+        [SlowMacro, EmitsUnknownAsync],
+        base_catalogs=[basic_cat],
+        on_error="passthrough",
+    )
+    struct_msgs = [
+        _v10_create_surface("s_def"),
+        _v10_update_surface(
+            "s_def",
+            {"id": "slow2", "component": "SlowMacro", "label": "wait"},
+            {"id": "unk1", "component": "EmitsUnknownAsync"},
+        ),
+    ]
+    with pytest.raises(
+        A2uiCatalogError, match="not found in any registered base catalog"
+    ):
+        await passthrough_expander.atransform_to_transport(struct_msgs)
+    assert slow_cancelled.is_set()
+
+    # External task cancellation propagates even under on_error="passthrough"
+    slow_started.clear()
+    slow_cancelled.clear()
+    cancel_msg = _v10_update_surface(
+        "main", {"id": "slow3", "component": "SlowMacro", "label": "hang"}
+    )
+    outer_task = asyncio.create_task(
+        passthrough_expander.atransform_to_transport([cancel_msg])
+    )
+    await asyncio.wait_for(slow_started.wait(), timeout=2.0)
+    outer_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await outer_task
+    assert slow_cancelled.is_set()
 
 
-def test_sync_transform_fails_loud_on_async_macros_without_leaking_coroutines():
+@pytest.mark.asyncio
+async def test_sync_transform_fails_loud_on_async_macros_without_leaking_coroutines():
     """Verifies sync transform_to_transport always raises A2uiValidationError for async macros regardless of on_error."""
 
     @macro
@@ -2423,17 +2405,14 @@ def test_sync_transform_fails_loud_on_async_macros_without_leaking_coroutines():
     callable_macro = macro(AsyncCallableMacro())
     partial_macro = macro(functools.partial(_base_async, prefix="TAG"))
 
-    # Verify clean schema synthesis & docstring extraction on callable object and partial
+    # Bound partial kwargs must be omitted from LLM schema
     assert callable_macro.__a2ui_macro__.name == "AsyncCallableMacro"
     assert callable_macro.__a2ui_macro__.description == "Callable async macro."
     assert partial_macro.__a2ui_macro__.name == "BaseAsync"
     assert partial_macro.__a2ui_macro__.description == "Partial base async macro."
-    assert (
-        partial_macro.__a2ui_macro__.to_json_schema()["properties"]["title"][
-            "description"
-        ]
-        == "Display title."
-    )
+    partial_props = partial_macro.__a2ui_macro__.to_json_schema()["properties"]
+    assert list(partial_props.keys()) == ["title"]
+    assert partial_props["title"]["description"] == "Display title."
 
     @macro
     def ReturnsCoroutineMacro(title: str):
@@ -2452,7 +2431,14 @@ def test_sync_transform_fails_loud_on_async_macros_without_leaking_coroutines():
         created_futures.append(fut)
         return fut
 
-    # Sync transform must fail loud under both default on_error="passthrough" and on_error="raise"
+    class DeferredAsyncLeafNode(builder_v1_0.ComponentBuilderNode):
+        component: Literal["AsyncFuncMacro"] = "AsyncFuncMacro"
+        title: str
+
+    @macro
+    def SyncWrapper(title: str) -> builder_v1_0.Card:
+        return builder_v1_0.Card(child=DeferredAsyncLeafNode(title=title))
+
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", RuntimeWarning)
         for policy in ("passthrough", "raise"):
@@ -2461,446 +2447,475 @@ def test_sync_transform_fails_loud_on_async_macros_without_leaking_coroutines():
                 (callable_macro, "AsyncCallableMacro"),
                 (partial_macro, "BaseAsync"),
                 (ReturnsCoroutineMacro, "ReturnsCoroutineMacro"),
+                (ReturnsFutureMacro, "ReturnsFutureMacro"),
             ):
                 exp = MacroExpander([m], on_error=policy)  # type: ignore[arg-type]
-                msg = UpdateComponentsMessageV10(
-                    version="1.0",
-                    updateComponents=UpdateComponentsV10(
-                        surfaceId="main",
-                        components=[
-                            {"id": "c1", "component": comp_name, "title": "hi"}
-                        ],
-                    ),
+                msg = _v10_update_surface(
+                    "main", {"id": "c1", "component": comp_name, "title": "hi"}
                 )
                 with pytest.raises(
                     A2uiValidationError, match="atransform_to_transport"
                 ):
                     exp.transform_to_transport([msg])
 
-        async def _check_future_and_async_callable_shapes() -> None:
-            for policy in ("passthrough", "raise"):
-                fut_exp = MacroExpander(
-                    [ReturnsFutureMacro], on_error=policy  # type: ignore[arg-type]
-                )
-                fut_msg = UpdateComponentsMessageV10(
-                    version="1.0",
-                    updateComponents=UpdateComponentsV10(
-                        surfaceId="main",
-                        components=[{
-                            "id": "f1",
-                            "component": "ReturnsFutureMacro",
-                            "title": "hi",
-                        }],
-                    ),
-                )
-                with pytest.raises(
-                    A2uiValidationError, match="atransform_to_transport"
-                ):
-                    fut_exp.transform_to_transport([fut_msg])
-            assert len(created_futures) == 2
-            assert all(f.cancelled() for f in created_futures)
+            # Malformed arg on async macro under sync passthrough still fails loud before coercion
+            bad_arg_exp = MacroExpander([AsyncFuncMacro], on_error=policy)  # type: ignore[arg-type]
+            with pytest.raises(A2uiValidationError, match="atransform_to_transport"):
+                bad_arg_exp.transform_to_transport([
+                    _v10_update_surface(
+                        "main",
+                        {"id": "c1", "component": "AsyncFuncMacro", "title": 123},
+                    )
+                ])
 
-            # All async callable shapes + sync-to-async nested expansion succeed in atransform_to_transport
-            class DeferredAsyncLeafNode(builder_v1_0.ComponentBuilderNode):
-                component: Literal["AsyncFuncMacro"] = "AsyncFuncMacro"
-                title: str
-
-            @macro
-            def SyncWrapper(title: str) -> builder_v1_0.Card:
-                return builder_v1_0.Card(child=DeferredAsyncLeafNode(title=title))
-
-            async_exp = MacroExpander(
-                [AsyncFuncMacro, callable_macro, partial_macro, SyncWrapper],
-                on_error="raise",
+            # Sync outer macro returning nested async macro under sync passthrough fails loud
+            nested_sync_exp = MacroExpander(
+                [SyncWrapper, AsyncFuncMacro], on_error=policy  # type: ignore[arg-type]
             )
-            ok_msg = UpdateComponentsMessageV10(
-                version="1.0",
-                updateComponents=UpdateComponentsV10(
-                    surfaceId="main",
-                    components=[
-                        {"id": "c1", "component": "AsyncCallableMacro", "title": "obj"},
-                        {"id": "c2", "component": "BaseAsync", "title": "part"},
-                        {"id": "c3", "component": "SyncWrapper", "title": "nested"},
-                    ],
-                ),
-            )
-            out = await async_exp.atransform_to_transport([ok_msg])
-            comps = out[0].update_components.components
-            assert [(c["id"], c["component"], c.get("text")) for c in comps] == [
-                ("c1", "Text", "obj"),
-                ("c2", "Text", "TAG:part"),
-                ("c3__asyncfuncmacro_1", "Text", "nested"),
-                ("c3", "Card", None),
-            ]
+            with pytest.raises(A2uiValidationError, match="atransform_to_transport"):
+                nested_sync_exp.transform_to_transport([
+                    _v10_update_surface(
+                        "main", {"id": "s1", "component": "SyncWrapper", "title": "hi"}
+                    )
+                ])
 
-        asyncio.run(_check_future_and_async_callable_shapes())
+        assert len(created_futures) == 2
+        assert all(f.cancelled() for f in created_futures)
         gc.collect()
 
-    unawaited = [w for w in caught if "was never awaited" in str(w.message)]
-    assert unawaited == []
+    assert [w for w in caught if "was never awaited" in str(w.message)] == []
+
+    # All async callable shapes + sync-to-async nested expansion succeed in atransform_to_transport
+    async_exp = MacroExpander(
+        [AsyncFuncMacro, callable_macro, partial_macro, SyncWrapper],
+        on_error="raise",
+    )
+    ok_msg = _v10_update_surface(
+        "main",
+        {"id": "c1", "component": "AsyncCallableMacro", "title": "obj"},
+        {"id": "c2", "component": "BaseAsync", "title": "part"},
+        {"id": "c3", "component": "SyncWrapper", "title": "nested"},
+    )
+    out = await async_exp.atransform_to_transport([ok_msg])
+    comps = out[0].update_components.components
+    assert [(c["id"], c["component"], c.get("text")) for c in comps] == [
+        ("c1", "Text", "obj"),
+        ("c2", "Text", "TAG:part"),
+        ("c3__asyncfuncmacro_1", "Text", "nested"),
+        ("c3", "Card", None),
+    ]
+
+    # LLM cannot override partial-bound kwargs
+    with pytest.raises(A2uiValidationError, match="unexpected keyword argument"):
+        await async_exp.atransform_to_transport([
+            _v10_update_surface(
+                "main",
+                {
+                    "id": "hijack",
+                    "component": "BaseAsync",
+                    "title": "x",
+                    "prefix": "HIJACK",
+                },
+            )
+        ])
 
 
-def test_async_macros_contextvars_and_recursion_limit():
+@pytest.mark.asyncio
+async def test_async_macros_contextvars_and_recursion_limit():
     """Verifies ContextVar propagation into concurrent/nested async macros and async cycle protection."""
     request_id: contextvars.ContextVar[str] = contextvars.ContextVar(
         "request_id", default="unset"
     )
 
-    async def _run() -> None:
-        class InnerCtxNode(builder_v1_0.ComponentBuilderNode):
-            component: Literal["InnerCtx"] = "InnerCtx"
+    class InnerCtxNode(builder_v1_0.ComponentBuilderNode):
+        component: Literal["InnerCtx"] = "InnerCtx"
 
-        @macro
-        async def InnerCtx() -> builder_v1_0.Text:
-            await asyncio.sleep(0)
-            return builder_v1_0.Text(text=f"inner:{request_id.get()}")
+    @macro
+    async def InnerCtx() -> builder_v1_0.Text:
+        await asyncio.sleep(0)
+        return builder_v1_0.Text(text=f"inner:{request_id.get()}")
 
-        @macro
-        async def OuterCtx(tag: str) -> builder_v1_0.Card:
-            await asyncio.sleep(0)
-            return builder_v1_0.Card(
-                child=builder_v1_0.Column(
-                    children=[
-                        builder_v1_0.Text(text=f"{tag}:{request_id.get()}"),
-                        InnerCtxNode(),
-                    ]
-                )
+    @macro
+    async def OuterCtx(tag: str) -> builder_v1_0.Card:
+        await asyncio.sleep(0)
+        return builder_v1_0.Card(
+            child=builder_v1_0.Column(
+                children=[
+                    builder_v1_0.Text(text=f"{tag}:{request_id.get()}"),
+                    InnerCtxNode(),
+                ]
             )
-
-        token = request_id.set("req-42")
-        try:
-            exp = MacroExpander([InnerCtx, OuterCtx], on_error="raise")
-            msg = UpdateComponentsMessageV10(
-                version="1.0",
-                updateComponents=UpdateComponentsV10(
-                    surfaceId="main",
-                    components=[
-                        {"id": "o1", "component": "OuterCtx", "tag": "first"},
-                        {"id": "o2", "component": "OuterCtx", "tag": "second"},
-                    ],
-                ),
-            )
-            out = await exp.atransform_to_transport([msg])
-            texts = [
-                c["text"]
-                for c in out[0].update_components.components
-                if c["component"] == "Text"
-            ]
-            assert texts == [
-                "first:req-42",
-                "inner:req-42",
-                "second:req-42",
-                "inner:req-42",
-            ]
-        finally:
-            request_id.reset(token)
-
-        # Async deferred recursion cycle raises A2uiRecursionError even under passthrough
-        class AsyncCycleNode(builder_v1_0.ComponentBuilderNode):
-            component: Literal["AsyncCycle"] = "AsyncCycle"
-            label: str
-
-        @macro
-        async def AsyncCycle(label: str) -> builder_v1_0.Card:
-            await asyncio.sleep(0)
-            return builder_v1_0.Card(child=AsyncCycleNode(label=label))
-
-        cycle_exp = MacroExpander([AsyncCycle], on_error="passthrough")
-        with pytest.raises(A2uiRecursionError):
-            await cycle_exp.atransform_to_transport([
-                UpdateComponentsMessageV10(
-                    version="1.0",
-                    updateComponents=UpdateComponentsV10(
-                        surfaceId="main",
-                        components=[
-                            {"id": "root", "component": "AsyncCycle", "label": "loop"}
-                        ],
-                    ),
-                )
-            ])
-
-    asyncio.run(_run())
-
-
-def test_async_macros_surface_lifecycle_isolation_and_atomic_commit():
-    """Verifies sequential lifecycle transitions, rollback on error, and non-clobbering concurrent commits."""
-
-    async def _run() -> None:
-        cat_a = "https://example.com/macros_a.json"
-        cat_b = "https://example.com/other.json"
-        gate_a = asyncio.Event()
-        gate_b = asyncio.Event()
-
-        @macro
-        async def ScopedTag(label: str, fail: bool = False) -> builder_v1_0.Text:
-            if label == "surf_a":
-                gate_a.set()
-                await asyncio.wait_for(gate_b.wait(), timeout=2.0)
-            elif label == "surf_b":
-                gate_b.set()
-                await asyncio.wait_for(gate_a.wait(), timeout=2.0)
-            else:
-                await asyncio.sleep(0)
-            if fail:
-                raise ValueError("mid-batch failure")
-            return builder_v1_0.Text(text=f"expanded:{label}")
-
-        # 1. Single batch lifecycle: create(cat_a) -> expand -> delete -> create(cat_b) -> skip
-        cat_a_base = Catalog.from_json(
-            catalog_schema={
-                "$schema": "https://json-schema.org/draft/2020-12/schema",
-                "protocolVersion": "1.0",
-                "catalogId": cat_a,
-                "components": {},
-                "$defs": {
-                    "anyComponent": {"not": {}},
-                    "anyFunction": {"not": {}},
-                },
-            },
-            protocol_version="1.0",
-            catalog_id=cat_a,
         )
-        basic_cat = BasicCatalog("1.0")
-        exp = MacroExpander(
-            [ScopedTag],
-            catalog_id=cat_a,
-            base_catalogs=[basic_cat, cat_a_base],
-            on_error="raise",
+
+    token = request_id.set("req-42")
+    try:
+        exp = MacroExpander([InnerCtx, OuterCtx], on_error="raise")
+        msg = _v10_update_surface(
+            "main",
+            {"id": "o1", "component": "OuterCtx", "tag": "first"},
+            {"id": "o2", "component": "OuterCtx", "tag": "second"},
         )
-        lifecycle_msgs = [
-            CreateSurfaceMessageV10(
-                version="1.0",
-                createSurface=CreateSurfaceV10(surfaceId="s1", catalogId=cat_a),
-            ),
-            UpdateComponentsMessageV10(
-                version="1.0",
-                updateComponents=UpdateComponentsV10(
-                    surfaceId="s1",
-                    components=[
-                        {"id": "t1", "component": "ScopedTag", "label": "phase1"}
-                    ],
-                ),
-            ),
-            DeleteSurfaceMessageV10(
-                version="1.0",
-                deleteSurface=DeleteSurfaceV10(surfaceId="s1"),
-            ),
-            CreateSurfaceMessageV10(
-                version="1.0",
-                createSurface=CreateSurfaceV10(surfaceId="s1", catalogId=cat_b),
-            ),
-            UpdateComponentsMessageV10(
-                version="1.0",
-                updateComponents=UpdateComponentsV10(
-                    surfaceId="s1",
-                    components=[
-                        {"id": "t2", "component": "ScopedTag", "label": "phase2"}
-                    ],
-                ),
-            ),
+        out = await exp.atransform_to_transport([msg])
+        texts = [
+            c["text"]
+            for c in out[0].update_components.components
+            if c["component"] == "Text"
         ]
-        lowered = await exp.atransform_to_transport(lifecycle_msgs)
-        assert lowered[1].update_components.components[0]["component"] == "Text"
-        assert lowered[1].update_components.components[0]["text"] == "expanded:phase1"
-        assert lowered[4].update_components.components[0]["component"] == "ScopedTag"
-        assert exp._surface_catalogs["s1"] == cat_b
+        assert texts == [
+            "first:req-42",
+            "inner:req-42",
+            "second:req-42",
+            "inner:req-42",
+        ]
+    finally:
+        request_id.reset(token)
 
-        # 2. Mid-batch failure does not leak uncommitted surface entries into _surface_catalogs
-        with pytest.raises(A2uiValidationError, match="mid-batch failure"):
-            await exp.atransform_to_transport([
-                CreateSurfaceMessageV10(
-                    version="1.0",
-                    createSurface=CreateSurfaceV10(
-                        surfaceId="s_failed", catalogId=cat_a
-                    ),
-                ),
-                UpdateComponentsMessageV10(
-                    version="1.0",
-                    updateComponents=UpdateComponentsV10(
-                        surfaceId="s_failed",
-                        components=[{
-                            "id": "bad",
-                            "component": "ScopedTag",
-                            "label": "oops",
-                            "fail": True,
-                        }],
-                    ),
-                ),
-            ])
-        assert "s_failed" not in exp._surface_catalogs
-        assert exp._surface_catalogs["s1"] == cat_b
+    class AsyncCycleNode(builder_v1_0.ComponentBuilderNode):
+        component: Literal["AsyncCycle"] = "AsyncCycle"
+        label: str
 
-        # 3. Concurrent calls on distinct surfaces commit without clobbering each other
-        out_a, out_b = await asyncio.gather(
-            exp.atransform_to_transport([
-                CreateSurfaceMessageV10(
-                    version="1.0",
-                    createSurface=CreateSurfaceV10(surfaceId="s_a", catalogId=cat_a),
-                ),
-                UpdateComponentsMessageV10(
-                    version="1.0",
-                    updateComponents=UpdateComponentsV10(
-                        surfaceId="s_a",
-                        components=[
-                            {"id": "ta", "component": "ScopedTag", "label": "surf_a"}
-                        ],
-                    ),
-                ),
-            ]),
-            exp.atransform_to_transport([
-                CreateSurfaceMessageV10(
-                    version="1.0",
-                    createSurface=CreateSurfaceV10(surfaceId="s_b", catalogId=cat_a),
-                ),
-                UpdateComponentsMessageV10(
-                    version="1.0",
-                    updateComponents=UpdateComponentsV10(
-                        surfaceId="s_b",
-                        components=[
-                            {"id": "tb", "component": "ScopedTag", "label": "surf_b"}
-                        ],
-                    ),
-                ),
-            ]),
+    @macro
+    async def AsyncCycle(label: str) -> builder_v1_0.Card:
+        await asyncio.sleep(0)
+        return builder_v1_0.Card(child=AsyncCycleNode(label=label))
+
+    cycle_exp = MacroExpander([AsyncCycle], on_error="passthrough")
+    with pytest.raises(A2uiRecursionError) as exc_info:
+        await cycle_exp.atransform_to_transport([
+            _v10_update_surface(
+                "main", {"id": "root", "component": "AsyncCycle", "label": "loop"}
+            )
+        ])
+    assert exc_info.value.__cause__ is None
+
+
+@pytest.mark.asyncio
+async def test_async_macros_surface_lifecycle_isolation_and_atomic_commit():
+    """Verifies sequential lifecycle transitions, rollback on error, and non-clobbering concurrent commits."""
+    cat_a = "https://example.com/macros_a.json"
+    cat_b = "https://example.com/other.json"
+    gate_a = asyncio.Event()
+    gate_b = asyncio.Event()
+
+    @macro
+    async def ScopedTag(label: str, fail: bool = False) -> builder_v1_0.Text:
+        if label == "surf_a":
+            gate_a.set()
+            await asyncio.wait_for(gate_b.wait(), timeout=2.0)
+        elif label == "surf_b":
+            gate_b.set()
+            await asyncio.wait_for(gate_a.wait(), timeout=2.0)
+        else:
+            await asyncio.sleep(0)
+        if fail:
+            raise ValueError("mid-batch failure")
+        return builder_v1_0.Text(text=f"expanded:{label}")
+
+    cat_a_base = Catalog.from_json(
+        catalog_schema={
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "protocolVersion": "1.0",
+            "catalogId": cat_a,
+            "components": {},
+            "$defs": {
+                "anyComponent": {"not": {}},
+                "anyFunction": {"not": {}},
+            },
+        },
+        protocol_version="1.0",
+        catalog_id=cat_a,
+    )
+    basic_cat = BasicCatalog("1.0")
+    exp = MacroExpander(
+        [ScopedTag],
+        catalog_id=cat_a,
+        base_catalogs=[basic_cat, cat_a_base],
+        on_error="raise",
+    )
+    lifecycle_msgs = [
+        _v10_create_surface("s1", cat_a),
+        _v10_update_surface(
+            "s1", {"id": "t1", "component": "ScopedTag", "label": "phase1"}
+        ),
+        DeleteSurfaceMessageV10(
+            version="1.0", deleteSurface=DeleteSurfaceV10(surfaceId="s1")
+        ),
+        _v10_create_surface("s1", cat_b),
+        _v10_update_surface(
+            "s1", {"id": "t2", "component": "ScopedTag", "label": "phase2"}
+        ),
+    ]
+    lowered = await exp.atransform_to_transport(lifecycle_msgs)
+    assert lowered[1].update_components.components[0]["component"] == "Text"
+    assert lowered[1].update_components.components[0]["text"] == "expanded:phase1"
+    assert lowered[4].update_components.components[0]["component"] == "ScopedTag"
+
+    # Mid-batch failure does not leak uncommitted surface entries into subsequent calls
+    with pytest.raises(A2uiValidationError, match="mid-batch failure"):
+        await exp.atransform_to_transport([
+            _v10_create_surface("s_failed", cat_a),
+            _v10_update_surface(
+                "s_failed",
+                {
+                    "id": "bad",
+                    "component": "ScopedTag",
+                    "label": "oops",
+                    "fail": True,
+                },
+            ),
+        ])
+    follow_failed = await exp.atransform_to_transport([
+        _v10_update_surface(
+            "s_failed", {"id": "t_chk", "component": "ScopedTag", "label": "x"}
         )
-        assert out_a[1].update_components.components[0]["text"] == "expanded:surf_a"
-        assert out_b[1].update_components.components[0]["text"] == "expanded:surf_b"
-        assert exp._surface_catalogs["s_a"] == cat_a
-        assert exp._surface_catalogs["s_b"] == cat_a
-
-        # 4. Explicit surface_catalogs leaves instance state untouched
-        before = dict(exp._surface_catalogs)
-        await exp.atransform_to_transport(
-            [
-                CreateSurfaceMessageV10(
-                    version="1.0",
-                    createSurface=CreateSurfaceV10(surfaceId="s_iso", catalogId=cat_a),
-                ),
-                UpdateComponentsMessageV10(
-                    version="1.0",
-                    updateComponents=UpdateComponentsV10(
-                        surfaceId="s_iso",
-                        components=[
-                            {"id": "ti", "component": "ScopedTag", "label": "isolated"}
-                        ],
-                    ),
-                ),
-            ],
-            surface_catalogs={},
+    ])
+    assert follow_failed[0].update_components.components[0]["component"] == "ScopedTag"
+    follow_s1 = await exp.atransform_to_transport([
+        _v10_update_surface(
+            "s1", {"id": "t_s1", "component": "ScopedTag", "label": "y"}
         )
-        assert dict(exp._surface_catalogs) == before
+    ])
+    assert follow_s1[0].update_components.components[0]["component"] == "ScopedTag"
 
-    asyncio.run(_run())
+    # Concurrent calls on distinct surfaces commit without clobbering each other
+    out_a, out_b = await asyncio.gather(
+        exp.atransform_to_transport([
+            _v10_create_surface("s_a", cat_a),
+            _v10_update_surface(
+                "s_a", {"id": "ta", "component": "ScopedTag", "label": "surf_a"}
+            ),
+        ]),
+        exp.atransform_to_transport([
+            _v10_create_surface("s_b", cat_a),
+            _v10_update_surface(
+                "s_b", {"id": "tb", "component": "ScopedTag", "label": "surf_b"}
+            ),
+        ]),
+    )
+    assert out_a[1].update_components.components[0]["text"] == "expanded:surf_a"
+    assert out_b[1].update_components.components[0]["text"] == "expanded:surf_b"
+
+    # Follow-up updates on s_a and s_b still expand after concurrent commits
+    follow_a = await exp.atransform_to_transport([
+        _v10_update_surface(
+            "s_a", {"id": "ta2", "component": "ScopedTag", "label": "after_a"}
+        )
+    ])
+    follow_b = await exp.atransform_to_transport([
+        _v10_update_surface(
+            "s_b", {"id": "tb2", "component": "ScopedTag", "label": "after_b"}
+        )
+    ])
+    assert follow_a[0].update_components.components[0]["text"] == "expanded:after_a"
+    assert follow_b[0].update_components.components[0]["text"] == "expanded:after_b"
+
+    # Explicit surface_catalogs leaves instance state untouched
+    await exp.atransform_to_transport(
+        [
+            _v10_create_surface("s_iso", cat_a),
+            _v10_update_surface(
+                "s_iso", {"id": "ti", "component": "ScopedTag", "label": "isolated"}
+            ),
+        ],
+        surface_catalogs={},
+    )
+    follow_iso = await exp.atransform_to_transport([
+        _v10_update_surface(
+            "s_iso", {"id": "ti2", "component": "ScopedTag", "label": "after"}
+        )
+    ])
+    assert follow_iso[0].update_components.components[0]["component"] == "ScopedTag"
 
 
-def test_async_macros_v09_v10_multicatalog_envelopes_passthrough_and_express():
+@pytest.mark.asyncio
+async def test_async_macros_v09_v10_multicatalog_envelopes_passthrough_and_express():
     """Verifies v0.9, v1.0 multi-catalog stamping, envelope merging, passthrough, and Express end-to-end."""
 
-    async def _run() -> None:
-        # 1. v0.9 UpdateComponentsMessage with async macro
-        @macro
-        async def V09AsyncCard(title: str) -> Card:
-            await asyncio.sleep(0)
-            return Card(child=Text(text=f"v09:{title}"))
+    @macro
+    async def V09AsyncCard(title: str) -> Card:
+        await asyncio.sleep(0)
+        return Card(child=Text(text=f"v09:{title}"))
 
-        v09_exp = MacroExpander([V09AsyncCard], on_error="raise")
-        v09_out = await v09_exp.atransform_to_transport([
-            UpdateComponentsMessage(
-                version="v0.9.1",
-                updateComponents=UpdateComponents(
-                    surfaceId="s09",
-                    components=[
-                        {"id": "root", "component": "V09AsyncCard", "title": "Hello"}
-                    ],
-                ),
+    v09_exp = MacroExpander([V09AsyncCard], on_error="raise")
+    v09_out = await v09_exp.atransform_to_transport([
+        UpdateComponentsMessage(
+            version="v0.9.1",
+            updateComponents=UpdateComponents(
+                surfaceId="s09",
+                components=[
+                    {"id": "root", "component": "V09AsyncCard", "title": "Hello"}
+                ],
+            ),
+        )
+    ])
+    v09_comps = v09_out[0].update_components.components
+    assert [c["component"] for c in v09_comps] == ["Text", "Card"]
+    assert v09_comps[0]["text"] == "v09:Hello"
+
+    basic_cat = BasicCatalog("1.0")
+
+    @macro
+    async def AsyncHeroCard(
+        name: str,
+        should_fail: bool = False,
+    ) -> builder_v1_0.Card:
+        await asyncio.sleep(0)
+        if should_fail:
+            raise RuntimeError("lookup failed")
+        return builder_v1_0.Card(
+            child=builder_v1_0.Column(
+                children=[
+                    builder_v1_0.Text(text=f"Hero: {name}"),
+                ]
+            )
+        )
+
+    v10_exp = MacroExpander([AsyncHeroCard], on_error="passthrough")
+    inf_catalogs = v10_exp.transform_catalogs([basic_cat])
+    fmt = ExpressFormat(catalogs=inf_catalogs, surface_id="hero")
+    parts = fmt.create_parser().parse_response(
+        "<a2ui>\n"
+        'surface("hero")\n'
+        'h1 = AsyncHeroCard(name="Ada")\n'
+        'h2 = AsyncHeroCard(name="Grace")\n'
+        "root = Column([h1, h2])\n"
+        "</a2ui>"
+    )
+    assert parts[0].a2ui is not None
+    lowered_express = await v10_exp.atransform_to_transport(parts[0].a2ui)
+    mp = MessageProcessor(
+        [basic_cat],
+        options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
+    )
+    mp.process_messages(
+        [m.model_dump(by_alias=True, exclude_none=True) for m in lowered_express]
+    )
+    express_comps = lowered_express[0].create_surface.components
+    assert express_comps is not None
+    assert "AsyncHeroCard" not in {c["component"] for c in express_comps}
+    assert {c.get("text") for c in express_comps if c["component"] == "Text"} == {
+        "Hero: Ada",
+        "Hero: Grace",
+    }
+
+    direct_out = await v10_exp.atransform_to_transport([
+        _v10_create_surface(
+            "s_env",
+            None,
+            {
+                "id": "good",
+                "component": "AsyncHeroCard",
+                "@catalogId": v10_exp.macro_catalog_id,
+                "@accessibility": {"label": "Good hero"},
+                "@checks": [{"condition": True, "message": "ok"}],
+                "@metadata": {"extensions": {"trace": {"id": 1}}},
+                "name": "Linus",
+            },
+            {
+                "id": "bad",
+                "component": "AsyncHeroCard",
+                "@catalogId": v10_exp.macro_catalog_id,
+                "name": "Broken",
+                "should_fail": True,
+            },
+        )
+    ])
+    env_comps = direct_out[0].create_surface.components
+    assert env_comps is not None
+    by_id = {c["id"]: c for c in env_comps}
+    assert by_id["good"]["component"] == "Card"
+    assert by_id["good"]["@catalogId"] == basic_cat.catalog_id
+    assert by_id["good"]["@accessibility"] == {"label": "Good hero"}
+    assert by_id["good"]["@checks"] == [{"condition": True, "message": "ok"}]
+    assert by_id["good"]["@metadata"] == {"extensions": {"trace": {"id": 1}}}
+    assert by_id["bad"]["component"] == "AsyncHeroCard"
+
+
+@pytest.mark.asyncio
+async def test_async_macros_edge_cases_slots_bound_method_rollback_and_mixed_passthrough():
+    """Covers __slots__/bound-method callables, inherited docstrings, sync rollback, mixed passthrough, and async generators."""
+
+    class BaseCallable:
+
+        async def __call__(self, title: str) -> builder_v1_0.Text:
+            """Inherited callable doc."""
+            return builder_v1_0.Text(text=title)
+
+    class SlotsCallable(BaseCallable):
+        __slots__ = ("_prefix",)
+
+        def __init__(self, prefix: str) -> None:
+            self._prefix = prefix
+
+        async def __call__(self, title: str) -> builder_v1_0.Text:
+            await asyncio.sleep(0)
+            return builder_v1_0.Text(text=f"{self._prefix}:{title}")
+
+    class Service:
+
+        async def render_item(self, title: str) -> builder_v1_0.Text:
+            """Bound method doc."""
+            await asyncio.sleep(0)
+            return builder_v1_0.Text(text=f"svc:{title}")
+
+    slots_macro = macro(SlotsCallable("S"))
+    bound_macro = macro(Service().render_item)
+    assert slots_macro.__a2ui_macro__.description == "Inherited callable doc."
+    assert bound_macro.__a2ui_macro__.description == "Bound method doc."
+
+    @macro
+    def SyncFail(label: str) -> builder_v1_0.Text:
+        raise RuntimeError(f"sync-boom:{label}")
+
+    @macro
+    async def AsyncGen(label: str):
+        yield builder_v1_0.Text(text=label)
+
+    mixed_exp = MacroExpander(
+        [slots_macro, bound_macro, SyncFail], on_error="passthrough"
+    )
+    mixed_out = await mixed_exp.atransform_to_transport([
+        _v10_update_surface(
+            "main",
+            {"id": "c1", "component": "SlotsCallable", "title": "ok"},
+            {"id": "c2", "component": "RenderItem", "title": "hi"},
+            {"id": "c3", "component": "SyncFail", "label": "nope"},
+        )
+    ])
+    mixed_comps = mixed_out[0].update_components.components
+    assert [(c["id"], c["component"], c.get("text")) for c in mixed_comps] == [
+        ("c1", "Text", "S:ok"),
+        ("c2", "Text", "svc:hi"),
+        ("c3", "SyncFail", None),
+    ]
+
+    # Async generator function is rejected under on_error="raise"
+    gen_exp = MacroExpander([AsyncGen], on_error="raise")
+    with pytest.raises(A2uiValidationError, match="ComponentBuilderNode"):
+        await gen_exp.atransform_to_transport([
+            _v10_update_surface(
+                "main", {"id": "g1", "component": "AsyncGen", "label": "x"}
             )
         ])
-        v09_comps = v09_out[0].update_components.components
-        assert [c["component"] for c in v09_comps] == ["Text", "Card"]
-        assert v09_comps[0]["text"] == "v09:Hello"
 
-        # 2. v1.0 inline createSurface.components, multi-catalog stamping, envelopes, and ExpressFormat
-        basic_cat = BasicCatalog("1.0")
-
-        @macro
-        async def AsyncHeroCard(
-            name: str,
-            should_fail: bool = False,
-        ) -> builder_v1_0.Card:
-            await asyncio.sleep(0)
-            if should_fail:
-                raise RuntimeError("lookup failed")
-            return builder_v1_0.Card(
-                child=builder_v1_0.Column(
-                    children=[
-                        builder_v1_0.Text(text=f"Hero: {name}"),
-                    ]
-                )
-            )
-
-        v10_exp = MacroExpander([AsyncHeroCard], on_error="passthrough")
-        inf_catalogs = v10_exp.transform_catalogs([basic_cat])
-        fmt = ExpressFormat(catalogs=inf_catalogs, surface_id="hero")
-        parts = fmt.create_parser().parse_response(
-            "<a2ui>\n"
-            'surface("hero")\n'
-            'h1 = AsyncHeroCard(name="Ada")\n'
-            'h2 = AsyncHeroCard(name="Grace")\n'
-            "root = Column([h1, h2])\n"
-            "</a2ui>"
-        )
-        assert parts[0].a2ui is not None
-        lowered_express = await v10_exp.atransform_to_transport(parts[0].a2ui)
-        mp = MessageProcessor(
-            [basic_cat],
-            options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
-        )
-        mp.process_messages(
-            [m.model_dump(by_alias=True, exclude_none=True) for m in lowered_express]
-        )
-        express_comps = lowered_express[0].create_surface.components
-        assert express_comps is not None
-        assert "AsyncHeroCard" not in {c["component"] for c in express_comps}
-        assert {c.get("text") for c in express_comps if c["component"] == "Text"} == {
-            "Hero: Ada",
-            "Hero: Grace",
-        }
-
-        # 3. Defaultless v1.0 surface with @catalogId stamping, @accessibility/@metadata merging, and partial passthrough
-        direct_out = await v10_exp.atransform_to_transport([
-            CreateSurfaceMessageV10(
-                version="1.0",
-                createSurface=CreateSurfaceV10(
-                    surfaceId="s_env",
-                    components=[
-                        {
-                            "id": "good",
-                            "component": "AsyncHeroCard",
-                            "@catalogId": v10_exp.macro_catalog_id,
-                            "@accessibility": {"label": "Good hero"},
-                            "@checks": [{"condition": True, "message": "ok"}],
-                            "@metadata": {"extensions": {"trace": {"id": 1}}},
-                            "name": "Linus",
-                        },
-                        {
-                            "id": "bad",
-                            "component": "AsyncHeroCard",
-                            "@catalogId": v10_exp.macro_catalog_id,
-                            "name": "Broken",
-                            "should_fail": True,
-                        },
-                    ],
-                ),
-            )
+    # Sync transform_to_transport rolls back uncommitted surface lifecycle on error
+    cat_a = "https://example.com/sync_cat_a.json"
+    sync_exp = MacroExpander(
+        [SyncFail],
+        catalog_id=cat_a,
+        base_catalogs=[BasicCatalog("1.0")],
+        on_error="raise",
+    )
+    with pytest.raises(A2uiValidationError, match="sync-boom"):
+        sync_exp.transform_to_transport([
+            _v10_create_surface("s_sync_fail", cat_a),
+            _v10_update_surface(
+                "s_sync_fail", {"id": "f1", "component": "SyncFail", "label": "x"}
+            ),
         ])
-        env_comps = direct_out[0].create_surface.components
-        assert env_comps is not None
-        by_id = {c["id"]: c for c in env_comps}
-        assert by_id["good"]["component"] == "Card"
-        assert by_id["good"]["@catalogId"] == basic_cat.catalog_id
-        assert by_id["good"]["@accessibility"] == {"label": "Good hero"}
-        assert by_id["good"]["@checks"] == [{"condition": True, "message": "ok"}]
-        assert by_id["good"]["@metadata"] == {"extensions": {"trace": {"id": 1}}}
-        assert by_id["bad"]["component"] == "AsyncHeroCard"
-
-    asyncio.run(_run())
+    follow = sync_exp.transform_to_transport([
+        _v10_update_surface(
+            "s_sync_fail", {"id": "f2", "component": "SyncFail", "label": "y"}
+        )
+    ])
+    assert follow[0].update_components.components[0]["component"] == "SyncFail"

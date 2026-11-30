@@ -265,8 +265,8 @@ async def ArtistBadge(artist_name: str) -> Card:
 transport_messages = await expander.atransform_to_transport(
     messages,
     surface_catalogs={"main": basic_catalog.catalog_id},
-    max_concurrency=8,  # optional bound across sibling & nested async macros
+    max_concurrency=8,  # optional per-call bound on concurrent macro invocations
 )
 ```
 
-Synchronous and `async def` macros can be mixed in the same `MacroExpander`. Envelopes in `messages` run sequentially so `createSurface` and `deleteSurface` transitions take effect in order, while sibling macro invocations within each message execute concurrently and reassemble in input order. Calling synchronous `transform_to_transport(...)` on an async macro always raises `A2uiValidationError` regardless of `on_error`. In multi-tenant or concurrent servers sharing one `MacroExpander`, pass `surface_catalogs` explicitly on each call.
+Synchronous and `async def` macros can be mixed in the same `MacroExpander` (synchronous macros run inline on the event loop without thread offloading). Envelopes in `messages` run sequentially so `createSurface` and `deleteSurface` transitions take effect in order, while sibling macro invocations within each message execute concurrently and reassemble in input order. Calling synchronous `transform_to_transport(...)` on an async macro always raises `A2uiValidationError` regardless of `on_error`. In multi-tenant or concurrent servers sharing one `MacroExpander`, pass `surface_catalogs` explicitly on each call.

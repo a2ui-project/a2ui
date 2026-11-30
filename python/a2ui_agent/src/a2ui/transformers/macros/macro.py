@@ -846,7 +846,10 @@ def macro(
         func: Callable[..., Any], explicit_name: str | None = None
     ) -> Callable[..., Any]:
         unwrapped: Any = func
+        bound_keywords: set[str] = set()
         while isinstance(unwrapped, functools.partial):
+            if unwrapped.keywords:
+                bound_keywords.update(unwrapped.keywords)
             unwrapped = unwrapped.func
         raw_name = getattr(unwrapped, "__name__", None)
         fallback_name = (
@@ -856,13 +859,18 @@ def macro(
         )
         if inspect.isroutine(unwrapped):
             hint_target = unwrapped
-            raw_doc = getattr(unwrapped, "__doc__", None)
+            raw_doc = inspect.getdoc(unwrapped)
         else:
-            call_fn = getattr(unwrapped, "__call__", None)
-            hint_target = call_fn if callable(call_fn) else unwrapped
-            raw_doc = getattr(call_fn, "__doc__", None) or getattr(
-                unwrapped, "__doc__", None
+            call_fn = getattr(type(unwrapped), "__call__", None)
+            has_custom_call = (
+                call_fn is not None
+                and call_fn is not object.__call__
+                and call_fn is not type.__call__
             )
+            hint_target = unwrapped.__call__ if has_custom_call else unwrapped
+            raw_doc = (
+                inspect.getdoc(unwrapped.__call__) if has_custom_call else None
+            ) or inspect.getdoc(unwrapped)
         macro_name = explicit_name or _to_pascal_case(fallback_name)
         parsed_main_desc, param_docs = _parse_docstring(raw_doc)
         doc = description or parsed_main_desc
@@ -914,9 +922,13 @@ def macro(
 
         params: dict[str, _MacroParameter] = {}
         for p_name, param in sig.parameters.items():
-            if param.kind in (
-                inspect.Parameter.VAR_POSITIONAL,
-                inspect.Parameter.VAR_KEYWORD,
+            if (
+                param.kind
+                in (
+                    inspect.Parameter.VAR_POSITIONAL,
+                    inspect.Parameter.VAR_KEYWORD,
+                )
+                or p_name in bound_keywords
             ):
                 continue
             type_hint = hints.get(p_name, Any)
@@ -936,15 +948,58 @@ def macro(
 
         ret_type = hints.get("return", sig.return_annotation)
 
+        def _wrap_target() -> Callable[..., Any]:
+            is_async = inspect.iscoroutinefunction(hint_target)
+
+            def _check_bound(kwargs: dict[str, Any]) -> None:
+                for k in kwargs:
+                    if k in bound_keywords:
+                        raise TypeError(
+                            f"{macro_name}() got an unexpected keyword argument {k!r}"
+                        )
+
+            _wrapper: Callable[..., Any]
+            if is_async:
+
+                async def _async_wrapper(*args: Any, **kwargs: Any) -> Any:
+                    _check_bound(kwargs)
+                    return await func(*args, **kwargs)
+
+                _wrapper = _async_wrapper
+            else:
+
+                def _sync_wrapper(*args: Any, **kwargs: Any) -> Any:
+                    _check_bound(kwargs)
+                    return func(*args, **kwargs)
+
+                _wrapper = _sync_wrapper
+
+            _wrapper.__name__ = fallback_name
+            _wrapper.__qualname__ = getattr(unwrapped, "__qualname__", fallback_name)
+            _wrapper.__doc__ = raw_doc
+            return _wrapper
+
+        target_func = _wrap_target() if bound_keywords else func
         meta = _MacroMetadata(
             name=macro_name,
             description=doc,
-            func=func,
+            func=target_func,
             parameters=params,
             return_type=ret_type,
         )
-        func.__a2ui_macro__ = meta  # type: ignore[attr-defined]
-        return func
+        try:
+            target_func.__a2ui_macro__ = meta  # type: ignore[attr-defined]
+        except AttributeError:
+            target_func = _wrap_target()
+            meta = _MacroMetadata(
+                name=macro_name,
+                description=doc,
+                func=target_func,
+                parameters=params,
+                return_type=ret_type,
+            )
+            target_func.__a2ui_macro__ = meta  # type: ignore[attr-defined]
+        return target_func
 
     if callable(name):
         return _decorate(name)
@@ -953,3 +1008,6 @@ def macro(
         return _decorate(func, explicit_name=name)
 
     return decorator
+
+
+__all__ = ["macro"]

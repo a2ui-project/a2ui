@@ -563,6 +563,7 @@ class _MacroProcessor:
         args: dict[str, Any],
         *,
         protocol_version: str | None = None,
+        reject_async: bool = False,
     ) -> tuple[_MacroMetadata, dict[str, Any], MacroVersionFamily | None, bool]:
         meta = self._macros.get(macro_name)
         if meta is None:
@@ -581,6 +582,12 @@ class _MacroProcessor:
             raise _MacroProtocolError(
                 f"Cannot expand v{meta.target_version} macro '{macro_name}' under"
                 f" A2UI protocol {protocol_version or env_family}."
+            )
+        if reject_async and _is_async_callable(meta.func):
+            raise _MacroProtocolError(
+                f"Macro '{macro_name}' is async; use 'await"
+                " MacroExpander.atransform_to_transport(...)' instead of"
+                " synchronous 'transform_to_transport(...)'."
             )
         effective_family: MacroVersionFamily | None = meta.target_version or env_family
         use_v1_0 = effective_family == "1.0"
@@ -670,16 +677,21 @@ class _MacroProcessor:
         *,
         protocol_version: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Executes a synchronous macro by name and returns flat component dicts."""
+        """Executes a synchronous macro by name and returns flat component dicts.
+
+        Args:
+            macro_name: The registered macro function name.
+            args: Keyword arguments for the macro invocation.
+            instance_id: The ID assigned to this macro component instance
+                (becomes the root component ID).
+            protocol_version: Optional envelope protocol version (e.g. ``"1.0"``).
+
+        Returns:
+            List of standard A2UI component dictionaries ready for ``updateComponents``.
+        """
         meta, coerced_args, effective_family, use_v1_0 = self._prepare_invocation(
-            macro_name, args, protocol_version=protocol_version
+            macro_name, args, protocol_version=protocol_version, reject_async=True
         )
-        if _is_async_callable(meta.func):
-            raise _MacroProtocolError(
-                f"Macro '{macro_name}' is async; use 'await"
-                " MacroExpander.atransform_to_transport(...)' instead of"
-                " synchronous 'transform_to_transport(...)'."
-            )
 
         result = meta.func(**coerced_args)
         if inspect.isawaitable(result):
@@ -700,7 +712,7 @@ class _MacroProcessor:
             use_v1_0=use_v1_0,
         )
 
-    async def aexpand(
+    async def _aexpand(
         self,
         macro_name: str,
         args: dict[str, Any],
@@ -708,7 +720,11 @@ class _MacroProcessor:
         *,
         protocol_version: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Executes a synchronous or async macro by name and returns flat component dicts."""
+        """Executes a synchronous or async macro by name and returns flat component dicts.
+
+        Synchronous macros execute inline on the calling event loop without thread
+        offloading.
+        """
         meta, coerced_args, effective_family, use_v1_0 = self._prepare_invocation(
             macro_name, args, protocol_version=protocol_version
         )
