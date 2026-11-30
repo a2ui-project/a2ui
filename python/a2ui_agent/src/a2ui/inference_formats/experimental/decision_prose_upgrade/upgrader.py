@@ -24,12 +24,13 @@ from a2ui.core import A2uiCatalogError, CatalogApi
 from a2ui.core.schema import AgentToRendererMessage
 from a2ui.inference_formats import to_message_models
 from a2ui.inference_formats.experimental.decision import (
-    DecisionBackend,
-    DecisionBackendError,
     DecisionBatch,
+    DecisionModel,
+    DecisionModelError,
     DecisionQuestion,
     PointerSummary,
     QuestionKind,
+    invoke_decision_model,
     is_secret_pointer,
     lower_for_transport,
 )
@@ -176,7 +177,7 @@ class ProseSurfaceUpgrader:
 
     def __init__(
         self,
-        decision_backend: DecisionBackend,
+        decision_model: DecisionModel,
         extractor: FieldExtractor,
         *,
         transport_catalogs: Sequence[CatalogApi],
@@ -186,6 +187,8 @@ class ProseSurfaceUpgrader:
         extraction_thresholds: ExtractionThresholds | None = None,
         abstain_on_extractor_error: bool = False,
     ) -> None:
+        if not callable(decision_model):
+            raise TypeError("ProseSurfaceUpgrader requires a callable DecisionModel.")
         if not transport_catalogs:
             raise ValueError("transport_catalogs must be non-empty.")
         if not templates:
@@ -200,7 +203,7 @@ class ProseSurfaceUpgrader:
                 f" got {min_template_confidence}."
             )
 
-        self._backend = decision_backend
+        self._decision_model = decision_model
         self._extractor = extractor
         self._transport_catalogs = tuple(transport_catalogs)
         self._gate_threshold = gate_threshold
@@ -262,7 +265,8 @@ class ProseSurfaceUpgrader:
             allow_none=True,
         )
 
-        answers = await self._backend.answer(
+        answers = await invoke_decision_model(
+            self._decision_model,
             DecisionBatch(state=state_text, questions=(gate_q, select_q)),
             timeout_seconds=timeout_seconds,
         )
@@ -270,11 +274,9 @@ class ProseSurfaceUpgrader:
         gate_ans = answer_map.get("gate:has_structured_content")
         select_ans = answer_map.get("select:template")
         if gate_ans is None or select_ans is None:
-            raise DecisionBackendError(
-                "Decision backend omitted 'gate:has_structured_content' or"
-                " 'select:template'.",
-                backend_kind=self._backend.backend_kind,
-                model_id=self._backend.model_id,
+            raise DecisionModelError(
+                "Decision model omitted 'gate:has_structured_content' or"
+                " 'select:template'."
             )
 
         gate_prob = float(gate_ans.yes)
