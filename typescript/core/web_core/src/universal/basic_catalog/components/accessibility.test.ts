@@ -178,10 +178,14 @@ describe('Basic Catalog accessibility helpers', () => {
     const hintBlock = mount.querySelector('.a2ui-validation-hints');
     assert.strictEqual(hintBlock?.id, 'a2ui-n1-hint');
     assert.strictEqual(hintBlock?.hasAttribute('role'), false);
-    const hints = Array.from(mount.querySelectorAll('.a2ui-hint-message')).map(el => [
-      el.textContent,
-      el.classList.contains('a2ui-hint-warning') ? 'warning' : 'info',
-    ]);
+    const hints = Array.from(mount.querySelectorAll('.a2ui-hint-message')).map(el => {
+      const isWarning = el.classList.contains('a2ui-hint-warning');
+      const isInfo = el.classList.contains('a2ui-hint-info');
+      return [
+        el.textContent,
+        isWarning && !isInfo ? 'warning' : isInfo && !isWarning ? 'info' : el.className,
+      ];
+    });
     assert.deepStrictEqual(hints, [
       ['Looks unusual', 'warning'],
       ['Optional field', 'info'],

@@ -598,6 +598,95 @@ describe('v1.0 Basic Catalog & Universal Custom Elements', () => {
     );
   });
 
+  it('swaps between the error, the warning hint and no message as bound checks change', async () => {
+    const processor = new MessageProcessor([basicCatalog]);
+    processor.processMessages([
+      {
+        version: '1.0',
+        createSurface: {surfaceId: 's-hint-transition', catalogId: basicCatalog.id},
+      },
+      {
+        version: '1.0',
+        updateDataModel: {
+          surfaceId: 's-hint-transition',
+          value: {
+            email: '',
+            warning: {valid: false, message: 'Double-check this value', severity: 'warning'},
+          },
+        },
+      },
+      {
+        version: '1.0',
+        updateComponents: {
+          surfaceId: 's-hint-transition',
+          components: [
+            {
+              id: 'tf_error_and_warning',
+              component: 'TextField',
+              label: 'Email',
+              value: {'@path': '/email'},
+              checks: [
+                {condition: {'@path': '/warning'}},
+                {condition: {'@call': 'required', args: {value: {'@path': '/email'}}}},
+              ],
+            },
+          ],
+        },
+      },
+    ]);
+    const surface = processor.model.getSurface('s-hint-transition')!;
+
+    const el = document.createElement('a2ui-basic-textfield') as A2uiWebComponentElement;
+    cleanupElements.push(el);
+    document.body.appendChild(el);
+    await asyncUpdate(el, e => {
+      e.context = new ComponentContext(surface, 'tf_error_and_warning');
+    });
+
+    const input = el.querySelector('input')!;
+    assert.strictEqual(input.getAttribute('aria-invalid'), 'true');
+    const errorId = input.getAttribute('aria-describedby')!;
+    assert.match(errorId, /-error$/);
+    assert.strictEqual(
+      document.getElementById(errorId)?.textContent?.trim(),
+      'This field is required.',
+    );
+    assert.strictEqual(el.querySelector('.a2ui-validation-hints'), null);
+
+    // Filling in the field clears the blocking error and reveals the warning.
+    processor.processMessages([
+      {
+        version: '1.0',
+        updateDataModel: {surfaceId: 's-hint-transition', path: '/email', value: 'ada@example.com'},
+      },
+    ]);
+    await asyncUpdate(el, () => {});
+    assert.strictEqual(el.querySelector('input'), input);
+    assert.strictEqual(input.hasAttribute('aria-invalid'), false);
+    assert.strictEqual(el.querySelector('.a2ui-validation-errors'), null);
+    const hintId = input.getAttribute('aria-describedby');
+    assert.strictEqual(hintId, errorId.replace(/-error$/, '-hint'));
+    const hintBlock = el.querySelector('.a2ui-validation-hints');
+    assert.strictEqual(hintBlock?.id, hintId);
+    assert.strictEqual(hintBlock?.textContent?.trim(), 'Double-check this value');
+    assert.ok(
+      hintBlock?.querySelector('.a2ui-hint-message')?.classList.contains('a2ui-hint-warning'),
+    );
+
+    // Passing the warning check removes the hint and the description.
+    processor.processMessages([
+      {
+        version: '1.0',
+        updateDataModel: {surfaceId: 's-hint-transition', path: '/warning', value: true},
+      },
+    ]);
+    await asyncUpdate(el, () => {});
+    assert.strictEqual(el.querySelector('.a2ui-validation-hints'), null);
+    assert.strictEqual(el.querySelector('.a2ui-validation-errors'), null);
+    assert.strictEqual(input.hasAttribute('aria-describedby'), false);
+    assert.strictEqual(input.hasAttribute('aria-invalid'), false);
+  });
+
   it('enforces requiresUserActivation on openUrl: blocks passive property binding and allows action invocation', () => {
     const processor = new MessageProcessor([basicCatalog]);
     processor.processMessages([
