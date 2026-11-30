@@ -14,43 +14,38 @@
 
 """Shared experimental decision-model kernel for A2UI.
 
-Exports the question/answer/batch data models, decision backends (Jev,
-SystemOne, Gemini Decisions, Step-Zero, and mock), catalog decision graph,
-payload pointer inspector, and stateless transport lowering helper.
+Exports the question/answer/batch data models, vendor-agnostic `DecisionModel`
+callable contract, calibration and mock helpers, catalog decision graph,
+payload pointer inspector, and transport lowering helper.
 """
 
 from __future__ import annotations
 
-from .backends import (
-    DEFAULT_GEMINI_DECISION_MODEL,
-    DEFAULT_TIMEOUT_SECONDS,
-    DEFAULT_TYPESAFE_MODEL,
-    BackendCapabilities,
-    Calibration,
-    DecisionBackend,
-    DeterministicMockBackend,
-    JevHttpBackend,
-    StepZeroLogprobBackend,
-    answer_from_distribution,
-    create_decision_backend,
-)
 from .catalog_graph import CatalogDecisionGraph
+from .mock import (
+    Calibration,
+    MockDecisionModel,
+    ScriptedAnswerSpec,
+    answer_from_distribution,
+    invoke_decision_model,
+)
 from .models import (
     ActionSpec,
     ComponentKey,
     ComponentNodeSpec,
     ComponentSlot,
+    ConversationTurn,
     DecisionAnswer,
-    DecisionBackendError,
-    DecisionBackendType,
     DecisionBatch,
     DecisionDistribution,
+    DecisionModel,
+    DecisionModelError,
     DecisionQuestion,
-    DecisionWireFormat,
     ExpressSurfaceSpec,
     InputPart,
     MediaInputPart,
     MediaModality,
+    MediaResolution,
     QuestionKind,
     SemanticType,
     SlotKind,
@@ -59,6 +54,7 @@ from .models import (
 )
 from .payload_inspector import (
     PointerSummary,
+    PointerValueType,
     inspect_payload_pointers,
     inspect_pointers,
     is_secret_pointer,
@@ -67,44 +63,40 @@ from .semantic_types import classify_scalar, humanize_key
 from .transport import build_inference_catalogs, lower_for_transport
 
 __all__ = [
-    "DEFAULT_GEMINI_DECISION_MODEL",
-    "DEFAULT_TIMEOUT_SECONDS",
-    "DEFAULT_TYPESAFE_MODEL",
     "ActionSpec",
-    "BackendCapabilities",
     "Calibration",
     "CatalogDecisionGraph",
     "ComponentKey",
     "ComponentNodeSpec",
     "ComponentSlot",
+    "ConversationTurn",
     "DecisionAnswer",
-    "DecisionBackend",
-    "DecisionBackendError",
-    "DecisionBackendType",
     "DecisionBatch",
     "DecisionDistribution",
+    "DecisionModel",
+    "DecisionModelError",
     "DecisionQuestion",
-    "DecisionWireFormat",
-    "DeterministicMockBackend",
     "ExpressSurfaceSpec",
     "InputPart",
-    "JevHttpBackend",
     "MediaInputPart",
     "MediaModality",
+    "MediaResolution",
+    "MockDecisionModel",
     "PointerSummary",
+    "PointerValueType",
     "QuestionKind",
+    "ScriptedAnswerSpec",
     "SemanticType",
     "SlotKind",
-    "StepZeroLogprobBackend",
     "TextInputPart",
     "answer_from_distribution",
     "build_inference_catalogs",
     "classify_scalar",
     "coerce_decision_payload",
-    "create_decision_backend",
     "humanize_key",
     "inspect_payload_pointers",
     "inspect_pointers",
+    "invoke_decision_model",
     "is_secret_pointer",
     "lower_for_transport",
 ]
