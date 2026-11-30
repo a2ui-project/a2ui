@@ -99,7 +99,8 @@ class ProseTemplateSpec:
             raise ValueError("ProseTemplateSpec.id must be non-empty.")
         if not self.fields:
             raise ValueError(
-                f"ProseTemplateSpec '{self.id}' must declare at least one TypedFieldSpec."
+                f"ProseTemplateSpec '{self.id}' must declare at least one"
+                " TypedFieldSpec."
             )
         seen: set[str] = set()
         for f in self.fields:

@@ -25,11 +25,11 @@ from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.core.schema import ProtocolVersion
 from a2ui.inference_formats.experimental.decision import (
     DecisionAnswer,
-    DecisionBackendError,
     DecisionBatch,
     DecisionDistribution,
-    DeterministicMockBackend,
+    DecisionModelError,
     ExpressSurfaceSpec,
+    MockDecisionModel,
     QuestionKind,
 )
 from a2ui.inference_formats.experimental.decision_prose_upgrade import (
@@ -49,19 +49,17 @@ def _basic() -> BasicCatalog:
     return BasicCatalog(ProtocolVersion.V1_0)
 
 
-class _ScriptedBackend(DeterministicMockBackend):
+class _ScriptedBackend(MockDecisionModel):
+
     def __init__(self, answers: dict[str, tuple[str, float] | float]) -> None:
         super().__init__()
         self._answers = answers
         self.batches: list[DecisionBatch] = []
 
-    async def answer(
+    async def __call__(
         self,
         batch: DecisionBatch,
-        *,
-        timeout_seconds: float | None = None,
-    ) -> tuple[DecisionAnswer, ...]:
-        del timeout_seconds
+    ) -> list[DecisionAnswer]:
         self.batches.append(batch)
         out: list[DecisionAnswer] = []
         for q in batch.questions:
@@ -94,7 +92,7 @@ def _order_template() -> ProseTemplateSpec:
             description="Order status card",
             dsl=(
                 'root = Card(Column([Text("### Order Status"),'
-                ' Text($/orderId), Text($/status), Text($/carrier)]))'
+                " Text($/orderId), Text($/status), Text($/carrier)]))"
             ),
             required_paths=("/orderId", "/status"),
         ),
@@ -105,7 +103,10 @@ def _order_template() -> ProseTemplateSpec:
                 "/carrier", FieldType.TEXT, "Shipping carrier", required=False
             ),
             TypedFieldSpec(
-                "/uptimeHours", FieldType.NUMBER, "Optional numeric metric", required=False
+                "/uptimeHours",
+                FieldType.NUMBER,
+                "Optional numeric metric",
+                required=False,
             ),
             TypedFieldSpec(
                 "/tags", FieldType.LIST_TEXT, "Optional tags", required=False
@@ -134,7 +135,7 @@ async def test_upgrade_happy_path_with_optional_omission_and_secret_redaction() 
         surface=ExpressSurfaceSpec(
             id="host_card",
             description="Host health",
-            dsl='root = Card(Column([Text($/host), Text($/status)]))',
+            dsl="root = Card(Column([Text($/host), Text($/status)]))",
             required_paths=("/host", "/status"),
         ),
         fields=(
@@ -150,18 +151,38 @@ async def test_upgrade_happy_path_with_optional_omission_and_secret_redaction() 
     })
     extractor = DeterministicMockExtractor({
         "/host": ExtractedField(
-            "/host", "prod-1", found=True, confidence=0.95, p_null=0.01, source_span="prod-1"
+            "/host",
+            "prod-1",
+            found=True,
+            confidence=0.95,
+            p_null=0.01,
+            source_span="prod-1",
         ),
         "/status": ExtractedField(
-            "/status", "healthy", found=True, confidence=0.92, p_null=0.02, source_span="healthy"
+            "/status",
+            "healthy",
+            found=True,
+            confidence=0.92,
+            p_null=0.02,
+            source_span="healthy",
         ),
         # Low-confidence optional field is omitted cleanly.
         "/note": ExtractedField(
-            "/note", "maybe", found=True, confidence=0.40, p_null=0.10, source_span="maybe"
+            "/note",
+            "maybe",
+            found=True,
+            confidence=0.40,
+            p_null=0.10,
+            source_span="maybe",
         ),
         # Secret key is redacted from updateDataModel.
         "/apiKey": ExtractedField(
-            "/apiKey", "sk_live_" + ("0" * 40), found=True, confidence=0.99, p_null=0.0, source_span="sk_live_"
+            "/apiKey",
+            "sk_live_" + ("0" * 40),
+            found=True,
+            confidence=0.99,
+            p_null=0.0,
+            source_span="sk_live_",
         ),
     })
     upgrader = ProseSurfaceUpgrader(
@@ -234,10 +255,22 @@ async def test_upgrade_abstains_at_gate_and_template_selection() -> None:
     ("bad_field", "expected_substr"),
     [
         (ExtractedField("/orderId", None, found=False), "missing field"),
-        (ExtractedField("/orderId", "ORD-1", truncated=True, source_span="ORD-1"), "truncated"),
-        (ExtractedField("/orderId", "ORD-1", needs_review=True, source_span="ORD-1"), "needs_review"),
-        (ExtractedField("/orderId", "ORD-1", p_null=0.6, source_span="ORD-1"), "p_null"),
-        (ExtractedField("/orderId", "ORD-1", confidence=0.5, source_span="ORD-1"), "confidence"),
+        (
+            ExtractedField("/orderId", "ORD-1", truncated=True, source_span="ORD-1"),
+            "truncated",
+        ),
+        (
+            ExtractedField("/orderId", "ORD-1", needs_review=True, source_span="ORD-1"),
+            "needs_review",
+        ),
+        (
+            ExtractedField("/orderId", "ORD-1", p_null=0.6, source_span="ORD-1"),
+            "p_null",
+        ),
+        (
+            ExtractedField("/orderId", "ORD-1", confidence=0.5, source_span="ORD-1"),
+            "confidence",
+        ),
         (ExtractedField("/orderId", "ORD-999", source_span="ORD-999"), "not grounded"),
         (ExtractedField("/orderId", 12345, source_span="ORD-1"), "type mismatch"),
     ],
@@ -374,17 +407,16 @@ async def test_backend_error_propagates_and_experimental_warning_fires(
     basic = _basic()
     tmpl = _order_template()
 
-    class _EmptyBackend(DeterministicMockBackend):
-        async def answer(
-            self, batch: DecisionBatch, *, timeout_seconds: float | None = None
-        ) -> tuple[DecisionAnswer, ...]:
-            del batch, timeout_seconds
-            return ()
+    class _EmptyModel(MockDecisionModel):
+
+        async def __call__(self, batch: DecisionBatch) -> list[DecisionAnswer]:
+            del batch
+            return []
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         upgrader = ProseSurfaceUpgrader(
-            _EmptyBackend(),
+            _EmptyModel(),
             DeterministicMockExtractor(),
             transport_catalogs=[basic],
             templates=[tmpl],
@@ -394,5 +426,5 @@ async def test_backend_error_propagates_and_experimental_warning_fires(
         for w in caught
     )
 
-    with pytest.raises(DecisionBackendError, match="omitted"):
+    with pytest.raises(DecisionModelError, match="omitted"):
         await upgrader.upgrade("Order ORD-42 was Delivered.")

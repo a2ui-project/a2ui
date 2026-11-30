@@ -29,7 +29,7 @@ from a2ui.inference_formats.experimental.decision import (
     DecisionAnswer,
     DecisionBatch,
     DecisionDistribution,
-    DeterministicMockBackend,
+    MockDecisionModel,
     QuestionKind,
     lower_for_transport,
 )
@@ -47,21 +47,18 @@ def _basic() -> BasicCatalog:
     return BasicCatalog(ProtocolVersion.V1_0)
 
 
-class _ScriptedBackend(DeterministicMockBackend):
-    """Test backend returning explicit scripted answers and recording batches."""
+class _ScriptedBackend(MockDecisionModel):
+    """Test model returning explicit scripted answers and recording batches."""
 
     def __init__(self, answers: dict[str, tuple[str, float] | float]) -> None:
         super().__init__()
         self._answers = answers
         self.batches: list[DecisionBatch] = []
 
-    async def answer(
+    async def __call__(
         self,
         batch: DecisionBatch,
-        *,
-        timeout_seconds: float | None = None,
-    ) -> tuple[DecisionAnswer, ...]:
-        del timeout_seconds
+    ) -> list[DecisionAnswer]:
         self.batches.append(batch)
         out: list[DecisionAnswer] = []
         for q in batch.questions:
@@ -215,25 +212,23 @@ def test_from_messages_collects_create_surface_and_update_components() -> None:
     inline_spec = GatedTemplateSpec.from_messages(
         "inline_incident",
         "Inline components",
-        [
-            {
-                "version": "1.0",
-                "createSurface": {
-                    "surfaceId": "s2",
-                    "catalogId": basic.catalog_id,
-                    "components": [
-                        {"id": "root", "component": "Text", "text": "Hello"}
-                    ],
-                },
-            }
-        ],
+        [{
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": "s2",
+                "catalogId": basic.catalog_id,
+                "components": [{"id": "root", "component": "Text", "text": "Hello"}],
+            },
+        }],
     )
     assert len(inline_spec.components) == 1
     assert inline_spec.catalog_id == basic.catalog_id
 
 
 @pytest.mark.asyncio
-async def test_evaluate_prunes_gate_and_non_winning_variant_and_strips_metadata() -> None:
+async def test_evaluate_prunes_gate_and_non_winning_variant_and_strips_metadata() -> (
+    None
+):
     basic = _basic()
     spec = GatedTemplateSpec(
         id="incident",
@@ -271,9 +266,7 @@ async def test_evaluate_prunes_gate_and_non_winning_variant_and_strips_metadata(
     assert "cpu_compact" in result.kept_component_ids
 
     dumped = [m.model_dump(by_alias=True, exclude_none=True) for m in result.messages]
-    comps = {
-        c["id"]: c for c in dumped[1]["updateComponents"]["components"]
-    }
+    comps = {c["id"]: c for c in dumped[1]["updateComponents"]["components"]}
     assert comps["main_col"]["children"] == ["header_text", "metrics_compact"]
     # Unrelated vendor extension preserved; a2ui_variant stripped cleanly.
     assert comps["header_text"]["@metadata"]["extensions"] == {"vendor_tag": "keep-me"}
@@ -319,18 +312,24 @@ async def test_evaluate_keeps_gate_and_preserves_sibling_vendor_extension() -> N
     ]
 
 
-def test_prune_components_cascades_upward_across_card_button_modal_tabs_and_childlist_template() -> None:
+def test_prune_components_cascades_upward_across_card_button_modal_tabs_and_childlist_template() -> (
+    None
+):
     components = [
-        {"id": "root", "component": "Column", "children": [
-            "keep_text",
-            "card_wrap",
-            "btn_wrap",
-            "modal_wrap",
-            "tabs_partial",
-            "tabs_empty",
-            "list_kept",
-            "list_pruned",
-        ]},
+        {
+            "id": "root",
+            "component": "Column",
+            "children": [
+                "keep_text",
+                "card_wrap",
+                "btn_wrap",
+                "modal_wrap",
+                "tabs_partial",
+                "tabs_empty",
+                "list_kept",
+                "list_pruned",
+            ],
+        },
         {"id": "keep_text", "component": "Text", "text": "Header"},
         # Card whose child is pruned -> Card cascades upward.
         {"id": "card_wrap", "component": "Card", "child": "card_inner"},
@@ -388,7 +387,14 @@ def test_prune_components_cascades_upward_across_card_button_modal_tabs_and_chil
 
     surviving, pruned = prune_components(
         components,
-        {"card_inner", "btn_label", "modal_trigger", "tab_b", "tab_only", "item_pruned"},
+        {
+            "card_inner",
+            "btn_label",
+            "modal_trigger",
+            "tab_b",
+            "tab_only",
+            "item_pruned",
+        },
     )
     by_id = {c["id"]: c for c in surviving}
     assert set(by_id.keys()) == {
@@ -550,14 +556,12 @@ def test_extract_gates_and_variants_rejects_invalid_declarations() -> None:
 
     # Gated root
     with pytest.raises(A2uiCatalogError, match="Root component"):
-        extract_gates_and_variants([
-            {
-                "id": "root",
-                "component": "Text",
-                "text": "x",
-                "@metadata": {"extensions": {GATE_EXTENSION_KEY: {"condition": "Yes?"}}},
-            }
-        ])
+        extract_gates_and_variants([{
+            "id": "root",
+            "component": "Text",
+            "text": "x",
+            "@metadata": {"extensions": {GATE_EXTENSION_KEY: {"condition": "Yes?"}}},
+        }])
 
     # Both gate and variant on one component
     with pytest.raises(A2uiCatalogError, match="cannot declare both"):
@@ -622,11 +626,10 @@ def test_gated_template_evaluator_emits_experimental_warning(
     basic = _basic()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        GatedTemplateEvaluator(
-            DeterministicMockBackend(), transport_catalogs=[basic]
-        )
+        GatedTemplateEvaluator(MockDecisionModel(), transport_catalogs=[basic])
     assert any(
-        "[EXPERIMENTAL]" in str(w.message) and "GatedTemplateEvaluator" in str(w.message)
+        "[EXPERIMENTAL]" in str(w.message)
+        and "GatedTemplateEvaluator" in str(w.message)
         for w in caught
     )
 

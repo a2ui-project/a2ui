@@ -39,12 +39,11 @@ from a2ui.core import (
 from a2ui.core.basic_catalog.v1_0 import BasicCatalog
 from a2ui.core.schema.v1_0 import AgentFunctionResponseMessage
 from a2ui.inference_formats.experimental.decision import (
-    BackendCapabilities,
     DecisionAnswer,
-    DecisionBackendError,
     DecisionBatch,
     DecisionDistribution,
-    DeterministicMockBackend,
+    DecisionModelError,
+    MockDecisionModel,
 )
 from a2ui.rpc import RendererToAgentMessageProcessor
 from a2ui.rpc.experimental.decision import (
@@ -109,11 +108,7 @@ async def _dispatch_call(
 
 
 class _RecordingBackend:
-    """Minimal `DecisionBackend` spy capturing timeouts, cancellations, and errors."""
-
-    backend_kind = "jev"
-    model_id = "gemini-decision-1"
-    capabilities = BackendCapabilities()
+    """Minimal `DecisionModel` spy capturing calls, cancellations, and errors."""
 
     def __init__(
         self,
@@ -127,17 +122,15 @@ class _RecordingBackend:
         self.delay_seconds = delay_seconds
         self.error = error
         self.empty_answers = empty_answers
-        self.calls: list[tuple[DecisionBatch, float | None]] = []
+        self.calls: list[DecisionBatch] = []
         self.started = asyncio.Event()
         self.cancelled = False
 
-    async def answer(
+    async def __call__(
         self,
         batch: DecisionBatch,
-        *,
-        timeout_seconds: float | None = None,
     ) -> tuple[DecisionAnswer, ...]:
-        self.calls.append((batch, timeout_seconds))
+        self.calls.append(batch)
         self.started.set()
         if self.delay_seconds > 0.0:
             try:
@@ -162,18 +155,6 @@ class _RecordingBackend:
             ),
         )
 
-    async def aclose(self) -> None:
-        pass
-
-    async def aclose_current_loop(self) -> None:
-        pass
-
-    async def __aenter__(self) -> _RecordingBackend:
-        return self
-
-    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        pass
-
 
 class TestEndToEndPredicateExecution:
 
@@ -190,7 +171,7 @@ class TestEndToEndPredicateExecution:
     async def test_evaluates_server_owned_boolean_predicate_via_processor(
         self, yes_prob: float, expected: bool
     ) -> None:
-        backend = DeterministicMockBackend(
+        backend = MockDecisionModel(
             scripted_answers={"predicate:check_business_purpose": yes_prob}
         )
         spec = NamedPredicateSpec(
@@ -233,9 +214,7 @@ class TestEndToEndPredicateExecution:
     async def test_round_trip_between_renderer_core_and_agent_processor(
         self,
     ) -> None:
-        backend = DeterministicMockBackend(
-            scripted_answers={"predicate:is_work_email": 0.88}
-        )
+        backend = MockDecisionModel(scripted_answers={"predicate:is_work_email": 0.88})
         spec = NamedPredicateSpec(
             name="is_work_email",
             question_prompt="Is the address a corporate work email?",
@@ -303,9 +282,7 @@ class TestSchemaAndInputValidation:
     async def test_enforces_max_length_boundary_before_invoking_backend(
         self,
     ) -> None:
-        backend = DeterministicMockBackend(
-            scripted_answers={"predicate:check_note": 0.9}
-        )
+        backend = MockDecisionModel(scripted_answers={"predicate:check_note": 0.9})
         spec = NamedPredicateSpec(
             name="check_note",
             question_prompt="Is the note complete?",
@@ -354,7 +331,7 @@ class TestSchemaAndInputValidation:
     async def test_rejects_client_supplied_prompts_and_wrong_types(
         self, bad_args: dict[str, Any]
     ) -> None:
-        backend = DeterministicMockBackend()
+        backend = MockDecisionModel()
         spec = NamedPredicateSpec(
             name="check_purpose",
             question_prompt="Does this state a valid business purpose?",
@@ -371,7 +348,7 @@ class TestSchemaAndInputValidation:
 
     @pytest.mark.asyncio
     async def test_direct_invoke_enforces_argument_guards(self) -> None:
-        backend = DeterministicMockBackend()
+        backend = MockDecisionModel()
         spec = NamedPredicateSpec(
             name="check_purpose",
             question_prompt="Valid purpose?",
@@ -459,7 +436,7 @@ class TestSchemaAndInputValidation:
     def test_factory_rejects_empty_session_duplicate_names_and_bad_specs(
         self,
     ) -> None:
-        backend = DeterministicMockBackend()
+        backend = MockDecisionModel()
         spec = NamedPredicateSpec("check_a", "Question A?")
 
         with pytest.raises(ValueError, match="session_id"):
@@ -493,7 +470,6 @@ class TestTimeoutsAndErrorScrubbing:
 
         assert response == {"functionCallId": "pred-1", "value": True}
         assert len(backend.calls) == 1
-        assert backend.calls[0][1] == 1.75
 
     @pytest.mark.asyncio
     async def test_per_predicate_timeout_cancels_backend_and_scrubs_error(
@@ -528,12 +504,10 @@ class TestTimeoutsAndErrorScrubbing:
     async def test_scrubs_backend_host_and_model_on_decision_backend_error(
         self,
     ) -> None:
-        secret_error = DecisionBackendError(
+        secret_error = DecisionModelError(
             "Decision backend 'jev' (model 'gemini-decision-1-internal')"
             " request to https://internal-decisions.corp.example:8443/v1beta/decisions"
             " failed: HTTP 503 Service Unavailable",
-            backend_kind="jev",
-            model_id="gemini-decision-1-internal",
         )
         backend = _RecordingBackend(error=secret_error)
         spec = NamedPredicateSpec(
@@ -598,9 +572,7 @@ class TestSessionRateLimiting:
         assert limiter.max_calls == 2
         assert limiter.window_seconds == 30.0
 
-        backend = DeterministicMockBackend(
-            scripted_answers={"predicate:check_purpose": 0.95}
-        )
+        backend = MockDecisionModel(scripted_answers={"predicate:check_purpose": 0.95})
         spec = NamedPredicateSpec("check_purpose", "Valid purpose?")
 
         session_a_processor = _processor(
@@ -699,7 +671,7 @@ class TestExperimentalWarningsAndBarrelIsolation:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.delenv(SUPPRESS_ENV_VAR, raising=False)
-        backend = DeterministicMockBackend()
+        backend = MockDecisionModel()
 
         with pytest.warns(UserWarning, match=r"\[EXPERIMENTAL\] NamedPredicateSpec"):
             spec = NamedPredicateSpec("check_item", "Valid item?")
@@ -737,12 +709,10 @@ class TestExperimentalWarningsAndBarrelIsolation:
 
 @pytest.mark.asyncio
 async def test_unexpected_backend_exception_is_scrubbed() -> None:
-    class _ExplodingBackend(DeterministicMockBackend):
+    class _ExplodingBackend(MockDecisionModel):
 
-        async def answer(
-            self, batch: DecisionBatch, *, timeout_seconds: float | None = None
-        ) -> tuple[Any, ...]:
-            del batch, timeout_seconds
+        async def __call__(self, batch: DecisionBatch) -> list[DecisionAnswer]:
+            del batch
             raise RuntimeError("secret internal stack token=xyz")
 
     spec = NamedPredicateSpec(

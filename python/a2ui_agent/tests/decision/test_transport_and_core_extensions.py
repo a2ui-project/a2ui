@@ -17,33 +17,30 @@
 from __future__ import annotations
 
 import base64
-import json
-from typing import Any
 
-import httpx
 import pytest
 
 from a2ui.builder.v1_0 import Card, Column, DynamicString, Text
 from a2ui.core import Catalog, CatalogApi
 from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.core.schema import ProtocolVersion
-from a2ui.parser.messages import to_message_models
 from a2ui.inference_formats.experimental.decision import (
     CatalogDecisionGraph,
-    DecisionBackendError,
+    ConversationTurn,
     DecisionBatch,
     DecisionQuestion,
-    DeterministicMockBackend,
-    JevHttpBackend,
     MediaInputPart,
+    MockDecisionModel,
     QuestionKind,
     SlotKind,
     TextInputPart,
     build_inference_catalogs,
     inspect_pointers,
+    invoke_decision_model,
     is_secret_pointer,
     lower_for_transport,
 )
+from a2ui.parser import to_message_models
 from a2ui.transformers.macros import macro
 
 
@@ -51,19 +48,21 @@ def _make_basic_catalog() -> CatalogApi:
     return BasicCatalog("v1.0")
 
 
-def test_decision_batch_defaults_and_state_xor() -> None:
+def test_decision_batch_defaults_and_rich_context() -> None:
     q = DecisionQuestion(id="q1", kind=QuestionKind.BOOLEAN, prompt="Needs UI?")
-    batch = DecisionBatch(state="user asked for status", questions=(q,))
+    batch = DecisionBatch(
+        shared_context={"intent": "status"},
+        state="user asked for status",
+        instructions="Prefer concise cards.",
+        conversation=(ConversationTurn(role="user", content="Status?"),),
+        input_parts=(TextInputPart("extra"),),
+        questions=(q,),
+    )
     assert batch.state == "user asked for status"
-    assert batch.shared_context == {}
-    assert batch.input_parts == ()
-
-    with pytest.raises(ValueError, match="mutually exclusive"):
-        DecisionBatch(
-            shared_context={"intent": "x"},
-            state="explicit state",
-            questions=(q,),
-        )
+    assert batch.shared_context == {"intent": "status"}
+    assert batch.instructions == "Prefer concise cards."
+    assert len(batch.conversation) == 1
+    assert len(batch.input_parts) == 1
 
 
 def test_media_input_part_validation() -> None:
@@ -94,90 +93,11 @@ def test_media_input_part_validation() -> None:
 
 
 @pytest.mark.asyncio
-async def test_jev_gemini_state_input_parts_and_safety_block() -> None:
-    seen_payloads: list[dict[str, Any]] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content.decode("utf-8"))
-        seen_payloads.append(body)
-        if body.get("input") == "trigger-safety":
-            return httpx.Response(
-                200,
-                json={"promptFeedback": {"blockReason": "SAFETY"}},
-            )
-        return httpx.Response(
-            200,
-            json={"answers": {"q_0": {"noul": 0.9}}},
-        )
-
-    transport = httpx.MockTransport(handler)
-    client = httpx.AsyncClient(transport=transport)
-    backend = JevHttpBackend(
-        "https://generativelanguage.googleapis.com/v1beta/decisions",
-        auth="test-key",
-        client=client,
-    )
-    assert backend.capabilities.supports_media is True
-
+async def test_mock_decision_model_with_invoke_timeout() -> None:
     q = DecisionQuestion(id="gate", kind=QuestionKind.BOOLEAN, prompt="Needs UI?")
-    ans = await backend.answer(
-        DecisionBatch(state="explicit state text", questions=(q,)),
-        timeout_seconds=5.0,
-    )
-    assert len(ans) == 1
-    assert seen_payloads[-1]["input"] == "explicit state text"
-
-    img = MediaInputPart(
-        modality="document",
-        mime_type="application/pdf",
-        uri="gs://bucket/doc.pdf",
-    )
-    await backend.answer(
-        DecisionBatch(
-            state="context text",
-            input_parts=(TextInputPart("extra"), img),
-            questions=(q,),
-        ),
-        timeout_seconds=5.0,
-    )
-    assert seen_payloads[-1]["input"] == [
-        {"type": "text", "text": "context text"},
-        {"type": "text", "text": "extra"},
-        {
-            "type": "document",
-            "mime_type": "application/pdf",
-            "uri": "gs://bucket/doc.pdf",
-        },
-    ]
-
-    with pytest.raises(DecisionBackendError, match="blocked by safety filter"):
-        await backend.answer(
-            DecisionBatch(state="trigger-safety", questions=(q,)),
-        )
-    await client.aclose()
-
-
-@pytest.mark.asyncio
-async def test_unsupported_media_raises_pre_network_and_mock_accepts_timeout() -> None:
-    q = DecisionQuestion(id="gate", kind=QuestionKind.BOOLEAN, prompt="Needs UI?")
-    img = MediaInputPart(
-        modality="image", mime_type="image/png", uri="https://example.com/a.png"
-    )
-    transport = httpx.MockTransport(
-        lambda req: (_ for _ in ()).throw(AssertionError("should not hit network"))
-    )
-    client = httpx.AsyncClient(transport=transport)
-    sysone = JevHttpBackend(
-        "https://example.com/v1/systemone",
-        client=client,
-    )
-    assert sysone.capabilities.supports_media is False
-    with pytest.raises(DecisionBackendError, match="does not support MediaInputPart"):
-        await sysone.answer(DecisionBatch(input_parts=(img,), questions=(q,)))
-    await client.aclose()
-
-    mock = DeterministicMockBackend()
-    answers = await mock.answer(
+    mock = MockDecisionModel()
+    answers = await invoke_decision_model(
+        mock,
         DecisionBatch(state="some state", questions=(q,)),
         timeout_seconds=1.5,
     )

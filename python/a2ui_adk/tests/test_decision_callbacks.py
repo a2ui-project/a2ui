@@ -35,7 +35,7 @@ from a2ui.inference_formats.experimental.decision import (
     DecisionAnswer,
     DecisionBatch,
     DecisionDistribution,
-    DeterministicMockBackend,
+    MockDecisionModel,
 )
 from a2ui.inference_formats.experimental.decision_binder import (
     ExpressSurfaceSpec,
@@ -45,20 +45,17 @@ from a2ui.processor import A2uiRequestProcessor
 from a2ui.utils import RendererState
 
 
-class _TargetBackend(DeterministicMockBackend):
+class _TargetBackend(MockDecisionModel):
 
     def __init__(self, target_choice: str, prob: float) -> None:
         super().__init__()
         self._target_choice = target_choice
         self._prob = prob
 
-    async def answer(
+    async def __call__(
         self,
         batch: DecisionBatch,
-        *,
-        timeout_seconds: float | None = None,
-    ) -> tuple[DecisionAnswer, ...]:
-        del timeout_seconds
+    ) -> list[DecisionAnswer]:
         self.batches.append(batch)
         answers: list[DecisionAnswer] = []
         for q in batch.questions:
@@ -419,7 +416,7 @@ async def test_callback_binds_and_lowers_macro_target() -> None:
     macro_cid = "urn:test:adk:macros"
     tkey = f"{macro_cid}:AlertCard"
     catalog = BasicCatalog(ProtocolVersion.V1_0)
-    backend = DeterministicMockBackend(
+    backend = MockDecisionModel(
         scripted_answers={
             "select:target": (tkey, 0.94),
             f"bind:{tkey}:title": ("/title", 0.95),
