@@ -141,7 +141,7 @@ def _format_state_text(
     for ptr in pointers:
         extra = f", keys={list(ptr.element_keys)}" if ptr.element_keys else ""
         lines.append(
-            f"- {ptr.path} ({ptr.value_type}/{ptr.semantic_type.value},"
+            f"- {ptr.path} ({ptr.value_type}/{ptr.semantic_type},"
             f" label={ptr.label}{extra})"
         )
     # Include redacted scalar values so boolean gates can reason about payload content.
