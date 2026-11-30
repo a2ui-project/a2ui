@@ -2200,5 +2200,40 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({mode: 'basic', simpleFlag: true}).success, true);
       assert.strictEqual(schema.safeParse({mode: 'basic'}).success, false);
     });
+
+    it('evaluates "not" before defaults and avoids duplicate unevaluatedProperties issues on union function schemas', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          mode: {type: 'string', default: 'auto'},
+          target: {type: 'string'},
+        },
+        anyOf: [
+          {required: ['target']},
+          {properties: {fallback: {type: 'boolean'}}, required: ['fallback']},
+        ],
+        not: {required: ['mode']},
+        unevaluatedProperties: false,
+      });
+
+      // Omitting `mode` passes pre-default `not: { required: ['mode'] }` and then populates `mode: 'auto'`
+      assert.deepStrictEqual(schema.parse({target: 'primary'}), {
+        mode: 'auto',
+        target: 'primary',
+      });
+
+      // Explicitly passing `mode` fails pre-default `not: { required: ['mode'] }`
+      assert.strictEqual(schema.safeParse({mode: 'manual', target: 'primary'}).success, false);
+
+      // Invalid extra key emits a single unrecognized_keys issue rather than duplicating it inside unionZod
+      const extraRes = schema.safeParse({target: 'primary', bogus: 1});
+      assert.strictEqual(extraRes.success, false);
+      if (!extraRes.success) {
+        const unrecognizedIssues = extraRes.error.issues.filter(
+          i => i.code === z.ZodIssueCode.unrecognized_keys,
+        );
+        assert.strictEqual(unrecognizedIssues.length, 1);
+      }
+    });
   });
 });

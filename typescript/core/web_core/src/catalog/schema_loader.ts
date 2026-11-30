@@ -1905,7 +1905,19 @@ export function convertFunctionArgsJsonSchemaToZod(
         b => isPlainObject(b) && (b.type === undefined || b.type === 'object'),
       );
       if (hasObjectBranch) {
-        const unionZod = convertUnionToZod(s, rootDoc, new Set<string>(), defCache);
+        const unionZod = convertUnionToZod(
+          {
+            ...s,
+            not: undefined,
+            if: undefined,
+            then: undefined,
+            else: undefined,
+            unevaluatedProperties: undefined,
+          },
+          rootDoc,
+          new Set<string>(),
+          defCache,
+        );
         if (unionZod) {
           closed = closed.superRefine((val, ctx) => {
             const res = unionZod.safeParse(val);
