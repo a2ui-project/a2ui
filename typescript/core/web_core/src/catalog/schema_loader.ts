@@ -160,6 +160,7 @@ function finalizePropertyZod(
   rootDoc?: Record<string, unknown>,
   visitedPointers?: Set<string>,
   defCache?: Map<string, z.ZodTypeAny>,
+  maxItems?: number,
 ): z.ZodTypeAny {
   let result = baseZod;
   if (propSchema.not && typeof propSchema.not === 'object') {
@@ -180,6 +181,11 @@ function finalizePropertyZod(
       }
       return val;
     }, result);
+  }
+  // Outside the `not` check, so an oversized array is rejected before `not`
+  // parses its items, and inside `.default()`, which stays outermost.
+  if (typeof maxItems === 'number') {
+    result = rejectOversizedArray(result, maxItems);
   }
   if (propSchema.default !== undefined) {
     result = result.default(propSchema.default);
@@ -209,11 +215,11 @@ function rejectOversizedArray(arr: z.ZodTypeAny, maxItems: number): z.ZodTypeAny
   return z.preprocess((val, ctx) => {
     if (Array.isArray(val) && val.length > maxItems) {
       ctx.addIssue({
-        code: 'too_big',
+        code: z.ZodIssueCode.too_big,
         maximum: maxItems,
         inclusive: true,
+        exact: false,
         type: 'array',
-        message: `Array must contain at most ${maxItems} element(s)`,
         fatal: true,
       });
     }
@@ -519,10 +525,8 @@ function convertPropertyToZod(
         {message: 'Array items must be unique'},
       );
     }
-    if (typeof propSchema.maxItems === 'number') {
-      arr = rejectOversizedArray(arr, propSchema.maxItems);
-    }
-    return finalizePropertyZod(arr, propSchema, rootDoc, visitedPointers, defCache);
+    const maxItems = typeof propSchema.maxItems === 'number' ? propSchema.maxItems : undefined;
+    return finalizePropertyZod(arr, propSchema, rootDoc, visitedPointers, defCache, maxItems);
   }
 
   // Primitives
