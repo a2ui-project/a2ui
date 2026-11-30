@@ -53,17 +53,24 @@ from .models import (
     coerce_decision_payload,
 )
 from .payload_inspector import (
+    DefaultSecretFilter,
     PointerSummary,
     PointerValueType,
     inspect_payload_pointers,
     inspect_pointers,
     is_secret_pointer,
 )
-from .semantic_types import classify_scalar, humanize_key
+from .semantic_types import (
+    BasicEnglishTypeClassifier,
+    PointerTypeClassifier,
+    classify_scalar,
+    humanize_key,
+)
 from .transport import build_inference_catalogs, lower_for_transport
 
 __all__ = [
     "ActionSpec",
+    "BasicEnglishTypeClassifier",
     "Calibration",
     "CatalogDecisionGraph",
     "ComponentKey",
@@ -76,6 +83,7 @@ __all__ = [
     "DecisionModel",
     "DecisionModelError",
     "DecisionQuestion",
+    "DefaultSecretFilter",
     "ExpressSurfaceSpec",
     "InputPart",
     "MediaInputPart",
@@ -83,6 +91,7 @@ __all__ = [
     "MediaResolution",
     "MockDecisionModel",
     "PointerSummary",
+    "PointerTypeClassifier",
     "PointerValueType",
     "QuestionKind",
     "ScriptedAnswerSpec",
