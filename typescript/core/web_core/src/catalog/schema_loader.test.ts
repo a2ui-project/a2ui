@@ -1893,7 +1893,9 @@ describe('Catalog.fromJson & schema_loader', () => {
         false,
       );
 
-      // Per-branch additionalProperties: false in function args must not accept keys from sibling allOf branches
+      // Per-branch additionalProperties: false in function args is scoped locally to its
+      // own branch (even when a sibling branch has additionalProperties: true), whereas
+      // top-level unevaluatedProperties: false evaluates keys across all sibling allOf branches.
       const scopedAllOfFuncSchema = convertFunctionArgsJsonSchemaToZod({
         allOf: [
           {
@@ -1904,10 +1906,31 @@ describe('Catalog.fromJson & schema_loader', () => {
           {
             type: 'object',
             properties: {b: {type: 'string'}},
+            additionalProperties: true,
           },
         ],
       });
+      assert.strictEqual(scopedAllOfFuncSchema.safeParse({a: 'x'}).success, true);
       assert.strictEqual(scopedAllOfFuncSchema.safeParse({a: 'x', b: 'y'}).success, false);
+
+      const unevaluatedAllOfFuncSchema = convertFunctionArgsJsonSchemaToZod({
+        unevaluatedProperties: false,
+        allOf: [
+          {
+            type: 'object',
+            properties: {a: {type: 'string'}},
+          },
+          {
+            type: 'object',
+            properties: {b: {type: 'string'}},
+          },
+        ],
+      });
+      assert.strictEqual(unevaluatedAllOfFuncSchema.safeParse({a: 'x', b: 'y'}).success, true);
+      assert.strictEqual(
+        unevaluatedAllOfFuncSchema.safeParse({a: 'x', b: 'y', extra: 'z'}).success,
+        false,
+      );
     });
 
     it('preserves nested issue.path on conditional and union validation failures', () => {

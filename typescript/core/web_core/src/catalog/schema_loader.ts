@@ -1771,10 +1771,10 @@ export function convertFunctionArgsJsonSchemaToZod(
 
   const obj = z.object(shape);
   const allSchemas = [rawSchema, ...collected.schemas.filter(s => s !== rawSchema)];
-  const hasAdditionalPropsFalse = allSchemas.some(s => s.additionalProperties === false);
+  const hasRootAdditionalPropsFalse = rawSchema.additionalProperties === false;
   const hasUnevaluatedPropsFalse = allSchemas.some(s => s.unevaluatedProperties === false);
   const allowExtra =
-    !hasAdditionalPropsFalse &&
+    !hasRootAdditionalPropsFalse &&
     (hasUnevaluatedPropsFalse ||
       collected.hasUnresolvable ||
       collected.schemas.some(isExplicitlyOpen) ||
