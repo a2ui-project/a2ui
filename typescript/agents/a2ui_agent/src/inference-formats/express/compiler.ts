@@ -758,6 +758,8 @@ export class ExpressScopeSession {
       options.isFinal,
       options.cachePrefix ?? true,
     );
+    // A stream compiles only the statements it has seen end, so the last one is complete and
+    // an expression that is not a call is rejected even before the block closes.
     const units = this.compiler.buildUnits(statements, this.surfaceId, targetMajorMinor);
     if (units.length === 0) {
       if (options.isFinal) {
@@ -1601,19 +1603,31 @@ export class ExpressCompiler {
 
   /**
    * Groups parsed AST statements into surface scopes, deletes, and standalone calls.
+   *
+   * @throws {ExpressValidationError} When an expression that is not a call stands as a
+   *   statement. With `isFinal` false, for a block cut off before it closes, the last statement
+   *   is exempt, since it may be the start of one still being written.
    */
   buildUnits(
     statements: ExpressStatement[],
     surfaceId: string,
     targetMajorMinor: [number, number],
+    isFinal = true,
   ): CompilationUnit[] {
     const units: CompilationUnit[] = [];
     let currentScope: SurfaceScope | null = null;
 
-    for (const stmt of statements) {
+    for (const [index, stmt] of statements.entries()) {
       const [stmtType, ...stmtArgs] = stmt;
       if (stmtType === 'EXPR') {
-        currentScope = this.appendExprUnit(stmtArgs[0], currentScope, units, targetMajorMinor);
+        const unfinished = !isFinal && index === statements.length - 1;
+        currentScope = this.appendExprUnit(
+          stmtArgs[0],
+          currentScope,
+          units,
+          targetMajorMinor,
+          unfinished,
+        );
       } else if (stmtType === 'ASSIGN') {
         const [varName, parsedVal] = stmtArgs as [string, ExpressValue];
         if (currentScope === null) {
@@ -1631,9 +1645,19 @@ export class ExpressCompiler {
     currentScope: SurfaceScope | null,
     units: CompilationUnit[],
     targetMajorMinor: [number, number],
+    unfinished: boolean,
   ): SurfaceScope | null {
     if (!isExpressNode(parsedVal, 'call')) {
-      return currentScope;
+      if (unfinished) {
+        return currentScope;
+      }
+      // Only a call does anything as a statement of its own. A value left over is often
+      // the rest of an assigned value that the lexer ended early, such as `_800_000`
+      // after `$/total = 42`, so dropping it would hide the error.
+      throw new ExpressValidationError(
+        'An expression must be assigned to a variable or a data path, ' +
+          `got ${describeExpressValue(parsedVal)}.`,
+      );
     }
     if (parsedVal.name === 'surface') {
       const parsed = this.parseSurfaceCall(parsedVal, targetMajorMinor);
@@ -1897,7 +1921,7 @@ export class ExpressCompiler {
       targetMajorMinor[0] >= 1 ? {path: '@path', call: '@call'} : {path: 'path', call: 'call'};
     const ctx = new CompileContext(defaultKeys, targetVersion);
     const statements = this.parseStatements(dslText, isFinal);
-    const units = this.buildUnits(statements, surfaceId, targetMajorMinor);
+    const units = this.buildUnits(statements, surfaceId, targetMajorMinor, isFinal);
     if (units.length === 0) {
       throw new ExpressUndefinedRootError('root');
     }

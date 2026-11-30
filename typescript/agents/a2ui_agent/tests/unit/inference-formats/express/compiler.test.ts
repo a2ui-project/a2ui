@@ -762,6 +762,31 @@ root = Tabs([{title: "Static Title", child: $/dynamic_child}])
       ]);
     });
 
+    it.each([
+      {source: '$/total = 42_800_000\nroot = Text("Total")', value: 'the variable _800_000'},
+      {source: 'root = Text("Total")\n"done"', value: 'the string "done"'},
+      {source: 'root = Text("Total")\n{theme: "light"}', value: 'a map literal'},
+    ])('rejects $value standing as a statement', ({source, value}) => {
+      const compiler = new ExpressCompiler([simplifiedCatalog], '1.0');
+      expect(() => compiler.compile(source)).toThrow(ExpressValidationError);
+      expect(() => compiler.compile(source)).toThrow(
+        `An expression must be assigned to a variable or a data path, got ${value}.`,
+      );
+    });
+
+    it('drops the last statement of a block that is not final, which may be unfinished', () => {
+      const compiler = new ExpressCompiler([simplifiedCatalog], '1.0');
+      expect(compiler.compile('$/total = 42\ntot', 'default_surface', false)).toEqual([
+        {
+          version: '1.0',
+          updateDataModel: {surfaceId: 'default_surface', path: '/total', value: 42},
+        },
+      ]);
+      expect(() =>
+        compiler.compile('$/total = 42\ntot\n$/more = 1', 'default_surface', false),
+      ).toThrow(ExpressValidationError);
+    });
+
     it('keeps the complete data statements of a truncated block when not final', () => {
       const compiler = new ExpressCompiler([simplifiedCatalog], '1.0');
       const messages = compiler.compile(
