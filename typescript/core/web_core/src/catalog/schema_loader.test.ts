@@ -2170,5 +2170,35 @@ describe('Catalog.fromJson & schema_loader', () => {
         true,
       );
     });
+
+    it('allows properties introduced in conditional then/else branches on function schemas without unevaluatedProperties: false', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          mode: {type: 'string'},
+        },
+        if: {
+          properties: {mode: {const: 'advanced'}},
+          required: ['mode'],
+        },
+        then: {
+          properties: {
+            retries: {type: 'number'},
+          },
+          required: ['retries'],
+        },
+        else: {
+          properties: {
+            simpleFlag: {type: 'boolean'},
+          },
+          required: ['simpleFlag'],
+        },
+      });
+
+      assert.strictEqual(schema.safeParse({mode: 'advanced', retries: 3}).success, true);
+      assert.strictEqual(schema.safeParse({mode: 'advanced'}).success, false);
+      assert.strictEqual(schema.safeParse({mode: 'basic', simpleFlag: true}).success, true);
+      assert.strictEqual(schema.safeParse({mode: 'basic'}).success, false);
+    });
   });
 });

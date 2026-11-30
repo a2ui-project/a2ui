@@ -1694,7 +1694,7 @@ function isExplicitlyOpen(schema: Record<string, unknown>): boolean {
  * Collects sub-schemas and references for function argument definitions.
  *
  * Resolves local document pointers (`#/`), recurses into `allOf` compositions,
- * and detects unresolvable references or open combiners (`oneOf`, `anyOf`).
+ * and detects unresolvable references or open combiners (`oneOf`, `anyOf`, `if`/`then`/`else`).
  */
 function collectArgSubSchemas(
   schema: Record<string, unknown>,
@@ -1756,7 +1756,9 @@ function collectArgSubSchemas(
   const requiredDisjunction = extractRequiredDisjunction(schema.anyOf);
   const hasGeneralUnion =
     (Array.isArray(schema.anyOf) && !requiredDisjunction) || Array.isArray(schema.oneOf);
-  if (hasGeneralUnion) {
+  const hasConditionalBranch =
+    isPlainObject(schema.if) || isPlainObject(schema.then) || isPlainObject(schema.else);
+  if (hasGeneralUnion || hasConditionalBranch) {
     result.hasUnresolvable = true;
   }
 
