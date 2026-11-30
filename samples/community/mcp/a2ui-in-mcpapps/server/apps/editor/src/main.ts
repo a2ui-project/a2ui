@@ -211,7 +211,10 @@ export class McpAppRoot implements OnInit, AfterViewInit {
       }
 
       const result: unknown = event.data.result;
-      if (!isRecord(result)) return;
+      if (!isRecord(result)) {
+        this.status.set('Invalid response');
+        return;
+      }
 
       try {
         const messages = this.getA2UIMessages(result);
@@ -222,7 +225,8 @@ export class McpAppRoot implements OnInit, AfterViewInit {
         this.processor.clearSurfaces();
         this.processor.processMessages(messages);
         this.status.set('UI Generated');
-      } catch {
+      } catch (e: unknown) {
+        console.error('[EditorApp] Failed to process tuning controls response', e);
         this.status.set('Parse Error');
       }
     };

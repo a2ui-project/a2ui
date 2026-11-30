@@ -191,7 +191,10 @@ export class McpAppRoot implements OnInit, AfterViewInit {
       }
 
       const result: unknown = event.data.result;
-      if (!isRecord(result)) return;
+      if (!isRecord(result)) {
+        this.status.set('Invalid response');
+        return;
+      }
 
       try {
         const messages = this.getA2UIMessages(result);
