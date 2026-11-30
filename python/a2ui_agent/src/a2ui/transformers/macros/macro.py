@@ -935,22 +935,34 @@ def macro(
 
         ret_type = hints.get("return", sig.return_annotation)
 
-        if isinstance(allowed_parents, (str, bytes)):
-            raise TypeError(
-                "allowed_parents must be a sequence of component names, not a string."
-            )
-        if isinstance(allowed_children, (str, bytes)):
-            raise TypeError(
-                "allowed_children must be a sequence of component names, not a string."
-            )
+        def _normalize_component_names(
+            values: Sequence[str], param_name: str
+        ) -> tuple[str, ...]:
+            if isinstance(values, (str, bytes, bytearray)):
+                raise TypeError(
+                    f"{param_name} must be a sequence of component names, not a string."
+                )
+            normalized: list[str] = []
+            for item in values:
+                if not isinstance(item, str) or not item.strip():
+                    raise ValueError(
+                        f"{param_name} entries must be non-empty strings, got {item!r}."
+                    )
+                normalized.append(item)
+            return tuple(dict.fromkeys(normalized))
+
         meta = _MacroMetadata(
             name=macro_name,
             description=doc,
             func=func,
             parameters=params,
             return_type=ret_type,
-            allowed_parents=tuple(allowed_parents),
-            allowed_children=tuple(allowed_children),
+            allowed_parents=_normalize_component_names(
+                allowed_parents, "allowed_parents"
+            ),
+            allowed_children=_normalize_component_names(
+                allowed_children, "allowed_children"
+            ),
         )
         func.__a2ui_macro__ = meta  # type: ignore[attr-defined]
         return func
