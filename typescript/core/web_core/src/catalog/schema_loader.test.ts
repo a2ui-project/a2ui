@@ -2264,5 +2264,61 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({mode: 'x'}).success, false);
       assert.strictEqual(schema.safeParse({format: 'too-long-format'}).success, false);
     });
+
+    it('enforces dependentSchemas on function arguments and nested objects including unevaluatedProperties: false', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        unevaluatedProperties: false,
+        properties: {
+          creditCard: {type: 'string'},
+          nested: {
+            type: 'object',
+            properties: {
+              enableAuth: {type: 'boolean'},
+            },
+            dependentSchemas: {
+              enableAuth: {
+                properties: {
+                  token: {type: 'string', minLength: 8},
+                },
+                required: ['token'],
+              },
+            },
+          },
+        },
+        dependentSchemas: {
+          creditCard: {
+            properties: {
+              billingZip: {type: 'string', pattern: '^[0-9]{5}$'},
+            },
+            required: ['billingZip'],
+          },
+        },
+      });
+
+      assert.strictEqual(schema.safeParse({}).success, true);
+      assert.strictEqual(schema.safeParse({creditCard: '4111-1111'}).success, false);
+      assert.strictEqual(
+        schema.safeParse({creditCard: '4111-1111', billingZip: 'bad'}).success,
+        false,
+      );
+      assert.strictEqual(
+        schema.safeParse({creditCard: '4111-1111', billingZip: '78641'}).success,
+        true,
+      );
+      // `billingZip` is rejected when `creditCard` is absent (since dependentSchemas was not triggered)
+      assert.strictEqual(schema.safeParse({billingZip: '78641'}).success, false);
+
+      // Nested dependentSchemas validation
+      assert.strictEqual(schema.safeParse({nested: {enableAuth: true}}).success, false);
+      assert.strictEqual(
+        schema.safeParse({nested: {enableAuth: true, token: 'short'}}).success,
+        false,
+      );
+      assert.strictEqual(
+        schema.safeParse({nested: {enableAuth: true, token: 'long-secret-token'}}).success,
+        true,
+      );
+    });
   });
 });

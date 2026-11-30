@@ -54,6 +54,26 @@ interface EvaluatedObjectKeysResult {
 }
 
 /**
+ * Precompiled evaluator node for collecting evaluated keys under `unevaluatedProperties: false`.
+ */
+interface EvaluatedKeysNode {
+  staticKeys: string[];
+  patternRegexes: RegExp[];
+  evaluatesAll: boolean;
+  refTarget?: EvaluatedKeysNode;
+  allOf: EvaluatedKeysNode[];
+  conditional?: {
+    ifZod: z.ZodTypeAny;
+    ifNode: EvaluatedKeysNode;
+    thenNode?: EvaluatedKeysNode;
+    elseNode?: EvaluatedKeysNode;
+  };
+  anyOf: Array<{zod: z.ZodTypeAny; node: EvaluatedKeysNode}>;
+  oneOf: Array<{zod: z.ZodTypeAny; node: EvaluatedKeysNode}>;
+  dependentSchemas: Array<{trigger: string; zod: z.ZodTypeAny; node: EvaluatedKeysNode}>;
+}
+
+/**
  * Protocol version assumed for a catalog schema that does not declare one.
  *
  * Catalog schemas only began carrying `protocolVersion` at v1.0, so a schema
@@ -199,124 +219,202 @@ function applyConditionalSchemaConstraint(
 }
 
 /**
- * Collects the object property keys evaluated by `schema` and its matching
- * applicators (`$ref`, `allOf`, `if`/`then`/`else`, `anyOf`, `oneOf`, `dependentSchemas`)
- * for a specific runtime object instance, per JSON Schema Draft 2020-12.
- *
- * Also tracks whether any active applicator branch evaluates all remaining
- * properties via `additionalProperties: true` / schema object (Section 10.3.2.3)
- * or `unevaluatedProperties: true` / schema object (Section 11.3).
+ * Precompiles a lightweight evaluator tree for collecting evaluated object keys
+ * at schema-load time so `applyUnevaluatedPropertiesConstraint` avoids building
+ * `RegExp` instances and Zod schemas on every validation call.
  */
-function collectEvaluatedObjectKeys(
+function compileEvaluatedKeysNode(
   schema: Record<string, unknown>,
-  val: Record<string, unknown>,
   rootDoc?: Record<string, unknown>,
   visitedPointers = new Set<string>(),
   defCache = new Map<string, z.ZodTypeAny>(),
-  out: EvaluatedObjectKeysResult = {keys: new Set<string>(), evaluatesAll: false},
-): EvaluatedObjectKeysResult {
-  if (typeof schema.$ref === 'string') {
-    if (rootDoc && schema.$ref.startsWith('#/')) {
-      if (!visitedPointers.has(schema.$ref)) {
-        const target = resolveJsonPointer(rootDoc, schema.$ref);
-        if (isPlainObject(target)) {
-          const nextVisited = new Set(visitedPointers);
-          nextVisited.add(schema.$ref);
-          collectEvaluatedObjectKeys(target, val, rootDoc, nextVisited, defCache, out);
-        }
-      }
-    } else {
-      const protocolMirror = resolveProtocolRef(schema.$ref);
-      if (protocolMirror) {
-        for (const key of getDeclaredSchemaKeys(protocolMirror)) {
-          out.keys.add(key);
-        }
+  nodeCache = new Map<Record<string, unknown>, EvaluatedKeysNode>(),
+): EvaluatedKeysNode {
+  const cached = nodeCache.get(schema);
+  if (cached) {
+    return cached;
+  }
+
+  const staticKeys = new Set<string>();
+  const patternRegexes: RegExp[] = [];
+  const evaluatesAll =
+    schema.additionalProperties === true ||
+    isPlainObject(schema.additionalProperties) ||
+    schema.unevaluatedProperties === true ||
+    isPlainObject(schema.unevaluatedProperties);
+
+  if (typeof schema.$ref === 'string' && !(rootDoc && schema.$ref.startsWith('#/'))) {
+    const protocolMirror = resolveProtocolRef(schema.$ref);
+    if (protocolMirror) {
+      for (const key of getDeclaredSchemaKeys(protocolMirror)) {
+        staticKeys.add(key);
       }
     }
   }
 
   if (isPlainObject(schema.properties)) {
     for (const key of Object.keys(schema.properties)) {
-      out.keys.add(key);
+      staticKeys.add(key);
     }
   }
 
   if (isPlainObject(schema.patternProperties)) {
     for (const pattern of Object.keys(schema.patternProperties)) {
       try {
-        const regex = new RegExp(pattern, 'u');
-        for (const key of Object.keys(val)) {
-          if (regex.test(key)) {
-            out.keys.add(key);
-          }
-        }
+        patternRegexes.push(new RegExp(pattern, 'u'));
       } catch {
         // ignore invalid regex
       }
     }
   }
 
+  const node: EvaluatedKeysNode = {
+    staticKeys: Array.from(staticKeys),
+    patternRegexes,
+    evaluatesAll,
+    allOf: [],
+    anyOf: [],
+    oneOf: [],
+    dependentSchemas: [],
+  };
+  nodeCache.set(schema, node);
+
   if (
-    schema.additionalProperties === true ||
-    isPlainObject(schema.additionalProperties) ||
-    schema.unevaluatedProperties === true ||
-    isPlainObject(schema.unevaluatedProperties)
+    typeof schema.$ref === 'string' &&
+    rootDoc &&
+    schema.$ref.startsWith('#/') &&
+    !visitedPointers.has(schema.$ref)
   ) {
-    out.evaluatesAll = true;
+    const target = resolveJsonPointer(rootDoc, schema.$ref);
+    if (isPlainObject(target)) {
+      const nextVisited = new Set(visitedPointers);
+      nextVisited.add(schema.$ref);
+      node.refTarget = compileEvaluatedKeysNode(target, rootDoc, nextVisited, defCache, nodeCache);
+    }
   }
 
   if (Array.isArray(schema.allOf)) {
     for (const sub of schema.allOf) {
       if (isPlainObject(sub)) {
-        collectEvaluatedObjectKeys(sub, val, rootDoc, visitedPointers, defCache, out);
+        node.allOf.push(
+          compileEvaluatedKeysNode(sub, rootDoc, visitedPointers, defCache, nodeCache),
+        );
       }
     }
   }
 
   if (isPlainObject(schema.if)) {
-    const ifZod = convertPropertyToZod(schema.if, rootDoc, new Set(visitedPointers), defCache);
-    if (ifZod.safeParse(val).success) {
-      collectEvaluatedObjectKeys(schema.if, val, rootDoc, visitedPointers, defCache, out);
-      if (isPlainObject(schema.then)) {
-        collectEvaluatedObjectKeys(schema.then, val, rootDoc, visitedPointers, defCache, out);
-      }
-    } else if (isPlainObject(schema.else)) {
-      collectEvaluatedObjectKeys(schema.else, val, rootDoc, visitedPointers, defCache, out);
-    }
+    node.conditional = {
+      ifZod: convertPropertyToZod(schema.if, rootDoc, new Set(visitedPointers), defCache),
+      ifNode: compileEvaluatedKeysNode(schema.if, rootDoc, visitedPointers, defCache, nodeCache),
+      thenNode: isPlainObject(schema.then)
+        ? compileEvaluatedKeysNode(schema.then, rootDoc, visitedPointers, defCache, nodeCache)
+        : undefined,
+      elseNode: isPlainObject(schema.else)
+        ? compileEvaluatedKeysNode(schema.else, rootDoc, visitedPointers, defCache, nodeCache)
+        : undefined,
+    };
   }
 
   if (Array.isArray(schema.anyOf)) {
     for (const branch of schema.anyOf) {
       if (!isPlainObject(branch)) continue;
-      const branchZod = convertPropertyToZod(branch, rootDoc, new Set(visitedPointers), defCache);
-      if (branchZod.safeParse(val).success) {
-        collectEvaluatedObjectKeys(branch, val, rootDoc, visitedPointers, defCache, out);
-      }
+      node.anyOf.push({
+        zod: convertPropertyToZod(branch, rootDoc, new Set(visitedPointers), defCache),
+        node: compileEvaluatedKeysNode(branch, rootDoc, visitedPointers, defCache, nodeCache),
+      });
     }
   }
 
   if (Array.isArray(schema.oneOf)) {
-    const matchingBranches: Record<string, unknown>[] = [];
     for (const branch of schema.oneOf) {
       if (!isPlainObject(branch)) continue;
-      const branchZod = convertPropertyToZod(branch, rootDoc, new Set(visitedPointers), defCache);
-      if (branchZod.safeParse(val).success) {
-        matchingBranches.push(branch);
-      }
-    }
-    if (matchingBranches.length === 1) {
-      collectEvaluatedObjectKeys(matchingBranches[0], val, rootDoc, visitedPointers, defCache, out);
+      node.oneOf.push({
+        zod: convertPropertyToZod(branch, rootDoc, new Set(visitedPointers), defCache),
+        node: compileEvaluatedKeysNode(branch, rootDoc, visitedPointers, defCache, nodeCache),
+      });
     }
   }
 
   if (isPlainObject(schema.dependentSchemas)) {
     for (const [trigger, depSchema] of Object.entries(schema.dependentSchemas)) {
-      if (Object.prototype.hasOwnProperty.call(val, trigger) && isPlainObject(depSchema)) {
-        const depZod = convertPropertyToZod(depSchema, rootDoc, new Set(visitedPointers), defCache);
-        if (depZod.safeParse(val).success) {
-          collectEvaluatedObjectKeys(depSchema, val, rootDoc, visitedPointers, defCache, out);
-        }
+      if (!isPlainObject(depSchema)) continue;
+      node.dependentSchemas.push({
+        trigger,
+        zod: convertPropertyToZod(depSchema, rootDoc, new Set(visitedPointers), defCache),
+        node: compileEvaluatedKeysNode(depSchema, rootDoc, visitedPointers, defCache, nodeCache),
+      });
+    }
+  }
+
+  return node;
+}
+
+/**
+ * Evaluates a precompiled `EvaluatedKeysNode` against a runtime object instance.
+ */
+function collectEvaluatedObjectKeys(
+  node: EvaluatedKeysNode,
+  val: Record<string, unknown>,
+  instanceKeys: readonly string[],
+  out: EvaluatedObjectKeysResult = {keys: new Set<string>(), evaluatesAll: false},
+): EvaluatedObjectKeysResult {
+  for (const key of node.staticKeys) {
+    out.keys.add(key);
+  }
+
+  for (const regex of node.patternRegexes) {
+    for (const key of instanceKeys) {
+      if (regex.test(key)) {
+        out.keys.add(key);
       }
+    }
+  }
+
+  if (node.evaluatesAll) {
+    out.evaluatesAll = true;
+  }
+
+  if (node.refTarget) {
+    collectEvaluatedObjectKeys(node.refTarget, val, instanceKeys, out);
+  }
+
+  for (const subNode of node.allOf) {
+    collectEvaluatedObjectKeys(subNode, val, instanceKeys, out);
+  }
+
+  if (node.conditional) {
+    if (node.conditional.ifZod.safeParse(val).success) {
+      collectEvaluatedObjectKeys(node.conditional.ifNode, val, instanceKeys, out);
+      if (node.conditional.thenNode) {
+        collectEvaluatedObjectKeys(node.conditional.thenNode, val, instanceKeys, out);
+      }
+    } else if (node.conditional.elseNode) {
+      collectEvaluatedObjectKeys(node.conditional.elseNode, val, instanceKeys, out);
+    }
+  }
+
+  for (const branch of node.anyOf) {
+    if (branch.zod.safeParse(val).success) {
+      collectEvaluatedObjectKeys(branch.node, val, instanceKeys, out);
+    }
+  }
+
+  if (node.oneOf.length > 0) {
+    const matchingBranches: EvaluatedKeysNode[] = [];
+    for (const branch of node.oneOf) {
+      if (branch.zod.safeParse(val).success) {
+        matchingBranches.push(branch.node);
+      }
+    }
+    if (matchingBranches.length === 1) {
+      collectEvaluatedObjectKeys(matchingBranches[0], val, instanceKeys, out);
+    }
+  }
+
+  for (const dep of node.dependentSchemas) {
+    if (Object.prototype.hasOwnProperty.call(val, dep.trigger) && dep.zod.safeParse(val).success) {
+      collectEvaluatedObjectKeys(dep.node, val, instanceKeys, out);
     }
   }
 
@@ -337,19 +435,68 @@ function applyUnevaluatedPropertiesConstraint(
   if (propSchema.unevaluatedProperties !== false) {
     return baseZod;
   }
+  const compiledNode = compileEvaluatedKeysNode(propSchema, rootDoc, visitedPointers, defCache);
   return baseZod.superRefine((val, ctx) => {
     if (!isPlainObject(val)) return;
-    const evaluated = collectEvaluatedObjectKeys(
-      propSchema,
-      val,
-      rootDoc,
-      visitedPointers,
-      defCache,
-    );
+    const instanceKeys = Object.keys(val);
+    const evaluated = collectEvaluatedObjectKeys(compiledNode, val, instanceKeys);
     if (evaluated.evaluatesAll) return;
-    const unrecognized = Object.keys(val).filter(k => !evaluated.keys.has(k));
+    const unrecognized = instanceKeys.filter(k => !evaluated.keys.has(k));
     if (unrecognized.length > 0) {
       ctx.addIssue({code: z.ZodIssueCode.unrecognized_keys, keys: unrecognized});
+    }
+  });
+}
+
+/**
+ * Enforces JSON Schema `dependentSchemas` on plain object instances.
+ *
+ * When a trigger property is present on an object (even with value `undefined`
+ * if the own property exists), the entire object must also validate against
+ * the associated dependent subschema.
+ */
+function applyDependentSchemasConstraint(
+  baseZod: z.ZodTypeAny,
+  propSchema: Record<string, unknown>,
+  rootDoc?: Record<string, unknown>,
+  visitedPointers = new Set<string>(),
+  defCache = new Map<string, z.ZodTypeAny>(),
+): z.ZodTypeAny {
+  if (!isPlainObject(propSchema.dependentSchemas)) {
+    return baseZod;
+  }
+  const entries: Array<{trigger: string; schema: z.ZodTypeAny}> = [];
+  for (const [trigger, depSchema] of Object.entries(propSchema.dependentSchemas)) {
+    if (depSchema === false) {
+      entries.push({
+        trigger,
+        schema: z.never({message: `Property '${trigger}' is not allowed`}),
+      });
+    } else if (isPlainObject(depSchema)) {
+      entries.push({
+        trigger,
+        schema: convertPropertyToZod(depSchema, rootDoc, new Set(visitedPointers), defCache),
+      });
+    }
+  }
+  if (entries.length === 0) {
+    return baseZod;
+  }
+  return baseZod.superRefine((val, ctx) => {
+    if (!isPlainObject(val)) return;
+    for (const {trigger, schema} of entries) {
+      if (Object.prototype.hasOwnProperty.call(val, trigger)) {
+        const res = schema.safeParse(val);
+        if (!res.success) {
+          for (const issue of res.error.issues) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: issue.message,
+              path: issue.path,
+            });
+          }
+        }
+      }
     }
   });
 }
@@ -428,6 +575,7 @@ function finalizePropertyZod(
     visitedPointers,
     defCache,
   );
+  result = applyDependentSchemasConstraint(result, propSchema, rootDoc, visitedPointers, defCache);
   result = applyUnevaluatedPropertiesConstraint(
     result,
     propSchema,
@@ -1757,7 +1905,10 @@ function collectArgSubSchemas(
   const hasGeneralUnion =
     (Array.isArray(schema.anyOf) && !requiredDisjunction) || Array.isArray(schema.oneOf);
   const hasConditionalBranch =
-    isPlainObject(schema.if) || isPlainObject(schema.then) || isPlainObject(schema.else);
+    isPlainObject(schema.if) ||
+    isPlainObject(schema.then) ||
+    isPlainObject(schema.else) ||
+    isPlainObject(schema.dependentSchemas);
   if (hasGeneralUnion || hasConditionalBranch) {
     result.hasUnresolvable = true;
   }
@@ -1773,6 +1924,7 @@ function collectArgSubSchemas(
     schema.minProperties !== undefined ||
     schema.maxProperties !== undefined ||
     schema.dependentRequired !== undefined ||
+    isPlainObject(schema.dependentSchemas) ||
     isPlainObject(schema.if) ||
     (schema.not !== undefined && typeof schema.not === 'object' && schema.not !== null)
   ) {
@@ -1910,6 +2062,7 @@ export function convertFunctionArgsJsonSchemaToZod(
       closed = applyLocalObjectConstraints(closed, s, rootDoc, new Set<string>(), defCache);
     }
     closed = applyConditionalSchemaConstraint(closed, s, rootDoc, undefined, defCache);
+    closed = applyDependentSchemasConstraint(closed, s, rootDoc, undefined, defCache);
     closed = applyUnevaluatedPropertiesConstraint(closed, s, rootDoc, undefined, defCache);
     const groups = extractRequiredDisjunction(s.anyOf);
     if (groups) {
