@@ -16,7 +16,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping, Sequence as AbcSequence
+import functools
+import inspect
 import types
 from typing import (
     Any,
@@ -521,6 +524,19 @@ def _collect_node_versions(
             _collect_node_versions(item, out, seen)
 
 
+def _is_async_callable(fn: Any) -> bool:
+    """Returns True for coroutine functions, partials wrapping them, and async callable objects."""
+    if inspect.iscoroutinefunction(fn):
+        return True
+    if isinstance(fn, functools.partial):
+        return _is_async_callable(fn.func)
+    if not inspect.isroutine(fn):
+        call_attr = getattr(fn, "__call__", None)
+        if inspect.iscoroutinefunction(call_attr):
+            return True
+    return False
+
+
 class _MacroProcessor:
     """Executes registered macros and flattens them into standard A2UI components."""
 
@@ -541,26 +557,13 @@ class _MacroProcessor:
         """Returns the registered macro metadata for ``macro_name``, or None."""
         return self._macros.get(macro_name)
 
-    def expand(
+    def _prepare_invocation(
         self,
         macro_name: str,
         args: dict[str, Any],
-        instance_id: str | None = None,
         *,
         protocol_version: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """Executes a macro by name with provided arguments and returns flat component dicts.
-
-        Args:
-            macro_name: The registered macro function name.
-            args: Keyword arguments for the macro invocation.
-            instance_id: The ID assigned to this macro component instance (becomes root component ID).
-            protocol_version: Optional envelope protocol version (e.g. ``"1.0"``).
-
-        Returns:
-            List of standard A2UI component dictionaries ready for updateComponents.
-        """
-        root_id = instance_id
+    ) -> tuple[_MacroMetadata, dict[str, Any], MacroVersionFamily | None, bool]:
         meta = self._macros.get(macro_name)
         if meta is None:
             raise KeyError(f"Macro '{macro_name}' is not registered.")
@@ -582,7 +585,6 @@ class _MacroProcessor:
         effective_family: MacroVersionFamily | None = meta.target_version or env_family
         use_v1_0 = effective_family == "1.0"
 
-        # Coerce parameters from incoming JSON values to rich builder AST types
         coerced_args: dict[str, Any] = {}
         for p_name, p_val in args.items():
             if p_name in meta.parameters:
@@ -597,9 +599,17 @@ class _MacroProcessor:
             else:
                 coerced_args[p_name] = p_val
 
-        # Execute macro layout function
-        result = meta.func(**coerced_args)
+        return meta, coerced_args, effective_family, use_v1_0
 
+    def _finalize_result(
+        self,
+        macro_name: str,
+        result: Any,
+        *,
+        root_id: str | None,
+        effective_family: MacroVersionFamily | None,
+        use_v1_0: bool,
+    ) -> list[dict[str, Any]]:
         if isinstance(result, (str, bytes)):
             raise TypeError(
                 f"Macro '{macro_name}' must return a ComponentBuilderNode, got"
@@ -637,7 +647,6 @@ class _MacroProcessor:
                 f" expected v{effective_family}."
             )
 
-        # Flatten into primitive components with ID namespacing and root stitching
         flattened = flatten_component_tree(root_node, root_id=root_id)
         if use_v1_0 or "1.0" in node_versions:
             _validate_v1_0_macro_name(macro_name)
@@ -652,6 +661,67 @@ class _MacroProcessor:
                         " 'Surface'."
                     )
         return flattened
+
+    def expand(
+        self,
+        macro_name: str,
+        args: dict[str, Any],
+        instance_id: str | None = None,
+        *,
+        protocol_version: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Executes a synchronous macro by name and returns flat component dicts."""
+        meta, coerced_args, effective_family, use_v1_0 = self._prepare_invocation(
+            macro_name, args, protocol_version=protocol_version
+        )
+        if _is_async_callable(meta.func):
+            raise _MacroProtocolError(
+                f"Macro '{macro_name}' is async; use 'await"
+                " MacroExpander.atransform_to_transport(...)' instead of"
+                " synchronous 'transform_to_transport(...)'."
+            )
+
+        result = meta.func(**coerced_args)
+        if inspect.isawaitable(result):
+            if inspect.iscoroutine(result):
+                result.close()
+            elif isinstance(result, asyncio.Future):
+                result.cancel()
+            raise _MacroProtocolError(
+                f"Macro '{macro_name}' returned an awaitable; use 'await"
+                " MacroExpander.atransform_to_transport(...)' instead of"
+                " synchronous 'transform_to_transport(...)'."
+            )
+        return self._finalize_result(
+            macro_name,
+            result,
+            root_id=instance_id,
+            effective_family=effective_family,
+            use_v1_0=use_v1_0,
+        )
+
+    async def aexpand(
+        self,
+        macro_name: str,
+        args: dict[str, Any],
+        instance_id: str | None = None,
+        *,
+        protocol_version: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Executes a synchronous or async macro by name and returns flat component dicts."""
+        meta, coerced_args, effective_family, use_v1_0 = self._prepare_invocation(
+            macro_name, args, protocol_version=protocol_version
+        )
+        result = meta.func(**coerced_args)
+        if inspect.isawaitable(result):
+            result = await result
+        return self._finalize_result(
+            macro_name,
+            result,
+            root_id=instance_id,
+            effective_family=effective_family,
+            use_v1_0=use_v1_0,
+        )
 
 
 __all__: list[str] = []

@@ -249,3 +249,24 @@ transport_messages = expander.transform_to_transport(
     surface_catalogs={"main": None},  # None indicates a defaultless v1.0 surface
 )
 ```
+
+### Async and parallel macros (`atransform_to_transport`)
+
+Macros that perform I/O (such as hydrating an entity identifier into live API metadata, pricing, or media URLs) can be defined as `async def` functions and expanded concurrently via `await expander.atransform_to_transport(...)`:
+
+```python
+@macro
+async def ArtistBadge(artist_name: str) -> Card:
+    """Hydrates an artist name into a card asynchronously."""
+    profile = await lookup_artist(artist_name)
+    return Card(child=Text(text=f"{profile.name} ({profile.era})"))
+
+
+transport_messages = await expander.atransform_to_transport(
+    messages,
+    surface_catalogs={"main": basic_catalog.catalog_id},
+    max_concurrency=8,  # optional bound across sibling & nested async macros
+)
+```
+
+Synchronous and `async def` macros can be mixed in the same `MacroExpander`. Envelopes in `messages` run sequentially so `createSurface` and `deleteSurface` transitions take effect in order, while sibling macro invocations within each message execute concurrently and reassemble in input order. Calling synchronous `transform_to_transport(...)` on an async macro always raises `A2uiValidationError` regardless of `on_error`. In multi-tenant or concurrent servers sharing one `MacroExpander`, pass `surface_catalogs` explicitly on each call.

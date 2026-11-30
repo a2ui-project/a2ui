@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence as AbcSequence
 from dataclasses import dataclass, field
 from enum import Enum
+import functools
 import inspect
 import logging
 import types
@@ -844,27 +845,43 @@ def macro(
     def _decorate(
         func: Callable[..., Any], explicit_name: str | None = None
     ) -> Callable[..., Any]:
-        macro_name = explicit_name or _to_pascal_case(func.__name__)
-        raw_doc = inspect.getdoc(func)
+        unwrapped: Any = func
+        while isinstance(unwrapped, functools.partial):
+            unwrapped = unwrapped.func
+        raw_name = getattr(unwrapped, "__name__", None)
+        fallback_name = (
+            raw_name
+            if isinstance(raw_name, str) and raw_name
+            else type(unwrapped).__name__
+        )
+        if inspect.isroutine(unwrapped):
+            hint_target = unwrapped
+            raw_doc = getattr(unwrapped, "__doc__", None)
+        else:
+            call_fn = getattr(unwrapped, "__call__", None)
+            hint_target = call_fn if callable(call_fn) else unwrapped
+            raw_doc = getattr(call_fn, "__doc__", None) or getattr(
+                unwrapped, "__doc__", None
+            )
+        macro_name = explicit_name or _to_pascal_case(fallback_name)
         parsed_main_desc, param_docs = _parse_docstring(raw_doc)
         doc = description or parsed_main_desc
 
         sig = inspect.signature(func)
         try:
-            hints = get_type_hints(func, include_extras=True)
+            hints = get_type_hints(hint_target, include_extras=True)
         except Exception:
             frame = inspect.currentframe()
             f = frame.f_back if frame is not None else None
             try:
                 localns: dict[str, Any] = {}
                 scope_dicts: list[dict[str, Any]] = []
-                qualname = getattr(func, "__qualname__", "")
+                qualname = getattr(hint_target, "__qualname__", "")
                 enclosing_names = {
                     seg for seg in qualname.split(".")[:-1] if seg != "<locals>"
                 }
-                func_filename = getattr(
-                    getattr(func, "__code__", None), "co_filename", None
-                )
+                func_code = getattr(hint_target, "__code__", None)
+                func_filename = getattr(func_code, "co_filename", None)
                 while f is not None and enclosing_names:
                     if (
                         f.f_code.co_filename == func_filename
@@ -874,15 +891,16 @@ def macro(
                     f = f.f_back
                 for scope_dict in reversed(scope_dicts):
                     localns.update(scope_dict)
-                if func.__closure__ and func.__code__.co_freevars:
-                    for var_name, cell in zip(
-                        func.__code__.co_freevars, func.__closure__
-                    ):
+                closure = getattr(hint_target, "__closure__", None)
+                if closure and func_code is not None and func_code.co_freevars:
+                    for var_name, cell in zip(func_code.co_freevars, closure):
                         try:
                             localns[var_name] = cell.cell_contents
                         except ValueError:
                             pass
-                hints = get_type_hints(func, localns=localns, include_extras=True)
+                hints = get_type_hints(
+                    hint_target, localns=localns, include_extras=True
+                )
             except Exception as err:
                 logger.warning(
                     "Could not resolve type annotations for macro %r: %s",
