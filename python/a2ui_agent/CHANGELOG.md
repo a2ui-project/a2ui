@@ -28,6 +28,14 @@
   bindings
   ([#3400](https://github.com/a2ui-project/a2ui/issues/3400),
   [#4184](https://github.com/a2ui-project/a2ui/pull/4184)).
+- Support `async def` `@macro` functions (along with async callable objects and
+  `functools.partial` wrappers) and add `MacroExpander.atransform_to_transport`
+  for concurrent sibling macro expansion with optional `max_concurrency`,
+  sibling cancellation on failure, atomic surface lifecycle commits, and a
+  fail-loud `A2uiValidationError` guard when synchronous
+  `transform_to_transport` encounters an async macro
+  ([#4455](https://github.com/a2ui-project/a2ui/issues/4455),
+  [#4456](https://github.com/a2ui-project/a2ui/pull/4456)).
 
 ## 0.12.1 (2026-11-23)
 
