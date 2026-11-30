@@ -51,8 +51,6 @@ public final class NodeResolver: Sendable {
     let property: String
     var steps: [NodeBox.SlotStep] = []
 
-    var propertyName: String { property }
-
     func appending(_ step: NodeBox.SlotStep) -> SlotLocation {
       var copy = self
       copy.steps.append(step)
