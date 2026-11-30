@@ -205,6 +205,12 @@ class TestPostPrReview(unittest.TestCase):
         self.assertEqual(payload.comments[0].path, "python/a2ui_core/foo.py")
         self.assertEqual(payload.comments[0].severity, "P1")
 
+    def test_normalize_repo_path_strips_at_most_one_diff_prefix(self) -> None:
+        self.assertEqual(ppr._normalize_repo_path("a/b/file.py"), "b/file.py")
+        self.assertEqual(ppr._normalize_repo_path("./a/b/file.py"), "b/file.py")
+        self.assertEqual(ppr._normalize_repo_path("./b/file.py"), "file.py")
+        self.assertEqual(ppr._normalize_repo_path("b/file.py"), "file.py")
+
     def test_sanitize_markdown_blocks_html_and_mentions_outside_code(
         self,
     ) -> None:

@@ -1,16 +1,17 @@
 ---
 name: a2ui-pr-review
 description: >-
-  Conducts read-only pull request code reviews for the A2UI repository using
-  checked-in coding principles, optional reviewer guidance, targeted test
-  execution, and structured JSON output for automated GitHub posting.
+  Conducts pull request code reviews for the A2UI repository using checked-in
+  coding principles, optional reviewer guidance, code exploration and ad-hoc
+  edge-case verification, and structured JSON output for automated GitHub
+  posting.
 metadata:
   internal: true
 ---
 
 # Skill: a2ui-pr-review
 
-**Purpose**: Orchestrates pull request code reviews for the A2UI repository. This skill is strictly read-only with respect to repository code: inspect the PR, run targeted verification commands, and write the final structured review report without modifying or committing repository files.
+**Purpose**: Orchestrates pull request code reviews for the A2UI repository. Inspect the PR by exploring and analyzing the codebase, optionally run small ad-hoc experiments to probe edge cases not covered by the PR, and write the final structured review report without modifying or committing repository files.
 
 ---
 
@@ -39,16 +40,13 @@ Always apply the repository's checked-in engineering standards rather than inven
 
 ---
 
-## 3. Codebase Inspection and Targeted Verification
+## 3. Codebase Exploration and Edge-Case Verification
 
-1. **Read beyond the diff**: Inspect callers, implementations, schemas (`specification/`), catalogs (`catalogs/`), and tests adjacent to modified files so findings are grounded in actual repository behavior rather than assumptions.
-2. **Prioritize custom reviewer guidance**: If `reviewer_guidance` is non-empty in `pr_context/metadata.json`, investigate those areas thoroughly and answer them directly in `guidance_response`, while still performing baseline correctness, security, and public API checks.
-3. **Run targeted tests where toolchains exist**:
-   - For **Python** changes (`python/`, `eval/`, `.github/scripts/`), run targeted unit tests covering the modified modules (for example `timeout 180 python3 -m unittest ...` or `timeout 180 uv run pytest <specific_test_file>`).
-   - For **TypeScript** changes (`typescript/`, `tools/`, `samples/client/`), run targeted workspace tests or type checks with a timeout (for example `timeout 180 yarn --cwd <workspace> test`).
-   - Never run full monorepo-wide test suites (`yarn test:all`) or unbounded commands. Always wrap test commands with `timeout 180`.
-   - For **Dart/Flutter** and **Swift/SwiftUI** changes where local toolchains are absent, inspect statically and reference `pr_context/ci_checks.json` instead of attempting to install Flutter or Xcode.
-4. **Multi-round follow-ups**: When `round_number > 1` or `prior_reviews.json` includes earlier automated reviews, inspect the incremental diff (`git diff <previous_sha>..<head_sha>`), confirm whether prior P0/P1/P2 findings were addressed, note unresolved items concisely, and avoid churning on new low-priority nits.
+1. **Prioritize reading and analysis**: Explore callers, implementations, schemas (`specification/`), catalogs (`catalogs/`), and existing tests adjacent to modified files so findings are grounded in actual repository behavior rather than assumptions. Usually, reading and analyzing the code is sufficient.
+2. **Do not re-run CI test suites**: Do not re-run unit, integration, lint, or build suites that CI already executes. Reference `pr_context/ci_checks.json` for CI status instead.
+3. **Optional edge-case experiments**: When analyzing a subtle bug, edge case, or behavior not already checked by the PR's tests, you may write and run a small temporary script or experiment (for example in `/tmp` with `timeout 180`) to verify your hypothesis. Do not leave any modified or untracked files inside `repo/`.
+4. **Prioritize custom reviewer guidance**: If `reviewer_guidance` is non-empty in `pr_context/metadata.json`, investigate those areas thoroughly and answer them directly in `guidance_response`, while still performing baseline correctness, security, and public API checks.
+5. **Multi-round follow-ups**: When `round_number > 1` or `prior_reviews.json` includes earlier automated reviews, inspect the incremental diff (`git diff <previous_sha>..<head_sha>`), confirm whether prior P0/P1/P2 findings were addressed, note unresolved items concisely, and avoid churning on new low-priority nits.
 
 ---
 
@@ -81,9 +79,9 @@ Use this exact JSON structure:
   ],
   "checks_run": [
     {
-      "command": "timeout 180 python3 -m unittest discover -s .github/scripts/tests",
+      "command": "timeout 180 python3 /tmp/check_edge_case.py",
       "status": "passed | failed | skipped",
-      "details": "Short one-line summary of outcome."
+      "details": "Optional short one-line summary of any ad-hoc edge-case check run (leave empty array [] if only code analysis was needed)."
     }
   ],
   "comments": [

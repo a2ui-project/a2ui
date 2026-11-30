@@ -252,9 +252,12 @@ def build_valid_diff_lines(
 
 def _normalize_repo_path(path: str) -> str:
     cleaned = path.strip().replace("\\", "/")
-    for prefix in ("./", "a/", "b/"):
+    if cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    for prefix in ("a/", "b/"):
         if cleaned.startswith(prefix):
             cleaned = cleaned[len(prefix) :]
+            break
     return cleaned.lstrip("/")
 
 
@@ -485,9 +488,15 @@ def format_review_body(
             "| :------ | :----- | :------ |",
         ]
         for check in payload.checks_run:
-            cmd = check.command.replace("|", "\\|").replace("`", "'")
-            status = check.status.replace("|", "\\|")
-            details = sanitize_markdown(check.details).replace("|", "\\|")
+            cmd = (
+                " ".join(check.command.splitlines())
+                .replace("|", "\\|")
+                .replace("`", "'")
+            )
+            status = " ".join(check.status.splitlines()).replace("|", "\\|")
+            details = " ".join(sanitize_markdown(check.details).splitlines()).replace(
+                "|", "\\|"
+            )
             rows.append(f"| `{cmd}` | {status} | {details} |")
         sections.append("#### Sandbox verification\n\n" + "\n".join(rows))
 
