@@ -1510,6 +1510,86 @@ struct MessageProcessorTests {
     let capturedError = try #require(handler.capturedErrors.first)
     #expect(capturedError.version == .v10)
   }
+
+  @Test func incompatibleCatalogReferencedInComponentOrCallReportsIncompatibleVersion() throws {
+    let openSchema = try Schema(instance: "{\"type\": \"object\"}")
+    let v10Catalog = Catalog(
+      id: "cat-v10",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Text", schema: openSchema)]
+    )
+    let v09Catalog = Catalog(
+      id: "cat-v09",
+      protocolVersion: .v09,
+      components: [AnyComponentAPI(name: "LegacyWidget", schema: openSchema)],
+      functions: [TestNamedFunction(name: "legacyFn", schema: openSchema)]
+    )
+    let processor = MessageProcessor(catalogs: [v10Catalog, v09Catalog])
+    try processor.processMessages(
+      try JSONValue.parse(
+        """
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s1",
+            "catalogId": "cat-v10"
+          }
+        }
+        """
+      )
+    )
+
+    let expectedMessage =
+      "Catalog 'cat-v09' (version v0.9) is incompatible with surface version 1.0."
+
+    do {
+      try processor.processMessages(
+        try JSONValue.parse(
+          """
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                { "id": "root", "component": "LegacyWidget", "catalogId": "cat-v09" }
+              ]
+            }
+          }
+          """
+        )
+      )
+      Issue.record("Expected A2UICatalogError for incompatible component catalog")
+    } catch let error as A2UICatalogError {
+      #expect(error.message == expectedMessage)
+      #expect(error.details.first?.code == "INCOMPATIBLE_CATALOG_VERSION")
+    }
+
+    do {
+      try processor.processMessages(
+        try JSONValue.parse(
+          """
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Text",
+                  "text": { "@call": "legacyFn", "catalogId": "cat-v09", "args": {} }
+                }
+              ]
+            }
+          }
+          """
+        )
+      )
+      Issue.record("Expected A2UICatalogError for incompatible function catalog")
+    } catch let error as A2UICatalogError {
+      #expect(error.message == expectedMessage)
+      #expect(error.details.first?.code == "INCOMPATIBLE_CATALOG_VERSION")
+    }
+  }
 }
 
 private struct TestAddFunction: FunctionImplementation {

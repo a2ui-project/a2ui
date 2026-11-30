@@ -682,6 +682,31 @@ struct RPCConformanceTests {
     }
 
     let result = try await callTask.value
+    if let expectedCorrelatedID = testCase.expect?["correlatedCallId"]?.stringValue {
+      if case .callAgentFunction(let actualCall) = box.lastMessage {
+        #expect(
+          actualCall.functionCallID == expectedCorrelatedID,
+          "[\(testCase.name)] Outbound functionCallId mismatch"
+        )
+      } else {
+        Issue.record(
+          """
+          [\(testCase.name)] Expected callAgentFunction, \
+          got \(String(describing: box.lastMessage))
+          """
+        )
+      }
+      if case .agentFunctionResponse(let agentResp) = respMsg {
+        #expect(
+          agentResp.functionCallID == expectedCorrelatedID,
+          "[\(testCase.name)] Inbound functionCallId mismatch"
+        )
+      } else {
+        Issue.record(
+          "[\(testCase.name)] Expected agentFunctionResponse, got \(respMsg)"
+        )
+      }
+    }
     let expectedResult = testCase.expect?["result"]
     #expect(result == expectedResult, "[\(testCase.name)] Outbound call result mismatch")
   }
