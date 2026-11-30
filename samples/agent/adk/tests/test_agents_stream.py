@@ -56,7 +56,7 @@ response = (
 )
 
 
-model_calls = 0
+runner_calls = 0
 
 
 def event(text, partial):
@@ -70,8 +70,8 @@ def event(text, partial):
 async def run_async(**kwargs):
     # Sends the response as ADK does in SSE mode: in partial events, and then
     # whole again in a final event.
-    global model_calls
-    model_calls += 1
+    global runner_calls
+    runner_calls += 1
     for start in range(0, len(response), 64):
         yield event(response[start : start + 64], partial=True)
     yield event(response, partial=False)
@@ -104,7 +104,7 @@ async def main():
             kinds.append(part.root.kind)
             if part.root.kind == "data" and not item["is_task_complete"]:
                 streamed.extend(key for key in part.root.data if key != "version")
-    print(json.dumps({"kinds": kinds, "streamed": streamed, "model_calls": model_calls}))
+    print(json.dumps({"kinds": kinds, "streamed": streamed, "runner_calls": runner_calls}))
 
 
 asyncio.run(main())
@@ -141,4 +141,4 @@ def test_sample_agent_streams_response(sample, agent_class, example):
     # text would create the surface a second time, which fails the stream and
     # makes the agent ask the model again.
     assert output["streamed"].count("createSurface") == 1
-    assert output["model_calls"] == 1
+    assert output["runner_calls"] == 1

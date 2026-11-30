@@ -312,7 +312,7 @@ A string still being written is emitted only for the format's progressive keys, 
 > )
 > ```
 >
-> In this mode, ADK sends a response's text in partial events (`event.partial` is `True`), and then the whole text again in a final event. Feed the stream the text of the partial events only, or it reads the response twice.
+> In this mode, ADK sends a response's text in partial events (`event.partial` is `True`), and then the whole text again in a final event. Skip the text of a final event that follows partial events, or the stream reads the response twice. A response that arrives in one event, with no partial events before it, is fed to the stream as usual.
 
 ```python
 from a2ui.a2a import to_a2a_parts
