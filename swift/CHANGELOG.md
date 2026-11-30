@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **BREAKING CHANGE**: `NodeResolver` keys mounted nodes by parent-scoped tree position rather than
+  `instanceID@basePath`, creating an independent `Node` per mounted path and suffixing repeated
+  sibling IDs with `#2`, `#3`, etc., so dropping one parent disposes only its own child nodes.
+  [#3842](https://github.com/a2ui-project/a2ui/issues/3842),
+  [#4468](https://github.com/a2ui-project/a2ui/pull/4468)
 - **BREAKING CHANGE**: (v1_0) `RPCHandler` evaluates nested `@call` objects and `${...}` template
   expressions inside `callRendererFunction.callFunction.args` under the agent's caller boundary
   instead of the renderer's, rejecting `rendererOnly` functions and unactivated
