@@ -38,10 +38,10 @@ from a2ui.core.schema import ProtocolVersion
 from a2ui.inference_formats.experimental.decision import (
     ActionSpec,
     DecisionAnswer,
-    DecisionBackendError,
     DecisionBatch,
     DecisionDistribution,
-    DeterministicMockBackend,
+    DecisionModelError,
+    MockDecisionModel,
     QuestionKind,
 )
 from a2ui.inference_formats.experimental.decision_binder import (
@@ -55,26 +55,23 @@ def _basic() -> CatalogApi:
     return BasicCatalog("v1.0")
 
 
-class _ScriptedBackend(DeterministicMockBackend):
-    """Deterministic backend returning explicit scripted answers by question ID."""
+class _ScriptedBackend(MockDecisionModel):
+    """Deterministic model returning explicit scripted answers by question ID."""
 
     def __init__(
         self,
         answers: dict[str, DecisionAnswer | tuple[str, float] | float],
         *,
-        fail_with: DecisionBackendError | None = None,
+        fail_with: DecisionModelError | None = None,
     ) -> None:
         super().__init__()
         self._answers = answers
         self._fail_with = fail_with
 
-    async def answer(
+    async def __call__(
         self,
         batch: DecisionBatch,
-        *,
-        timeout_seconds: float | None = None,
-    ) -> tuple[DecisionAnswer, ...]:
-        del timeout_seconds
+    ) -> list[DecisionAnswer]:
         self.batches.append(batch)
         if self._fail_with is not None:
             raise self._fail_with
@@ -333,7 +330,7 @@ async def test_client_side_template_passthrough_and_macro_shadowing_parity() -> 
 
 def test_macro_registration_rejects_unsupported_parameters() -> None:
     basic = _basic()
-    backend = DeterministicMockBackend()
+    backend = MockDecisionModel()
 
     class _NestedItem(BaseModel):
         code: str
@@ -502,19 +499,17 @@ async def test_abstention_conditions_and_backend_error_propagation() -> None:
     assert missing_res.abstained
     assert "required slot" in missing_res.reason
 
-    # 5. DecisionBackendError propagates without silent fallback.
+    # 5. DecisionModelError propagates without silent fallback.
     err_binder = ToolPointerBinder(
         _ScriptedBackend(
             {},
-            fail_with=DecisionBackendError(
-                "safety blocked", backend_kind="gemini", model_id="gemini-decision-1"
-            ),
+            fail_with=DecisionModelError("safety blocked"),
         ),
         transport_catalogs=[basic],
         macros=[ProductCard],
         macro_catalog_id=macro_cid,
     )
-    with pytest.raises(DecisionBackendError, match="safety blocked"):
+    with pytest.raises(DecisionModelError, match="safety blocked"):
         await err_binder.bind_tool_output(
             "Show", "tool", {"title": "A", "sku": "S", "inventory": 1}
         )
@@ -527,7 +522,7 @@ def test_tool_pointer_binder_emits_experimental_warning(
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         ToolPointerBinder(
-            DeterministicMockBackend(),
+            MockDecisionModel(),
             transport_catalogs=[_basic()],
         )
     assert any("[EXPERIMENTAL] ToolPointerBinder" in str(w.message) for w in caught)
@@ -542,7 +537,7 @@ async def test_update_data_model_redacts_secrets_and_excluded_paths() -> None:
         dsl="root = Text($/name)",
         required_paths=("/name",),
     )
-    backend = DeterministicMockBackend(
+    backend = MockDecisionModel(
         scripted_answers={"select:target": ("express:profile", 0.95)}
     )
     binder = ToolPointerBinder(
@@ -573,13 +568,11 @@ async def test_update_data_model_redacts_secrets_and_excluded_paths() -> None:
 
 @pytest.mark.asyncio
 async def test_omitted_select_target_answer_raises_decision_backend_error() -> None:
-    class _EmptyBackend(DeterministicMockBackend):
+    class _EmptyModel(MockDecisionModel):
 
-        async def answer(
-            self, batch: DecisionBatch, *, timeout_seconds: float | None = None
-        ) -> tuple[Any, ...]:
-            del batch, timeout_seconds
-            return ()
+        async def __call__(self, batch: DecisionBatch) -> list[DecisionAnswer]:
+            del batch
+            return []
 
     basic = _basic()
     spec = ExpressSurfaceSpec(
@@ -589,11 +582,11 @@ async def test_omitted_select_target_answer_raises_decision_backend_error() -> N
         required_paths=("/name",),
     )
     binder = ToolPointerBinder(
-        _EmptyBackend(),
+        _EmptyModel(),
         transport_catalogs=[basic],
         express_surfaces=[spec],
     )
-    with pytest.raises(DecisionBackendError, match="select:target"):
+    with pytest.raises(DecisionModelError, match="select:target"):
         await binder.bind_tool_output("Show profile", "get_profile", {"name": "Ada"})
 
 

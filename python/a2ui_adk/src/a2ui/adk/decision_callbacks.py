@@ -263,7 +263,7 @@ def make_adk_after_tool_callback(
             `(tool, args, tool_context)`.
         actions_provider: Optional callable supplying turn actions from
             `(tool, args, tool_context)`.
-        timeout_seconds: Optional per-call backend deadline passed to `binder`.
+        timeout_seconds: Optional per-call decision model deadline passed to `binder`.
 
     Returns:
         An async ADK `after_tool_callback` function.
