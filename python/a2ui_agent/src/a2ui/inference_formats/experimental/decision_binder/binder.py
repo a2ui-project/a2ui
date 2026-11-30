@@ -459,7 +459,7 @@ def _compatible_pointers(
             seen_paths.add(ptr.path)
             matches.append((
                 ptr.path,
-                f"{ptr.path} ({ptr.semantic_type.value}, label={ptr.label})",
+                f"{ptr.path} ({ptr.semantic_type}, label={ptr.label})",
             ))
     if slot.kind is SlotKind.DATA_VALUE and slot.value_type in ("string", "any", None):
         for ptr in pointers:
@@ -585,7 +585,7 @@ def _format_state_text(
     for ptr in pointers:
         extra = f", keys={list(ptr.element_keys)}" if ptr.element_keys else ""
         lines.append(
-            f"- {ptr.path} ({ptr.value_type}/{ptr.semantic_type.value},"
+            f"- {ptr.path} ({ptr.value_type}/{ptr.semantic_type},"
             f" label={ptr.label}{extra})"
         )
     if actions:
