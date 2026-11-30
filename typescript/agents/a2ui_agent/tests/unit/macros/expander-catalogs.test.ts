@@ -128,4 +128,10 @@ describe('MacroExpander catalogs', () => {
       A2uiValidationError,
     );
   });
+
+  it('rejects two macros with the same name', () => {
+    const OtherBadge = defineMacro({name: 'Badge', render: () => ({component: 'Card'})});
+
+    expect(() => new MacroExpander([Badge, OtherBadge])).toThrow(A2uiValidationError);
+  });
 });

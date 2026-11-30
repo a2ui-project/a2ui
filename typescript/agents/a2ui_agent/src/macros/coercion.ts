@@ -117,14 +117,30 @@ function coerceValue(value: unknown, parameter: MacroParameter, where: string): 
       }
       return value;
     case 'accessibility':
-      if (!isJsonObject(value) || !Object.keys(value).every(key => ACCESSIBILITY_KEYS.has(key))) {
+      if (!isAccessibilityAttributes(value)) {
         throw mismatch('accessibility attributes');
       }
       return value;
   }
 }
 
-const ACCESSIBILITY_KEYS: ReadonlySet<string> = new Set(['label', 'description', 'live', 'hidden']);
+/** Checks each accessibility attribute's value against its type in `common_types.json`. */
+const ACCESSIBILITY_ATTRIBUTES: Readonly<Record<string, (value: unknown) => boolean>> = {
+  label: value => typeof value === 'string' || isBindingOrCall(value),
+  description: value => typeof value === 'string' || isBindingOrCall(value),
+  live: value => value === 'off' || value === 'polite' || value === 'assertive',
+  hidden: value => typeof value === 'boolean' || isBindingOrCall(value),
+};
+
+function isAccessibilityAttributes(value: unknown): boolean {
+  return (
+    isJsonObject(value) &&
+    Object.entries(value).every(
+      ([key, attribute]) =>
+        Object.hasOwn(ACCESSIBILITY_ATTRIBUTES, key) && ACCESSIBILITY_ATTRIBUTES[key](attribute),
+    )
+  );
+}
 
 /**
  * Turns the forms a model writes for an action into an `Action`: an event name, an event

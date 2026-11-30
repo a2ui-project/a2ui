@@ -136,6 +136,21 @@ describe('MacroExpander.transformToTransport', () => {
     );
   });
 
+  it("throws A2uiRecursionError for SpiderMonkey's InternalError on a stack overflow", () => {
+    const Loop = defineMacro({
+      name: 'Loop',
+      render: (): ComponentNode => {
+        const error = new Error('too much recursion');
+        error.name = 'InternalError';
+        throw error;
+      },
+    });
+
+    expect(() => lowerComponents([Loop], [{component: 'Loop', id: 'x'}])).toThrow(
+      A2uiRecursionError,
+    );
+  });
+
   it('throws A2uiRecursionError for a macro whose tree uses it again', () => {
     const Loop = defineMacro({
       name: 'Loop',

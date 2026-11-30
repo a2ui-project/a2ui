@@ -105,6 +105,31 @@ describe('macro invocation envelope', () => {
     });
   });
 
+  it('merges the envelope fields onto the root of an invocation without an ID', () => {
+    const messages = [
+      {
+        version: 'v1.0',
+        updateComponents: {
+          surfaceId: 's',
+          components: [{component: 'Panel', title: 'T', '@accessibility': {label: 'L'}}],
+        },
+      },
+    ] as unknown as AgentToRendererMessage[];
+
+    const [message] = new MacroExpander([Panel], {onError: 'raise'}).transformToTransport(
+      messages,
+    ) as unknown as Array<{updateComponents: {components: Array<Record<string, unknown>>}}>;
+
+    expect(message.updateComponents.components).toEqual([
+      {component: 'Text', id: 'root__text_1', text: 'T'},
+      expect.objectContaining({
+        component: 'Card',
+        id: 'root__card_1',
+        '@accessibility': {description: 'Panel', label: 'L'},
+      }),
+    ]);
+  });
+
   it('reads arguments nested under parameters', () => {
     expect(
       lowerRoot(Panel, {parameters: {title: 'Nested'}, '@accessibility': {label: 'L'}}),

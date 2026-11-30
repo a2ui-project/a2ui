@@ -125,4 +125,24 @@ describe('argument coercion', () => {
     expect(coerce(param.accessibility(), {label: 'Save'})).toEqual({label: 'Save'});
     expect(() => coerce(param.accessibility(), {role: 'button'})).toThrow(A2uiValidationError);
   });
+
+  it('accepts accessibility attributes whose values have their types', () => {
+    const attributes = {
+      label: {'@path': '/label'},
+      description: 'Saves the form',
+      live: 'polite',
+      hidden: {'@call': 'not', args: {value: {'@path': '/visible'}}},
+    };
+
+    expect(coerce(param.accessibility(), attributes)).toEqual(attributes);
+  });
+
+  it.each([
+    ['a number label', {label: 3}],
+    ['a description that is no binding', {description: {path: '/d'}}],
+    ['a live value outside its enum', {live: 'loud'}],
+    ['a string for hidden', {hidden: 'yes'}],
+  ])('rejects accessibility attributes with %s', (_case, value) => {
+    expect(() => coerce(param.accessibility(), value)).toThrow(A2uiValidationError);
+  });
 });

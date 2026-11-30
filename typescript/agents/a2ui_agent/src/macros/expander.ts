@@ -141,8 +141,9 @@ export class MacroExpander {
   private readonly surfaceCatalogs = new Map<string, string | null>();
 
   /**
-   * @throws {A2uiValidationError} If a macro name is not a valid v1.0 component name, or a
-   *     base catalog targets a protocol version other than v1.0.
+   * @throws {A2uiValidationError} If a macro name is not a valid v1.0 component name, two
+   *     macros have the same name, or a base catalog targets a protocol version other than
+   *     v1.0.
    */
   constructor(macros: readonly MacroDefinition[], options: MacroExpanderOptions = {}) {
     const onError = options.onError ?? 'passthrough';
@@ -150,10 +151,15 @@ export class MacroExpander {
       throw new TypeError(`Invalid onError policy '${String(onError)}'.`);
     }
     this.onError = onError;
+    const byName = new Map<string, MacroDefinition>();
     for (const macro of macros) {
       validateMacroName(macro.name);
+      if (byName.has(macro.name)) {
+        throw new A2uiValidationError(`Two macros are named '${macro.name}'.`);
+      }
+      byName.set(macro.name, macro);
     }
-    this.macros = new Map(macros.map(macro => [macro.name, macro]));
+    this.macros = byName;
     this.passthroughComponents =
       options.passthroughComponents === undefined
         ? undefined
@@ -192,6 +198,10 @@ export class MacroExpander {
    * The base catalogs come back pruned to `passthroughComponents`, followed by the
    * standalone macro catalog of `toCatalog()`. When one of them has the expander's
    * `catalogId`, the macros are added to that catalog instead.
+   *
+   * The catalogs stay registered for the expander's lifetime, so `transformToTransport`
+   * can tell a macro from a catalog component of the same name. Use one expander per set
+   * of transport catalogs, such as one per session.
    *
    * @throws {A2uiValidationError} If a catalog targets a protocol version other than v1.0.
    * @throws {A2uiCatalogError} If a macro has the name of a component of the catalog it is
@@ -712,6 +722,18 @@ function isV10(version: string): boolean {
 }
 
 /**
+ * Whether `e` is a stack overflow: V8 and JavaScriptCore throw a `RangeError` ("Maximum call
+ * stack size exceeded"), SpiderMonkey an `InternalError` ("too much recursion").
+ */
+function isStackOverflow(e: unknown): boolean {
+  return (
+    e instanceof Error &&
+    (e instanceof RangeError || e.name === 'InternalError') &&
+    /call stack|recursion/i.test(e.message)
+  );
+}
+
+/**
  * Calls a macro's `render`. A `render` that keeps calling itself overflows the stack, which
  * is reported as the recursion it is.
  */
@@ -720,7 +742,7 @@ function renderMacro(macro: MacroDefinition, args: JsonObject): ComponentNode {
   try {
     tree = macro.render(args as never);
   } catch (e) {
-    if (e instanceof RangeError && /call stack/i.test(e.message)) {
+    if (isStackOverflow(e)) {
       throw new A2uiRecursionError(`Macro '${macro.name}' renders itself without end.`);
     }
     throw e;

@@ -68,8 +68,8 @@ export function invocationArguments(
  * `@accessibility` and `@metadata` (with its `extensions`) are merged with the root's own,
  * and `@checks` are appended to the root's checks.
  *
- * @param lowered The lowered components; the root is the one with the invocation's ID, or
- *     the last one. It is changed in place.
+ * @param lowered The lowered components; the root is the one with the invocation's ID, or,
+ *     for an invocation without an ID, the last one. It is changed in place.
  */
 export function mergeEnvelopeFields(
   invocation: JsonObject,
@@ -77,7 +77,10 @@ export function mergeEnvelopeFields(
   lowered: JsonObject[],
   instanceId: string | undefined,
 ): void {
-  const root = lowered.findLast(component => component['id'] === instanceId) ?? lowered.at(-1);
+  const root =
+    (instanceId !== undefined
+      ? lowered.findLast(component => component['id'] === instanceId)
+      : undefined) ?? lowered.at(-1);
   if (root === undefined) {
     return;
   }
