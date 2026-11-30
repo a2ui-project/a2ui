@@ -190,6 +190,8 @@ def _primitive_to_value_type(prim_type: Any) -> str | None:
         return "boolean"
     if prim_type == "array":
         return "array"
+    if prim_type == "object":
+        return "object"
     return None
 
 
@@ -234,6 +236,7 @@ def _classify_property_slot(
 ) -> ComponentSlot | None:
     """Classifies a single component property schema into a `ComponentSlot`."""
     description = str(prop_schema.get("description") or "")
+    raw_schema = dict(prop_schema)
     refs = _collect_refs(prop_schema)
     if _is_child_list_schema(prop_schema, refs):
         return ComponentSlot(
@@ -241,16 +244,26 @@ def _classify_property_slot(
             kind=SlotKind.CHILD_LIST,
             required=is_required,
             description=description,
+            schema=raw_schema,
         )
     named_array = _classify_named_child_array(prop_name, prop_schema, is_required)
     if named_array is not None:
-        return named_array
+        return ComponentSlot(
+            name=named_array.name,
+            kind=named_array.kind,
+            required=named_array.required,
+            child_id_key=named_array.child_id_key,
+            label_key=named_array.label_key,
+            description=named_array.description,
+            schema=raw_schema,
+        )
     if _ref_matches(refs, ("ComponentId", "Child")):
         return ComponentSlot(
             name=prop_name,
             kind=SlotKind.CHILD,
             required=is_required,
             description=description,
+            schema=raw_schema,
         )
     if _is_action_schema(prop_schema, refs):
         return ComponentSlot(
@@ -258,6 +271,7 @@ def _classify_property_slot(
             kind=SlotKind.ACTION,
             required=is_required,
             description=description,
+            schema=raw_schema,
         )
     enum_values = _resolve_enum_values(helper, comp_name, prop_name, prop_schema)
     if enum_values:
@@ -267,6 +281,7 @@ def _classify_property_slot(
             required=is_required,
             enum_values=enum_values,
             description=description,
+            schema=raw_schema,
         )
     value_type = _resolve_data_value_type(prop_schema, refs)
     if value_type is not None:
@@ -276,6 +291,7 @@ def _classify_property_slot(
             required=is_required,
             value_type=value_type,
             description=description,
+            schema=raw_schema,
         )
     prim_type = _primitive_to_value_type(prop_schema.get("type"))
     if prim_type in ("string", "number", "boolean"):
@@ -285,15 +301,20 @@ def _classify_property_slot(
             required=is_required,
             value_type=prim_type,
             description=description,
+            schema=raw_schema,
         )
-    return None
+    return ComponentSlot(
+        name=prop_name,
+        kind=SlotKind.STRUCTURED,
+        required=is_required,
+        value_type=prim_type or "any",
+        description=description,
+        schema=raw_schema,
+    )
 
 
-def _is_component_checkable(
-    helper: CatalogSchemaHelper, comp_name: str, raw_props: Sequence[str]
-) -> bool:
+def _is_component_checkable(helper: CatalogSchemaHelper, comp_name: str) -> bool:
     """Returns whether `comp_name` supports validation `@checks`."""
-    del raw_props
     return helper.is_checkable(comp_name)
 
 
@@ -375,7 +396,7 @@ def _extract_component_spec(
         catalog_id=catalog_id,
         description=helper.get_component_description(comp_name) or "",
         slots=slot_tuple,
-        supports_checks=_is_component_checkable(helper, comp_name, raw_props),
+        supports_checks=_is_component_checkable(helper, comp_name),
         is_container=any(s.kind in container_kinds for s in slot_tuple),
         is_multi_view_switcher=any(
             s.kind == SlotKind.NAMED_CHILD_ARRAY for s in slot_tuple
