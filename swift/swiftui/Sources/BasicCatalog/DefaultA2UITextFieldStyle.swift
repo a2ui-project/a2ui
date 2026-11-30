@@ -15,7 +15,7 @@
 import SwiftUI
 
 /// The default ``A2UITextFieldStyle``: a label above a filled, rounded input whose border and
-/// label turn red while a check fails.
+/// label turn red while a check fails, with the check message below.
 public struct DefaultA2UITextFieldStyle: A2UITextFieldStyle {
   public init() {}
 
@@ -38,6 +38,8 @@ public struct DefaultA2UITextFieldStyle: A2UITextFieldStyle {
               lineWidth: configuration.hasError ? 1.5 : 1
             )
         )
+
+      configuration.checkMessage
     }
   }
 }

@@ -154,6 +154,7 @@ struct UnderlinedTextFieldStyle: A2UITextFieldStyle {
             .frame(height: 1)
             .foregroundStyle(configuration.hasError ? Color.red : Color.secondary)
         }
+      configuration.checkMessage
     }
     .opacity(configuration.isDisabled ? 0.5 : 1)
   }
@@ -163,10 +164,12 @@ Surface.makeWithBasicCatalogs(viewModel: viewModel)
   .a2uiTextFieldStyle(UnderlinedTextFieldStyle())
 ```
 
-A text field style lays out the label and the input. `configuration.field` is the input control,
-bound to the component's `value` and carrying its accessibility label and identifier, so render it
-once. `A2UITextField` shows the message of a failing check below the style's view. Styles can read
-`@Environment` values, such as `\.colorScheme`.
+A text field style lays out the whole field: the label, the input and the check message.
+`configuration.field` is the input control, bound to the component's `value` and carrying its
+accessibility label and identifier, so render it once. `configuration.checkMessage` shows the
+message of a failing check, as the default style does; leave it out to show
+`configuration.errorMessage` your own way. Styles can read `@Environment` values, such as
+`\.colorScheme`.
 
 ## Agent guidelines and coding standards
 

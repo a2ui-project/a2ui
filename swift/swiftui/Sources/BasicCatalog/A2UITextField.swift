@@ -64,10 +64,7 @@ public struct A2UITextField: View {
   }
 
   public var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      A2UITextFieldStyleHost(node: node)
-      A2UICheckMessage(node: node, identifierPrefix: "A2UITextField")
-    }
+    A2UITextFieldStyleHost(node: node)
   }
 }
 
@@ -87,6 +84,7 @@ private struct A2UITextFieldStyleHost: View {
     let configuration = A2UITextFieldStyleConfiguration(
       label: labelText.isEmpty ? nil : A2UITextFieldStyleConfiguration.Label(labelText),
       field: A2UITextFieldStyleConfiguration.Field(node: node, variant: variant),
+      checkMessage: A2UITextFieldStyleConfiguration.CheckMessage(node: node),
       variant: variant,
       errorMessage: node.validationErrors.first,
       isDisabled: !isEnabled,

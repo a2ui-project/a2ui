@@ -26,10 +26,11 @@ public protocol A2UITextFieldStyle: DynamicProperty, Sendable {
   /// The properties of the text field component being styled.
   typealias Configuration = A2UITextFieldStyleConfiguration
 
-  /// Creates a view that represents the label and input of a text field.
+  /// Creates a view that represents the whole text field: its label, input and check message.
   ///
-  /// ``A2UITextField`` shows the message of a failing check below this view, so a style
-  /// doesn't need to render it.
+  /// Render ``A2UITextFieldStyleConfiguration/checkMessage`` to show the message of a failing
+  /// check as the default style does, or leave it out to present
+  /// ``A2UITextFieldStyleConfiguration/errorMessage`` another way.
   @MainActor
   @ViewBuilder
   func makeBody(configuration: Configuration) -> Body

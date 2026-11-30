@@ -70,7 +70,6 @@ public struct A2UITextFieldStyleConfiguration {
 
     public var body: some View {
       input
-        .accessibilityIdentifier("a2ui-\(node.id)")
         .a2uiAccessibilityControl(for: node, defaultLabel: labelText)
     }
 
@@ -95,11 +94,33 @@ public struct A2UITextFieldStyleConfiguration {
     }
   }
 
+  /// The message of the field's first failing check: an `error` check's message in red, or else
+  /// the message of a failing `warning` or `info` check. It shows nothing while every check
+  /// passes.
+  ///
+  /// Its accessibility identifiers are `A2UITextField_Error_<id>` and
+  /// `A2UITextField_Warning_<id>`.
+  public struct CheckMessage: View {
+    private let node: Node
+
+    init(node: Node) {
+      self.node = node
+    }
+
+    public var body: some View {
+      A2UICheckMessage(node: node, identifierPrefix: "A2UITextField")
+    }
+  }
+
   /// The field's label, or `nil` when its `label` property is empty.
   public let label: Label?
 
   /// The input control. Render it once so the component keeps its data binding and accessibility.
   public let field: Field
+
+  /// The message of a failing check. A style that leaves it out shows no check message, so it can
+  /// present ``errorMessage`` its own way instead.
+  public let checkMessage: CheckMessage
 
   /// The resolved variant. An unknown or missing `variant` property resolves to `shortText`.
   public let variant: Variant
