@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add `SurfaceViewModel.dispatchAction(_:sourceComponentID:scope:index:metadata:userActivation:)`
+  in `A2UICore` to resolve and execute event or functionCall action payloads directly on a surface,
+  report `INVALID_ACTION` for malformed or nameless event actions, and enforce `userActivation`
+  gating. [#3842](https://github.com/a2ui-project/a2ui/issues/3842),
+  [#4467](https://github.com/a2ui-project/a2ui/pull/4467)
 - **BREAKING CHANGE**: (v1_0) `RPCHandler` evaluates nested `@call` objects and `${...}` template
   expressions inside `callRendererFunction.callFunction.args` under the agent's caller boundary
   instead of the renderer's, rejecting `rendererOnly` functions and unactivated
