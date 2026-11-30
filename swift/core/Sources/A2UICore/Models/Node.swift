@@ -465,30 +465,33 @@ extension Node {
   /// Returns the resolved string value for the given property key.
   ///
   /// Unwraps literal `String`, `DataBinding<String>.value`, `JSONValue.stringValue`,
-  /// or `DataBinding<JSONValue>.value.stringValue`.
+  /// or `DataBinding<JSONValue>.value.stringValue`. Numbers, booleans and their JSON forms are
+  /// written as text, numbers the way JavaScript's `String(number)` writes them.
   public func string(for key: String) -> String? {
     if let stringValue = properties[key] as? String { return stringValue }
     if let binding = properties[key] as? DataBinding<String> { return binding.value }
     if let jsonValue = properties[key] as? JSONValue {
-      if let str = jsonValue.stringValue { return str }
-      if let num = jsonValue.intValue { return String(num) }
-      if let dbl = jsonValue.doubleValue { return String(dbl) }
-      if let b = jsonValue.boolValue { return String(b) }
-      return nil
+      return Self.string(from: jsonValue)
     }
     if let jsonBinding = properties[key] as? DataBinding<JSONValue> {
-      if let val = jsonBinding.value {
-        if let str = val.stringValue { return str }
-        if let num = val.intValue { return String(num) }
-        if let dbl = val.doubleValue { return String(dbl) }
-        if let b = val.boolValue { return String(b) }
-      }
-      return nil
+      return jsonBinding.value.flatMap(Self.string(from:))
     }
     if let intValue = properties[key] as? Int { return String(intValue) }
-    if let dblValue = properties[key] as? Double { return String(dblValue) }
+    if let doubleValue = properties[key] as? Double { return doubleValue.ecmaScriptString }
     if let boolValue = properties[key] as? Bool { return String(boolValue) }
     return nil
+  }
+
+  /// Writes a scalar JSON value as text, with numbers written the way JavaScript's
+  /// `String(number)` writes them. Arrays, objects and null have no string form here.
+  private static func string(from jsonValue: JSONValue) -> String? {
+    switch jsonValue {
+    case .string(let string): return string
+    case .integer(let integer): return String(integer)
+    case .number(let number): return number.ecmaScriptString
+    case .boolean(let boolean): return String(boolean)
+    default: return nil
+    }
   }
 
   /// Returns the resolved double value for the given property key.

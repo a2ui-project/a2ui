@@ -35,6 +35,8 @@ struct DoubleECMAScriptStringTests {
     (9_007_199_254_740_992.0, "9007199254740992"),
     (9_223_372_036_854_775_808.0, "9223372036854776000"),
     (4_611_686_018_427_387_904.0, "4611686018427388000"),
+    (9.999999999999997e-7, "9.999999999999997e-7"),
+    (999_999_999_999_999_900_000.0, "999999999999999900000"),
   ])
   func writesPositiveNumbersLikeJavaScript(value: Double, expected: String) {
     #expect(value.ecmaScriptString == expected)
@@ -48,6 +50,7 @@ struct DoubleECMAScriptStringTests {
 
   @Test func writesNonFiniteValuesLikeJavaScript() {
     #expect(Double.nan.ecmaScriptString == "NaN")
+    #expect((-Double.nan).ecmaScriptString == "NaN")
     #expect(Double.infinity.ecmaScriptString == "Infinity")
     #expect((-Double.infinity).ecmaScriptString == "-Infinity")
   }

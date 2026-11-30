@@ -17,7 +17,7 @@ extension Double {
   /// `Number::toString`), so string coercion matches the web and Dart renderers.
   ///
   /// The digits are the shortest ones that round-trip, as in `description`. A magnitude in
-  /// `1e-7 ..< 1e21` is written without an exponent (`0.00001`, `100000000000000000000`), and
+  /// `1e-6 ..< 1e21` is written without an exponent (`0.00001`, `100000000000000000000`), and
   /// anything else with one (`1e-7`, `1.5e+21`). Integral values have no `.0`, `-0` is `0`, and
   /// NaN and the infinities are `NaN`, `Infinity` and `-Infinity`.
   package var ecmaScriptString: String {
@@ -63,13 +63,13 @@ extension Double {
   /// Lays out significant digits by the rules of ECMAScript `Number::toString` (steps 6 to 10).
   private static func ecmaScriptLayout(digits: [Character], pointPosition n: Int) -> String {
     let k = digits.count
-    if k <= n && n <= 21 {
+    if k <= n, n <= 21 {
       return String(digits) + String(repeating: "0", count: n - k)
     }
-    if 0 < n && n <= 21 {
+    if 0 < n, n <= 21 {
       return String(digits[..<n]) + "." + String(digits[n...])
     }
-    if -6 < n && n <= 0 {
+    if -6 < n, n <= 0 {
       return "0." + String(repeating: "0", count: -n) + String(digits)
     }
     let exponent = n - 1
