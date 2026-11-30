@@ -24,14 +24,15 @@ from a2ui.core import A2uiCatalogError, CatalogApi
 from a2ui.inference_formats import to_message_models
 from a2ui.inference_formats.experimental.decision import (
     DecisionAnswer,
-    DecisionBackend,
-    DecisionBackendError,
     DecisionBatch,
+    DecisionModel,
+    DecisionModelError,
     DecisionQuestion,
     PointerSummary,
     QuestionKind,
     coerce_decision_payload,
     inspect_pointers,
+    invoke_decision_model,
     is_secret_pointer,
     lower_for_transport,
 )
@@ -188,13 +189,15 @@ class GatedTemplateEvaluator:
 
     def __init__(
         self,
-        backend: DecisionBackend,
+        decision_model: DecisionModel,
         *,
         transport_catalogs: Sequence[CatalogApi],
         templates: Sequence[GatedTemplateSpec] = (),
         min_confidence: float = DEFAULT_MIN_CONFIDENCE,
         max_pairs: int = DEFAULT_MAX_PAIRS,
     ) -> None:
+        if not callable(decision_model):
+            raise TypeError("GatedTemplateEvaluator requires a callable DecisionModel.")
         if not transport_catalogs:
             raise ValueError("transport_catalogs must be non-empty.")
         if not (0.0 <= min_confidence <= 1.0):
@@ -204,7 +207,7 @@ class GatedTemplateEvaluator:
         if max_pairs < 1:
             raise ValueError(f"max_pairs must be >= 1, got {max_pairs}.")
 
-        self._backend = backend
+        self._decision_model = decision_model
         self._transport_catalogs = tuple(transport_catalogs)
         self._min_confidence = min_confidence
         self._max_pairs = max_pairs
@@ -260,7 +263,8 @@ class GatedTemplateEvaluator:
                 exclude=exclude,
                 mutable_paths=mutable_paths,
             )
-            answers = await self._backend.answer(
+            answers = await invoke_decision_model(
+                self._decision_model,
                 DecisionBatch(state=state_text, questions=tuple(questions)),
                 timeout_seconds=timeout_seconds,
             )
@@ -346,7 +350,8 @@ class GatedTemplateEvaluator:
         )
 
         if total_pairs <= self._max_pairs:
-            answers = await self._backend.answer(
+            answers = await invoke_decision_model(
+                self._decision_model,
                 DecisionBatch(
                     state=state_text, questions=(select_q, *all_gate_questions)
                 ),
@@ -355,7 +360,8 @@ class GatedTemplateEvaluator:
             answer_map = {ans.question_id: ans for ans in answers}
             calls = 1
         else:
-            first_answers = await self._backend.answer(
+            first_answers = await invoke_decision_model(
+                self._decision_model,
                 DecisionBatch(state=state_text, questions=(select_q,)),
                 timeout_seconds=timeout_seconds,
             )
@@ -364,10 +370,8 @@ class GatedTemplateEvaluator:
 
         select_ans = answer_map.get("select:template")
         if select_ans is None:
-            raise DecisionBackendError(
-                "Decision backend omitted answer for 'select:template'.",
-                backend_kind=self._backend.backend_kind,
-                model_id=self._backend.model_id,
+            raise DecisionModelError(
+                "Decision model omitted answer for 'select:template'."
             )
         choice, prob = select_ans.top()
         if not choice or choice == "none":
@@ -397,7 +401,8 @@ class GatedTemplateEvaluator:
         if total_pairs > self._max_pairs:
             winner_questions = questions_by_tid.get(winner.spec.id, [])
             if winner_questions:
-                second_answers = await self._backend.answer(
+                second_answers = await invoke_decision_model(
+                    self._decision_model,
                     DecisionBatch(state=state_text, questions=tuple(winner_questions)),
                     timeout_seconds=timeout_seconds,
                 )
@@ -439,11 +444,7 @@ class GatedTemplateEvaluator:
             qid = f"gate:{prefix}{gate.component_id}"
             ans = answer_map.get(qid)
             if ans is None:
-                raise DecisionBackendError(
-                    f"Decision backend omitted answer for '{qid}'.",
-                    backend_kind=self._backend.backend_kind,
-                    model_id=self._backend.model_id,
-                )
+                raise DecisionModelError(f"Decision model omitted answer for '{qid}'.")
             yes_prob = float(ans.yes)
             keep = yes_prob >= gate.threshold
             if not keep:
@@ -463,11 +464,7 @@ class GatedTemplateEvaluator:
             qid = f"variant:{prefix}{group.group}"
             ans = answer_map.get(qid)
             if ans is None:
-                raise DecisionBackendError(
-                    f"Decision backend omitted answer for '{qid}'.",
-                    backend_kind=self._backend.backend_kind,
-                    model_id=self._backend.model_id,
-                )
+                raise DecisionModelError(f"Decision model omitted answer for '{qid}'.")
             chosen, prob = ans.top()
             below_conf = prob < group.min_confidence
             if not chosen or chosen == "none" or below_conf:
