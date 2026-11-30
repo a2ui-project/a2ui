@@ -1,0 +1,227 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Parses `/a2ui review` commands and optional guidance from PR comments."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import os
+import re
+
+DEFAULT_MODEL = "gemini-4-hydrogen"
+MAX_GUIDANCE_CHARS = 4000
+
+MODEL_ALIASES: dict[str, str] = {
+    "hydrogen": "gemini-4-hydrogen",
+    "gemini-4-hydrogen": "gemini-4-hydrogen",
+    "carbon": "gemini-4-carbon",
+    "gemini-4-carbon": "gemini-4-carbon",
+    "argon": "gemini-4-argon",
+    "gemini-4-argon": "gemini-4-argon",
+}
+
+_TRIGGER_RE = re.compile(r"^/a2ui\s+review(?:\s+(.*))?$", re.IGNORECASE)
+_FENCE_RE = re.compile(r"^(`{3,}|~{3,})")
+_FRESH_FLAG_RE = re.compile(r"^--fresh(?:\s+(.*)|$)")
+_MODEL_EQ_FLAG_RE = re.compile(r"^--model=(\S*)(?:\s+(.*)|$)")
+_MODEL_SPACE_FLAG_RE = re.compile(r"^--model(?:\s+(\S+)(?:\s+(.*)|$)|$)")
+
+
+class InvalidReviewCommandError(ValueError):
+    """Raised when a `/a2ui review` command contains invalid flag arguments."""
+
+
+@dataclass(frozen=True)
+class ReviewCommand:
+    """Parsed `/a2ui review` invocation."""
+
+    model: str
+    fresh: bool
+    guidance: str
+
+
+def resolve_model(raw_model: str) -> str:
+    """Resolves a short alias or full model ID to a supported Gemini 4 model."""
+    normalized = raw_model.strip().lower()
+    if normalized in MODEL_ALIASES:
+        return MODEL_ALIASES[normalized]
+    supported = ", ".join(sorted({"hydrogen", "carbon", "argon"}))
+    raise InvalidReviewCommandError(
+        f"Unsupported --model value {raw_model!r}. Supported values: {supported}."
+    )
+
+
+def _parse_leading_flags(tail: str, default_model: str) -> tuple[str, bool, str]:
+    """Extracts leading `--model` and `--fresh` flags without choking on quotes."""
+    model = resolve_model(default_model)
+    fresh = False
+    remaining = tail.strip()
+
+    while remaining:
+        fresh_match = _FRESH_FLAG_RE.match(remaining)
+        if fresh_match:
+            fresh = True
+            remaining = (fresh_match.group(1) or "").strip()
+            continue
+
+        eq_match = _MODEL_EQ_FLAG_RE.match(remaining)
+        if eq_match:
+            raw_value = eq_match.group(1)
+            if not raw_value:
+                raise InvalidReviewCommandError(
+                    "Flag --model requires a value (hydrogen, carbon, or argon)."
+                )
+            model = resolve_model(raw_value)
+            remaining = (eq_match.group(2) or "").strip()
+            continue
+
+        space_match = _MODEL_SPACE_FLAG_RE.match(remaining)
+        if space_match:
+            raw_value = space_match.group(1)
+            if not raw_value:
+                raise InvalidReviewCommandError(
+                    "Flag --model requires a value (hydrogen, carbon, or argon)."
+                )
+            model = resolve_model(raw_value)
+            remaining = (space_match.group(2) or "").strip()
+            continue
+
+        break
+
+    return model, fresh, remaining
+
+
+def parse_review_command(
+    comment_body: str, default_model: str = DEFAULT_MODEL
+) -> ReviewCommand | None:
+    """Extracts an unquoted `/a2ui review` command and trailing guidance.
+
+    Ignores fenced code blocks and markdown blockquotes while searching for the
+    trigger line. Any remaining text on the trigger line and all subsequent
+    lines in the comment are captured as `guidance`.
+    """
+    if not comment_body:
+        return None
+
+    lines = comment_body.splitlines()
+    in_quoted_paragraph = False
+    active_fence_char: str | None = None
+    active_fence_len = 0
+
+    for idx, line in enumerate(lines):
+        stripped = line.lstrip()
+
+        fence_match = _FENCE_RE.match(stripped)
+        if fence_match:
+            marker = fence_match.group(1)
+            if active_fence_char is None:
+                active_fence_char = marker[0]
+                active_fence_len = len(marker)
+            elif (
+                marker[0] == active_fence_char
+                and len(marker) >= active_fence_len
+                and stripped[len(marker) :].strip() == ""
+            ):
+                active_fence_char = None
+                active_fence_len = 0
+            continue
+
+        if active_fence_char is not None:
+            continue
+
+        if not stripped:
+            in_quoted_paragraph = False
+            continue
+
+        if stripped.startswith(">"):
+            in_quoted_paragraph = True
+            continue
+
+        if in_quoted_paragraph:
+            continue
+
+        trigger_match = _TRIGGER_RE.match(stripped)
+        if not trigger_match:
+            continue
+
+        tail = trigger_match.group(1) or ""
+        model, fresh, inline_guidance = _parse_leading_flags(tail, default_model)
+
+        guidance_parts: list[str] = []
+        if inline_guidance:
+            guidance_parts.append(inline_guidance)
+        trailing_block = "\n".join(lines[idx + 1 :]).strip()
+        if trailing_block:
+            guidance_parts.append(trailing_block)
+
+        guidance = "\n\n".join(guidance_parts).strip()
+        if len(guidance) > MAX_GUIDANCE_CHARS:
+            guidance = guidance[:MAX_GUIDANCE_CHARS].rstrip() + "..."
+
+        return ReviewCommand(model=model, fresh=fresh, guidance=guidance)
+
+    return None
+
+
+def _write_github_output(outputs: dict[str, str]) -> None:
+    github_output = os.environ.get("GITHUB_OUTPUT")
+    if not github_output:
+        return
+    with open(github_output, "a", encoding="utf-8") as handle:
+        for key, value in outputs.items():
+            single_line = " ".join(value.splitlines()).strip()
+            handle.write(f"{key}={single_line}\n")
+
+
+def main() -> None:
+    comment_body = os.environ.get("COMMENT_BODY", "")
+    default_model = os.environ.get("DEFAULT_REVIEW_MODEL", DEFAULT_MODEL)
+
+    try:
+        command = parse_review_command(comment_body, default_model=default_model)
+    except InvalidReviewCommandError as err:
+        print(f"Invalid /a2ui review command: {err}")
+        _write_github_output({
+            "triggered": "false",
+            "model": "",
+            "fresh": "false",
+            "error": str(err),
+        })
+        return
+
+    if command is None:
+        print("No unquoted /a2ui review command found in comment body.")
+        _write_github_output({
+            "triggered": "false",
+            "model": "",
+            "fresh": "false",
+            "error": "",
+        })
+        return
+
+    print(
+        f"Parsed /a2ui review command: model={command.model}, "
+        f"fresh={command.fresh}, guidance_chars={len(command.guidance)}"
+    )
+    _write_github_output({
+        "triggered": "true",
+        "model": command.model,
+        "fresh": "true" if command.fresh else "false",
+        "error": "",
+    })
+
+
+if __name__ == "__main__":
+    main()

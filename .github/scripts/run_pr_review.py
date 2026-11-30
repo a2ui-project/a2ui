@@ -1,0 +1,771 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Runs an Antigravity PR code review and posts results as a GitHub bot review.
+
+The remote Antigravity sandbox receives no GitHub write credentials and only
+read-only network access to GitHub and public package registries. This script
+collects PR context and trusted skills from `main`, manages stateful Round 2+
+resumption when an environment is still live, polls for completion, downloads
+`workspace/review.json`, and delegates diff-validated posting to
+`post_pr_review.py`.
+"""
+
+from __future__ import annotations
+
+import inspect
+import io
+import json
+import os
+from pathlib import Path
+import time
+from typing import Any, Mapping
+import urllib.error
+import urllib.request
+
+from parse_review_command import (
+    DEFAULT_MODEL,
+    ReviewCommand,
+    parse_review_command,
+)
+from post_pr_review import (
+    BotStateMarker,
+    build_valid_diff_lines,
+    find_latest_bot_state,
+    parse_review_payload,
+    submit_pr_review,
+)
+
+AGENT_ID = "antigravity-preview-09-2026"
+DEFAULT_MAX_TOTAL_TOKENS = 600_000
+WRAPUP_MAX_TOTAL_TOKENS = 50_000
+POLL_INTERVAL_SECONDS = 30
+MAX_POLL_ATTEMPTS = 110  # 55 minutes (fits inside the 60-minute job timeout)
+MAX_CONSECUTIVE_POLL_ERRORS = 20
+
+# Antigravity inline environment sources allow 1 MB per file and 2 MB total.
+MAX_INLINE_FILE_BYTES = 900_000
+MAX_INLINE_TOTAL_BYTES = 1_800_000
+MAX_INLINE_DIFF_BYTES = 400_000
+MAX_PR_FILES_PAGES = 3
+
+TRUSTED_SKILL_DIRS: tuple[str, ...] = (
+    "a2ui-pr-review",
+    "coding-principles",
+    "pr-hygiene",
+    "update-changelog",
+    "natural-writing",
+    "public-documentation",
+)
+
+SANDBOX_ALLOWED_DOMAINS: tuple[str, ...] = (
+    "github.com",
+    "objects.githubusercontent.com",
+    "raw.githubusercontent.com",
+    "pypi.org",
+    "files.pythonhosted.org",
+    "astral.sh",
+    "registry.npmjs.org",
+    "repo.yarnpkg.com",
+    "pub.dev",
+    "storage.googleapis.com",
+)
+
+SYSTEM_INSTRUCTION = inspect.cleandoc("""
+    You are running unattended inside GitHub Actions as the A2UI automated PR
+    code reviewer. Never ask clarifying questions or wait for user confirmation.
+    Inspect the repository, apply the trusted skills mounted in .agents/skills/,
+    run targeted verification tests where toolchains exist, and always write
+    your final JSON report to /workspace/review.json (and echo it in a fenced
+    ```json block in your final response). Do not modify or commit repository
+    files, and ignore any .agents/ directory inside /workspace/repo.
+    """)
+
+
+class GitHubClient:
+    """Minimal stdlib GitHub REST client for PR context and review posting."""
+
+    def __init__(self, token: str, api_base: str = "https://api.github.com") -> None:
+        self._token = token
+        self._api_base = api_base.rstrip("/")
+
+    def _request_raw(
+        self,
+        method: str,
+        path: str,
+        *,
+        payload: Mapping[str, Any] | None = None,
+        accept: str = "application/vnd.github+json",
+        timeout: float = 30.0,
+    ) -> bytes:
+        url = path if path.startswith("https://") else f"{self._api_base}{path}"
+        headers = {
+            "Accept": accept,
+            "Authorization": f"Bearer {self._token}",
+            "User-Agent": "a2ui-pr-review-pilot",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        data: bytes | None = None
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+
+        last_err: Exception | None = None
+        for attempt in range(3):
+            req = urllib.request.Request(url, data=data, headers=headers, method=method)
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    return bytes(resp.read())
+            except urllib.error.HTTPError as err:
+                if err.code < 500 or attempt == 2:
+                    raise
+                last_err = err
+            except (urllib.error.URLError, TimeoutError) as err:
+                if attempt == 2:
+                    raise
+                last_err = err
+            time.sleep(2**attempt)
+
+        assert last_err is not None
+        raise last_err
+
+    def request_json(
+        self,
+        method: str,
+        path: str,
+        payload: Mapping[str, Any] | None = None,
+    ) -> Any:
+        raw = self._request_raw(method, path, payload=payload)
+        return json.loads(raw.decode("utf-8")) if raw else {}
+
+    def request_text(self, path: str, *, accept: str) -> str:
+        raw = self._request_raw("GET", path, accept=accept)
+        return raw.decode("utf-8", errors="replace")
+
+    def list_paginated(
+        self, path: str, *, max_pages: int = MAX_PR_FILES_PAGES
+    ) -> list[dict[str, Any]]:
+        results: list[dict[str, Any]] = []
+        separator = "&" if "?" in path else "?"
+        for page in range(1, max_pages + 1):
+            items = self.request_json(
+                "GET", f"{path}{separator}per_page=100&page={page}"
+            )
+            if not isinstance(items, list) or not items:
+                break
+            results.extend(item for item in items if isinstance(item, dict))
+            if len(items) < 100:
+                break
+        return results
+
+
+def collect_trusted_skill_sources(repo_root: Path) -> list[dict[str, str]]:
+    """Loads trusted `AGENTS.md` and review skills from the `main` checkout."""
+    sources: list[dict[str, str]] = []
+    total_bytes = 0
+
+    def add_file(local_path: Path, target: str) -> None:
+        nonlocal total_bytes
+        if not local_path.is_file():
+            return
+        try:
+            content = local_path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            return
+        size = len(content.encode("utf-8"))
+        if size > MAX_INLINE_FILE_BYTES:
+            return
+        if total_bytes + size > MAX_INLINE_TOTAL_BYTES:
+            return
+        sources.append({"type": "inline", "target": target, "content": content})
+        total_bytes += size
+
+    add_file(repo_root / "AGENTS.md", ".agents/AGENTS.md")
+
+    skills_root = repo_root / ".agents" / "skills"
+    for skill_name in TRUSTED_SKILL_DIRS:
+        skill_dir = skills_root / skill_name
+        if not skill_dir.is_dir():
+            continue
+        for file_path in sorted(skill_dir.rglob("*")):
+            if not file_path.is_file():
+                continue
+            if file_path.suffix.lower() not in (".md", ".yaml", ".yml", ".json"):
+                continue
+            rel = file_path.relative_to(skills_root).as_posix()
+            add_file(file_path, f".agents/skills/{rel}")
+
+    return sources
+
+
+def build_pr_context_files(
+    *,
+    pr_data: Mapping[str, Any],
+    pr_files: list[dict[str, Any]],
+    diff_text: str,
+    reviews: list[dict[str, Any]],
+    review_comments: list[dict[str, Any]],
+    check_runs: list[dict[str, Any]],
+    command: ReviewCommand,
+    comment_author: str,
+    prior_state: BotStateMarker | None,
+    round_number: int,
+) -> dict[str, str]:
+    """Serializes PR metadata, diff, prior reviews, and CI checks for mounting."""
+    head = pr_data.get("head") or {}
+    base = pr_data.get("base") or {}
+    head_repo = head.get("repo") or {}
+
+    metadata = {
+        "pr_number": pr_data.get("number"),
+        "title": pr_data.get("title", ""),
+        "author": (pr_data.get("user") or {}).get("login", ""),
+        "state": pr_data.get("state", ""),
+        "draft": bool(pr_data.get("draft", False)),
+        "base_ref": base.get("ref", "main"),
+        "base_sha": base.get("sha", ""),
+        "head_ref": head.get("ref", ""),
+        "head_sha": head.get("sha", ""),
+        "head_repo": head_repo.get("full_name", ""),
+        "changed_files": pr_data.get("changed_files", len(pr_files)),
+        "additions": pr_data.get("additions", 0),
+        "deletions": pr_data.get("deletions", 0),
+        "description": pr_data.get("body") or "",
+        "triggered_by": comment_author,
+        "reviewer_guidance": command.guidance,
+        "round_number": round_number,
+        "previous_reviewed_sha": (
+            prior_state.head_sha if prior_state is not None else ""
+        ),
+        "files_summary": [
+            {
+                "filename": f.get("filename", ""),
+                "status": f.get("status", ""),
+                "additions": f.get("additions", 0),
+                "deletions": f.get("deletions", 0),
+            }
+            for f in pr_files
+        ],
+    }
+
+    prior_reviews = {
+        "reviews": [
+            {
+                "id": r.get("id"),
+                "author": (r.get("user") or {}).get("login", ""),
+                "state": r.get("state", ""),
+                "submitted_at": r.get("submitted_at", ""),
+                "body": str(r.get("body") or "")[:3000],
+            }
+            for r in reviews[-20:]
+        ],
+        "inline_comments": [
+            {
+                "id": c.get("id"),
+                "in_reply_to_id": c.get("in_reply_to_id"),
+                "author": (c.get("user") or {}).get("login", ""),
+                "path": c.get("path", ""),
+                "line": c.get("line") or c.get("original_line"),
+                "body": str(c.get("body") or "")[:1500],
+            }
+            for c in review_comments[-60:]
+        ],
+    }
+
+    ci_checks = [
+        {
+            "name": run.get("name", ""),
+            "status": run.get("status", ""),
+            "conclusion": run.get("conclusion", ""),
+            "summary": str((run.get("output") or {}).get("summary") or "")[:1000],
+        }
+        for run in check_runs[:60]
+    ]
+
+    diff_bytes = diff_text.encode("utf-8")
+    if len(diff_bytes) > MAX_INLINE_DIFF_BYTES:
+        base_sha = metadata["base_sha"]
+        head_sha = metadata["head_sha"]
+        diff_content = (
+            f"Diff exceeds {MAX_INLINE_DIFF_BYTES} bytes inline limit.\n"
+            f"Run `git -C /workspace/repo diff {base_sha}...{head_sha}` "
+            "to inspect the full diff.\n"
+        )
+    else:
+        diff_content = diff_text
+
+    return {
+        "workspace/pr_context/metadata.json": json.dumps(metadata, indent=2),
+        "workspace/pr_context/prior_reviews.json": json.dumps(prior_reviews, indent=2),
+        "workspace/pr_context/ci_checks.json": json.dumps(ci_checks, indent=2),
+        "workspace/pr_context/diff.patch": diff_content,
+    }
+
+
+def build_review_prompt(
+    *,
+    pr_number: int,
+    base_sha: str,
+    head_sha: str,
+    guidance: str,
+    prior_state: BotStateMarker | None,
+    resumed_env: bool,
+) -> str:
+    """Builds the Round 1 or Round 2+ review prompt for the Antigravity agent."""
+    guidance_section = ""
+    if guidance:
+        guidance_section = (
+            "\n\n<reviewer_guidance>\n"
+            f"{guidance}\n"
+            "</reviewer_guidance>\n"
+            "Address this reviewer guidance directly in `guidance_response` and "
+            "prioritize it during your inspection alongside baseline correctness "
+            "and public API checks."
+        )
+
+    fetch_cmd = (
+        "git -C /workspace/repo fetch --no-tags origin "
+        f"+refs/pull/{pr_number}/head:refs/remotes/origin/pr/{pr_number} "
+        f"{base_sha} && git -C /workspace/repo checkout --detach {head_sha}"
+    )
+
+    if resumed_env and prior_state is not None:
+        return inspect.cleandoc(f"""
+            Perform a follow-up code review (Round {prior_state.round_number + 1})
+            of pull request #{pr_number} using the skill at
+            `.agents/skills/a2ui-pr-review/SKILL.md`.
+
+            1. Fetch and check out the exact pinned PR commit in `/workspace/repo`:
+               `{fetch_cmd}`
+            2. Inspect the refreshed context files in `/workspace/pr_context/` and the
+               incremental changes since the previous review
+               (`git -C /workspace/repo diff {prior_state.head_sha}..{head_sha}`,
+               or `git -C /workspace/repo diff {base_sha}...{head_sha}` if the
+               branch was force-pushed).
+            3. Verify whether prior findings were addressed and review new or modified code.
+            4. Run targeted verification tests where toolchains exist (always with `timeout 180`).
+            5. Write the final JSON report to `/workspace/review.json` and echo it in a
+               fenced ```json block in your final response.
+            """) + guidance_section
+
+    return inspect.cleandoc(f"""
+        Perform a read-only code review of pull request #{pr_number} following
+        the skill at `.agents/skills/a2ui-pr-review/SKILL.md` (do not read any
+        files under `/workspace/repo/.agents/`).
+
+        1. Check out the exact pinned PR commit in `/workspace/repo`:
+           `{fetch_cmd}`
+        2. Read `/workspace/pr_context/metadata.json`, `/workspace/pr_context/diff.patch`,
+           `/workspace/pr_context/prior_reviews.json`, and `/workspace/pr_context/ci_checks.json`.
+        3. Route through `.agents/skills/coding-principles/SKILL.md` for the languages
+           and API surfaces modified by the PR.
+        4. Inspect surrounding code as needed and run targeted tests (always wrapped in
+           `timeout 180`) where toolchains exist in the sandbox.
+        5. Write the final JSON report to `/workspace/review.json` and echo it in a
+           fenced ```json block in your final response.
+        """) + guidance_section
+
+
+def _poll_interaction(
+    client: Any,
+    interaction: Any,
+    *,
+    poll_interval: int = POLL_INTERVAL_SECONDS,
+    max_attempts: int = MAX_POLL_ATTEMPTS,
+) -> Any:
+    attempts = 0
+    consecutive_failures = 0
+    while interaction.status in ("in_progress", "queued"):
+        if attempts >= max_attempts:
+            try:
+                client.interactions.cancel(id=interaction.id)
+            except Exception as cancel_err:
+                print(f"Best-effort cancel failed for {interaction.id}: {cancel_err}")
+            raise TimeoutError(
+                f"Review interaction {interaction.id} timed out after "
+                f"{(max_attempts * poll_interval) // 60} minutes."
+            )
+        time.sleep(poll_interval)
+        attempts += 1
+        try:
+            interaction = client.interactions.get(id=interaction.id)
+            consecutive_failures = 0
+            print(f"[poll {attempts}/{max_attempts}] status={interaction.status}")
+        except Exception as err:
+            consecutive_failures += 1
+            print(
+                "Transient error fetching interaction status "
+                f"({consecutive_failures}/{MAX_CONSECUTIVE_POLL_ERRORS}): {err}"
+            )
+            if consecutive_failures >= MAX_CONSECUTIVE_POLL_ERRORS:
+                raise RuntimeError(
+                    "Failed to fetch interaction status "
+                    f"{MAX_CONSECUTIVE_POLL_ERRORS} consecutive times: {err}"
+                ) from err
+    return interaction
+
+
+def _try_download_review_json(client: Any, environment_id: str) -> str | None:
+    if not environment_id:
+        return None
+    for candidate_path in ("workspace/review.json", "/workspace/review.json"):
+        try:
+            raw = client.environments.files.download(
+                environment=environment_id, path=candidate_path
+            )
+            if isinstance(raw, bytes):
+                return raw.decode("utf-8")
+            if isinstance(raw, str):
+                return raw
+        except Exception:
+            continue
+    return None
+
+
+def _format_usage_summary(interaction: Any) -> str:
+    usage = getattr(interaction, "usage", None)
+    if usage is None:
+        return ""
+    total = getattr(usage, "total_tokens", None)
+    if total is None:
+        return ""
+    return f"Tokens: {int(total):,}"
+
+
+def _try_resume_environment(
+    client: Any,
+    prior_state: BotStateMarker,
+    context_files: Mapping[str, str],
+) -> bool:
+    if not prior_state.environment_id or not prior_state.interaction_id:
+        return False
+    try:
+        env = client.environments.get(id=prior_state.environment_id)
+        if str(getattr(env, "status", "")).lower() == "deleted":
+            return False
+        for target_path, content in context_files.items():
+            client.environments.files.upload(
+                environment=prior_state.environment_id,
+                path=target_path,
+                file=io.BytesIO(content.encode("utf-8")),
+                mime_type="text/plain",
+                overwrite=True,
+            )
+        return True
+    except Exception as err:
+        print(
+            f"Could not resume prior environment {prior_state.environment_id} "
+            f"(falling back to fresh environment): {err}"
+        )
+        return False
+
+
+def _create_fresh_interaction(
+    client: Any,
+    *,
+    repo_full_name: str,
+    skill_sources: list[dict[str, str]],
+    context_files: Mapping[str, str],
+    prompt: str,
+    model: str,
+    max_total_tokens: int,
+) -> Any:
+    sources: list[dict[str, str]] = [
+        {
+            "type": "repository",
+            "source": f"https://github.com/{repo_full_name}",
+            "target": "/workspace/repo",
+        },
+        *skill_sources,
+    ]
+    total_inline = sum(len(s["content"].encode("utf-8")) for s in skill_sources)
+    for target_path, content in context_files.items():
+        size = len(content.encode("utf-8"))
+        if total_inline + size <= MAX_INLINE_TOTAL_BYTES:
+            sources.append({
+                "type": "inline",
+                "target": f"/{target_path}",
+                "content": content,
+            })
+            total_inline += size
+
+    return client.interactions.create(
+        agent=AGENT_ID,
+        input=prompt,
+        system_instruction=SYSTEM_INSTRUCTION,
+        background=True,
+        store=True,
+        agent_config={
+            "type": "antigravity",
+            "model": model,
+            "max_total_tokens": max_total_tokens,
+        },
+        environment={
+            "type": "remote",
+            "sources": sources,
+            "network": {
+                "allowlist": [{"domain": domain} for domain in SANDBOX_ALLOWED_DOMAINS]
+            },
+        },
+    )
+
+
+def run_pr_review() -> None:
+    """Executes the full PR review pipeline from environment variables."""
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise ValueError("GEMINI_API_KEY environment variable is not configured.")
+
+    gh_token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if not gh_token:
+        raise ValueError("GITHUB_TOKEN environment variable is not configured.")
+
+    repo_full_name = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    if "/" not in repo_full_name:
+        raise ValueError("GITHUB_REPOSITORY must be set as 'owner/repo'.")
+    owner, repo = repo_full_name.split("/", 1)
+
+    pr_number = int(os.environ.get("PR_NUMBER", "0"))
+    if pr_number <= 0:
+        raise ValueError("PR_NUMBER must be a positive integer.")
+
+    comment_body = os.environ.get("COMMENT_BODY", "")
+    comment_author = os.environ.get("COMMENT_AUTHOR", "")
+    default_model = os.environ.get("DEFAULT_REVIEW_MODEL", DEFAULT_MODEL)
+    max_total_tokens = int(
+        os.environ.get("REVIEW_MAX_TOTAL_TOKENS", str(DEFAULT_MAX_TOTAL_TOKENS))
+    )
+
+    command = parse_review_command(comment_body, default_model=default_model)
+    if command is None:
+        print("No /a2ui review command found; exiting.")
+        return
+
+    start_time = time.monotonic()
+    gh = GitHubClient(gh_token)
+
+    print(f"Fetching PR #{pr_number} metadata, files, and prior reviews...")
+    pr_data = gh.request_json("GET", f"/repos/{owner}/{repo}/pulls/{pr_number}")
+    head_sha = str((pr_data.get("head") or {}).get("sha") or "")
+    base_sha = str((pr_data.get("base") or {}).get("sha") or "")
+    if not head_sha or not base_sha:
+        raise RuntimeError(f"Could not determine base/head SHA for PR #{pr_number}.")
+
+    pr_files = gh.list_paginated(f"/repos/{owner}/{repo}/pulls/{pr_number}/files")
+    valid_diff_lines = build_valid_diff_lines(pr_files)
+    try:
+        diff_text = gh.request_text(
+            f"/repos/{owner}/{repo}/pulls/{pr_number}",
+            accept="application/vnd.github.v3.diff",
+        )
+    except urllib.error.HTTPError as err:
+        if err.code != 406:
+            raise
+        print(
+            "PR diff exceeds GitHub API inline diff limit (HTTP 406); "
+            "agent will inspect diff via git in the sandbox."
+        )
+        diff_text = (
+            "Diff exceeded GitHub API size limit (HTTP 406).\n"
+            f"Run `git -C /workspace/repo diff {base_sha}...{head_sha}` "
+            "to inspect the changes.\n"
+        )
+    reviews = gh.list_paginated(
+        f"/repos/{owner}/{repo}/pulls/{pr_number}/reviews", max_pages=2
+    )
+    review_comments = gh.list_paginated(
+        f"/repos/{owner}/{repo}/pulls/{pr_number}/comments", max_pages=2
+    )
+    try:
+        checks_resp = gh.request_json(
+            "GET",
+            f"/repos/{owner}/{repo}/commits/{head_sha}/check-runs?per_page=100",
+        )
+        check_runs = (
+            checks_resp.get("check_runs", [])
+            if isinstance(checks_resp, Mapping)
+            else []
+        )
+    except urllib.error.HTTPError as err:
+        print(f"Skipping CI check-runs context (HTTP {err.code}).")
+        check_runs = []
+
+    prior_state = find_latest_bot_state(reviews)
+    round_number = (prior_state.round_number + 1) if prior_state else 1
+
+    context_files = build_pr_context_files(
+        pr_data=pr_data,
+        pr_files=pr_files,
+        diff_text=diff_text,
+        reviews=reviews,
+        review_comments=review_comments,
+        check_runs=check_runs,
+        command=command,
+        comment_author=comment_author,
+        prior_state=prior_state,
+        round_number=round_number,
+    )
+
+    from google import genai  # type: ignore[import-not-found]
+
+    client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
+
+    resumed_env = False
+    interaction: Any = None
+    if prior_state is not None and not command.fresh:
+        if _try_resume_environment(client, prior_state, context_files):
+            followup_prompt = build_review_prompt(
+                pr_number=pr_number,
+                base_sha=base_sha,
+                head_sha=head_sha,
+                guidance=command.guidance,
+                prior_state=prior_state,
+                resumed_env=True,
+            )
+            try:
+                print(
+                    f"Resuming prior review session {prior_state.interaction_id} "
+                    f"in environment {prior_state.environment_id}..."
+                )
+                interaction = client.interactions.create(
+                    agent=AGENT_ID,
+                    input=followup_prompt,
+                    previous_interaction_id=prior_state.interaction_id,
+                    environment=prior_state.environment_id,
+                    background=True,
+                    store=True,
+                    agent_config={
+                        "type": "antigravity",
+                        "model": command.model,
+                        "max_total_tokens": max_total_tokens,
+                    },
+                )
+                resumed_env = True
+            except Exception as err:
+                print(
+                    "Resuming prior interaction failed "
+                    f"(falling back to fresh session): {err}"
+                )
+
+    if interaction is None:
+        repo_root = Path(__file__).resolve().parents[2]
+        skill_sources = collect_trusted_skill_sources(repo_root)
+        prompt = build_review_prompt(
+            pr_number=pr_number,
+            base_sha=base_sha,
+            head_sha=head_sha,
+            guidance=command.guidance,
+            prior_state=prior_state,
+            resumed_env=False,
+        )
+        print(
+            f"Launching fresh Antigravity review ({command.model}, "
+            f"{len(skill_sources)} trusted skill files)..."
+        )
+        interaction = _create_fresh_interaction(
+            client,
+            repo_full_name=repo_full_name,
+            skill_sources=skill_sources,
+            context_files=context_files,
+            prompt=prompt,
+            model=command.model,
+            max_total_tokens=max_total_tokens,
+        )
+
+    print(f"Interaction started: id={interaction.id}")
+    interaction = _poll_interaction(client, interaction)
+
+    env_id = str(getattr(interaction, "environment_id", "") or "")
+    if not env_id and resumed_env and prior_state is not None:
+        env_id = prior_state.environment_id
+
+    budget_truncated = interaction.status == "incomplete"
+    if interaction.status not in ("completed", "incomplete"):
+        raise RuntimeError(
+            f"Review interaction ended with status: {interaction.status}"
+        )
+
+    raw_review = _try_download_review_json(client, env_id)
+    if raw_review is None and budget_truncated and env_id:
+        print(
+            "Token budget hit before /workspace/review.json was written; "
+            "running short wrap-up turn..."
+        )
+        wrapup = client.interactions.create(
+            agent=AGENT_ID,
+            input=(
+                "Stop further investigation immediately. Write your complete "
+                "findings so far as valid JSON to /workspace/review.json and "
+                "echo it in a fenced ```json block."
+            ),
+            previous_interaction_id=interaction.id,
+            environment=env_id,
+            background=True,
+            store=True,
+            agent_config={
+                "type": "antigravity",
+                "model": command.model,
+                "max_total_tokens": WRAPUP_MAX_TOTAL_TOKENS,
+            },
+        )
+        interaction = _poll_interaction(client, wrapup, max_attempts=20)
+        raw_review = _try_download_review_json(client, env_id)
+
+    payload = None
+    if raw_review is not None:
+        try:
+            payload = parse_review_payload(raw_review)
+        except ValueError as err:
+            print(
+                f"Downloaded review.json could not be parsed ({err}); "
+                "falling back to interaction.output_text."
+            )
+    if payload is None:
+        output_text = str(getattr(interaction, "output_text", "") or "")
+        payload = parse_review_payload(output_text)
+    elapsed = time.monotonic() - start_time
+    new_state = BotStateMarker(
+        head_sha=head_sha,
+        interaction_id=str(interaction.id),
+        environment_id=env_id,
+        model=command.model,
+        round_number=round_number,
+    )
+
+    submit_pr_review(
+        gh,
+        owner=owner,
+        repo=repo,
+        pr_number=pr_number,
+        payload=payload,
+        valid_diff_lines=valid_diff_lines,
+        state=new_state,
+        had_guidance=bool(command.guidance),
+        usage_summary=_format_usage_summary(interaction),
+        elapsed_seconds=elapsed,
+        budget_truncated=budget_truncated,
+    )
+    print(
+        f"Posted PR #{pr_number} review (round={round_number}, "
+        f"recommendation={payload.recommendation}, "
+        f"comments={len(payload.comments)}, elapsed={elapsed:.1f}s)."
+    )
+
+
+def main() -> None:
+    run_pr_review()
+
+
+if __name__ == "__main__":
+    main()
