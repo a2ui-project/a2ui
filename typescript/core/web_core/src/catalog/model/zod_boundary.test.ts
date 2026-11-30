@@ -133,6 +133,22 @@ function assertNoZodImports(filePath: string): void {
 describe('Zod architectural dependency boundary', () => {
   const webCoreRoot = process.cwd();
   const repoRoot = resolve(webCoreRoot, '../../..');
+  const decoupledFiles = [
+    'src/catalog/legacy_schema_adapter.ts',
+    'src/catalog/pick_component_api_fields.ts',
+    'src/processing/wire-validators.ts',
+    'src/processing/format-zod-issue.ts',
+    'src/processing/message-error-mapper.ts',
+    'src/processing/message-processor.ts',
+    'src/processing/adapters/base.ts',
+    'src/processing/adapters/v0_9.ts',
+    'src/processing/adapters/v1_0.ts',
+    'src/validation/integrity-checker.ts',
+    'src/validation/payload-validator.ts',
+    'src/resolution/node-resolver.ts',
+    'src/resolution/generic-binder.ts',
+    'src/resolution/data-context.ts',
+  ];
 
   it('keeps src/catalog/model/* 100% free of zod and zod-to-json-schema imports (direct and transitive)', () => {
     const modelFiles = collectTsFiles(join(webCoreRoot, 'src/catalog/model'), true);
@@ -148,24 +164,15 @@ describe('Zod architectural dependency boundary', () => {
   });
 
   it('keeps decoupled core processing, validation, and resolution modules free of zod imports', () => {
-    const decoupledFiles = [
-      'src/catalog/legacy_schema_adapter.ts',
-      'src/catalog/pick_component_api_fields.ts',
-      'src/processing/wire-validators.ts',
-      'src/processing/format-zod-issue.ts',
-      'src/processing/message-error-mapper.ts',
-      'src/processing/message-processor.ts',
-      'src/processing/adapters/base.ts',
-      'src/processing/adapters/v0_9.ts',
-      'src/processing/adapters/v1_0.ts',
-      'src/validation/payload-validator.ts',
-      'src/resolution/node-resolver.ts',
-      'src/resolution/generic-binder.ts',
-      'src/resolution/data-context.ts',
-    ];
     for (const rel of decoupledFiles) {
       assertNoZodImports(join(webCoreRoot, rel));
     }
+    // Step B.1–B.4 unlock (Commits 2–3):
+    // - Extend `assertTransitiveZeroZod` to message-processor.ts, payload-validator.ts,
+    //   integrity-checker.ts, node-resolver.ts, generic-binder.ts, and data-context.ts.
+    // - Add component_envelope.ts and validation_result_coercion.ts to decoupledFiles
+    //   (schema_loader.ts, schema_serializer.ts, and schema_generator.ts are deleted in Step B).
+    // - Assert zero `zod-to-json-schema` imports anywhere in src/** and absence from package.json.
   });
 
   it('keeps @a2ui/agent/src/** 100% free of zod and zod-to-json-schema imports', () => {
@@ -174,6 +181,26 @@ describe('Zod architectural dependency boundary', () => {
     assert.ok(agentFiles.length > 20, 'expected @a2ui/agent source files');
     for (const file of agentFiles) {
       assertNoZodImports(file);
+    }
+  });
+
+  it('keeps src/catalog/model/**, decoupled core modules, and @a2ui/agent/src/** free of dynamic zod/zod-to-json-schema imports', () => {
+    const guardedFiles = [
+      ...decoupledFiles.map(rel => join(webCoreRoot, rel)),
+      ...collectTsFiles(join(webCoreRoot, 'src/catalog/model'), true),
+      ...collectTsFiles(join(repoRoot, 'typescript/agents/a2ui_agent/src'), true),
+    ];
+    for (const file of guardedFiles) {
+      for (const spec of extractRuntimeSpecifiers(readFileSync(file, 'utf-8'))) {
+        assert.strictEqual(
+          spec === 'zod' ||
+            spec === 'zod-to-json-schema' ||
+            spec.startsWith('zod/') ||
+            spec.startsWith('zod-to-json-schema/'),
+          false,
+          `Unexpected runtime specifier '${spec}' in ${relative(repoRoot, file)}`,
+        );
+      }
     }
   });
 });
