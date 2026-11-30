@@ -46,6 +46,14 @@ export interface ParsedCatalogSchema extends CatalogDocumentOptions {
 }
 
 /**
+ * Result of collecting evaluated object keys for an instance under Draft 2020-12.
+ */
+interface EvaluatedObjectKeysResult {
+  keys: Set<string>;
+  evaluatesAll: boolean;
+}
+
+/**
  * Protocol version assumed for a catalog schema that does not declare one.
  *
  * Catalog schemas only began carrying `protocolVersion` at v1.0, so a schema
@@ -194,6 +202,10 @@ function applyConditionalSchemaConstraint(
  * Collects the object property keys evaluated by `schema` and its matching
  * applicators (`$ref`, `allOf`, `if`/`then`/`else`, `anyOf`, `oneOf`, `dependentSchemas`)
  * for a specific runtime object instance, per JSON Schema Draft 2020-12.
+ *
+ * Also tracks whether any active applicator branch evaluates all remaining
+ * properties via `additionalProperties: true` / schema object (Section 10.3.2.3)
+ * or `unevaluatedProperties: true` / schema object (Section 11.3).
  */
 function collectEvaluatedObjectKeys(
   schema: Record<string, unknown>,
@@ -201,22 +213,31 @@ function collectEvaluatedObjectKeys(
   rootDoc?: Record<string, unknown>,
   visitedPointers = new Set<string>(),
   defCache = new Map<string, z.ZodTypeAny>(),
-  out = new Set<string>(),
-): Set<string> {
-  if (typeof schema.$ref === 'string' && rootDoc && schema.$ref.startsWith('#/')) {
-    if (!visitedPointers.has(schema.$ref)) {
-      const target = resolveJsonPointer(rootDoc, schema.$ref);
-      if (isPlainObject(target)) {
-        const nextVisited = new Set(visitedPointers);
-        nextVisited.add(schema.$ref);
-        collectEvaluatedObjectKeys(target, val, rootDoc, nextVisited, defCache, out);
+  out: EvaluatedObjectKeysResult = {keys: new Set<string>(), evaluatesAll: false},
+): EvaluatedObjectKeysResult {
+  if (typeof schema.$ref === 'string') {
+    if (rootDoc && schema.$ref.startsWith('#/')) {
+      if (!visitedPointers.has(schema.$ref)) {
+        const target = resolveJsonPointer(rootDoc, schema.$ref);
+        if (isPlainObject(target)) {
+          const nextVisited = new Set(visitedPointers);
+          nextVisited.add(schema.$ref);
+          collectEvaluatedObjectKeys(target, val, rootDoc, nextVisited, defCache, out);
+        }
+      }
+    } else {
+      const protocolMirror = resolveProtocolRef(schema.$ref);
+      if (protocolMirror) {
+        for (const key of getDeclaredSchemaKeys(protocolMirror)) {
+          out.keys.add(key);
+        }
       }
     }
   }
 
   if (isPlainObject(schema.properties)) {
     for (const key of Object.keys(schema.properties)) {
-      out.add(key);
+      out.keys.add(key);
     }
   }
 
@@ -226,13 +247,22 @@ function collectEvaluatedObjectKeys(
         const regex = new RegExp(pattern, 'u');
         for (const key of Object.keys(val)) {
           if (regex.test(key)) {
-            out.add(key);
+            out.keys.add(key);
           }
         }
       } catch {
         // ignore invalid regex
       }
     }
+  }
+
+  if (
+    schema.additionalProperties === true ||
+    isPlainObject(schema.additionalProperties) ||
+    schema.unevaluatedProperties === true ||
+    isPlainObject(schema.unevaluatedProperties)
+  ) {
+    out.evaluatesAll = true;
   }
 
   if (Array.isArray(schema.allOf)) {
@@ -316,7 +346,8 @@ function applyUnevaluatedPropertiesConstraint(
       visitedPointers,
       defCache,
     );
-    const unrecognized = Object.keys(val).filter(k => !evaluated.has(k));
+    if (evaluated.evaluatesAll) return;
+    const unrecognized = Object.keys(val).filter(k => !evaluated.keys.has(k));
     if (unrecognized.length > 0) {
       ctx.addIssue({code: z.ZodIssueCode.unrecognized_keys, keys: unrecognized});
     }
@@ -780,6 +811,28 @@ function convertObjectSchemaToZod(
   if (propSchema.additionalProperties === false) {
     base = base.refine((val: unknown) => isPlainObject(val) && Object.keys(val).length === 0, {
       message: 'Additional properties are not allowed',
+    });
+  } else if (isPlainObject(propSchema.additionalProperties)) {
+    const addlSchema = convertPropertyToZod(
+      propSchema.additionalProperties,
+      rootDoc,
+      new Set(visitedPointers),
+      defCache,
+    );
+    base = base.superRefine((val: unknown, ctx) => {
+      if (!isPlainObject(val)) return;
+      for (const [key, entry] of Object.entries(val)) {
+        const res = addlSchema.safeParse(entry);
+        if (!res.success) {
+          for (const issue of res.error.issues) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: issue.message,
+              path: [key, ...issue.path],
+            });
+          }
+        }
+      }
     });
   }
   return applyDependentRequiredConstraints(applyObjectKeyCountConstraints(base, [propSchema]), [
@@ -1291,20 +1344,21 @@ function applyDependentRequiredConstraints(
 
 /**
  * Closes or opens a converted object schema, honoring the `patternProperties`
- * of the JSON Schema pieces it was built from.
+ * and schema-valued `additionalProperties` of the JSON Schema pieces it was built from.
  *
- * Without `patternProperties` this is `.strict()` or `.passthrough()`. With
- * them, a key the object doesn't declare is checked against the schema of
- * every pattern it matches, and when `forbidExtra` is set, a key that matches
- * no pattern is rejected, as `additionalProperties: false` rejects it.
+ * Without `patternProperties` or schema-valued `additionalProperties` this is
+ * `.strict()` or `.passthrough()`. With them, a key the object doesn't declare
+ * is checked against every matching `patternProperties` schema and, if none
+ * match, against any schema-valued `additionalProperties` (or rejected when
+ * `forbidExtra` is set).
  *
  * @param obj The object schema of the declared properties.
- * @param pieces The JSON Schema pieces whose `patternProperties` apply.
+ * @param pieces The JSON Schema pieces whose `patternProperties` and `additionalProperties` apply.
  * @param forbidExtra Whether keys that are neither declared nor matched are rejected.
  * @param rootDoc Optional root schema document for reference resolution.
  * @param visitedPointers Set of reference pointers currently on the resolution stack.
  * @param defCache Cache mapping reference strings to resolved Zod schemas.
- * @returns The object schema, wrapped in a refinement when patterns apply.
+ * @returns The object schema, wrapped in a refinement when patterns or additionalProperties schemas apply.
  */
 function closeObjectSchema(
   obj: z.AnyZodObject,
@@ -1315,30 +1369,42 @@ function closeObjectSchema(
   defCache = new Map<string, z.ZodTypeAny>(),
 ): z.ZodTypeAny {
   const patterns: Array<{regex: RegExp; schema: z.ZodTypeAny}> = [];
+  const additionalSchemas: z.ZodTypeAny[] = [];
   for (const piece of new Set(pieces)) {
     const raw = piece.patternProperties;
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
-    for (const [pattern, patternSchema] of Object.entries(raw as Record<string, unknown>)) {
-      let regex: RegExp;
-      try {
-        regex = new RegExp(pattern, 'u');
-      } catch {
-        continue;
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      for (const [pattern, patternSchema] of Object.entries(raw as Record<string, unknown>)) {
+        let regex: RegExp;
+        try {
+          regex = new RegExp(pattern, 'u');
+        } catch {
+          continue;
+        }
+        patterns.push({
+          regex,
+          schema: convertPropertyToZod(
+            typeof patternSchema === 'object' && patternSchema !== null
+              ? (patternSchema as Record<string, unknown>)
+              : {},
+            rootDoc,
+            visitedPointers ? new Set(visitedPointers) : new Set<string>(),
+            defCache,
+          ),
+        });
       }
-      patterns.push({
-        regex,
-        schema: convertPropertyToZod(
-          typeof patternSchema === 'object' && patternSchema !== null
-            ? (patternSchema as Record<string, unknown>)
-            : {},
+    }
+    if (isPlainObject(piece.additionalProperties)) {
+      additionalSchemas.push(
+        convertPropertyToZod(
+          piece.additionalProperties,
           rootDoc,
           visitedPointers ? new Set(visitedPointers) : new Set<string>(),
           defCache,
         ),
-      });
+      );
     }
   }
-  if (patterns.length === 0) {
+  if (patterns.length === 0 && additionalSchemas.length === 0) {
     const closed = forbidExtra ? obj.strict() : obj.passthrough();
     return applyDependentRequiredConstraints(
       applyObjectKeyCountConstraints(closed, pieces),
@@ -1365,7 +1431,24 @@ function closeObjectSchema(
           }
         }
       }
-      if (!matched && forbidExtra) unrecognized.push(key);
+      if (!matched) {
+        if (forbidExtra) {
+          unrecognized.push(key);
+        } else {
+          for (const addlSchema of additionalSchemas) {
+            const result = addlSchema.safeParse(entry);
+            if (!result.success) {
+              for (const issue of result.error.issues) {
+                ctx.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  message: issue.message,
+                  path: [key, ...issue.path],
+                });
+              }
+            }
+          }
+        }
+      }
     }
     if (unrecognized.length > 0) {
       ctx.addIssue({code: z.ZodIssueCode.unrecognized_keys, keys: unrecognized});

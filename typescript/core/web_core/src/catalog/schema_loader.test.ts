@@ -1997,5 +1997,108 @@ describe('Catalog.fromJson & schema_loader', () => {
         assert.deepStrictEqual(unionRes.error.issues[0]?.path, ['endpoint', 'timeoutMs']);
       }
     });
+
+    it('evaluates common_types.json mixin keys and open applicator branches under unevaluatedProperties: false', () => {
+      const doc = {
+        $defs: {
+          MixinWithUnevaluatedFalse: {
+            unevaluatedProperties: false,
+            allOf: [
+              {$ref: 'common_types.json#/$defs/Checkable'},
+              {$ref: 'common_types.json#/$defs/ComponentCommon'},
+              {
+                type: 'object',
+                properties: {
+                  label: {type: 'string'},
+                },
+                required: ['label'],
+              },
+            ],
+          },
+          UnionWithOpenBranch: {
+            type: 'object',
+            unevaluatedProperties: false,
+            oneOf: [
+              {
+                properties: {
+                  mode: {const: 'closed'},
+                  fixed: {type: 'string'},
+                },
+                required: ['mode', 'fixed'],
+              },
+              {
+                properties: {
+                  mode: {const: 'open'},
+                },
+                required: ['mode'],
+                additionalProperties: {type: 'number'},
+              },
+              {
+                properties: {
+                  mode: {const: 'unevalOpen'},
+                },
+                required: ['mode'],
+                unevaluatedProperties: true,
+              },
+            ],
+          },
+        },
+      };
+
+      const schema = convertFunctionArgsJsonSchemaToZod(
+        {
+          type: 'object',
+          properties: {
+            mixinObj: {$ref: '#/$defs/MixinWithUnevaluatedFalse'},
+            unionObj: {$ref: '#/$defs/UnionWithOpenBranch'},
+          },
+        },
+        doc,
+      );
+
+      // common_types.json mixin properties (`checks`, `accessibility`) are recognized as evaluated
+      assert.strictEqual(
+        schema.safeParse({
+          mixinObj: {
+            label: 'Username',
+            checks: [{condition: {path: '/valid'}, message: 'Required'}],
+            accessibility: {label: 'Username input'},
+          },
+        }).success,
+        true,
+      );
+      assert.strictEqual(
+        schema.safeParse({
+          mixinObj: {
+            label: 'Username',
+            undeclaredKey: 'rejected',
+          },
+        }).success,
+        false,
+      );
+
+      // Closed branch rejects extra keys under outer unevaluatedProperties: false
+      assert.strictEqual(schema.safeParse({unionObj: {mode: 'closed', fixed: 'ok'}}).success, true);
+      assert.strictEqual(
+        schema.safeParse({unionObj: {mode: 'closed', fixed: 'ok', extra: 1}}).success,
+        false,
+      );
+
+      // Open branch with additionalProperties schema evaluates remaining keys
+      assert.strictEqual(
+        schema.safeParse({unionObj: {mode: 'open', dynamicCount: 42}}).success,
+        true,
+      );
+      assert.strictEqual(
+        schema.safeParse({unionObj: {mode: 'open', dynamicCount: 'not-a-number'}}).success,
+        false,
+      );
+
+      // Open branch with unevaluatedProperties: true evaluates remaining keys
+      assert.strictEqual(
+        schema.safeParse({unionObj: {mode: 'unevalOpen', anything: 'allowed'}}).success,
+        true,
+      );
+    });
   });
 });
