@@ -2328,5 +2328,116 @@ describe('Catalog.fromJson & schema_loader', () => {
         true,
       );
     });
+
+    it('enforces JSON Schema keywords end-to-end via Catalog.fromJson() for components and AgentFunctions', () => {
+      const catalog = Catalog.fromJson({
+        catalogId: 'https://example.com',
+        protocolVersion: '1.0',
+        components: {
+          FilterPanel: {
+            type: 'object',
+            properties: {
+              component: {const: 'FilterPanel'},
+              filters: {
+                type: 'object',
+                properties: {
+                  query: {type: 'string'},
+                  exact: {type: 'boolean'},
+                },
+                minProperties: 1,
+                maxProperties: 2,
+                dependentRequired: {
+                  exact: ['query'],
+                },
+                not: {required: ['forbiddenFlag']},
+              },
+            },
+            required: ['component', 'filters'],
+          },
+        },
+        functions: {
+          searchItems: {
+            type: 'object',
+            properties: {
+              '@call': {const: 'searchItems'},
+              args: {
+                type: 'object',
+                unevaluatedProperties: false,
+                properties: {
+                  mode: {type: 'string'},
+                },
+                if: {
+                  properties: {mode: {const: 'range'}},
+                  required: ['mode'],
+                },
+                then: {
+                  properties: {
+                    min: {type: 'number'},
+                    max: {type: 'number'},
+                  },
+                  required: ['min', 'max'],
+                },
+                else: {
+                  properties: {
+                    term: {type: 'string', minLength: 2},
+                  },
+                  required: ['term'],
+                },
+              },
+            },
+            required: ['@call', 'args'],
+          },
+        },
+      });
+
+      // Component property validation via PayloadValidator + Catalog.fromJson()
+      const validator = new PayloadValidator(catalog, STRICT_VALIDATION);
+      validator.validateComponent({
+        id: 'panel_1',
+        component: 'FilterPanel',
+        filters: {query: 'shoes', exact: true},
+      });
+
+      assert.throws(
+        () =>
+          validator.validateComponent({
+            id: 'panel_empty',
+            component: 'FilterPanel',
+            filters: {},
+          }),
+        A2uiValidationError,
+      );
+
+      assert.throws(
+        () =>
+          validator.validateComponent({
+            id: 'panel_dep',
+            component: 'FilterPanel',
+            filters: {exact: true},
+          }),
+        A2uiValidationError,
+      );
+
+      assert.throws(
+        () =>
+          validator.validateComponent({
+            id: 'panel_not',
+            component: 'FilterPanel',
+            filters: {query: 'shoes', forbiddenFlag: true},
+          }),
+        A2uiValidationError,
+      );
+
+      // AgentFunction argument validation via Catalog.fromJson()
+      const searchFn = catalog.functions.get('searchItems');
+      assert.ok(searchFn);
+      assert.strictEqual(searchFn.schema.safeParse({mode: 'range', min: 1, max: 10}).success, true);
+      assert.strictEqual(searchFn.schema.safeParse({mode: 'range', min: 1}).success, false);
+      assert.strictEqual(searchFn.schema.safeParse({mode: 'keyword', term: 'boots'}).success, true);
+      assert.strictEqual(
+        searchFn.schema.safeParse({mode: 'keyword', term: 'boots', min: 1}).success,
+        false,
+      );
+    });
   });
 });
