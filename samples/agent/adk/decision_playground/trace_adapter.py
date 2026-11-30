@@ -30,7 +30,7 @@ from recording_backend import RecordedBatchCall, flatten_recorded_calls
 
 
 def _wire_format_for_backend(backend_kind: str) -> str:
-    """Maps a `DecisionBackend.backend_kind` to `DecisionInputStage.wireFormat`."""
+    """Maps a playground adapter kind to `DecisionInputStage.wireFormat`."""
     mapping = {
         "gemini": "gemini_decisions",
         "systemone": "systemone",

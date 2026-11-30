@@ -26,7 +26,8 @@ dependencies = [
     "python-dotenv>=1.1.0",
     "a2ui-a2a",
     "a2ui-adk",
-    "a2ui-agent-sdk[decision]",
+    "a2ui-agent-sdk",
+    "httpx>=0.27.0",
     "uvicorn>=0.40.0",
 ]
 

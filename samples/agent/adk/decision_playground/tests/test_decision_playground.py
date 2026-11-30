@@ -437,7 +437,7 @@ async def test_recording_decision_backend_captures_batch_and_answers() -> None:
             ),
         ),
     )
-    answers = await recorder.answer(batch)
+    answers = await recorder(batch)
     assert len(answers) == 1
     assert isinstance(answers[0], DecisionAnswer)
     assert len(recorder.calls) == 1
@@ -536,7 +536,7 @@ async def test_mock_backend_single_candidate_choice_sums_to_one() -> None:
             ),
         ),
     )
-    answers = await backend.answer(batch)
+    answers = await backend(batch)
     assert answers[0].distribution.probabilities == {"sole_option": 1.0}
 
 
@@ -560,3 +560,108 @@ async def test_gated_mode_pasted_json_uses_neutral_intent() -> None:
     context_json = res.trace["candidates"][0]["decisionInput"]["contextJson"]
     assert "Intent: Render payload" in context_json
     assert "requiring detailed metrics and rollback" not in context_json
+
+
+@pytest.mark.asyncio
+async def test_moved_http_adapters_callable_conversation_sanitization_and_step0() -> (
+    None
+):
+    import httpx
+    from a2ui.inference_formats.experimental.decision import (
+        Calibration,
+        ConversationTurn,
+        DecisionModelError,
+        MediaInputPart,
+    )
+    from adapters import (
+        DecisionWireFormat,
+        GeminiDecisionAdapter,
+        JevDecisionAdapter,
+        StepZeroLogprobAdapter,
+        create_playground_model,
+    )
+
+    seen_bodies: list[dict[str, Any]] = []
+
+    def gemini_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        seen_bodies.append(body)
+        if body.get("input") == "trigger-error":
+            return httpx.Response(
+                502,
+                json={
+                    "error": {
+                        "message": (
+                            "upstream failed at"
+                            " https://example.invalid/v1beta/decisions?key=TOP_SECRET"
+                        )
+                    }
+                },
+            )
+        return httpx.Response(200, json={"answers": {"q_0": {"noul": 0.9}}})
+
+    q = DecisionQuestion(id="gate", kind=QuestionKind.BOOLEAN, prompt="Needs UI?")
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(gemini_handler)
+    ) as client:
+        gemini = GeminiDecisionAdapter(
+            "https://generativelanguage.googleapis.com/v1beta/decisions",
+            auth="test-key",
+            client=client,
+        )
+        answers = await gemini(
+            DecisionBatch(
+                instructions="Prefer cards.",
+                conversation=(ConversationTurn(role="user", content="Show weather"),),
+                state="current turn",
+                questions=(q,),
+            )
+        )
+        assert len(answers) == 1
+        assert "Instructions: Prefer cards." in seen_bodies[-1]["input"]
+        assert "user: Show weather" in seen_bodies[-1]["input"]
+
+        with pytest.raises(DecisionModelError) as exc_info:
+            await gemini(DecisionBatch(state="trigger-error", questions=(q,)))
+        assert "TOP_SECRET" not in str(exc_info.value)
+
+    # Query-string routing & auth callable exception wrapping on JevDecisionAdapter.
+    jev_routed = create_playground_model(
+        "jev",
+        endpoint_url="https://example.invalid/v1/systemone?alt=json",
+        auth="k",
+    )
+    assert isinstance(jev_routed, JevDecisionAdapter)
+    assert jev_routed._wire_format == DecisionWireFormat.SYSTEMONE.value
+
+    def bad_auth() -> str:
+        raise RuntimeError("vault unavailable")
+
+    jev_bad_auth = JevDecisionAdapter(
+        "https://example.invalid/v1/systemone", auth=bad_auth
+    )
+    with pytest.raises(DecisionModelError, match="vault unavailable"):
+        await jev_bad_auth(DecisionBatch(state="hi", questions=(q,)))
+
+    img = MediaInputPart(
+        modality="image", mime_type="image/png", uri="https://example.com/a.png"
+    )
+    with pytest.raises(DecisionModelError, match="MediaInputPart"):
+        await jev_routed(DecisionBatch(input_parts=(img,), questions=(q,)))
+
+    # StepZeroLogprobAdapter: empty match raises DecisionModelError, margin scales by 1/T.
+    def step0_empty(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"choices": [{"logprobs": {"top_logprobs": [{"The": -0.1}]}}]},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(step0_empty)) as client:
+        step0 = StepZeroLogprobAdapter(
+            "http://localhost:8000/v1/completions",
+            model="test-step0",
+            calibration=Calibration(temperature=2.0),
+            client=client,
+        )
+        with pytest.raises(DecisionModelError, match="no candidate logprobs"):
+            await step0(DecisionBatch(state="hi", questions=(q,)))

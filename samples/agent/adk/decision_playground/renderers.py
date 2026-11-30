@@ -31,13 +31,10 @@ from a2ui.inference_formats import (
     to_message_dicts,
 )
 from a2ui.inference_formats.experimental.decision import (
-    DEFAULT_GEMINI_DECISION_MODEL,
-    DEFAULT_TYPESAFE_MODEL,
     ActionSpec,
-    DecisionBackend,
-    DecisionBackendError,
+    DecisionModel,
+    DecisionModelError,
     PointerSummary,
-    create_decision_backend,
     is_secret_pointer,
 )
 from a2ui.inference_formats.experimental.decision_binder import ToolPointerBinder
@@ -62,6 +59,11 @@ from a2ui.rpc import RendererToAgentMessageProcessor
 from a2ui.rpc.experimental.decision import (
     SessionRateLimiter,
     build_predicate_agent_functions,
+)
+from adapters import (
+    DEFAULT_GEMINI_DECISION_MODEL,
+    DEFAULT_TYPESAFE_MODEL,
+    create_playground_model,
 )
 from modes import LlmCaller, RenderMode, RenderOutcome
 from recording_backend import (
@@ -113,7 +115,7 @@ def _env_matches_backend(*names: str) -> bool:
     return current in names
 
 
-def _build_gemini_backend() -> DecisionBackend:
+def _build_gemini_backend() -> DecisionModel:
     """Builds the Gemini Decisions backend without leaking other backend env vars."""
     use_generic = _env_matches_backend("gemini")
     generic_auth = (
@@ -136,7 +138,7 @@ def _build_gemini_backend() -> DecisionBackend:
         or (os.environ.get("A2UI_DECISION_MODEL") if use_generic else None)
         or DEFAULT_GEMINI_DECISION_MODEL
     )
-    return create_decision_backend(
+    return create_playground_model(
         "gemini",
         endpoint_url=url or _GEMINI_DECISIONS_URL,
         model=model,
@@ -144,7 +146,7 @@ def _build_gemini_backend() -> DecisionBackend:
     )
 
 
-def _build_jev_backend() -> DecisionBackend:
+def _build_jev_backend() -> DecisionModel:
     """Builds the Jev / SystemOne backend without inheriting Gemini env vars."""
     use_generic = _env_matches_backend("jev", "systemone")
     generic_auth = (
@@ -172,7 +174,7 @@ def _build_jev_backend() -> DecisionBackend:
         or (os.environ.get("A2UI_DECISION_MODEL") if use_generic else None)
         or default_model
     )
-    return create_decision_backend(
+    return create_playground_model(
         "systemone",
         endpoint_url=url or default_url,
         model=model,
@@ -180,7 +182,7 @@ def _build_jev_backend() -> DecisionBackend:
     )
 
 
-def _build_step0_backend() -> DecisionBackend:
+def _build_step0_backend() -> DecisionModel:
     """Builds the Step-Zero logprob backend using its own URL/model env vars."""
     use_generic = _env_matches_backend("step0")
     url = os.environ.get("STEP0_URL") or (
@@ -197,7 +199,7 @@ def _build_step0_backend() -> DecisionBackend:
     auth = os.environ.get("STEP0_API_KEY") or (
         os.environ.get("A2UI_DECISION_AUTH") if use_generic else None
     )
-    return create_decision_backend(
+    return create_playground_model(
         "step0",
         endpoint_url=url,
         model=model,
@@ -205,7 +207,7 @@ def _build_step0_backend() -> DecisionBackend:
     )
 
 
-def _create_playground_backend(kind: str) -> DecisionBackend:
+def _create_playground_backend(kind: str) -> DecisionModel:
     """Creates a backend for `kind` without cross-backend env var leakage."""
     normalized = kind.strip().lower()
     if normalized == "mock":
@@ -246,18 +248,18 @@ def _classify_rpc_reply(
 
 
 class PlaygroundRenderers:
-    """Owns the active `DecisionBackend`, rate limiter, and per-mode runners."""
+    """Owns the active `DecisionModel`, rate limiter, and per-mode runners."""
 
     def __init__(
         self,
         *,
-        backend: DecisionBackend | None = None,
+        backend: DecisionModel | None = None,
         backend_kind: str = "mock",
         llm: LlmCaller | None = None,
         rate_limiter: SessionRateLimiter | None = None,
     ) -> None:
         self._catalog = BasicCatalog("v1.0")
-        self._backend: DecisionBackend = (
+        self._backend: DecisionModel = (
             backend if backend is not None else _create_playground_backend(backend_kind)
         )
         self._llm = llm
@@ -269,11 +271,11 @@ class PlaygroundRenderers:
 
     @property
     def backend_kind(self) -> str:
-        return self._backend.backend_kind
+        return str(getattr(self._backend, "backend_kind", "custom"))
 
     @property
     def model_id(self) -> str:
-        return self._backend.model_id
+        return str(getattr(self._backend, "model_id", "custom"))
 
     @property
     def endpoint_url(self) -> str | None:
@@ -284,10 +286,14 @@ class PlaygroundRenderers:
         new_backend = _create_playground_backend(kind)
         old_backend = self._backend
         self._backend = new_backend
-        await old_backend.aclose()
+        close_fn = getattr(old_backend, "aclose", None)
+        if callable(close_fn):
+            await close_fn()
 
     async def aclose(self) -> None:
-        await self._backend.aclose()
+        close_fn = getattr(self._backend, "aclose", None)
+        if callable(close_fn):
+            await close_fn()
 
     def _recorder(self) -> RecordingDecisionBackend:
         return RecordingDecisionBackend(self._backend)
@@ -309,7 +315,7 @@ class PlaygroundRenderers:
             decision = await router.route(
                 prompt, [self._catalog], latency_budget_ms=budget_ms
             )
-        except DecisionBackendError as exc:
+        except DecisionModelError as exc:
             elapsed = (time.perf_counter() - start) * 1000.0
             msg = f"Decision backend error: {exc}"
             return (
@@ -443,7 +449,7 @@ class PlaygroundRenderers:
                 actions=actions,
                 surface_id=surface_id,
             )
-        except DecisionBackendError as exc:
+        except DecisionModelError as exc:
             elapsed = (time.perf_counter() - start) * 1000.0
             msg = f"Decision backend error: {exc}"
             return (
@@ -523,7 +529,7 @@ class PlaygroundRenderers:
                     payload,
                     surface_id=surface_id,
                 )
-        except DecisionBackendError as exc:
+        except DecisionModelError as exc:
             elapsed = (time.perf_counter() - start) * 1000.0
             msg = f"Decision backend error: {exc}"
             return (
@@ -636,7 +642,7 @@ class PlaygroundRenderers:
         )
         try:
             result = await upgrader.upgrade(prose, surface_id=surface_id)
-        except (DecisionBackendError, FieldExtractionError) as exc:
+        except (DecisionModelError, FieldExtractionError) as exc:
             elapsed = (time.perf_counter() - start) * 1000.0
             msg = f"Prose upgrade error: {exc}"
             return (

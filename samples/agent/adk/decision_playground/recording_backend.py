@@ -23,13 +23,11 @@ import time
 from typing import Any
 
 from a2ui.inference_formats.experimental.decision import (
-    BackendCapabilities,
     DecisionAnswer,
-    DecisionBackend,
     DecisionBatch,
     DecisionDistribution,
+    DecisionModel,
     DecisionQuestion,
-    DeterministicMockBackend,
     QuestionKind,
     answer_from_distribution,
 )
@@ -40,7 +38,7 @@ _VAGUE_COMPLAINT_CUES = ("broken", "bad", "sucks", "doesn't work", "fix it")
 
 @dataclass(frozen=True)
 class RecordedBatchCall:
-    """One captured `DecisionBackend.answer(...)` exchange."""
+    """One captured `DecisionModel` call exchange."""
 
     batch: DecisionBatch
     answers: tuple[DecisionAnswer, ...]
@@ -48,36 +46,30 @@ class RecordedBatchCall:
 
 
 class RecordingDecisionBackend:
-    """Proxy implementing `DecisionBackend` that captures batches and answers."""
+    """Callable `DecisionModel` proxy that captures batches and answers."""
 
-    def __init__(self, inner: DecisionBackend) -> None:
+    def __init__(self, inner: DecisionModel) -> None:
         self._inner = inner
         self.calls: list[RecordedBatchCall] = []
 
     @property
     def backend_kind(self) -> str:
-        return self._inner.backend_kind
+        return str(getattr(self._inner, "backend_kind", "custom"))
 
     @property
     def model_id(self) -> str:
-        return self._inner.model_id
-
-    @property
-    def capabilities(self) -> BackendCapabilities:
-        return self._inner.capabilities
+        return str(getattr(self._inner, "model_id", "custom"))
 
     @property
     def endpoint_url(self) -> str | None:
         return getattr(self._inner, "endpoint_url", None)
 
-    async def answer(
+    async def __call__(
         self,
         batch: DecisionBatch,
-        *,
-        timeout_seconds: float | None = None,
     ) -> tuple[DecisionAnswer, ...]:
         start = time.perf_counter()
-        answers = await self._inner.answer(batch, timeout_seconds=timeout_seconds)
+        answers = tuple(await self._inner(batch))
         elapsed_ms = (time.perf_counter() - start) * 1000.0
         server_ms = getattr(self._inner, "last_call_latency_ms", None)
         latency_ms = (
@@ -89,12 +81,11 @@ class RecordingDecisionBackend:
         return answers
 
     async def aclose(self) -> None:
-        await self._inner.aclose()
+        close_fn = getattr(self._inner, "aclose", None)
+        if callable(close_fn):
+            await close_fn()
 
-    async def aclose_current_loop(self) -> None:
-        await self._inner.aclose_current_loop()
-
-    async def __aenter__(self) -> DecisionBackend:
+    async def __aenter__(self) -> RecordingDecisionBackend:
         return self
 
     async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
@@ -126,7 +117,9 @@ def _score_boolean_offline(state_low: str, question: DecisionQuestion) -> float:
     if question.id.startswith("gate:"):
         target = question.id.rsplit(":", 1)[-1].lower()
         if "rollback" in target:
-            return 0.90 if ("degraded" in state_low or "critical" in state_low) else 0.12
+            return (
+                0.90 if ("degraded" in state_low or "critical" in state_low) else 0.12
+            )
         if "postmortem" in target:
             return 0.88 if "postmortem #" in state_low else 0.14
         if "delay" in target or "refund" in target:
@@ -196,10 +189,7 @@ def _score_choice_offline(
 
 
 class PlaygroundMockBackend:
-    """Offline `DecisionBackend` wrapper with realistic pass/fail heuristics."""
-
-    def __init__(self) -> None:
-        self._inner = DeterministicMockBackend(model_id="playground-mock")
+    """Offline callable `DecisionModel` with realistic pass/fail heuristics."""
 
     @property
     def backend_kind(self) -> str:
@@ -209,17 +199,10 @@ class PlaygroundMockBackend:
     def model_id(self) -> str:
         return "playground-mock"
 
-    @property
-    def capabilities(self) -> BackendCapabilities:
-        return self._inner.capabilities
-
-    async def answer(
+    async def __call__(
         self,
         batch: DecisionBatch,
-        *,
-        timeout_seconds: float | None = None,
     ) -> tuple[DecisionAnswer, ...]:
-        del timeout_seconds
         state_low = (batch.state or "").lower()
         results: list[DecisionAnswer] = []
         for question in batch.questions:
@@ -237,12 +220,9 @@ class PlaygroundMockBackend:
         return tuple(results)
 
     async def aclose(self) -> None:
-        await self._inner.aclose()
+        pass
 
-    async def aclose_current_loop(self) -> None:
-        await self._inner.aclose_current_loop()
-
-    async def __aenter__(self) -> DecisionBackend:
+    async def __aenter__(self) -> PlaygroundMockBackend:
         return self
 
     async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:

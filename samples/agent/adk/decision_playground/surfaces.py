@@ -335,7 +335,12 @@ def IncidentAlertCard(
         Text(text=summary),
         Row(
             children=[
-                Column(children=[Text(text="Service", variant="caption"), Text(text=service)]),
+                Column(
+                    children=[
+                        Text(text="Service", variant="caption"),
+                        Text(text=service),
+                    ]
+                ),
                 Column(
                     children=[
                         Text(text="Affected Hosts", variant="caption"),
@@ -451,7 +456,9 @@ GATED_TEMPLATES: tuple[GatedTemplateSpec, ...] = (
             {
                 "id": "rollback_title",
                 "component": "Text",
-                "text": "Active degradation detected. Roll back to the previous release.",
+                "text": (
+                    "Active degradation detected. Roll back to the previous release."
+                ),
             },
             {
                 "id": "rollback_btn",
@@ -512,7 +519,12 @@ GATED_TEMPLATES: tuple[GatedTemplateSpec, ...] = (
                 "justify": "spaceBetween",
                 "children": ["detail_cpu_lbl", "detail_cpu_val"],
             },
-            {"id": "detail_cpu_lbl", "component": "Text", "text": "CPU Utilization", "variant": "caption"},
+            {
+                "id": "detail_cpu_lbl",
+                "component": "Text",
+                "text": "CPU Utilization",
+                "variant": "caption",
+            },
             {"id": "detail_cpu_val", "component": "Text", "text": {"@path": "/cpu"}},
             {
                 "id": "detail_err_row",
@@ -520,16 +532,34 @@ GATED_TEMPLATES: tuple[GatedTemplateSpec, ...] = (
                 "justify": "spaceBetween",
                 "children": ["detail_err_lbl", "detail_err_val"],
             },
-            {"id": "detail_err_lbl", "component": "Text", "text": "5xx Error Rate", "variant": "caption"},
-            {"id": "detail_err_val", "component": "Text", "text": {"@path": "/errorRate"}},
+            {
+                "id": "detail_err_lbl",
+                "component": "Text",
+                "text": "5xx Error Rate",
+                "variant": "caption",
+            },
+            {
+                "id": "detail_err_val",
+                "component": "Text",
+                "text": {"@path": "/errorRate"},
+            },
             {
                 "id": "detail_region_row",
                 "component": "Row",
                 "justify": "spaceBetween",
                 "children": ["detail_region_lbl", "detail_region_val"],
             },
-            {"id": "detail_region_lbl", "component": "Text", "text": "Region", "variant": "caption"},
-            {"id": "detail_region_val", "component": "Text", "text": {"@path": "/region"}},
+            {
+                "id": "detail_region_lbl",
+                "component": "Text",
+                "text": "Region",
+                "variant": "caption",
+            },
+            {
+                "id": "detail_region_val",
+                "component": "Text",
+                "text": {"@path": "/region"},
+            },
             {
                 "id": "postmortem_card",
                 "component": "Card",
@@ -583,7 +613,12 @@ GATED_TEMPLATES: tuple[GatedTemplateSpec, ...] = (
                 "children": ["order_title", "order_id_text"],
             },
             {"id": "order_title", "component": "Text", "text": "### Order Fulfillment"},
-            {"id": "order_id_text", "component": "Text", "text": {"@path": "/orderId"}, "variant": "caption"},
+            {
+                "id": "order_id_text",
+                "component": "Text",
+                "text": {"@path": "/orderId"},
+                "variant": "caption",
+            },
             {"id": "order_div", "component": "Divider"},
             {
                 "id": "delay_warning",
@@ -601,7 +636,11 @@ GATED_TEMPLATES: tuple[GatedTemplateSpec, ...] = (
                     }
                 },
             },
-            {"id": "delay_text", "component": "Text", "text": {"@path": "/delayReason"}},
+            {
+                "id": "delay_text",
+                "component": "Text",
+                "text": {"@path": "/delayReason"},
+            },
             {
                 "id": "delivery_in_transit",
                 "component": "Row",
@@ -612,13 +651,22 @@ GATED_TEMPLATES: tuple[GatedTemplateSpec, ...] = (
                         VARIANT_EXTENSION_KEY: {
                             "group": "delivery_view",
                             "name": "in_transit",
-                            "description": "ETA view when the package has not arrived yet.",
-                            "prompt": "Is this order still in transit or already delivered?",
+                            "description": (
+                                "ETA view when the package has not arrived yet."
+                            ),
+                            "prompt": (
+                                "Is this order still in transit or already delivered?"
+                            ),
                         }
                     }
                 },
             },
-            {"id": "transit_lbl", "component": "Text", "text": "Estimated Arrival", "variant": "caption"},
+            {
+                "id": "transit_lbl",
+                "component": "Text",
+                "text": "Estimated Arrival",
+                "variant": "caption",
+            },
             {"id": "transit_eta", "component": "Text", "text": {"@path": "/eta"}},
             {
                 "id": "delivery_delivered",
@@ -635,8 +683,17 @@ GATED_TEMPLATES: tuple[GatedTemplateSpec, ...] = (
                     }
                 },
             },
-            {"id": "delivered_lbl", "component": "Text", "text": "Delivered", "variant": "caption"},
-            {"id": "delivered_at", "component": "Text", "text": {"@path": "/deliveredAt"}},
+            {
+                "id": "delivered_lbl",
+                "component": "Text",
+                "text": "Delivered",
+                "variant": "caption",
+            },
+            {
+                "id": "delivered_at",
+                "component": "Text",
+                "text": {"@path": "/deliveredAt"},
+            },
             {
                 "id": "refund_action_row",
                 "component": "Row",
@@ -690,7 +747,9 @@ GATED_PRESETS: tuple[GatedPresetSpec, ...] = (
             "cpu": "22%",
             "errorRate": "0.01%",
             "region": "us-west-2",
-            "postmortemNote": "Postmortem #412 published: connection pool limit raised.",
+            "postmortemNote": (
+                "Postmortem #412 published: connection pool limit raised."
+            ),
         },
     ),
     GatedPresetSpec(
@@ -730,9 +789,15 @@ PROSE_TEMPLATES: tuple[ProseTemplateSpec, ...] = (
         description="Order fulfillment status, carrier, and delivery estimate",
         surface=_EXPRESS_BY_ID["order_details"],
         fields=(
-            TypedFieldSpec("/orderId", FieldType.TEXT, "Order identifier (e.g. ORD-8492)"),
-            TypedFieldSpec("/status", FieldType.TEXT, "Current shipping or delivery status"),
-            TypedFieldSpec("/carrier", FieldType.TEXT, "Shipping carrier name", required=False),
+            TypedFieldSpec(
+                "/orderId", FieldType.TEXT, "Order identifier (e.g. ORD-8492)"
+            ),
+            TypedFieldSpec(
+                "/status", FieldType.TEXT, "Current shipping or delivery status"
+            ),
+            TypedFieldSpec(
+                "/carrier", FieldType.TEXT, "Shipping carrier name", required=False
+            ),
             TypedFieldSpec(
                 "/estimatedDelivery",
                 FieldType.TEXT,
@@ -749,13 +814,17 @@ PROSE_TEMPLATES: tuple[ProseTemplateSpec, ...] = (
     ),
     ProseTemplateSpec(
         id="host_health",
-        description="Production host health metrics with hostname, CPU, status, and uptime",
+        description=(
+            "Production host health metrics with hostname, CPU, status, and uptime"
+        ),
         surface=_EXPRESS_BY_ID["host_health"],
         fields=(
             TypedFieldSpec("/host", FieldType.TEXT, "Server hostname"),
             TypedFieldSpec("/cpu", FieldType.TEXT, "CPU utilization percentage"),
             TypedFieldSpec("/status", FieldType.TEXT, "Operational health status"),
-            TypedFieldSpec("/cpuDelta", FieldType.TEXT, "CPU delta change", required=False),
+            TypedFieldSpec(
+                "/cpuDelta", FieldType.TEXT, "CPU delta change", required=False
+            ),
             TypedFieldSpec(
                 "/uptimeHours", FieldType.NUMBER, "Uptime in hours", required=False
             ),
@@ -763,14 +832,22 @@ PROSE_TEMPLATES: tuple[ProseTemplateSpec, ...] = (
     ),
     ProseTemplateSpec(
         id="ski_resort",
-        description="Mountain ski resort snow report with elevation, snow depth, and open runs",
+        description=(
+            "Mountain ski resort snow report with elevation, snow depth, and open runs"
+        ),
         surface=_EXPRESS_BY_ID["ski_resort"],
         fields=(
             TypedFieldSpec("/name", FieldType.TEXT, "Ski resort name"),
             TypedFieldSpec("/elevation", FieldType.TEXT, "Summit or base elevation"),
-            TypedFieldSpec("/openRuns", FieldType.TEXT, "Count of open runs", required=False),
-            TypedFieldSpec("/snowDepth", FieldType.TEXT, "Snow depth measurement", required=False),
-            TypedFieldSpec("/status", FieldType.TEXT, "Operating status", required=False),
+            TypedFieldSpec(
+                "/openRuns", FieldType.TEXT, "Count of open runs", required=False
+            ),
+            TypedFieldSpec(
+                "/snowDepth", FieldType.TEXT, "Snow depth measurement", required=False
+            ),
+            TypedFieldSpec(
+                "/status", FieldType.TEXT, "Operating status", required=False
+            ),
         ),
     ),
 )

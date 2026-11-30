@@ -26,6 +26,7 @@ import pytest
 _TESTS_DIR = Path(__file__).resolve().parent
 _SAMPLE_DIR = _TESTS_DIR.parent
 _SAMPLE_MODULES = (
+    "adapters",
     "agent",
     "agent_executor",
     "commands",
