@@ -1562,16 +1562,18 @@ describe('Catalog.fromJson & schema_loader', () => {
 
     it('does not treat typeless allOf subschemas as shorthand parameter maps', () => {
       const schema = convertFunctionArgsJsonSchemaToZod({
+        unevaluatedProperties: false,
         allOf: [
           {
             type: 'object',
             properties: {
               a: {type: 'string'},
               b: {type: 'string'},
+              c: {type: 'string'},
             },
           },
           {
-            dependentRequired: {a: ['b']},
+            dependentRequired: {c: ['b']},
           },
           {
             if: {properties: {a: {const: 'req'}}, required: ['a']},
@@ -1580,14 +1582,14 @@ describe('Catalog.fromJson & schema_loader', () => {
           {
             required: ['a'],
           },
-          {
-            additionalProperties: false,
-          },
         ],
       });
 
-      assert.strictEqual(schema.safeParse({a: 'ok', b: 'present'}).success, true);
-      assert.strictEqual(schema.safeParse({a: 'ok'}).success, false);
+      assert.strictEqual(schema.safeParse({}).success, false);
+      assert.strictEqual(schema.safeParse({a: 'ok'}).success, true);
+      assert.strictEqual(schema.safeParse({a: 'ok', c: 'trigger'}).success, false);
+      assert.strictEqual(schema.safeParse({a: 'req'}).success, false);
+      assert.strictEqual(schema.safeParse({a: 'req', b: 'present'}).success, true);
       assert.strictEqual(schema.safeParse({a: 'ok', b: 'present', extra: 1}).success, false);
     });
 
@@ -1802,6 +1804,7 @@ describe('Catalog.fromJson & schema_loader', () => {
                 },
                 then: {
                   properties: {
+                    shared: {minLength: 10},
                     branchOnly: {type: 'string'},
                   },
                 },
@@ -1852,10 +1855,17 @@ describe('Catalog.fromJson & schema_loader', () => {
       );
 
       // Draft 2020-12 Section 10.3.2.3: additionalProperties: false only sees same-object
-      // `properties` and `patternProperties`, NOT properties inside `allOf`/`then`
+      // `properties` and `patternProperties`, NOT properties inside `allOf`/`then`, while
+      // the `allOf` conditional still constrains local properties (`shared` minLength: 10).
       assert.strictEqual(schema.safeParse({strictAllOf: {shared: 'ok'}}).success, true);
+      assert.strictEqual(schema.safeParse({strictAllOf: {shared: 'trigger'}}).success, false);
       assert.strictEqual(
-        schema.safeParse({strictAllOf: {shared: 'trigger', branchOnly: 'rejected'}}).success,
+        schema.safeParse({strictAllOf: {shared: 'trigger-long-enough'}}).success,
+        true,
+      );
+      assert.strictEqual(
+        schema.safeParse({strictAllOf: {shared: 'trigger-long-enough', branchOnly: 'rejected'}})
+          .success,
         false,
       );
 
@@ -1882,6 +1892,22 @@ describe('Catalog.fromJson & schema_loader', () => {
         schema.safeParse({strictUnion: {id: '123', siblingOnly: 'rejected'}}).success,
         false,
       );
+
+      // Per-branch additionalProperties: false in function args must not accept keys from sibling allOf branches
+      const scopedAllOfFuncSchema = convertFunctionArgsJsonSchemaToZod({
+        allOf: [
+          {
+            type: 'object',
+            properties: {a: {type: 'string'}},
+            additionalProperties: false,
+          },
+          {
+            type: 'object',
+            properties: {b: {type: 'string'}},
+          },
+        ],
+      });
+      assert.strictEqual(scopedAllOfFuncSchema.safeParse({a: 'x', b: 'y'}).success, false);
     });
 
     it('preserves nested issue.path on conditional and union validation failures', () => {

@@ -563,9 +563,65 @@ function convertUnionToZod(
 }
 
 /**
+ * Checks whether an `allOf` schema and all of its branches can safely be
+ * flattened into a single `z.object(...)` without dropping constraints or
+ * hoisting `additionalProperties: false` across sibling branches.
+ */
+function canFastPathMergeAllOf(
+  propSchema: Record<string, unknown>,
+  branches: ReadonlyArray<Record<string, unknown>>,
+  rootDoc: Record<string, unknown>,
+  visitedPointers: Set<string>,
+): boolean {
+  if (isPlainObject(propSchema.properties) || isPlainObject(propSchema.patternProperties)) {
+    return false;
+  }
+
+  const hasDisqualifyingBranchKeyword = (
+    node: Record<string, unknown>,
+    visited: Set<string>,
+  ): boolean => {
+    if (
+      node.not !== undefined ||
+      Array.isArray(node.oneOf) ||
+      Array.isArray(node.anyOf) ||
+      node.additionalProperties === false
+    ) {
+      return true;
+    }
+
+    if (typeof node.$ref === 'string' && node.$ref.startsWith('#/')) {
+      if (!visited.has(node.$ref)) {
+        const target = resolveJsonPointer(rootDoc, node.$ref);
+        if (isPlainObject(target)) {
+          const nextVisited = new Set(visited);
+          nextVisited.add(node.$ref);
+          if (hasDisqualifyingBranchKeyword(target, nextVisited)) {
+            return true;
+          }
+        }
+      }
+    }
+
+    if (Array.isArray(node.allOf)) {
+      for (const sub of node.allOf) {
+        if (isPlainObject(sub) && hasDisqualifyingBranchKeyword(sub, visited)) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  };
+
+  return !branches.some(branch => hasDisqualifyingBranchKeyword(branch, visitedPointers));
+}
+
+/**
  * Converts an `allOf`-composed JSON Schema property or leaf `$defs` entry into a Zod schema.
  *
- * When all branches contribute object property definitions (inline or via `#/$defs/...`),
+ * When all branches contribute object property definitions (inline or via `#/$defs/...`)
+ * without top-level `properties` or branch-level `not`/`oneOf`/`anyOf`/`additionalProperties: false`,
  * merges their properties and required sets into a single `z.object(...)` respecting
  * `additionalProperties` / `unevaluatedProperties`. Otherwise, intersects the converted
  * branch schemas with `.and(...)`.
@@ -582,7 +638,7 @@ function convertAllOfPropertyToZod(
   );
   if (branches.length === 0) return undefined;
 
-  if (rootDoc) {
+  if (rootDoc && canFastPathMergeAllOf(propSchema, branches, rootDoc, visitedPointers)) {
     const subSchemas = collectComponentSubSchemas(
       propSchema,
       rootDoc,
@@ -620,9 +676,7 @@ function convertAllOfPropertyToZod(
         Object.assign(shape, propShape);
       }
       const baseObj = z.object(shape);
-      const forbidExtra =
-        propSchema.additionalProperties === false ||
-        subSchemas.some(s => s.kind === 'json' && s.schema.additionalProperties === false);
+      const forbidExtra = propSchema.additionalProperties === false;
       let obj = closeObjectSchema(
         baseObj,
         [
@@ -674,7 +728,8 @@ function convertAllOfPropertyToZod(
  *
  * Builds a structured `z.object(...)` closed via `closeObjectSchema` whenever
  * `properties` or `patternProperties` is declared, or falls back to
- * `z.record(z.unknown())` constrained by `minProperties`/`maxProperties` otherwise.
+ * `z.record(z.unknown())` constrained by `required`, `additionalProperties`,
+ * `minProperties`, and `maxProperties` otherwise.
  */
 function convertObjectSchemaToZod(
   propSchema: Record<string, unknown>,
@@ -711,6 +766,17 @@ function convertObjectSchemaToZod(
   }
 
   let base: z.ZodTypeAny = z.record(z.unknown());
+  const requiredKeys = Array.isArray(propSchema.required)
+    ? propSchema.required.filter((r): r is string => typeof r === 'string')
+    : [];
+  if (requiredKeys.length > 0) {
+    base = base.refine(
+      (val: unknown) =>
+        isPlainObject(val) &&
+        requiredKeys.every(key => Object.prototype.hasOwnProperty.call(val, key)),
+      {message: `Object is missing required properties: ${requiredKeys.join(', ')}`},
+    );
+  }
   if (propSchema.additionalProperties === false) {
     base = base.refine((val: unknown) => isPlainObject(val) && Object.keys(val).length === 0, {
       message: 'Additional properties are not allowed',
@@ -1722,6 +1788,9 @@ export function convertFunctionArgsJsonSchemaToZod(
     defCache,
   );
   for (const s of allSchemas) {
+    if (s.additionalProperties === false) {
+      closed = applyLocalObjectConstraints(closed, s, rootDoc, new Set<string>(), defCache);
+    }
     closed = applyConditionalSchemaConstraint(closed, s, rootDoc, undefined, defCache);
     closed = applyUnevaluatedPropertiesConstraint(closed, s, rootDoc, undefined, defCache);
     const groups = extractRequiredDisjunction(s.anyOf);
