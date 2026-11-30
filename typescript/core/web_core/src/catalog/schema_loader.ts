@@ -1781,14 +1781,31 @@ export function convertFunctionArgsJsonSchemaToZod(
       isExplicitlyOpen(rawSchema));
   let closed: z.ZodTypeAny = closeObjectSchema(
     obj,
-    allSchemas,
+    [rawSchema],
     !allowExtra,
     rootDoc,
     undefined,
     defCache,
   );
+  closed = applyDependentRequiredConstraints(
+    applyObjectKeyCountConstraints(closed, allSchemas),
+    allSchemas,
+  );
+  if (
+    rawSchema.additionalProperties === false &&
+    (Array.isArray(rawSchema.allOf) ||
+      Array.isArray(rawSchema.anyOf) ||
+      Array.isArray(rawSchema.oneOf))
+  ) {
+    closed = applyLocalObjectConstraints(closed, rawSchema, rootDoc, new Set<string>(), defCache);
+  }
   for (const s of allSchemas) {
-    if (s.additionalProperties === false) {
+    if (
+      s !== rawSchema &&
+      (s.additionalProperties === false ||
+        isPlainObject(s.additionalProperties) ||
+        isPlainObject(s.patternProperties))
+    ) {
       closed = applyLocalObjectConstraints(closed, s, rootDoc, new Set<string>(), defCache);
     }
     closed = applyConditionalSchemaConstraint(closed, s, rootDoc, undefined, defCache);
