@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, cast
 
@@ -24,11 +24,13 @@ from a2ui.utils._experimental import experimental
 
 from .models import SemanticType
 from .semantic_types import (
+    BasicEnglishTypeClassifier,
+    PointerTypeClassifier,
     _split_key_tokens,
-    classify_array_field,
-    classify_scalar,
     humanize_key,
 )
+
+_DEFAULT_CLASSIFIER = BasicEnglishTypeClassifier()
 
 PointerValueType = Literal["string", "number", "boolean", "array", "object"]
 
@@ -148,14 +150,12 @@ class PointerSummary:
     element_keys: tuple[str, ...] = ()
     sample_type_by_key: dict[str, str] = field(default_factory=dict, hash=False)
     mutable_hint: bool = False
-    semantic_type: SemanticType = field(default=cast(SemanticType, None))
+    semantic_type: str = field(default=cast(str, None))
     hints: Mapping[str, Any] = field(default_factory=dict, hash=False)
     key: str = ""
     label: str = ""
     parent: str | None = None
-    element_semantic_types: Mapping[str, SemanticType] = field(
-        default_factory=dict, hash=False
-    )
+    element_semantic_types: Mapping[str, str] = field(default_factory=dict, hash=False)
     sample_pointers: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
@@ -169,12 +169,15 @@ class PointerSummary:
             "semantic_type",
             SemanticType.STRING
             if semantic_type_unset
-            else SemanticType(self.semantic_type),
+            else _coerce_semantic_type(self.semantic_type),
         )
         object.__setattr__(
             self,
             "element_semantic_types",
-            {k: SemanticType(v) for k, v in self.element_semantic_types.items()},
+            {
+                k: _coerce_semantic_type(v)
+                for k, v in self.element_semantic_types.items()
+            },
         )
         object.__setattr__(self, "sample_pointers", tuple(self.sample_pointers))
         if not self.key or self.parent is None:
@@ -298,6 +301,18 @@ def _first_image_index(items: Sequence[Any], raw_field: str | None = None) -> in
     return 0
 
 
+def _coerce_semantic_type(value: str | SemanticType) -> str:
+    """Returns a `SemanticType` member when `value` matches one, else the non-empty string."""
+    if isinstance(value, SemanticType):
+        return value
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"semantic_type must be a non-empty string, got {value!r}.")
+    try:
+        return SemanticType(value)
+    except ValueError:
+        return value
+
+
 def _compute_element_semantics(
     path: str,
     items: Sequence[Any],
@@ -305,24 +320,25 @@ def _compute_element_semantics(
     element_keys: Sequence[str],
     values_by_key: Mapping[str, Sequence[Any]],
     siblings_by_key: Mapping[str, Sequence[Mapping[str, Any]]],
-) -> tuple[dict[str, SemanticType], tuple[str, ...]]:
+    classifier: PointerTypeClassifier,
+) -> tuple[dict[str, str], tuple[str, ...]]:
     """Computes `element_semantic_types` and `sample_pointers` for an array node."""
-    element_semantic_types: dict[str, SemanticType] = {}
+    element_semantic_types: dict[str, str] = {}
     sample_pointers: list[str] = []
     for key in element_keys:
         raw_field = _unescape_pointer_segment(key)
-        sem = classify_array_field(
+        sem = classifier.classify_array_field(
             values_by_key.get(key, ()),
             raw_field,
             siblings_per_item=siblings_by_key.get(key),
         )
-        element_semantic_types[key] = sem
+        element_semantic_types[key] = _coerce_semantic_type(sem)
         if sem == SemanticType.IMAGE_URL:
             sample_idx = _first_image_index(items, raw_field)
             sample_pointers.append(f"{path}/{sample_idx}/{key}")
 
     if not element_keys and items:
-        scalar_sem = classify_array_field(items, unescaped_key)
+        scalar_sem = classifier.classify_array_field(items, unescaped_key)
         if scalar_sem == SemanticType.IMAGE_URL:
             sample_idx = _first_image_index(items)
             sample_pointers.append(f"{path}/{sample_idx}")
@@ -331,7 +347,10 @@ def _compute_element_semantics(
 
 
 def _summarize_array(
-    path: str, items: Sequence[Any], is_mutable: bool
+    path: str,
+    items: Sequence[Any],
+    is_mutable: bool,
+    classifier: PointerTypeClassifier = _DEFAULT_CLASSIFIER,
 ) -> PointerSummary:
     """Builds a PointerSummary for an array node without recursing into indices."""
     element_keys: list[str] = []
@@ -358,6 +377,7 @@ def _summarize_array(
         element_keys,
         values_by_key,
         siblings_by_key,
+        classifier,
     )
     sem_type = SemanticType.ARRAY if items else SemanticType.EMPTY
     return PointerSummary(
@@ -511,6 +531,7 @@ def _summarize_grouped_sections(
     items: Sequence[Any],
     inner_key: str,
     is_mutable: bool,
+    classifier: PointerTypeClassifier,
 ) -> list[PointerSummary]:
     """Builds `PointerSummary` entries for non-empty inner mapping arrays under `path`."""
     sections: list[PointerSummary] = []
@@ -523,7 +544,7 @@ def _summarize_grouped_sections(
             continue
         section_path = f"{path}/{idx}/{esc_inner}"
         base = _summarize_array(
-            section_path, cast(Sequence[Any], inner_val), is_mutable
+            section_path, cast(Sequence[Any], inner_val), is_mutable, classifier
         )
         label_key = _pick_group_label_key(elem, inner_key)
         subtitle_key = _pick_group_subtitle_key(elem, inner_key, label_key)
@@ -575,12 +596,17 @@ def _append_sequence_pointers(
     value: Sequence[Any],
     is_mutable: bool,
     out: list[PointerSummary],
+    *,
+    classifier: PointerTypeClassifier,
+    detect_groups: bool,
 ) -> None:
     """Appends `PointerSummary` entries for `value`, including grouped section arrays."""
-    parent_summary = _summarize_array(path, value, is_mutable)
-    inner_key = _detect_group_inner_key(value, parent_summary)
+    parent_summary = _summarize_array(path, value, is_mutable, classifier)
+    inner_key = (
+        _detect_group_inner_key(value, parent_summary) if detect_groups else None
+    )
     sections = (
-        _summarize_grouped_sections(path, value, inner_key, is_mutable)
+        _summarize_grouped_sections(path, value, inner_key, is_mutable, classifier)
         if inner_key is not None
         else []
     )
@@ -605,6 +631,8 @@ def _traverse_mapping(
     mutable_set: set[str],
     out: list[PointerSummary],
     *,
+    classifier: PointerTypeClassifier,
+    detect_groups: bool,
     depth: int = 0,
 ) -> None:
     """Recursively walks `node` and appends `PointerSummary` entries to `out`."""
@@ -617,17 +645,32 @@ def _traverse_mapping(
         if isinstance(value, Mapping):
             out.append(_summarize_mapping_node(path, value, raw_key_str, is_mutable))
             if value:
-                _traverse_mapping(value, path, mutable_set, out, depth=depth + 1)
+                _traverse_mapping(
+                    value,
+                    path,
+                    mutable_set,
+                    out,
+                    classifier=classifier,
+                    detect_groups=detect_groups,
+                    depth=depth + 1,
+                )
             continue
         if isinstance(value, Sequence) and not isinstance(
             value, (str, bytes, bytearray)
         ):
-            _append_sequence_pointers(path, value, is_mutable, out)
+            _append_sequence_pointers(
+                path,
+                value,
+                is_mutable,
+                out,
+                classifier=classifier,
+                detect_groups=detect_groups,
+            )
             continue
         scalar_type = _classify_value_type(value)
         if scalar_type is None:
             continue
-        sem_type, hints = classify_scalar(value, raw_key_str, siblings=node)
+        sem_type, hints = classifier.classify_scalar(value, raw_key_str, siblings=node)
         out.append(
             PointerSummary(
                 path=path,
@@ -642,11 +685,44 @@ def _traverse_mapping(
         )
 
 
+def _validate_path_collection(paths: Collection[str], param_name: str) -> set[str]:
+    """Validates `paths` is a non-string collection of JSON Pointer strings."""
+    if isinstance(paths, (str, bytes, bytearray)):
+        raise TypeError(
+            f"{param_name} must be a collection of JSON Pointer paths, not a string."
+        )
+    return {str(p) for p in paths}
+
+
+def _inspect_payload_pointers(
+    payload: Mapping[str, Any],
+    *,
+    mutable_paths: Collection[str] = (),
+    classifier: PointerTypeClassifier | None = None,
+    detect_groups: bool = True,
+) -> list[PointerSummary]:
+    """Undecorated core pointer extractor shared by `inspect_payload_pointers` and `inspect_pointers`."""
+    mutable_set = _validate_path_collection(mutable_paths, "mutable_paths")
+    active_classifier = classifier if classifier is not None else _DEFAULT_CLASSIFIER
+    results: list[PointerSummary] = []
+    _traverse_mapping(
+        payload,
+        "",
+        mutable_set,
+        results,
+        classifier=active_classifier,
+        detect_groups=detect_groups,
+    )
+    return results
+
+
 @experimental
 def inspect_payload_pointers(
     payload: Mapping[str, Any],
     *,
     mutable_paths: Collection[str] = (),
+    classifier: PointerTypeClassifier | None = None,
+    detect_groups: bool = True,
 ) -> list[PointerSummary]:
     """Extracts RFC 6901 JSON Pointer summaries from a structured data payload.
 
@@ -654,14 +730,20 @@ def inspect_payload_pointers(
         payload: Root mapping representing the surface data model.
         mutable_paths: JSON Pointer paths (or parent prefixes) that are
             user-editable.
+        classifier: Optional `PointerTypeClassifier` overriding the default
+            `BasicEnglishTypeClassifier`.
+        detect_groups: Whether to synthesize section pointers for arrays of
+            grouped mapping objects (default `True`).
 
     Returns:
         A list of `PointerSummary` entries in traversal order.
     """
-    results: list[PointerSummary] = []
-    mutable_set = {str(p) for p in mutable_paths}
-    _traverse_mapping(payload, "", mutable_set, results)
-    return results
+    return _inspect_payload_pointers(
+        payload,
+        mutable_paths=mutable_paths,
+        classifier=classifier,
+        detect_groups=detect_groups,
+    )
 
 
 _SECRET_EXACT_TOKENS = frozenset({
@@ -825,13 +907,46 @@ def _filter_array_secret_keys(ptr: PointerSummary) -> PointerSummary:
     )
 
 
+class DefaultSecretFilter:
+    """Token-based secret pointer filter with optional extra keys and allowlist."""
+
+    def __init__(
+        self,
+        *,
+        extra_keys: Collection[str] = (),
+        allowlist: Collection[str] = (),
+    ) -> None:
+        self._extra_tokens = frozenset(
+            tok for key in extra_keys for tok in _split_key_tokens(key)
+        )
+        self._allowlist = frozenset(allowlist)
+
+    def __call__(self, ptr: PointerSummary) -> bool:
+        if ptr.path in self._allowlist or ptr.key in self._allowlist:
+            return False
+        if is_secret_pointer(ptr):
+            return True
+        if self._extra_tokens:
+            key_tokens = _split_key_tokens(ptr.key)
+            if any(tok in self._extra_tokens for tok in key_tokens):
+                return True
+            for seg in ptr.path.lstrip("/").split("/"):
+                seg_tokens = _split_key_tokens(_unescape_pointer_segment(seg))
+                if any(tok in self._extra_tokens for tok in seg_tokens):
+                    return True
+        return False
+
+
 def _without_non_mutable_secrets(
     pointers: Sequence[PointerSummary],
+    *,
+    secret_filter: Callable[[PointerSummary], bool] | None = None,
 ) -> tuple[PointerSummary, ...]:
     """Strips secret pointers and secret array element keys unless marked mutable."""
+    check_secret = secret_filter if secret_filter is not None else is_secret_pointer
     cleaned: list[PointerSummary] = []
     for p in pointers:
-        if not p.mutable_hint and is_secret_pointer(p):
+        if not p.mutable_hint and check_secret(p):
             continue
         cleaned.append(p if p.mutable_hint else _filter_array_secret_keys(p))
     return tuple(cleaned)
@@ -855,16 +970,26 @@ def inspect_pointers(
     exclude: Collection[str] = (),
     mutable_paths: Collection[str] = (),
     labels: Mapping[str, str] | None = None,
+    classifier: PointerTypeClassifier | None = None,
+    is_secret: Callable[[PointerSummary], bool] | None = None,
+    detect_groups: bool = True,
 ) -> tuple[PointerSummary, ...]:
     """Inspects `data` into filtered, labeled, secret-redacted `PointerSummary` entries."""
+    exclude_set = _validate_path_collection(exclude, "exclude")
     return tuple(
         _without_non_mutable_secrets(
             _with_labels(
                 _without_excluded(
-                    inspect_payload_pointers(data, mutable_paths=mutable_paths or ()),
-                    exclude,
+                    _inspect_payload_pointers(
+                        data,
+                        mutable_paths=mutable_paths or (),
+                        classifier=classifier,
+                        detect_groups=detect_groups,
+                    ),
+                    exclude_set,
                 ),
                 dict(labels) if labels else {},
-            )
+            ),
+            secret_filter=is_secret,
         )
     )

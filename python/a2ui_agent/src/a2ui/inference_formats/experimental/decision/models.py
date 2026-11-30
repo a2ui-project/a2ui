@@ -64,8 +64,7 @@ class SemanticType(_WireEnum):
 
     The archetype grammar's slots name these types in their `from` lists.
     Detection lives in the payload inspector; this enum is the shared
-    vocabulary. Members in `DEFERRED_SEMANTIC_TYPES` are part of the
-    vocabulary but no detector produces them yet.
+    vocabulary of well-known string constants.
     """
 
     # Text
@@ -120,29 +119,9 @@ class SemanticType(_WireEnum):
     LANGUAGE = "language"
     LOCALE = "locale"
     DISTANCE = "distance"
-    # Composite objects (deferred: no detector yet)
+    # Composite objects
     MEDIA_OBJECT = "media_object"
     MONEY_OBJECT = "money_object"
-
-
-DEFERRED_SEMANTIC_TYPES: frozenset[SemanticType] = frozenset({
-    SemanticType.ADDRESS,
-    SemanticType.LOCATION,
-    SemanticType.PLACE_NAME,
-    SemanticType.COUNTRY,
-    SemanticType.REGION,
-    SemanticType.TIMEZONE,
-    SemanticType.LANGUAGE,
-    SemanticType.LOCALE,
-    SemanticType.DISTANCE,
-    SemanticType.MEDIA_OBJECT,
-    SemanticType.MONEY_OBJECT,
-})
-"""Semantic types the grammar may reference that no detector produces yet.
-
-The Place family and the composite object types are deferred; slots that
-accept only these types never bind until a detector lands.
-"""
 
 
 def coerce_decision_payload(
@@ -220,25 +199,35 @@ class MediaInputPart:
 
     def __post_init__(self) -> None:
         if not self.mime_type or not self.mime_type.strip():
-            raise ValueError("MediaInputPart.mime_type must be non-empty.")
+            raise A2uiValidationError("MediaInputPart.mime_type must be non-empty.")
         if (self.data_b64 is None) == (self.uri is None):
-            raise ValueError("MediaInputPart requires exactly one of data_b64 or uri.")
+            raise A2uiValidationError(
+                "MediaInputPart requires exactly one of data_b64 or uri."
+            )
         if self.uri is not None:
             if not self.uri.startswith(_ALLOWED_MEDIA_URI_SCHEMES):
-                raise ValueError(
+                raise A2uiValidationError(
                     "MediaInputPart.uri must use an https:// or gs:// scheme."
                 )
         if self.data_b64 is not None:
             if self.max_inline_bytes <= 0:
-                raise ValueError("MediaInputPart.max_inline_bytes must be positive.")
+                raise A2uiValidationError(
+                    "MediaInputPart.max_inline_bytes must be positive."
+                )
+            max_b64_chars = ((self.max_inline_bytes + 2) // 3) * 4
+            if len(self.data_b64) > max_b64_chars:
+                raise A2uiValidationError(
+                    f"MediaInputPart inline base64 length ({len(self.data_b64)} chars)"
+                    f" exceeds max_inline_bytes ({self.max_inline_bytes})."
+                )
             try:
                 decoded = base64.b64decode(self.data_b64, validate=True)
             except Exception as exc:
-                raise ValueError(
+                raise A2uiValidationError(
                     "MediaInputPart.data_b64 must be valid base64."
                 ) from exc
             if len(decoded) > self.max_inline_bytes:
-                raise ValueError(
+                raise A2uiValidationError(
                     f"MediaInputPart inline payload ({len(decoded)} bytes) exceeds"
                     f" max_inline_bytes ({self.max_inline_bytes})."
                 )
@@ -247,7 +236,7 @@ class MediaInputPart:
 InputPart: TypeAlias = TextInputPart | MediaInputPart
 
 
-class SlotKind(str, Enum):
+class SlotKind(_WireEnum):
     """Semantic classification of a component property slot in a catalog schema."""
 
     CHILD = "child"
@@ -257,6 +246,7 @@ class SlotKind(str, Enum):
     LITERAL_PRIMITIVE = "literal_primitive"
     STATIC_ENUM = "static_enum"
     ACTION = "action"
+    STRUCTURED = "structured"
 
 
 @dataclass(frozen=True)
@@ -267,13 +257,15 @@ class ComponentSlot:
         name: Property name on the component schema.
         kind: Structural or data-binding category of the slot.
         required: Whether the component schema requires this property.
-        value_type: Coarse value type for `DATA_VALUE` slots, when applicable.
+        value_type: Coarse value type for `DATA_VALUE`, `LITERAL_PRIMITIVE`, or
+            `STRUCTURED` slots, when applicable.
         enum_values: Allowed string values for `STATIC_ENUM` slots.
         child_id_key: Object key holding the child component ID for
             `NAMED_CHILD_ARRAY` slots.
         label_key: Object key holding the tab or item label for
             `NAMED_CHILD_ARRAY` slots.
         description: Human-readable property description from the catalog.
+        schema: Raw JSON Schema for this property from the catalog.
     """
 
     name: str
@@ -284,6 +276,7 @@ class ComponentSlot:
     child_id_key: str | None = None
     label_key: str | None = None
     description: str = ""
+    schema: Mapping[str, Any] = field(default_factory=dict, hash=False)
 
 
 @dataclass(frozen=True)
@@ -401,24 +394,38 @@ class DecisionQuestion:
 
     def __post_init__(self) -> None:
         if not isinstance(self.id, str) or not self.id:
-            raise ValueError("DecisionQuestion.id must be a non-empty string.")
+            raise A2uiValidationError("DecisionQuestion.id must be a non-empty string.")
         object.__setattr__(self, "kind", QuestionKind(self.kind))
         object.__setattr__(self, "options", tuple(self.options))
         object.__setattr__(self, "option_texts", tuple(self.option_texts))
         object.__setattr__(self, "context", dict(self.context))
+        if len(set(self.options)) != len(self.options):
+            raise A2uiValidationError(
+                f"Question {self.id!r}: options must not contain duplicates."
+            )
+        if (
+            self.kind is QuestionKind.CHOICE
+            and self.allow_none
+            and "none" in self.options
+        ):
+            raise A2uiValidationError(
+                f"Question {self.id!r}: option 'none' is reserved when allow_none=True."
+            )
         if self.option_texts and len(self.option_texts) != len(self.options):
-            raise ValueError(
+            raise A2uiValidationError(
                 f"Question {self.id!r}: option_texts must be empty or match"
                 " options in length."
             )
         if self.kind is QuestionKind.BOOLEAN and self.options:
-            raise ValueError(
+            raise A2uiValidationError(
                 f"Question {self.id!r}: boolean questions take no options."
             )
         if self.kind is QuestionKind.CHOICE and not self.options:
-            raise ValueError(f"Question {self.id!r}: choice questions need options.")
+            raise A2uiValidationError(
+                f"Question {self.id!r}: choice questions need options."
+            )
         if self.kind is QuestionKind.SCORE and len(self.options) < 2:
-            raise ValueError(
+            raise A2uiValidationError(
                 f"Question {self.id!r}: score questions need at least two levels."
             )
 
@@ -514,7 +521,9 @@ class DecisionBatch:
         seen: set[str] = set()
         for question in self.questions:
             if question.id in seen:
-                raise ValueError(f"Duplicate question id {question.id!r} in batch.")
+                raise A2uiValidationError(
+                    f"Duplicate question id {question.id!r} in batch."
+                )
             seen.add(question.id)
 
     def pair_count(self) -> int:
@@ -577,14 +586,16 @@ class ExpressSurfaceSpec:
 
     def __post_init__(self) -> None:
         if not isinstance(self.id, str) or not self.id.strip():
-            raise ValueError("ExpressSurfaceSpec.id must be a non-empty string.")
+            raise A2uiValidationError(
+                "ExpressSurfaceSpec.id must be a non-empty string."
+            )
         if not isinstance(self.description, str) or not self.description.strip():
-            raise ValueError(
+            raise A2uiValidationError(
                 f"ExpressSurfaceSpec {self.id!r}: description must be a non-empty"
                 " string."
             )
         if not isinstance(self.dsl, str) or not self.dsl.strip():
-            raise ValueError(
+            raise A2uiValidationError(
                 f"ExpressSurfaceSpec {self.id!r}: dsl must be a non-empty string."
             )
         if isinstance(self.required_paths, (str, bytes)):
