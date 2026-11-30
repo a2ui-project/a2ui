@@ -1,5 +1,11 @@
 ## Unreleased
 
+- Added `CatalogSchemaInspector`, `PropertyInfo`, `PropertyKind`, and
+  `resolve_default_catalog_id` to `a2ui.utils` for typed, read-only catalog
+  schema inspection without importing internal format helpers.
+- Added `allowed_parents` and `allowed_children` keyword arguments to `@macro`,
+  plus `MacroParameterSpec`, `MacroSpec`, `get_macro_spec`,
+  `build_inference_catalogs`, and `lower_messages` to `a2ui.transformers.macros`.
 - `resolve_catalogs` reads the capabilities of v0.9 and v0.9.1 catalogs from
   the `v0.9.1` entry, falling back to `v0.9` when `v0.9.1` is absent or
   activates no catalog. When a renderer sends both entries, both are validated,

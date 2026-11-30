@@ -1,0 +1,185 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Public macro catalog building and transactional transport lowering helpers."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
+
+from a2ui.core import CatalogApi
+from a2ui.core.schema import AgentToRendererMessage
+from a2ui.transformers.macros.expander import MacroExpander
+from a2ui.transformers.macros.macro import get_macro_spec
+from a2ui.utils import RendererState, validate_payload
+
+
+def _macro_name(fn: Callable[..., Any]) -> str | None:
+    """Returns the registered A2UI macro name for `fn`, if decorated."""
+    spec = get_macro_spec(fn)
+    return spec.name if spec is not None else None
+
+
+def _active_macros(
+    transport_catalogs: Sequence[CatalogApi],
+    macros: Sequence[Callable[..., Any]],
+    *,
+    macro_catalog_id: str | None = None,
+) -> list[Callable[..., Any]]:
+    """Filters out `@macro` functions shadowed by components in `transport_catalogs`.
+
+    When `macro_catalog_id` is provided, a macro is shadowed only if a transport
+    catalog with that same `catalog_id` defines the component name. When
+    `macro_catalog_id` is `None`, any component name in any transport catalog
+    shadows a macro of that name.
+    """
+    if not macros:
+        return []
+    if macro_catalog_id is not None:
+        same_catalog_names = {
+            comp_name
+            for catalog in transport_catalogs
+            if catalog.catalog_id == macro_catalog_id
+            for comp_name in catalog.components
+        }
+        return [fn for fn in macros if (_macro_name(fn) not in same_catalog_names)]
+    transport_names = {
+        comp_name for catalog in transport_catalogs for comp_name in catalog.components
+    }
+    return [fn for fn in macros if (_macro_name(fn) not in transport_names)]
+
+
+def _record_message_surface_catalog(
+    dumped: Mapping[str, Any],
+    default_cid: str | None,
+    known: dict[str, str | None],
+) -> None:
+    """Records a message's `surfaceId -> catalogId` mapping into `known`."""
+    create_op = dumped.get("createSurface")
+    if isinstance(create_op, Mapping):
+        sid = create_op.get("surfaceId")
+        if isinstance(sid, str):
+            cid = create_op.get("catalogId")
+            known[sid] = str(cid) if isinstance(cid, str) else None
+        return
+    delete_op = dumped.get("deleteSurface")
+    if isinstance(delete_op, Mapping):
+        sid = delete_op.get("surfaceId")
+        if isinstance(sid, str):
+            known.pop(sid, None)
+        return
+    update_op = dumped.get("updateComponents")
+    if not isinstance(update_op, Mapping) or default_cid is None:
+        return
+    sid = update_op.get("surfaceId")
+    if isinstance(sid, str) and sid not in known:
+        known[sid] = default_cid
+
+
+def _seed_surface_catalogs(
+    messages: Sequence[AgentToRendererMessage],
+    transport_catalogs: Sequence[CatalogApi],
+    surface_catalogs: Mapping[str, str | None] | None,
+    renderer_state: RendererState | None = None,
+) -> dict[str, str | None]:
+    """Builds a per-call surface-to-catalog map covering state and incoming messages."""
+    known: dict[str, str | None] = {}
+    if renderer_state is not None:
+        for sid in renderer_state.surface_ids:
+            surf = renderer_state.get_surface(sid)
+            known[sid] = (
+                surf.default_catalog.catalog_id
+                if surf is not None and surf.default_catalog is not None
+                else None
+            )
+    if surface_catalogs:
+        known.update(surface_catalogs)
+    default_cid = (
+        transport_catalogs[0].catalog_id if len(transport_catalogs) == 1 else None
+    )
+    for msg in messages:
+        dumped = msg.model_dump(by_alias=True, exclude_none=True)
+        _record_message_surface_catalog(dumped, default_cid, known)
+    return known
+
+
+def build_inference_catalogs(
+    transport_catalogs: Sequence[CatalogApi],
+    *,
+    macros: Sequence[Callable[..., Any]] = (),
+    macro_catalog_id: str | None = None,
+) -> list[CatalogApi]:
+    """Builds inference catalogs combining `transport_catalogs` and non-shadowed `@macro`s."""
+    active = _active_macros(
+        transport_catalogs, macros, macro_catalog_id=macro_catalog_id
+    )
+    if not active:
+        return list(transport_catalogs)
+    scoped = MacroExpander(
+        active,
+        catalog_id=macro_catalog_id,
+        base_catalogs=transport_catalogs,
+        on_error="raise",
+    )
+    return list(scoped.transform_catalogs(transport_catalogs))
+
+
+def lower_messages(
+    messages: Sequence[AgentToRendererMessage],
+    *,
+    transport_catalogs: Sequence[CatalogApi],
+    macros: Sequence[Callable[..., Any]] = (),
+    macro_catalog_id: str | None = None,
+    surface_catalogs: Mapping[str, str | None] | None = None,
+    renderer_state: RendererState | None = None,
+) -> list[AgentToRendererMessage]:
+    """Lowers `@macro` components and validates the result.
+
+    When `renderer_state` is provided, lowered messages are committed atomically
+    inside `renderer_state.transaction()` with `check_topology`, rolling back on
+    any error. When `renderer_state` is omitted, validation runs statelessly via
+    `validate_payload`.
+    """
+    known_surfaces = _seed_surface_catalogs(
+        messages, transport_catalogs, surface_catalogs, renderer_state=renderer_state
+    )
+    active = _active_macros(
+        transport_catalogs, macros, macro_catalog_id=macro_catalog_id
+    )
+    lowered: list[AgentToRendererMessage] = list(messages)
+    if active:
+        scoped = MacroExpander(
+            active,
+            catalog_id=macro_catalog_id,
+            base_catalogs=transport_catalogs,
+            on_error="raise",
+        )
+        lowered = list(
+            scoped.transform_to_transport(lowered, surface_catalogs=known_surfaces)
+        )
+    if renderer_state is not None:
+        with renderer_state.transaction():
+            touched = renderer_state.apply(lowered)
+            renderer_state.check_topology(touched)
+    else:
+        non_null_surfaces = {
+            sid: cid for sid, cid in known_surfaces.items() if cid is not None
+        }
+        validate_payload(
+            transport_catalogs,
+            lowered,
+            surface_catalog_ids=non_null_surfaces or None,
+        )
+    return lowered

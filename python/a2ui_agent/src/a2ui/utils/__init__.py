@@ -15,6 +15,12 @@
 """Helpers shared by the inference formats and agent integrations."""
 
 from .agent_callable import agent_callable_functions
+from .catalog_inspector import (
+    CatalogSchemaInspector,
+    PropertyInfo,
+    PropertyKind,
+    resolve_default_catalog_id,
+)
 from .catalog_resolver import resolve_catalogs
 from .examples import load_examples, resolve_examples_path
 from .renderer_capabilities import read_renderer_capabilities
@@ -24,6 +30,9 @@ from .schemas import load_agent_to_renderer_schema, load_common_types_schema
 from .versions import to_version_number
 
 __all__ = [
+    "CatalogSchemaInspector",
+    "PropertyInfo",
+    "PropertyKind",
     "RendererState",
     "agent_callable_functions",
     "load_agent_to_renderer_schema",
@@ -33,6 +42,7 @@ __all__ = [
     "prune_messages_schema",
     "read_renderer_capabilities",
     "resolve_catalogs",
+    "resolve_default_catalog_id",
     "resolve_examples_path",
     "to_version_number",
     "validate_payload",
