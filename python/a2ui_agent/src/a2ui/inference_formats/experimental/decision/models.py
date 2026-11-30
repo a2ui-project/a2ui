@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 import json
@@ -143,30 +143,6 @@ DEFERRED_SEMANTIC_TYPES: frozenset[SemanticType] = frozenset({
 The Place family and the composite object types are deferred; slots that
 accept only these types never bind until a detector lands.
 """
-
-
-class DecisionWireFormat(_WireEnum):
-    """Request and response format spoken by a remote decision endpoint.
-
-    `AUTO` picks Gemini Decisions when the endpoint path ends in
-    `/v1beta/decisions`, SystemOne when it ends in `/v1/systemone`, and Jev
-    otherwise.
-    """
-
-    AUTO = "auto"
-    JEV = "jev"
-    SYSTEMONE = "systemone"
-    GEMINI_DECISIONS = "gemini_decisions"
-
-
-class DecisionBackendType(_WireEnum):
-    """Backend selector accepted by `create_decision_backend`."""
-
-    MOCK = "mock"
-    JEV = "jev"
-    GEMINI = "gemini"
-    SYSTEMONE = "systemone"
-    STEP_ZERO = "step0"
 
 
 def coerce_decision_payload(
@@ -486,32 +462,54 @@ class DecisionAnswer:
 
 
 @dataclass(frozen=True)
+class ConversationTurn:
+    """One turn in a multi-turn conversation supplied to a decision model.
+
+    Attributes:
+        role: Speaker role (for example ``"user"`` or ``"assistant"``).
+        content: Plain-text content of the turn.
+    """
+
+    role: str
+    content: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.role, str) or not self.role.strip():
+            raise A2uiValidationError(
+                "ConversationTurn.role must be a non-empty string."
+            )
+        if not isinstance(self.content, str):
+            raise TypeError("ConversationTurn.content must be a string.")
+
+
+@dataclass(frozen=True)
 class DecisionBatch:
     """All speculative questions for one surface, answered in one call.
 
     Attributes:
         shared_context: Context dictionary shared by all questions in the batch.
         questions: Ordered tuple of questions to answer.
-        state: Optional explicit caller-formatted state string for non-planner
-            tracks. Mutually exclusive with a non-empty `shared_context`.
-        input_parts: Optional ordered multimodal input parts for backends that
+        state: Optional explicit caller-formatted state string.
+        instructions: Optional system or task instructions for the decision
+            model.
+        conversation: Optional multi-turn conversation history preceding the
+            current decision batch.
+        input_parts: Optional ordered multimodal input parts for models that
             support media inputs.
     """
 
     shared_context: dict[str, Any] = field(default_factory=dict)
     questions: tuple[DecisionQuestion, ...] = ()
     state: str | None = None
+    instructions: str | None = None
+    conversation: tuple[ConversationTurn, ...] = ()
     input_parts: tuple[InputPart, ...] = ()
 
     def __post_init__(self) -> None:
         context_dict = dict(self.shared_context)
-        if self.state is not None and context_dict:
-            raise ValueError(
-                "DecisionBatch.state and non-empty shared_context are mutually"
-                " exclusive."
-            )
         object.__setattr__(self, "shared_context", context_dict)
         object.__setattr__(self, "questions", tuple(self.questions))
+        object.__setattr__(self, "conversation", tuple(self.conversation))
         object.__setattr__(self, "input_parts", tuple(self.input_parts))
         seen: set[str] = set()
         for question in self.questions:
@@ -522,6 +520,11 @@ class DecisionBatch:
     def pair_count(self) -> int:
         """Returns the number of (question, candidate) pairs in this batch."""
         return sum(len(q.candidates()) for q in self.questions)
+
+
+DecisionModel: TypeAlias = Callable[
+    [DecisionBatch], Awaitable[Sequence[DecisionAnswer]]
+]
 
 
 @dataclass(frozen=True)
@@ -592,14 +595,10 @@ class ExpressSurfaceSpec:
         object.__setattr__(self, "required_paths", tuple(self.required_paths))
 
 
-class DecisionBackendError(A2uiError):
-    """A decision backend failed to answer: a timeout, transport, or HTTP error.
-
-    The format surfaces it as a compilation error; no fallback runs for it.
+class DecisionModelError(A2uiError):
+    """Raised when a decision model fails, times out, or returns invalid answers.
 
     Attributes:
-        backend_kind: `DecisionBackend.backend_kind` of the failing backend.
-        model_id: `DecisionBackend.model_id` of the failing backend.
         cause: The underlying exception, when there is one.
     """
 
@@ -607,11 +606,7 @@ class DecisionBackendError(A2uiError):
         self,
         message: str,
         *,
-        backend_kind: str,
-        model_id: str,
         cause: BaseException | None = None,
     ) -> None:
         super().__init__(message)
-        self.backend_kind = backend_kind
-        self.model_id = model_id
         self.cause = cause
