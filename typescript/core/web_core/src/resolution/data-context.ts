@@ -58,6 +58,7 @@ import {SurfaceModel} from '../state/surface-model.js';
 import {IndexApi, SYSTEM_FUNCTIONS} from '../v1_0/functions/system_functions.js';
 import {
   isInvalidFunctionCallError,
+  MAX_DYNAMIC_VALUE_DEPTH,
   registerDataContextInternals,
   type DataContextFlags,
 } from './data-context-internal.js';
@@ -331,11 +332,7 @@ function defineOwn(target: Record<string, unknown>, key: string, value: unknown)
   Object.defineProperty(target, key, {value, enumerable: true, writable: true, configurable: true});
 }
 
-/**
- * The maximum allowed recursion depth for evaluating nested dynamic values or function calls.
- * Prevents call stack exhaustion on deeply nested expression payloads.
- */
-export const MAX_DYNAMIC_VALUE_DEPTH = 1_000;
+export {MAX_DYNAMIC_VALUE_DEPTH};
 
 /**
  * Scoped view of the main DataModel for resolving DynamicValues within a component hierarchy.

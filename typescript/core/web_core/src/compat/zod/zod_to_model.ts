@@ -42,14 +42,19 @@ import {
   type UnionTypeDefinition,
 } from '../../catalog/model/catalog_model.js';
 import {
+  cloneJson,
   convertCommonRef,
   extractConditionalFormats,
   extractSingleAtLeastOneOfGroup,
+  getSpecEmissionHint,
   inferEnumValueType,
   isEnumPrimitive,
   pickDefined,
   refFragmentName,
+  setSpecEmissionHint,
+  standardDefsForVersion,
   typeDefinitionToJsonSchema,
+  type SpecEmissionHint,
 } from '../../catalog/model/json_schema_codec.js';
 import type {ModelEnvelopeLayout} from '../../catalog/model/model_semantics.js';
 import {getSpecAnnotation, type SpecAnnotation} from '../../catalog/spec_annotations.js';
@@ -73,7 +78,6 @@ import {
   ComponentCommonSchema as V10Common,
 } from '../../v1_0/schema/common-types.js';
 
-// Register standard protocol mixin Zod schemas so component_envelope.ts stays zero-Zod.
 for (const [common, checkable, checkRule, a11y] of [
   [ComponentCommonSchema, CheckableSchema, CheckRuleSchema, AccessibilityAttributesSchema],
   [V09Common, V09Checkable, V09CheckRule, V09A11y],
@@ -90,184 +94,256 @@ export interface ConvertedTypeModel {
   readonly type: TypeDefinition;
   readonly types?: Readonly<Record<string, DataTypeDefinition>>;
   readonly openEmptyStub?: boolean;
+  readonly stripUnknown?: boolean;
 }
 
+type Zod = z.ZodTypeAny;
+type TD = TypeDefinition;
+type Obj = Record<string, unknown>;
+type Types = Readonly<Record<string, DataTypeDefinition>>;
+type Param = ComponentParameterDefinition;
 type ClosureMode = 'strip' | 'strict' | 'passthrough';
-type WalkResult = {
-  type: TypeDefinition;
-  mode?: ClosureMode;
-  emptyNonStrict?: boolean;
-  never?: boolean;
-};
-
-interface ZodDefLike {
+type WalkResult = {type: TD; mode?: ClosureMode; emptyNonStrict?: boolean; never?: boolean};
+type ZCheck = {kind?: string; value?: unknown; inclusive?: boolean; regex?: RegExp};
+type ZDef = {
   typeName?: string;
   description?: string;
-  innerType?: z.ZodTypeAny;
-  schema?: z.ZodTypeAny;
-  type?: z.ZodTypeAny;
-  getter?: () => z.ZodTypeAny;
-  left?: z.ZodTypeAny;
-  right?: z.ZodTypeAny;
-  options?: readonly z.ZodTypeAny[];
-  in?: z.ZodTypeAny;
-  out?: z.ZodTypeAny;
+  innerType?: Zod;
+  schema?: Zod;
+  type?: Zod;
+  getter?: () => Zod;
+  left?: Zod;
+  right?: Zod;
+  options?: readonly Zod[];
+  in?: Zod;
+  out?: Zod;
   effect?: {type?: string};
-  shape?: (() => Record<string, z.ZodTypeAny>) | Record<string, z.ZodTypeAny>;
+  shape?: (() => Record<string, Zod>) | Record<string, Zod>;
   unknownKeys?: string;
-  catchall?: z.ZodTypeAny;
-  valueType?: z.ZodTypeAny;
+  catchall?: Zod;
+  valueType?: Zod;
   value?: unknown;
-  values?: readonly unknown[] | Record<string, unknown>;
-  checks?: readonly {kind?: string; value?: unknown; inclusive?: boolean; regex?: RegExp}[];
+  values?: readonly unknown[] | Obj;
+  checks?: readonly ZCheck[];
   defaultValue?: () => unknown;
   minLength?: {value: number} | null;
   maxLength?: {value: number} | null;
   exactLength?: {value: number} | null;
-  items?: readonly z.ZodTypeAny[];
-  rest?: z.ZodTypeAny | null;
-}
-
-interface WalkContext {
+  items?: readonly Zod[];
+  rest?: Zod | null;
+};
+type WalkContext = {
   options?: LegacyChildRefOptions;
+  specShaped?: boolean;
+  namedDefs?: ReadonlyMap<object, string>;
   active: Map<object, string>;
   activeSpecDefs: Map<object, string>;
   cycleHit: Set<string>;
   defs: Record<string, DataTypeDefinition>;
   activeRefs: Set<string>;
   strictObjects: WeakSet<object>;
+  hasStripObject: boolean;
   lazyCounter: number;
-}
+};
 
-const wordSet = (s: string): ReadonlySet<string> => new Set(s.split(' '));
-const SINGLE_REFS = wordSet('ComponentId Child ChildComponentId');
-const LIST_REFS = wordSet('ChildList TemplateChildList ChildrenItem TemplateItem');
-const COMBINATORS = wordSet('ZodUnion ZodDiscriminatedUnion ZodIntersection ZodPipeline');
-const DYNAMIC_BASES = wordSet('string number integer boolean enum array object');
-const TRANSLATED_STR = wordSet('min max length regex email url datetime date time');
-const UNSUPPORTED_TYPES = wordSet(
-  'ZodDate ZodBigInt ZodSet ZodMap ZodSymbol ZodFunction ZodPromise ZodNaN',
-);
-const RETURN_SHORTHANDS: ReadonlySet<string> = new Set(FUNCTION_RETURN_SHORTHANDS);
-const STRING_FORMATS: Readonly<Record<string, string>> = {
+const wset = (s: string): ReadonlySet<string> => new Set(s.split(' '));
+const SINGLE_REFS = wset('ComponentId Child ChildComponentId');
+const LIST_REFS = wset('ChildList TemplateChildList ChildrenItem TemplateItem');
+const COMBINATORS = wset('ZodUnion ZodDiscriminatedUnion ZodIntersection ZodPipeline');
+const DYNAMIC_BASES = wset('string number integer boolean enum array object');
+const TRANSLATED_STR = wset('min max length regex email url datetime date time');
+const UNSUPPORTED = wset('ZodDate ZodBigInt ZodSet ZodMap ZodSymbol ZodFunction ZodPromise ZodNaN');
+const SPEC_WRAPPERS = wset('ZodOptional ZodDefault ZodCatch ZodReadonly ZodEffects ZodBranded');
+const INNER_WRAPPERS = wset('ZodOptional ZodNullable ZodDefault ZodCatch ZodReadonly');
+const STR_FMTS: Readonly<Record<string, string>> = {
   email: 'email',
   url: 'uri',
   datetime: 'date-time',
   date: 'date',
   time: 'time',
 };
-const MAX_DISTRIBUTED_VARIANTS = 64;
-const NEVER_RESULT: WalkResult = {type: {type: 'any'}, never: true};
-const DEFAULT_OPTS_KEY = {};
+const MAX_VARIANTS = 64;
+const NEVER: WalkResult = {type: {type: 'any'}, never: true};
+const DEFAULT_KEY = {};
 const typeDefCache = new WeakMap<object, WeakMap<object, ConvertedTypeModel>>();
+const canonicalSchemas = new WeakSet<object>();
 const customEffectsCache = new WeakMap<object, boolean>();
-const envelopeLayoutCache = new WeakMap<object, ModelEnvelopeLayout>();
+const envelopeCache = new WeakMap<object, ModelEnvelopeLayout>();
 
+/** Registers a reverse cache entry from a `model_to_zod` schema back to its canonical IR. */
+export function registerConvertedTypeModel(
+  schema: Zod,
+  converted: ConvertedTypeModel,
+  pureCanonical = true,
+): void {
+  let cache = typeDefCache.get(DEFAULT_KEY);
+  if (!cache) {
+    cache = new WeakMap();
+    typeDefCache.set(DEFAULT_KEY, cache);
+  }
+  cache.set(schema, converted);
+  if (pureCanonical) canonicalSchemas.add(schema);
+}
+
+const getDef = (s: unknown): ZDef | undefined =>
+  s && typeof s === 'object' ? (s as {_def?: ZDef})._def : undefined;
+const rawDefDesc = (s?: Zod): string | undefined => {
+  const d = getDef(s)?.description;
+  return typeof d === 'string' ? d : undefined;
+};
+const ownDesc = (s?: Zod): string | undefined =>
+  s && typeof s === 'object' && Object.hasOwn(s, 'description') && typeof s.description === 'string'
+    ? s.description
+    : rawDefDesc(s);
+const getDesc = (s?: Zod): string | undefined => {
+  const d = s?.description ?? getDef(s)?.description;
+  return typeof d === 'string' ? d : undefined;
+};
 const maxOpt = (a?: number, b?: number) =>
   a === undefined ? b : b === undefined ? a : Math.max(a, b);
 const minOpt = (a?: number, b?: number) =>
   a === undefined ? b : b === undefined ? a : Math.min(a, b);
-const getDef = (s: unknown): ZodDefLike | undefined =>
-  s && typeof s === 'object' ? (s as {_def?: ZodDefLike})._def : undefined;
-const getDesc = (s: z.ZodTypeAny): string | undefined => {
-  const d = s.description ?? getDef(s)?.description;
-  return typeof d === 'string' ? d : undefined;
-};
-function getObjectShape(s: z.ZodTypeAny): Record<string, z.ZodTypeAny> {
-  const raw = (s as {shape?: unknown}).shape ?? getDef(s)?.shape;
-  if (typeof raw === 'function') return (raw as () => Record<string, z.ZodTypeAny>)();
-  return raw && typeof raw === 'object' ? (raw as Record<string, z.ZodTypeAny>) : {};
+const ok = (type: TD): WalkResult => ({type});
+const isDyn = (t: TD) => (t as {dynamic?: boolean}).dynamic === true;
+const closureModeOf = (uk?: string): ClosureMode =>
+  uk === 'strict' ? 'strict' : uk === 'passthrough' ? 'passthrough' : 'strip';
+
+function mergeHint<T extends object>(node: T, patch: SpecEmissionHint): T {
+  const prev = getSpecEmissionHint(node);
+  return setSpecEmissionHint(node, prev ? {...prev, ...patch} : patch);
 }
 
-const INNER_WRAPPERS = wordSet('ZodOptional ZodNullable ZodDefault ZodCatch ZodReadonly');
+function copyHint<T extends object>(src: object, copy: T, extra?: SpecEmissionHint): T {
+  const prev = getSpecEmissionHint(src);
+  if (prev || extra)
+    setSpecEmissionHint(copy, prev && extra ? {...prev, ...extra} : (extra ?? prev)!);
+  return copy;
+}
 
-function unwrapSingleLayer(def: ZodDefLike | undefined): z.ZodTypeAny | undefined {
+function getShape(s: Zod): Record<string, Zod> {
+  const raw = (s as {shape?: unknown}).shape ?? getDef(s)?.shape;
+  if (typeof raw === 'function') return (raw as () => Record<string, Zod>)();
+  return raw && typeof raw === 'object' ? (raw as Record<string, Zod>) : {};
+}
+
+function unwrapLayer(def?: ZDef): Zod | undefined {
   const tn = def?.typeName;
   if (!tn) return undefined;
   if (INNER_WRAPPERS.has(tn)) return def.innerType;
-  return tn === 'ZodEffects'
-    ? def.schema
-    : tn === 'ZodBranded'
-      ? def.type
-      : tn === 'ZodLazy'
-        ? def.getter?.()
-        : undefined;
+  if (tn === 'ZodEffects') return def.schema;
+  if (tn === 'ZodBranded') return def.type;
+  return tn === 'ZodLazy' ? def.getter?.() : undefined;
 }
 
-function walkChain<R>(
-  s: z.ZodTypeAny,
-  step: (n: z.ZodTypeAny, d: ZodDefLike) => R | 'next',
-  fb: R,
-): R {
-  let cur: z.ZodTypeAny | undefined = s;
+function combinatorChildren(def: ZDef): readonly (Zod | undefined)[] | undefined {
+  if (def.typeName === 'ZodIntersection') return [def.left, def.right];
+  if (def.typeName === 'ZodPipeline') return [def.in, def.out];
+  if (def.typeName === 'ZodUnion' || def.typeName === 'ZodDiscriminatedUnion')
+    return def.options ?? [];
+  return undefined;
+}
+
+function specChain(schema?: Zod, stopAt?: Zod): Zod[] {
+  const nodes: Zod[] = [];
   const seen = new Set<object>();
-  while (cur && !seen.has(cur)) {
+  const stopAnn = stopAt ? getSpecAnnotation(stopAt) : undefined;
+  for (let n = schema; n && typeof n === 'object' && !seen.has(n); ) {
+    seen.add(n);
+    const ann = getSpecAnnotation(n);
+    if (stopAt !== undefined && (n === stopAt || (ann && ann === stopAnn))) break;
+    nodes.push(n);
+    const d = getDef(n);
+    n = d?.typeName && SPEC_WRAPPERS.has(d.typeName) ? unwrapLayer(d) : undefined;
+  }
+  return nodes;
+}
+
+function collectSpec(schema?: Zod, stopAt?: Zod): SpecAnnotation {
+  let out: SpecAnnotation = {};
+  const chain = specChain(schema, stopAt);
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const a = getSpecAnnotation(chain[i]);
+    if (a) out = {...out, ...a};
+  }
+  return out;
+}
+
+const coreZod = (s: Zod) => specChain(s).at(-1) ?? s;
+const readDefVal = (def?: ZDef) => {
+  try {
+    return typeof def?.defaultValue === 'function' ? def.defaultValue() : undefined;
+  } catch {
+    return undefined;
+  }
+};
+const chainRawDesc = (s: Zod) =>
+  specChain(s)
+    .map(rawDefDesc)
+    .find(d => d !== undefined);
+const chainDefVal = (s: Zod) => {
+  for (const n of specChain(s))
+    if (getDef(n)?.typeName === 'ZodDefault') return readDefVal(getDef(n));
+  return undefined;
+};
+
+function walkChain<R>(s: Zod, step: (n: Zod, d: ZDef) => R | 'next', fb: R): R {
+  const seen = new Set<object>();
+  for (let cur: Zod | undefined = s; cur && !seen.has(cur); ) {
     seen.add(cur);
     const def = getDef(cur);
     if (!def) break;
     const out = step(cur, def);
     if (out !== 'next') return out;
-    cur = unwrapSingleLayer(def);
+    cur = unwrapLayer(def);
   }
   return fb;
 }
 
-const hasTransform = (s: z.ZodTypeAny) =>
-  walkChain(
-    s,
-    (_, d) =>
-      d.typeName === 'ZodEffects' &&
-      (d.effect?.type === 'transform' || d.effect?.type === 'preprocess')
-        ? true
-        : 'next',
-    false,
-  );
-const isNullishZod = (s: z.ZodTypeAny) =>
-  walkChain(
-    s,
-    (_, d) => (d.typeName === 'ZodNull' || d.typeName === 'ZodUndefined' ? true : 'next'),
-    false,
-  );
-const isOptionalZod = (s: z.ZodTypeAny) =>
-  walkChain(
-    s,
-    (_, d) =>
-      d.typeName === 'ZodOptional' || d.typeName === 'ZodDefault'
-        ? true
-        : d.typeName === 'ZodNullable'
-          ? false
-          : 'next',
-    false,
-  );
-const isInheritedDesc = (s: z.ZodTypeAny, desc: string) =>
+const xformStep = (_: Zod, d: ZDef): boolean | 'next' =>
+  d.typeName === 'ZodEffects' && (d.effect?.type === 'transform' || d.effect?.type === 'preprocess')
+    ? true
+    : 'next';
+const nullStep = (_: Zod, d: ZDef): boolean | 'next' =>
+  d.typeName === 'ZodNull' || d.typeName === 'ZodUndefined' ? true : 'next';
+const optStep = (_: Zod, d: ZDef): boolean | 'next' =>
+  d.typeName === 'ZodOptional' || d.typeName === 'ZodDefault'
+    ? true
+    : d.typeName === 'ZodNullable'
+      ? false
+      : 'next';
+const hasXform = (s: Zod) => walkChain(s, xformStep, false);
+const isNullish = (s: Zod) => walkChain(s, nullStep, false);
+const isOptZod = (s: Zod) => walkChain(s, optStep, false);
+const isInheritedDesc = (s: Zod, desc: string) =>
   walkChain(
     s,
     (_, d) => {
       if (d.typeName === 'ZodUnion' && d.options?.length) return getDesc(d.options[0]) === desc;
       if (d.typeName === 'ZodIntersection' && d.left) return getDesc(d.left) === desc;
-      const inner = unwrapSingleLayer(d);
+      const inner = unwrapLayer(d);
       return inner && getDesc(inner) === desc ? 'next' : false;
     },
     false,
   );
 
-function parseRefDesc(schema: z.ZodTypeAny, desc?: string): {defName?: string; prose?: string} {
+function parseRefDesc(schema: Zod, desc?: string): {defName?: string; prose?: string} {
   if (!desc || isInheritedDesc(schema, desc)) return {};
   if (!desc.startsWith('REF:')) return {prose: desc};
   const body = desc.slice(4);
   const pipe = body.indexOf('|');
-  const defName = refFragmentName(pipe === -1 ? body : body.slice(0, pipe)) || undefined;
-  return {defName, prose: pipe === -1 ? undefined : body.slice(pipe + 1).trim() || undefined};
+  const rawRef = pipe === -1 ? body : body.slice(0, pipe);
+  const prose = pipe === -1 ? undefined : body.slice(pipe + 1).trim() || undefined;
+  return {defName: refFragmentName(rawRef) || undefined, prose};
 }
 
-function resolveAnnotatedRef(
-  schema: z.ZodTypeAny,
+function resolveRef(
+  s: Zod,
   defName: string | undefined,
   prose: string | undefined,
   meta: TypeMeta,
   opts?: LegacyChildRefOptions,
-): TypeDefinition | undefined {
-  const marked = childRefKindOf(schema);
+): TD | undefined {
+  const marked = childRefKindOf(s);
   if (marked === 'component-id') return {type: 'child', ...meta};
   if (marked === 'child-list') return {type: 'childList', ...meta};
   const listSet = opts?.childListRefNames ?? LIST_REFS;
@@ -279,125 +355,79 @@ function resolveAnnotatedRef(
     if (mapped && mapped.type !== 'child' && mapped.type !== 'childList') return mapped;
   }
   if (prose && listSet.has(prose)) return {type: 'childList'};
-  if (prose && singleSet.has(prose)) return {type: 'child'};
-  return undefined;
+  return prose && singleSet.has(prose) ? {type: 'child'} : undefined;
 }
 
-function isUnmarkedBindObj(def: TypeDefinition): boolean {
+function isBindObj(def: TD): boolean {
   if (def.type !== 'object') return false;
   const props = def.properties ?? [];
   const names = new Set(props.map(p => p.name));
   if (names.has('componentId') && (names.has('path') || names.has('dataBinding'))) return false;
-  const singlePath = props.length === 1 && (names.has('@path') || names.has('path'));
-  return singlePath || names.has('@call') || names.has('call');
+  const isPath = props.length === 1 && (names.has('@path') || names.has('path'));
+  return isPath || names.has('@call') || names.has('call');
 }
 
-function flattenUnion(
-  variants: readonly TypeDefinition[],
-  out: TypeDefinition[] = [],
-): TypeDefinition[] {
-  for (const v of variants) {
-    if (v.type === 'union' && !v.dynamic) flattenUnion(v.variants, out);
+function flattenU(vs: readonly TD[], out: TD[] = []): TD[] {
+  for (const v of vs) {
+    if (v.type === 'union' && !v.dynamic) flattenU(v.variants, out);
     else out.push(v);
   }
   return out;
 }
 
-function collapseDynamic(
-  variants: readonly TypeDefinition[],
+function collapseDynamicUnion(
+  vs: readonly TD[],
   meta: TypeMeta,
-  activeRefs?: ReadonlySet<string>,
-): TypeDefinition | undefined {
-  let [hasBind, hasCall, hasUnmarked] = [false, false, false];
-  const bases: TypeDefinition[] = [];
-  for (const v of flattenUnion(variants)) {
-    if (v.type === 'ref' && activeRefs?.has(v.ref)) continue;
+  active?: ReadonlySet<string>,
+  reqBoth = false,
+): TD | undefined {
+  let hasBind = false;
+  let hasCall = false;
+  let hasUnmarked = false;
+  const bases: TD[] = [];
+  for (const v of flattenU(vs)) {
+    if (v.type === 'ref' && active?.has(v.ref)) continue;
     if (v.type === 'dataBinding') hasBind = true;
     else if (v.type === 'functionCall') hasCall = true;
-    else if (isUnmarkedBindObj(v)) hasUnmarked = true;
+    else if (isBindObj(v)) hasUnmarked = true;
     else bases.push(v);
   }
   if (bases.length !== 1) return undefined;
-  const base = bases[0];
+  const b = bases[0];
   const scalarOk =
-    (hasBind || hasCall || hasUnmarked) && base.type !== 'object' && base.type !== 'any';
-  const ok = (hasBind && hasCall) || scalarOk;
-  return ok && DYNAMIC_BASES.has(base.type)
-    ? ({...base, dynamic: true, ...meta} as TypeDefinition)
+    !reqBoth && (hasBind || hasCall || hasUnmarked) && b.type !== 'object' && b.type !== 'any';
+  return ((hasBind && hasCall) || scalarOk) && DYNAMIC_BASES.has(b.type)
+    ? ({...b, dynamic: true, ...meta} as TD)
     : undefined;
 }
 
 // --- Intersection & Pipeline Algebra ---
 
-function resolveAlg(
-  t: TypeDefinition,
-  ctx: WalkContext,
-): {type: TypeDefinition; activeCycle: boolean} {
+function resolveAlg(t: TD, ctx: WalkContext, seen = new Set<string>()): {type: TD; cyc: boolean} {
   let cur = t;
-  const seen = new Set<string>();
   while (cur.type === 'ref') {
-    if (ctx.activeRefs.has(cur.ref) || seen.has(cur.ref)) return {type: cur, activeCycle: true};
+    if (ctx.activeRefs.has(cur.ref) || seen.has(cur.ref)) return {type: cur, cyc: true};
     const target = ctx.defs[cur.ref];
-    if (!target) return {type: cur, activeCycle: false};
+    if (!target) return {type: cur, cyc: false};
     seen.add(cur.ref);
     cur = target;
   }
-  return {type: cur, activeCycle: false};
+  return {type: cur, cyc: false};
 }
 
-const isObjClosed = (t: ObjectTypeDefinition, m?: ClosureMode) =>
-  m === 'strict'
-    ? true
-    : m === 'passthrough'
-      ? false
-      : t.additionalProperties === false || t.additionalProperties === undefined;
+const isClosed = (t: ObjectTypeDefinition, m?: ClosureMode) =>
+  m === 'strict' ? true : m === 'passthrough' ? false : !t.additionalProperties;
 const propsMap = (o: ObjectTypeDefinition) => new Map((o.properties ?? []).map(p => [p.name, p]));
-
-function mergeRange(loA?: number, loB?: number, hiA?: number, hiB?: number) {
-  const [lo, hi] = [maxOpt(loA, loB), minOpt(hiA, hiB)];
+const mergeRng = (loA?: number, loB?: number, hiA?: number, hiB?: number) => {
+  const lo = maxOpt(loA, loB);
+  const hi = minOpt(hiA, hiB);
   return lo !== undefined && hi !== undefined && lo > hi ? 'never' : {lo, hi};
-}
-
-const hasDynFlag = (t: TypeDefinition): boolean => (t as {dynamic?: boolean}).dynamic === true;
-
-function withDyn(
-  merged: TypeDefinition,
-  dyn: boolean,
-  extra?: Record<string, unknown>,
-): WalkResult {
-  const base = extra ? ({...merged, ...pickDefined(extra)} as TypeDefinition) : merged;
-  if (dyn) return {type: {...base, dynamic: true} as TypeDefinition};
-  if (!hasDynFlag(base)) return {type: base};
-  const {dynamic: _d, ...rest} = base as TypeDefinition & {dynamic?: boolean};
-  return {type: rest as TypeDefinition};
-}
-
-function mapUnion(
-  u: UnionTypeDefinition,
-  fn: (v: TypeDefinition) => WalkResult,
-  ctx: WalkContext,
-): WalkResult {
-  const out: TypeDefinition[] = [];
-  let mode: ClosureMode | undefined;
-  for (const v of u.variants) {
-    if (resolveAlg(v, ctx).activeCycle) continue;
-    const r = fn(v);
-    if (r.never) continue;
-    if (r.type.type === 'union' && !r.type.dynamic) out.push(...r.type.variants);
-    else out.push(r.type);
-    mode ??= r.mode;
-    if (out.length > MAX_DISTRIBUTED_VARIANTS) return {type: {type: 'any'}};
-  }
-  if (!out.length) return NEVER_RESULT;
-  return {
-    type: out.length === 1 ? out[0] : {type: 'union', variants: out, exclusive: u.exclusive},
-    mode,
-  };
-}
-
-const makeObjType = (
-  props: ComponentParameterDefinition[],
-  additionalProperties: boolean | TypeDefinition,
+};
+const mkParam = (name: string, req: boolean, type: TD): Param =>
+  copyHint(type, {name, ...(req ? {required: true as const} : {}), ...type});
+const mkObj = (
+  props: Param[],
+  additionalProperties: boolean | TD,
   meta?: TypeMeta,
 ): ObjectTypeDefinition => ({
   type: 'object',
@@ -406,154 +436,164 @@ const makeObjType = (
   ...meta,
 });
 
-function intersectObjects(
-  lRes: WalkResult,
-  rRes: WalkResult,
-  left: ObjectTypeDefinition,
-  right: ObjectTypeDefinition,
+function withDyn(merged: TD, dyn: boolean, extra?: Obj): WalkResult {
+  const base = extra ? ({...merged, ...pickDefined(extra)} as TD) : merged;
+  if (dyn) return {type: {...base, dynamic: true} as TD};
+  if (!isDyn(base)) return {type: base};
+  const {dynamic: _d, ...rest} = base as TD & {dynamic?: boolean};
+  return {type: rest as TD};
+}
+
+function mapUnion(u: UnionTypeDefinition, fn: (v: TD) => WalkResult, ctx: WalkContext): WalkResult {
+  const out: TD[] = [];
+  let mode: ClosureMode | undefined;
+  for (const v of u.variants) {
+    if (resolveAlg(v, ctx).cyc) continue;
+    const r = fn(v);
+    if (r.never) continue;
+    if (r.type.type === 'union' && !r.type.dynamic) out.push(...r.type.variants);
+    else out.push(r.type);
+    mode ??= r.mode;
+    if (out.length > MAX_VARIANTS) return ok({type: 'any'});
+  }
+  if (!out.length) return NEVER;
+  const type: TD =
+    out.length === 1 ? out[0] : {type: 'union', variants: out, exclusive: u.exclusive};
+  return {type, mode};
+}
+
+type ObjTD = ObjectTypeDefinition;
+
+function intersectObjs(
+  lR: WalkResult,
+  rR: WalkResult,
+  l: ObjTD,
+  r: ObjTD,
   ctx: WalkContext,
 ): WalkResult {
-  const [lMap, rMap] = [propsMap(left), propsMap(right)];
-  const lStrict = lRes.mode === 'strict' || ctx.strictObjects.has(left);
-  const rStrict = rRes.mode === 'strict' || ctx.strictObjects.has(right);
+  const lMap = propsMap(l);
+  const rMap = propsMap(r);
+  const lStrict = lR.mode === 'strict' || ctx.strictObjects.has(l);
+  const rStrict = rR.mode === 'strict' || ctx.strictObjects.has(r);
   const lenient = Boolean(ctx.options?.lenientIntersection);
-  const props: ComponentParameterDefinition[] = [];
+  const props: Param[] = [];
   for (const key of new Set([...lMap.keys(), ...rMap.keys()])) {
-    const [lp, rp] = [lMap.get(key), rMap.get(key)];
+    const lp = lMap.get(key);
+    const rp = rMap.get(key);
     const req = Boolean(lp?.required || rp?.required);
     let sub: WalkResult;
-    if (lp && rp) sub = intersectTypeDefs({type: lp}, {type: rp}, ctx);
+    if (lp && rp) sub = intersectTypeDefs(ok(lp), ok(rp), ctx);
     else {
       const prop = (lp ?? rp)!;
       if (lp ? rStrict : lStrict) {
-        if (req && !lenient) return NEVER_RESULT;
+        if (req && !lenient) return NEVER;
         continue;
       }
-      const oa = lp ? right.additionalProperties : left.additionalProperties;
+      const oa = lp ? r.additionalProperties : l.additionalProperties;
       if (typeof oa === 'object' && prop.type !== 'action') {
-        sub = intersectTypeDefs({type: lp ? prop : oa}, {type: lp ? oa : prop}, ctx);
+        sub = intersectTypeDefs(ok(lp ? prop : oa), ok(lp ? oa : prop), ctx);
+        const notChild = prop.type !== 'child' && prop.type !== 'childList';
         if (
           ctx.options?.catchallDynamic &&
           !sub.never &&
-          prop.type !== 'child' &&
-          prop.type !== 'childList' &&
-          hasDynFlag(oa) &&
+          notChild &&
+          isDyn(oa) &&
           DYNAMIC_BASES.has(sub.type.type)
-        ) {
+        )
           sub = withDyn(sub.type, true);
-        }
-      } else {
-        sub = {type: prop};
-      }
+      } else sub = ok(prop);
     }
     if (sub.never) {
-      if (req && !lenient) return NEVER_RESULT;
+      if (req && !lenient) return NEVER;
       continue;
     }
-    props.push(makeParam(key, req, sub.type));
+    props.push(mkParam(key, req, sub.type));
   }
-  const bothPass = lRes.mode === 'passthrough' && rRes.mode === 'passthrough';
-  const mode: ClosureMode = lStrict || rStrict ? 'strict' : bothPass ? 'passthrough' : 'strip';
-  const [la, ra] = [left.additionalProperties, right.additionalProperties];
-  let addl: boolean | TypeDefinition = false;
+  let mode: ClosureMode = 'strip';
+  if (lStrict || rStrict) mode = 'strict';
+  else if (lR.mode === 'passthrough' && rR.mode === 'passthrough') mode = 'passthrough';
+  const la = l.additionalProperties;
+  const ra = r.additionalProperties;
+  let addl: boolean | TD = false;
   if (!lStrict && !rStrict) {
     if (typeof la === 'object' && typeof ra === 'object') {
-      const sub = intersectTypeDefs(ok(la), ok(ra), ctx);
-      addl = sub.never ? false : sub.type;
+      const s = intersectTypeDefs(ok(la), ok(ra), ctx);
+      addl = s.never ? false : s.type;
     } else if (typeof la === 'object' || typeof ra === 'object')
-      addl = typeof la === 'object' ? la : (ra as TypeDefinition);
+      addl = typeof la === 'object' ? la : (ra as TD);
     else if (la === true || ra === true) addl = true;
   }
-  return {
-    type: makeObjType(props, addl),
-    mode,
-    emptyNonStrict: Boolean(lRes.emptyNonStrict && rRes.emptyNonStrict),
-  };
+  const emptyNonStrict = Boolean(lR.emptyNonStrict && rR.emptyNonStrict);
+  return {type: mkObj(props, addl), mode, emptyNonStrict};
 }
 
 function intersectTypeDefs(lRes: WalkResult, rRes: WalkResult, ctx: WalkContext): WalkResult {
-  if (lRes.never || rRes.never) return NEVER_RESULT;
-  const [lR, rR] = [resolveAlg(lRes.type, ctx), resolveAlg(rRes.type, ctx)];
-  if (lR.activeCycle) return rRes;
-  if (rR.activeCycle) return lRes;
-  const [left, right] = [lR.type, rR.type];
-
-  if (left.type === 'union')
-    return mapUnion(left, v => intersectTypeDefs({type: v}, rRes, ctx), ctx);
-  if (right.type === 'union')
-    return mapUnion(right, v => intersectTypeDefs(lRes, {type: v}, ctx), ctx);
-  if (left.type === 'any') return rRes;
-  if (right.type === 'any') return lRes;
-  if (left.type === 'object' && right.type === 'object')
-    return intersectObjects(lRes, rRes, left, right, ctx);
-  if (left.type === 'child' || right.type === 'child') {
-    const [node, other] = left.type === 'child' ? [left, right] : [right, left];
-    return other.type === 'child' || other.type === 'string' ? ok(node) : NEVER_RESULT;
+  if (lRes.never || rRes.never) return NEVER;
+  const lR = resolveAlg(lRes.type, ctx);
+  const rR = resolveAlg(rRes.type, ctx);
+  if (lR.cyc) return rRes;
+  if (rR.cyc) return lRes;
+  const l = lR.type;
+  const r = rR.type;
+  if (l.type === 'union') return mapUnion(l, v => intersectTypeDefs(ok(v), rRes, ctx), ctx);
+  if (r.type === 'union') return mapUnion(r, v => intersectTypeDefs(lRes, ok(v), ctx), ctx);
+  if (l.type === 'any') return rRes;
+  if (r.type === 'any') return lRes;
+  if (l.type === 'object' && r.type === 'object') return intersectObjs(lRes, rRes, l, r, ctx);
+  if (l.type === 'child' || r.type === 'child') {
+    const [node, other] = l.type === 'child' ? [l, r] : [r, l];
+    return other.type === 'child' || other.type === 'string' ? ok(node) : NEVER;
   }
-  if (left.type === 'childList' || right.type === 'childList') {
-    const [node, other] = left.type === 'childList' ? [left, right] : [right, left];
+  if (l.type === 'childList' || r.type === 'childList') {
+    const [node, other] = l.type === 'childList' ? [l, r] : [r, l];
     if (other.type === 'childList' || other.type === 'object') return ok(node);
-    const okArr =
-      other.type === 'array' &&
-      (!other.items || !intersectTypeDefs(ok({type: 'child'}), ok(other.items), ctx).never);
-    return okArr ? ok(node) : NEVER_RESULT;
+    if (other.type !== 'array') return NEVER;
+    const itemOk =
+      !other.items || !intersectTypeDefs(ok({type: 'child'}), ok(other.items), ctx).never;
+    return itemOk ? ok(node) : NEVER;
   }
-  const isWire = (t: TypeDefinition) =>
+  const isWire = (t: TD) =>
     t.type === 'action' || t.type === 'dataBinding' || t.type === 'functionCall';
-  if (isWire(left) && right.type === 'object') return lRes;
-  if (isWire(right) && left.type === 'object') return rRes;
-
-  const dyn = hasDynFlag(left) && hasDynFlag(right);
-  if (left.type === 'array' && right.type === 'array') {
-    const rng = mergeRange(left.minItems, right.minItems, left.maxItems, right.maxItems);
-    const ir =
-      left.items && right.items
-        ? intersectTypeDefs(ok(left.items), ok(right.items), ctx)
-        : undefined;
-    if (rng === 'never' || ir?.never) return NEVER_RESULT;
-    const items = ir ? ir.type : (left.items ?? right.items);
-    return withDyn({...left, ...right, type: 'array', ...pickDefined({items})}, dyn, {
-      minItems: rng.lo,
-      maxItems: rng.hi,
-    });
+  if (isWire(l) && r.type === 'object') return lRes;
+  if (isWire(r) && l.type === 'object') return rRes;
+  const dyn = isDyn(l) && isDyn(r);
+  if (l.type === 'array' && r.type === 'array') {
+    const rng = mergeRng(l.minItems, r.minItems, l.maxItems, r.maxItems);
+    const ir = l.items && r.items ? intersectTypeDefs(ok(l.items), ok(r.items), ctx) : undefined;
+    if (rng === 'never' || ir?.never) return NEVER;
+    const items = ir ? ir.type : (l.items ?? r.items);
+    const b = {minItems: rng.lo, maxItems: rng.hi};
+    return withDyn({...l, ...r, type: 'array', ...pickDefined({items})}, dyn, b);
   }
-  if (left.type === 'const' && right.type === 'const')
-    return left.value === right.value ? ok(left) : NEVER_RESULT;
-  if (
-    (left.type === 'const' && right.type === 'enum') ||
-    (left.type === 'enum' && right.type === 'const')
-  ) {
-    const [cN, eN] = left.type === 'const' ? [left, right] : [right, left];
-    return eN.type === 'enum' &&
+  if (l.type === 'const' && r.type === 'const') return l.value === r.value ? ok(l) : NEVER;
+  if ((l.type === 'const' && r.type === 'enum') || (l.type === 'enum' && r.type === 'const')) {
+    const [cN, eN] = l.type === 'const' ? [l, r] : [r, l];
+    const hit =
+      eN.type === 'enum' &&
       cN.type === 'const' &&
       cN.value !== null &&
-      eN.values.includes(cN.value)
-      ? ok(cN)
-      : NEVER_RESULT;
+      eN.values.includes(cN.value);
+    return hit ? ok(cN) : NEVER;
   }
-  if (left.type === 'enum' && right.type === 'enum') {
-    const values = left.values.filter(v => right.values.includes(v));
-    return values.length ? withDyn({...left, ...right, values}, dyn) : NEVER_RESULT;
+  if (l.type === 'enum' && r.type === 'enum') {
+    const values = l.values.filter(v => r.values.includes(v));
+    return values.length ? withDyn({...l, ...r, values}, dyn) : NEVER;
   }
-  if (left.type === 'string' && right.type === 'string') {
-    const rng = mergeRange(left.minLength, right.minLength, left.maxLength, right.maxLength);
-    return rng === 'never'
-      ? NEVER_RESULT
-      : withDyn({...left, ...right, type: 'string'}, dyn, {minLength: rng.lo, maxLength: rng.hi});
+  if (l.type === 'string' && r.type === 'string') {
+    const rng = mergeRng(l.minLength, r.minLength, l.maxLength, r.maxLength);
+    if (rng === 'never') return NEVER;
+    return withDyn({...l, ...r, type: 'string'}, dyn, {minLength: rng.lo, maxLength: rng.hi});
   }
-  if (
-    (left.type === 'number' || left.type === 'integer') &&
-    (right.type === 'number' || right.type === 'integer')
-  ) {
-    const rng = mergeRange(left.min, right.min, left.max, right.max);
-    const type = left.type === 'integer' || right.type === 'integer' ? 'integer' : 'number';
-    return rng === 'never'
-      ? NEVER_RESULT
-      : withDyn({...left, ...right, type}, dyn, {min: rng.lo, max: rng.hi});
+  const isNum = (t: TD) => t.type === 'number' || t.type === 'integer';
+  if (isNum(l) && isNum(r)) {
+    const ln = l as {min?: number; max?: number};
+    const rn = r as {min?: number; max?: number};
+    const rng = mergeRng(ln.min, rn.min, ln.max, rn.max);
+    if (rng === 'never') return NEVER;
+    const type = l.type === 'integer' || r.type === 'integer' ? 'integer' : 'number';
+    return withDyn({...l, ...r, type} as TD, dyn, {min: rng.lo, max: rng.hi});
   }
-  return left.type === right.type
-    ? withDyn({...left, ...right} as TypeDefinition, dyn)
-    : NEVER_RESULT;
+  return l.type === r.type ? withDyn({...l, ...r} as TD, dyn) : NEVER;
 }
 
 function pipeTypeDefs(
@@ -562,62 +602,62 @@ function pipeTypeDefs(
   isXform: boolean,
   ctx: WalkContext,
 ): WalkResult {
-  if (inRes.never || outRes.never) return NEVER_RESULT;
-  const [inR, outR] = [resolveAlg(inRes.type, ctx), resolveAlg(outRes.type, ctx)];
-  if (inR.activeCycle) return outRes;
-  if (outR.activeCycle) return inRes;
-  const [inT, outT] = [inR.type, outR.type];
+  if (inRes.never || outRes.never) return NEVER;
+  const inR = resolveAlg(inRes.type, ctx);
+  const outR = resolveAlg(outRes.type, ctx);
+  if (inR.cyc) return outRes;
+  if (outR.cyc) return inRes;
+  const inT = inR.type;
+  const outT = outR.type;
   if (inT.type === 'union')
-    return mapUnion(inT, v => pipeTypeDefs({type: v}, outRes, isXform, ctx), ctx);
+    return mapUnion(inT, v => pipeTypeDefs(ok(v), outRes, isXform, ctx), ctx);
   if (outT.type === 'array' && inT.type === 'array') {
     if (!outT.items) return inRes;
     if (!inT.items) return outRes;
-    const elem = pipeTypeDefs({type: inT.items}, {type: outT.items}, isXform, ctx);
-    return elem.never ? NEVER_RESULT : {type: {...outT, items: elem.type}};
+    const elem = pipeTypeDefs(ok(inT.items), ok(outT.items), isXform, ctx);
+    return elem.never ? NEVER : ok({...outT, items: elem.type});
   }
   if (outT.type === 'object') {
-    const outClosed = isObjClosed(outT, outRes.mode);
+    const outClosed = isClosed(outT, outRes.mode);
     const outMap = propsMap(outT);
     const inObj = inT.type === 'object' ? inT : undefined;
-    const inClosed = Boolean(inObj && isObjClosed(inObj, inRes.mode) && !inRes.emptyNonStrict);
+    const inClosed = Boolean(inObj && isClosed(inObj, inRes.mode) && !inRes.emptyNonStrict);
     const inMap = inObj ? propsMap(inObj) : undefined;
     const inCatch =
       inObj && typeof inObj.additionalProperties === 'object'
         ? inObj.additionalProperties
         : undefined;
-    const props: ComponentParameterDefinition[] = [];
     const keys = outClosed ? outMap.keys() : new Set([...(inMap?.keys() ?? []), ...outMap.keys()]);
+    const props: Param[] = [];
     for (const key of keys) {
-      const [ip, op] = [inMap?.get(key), outMap.get(key)];
+      const ip = inMap?.get(key);
+      const op = outMap.get(key);
       if (inClosed && !ip) continue;
       if (op && (ip || inCatch)) {
-        const sub = pipeTypeDefs({type: ip ?? inCatch!}, {type: op}, isXform, ctx);
-        if (!sub.never) props.push(makeParam(key, Boolean(op.required), sub.type));
+        const sub = pipeTypeDefs(ok(ip ?? inCatch!), ok(op), isXform, ctx);
+        if (!sub.never) props.push(mkParam(key, Boolean(op.required), sub.type));
       } else if (op) props.push(op);
       else if (ip && !outClosed) props.push(ip);
     }
-    const addl: boolean | TypeDefinition = outClosed
-      ? false
-      : typeof outT.additionalProperties === 'object'
-        ? outT.additionalProperties
-        : inObj
-          ? (inObj.additionalProperties ?? false)
-          : outT.additionalProperties === true;
-    return {
-      type: makeObjType(props, addl),
-      mode: outClosed ? 'strict' : outRes.mode,
-      emptyNonStrict: false,
-    };
+    let addl: boolean | TD = false;
+    if (!outClosed) {
+      if (typeof outT.additionalProperties === 'object') addl = outT.additionalProperties;
+      else
+        addl = inObj ? (inObj.additionalProperties ?? false) : outT.additionalProperties === true;
+    }
+    const mode = outClosed ? 'strict' : outRes.mode;
+    return {type: mkObj(props, addl), mode, emptyNonStrict: false};
   }
   return isXform && inT.type === 'any' ? outRes : intersectTypeDefs(inRes, outRes, ctx);
 }
 
 // --- Direct Zod AST Walker ---
 
-function applySpecKeywords(t: TypeDefinition, ann: SpecAnnotation): TypeDefinition {
+function applySpecKw(t: TD, ann: SpecAnnotation): TD {
   const kw = ann.keywords;
   const s = (k: string) => (typeof kw?.[k] === 'string' ? (kw[k] as string) : undefined);
   const n = (k: string) => (typeof kw?.[k] === 'number' ? (kw[k] as number) : undefined);
+  let out: TD = t;
   if (t.type === 'string') {
     let format = s('format') ?? t.format;
     if (t.dynamic && ann.allOf) {
@@ -626,146 +666,158 @@ function applySpecKeywords(t: TypeDefinition, ann: SpecAnnotation): TypeDefiniti
         if (fmts?.length) format = fmts.length === 1 ? fmts[0] : fmts;
       }
     }
-    return {
-      ...t,
-      ...pickDefined({
-        format,
-        pattern: s('pattern'),
-        minLength: n('minLength'),
-        maxLength: n('maxLength'),
-      }),
-    };
-  }
-  if (t.type === 'number' || t.type === 'integer')
-    return {...t, ...pickDefined({min: n('minimum'), max: n('maximum')})};
-  if (t.type === 'object') {
+    const patch = pickDefined({
+      format,
+      pattern: s('pattern'),
+      minLength: n('minLength'),
+      maxLength: n('maxLength'),
+    });
+    out = {...t, ...patch};
+  } else if (t.type === 'number' || t.type === 'integer') {
+    out = {...t, ...pickDefined({min: n('minimum'), max: n('maximum')})};
+  } else if (t.type === 'object') {
     const group = extractSingleAtLeastOneOfGroup(kw?.['anyOf']);
-    if (group) return {...t, atLeastOneOf: [group]};
+    if (group) out = {...t, atLeastOneOf: [group]};
   }
-  return t;
+  const hint = pickDefined({
+    specShaped: true as const,
+    closure: ann.closure,
+    requiredOrder: ann.required,
+    extraKeywords: kw,
+    extraAllOf: ann.allOf,
+  });
+  return copyHint(t, out, hint);
 }
 
 const withMeta = (res: WalkResult, meta: TypeMeta): WalkResult =>
-  meta.description && !res.never ? {...res, type: {...res.type, ...meta}} : res;
+  meta.description && !res.never ? {...res, type: copyHint(res.type, {...res.type, ...meta})} : res;
 
-function buildUnionResult(
-  rawOptions: readonly z.ZodTypeAny[],
+function buildUnion(
+  opts: readonly Zod[],
   exclusive: boolean,
   ctx: WalkContext,
   meta: TypeMeta,
-  outer?: {schema: z.ZodTypeAny; defName?: string},
+  outer?: {schema: Zod; defName?: string},
 ): WalkResult {
-  const hadNull = rawOptions.some(o => getDef(o)?.typeName === 'ZodNull');
-  const variants = rawOptions
-    .filter(o => !isNullishZod(o))
-    .map(o => walkZod(o, ctx))
-    .filter(r => !r.never)
-    .map(r => r.type);
+  const hadNull = opts.some(o => getDef(o)?.typeName === 'ZodNull');
+  const variants: TD[] = [];
+  for (const o of opts) {
+    if (isNullish(o)) continue;
+    const r = walkZod(o, ctx);
+    if (!r.never) variants.push(r.type);
+  }
   if (outer) {
-    const ref = resolveAnnotatedRef(outer.schema, outer.defName, undefined, meta, ctx.options);
-    if (ref && ref.type !== 'child' && ref.type !== 'childList') return {type: ref};
+    const ref = resolveRef(outer.schema, outer.defName, undefined, meta, ctx.options);
+    if (ref && ref.type !== 'child' && ref.type !== 'childList') return ok(ref);
     const hasArr = variants.some(
       v => v.type === 'array' && (v.items?.type === 'object' || v.items?.type === 'union'),
     );
     if (ref?.type === 'childList') {
-      if (!hasArr) return {type: ref};
+      if (!hasArr) return ok(ref);
       if (!variants.some(v => v.type === 'childList')) variants.push({type: 'childList'});
     } else if (ref?.type === 'child') {
-      if (!hasArr && !variants.some(v => v.type === 'childList')) return {type: ref};
+      if (!hasArr && !variants.some(v => v.type === 'childList')) return ok(ref);
       if (!variants.some(v => v.type === 'child')) variants.push({type: 'child'});
     }
   }
-  const collapsed = collapseDynamic(variants, meta, ctx.activeRefs);
-  if (collapsed) return {type: collapsed};
-  if (!variants.length) return {type: {type: 'any', nullable: true, ...meta}};
+  const collapsed = collapseDynamicUnion(variants, meta, ctx.activeRefs, Boolean(ctx.specShaped));
+  if (collapsed) return ok(collapsed);
+  if (!variants.length) return ok({type: 'any', nullable: true, ...meta});
   if (variants.length === 1) {
     const s = variants[0];
-    return {
-      type:
-        hadNull && s.type === 'any'
-          ? {...s, nullable: true, ...meta}
-          : meta.description
-            ? {...s, ...meta}
-            : s,
-    };
+    if (hadNull && s.type === 'any') return ok(copyHint(s, {...s, nullable: true, ...meta}));
+    return ok(meta.description ? copyHint(s, {...s, ...meta}) : s);
   }
-  return {type: {type: 'union', variants, exclusive, ...meta}};
+  const u: TD = {type: 'union', variants, exclusive, ...meta};
+  if (ctx.specShaped) mergeHint(u, {specShaped: true});
+  return ok(u);
 }
 
-function walkNamedDef(
+function walkNamed(
   activeMap: Map<object, string>,
   key: object,
   name: string,
-  target: z.ZodTypeAny | undefined,
+  target: Zod | undefined,
   meta: TypeMeta,
   ctx: WalkContext,
-  onlyIfCyclic = false,
+  onlyCyclic = false,
 ): WalkResult {
   const active = activeMap.get(key);
   if (active) {
     ctx.cycleHit.add(active);
-    return {type: {type: 'ref', ref: active, ...meta}};
+    return ok({type: 'ref', ref: active, ...meta});
   }
-  if (!onlyIfCyclic && Object.hasOwn(ctx.defs, name))
-    return {type: {type: 'ref', ref: name, ...meta}};
+  if (!onlyCyclic && Object.hasOwn(ctx.defs, name)) return ok({type: 'ref', ref: name, ...meta});
   activeMap.set(key, name);
   ctx.activeRefs.add(name);
-  const inner = target
-    ? walkZod(target, ctx, !onlyIfCyclic)
-    : {type: {type: 'any'} as TypeDefinition};
+  const inner = target ? walkZod(target, ctx, !onlyCyclic) : ok({type: 'any'});
   activeMap.delete(key);
   ctx.activeRefs.delete(name);
-  if (!onlyIfCyclic || ctx.cycleHit.has(name)) {
+  if (!onlyCyclic || ctx.cycleHit.has(name)) {
     ctx.defs[name] = inner.type as DataTypeDefinition;
     return {type: {type: 'ref', ref: name, ...meta}, mode: inner.mode};
   }
   return withMeta(inner, meta);
 }
 
-const ok = (type: TypeDefinition): WalkResult => ({type});
-const makeParam = (
-  name: string,
-  req: boolean,
-  type: TypeDefinition,
-): ComponentParameterDefinition => ({name, ...(req ? {required: true as const} : {}), ...type});
-const closureMode = (uk?: string): ClosureMode =>
-  uk === 'strict' ? 'strict' : uk === 'passthrough' ? 'passthrough' : 'strip';
-
-function walkBaseZod(
-  schema: z.ZodTypeAny,
-  def: ZodDefLike,
+function walkBase(
+  schema: Zod,
+  def: ZDef,
   defName: string | undefined,
   meta: TypeMeta,
   ctx: WalkContext,
 ): WalkResult {
   switch (def.typeName) {
     case 'ZodString': {
-      let [minLength, maxLength, pattern, format]: [number?, number?, string?, string?] = [];
+      let minLength: number | undefined;
+      let maxLength: number | undefined;
+      let pattern: string | undefined;
+      let format: string | undefined;
+      let uuidFmt = false;
       for (const c of def.checks ?? []) {
         const n = typeof c.value === 'number' ? c.value : undefined;
         if (c.kind === 'min' && n !== undefined) minLength = maxOpt(minLength, n);
         else if (c.kind === 'max' && n !== undefined) maxLength = minOpt(maxLength, n);
-        else if (c.kind === 'length' && n !== undefined)
-          [minLength, maxLength] = [maxOpt(minLength, n), minOpt(maxLength, n)];
-        else if (c.kind === 'regex' && c.regex instanceof RegExp) pattern = c.regex.source;
-        else if (c.kind && STRING_FORMATS[c.kind]) format = STRING_FORMATS[c.kind];
+        else if (c.kind === 'length' && n !== undefined) {
+          minLength = maxOpt(minLength, n);
+          maxLength = minOpt(maxLength, n);
+        } else if (c.kind === 'regex' && c.regex instanceof RegExp) pattern = c.regex.source;
+        else if (c.kind && STR_FMTS[c.kind]) format = STR_FMTS[c.kind];
+        else if (c.kind === 'uuid') uuidFmt = true;
       }
-      return ok({type: 'string', ...pickDefined({minLength, maxLength, pattern, format}), ...meta});
+      const node: TD = {
+        type: 'string',
+        ...pickDefined({minLength, maxLength, pattern, format}),
+        ...meta,
+      };
+      if (uuidFmt) mergeHint(node, {extraKeywords: {'format': 'uuid'}});
+      return ok(node);
     }
     case 'ZodNumber': {
       let isInt = false;
-      let [min, max]: [number?, number?] = [];
+      let min: number | undefined;
+      let max: number | undefined;
+      const extraKw: Obj = {};
       for (const c of def.checks ?? []) {
         if (c.kind === 'int') isInt = true;
-        else if (c.inclusive !== false && typeof c.value === 'number') {
-          if (c.kind === 'min') min = maxOpt(min, c.value);
-          else if (c.kind === 'max') max = minOpt(max, c.value);
+        else if (typeof c.value === 'number') {
+          if (c.kind === 'min') {
+            if (c.inclusive !== false) min = maxOpt(min, c.value);
+            else extraKw['exclusiveMinimum'] = c.value;
+          } else if (c.kind === 'max') {
+            if (c.inclusive !== false) max = minOpt(max, c.value);
+            else extraKw['exclusiveMaximum'] = c.value;
+          } else if (c.kind === 'multipleOf') extraKw['multipleOf'] = c.value;
         }
       }
-      return ok({type: isInt ? 'integer' : 'number', ...pickDefined({min, max}), ...meta});
+      const node: TD = {type: isInt ? 'integer' : 'number', ...pickDefined({min, max}), ...meta};
+      if (Object.keys(extraKw).length) mergeHint(node, {extraKeywords: extraKw});
+      return ok(node);
     }
     case 'ZodBoolean':
       return ok({type: 'boolean', ...meta});
+    case 'ZodNull':
+      return ok(mergeHint({type: 'any', nullable: true, ...meta}, {rawType: 'null'}));
     case 'ZodLiteral':
       return ok(
         def.value === null || isEnumPrimitive(def.value)
@@ -780,31 +832,29 @@ function walkBaseZod(
           ? def.values
           : Object.values(def.values);
       const values = raw.filter(isEnumPrimitive);
-      const vt = values.length ? inferEnumValueType(values) : undefined;
-      return ok(
-        values.length
-          ? {type: 'enum', values, ...pickDefined({valueType: vt}), ...meta}
-          : {type: 'any', ...meta},
-      );
+      if (!values.length) return ok({type: 'any', ...meta});
+      return ok({
+        type: 'enum',
+        values,
+        ...pickDefined({valueType: inferEnumValueType(values)}),
+        ...meta,
+      });
     }
     case 'ZodArray': {
       const item = def.type ? walkZod(def.type, ctx) : undefined;
-      const [minItems, maxItems] = [
-        def.exactLength?.value ?? def.minLength?.value,
-        def.exactLength?.value ?? def.maxLength?.value,
-      ];
-      return ok({
-        type: 'array',
-        ...pickDefined({items: item && !item.never ? item.type : undefined, minItems, maxItems}),
-        ...meta,
-      } as ArrayTypeDefinition);
+      const fields = pickDefined({
+        items: item && !item.never ? item.type : undefined,
+        minItems: def.exactLength?.value ?? def.minLength?.value,
+        maxItems: def.exactLength?.value ?? def.maxLength?.value,
+      });
+      return ok({type: 'array', ...fields, ...meta} as ArrayTypeDefinition);
     }
     case 'ZodTuple': {
       const all = [
         ...(def.items ?? []).map(i => walkZod(i, ctx).type),
         ...(def.rest ? [walkZod(def.rest, ctx).type] : []),
       ];
-      const items: TypeDefinition | undefined =
+      const items: TD | undefined =
         all.length <= 1 ? all[0] : {type: 'union', variants: all, exclusive: false};
       return ok({type: 'array', ...pickDefined({items}), ...meta} as ArrayTypeDefinition);
     }
@@ -816,18 +866,27 @@ function walkBaseZod(
       };
     }
     case 'ZodObject': {
-      const entries = Object.entries(getObjectShape(schema));
-      const properties: ComponentParameterDefinition[] = [];
+      const entries = Object.entries(getShape(schema));
+      const properties: Param[] = [];
       for (const [key, ps] of entries) {
         const pr = walkZod(ps, ctx);
-        if (!pr.never) properties.push(makeParam(key, !isOptionalZod(ps), pr.type));
+        if (!pr.never) properties.push(mkParam(key, !isOptZod(ps), pr.type));
       }
-      const mode = closureMode(def.unknownKeys);
+      const mode = closureModeOf(def.unknownKeys);
       const hasCatch = Boolean(def.catchall && getDef(def.catchall)?.typeName !== 'ZodNever');
+      if (mode === 'strip' && !hasCatch) ctx.hasStripObject = true;
       const cRes = hasCatch && def.catchall ? walkZod(def.catchall, ctx) : undefined;
-      const addl = cRes ? (cRes.never ? false : cRes.type) : mode === 'passthrough';
-      const obj = makeObjType(properties, addl, meta);
+      const obj = mkObj(
+        properties,
+        cRes ? (cRes.never ? false : cRes.type) : mode === 'passthrough',
+        meta,
+      );
       if (mode === 'strict' && !hasCatch) ctx.strictObjects.add(obj);
+      if (ctx.specShaped)
+        mergeHint(obj, {
+          specShaped: true,
+          closure: mode === 'strict' ? 'additionalProperties' : 'none',
+        });
       return {
         type: obj,
         mode: hasCatch ? 'passthrough' : mode,
@@ -836,148 +895,207 @@ function walkBaseZod(
     }
     case 'ZodUnion':
     case 'ZodDiscriminatedUnion':
-      return buildUnionResult(
-        def.options ?? [],
-        def.typeName === 'ZodDiscriminatedUnion',
-        ctx,
-        meta,
-        {schema, defName},
-      );
+      return buildUnion(def.options ?? [], def.typeName === 'ZodDiscriminatedUnion', ctx, meta, {
+        schema,
+        defName,
+      });
     case 'ZodIntersection': {
       if (!def.left || !def.right) return ok({type: 'any', ...meta});
       const merged = intersectTypeDefs(walkZod(def.left, ctx), walkZod(def.right, ctx), ctx);
       if (merged.never) return merged;
-      const override = resolveAnnotatedRef(schema, defName, undefined, meta, ctx.options);
+      const override = resolveRef(schema, defName, undefined, meta, ctx.options);
       return override ? intersectTypeDefs(ok(override), merged, ctx) : withMeta(merged, meta);
     }
     case 'ZodPipeline': {
       if (!def.in || !def.out) return ok({type: 'any', ...meta});
       if (isExclusiveUnion(schema))
-        return buildUnionResult(getDef(def.out)?.options ?? [], true, ctx, meta);
+        return buildUnion(getDef(def.out)?.options ?? [], true, ctx, meta);
       return withMeta(
-        pipeTypeDefs(walkZod(def.in, ctx), walkZod(def.out, ctx), hasTransform(def.in), ctx),
+        pipeTypeDefs(walkZod(def.in, ctx), walkZod(def.out, ctx), hasXform(def.in), ctx),
         meta,
       );
     }
     case 'ZodNever':
-      return NEVER_RESULT;
+      return NEVER;
     default:
       return ok({type: 'any', nullable: true, ...meta});
   }
 }
 
-function readDefault(def: ZodDefLike): unknown {
-  try {
-    return typeof def.defaultValue === 'function' ? def.defaultValue() : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function walkZod(schema: z.ZodTypeAny, ctx: WalkContext, skipSpecDef = false): WalkResult {
+function walkZod(schema: Zod, ctx: WalkContext, skipSpecDef = false): WalkResult {
   const def = getDef(schema);
   if (!def) return ok({type: 'any'});
+  if (!skipSpecDef && ctx.namedDefs?.has(schema)) {
+    return walkNamed(ctx.activeSpecDefs, schema, ctx.namedDefs.get(schema)!, schema, {}, ctx);
+  }
+  if (
+    !ctx.specShaped &&
+    !skipSpecDef &&
+    !ctx.options?.childRefNames &&
+    !ctx.options?.childListRefNames &&
+    canonicalSchemas.has(schema)
+  ) {
+    const rev = typeDefCache.get(DEFAULT_KEY)?.get(schema);
+    if (rev) {
+      if (rev.types) {
+        for (const [k, v] of Object.entries(rev.types)) {
+          if (!Object.hasOwn(ctx.defs, k)) ctx.defs[k] = v;
+        }
+      }
+      const mode: ClosureMode | undefined =
+        rev.type.type === 'object'
+          ? rev.type.additionalProperties === false
+            ? 'strict'
+            : 'passthrough'
+          : undefined;
+      return {type: rev.type, ...(mode ? {mode} : {})};
+    }
+  }
   const {defName, prose} = parseRefDesc(schema, getDesc(schema));
+  const rawD = rawDefDesc(schema);
+  const rawRef = rawD?.startsWith('REF:') ? rawD.slice(4).split('|')[0] : undefined;
   const meta: TypeMeta = prose ? {description: prose} : {};
   const specAnn = getSpecAnnotation(schema);
-  if (!skipSpecDef && specAnn?.defName) {
-    const target = specAnn.defModel ?? schema;
-    return walkNamedDef(ctx.activeSpecDefs, target, specAnn.defName, target, meta, ctx);
+  if (!skipSpecDef && ctx.specShaped) {
+    const full = collectSpec(schema);
+    if (full.defName && (full.defModel || specAnn?.defName)) {
+      const target = full.defModel ?? schema;
+      const outer = full.defModel ? collectSpec(schema, target) : {};
+      const uDesc = chainRawDesc(schema);
+      const dDesc = chainRawDesc(target);
+      const uDef = chainDefVal(schema);
+      const dDef = chainDefVal(target);
+      const ownD = uDesc !== dDesc ? uDesc : undefined;
+      const refMeta: TypeMeta = full.defModel
+        ? ownD && !ownD.startsWith('REF:')
+          ? {description: ownD}
+          : {}
+        : meta;
+      const res = walkNamed(ctx.activeSpecDefs, target, full.defName, target, refMeta, ctx);
+      let refNode = res.type;
+      if (uDef !== dDef && uDef !== undefined)
+        refNode = copyHint(refNode, {...refNode, default: uDef} as TD);
+      if (Object.keys(outer).length) refNode = applySpecKw(refNode, outer);
+      return {...res, type: refNode};
+    }
   }
-  const applySpec = (r: WalkResult) =>
-    specAnn && !r.never ? {...r, type: applySpecKeywords(r.type, specAnn)} : r;
-  if (!def.typeName || !COMBINATORS.has(def.typeName)) {
-    const ref = resolveAnnotatedRef(schema, defName, prose, meta, ctx.options);
+  const applySpec = (r: WalkResult) => {
+    if (r.never) return r;
+    let t = specAnn ? applySpecKw(r.type, specAnn) : r.type;
+    if (rawRef && (!def.typeName || !COMBINATORS.has(def.typeName) || t.type !== 'union'))
+      t = copyHint(t, {...t}, {rawRef});
+    return {...r, type: t};
+  };
+  const wrapped = unwrapLayer(def);
+  const diffOwnDesc = Boolean(
+    wrapped && ownDesc(schema) !== undefined && ownDesc(schema) !== ownDesc(wrapped),
+  );
+  const canAnn =
+    (!def.typeName || !COMBINATORS.has(def.typeName)) &&
+    (!wrapped ||
+      childRefKindOf(schema) !== undefined ||
+      (diffOwnDesc && !Object.keys(collectSpec(wrapped)).length));
+  if (canAnn) {
+    const ref = resolveRef(schema, defName, prose, meta, ctx.options);
     if (ref) return applySpec(ok(ref));
   }
   if (def.typeName === 'ZodLazy') {
-    const name = `__lazy_${ctx.lazyCounter++}`;
-    return applySpec(walkNamedDef(ctx.active, schema, name, def.getter?.(), meta, ctx, true));
+    return applySpec(
+      walkNamed(ctx.active, schema, `__lazy_${ctx.lazyCounter++}`, def.getter?.(), meta, ctx, true),
+    );
   }
-  const wrapped = unwrapSingleLayer(def);
   if (wrapped) {
     const inner = walkZod(wrapped, ctx);
     if (inner.never) return inner;
-    if (def.typeName === 'ZodNullable' && inner.type.type === 'any')
-      return applySpec({...inner, type: {...inner.type, nullable: true, ...meta}});
+    if (def.typeName === 'ZodNullable' && inner.type.type === 'any') {
+      return applySpec({
+        ...inner,
+        type: copyHint(inner.type, {...inner.type, nullable: true, ...meta}),
+      });
+    }
     if (def.typeName === 'ZodDefault') {
-      const d = readDefault(def);
-      const extra = d !== undefined ? {default: d} : {};
-      return applySpec({...inner, type: {...inner.type, ...extra, ...meta} as TypeDefinition});
+      const d = readDefVal(def);
+      const patched = {...inner.type, ...(d !== undefined ? {default: d} : {}), ...meta} as TD;
+      return applySpec({...inner, type: copyHint(inner.type, patched)});
     }
     return applySpec(withMeta(inner, meta));
   }
-  return applySpec(walkBaseZod(schema, def, defName, meta, ctx));
+  return applySpec(walkBase(schema, def, defName, meta, ctx));
 }
 
-/**
- * Directly converts any Zod schema into a frozen canonical {@link TypeDefinition} (plus any
- * synthetic/local `types`), memoized per {@link LegacyChildRefOptions} via `WeakMap`.
- */
-export function zodToTypeDef(
-  schema: z.ZodTypeAny,
-  options?: LegacyChildRefOptions,
+function walkRoot(
+  schema: Zod,
+  opts?: {
+    childRef?: LegacyChildRefOptions;
+    specShaped?: boolean;
+    skipSpecDef?: boolean;
+    namedDefs?: ReadonlyMap<object, string>;
+  },
 ): ConvertedTypeModel {
-  const key = options ?? DEFAULT_OPTS_KEY;
-  let cache = typeDefCache.get(key);
-  if (!cache) typeDefCache.set(key, (cache = new WeakMap()));
-  const cached = cache.get(schema);
-  if (cached) return cached;
   const ctx: WalkContext = {
-    options,
+    options: opts?.childRef,
+    specShaped: opts?.specShaped,
+    namedDefs: opts?.namedDefs,
     active: new Map(),
     activeSpecDefs: new Map(),
     cycleHit: new Set(),
     defs: {},
     activeRefs: new Set(),
     strictObjects: new WeakSet(),
+    hasStripObject: false,
     lazyCounter: 0,
   };
-  const walked = walkZod(schema, ctx);
-  const result = Object.freeze<ConvertedTypeModel>({
-    type: walked.never ? {type: 'union', variants: []} : walked.type,
+  const w = walkZod(schema, ctx, Boolean(opts?.skipSpecDef));
+  return Object.freeze<ConvertedTypeModel>({
+    type: w.never ? {type: 'union', variants: []} : w.type,
     ...(Object.keys(ctx.defs).length ? {types: Object.freeze(ctx.defs)} : {}),
-    ...(walked.emptyNonStrict ? {openEmptyStub: true} : {}),
+    ...(w.emptyNonStrict ? {openEmptyStub: true} : {}),
+    ...(w.mode === 'strip' || ctx.hasStripObject ? {stripUnknown: true} : {}),
   });
-  cache.set(schema, result);
-  return result;
 }
 
-function combinatorChildren(def: ZodDefLike): readonly (z.ZodTypeAny | undefined)[] | undefined {
-  if (def.typeName === 'ZodIntersection') return [def.left, def.right];
-  if (def.typeName === 'ZodPipeline') return [def.in, def.out];
-  if (def.typeName === 'ZodUnion' || def.typeName === 'ZodDiscriminatedUnion')
-    return def.options ?? [];
-  return undefined;
+/** Directly converts any Zod schema into a frozen canonical {@link TypeDefinition}, cached per options. */
+export function zodToTypeDef(schema: Zod, options?: LegacyChildRefOptions): ConvertedTypeModel {
+  const key = options ?? DEFAULT_KEY;
+  let cache = typeDefCache.get(key);
+  if (!cache) {
+    cache = new WeakMap();
+    typeDefCache.set(key, cache);
+  }
+  let hit = cache.get(schema);
+  if (!hit) {
+    hit = walkRoot(schema, {childRef: options});
+    cache.set(schema, hit);
+  }
+  return hit;
 }
 
-/**
- * Returns whether `schema` contains custom Zod runtime effects or untranslated built-in
- * checks (`.refine()`, `.superRefine()`, `.transform()`, `.gt()`, `.lt()`, `.multipleOf()`,
- * `.uuid()`, `.startsWith()`, etc.), excluding `exclusiveUnion`'s guard.
- */
-export function hasCustomZodEffects(schema: z.ZodTypeAny): boolean {
+/** Returns whether `schema` contains custom Zod runtime effects or untranslated built-in checks. */
+export function hasCustomZodEffects(schema: Zod): boolean {
   if (!schema || typeof schema !== 'object') return false;
   const cached = customEffectsCache.get(schema);
   if (cached !== undefined) return cached;
   const visited = new Set<object>();
-  const walk = (node: z.ZodTypeAny | undefined): boolean => {
+  const walk = (node?: Zod): boolean => {
     if (!node || typeof node !== 'object' || visited.has(node)) return false;
     visited.add(node);
+    if (canonicalSchemas.has(node)) return false;
+    if (node === V09CheckRule || node === CheckRuleSchema) return true;
     const def = getDef(node);
     const tn = def?.typeName;
     if (!tn) return false;
     if (tn === 'ZodEffects') return !isExclusiveUnionGuard(node);
-    if (UNSUPPORTED_TYPES.has(tn)) return true;
+    if (UNSUPPORTED.has(tn)) return true;
     if (tn === 'ZodString')
       return (def.checks ?? []).some(c => !c.kind || !TRANSLATED_STR.has(c.kind));
-    if (tn === 'ZodNumber')
+    if (tn === 'ZodNumber') {
       return (def.checks ?? []).some(
         c => c.kind !== 'int' && !((c.kind === 'min' || c.kind === 'max') && c.inclusive !== false),
       );
+    }
     if (tn === 'ZodPipeline' && isExclusiveUnion(node))
       return (getDef(def.out)?.options ?? []).some(walk);
-    const wrapped = unwrapSingleLayer(def);
+    const wrapped = unwrapLayer(def);
     if (wrapped) return walk(wrapped);
     const comb = combinatorChildren(def);
     if (comb) return comb.some(walk);
@@ -986,7 +1104,7 @@ export function hasCustomZodEffects(schema: z.ZodTypeAny): boolean {
     if (tn === 'ZodTuple') return (def.items ?? []).some(walk) || walk(def.rest ?? undefined);
     if (tn === 'ZodObject') {
       const catchall = getDef(def.catchall)?.typeName !== 'ZodNever' ? def.catchall : undefined;
-      return Object.values(getObjectShape(node)).some(walk) || walk(catchall);
+      return Object.values(getShape(node)).some(walk) || walk(catchall);
     }
     return false;
   };
@@ -997,23 +1115,25 @@ export function hasCustomZodEffects(schema: z.ZodTypeAny): boolean {
 
 // --- Envelope Mixin Layout (Zod AST -> ModelEnvelopeLayout) ---
 
-type PropDecl = {schema: z.ZodTypeAny; siblings: Readonly<Record<string, z.ZodTypeAny>>};
+type PropDecl = {schema: Zod; siblings: Readonly<Record<string, Zod>>};
 
 function collectDeclared(
-  schema: z.ZodTypeAny | undefined,
+  schema?: Zod,
   declared = new Map<string, PropDecl[]>(),
   visited = new Set<object>(),
 ): Map<string, PropDecl[]> {
-  let cur = schema;
-  while (cur && !visited.has(cur)) {
+  for (let cur = schema; cur && !visited.has(cur); ) {
     visited.add(cur);
     const def = getDef(cur);
     if (!def) break;
     if (def.typeName === 'ZodObject') {
-      const siblings = getObjectShape(cur);
+      const siblings = getShape(cur);
       for (const [k, prop] of Object.entries(siblings)) {
         let list = declared.get(k);
-        if (!list) declared.set(k, (list = []));
+        if (!list) {
+          list = [];
+          declared.set(k, list);
+        }
         list.push({schema: prop, siblings});
       }
       return declared;
@@ -1023,20 +1143,20 @@ function collectDeclared(
       for (const c of comb) collectDeclared(c, declared, visited);
       return declared;
     }
-    cur = unwrapSingleLayer(def);
+    cur = unwrapLayer(def);
   }
   return declared;
 }
 
-const unwrapToStandard = (s: z.ZodTypeAny): z.ZodTypeAny =>
-  walkChain(s, (n, d) => (isStandardMixinSchema(n) || !unwrapSingleLayer(d) ? n : 'next'), s);
+const unwrapStd = (s: Zod) =>
+  walkChain(s, (n, d) => (isStandardMixinSchema(n) || !unwrapLayer(d) ? n : 'next'), s);
 
-function isStdZodMixinProp(key: ComponentMixinKey, {schema: prop, siblings}: PropDecl): boolean {
-  const inner = unwrapToStandard(prop);
+function isStdMixinProp(key: ComponentMixinKey, {schema: prop, siblings}: PropDecl): boolean {
+  const inner = unwrapStd(prop);
   if (isStandardMixinSchema(prop) || isStandardMixinSchema(inner)) return true;
   const d = getDef(inner);
   if (key === 'checks') {
-    const elem = d?.typeName === 'ZodArray' && d.type ? unwrapToStandard(d.type) : undefined;
+    const elem = d?.typeName === 'ZodArray' && d.type ? unwrapStd(d.type) : undefined;
     return Boolean(
       elem &&
       (isStandardMixinSchema(elem) || parseRefDesc(elem, getDesc(elem)).defName === 'CheckRule'),
@@ -1047,21 +1167,27 @@ function isStdZodMixinProp(key: ComponentMixinKey, {schema: prop, siblings}: Pro
   if (!Object.hasOwn(siblings, 'id')) return false;
   if (key === 'catalogId') return d?.typeName === 'ZodString';
   if (d?.typeName !== 'ZodObject') return false;
-  const keys = Object.keys(getObjectShape(inner));
+  const keys = Object.keys(getShape(inner));
   return keys.length === 1 && keys[0] === 'extensions';
 }
 
+/** Collects every object property key a Zod schema declares across wrappers and combinators. */
+export const getDeclaredZodKeys = (schema: Zod): Set<string> =>
+  new Set(collectDeclared(schema).keys());
+
 /** Computes the envelope mixin layout of a legacy Zod component schema. */
-export function zodToComponentEnvelopeLayout(schema: z.ZodTypeAny): ModelEnvelopeLayout {
+export function zodToComponentEnvelopeLayout(schema: Zod): ModelEnvelopeLayout {
   if (!schema || typeof schema !== 'object') return {customKeys: new Set(), schemaKeys: new Map()};
-  const cached = envelopeLayoutCache.get(schema);
+  const cached = envelopeCache.get(schema);
   if (cached) return cached;
   const declared = collectDeclared(schema);
-  const customKeys = new Set<ComponentMixinKey>();
-  const schemaKeys = new Map<ComponentMixinKey, string>();
+  const [customKeys, schemaKeys] = [
+    new Set<ComponentMixinKey>(),
+    new Map<ComponentMixinKey, string>(),
+  ];
   for (const key of COMPONENT_MIXIN_KEYS) {
     const [atKey, bare] = [atMixinKey(key), declared.get(key)];
-    const bareStd = bare?.every(d => isStdZodMixinProp(key, d)) ?? false;
+    const bareStd = bare?.every(d => isStdMixinProp(key, d)) ?? false;
     if (declared.has(atKey)) {
       schemaKeys.set(key, atKey);
       if (bare && !bareStd) customKeys.add(key);
@@ -1071,7 +1197,7 @@ export function zodToComponentEnvelopeLayout(schema: z.ZodTypeAny): ModelEnvelop
     }
   }
   const layout: ModelEnvelopeLayout = {customKeys, schemaKeys};
-  envelopeLayoutCache.set(schema, layout);
+  envelopeCache.set(schema, layout);
   return layout;
 }
 
@@ -1083,107 +1209,300 @@ type ZodFnMeta = Pick<
   'description' | 'allowedCallers' | 'requiresUserActivation'
 >;
 
+function attachSpecHint(
+  node: object,
+  schema: Zod,
+  ann: SpecAnnotation,
+  specShaped: boolean,
+  extra?: SpecEmissionHint,
+): void {
+  const coreDef = getDef(coreZod(schema));
+  const mode = coreDef?.typeName === 'ZodObject' ? closureModeOf(coreDef.unknownKeys) : undefined;
+  const closure = specShaped
+    ? (ann.closure ?? (mode === 'strict' ? 'additionalProperties' : 'none'))
+    : undefined;
+  const patch = pickDefined({
+    specShaped: specShaped ? (true as const) : undefined,
+    closure,
+    requiredOrder: specShaped ? ann.required : undefined,
+    extraKeywords: specShaped ? ann.keywords : undefined,
+    ...extra,
+  });
+  if (Object.keys(patch).length) mergeHint(node, patch);
+}
+
+const resolveRootObj = (type: TD, types?: Types): ObjectTypeDefinition | undefined => {
+  const root =
+    type.type === 'ref' && types && Object.hasOwn(types, type.ref) ? types[type.ref] : type;
+  return root.type === 'object' ? root : undefined;
+};
+
+function collectStdMixinProps(
+  name: string,
+  stdDefs: Readonly<Obj>,
+  out: Set<string>,
+  seen = new Set<unknown>(),
+): void {
+  const def = stdDefs[name];
+  if (!def || typeof def !== 'object' || seen.has(def)) return;
+  seen.add(def);
+  const obj = def as Obj;
+  if (obj['properties'] && typeof obj['properties'] === 'object')
+    for (const k of Object.keys(obj['properties'])) out.add(k);
+  for (const sub of Array.isArray(obj['allOf']) ? obj['allOf'] : []) {
+    if (!sub || typeof sub !== 'object') continue;
+    const s = sub as Obj;
+    if (typeof s['$ref'] === 'string' && s['$ref'].startsWith('#/$defs/')) {
+      collectStdMixinProps(s['$ref'].slice('#/$defs/'.length), stdDefs, out, seen);
+    } else if (s['properties'] && typeof s['properties'] === 'object') {
+      for (const k of Object.keys(s['properties'])) out.add(k);
+    }
+  }
+}
+
+type DefOpts = {
+  readonly name?: string;
+  readonly definitions?: Readonly<Record<string, Zod>>;
+  readonly protocolVersion?: string;
+};
+type CompOpts = LegacyChildRefOptions & {readonly protocolVersion?: string};
+type CompRes = {
+  readonly definition: ComponentDefinition;
+  readonly types?: Types;
+  readonly mixinTypes?: Types;
+};
+type FnRes = {readonly definition: FunctionDefinition; readonly types?: Types};
+type CompApiIn = {readonly name: string; readonly schema: Zod} & ZodCompMeta;
+type FnApiIn = {
+  readonly name: string;
+  readonly returnType: string;
+  readonly schema: Zod;
+} & ZodFnMeta;
+
+const writeDefs = (defs: Obj, types: Types | undefined, opts: {protocolVersion: string}) => {
+  for (const [k, v] of Object.entries(types ?? {}))
+    if (!Object.hasOwn(defs, k)) defs[k] = typeDefinitionToJsonSchema(v, opts);
+};
+
 /** Converts a legacy Zod schema to a JSON Schema fragment via `zodToTypeDef`. */
 export function legacyZodToJsonSchema(
-  schema: z.ZodTypeAny,
+  schema: Zod,
   options?: {readonly protocolVersion?: string},
-): Record<string, unknown> {
+): Obj {
   const codecOpts = {protocolVersion: options?.protocolVersion ?? '1.0'};
   const {type, types} = zodToTypeDef(schema);
   const json = typeDefinitionToJsonSchema(type, codecOpts);
   if (types && Object.keys(types).length) {
-    json['$defs'] = Object.fromEntries(
-      Object.entries(types).map(([k, v]) => [k, typeDefinitionToJsonSchema(v, codecOpts)]),
-    );
+    const defs: Obj = {};
+    writeDefs(defs, types, codecOpts);
+    json['$defs'] = defs;
   }
   return json;
 }
 
-/** Converts a legacy Zod component schema directly into a canonical {@link ComponentDefinition}. */
-export function zodComponentToDefinition(
+/** Converts a Zod schema to JSON Schema with optional named `$defs`. */
+export function zodToJsonSchemaWithDefs(schema: Zod, options?: DefOpts): Obj {
+  const codecOpts = {protocolVersion: options?.protocolVersion ?? '0.9'};
+  const defEntries = Object.entries(options?.definitions ?? {});
+  const namedDefs = new Map<object, string>(defEntries.map(([k, s]) => [s, k]));
+  const result = walkRoot(schema, {namedDefs});
+  const defs: Obj = {};
+  writeDefs(defs, result.types, codecOpts);
+  for (const [k, s] of defEntries) {
+    if (Object.hasOwn(defs, k)) continue;
+    const w = walkRoot(s, {namedDefs, skipSpecDef: true});
+    defs[k] = typeDefinitionToJsonSchema(w.type, codecOpts);
+    writeDefs(defs, w.types, codecOpts);
+  }
+  const inlineLazy = (node: unknown, done: Set<string>): unknown => {
+    if (Array.isArray(node)) return node.map(x => inlineLazy(x, done));
+    if (!node || typeof node !== 'object') return node;
+    const obj = node as Obj;
+    const r = obj['$ref'];
+    if (typeof r === 'string' && r.startsWith('#/$defs/__lazy_')) {
+      const dn = r.slice('#/$defs/'.length);
+      if (!done.has(dn) && Object.hasOwn(defs, dn)) {
+        done.add(dn);
+        return cloneJson(defs[dn]);
+      }
+    }
+    return Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, inlineLazy(v, done)]));
+  };
+  const root = inlineLazy(typeDefinitionToJsonSchema(result.type, codecOpts), new Set()) as Obj;
+  if (options?.name) {
+    defs[options.name] = root;
+    return {'$ref': `#/$defs/${options.name}`, '$defs': defs};
+  }
+  return Object.keys(defs).length ? {...root, '$defs': defs} : root;
+}
+
+/** Converts a `specDef()`-annotated Zod model into a named canonical {@link DataTypeDefinition}. */
+export function zodDefModelToTypeDef(defModel: Zod): {
+  readonly name: string;
+  readonly type: DataTypeDefinition;
+  readonly types?: Types;
+} {
+  const name = collectSpec(defModel).defName;
+  if (name === undefined)
+    throw new Error('A catalog definition model must be named with specDef().');
+  const res = walkRoot(defModel, {specShaped: true, skipSpecDef: true});
+  return {name, type: res.type as DataTypeDefinition, types: res.types};
+}
+
+/** Converts a legacy Zod component schema into a {@link ComponentDefinition} plus `specDef()` types. */
+export function zodComponentToDefinitionWithTypes(
   name: string,
-  schema: z.ZodTypeAny,
+  schema: Zod,
   meta?: ZodCompMeta,
-  options?: LegacyChildRefOptions,
-): ComponentDefinition {
-  const {type} = zodToTypeDef(schema, options);
+  options?: CompOpts,
+): CompRes {
+  const specAnn = collectSpec(schema);
+  const specShaped = specAnn.mixins !== undefined;
+  const walked = specShaped
+    ? walkRoot(schema, {childRef: options, specShaped: true})
+    : zodToTypeDef(schema, options);
+  const {type, types: walkedTypes} = walked;
   const layout = zodToComponentEnvelopeLayout(schema);
   const checkable =
-    getSpecAnnotation(schema)?.mixins?.includes('Checkable') || layout.schemaKeys.has('checks')
-      ? true
-      : undefined;
-  const obj = type.type === 'object' ? type : undefined;
-  const parameters = (obj?.properties ?? []).filter(
-    p =>
+    specAnn.mixins?.includes('Checkable') || layout.schemaKeys.has('checks') ? true : undefined;
+  const obj = resolveRootObj(type, walkedTypes);
+  const allProps = obj?.properties ?? [];
+  const rawParams = allProps.filter(p => {
+    const mk = p.name as ComponentMixinKey;
+    return (
       !FORBIDDEN_COMPONENT_PARAM_NAMES.has(p.name) &&
-      !(
-        layout.schemaKeys.has(p.name as ComponentMixinKey) &&
-        !layout.customKeys.has(p.name as ComponentMixinKey)
-      ),
-  );
-  return {
-    name,
-    ...pickDefined({
-      description: type.description,
-      checkable,
-      parameters: parameters.length ? parameters : undefined,
-      atLeastOneOf: obj?.atLeastOneOf,
-      allowedParents: meta?.allowedParents ? [...meta.allowedParents] : undefined,
-      allowedChildren: meta?.allowedChildren ? [...meta.allowedChildren] : undefined,
-      metadata: meta?.metadata,
-    }),
+      !(layout.schemaKeys.has(mk) && !layout.customKeys.has(mk))
+    );
+  });
+  const plainZodMixins = !specShaped
+    ? allProps.filter(p => p.name !== 'id' && p.name !== 'component' && !rawParams.includes(p))
+    : undefined;
+  const mixinTypes: Record<string, DataTypeDefinition> = {};
+  const addl = obj?.additionalProperties;
+  const openAddl = addl !== false && addl !== undefined ? addl : undefined;
+  let inheritedProps: Set<string> | undefined;
+  let mixinRefs: string[] | undefined;
+  if (specShaped) {
+    const stdDefs = standardDefsForVersion(options?.protocolVersion ?? '1.0');
+    [mixinRefs, inheritedProps] = [[], new Set(['id', 'component'])];
+    for (const mixin of specAnn.mixins ?? []) {
+      if (typeof mixin === 'string') {
+        mixinRefs.push(mixin);
+        collectStdMixinProps(mixin, stdDefs, inheritedProps);
+      } else {
+        const mName = collectSpec(mixin).defName;
+        if (mName === undefined)
+          throw new Error('A component mixin model must be named with specDef().');
+        mixinRefs.push(`#/$defs/${mName}`);
+        const core = coreZod(mixin);
+        if (getDef(core)?.typeName === 'ZodObject')
+          for (const k of Object.keys(getShape(core))) inheritedProps.add(k);
+        const mWalked = walkRoot(mixin, {specShaped: true, skipSpecDef: true});
+        mixinTypes[mName] = mWalked.type as DataTypeDefinition;
+        Object.assign(mixinTypes, mWalked.types);
+      }
+    }
+  }
+  const parameters = inheritedProps
+    ? [
+        ...rawParams.filter(p => !inheritedProps!.has(p.name)),
+        ...rawParams.filter(p => inheritedProps!.has(p.name)),
+      ]
+    : rawParams;
+  const compFields = pickDefined({
+    description: type.description,
+    checkable,
+    parameters: parameters.length ? parameters : undefined,
+    atLeastOneOf: obj?.atLeastOneOf,
+    allowedParents: meta?.allowedParents ? [...meta.allowedParents] : undefined,
+    allowedChildren: meta?.allowedChildren ? [...meta.allowedChildren] : undefined,
+    metadata: meta?.metadata,
+  });
+  const definition: ComponentDefinition = {name, ...compFields};
+  const extraHint: SpecEmissionHint = {
+    plainZod: !specShaped || undefined,
+    plainZodMixins: plainZodMixins?.length ? plainZodMixins : undefined,
+    mixinRefs,
+    inheritedProps,
+    openAdditionalProperties: openAddl,
   };
+  attachSpecHint(definition, schema, specAnn, specShaped, extraHint);
+  const out: CompRes = {
+    definition,
+    ...(walkedTypes && Object.keys(walkedTypes).length ? {types: {...walkedTypes}} : {}),
+    ...(Object.keys(mixinTypes).length ? {mixinTypes} : {}),
+  };
+  return out;
+}
+
+/** Converts a legacy Zod component schema directly into a canonical {@link ComponentDefinition}. */
+export const zodComponentToDefinition = (
+  name: string,
+  schema: Zod,
+  meta?: ZodCompMeta,
+  options?: CompOpts,
+) => zodComponentToDefinitionWithTypes(name, schema, meta, options).definition;
+
+/** Converts a legacy Zod function schema into a {@link FunctionDefinition} plus `specDef()` types. */
+export function zodFunctionToDefinitionWithTypes(
+  name: string,
+  returnType: string,
+  schema: Zod,
+  meta?: ZodFnMeta,
+): FnRes {
+  const specAnn = collectSpec(schema);
+  const specShaped = Object.keys(specAnn).length > 0;
+  const {type, types} = specShaped ? walkRoot(schema, {specShaped: true}) : zodToTypeDef(schema);
+  const obj = resolveRootObj(type, types);
+  const parameters = obj?.properties as readonly DataParameterDefinition[] | undefined;
+  const addl = obj?.additionalProperties;
+  const additionalParameters =
+    addl === true || typeof addl === 'object' ? (addl as boolean | DataTypeDefinition) : undefined;
+  const rt = (
+    FUNCTION_RETURN_SHORTHANDS.has(returnType) ? returnType : 'any'
+  ) as FunctionReturnDefinition;
+  const fnFields = pickDefined({
+    description: meta?.description ?? type.description,
+    allowedCallers: meta?.allowedCallers,
+    requiresUserActivation: meta?.requiresUserActivation,
+    parameters: parameters?.length ? parameters : undefined,
+    atLeastOneOf: obj?.atLeastOneOf,
+    additionalParameters,
+  });
+  const definition: FunctionDefinition = {name, returnType: rt, ...fnFields};
+  attachSpecHint(definition, schema, specAnn, specShaped, {
+    rawNonObjectType: type.type !== 'object' ? type : undefined,
+  });
+  return {definition, ...(types ? {types} : {})};
 }
 
 /** Converts a legacy Zod function schema directly into a canonical {@link FunctionDefinition}. */
-export function zodFunctionToDefinition(
+export const zodFunctionToDefinition = (
   name: string,
   returnType: string,
-  schema: z.ZodTypeAny,
+  schema: Zod,
   meta?: ZodFnMeta,
-): FunctionDefinition {
-  const {type} = zodToTypeDef(schema);
-  const obj = type.type === 'object' ? type : undefined;
-  const parameters = obj?.properties as readonly DataParameterDefinition[] | undefined;
-  const addl = obj?.additionalProperties;
-  return {
-    name,
-    returnType: (RETURN_SHORTHANDS.has(returnType)
-      ? returnType
-      : 'any') as FunctionReturnDefinition,
-    ...pickDefined({
-      description: meta?.description ?? type.description,
-      allowedCallers: meta?.allowedCallers,
-      requiresUserActivation: meta?.requiresUserActivation,
-      parameters: parameters?.length ? parameters : undefined,
-      atLeastOneOf: obj?.atLeastOneOf,
-      additionalParameters:
-        addl === true ? true : typeof addl === 'object' ? (addl as DataTypeDefinition) : undefined,
-    }),
-  };
-}
+) => zodFunctionToDefinitionWithTypes(name, returnType, schema, meta).definition;
 
 /** Converts a legacy Zod theme schema directly into a canonical {@link SurfacePropertiesDefinition}. */
-export function zodThemeToSurfaceProperties(
-  schema: z.ZodTypeAny,
-): SurfacePropertiesDefinition | undefined {
-  const {type} = zodToTypeDef(schema);
+export function zodThemeToSurfaceProperties(schema: Zod): SurfacePropertiesDefinition | undefined {
+  const specAnn = collectSpec(schema);
+  const specShaped = Object.keys(specAnn).length > 0;
+  const {type} = specShaped ? walkRoot(schema, {specShaped: true}) : zodToTypeDef(schema);
   if (type.type !== 'object') return undefined;
-  const properties = type.properties as readonly DataParameterDefinition[] | undefined;
-  return pickDefined({
+  const props = type.properties as readonly DataParameterDefinition[] | undefined;
+  const addl = type.additionalProperties as boolean | DataTypeDefinition | undefined;
+  const sp: SurfacePropertiesDefinition = pickDefined({
     description: type.description,
-    properties: properties?.length ? properties : undefined,
-    additionalProperties:
-      typeof type.additionalProperties === 'boolean'
-        ? type.additionalProperties
-        : (type.additionalProperties as DataTypeDefinition | undefined),
+    properties: props?.length ? props : undefined,
+    additionalProperties: addl,
   });
+  attachSpecHint(sp, schema, specAnn, specShaped);
+  return sp;
 }
 
 /** Wraps a legacy Zod component API with a derived canonical `definition`. */
-export const fromZodComponent = <
-  T extends {readonly name: string; readonly schema: z.ZodTypeAny} & ZodCompMeta,
->(
+export const fromZodComponent = <T extends CompApiIn>(
   api: T,
 ): T & {readonly definition: ComponentDefinition} => ({
   ...api,
@@ -1191,13 +1510,7 @@ export const fromZodComponent = <
 });
 
 /** Wraps a legacy Zod function API with a derived canonical `definition`. */
-export const fromZodFunction = <
-  T extends {
-    readonly name: string;
-    readonly returnType: string;
-    readonly schema: z.ZodTypeAny;
-  } & ZodFnMeta,
->(
+export const fromZodFunction = <T extends FnApiIn>(
   api: T,
 ): T & {readonly definition: FunctionDefinition} => ({
   ...api,

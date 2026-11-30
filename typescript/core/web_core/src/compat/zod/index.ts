@@ -26,6 +26,13 @@ import {registerZodSchemaAdapter} from './zod_schema_adapter.js';
 
 registerZodSchemaAdapter();
 
+export {
+  componentDefinitionToZod,
+  functionDefinitionToZod,
+  modelTypeToZod,
+  surfacePropertiesToZod,
+  type ModelToZodOptions,
+} from './model_to_zod.js';
 export {registerZodSchemaAdapter, zodSchemaAdapter} from './zod_schema_adapter.js';
 export {
   fromZodComponent,
@@ -35,7 +42,7 @@ export {
   zodFunctionToDefinition,
   zodThemeToSurfaceProperties,
 } from './zod_to_model.js';
-export {exclusiveUnion, exclusiveUnionOverride} from '../../catalog/exclusive_union.js';
+export {exclusiveUnion} from '../../catalog/exclusive_union.js';
 export {JsonComponentApi, JsonFunctionApi} from '../../catalog/json_entries.js';
 export {
   spec,

@@ -15,34 +15,20 @@
  */
 
 import {getLegacySchemaAdapter} from './legacy_schema_adapter.js';
+import {isPlainRecord} from './model/format_validators.js';
 import {
   coerceModelDynamicBoolean,
   coerceModelTypeDynamicBooleans,
 } from './model/model_validator.js';
 
-/**
- * The validity a v1.0 `ValidationResult` object carries, or `undefined` when
- * `value` is not one: an object whose `valid` member is a boolean.
- */
-export function validityOf(value: unknown): boolean | undefined {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return undefined;
-  }
-  const valid = (value as {valid?: unknown}).valid;
-  return typeof valid === 'boolean' ? valid : undefined;
-}
+/** The validity a v1.0 `ValidationResult` object carries, or `undefined`. */
+export const validityOf = (value: unknown): boolean | undefined =>
+  isPlainRecord(value) && typeof value['valid'] === 'boolean' ? value['valid'] : undefined;
 
-/**
- * Coerces a resolved `DynamicBoolean` value to a boolean.
- */
-export function coerceDynamicBoolean(value: unknown): boolean {
-  return coerceModelDynamicBoolean(value);
-}
+/** Coerces a resolved `DynamicBoolean` value to a boolean. */
+export const coerceDynamicBoolean = (value: unknown): boolean => coerceModelDynamicBoolean(value);
 
-/**
- * Whether `schema` is the common `DynamicBoolean` type, possibly wrapped.
- * Delegates through the registered {@link LegacySchemaAdapter} so this module stays zero-Zod.
- */
+/** Whether `schema` is the common `DynamicBoolean` type, possibly wrapped. */
 export function isDynamicBooleanSchema(schema: unknown): boolean {
   const adapter = getLegacySchemaAdapter();
   if (!schema || !adapter?.isLegacySchema(schema)) return false;
@@ -50,11 +36,7 @@ export function isDynamicBooleanSchema(schema: unknown): boolean {
   return type.type === 'boolean' && type.dynamic === true;
 }
 
-/**
- * Coerces every value in `value` that `schema` types as `DynamicBoolean`
- * to a boolean using {@link coerceDynamicBoolean}.
- * Returns `value` itself when nothing is coerced.
- */
+/** Coerces every value in `value` that `schema` types as `DynamicBoolean` to a boolean. */
 export function coerceDynamicBooleans(schema: unknown, value: unknown): unknown {
   const adapter = getLegacySchemaAdapter();
   if (!schema || !adapter?.isLegacySchema(schema)) return value;
@@ -62,9 +44,6 @@ export function coerceDynamicBooleans(schema: unknown, value: unknown): unknown 
   return coerceModelTypeDynamicBooleans(type, value, types);
 }
 
-/**
- * Coerces every `DynamicBoolean` position in `value` according to `schema`.
- */
-export function coerceValidationResults(schema: unknown, value: unknown): unknown {
-  return coerceDynamicBooleans(schema, value);
-}
+/** Coerces every `DynamicBoolean` position in `value` according to `schema`. */
+export const coerceValidationResults = (schema: unknown, value: unknown): unknown =>
+  coerceDynamicBooleans(schema, value);

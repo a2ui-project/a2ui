@@ -491,11 +491,8 @@ describe('Hub-and-Spoke Semantic Equivalence (All 5 Spokes -> All 11 Consumers)'
       fnKeysOf(x),
     ];
 
-    // Note for Step B.1 (Commit 2): model_semantics.ts also tracks union([list, nested]) /
-    // array(union(object({child}))) and recursive union OBJECT+catchall merge parity.
     for (const [name, catalog] of spokes) {
-      // Step B.2 unlock (Commit 3): legacy schema_loader drops top-level catalog.metadata.
-      eq(catalog.metadata, name === 'json-schema' ? undefined : buildersCat.metadata, name);
+      eq(catalog.metadata, buildersCat.metadata, name);
       eq(buildComponentRefMap(catalog, V10_CHILD_REF_OPTIONS), refMap, `${name}: refMap`);
       for (const compName of buildersCat.components.keys()) {
         const comp = catalog.components.get(compName)!;
@@ -506,12 +503,13 @@ describe('Hub-and-Spoke Semantic Equivalence (All 5 Spokes -> All 11 Consumers)'
         is(beh.type, 'OBJECT', `${name}.${compName}`);
         is(refBeh.type, 'OBJECT');
         for (const [k, v] of Object.entries(refBeh.shape)) {
-          // Step B.2 unlock (Commit 3): remaining baseline divergence before schema_loader removal.
-          if (name === 'json-schema' && compName === 'KitchenCard' && k === 'extras') {
+          is(beh.shape[k]?.type, v.type, `${name}.${compName}.${k}`);
+          if (v.type === 'OBJECT' && v.catchall) {
             const actual = beh.shape[k];
-            assert.ok(actual?.type === 'OBJECT' && actual.catchall === undefined);
-          } else {
-            is(beh.shape[k]?.type, v.type, `${name}.${compName}.${k}`);
+            assert.ok(
+              actual?.type === 'OBJECT' && actual.catchall?.type === v.catchall.type,
+              `${name}.${compName}.${k}.catchall`,
+            );
           }
         }
       }
@@ -586,16 +584,16 @@ describe('Hub-and-Spoke Semantic Equivalence (All 5 Spokes -> All 11 Consumers)'
     const badRule = card({inlineRules: [{condition: true, message: 'm'}]});
     const ccOk = {id: 'cc1', component: 'CustomChecks', checks: 3, '@checks': atRule};
 
-    // [label, payload, expected, legacyJsonSchemaLoaderGap?] — self-unmasking in Step B.2 (Commit 3).
-    const corpus: ReadonlyArray<readonly [string, Obj, boolean, boolean?]> = [
+    // [label, payload, expected] — all 5 spokes must agree 100%.
+    const corpus: ReadonlyArray<readonly [string, Obj, boolean]> = [
       ['full valid', validFull, true],
       ['missing title', {id: 'c1', component: 'KitchenCard'}, false],
       ['empty title minLength', card({title: ''}), false],
       ['title > maxLength 40', card({title: 'x'.repeat(41)}), false],
       ['title emoji len 1', card({title: '😀'}), true],
       ['bad slug pattern', card({slug: 'BAD SLUG'}), false],
-      ['leap date dueDate', card({dueDate: '2024-02-29'}), true, true],
-      ['time dueDate', card({dueDate: '12:30:00Z'}), true, true],
+      ['leap date dueDate', card({dueDate: '2024-02-29'}), true],
+      ['time dueDate', card({dueDate: '12:30:00Z'}), true],
       ['rollover dueDate', card({dueDate: '2024-02-30'}), false],
       ['score > 100', card({score: 101}), false],
       ['priority float', card({priority: 2.5}), false],
@@ -603,11 +601,11 @@ describe('Hub-and-Spoke Semantic Equivalence (All 5 Spokes -> All 11 Consumers)'
       ['bad ref enum tone', card({tone: 'awful'}), false],
       ['wrong const kind', card({kind: 'wrong'}), false],
       ['dup tags', card({tags: ['a', 'a']}), false],
-      ['range missing group', card({range: {min: 1}}), false, true],
+      ['range missing group', card({range: {min: 1}}), false],
       ['mode both keys', card({mode: {url: 'u', path: 'p'}}), false],
       ['tree bad depth-2', card({tree: {label: 'a', next: {label: 123}}}), false],
       ['dynPayload null', card({dynPayload: null}), false],
-      ['inlineRules bool v1.0', badRule, false, true],
+      ['inlineRules bool v1.0', badRule, false],
       ['boundPath plain', card({boundPath: 'plain'}), false],
       ['expr plain', card({expr: 'plain'}), false],
       ['unknown extra key', card({bogus: 1}), false],
@@ -623,8 +621,7 @@ describe('Hub-and-Spoke Semantic Equivalence (All 5 Spokes -> All 11 Consumers)'
 
     for (const [name, catalog] of spokes) {
       const v = new PayloadValidator(catalog);
-      for (const [label, payload, rawExp, gap] of corpus) {
-        const exp = gap && name === 'json-schema' ? !rawExp : rawExp;
+      for (const [label, payload, exp] of corpus) {
         (exp ? ok : fail)(() => v.validateComponent(payload), `${name}: ${label}`);
       }
       ok(() => v.validateTheme({accent: '#112233', density: 'compact'}), name);

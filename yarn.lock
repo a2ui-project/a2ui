@@ -575,7 +575,6 @@ __metadata:
     wireit: "npm:^0.15.0-pre.2"
     yaml: "npm:^2.8.1"
     zod: "npm:^3.25.76"
-    zod-to-json-schema: "npm:^3.25.2"
   languageName: unknown
   linkType: soft
 
@@ -26919,7 +26918,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"zod-to-json-schema@npm:^3.23.5, zod-to-json-schema@npm:^3.24.1, zod-to-json-schema@npm:^3.24.5, zod-to-json-schema@npm:^3.24.6, zod-to-json-schema@npm:^3.25.1, zod-to-json-schema@npm:^3.25.2":
+"zod-to-json-schema@npm:^3.23.5, zod-to-json-schema@npm:^3.24.1, zod-to-json-schema@npm:^3.24.5, zod-to-json-schema@npm:^3.24.6, zod-to-json-schema@npm:^3.25.1":
   version: 3.25.2
   resolution: "zod-to-json-schema@npm:3.25.2"
   peerDependencies:

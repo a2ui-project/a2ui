@@ -14,17 +14,7 @@
  * limitations under the License.
  */
 
-/**
- * Component envelope mixins: the protocol fields a component object carries
- * beside its own properties (`ComponentCommon` and `Checkable`).
- *
- * Zero-Zod core module: canonical `ComponentDefinition` targets are analyzed
- * directly via `definitionEnvelopeLayout`, while legacy schema targets delegate
- * through the registered {@link LegacySchemaAdapter}.
- *
- * TODO(#4082): remove the legacy bare v1.0 mixin fallback. It only exists so
- * agents written before the `@` keys keep working during the transition.
- */
+// TODO(#4082): remove the legacy bare v1.0 mixin fallback once pre-`@` agents migrate.
 
 import {isAtLeastVersion} from '../common/semver.js';
 import {A2uiValidationError} from '../errors.js';
@@ -34,43 +24,30 @@ import {definitionEnvelopeLayout} from './model/model_semantics.js';
 
 /** The bare names of the component envelope mixins. */
 export const COMPONENT_MIXIN_KEYS = ['metadata', 'catalogId', 'accessibility', 'checks'] as const;
-
 /** The bare name of a component envelope mixin. */
 export type ComponentMixinKey = (typeof COMPONENT_MIXIN_KEYS)[number];
-
 /** The v1.0 wire key of a component envelope mixin, such as `@metadata`. */
 export type AtComponentMixinKey = `@${ComponentMixinKey}`;
 
-/**
- * The v1.0 wire keys of the component envelope mixins, which are allowed as
- * single-`@` keys at the root of a component object and nowhere else.
- */
+/** Returns the v1.0 wire key of a component envelope mixin. */
+export const atMixinKey = (key: ComponentMixinKey): AtComponentMixinKey => `@${key}`;
+
+/** The v1.0 wire keys of the component envelope mixins. */
 export const AT_COMPONENT_MIXIN_KEYS: ReadonlySet<string> = new Set(
   COMPONENT_MIXIN_KEYS.map(atMixinKey),
 );
 
-/** Returns the v1.0 wire key of a component envelope mixin. */
-export function atMixinKey(key: ComponentMixinKey): AtComponentMixinKey {
-  return `@${key}`;
-}
-
-/** Schemas stamped as standard `ComponentCommon` / `Checkable` mixin properties. */
 const standardMixinSchemas = new WeakSet<object>();
 
-/**
- * Marks a schema object as the standard `ComponentCommon` or `Checkable` schema
- * of a mixin property so that a component declaring it is not taken to declare
- * a custom property of the same name.
- */
+/** Marks a schema as a standard `ComponentCommon` / `Checkable` mixin property. */
 export function markStandardMixinSchema<T extends object>(schema: T): T {
   standardMixinSchemas.add(schema);
   return schema;
 }
 
 /** Returns whether `schema` has been stamped with {@link markStandardMixinSchema}. */
-export function isStandardMixinSchema(schema: unknown): boolean {
-  return typeof schema === 'object' && schema !== null && standardMixinSchemas.has(schema);
-}
+export const isStandardMixinSchema = (schema: unknown): boolean =>
+  typeof schema === 'object' && schema !== null && standardMixinSchemas.has(schema);
 
 /** How a component's schema declares the envelope mixins. */
 export interface ComponentMixinLayout {
@@ -86,30 +63,23 @@ export type ComponentEnvelopeTarget =
   | {readonly definition?: ComponentDefinition; readonly schema?: unknown}
   | unknown;
 
-/**
- * Describes how a component's definition or legacy schema declares the envelope mixins.
- */
+/** Describes how a component's definition or legacy schema declares the envelope mixins. */
 export function componentMixinLayout(target: ComponentEnvelopeTarget): ComponentMixinLayout {
   if (!target || typeof target !== 'object') return EMPTY_LAYOUT;
-  if (isComponentDefinition(target)) {
-    return definitionEnvelopeLayout(target);
-  }
-  if ('definition' in target && (target as {definition?: ComponentDefinition}).definition) {
-    return definitionEnvelopeLayout((target as {definition: ComponentDefinition}).definition);
-  }
-  const schema =
-    'schema' in target && !('_def' in target) ? (target as {schema?: unknown}).schema : target;
+  if (isComponentDefinition(target)) return definitionEnvelopeLayout(target);
+  const maybeDef = (target as {definition?: ComponentDefinition}).definition;
+  if (maybeDef) return definitionEnvelopeLayout(maybeDef);
+  const maybeSchema = !(target as {_def?: unknown})._def
+    ? (target as {schema?: unknown}).schema
+    : undefined;
+  const schema = maybeSchema !== undefined ? maybeSchema : target;
   const adapter = getLegacySchemaAdapter();
-  if (schema && adapter?.isLegacySchema(schema)) {
-    return adapter.toComponentEnvelopeLayout(schema);
-  }
-  return EMPTY_LAYOUT;
+  return schema && adapter?.isLegacySchema(schema)
+    ? adapter.toComponentEnvelopeLayout(schema)
+    : EMPTY_LAYOUT;
 }
 
-/**
- * Adjusts a v1.0 component's mixin layout so that a legacy bare `catalogId`
- * routing the component is not also kept as one of its properties.
- */
+/** Adjusts a v1.0 component's mixin layout so a routing bare `catalogId` is not kept as a property. */
 export function routeLegacyCatalogId(
   layout: ComponentMixinLayout,
   comp: Readonly<Record<string, unknown>>,
@@ -140,17 +110,14 @@ export interface SplitComponent {
   readonly mixins: Partial<Record<ComponentMixinKey, ComponentMixinValue>>;
 }
 
-/**
- * Splits a v1.0 component object into its envelope mixins and its own properties.
- */
+/** Splits a v1.0 component object into its envelope mixins and its own properties. */
 export function splitComponentEnvelope(
   comp: Readonly<Record<string, unknown>>,
   layout: ComponentMixinLayout,
 ): SplitComponent {
   const properties: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(comp)) {
-    if (key === 'id' || key === 'component' || AT_COMPONENT_MIXIN_KEYS.has(key)) continue;
-    properties[key] = value;
+  for (const [k, v] of Object.entries(comp)) {
+    if (k !== 'id' && k !== 'component' && !AT_COMPONENT_MIXIN_KEYS.has(k)) properties[k] = v;
   }
   const mixins: Partial<Record<ComponentMixinKey, ComponentMixinValue>> = {};
   for (const key of COMPONENT_MIXIN_KEYS) {
@@ -167,9 +134,8 @@ export function splitComponentEnvelope(
         {path: `/${atKey}`},
       );
     }
-    if (hasAt) {
-      mixins[key] = {value: comp[atKey], wireKey: atKey};
-    } else if (hasBare && !custom && (key !== 'checks' || layout.schemaKeys.has('checks'))) {
+    if (hasAt) mixins[key] = {value: comp[atKey], wireKey: atKey};
+    else if (hasBare && !custom && (key !== 'checks' || layout.schemaKeys.has('checks'))) {
       mixins[key] = {value: comp[key], wireKey: key};
       delete properties[key];
     }
@@ -183,9 +149,7 @@ export interface ComponentPayloadState {
   readonly metadata: unknown;
 }
 
-/**
- * Reads the state a component object stores in its `ComponentModel`.
- */
+/** Reads the state a component object stores in its `ComponentModel`. */
 export function componentPayloadState(
   comp: Readonly<Record<string, unknown>>,
   protocolVersion: string | undefined,
@@ -193,7 +157,7 @@ export function componentPayloadState(
   options?: {readonly defaultCatalogSchema: ComponentEnvelopeTarget},
 ): ComponentPayloadState {
   if (!isAtLeastVersion(protocolVersion, '1.0')) {
-    const {id: _id, component: _component, ...properties} = comp;
+    const {'id': _id, 'component': _component, ...properties} = comp;
     return {properties, metadata: undefined};
   }
   let layout = componentMixinLayout(schema);

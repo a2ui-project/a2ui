@@ -14,31 +14,46 @@
  * limitations under the License.
  */
 
-/**
- * Unified `CatalogModel`-backed schema helper for the A2UI Express inference format.
- */
+/** Unified `CatalogModel`-backed schema helper for the A2UI Express inference format. */
 
 import {A2uiCatalogError} from '../../errors.js';
 import {
-  type AnyCatalogApi,
-  type CatalogModel,
-  type ComponentDefinition,
-  type DataTypeDefinition,
   definitionEnvelopeLayout,
-  type FunctionDefinition,
   jsonSchemaToModel,
   jsonSchemaToTypeDef,
   modelElementType,
   modelPropertyType,
-  type TypeDefinition,
   typeDefinitionToJsonSchema,
   V09_STANDARD_DEFS,
   V10_STANDARD_DEFS,
+  type AnyCatalogApi,
+  type CatalogModel,
+  type ComponentDefinition,
+  type DataTypeDefinition,
+  type FunctionDefinition,
+  type TypeDefinition,
 } from '../../internal/web-core.js';
 import {toWireProtocolVersion} from '../../utils/protocol-version.js';
 
-const COMMON_DEF_REGEX = /(?:^|\/)common_types\.json#\/(?:\$defs|definitions)\/(\w+)$/;
-const LOCAL_DEF_REGEX = /^#\/(?:\$defs|definitions)\/(\w+)$/;
+type TD = TypeDefinition;
+type Types = Readonly<Record<string, DataTypeDefinition>> | undefined;
+type Rec = Record<string, unknown>;
+type CompEntry = {
+  readonly def: ComponentDefinition;
+  readonly properties: string[];
+  readonly required: string[];
+  readonly checkRuleProp?: string;
+  readonly customEnvelope: ReadonlySet<string>;
+  readonly enums: Map<string, string[]>;
+};
+type FnEntry = {
+  readonly def: FunctionDefinition;
+  readonly properties: string[];
+  readonly required: string[];
+};
+
+const COMMON_DEF_RE = /(?:^|\/)common_types\.json#\/(?:\$defs|definitions)\/(\w+)$/;
+const LOCAL_DEF_RE = /^#\/(?:\$defs|definitions)\/(\w+)$/;
 const COMMON_DEF_NAMES: ReadonlySet<string> = new Set([
   'ComponentCommon',
   'ComponentCommonMetadata',
@@ -46,19 +61,18 @@ const COMMON_DEF_NAMES: ReadonlySet<string> = new Set([
   ...Object.keys(V09_STANDARD_DEFS),
   ...Object.keys(V10_STANDARD_DEFS),
 ]);
-const CHECK_RULE_ARRAY_TYPE: TypeDefinition = Object.freeze({
+const CHECK_RULE_ARRAY: TD = Object.freeze({
   type: 'array',
   items: Object.freeze({type: 'checkRule'}),
 });
 const EMPTY_SET: ReadonlySet<string> = new Set();
-const schemaToTypeDef = new WeakMap<object, TypeDefinition>();
+const schemaToTD = new WeakMap<object, TD>();
 
 /** The four envelope mixin names added by `ComponentCommon` and `Checkable`. */
 export const ENVELOPE_MIXIN_NAMES = ['catalogId', 'metadata', 'accessibility', 'checks'] as const;
-
 /** The `@`-prefixed v1.0 wire keys for component envelope mixins. */
 export const AT_ENVELOPE_MIXIN_KEYS: ReadonlySet<string> = new Set(
-  ENVELOPE_MIXIN_NAMES.map(name => `@${name}`),
+  ENVELOPE_MIXIN_NAMES.map(n => `@${n}`),
 );
 
 /** Wire keys marking a data binding (`path`) and a function call (`call`). */
@@ -73,43 +87,24 @@ export interface StructuredPropertySummary {
   readonly properties: ReadonlyArray<{readonly name: string; readonly description?: string}>;
 }
 
-interface ComponentEntry {
-  readonly def: ComponentDefinition;
-  readonly properties: string[];
-  readonly required: string[];
-  readonly checkRuleProp?: string;
-  readonly customEnvelope: ReadonlySet<string>;
-  readonly enums: Map<string, string[]>;
-}
-
-interface FunctionEntry {
-  readonly def: FunctionDefinition;
-  readonly properties: string[];
-  readonly required: string[];
-}
-
-type TypesMap = Readonly<Record<string, DataTypeDefinition>> | undefined;
-
-const isPlainObject = (v: unknown): v is Record<string, unknown> =>
-  Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+const isObj = (v: unknown): v is Rec => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
 /** Recognizes protocol common types via `common_types.json` `$ref` or standard local `#/$defs/<Name>`. */
 export function commonDefName(ref: unknown): string | undefined {
   if (typeof ref !== 'string') return undefined;
-  const m = COMMON_DEF_REGEX.exec(ref);
+  const m = COMMON_DEF_RE.exec(ref);
   if (m) return m[1];
-  const lm = LOCAL_DEF_REGEX.exec(ref);
+  const lm = LOCAL_DEF_RE.exec(ref);
   return lm && COMMON_DEF_NAMES.has(lm[1]) ? lm[1] : undefined;
 }
 
 /** Returns the wire key to write for an envelope mixin on a component object. */
-export function envelopeKey(name: string, atLeastV10: boolean): string {
-  return atLeastV10 ? `@${name}` : name;
-}
+export const envelopeKey = (name: string, atLeastV10: boolean): string =>
+  atLeastV10 ? `@${name}` : name;
 
 /** Returns the key under which `component` holds envelope mixin `name`, or undefined. */
 export function envelopeReadKey(
-  component: Readonly<Record<string, unknown>>,
+  component: Readonly<Rec>,
   name: string,
   atLeastV10: boolean,
   customProperties?: ReadonlySet<string>,
@@ -123,66 +118,50 @@ export function envelopeReadKey(
 }
 
 /** Reads an envelope mixin value from a component object, or returns undefined. */
-export function getEnvelopeValue(
-  component: Readonly<Record<string, unknown>>,
+export const getEnvelopeValue = (
+  component: Readonly<Rec>,
   name: string,
   atLeastV10: boolean,
   customProperties?: ReadonlySet<string>,
-): unknown {
-  const key = envelopeReadKey(component, name, atLeastV10, customProperties);
-  return key !== undefined ? component[key] : undefined;
+): unknown => {
+  const k = envelopeReadKey(component, name, atLeastV10, customProperties);
+  return k !== undefined ? component[k] : undefined;
+};
+
+function standardDefsFor(ver: string): Rec {
+  const v = toWireProtocolVersion(ver);
+  if (v === 'v0.9' || v === 'v0.9.1') return V09_STANDARD_DEFS;
+  if (v === '1.0') return V10_STANDARD_DEFS;
+  throw new A2uiCatalogError(`No common types for protocol version '${ver}'.`);
 }
 
-function standardDefsFor(protocolVersion: string): Record<string, unknown> {
-  switch (toWireProtocolVersion(protocolVersion)) {
-    case 'v0.9':
-    case 'v0.9.1':
-      return V09_STANDARD_DEFS;
-    case '1.0':
-      return V10_STANDARD_DEFS;
-    default:
-      throw new A2uiCatalogError(`No common types for protocol version '${protocolVersion}'.`);
-  }
-}
-
-function reservedKeysFor(protocolVersion: string): ReservedKeys {
-  const v = toWireProtocolVersion(protocolVersion);
+const reservedKeysFor = (ver: string): ReservedKeys => {
+  const v = toWireProtocolVersion(ver);
   return v === 'v0.9' || v === 'v0.9.1'
     ? {path: 'path', call: 'call'}
     : {path: '@path', call: '@call'};
-}
+};
 
 /** Returns system functions defined by a protocol version's common types (`@index`, etc.). */
-export function systemFunctionSchemas(
-  defs: Record<string, unknown> | undefined,
-): Map<string, Record<string, unknown>> {
-  const found = new Map<string, Record<string, unknown>>();
-  for (const schema of Object.values(defs ?? {})) {
-    if (!isPlainObject(schema) || !isPlainObject(schema.properties)) continue;
-    const call = schema.properties['@call'];
-    const name = isPlainObject(call) ? call.const : undefined;
-    if (typeof name === 'string' && name.startsWith('@')) found.set(name, schema);
+export function systemFunctionSchemas(defs: Rec | undefined): Map<string, Rec> {
+  const found = new Map<string, Rec>();
+  for (const s of Object.values(defs ?? {})) {
+    if (!isObj(s) || !isObj(s.properties)) continue;
+    const call = s.properties['@call'];
+    const name = isObj(call) ? call.const : undefined;
+    if (typeof name === 'string' && name.startsWith('@')) found.set(name, s);
   }
   return found;
 }
 
-function resolveTypeDefFromSchema(
-  schema: unknown,
-  helper?: CatalogSchemaHelper,
-): TypeDefinition | undefined {
-  if (!isPlainObject(schema)) return undefined;
-  return (
-    schemaToTypeDef.get(schema) ??
-    jsonSchemaToTypeDef(schema, helper?.rawDefs ? {localDefs: helper.rawDefs} : undefined).type
-  );
-}
+const tdFromSchema = (schema: unknown, helper?: CatalogSchemaHelper): TD | undefined =>
+  !isObj(schema)
+    ? undefined
+    : (schemaToTD.get(schema) ??
+      jsonSchemaToTypeDef(schema, helper?.rawDefs ? {localDefs: helper.rawDefs} : undefined).type);
 
-function resolveModelRef(
-  typeDef: TypeDefinition,
-  types: TypesMap,
-  visited: Set<string>,
-): TypeDefinition | undefined {
-  let cur: TypeDefinition = typeDef;
+function deref(td: TD, types: Types, visited: Set<string>): TD | undefined {
+  let cur: TD = td;
   while (cur.type === 'ref') {
     if (visited.has(cur.ref)) return undefined;
     const target = types?.[cur.ref];
@@ -194,36 +173,33 @@ function resolveModelRef(
 }
 
 function findVariant<R>(
-  t: TypeDefinition,
-  types: TypesMap,
-  visit: (r: TypeDefinition, visited: Set<string>) => R | undefined,
-  skipDynUnion = false,
-  visited = new Set<string>(),
+  t: TD,
+  types: Types,
+  visit: (r: TD, vis: Set<string>) => R | undefined,
+  skipDyn = false,
+  vis = new Set<string>(),
 ): R | undefined {
-  const r = resolveModelRef(t, types, visited);
+  const r = deref(t, types, vis);
   if (!r) return undefined;
-  const hit = visit(r, visited);
+  const hit = visit(r, vis);
   if (hit !== undefined) return hit;
-  if (r.type === 'union' && !(skipDynUnion && r.dynamic)) {
+  if (r.type === 'union' && !(skipDyn && r.dynamic)) {
     for (const v of r.variants) {
-      const sub = findVariant(v, types, visit, skipDynUnion, new Set(visited));
+      const sub = findVariant(v, types, visit, skipDyn, new Set(vis));
       if (sub !== undefined) return sub;
     }
   }
   return undefined;
 }
 
-const someVariant = (
-  t: TypeDefinition,
-  types: TypesMap,
-  pred: (r: TypeDefinition, visited: Set<string>) => boolean,
-): boolean => Boolean(findVariant(t, types, (r, v) => (pred(r, v) ? true : undefined)));
+const someVariant = (t: TD, types: Types, pred: (r: TD, v: Set<string>) => boolean) =>
+  Boolean(findVariant(t, types, (r, v) => (pred(r, v) ? true : undefined)));
 
-function isFlattenedActionType(t: TypeDefinition, types: TypesMap, visited: Set<string>): boolean {
+function isFlatAction(t: TD, types: Types, vis: Set<string>): boolean {
   if (t.type !== 'object' || t.properties?.length !== 1) return false;
   const only = t.properties[0];
   if ((only.name !== 'event' && only.name !== 'functionCall') || !only.required) return false;
-  const r = resolveModelRef(only, types, new Set(visited));
+  const r = deref(only, types, new Set(vis));
   return Boolean(
     r &&
     (r.type === 'object' ||
@@ -236,20 +212,16 @@ function isFlattenedActionType(t: TypeDefinition, types: TypesMap, visited: Set<
 
 /** Checks whether a property schema is an Action slot. */
 export function isActionSlot(schema: unknown, helper?: CatalogSchemaHelper): boolean {
-  const td = resolveTypeDefFromSchema(schema, helper);
+  const td = tdFromSchema(schema, helper);
+  const ts = helper?.modelTypes;
   return Boolean(
-    td &&
-    someVariant(
-      td,
-      helper?.modelTypes,
-      (r, v) => r.type === 'action' || isFlattenedActionType(r, helper?.modelTypes, v),
-    ),
+    td && someVariant(td, ts, (r, v) => r.type === 'action' || isFlatAction(r, ts, v)),
   );
 }
 
 /** Checks if a property's schema expects a list of `{label, value}` option objects. */
 export function expectsOptionObjects(schema: unknown, helper?: CatalogSchemaHelper): boolean {
-  const td = resolveTypeDefFromSchema(schema, helper);
+  const td = tdFromSchema(schema, helper);
   const elem = td ? modelElementType(td, helper?.modelTypes) : undefined;
   return Boolean(
     elem &&
@@ -261,99 +233,91 @@ export function expectsOptionObjects(schema: unknown, helper?: CatalogSchemaHelp
   );
 }
 
-function isProtocolWireObject(
-  t: Extract<TypeDefinition, {type: 'object'}>,
+function isWireObj(
+  t: Extract<TD, {type: 'object'}>,
   keys: ReservedKeys,
-  types: TypesMap,
-  visited: Set<string>,
+  types: Types,
+  vis: Set<string>,
 ): boolean {
   const props = t.properties ?? [];
-  if (props.length === 1) {
+  if (props.length === 1)
     return (
-      (props[0].name === keys.path && Boolean(props[0].required)) ||
-      isFlattenedActionType(t, types, visited)
+      (props[0].name === keys.path && Boolean(props[0].required)) || isFlatAction(t, types, vis)
     );
-  }
-  const names = new Set(props.map(p => p.name));
-  const req = new Set(props.filter(p => p.required).map(p => p.name));
+  const [names, req] = [
+    new Set(props.map(p => p.name)),
+    new Set(props.filter(p => p.required).map(p => p.name)),
+  ];
   if (keys.call === '@call' && req.has('@call')) return true;
-  if (keys.call === 'call' && req.has('call') && (names.has('args') || names.has('returnType'))) {
+  if (keys.call === 'call' && req.has('call') && (names.has('args') || names.has('returnType')))
     return true;
-  }
   return props.length === 2 && req.has('componentId') && req.has('path');
 }
 
-function extractObjectProperties(
-  t: TypeDefinition,
-  keys: ReservedKeys,
-  types: TypesMap,
-  visited = new Set<string>(),
-): ReadonlyArray<{readonly name: string; readonly description?: string}> | undefined {
-  return findVariant(
+const extractObjProps = (t: TD, keys: ReservedKeys, types: Types, vis = new Set<string>()) =>
+  findVariant(
     t,
     types,
     (r, v) =>
-      r.type === 'object' && !isProtocolWireObject(r, keys, types, v) && r.properties?.length
+      r.type === 'object' && !isWireObj(r, keys, types, v) && r.properties?.length
         ? r.properties.map(p => ({
             name: p.name,
-            description: p.description ?? resolveModelRef(p, types, new Set(v))?.description,
+            description: p.description ?? deref(p, types, new Set(v))?.description,
           }))
         : undefined,
     true,
-    visited,
+    vis,
   );
-}
 
-function extractStructuredProperty(
-  t: TypeDefinition,
+const extractStructured = (
+  t: TD,
   keys: ReservedKeys,
-  types: TypesMap,
-): StructuredPropertySummary | undefined {
-  return findVariant(
+  types: Types,
+): StructuredPropertySummary | undefined =>
+  findVariant(
     t,
     types,
     (r, v) => {
       if (r.type === 'object') {
-        const props = extractObjectProperties(r, keys, types, v);
+        const props = extractObjProps(r, keys, types, v);
         return props ? {kind: 'object', properties: props} : undefined;
       }
       if (r.type === 'array' && !r.dynamic && r.items) {
-        const props = extractObjectProperties(r.items, keys, types, v);
+        const props = extractObjProps(r.items, keys, types, v);
         return props ? {kind: 'array', properties: props} : undefined;
       }
       return undefined;
     },
     true,
   );
-}
 
-const findModelEnum = (t: TypeDefinition, types: TypesMap): string[] | undefined =>
+const findModelEnum = (t: TD, types: Types) =>
   findVariant(t, types, r => (r.type === 'enum' ? r.values.map(String) : undefined));
 
 export class CatalogSchemaHelper {
-  readonly catalog: Record<string, unknown>;
-  readonly commonTypes: Record<string, unknown>;
+  readonly catalog: Rec;
+  readonly commonTypes: Rec;
   readonly commonTypesLoaded: boolean;
   readonly keys: ReservedKeys;
-  readonly components: ReadonlyMap<string, Record<string, unknown>>;
-  readonly functions: ReadonlyMap<string, Record<string, unknown>>;
-  readonly systemFunctions: ReadonlyMap<string, Record<string, unknown>>;
+  readonly components: ReadonlyMap<string, Rec>;
+  readonly functions: ReadonlyMap<string, Rec>;
+  readonly systemFunctions: ReadonlyMap<string, Rec>;
   readonly model: CatalogModel;
   readonly modelTypes?: Readonly<Record<string, DataTypeDefinition>>;
-  readonly rawDefs?: Readonly<Record<string, unknown>>;
+  readonly rawDefs?: Readonly<Rec>;
 
   private readonly protocolVersion: string;
-  private readonly compEntries = new Map<string, ComponentEntry>();
-  private readonly fnEntries = new Map<string, FunctionEntry>();
-  private readonly sysEntries = new Map<string, FunctionEntry>();
-  private readonly emittedSchemas = new Map<string, Record<string, unknown>>();
-  private readonly checkRuleArraySchema: Record<string, unknown>;
+  private readonly compEntries = new Map<string, CompEntry>();
+  private readonly fnEntries = new Map<string, FnEntry>();
+  private readonly sysEntries = new Map<string, FnEntry>();
+  private readonly emittedSchemas = new Map<string, Rec>();
+  private readonly checkRuleArraySchema: Rec;
 
   constructor(catalog: AnyCatalogApi, protocolVersion: string) {
     this.protocolVersion = protocolVersion;
     this.catalog = catalog.toJson();
     const rawDefs = this.catalog.$defs ?? this.catalog.definitions;
-    this.rawDefs = isPlainObject(rawDefs) ? rawDefs : undefined;
+    this.rawDefs = isObj(rawDefs) ? rawDefs : undefined;
     try {
       this.commonTypes = {$defs: standardDefsFor(protocolVersion)};
       this.commonTypesLoaded = true;
@@ -362,14 +326,12 @@ export class CatalogSchemaHelper {
       this.commonTypesLoaded = false;
     }
     this.keys = reservedKeysFor(protocolVersion);
-    this.systemFunctions = systemFunctionSchemas(
-      this.commonTypes.$defs as Record<string, unknown> | undefined,
-    );
+    this.systemFunctions = systemFunctionSchemas(this.commonTypes.$defs as Rec | undefined);
     this.checkRuleArraySchema = {
       type: 'array',
       items: {$ref: 'common_types.json#/$defs/CheckRule'},
     };
-    schemaToTypeDef.set(this.checkRuleArraySchema, CHECK_RULE_ARRAY_TYPE);
+    schemaToTD.set(this.checkRuleArraySchema, CHECK_RULE_ARRAY);
 
     this.model =
       typeof (catalog as {toModel?: unknown}).toModel === 'function'
@@ -377,55 +339,48 @@ export class CatalogSchemaHelper {
         : jsonSchemaToModel(this.catalog, {protocolVersion, catalogId: catalog.id});
     this.modelTypes = this.model.types;
 
-    const rawComps = isPlainObject(this.catalog.components) ? this.catalog.components : {};
-    const compsMap = new Map<string, Record<string, unknown>>();
+    const rawComps = isObj(this.catalog.components) ? this.catalog.components : {};
+    const compsMap = new Map<string, Rec>();
     for (const def of this.model.components ?? []) {
       if (!catalog.components.has(def.name)) continue;
-      this.compEntries.set(def.name, this.buildComponentEntry(def));
-      const rc = rawComps[def.name];
-      compsMap.set(def.name, isPlainObject(rc) ? rc : {});
+      this.compEntries.set(def.name, this.buildCompEntry(def));
+      compsMap.set(def.name, isObj(rawComps[def.name]) ? (rawComps[def.name] as Rec) : {});
     }
     this.components = compsMap;
 
-    const rawFns = isPlainObject(this.catalog.functions) ? this.catalog.functions : {};
-    const fnsMap = new Map<string, Record<string, unknown>>();
+    const rawFns = isObj(this.catalog.functions) ? this.catalog.functions : {};
+    const fnsMap = new Map<string, Rec>();
     for (const def of this.model.functions ?? []) {
       if (def.name.startsWith('@') || !catalog.functions.has(def.name)) continue;
-      this.fnEntries.set(def.name, this.buildFunctionEntry(def));
-      const rf = rawFns[def.name];
-      fnsMap.set(def.name, isPlainObject(rf) ? rf : {});
+      this.fnEntries.set(def.name, this.buildFnEntry(def));
+      fnsMap.set(def.name, isObj(rawFns[def.name]) ? (rawFns[def.name] as Rec) : {});
     }
     this.functions = fnsMap;
 
-    if (this.systemFunctions.size > 0) {
-      const sysModel = jsonSchemaToModel(
-        {
-          catalogId: '__system__',
-          protocolVersion,
-          functions: Object.fromEntries(this.systemFunctions),
-        },
-        {protocolVersion},
-      );
-      for (const def of sysModel.functions ?? []) {
-        this.sysEntries.set(def.name, this.buildFunctionEntry(def));
-      }
+    if (this.systemFunctions.size) {
+      const sysDoc = {
+        catalogId: '__system__',
+        protocolVersion,
+        functions: Object.fromEntries(this.systemFunctions),
+      };
+      for (const def of jsonSchemaToModel(sysDoc, {protocolVersion}).functions ?? [])
+        this.sysEntries.set(def.name, this.buildFnEntry(def));
     }
   }
 
-  private buildComponentEntry(def: ComponentDefinition): ComponentEntry {
+  private buildCompEntry(def: ComponentDefinition): CompEntry {
     const customEnvelope = new Set<string>(
       definitionEnvelopeLayout(def, this.protocolVersion).customKeys,
     );
     const params = def.parameters ?? [];
-    const ownCheckProp = params.find(
-      p => p.type === 'array' && p.items?.type === 'checkRule',
-    )?.name;
-    if (ownCheckProp === 'checks') customEnvelope.delete('checks');
-    const checkRuleProp = ownCheckProp ?? (def.checkable ? 'checks' : undefined);
-
-    const properties: string[] = [];
-    const required: string[] = [];
-    const enums = new Map<string, string[]>();
+    const ownCheck = params.find(p => p.type === 'array' && p.items?.type === 'checkRule')?.name;
+    if (ownCheck === 'checks') customEnvelope.delete('checks');
+    const checkRuleProp = ownCheck ?? (def.checkable ? 'checks' : undefined);
+    const [properties, required, enums]: [string[], string[], Map<string, string[]>] = [
+      [],
+      [],
+      new Map(),
+    ];
     for (const p of params) {
       if (p.name === 'id' || p.name === 'component' || AT_ENVELOPE_MIXIN_KEYS.has(p.name)) continue;
       if ((p.name === 'checks' || p.name === 'accessibility') && !customEnvelope.has(p.name))
@@ -435,17 +390,12 @@ export class CatalogSchemaHelper {
       const ev = findModelEnum(p, this.modelTypes);
       if (ev) enums.set(p.name, ev);
     }
-    if (
-      checkRuleProp &&
-      !customEnvelope.has(checkRuleProp) &&
-      !properties.includes(checkRuleProp)
-    ) {
+    if (checkRuleProp && !customEnvelope.has(checkRuleProp) && !properties.includes(checkRuleProp))
       properties.push(checkRuleProp);
-    }
     return {def, properties, required, checkRuleProp, customEnvelope, enums};
   }
 
-  private buildFunctionEntry(def: FunctionDefinition): FunctionEntry {
+  private buildFnEntry(def: FunctionDefinition): FnEntry {
     const params = def.parameters ?? [];
     return {
       def,
@@ -454,39 +404,34 @@ export class CatalogSchemaHelper {
     };
   }
 
-  private emitTypeSchema(typeDef: TypeDefinition, cacheKey?: string): Record<string, unknown> {
-    if (cacheKey) {
-      const cached = this.emittedSchemas.get(cacheKey);
-      if (cached) return cached;
-    }
+  private emitTypeSchema(td: TD, cacheKey?: string): Rec {
+    if (cacheKey && this.emittedSchemas.has(cacheKey)) return this.emittedSchemas.get(cacheKey)!;
     const localAlias =
-      typeDef.type === 'ref' && COMMON_DEF_NAMES.has(typeDef.ref)
-        ? `#/$defs/${typeDef.ref}`
-        : undefined;
-    const resolved = resolveModelRef(typeDef, this.modelTypes, new Set());
-    const target: TypeDefinition =
-      resolved && resolved !== typeDef
+      td.type === 'ref' && COMMON_DEF_NAMES.has(td.ref) ? `#/$defs/${td.ref}` : undefined;
+    const resolved = deref(td, this.modelTypes, new Set());
+    const target: TD =
+      resolved && resolved !== td
         ? ({
             ...resolved,
-            ...(typeDef.description !== undefined ? {description: typeDef.description} : {}),
-          } as TypeDefinition)
-        : typeDef;
+            ...(td.description !== undefined ? {description: td.description} : {}),
+          } as TD)
+        : td;
     const emitted = typeDefinitionToJsonSchema(target, {protocolVersion: this.protocolVersion});
     if (localAlias && emitted.$ref === undefined) emitted.$ref = localAlias;
-    schemaToTypeDef.set(emitted, target);
+    schemaToTD.set(emitted, target);
     if (cacheKey) this.emittedSchemas.set(cacheKey, emitted);
     return emitted;
   }
 
-  private rawPropertyCommonRef(componentName: string, propertyName: string): string | undefined {
-    const rawComp = this.components.get(componentName);
+  private rawCommonRef(compName: string, propName: string): string | undefined {
+    const rawComp = this.components.get(compName);
     let cur: unknown =
-      rawComp && isPlainObject(rawComp.properties) ? rawComp.properties[propertyName] : undefined;
+      rawComp && isObj(rawComp.properties) ? rawComp.properties[propName] : undefined;
     const seen = new Set<string>();
-    while (isPlainObject(cur) && typeof cur.$ref === 'string') {
+    while (isObj(cur) && typeof cur.$ref === 'string') {
       const cName = commonDefName(cur.$ref);
       if (cName) return cName;
-      const m = LOCAL_DEF_REGEX.exec(cur.$ref);
+      const m = LOCAL_DEF_RE.exec(cur.$ref);
       if (!m || seen.has(m[1]) || !this.rawDefs || !Object.hasOwn(this.rawDefs, m[1])) break;
       seen.add(m[1]);
       cur = this.rawDefs[m[1]];
@@ -494,92 +439,53 @@ export class CatalogSchemaHelper {
     return undefined;
   }
 
-  private fnEntry(name: string): FunctionEntry | undefined {
-    return this.fnEntries.get(name) ?? this.sysEntries.get(name);
-  }
-  getComponentProperties(name: string): string[] {
-    return this.compEntries.get(name)?.properties ?? [];
-  }
-  getComponentRequired(name: string): string[] {
-    return this.compEntries.get(name)?.required ?? [];
-  }
-  getCustomEnvelopeProperties(name: string): ReadonlySet<string> {
-    return this.compEntries.get(name)?.customEnvelope ?? EMPTY_SET;
-  }
-  getCheckRuleProperty(name: string): string | undefined {
-    return this.compEntries.get(name)?.checkRuleProp;
-  }
-  isCheckable(name: string): boolean {
-    return this.compEntries.get(name)?.checkRuleProp !== undefined;
-  }
-  getComponentDescription(name: string): string | undefined {
-    return this.compEntries.get(name)?.def.description;
-  }
-  getPropertyEnum(c: string, p: string): string[] | undefined {
-    return this.compEntries.get(c)?.enums.get(p);
-  }
-  getFunctionProperties(name: string): string[] {
-    return this.fnEntry(name)?.properties ?? [];
-  }
-  getFunctionRequired(name: string): string[] {
-    return this.fnEntry(name)?.required ?? [];
-  }
-  getFunctionDescription(name: string): string | undefined {
-    return this.fnEntry(name)?.def.description;
-  }
+  private fnEntry = (n: string) => this.fnEntries.get(n) ?? this.sysEntries.get(n);
+  getComponentProperties = (n: string): string[] => this.compEntries.get(n)?.properties ?? [];
+  getComponentRequired = (n: string): string[] => this.compEntries.get(n)?.required ?? [];
+  getCustomEnvelopeProperties = (n: string): ReadonlySet<string> =>
+    this.compEntries.get(n)?.customEnvelope ?? EMPTY_SET;
+  getCheckRuleProperty = (n: string): string | undefined => this.compEntries.get(n)?.checkRuleProp;
+  isCheckable = (n: string): boolean => this.compEntries.get(n)?.checkRuleProp !== undefined;
+  getComponentDescription = (n: string): string | undefined =>
+    this.compEntries.get(n)?.def.description;
+  getPropertyEnum = (c: string, p: string): string[] | undefined =>
+    this.compEntries.get(c)?.enums.get(p);
+  getFunctionProperties = (n: string): string[] => this.fnEntry(n)?.properties ?? [];
+  getFunctionRequired = (n: string): string[] => this.fnEntry(n)?.required ?? [];
+  getFunctionDescription = (n: string): string | undefined => this.fnEntry(n)?.def.description;
 
-  getFunctionPropertySchema(fnName: string, propName: string): Record<string, unknown> | undefined {
+  getFunctionPropertySchema(fnName: string, propName: string): Rec | undefined {
     const param = this.fnEntry(fnName)?.def.parameters?.find(p => p.name === propName);
     return param ? this.emitTypeSchema(param, `fn:${fnName}.${propName}`) : undefined;
   }
 
-  getPropertySchema(
-    componentName: string,
-    propertyName: string,
-  ): Record<string, unknown> | undefined {
-    const def = this.compEntries.get(componentName)?.def;
+  getPropertySchema(compName: string, propName: string): Rec | undefined {
+    const def = this.compEntries.get(compName)?.def;
     if (!def) return undefined;
-    const param = def.parameters?.find(p => p.name === propertyName);
+    const param = def.parameters?.find(p => p.name === propName);
     if (param) {
-      const emitted = this.emitTypeSchema(param, `comp:${componentName}.${propertyName}`);
-      if (
-        param.type === 'child' &&
-        this.rawPropertyCommonRef(componentName, propertyName) === 'ComponentId'
-      ) {
+      const emitted = this.emitTypeSchema(param, `comp:${compName}.${propName}`);
+      if (param.type === 'child' && this.rawCommonRef(compName, propName) === 'ComponentId') {
         emitted.$ref = 'common_types.json#/$defs/ComponentId';
       }
       return emitted;
     }
-    return propertyName === 'checks' && def.checkable ? this.checkRuleArraySchema : undefined;
+    return propName === 'checks' && def.checkable ? this.checkRuleArraySchema : undefined;
   }
 
-  getStructuredProperty(
-    componentName: string,
-    propertyName: string,
-  ): StructuredPropertySummary | undefined {
-    const param = this.compEntries
-      .get(componentName)
-      ?.def.parameters?.find(p => p.name === propertyName);
-    return param ? extractStructuredProperty(param, this.keys, this.modelTypes) : undefined;
+  getStructuredProperty(compName: string, propName: string): StructuredPropertySummary | undefined {
+    const param = this.compEntries.get(compName)?.def.parameters?.find(p => p.name === propName);
+    return param ? extractStructured(param, this.keys, this.modelTypes) : undefined;
   }
 
-  dereferenceLocalSchema(schema: unknown): Record<string, unknown> | undefined {
-    if (!isPlainObject(schema)) return undefined;
-    const td = schemaToTypeDef.get(schema);
+  dereferenceLocalSchema(schema: unknown): Rec | undefined {
+    if (!isObj(schema)) return undefined;
+    const td = schemaToTD.get(schema);
     if (td?.type === 'ref') return this.emitTypeSchema(td);
-    const ref = typeof schema.$ref === 'string' ? schema.$ref : undefined;
-    const m = ref ? LOCAL_DEF_REGEX.exec(ref) : null;
-    if (
-      m &&
-      this.rawDefs &&
-      Object.hasOwn(this.rawDefs, m[1]) &&
-      isPlainObject(this.rawDefs[m[1]])
-    ) {
+    const m = typeof schema.$ref === 'string' ? LOCAL_DEF_RE.exec(schema.$ref) : null;
+    if (m && this.rawDefs && Object.hasOwn(this.rawDefs, m[1]) && isObj(this.rawDefs[m[1]])) {
       const {$ref: consumed, ...overrides} = schema;
-      const merged: Record<string, unknown> = {
-        ...(this.rawDefs[m[1]] as Record<string, unknown>),
-        ...overrides,
-      };
+      const merged: Rec = {...(this.rawDefs[m[1]] as Rec), ...overrides};
       if (merged.$ref === undefined && commonDefName(consumed) !== undefined)
         merged.$ref = consumed;
       return merged;
@@ -587,18 +493,18 @@ export class CatalogSchemaHelper {
     return schema;
   }
 
-  getCheckRulePropertySchema(componentName: string): Record<string, unknown> | undefined {
-    const entry = this.compEntries.get(componentName);
+  getCheckRulePropertySchema(compName: string): Rec | undefined {
+    const entry = this.compEntries.get(compName);
     if (!entry?.checkRuleProp) return undefined;
     if (!entry.customEnvelope.has(entry.checkRuleProp)) {
-      const own = this.getPropertySchema(componentName, entry.checkRuleProp);
+      const own = this.getPropertySchema(compName, entry.checkRuleProp);
       if (own) return own;
     }
     return entry.def.checkable ? this.checkRuleArraySchema : undefined;
   }
 
   admitsPath(schema: unknown): boolean {
-    const td = resolveTypeDefFromSchema(schema, this);
+    const td = tdFromSchema(schema, this);
     return Boolean(
       td &&
       someVariant(
@@ -617,7 +523,7 @@ export class CatalogSchemaHelper {
   }
 
   acceptsNumber(schema: unknown): boolean {
-    const td = resolveTypeDefFromSchema(schema, this);
+    const td = tdFromSchema(schema, this);
     return Boolean(
       td &&
       someVariant(
@@ -634,14 +540,14 @@ export class CatalogSchemaHelper {
     );
   }
 
-  resolveItemSchema(schema: unknown): Record<string, unknown> | undefined {
-    const td = resolveTypeDefFromSchema(schema, this);
+  resolveItemSchema(schema: unknown): Rec | undefined {
+    const td = tdFromSchema(schema, this);
     const item = td ? modelElementType(td, this.modelTypes) : undefined;
     return item ? this.emitTypeSchema(item) : undefined;
   }
 
-  resolvePropertySchema(schema: unknown, name: string): Record<string, unknown> | undefined {
-    const td = resolveTypeDefFromSchema(schema, this);
+  resolvePropertySchema(schema: unknown, name: string): Rec | undefined {
+    const td = tdFromSchema(schema, this);
     const prop = td ? modelPropertyType(td, name, this.modelTypes) : undefined;
     return prop ? this.emitTypeSchema(prop) : undefined;
   }

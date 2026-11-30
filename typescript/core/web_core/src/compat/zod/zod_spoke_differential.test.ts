@@ -30,6 +30,7 @@ import {
   spec,
   specDef,
   t,
+  validateCatalogValue,
   validateComponentProperties,
   validateFunctionArguments,
 } from '../../catalog/index.js';
@@ -58,7 +59,13 @@ import {
   PayloadValidator,
   V10_CHILD_REF_OPTIONS,
 } from '../../validation/index.js';
-import {exclusiveUnion} from './index.js';
+import {
+  componentDefinitionToZod,
+  exclusiveUnion,
+  fromZodComponent,
+  fromZodFunction,
+  modelTypeToZod,
+} from './index.js';
 import {hasCustomZodEffects, zodToComponentEnvelopeLayout, zodToTypeDef} from './zod_to_model.js';
 
 type Obj = Record<string, unknown>;
@@ -119,26 +126,26 @@ describe('Zod Spoke Differential Oracle & Feature Preservation', () => {
     const anyComp = cat.components.get('AnyHost')!;
     const opts = {types: cat.types, protocolVersion: '1.0'};
 
-    // [payload, expected, legacySchemaLoaderDiverges?] — self-unmasking in Step B.2 (Commit 3)!
-    const cases: ReadonlyArray<readonly [Obj, boolean, boolean?]> = [
-      [{u: '😀'}, false, true],
+    // [payload, expected] — lazy .schema and validateComponentProperties must agree 100%.
+    const cases: ReadonlyArray<readonly [Obj, boolean]> = [
+      [{u: '😀'}, false],
       [{u: '😀a'}, true],
-      [{u: '😀a🎉'}, true, true],
+      [{u: '😀a🎉'}, true],
       [{u: '😀a🎉b'}, false],
       [{date: '2024-02-29'}, true],
-      [{date: '2023-02-29'}, false, true],
-      [{date: '2024-02-30'}, false, true],
+      [{date: '2023-02-29'}, false],
+      [{date: '2024-02-30'}, false],
       [{time: '12:30:00Z'}, true],
-      [{time: '25:00:00Z'}, false, true],
-      [{time: '12:30:00'}, false, true],
+      [{time: '25:00:00Z'}, false],
+      [{time: '12:30:00'}, false],
       [{dt: '2024-02-29T23:59:59+02:00'}, true],
-      [{dt: '2023-02-29T00:00:00Z'}, false, true],
+      [{dt: '2023-02-29T00:00:00Z'}, false],
       [{uri: 'https://a2ui.org/x?a=1'}, true],
       [{uri: 'mailto:dev@a2ui.org'}, true],
-      [{uri: 'not-a-uri'}, false, true],
+      [{uri: 'not-a-uri'}, false],
       [{uri: 'https://a2ui.org/a b'}, false],
       [{email: 'a@b.co'}, true],
-      [{email: 'not-an-email'}, false, true],
+      [{email: 'not-an-email'}, false],
       [{n: 0.3}, true],
       [{n: -0}, true],
       [{n: Number.NaN}, false],
@@ -146,32 +153,103 @@ describe('Zod Spoke Differential Oracle & Feature Preservation', () => {
       [{n: -1}, false],
       [{n: 10.1}, false],
       [{range: {a: 1, c: 2}}, true],
-      [{range: {a: 1}}, false, true],
-      [{range: {c: 2}}, false, true],
-      [{range: {}}, false, true],
+      [{range: {a: 1}}, false],
+      [{range: {c: 2}}, false],
+      [{range: {}}, false],
       [{excl: {x: 1}}, true],
       [{excl: {x: 1, y: 2}}, false],
       [{check: {condition: {'@path': '/ok'}, message: 'm'}}, true],
-      [{check: {condition: true, message: 'm'}}, false, true],
+      [{check: {condition: true, message: 'm'}}, false],
       [{tree: {label: 'a', next: {label: 'b', next: {label: 'c'}}}}, true],
       [{tree: {label: 'a', next: {next: {label: 'c'}}}}, false],
     ];
-    for (const [payload, ok, gap] of cases) {
+    for (const [payload, ok] of cases) {
       const k = Object.keys(payload)[0];
       is(validateComponentProperties(diffComp.definition!, payload, opts).success, ok, `m:${k}`);
-      is(diffComp.schema!.safeParse(payload).success, gap ? !ok : ok, `z:${k}`);
+      is(diffComp.schema!.safeParse(payload).success, ok, `z:${k}`);
     }
 
-    const anyCases: ReadonlyArray<readonly [Obj, boolean, boolean?]> = [
+    const anyCases: ReadonlyArray<readonly [Obj, boolean]> = [
       [{}, false],
       [{reqAny: undefined}, false],
-      [{reqAny: null}, false, true],
+      [{reqAny: null}, false],
       [{reqAny: 0}, true],
       [{reqAny: {k: 1}, nullAny: null}, true],
     ];
-    for (const [payload, ok, gap] of anyCases) {
+    for (const [payload, ok] of anyCases) {
       is(validateComponentProperties(anyComp.definition!, payload, opts).success, ok);
-      is(anyComp.schema!.safeParse(payload).success, gap ? !ok : ok);
+      is(anyComp.schema!.safeParse(payload).success, ok);
+    }
+
+    // Direct zod -> zodToTypeDef -> modelTypeToZod round-trip differential oracle
+    const directOracle: ReadonlyArray<[string, z.ZodTypeAny, ReadonlyArray<[unknown, boolean]>]> = [
+      [
+        'string bounds+regex',
+        z
+          .string()
+          .min(2)
+          .max(4)
+          .regex(/^[a-z]+$/),
+        [
+          ['ab', true],
+          ['abcd', true],
+          ['a', false],
+          ['abcde', false],
+          ['AB', false],
+        ],
+      ],
+      [
+        'int bounds',
+        z.number().int().min(1).max(5),
+        [
+          [1, true],
+          [5, true],
+          [0, false],
+          [2.5, false],
+          [6, false],
+        ],
+      ],
+      [
+        'enum+const',
+        z.strictObject({kind: z.literal('v1'), tone: z.enum(['ok', 'warn'])}),
+        [
+          [{kind: 'v1', tone: 'ok'}, true],
+          [{kind: 'v2', tone: 'ok'}, false],
+          [{kind: 'v1', tone: 'bad'}, false],
+          [{kind: 'v1', tone: 'ok', extra: 1}, false],
+        ],
+      ],
+      [
+        'exclusiveUnion',
+        exclusiveUnion([z.object({a: z.string()}), z.object({b: z.number()})]),
+        [
+          [{a: 'x'}, true],
+          [{b: 1}, true],
+          [{a: 'x', b: 1}, false],
+          [{}, false],
+        ],
+      ],
+      [
+        'dynamicString',
+        DynamicStringSchema,
+        [
+          ['hi', true],
+          [{'@path': '/x'}, true],
+          [{'@call': 'fn'}, true],
+          [42, false],
+        ],
+      ],
+    ];
+    for (const [label, orig, rows] of directOracle) {
+      const converted = zodToTypeDef(orig);
+      const rt = modelTypeToZod(converted.type, converted.types, {protocolVersion: '1.0'});
+      const rtOpts = {types: converted.types, protocolVersion: '1.0'};
+      for (const [input, exp] of rows) {
+        is(orig.safeParse(input).success, exp, `orig:${label}`);
+        is(rt.safeParse(input).success, exp, `rt:${label}`);
+        is(validateCatalogValue(converted.type, input, rtOpts).success, exp, `model:${label}`);
+      }
+      eq(zodToTypeDef(rt).type, converted.type, `reverse-cache:${label}`);
     }
 
     // Float multipleOf + exclusive bounds across .schema and PayloadValidator
@@ -553,5 +631,134 @@ describe('Zod Spoke Differential Oracle & Feature Preservation', () => {
     is(validateFunctionArguments(pingDef, {x: 1}).success, true);
     new PayloadValidator(spyDocCat).validateComponent({id: 'c1', component: 'Card', title: 'hi'});
     is(getterHits, 0, 'model-backed operations must not trigger lazy .schema');
+  });
+
+  it('preserves nested modelTypeToZod constraints, $defs rootDoc, ZodNull, required any-refs, eager custom effects, and nested strip objects', () => {
+    // B2.1: nested modelTypeToZod superRefine constraints survive outer Zod object walk
+    const dateCat = mkCat(
+      'DateBox',
+      z.strictObject({d: modelTypeToZod(t.string({format: 'date', minLength: 10}))}),
+    );
+    const datePv = new PayloadValidator(dateCat);
+    datePv.validateComponent({id: 'd1', component: 'DateBox', d: '2026-05-01'});
+    assert.throws(() => datePv.validateComponent({id: 'd1', component: 'DateBox', d: 'not-date'}));
+
+    // B2.2: PayloadValidator & Catalog.invoker pass rootDoc ($defs) for rawJsonSchema / rawArgsSchema
+    const rawDefsCat = Catalog.fromJson({
+      catalogId: 'https://x/raw-defs',
+      protocolVersion: '1.0',
+      $defs: {Tag: {type: 'string', minLength: 2}},
+      components: {
+        MapBox: {
+          type: 'object',
+          properties: {
+            id: {type: 'string'},
+            component: {const: 'MapBox'},
+            labels: {
+              type: 'object',
+              patternProperties: {'^x_': {$ref: '#/$defs/Tag'}},
+              additionalProperties: false,
+            },
+          },
+        },
+      },
+      functions: {
+        checkMap: {
+          type: 'object',
+          returnType: 'boolean',
+          properties: {
+            '@call': {const: 'checkMap'},
+            args: {
+              type: 'object',
+              patternProperties: {'^x_': {$ref: '#/$defs/Tag'}},
+              additionalProperties: false,
+            },
+          },
+          required: ['@call', 'args'],
+        },
+      },
+    });
+    const rawPv = new PayloadValidator(rawDefsCat);
+    rawPv.validateComponent({id: 'm1', component: 'MapBox', labels: {x_a: 'ok'}});
+    assert.throws(() =>
+      rawPv.validateComponent({id: 'm1', component: 'MapBox', labels: {x_a: 'a'}}),
+    );
+    rawPv.validateFunction('checkMap', {x_a: 'ok'});
+    assert.throws(() => rawPv.validateFunction('checkMap', {x_a: 'a'}));
+    const implCat = rawDefsCat.copyWith({
+      functions: [
+        {
+          name: 'checkMap',
+          returnType: 'boolean',
+          definition: rawDefsCat.functions.get('checkMap')!.definition!,
+          execute: () => true,
+        },
+      ],
+    });
+    is(implCat.invoker('checkMap', {x_a: 'ok'}, undefined as never), true);
+    assert.throws(() => implCat.invoker('checkMap', {x_a: 'a'}, undefined as never));
+
+    // B2.3: z.null() rejects non-null values in PayloadValidator
+    const nullPv = new PayloadValidator(mkCat('NullBox', z.strictObject({n: z.null()})));
+    nullPv.validateComponent({id: 'n1', component: 'NullBox', n: null});
+    assert.throws(() => nullPv.validateComponent({id: 'n1', component: 'NullBox', n: 'nope'}));
+
+    // B2.4: required ref-to-any, unresolved ref, and union-containing-any reject missing keys
+    const reqAnyZod = componentDefinitionToZod(
+      defineComponent({
+        name: 'ReqAny',
+        parameters: [
+          t.param('a', t.ref('AnyAlias'), {required: true}),
+          t.param('u', t.union([t.string(), t.any()]), {required: true}),
+        ],
+      }),
+      {AnyAlias: t.any()},
+    );
+    is(reqAnyZod.safeParse({}).success, false);
+    is(reqAnyZod.safeParse({a: 1}).success, false);
+    is(reqAnyZod.safeParse({a: null, u: 42}).success, true);
+    is(
+      modelTypeToZod(t.object([t.param('x', t.ref('Missing'), {required: true})])).safeParse({})
+        .success,
+      false,
+    );
+
+    // B2.5: fromZodComponent / fromZodFunction with eager custom .refine() / .gt() are not bypassed
+    const customCat = new Catalog(
+      'https://x/custom-eager',
+      '1.0',
+      [
+        fromZodComponent({
+          name: 'Even',
+          schema: z.strictObject({n: z.number().refine(v => v % 2 === 0, 'even')}),
+        }),
+      ],
+      [
+        {
+          ...fromZodFunction({
+            name: 'pos',
+            returnType: 'number',
+            schema: z.strictObject({n: z.number().gt(0)}),
+          }),
+          execute: (args: Record<string, unknown>) => args['n'],
+        },
+      ],
+    );
+    const customPv = new PayloadValidator(customCat);
+    customPv.validateComponent({id: 'e1', component: 'Even', n: 4});
+    assert.throws(() => customPv.validateComponent({id: 'e1', component: 'Even', n: 3}));
+    customPv.validateFunction('pos', {n: 1});
+    assert.throws(() => customPv.validateFunction('pos', {n: 0}));
+    is(customCat.invoker('pos', {n: 2}, undefined as never), 2);
+    assert.throws(() => customCat.invoker('pos', {n: 0}, undefined as never));
+
+    // B2.6: nested default-strip z.object inside .strict() outer object preserves strip vs strict
+    const nestPv = new PayloadValidator(
+      mkCat('Nest', z.strictObject({nested: z.object({x: z.string()})})),
+    );
+    nestPv.validateComponent({id: 's1', component: 'Nest', nested: {x: 'ok', extra: 1}});
+    assert.throws(() =>
+      nestPv.validateComponent({id: 's1', component: 'Nest', nested: {x: 'ok'}, topExtra: 1}),
+    );
   });
 });

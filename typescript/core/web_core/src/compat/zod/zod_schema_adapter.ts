@@ -18,72 +18,60 @@ import type {z} from 'zod';
 
 import {
   registerLegacySchemaAdapter,
-  type LegacyChildRefOptions,
   type LegacySchemaAdapter,
 } from '../../catalog/legacy_schema_adapter.js';
 import type {ValidationIssue, ValidationOutcome} from '../../catalog/model/model_validator.js';
-import {isZodSchema} from '../../catalog/schema_loader.js';
 import {
+  componentDefinitionToZod,
+  functionDefinitionToZod,
+  rawJsonSchemaToZod,
+  surfacePropertiesToZod,
+} from './model_to_zod.js';
+import {
+  getDeclaredZodKeys,
   hasCustomZodEffects,
-  zodComponentToDefinition,
-  zodFunctionToDefinition,
+  zodComponentToDefinitionWithTypes,
+  zodDefModelToTypeDef,
+  zodFunctionToDefinitionWithTypes,
   zodThemeToSurfaceProperties,
   zodToComponentEnvelopeLayout,
   zodToTypeDef,
 } from './zod_to_model.js';
 
-/**
- * Zod implementation of {@link LegacySchemaAdapter}, isolating all runtime
- * Zod compatibility behind the single direct `zod_to_model` spoke.
- */
-export const zodSchemaAdapter: LegacySchemaAdapter = {
-  isLegacySchema(value: unknown): boolean {
-    return isZodSchema(value);
-  },
+const isZod = (value: unknown): value is z.ZodTypeAny =>
+  typeof value === 'object' &&
+  value !== null &&
+  typeof (value as {safeParse?: unknown}).safeParse === 'function';
 
-  validate(schema: unknown, value: unknown): ValidationOutcome {
-    const res = (schema as z.ZodTypeAny).safeParse(value);
-    if (res.success) {
-      return {success: true, data: res.data};
-    }
-    return {
-      success: false,
-      issues: res.error.issues as unknown as readonly ValidationIssue[],
-    };
-  },
+function validateWithZod(schema: unknown, value: unknown): ValidationOutcome {
+  if (!isZod(schema)) return {success: true, data: value};
+  const r = schema.safeParse(value);
+  return r.success
+    ? {success: true, data: r.data}
+    : {success: false, issues: r.error.issues as ValidationIssue[]};
+}
 
-  hasCustomValidation(schema: unknown): boolean {
-    return hasCustomZodEffects(schema as z.ZodTypeAny);
-  },
+/** Zod-backed implementation of {@link LegacySchemaAdapter}. */
+export const zodSchemaAdapter: LegacySchemaAdapter = Object.freeze<LegacySchemaAdapter>({
+  isLegacySchema: isZod,
+  validate: validateWithZod,
+  hasCustomValidation: s => (isZod(s) ? hasCustomZodEffects(s) : false),
+  toTypeDefinition: (s, opts) => zodToTypeDef(s as z.ZodTypeAny, opts),
+  toComponentEnvelopeLayout: s => zodToComponentEnvelopeLayout(s as z.ZodTypeAny),
+  themeSchemaToSurfaceProperties: s => zodThemeToSurfaceProperties(s as z.ZodTypeAny),
+  getDeclaredKeys: s => getDeclaredZodKeys(s as z.ZodTypeAny),
+  defModelToTypeDef: m => zodDefModelToTypeDef(m as z.ZodTypeAny),
+  componentSchemaToDefinitionWithTypes: (n, s, m, o) =>
+    zodComponentToDefinitionWithTypes(n, s as z.ZodTypeAny, m, o),
+  functionSchemaToDefinitionWithTypes: (n, r, s, m) =>
+    zodFunctionToDefinitionWithTypes(n, r, s as z.ZodTypeAny, m),
+  componentDefinitionToLegacySchema: componentDefinitionToZod,
+  functionDefinitionToLegacySchema: functionDefinitionToZod,
+  surfacePropertiesToLegacySchema: surfacePropertiesToZod,
+  rawJsonSchemaToLegacySchema: rawJsonSchemaToZod,
+});
 
-  toTypeDefinition(schema: unknown, options?: LegacyChildRefOptions) {
-    return zodToTypeDef(schema as z.ZodTypeAny, options);
-  },
-
-  toComponentEnvelopeLayout(schema: unknown) {
-    return zodToComponentEnvelopeLayout(schema as z.ZodTypeAny);
-  },
-
-  componentSchemaToDefinition(name, schema, meta, options) {
-    return zodComponentToDefinition(name, schema as z.ZodTypeAny, meta, options);
-  },
-
-  functionSchemaToDefinition(name, returnType, schema, meta) {
-    return zodFunctionToDefinition(name, returnType, schema as z.ZodTypeAny, meta);
-  },
-
-  themeSchemaToSurfaceProperties(schema) {
-    return zodThemeToSurfaceProperties(schema as z.ZodTypeAny);
-  },
-};
-
-let registered = false;
-
-/**
- * Registers the Zod {@link LegacySchemaAdapter} with core (idempotent).
- */
+/** Registers {@link zodSchemaAdapter} as the active {@link LegacySchemaAdapter}. */
 export function registerZodSchemaAdapter(): void {
-  if (registered) return;
-  registered = true;
   registerLegacySchemaAdapter(zodSchemaAdapter);
 }

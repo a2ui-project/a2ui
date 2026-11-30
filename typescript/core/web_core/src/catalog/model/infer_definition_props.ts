@@ -21,6 +21,7 @@ import type {
   DataParameterDefinition,
   DataTypeDefinition,
   FunctionDefinition,
+  ParameterDefinition,
   TypeDefinition,
 } from './catalog_model.js';
 
@@ -31,13 +32,11 @@ export interface ModelResolvedAccessibility {
   live?: 'off' | 'polite' | 'assertive';
   hidden?: boolean;
 }
-
 /** Resolved child reference item produced by `GenericBinder` for `childList`. */
 export interface ModelResolvedChildRef {
   id: string;
   basePath: string;
 }
-
 /** Structured check rule outcome produced by `GenericBinder` for `checkable` components. */
 export interface ModelValidationResult {
   valid: boolean;
@@ -45,188 +44,6 @@ export interface ModelValidationResult {
   code?: string;
   severity: 'error' | 'warning' | 'info';
 }
-
-type InferParameterMap<
-  Params extends readonly ComponentParameterDefinition[],
-  Types extends Readonly<Record<string, DataTypeDefinition>>,
-  Depth extends readonly unknown[] = [],
-> = {
-  [P in Params[number] as P['required'] extends true ? P['name'] : never]: InferTypeDefinitionValue<
-    P,
-    Types,
-    Depth
-  >;
-} & {
-  [P in Params[number] as P['required'] extends true
-    ? never
-    : P['name']]?: InferTypeDefinitionValue<P, Types, Depth>;
-};
-
-type InferDataParameterMap<
-  Params extends readonly DataParameterDefinition[],
-  Types extends Readonly<Record<string, DataTypeDefinition>>,
-  Depth extends readonly unknown[] = [],
-> = {
-  [P in Params[number] as P['required'] extends true ? P['name'] : never]: InferTypeDefinitionValue<
-    P,
-    Types,
-    Depth
-  >;
-} & {
-  [P in Params[number] as P['required'] extends true
-    ? never
-    : P['name']]?: InferTypeDefinitionValue<P, Types, Depth>;
-};
-
-type Prettify<T> = {[K in keyof T]: T[K]} & {};
-
-type NextDepth<D extends readonly unknown[]> = [...D, unknown];
-
-type InferObjectExtra<
-  T,
-  Types extends Readonly<Record<string, DataTypeDefinition>>,
-  Depth extends readonly unknown[],
-> = T extends {readonly additionalProperties: true}
-  ? Record<string, unknown>
-  : T extends {readonly additionalProperties: infer Extra extends TypeDefinition}
-    ? TypeDefinition extends Extra
-      ? Record<never, never>
-      : Record<string, InferTypeDefinitionValue<Extra, Types, Depth>>
-    : Record<never, never>;
-
-type IsDynamicDefinition<
-  T extends TypeDefinition,
-  Types extends Readonly<Record<string, DataTypeDefinition>>,
-  Depth extends readonly unknown[] = [],
-> = Depth['length'] extends 8
-  ? false
-  : TypeDefinition extends T
-    ? false
-    : DataTypeDefinition extends T
-      ? false
-      : T extends {readonly dynamic: true}
-        ? true
-        : T extends {readonly type: 'dataBinding' | 'functionCall'}
-          ? true
-          : T extends {readonly type: 'ref'; readonly ref: infer RefName extends string}
-            ? RefName extends keyof Types
-              ? IsDynamicDefinition<Types[RefName], Types, NextDepth<Depth>>
-              : false
-            : T extends {
-                  readonly type: 'union';
-                  readonly variants: readonly (infer V extends TypeDefinition)[];
-                }
-              ? true extends IsDynamicDefinition<V, Types, NextDepth<Depth>>
-                ? true
-                : false
-              : false;
-
-/**
- * Infers the resolved runtime TypeScript value type of a canonical {@link TypeDefinition}.
- */
-export type InferTypeDefinitionValue<
-  T extends TypeDefinition,
-  Types extends Readonly<Record<string, DataTypeDefinition>> = Record<never, never>,
-  Depth extends readonly unknown[] = [],
-> = Depth['length'] extends 8
-  ? unknown
-  : TypeDefinition extends T
-    ? unknown
-    : DataTypeDefinition extends T
-      ? unknown
-      : T extends {readonly type: 'string'}
-        ? string
-        : T extends {readonly type: 'number' | 'integer'}
-          ? number
-          : T extends {readonly type: 'boolean'}
-            ? boolean
-            : T extends {readonly type: 'enum'; readonly values: readonly (infer V)[]}
-              ? V
-              : T extends {readonly type: 'const'; readonly value: infer V}
-                ? V
-                : T extends {readonly type: 'any'}
-                  ? unknown
-                  : T extends {readonly type: 'child'}
-                    ? string
-                    : T extends {readonly type: 'childList'}
-                      ? (string | ModelResolvedChildRef)[]
-                      : T extends {readonly type: 'action'}
-                        ? (options?: ActionDispatchOptions) => Promise<void>
-                        : T extends {readonly type: 'accessibility'}
-                          ? ModelResolvedAccessibility
-                          : T extends {readonly type: 'checkRule'}
-                            ? unknown
-                            : T extends {readonly type: 'dataBinding' | 'functionCall'}
-                              ? unknown
-                              : T extends {
-                                    readonly type: 'ref';
-                                    readonly ref: infer RefName extends string;
-                                  }
-                                ? RefName extends keyof Types
-                                  ? InferTypeDefinitionValue<
-                                      Types[RefName],
-                                      Types,
-                                      NextDepth<Depth>
-                                    >
-                                  : unknown
-                                : T extends {readonly type: 'array'}
-                                  ? T extends {readonly items: infer Item extends TypeDefinition}
-                                    ? TypeDefinition extends Item
-                                      ? unknown[]
-                                      : InferTypeDefinitionValue<Item, Types, NextDepth<Depth>>[]
-                                    : unknown[]
-                                  : T extends {readonly type: 'object'}
-                                    ? T extends {
-                                        readonly properties: infer Props extends
-                                          readonly ComponentParameterDefinition[];
-                                      }
-                                      ? T extends {readonly dynamic: true}
-                                        ? Prettify<
-                                            InferParameterMap<Props, Types, NextDepth<Depth>> &
-                                              InferObjectExtra<T, Types, NextDepth<Depth>>
-                                          >
-                                        : Prettify<
-                                            InferParameterMap<Props, Types, NextDepth<Depth>> &
-                                              GenerateDefinitionSetters<
-                                                Props,
-                                                Types,
-                                                NextDepth<Depth>
-                                              > &
-                                              InferObjectExtra<T, Types, NextDepth<Depth>>
-                                          >
-                                      : T extends {
-                                            readonly additionalProperties: infer Extra extends
-                                              TypeDefinition;
-                                          }
-                                        ? TypeDefinition extends Extra
-                                          ? Record<string, unknown>
-                                          : Record<
-                                              string,
-                                              InferTypeDefinitionValue<
-                                                Extra,
-                                                Types,
-                                                NextDepth<Depth>
-                                              >
-                                            >
-                                        : Record<string, unknown>
-                                    : T extends {
-                                          readonly type: 'union';
-                                          readonly variants: readonly (infer V extends
-                                            TypeDefinition)[];
-                                        }
-                                      ? InferTypeDefinitionValue<V, Types, NextDepth<Depth>>
-                                      : unknown;
-
-type GenerateDefinitionSetters<
-  Params extends readonly ComponentParameterDefinition[],
-  Types extends Readonly<Record<string, DataTypeDefinition>>,
-  Depth extends readonly unknown[] = [],
-> = {
-  [P in Params[number] as IsDynamicDefinition<P, Types, Depth> extends true
-    ? `set${Capitalize<P['name']>}`
-    : never]-?: (value: InferTypeDefinitionValue<P, Types, Depth>) => void;
-};
-
 /** Resolved check-rule properties attached by `GenericBinder`. */
 export interface ModelCheckProps {
   isValid?: boolean;
@@ -234,20 +51,144 @@ export interface ModelCheckProps {
   validationResults?: ModelValidationResult[];
 }
 
-/**
- * Infers the resolved runtime prop map produced by `GenericBinder` for a canonical
- * {@link ComponentDefinition}, including two-way `set<Prop>` callbacks for dynamic
- * parameters, accessibility props, and checkable validation props.
- */
+type TypesMap = Readonly<Record<string, DataTypeDefinition>>;
+type Prettify<T> = {[K in keyof T]: T[K]} & {};
+type Next<D extends readonly unknown[]> = [...D, unknown];
+type LeafValueMap = {
+  string: string;
+  number: number;
+  integer: number;
+  boolean: boolean;
+  any: unknown;
+  child: string;
+  childList: (string | ModelResolvedChildRef)[];
+  action: (options?: ActionDispatchOptions) => Promise<void>;
+  accessibility: ModelResolvedAccessibility;
+  checkRule: unknown;
+  dataBinding: unknown;
+  functionCall: unknown;
+};
+
+type InferParamMap<
+  Params extends readonly ParameterDefinition[],
+  Types extends TypesMap,
+  D extends readonly unknown[] = [],
+> = {
+  [P in Params[number] as P['required'] extends true ? P['name'] : never]: InferTypeDefinitionValue<
+    P,
+    Types,
+    D
+  >;
+} & {
+  [P in Params[number] as P['required'] extends true
+    ? never
+    : P['name']]?: InferTypeDefinitionValue<P, Types, D>;
+};
+
+type InferObjectExtra<T, Types extends TypesMap, D extends readonly unknown[]> = T extends {
+  readonly additionalProperties: true;
+}
+  ? Record<string, unknown>
+  : T extends {readonly additionalProperties: infer Extra extends TypeDefinition}
+    ? TypeDefinition extends Extra
+      ? Record<never, never>
+      : Record<string, InferTypeDefinitionValue<Extra, Types, D>>
+    : Record<never, never>;
+
+type IsDynamicDef<
+  T extends TypeDefinition,
+  Types extends TypesMap,
+  D extends readonly unknown[] = [],
+> = D['length'] extends 8
+  ? false
+  : TypeDefinition extends T
+    ? false
+    : DataTypeDefinition extends T
+      ? false
+      : T extends {readonly dynamic: true} | {readonly type: 'dataBinding' | 'functionCall'}
+        ? true
+        : T extends {readonly type: 'ref'; readonly ref: infer R extends string}
+          ? R extends keyof Types
+            ? IsDynamicDef<Types[R], Types, Next<D>>
+            : false
+          : T extends {
+                readonly type: 'union';
+                readonly variants: readonly (infer V extends TypeDefinition)[];
+              }
+            ? true extends IsDynamicDef<V, Types, Next<D>>
+              ? true
+              : false
+            : false;
+
+type InferObjVal<T, Types extends TypesMap, D extends readonly unknown[]> = T extends {
+  readonly properties: infer Props extends readonly ComponentParameterDefinition[];
+}
+  ? T extends {readonly dynamic: true}
+    ? Prettify<InferParamMap<Props, Types, D> & InferObjectExtra<T, Types, D>>
+    : Prettify<
+        InferParamMap<Props, Types, D> & GenSetters<Props, Types, D> & InferObjectExtra<T, Types, D>
+      >
+  : T extends {readonly additionalProperties: infer Extra extends TypeDefinition}
+    ? TypeDefinition extends Extra
+      ? Record<string, unknown>
+      : Record<string, InferTypeDefinitionValue<Extra, Types, D>>
+    : Record<string, unknown>;
+
+/** Infers the resolved runtime TypeScript value type of a canonical {@link TypeDefinition}. */
+export type InferTypeDefinitionValue<
+  T extends TypeDefinition,
+  Types extends TypesMap = Record<never, never>,
+  D extends readonly unknown[] = [],
+> = D['length'] extends 8
+  ? unknown
+  : TypeDefinition extends T
+    ? unknown
+    : DataTypeDefinition extends T
+      ? unknown
+      : T extends {readonly type: infer K extends keyof LeafValueMap}
+        ? LeafValueMap[K]
+        : T extends {readonly type: 'enum'; readonly values: readonly (infer V)[]}
+          ? V
+          : T extends {readonly type: 'const'; readonly value: infer V}
+            ? V
+            : T extends {readonly type: 'ref'; readonly ref: infer R extends string}
+              ? R extends keyof Types
+                ? InferTypeDefinitionValue<Types[R], Types, Next<D>>
+                : unknown
+              : T extends {readonly type: 'array'}
+                ? T extends {readonly items: infer Item extends TypeDefinition}
+                  ? TypeDefinition extends Item
+                    ? unknown[]
+                    : InferTypeDefinitionValue<Item, Types, Next<D>>[]
+                  : unknown[]
+                : T extends {readonly type: 'object'}
+                  ? InferObjVal<T, Types, Next<D>>
+                  : T extends {
+                        readonly type: 'union';
+                        readonly variants: readonly (infer V extends TypeDefinition)[];
+                      }
+                    ? InferTypeDefinitionValue<V, Types, Next<D>>
+                    : unknown;
+
+type GenSetters<
+  Params extends readonly ComponentParameterDefinition[],
+  Types extends TypesMap,
+  D extends readonly unknown[] = [],
+> = {
+  [P in Params[number] as IsDynamicDef<P, Types, D> extends true
+    ? `set${Capitalize<P['name']>}`
+    : never]-?: (value: InferTypeDefinitionValue<P, Types, D>) => void;
+};
+
+/** Infers the resolved runtime prop map produced by `GenericBinder` for a {@link ComponentDefinition}. */
 export type ResolveDefinitionProps<
   Def extends ComponentDefinition,
-  Types extends Readonly<Record<string, DataTypeDefinition>> = Record<never, never>,
+  Types extends TypesMap = Record<never, never>,
 > = ComponentDefinition extends Def
   ? Record<string, unknown>
   : Prettify<
       (Def['parameters'] extends readonly ComponentParameterDefinition[]
-        ? InferParameterMap<Def['parameters'], Types> &
-            GenerateDefinitionSetters<Def['parameters'], Types>
+        ? InferParamMap<Def['parameters'], Types> & GenSetters<Def['parameters'], Types>
         : Record<never, never>) &
         ModelCheckProps & {
           accessibility?: ModelResolvedAccessibility;
@@ -255,23 +196,20 @@ export type ResolveDefinitionProps<
         }
     >;
 
-/**
- * Infers the runtime argument object type for a canonical {@link FunctionDefinition}.
- */
+/** Infers the runtime argument object type for a canonical {@link FunctionDefinition}. */
 export type ResolveFunctionDefinitionArgs<
   Def extends FunctionDefinition,
-  Types extends Readonly<Record<string, DataTypeDefinition>> = Record<never, never>,
+  Types extends TypesMap = Record<never, never>,
 > = FunctionDefinition extends Def
   ? Record<string, unknown>
   : Def extends {readonly parameters: infer Params extends readonly DataParameterDefinition[]}
     ? Def extends {readonly additionalParameters: true}
-      ? Prettify<InferDataParameterMap<Params, Types> & Record<string, unknown>>
+      ? Prettify<InferParamMap<Params, Types> & Record<string, unknown>>
       : Def extends {readonly additionalParameters: infer Extra extends DataTypeDefinition}
         ? DataTypeDefinition extends Extra
-          ? Prettify<InferDataParameterMap<Params, Types>>
+          ? Prettify<InferParamMap<Params, Types>>
           : Prettify<
-              InferDataParameterMap<Params, Types> &
-                Record<string, InferTypeDefinitionValue<Extra, Types>>
+              InferParamMap<Params, Types> & Record<string, InferTypeDefinitionValue<Extra, Types>>
             >
-        : Prettify<InferDataParameterMap<Params, Types>>
+        : Prettify<InferParamMap<Params, Types>>
     : Record<string, unknown>;

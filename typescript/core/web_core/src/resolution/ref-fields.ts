@@ -18,6 +18,7 @@ import {
   getLegacySchemaAdapter,
   type LegacyChildRefOptions,
 } from '../catalog/legacy_schema_adapter.js';
+import {refFragmentName} from '../catalog/model/json_schema_codec.js';
 import {
   extractTypeRefFields,
   type ModelRefFields,
@@ -26,22 +27,13 @@ import {
 
 /** Options for configuring child reference analysis. */
 export interface ChildRefAnalysisOptions {
-  /** Set of definition names recognized as single child references. */
   childRefNames: ReadonlySet<string>;
-  /** Set of definition names recognized as child list references. */
   childListRefNames: ReadonlySet<string>;
-  /** Optional set of string property names recognized as single child references (e.g. v0.8). */
   childPropertyNames?: ReadonlySet<string>;
 }
 
 /** Extracts the target definition name from a JSON Schema `$ref` pointer or URI. */
-export function extractRefDefName(ref: string): string {
-  if (!ref) return '';
-  const hashIdx = ref.lastIndexOf('#');
-  const target = hashIdx !== -1 ? ref.slice(hashIdx + 1) : ref;
-  const segments = target.split('/').filter(Boolean);
-  return segments.pop() ?? '';
-}
+export const extractRefDefName = (ref: string): string => refFragmentName(ref);
 
 /** Describes how a component schema property references child components. */
 export type RefKind = ModelRefKind;
@@ -50,43 +42,39 @@ export type RefKind = ModelRefKind;
 export type RefFields = ModelRefFields;
 
 const EMPTY_REF_FIELDS: RefFields = new Map();
-const DEFAULT_LENIENT_OPTIONS: LegacyChildRefOptions = {lenientIntersection: true};
-const lenientOptsCache = new WeakMap<ChildRefAnalysisOptions, LegacyChildRefOptions>();
+const DEFAULT_LENIENT: LegacyChildRefOptions = {lenientIntersection: true};
+const lenientCache = new WeakMap<ChildRefAnalysisOptions, LegacyChildRefOptions>();
 const refFieldsCache = new WeakMap<object, WeakMap<object, RefFields>>();
 
-function toLenientOptions(options?: ChildRefAnalysisOptions): LegacyChildRefOptions {
-  if (!options) return DEFAULT_LENIENT_OPTIONS;
-  let cached = lenientOptsCache.get(options);
+function toLenient(options?: ChildRefAnalysisOptions): LegacyChildRefOptions {
+  if (!options) return DEFAULT_LENIENT;
+  let cached = lenientCache.get(options);
   if (!cached) {
     cached = {...options, lenientIntersection: true};
-    lenientOptsCache.set(options, cached);
+    lenientCache.set(options, cached);
   }
   return cached;
 }
 
-/**
- * Extracts child-component reference fields from a legacy schema by routing
- * through {@link LegacySchemaAdapter} into `extractTypeRefFields`.
- */
+/** Extracts child-component reference fields from a legacy schema via {@link LegacySchemaAdapter}. */
 export function extractRefFields(schema: unknown, options?: ChildRefAnalysisOptions): RefFields {
   if (!schema || typeof schema !== 'object') return EMPTY_REF_FIELDS;
   const adapter = getLegacySchemaAdapter();
   if (!adapter?.isLegacySchema(schema)) return EMPTY_REF_FIELDS;
-  const opts = toLenientOptions(options);
+  const opts = toLenient(options);
   let cache = refFieldsCache.get(opts);
-  if (cache) {
-    const cached = cache.get(schema);
-    if (cached) return cached;
-  } else {
-    cache = new WeakMap<object, RefFields>();
+  if (!cache) {
+    cache = new WeakMap();
     refFieldsCache.set(opts, cache);
   }
-  const converted = adapter.toTypeDefinition(schema, opts);
-  const fields = extractTypeRefFields(converted.type, converted.types, {
+  const hit = cache.get(schema);
+  if (hit) return hit;
+  const conv = adapter.toTypeDefinition(schema, opts);
+  const fields = extractTypeRefFields(conv.type, conv.types, {
     childPropertyNames: options?.childPropertyNames,
-    openEmptyStub: converted.openEmptyStub,
+    openEmptyStub: conv.openEmptyStub,
   });
-  const result = fields.size === 0 ? EMPTY_REF_FIELDS : fields;
-  cache.set(schema, result);
-  return result;
+  const res = fields.size === 0 ? EMPTY_REF_FIELDS : fields;
+  cache.set(schema, res);
+  return res;
 }
