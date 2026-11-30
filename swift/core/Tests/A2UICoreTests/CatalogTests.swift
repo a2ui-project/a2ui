@@ -411,4 +411,121 @@ struct CatalogTests {
     #expect(validation["$defs"]?["DynamicString"] != nil)
     #expect(validation["$id"] == nil)
   }
+
+  @Test func fromJSONPreservesBooleanSchemasAndRejectsNonSchemaValues() throws {
+    let rawCatalog: JSONValue = .object([
+      "catalogId": .string("https://example.com/boolean-schemas"),
+      "protocolVersion": .string("1.0"),
+      "components": .object([
+        "Denied": .boolean(false),
+        "Unconstrained": .boolean(true),
+      ]),
+    ])
+
+    let loaded = try Catalog.fromJSON(rawCatalog)
+    let deniedSchema = try #require(loaded.components["Denied"]?.schema)
+    let unconstrainedSchema = try #require(loaded.components["Unconstrained"]?.schema)
+    #expect(!deniedSchema.validate(.object(["id": .string("c1")])).isValid)
+    #expect(unconstrainedSchema.validate(.object(["id": .string("c2")])).isValid)
+
+    let invalidCatalog: JSONValue = .object([
+      "catalogId": .string("https://example.com/bad-component-schema"),
+      "protocolVersion": .string("1.0"),
+      "components": .object(["Broken": .string("not-a-schema")]),
+    ])
+    #expect(throws: A2UICatalogError.self) {
+      try Catalog.fromJSON(invalidCatalog)
+    }
+  }
+
+  @Test func fromJSONRejectsInvalidFunctionMetadataAndUnnamedEntries() throws {
+    let malformedMetadataPayloads: [JSONValue] = [
+      .object(["returnType": .integer(42)]),
+      .object(["returnType": .string("notAReturnType")]),
+      .object(["allowedCallers": .boolean(true)]),
+      .object(["requiresUserActivation": .string("yes")]),
+    ]
+
+    for extraFields in malformedMetadataPayloads {
+      var fnDef = extraFields.objectValue ?? [:]
+      fnDef["type"] = .string("object")
+      let rawCatalog: JSONValue = .object([
+        "catalogId": .string("https://example.com/bad-fn-meta"),
+        "protocolVersion": .string("1.0"),
+        "functions": .object(["badFn": .object(fnDef)]),
+      ])
+      #expect(throws: A2UICatalogError.self) {
+        try Catalog.fromJSON(rawCatalog)
+      }
+    }
+
+    for version in ["1.0", "v0.9"] {
+      let unnamedEntryCatalog: JSONValue = .object([
+        "catalogId": .string("https://example.com/unnamed-fn-\(version)"),
+        "protocolVersion": .string(version),
+        "functions": .array([.object(["returnType": .string("string")])]),
+      ])
+      #expect(throws: A2UICatalogError.self) {
+        try Catalog.fromJSON(unnamedEntryCatalog)
+      }
+    }
+  }
+
+  @Test func validationSchemaPreservesSiblingKeywordsAlongsideRefInAllOf() throws {
+    let rawCatalog: JSONValue = .object([
+      "catalogId": .string("https://example.com/ref-siblings"),
+      "protocolVersion": .string("v0.9"),
+      "components": .object([
+        "SiblingCard": .object([
+          "type": .string("object"),
+          "allOf": .array([
+            .object([
+              "$ref": .string("#/$defs/BaseCard"),
+              "properties": .object([
+                "subtitle": .object(["type": .string("string")])
+              ]),
+              "required": .array([.string("subtitle")]),
+            ]),
+            .object([
+              "$ref": .string("https://example.com/external.json#/$defs/Mixin"),
+              "properties": .object([
+                "badge": .object(["type": .string("string")])
+              ]),
+              "required": .array([.string("badge")]),
+            ]),
+          ]),
+        ])
+      ]),
+      "$defs": .object([
+        "BaseCard": .object([
+          "type": .string("object"),
+          "properties": .object([
+            "title": .object(["type": .string("string")])
+          ]),
+          "required": .array([.string("title")]),
+        ])
+      ]),
+    ])
+
+    let loaded = try Catalog.fromJSON(rawCatalog)
+    let validation = loaded.validationSchema()
+    let comp = validation["components"]?["SiblingCard"]
+    #expect(comp?["properties"]?["title"] != nil)
+    #expect(comp?["properties"]?["subtitle"] != nil)
+    #expect(comp?["properties"]?["badge"] != nil)
+
+    let required = comp?["required"]?.arrayValue?.compactMap(\.stringValue) ?? []
+    #expect(required.contains("title"))
+    #expect(required.contains("subtitle"))
+    #expect(required.contains("badge"))
+
+    let unmergedAllOf = comp?["allOf"]?.arrayValue ?? []
+    #expect(unmergedAllOf.count == 1)
+    #expect(
+      unmergedAllOf.first?["$ref"]?.stringValue
+        == "https://example.com/external.json#/$defs/Mixin"
+    )
+    #expect(unmergedAllOf.first?["properties"] == nil)
+    #expect(unmergedAllOf.first?["required"] == nil)
+  }
 }

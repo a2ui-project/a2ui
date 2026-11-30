@@ -294,6 +294,9 @@ package enum CatalogValidationSchemaBuilder {
       for item in allOf {
         guard let subMap = item.objectValue else { continue }
         if let ref = subMap["$ref"]?.stringValue {
+          var siblings = subMap
+          siblings.removeValue(forKey: "$ref")
+
           if ref.hasSuffix("/ComponentCommon") {
             commonSubs.append(
               componentCommonMixin(isAtLeastV10: isAtLeastV10, v10StandardDefs: v10StandardDefs)
@@ -316,8 +319,34 @@ package enum CatalogValidationSchemaBuilder {
                 unmerged: &unmerged
               )
             }
+          } else if !siblings.isEmpty,
+            siblings["properties"] != nil
+              || siblings["description"] != nil
+              || siblings["allOf"] != nil
+          {
+            var remaining = subMap
+            if siblings["properties"] != nil {
+              remaining.removeValue(forKey: "properties")
+              remaining.removeValue(forKey: "required")
+            }
+            remaining.removeValue(forKey: "description")
+            remaining.removeValue(forKey: "allOf")
+            unmerged.append(.object(remaining))
           } else {
             unmerged.append(item)
+            continue
+          }
+
+          if !siblings.isEmpty {
+            collectComponentSubSchemas(
+              siblings,
+              rootDoc: rootDoc,
+              into: &inlineSubs,
+              visited: &visited,
+              isAtLeastV10: isAtLeastV10,
+              v10StandardDefs: v10StandardDefs,
+              unmerged: &unmerged
+            )
           }
           continue
         }
@@ -412,17 +441,15 @@ package enum CatalogValidationSchemaBuilder {
     func visit(_ node: JSONValue) {
       guard let obj = node.objectValue else { return }
       if let ref = obj["$ref"]?.stringValue {
-        if ref.hasSuffix("/ComponentCommon") { return }
-        if ref.hasSuffix("/Checkable") {
+        if ref.hasSuffix("/ComponentCommon") {
+          // Protocol mixin properties only; still inspect any Draft 2020-12 siblings below.
+        } else if ref.hasSuffix("/Checkable") {
           isCheckable = true
-          return
-        }
-        if ref.hasPrefix("#/"), visitedRefs.insert(ref).inserted,
+        } else if ref.hasPrefix("#/"), visitedRefs.insert(ref).inserted,
           let resolved = CatalogJSONPointer.resolve(ref, in: rootDoc)
         {
           visit(resolved)
         }
-        return
       }
       if let props = obj["properties"]?.objectValue {
         let hasInlineID = props["id"] != nil

@@ -212,8 +212,8 @@ package enum CatalogJSONParser {
       }
     } else if let functionList = root["functions"]?.arrayValue {
       for entry in functionList {
-        guard let name = entry["name"]?.stringValue else { continue }
-        try validateV10FunctionIdentifiers(name: name, definition: entry)
+        let (name, definition) = try parseFunctionListEntry(entry)
+        try validateV10FunctionIdentifiers(name: name, definition: definition)
       }
     }
   }
@@ -407,7 +407,12 @@ package enum CatalogJSONParser {
     allDefs: OrderedDictionary<String, JSONValue>,
     context: Context
   ) throws -> Schema {
-    var obj = rawValue.objectValue ?? [:]
+    if case .boolean = rawValue {
+      return try Schema(rawSchema: rawValue, context: context)
+    }
+    guard var obj = rawValue.objectValue else {
+      throw A2UICatalogError("Schema definition must be a JSON object or boolean")
+    }
     if !allDefs.isEmpty {
       var defs = obj["$defs"]?.objectValue ?? [:]
       for (key, value) in allDefs where defs[key] == nil {
@@ -456,6 +461,13 @@ package enum CatalogJSONParser {
 
   // MARK: - Functions
 
+  private static func parseFunctionListEntry(_ item: JSONValue) throws -> (String, JSONValue) {
+    guard let name = item["name"]?.stringValue, !name.isEmpty else {
+      throw A2UICatalogError("Function list item is missing a valid 'name' string")
+    }
+    return (name, item)
+  }
+
   private static func buildFunctions(
     root: OrderedDictionary<String, JSONValue>,
     allowedNames: Set<String>?,
@@ -472,10 +484,7 @@ package enum CatalogJSONParser {
         entries.append((name, def))
       }
     case .array(let items):
-      for item in items {
-        guard let name = item["name"]?.stringValue else { continue }
-        entries.append((name, item))
-      }
+      entries = try items.map(parseFunctionListEntry)
     default:
       throw A2UICatalogError("Catalog 'functions' must be a JSON object or array")
     }
@@ -510,20 +519,45 @@ package enum CatalogJSONParser {
     context: Context
   ) throws -> FunctionAPI {
     let description = definition["description"]?.stringValue
-    let returnTypeString =
-      definition["returnType"]?.stringValue
-      ?? definition["properties"]?["returnType"]?["const"]?.stringValue
-      ?? "any"
-    let returnType = FunctionReturnType(rawValue: returnTypeString) ?? .any
-
-    let declaredCallers: AllowedCallers? = try definition["allowedCallers"]?.stringValue.map {
-      raw in
-      guard let parsed = AllowedCallers(rawValue: raw) else {
-        throw A2UICatalogError("Unknown allowedCallers '\(raw)' on function '\(name)'")
+    let rawReturnType =
+      definition["returnType"] ?? definition["properties"]?["returnType"]?["const"]
+    let returnType: FunctionReturnType
+    if let rawReturnType {
+      guard let returnTypeString = rawReturnType.stringValue else {
+        throw A2UICatalogError("Invalid 'returnType' on function '\(name)': expected string")
       }
-      return parsed
+      guard let parsed = FunctionReturnType(rawValue: returnTypeString) else {
+        throw A2UICatalogError("Unknown returnType '\(returnTypeString)' on function '\(name)'")
+      }
+      returnType = parsed
+    } else {
+      returnType = .any
     }
-    let declaredActivation = definition["requiresUserActivation"]?.boolValue
+
+    let declaredCallers: AllowedCallers?
+    if let rawCallers = definition["allowedCallers"] {
+      guard let rawString = rawCallers.stringValue else {
+        throw A2UICatalogError("Invalid 'allowedCallers' on function '\(name)': expected string")
+      }
+      guard let parsed = AllowedCallers(rawValue: rawString) else {
+        throw A2UICatalogError("Unknown allowedCallers '\(rawString)' on function '\(name)'")
+      }
+      declaredCallers = parsed
+    } else {
+      declaredCallers = nil
+    }
+
+    let declaredActivation: Bool?
+    if let rawActivation = definition["requiresUserActivation"] {
+      guard let boolVal = rawActivation.boolValue else {
+        throw A2UICatalogError(
+          "Invalid 'requiresUserActivation' on function '\(name)': expected boolean"
+        )
+      }
+      declaredActivation = boolVal
+    } else {
+      declaredActivation = nil
+    }
 
     let argsSchemaValue = extractFunctionArgsSchema(from: definition)
     let schema = try compileSchemaWithDefs(argsSchemaValue, allDefs: allDefs, context: context)
