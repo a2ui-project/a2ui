@@ -56,14 +56,25 @@ response = (
 )
 
 
+model_calls = 0
+
+
+def event(text, partial):
+    return Event(
+        author="model",
+        partial=partial,
+        content=types.Content(role="model", parts=[types.Part.from_text(text=text)]),
+    )
+
+
 async def run_async(**kwargs):
-    # Streams the response in chunks, as the model would.
+    # Sends the response as ADK does in SSE mode: in partial events, and then
+    # whole again in a final event.
+    global model_calls
+    model_calls += 1
     for start in range(0, len(response), 64):
-        chunk = response[start : start + 64]
-        yield Event(
-            author="model",
-            content=types.Content(role="model", parts=[types.Part.from_text(text=chunk)]),
-        )
+        yield event(response[start : start + 64], partial=True)
+    yield event(response, partial=False)
 
 
 for runner in agent._ui_runners.values():
@@ -85,11 +96,15 @@ async def main():
     )
 
     kinds = []
-    async for event in agent.stream(
+    streamed = []
+    async for item in agent.stream(
         "query", "session", ui_version=ProtocolVersion.V0_9
     ):
-        kinds.extend(part.root.kind for part in event.get("parts", []))
-    print(json.dumps(kinds))
+        for part in item.get("parts", []):
+            kinds.append(part.root.kind)
+            if part.root.kind == "data" and not item["is_task_complete"]:
+                streamed.extend(key for key in part.root.data if key != "version")
+    print(json.dumps({"kinds": kinds, "streamed": streamed, "model_calls": model_calls}))
 
 
 asyncio.run(main())
@@ -119,6 +134,11 @@ def test_sample_agent_streams_response(sample, agent_class, example):
         timeout=120,
     )
     assert result.returncode == 0, result.stderr
-    kinds = json.loads(result.stdout.splitlines()[-1])
-    assert "text" in kinds
-    assert "data" in kinds
+    output = json.loads(result.stdout.splitlines()[-1])
+    assert "text" in output["kinds"]
+    assert "data" in output["kinds"]
+    # The agent reads the response once. Reading the final event's copy of the
+    # text would create the surface a second time, which fails the stream and
+    # makes the agent ask the model again.
+    assert output["streamed"].count("createSurface") == 1
+    assert output["model_calls"] == 1

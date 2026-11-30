@@ -311,6 +311,8 @@ A string still being written is emitted only for the format's progressive keys, 
 >     streaming_mode=run_config.StreamingMode.SSE
 > )
 > ```
+>
+> In this mode, ADK sends a response's text in partial events (`event.partial` is `True`), and then the whole text again in a final event. Feed the stream the text of the partial events only, or it reads the response twice.
 
 ```python
 from a2ui.a2a import to_a2a_parts
