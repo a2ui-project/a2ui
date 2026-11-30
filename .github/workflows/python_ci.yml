@@ -105,7 +105,8 @@ jobs:
               ))
           ]
           assert not exp_leaked, f'public barrels eagerly imported experimental decision/rpc modules: {exp_leaked}'
-          assert 'httpx' not in sys.modules, 'public barrels eagerly imported optional httpx dependency'
+          import a2ui.inference_formats.experimental.decision  # noqa: F401
+          assert 'httpx' not in sys.modules, 'experimental decision module pulled in httpx'
           "
       - name: Set Up Java
         uses: actions/setup-java@ad2b38190b15e4d6bdf0c97fb4fca8412226d287 # v5.3.0

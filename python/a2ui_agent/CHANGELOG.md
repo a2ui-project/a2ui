@@ -42,10 +42,10 @@
   `allowedChildren` metadata on generated macro component schemas
   ([#4320](https://github.com/a2ui-project/a2ui/pull/4320)).
 - Add the experimental decision-model kernel in
-  `a2ui.inference_formats.experimental.decision` (behind the optional
-  `a2ui-agent-sdk[decision]` extra): `create_decision_backend`,
-  `DecisionBackend`, `JevHttpBackend`, `StepZeroLogprobBackend`,
-  `DeterministicMockBackend`, `CatalogDecisionGraph`, `inspect_pointers`,
+  `a2ui.inference_formats.experimental.decision`: `DecisionModel`,
+  `DecisionModelError`, `MockDecisionModel`, `ConversationTurn`,
+  `DecisionBatch`, `Calibration`, `answer_from_distribution`,
+  `invoke_decision_model`, `CatalogDecisionGraph`, `inspect_pointers`,
   `ExpressSurfaceSpec`, and `lower_for_transport`
   ([#4320](https://github.com/a2ui-project/a2ui/pull/4320)).
 - Add `DecisionCascadeRouter` in

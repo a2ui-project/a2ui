@@ -30,9 +30,9 @@ from a2ui.inference_formats.experimental.decision import (
     ComponentNodeSpec,
     ComponentSlot,
     DecisionAnswer,
-    DecisionBackend,
-    DecisionBackendError,
     DecisionBatch,
+    DecisionModel,
+    DecisionModelError,
     DecisionQuestion,
     ExpressSurfaceSpec,
     PointerSummary,
@@ -42,6 +42,7 @@ from a2ui.inference_formats.experimental.decision import (
     build_inference_catalogs,
     coerce_decision_payload,
     inspect_pointers,
+    invoke_decision_model,
     is_secret_pointer,
     lower_for_transport,
 )
@@ -689,7 +690,7 @@ class ToolPointerBinder:
 
     def __init__(
         self,
-        backend: DecisionBackend,
+        decision_model: DecisionModel,
         *,
         transport_catalogs: Sequence[CatalogApi],
         macros: Sequence[Callable[..., Any]] = (),
@@ -702,7 +703,7 @@ class ToolPointerBinder:
         """Initializes a `ToolPointerBinder` and validates registered targets.
 
         Args:
-            backend: Decision backend answering target and slot questions.
+            decision_model: Async callable answering target and slot questions.
             transport_catalogs: Validated v1.0 catalogs accepted by the client
                 renderer (including any pre-registered Client-Side Templates).
             macros: Optional `@macro`-decorated Python component definitions.
@@ -715,16 +716,19 @@ class ToolPointerBinder:
             min_confidence: Minimum `select:target` probability required to
                 emit a surface (defaults to 0.65).
             max_pairs: Maximum `(question, candidate)` pairs allowed in a
-                single backend call before splitting into two calls (defaults
+                single model call before splitting into two calls (defaults
                 to 400).
 
         Raises:
+            TypeError: If `decision_model` is not callable.
             ValueError: If `transport_catalogs` is empty, `min_confidence` is
                 outside `[0.0, 1.0]`, or `max_pairs < 1`.
             A2uiCatalogError: If a registered `@macro` declares unsupported
                 `Child`, `ChildList`, `CheckRule`, or nested model parameters,
                 or exposes zero bindable `DATA_VALUE` or `ACTION` slots.
         """
+        if not callable(decision_model):
+            raise TypeError("ToolPointerBinder requires a callable DecisionModel.")
         if not transport_catalogs:
             raise ValueError("transport_catalogs must be non-empty.")
         if not (0.0 <= min_confidence <= 1.0):
@@ -734,7 +738,7 @@ class ToolPointerBinder:
         if max_pairs < 1:
             raise ValueError(f"max_pairs must be >= 1, got {max_pairs}.")
 
-        self._backend = backend
+        self._decision_model = decision_model
         self._transport_catalogs = tuple(transport_catalogs)
         self._macros = tuple(macros)
         self._macro_catalog_id = macro_catalog_id or _DEFAULT_MACRO_CATALOG_ID
@@ -947,29 +951,28 @@ class ToolPointerBinder:
             batch = DecisionBatch(
                 state=state_text, questions=(select_q, *all_slot_questions)
             )
-            answers = await self._backend.answer(batch, timeout_seconds=timeout_seconds)
+            answers = await invoke_decision_model(
+                self._decision_model, batch, timeout_seconds=timeout_seconds
+            )
             answer_map = {ans.question_id: ans for ans in answers}
             target_answer = answer_map.get("select:target")
             if target_answer is None:
-                raise DecisionBackendError(
-                    "Decision backend omitted answer for 'select:target'.",
-                    backend_kind=self._backend.backend_kind,
-                    model_id=self._backend.model_id,
+                raise DecisionModelError(
+                    "Decision model omitted answer for 'select:target'."
                 )
             return target_answer, answer_map, 1
 
         # Split into 2 calls when combined pairs exceed max_pairs.
-        first_answers = await self._backend.answer(
+        first_answers = await invoke_decision_model(
+            self._decision_model,
             DecisionBatch(state=state_text, questions=(select_q,)),
             timeout_seconds=timeout_seconds,
         )
         first_map = {ans.question_id: ans for ans in first_answers}
         target_answer = first_map.get("select:target")
         if target_answer is None:
-            raise DecisionBackendError(
-                "Decision backend omitted answer for 'select:target'.",
-                backend_kind=self._backend.backend_kind,
-                model_id=self._backend.model_id,
+            raise DecisionModelError(
+                "Decision model omitted answer for 'select:target'."
             )
         choice, prob = target_answer.top()
         if (
@@ -984,7 +987,8 @@ class ToolPointerBinder:
         if not winner_questions:
             return target_answer, {"select:target": target_answer}, 1
 
-        second_answers = await self._backend.answer(
+        second_answers = await invoke_decision_model(
+            self._decision_model,
             DecisionBatch(state=state_text, questions=tuple(winner_questions)),
             timeout_seconds=timeout_seconds,
         )
@@ -1089,11 +1093,7 @@ class ToolPointerBinder:
             qid = f"bind:{target.target_key}:{slot.name}"
             ans = answer_map.get(qid)
             if ans is None and qid in asked:
-                raise DecisionBackendError(
-                    f"Decision backend omitted answer for '{qid}'.",
-                    backend_kind=self._backend.backend_kind,
-                    model_id=self._backend.model_id,
-                )
+                raise DecisionModelError(f"Decision model omitted answer for '{qid}'.")
             ok, has_value, value = _decode_slot_answer(
                 target, slot, ans, data_model, action_by_id
             )
@@ -1199,7 +1199,8 @@ class ToolPointerBinder:
                 state_text = _format_state_text(
                     intent, source_label, pointers, normalized_actions
                 )
-                answers = await self._backend.answer(
+                answers = await invoke_decision_model(
+                    self._decision_model,
                     DecisionBatch(state=state_text, questions=tuple(questions)),
                     timeout_seconds=timeout_seconds,
                 )
