@@ -357,7 +357,8 @@ function applyUnevaluatedPropertiesConstraint(
 /**
  * Enforces object-level keywords (`properties`, `patternProperties`, `required`,
  * `additionalProperties: false`, `minProperties`, `maxProperties`, `dependentRequired`)
- * declared directly on a schema object that also carries `oneOf`, `anyOf`, or `allOf`.
+ * and explicit `type: 'object'` declared directly on a schema object that also carries
+ * `oneOf`, `anyOf`, or `allOf`.
  */
 function applyLocalObjectConstraints(
   baseZod: z.ZodTypeAny,
@@ -390,15 +391,14 @@ function applyLocalObjectConstraints(
           defCache,
         );
   return baseZod.superRefine((val, ctx) => {
-    if (!isPlainObject(val)) return;
     const res = localValidator.safeParse(val);
     if (!res.success) {
       for (const issue of res.error.issues) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: issue.code,
           message: issue.message,
           path: issue.path,
-        });
+        } as z.IssueData);
       }
     }
   });

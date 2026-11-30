@@ -2100,5 +2100,35 @@ describe('Catalog.fromJson & schema_loader', () => {
         true,
       );
     });
+
+    it('rejects non-object values on schemas declaring type: "object" alongside anyOf, oneOf, or allOf', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          typedAnyOf: {
+            type: 'object',
+            anyOf: [{properties: {a: {type: 'string'}}, required: ['a']}],
+          },
+          typedOneOf: {
+            type: 'object',
+            oneOf: [{properties: {x: {type: 'number'}}, required: ['x']}],
+          },
+          typedAllOf: {
+            type: 'object',
+            allOf: [{required: ['id']}],
+          },
+        },
+      });
+
+      for (const badValue of ['hello', 42, true, null, []]) {
+        assert.strictEqual(schema.safeParse({typedAnyOf: badValue}).success, false);
+        assert.strictEqual(schema.safeParse({typedOneOf: badValue}).success, false);
+        assert.strictEqual(schema.safeParse({typedAllOf: badValue}).success, false);
+      }
+
+      assert.strictEqual(schema.safeParse({typedAnyOf: {a: 'ok'}}).success, true);
+      assert.strictEqual(schema.safeParse({typedOneOf: {x: 1}}).success, true);
+      assert.strictEqual(schema.safeParse({typedAllOf: {id: '123'}}).success, true);
+    });
   });
 });
