@@ -67,10 +67,10 @@ void main() {
         'version': {'const': 'v0.9'},
         'createSurface': anything,
       });
-      // The v0.9.1 document keeps the v0.9 `$id` and accepts either version.
+      // The v0.9.1 document declares its own `$id` and accepts either version.
       expect(
         AgentToRendererMessage.schemaFor(A2uiProtocolVersion.v0_9_1)[r'$id'],
-        'https://a2ui.org/specification/v0_9/server_to_client.json',
+        'https://a2ui.org/specification/v0_9_1/server_to_client.json',
       );
       expect(createSurfaceProperties(A2uiProtocolVersion.v0_9_1), {
         'version': {

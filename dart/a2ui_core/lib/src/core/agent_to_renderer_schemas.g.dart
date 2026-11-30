@@ -159,7 +159,7 @@ const String agentToRendererV0_9Json = r'''
 const String agentToRendererV0_9_1Json = r'''
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://a2ui.org/specification/v0_9/server_to_client.json",
+  "$id": "https://a2ui.org/specification/v0_9_1/server_to_client.json",
   "title": "A2UI Message Schema",
   "description": "Describes a JSON payload for an A2UI message, which is used to dynamically construct and update user interfaces.",
   "type": "object",
