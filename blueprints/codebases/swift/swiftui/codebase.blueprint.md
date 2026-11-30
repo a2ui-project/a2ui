@@ -25,8 +25,8 @@ The native SwiftUI rendering adaptation layer for A2UI.
 - **Swift Testing** (`swift/swiftui/Tests/A2UISwiftUITests`): Unit and shared adapter conformance
   tests (`AdapterConformanceTests` running `core/adapter_conformance.yaml`,
   `adapter/adapter_conformance_v0_9.yaml`, and `core/accessibility.yaml` across resolved-node and
-  hosted platform view drivers, plus `MarkdownSubsetConformanceTests` running
-  `adapter/markdown_subset.yaml`).
+  hosted platform view drivers, `MarkdownSubsetConformanceTests` running
+  `adapter/markdown_subset.yaml`, and `E2EScenarioTests` running `e2e/**/*.yaml`).
 
 ## **Local Technical Decisions & Overrides**
 
@@ -39,12 +39,16 @@ The native SwiftUI rendering adaptation layer for A2UI.
   disposed ([a2ui_framework_adapter.blueprint.md](../../../modules/a2ui_framework_adapter.blueprint.md)
   §4.1 and §7 deviation).
 - **Explicit view catalogs and lookup fallback**: Because `SurfaceViewModel` stays UI-independent
-  with schema-only `AnyComponentAPI` catalogs, `Surface` takes view-carrying
-  `catalogs: [Catalog<ComponentImplementation>]` alongside `viewModel` (with
-  `Surface.makeWithBasicCatalogs(viewModel:)` for the standard catalog). When neither
-  `node.catalogID` nor `defaultCatalogID` holds `node.type`,
+  with schema-only `AnyComponentAPI` catalogs and `Node` carries no `impl`, `Surface` takes
+  view-carrying `catalogs: [Catalog<ComponentImplementation>]` alongside `viewModel` (with
+  `Surface.init` defaulting `defaultCatalogID` to the first passed catalog rather than
+  `viewModel.defaultCatalogID`, while `Surface.makeWithBasicCatalogs(viewModel:)` uses
+  `viewModel.defaultCatalogID`), and does not inject `SurfaceViewModel` itself into
+  `EnvironmentValues`. When neither `node.catalogID` nor `defaultCatalogID` holds `node.type`,
   `Surface.implementation(for:using:defaultCatalogID:)` falls back across all passed catalogs in
-  sorted catalog-ID order.
+  sorted catalog-ID order
+  ([a2ui_framework_adapter.blueprint.md](../../../modules/a2ui_framework_adapter.blueprint.md) §1,
+  §4.1, §4.2, and §6 deviation).
 - **Built-in Markdown without a host view hook**: `A2UIText` renders Markdown directly through
   Foundation `AttributedString` and `MarkdownBlockView`
   (`swift/swiftui/Sources/BasicCatalog/MarkdownBlockView.swift`). `Surface` publishes no ambient
@@ -56,11 +60,13 @@ The native SwiftUI rendering adaptation layer for A2UI.
   `Node.renderedChildren(for:in:defaultCatalogID:)` so unresolved nodes take no spacing or
   `Spacer` slots (`28f0a416`), while `A2UIList` iterates unfiltered `node.children(for: "children")`
   with a `.frame(...)` wrapper per child and relies on `LazyVStack` and `LazyHStack` giving an
-  `EmptyView` child no gap (measured in commit `b36f1a6d1`). The optional `A2UIFallbacks` API from
-  `32c03e3a` is not yet implemented on `Surface`.
+  `EmptyView` child no gap (measured in commit `b36f1a6d`). The `fallbacks` (`A2UIFallbacks`) API
+  in [a2ui_framework_adapter.blueprint.md](../../../modules/a2ui_framework_adapter.blueprint.md)
+  §4.4 and §8 (`32c03e3a`) is not yet implemented on `Surface`.
 - **Eager node metadata observation in `ComponentNodeView`**: `Surface` injects
   `viewModel.metadata` into `EnvironmentValues.a2uiSurfaceMetadata`, `ComponentImplementation`
-  carries static `metadata`, and `ResolvedAction` forwards call-time action `metadata`. However,
+  carries static `metadata` (though `Node` exposes no `impl`, so views must look it up via
+  `a2uiCatalogs`), and `ResolvedAction` forwards call-time action `metadata`. However,
   `ComponentNodeView.body` evaluates `(node.properties, node.metadata)` unconditionally on every
   render, so a `@metadata`-only update also invalidates views that read only `properties`
   ([a2ui_framework_adapter.blueprint.md](../../../modules/a2ui_framework_adapter.blueprint.md) §3 in
@@ -72,11 +78,12 @@ The native SwiftUI rendering adaptation layer for A2UI.
   ([a2ui_framework_adapter.blueprint.md](../../../modules/a2ui_framework_adapter.blueprint.md) §8
   `No theme on v1.0` in `a641e84f`).
 - **Unconditional `accessibility` property fallback in `Node.explicitAccessibilityAttributes`**:
-  While `NodeResolver` keeps `@accessibility` in `node.properties["@accessibility"]` and leaves a
-  custom v1.0 `accessibility` property in `node.properties["accessibility"]`,
-  `A2UIAccessibilityModifier` and catalog views read `node.explicitAccessibilityAttributes`, which
-  checks `properties["@accessibility"] ?? properties["accessibility"]` without inspecting
-  `protocolVersion`. On a v1.0 component that declares an object-valued `accessibility` property
+  While `MessageProcessor` (`ComponentEnvelope`) and `NodeResolver` keep `@accessibility` in
+  `node.properties["@accessibility"]` and leave a declared custom v1.0 `accessibility` property
+  in `node.properties["accessibility"]`, `A2UIAccessibilityModifier` and catalog views read
+  `A2UICore`'s `Node.explicitAccessibilityAttributes`, which checks
+  `properties["@accessibility"] ?? properties["accessibility"]` without inspecting
+  `protocolVersion` (which `Node` does not carry). On a v1.0 component that declares an object-valued `accessibility` property
   and omits `@accessibility`, the adapter can misread that custom property as protocol
   accessibility attributes
   ([a2ui_framework_adapter.blueprint.md](../../../modules/a2ui_framework_adapter.blueprint.md) §3 in
