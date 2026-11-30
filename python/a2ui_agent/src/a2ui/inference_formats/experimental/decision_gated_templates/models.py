@@ -102,9 +102,7 @@ class GatedTemplateSpec:
                 if isinstance(inline_comps, Sequence) and not isinstance(
                     inline_comps, (str, bytes)
                 ):
-                    components.extend(
-                        c for c in inline_comps if isinstance(c, Mapping)
-                    )
+                    components.extend(c for c in inline_comps if isinstance(c, Mapping))
             update_op = msg.get("updateComponents")
             if isinstance(update_op, Mapping):
                 upd_comps = update_op.get("components")
