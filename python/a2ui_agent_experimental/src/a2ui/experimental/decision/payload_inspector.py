@@ -334,15 +334,13 @@ def _is_sequence_or_missing(elem: Mapping[str, Any], key: str) -> bool:
     return isinstance(val, Sequence) and not isinstance(val, (str, bytes, bytearray))
 
 
-_NON_WRAPPER_ELEMENT_TYPES: frozenset[SemanticType] = frozenset(
-    {
-        SemanticType.IMAGE_URL,
-        SemanticType.MEDIA_OBJECT,
-        SemanticType.CURRENCY,
-        SemanticType.RATING,
-        SemanticType.OBJECT,
-    }
-)
+_NON_WRAPPER_ELEMENT_TYPES: frozenset[SemanticType] = frozenset({
+    SemanticType.IMAGE_URL,
+    SemanticType.MEDIA_OBJECT,
+    SemanticType.CURRENCY,
+    SemanticType.RATING,
+    SemanticType.OBJECT,
+})
 
 
 def _is_group_wrapper_summary(
@@ -769,134 +767,122 @@ def _inspect_payload_pointers(
     return results
 
 
-_SECRET_EXACT_TOKENS = frozenset(
-    {
-        "ssn",
-        "iban",
-        "secret",
-        "secrets",
-        "authorization",
-        "credential",
-        "credentials",
-        "passwd",
-        "passphrase",
-        "apikey",
-        "apikeys",
-        "accesskey",
-        "accesskeys",
-        "privatekey",
-        "privatekeys",
-        "secretkey",
-        "secretkeys",
-        "sessionid",
-        "authtoken",
-        "accesstoken",
-        "refreshtoken",
-        "idtoken",
-        "bearertoken",
-        "csrftoken",
-        "clientsecret",
-        "authheader",
-        "cvv",
-        "cvc",
-    }
-)
-_SECRET_SUFFIX_TOKENS = frozenset(
-    {
-        "password",
-        "passwords",
-        "secret",
-        "secrets",
-        "cookie",
-        "cookies",
-    }
-)
-_BOOLEAN_FLAG_PREFIXES = frozenset(
-    {
-        "has",
-        "is",
-        "require",
-        "requires",
-        "allow",
-        "allows",
-        "enable",
-        "enabled",
-        "use",
-        "uses",
-    }
-)
-_BENIGN_TOKEN_PREFIXES = frozenset(
-    {
-        "page",
-        "next",
-        "prev",
-        "previous",
-        "cursor",
-        "continuation",
-        "design",
-        "style",
-        "theme",
-        "color",
-        "font",
-        "spacing",
-        "max",
-        "min",
-        "total",
-        "input",
-        "output",
-        "prompt",
-        "completion",
-        "cached",
-        "used",
-        "remaining",
-        "budget",
-        "limit",
-        "count",
-    }
-)
-_SECRET_TOKENS_PLURAL_PREFIXES = frozenset(
-    {
-        "auth",
-        "access",
-        "refresh",
-        "api",
-        "secret",
-        "session",
-        "bearer",
-        "csrf",
-        "oauth",
-        "id",
-        "jwt",
-        "reset",
-        "verify",
-        "verification",
-        "recovery",
-        "invite",
-    }
-)
-_SECRET_TOKEN_PAIRS = frozenset(
-    {
-        ("api", "key"),
-        ("api", "keys"),
-        ("private", "key"),
-        ("private", "keys"),
-        ("access", "key"),
-        ("access", "keys"),
-        ("secret", "key"),
-        ("secret", "keys"),
-        ("session", "id"),
-        ("session", "cookie"),
-        ("auth", "cookie"),
-        ("set", "cookie"),
-        ("card", "number"),
-        ("credit", "card"),
-        ("auth", "header"),
-        ("password", "confirm"),
-        ("password", "confirmation"),
-        ("password", "hash"),
-        ("password", "digest"),
-    }
-)
+_SECRET_EXACT_TOKENS = frozenset({
+    "ssn",
+    "iban",
+    "secret",
+    "secrets",
+    "authorization",
+    "credential",
+    "credentials",
+    "passwd",
+    "passphrase",
+    "apikey",
+    "apikeys",
+    "accesskey",
+    "accesskeys",
+    "privatekey",
+    "privatekeys",
+    "secretkey",
+    "secretkeys",
+    "sessionid",
+    "authtoken",
+    "accesstoken",
+    "refreshtoken",
+    "idtoken",
+    "bearertoken",
+    "csrftoken",
+    "clientsecret",
+    "authheader",
+    "cvv",
+    "cvc",
+})
+_SECRET_SUFFIX_TOKENS = frozenset({
+    "password",
+    "passwords",
+    "secret",
+    "secrets",
+    "cookie",
+    "cookies",
+})
+_BOOLEAN_FLAG_PREFIXES = frozenset({
+    "has",
+    "is",
+    "require",
+    "requires",
+    "allow",
+    "allows",
+    "enable",
+    "enabled",
+    "use",
+    "uses",
+})
+_BENIGN_TOKEN_PREFIXES = frozenset({
+    "page",
+    "next",
+    "prev",
+    "previous",
+    "cursor",
+    "continuation",
+    "design",
+    "style",
+    "theme",
+    "color",
+    "font",
+    "spacing",
+    "max",
+    "min",
+    "total",
+    "input",
+    "output",
+    "prompt",
+    "completion",
+    "cached",
+    "used",
+    "remaining",
+    "budget",
+    "limit",
+    "count",
+})
+_SECRET_TOKENS_PLURAL_PREFIXES = frozenset({
+    "auth",
+    "access",
+    "refresh",
+    "api",
+    "secret",
+    "session",
+    "bearer",
+    "csrf",
+    "oauth",
+    "id",
+    "jwt",
+    "reset",
+    "verify",
+    "verification",
+    "recovery",
+    "invite",
+})
+_SECRET_TOKEN_PAIRS = frozenset({
+    ("api", "key"),
+    ("api", "keys"),
+    ("private", "key"),
+    ("private", "keys"),
+    ("access", "key"),
+    ("access", "keys"),
+    ("secret", "key"),
+    ("secret", "keys"),
+    ("session", "id"),
+    ("session", "cookie"),
+    ("auth", "cookie"),
+    ("set", "cookie"),
+    ("card", "number"),
+    ("credit", "card"),
+    ("auth", "header"),
+    ("password", "confirm"),
+    ("password", "confirmation"),
+    ("password", "hash"),
+    ("password", "digest"),
+})
 
 
 def _is_secret_key_name(key: str) -> bool:

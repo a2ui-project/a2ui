@@ -43,13 +43,11 @@ _PROPERTY_KIND_TO_SLOT_KIND: Mapping[PropertyKind, SlotKind] = {
     "structured": SlotKind.STRUCTURED,
 }
 
-_CONTAINER_SLOT_KINDS = frozenset(
-    {
-        SlotKind.CHILD,
-        SlotKind.CHILD_LIST,
-        SlotKind.NAMED_CHILD_ARRAY,
-    }
-)
+_CONTAINER_SLOT_KINDS = frozenset({
+    SlotKind.CHILD,
+    SlotKind.CHILD_LIST,
+    SlotKind.NAMED_CHILD_ARRAY,
+})
 
 
 def _slot_from_property_info(info: PropertyInfo) -> ComponentSlot:
