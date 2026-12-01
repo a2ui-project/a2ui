@@ -6,12 +6,12 @@ The guide is organized by skill level. Start with the table below to jump straig
 
 ## Which API Should You Use?
 
-| Your Goal | Skill Level | Public API | Required Package |
-| --- | --- | --- | --- |
-| Commit or validate A2UI messages atomically | Beginner | `commit_or_validate_messages`, `seed_surface_catalogs` | `a2ui-agent-sdk` |
-| Define reusable composite components and transform them to wire JSON | Intermediate | `@macro`, `MacroExpander(..., on_collision=...)` | `a2ui-agent-sdk` |
-| Inspect any catalog's components, properties, slots, and actions | Advanced | `CatalogSchemaInspector` (`@experimental`), `PropertyInfo`, `resolve_default_catalog_id` | `a2ui-agent-sdk` |
-| Ship your own extension as an independent Python package | Library Author | Public package exports over `a2ui-core` and `a2ui-agent-sdk` | `a2ui-core`, `a2ui-agent-sdk` |
+| Your Goal                                                            | Skill Level    | Public API                                                                               | Required Package              |
+| -------------------------------------------------------------------- | -------------- | ---------------------------------------------------------------------------------------- | ----------------------------- |
+| Commit or validate A2UI messages atomically                          | Beginner       | `commit_or_validate_messages`, `seed_surface_catalogs`                                   | `a2ui-agent-sdk`              |
+| Define reusable composite components and transform them to wire JSON | Intermediate   | `@macro`, `MacroExpander(..., on_collision=...)`                                         | `a2ui-agent-sdk`              |
+| Inspect any catalog's components, properties, slots, and actions     | Advanced       | `CatalogSchemaInspector` (`@experimental`), `PropertyInfo`, `resolve_default_catalog_id` | `a2ui-agent-sdk`              |
+| Ship your own extension as an independent Python package             | Library Author | Public package exports over `a2ui-core` and `a2ui-agent-sdk`                             | `a2ui-core`, `a2ui-agent-sdk` |
 
 ## Installation
 
@@ -229,16 +229,16 @@ print("Card allowed parents:", inspector.allowed_parents("Card"))
 
 Every property returned by `component_property_infos` is classified into one of eight `PropertyKind` values:
 
-| `PropertyKind` | Meaning | Extra `PropertyInfo` Fields |
-| --- | --- | --- |
-| `child` | Single child component ID slot (for example, `Card.child`) | `description` |
-| `child_list` | List or template of child component IDs (for example, `Column.children`) | `description` |
-| `named_child_array` | Array of objects linking labels to child IDs (for example, `Tabs.tabs`) | `child_id_key`, `label_key` |
-| `action` | Client event or function call trigger (for example, `Button.action`) | `description` |
-| `enum` | Constrained set of allowed literal values (for example, `Text.variant`) | `enum_values`, `value_type` |
-| `data_value` | Dynamic value that accepts a `@path` data binding or literal | `value_type`, `is_integer` |
-| `literal` | Static scalar value (string, number, integer, or boolean) | `value_type`, `is_integer` |
-| `structured` | Nested object or array property not matching the kinds above | `value_type` |
+| `PropertyKind`      | Meaning                                                                  | Extra `PropertyInfo` Fields |
+| ------------------- | ------------------------------------------------------------------------ | --------------------------- |
+| `child`             | Single child component ID slot (for example, `Card.child`)               | `description`               |
+| `child_list`        | List or template of child component IDs (for example, `Column.children`) | `description`               |
+| `named_child_array` | Array of objects linking labels to child IDs (for example, `Tabs.tabs`)  | `child_id_key`, `label_key` |
+| `action`            | Client event or function call trigger (for example, `Button.action`)     | `description`               |
+| `enum`              | Constrained set of allowed literal values (for example, `Text.variant`)  | `enum_values`, `value_type` |
+| `data_value`        | Dynamic value that accepts a `@path` data binding or literal             | `value_type`, `is_integer`  |
+| `literal`           | Static scalar value (string, number, integer, or boolean)                | `value_type`, `is_integer`  |
+| `structured`        | Nested object or array property not matching the kinds above             | `value_type`                |
 
 ## Packaging Your Own Extension
 
