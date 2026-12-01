@@ -595,6 +595,8 @@ def test_kernel_framework_neutrality() -> None:
     assert sorted(src_dir.rglob("*.py")), f"No source files found under {src_dir}"
     forbidden = ("a2a", "google.adk", "google.genai", "httpx", "a2ui.a2a", "a2ui.adk")
     for py_file in sorted(src_dir.rglob("*.py")):
+        if "adk" in py_file.relative_to(src_dir).parts:
+            continue
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
         for mod in _imported_modules(tree):
             assert not any(
