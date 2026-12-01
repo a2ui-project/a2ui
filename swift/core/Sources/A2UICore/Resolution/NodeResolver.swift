@@ -2442,6 +2442,118 @@ public final class NodeResolver: Sendable {
 
   // MARK: - Action Resolution
 
+  /// Dispatches an A2UI action payload (event or local function call) on the surface.
+  package func dispatchAction(
+    _ payload: JSONValue,
+    sourceComponentID: String,
+    scope: String = "/",
+    index: Int? = nil,
+    metadata: [String: JSONValue]? = nil,
+    userActivation: Bool = false
+  ) throws {
+    let rawBaseMetadata = payload.objectValue.flatMap { obj in
+      obj["event"]?["metadata"] ?? obj["metadata"]
+    }
+    let validatedBase = try MetadataValidator.validate(
+      rawBaseMetadata,
+      pathPrefix: "action.metadata"
+    )
+    let validatedOverride = try MetadataValidator.validate(
+      metadata,
+      pathPrefix: "action.metadata"
+    )
+
+    switch parseAction(payload) {
+    case .event(let name, let eventObject, _):
+      let mergedMetadata = MetadataValidator.mergeValidatedActionMetadata(
+        base: validatedBase,
+        override: validatedOverride
+      )
+      runEventAction(
+        name: name,
+        contextEntries: eventObject["context"]?.objectValue,
+        userMessageValue: eventObject["userMessage"],
+        metadata: mergedMetadata,
+        basePath: scope,
+        index: index,
+        componentID: sourceComponentID,
+        isUserActivated: userActivation
+      )
+    case .functionCall(_, let functionCallValue, _):
+      runActionFunctionCall(
+        functionCallValue,
+        basePath: scope,
+        index: index,
+        isUserActivated: userActivation
+      )
+    case nil:
+      reportInvalidAction()
+    }
+  }
+
+  private func reportInvalidAction() {
+    guard !isDisposed else { return }
+    let version = effectiveProtocolVersion ?? .v10
+    actionHandler?.handle(
+      error: .generic(
+        GenericError(
+          code: "INVALID_ACTION",
+          surfaceID: surfaceID,
+          message: "Action payload is invalid or missing a valid event 'name'.",
+          version: version
+        )
+      ),
+      from: surfaceID
+    )
+  }
+
+  private enum ParsedAction {
+    case event(
+      name: String,
+      eventObject: OrderedDictionary<String, JSONValue>,
+      outerObject: OrderedDictionary<String, JSONValue>
+    )
+    case functionCall(
+      call: String,
+      value: JSONValue,
+      object: OrderedDictionary<String, JSONValue>
+    )
+  }
+
+  private func parseAction(_ payload: JSONValue) -> ParsedAction? {
+    guard let object = payload.objectValue else { return nil }
+    let eventObject: OrderedDictionary<String, JSONValue>? =
+      if let wrapped = object["event"]?.objectValue {
+        wrapped
+      } else if object["name"]?.stringValue != nil {
+        object
+      } else {
+        nil
+      }
+    if let eventObject,
+      let name = eventObject["name"]?.stringValue,
+      !name.isEmpty
+    {
+      return .event(name: name, eventObject: eventObject, outerObject: object)
+    }
+    let callKey = atLeastV10 ? "@call" : "call"
+    let functionCallValue: JSONValue? =
+      if let wrapped = object["functionCall"], wrapped.objectValue != nil {
+        wrapped
+      } else if object[callKey]?.stringValue != nil {
+        payload
+      } else {
+        nil
+      }
+    if let functionCallValue,
+      let functionCallObject = functionCallValue.objectValue,
+      let call = functionCallObject[callKey]?.stringValue
+    {
+      return .functionCall(call: call, value: functionCallValue, object: functionCallObject)
+    }
+    return nil
+  }
+
   private func resolveAction(
     _ value: JSONValue,
     checks: [ResolvedCheck] = [],
@@ -2450,58 +2562,36 @@ public final class NodeResolver: Sendable {
     componentID: String,
     data: JSONValue
   ) -> ResolvedAction? {
-    guard let dict = value.dictionaryValue else { return nil }
-    if let eventObj = extractEventActionObject(dict),
-      let name = eventObj["name"]?.stringValue
-    {
+    switch parseAction(value) {
+    case .event(let name, let eventObject, let outerObject):
       return makeEventResolvedAction(
         name: name,
-        eventObject: eventObj,
-        outerObject: dict,
+        eventObject: eventObject,
+        outerObject: outerObject,
         checks: checks,
         basePath: basePath,
         index: index,
         componentID: componentID
       )
-    }
-    let callKey = atLeastV10 ? "@call" : "call"
-    if let funcCallVal = extractFunctionCallActionValue(value, dict: dict, callKey: callKey),
-      let funcCallDict = funcCallVal.dictionaryValue,
-      let call = funcCallDict[callKey]?.stringValue
-    {
+    case .functionCall(let call, let functionCallValue, let functionCallObject):
       return makeFunctionResolvedAction(
         call: call,
-        functionCallValue: funcCallVal,
-        functionCallDictionary: funcCallDict,
+        functionCallValue: functionCallValue,
+        functionCallObject: functionCallObject,
         checks: checks,
         basePath: basePath,
         index: index,
         componentID: componentID
       )
+    case nil:
+      return nil
     }
-    return nil
-  }
-
-  private func extractEventActionObject(_ dict: [String: JSONValue]) -> [String: JSONValue]? {
-    if let wrapped = dict["event"]?.dictionaryValue { return wrapped }
-    if dict["name"]?.stringValue != nil { return dict }
-    return nil
-  }
-
-  private func extractFunctionCallActionValue(
-    _ value: JSONValue,
-    dict: [String: JSONValue],
-    callKey: String
-  ) -> JSONValue? {
-    if let wrapped = value["functionCall"], wrapped.dictionaryValue != nil { return wrapped }
-    if dict[callKey]?.stringValue != nil { return value }
-    return nil
   }
 
   private func makeEventResolvedAction(
     name: String,
-    eventObject: [String: JSONValue],
-    outerObject: [String: JSONValue],
+    eventObject: OrderedDictionary<String, JSONValue>,
+    outerObject: OrderedDictionary<String, JSONValue>,
     checks: [ResolvedCheck],
     basePath: String?,
     index: Int?,
@@ -2512,10 +2602,10 @@ public final class NodeResolver: Sendable {
     let contextEntries = eventObject["context"]?.objectValue
     let userMessageValue = eventObject["userMessage"]
     let rawMetadata = eventObject["metadata"] ?? outerObject["metadata"]
-    let actionMetadata = try? MetadataValidator.validate(
-      rawMetadata,
-      pathPrefix: "action.metadata"
-    )
+    let baseMetadataResult: Result<[String: JSONValue]?, any Error> = Result {
+      try MetadataValidator.validate(rawMetadata, pathPrefix: "action.metadata")
+    }
+    let actionMetadata = try? baseMetadataResult.get()
     let unresolvedIdentity = ResolvedAction.Identity.event(
       name: name,
       context: contextDictionary,
@@ -2532,13 +2622,14 @@ public final class NodeResolver: Sendable {
         guard self.reportFailedActionChecksIfNeeded(checks, componentID: componentID) else {
           return
         }
-        let validatedBase = try MetadataValidator.validate(
-          rawMetadata,
+        let validatedBase = try baseMetadataResult.get()
+        let validatedOverride = try MetadataValidator.validate(
+          callMetadata,
           pathPrefix: "action.metadata"
         )
-        let mergedMetadata = try MetadataValidator.mergeActionMetadata(
+        let mergedMetadata = MetadataValidator.mergeValidatedActionMetadata(
           base: validatedBase,
-          override: callMetadata
+          override: validatedOverride
         )
         self.runEventAction(
           name: name,
@@ -2557,13 +2648,13 @@ public final class NodeResolver: Sendable {
   private func makeFunctionResolvedAction(
     call: String,
     functionCallValue: JSONValue,
-    functionCallDictionary: [String: JSONValue],
+    functionCallObject: OrderedDictionary<String, JSONValue>,
     checks: [ResolvedCheck],
     basePath: String?,
     index: Int?,
     componentID: String
   ) -> ResolvedAction {
-    let argsDictionary = functionCallDictionary["args"]?.dictionaryValue
+    let argsDictionary = functionCallObject["args"]?.dictionaryValue
     let unresolvedIdentity = ResolvedAction.Identity.function(call: call, args: argsDictionary)
     return ResolvedAction(
       identity: unresolvedIdentity,
