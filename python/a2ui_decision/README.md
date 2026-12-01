@@ -22,6 +22,7 @@ The base installation depends only on `a2ui-core` and `a2ui-agent-sdk`, with no 
 Available with the base install (`a2ui.decision`):
 
 - `DecisionModel`, `DecisionBatch`, `DecisionQuestion`, `DecisionAnswer`, `DecisionDistribution`, `DecisionModelError`: Vendor-agnostic contract and data models for structured decision batches.
+- `ask`, `yes_no`, `choice`, `score`, `QuestionSpec`, `DecisionAnswers`: Ergonomic helpers for composing and invoking decision batches.
 - `CatalogDecisionGraph`, `ComponentNodeSpec`, `ComponentSlot`, `SlotKind`: Catalog-agnostic component and slot graph built on `a2ui.utils.CatalogSchemaInspector`.
 - `inspect_pointers`, `inspect_payload_pointers`, `PointerSummary`, `DefaultSecretFilter`, `BasicEnglishTypeClassifier`, `SemanticType`: RFC 6901 JSON Pointer inspection, semantic classification, and secret redaction for structured payloads.
 - `MockDecisionModel`, `Calibration`, `answer_from_distribution`, `invoke_decision_model`: Deterministic offline model and calibration utilities for testing and evaluation.
