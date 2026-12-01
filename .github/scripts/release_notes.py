@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import graphlib
 import json
 import os
 from pathlib import Path
@@ -133,7 +134,7 @@ REVERT_SHA_RE = re.compile(r"This reverts commit ([0-9a-f]{7,40})")
 REVERT_PR_RE = re.compile(r"\(#(\d+)\)")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 DIFF_HEADER_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$")
-ADDITION_BULLET_RE = re.compile(r"^-\s+(?:Adds?|Introduces?|Supports?|Exposes?|New)\b")
+ADDITION_BULLET_RE = re.compile(r"^(?:Adds?|Introduces?|Supports?|Exposes?|New)\b")
 
 
 class ManifestError(Exception):
@@ -242,25 +243,15 @@ def _manifest_entry(raw: dict) -> PackageSpec:
 def topological_order(specs: Sequence[PackageSpec]) -> list[PackageSpec]:
     """Returns specs in dependency-first order; raises ManifestError on cycles."""
     by_id = {spec.id: spec for spec in specs}
-    visiting: set[str] = set()
-    visited: set[str] = set()
-    ordered: list[PackageSpec] = []
-
-    def visit(pkg_id: str) -> None:
-        if pkg_id in visited:
-            return
-        if pkg_id in visiting:
-            raise ManifestError(f"cycle detected in internal_deps involving {pkg_id!r}")
-        visiting.add(pkg_id)
-        for dep in by_id[pkg_id].internal_deps:
-            visit(dep)
-        visiting.remove(pkg_id)
-        visited.add(pkg_id)
-        ordered.append(by_id[pkg_id])
-
-    for spec in specs:
-        visit(spec.id)
-    return ordered
+    sorter: graphlib.TopologicalSorter[str] = graphlib.TopologicalSorter(
+        {spec.id: spec.internal_deps for spec in specs}
+    )
+    try:
+        return [by_id[pkg_id] for pkg_id in sorter.static_order()]
+    except graphlib.CycleError as error:
+        raise ManifestError(
+            f"cycle detected in internal_deps: {error.args[1]}"
+        ) from error
 
 
 def _validate_internal_deps(specs: Sequence[PackageSpec]) -> None:
@@ -355,11 +346,27 @@ def strip_html_comments(text: str) -> str:
     return HTML_COMMENT_SPAN_RE.sub("", text)
 
 
+def _strip_fenced_code_blocks(text: str) -> str:
+    """Removes fenced Markdown code blocks (``` or ~~~) from text."""
+    out: list[str] = []
+    fence: str | None = None
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if fence is None:
+            if stripped.startswith(("```", "~~~")):
+                fence = stripped[:3]
+                continue
+            out.append(line)
+        elif stripped.startswith(fence) and stripped.strip(fence[0]).strip() == "":
+            fence = None
+    return "\n".join(out)
+
+
 def has_breaking_footer(body: str) -> bool:
-    """True when a line of the body (outside comments) starts a breaking footer."""
+    """True when a line (outside comments and code blocks) starts a breaking footer."""
+    cleaned = _strip_fenced_code_blocks(strip_html_comments(body))
     return any(
-        line.strip().startswith(BREAKING_FOOTERS)
-        for line in strip_html_comments(body).splitlines()
+        line.strip().startswith(BREAKING_FOOTERS) for line in cleaned.splitlines()
     )
 
 
@@ -999,6 +1006,17 @@ def _mentions_symbol(text: str, symbol: str) -> bool:
     )
 
 
+def _normalize_bullet_text(bullet: str) -> str:
+    stripped = bullet.lstrip()
+    if stripped.startswith(("- ", "* ")):
+        return stripped[2:].lstrip()
+    return stripped
+
+
+def _has_breaking_prefix(bullet: str, prefix: str) -> bool:
+    return _normalize_bullet_text(bullet).startswith(prefix)
+
+
 def _check_removed_symbols(
     spec: PackageSpec,
     removed: Sequence[dict],
@@ -1019,7 +1037,7 @@ def _check_removed_symbols(
                     f" {symbol}."
                 ),
             })
-        elif not any(spec.breaking_prefix in b for b in matching):
+        elif not any(_has_breaking_prefix(b, spec.breaking_prefix) for b in matching):
             violations.append({
                 "rule": "api_diff_completeness",
                 "issue": (
@@ -1053,7 +1071,9 @@ def _check_changed_symbols(
                 "issue": f"Changed public symbol {symbol!r} is missing from bullets.",
                 "fix": f"Document the change to {symbol} in bullets.",
             })
-        elif breaking is True and not any(spec.breaking_prefix in b for b in matching):
+        elif breaking is True and not any(
+            _has_breaking_prefix(b, spec.breaking_prefix) for b in matching
+        ):
             violations.append({
                 "rule": "api_diff_completeness",
                 "issue": (
@@ -1133,36 +1153,42 @@ def _active_breaking_commits(context: dict[str, object]) -> list[dict]:
     ]
 
 
+def _commit_ref(commit: dict) -> str:
+    return f"#{commit['pr']}" if commit.get("pr") else str(commit.get("sha", ""))[:12]
+
+
 def _check_breaking_commit_hints(
     spec: PackageSpec,
     context: dict[str, object],
     bullets: Sequence[str],
     flags: Sequence[str],
 ) -> list[dict[str, str]]:
-    """Ensures non-net_zero breaking_hint commits are documented or flagged."""
+    """Ensures every non-net_zero breaking_hint commit is documented or flagged."""
     active = _active_breaking_commits(context)
     if not active:
         return []
-    has_breaking_bullet = any(spec.breaking_prefix in b for b in bullets)
-    if has_breaking_bullet:
-        return []
+    breaking_bullets = [
+        b for b in bullets if _has_breaking_prefix(b, spec.breaking_prefix)
+    ]
     joined_flags = "\n".join(flags)
     violations: list[dict[str, str]] = []
     for commit in active:
-        ref = (
-            f"#{commit['pr']}" if commit.get("pr") else str(commit.get("sha", ""))[:12]
-        )
-        if ref and ref not in joined_flags:
+        ref = _commit_ref(commit)
+        if not ref:
+            continue
+        documented = any(ref in b for b in breaking_bullets)
+        if not documented and ref not in joined_flags:
             violations.append({
                 "rule": "api_diff_completeness",
                 "issue": (
-                    f"Commit {ref} has breaking_hint=true but no bullet uses"
-                    f" {spec.breaking_prefix!r} and {ref} is not in"
-                    " human_review_flags."
+                    f"Commit {ref} has breaking_hint=true but no breaking bullet"
+                    f" with {spec.breaking_prefix!r} references {ref} and {ref} is"
+                    " not in human_review_flags."
                 ),
                 "fix": (
-                    f"Add a breaking bullet with {spec.breaking_prefix!r} or"
-                    f" explain why {ref} is non-breaking in human_review_flags."
+                    f"Add a breaking bullet starting with {spec.breaking_prefix!r}"
+                    f" referencing {ref}, or explain why {ref} is non-breaking in"
+                    " human_review_flags."
                 ),
             })
     return violations
@@ -1173,11 +1199,15 @@ def _has_breaking_signal(
     api_surface: dict[str, object],
     bullets: Sequence[str],
     context: dict[str, object],
+    flags: Sequence[str],
 ) -> bool:
-    if any(spec.breaking_prefix in bullet for bullet in bullets):
+    if any(_has_breaking_prefix(b, spec.breaking_prefix) for b in bullets):
         return True
-    if _active_breaking_commits(context):
-        return True
+    joined_flags = "\n".join(flags)
+    for commit in _active_breaking_commits(context):
+        ref = _commit_ref(commit)
+        if not ref or ref not in joined_flags:
+            return True
     if api_surface.get("status") != "ok":
         return False
     if api_surface.get("removed"):
@@ -1186,11 +1216,17 @@ def _has_breaking_signal(
 
 
 def _has_addition_signal(
-    api_surface: dict[str, object], bullets: Sequence[str]
+    api_surface: dict[str, object],
+    bullets: Sequence[str],
+    gen_output: dict[str, object],
 ) -> bool:
+    if isinstance(gen_output.get("has_additions"), bool):
+        return bool(gen_output["has_additions"])
     if api_surface.get("status") == "ok" and api_surface.get("added"):
         return True
-    return any(ADDITION_BULLET_RE.match(bullet.strip()) for bullet in bullets)
+    return any(
+        ADDITION_BULLET_RE.match(_normalize_bullet_text(bullet)) for bullet in bullets
+    )
 
 
 def _expected_bump(
@@ -1219,6 +1255,8 @@ def _check_semver_consistency(
     bullets: Sequence[str],
     recommended_bump: str,
     context: dict[str, object],
+    flags: Sequence[str],
+    gen_output: dict[str, object],
 ) -> list[dict[str, str]]:
     """Gate 3: version-aware pre-1.0 vs post-1.0 SemVer bump rules."""
     bump = recommended_bump.strip().upper()
@@ -1237,8 +1275,8 @@ def _check_semver_consistency(
             }]
         return []
     current_version = str(context.get("current_version", "0.0.0"))
-    breaking = _has_breaking_signal(spec, api_surface, bullets, context)
-    addition = _has_addition_signal(api_surface, bullets)
+    breaking = _has_breaking_signal(spec, api_surface, bullets, context, flags)
+    addition = _has_addition_signal(api_surface, bullets, gen_output)
     expected = _expected_bump(spec, current_version, breaking, addition)
     if bump != expected:
         return [{
@@ -1266,7 +1304,7 @@ def check_notes(
         *_check_api_diff_completeness(spec, api_surface, bullets, flags),
         *_check_breaking_commit_hints(spec, context, bullets, flags),
         *_check_semver_consistency(
-            spec, api_surface, bullets, recommended_bump, context
+            spec, api_surface, bullets, recommended_bump, context, flags, gen_output
         ),
     ]
     return not violations, violations
@@ -1339,7 +1377,14 @@ def write_section(
             f" {version!r} must be strictly greater",
             EXIT_USAGE,
         )
-    carried = read_unreleased(existing) if carry_unreleased and existing else ""
+    unreleased = read_unreleased(existing) if existing else ""
+    if unreleased and not carry_unreleased:
+        raise ReleaseNotesError(
+            f"{spec.changelog} has non-empty '## Unreleased' notes; pass"
+            " --carry-unreleased to preserve them or clear them first",
+            EXIT_USAGE,
+        )
+    carried = unreleased if carry_unreleased else ""
     section = render_markdown(spec, version, since, until, bullets, carried)
     base = strip_unreleased(existing) if existing else ""
     updated = insert_section(base, section)
@@ -1592,21 +1637,23 @@ def _canonical_remote(git: Git) -> str:
 
 
 def heading_commit(spec: PackageSpec, version: str, git: Git) -> str:
-    """Finds the commit that added the `## <version>` heading."""
+    """Finds the commit that introduced the `## <version>` heading."""
     output = git.run([
         "log",
-        "-1",
+        "--reverse",
+        "--first-parent",
         "--format=%H",
         "-G",
         rf"^## {re.escape(version)}\b",
         "--",
         spec.changelog,
     ]).strip()
-    if not output:
+    commits = [line.strip() for line in output.splitlines() if line.strip()]
+    if not commits:
         raise ReleaseNotesError(
             f"no commit adds '## {version}' to {spec.changelog}", EXIT_TAG_REFUSED
         )
-    return output
+    return commits[0]
 
 
 def tag_release(

@@ -117,6 +117,12 @@ class ParseTitleTest(unittest.TestCase):
         self.assertFalse(rn.has_breaking_footer("<!-- BREAKING CHANGE: no -->\nok"))
         self.assertFalse(rn.has_breaking_footer("no footer here"))
 
+    def test_breaking_footer_ignores_fenced_code_blocks(self):
+        body = "Example:\n```text\nBREAKING CHANGE: not a real footer\n```\n"
+        self.assertFalse(rn.has_breaking_footer(body))
+        tilde_body = "Example:\n~~~\nBREAKING-CHANGE: also not real\n~~~\n"
+        self.assertFalse(rn.has_breaking_footer(tilde_body))
+
 
 class ManifestTest(unittest.TestCase):
 
@@ -225,6 +231,10 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(
             python, ["a2ui-core", "a2ui-agent-sdk", "a2ui-a2a", "a2ui-adk"]
         )
+
+    def test_catalog_mcp_includes_shared_sources(self):
+        mcp = rn.find_package(rn.load_manifest(MANIFEST), "catalog-mcp")
+        self.assertIn("typescript/catalogs/shared/", mcp.paths)
 
 
 class TagTest(unittest.TestCase):
@@ -393,6 +403,27 @@ class FetchPrBodiesTest(unittest.TestCase):
         )
         self.assertEqual(bodies, {})
         self.assertEqual(source, "commit")
+        self.assertEqual(errors, 0)
+
+    def test_graphql_fallback_when_packrat_db_missing(self):
+        missing_db = Path(tempfile.gettempdir()) / "nonexistent_packrat_db_4215.sqlite"
+
+        def fake_gql(query, timeout):
+            return {
+                "data": {
+                    "rateLimit": {"cost": 1, "remaining": 4999, "resetAt": "soon"},
+                    "repository": {"pr_42": {"body": "from graphql fallback"}},
+                }
+            }
+
+        bodies, source, errors = rn.fetch_pr_bodies(
+            "a2ui-project/a2ui",
+            [42],
+            packrat_db=missing_db,
+            graphql_runner=fake_gql,
+        )
+        self.assertEqual(bodies, {42: "from graphql fallback"})
+        self.assertEqual(source, "graphql")
         self.assertEqual(errors, 0)
 
 
@@ -571,6 +602,76 @@ class CheckNotesTest(unittest.TestCase):
         )
         self.assertFalse(passed)
 
+    def test_breaking_commit_hints_checks_all_commits_and_anchors_prefix(self):
+        degraded = {"status": "unavailable", "reason": "ecosystem_not_supported"}
+        ctx = {
+            "current_version": "0.8.0",
+            "commits": [
+                {"pr": 100, "sha": "a" * 40, "breaking_hint": True, "net_zero": False},
+                {"pr": 101, "sha": "b" * 40, "breaking_hint": True, "net_zero": False},
+            ],
+        }
+        gen = {
+            "recommended_bump": "MINOR",
+            "bullets": ["- **BREAKING CHANGE**: Remove `Foo` (#100)."],
+            "human_review_flags": ["no_static_api_diff"],
+        }
+        passed, violations = rn.check_notes(spec(), degraded, gen, ctx)
+        self.assertFalse(passed)
+        self.assertTrue(any("#101" in v["issue"] for v in violations))
+
+        # Mid-bullet breaking_prefix does not satisfy anchored prefix check.
+        gen_mid = {
+            "recommended_bump": "MINOR",
+            "bullets": ["- Note about **BREAKING CHANGE**: `Foo` (#100)."],
+            "human_review_flags": ["no_static_api_diff", "#101 non-breaking"],
+        }
+        passed, violations = rn.check_notes(spec(), degraded, gen_mid, ctx)
+        self.assertFalse(passed)
+        self.assertTrue(any("#100" in v["issue"] for v in violations))
+
+    def test_explained_breaking_hint_allows_patch_without_deadlock(self):
+        degraded = {"status": "unavailable", "reason": "ecosystem_not_supported"}
+        ctx = {
+            "current_version": "0.8.0",
+            "commits": [
+                {"pr": 99, "sha": "a" * 40, "breaking_hint": True, "net_zero": False}
+            ],
+        }
+        gen = {
+            "recommended_bump": "PATCH",
+            "bullets": ["- Fix internal helper."],
+            "human_review_flags": [
+                "no_static_api_diff",
+                "#99 only changed internal helpers; non-breaking.",
+            ],
+        }
+        passed, violations = rn.check_notes(spec(), degraded, gen, ctx)
+        self.assertTrue(passed, violations)
+
+    def test_addition_signal_accepts_unprefixed_bullet_and_explicit_flag(self):
+        degraded = {"status": "unavailable", "reason": "ecosystem_not_supported"}
+        gen = {
+            "recommended_bump": "MINOR",
+            "bullets": ["Add streaming support."],
+            "human_review_flags": ["no_static_api_diff"],
+        }
+        passed, violations = rn.check_notes(
+            spec(), degraded, gen, {"current_version": "0.15.0"}
+        )
+        self.assertTrue(passed, violations)
+
+        gen_explicit = {
+            "recommended_bump": "MINOR",
+            "bullets": ["- Enable custom catalog theming."],
+            "has_additions": True,
+            "human_review_flags": ["no_static_api_diff"],
+        }
+        passed, violations = rn.check_notes(
+            spec(), degraded, gen_explicit, {"current_version": "0.15.0"}
+        )
+        self.assertTrue(passed, violations)
+
 
 class ChangelogReadingAndWritingTest(unittest.TestCase):
 
@@ -644,6 +745,61 @@ class ChangelogReadingAndWritingTest(unittest.TestCase):
             ("pkg/a.ts",),
         )
         self.assertEqual(rn._reverted_shas([c1, c2]), {"a" * 40, "b" * 40})
+
+    def test_write_section_refuses_to_drop_nonempty_unreleased(self):
+        with self.assertRaises(rn.ReleaseNotesError):
+            rn.write_section(
+                spec(),
+                "0.17.0",
+                "t1",
+                "abc",
+                ["- Add foo."],
+                carry_unreleased=False,
+                existing_changelog=self.CHANGELOG,
+            )
+
+    def test_heading_commit_returns_introducing_commit_not_later_edit(self):
+        with tempfile.TemporaryDirectory() as root:
+            env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@x",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@x",
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+            }
+
+            def git(*args):
+                return subprocess.run(
+                    ["git", *args],
+                    cwd=root,
+                    env=env,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+
+            git("init", "-q", "-b", "main")
+            cl = os.path.join(root, "typescript/core/web_core/CHANGELOG.md")
+            os.makedirs(os.path.dirname(cl), exist_ok=True)
+            with open(cl, "w", encoding="utf-8") as handle:
+                handle.write("# Changelog\n\n## 0.16.0\n\n- Initial release.\n")
+            git("add", "-A")
+            git("commit", "-q", "-m", "release(web_core): 0.16.0")
+            release_sha = git("rev-parse", "HEAD")
+
+            with open(cl, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "# Changelog\n\n## 0.16.0 (2026-11-20)\n\n- Initial release.\n"
+                )
+            git("add", "-A")
+            git("commit", "-q", "-m", "docs(web_core): add date to 0.16.0 heading")
+
+            self.assertEqual(
+                rn.heading_commit(spec(), "0.16.0", rn.Git(root)),
+                release_sha,
+            )
 
 
 class VerifyReleaseTest(unittest.TestCase):

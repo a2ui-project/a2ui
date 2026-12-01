@@ -216,7 +216,7 @@
       "id": "catalog-mcp",
       "ecosystem": "npm",
       "name": "@a2ui/catalog-mcp",
-      "paths": ["typescript/catalogs/mcp/", "catalogs/mcp/"],
+      "paths": ["typescript/catalogs/mcp/", "typescript/catalogs/shared/", "catalogs/mcp/"],
       "exclude": ["typescript/catalogs/mcp/tests/", "**/*.test.ts", "**/*.md"],
       "changelog": "typescript/catalogs/mcp/CHANGELOG.md",
       "tag": "npm/catalog-mcp/v{version}",
