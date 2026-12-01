@@ -1,5 +1,7 @@
 ## Unreleased
 
+- An array property declared with `maxItems` in JSON Schema (by `Catalog.fromJson` or an `AgentFunction` `schema`) now fails on its length before its items are parsed or checked for `uniqueItems`, so a value over `maxItems` reports a single `too_big` issue and costs no more to validate than its length check under Zod 3 (GHSA-mrhx-c7xc-m3w5, [#4192](https://github.com/a2ui-project/a2ui/issues/4192), [#4399](https://github.com/a2ui-project/a2ui/pull/4399)).
+
 ## 0.17.0
 
 - **BREAKING CHANGE**: (v1_0) `RpcHandler` evaluates nested `@call` objects and `${...}` template expressions inside `callRendererFunction.callFunction.args` under the agent's caller boundary instead of the renderer's, rejecting `rendererOnly` functions and unactivated `requiresUserActivation` functions with `INVALID_FUNCTION_CALL` while permitting `agentOnly` and `rendererOrAgent` functions, and checking nested `@call` objects before any sibling argument executes. Recommended migration: set `allowedCallers` to `'rendererOrAgent'` or `'agentOnly'` on functions nested inside `callRendererFunction` arguments ([#3774](https://github.com/a2ui-project/a2ui/issues/3774), [#4336](https://github.com/a2ui-project/a2ui/pull/4336)).
@@ -8,7 +10,6 @@
 - Treat an already-registered subclass of `component.element` as idempotent in `registerUniversalElement` instead of throwing a tag-name collision error. [#4396](https://github.com/a2ui-project/a2ui/pull/4396)
 - Add an optional `startDepth` parameter to `validateRecursionAndPaths`, a non-negative integer that defaults to `0`, for checking a value held by a container whose depth is already counted ([#4296](https://github.com/a2ui-project/a2ui/pull/4296)).
 - (v0_9, v1_0) The basic catalog `Modal` (`<a2ui-modal>`) shows its overlay in a native `<dialog>` opened with `showModal()`, so it renders in the browser's top layer: it is no longer covered by host UI when an ancestor of the surface creates a stacking context, and it closes on Escape and keeps focus inside the modal. The overlay's classes and `--a2ui-modal-*` variables are unchanged; the content element no longer carries `role="dialog"`/`aria-modal`, which the `<dialog>` now provides. Environments without `showModal()` (such as jsdom) get a plain open `<dialog>`. [#3807](https://github.com/a2ui-project/a2ui/issues/3807)
-- An array property declared with `maxItems` in JSON Schema (by `Catalog.fromJson` or an `AgentFunction` `schema`) now fails on its length before its items are parsed or checked for `uniqueItems`, so a value over `maxItems` reports a single `too_big` issue and costs no more to validate than its length check under Zod 3 (GHSA-mrhx-c7xc-m3w5, [#4192](https://github.com/a2ui-project/a2ui/issues/4192), [#4399](https://github.com/a2ui-project/a2ui/pull/4399)).
 
 ## 0.16.1
 
