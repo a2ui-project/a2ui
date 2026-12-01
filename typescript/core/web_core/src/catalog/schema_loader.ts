@@ -2072,20 +2072,21 @@ function extractRequiredDisjunction(branches: unknown): string[][] | undefined {
  * failing Zod's intersection merge when one branch defines `.default(...)`
  * and another leaves the same optional property as `.optional()`.
  */
-function mergeOverlappingArgProperty(existing: z.ZodTypeAny, next: z.ZodTypeAny): z.ZodTypeAny {
-  if (existing instanceof z.ZodDefault && next instanceof z.ZodDefault) {
-    return existing._def.innerType.and(next._def.innerType).default(next._def.defaultValue());
+function mergeOverlappingArgProperty(first: z.ZodTypeAny, second: z.ZodTypeAny): z.ZodTypeAny {
+  const preservedDescription = second.description ?? first.description;
+  let combined: z.ZodTypeAny;
+  if (first instanceof z.ZodDefault && second instanceof z.ZodDefault) {
+    combined = first._def.innerType.and(second._def.innerType).default(second._def.defaultValue());
+  } else if (first instanceof z.ZodDefault && second instanceof z.ZodOptional) {
+    combined = first._def.innerType.and(second.unwrap()).default(first._def.defaultValue());
+  } else if (first instanceof z.ZodOptional && second instanceof z.ZodDefault) {
+    combined = first.unwrap().and(second._def.innerType).default(second._def.defaultValue());
+  } else if (first instanceof z.ZodOptional && second instanceof z.ZodOptional) {
+    combined = first.unwrap().and(second.unwrap()).optional();
+  } else {
+    combined = first.and(second);
   }
-  if (existing instanceof z.ZodDefault && next instanceof z.ZodOptional) {
-    return existing._def.innerType.and(next.unwrap()).default(existing._def.defaultValue());
-  }
-  if (existing instanceof z.ZodOptional && next instanceof z.ZodDefault) {
-    return existing.unwrap().and(next._def.innerType).default(next._def.defaultValue());
-  }
-  if (existing instanceof z.ZodOptional && next instanceof z.ZodOptional) {
-    return existing.unwrap().and(next.unwrap()).optional();
-  }
-  return existing.and(next);
+  return preservedDescription !== undefined ? combined.describe(preservedDescription) : combined;
 }
 
 /**

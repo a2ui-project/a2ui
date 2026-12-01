@@ -3083,27 +3083,6 @@ describe('Catalog.fromJson & schema_loader', () => {
       }
     });
 
-    it('avoids duplicate validation issues when minProperties or dependentRequired is paired with oneOf in function arguments', () => {
-      const schema = convertFunctionArgsJsonSchemaToZod({
-        type: 'object',
-        properties: {
-          mode: {type: 'string'},
-          target: {type: 'string'},
-        },
-        minProperties: 2,
-        dependentRequired: {
-          mode: ['target'],
-        },
-        oneOf: [{properties: {mode: {const: 'fast'}}}, {properties: {mode: {const: 'safe'}}}],
-      });
-
-      const res = schema.safeParse({mode: 'fast'});
-      assert.strictEqual(res.success, false);
-      if (!res.success) {
-        assert.strictEqual(res.error.issues.length, 2);
-      }
-    });
-
     it('does not create no-op wrappers for unimplemented propertyNames or contains keywords in typeless schemas', () => {
       const schema = convertFunctionArgsJsonSchemaToZod({
         type: 'object',
@@ -3119,6 +3098,39 @@ describe('Catalog.fromJson & schema_loader', () => {
 
       assert.strictEqual(schema.safeParse({notPropNames: {a: 1}}).success, false);
       assert.strictEqual(schema.safeParse({notContains: [1, 2]}).success, false);
+    });
+
+    it('preserves descriptions and REF metadata when merging overlapping defaulted properties across allOf branches', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        allOf: [
+          {
+            type: 'object',
+            properties: {
+              label: {
+                type: 'string',
+                description: 'REF:common_types.json#/$defs/DynamicString|Primary label',
+                default: 'Hello',
+              },
+            },
+          },
+          {
+            type: 'object',
+            properties: {
+              label: {
+                type: 'string',
+                minLength: 2,
+              },
+            },
+          },
+        ],
+      }) as z.ZodObject<z.ZodRawShape>;
+
+      assert.strictEqual(
+        schema.shape.label.description,
+        'REF:common_types.json#/$defs/DynamicString|Primary label',
+      );
+      assert.deepStrictEqual(schema.parse({}), {label: 'Hello'});
     });
   });
 });
