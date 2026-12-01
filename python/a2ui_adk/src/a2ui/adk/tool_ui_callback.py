@@ -18,8 +18,8 @@
 `after_tool_callback` that strips untrusted `A2UI_VALIDATED_JSON_KEY` entries
 from raw tool responses, allocates a collision-free surface ID, validates or
 atomically commits produced A2UI messages to the session processor's
-`RendererState`, and marks `tool_context.actions.skip_summarization = True`
-when UI is emitted.
+`RendererState`, and (by default) marks
+`tool_context.actions.skip_summarization = True` when UI is emitted.
 
 This module has no `[a2a]` dependencies, so it works with base `a2ui-adk`.
 Pair it with `A2uiPartConverter(..., allowed_a2ui_tool_names=...)` (or
@@ -58,10 +58,11 @@ from a2ui.processor import A2uiRequestProcessor
 from a2ui.utils import RendererState, validate_payload
 
 from .processor_store import A2uiProcessorStore
-from .send_a2ui_to_client_toolset import A2uiProcessorProvider
+from .send_a2ui_to_client_toolset import A2uiProcessorProvider, _warn_if_shared_state
 
 __all__ = [
     "AfterToolCallbackFn",
+    "SkipSummarizationPredicate",
     "ToolUiContext",
     "ToolUiProducer",
     "make_tool_ui_callback",
@@ -109,11 +110,23 @@ ToolUiProducer: TypeAlias = Callable[
 ]
 """Produces validated A2UI messages from a tool call, or returns None to abstain."""
 
+SkipSummarizationPredicate: TypeAlias = Callable[[ToolUiContext], bool]
+"""Decides per tool call whether emitting UI skips the model's summary turn."""
+
 AfterToolCallbackFn: TypeAlias = Callable[
-    [BaseTool, dict[str, Any], ToolContext, dict[str, Any]],
+    [BaseTool, dict[str, Any], ToolContext, Any],
     Awaitable[dict[str, Any] | None],
 ]
-"""Async ADK `after_tool_callback` signature."""
+"""Async ADK `after_tool_callback` signature.
+
+ADK passes the tool's raw return value as the last argument, before it wraps
+a value that is not a `dict` in ``{"result": ...}``.
+"""
+
+# The override returned when stripping an untrusted key leaves nothing. ADK
+# only keeps an `after_tool_callback` override that is truthy, so an empty
+# dict would let a later callback's `None` restore the original response.
+_EMPTY_SANITIZED_RESPONSE: Mapping[str, Any] = {"tool_result": {}}
 
 
 def _validate_callback_options(
@@ -257,9 +270,14 @@ def _validate_and_commit_messages(
 def _maybe_sanitized(
     sanitized_response: Any, had_untrusted_key: bool
 ) -> dict[str, Any] | None:
-    """Returns `sanitized_response` if an untrusted key was stripped, else None."""
+    """Returns the override to use when no UI is emitted.
+
+    Returns None when nothing was stripped, so ADK keeps the tool's response.
+    When an untrusted key was stripped, returns the sanitized response, or a
+    truthy placeholder when stripping left an empty dict.
+    """
     if had_untrusted_key and isinstance(sanitized_response, dict):
-        return sanitized_response
+        return sanitized_response or dict(_EMPTY_SANITIZED_RESPONSE)
     return None
 
 
@@ -302,6 +320,7 @@ class _ToolUiCallbackConfig:
     surface_id_prefix: str
     timeout_seconds: float | None
     on_producer_error: _ProducerErrorPolicy
+    skip_summarization: bool | SkipSummarizationPredicate
 
 
 async def _run_tool_ui_callback(
@@ -309,7 +328,7 @@ async def _run_tool_ui_callback(
     tool: BaseTool,
     args: dict[str, Any],
     tool_context: ToolContext,
-    tool_response: dict[str, Any],
+    tool_response: Any,
 ) -> dict[str, Any] | None:
     """Executes one `after_tool_callback` invocation with spoofing protection."""
     if tool.name == A2UI_TOOL_NAME:
@@ -354,7 +373,9 @@ async def _run_tool_ui_callback(
     ):
         return _maybe_sanitized(sanitized_response, had_untrusted_key)
 
-    tool_context.actions.skip_summarization = True
+    skip = config.skip_summarization
+    if skip(ctx) if callable(skip) else skip:
+        tool_context.actions.skip_summarization = True
     return {
         A2UI_VALIDATED_JSON_KEY: to_message_dicts(messages),
         "tool_result": sanitized_response,
@@ -370,6 +391,7 @@ def make_tool_ui_callback(
     surface_id_prefix: str = "tool_surface",
     timeout_seconds: float | None = None,
     on_producer_error: _ProducerErrorPolicy = "abstain",
+    skip_summarization: bool | SkipSummarizationPredicate = True,
 ) -> AfterToolCallbackFn:
     """Creates an ADK `after_tool_callback` backed by a generic UI producer.
 
@@ -378,10 +400,28 @@ def make_tool_ui_callback(
     non-empty A2UI messages, the callback validates them against the session
     processor's catalogs (committing atomically to `processor.state` when
     stateful, or checking with `validate_payload` when stateless), sets
-    `tool_context.actions.skip_summarization = True`, and returns
+    `tool_context.actions.skip_summarization = True` unless
+    `skip_summarization` says otherwise, and returns
     ``{A2UI_VALIDATED_JSON_KEY: ..., "tool_result": sanitized_tool_response}``.
     On abstention, validation failure, or a caught producer error, it returns
-    the stripped dict if a spoofed key was removed and `None` otherwise.
+    `None` when no spoofed key was removed. When one was removed, it returns
+    the stripped dict, or ``{"tool_result": {}}`` when stripping left the
+    dict empty, because ADK discards an override that is falsy.
+
+    Register this callback first in the agent's `after_tool_callback` list.
+    ADK stops at the first callback that returns a truthy value, so a callback
+    registered ahead of this one can return a response that this one never
+    strips. ADK also runs every plugin's `after_tool_callback` before the
+    agent's callbacks and skips the agent's callbacks when a plugin returns a
+    response, so a plugin that overrides tool responses bypasses the
+    stripping too.
+
+    ADK merges the actions of the tool calls made in one model turn, so
+    `skip_summarization` set for one tool ends the turn for all of them: the
+    model does not summarize the results of the other tools in the batch, and
+    cannot call a follow-up tool. Pass `skip_summarization=False`, or a
+    predicate, when UI tools run alongside tools whose results the model must
+    still read.
 
     Pair with `A2uiPartConverter(..., allowed_a2ui_tool_names=...)` (or
     `A2uiEventConverter(..., allowed_a2ui_tool_names=...)`) listing the same
@@ -402,6 +442,9 @@ def make_tool_ui_callback(
         on_producer_error: Policy when `producer` raises or times out:
             `"abstain"` (default) logs a warning and abstains; `"raise"`
             re-raises the exception.
+        skip_summarization: Whether emitting UI sets
+            `tool_context.actions.skip_summarization = True`, or a predicate
+            taking the `ToolUiContext` that decides it per tool call.
 
     Returns:
         An async ADK `after_tool_callback` function.
@@ -416,6 +459,8 @@ def make_tool_ui_callback(
             "allowed_tools must be a collection of tool names, not a string."
         )
     _validate_callback_options(timeout_seconds, on_producer_error)
+    if isinstance(processor_store, A2uiRequestProcessor):
+        _warn_if_shared_state(processor_store, caller="make_tool_ui_callback")
     config = _ToolUiCallbackConfig(
         producer=producer,
         processor_store=processor_store,
@@ -423,13 +468,14 @@ def make_tool_ui_callback(
         surface_id_prefix=surface_id_prefix,
         timeout_seconds=timeout_seconds,
         on_producer_error=on_producer_error,
+        skip_summarization=skip_summarization,
     )
 
     async def after_tool_callback(
         tool: BaseTool,
         args: dict[str, Any],
         tool_context: ToolContext,
-        tool_response: dict[str, Any],
+        tool_response: Any,
     ) -> dict[str, Any] | None:
         return await _run_tool_ui_callback(
             config, tool, args, tool_context, tool_response

@@ -561,3 +561,25 @@ def test_converter_rejects_str_or_bytes_for_allowed_a2ui_tool_names():
             processor,
             allowed_a2ui_tool_names=b"get_weather",  # type: ignore[arg-type]
         )
+
+
+@pytest.mark.parametrize(
+    "malformed",
+    ["not a list", {"version": "1.0"}, ["not a message"], [{"version": "1.0"}, 3]],
+)
+def test_converter_falls_back_on_a_malformed_validated_payload(malformed) -> None:
+    catalog = BasicCatalog(ProtocolVersion.V1_0)
+    converter = A2uiPartConverter(
+        A2uiRequestProcessor([catalog]), allowed_a2ui_tool_names=("get_weather",)
+    )
+    response = {A2UI_VALIDATED_JSON_KEY: malformed, "city": "Seattle"}
+    part = genai_types.Part(
+        function_response=genai_types.FunctionResponse(
+            name="get_weather", response=response
+        )
+    )
+    converted = converter.convert(part)
+    assert len(converted) == 1
+    assert not is_text_part(converted[0])
+    expected = create_a2ui_part({"version": "1.0"}, version=ProtocolVersion.V1_0)
+    assert part_metadata(converted[0]) != part_metadata(expected)

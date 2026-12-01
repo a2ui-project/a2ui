@@ -43,6 +43,7 @@ from .send_a2ui_to_client_toolset import (
 )
 from .tool_ui_callback import (
     AfterToolCallbackFn,
+    SkipSummarizationPredicate,
     ToolUiContext,
     ToolUiProducer,
     make_tool_ui_callback,
@@ -145,6 +146,7 @@ __all__ = [
     "CatalogsProvider",
     "RendererFunctionCallsProvider",
     "SendA2uiToClientToolset",
+    "SkipSummarizationPredicate",
     "SurfaceIdAlreadyExistsError",
     "ToolUiContext",
     "ToolUiProducer",

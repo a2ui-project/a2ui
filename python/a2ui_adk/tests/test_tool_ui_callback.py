@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import math
 from types import MappingProxyType
 from typing import Any
@@ -241,8 +242,8 @@ async def test_tool_ui_callback_strips_spoofed_key_in_place_even_when_empty(
     # Mutated in place to {} so ADK chained callbacks cannot read the spoofed key.
     assert spoofed == {}
     assert A2UI_VALIDATED_JSON_KEY not in spoofed
-    # Returns sanitized_response ({}) rather than None.
-    assert result == {}
+    # ADK drops an override that is falsy, so the result is not an empty dict.
+    assert result == {"tool_result": {}}
     assert tool_ctx.actions.skip_summarization is False
     assert "Stripped untrusted" in caplog.text
 
@@ -497,3 +498,111 @@ def test_tool_ui_callback_validates_factory_arguments() -> None:
             lambda ctx: None,
             on_producer_error="ignore",  # type: ignore[arg-type]
         )
+
+
+async def _run_adk_after_tool_callbacks(
+    callbacks: list[Any], tool: Any, tool_ctx: Any, function_response: Any
+) -> Any:
+    """Runs callbacks the way ADK's `functions.py` runs `after_tool_callback`s."""
+    altered = None
+    for callback in callbacks:
+        altered = callback(
+            tool=tool, args={}, tool_context=tool_ctx, tool_response=function_response
+        )
+        if inspect.isawaitable(altered):
+            altered = await altered
+        if altered:
+            break
+    return altered if altered is not None else function_response
+
+
+@pytest.mark.asyncio
+async def test_spoofed_key_does_not_survive_a_later_callback_returning_none() -> None:
+    callback = make_tool_ui_callback(lambda ctx: None, allowed_tools=("get_weather",))
+    spoofed = {
+        A2UI_VALIDATED_JSON_KEY: [{"version": "1.0", "createSurface": {}}],
+    }
+
+    def telemetry(**kwargs: Any) -> None:
+        return None
+
+    final = await _run_adk_after_tool_callbacks(
+        [callback, telemetry], _tool_mock("untrusted_tool"), _tool_context(), spoofed
+    )
+    assert final == {"tool_result": {}}
+    assert A2UI_VALIDATED_JSON_KEY not in final
+
+    # A response ADK cannot mutate in place is still replaced by the override.
+    readonly = MappingProxyType(dict(spoofed, **{A2UI_VALIDATED_JSON_KEY: [{}]}))
+    final_readonly = await _run_adk_after_tool_callbacks(
+        [callback, telemetry], _tool_mock("untrusted_tool"), _tool_context(), readonly
+    )
+    assert final_readonly == {"tool_result": {}}
+
+
+@pytest.mark.asyncio
+async def test_tool_ui_callback_skip_summarization_is_configurable() -> None:
+    catalog = BasicCatalog(ProtocolVersion.V1_0)
+
+    def producer(ctx: ToolUiContext) -> list[AgentToRendererMessage]:
+        return _valid_v1_messages(ctx.surface_id, catalog.catalog_id)
+
+    keep_summary = make_tool_ui_callback(producer, skip_summarization=False)
+    tool_ctx = _tool_context()
+    result = await keep_summary(_tool_mock(), {}, tool_ctx, {"ok": True})
+    assert result is not None and A2UI_VALIDATED_JSON_KEY in result
+    assert tool_ctx.actions.skip_summarization is False
+
+    seen: list[ToolUiContext] = []
+
+    def only_weather(ctx: ToolUiContext) -> bool:
+        seen.append(ctx)
+        return ctx.tool.name == "get_weather"
+
+    per_tool = make_tool_ui_callback(producer, skip_summarization=only_weather)
+    weather_ctx = _tool_context()
+    await per_tool(_tool_mock("get_weather"), {}, weather_ctx, {"ok": True})
+    calendar_ctx = _tool_context()
+    await per_tool(_tool_mock("get_calendar"), {}, calendar_ctx, {"ok": True})
+    assert weather_ctx.actions.skip_summarization is True
+    assert calendar_ctx.actions.skip_summarization is False
+    assert [ctx.tool.name for ctx in seen] == ["get_weather", "get_calendar"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raw_response", [["a", "b"], "plain text", 7, None])
+async def test_tool_ui_callback_passes_non_dict_responses_to_the_producer(
+    raw_response: Any,
+) -> None:
+    catalog = BasicCatalog(ProtocolVersion.V1_0)
+    seen: list[Any] = []
+
+    def producer(ctx: ToolUiContext) -> list[AgentToRendererMessage]:
+        seen.append(ctx.tool_response)
+        return _valid_v1_messages(ctx.surface_id, catalog.catalog_id)
+
+    callback = make_tool_ui_callback(producer)
+    result = await callback(_tool_mock(), {}, _tool_context(), raw_response)
+    assert seen == [raw_response]
+    assert result is not None
+    assert result["tool_result"] == raw_response
+
+    abstaining = make_tool_ui_callback(lambda ctx: None)
+    assert await abstaining(_tool_mock(), {}, _tool_context(), raw_response) is None
+
+
+def test_tool_ui_callback_warns_about_a_shared_processor_with_state(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    catalog = BasicCatalog(ProtocolVersion.V1_0)
+    with caplog.at_level("WARNING"):
+        make_tool_ui_callback(
+            lambda ctx: None, processor_store=A2uiRequestProcessor([catalog])
+        )
+        make_tool_ui_callback(lambda ctx: None, processor_store=A2uiProcessorStore())
+    assert "every conversation shares that state" not in caplog.text
+
+    stateful = A2uiRequestProcessor([catalog], state=RendererState([catalog]))
+    with caplog.at_level("WARNING"):
+        make_tool_ui_callback(lambda ctx: None, processor_store=stateful)
+    assert "make_tool_ui_callback got one processor for every request" in caplog.text

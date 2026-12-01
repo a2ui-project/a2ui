@@ -115,8 +115,18 @@ class A2uiPartConverter:
             return []
 
         json_data = response_dict.get(constants.A2UI_VALIDATED_JSON_KEY)
-        if json_data:
+        if (
+            isinstance(json_data, list)
+            and json_data
+            and all(isinstance(message, dict) for message in json_data)
+        ):
             return [create_a2ui_part(message) for message in json_data]
+        if json_data:
+            logger.warning(
+                "Ignored malformed %s value in a tool response: expected a list"
+                " of message objects.",
+                constants.A2UI_VALIDATED_JSON_KEY,
+            )
 
         if is_a2ui_tool:
             logger.info("No result in A2UI tool response")
