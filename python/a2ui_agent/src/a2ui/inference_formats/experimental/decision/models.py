@@ -32,7 +32,7 @@ class _WireEnum(str, Enum):
 
     Since Python 3.11, `format()` on a plain `(str, Enum)` member returns
     `ClassName.MEMBER`, which would break f-string keys such as
-    ``f"{query.task}:{query.prompt}"`` that existing backends build. Hashing
+    ``f"{query.task}:{query.prompt}"`` used by decision models. Hashing
     by the string value lets members stand in for their wire strings in sets
     and dict keys (``SemanticType.IMAGE_URL in {"image_url"}``).
     """
@@ -325,7 +325,7 @@ class ComponentNodeSpec:
 
 @dataclass(frozen=True, eq=True)
 class DecisionDistribution:
-    """Probability distribution returned by a decision-model backend.
+    """Probability distribution returned by a decision model.
 
     Attributes:
         probabilities: Candidate option IDs mapped to their probabilities.
@@ -367,6 +367,15 @@ class DecisionDistribution:
         return min(1.0, entropy / math.log(k))
 
 
+def _as_option_tuple(values: Sequence[str], *, param_name: str) -> tuple[str, ...]:
+    """Converts a non-string sequence of option labels into a tuple."""
+    if isinstance(values, (str, bytes, bytearray)):
+        raise A2uiValidationError(
+            f"{param_name} must be a sequence of strings, not a single string."
+        )
+    return tuple(values)
+
+
 def _validate_question_fields(
     *,
     label: str,
@@ -376,6 +385,11 @@ def _validate_question_fields(
     allow_none: bool,
 ) -> None:
     """Validates question options and kind invariants shared by questions and specs."""
+    for opt in options:
+        if not isinstance(opt, str) or not opt.strip():
+            raise A2uiValidationError(
+                f"{label}: every option must be a non-empty string, got {opt!r}."
+            )
     if len(set(options)) != len(options):
         raise A2uiValidationError(f"{label}: options must not contain duplicates.")
     if kind is QuestionKind.CHOICE and allow_none and "none" in options:
@@ -420,13 +434,13 @@ class DecisionQuestion:
     Attributes:
         id: Stable identifier such as ``"gate:collection"``,
             ``"anatomy:collection.layout"``, or ``"salience:/cpu"``. The prefix
-            before the first colon names the `DecisionTask`.
+            before the first colon names the logical task group.
         kind: The answer shape.
         prompt: The question text with ``{placeholders}`` already filled.
         options: `CHOICE`: option ids; `BOOLEAN`: empty; `SCORE`: level
             labels in order.
         option_texts: Optional descriptions parallel to `options`.
-        context: Extra context a backend may show the model.
+        context: Extra context a decision model may show the model.
         allow_none: `CHOICE` only; adds an implicit ``"none"`` option.
     """
 
@@ -442,8 +456,14 @@ class DecisionQuestion:
         if not isinstance(self.id, str) or not self.id:
             raise A2uiValidationError("DecisionQuestion.id must be a non-empty string.")
         object.__setattr__(self, "kind", QuestionKind(self.kind))
-        object.__setattr__(self, "options", tuple(self.options))
-        object.__setattr__(self, "option_texts", tuple(self.option_texts))
+        object.__setattr__(
+            self, "options", _as_option_tuple(self.options, param_name="options")
+        )
+        object.__setattr__(
+            self,
+            "option_texts",
+            _as_option_tuple(self.option_texts, param_name="option_texts"),
+        )
         object.__setattr__(self, "context", dict(self.context))
         _validate_question_fields(
             label=f"Question {self.id!r}",
@@ -459,7 +479,7 @@ class DecisionQuestion:
         return self.id.split(":", 1)[0]
 
     def candidates(self) -> tuple[str, ...]:
-        """The labels a backend scores: options, ``yes``/``no``, or levels."""
+        """The labels a decision model scores: options, ``yes``/``no``, or levels."""
         if self.kind is QuestionKind.BOOLEAN:
             return ("yes", "no")
         if self.kind is QuestionKind.CHOICE and self.allow_none:
@@ -469,7 +489,7 @@ class DecisionQuestion:
 
 @dataclass(frozen=True)
 class DecisionAnswer:
-    """A backend's answer to one `DecisionQuestion`.
+    """A decision model's answer to one `DecisionQuestion`.
 
     Attributes:
         question_id: The id of the question answered.
@@ -497,6 +517,7 @@ class DecisionAnswer:
         min_probability: float = 0.0,
         min_margin: float = 0.0,
         min_logit_margin: float | None = None,
+        abstain_label: str | None = "none",
     ) -> str | None:
         """Returns the chosen candidate label, or None when abstaining or below bounds.
 
@@ -506,11 +527,15 @@ class DecisionAnswer:
                 ``[0.0, 1.0]``.
             min_logit_margin: Optional minimum ``distribution.top_logit_margin``
                 (``>= 0.0``). Fails closed (returns ``None``) when the model did
-                not populate ``top_logit_margin``.
+                not populate ``top_logit_margin`` or returned a non-finite value.
+            abstain_label: Candidate label treated as abstention (defaults to
+                ``"none"``). Pass ``None`` when ``"none"`` is a literal option or
+                rubric level.
 
         Returns:
-            The winning candidate label, or ``None`` when the top label is
-            ``"none"``, empty, or fails a confidence threshold.
+            The winning candidate label, or ``None`` when the distribution is
+            empty/non-finite/all-zero, matches `abstain_label`, or fails a
+            confidence threshold.
 
         Raises:
             A2uiValidationError: If any threshold is non-finite, boolean, or out
@@ -525,17 +550,29 @@ class DecisionAnswer:
             if min_logit_margin is not None
             else None
         )
+        raw_probs = self.distribution.probabilities
+        if not raw_probs or any(not math.isfinite(p) for p in raw_probs.values()):
+            return None
         top_label, top_prob = self.top()
-        if not top_label or top_label == "none" or top_prob < min_prob:
+        if (
+            not top_label
+            or (abstain_label is not None and top_label == abstain_label)
+            or top_prob <= 0.0
+            or top_prob < min_prob
+        ):
             return None
         if min_prob_margin > 0.0:
-            probs = sorted(self.distribution.probabilities.values(), reverse=True)
+            probs = sorted(raw_probs.values(), reverse=True)
             prob_margin = probs[0] - probs[1] if len(probs) >= 2 else probs[0]
-            if prob_margin < min_prob_margin:
+            if not math.isfinite(prob_margin) or prob_margin < min_prob_margin:
                 return None
         if min_logit is not None:
             logit_margin = self.distribution.top_logit_margin
-            if logit_margin is None or logit_margin < min_logit:
+            if (
+                logit_margin is None
+                or not math.isfinite(logit_margin)
+                or logit_margin < min_logit
+            ):
                 return None
         return top_label
 
@@ -577,7 +614,7 @@ class DecisionBatch:
             support media inputs.
     """
 
-    shared_context: dict[str, Any] = field(default_factory=dict)
+    shared_context: dict[str, Any] = field(default_factory=dict, hash=False)
     questions: tuple[DecisionQuestion, ...] = ()
     state: str | None = None
     instructions: str | None = None
@@ -585,6 +622,15 @@ class DecisionBatch:
     input_parts: tuple[InputPart, ...] = ()
 
     def __post_init__(self) -> None:
+        for field_name, val in (
+            ("questions", self.questions),
+            ("conversation", self.conversation),
+            ("input_parts", self.input_parts),
+        ):
+            if isinstance(val, (str, bytes, bytearray)):
+                raise TypeError(
+                    f"DecisionBatch.{field_name} must be a sequence, not a string."
+                )
         context_dict = dict(self.shared_context)
         object.__setattr__(self, "shared_context", context_dict)
         object.__setattr__(self, "questions", tuple(self.questions))
