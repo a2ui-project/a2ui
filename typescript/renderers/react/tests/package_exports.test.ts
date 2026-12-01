@@ -14,12 +14,38 @@
  * limitations under the License.
  */
 
+// @vitest-environment node
+
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+
 import {describe, expect, it} from 'vitest';
 import * as root from '../dist/index.js';
 import * as v09 from '../dist/v0_9/index.js';
 import * as v08 from '../dist/v0_8/index.js';
 
 describe('React package exports', () => {
+  it.each(['@a2ui/react', '@a2ui/react/v0_9'])('imports %s without loading Lit', entry => {
+    execFileSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '--eval',
+        `
+          import assert from 'node:assert/strict';
+
+          const {A2uiSurface} = await import(process.argv[1]);
+          assert.equal(typeof A2uiSurface, 'function');
+          for (const key of ['litHtmlVersions', 'litElementVersions', 'reactiveElementVersions']) {
+            assert.equal(globalThis[key], undefined, \`Importing \${process.argv[1]} initialized \${key}\`);
+          }
+        `,
+        entry,
+      ],
+      {cwd: fileURLToPath(new URL('..', import.meta.url))},
+    );
+  });
+
   it('re-exports runtime exports in v0_9 with identical identity', () => {
     const commonExports = [
       'A2uiSurface',

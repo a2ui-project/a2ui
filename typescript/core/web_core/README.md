@@ -14,6 +14,12 @@ The `@a2ui/web_core` package provides state management, protocol parsing, and sc
 
 Rendering is driven by a `SurfaceGroupModel` and its constituent `SurfaceModel` instances, with `DataModel` managing reactive state, `DataContext` providing expression evaluation, and `MessageProcessor` validating and applying incoming protocol messages.
 
+### Web Component Hosts
+
+Renderer adapters can import registration, accessibility, and Markdown renderer helpers from
+`@a2ui/web_core/universal/host` without loading Lit. Import `@a2ui/web_core/universal` for
+Lit-specific APIs such as `A2uiLitElement` and the `markdown` directive.
+
 ### Outbound Agent Messages
 
 Pass `outboundListener` with `unifiedOutbound: true` to route all renderer-to-agent wire messages (actions, processing errors, `callAgentFunction` requests, and `rendererFunctionResponse` replies) through a single callback:

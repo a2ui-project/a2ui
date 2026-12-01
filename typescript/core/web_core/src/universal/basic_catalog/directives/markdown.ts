@@ -18,27 +18,11 @@ import {html, noChange} from 'lit';
 import {directive, DirectiveParameters, Part} from 'lit/directive.js';
 import {AsyncDirective} from 'lit/async-directive.js';
 import {unsafeHTML} from 'lit/directives/unsafe-html.js';
-import type {MarkdownRenderer, MarkdownRendererOptions} from '../context/markdown.js';
 
-let globalMarkdownRenderer: MarkdownRenderer | undefined;
+import type {MarkdownRenderer, MarkdownRendererOptions} from '../../../common/markdown.js';
+import {getMarkdownRenderer} from '../../markdown_renderer.js';
 
-/**
- * Sets the global markdown renderer for basic catalog text components.
- * Host applications or renderer packages can register a renderer (e.g. from `@a2ui/markdown-it`)
- * to automatically render markdown without explicit per-component context configuration.
- *
- * NOTE: The provided renderer is responsible for sanitizing its generated HTML output.
- */
-export function setMarkdownRenderer(renderer?: MarkdownRenderer): void {
-  globalMarkdownRenderer = renderer;
-}
-
-/**
- * Gets the currently registered global markdown renderer, if any.
- */
-export function getMarkdownRenderer(): MarkdownRenderer | undefined {
-  return globalMarkdownRenderer;
-}
+export {getMarkdownRenderer, setMarkdownRenderer} from '../../markdown_renderer.js';
 
 /** @internal For testing purposes only */
 export function resetMarkdownWarningLoggedForTesting(): void {
@@ -61,7 +45,7 @@ class MarkdownDirective extends AsyncDirective {
     _part: Part,
     [value, markdownRenderer, markdownOptions]: DirectiveParameters<this>,
   ) {
-    const effectiveRenderer = markdownRenderer ?? globalMarkdownRenderer;
+    const effectiveRenderer = markdownRenderer ?? getMarkdownRenderer();
     const jsonTagClassMap = JSON.stringify(markdownOptions?.tagClassMap);
     if (
       this.lastValue === value &&
@@ -82,7 +66,7 @@ class MarkdownDirective extends AsyncDirective {
     markdownRenderer?: MarkdownRenderer,
     markdownOptions?: MarkdownRendererOptions,
   ) {
-    const effectiveRenderer = markdownRenderer ?? globalMarkdownRenderer;
+    const effectiveRenderer = markdownRenderer ?? getMarkdownRenderer();
 
     if (effectiveRenderer) {
       // Discard stale results from previous in-flight asynchronous renders

@@ -27,19 +27,17 @@ export {
   A2UI_ELEMENT_CONNECTED_EVENT,
   dispatchA2uiElementConnected,
 } from './element_connected_event.js';
-export type {A2uiWebComponentElement} from './a2ui_web_component_element.js';
-export {registerUniversalElement} from './register_universal_element.js';
-export {isWebComponentImplementation} from './is_web_component_implementation.js';
-export {renderA2uiNode} from './render-a2ui-node.js';
-export {sanitizeMediaUrl} from '../common/sanitize_media_url.js';
+export {markdown} from './basic_catalog/directives/directives.js';
 export {
+  type A2uiWebComponentElement,
+  type AccessibilityTargets,
   bindHostAccessibility,
   createAccessibilityTargets,
-  type AccessibilityTargets,
-} from './host_accessibility.js';
-export {
   getMarkdownRenderer,
-  markdown,
+  isWebComponentImplementation,
+  registerUniversalElement,
   setMarkdownRenderer,
-} from './basic_catalog/directives/directives.js';
-export type {WebComponentImplementation} from './web_component_implementation.js';
+  type WebComponentImplementation,
+} from './host.js';
+export {renderA2uiNode} from './render-a2ui-node.js';
+export {sanitizeMediaUrl} from '../common/sanitize_media_url.js';
