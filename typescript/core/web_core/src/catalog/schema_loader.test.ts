@@ -2765,5 +2765,32 @@ describe('Catalog.fromJson & schema_loader', () => {
         assert.strictEqual(res.error.issues.length, 1);
       }
     });
+
+    it('enforces required keys absent from properties in function arguments and allOf fast paths (Feedback #12)', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          known: {type: 'string'},
+          nestedAllOf: {
+            allOf: [
+              {type: 'object', properties: {a: {type: 'string'}}},
+              {type: 'object', required: ['undeclaredReq']},
+            ],
+          },
+        },
+        required: ['id'],
+        additionalProperties: true,
+      });
+
+      // Missing top-level required key 'id' (not listed in properties) must fail
+      assert.strictEqual(schema.safeParse({known: 'hi'}).success, false);
+      // Missing fast-path allOf required key 'undeclaredReq' (not listed in properties) must fail
+      assert.strictEqual(schema.safeParse({id: '1', nestedAllOf: {a: 'ok'}}).success, false);
+      // Satisfying both required keys passes
+      assert.strictEqual(
+        schema.safeParse({id: '1', nestedAllOf: {a: 'ok', undeclaredReq: 123}}).success,
+        true,
+      );
+    });
   });
 });

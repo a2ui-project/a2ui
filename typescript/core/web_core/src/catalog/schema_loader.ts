@@ -903,6 +903,8 @@ function convertAllOfPropertyToZod(
         visitedPointers,
         defCache,
       );
+      const omittedRequired = Array.from(requiredSet).filter(key => !Object.hasOwn(shape, key));
+      obj = applyRequiredKeysConstraint(obj, omittedRequired);
       for (const s of subSchemas) {
         if (s.kind === 'json' && s.schema !== propSchema) {
           obj = applyConditionalSchemaConstraint(obj, s.schema, rootDoc, visitedPointers, defCache);
@@ -2119,6 +2121,8 @@ export function convertFunctionArgsJsonSchemaToZod(
     undefined,
     defCache,
   );
+  const omittedRequired = Array.from(requiredSet).filter(key => !Object.hasOwn(shape, key));
+  closed = applyRequiredKeysConstraint(closed, omittedRequired);
   closed = applyDependentRequiredConstraints(
     applyObjectKeyCountConstraints(closed, allSchemas),
     allSchemas,
