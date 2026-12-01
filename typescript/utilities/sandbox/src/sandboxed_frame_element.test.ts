@@ -357,6 +357,10 @@ describe('SandboxedFrameElement', () => {
     await waitFor(() => frame.style.height === '320px', 'app resize applied');
     expect(element.style.height).toBe('320px');
 
+    element.requestSize(undefined, 321);
+    await waitFor(() => frame.style.height === '321px', '1px app resize applied');
+    expect(element.style.height).toBe('321px');
+
     componentProps({content: '<p>hello</p>', height: 200});
     await element.updateComplete;
     expect(element.style.height).toBe('200px');

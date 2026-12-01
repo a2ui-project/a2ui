@@ -66,17 +66,21 @@ describe('FrameSizing', () => {
     expect(frame.style.height).toBe('300px');
   });
 
-  it('ignores changes below the threshold once a size is applied', () => {
+  it('ignores subpixel changes below the default 1px threshold and applies 1px or larger changes', () => {
     sizing.requestSize(400, 300);
     jasmine.clock().tick(100);
-    sizing.requestSize(403, 304);
+    sizing.requestSize(400.4, 300.9);
     jasmine.clock().tick(100);
     expect(frame.style.width).toBe('400px');
     expect(frame.style.height).toBe('300px');
-    sizing.requestSize(405, 305);
+    sizing.requestSize(401, 301);
     jasmine.clock().tick(100);
-    expect(frame.style.width).toBe('405px');
-    expect(frame.style.height).toBe('305px');
+    expect(frame.style.width).toBe('401px');
+    expect(frame.style.height).toBe('301px');
+    sizing.requestSize(403, 304);
+    jasmine.clock().tick(100);
+    expect(frame.style.width).toBe('403px');
+    expect(frame.style.height).toBe('304px');
   });
 
   it('coalesces requests within a window and applies the latest', () => {
@@ -107,17 +111,21 @@ describe('FrameSizing', () => {
       maxWidth: 100,
       minHeight: 20,
       maxHeight: 40,
-      threshold: 1,
+      threshold: 5,
       throttleMs: 10,
     });
     sizing.requestSize(500, 1);
     jasmine.clock().tick(10);
     expect(frame.style.width).toBe('100px');
     expect(frame.style.height).toBe('20px');
-    sizing.requestSize(99, 21);
+    sizing.requestSize(96, 24);
     jasmine.clock().tick(10);
-    expect(frame.style.width).toBe('99px');
-    expect(frame.style.height).toBe('21px');
+    expect(frame.style.width).toBe('100px');
+    expect(frame.style.height).toBe('20px');
+    sizing.requestSize(95, 25);
+    jasmine.clock().tick(10);
+    expect(frame.style.width).toBe('95px');
+    expect(frame.style.height).toBe('25px');
   });
 
   it('drops a pending request on dispose', () => {

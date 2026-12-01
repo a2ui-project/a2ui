@@ -72,7 +72,7 @@ export class FrameSizing {
     this.maxWidth = options.maxWidth ?? 3000;
     this.minHeight = options.minHeight ?? 100;
     this.maxHeight = options.maxHeight ?? 2000;
-    this.threshold = options.threshold ?? 5;
+    this.threshold = options.threshold ?? 1;
     this.throttleMs = options.throttleMs ?? 100;
   }
 
