@@ -2039,6 +2039,9 @@ function extractRequiredDisjunction(branches: unknown): string[][] | undefined {
  * and another leaves the same optional property as `.optional()`.
  */
 function mergeOverlappingArgProperty(existing: z.ZodTypeAny, next: z.ZodTypeAny): z.ZodTypeAny {
+  if (existing instanceof z.ZodDefault && next instanceof z.ZodDefault) {
+    return existing._def.innerType.and(next._def.innerType).default(next._def.defaultValue());
+  }
   if (existing instanceof z.ZodDefault && next instanceof z.ZodOptional) {
     return existing._def.innerType.and(next.unwrap()).default(existing._def.defaultValue());
   }

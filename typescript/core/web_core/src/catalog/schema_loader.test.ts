@@ -2830,5 +2830,29 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({legacy: true, strictFlag: true}).success, false);
       assert.strictEqual(schema.safeParse({legacy: false, strictFlag: false}).success, false);
     });
+
+    it('merges overlapping function argument properties when both allOf branches define default (Feedback #15)', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        allOf: [
+          {
+            type: 'object',
+            properties: {
+              mode: {type: 'string', default: 'fast'},
+            },
+          },
+          {
+            type: 'object',
+            properties: {
+              mode: {type: 'string', minLength: 2, default: 'safe'},
+            },
+          },
+        ],
+      });
+
+      assert.deepStrictEqual(schema.parse({}), {mode: 'safe'});
+      assert.deepStrictEqual(schema.parse({mode: 'turbo'}), {mode: 'turbo'});
+      assert.strictEqual(schema.safeParse({mode: 'x'}).success, false);
+    });
   });
 });
