@@ -358,7 +358,13 @@ function collectEvaluatedObjectKeys(
   val: Record<string, unknown>,
   instanceKeys: readonly string[],
   out: EvaluatedObjectKeysResult = {keys: new Set<string>(), evaluatesAll: false},
+  visitedNodes = new Set<EvaluatedKeysNode>(),
 ): EvaluatedObjectKeysResult {
+  if (visitedNodes.has(node)) {
+    return out;
+  }
+  visitedNodes.add(node);
+
   for (const key of node.staticKeys) {
     out.keys.add(key);
   }
@@ -376,27 +382,27 @@ function collectEvaluatedObjectKeys(
   }
 
   if (node.refTarget) {
-    collectEvaluatedObjectKeys(node.refTarget, val, instanceKeys, out);
+    collectEvaluatedObjectKeys(node.refTarget, val, instanceKeys, out, visitedNodes);
   }
 
   for (const subNode of node.allOf) {
-    collectEvaluatedObjectKeys(subNode, val, instanceKeys, out);
+    collectEvaluatedObjectKeys(subNode, val, instanceKeys, out, visitedNodes);
   }
 
   if (node.conditional) {
     if (node.conditional.ifZod.safeParse(val).success) {
-      collectEvaluatedObjectKeys(node.conditional.ifNode, val, instanceKeys, out);
+      collectEvaluatedObjectKeys(node.conditional.ifNode, val, instanceKeys, out, visitedNodes);
       if (node.conditional.thenNode) {
-        collectEvaluatedObjectKeys(node.conditional.thenNode, val, instanceKeys, out);
+        collectEvaluatedObjectKeys(node.conditional.thenNode, val, instanceKeys, out, visitedNodes);
       }
     } else if (node.conditional.elseNode) {
-      collectEvaluatedObjectKeys(node.conditional.elseNode, val, instanceKeys, out);
+      collectEvaluatedObjectKeys(node.conditional.elseNode, val, instanceKeys, out, visitedNodes);
     }
   }
 
   for (const branch of node.anyOf) {
     if (branch.zod.safeParse(val).success) {
-      collectEvaluatedObjectKeys(branch.node, val, instanceKeys, out);
+      collectEvaluatedObjectKeys(branch.node, val, instanceKeys, out, visitedNodes);
     }
   }
 
@@ -408,13 +414,13 @@ function collectEvaluatedObjectKeys(
       }
     }
     if (matchingBranches.length === 1) {
-      collectEvaluatedObjectKeys(matchingBranches[0], val, instanceKeys, out);
+      collectEvaluatedObjectKeys(matchingBranches[0], val, instanceKeys, out, visitedNodes);
     }
   }
 
   for (const dep of node.dependentSchemas) {
     if (Object.prototype.hasOwnProperty.call(val, dep.trigger) && dep.zod.safeParse(val).success) {
-      collectEvaluatedObjectKeys(dep.node, val, instanceKeys, out);
+      collectEvaluatedObjectKeys(dep.node, val, instanceKeys, out, visitedNodes);
     }
   }
 
