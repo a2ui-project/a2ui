@@ -310,9 +310,19 @@ async def _invoke_decision_model(
             f" got {type(raw_answers).__name__}."
         )
 
+    try:
+        items = list(raw_answers)
+    except (DecisionModelError, asyncio.CancelledError):
+        raise
+    except Exception as exc:
+        raise DecisionModelError(
+            f"Decision model failed while iterating answers: {exc}",
+            cause=exc,
+        ) from exc
+
     expected_ids = {q.id for q in batch.questions}
     by_id: dict[str, DecisionAnswer] = {}
-    for item in raw_answers:
+    for item in items:
         if not isinstance(item, DecisionAnswer):
             raise DecisionModelError(
                 "Decision model returned non-DecisionAnswer item:"

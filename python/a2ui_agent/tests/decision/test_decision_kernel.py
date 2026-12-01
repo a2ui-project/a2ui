@@ -484,7 +484,7 @@ def test_macro_dedup_and_transport_multiturn_and_qualified_shadowing() -> None:
                 }
             },
         },
-        protocol_version=ProtocolVersion.V1_0,
+        protocol_version="v1.0",
     )
     qualified_msgs = to_message_models([
         {
@@ -884,7 +884,7 @@ def test_round2_secret_redaction_semantic_types_catalog_and_transport() -> None:
     opt_slot = opt.get_slot("options")
     assert opt_slot is not None
     opt_slot.schema["items"]["_MUTATION_TEST"] = True
-    backing = graph.helpers()[basic.catalog_id].get_property_schema(
+    backing = graph._helpers[basic.catalog_id].get_property_schema(
         "ChoicePicker", "options"
     )
     assert "_MUTATION_TEST" not in backing["items"]
@@ -924,3 +924,232 @@ def test_round2_secret_redaction_semantic_types_catalog_and_transport() -> None:
         renderer_state=state,
     )
     assert len(lowered) == 2
+
+
+def test_trust_boundary_redaction_and_linear_regex_guards() -> None:
+    import time
+    from a2ui.inference_formats.experimental.decision import PointerSummary
+
+    # H1: Group labels respect semantic is_secret and exclude filters.
+    sem_ptrs = inspect_pointers(
+        {"groups": [{"contact": "bob@example.com", "items": [{"x": 1}]}]},
+        is_secret=lambda p: p.semantic_type == SemanticType.EMAIL,
+    )
+    sem_sec = next(p for p in sem_ptrs if p.path == "/groups/0/items")
+    assert sem_sec.label != "bob@example.com"
+    assert "groupLabel" not in sem_sec.hints
+
+    ex_ptrs = inspect_pointers(
+        {"groups": [{"title": "Jane Roe", "items": [{"x": 1}]}]},
+        exclude={"/groups/title"},
+    )
+    ex_sec = next(p for p in ex_ptrs if p.path == "/groups/0/items")
+    assert ex_sec.label != "Jane Roe"
+    assert "groupLabel" not in ex_sec.hints
+
+    # H2 & H3: Linear-time regexes on blank-line runs and long uppercase keys.
+    start = time.perf_counter()
+    inspect_pointers({"note": "a" + "\n" * 16000 + "a"})
+    assert time.perf_counter() - start < 0.5
+
+    start = time.perf_counter()
+    inspect_pointers({"A" * 2000: {f"k{i}": i for i in range(50)}})
+    assert time.perf_counter() - start < 0.5
+
+    # H4: DefaultSecretFilter key allowlist does not exempt secret descendants.
+    allow_ptrs = {
+        p.path: p
+        for p in inspect_pointers(
+            {"token": {"displayName": "Public", "apiKey": "sk_1", "password": "pw"}},
+            is_secret=DefaultSecretFilter(allowlist=("token",)),
+        )
+    }
+    assert "/token/displayName" in allow_ptrs
+    assert "/token/apiKey" not in allow_ptrs
+    assert "/token/password" not in allow_ptrs
+
+    # H5: Marking an array mutable keeps secret columns redacted.
+    arr_ptrs = {
+        p.path: p
+        for p in inspect_pointers(
+            {"users": [{"name": "Alice", "apiKey": "sk-1", "password": "pw"}]},
+            mutable_paths={"/users"},
+        )
+    }
+    assert arr_ptrs["/users"].element_keys == ("name",)
+
+    # M2 & M3: Dotted, colon-delimited, and numbered secret keys are redacted.
+    flat_ptrs = {
+        p.path
+        for p in inspect_pointers({
+            "title": "ok",
+            "auth.token": "t",
+            "user.password": "p",
+            "db:password": "p2",
+            "apiKey2": "sk-2",
+            "password2": "pw-2",
+        })
+    }
+    assert "/title" in flat_ptrs
+    for secret in (
+        "/auth.token",
+        "/user.password",
+        "/db:password",
+        "/apiKey2",
+        "/password2",
+    ):
+        assert secret not in flat_ptrs
+
+    # M7: PointerSummary uses coarse value_type without a diverging key table.
+    p_num = PointerSummary(
+        path="/count", value_type="number", cardinality=1, label="Count"
+    )
+    assert p_num.semantic_type is SemanticType.NUMBER
+    p_img = PointerSummary(path="/imageCount", value_type="number", cardinality=1)
+    assert p_img.semantic_type is SemanticType.NUMBER
+
+    # M8: Media file extensions take precedence over framing key hints.
+    assert (
+        classify_scalar("https://example.com/intro.mp4", key="heroVideo")[0]
+        is SemanticType.VIDEO_URL
+    )
+    assert (
+        classify_scalar("https://example.com/theme.mp3", key="coverAudio")[0]
+        is SemanticType.AUDIO_URL
+    )
+
+
+def test_runtime_models_catalog_and_transport_edge_cases() -> None:
+    import math
+    from a2ui.builder.v1_0 import Card, Column, DynamicString, Text
+    from a2ui.core import Catalog
+    from a2ui.inference_formats.experimental.decision import (
+        SlotKind,
+        ask,
+        coerce_decision_payload,
+        yes_no,
+    )
+
+    # H6: MockDecisionModel preserves lone yes/no boolean mappings.
+    q_bool = DecisionQuestion(id="b", kind=QuestionKind.BOOLEAN, prompt="Ok?")
+    ans1 = asyncio.run(
+        MockDecisionModel(scripted_answers={"b": {"yes": 0.3}})(
+            DecisionBatch(questions=(q_bool,))
+        )
+    )[0]
+    assert ans1.yes == pytest.approx(0.3)
+    ans2 = asyncio.run(
+        MockDecisionModel(scripted_answers={"b": {"yes": 0.0}})(
+            DecisionBatch(questions=(q_bool,))
+        )
+    )[0]
+    assert ans2.yes == pytest.approx(0.0)
+
+    # M14: Lone "no" boolean path, duplicate batch IDs, pair_count, coerce_decision_payload.
+    lone_no = answer_from_distribution(q_bool, DecisionDistribution({"no": 0.3}))
+    assert lone_no.yes == pytest.approx(0.7)
+    with pytest.raises(A2uiValidationError):
+        DecisionBatch(questions=(q_bool, q_bool))
+    assert DecisionBatch(questions=(q_bool,)).pair_count() == 2
+    assert coerce_decision_payload('{"a": 1}') == {"a": 1}
+
+    # H7: normalized_entropy handles extreme weights without math domain error.
+    for dist in (
+        {"a": 1e-200, "b": 1e200},
+        {"a": 1e308, "b": 1e308},
+        {"a": float("inf"), "b": 0.5},
+        {"a": -0.5, "b": 0.5},
+    ):
+        e = DecisionDistribution(dist).normalized_entropy()
+        assert 0.0 <= e <= 1.0 and math.isfinite(e)
+
+    # H9 & M1: pick() rejects negative probabilities; DecisionDistribution rejects bools.
+    neg_ans = DecisionAnswer("q", DecisionDistribution({"a": 0.4, "b": -0.8}))
+    assert neg_ans.pick(min_margin=0.9) is None
+    assert neg_ans.pick() is None
+    with pytest.raises(A2uiValidationError):
+        DecisionDistribution({"yes": True, "no": False})
+
+    # M9 & M11: ask() rejects non-Mapping shared_context; generator errors are wrapped.
+    with pytest.raises(A2uiValidationError, match="shared_context"):
+        asyncio.run(ask(MockDecisionModel(), "state", shared_context=yes_no("Bad?"), q=yes_no("Q?")))  # type: ignore[arg-type]
+
+    def failing_iter() -> Any:
+        yield DecisionAnswer("b", DecisionDistribution({"yes": 0.8, "no": 0.2}))
+        raise RuntimeError("mid-stream failure")
+
+    async def gen_model(_b: DecisionBatch) -> Any:
+        return failing_iter()
+
+    with pytest.raises(DecisionModelError, match="mid-stream failure"):
+        asyncio.run(
+            invoke_decision_model(gen_model, DecisionBatch(questions=(q_bool,)))
+        )
+
+    # M6 & M14: CatalogDecisionGraph delegates action slot detection to _shared.is_action_slot.
+    cat = Catalog.from_json(
+        {
+            "catalogId": "urn:test:events",
+            "components": {
+                "ScheduleCard": {
+                    "type": "object",
+                    "properties": {
+                        "item": {
+                            "oneOf": [
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "event": {"type": "string"},
+                                        "date": {"type": "string"},
+                                    },
+                                    "required": ["event", "date"],
+                                },
+                                {"type": "string"},
+                            ]
+                        },
+                        "onTrigger": {
+                            "type": "object",
+                            "properties": {"event": {"type": "object"}},
+                            "required": ["event"],
+                        },
+                    },
+                }
+            },
+        },
+        protocol_version="v1.0",
+    )
+    graph = CatalogDecisionGraph([cat])
+    assert ("urn:test:events", "ScheduleCard") in graph.components_by_key()
+    comp = graph.get_component("ScheduleCard")
+    assert comp is not None
+    assert comp.get_slot("item") is not None
+    assert comp.get_slot("item").kind is not SlotKind.ACTION  # type: ignore[union-attr]
+    assert comp.get_slot("onTrigger") is not None
+    assert comp.get_slot("onTrigger").kind is SlotKind.ACTION  # type: ignore[union-attr]
+
+    # H8: Stateless lower_for_transport maps macro_catalog_id in surface_catalogs.
+    basic = BasicCatalog("v1.0")
+
+    @macro()
+    def MiniTile2(title: DynamicString) -> Card:
+        """Displays a mini tile."""
+        return Card(child=Column(children=[Text(text=title)]))
+
+    msgs = to_message_models([{
+        "version": "1.0",
+        "updateComponents": {
+            "surfaceId": "s1",
+            "components": [{"id": "root", "component": "MiniTile2", "title": "Hello"}],
+        },
+    }])
+    lowered = lower_for_transport(
+        msgs,
+        transport_catalogs=[basic],
+        macros=[MiniTile2],
+        macro_catalog_id="urn:test:macros",
+        surface_catalogs={"s1": "urn:test:macros"},
+    )
+    dumped = [m.model_dump(by_alias=True, exclude_none=True) for m in lowered]
+    comp_types = [c["component"] for c in dumped[0]["updateComponents"]["components"]]
+    assert "Card" in comp_types
+    assert "MiniTile2" not in comp_types
