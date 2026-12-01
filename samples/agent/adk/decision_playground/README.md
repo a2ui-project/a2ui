@@ -48,18 +48,18 @@ Use the header `Mode` and `Backend` pills, the quick-action buttons below the in
 
 ## Commands
 
-| Command | Effect |
-| :--- | :--- |
-| `/mode cascade` \| `binder` \| `gated` \| `prose` \| `rpc` \| `express` \| `direct` | Switches the active render mode. |
-| `/backend mock` \| `gemini` \| `jev` \| `step0` | Switches the active decision backend at runtime (rolls back on configuration error). |
-| `/budget <ms>` \| `off` | Sets or clears the `DecisionCascadeRouter` latency budget in milliseconds. |
-| `/tool host` \| `resort` \| `transfer` \| `settings` \| `order` \| `runbook` \| `incident` | Runs a deterministic sample tool through `ToolPointerBinder` (0 LLM calls). |
-| `/gated incident_degraded` \| `incident_healthy` \| `order_delayed` \| `order_delivered` | Evaluates optional regions and variants on a gated v1.0 template. |
-| `/prose order` \| `host` \| `resort` \| `unstructured` | Upgrades plain prose into a companion A2UI v1.0 card or abstains. |
-| `/form bug` \| `feedback` \| `refund` | Renders an interactive form wired to a `callAgentFunction` decision predicate. |
-| `/compare` | Runs the next prompt through `cascade`, `express`, and `direct` side by side. |
-| `/trace` | Prints the most recent inspector trace JSON as a card. |
-| `/help` | Shows active settings and available commands. |
+| Command                                                                                    | Effect                                                                               |
+| :----------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------- |
+| `/mode cascade` \| `binder` \| `gated` \| `prose` \| `rpc` \| `express` \| `direct`        | Switches the active render mode.                                                     |
+| `/backend mock` \| `gemini` \| `jev` \| `step0`                                            | Switches the active decision backend at runtime (rolls back on configuration error). |
+| `/budget <ms>` \| `off`                                                                    | Sets or clears the `DecisionCascadeRouter` latency budget in milliseconds.           |
+| `/tool host` \| `resort` \| `transfer` \| `settings` \| `order` \| `runbook` \| `incident` | Runs a deterministic sample tool through `ToolPointerBinder` (0 LLM calls).          |
+| `/gated incident_degraded` \| `incident_healthy` \| `order_delayed` \| `order_delivered`   | Evaluates optional regions and variants on a gated v1.0 template.                    |
+| `/prose order` \| `host` \| `resort` \| `unstructured`                                     | Upgrades plain prose into a companion A2UI v1.0 card or abstains.                    |
+| `/form bug` \| `feedback` \| `refund`                                                      | Renders an interactive form wired to a `callAgentFunction` decision predicate.       |
+| `/compare`                                                                                 | Runs the next prompt through `cascade`, `express`, and `direct` side by side.        |
+| `/trace`                                                                                   | Prints the most recent inspector trace JSON as a card.                               |
+| `/help`                                                                                    | Shows active settings and available commands.                                        |
 
 ## Disclaimer
 
