@@ -55,7 +55,7 @@ from a2ui.core import A2uiError, CatalogApi
 from a2ui.core.schema import AgentToRendererMessage
 from a2ui.inference_formats import to_message_dicts
 from a2ui.processor import A2uiRequestProcessor
-from a2ui.utils import RendererState, validate_payload
+from a2ui.utils import RendererState, commit_or_validate_messages
 
 from .processor_store import A2uiProcessorStore
 from .send_a2ui_to_client_toolset import A2uiProcessorProvider, _warn_if_shared_state
@@ -252,12 +252,11 @@ def _validate_and_commit_messages(
     if processor is None:
         return True
     try:
-        if processor.state is not None:
-            with processor.state.transaction():
-                touched = processor.state.apply(messages)
-                processor.state.check_topology(touched)
-        else:
-            validate_payload(processor.active_catalogs, messages)
+        commit_or_validate_messages(
+            messages,
+            catalogs=processor.active_catalogs,
+            renderer_state=processor.state,
+        )
     except (A2uiError, ValueError, TypeError) as exc:
         log.warning(
             "Rejected invalid A2UI payload for %s: %s", label, type(exc).__name__
