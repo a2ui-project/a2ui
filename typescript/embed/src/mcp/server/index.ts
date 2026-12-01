@@ -16,6 +16,12 @@
 
 export {type A2uiValidationError, type A2uiValidationResult} from './a2ui_validator.js';
 export {
+  compileExpressToMessages,
+  unwrapExpressSource,
+  type CompiledExpressResult,
+  type CompileExpressInput,
+} from './compile_express.js';
+export {
   createA2uiApp,
   type A2uiActionConfig,
   type A2uiActionContext,
@@ -29,4 +35,13 @@ export {
   type A2uiToolHandler,
   type A2uiToolOutput,
 } from './create_a2ui_app.js';
+export {loadCatalogsFromSchemaFile} from './load_catalogs.js';
+export {
+  DEFAULT_GUIDE_TOOL_NAME,
+  DEFAULT_RENDER_TOOL_NAME,
+  DEFAULT_SUBMIT_ACTION_NAME,
+  type ExpressRenderSummaryInfo,
+  type ExpressToolsHandle,
+  type RegisterExpressToolsOptions,
+} from './register_express_tools.js';
 export {DEFAULT_MAX_USER_MESSAGE_BYTES} from './sanitize_user_message.js';
