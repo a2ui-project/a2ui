@@ -25,6 +25,7 @@ from a2ui.core import CatalogApi
 from a2ui.core.common import to_protocol_version
 
 from ._catalogs import check_mixed_catalogs, surface_catalog_id
+from ._experimental import experimental
 from ._schema_helper import CatalogSchemaHelper
 
 PropertyKind: TypeAlias = Literal[
@@ -328,8 +329,13 @@ def _extract_string_tuple(comp_schema: Mapping[str, Any], key: str) -> tuple[str
     return ()
 
 
+@experimental
 class CatalogSchemaInspector:
-    """Read-only typed inspector over a single A2UI `CatalogApi` schema."""
+    """Read-only typed inspector over a single A2UI `CatalogApi` schema.
+
+    Experimental interim wrapper over JSON Schema. Will be superseded by
+    canonical `CatalogModel` / `ComponentDefinition` in `a2ui-core`.
+    """
 
     def __init__(self, catalog: CatalogApi) -> None:
         self._catalog = catalog

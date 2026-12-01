@@ -1,11 +1,11 @@
 ## Unreleased
 
-- Added `CatalogSchemaInspector`, `PropertyInfo`, `PropertyKind`, and
-  `resolve_default_catalog_id` to `a2ui.utils` for typed, read-only catalog
-  schema inspection without importing internal format helpers.
-- Added `allowed_parents` and `allowed_children` keyword arguments to `@macro`,
-  plus `MacroParameterSpec`, `MacroSpec`, `get_macro_spec`,
-  `build_inference_catalogs`, and `lower_messages` to `a2ui.transformers.macros`.
+- Added `commit_or_validate_messages` and `seed_surface_catalogs` to
+  `a2ui.utils` for atomic `RendererState` commits and stateless payload
+  validation, plus `@experimental` `CatalogSchemaInspector`, `PropertyInfo`,
+  `PropertyKind`, and `resolve_default_catalog_id`.
+- Added `allowed_parents` and `allowed_children` keyword arguments to `@macro`
+  and `on_collision="raise" | "shadow"` to `MacroExpander`.
 - `resolve_catalogs` reads the capabilities of v0.9 and v0.9.1 catalogs from
   the `v0.9.1` entry, falling back to `v0.9` when `v0.9.1` is absent or
   activates no catalog. When a renderer sends both entries, both are validated,

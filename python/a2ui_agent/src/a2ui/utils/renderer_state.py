@@ -23,7 +23,7 @@ import dataclasses
 import logging
 import re
 import sys
-from typing import Any, ClassVar, TypeAlias, cast
+from typing import Any, ClassVar, TypeAlias, TypeVar, cast
 
 from pydantic import BaseModel
 
@@ -1681,3 +1681,97 @@ def _component_types(messages: list[dict[str, Any]]) -> set[str]:
                         name for name in component_type if isinstance(name, str)
                     )
     return component_types
+
+
+_MessageT = TypeVar("_MessageT")
+
+
+def _record_message_surface_catalog(
+    dumped: Mapping[str, Any],
+    default_cid: str | None,
+    known: dict[str, str | None],
+) -> None:
+    """Records a message's `surfaceId -> catalogId` mapping into `known`."""
+    create_op = dumped.get("createSurface")
+    if isinstance(create_op, Mapping):
+        sid = create_op.get("surfaceId")
+        if isinstance(sid, str):
+            cid = create_op.get("catalogId")
+            known[sid] = str(cid) if isinstance(cid, str) else None
+        return
+    delete_op = dumped.get("deleteSurface")
+    if isinstance(delete_op, Mapping):
+        sid = delete_op.get("surfaceId")
+        if isinstance(sid, str):
+            known.pop(sid, None)
+        return
+    update_op = dumped.get("updateComponents")
+    if not isinstance(update_op, Mapping) or default_cid is None:
+        return
+    sid = update_op.get("surfaceId")
+    if isinstance(sid, str) and sid not in known:
+        known[sid] = default_cid
+
+
+def seed_surface_catalogs(
+    messages: Sequence[Any],
+    *,
+    catalogs: Sequence[CatalogApi] = (),
+    renderer_state: RendererState | None = None,
+    surface_catalogs: Mapping[str, str | None] | None = None,
+) -> dict[str, str | None]:
+    """Builds a per-call `surfaceId -> catalogId` map from state, hints, and messages."""
+    known: dict[str, str | None] = {}
+    if renderer_state is not None:
+        for sid in renderer_state.surface_ids:
+            surf = renderer_state.get_surface(sid)
+            known[sid] = (
+                surf.default_catalog.catalog_id
+                if surf is not None and surf.default_catalog is not None
+                else None
+            )
+    if surface_catalogs:
+        known.update(surface_catalogs)
+    default_cid = catalogs[0].catalog_id if len(catalogs) == 1 else None
+    for msg in messages:
+        if isinstance(msg, BaseModel):
+            dumped: Mapping[str, Any] = msg.model_dump(by_alias=True, exclude_none=True)
+        elif isinstance(msg, Mapping):
+            dumped = msg
+        else:
+            continue
+        _record_message_surface_catalog(dumped, default_cid, known)
+    return known
+
+
+def commit_or_validate_messages(
+    messages: Sequence[_MessageT],
+    *,
+    catalogs: Sequence[CatalogApi],
+    renderer_state: RendererState | None = None,
+    surface_catalog_ids: Mapping[str, str | None] | None = None,
+) -> list[_MessageT]:
+    """Commits `messages` atomically to `renderer_state`, or runs `validate_payload`.
+
+    When `renderer_state` is provided, applies and topology-checks `messages`
+    inside `renderer_state.transaction()`, rolling back on any validation or
+    topology error. When `renderer_state` is None, runs stateless
+    `validate_payload` using `catalogs` and any non-null `surface_catalog_ids`.
+    """
+    out = list(messages)
+    if renderer_state is not None:
+        with renderer_state.transaction():
+            touched = renderer_state.apply(cast(_MessagePayload, out))
+            renderer_state.check_topology(touched)
+    else:
+        non_null_surfaces = (
+            {sid: cid for sid, cid in surface_catalog_ids.items() if cid is not None}
+            if surface_catalog_ids
+            else None
+        )
+        validate_payload(
+            catalogs,
+            cast(_MessagePayload, out),
+            surface_catalog_ids=non_null_surfaces or None,
+        )
+    return out

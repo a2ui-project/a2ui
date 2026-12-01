@@ -180,6 +180,7 @@ class MacroExpander:
         base_catalogs: Sequence[CatalogApi] | None = None,
         protocol_version: str | ProtocolVersion | None = None,
         on_error: Literal["passthrough", "raise"] = "passthrough",
+        on_collision: Literal["raise", "shadow"] = "raise",
     ):
         """Initializes the macro expander.
 
@@ -215,7 +216,13 @@ class MacroExpander:
                 f"Invalid on_error policy {on_error!r}; expected 'passthrough' or"
                 " 'raise'."
             )
+        if on_collision not in ("raise", "shadow"):
+            raise ValueError(
+                f"Invalid on_collision policy {on_collision!r}; expected 'raise' or"
+                " 'shadow'."
+            )
         self.on_error: Literal["passthrough", "raise"] = on_error
+        self.on_collision: Literal["raise", "shadow"] = on_collision
         self.macros: list[_MacroMetadata] = []
         if macros:
             for m in macros:
@@ -273,6 +280,24 @@ class MacroExpander:
     def macro_catalog_id(self) -> str:
         """Returns the catalog ID used for standalone sidecar macro schemas."""
         return self.catalog_id or _DEFAULT_MACRO_CATALOG_ID
+
+    def _shadowed_macro_names(self) -> set[str]:
+        """Returns macro names shadowed by base components under `on_collision='shadow'`."""
+        if self.on_collision != "shadow":
+            return set()
+        if self.catalog_id is not None:
+            return set(self._catalog_base_components.get(self.catalog_id, set()))
+        shadowed: set[str] = set()
+        for comps in self._catalog_base_components.values():
+            shadowed.update(comps)
+        return shadowed
+
+    def _active_macros(self) -> list[_MacroMetadata]:
+        """Returns macros that are not shadowed under `on_collision='shadow'`."""
+        shadowed = self._shadowed_macro_names()
+        if not shadowed:
+            return list(self.macros)
+        return [m for m in self.macros if m.name not in shadowed]
 
     def _register_base_components(self, catalog: CatalogApi) -> None:
         """Records a transport catalog's primitive component names without mutating protocol version state."""
@@ -343,7 +368,7 @@ class MacroExpander:
                     out.append(pruner.transform(c))
                 else:
                     out.append(c)
-            if not has_matching_catalog_id and self.macros:
+            if not has_matching_catalog_id and self._active_macros():
                 out.append(self.to_catalog())
             return out
 
@@ -431,6 +456,8 @@ class MacroExpander:
 
         for name, comp_schema in macro_components.items():
             if name in comps_map:
+                if self.on_collision == "shadow":
+                    continue
                 raise A2uiCatalogError(
                     f"Macro component '{name}' collides with an existing component in"
                     " the base catalog."
@@ -483,8 +510,9 @@ class MacroExpander:
             version = to_version_number(ProtocolVersion.V0_9_1)
 
         is_v1_0 = _normalize_version_family(version) == "1.0"
+        active_macro_list = self._active_macros()
         if is_v1_0:
-            for m in self.macros:
+            for m in active_macro_list:
                 _validate_v1_0_macro_name(m.name)
 
         catalog_id = self.macro_catalog_id
@@ -494,10 +522,10 @@ class MacroExpander:
                 include_component_const=is_v1_0,
                 use_v1_0=is_v1_0,
             )
-            for m in self.macros
+            for m in active_macro_list
         }
         any_comp_refs = [
-            {"$ref": f"#/{CATALOG_COMPONENTS_KEY}/{m.name}"} for m in self.macros
+            {"$ref": f"#/{CATALOG_COMPONENTS_KEY}/{m.name}"} for m in active_macro_list
         ]
         if is_v1_0:
             any_comp_def: dict[str, Any] = (
@@ -849,6 +877,8 @@ class MacroExpander:
                 continue
 
             meta = self.processor.get_macro(c_name)
+            if meta is not None and c_name in self._shadowed_macro_names():
+                meta = None
             effective_catalog_id: str | None = None
             raw_cid = get_envelope_value(
                 comp,
