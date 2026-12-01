@@ -2873,5 +2873,39 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({value: 'abc'}).success, true);
       assert.strictEqual(schema.safeParse({value: 'ab'}).success, false);
     });
+
+    it('enforces local additionalProperties on root and allOf branches in function arguments', () => {
+      const branchSchemaValued = convertFunctionArgsJsonSchemaToZod({
+        allOf: [
+          {
+            type: 'object',
+            properties: {a: {type: 'string'}},
+            additionalProperties: {type: 'number'},
+          },
+          {
+            type: 'object',
+            properties: {b: {type: 'number'}},
+          },
+        ],
+      });
+
+      assert.strictEqual(branchSchemaValued.safeParse({a: 'ok', b: 1, c: 2}).success, true);
+      assert.strictEqual(branchSchemaValued.safeParse({a: 'ok', b: 1, c: 'bad'}).success, false);
+
+      const rootClosedWithAllOf = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {a: {type: 'string'}},
+        additionalProperties: false,
+        allOf: [
+          {
+            type: 'object',
+            properties: {b: {type: 'string'}},
+          },
+        ],
+      });
+
+      assert.strictEqual(rootClosedWithAllOf.safeParse({a: 'ok'}).success, true);
+      assert.strictEqual(rootClosedWithAllOf.safeParse({a: 'ok', b: 'sibling'}).success, false);
+    });
   });
 });

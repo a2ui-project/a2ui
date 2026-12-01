@@ -1039,16 +1039,6 @@ function convertObjectSchemaToZod(
   ]);
 }
 
-const STRING_APPLICATOR_KEYWORDS = ['minLength', 'maxLength', 'pattern', 'format'] as const;
-const NUMBER_APPLICATOR_KEYWORDS = [
-  'minimum',
-  'maximum',
-  'exclusiveMinimum',
-  'exclusiveMaximum',
-  'multipleOf',
-] as const;
-const ARRAY_APPLICATOR_KEYWORDS = ['items', 'minItems', 'maxItems', 'uniqueItems'] as const;
-
 function convertArraySchemaToZod(
   propSchema: Record<string, unknown>,
   rootDoc?: Record<string, unknown>,
@@ -2117,7 +2107,11 @@ export function convertFunctionArgsJsonSchemaToZod(
     (collected.hasUnresolvable || allSchemas.some(s => isExplicitlyOpen(s)));
 
   const obj = z.object(shape);
-  const closePieces: Record<string, unknown>[] = [rawSchema];
+  const rootClosePiece =
+    allSchemas.length > 1 && isPlainObject(rawSchema.additionalProperties)
+      ? {...rawSchema, additionalProperties: undefined}
+      : rawSchema;
+  const closePieces: Record<string, unknown>[] = [rootClosePiece];
   if (!hasRootAdditionalPropsFalse) {
     for (const s of allSchemas) {
       if (s !== rawSchema && isPlainObject(s.patternProperties)) {
@@ -2140,7 +2134,10 @@ export function convertFunctionArgsJsonSchemaToZod(
     allSchemas,
   );
   for (const s of allSchemas) {
-    if (s !== rawSchema && s.additionalProperties === false) {
+    if (
+      (s !== rawSchema || allSchemas.length > 1) &&
+      (s.additionalProperties === false || isPlainObject(s.additionalProperties))
+    ) {
       closed = applyLocalObjectConstraints(closed, s, rootDoc, undefined, defCache);
     }
     if (s.not && typeof s.not === 'object') {
