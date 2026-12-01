@@ -68,6 +68,7 @@ describe('@a2ui/web_core/universal/host', () => {
     const stdout = execFileSync(process.execPath, ['--input-type=module', '-e', probe], {
       cwd: PACKAGE_ROOT,
       encoding: 'utf8',
+      stdio: ['pipe', 'pipe', 'inherit'],
       timeout: 30_000,
     });
 

@@ -131,6 +131,7 @@ function probeEntryInFreshNode(
       A2UI_TEST_EXPORT: expectedExport ?? '',
     },
     encoding: 'utf8',
+    stdio: ['pipe', 'pipe', 'inherit'],
     timeout: 30_000,
   });
 

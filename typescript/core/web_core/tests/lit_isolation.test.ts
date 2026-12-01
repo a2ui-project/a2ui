@@ -94,6 +94,7 @@ function probeSubpathInFreshNode(subpath: string): LitProbeResult {
     cwd: PACKAGE_ROOT,
     env: {...process.env, A2UI_EXPORT_SPECIFIER: specifier},
     encoding: 'utf8',
+    stdio: ['pipe', 'pipe', 'inherit'],
     timeout: 30_000,
   });
 
