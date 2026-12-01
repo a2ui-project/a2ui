@@ -163,6 +163,7 @@ def lower_for_transport(
         transport_catalogs, macros, macro_catalog_id=macro_catalog_id
     )
     lowered: list[AgentToRendererMessage] = list(messages)
+    sidecar_cid: str | None = None
     if active:
         scoped = MacroExpander(
             active,
@@ -170,6 +171,7 @@ def lower_for_transport(
             base_catalogs=transport_catalogs,
             on_error="raise",
         )
+        sidecar_cid = scoped.macro_catalog_id
         lowered = list(
             scoped.transform_to_transport(lowered, surface_catalogs=known_surfaces)
         )
@@ -178,9 +180,23 @@ def lower_for_transport(
             touched = renderer_state.apply(lowered)
             renderer_state.check_topology(touched)
     else:
-        non_null_surfaces = {
-            sid: cid for sid, cid in known_surfaces.items() if cid is not None
-        }
+        transport_ids = {c.catalog_id for c in transport_catalogs}
+        fallback_cid = (
+            transport_catalogs[0].catalog_id if len(transport_catalogs) == 1 else None
+        )
+        non_null_surfaces: dict[str, str] = {}
+        for sid, cid in known_surfaces.items():
+            if cid is None:
+                continue
+            if (
+                sidecar_cid is not None
+                and cid == sidecar_cid
+                and cid not in transport_ids
+            ):
+                if fallback_cid is not None:
+                    non_null_surfaces[sid] = fallback_cid
+            else:
+                non_null_surfaces[sid] = cid
         validate_payload(
             transport_catalogs,
             lowered,

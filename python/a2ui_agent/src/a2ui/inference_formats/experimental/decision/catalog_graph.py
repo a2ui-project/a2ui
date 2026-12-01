@@ -26,6 +26,7 @@ from a2ui.inference_formats._shared import (
     CatalogSchemaHelper,
     build_catalog_helpers,
     check_mixed_catalogs,
+    is_action_slot,
     surface_catalog_id,
 )
 from a2ui.utils._experimental import experimental
@@ -95,11 +96,7 @@ def _is_action_schema(prop_schema: Mapping[str, Any], refs: Sequence[str]) -> bo
     """Returns whether a property schema represents an A2UI `Action`."""
     if _ref_matches(refs, ("Action",)):
         return True
-    for sub in _combinator_objects(prop_schema):
-        props = sub.get("properties")
-        if isinstance(props, Mapping) and ("event" in props or "functionCall" in props):
-            return True
-    return False
+    return is_action_slot(dict(prop_schema))
 
 
 def _find_label_key(
@@ -478,7 +475,3 @@ class CatalogDecisionGraph:
     def catalogs(self) -> tuple[CatalogApi, ...]:
         """The validated catalogs backing this decision graph."""
         return tuple(self._catalogs)
-
-    def helpers(self) -> Mapping[str, CatalogSchemaHelper]:
-        """Returns the mapping of catalog IDs to their `CatalogSchemaHelper`."""
-        return dict(self._helpers)
