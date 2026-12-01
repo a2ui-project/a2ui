@@ -25,6 +25,7 @@ from a2ui.utils._experimental import SUPPRESS_ENV_VAR, experimental
 
 @experimental
 class _WithInit:
+
     def __init__(self, value: int) -> None:
         self.value = value
 
