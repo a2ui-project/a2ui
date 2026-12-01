@@ -28,6 +28,12 @@
   bindings
   ([#3400](https://github.com/a2ui-project/a2ui/issues/3400),
   [#4184](https://github.com/a2ui-project/a2ui/pull/4184)).
+- `SkillGenerator` names a catalog skill after the last segment of the catalog
+  id even when that segment starts with `v`, such as `vegachart`, and skips
+  only a version segment such as `v1` or `v0_9`. The vegachart catalog's skill
+  was named `a2ui-catalogs` and is now `a2ui-vegachart`
+  ([#4217](https://github.com/a2ui-project/a2ui/pull/4217)).
+- Package dependency updated to require `a2ui-core>=0.8.0,<0.9.0`.
 - Add `allowed_parents` and `allowed_children` parameters to the `@macro`
   decorator (`a2ui.transformers.macros`), emitting `allowedParents` and
   `allowedChildren` metadata on generated macro component schemas
@@ -38,7 +44,8 @@
   `DecisionBatch`, `Calibration`, `answer_from_distribution`,
   `invoke_decision_model`, `ask`, `yes_no`, `choice`, `score`, `QuestionSpec`,
   `DecisionAnswers`, `DecisionAnswer.pick`, `CatalogDecisionGraph`,
-  `inspect_pointers`, `ExpressSurfaceSpec`, and `lower_for_transport`
+  `inspect_pointers`, `PointerTypeClassifier`, `BasicEnglishTypeClassifier`,
+  `DefaultSecretFilter`, `ExpressSurfaceSpec`, and `lower_for_transport`
   ([#4320](https://github.com/a2ui-project/a2ui/pull/4320)).
 - Add `DecisionCascadeRouter`, `CascadeConfig`, `CascadeTier`, `RouteDecision`,
   `SurfaceTemplateSpec`, and `CascadeBatchFormatter` in
