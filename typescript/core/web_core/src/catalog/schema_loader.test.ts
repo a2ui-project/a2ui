@@ -2633,5 +2633,60 @@ describe('Catalog.fromJson & schema_loader', () => {
         false,
       );
     });
+
+    it('handles cyclic $defs with unevaluatedProperties: false without infinite recursion (Feedback #3)', () => {
+      const doc = {
+        $defs: {
+          TreeNode: {
+            type: 'object',
+            unevaluatedProperties: false,
+            allOf: [
+              {
+                properties: {
+                  name: {type: 'string'},
+                  parent: {$ref: '#/$defs/TreeNode'},
+                },
+                required: ['name'],
+              },
+            ],
+          },
+        },
+      };
+
+      const schema = convertFunctionArgsJsonSchemaToZod(
+        {
+          type: 'object',
+          properties: {
+            tree: {$ref: '#/$defs/TreeNode'},
+          },
+          required: ['tree'],
+        },
+        doc,
+      );
+
+      assert.strictEqual(
+        schema.safeParse({tree: {name: 'child', parent: {name: 'root'}}}).success,
+        true,
+      );
+      assert.strictEqual(
+        schema.safeParse({tree: {name: 'child', undeclared: true}}).success,
+        false,
+      );
+    });
+
+    it('enforces typeless schema-valued additionalProperties on objects while vacuously passing non-objects (Feedback #4)', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          typedMap: {
+            additionalProperties: {type: 'number'},
+          },
+        },
+      });
+
+      assert.strictEqual(schema.safeParse({typedMap: {a: 1, b: 2}}).success, true);
+      assert.strictEqual(schema.safeParse({typedMap: {a: 1, b: 'nope'}}).success, false);
+      assert.strictEqual(schema.safeParse({typedMap: 'not-an-object'}).success, true);
+    });
   });
 });

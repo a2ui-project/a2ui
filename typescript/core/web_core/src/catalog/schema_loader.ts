@@ -1109,57 +1109,64 @@ function convertTypelessSchemaToZod(
   visitedPointers = new Set<string>(),
   defCache = new Map<string, z.ZodTypeAny>(),
 ): z.ZodTypeAny {
-  const hasObjectKeywords = OBJECT_APPLICATOR_KEYWORDS.some(k => propSchema[k] !== undefined);
-  const hasStringKeywords = STRING_APPLICATOR_KEYWORDS.some(k => propSchema[k] !== undefined);
-  const hasNumberKeywords = NUMBER_APPLICATOR_KEYWORDS.some(k => propSchema[k] !== undefined);
-  const hasArrayKeywords = ARRAY_APPLICATOR_KEYWORDS.some(k => propSchema[k] !== undefined);
+  const hasObjectKeywords =
+    isPlainObject(propSchema.properties) ||
+    isPlainObject(propSchema.patternProperties) ||
+    typeof propSchema.additionalProperties === 'boolean' ||
+    isPlainObject(propSchema.additionalProperties) ||
+    Array.isArray(propSchema.required) ||
+    typeof propSchema.minProperties === 'number' ||
+    typeof propSchema.maxProperties === 'number' ||
+    isPlainObject(propSchema.dependentRequired) ||
+    isPlainObject(propSchema.dependentSchemas) ||
+    isPlainObject(propSchema.propertyNames) ||
+    typeof propSchema.propertyNames === 'boolean';
+
+  const hasStringKeywords =
+    typeof propSchema.minLength === 'number' ||
+    typeof propSchema.maxLength === 'number' ||
+    typeof propSchema.pattern === 'string' ||
+    typeof propSchema.format === 'string';
+
+  const hasNumberKeywords =
+    typeof propSchema.minimum === 'number' ||
+    typeof propSchema.maximum === 'number' ||
+    typeof propSchema.exclusiveMinimum === 'number' ||
+    typeof propSchema.exclusiveMaximum === 'number' ||
+    typeof propSchema.multipleOf === 'number';
+
+  const hasArrayKeywords =
+    propSchema.items !== undefined ||
+    typeof propSchema.minItems === 'number' ||
+    typeof propSchema.maxItems === 'number' ||
+    typeof propSchema.uniqueItems === 'boolean' ||
+    propSchema.contains !== undefined;
+
+  let base: z.ZodTypeAny = z.any();
 
   if (hasObjectKeywords || hasStringKeywords || hasNumberKeywords || hasArrayKeywords) {
-    let objectValidator: z.ZodTypeAny | undefined;
-    if (hasObjectKeywords) {
-      const hasPropsOrPatterns =
-        (typeof propSchema.properties === 'object' && propSchema.properties !== null) ||
-        (typeof propSchema.patternProperties === 'object' && propSchema.patternProperties !== null);
-
-      if (hasPropsOrPatterns) {
-        objectValidator = convertObjectSchemaToZod(propSchema, rootDoc, visitedPointers, defCache);
-      } else {
-        const requiredKeys = Array.isArray(propSchema.required)
-          ? propSchema.required.filter((r): r is string => typeof r === 'string')
-          : [];
-        let base: z.ZodTypeAny = applyRequiredKeysConstraint(z.record(z.unknown()), requiredKeys);
-        if (propSchema.additionalProperties === false) {
-          base = base.refine(
-            (val: unknown) => isPlainObject(val) && Object.keys(val).length === 0,
-            {
-              message: 'Additional properties are not allowed',
-            },
-          );
-        }
-        objectValidator = applyDependentRequiredConstraints(
-          applyObjectKeyCountConstraints(base, [propSchema]),
-          [propSchema],
-        );
-      }
-    }
-
-    const stringValidator = hasStringKeywords ? convertStringSchemaToZod(propSchema) : undefined;
+    const objectValidator = hasObjectKeywords
+      ? convertObjectSchemaToZod(propSchema, rootDoc, visitedPointers, defCache)
+      : undefined;
+    const stringValidator = hasStringKeywords
+      ? convertPropertyToZod({...propSchema, type: 'string'}, rootDoc, visitedPointers, defCache)
+      : undefined;
     const numberValidator = hasNumberKeywords
-      ? convertNumberSchemaToZod(propSchema, false)
+      ? convertPropertyToZod({...propSchema, type: 'number'}, rootDoc, visitedPointers, defCache)
       : undefined;
     const arrayValidator = hasArrayKeywords
-      ? convertArraySchemaToZod(propSchema, rootDoc, visitedPointers, defCache)
+      ? convertPropertyToZod({...propSchema, type: 'array'}, rootDoc, visitedPointers, defCache)
       : undefined;
 
-    const typelessSchema = z.unknown().superRefine((val, ctx) => {
+    base = z.any().superRefine((val, ctx) => {
       let res: z.SafeParseReturnType<unknown, unknown> | undefined;
-      if (objectValidator && isPlainObject(val)) {
+      if (isPlainObject(val) && objectValidator) {
         res = objectValidator.safeParse(val);
-      } else if (stringValidator && typeof val === 'string') {
+      } else if (typeof val === 'string' && stringValidator) {
         res = stringValidator.safeParse(val);
-      } else if (numberValidator && typeof val === 'number') {
+      } else if (typeof val === 'number' && !Number.isNaN(val) && numberValidator) {
         res = numberValidator.safeParse(val);
-      } else if (arrayValidator && Array.isArray(val)) {
+      } else if (Array.isArray(val) && arrayValidator) {
         res = arrayValidator.safeParse(val);
       }
       if (res && !res.success) {
@@ -1172,10 +1179,9 @@ function convertTypelessSchemaToZod(
         }
       }
     });
-    return finalizePropertyZod(typelessSchema, propSchema, rootDoc, visitedPointers, defCache);
   }
 
-  return finalizePropertyZod(z.unknown(), propSchema, rootDoc, visitedPointers, defCache);
+  return finalizePropertyZod(base, propSchema, rootDoc, visitedPointers, defCache);
 }
 
 /**
