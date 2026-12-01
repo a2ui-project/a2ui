@@ -1,11 +1,13 @@
 ## Unreleased
 
-- Added `commit_or_validate_messages` and `seed_surface_catalogs` to
-  `a2ui.utils` for atomic `RendererState` commits and stateless payload
-  validation, plus `@experimental` `CatalogSchemaInspector`, `PropertyInfo`,
-  `PropertyKind`, and `resolve_default_catalog_id`.
+- Added `commit_or_validate_messages`, `seed_surface_catalogs`,
+  `resolve_default_catalog_id`, `PropertyInfo`, `PropertyKind`, and the
+  `@experimental` `CatalogSchemaInspector` to `a2ui.utils` for atomic
+  `RendererState` commits, stateless payload validation, and typed catalog
+  schema inspection ([#4471](https://github.com/a2ui-project/a2ui/pull/4471)).
 - Added `allowed_parents` and `allowed_children` keyword arguments to `@macro`
-  and `on_collision="raise" | "shadow"` to `MacroExpander`.
+  and `on_collision="raise" | "shadow"` to `MacroExpander`
+  ([#4471](https://github.com/a2ui-project/a2ui/pull/4471)).
 - `resolve_catalogs` reads the capabilities of v0.9 and v0.9.1 catalogs from
   the `v0.9.1` entry, falling back to `v0.9` when `v0.9.1` is absent or
   activates no catalog. When a renderer sends both entries, both are validated,

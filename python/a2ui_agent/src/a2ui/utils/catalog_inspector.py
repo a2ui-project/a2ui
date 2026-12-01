@@ -23,10 +23,18 @@ from typing import Any, Literal, TypeAlias
 
 from a2ui.core import CatalogApi
 from a2ui.core.common import to_protocol_version
+from a2ui.core.schema import ProtocolVersion
 
 from ._catalogs import check_mixed_catalogs, surface_catalog_id
 from ._experimental import experimental
-from ._schema_helper import CatalogSchemaHelper
+from ._schema_helper import CatalogSchemaHelper, is_action_slot
+
+__all__ = [
+    "CatalogSchemaInspector",
+    "PropertyInfo",
+    "PropertyKind",
+    "resolve_default_catalog_id",
+]
 
 PropertyKind: TypeAlias = Literal[
     "child",
@@ -92,13 +100,19 @@ def _ref_matches(refs: Sequence[str], suffixes: tuple[str, ...]) -> bool:
     return False
 
 
-def _combinator_objects(schema: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """Returns dict sub-schemas inside `oneOf` or `anyOf` combinators."""
+def _combinator_objects(
+    schema: Mapping[str, Any],
+    combinators: tuple[str, ...] = ("oneOf", "anyOf", "allOf"),
+) -> list[Mapping[str, Any]]:
+    """Returns dict sub-schemas inside `oneOf`, `anyOf`, and `allOf` combinators."""
     objs: list[Mapping[str, Any]] = []
-    for combinator in ("oneOf", "anyOf"):
+    for combinator in combinators:
         sub_list = schema.get(combinator)
         if isinstance(sub_list, Sequence) and not isinstance(sub_list, (str, bytes)):
-            objs.extend(sub for sub in sub_list if isinstance(sub, Mapping))
+            for sub in sub_list:
+                if isinstance(sub, Mapping):
+                    objs.append(sub)
+                    objs.extend(_combinator_objects(sub, combinators))
     return objs
 
 
@@ -115,13 +129,7 @@ def _is_child_list_schema(prop_schema: Mapping[str, Any], refs: Sequence[str]) -
 
 def _is_action_schema(prop_schema: Mapping[str, Any], refs: Sequence[str]) -> bool:
     """Returns whether a property schema represents an A2UI `Action`."""
-    if _ref_matches(refs, ("Action",)):
-        return True
-    for sub in _combinator_objects(prop_schema):
-        props = sub.get("properties")
-        if isinstance(props, Mapping) and ("event" in props or "functionCall" in props):
-            return True
-    return False
+    return _ref_matches(refs, ("Action",)) or is_action_slot(prop_schema)
 
 
 def _find_label_key(
@@ -185,8 +193,8 @@ def _classify_named_child_array(
     )
 
 
-def _primitive_to_value_type(prim_type: Any) -> str | None:
-    """Maps a JSON Schema primitive `type` string to a normalized type name."""
+def _single_primitive_to_value_type(prim_type: Any) -> str | None:
+    """Maps a single JSON Schema primitive `type` string to a normalized type name."""
     if prim_type == "string":
         return "string"
     if prim_type in ("number", "integer"):
@@ -200,11 +208,55 @@ def _primitive_to_value_type(prim_type: Any) -> str | None:
     return None
 
 
+def _primitive_to_value_type(prim_type: Any) -> str | None:
+    """Maps a JSON Schema primitive `type` string or nullable type list to a normalized name."""
+    if isinstance(prim_type, str):
+        return _single_primitive_to_value_type(prim_type)
+    if isinstance(prim_type, Sequence) and not isinstance(prim_type, (str, bytes)):
+        non_null = [t for t in prim_type if t != "null"]
+        if not non_null:
+            return None
+        mapped = [_single_primitive_to_value_type(t) for t in non_null]
+        if all(m is not None for m in mapped):
+            unique = set(mapped)
+            if len(unique) == 1:
+                return next(iter(unique))
+    return None
+
+
+def _schema_primitive_value_type(prop_schema: Mapping[str, Any]) -> str | None:
+    """Resolves a normalized primitive type from `prop_schema` or its `allOf` sub-schemas."""
+    direct = _primitive_to_value_type(prop_schema.get("type"))
+    if direct is not None:
+        return direct
+    all_of_types = {
+        t
+        for sub in _combinator_objects(prop_schema, ("allOf",))
+        for t in (_primitive_to_value_type(sub.get("type")),)
+        if t is not None
+    }
+    if len(all_of_types) == 1:
+        return next(iter(all_of_types))
+    return None
+
+
+def _type_is_integer(raw_type: Any) -> bool:
+    """Returns whether a JSON Schema `type` value or nullable type list is `integer`."""
+    if raw_type == "integer":
+        return True
+    if isinstance(raw_type, Sequence) and not isinstance(raw_type, (str, bytes)):
+        non_null = [t for t in raw_type if t != "null"]
+        return bool(non_null) and all(t == "integer" for t in non_null)
+    return False
+
+
 def _is_integer_schema(prop_schema: Mapping[str, Any]) -> bool:
     """Returns whether `prop_schema` or its combinator branches specify `integer`."""
-    if prop_schema.get("type") == "integer":
+    if _type_is_integer(prop_schema.get("type")):
         return True
-    return any(sub.get("type") == "integer" for sub in _combinator_objects(prop_schema))
+    return any(
+        _type_is_integer(sub.get("type")) for sub in _combinator_objects(prop_schema)
+    )
 
 
 def _resolve_data_value_type(
@@ -218,9 +270,15 @@ def _resolve_data_value_type(
         (("DynamicStringList",), "array"),
         (("DynamicValue",), "any"),
     )
-    for suffixes, val_type in ref_type_pairs:
-        if _ref_matches(refs, suffixes):
-            return val_type
+    matched_types = {
+        val_type
+        for suffixes, val_type in ref_type_pairs
+        if _ref_matches(refs, suffixes)
+    }
+    if matched_types:
+        if len(matched_types) == 1:
+            return next(iter(matched_types))
+        return "any"
     if not _ref_matches(refs, ("DataBinding",)):
         return None
     direct = _primitive_to_value_type(prop_schema.get("type"))
@@ -250,7 +308,7 @@ def _extract_enum_values(
     return None
 
 
-def classify_property_schema(
+def _classify_property_schema(
     prop_name: str,
     prop_schema: Mapping[str, Any],
     *,
@@ -301,7 +359,7 @@ def classify_property_schema(
             is_integer=is_int,
             description=description,
         )
-    prim_type = _primitive_to_value_type(prop_schema.get("type"))
+    prim_type = _schema_primitive_value_type(prop_schema)
     if prim_type in ("string", "number", "boolean"):
         return PropertyInfo(
             name=prop_name,
@@ -340,7 +398,9 @@ class CatalogSchemaInspector:
     def __init__(self, catalog: CatalogApi) -> None:
         self._catalog = catalog
         self._helper = CatalogSchemaHelper(catalog)
-        self._protocol_version = to_protocol_version(catalog.protocol_version).value
+        self._protocol_version: ProtocolVersion = to_protocol_version(
+            catalog.protocol_version
+        )
         self._property_info_cache: dict[str, tuple[PropertyInfo, ...]] = {}
 
     @classmethod
@@ -363,36 +423,54 @@ class CatalogSchemaInspector:
         return self._catalog.catalog_id
 
     @property
-    def protocol_version(self) -> str:
-        """The normalized protocol version targeted by this catalog (e.g. `'v1.0'`)."""
+    def protocol_version(self) -> ProtocolVersion:
+        """The normalized protocol version targeted by this catalog."""
         return self._protocol_version
+
+    def _require_component(self, component_name: str) -> None:
+        """Raises `KeyError` if `component_name` is not defined in this catalog."""
+        if component_name not in self._helper.components:
+            raise KeyError(
+                f"Component '{component_name}' not found in catalog"
+                f" '{self.catalog_id}'."
+            )
 
     def component_names(self) -> tuple[str, ...]:
         """Returns declared component names in catalog order."""
         return tuple(self._helper.components.keys())
 
     def component_description(self, component_name: str) -> str | None:
-        """Returns the component description, or `None` if unknown or undocumented."""
+        """Returns the component description, or `None` if undocumented.
+
+        Raises:
+            KeyError: If `component_name` is not defined in this catalog.
+        """
+        self._require_component(component_name)
         return self._helper.get_component_description(component_name)
 
     def component_properties(self, component_name: str) -> tuple[str, ...]:
-        """Returns ordered property names for `component_name`, or `()` if unknown."""
-        if component_name not in self._helper.components:
-            return ()
-        raw_props = list(self._helper.get_component_properties(component_name))
-        comp_schema = self._helper.components.get(component_name)
-        if isinstance(comp_schema, Mapping):
-            direct_props = comp_schema.get("properties")
-            if isinstance(direct_props, Mapping):
-                raw_props.extend(
-                    str(k) for k in direct_props if str(k) not in raw_props
-                )
-        return tuple(raw_props)
+        """Returns ordered non-structural property names for `component_name`.
+
+        Raises:
+            KeyError: If `component_name` is not defined in this catalog.
+        """
+        self._require_component(component_name)
+        excluded = _EXCLUDED_PROPERTIES - self.custom_envelope_properties(
+            component_name
+        )
+        return tuple(
+            prop
+            for prop in self._helper.get_component_properties(component_name)
+            if prop not in excluded
+        )
 
     def component_required(self, component_name: str) -> frozenset[str]:
-        """Returns required property names for `component_name`, or empty if unknown."""
-        if component_name not in self._helper.components:
-            return frozenset()
+        """Returns required property names for `component_name`.
+
+        Raises:
+            KeyError: If `component_name` is not defined in this catalog.
+        """
+        self._require_component(component_name)
         required = set(self._helper.get_component_required(component_name))
         comp_schema = self._helper.components.get(component_name)
         if isinstance(comp_schema, Mapping):
@@ -409,28 +487,19 @@ class CatalogSchemaInspector:
         Raises:
             KeyError: If `component_name` is not defined in this catalog.
         """
-        if component_name not in self._helper.components:
-            raise KeyError(
-                f"Component '{component_name}' not found in catalog"
-                f" '{self.catalog_id}'."
-            )
+        self._require_component(component_name)
         cached = self._property_info_cache.get(component_name)
         if cached is not None:
             return cached
         raw_props = self.component_properties(component_name)
         required_set = self.component_required(component_name)
-        excluded = _EXCLUDED_PROPERTIES - self.custom_envelope_properties(
-            component_name
-        )
         infos: list[PropertyInfo] = []
         for prop_name in raw_props:
-            if prop_name in excluded:
-                continue
             prop_schema = self._helper.get_property_schema(component_name, prop_name)
             if not isinstance(prop_schema, Mapping):
                 continue
             infos.append(
-                classify_property_schema(
+                _classify_property_schema(
                     prop_name,
                     prop_schema,
                     required=prop_name in required_set,
@@ -458,26 +527,42 @@ class CatalogSchemaInspector:
         )
 
     def is_checkable(self, component_name: str) -> bool:
-        """Returns whether `component_name` supports validation checks (`False` if unknown)."""
-        if component_name not in self._helper.components:
-            return False
+        """Returns whether `component_name` supports validation checks.
+
+        Raises:
+            KeyError: If `component_name` is not defined in this catalog.
+        """
+        self._require_component(component_name)
         return self._helper.is_checkable(component_name)
 
     def custom_envelope_properties(self, component_name: str) -> frozenset[str]:
-        """Returns envelope-named properties overridden as custom fields (`frozenset()` if unknown)."""
-        if component_name not in self._helper.components:
-            return frozenset()
+        """Returns envelope-named properties overridden as custom fields.
+
+        Raises:
+            KeyError: If `component_name` is not defined in this catalog.
+        """
+        self._require_component(component_name)
         return self._helper.get_custom_envelope_properties(component_name)
 
     def allowed_parents(self, component_name: str) -> tuple[str, ...]:
-        """Returns declared `allowedParents` hints for `component_name`, or `()` if unset/unknown."""
+        """Returns declared `allowedParents` hints for `component_name`, or `()` if unset.
+
+        Raises:
+            KeyError: If `component_name` is not defined in this catalog.
+        """
+        self._require_component(component_name)
         comp_schema = self._helper.components.get(component_name)
         if not isinstance(comp_schema, Mapping):
             return ()
         return _extract_string_tuple(comp_schema, "allowedParents")
 
     def allowed_children(self, component_name: str) -> tuple[str, ...]:
-        """Returns declared `allowedChildren` hints for `component_name`, or `()` if unset/unknown."""
+        """Returns declared `allowedChildren` hints for `component_name`, or `()` if unset.
+
+        Raises:
+            KeyError: If `component_name` is not defined in this catalog.
+        """
+        self._require_component(component_name)
         comp_schema = self._helper.components.get(component_name)
         if not isinstance(comp_schema, Mapping):
             return ()
