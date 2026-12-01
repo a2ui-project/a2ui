@@ -210,11 +210,11 @@ function applyConditionalSchemaConstraint(
         ? convertPropertyToZod(propSchema.else, rootDoc, new Set(visitedPointers), defCache)
         : undefined;
 
-  return baseZod.superRefine((val, ctx) => {
+  return z.preprocess((val, ctx) => {
     const ifMatched = ifSchema.safeParse(val).success;
     const branchSchema = ifMatched ? thenSchema : elseSchema;
     if (!branchSchema) {
-      return;
+      return val;
     }
     const res = branchSchema.safeParse(val);
     if (!res.success) {
@@ -226,7 +226,8 @@ function applyConditionalSchemaConstraint(
         });
       }
     }
-  });
+    return val;
+  }, baseZod);
 }
 
 /**
@@ -462,13 +463,13 @@ function applyUnevaluatedPropertiesConstraint(
     visitedPointers,
     defCache,
   );
-  return baseZod.superRefine((val, ctx) => {
-    if (!isPlainObject(val)) return;
+  return z.preprocess((val, ctx) => {
+    if (!isPlainObject(val)) return val;
     const instanceKeys = Object.keys(val);
     const evaluated = collectEvaluatedObjectKeys(compiledNode, val, instanceKeys);
-    if (evaluated.evaluatesAll) return;
+    if (evaluated.evaluatesAll) return val;
     const unrecognized = instanceKeys.filter(k => !evaluated.keys.has(k));
-    if (unrecognized.length === 0) return;
+    if (unrecognized.length === 0) return val;
     if (isFalse) {
       ctx.addIssue({code: z.ZodIssueCode.unrecognized_keys, keys: unrecognized});
     } else if (unevalSchema) {
@@ -485,7 +486,8 @@ function applyUnevaluatedPropertiesConstraint(
         }
       }
     }
-  });
+    return val;
+  }, baseZod);
 }
 
 /**
@@ -522,8 +524,8 @@ function applyDependentSchemasConstraint(
   if (entries.length === 0) {
     return baseZod;
   }
-  return baseZod.superRefine((val, ctx) => {
-    if (!isPlainObject(val)) return;
+  return z.preprocess((val, ctx) => {
+    if (!isPlainObject(val)) return val;
     for (const {trigger, schema} of entries) {
       if (Object.prototype.hasOwnProperty.call(val, trigger)) {
         const res = schema.safeParse(val);
@@ -538,7 +540,8 @@ function applyDependentSchemasConstraint(
         }
       }
     }
-  });
+    return val;
+  }, baseZod);
 }
 
 /**
@@ -1492,7 +1495,6 @@ function applyObjectKeyCountConstraints(
   baseSchema: z.ZodTypeAny,
   pieces: ReadonlyArray<Record<string, unknown>>,
 ): z.ZodTypeAny {
-  // Track the highest `minProperties` and lowest `maxProperties` across all composed pieces.
   let minProps: number | undefined;
   let maxProps: number | undefined;
 
@@ -1507,26 +1509,30 @@ function applyObjectKeyCountConstraints(
     }
   }
 
-  let result = baseSchema;
-
-  // Enforce lower and upper bounds on key count if minProperties or maxProperties were declared, allowing non-objects to pass vacuously.
-  if (minProps !== undefined) {
-    const requiredMin = minProps;
-    result = result.refine(
-      (val: unknown) => !isPlainObject(val) || Object.keys(val).length >= requiredMin,
-      {message: `Object must have at least ${requiredMin} properties`},
-    );
+  if (minProps === undefined && maxProps === undefined) {
+    return baseSchema;
   }
 
-  if (maxProps !== undefined) {
-    const allowedMax = maxProps;
-    result = result.refine(
-      (val: unknown) => !isPlainObject(val) || Object.keys(val).length <= allowedMax,
-      {message: `Object must have at most ${allowedMax} properties`},
-    );
-  }
+  const requiredMin = minProps;
+  const allowedMax = maxProps;
 
-  return result;
+  return z.preprocess((val, ctx) => {
+    if (!isPlainObject(val)) return val;
+    const keyCount = Object.keys(val).length;
+    if (requiredMin !== undefined && keyCount < requiredMin) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Object must have at least ${requiredMin} properties`,
+      });
+    }
+    if (allowedMax !== undefined && keyCount > allowedMax) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Object must have at most ${allowedMax} properties`,
+      });
+    }
+    return val;
+  }, baseSchema);
 }
 
 /**
@@ -1572,8 +1578,8 @@ function applyDependentRequiredConstraints(
     deps: Array.from(depSet),
   }));
 
-  return baseSchema.superRefine((val: unknown, ctx) => {
-    if (!isPlainObject(val)) return;
+  return z.preprocess((val, ctx) => {
+    if (!isPlainObject(val)) return val;
     for (const {trigger, deps} of entries) {
       if (Object.prototype.hasOwnProperty.call(val, trigger) && val[trigger] !== undefined) {
         const missing = deps.filter(
@@ -1587,7 +1593,8 @@ function applyDependentRequiredConstraints(
         }
       }
     }
-  });
+    return val;
+  }, baseSchema);
 }
 
 /**
@@ -2220,11 +2227,18 @@ export function convertFunctionArgsJsonSchemaToZod(
     const groups = extractRequiredDisjunction(s.anyOf);
     if (groups) {
       const label = groups.map(g => g.map(k => `'${k}'`).join('+')).join(', ');
-      closed = closed.refine(
-        (args: unknown) =>
-          isPlainObject(args) && groups.some(group => group.every(key => args[key] !== undefined)),
-        {message: `At least one of ${label} must be provided.`},
-      );
+      closed = z.preprocess((args, ctx) => {
+        if (
+          !isPlainObject(args) ||
+          !groups.some(group => group.every(key => args[key] !== undefined))
+        ) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `At least one of ${label} must be provided.`,
+          });
+        }
+        return args;
+      }, closed);
     }
 
     const unionKeywords: Array<'oneOf' | 'anyOf'> = [];
@@ -2253,7 +2267,7 @@ export function convertFunctionArgsJsonSchemaToZod(
           defCache,
         );
         if (unionZod) {
-          closed = closed.superRefine((val, ctx) => {
+          closed = z.preprocess((val, ctx) => {
             const res = unionZod.safeParse(val);
             if (!res.success) {
               for (const issue of res.error.issues) {
@@ -2264,7 +2278,8 @@ export function convertFunctionArgsJsonSchemaToZod(
                 });
               }
             }
-          });
+            return val;
+          }, closed);
         }
       }
     }

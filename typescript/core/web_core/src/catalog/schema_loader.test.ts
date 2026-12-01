@@ -3009,5 +3009,57 @@ describe('Catalog.fromJson & schema_loader', () => {
         false,
       );
     });
+
+    it('evaluates object constraints before property defaults are materialized', () => {
+      const maxPropsSchema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          mode: {type: 'string', default: 'auto'},
+          target: {type: 'string'},
+        },
+        maxProperties: 1,
+      });
+
+      assert.deepStrictEqual(maxPropsSchema.parse({target: 'primary'}), {
+        mode: 'auto',
+        target: 'primary',
+      });
+      assert.strictEqual(
+        maxPropsSchema.safeParse({mode: 'manual', target: 'primary'}).success,
+        false,
+      );
+
+      const minPropsSchema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          mode: {type: 'string', default: 'auto'},
+        },
+        minProperties: 1,
+      });
+
+      assert.strictEqual(minPropsSchema.safeParse({}).success, false);
+      assert.deepStrictEqual(minPropsSchema.parse({mode: 'manual'}), {mode: 'manual'});
+
+      const depSchema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          mode: {type: 'string', default: 'auto'},
+          reason: {type: 'string'},
+        },
+        dependentRequired: {
+          mode: ['reason'],
+        },
+        dependentSchemas: {
+          mode: {required: ['reason']},
+        },
+      });
+
+      assert.deepStrictEqual(depSchema.parse({}), {mode: 'auto'});
+      assert.strictEqual(depSchema.safeParse({mode: 'manual'}).success, false);
+      assert.deepStrictEqual(depSchema.parse({mode: 'manual', reason: 'override'}), {
+        mode: 'manual',
+        reason: 'override',
+      });
+    });
   });
 });
