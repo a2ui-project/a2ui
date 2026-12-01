@@ -2745,5 +2745,25 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({items: ['a', 'b'], contains: 'a'}).success, true);
       assert.strictEqual(schema.safeParse({items: 'not-an-array', contains: 'a'}).success, false);
     });
+
+    it('does not emit duplicate validation issues when dependentSchemas is paired with oneOf in function arguments (Feedback #11)', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          mode: {type: 'string'},
+          target: {type: 'string'},
+        },
+        dependentSchemas: {
+          mode: {required: ['target']},
+        },
+        oneOf: [{properties: {mode: {const: 'fast'}}}, {properties: {mode: {const: 'safe'}}}],
+      });
+
+      const res = schema.safeParse({mode: 'fast'});
+      assert.strictEqual(res.success, false);
+      if (!res.success) {
+        assert.strictEqual(res.error.issues.length, 1);
+      }
+    });
   });
 });

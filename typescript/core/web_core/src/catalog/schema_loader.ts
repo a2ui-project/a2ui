@@ -2180,6 +2180,7 @@ export function convertFunctionArgsJsonSchemaToZod(
             if: undefined,
             then: undefined,
             else: undefined,
+            dependentSchemas: undefined,
             unevaluatedProperties: undefined,
           },
           rootDoc,
