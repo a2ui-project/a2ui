@@ -1038,4 +1038,168 @@ struct PayloadValidatorTests {
     }
     #expect(returnTypeError.details.map(\.path) == ["text/returnType"])
   }
+
+  @Test func validateComponentEnforcesAccessibilityFromExternalRef() throws {
+    let base: JSONValue = [
+      "type": "object",
+      "properties": [
+        "accessibility": [
+          "type": "object",
+          "properties": [
+            "label": ["type": "string", "const": "Required label"]
+          ],
+        ]
+      ],
+    ]
+    let customStringBase: JSONValue = [
+      "type": "object",
+      "properties": [
+        "accessibility": ["type": "string", "const": "compact"]
+      ],
+    ]
+    var remotes = A2UICommonSchema.allSchemas
+    remotes["https://example.com/base.json"] = base
+    remotes["https://example.com/custom_string_base.json"] = customStringBase
+
+    let openSchema = try Schema(
+      instance: """
+        {
+          "type": "object",
+          "allOf": [{"$ref": "https://example.com/base.json"}],
+          "properties": {
+            "id": {"type": "string"},
+            "component": {"const": "Text"}
+          },
+          "required": ["id", "component"]
+        }
+        """,
+      remoteSchemas: remotes
+    )
+    let closedSchema = try Schema(
+      instance: """
+        {
+          "type": "object",
+          "allOf": [{"$ref": "https://example.com/base.json"}],
+          "properties": {
+            "id": {"type": "string"},
+            "component": {"const": "ClosedText"}
+          },
+          "required": ["id", "component"],
+          "unevaluatedProperties": false
+        }
+        """,
+      remoteSchemas: remotes
+    )
+    let customStringSchema = try Schema(
+      instance: """
+        {
+          "type": "object",
+          "allOf": [{"$ref": "https://example.com/custom_string_base.json"}],
+          "properties": {
+            "id": {"type": "string"},
+            "component": {"const": "CompactText"}
+          },
+          "required": ["id", "component"]
+        }
+        """,
+      remoteSchemas: remotes
+    )
+
+    let catalog = Catalog(
+      id: "https://example.com/catalog.json",
+      protocolVersion: "0.9.1",
+      components: [
+        AnyComponentAPI(name: "Text", schema: openSchema),
+        AnyComponentAPI(name: "ClosedText", schema: closedSchema),
+        AnyComponentAPI(name: "CompactText", schema: customStringSchema),
+      ]
+    )
+    let validator = PayloadValidator(catalog: catalog)
+
+    for componentName in ["Text", "ClosedText"] {
+      try validator.validateComponent([
+        "id": .string("a"),
+        "component": .string(componentName),
+        "accessibility": .object(["label": .string("Required label")]),
+      ])
+
+      let error = try #require(throws: A2UIValidationError.self) {
+        try validator.validateComponent([
+          "id": .string("a"),
+          "component": .string(componentName),
+          "accessibility": .object(["label": .string("Wrong label")]),
+        ])
+      }
+      #expect(error.details.map(\.path).contains("accessibility/label"))
+    }
+
+    try validator.validateComponent([
+      "id": .string("c"),
+      "component": .string("CompactText"),
+      "accessibility": .string("compact"),
+    ])
+    #expect(throws: A2UIValidationError.self) {
+      try validator.validateComponent([
+        "id": .string("c"),
+        "component": .string("CompactText"),
+        "accessibility": .string("wide"),
+      ])
+    }
+  }
+
+  @Test func validateComponentChecksUndeclaredAccessibilityOnPreV10Schemas() throws {
+    let closedSchema = try Schema(
+      instance: """
+        {
+          "type": "object",
+          "properties": {
+            "id": {"type": "string"},
+            "component": {"const": "ClosedBox"}
+          },
+          "required": ["id", "component"],
+          "additionalProperties": false
+        }
+        """,
+      remoteSchemas: A2UICommonSchema.allSchemas
+    )
+    let openSchema = try Schema(
+      instance: """
+        {
+          "type": "object",
+          "properties": {
+            "id": {"type": "string"},
+            "component": {"const": "OpenBox"}
+          },
+          "required": ["id", "component"]
+        }
+        """,
+      remoteSchemas: A2UICommonSchema.allSchemas
+    )
+    let catalog = Catalog(
+      id: "https://example.com/pre-v10.json",
+      protocolVersion: "0.9.1",
+      components: [
+        AnyComponentAPI(name: "ClosedBox", schema: closedSchema),
+        AnyComponentAPI(name: "OpenBox", schema: openSchema),
+      ]
+    )
+    let validator = PayloadValidator(catalog: catalog)
+
+    for componentName in ["ClosedBox", "OpenBox"] {
+      try validator.validateComponent([
+        "id": .string("box-1"),
+        "component": .string(componentName),
+        "accessibility": .object(["label": .object(["path": .string("/title")])]),
+      ])
+
+      let error = try #require(throws: A2UIValidationError.self) {
+        try validator.validateComponent([
+          "id": .string("box-1"),
+          "component": .string(componentName),
+          "accessibility": .object(["label": .integer(123)]),
+        ])
+      }
+      #expect(error.details.map(\.path).contains("accessibility/label"))
+    }
+  }
 }

@@ -289,6 +289,7 @@ public final class PayloadValidator: Sendable {
   ) throws {
     let schemaJSON = componentAPI.schema.jsonValue
     var schemaTargetDict: [String: JSONValue]
+    let unresolvedLegacyAccessibility: JSONValue?
     if let envelope {
       schemaTargetDict = try schemaInstance(
         for: component,
@@ -296,31 +297,63 @@ public final class PayloadValidator: Sendable {
         type: type,
         schema: schemaJSON
       )
+      unresolvedLegacyAccessibility = nil
     } else {
       try rejectUndeclaredPrefixedMixins(in: component, type: type, schema: schemaJSON)
       // `accessibility` comes from `ComponentCommon`, so a component schema need not declare
-      // it. When it doesn't, check it against `AccessibilityAttributes` and leave it out of the
-      // component schema check, so a closed schema doesn't reject it.
+      // it. When `schemaDeclaresProperty` cannot find a declaration in the local schema,
+      // validate with `accessibility` intact first so constraints inherited through external
+      // `$ref`s are still enforced; only fall back to stripping it and checking
+      // `AccessibilityAttributes` when the schema rejects `accessibility` solely as an unknown
+      // property or leaves it unevaluated.
       schemaTargetDict = component
-      if !Self.schemaDeclaresProperty(
-        "accessibility",
-        in: schemaJSON,
-        root: schemaJSON,
-        visitedRefs: []
-      ), let accessibility = schemaTargetDict.removeValue(forKey: "accessibility") {
-        try validateAccessibility(accessibility)
+      if let accessibility = component["accessibility"],
+        !Self.schemaDeclaresProperty(
+          "accessibility",
+          in: schemaJSON,
+          root: schemaJSON,
+          visitedRefs: []
+        )
+      {
+        unresolvedLegacyAccessibility = accessibility
+      } else {
+        unresolvedLegacyAccessibility = nil
       }
     }
 
     let instance: JSONValue = .object(OrderedDictionary(uniqueKeysWithValues: schemaTargetDict))
-    let validationResult = componentAPI.schema.validate(instance)
+    var validationResult = componentAPI.schema.validate(instance)
+    var validatedLegacyAccessibility = false
+    if let accessibility = unresolvedLegacyAccessibility, !validationResult.isValid {
+      let classification = Self.classifyAccessibilityErrors(in: validationResult.errors ?? [])
+      if classification.rejectedAsUnknown && !classification.hasConstraintError
+        && !Self.schemaEvaluatedProperty("accessibility", in: validationResult)
+      {
+        try validateAccessibility(accessibility)
+        validatedLegacyAccessibility = true
+        schemaTargetDict.removeValue(forKey: "accessibility")
+        let fallbackInstance: JSONValue = .object(
+          OrderedDictionary(uniqueKeysWithValues: schemaTargetDict)
+        )
+        validationResult = componentAPI.schema.validate(fallbackInstance)
+      }
+    }
+
     let leafErrors = collectComponentLeafErrors(
       from: validationResult.errors ?? [],
       componentSchema: componentAPI.schema.jsonValue
     )
     let onlyUnknownProperties =
       config.allowUnknownElements && !(validationResult.errors ?? []).isEmpty && leafErrors.isEmpty
-    guard !validationResult.isValid, !onlyUnknownProperties else { return }
+    if validationResult.isValid || onlyUnknownProperties {
+      if let accessibility = unresolvedLegacyAccessibility,
+        !validatedLegacyAccessibility,
+        !Self.schemaEvaluatedProperty("accessibility", in: validationResult)
+      {
+        try validateAccessibility(accessibility)
+      }
+      return
+    }
 
     let errorDetails = buildComponentErrorDetails(
       from: leafErrors,
@@ -1101,6 +1134,57 @@ public final class PayloadValidator: Sendable {
       }
     }
     return false
+  }
+
+  /// Returns whether `result` recorded a root `properties` or `patternProperties` annotation
+  /// covering `key`, indicating that the compiled schema (including any external `$ref`) declared
+  /// and evaluated that property.
+  private static func schemaEvaluatedProperty(
+    _ key: String,
+    in result: JSONSchema.ValidationResult
+  ) -> Bool {
+    guard let annotations = result.annotations else { return false }
+    return annotations.contains { annotation in
+      annotation.instanceLocation.jsonPointerString.isEmpty
+        && (annotation.keyword == "properties" || annotation.keyword == "patternProperties")
+        && (annotation.jsonValue.arrayValue?.contains(.string(key)) ?? false)
+    }
+  }
+
+  /// Classifies schema validation errors touching `accessibility`.
+  ///
+  /// - `rejectedAsUnknown`: a root `additionalProperties: false` or `unevaluatedProperties: false`
+  ///   keyword rejected `/accessibility` as an undeclared property.
+  /// - `hasConstraintError`: any schema constraint failed on `/accessibility` or a nested field
+  ///   under `/accessibility/...`.
+  private static func classifyAccessibilityErrors(
+    in errors: [JSONSchema.ValidationError]
+  ) -> (rejectedAsUnknown: Bool, hasConstraintError: Bool) {
+    var rejectedAsUnknown = false
+    var hasConstraintError = false
+    for error in errors {
+      if error.keyword == "additionalProperties" || error.keyword == "unevaluatedProperties",
+        error.instanceLocation.jsonPointerString.isEmpty,
+        let nested = error.errors, !nested.isEmpty,
+        nested.allSatisfy({ $0.keyword == "boolean" })
+      {
+        if nested.contains(where: { $0.instanceLocation.jsonPointerString == "/accessibility" }) {
+          rejectedAsUnknown = true
+        }
+        continue
+      }
+      if let nested = error.errors, !nested.isEmpty {
+        let child = classifyAccessibilityErrors(in: nested)
+        rejectedAsUnknown = rejectedAsUnknown || child.rejectedAsUnknown
+        hasConstraintError = hasConstraintError || child.hasConstraintError
+      } else {
+        let path = error.instanceLocation.jsonPointerString
+        if path == "/accessibility" || path.hasPrefix("/accessibility/") {
+          hasConstraintError = true
+        }
+      }
+    }
+    return (rejectedAsUnknown, hasConstraintError)
   }
 
   /// Resolves a local `$ref` such as `#/$defs/Common` against the schema's root document.
