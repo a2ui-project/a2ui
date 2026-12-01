@@ -16,40 +16,49 @@
 
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
-import {createRequire, registerHooks} from 'node:module';
+import * as nodeModule from 'node:module';
 import {describe, it} from 'node:test';
 
-const require = createRequire(import.meta.url);
+const require = nodeModule.createRequire(import.meta.url);
 
 describe('@a2ui/sandbox package exports', () => {
-  it('loads the root entry point without importing lit', async () => {
-    const loadedSpecifiers = [];
-    const hooks = registerHooks({
-      resolve(specifier, context, nextResolve) {
-        loadedSpecifiers.push(specifier);
-        return nextResolve(specifier, context);
-      },
-    });
-    try {
-      const root = await import('@a2ui/sandbox');
-      assert.equal(typeof root.ComponentContextFrameHost, 'function');
-      assert.equal(typeof root.DataModelSync, 'function');
-      assert.equal(typeof root.FrameSizing, 'function');
-      assert.equal(typeof root.configureSandbox, 'function');
-      assert.equal(typeof root.listenForSandboxProxyReady, 'function');
-      assert.equal(typeof root.startSandboxProxy, 'function');
-      assert.equal(typeof root.validateMessagePayload, 'function');
-      assert.equal('SandboxedFrameElement' in root, false);
-    } finally {
-      hooks.deregister();
-    }
+  it(
+    'loads the root entry point without importing lit',
+    {skip: typeof nodeModule.registerHooks !== 'function' && 'requires Node >= 22.15'},
+    async () => {
+      const loadedSpecifiers = [];
+      const hooks = nodeModule.registerHooks({
+        resolve(specifier, context, nextResolve) {
+          loadedSpecifiers.push(specifier);
+          return nextResolve(specifier, context);
+        },
+      });
+      try {
+        const root = await import('@a2ui/sandbox');
+        assert.equal(typeof root.ComponentContextFrameHost, 'function');
+        assert.equal(typeof root.DataModelSync, 'function');
+        assert.equal(typeof root.FrameSizing, 'function');
+        assert.equal(typeof root.configureSandbox, 'function');
+        assert.equal(typeof root.listenForSandboxProxyReady, 'function');
+        assert.equal(typeof root.startSandboxProxy, 'function');
+        assert.equal(typeof root.validateMessagePayload, 'function');
+        assert.equal('SandboxedFrameElement' in root, false);
+      } finally {
+        hooks.deregister();
+      }
 
-    const litSpecifiers = loadedSpecifiers.filter(s => s === 'lit' || s.startsWith('lit/'));
-    assert.deepEqual(
-      litSpecifiers,
-      [],
-      `Expected @a2ui/sandbox root entry point to load zero lit modules, got: ${litSpecifiers.join(', ')}`,
-    );
+      const litSpecifiers = loadedSpecifiers.filter(s => s === 'lit' || s.startsWith('lit/'));
+      assert.deepEqual(
+        litSpecifiers,
+        [],
+        `Expected @a2ui/sandbox root entry point to load zero lit modules, got: ${litSpecifiers.join(', ')}`,
+      );
+    },
+  );
+
+  it('exposes the lit entry point file', () => {
+    const resolved = require.resolve('@a2ui/sandbox/lit');
+    assert.ok(existsSync(resolved), `Expected ./lit entry point to exist at ${resolved}`);
   });
 
   it('exposes the testing entry point', async () => {

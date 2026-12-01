@@ -450,9 +450,18 @@ Copy that directory into your app's static assets so it is served at `/a2ui-sand
   }
   ```
 
-- Vite: either copy the directory into `public/a2ui-sandbox/` (Vite serves `publicDir` as is), or use a static-copy plugin such as `vite-plugin-static-copy` with `{src: 'node_modules/@a2ui/sandbox/sandbox/*', dest: 'a2ui-sandbox'}` (or resolve the directory programmatically with `path.dirname(require.resolve('@a2ui/sandbox/sandbox/sandbox.html'))`).
+- Vite: either copy the directory into `public/a2ui-sandbox/` (Vite serves `publicDir` as is), or use a static-copy plugin such as `vite-plugin-static-copy` with `{src: 'node_modules/@a2ui/sandbox/sandbox/*', dest: 'a2ui-sandbox'}`. In an ESM `vite.config.ts` (including under strict `node_modules` layouts such as pnpm or Yarn PnP where transitive dependencies are not hoisted to root `node_modules`), resolve the directory through `@a2ui/catalog-mcp`'s module context:
 
-- Plain static server: copy `node_modules/@a2ui/sandbox/sandbox` to `<web root>/a2ui-sandbox`.
+  ```ts
+  import {createRequire} from 'node:module';
+  import {dirname} from 'node:path';
+
+  const fromRoot = createRequire(import.meta.url);
+  const fromMcp = createRequire(fromRoot.resolve('@a2ui/catalog-mcp'));
+  const sandboxDir = dirname(fromMcp.resolve('@a2ui/sandbox/sandbox/sandbox.html'));
+  ```
+
+- Plain static server: copy `node_modules/@a2ui/sandbox/sandbox` to `<web root>/a2ui-sandbox`. If you use a strict package manager (such as pnpm) and add `@a2ui/sandbox` as a direct dependency to access `node_modules/@a2ui/sandbox/sandbox`, pin a version range compatible with `@a2ui/catalog-mcp`'s `@a2ui/sandbox` dependency so only one copy is installed and `configureSandbox` state stays shared.
 
 Any other catalog built on `@a2ui/sandbox` shares this same proxy, so an application that uses multiple sandboxed catalogs serves the directory once.
 

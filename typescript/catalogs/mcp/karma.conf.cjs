@@ -16,7 +16,18 @@
 
 const path = require('node:path');
 
-const sandboxDir = path.dirname(require.resolve('@a2ui/sandbox/sandbox/sandbox.html'));
+let sandboxHtmlPath;
+try {
+  sandboxHtmlPath = require.resolve('@a2ui/sandbox/sandbox/sandbox.html');
+} catch (err) {
+  throw new Error(
+    'Could not resolve @a2ui/sandbox/sandbox/sandbox.html. Run `yarn workspace @a2ui/sandbox run build` first.',
+    {cause: err},
+  );
+}
+const sandboxDir = path.dirname(sandboxHtmlPath);
+// Karma normalizes `files` paths to POSIX slashes on Windows, but not `proxies` targets.
+const sandboxDirPosix = sandboxDir.split(path.sep).join('/');
 
 module.exports = function (config) {
   config.set({
@@ -37,7 +48,7 @@ module.exports = function (config) {
     // Serves the proxy at its default path and the fixtures next to it, so the tests load them
     // the way a host application would.
     proxies: {
-      '/a2ui-sandbox/': `/absolute${sandboxDir}/`,
+      '/a2ui-sandbox/': `/absolute${sandboxDirPosix}/`,
       '/a2ui-fixtures/': '/base/tests/fixtures/',
     },
     preprocessors: {

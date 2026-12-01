@@ -38,9 +38,10 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SAMPLES_ROOT = join(REPO_ROOT, 'samples', 'community');
 
 /**
- * Monorepo packages that both "Build @a2ui/catalog-mcp and @a2ui/lit from
- * the monorepo workspace" steps in `community_code.yml` build (directly or
- * as a wireit dependency). Extend the workflow steps and this list together.
+ * Monorepo packages that both "Build @a2ui/sandbox, @a2ui/catalog-mcp, and
+ * @a2ui/lit from the monorepo workspace" steps in `community_code.yml` build
+ * (directly or as a wireit dependency). Extend the workflow steps and this
+ * list together.
  */
 const BUILT_BY_COMMUNITY_WORKFLOW = [
   'typescript/catalogs/mcp',
@@ -196,8 +197,9 @@ describe('community sample aliases into the monorepo', () => {
         assert.ok(
           BUILT_BY_COMMUNITY_WORKFLOW.includes(ref),
           `${file}: references ${ref}, which community_code.yml does not build;` +
-            ' add it to both "Build @a2ui/catalog-mcp and @a2ui/lit from the' +
-            ' monorepo workspace" steps and to BUILT_BY_COMMUNITY_WORKFLOW in' +
+            ' add it to both "Build @a2ui/sandbox, @a2ui/catalog-mcp, and' +
+            ' @a2ui/lit from the monorepo workspace" steps and to' +
+            ' BUILT_BY_COMMUNITY_WORKFLOW in' +
             ' scripts/community_sample_aliases.test.mjs, or drop the alias',
         );
       }

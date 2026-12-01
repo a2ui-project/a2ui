@@ -23,7 +23,6 @@
 export {MCP_CATALOG_ID, mcpCatalog} from './catalog.js';
 export {A2uiMcpApp} from './components/mcp_app.js';
 export {configureMcpCatalog, type McpCatalogConfig} from './mcp_catalog_config.js';
-export type {SandboxConfig} from '@a2ui/sandbox';
 export {
   CallMcpToolImplementation,
   type CallMcpToolOptions,

@@ -17,7 +17,7 @@ By default the proxy is served from the host's own origin (`/a2ui-sandbox/`). Th
 
 ## Serving the proxy assets
 
-Copy the built proxy directory (`node_modules/@a2ui/sandbox/sandbox`, or resolve it programmatically with `path.dirname(require.resolve('@a2ui/sandbox/sandbox/sandbox.html'))`) into your app's static assets so it is served at `/a2ui-sandbox/` on your origin:
+Copy the built proxy directory (`node_modules/@a2ui/sandbox/sandbox`, or resolve it programmatically in ESM with `path.dirname(createRequire(import.meta.url).resolve('@a2ui/sandbox/sandbox/sandbox.html'))`) into your app's static assets so it is served at `/a2ui-sandbox/` on your origin:
 
 - **Angular CLI**: add an entry to the `assets` array in `angular.json`:
 
@@ -67,8 +67,8 @@ To serve the directory from another path or a dedicated origin, call `configureS
 yarn workspaces foreach -R --from @a2ui/sandbox --topological-dev run build
 
 # Or, if @a2ui/web_core is already built
-yarn workspace @a2ui/sandbox build
+yarn workspace @a2ui/sandbox run build
 
 # Run all tests (Node export checks + Karma browser suite)
-yarn workspace @a2ui/sandbox test
+yarn workspace @a2ui/sandbox run test
 ```
