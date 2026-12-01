@@ -2067,8 +2067,9 @@ export function convertFunctionArgsJsonSchemaToZod(
         defCache,
       );
       for (const [propName, propZod] of Object.entries(propShape)) {
-        shape[propName] =
-          propName in shape ? mergeOverlappingArgProperty(shape[propName], propZod) : propZod;
+        shape[propName] = Object.hasOwn(shape, propName)
+          ? mergeOverlappingArgProperty(shape[propName], propZod)
+          : propZod;
       }
     }
   }

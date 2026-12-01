@@ -2678,7 +2678,10 @@ describe('Catalog.fromJson & schema_loader', () => {
           type: 'object',
           properties: {
             item: {
-              allOf: [{$ref: '#/$defs/ExpandedRef'}, {type: 'object', minProperties: 3}],
+              allOf: [
+                {$ref: '#/$defs/ExpandedRef'},
+                {type: 'object', minProperties: 3},
+              ],
             },
           },
         },
@@ -2688,6 +2691,24 @@ describe('Catalog.fromJson & schema_loader', () => {
       // Branch 1 expands to 2 subschemas while branch 2 has 0 property subschemas; minProperties: 3 must still be enforced
       assert.strictEqual(schema.safeParse({item: {a: '1', b: '2'}}).success, false);
       assert.strictEqual(schema.safeParse({item: {a: '1', b: '2', c: '3'}}).success, true);
+    });
+
+    it('handles Object.prototype property names like toString and constructor in function arguments (Feedback #7)', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          toString: {type: 'string'},
+          constructor: {type: 'number'},
+          valueOf: {type: 'boolean'},
+        },
+        required: ['toString'],
+      });
+
+      assert.strictEqual(
+        schema.safeParse({toString: 'hello', constructor: 42, valueOf: true}).success,
+        true,
+      );
+      assert.strictEqual(schema.safeParse({toString: 123}).success, false);
     });
   });
 });
