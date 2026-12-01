@@ -69,8 +69,7 @@ def _normalize_probabilities(
     total = sum(filtered.values())
     if total <= 0.0:
         return {c: 0.0 for c in candidates}
-    raw_total = sum(_safe_nonneg_float(v) for v in raw_probs.values())
-    if total <= 1.0 and raw_total <= 1.0 + 1e-6:
+    if total <= 1.0 + 1e-6:
         return filtered
     return {c: val / total for c, val in filtered.items()}
 
