@@ -27,7 +27,7 @@ An analysis is **current** when nothing happened on the item after the latest an
 2. A PR review, or an inline comment in one.
 3. An edit of the title or the description.
 4. A commit pushed to a PR, a force push to it, or marking it ready for review.
-5. A change of labels, assignees or state, except adding or removing `status: needs-triage`. The flagger manages that label, so its changes say nothing new about the item.
+5. A change of labels, assignees, issue milestone or state, except adding or removing `status: needs-triage`. The flagger manages that label, so its changes say nothing new about the item.
 
 A mention of the item in another item does not count: the triage bot's analyses of related items make many of them.
 
