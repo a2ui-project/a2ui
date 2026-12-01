@@ -42,7 +42,6 @@ from a2ui.builder.core import (
     ComponentBuilderNode,
     ComponentRef,
 )
-from a2ui.utils.catalog_inspector import PropertyInfo, classify_property_schema
 from a2ui.core import (
     A2uiValidationError,
     is_valid_uax31_identifier,
@@ -825,75 +824,6 @@ class _MacroMetadata:
         if self.allowed_children:
             schema["allowedChildren"] = list(self.allowed_children)
         return schema
-
-
-@dataclass(frozen=True)
-class MacroParameterSpec:
-    """Public read-only description of a `@macro` parameter."""
-
-    name: str
-    required: bool
-    description: str | None = None
-
-
-@dataclass(frozen=True)
-class MacroSpec:
-    """Public read-only specification of a `@macro`-decorated callable."""
-
-    name: str
-    description: str | None
-    parameters: Mapping[str, MacroParameterSpec]
-    allowed_parents: tuple[str, ...] = ()
-    allowed_children: tuple[str, ...] = ()
-    target_version: MacroVersionFamily | None = None
-    _meta: _MacroMetadata = field(repr=False, compare=False, kw_only=True)
-
-    def property_infos(
-        self, *, use_v1_0: bool | None = None
-    ) -> tuple[PropertyInfo, ...]:
-        """Classifies this macro's parameters into typed `PropertyInfo` descriptors."""
-        schema = self._meta.to_json_schema(use_v1_0=use_v1_0)
-        props = schema.get("properties", {})
-        req_raw = schema.get("required", ())
-        required_set = set(req_raw) if isinstance(req_raw, AbcSequence) else set()
-        if not isinstance(props, Mapping):
-            return ()
-        infos: list[PropertyInfo] = []
-        for param_name, param_schema in props.items():
-            if not isinstance(param_schema, Mapping):
-                continue
-            infos.append(
-                classify_property_schema(
-                    str(param_name),
-                    param_schema,
-                    required=str(param_name) in required_set,
-                )
-            )
-        return tuple(infos)
-
-
-def get_macro_spec(fn: Callable[..., Any]) -> MacroSpec | None:
-    """Returns the public `MacroSpec` for a `@macro` callable, or `None` if undecorated."""
-    meta = getattr(fn, "__a2ui_macro__", None)
-    if not isinstance(meta, _MacroMetadata):
-        return None
-    params = types.MappingProxyType({
-        p_name: MacroParameterSpec(
-            name=param.name,
-            required=param.required,
-            description=param.description,
-        )
-        for p_name, param in meta.parameters.items()
-    })
-    return MacroSpec(
-        name=meta.name,
-        description=meta.description,
-        parameters=params,
-        allowed_parents=meta.allowed_parents,
-        allowed_children=meta.allowed_children,
-        target_version=meta.target_version,
-        _meta=meta,
-    )
 
 
 def _normalize_component_names(

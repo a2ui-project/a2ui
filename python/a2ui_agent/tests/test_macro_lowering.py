@@ -12,23 +12,23 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Unit tests for `MacroSpec`, `get_macro_spec`, `build_inference_catalogs`, and `lower_messages`."""
+"""Unit tests for `@macro` hierarchy hints, `MacroExpander(on_collision=)`, and `a2ui.utils` commit helpers."""
 
 from __future__ import annotations
 
 import pytest
 
 from a2ui.builder.v1_0.catalogs.basic import Card, Column, Text
-from a2ui.core import A2uiError, Catalog
+from a2ui.core import A2uiCatalogError, A2uiError, Catalog
 from a2ui.core.schema.v1_0 import DynamicString
 from a2ui.inference_formats import to_message_models
-from a2ui.transformers.macros import (
-    build_inference_catalogs,
-    get_macro_spec,
-    lower_messages,
-    macro,
+from a2ui.transformers.macros import MacroExpander, macro
+from a2ui.utils import (
+    CatalogSchemaInspector,
+    RendererState,
+    commit_or_validate_messages,
+    seed_surface_catalogs,
 )
-from a2ui.utils import RendererState
 
 
 def _basic_v1_catalog() -> Catalog:
@@ -67,18 +67,14 @@ def AlertCard(title: DynamicString, count: int = 1) -> Card:
     return Card(child=Column(children=[Text(text=title)]))
 
 
-def test_get_macro_spec_and_property_infos() -> None:
-    assert get_macro_spec(lambda x: x) is None
-    spec = get_macro_spec(AlertCard)
-    assert spec is not None
-    assert spec.name == "AlertCard"
-    assert spec.description == "Displays an alert summary."
-    assert spec.allowed_parents == ("Column",)
-    assert spec.allowed_children == ("Text",)
-    assert spec.parameters["title"].required is True
-    assert spec.parameters["count"].required is False
-
-    infos = {info.name: info for info in spec.property_infos(use_v1_0=True)}
+def test_macro_hierarchy_hints_emitted_in_to_catalog() -> None:
+    cat = MacroExpander([AlertCard]).to_catalog()
+    inspector = CatalogSchemaInspector(cat)
+    assert inspector.allowed_parents("AlertCard") == ("Column",)
+    assert inspector.allowed_children("AlertCard") == ("Text",)
+    infos = {
+        info.name: info for info in inspector.component_property_infos("AlertCard")
+    }
     assert infos["title"].kind == "data_value"
     assert infos["title"].value_type == "string"
     assert infos["count"].kind == "literal"
@@ -99,33 +95,65 @@ def test_macro_hierarchy_validation() -> None:
             return Text(text=title)
 
 
-def test_build_inference_catalogs_shadowing_scoped_and_global() -> None:
+def test_macro_expander_on_collision_shadow_and_raise() -> None:
     cat = _basic_v1_catalog()
 
     @macro("Card")
     def ShadowedCard(title: DynamicString) -> Text:
         return Text(text=title)
 
-    global_cats = build_inference_catalogs([cat], macros=[ShadowedCard, AlertCard])
-    all_names = {name for c in global_cats for name in c.components}
-    assert "AlertCard" in all_names
+    # Default on_collision="raise" rejects same-catalog augmentation collisions.
+    with pytest.raises(A2uiCatalogError, match="collides"):
+        MacroExpander(
+            [ShadowedCard],
+            catalog_id=cat.catalog_id,
+            base_catalogs=[cat],
+        ).transform_catalogs([cat])
+
+    # on_collision="shadow" with catalog_id=None shadows across all base catalogs.
+    global_expander = MacroExpander(
+        [ShadowedCard, AlertCard],
+        base_catalogs=[cat],
+        on_collision="shadow",
+    )
+    global_cats = global_expander.transform_catalogs([cat])
     assert len(global_cats) == 2
+    sidecar = global_cats[1]
+    assert "AlertCard" in sidecar.components
+    assert "Card" not in sidecar.components
 
     # Scoped to a different catalog_id does NOT shadow `Card` in basic catalog.
-    scoped_cats = build_inference_catalogs(
-        [cat],
-        macros=[ShadowedCard],
-        macro_catalog_id="https://example.com/custom-macros",
+    scoped_expander = MacroExpander(
+        [ShadowedCard],
+        catalog_id="https://example.com/custom-macros",
+        base_catalogs=[cat],
+        on_collision="shadow",
     )
+    scoped_cats = scoped_expander.transform_catalogs([cat])
     assert any(
         c.catalog_id == "https://example.com/custom-macros" and "Card" in c.components
         for c in scoped_cats
     )
 
+    # Scoped to the same catalog_id shadows `Card` without raising.
+    same_cat_expander = MacroExpander(
+        [ShadowedCard, AlertCard],
+        catalog_id=cat.catalog_id,
+        base_catalogs=[cat],
+        on_collision="shadow",
+    )
+    same_cats = same_cat_expander.transform_catalogs([cat])
+    assert len(same_cats) == 1
+    assert "AlertCard" in same_cats[0].components
 
-def test_lower_messages_stateless_and_transactional_rollback() -> None:
+    with pytest.raises(ValueError, match="on_collision"):
+        MacroExpander([AlertCard], on_collision="ignore")  # type: ignore[arg-type]
+
+
+def test_macro_transform_and_commit_or_validate_atomic_and_stateless() -> None:
     cat = _basic_v1_catalog()
-    valid_msgs = to_message_models([
+    macro_cid = "https://example.com/macros"
+    msgs = to_message_models([
         {
             "version": "1.0",
             "createSurface": {"surfaceId": "s1", "catalogId": cat.catalog_id},
@@ -137,35 +165,50 @@ def test_lower_messages_stateless_and_transactional_rollback() -> None:
                 "components": [{
                     "id": "root",
                     "component": "AlertCard",
-                    "title": "High CPU",
+                    "@catalogId": macro_cid,
+                    "title": "Heads up",
                 }],
             },
         },
     ])
 
-    stateless = lower_messages(valid_msgs, transport_catalogs=[cat], macros=[AlertCard])
+    expander = MacroExpander(
+        [AlertCard],
+        catalog_id=macro_cid,
+        base_catalogs=[cat],
+        on_error="raise",
+        on_collision="shadow",
+    )
+
+    # Stateless transform + validate
+    seeded = seed_surface_catalogs(msgs, catalogs=[cat])
+    transformed = expander.transform_to_transport(msgs, surface_catalogs=seeded)
+    stateless = commit_or_validate_messages(
+        transformed, catalogs=[cat], surface_catalog_ids=seeded
+    )
     assert len(stateless) == 2
 
+    # Stateful atomic commit
     state = RendererState([cat])
-    committed = lower_messages(
-        valid_msgs,
-        transport_catalogs=[cat],
-        macros=[AlertCard],
-        renderer_state=state,
+    seeded_stateful = seed_surface_catalogs(msgs, catalogs=[cat], renderer_state=state)
+    transformed_stateful = expander.transform_to_transport(
+        msgs, surface_catalogs=seeded_stateful
     )
-    assert len(committed) == 2
+    commit_or_validate_messages(
+        transformed_stateful, catalogs=[cat], renderer_state=state
+    )
     assert state.get_surface("s1") is not None
 
-    # Broken topology rolls back cleanly and leaves state intact.
+    # Invalid update rolls back RendererState cleanly.
     bad_msgs = to_message_models([
         {
             "version": "1.0",
-            "createSurface": {"surfaceId": "s2", "catalogId": cat.catalog_id},
+            "createSurface": {"surfaceId": "s_bad", "catalogId": cat.catalog_id},
         },
         {
             "version": "1.0",
             "updateComponents": {
-                "surfaceId": "s2",
+                "surfaceId": "s_bad",
                 "components": [
                     {"id": "root", "component": "Card", "child": "missing_child"}
                 ],
@@ -173,6 +216,5 @@ def test_lower_messages_stateless_and_transactional_rollback() -> None:
         },
     ])
     with pytest.raises(A2uiError):
-        lower_messages(bad_msgs, transport_catalogs=[cat], renderer_state=state)
-    assert state.get_surface("s2") is None
-    assert state.get_surface("s1") is not None
+        commit_or_validate_messages(bad_msgs, catalogs=[cat], renderer_state=state)
+    assert state.get_surface("s_bad") is None

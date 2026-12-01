@@ -24,7 +24,12 @@ from .catalog_inspector import (
 from .catalog_resolver import resolve_catalogs
 from .examples import load_examples, resolve_examples_path
 from .renderer_capabilities import read_renderer_capabilities
-from .renderer_state import RendererState, validate_payload
+from .renderer_state import (
+    RendererState,
+    commit_or_validate_messages,
+    seed_surface_catalogs,
+    validate_payload,
+)
 from .schema_pruning import prune_common_types_schema, prune_messages_schema
 from .schemas import load_agent_to_renderer_schema, load_common_types_schema
 from .versions import to_version_number
@@ -35,6 +40,7 @@ __all__ = [
     "PropertyKind",
     "RendererState",
     "agent_callable_functions",
+    "commit_or_validate_messages",
     "load_agent_to_renderer_schema",
     "load_common_types_schema",
     "load_examples",
@@ -44,6 +50,7 @@ __all__ = [
     "resolve_catalogs",
     "resolve_default_catalog_id",
     "resolve_examples_path",
+    "seed_surface_catalogs",
     "to_version_number",
     "validate_payload",
 ]
