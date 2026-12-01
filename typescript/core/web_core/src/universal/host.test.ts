@@ -42,9 +42,23 @@ describe('@a2ui/web_core/universal/host', () => {
 
   it('loads without evaluating Lit in a fresh Node process', () => {
     const probe = `
+      import module from 'node:module';
+      const litRe = /^(?:lit|lit-html|lit-element|@lit)(?:\\/|$)/;
+      const litSpecifiers = [];
+      if (typeof module.registerHooks === 'function') {
+        module.registerHooks({
+          resolve(spec, context, nextResolve) {
+            if (litRe.test(spec)) {
+              litSpecifiers.push(spec);
+            }
+            return nextResolve(spec, context);
+          },
+        });
+      }
       const mod = await import('@a2ui/web_core/universal/host');
       console.log(JSON.stringify({
         exports: Object.keys(mod).sort(),
+        litSpecifiers: [...new Set(litSpecifiers)].sort(),
         litHtmlVersions: globalThis.litHtmlVersions ?? null,
         litElementVersions: globalThis.litElementVersions ?? null,
         reactiveElementVersions: globalThis.reactiveElementVersions ?? null,
@@ -60,11 +74,13 @@ describe('@a2ui/web_core/universal/host', () => {
     const lastLine = stdout.trim().split('\n').at(-1) ?? '';
     const result = JSON.parse(lastLine) as {
       exports: string[];
+      litSpecifiers: string[];
       litHtmlVersions: unknown;
       litElementVersions: unknown;
       reactiveElementVersions: unknown;
     };
 
+    assert.deepStrictEqual(result.litSpecifiers, []);
     assert.strictEqual(result.litHtmlVersions, null);
     assert.strictEqual(result.litElementVersions, null);
     assert.strictEqual(result.reactiveElementVersions, null);
