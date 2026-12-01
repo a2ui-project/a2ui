@@ -236,6 +236,8 @@ class MockDecisionModel:
         """Converts a non-`DecisionAnswer` scripted spec into probabilities."""
         candidates = question.candidates()
         if isinstance(spec, Mapping):
+            if question.kind is QuestionKind.BOOLEAN:
+                return {k: spec[k] for k in candidates if k in spec}
             return _normalize_probabilities(spec, candidates)
         if isinstance(spec, tuple):
             if len(spec) != 2:
@@ -283,7 +285,14 @@ class MockDecisionModel:
             return _answer_from_distribution(question, self._scorer(question))
         scripted_entry = self._lookup_scripted_entry(question)
         if scripted_entry is not None:
-            probs = _normalize_probabilities(scripted_entry, question.candidates())
+            if question.kind is QuestionKind.BOOLEAN:
+                probs = {
+                    k: scripted_entry[k]
+                    for k in question.candidates()
+                    if k in scripted_entry
+                }
+            else:
+                probs = _normalize_probabilities(scripted_entry, question.candidates())
             return _answer_from_distribution(question, self._distribution(probs))
         return self._heuristic_answer(question, shared_context)
 

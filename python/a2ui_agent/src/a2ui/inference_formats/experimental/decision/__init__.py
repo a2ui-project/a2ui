@@ -24,11 +24,6 @@ from __future__ import annotations
 from .ask import DecisionAnswers, QuestionSpec, ask, choice, score, yes_no
 from .catalog_graph import CatalogDecisionGraph
 from .mock import MockDecisionModel, ScriptedAnswerSpec
-from .runtime import (
-    Calibration,
-    answer_from_distribution,
-    invoke_decision_model,
-)
 from .models import (
     ActionSpec,
     ComponentKey,
@@ -56,9 +51,13 @@ from .payload_inspector import (
     DefaultSecretFilter,
     PointerSummary,
     PointerValueType,
-    inspect_payload_pointers,
     inspect_pointers,
     is_secret_pointer,
+)
+from .runtime import (
+    Calibration,
+    answer_from_distribution,
+    invoke_decision_model,
 )
 from .semantic_types import (
     BasicEnglishTypeClassifier,
@@ -107,7 +106,6 @@ __all__ = [
     "classify_scalar",
     "coerce_decision_payload",
     "humanize_key",
-    "inspect_payload_pointers",
     "inspect_pointers",
     "invoke_decision_model",
     "is_secret_pointer",
