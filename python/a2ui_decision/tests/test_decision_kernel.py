@@ -53,6 +53,7 @@ from a2ui.decision import (
     inspect_payload_pointers,
     inspect_pointers,
     invoke_decision_model,
+    redact_payload,
 )
 from a2ui.inference_formats.express import ExpressFormat
 from a2ui.parser import to_message_models
@@ -687,3 +688,87 @@ def test_normalize_probabilities_ignores_non_candidate_mass() -> None:
     probs = answers[0].distribution.probabilities
     assert probs["a"] == pytest.approx(0.3)
     assert probs["b"] == pytest.approx(0.3)
+
+
+def _resolves(data: Any, pointer: str) -> bool:
+    current = data
+    for segment in pointer[1:].split("/"):
+        key = segment.replace("~1", "/").replace("~0", "~")
+        if isinstance(current, dict) and key in current:
+            current = current[key]
+        elif isinstance(current, list) and key.isdecimal() and int(key) < len(current):
+            current = current[int(key)]
+        else:
+            return False
+    return True
+
+
+def test_redact_payload_keeps_what_inspect_pointers_offers_and_drops_the_rest() -> None:
+    payload = {
+        "name": "Ada",
+        "api_key": "k",
+        "auth": {"token": "t", "scheme": "bearer"},
+        "secret_question": {"hint": "pet"},
+        "users": (
+            {"name": "Ada", "password": "pw", "email": "a@example.com"},
+            {"name": "Bob", "password": "pw", "email": "b@example.com"},
+        ),
+        "rows": [{"id": 1}, {"id": 2}, {"id": 3}],
+        "photos": [{"url": "https://example.com/1.png", "internal": "x"}],
+        "__proto__": {"polluted": True},
+        "constructor": "c",
+    }
+    options: list[dict[str, Any]] = [
+        {},
+        {"exclude": ("/users/email", "/rows/1", "/photos/0/internal")},
+        {"mutable_paths": ("/",)},
+        {"mutable_paths": ("/api_key", "/auth")},
+        {"is_secret": lambda ptr: ptr.key == "email"},
+    ]
+    for kwargs in options:
+        redacted = redact_payload(payload, **kwargs)
+        for ptr in inspect_pointers(payload, **kwargs):
+            assert _resolves(redacted, ptr.path), (kwargs, ptr.path)
+            for sample in ptr.sample_pointers:
+                assert _resolves(redacted, sample), (kwargs, sample)
+        assert "__proto__" not in redacted and "constructor" not in redacted
+
+    assert redact_payload(payload) == {
+        "name": "Ada",
+        "auth": {"scheme": "bearer"},
+        "users": [
+            {"name": "Ada", "email": "a@example.com"},
+            {"name": "Bob", "email": "b@example.com"},
+        ],
+        "rows": [{"id": 1}, {"id": 2}, {"id": 3}],
+        "photos": [{"url": "https://example.com/1.png", "internal": "x"}],
+    }
+
+    excluded = redact_payload(
+        payload, exclude=("/users/email", "/rows/1", "/photos/0/internal")
+    )
+    assert excluded["users"] == [{"name": "Ada"}, {"name": "Bob"}]
+    assert excluded["rows"] == [{"id": 1}, None, {"id": 3}]
+    assert excluded["photos"] == [{"url": "https://example.com/1.png"}]
+
+    explicit = redact_payload(payload, mutable_paths=("/api_key", "/auth"))
+    assert explicit["api_key"] == "k"
+    assert explicit["auth"] == {"scheme": "bearer"}
+    assert "api_key" not in redact_payload(payload, mutable_paths=("/",))
+
+    custom = redact_payload(payload, is_secret=lambda ptr: ptr.key == "email")
+    assert custom["api_key"] == "k"
+    assert custom["users"][0] == {"name": "Ada", "password": "pw"}
+
+    with pytest.raises(TypeError, match="exclude"):
+        redact_payload(payload, exclude="/name")  # type: ignore[arg-type]
+
+
+def test_inspect_pointers_skips_keys_a_renderer_cannot_address() -> None:
+    pointers = inspect_pointers({
+        "constructor": {"name": "x"},
+        "prototype": "p",
+        "rows": [{"__proto__": 1, "id": 2}],
+    })
+    assert [p.path for p in pointers] == ["/rows"]
+    assert pointers[0].element_keys == ("id",)

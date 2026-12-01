@@ -60,6 +60,7 @@ from .payload_inspector import (
     inspect_payload_pointers,
     inspect_pointers,
     is_secret_pointer,
+    redact_payload,
 )
 from .semantic_types import (
     BasicEnglishTypeClassifier,
@@ -110,6 +111,7 @@ __all__ = [
     "inspect_pointers",
     "invoke_decision_model",
     "is_secret_pointer",
+    "redact_payload",
     "score",
     "yes_no",
 ]

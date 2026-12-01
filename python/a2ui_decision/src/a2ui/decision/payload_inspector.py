@@ -62,6 +62,13 @@ _FALLBACK_IMAGE_ELEMENT_KEYS: frozenset[str] = frozenset(
     {"url", "image", "photo", "thumbnail", "avatar"}
 )
 
+# Keys that `a2ui.core`'s `DataModel` rejects in a JSON Pointer. A binding to
+# a path through one of them fails on the renderer, so they are neither
+# offered as pointers nor kept in a redacted payload.
+_FORBIDDEN_POINTER_KEYS: frozenset[str] = frozenset(
+    {"__proto__", "constructor", "prototype"}
+)
+
 
 def _infer_image_key_hint(low_key: str) -> str | None:
     """Returns a framing key hint if `low_key` names an image role."""
@@ -276,7 +283,7 @@ def _record_element_mapping(
     """Records RFC 6901-escaped keys, coarse types, and column values from a dict item."""
     for raw_key, raw_val in item.items():
         raw_key_str = str(raw_key)
-        if not raw_key_str:
+        if not raw_key_str or raw_key_str in _FORBIDDEN_POINTER_KEYS:
             continue
         key = _escape_pointer_segment(raw_key_str)
         if key not in seen_keys:
@@ -645,7 +652,7 @@ def _traverse_mapping(
         return
     for raw_key, value in node.items():
         raw_key_str = str(raw_key)
-        if not raw_key_str:
+        if not raw_key_str or raw_key_str in _FORBIDDEN_POINTER_KEYS:
             continue
         path = f"{prefix}/{_escape_pointer_segment(raw_key_str)}"
         is_mutable = _is_mutable_path(path, mutable_set)
@@ -1043,3 +1050,137 @@ def inspect_pointers(
             explicit_mutable_paths=mutable_set,
         )
     )
+
+
+def _is_excluded_array_column(
+    array_path: str, element_key: str, exclude: Collection[str]
+) -> bool:
+    """Returns whether `exclude` names `element_key` as a column of `array_path`.
+
+    A column is named as ``"<array>/<key>"`` or through its first element,
+    ``"<array>/0/<key>"``. Excluding the first element itself
+    (``"<array>/0"``) names no column: the other elements keep their fields.
+    """
+    if _is_excluded_path(f"{array_path}/{element_key}", exclude):
+        return True
+    first_element = f"{array_path}/0/"
+    return _is_excluded_path(
+        f"{first_element}{element_key}",
+        [ex for ex in exclude if ex.startswith(first_element)],
+    )
+
+
+@dataclass(frozen=True)
+class _RedactionRules:
+    """The filters `redact_payload` applies, shared with `inspect_pointers`."""
+
+    exclude: frozenset[str]
+    explicit_mutable_paths: frozenset[str]
+    is_secret: Callable[[PointerSummary], bool]
+
+    def drops_field(
+        self, path: str, key: str, value: Any, array_path: str | None
+    ) -> bool:
+        """Returns whether the mapping field at `path` is left out.
+
+        Args:
+            path: JSON Pointer of the field.
+            key: Unescaped key of the field.
+            value: Value of the field.
+            array_path: JSON Pointer of the array whose element holds the
+                field, or None when the field is not directly in an array
+                element.
+        """
+        if key in _FORBIDDEN_POINTER_KEYS:
+            return True
+        if _is_excluded_path(path, self.exclude):
+            return True
+        if array_path is not None and _is_excluded_array_column(
+            array_path, _escape_pointer_segment(key), self.exclude
+        ):
+            return True
+        if path in self.explicit_mutable_paths:
+            return False
+        probe = PointerSummary(
+            path=path,
+            value_type=_classify_value_type(value) or "string",
+            cardinality=1,
+            key=key,
+            label=key,
+        )
+        return self.is_secret(probe)
+
+
+def _redact_value(
+    value: Any, path: str, rules: _RedactionRules, array_path: str | None = None
+) -> Any:
+    """Copies `value`, leaving out the fields that `rules` drops."""
+    if isinstance(value, Mapping):
+        kept: dict[str, Any] = {}
+        for raw_key, child in value.items():
+            key = str(raw_key)
+            child_path = f"{path}/{_escape_pointer_segment(key)}"
+            if not rules.drops_field(child_path, key, child, array_path):
+                kept[key] = _redact_value(child, child_path, rules)
+        return kept
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        # An excluded element becomes None rather than being removed, so the
+        # indices of the elements after it stay the same.
+        return [
+            (
+                None
+                if _is_excluded_path(f"{path}/{idx}", rules.exclude)
+                else _redact_value(item, f"{path}/{idx}", rules, array_path=path)
+            )
+            for idx, item in enumerate(value)
+        ]
+    return value
+
+
+@experimental
+def redact_payload(
+    data: Mapping[str, Any],
+    *,
+    exclude: Collection[str] = (),
+    mutable_paths: Collection[str] = (),
+    is_secret: Callable[[PointerSummary], bool] | None = None,
+) -> dict[str, Any]:
+    """Copies `data` without the fields that `inspect_pointers` hides.
+
+    Use it on a payload before sending it to a renderer as a data model, with
+    the same `exclude`, `mutable_paths` and `is_secret` that were given to
+    `inspect_pointers`: every pointer that function offers resolves in the
+    copy, and no excluded or secret field is in the copy.
+
+    A field is left out when its path is in or under `exclude`, when `exclude`
+    names it as a column of the array that holds it (``"/items/email"`` or
+    ``"/items/0/email"``), when `is_secret` reports it and `mutable_paths`
+    does not list its exact path, or when its key is one a JSON Pointer cannot
+    address on a renderer (``__proto__``, ``constructor``, ``prototype``). An
+    excluded array element (``"/items/0"``) becomes None, so the indices of
+    the other elements do not change, and those elements keep their fields.
+    Tuples and other sequences are copied as lists.
+
+    Args:
+        data: Root mapping of the payload.
+        exclude: JSON Pointer paths to leave out, with everything under them.
+        mutable_paths: JSON Pointer paths that are user-editable. A secret
+            field is kept only when its exact path is listed.
+        is_secret: Reports whether a pointer names a secret. Defaults to
+            `is_secret_pointer`.
+
+    Returns:
+        A redacted deep copy of `data`'s mappings and sequences.
+
+    Raises:
+        TypeError: If `exclude` or `mutable_paths` is a string.
+    """
+    rules = _RedactionRules(
+        exclude=frozenset(_validate_path_collection(exclude, "exclude")),
+        explicit_mutable_paths=frozenset(
+            _validate_path_collection(mutable_paths, "mutable_paths")
+        ),
+        is_secret=is_secret if is_secret is not None else is_secret_pointer,
+    )
+    redacted: dict[str, Any] = _redact_value(data, "", rules)
+    return redacted
