@@ -21,6 +21,7 @@ payload pointer inspector, and transport lowering helper.
 
 from __future__ import annotations
 
+from .ask import DecisionAnswers, QuestionSpec, ask, choice, score, yes_no
 from .catalog_graph import CatalogDecisionGraph
 from .mock import (
     Calibration,
@@ -78,6 +79,7 @@ __all__ = [
     "ComponentSlot",
     "ConversationTurn",
     "DecisionAnswer",
+    "DecisionAnswers",
     "DecisionBatch",
     "DecisionDistribution",
     "DecisionModel",
@@ -94,12 +96,15 @@ __all__ = [
     "PointerTypeClassifier",
     "PointerValueType",
     "QuestionKind",
+    "QuestionSpec",
     "ScriptedAnswerSpec",
     "SemanticType",
     "SlotKind",
     "TextInputPart",
     "answer_from_distribution",
+    "ask",
     "build_inference_catalogs",
+    "choice",
     "classify_scalar",
     "coerce_decision_payload",
     "humanize_key",
@@ -108,4 +113,6 @@ __all__ = [
     "invoke_decision_model",
     "is_secret_pointer",
     "lower_for_transport",
+    "score",
+    "yes_no",
 ]
