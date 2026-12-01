@@ -17,6 +17,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {afterEach, describe, it} from 'node:test';
+import {fileURLToPath} from 'node:url';
 
 import type {MarkdownRenderer} from '../common/markdown.js';
 import {
@@ -32,15 +33,16 @@ import {
   setMarkdownRenderer as setUniversalMarkdownRenderer,
 } from './index.js';
 
+const PACKAGE_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
+
 describe('@a2ui/web_core/universal/host', () => {
   afterEach(() => {
     setHostMarkdownRenderer(undefined);
   });
 
   it('loads without evaluating Lit in a fresh Node process', () => {
-    const entryUrl = new URL('./host.js', import.meta.url).href;
     const probe = `
-      const mod = await import(process.env.A2UI_HOST_ENTRY);
+      const mod = await import('@a2ui/web_core/universal/host');
       console.log(JSON.stringify({
         exports: Object.keys(mod).sort(),
         litHtmlVersions: globalThis.litHtmlVersions ?? null,
@@ -50,11 +52,13 @@ describe('@a2ui/web_core/universal/host', () => {
     `;
 
     const stdout = execFileSync(process.execPath, ['--input-type=module', '-e', probe], {
-      env: {...process.env, A2UI_HOST_ENTRY: entryUrl},
+      cwd: PACKAGE_ROOT,
       encoding: 'utf8',
+      timeout: 30_000,
     });
 
-    const result = JSON.parse(stdout.trim()) as {
+    const lastLine = stdout.trim().split('\n').at(-1) ?? '';
+    const result = JSON.parse(lastLine) as {
       exports: string[];
       litHtmlVersions: unknown;
       litElementVersions: unknown;

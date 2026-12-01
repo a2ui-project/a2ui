@@ -70,9 +70,11 @@ function probeEntryInFreshNode(
       A2UI_TEST_EXPORT: expectedExport,
     },
     encoding: 'utf8',
+    timeout: 30_000,
   });
 
-  return JSON.parse(stdout.trim()) as LitProbeResult;
+  const lastLine = stdout.trim().split('\n').at(-1) ?? '';
+  return JSON.parse(lastLine) as LitProbeResult;
 }
 
 describe('React package exports', () => {

@@ -33,12 +33,28 @@ export const BOUNDARY_FORBIDDEN_PATHS = [
   },
 ];
 
+export const BOUNDARY_LIT_FORBIDDEN_PATTERNS = [
+  {
+    group: [
+      'lit',
+      'lit/*',
+      '@lit/*',
+      '@a2ui/web_core/catalogs/*',
+      '@a2ui/web_core/v1_0',
+      '@a2ui/web_core/v1_0/*',
+    ],
+    message:
+      'Do not import Lit or Lit-backed @a2ui/web_core entry points in @a2ui/react runtime code; use @a2ui/web_core or @a2ui/web_core/universal/host.',
+  },
+];
+
 export const BOUNDARY_FORBIDDEN_PATTERNS = [
   {
     group: ['@a2ui/web_core/v0_9', '@a2ui/web_core/v0_9/*'],
     message:
       'Import from @a2ui/web_core or @a2ui/web_core/universal/host instead of @a2ui/web_core/v0_9 in @a2ui/react runtime code.',
   },
+  ...BOUNDARY_LIT_FORBIDDEN_PATTERNS,
 ];
 
 export const BOUNDARY_ALLOWLIST = [

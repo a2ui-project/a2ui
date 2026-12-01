@@ -17,7 +17,7 @@ Rendering is driven by a `SurfaceGroupModel` and its constituent `SurfaceModel` 
 ### Universal Web Component Entry Points
 
 - **`@a2ui/web_core/universal/host`**: Lit-free entry point for framework renderers and host applications. Exports Web Component contract types (`A2uiWebComponentElement`, `WebComponentImplementation`), registration and connection helpers (`isWebComponentImplementation`, `registerUniversalElement`, `A2UI_ELEMENT_CONNECTED_EVENT`, `dispatchA2uiElementConnected`), host accessibility helpers (`bindHostAccessibility`, `createAccessibilityTargets`, `AccessibilityTargets`, `CheckableResolvedProps`, `ResolvedAccessibilityAttributes`), and global Markdown renderer registration (`getMarkdownRenderer`, `setMarkdownRenderer`).
-- **`@a2ui/web_core/universal`**: Re-exports the host entry point alongside Lit-based universal authoring primitives (`A2uiLitElement`, `A2uiController`, `renderA2uiNode`, `markdown`).
+- **`@a2ui/web_core/universal`**: Re-exports the host entry point alongside Lit-based universal authoring primitives (such as `A2uiLitElement`, `A2uiController`, `renderA2uiNode`, `markdown`, and child-ref types) and `sanitizeMediaUrl`.
 
 ### Outbound Agent Messages
 

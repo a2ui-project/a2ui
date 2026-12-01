@@ -24,6 +24,7 @@ import {
   BOUNDARY_ALLOWLIST,
   BOUNDARY_FORBIDDEN_PATHS,
   BOUNDARY_FORBIDDEN_PATTERNS,
+  BOUNDARY_LIT_FORBIDDEN_PATTERNS,
   BOUNDARY_RESTRICTED,
 } from './eslint.boundary.mjs';
 
@@ -147,6 +148,7 @@ export default tseslint.config(
               message:
                 'Use relative imports within @a2ui/react instead of self-importing the package.',
             },
+            ...BOUNDARY_LIT_FORBIDDEN_PATTERNS,
           ],
         },
       ],
