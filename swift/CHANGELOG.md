@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.13.0
+
 - **BREAKING CHANGE**: (v1_0) `RPCHandler` evaluates nested `@call` objects and `${...}` template
   expressions inside `callRendererFunction.callFunction.args` under the agent's caller boundary
   instead of the renderer's, rejecting `rendererOnly` functions and unactivated
