@@ -826,13 +826,11 @@ function convertAllOfPropertyToZod(
   if (branches.length === 0) return undefined;
 
   if (rootDoc && canFastPathMergeAllOf(propSchema, branches, rootDoc, visitedPointers)) {
-    const subSchemas = collectComponentSubSchemas(
-      propSchema,
-      rootDoc,
-      new Set(visitedPointers),
-      false,
+    const branchSubSchemas = branches.map(branch =>
+      collectComponentSubSchemas({allOf: [branch]}, rootDoc, new Set(visitedPointers), false),
     );
-    if (subSchemas.length > 0 && subSchemas.length === branches.length) {
+    const subSchemas = branchSubSchemas.flat();
+    if (subSchemas.length > 0 && branchSubSchemas.every(group => group.length > 0)) {
       const requiredSet = new Set<string>();
       for (const s of subSchemas) {
         if (s.kind === 'json' && Array.isArray(s.schema.required)) {
@@ -896,7 +894,7 @@ function convertAllOfPropertyToZod(
   const zodBranches = branches.map(b =>
     convertPropertyToZod(b, rootDoc, new Set(visitedPointers), defCache),
   );
-  let intersected = zodBranches[0];
+  let intersected = zodBranches.at(0)!;
   for (let i = 1; i < zodBranches.length; i++) {
     intersected = intersected.and(zodBranches[i]);
   }

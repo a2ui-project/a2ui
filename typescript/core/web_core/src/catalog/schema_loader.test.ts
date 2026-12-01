@@ -2660,5 +2660,34 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({locallyClosed: {a: 'ok'}}).success, true);
       assert.strictEqual(schema.safeParse({locallyClosed: {a: 'ok', b: 'sibling'}}).success, false);
     });
+
+    it('does not drop property-less allOf branches when another branch expands into multiple subschemas (Feedback #6)', () => {
+      const doc = {
+        $defs: {
+          ExpandedRef: {
+            allOf: [
+              {type: 'object', properties: {a: {type: 'string'}}},
+              {type: 'object', properties: {b: {type: 'string'}}},
+            ],
+          },
+        },
+      };
+
+      const schema = convertFunctionArgsJsonSchemaToZod(
+        {
+          type: 'object',
+          properties: {
+            item: {
+              allOf: [{$ref: '#/$defs/ExpandedRef'}, {type: 'object', minProperties: 3}],
+            },
+          },
+        },
+        doc,
+      );
+
+      // Branch 1 expands to 2 subschemas while branch 2 has 0 property subschemas; minProperties: 3 must still be enforced
+      assert.strictEqual(schema.safeParse({item: {a: '1', b: '2'}}).success, false);
+      assert.strictEqual(schema.safeParse({item: {a: '1', b: '2', c: '3'}}).success, true);
+    });
   });
 });
