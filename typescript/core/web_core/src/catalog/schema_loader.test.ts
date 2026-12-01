@@ -2678,10 +2678,7 @@ describe('Catalog.fromJson & schema_loader', () => {
           type: 'object',
           properties: {
             item: {
-              allOf: [
-                {$ref: '#/$defs/ExpandedRef'},
-                {type: 'object', minProperties: 3},
-              ],
+              allOf: [{$ref: '#/$defs/ExpandedRef'}, {type: 'object', minProperties: 3}],
             },
           },
         },
@@ -2709,6 +2706,34 @@ describe('Catalog.fromJson & schema_loader', () => {
         true,
       );
       assert.strictEqual(schema.safeParse({toString: 123}).success, false);
+    });
+
+    it('enforces schema-valued unevaluatedProperties on unrecognized keys (Feedback #8)', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          known: {type: 'string'},
+        },
+        allOf: [
+          {
+            properties: {
+              fromBranch: {type: 'boolean'},
+            },
+          },
+        ],
+        unevaluatedProperties: {type: 'number'},
+      });
+
+      // Evaluated keys ('known' and 'fromBranch') keep their own types; unevaluated keys ('extraCount') must be numbers
+      assert.strictEqual(
+        schema.safeParse({known: 'hi', fromBranch: true, extraCount: 42}).success,
+        true,
+      );
+      // Unevaluated key with wrong type fails schema-valued unevaluatedProperties
+      assert.strictEqual(
+        schema.safeParse({known: 'hi', fromBranch: true, extraCount: 'not-a-number'}).success,
+        false,
+      );
     });
   });
 });

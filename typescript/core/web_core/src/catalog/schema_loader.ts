@@ -438,18 +438,46 @@ function applyUnevaluatedPropertiesConstraint(
   visitedPointers = new Set<string>(),
   defCache = new Map<string, z.ZodTypeAny>(),
 ): z.ZodTypeAny {
-  if (propSchema.unevaluatedProperties !== false) {
+  const isFalse = propSchema.unevaluatedProperties === false;
+  const unevalSchema = isPlainObject(propSchema.unevaluatedProperties)
+    ? convertPropertyToZod(
+        propSchema.unevaluatedProperties,
+        rootDoc,
+        new Set(visitedPointers),
+        defCache,
+      )
+    : undefined;
+  if (!isFalse && !unevalSchema) {
     return baseZod;
   }
-  const compiledNode = compileEvaluatedKeysNode(propSchema, rootDoc, visitedPointers, defCache);
+  const compiledNode = compileEvaluatedKeysNode(
+    {...propSchema, unevaluatedProperties: undefined},
+    rootDoc,
+    visitedPointers,
+    defCache,
+  );
   return baseZod.superRefine((val, ctx) => {
     if (!isPlainObject(val)) return;
     const instanceKeys = Object.keys(val);
     const evaluated = collectEvaluatedObjectKeys(compiledNode, val, instanceKeys);
     if (evaluated.evaluatesAll) return;
     const unrecognized = instanceKeys.filter(k => !evaluated.keys.has(k));
-    if (unrecognized.length > 0) {
+    if (unrecognized.length === 0) return;
+    if (isFalse) {
       ctx.addIssue({code: z.ZodIssueCode.unrecognized_keys, keys: unrecognized});
+    } else if (unevalSchema) {
+      for (const key of unrecognized) {
+        const res = unevalSchema.safeParse(val[key]);
+        if (!res.success) {
+          for (const issue of res.error.issues) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: issue.message,
+              path: [key, ...issue.path],
+            });
+          }
+        }
+      }
     }
   });
 }
