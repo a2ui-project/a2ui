@@ -257,7 +257,7 @@ def _is_mutable_path(path: str, mutable_paths: set[str]) -> bool:
     """Returns whether `path` or any of its parent prefixes is in `mutable_paths`."""
     if not mutable_paths:
         return False
-    if "/" in mutable_paths or path in mutable_paths:
+    if "" in mutable_paths or path in mutable_paths:
         return True
     for candidate in mutable_paths:
         prefix = candidate.rstrip("/")
@@ -276,7 +276,10 @@ def _record_element_mapping(
 ) -> None:
     """Records RFC 6901-escaped keys, coarse types, and column values from a dict item."""
     for raw_key, raw_val in item.items():
-        key = _escape_pointer_segment(str(raw_key))
+        raw_key_str = str(raw_key)
+        if not raw_key_str:
+            continue
+        key = _escape_pointer_segment(raw_key_str)
         if key not in seen_keys:
             seen_keys.add(key)
             element_keys.append(key)
@@ -467,6 +470,8 @@ def _detect_group_inner_key(
     for el in mapping_items:
         for key, val in el.items():
             skey = str(key)
+            if not skey:
+                continue
             if _is_mapping_sequence(val) and skey not in candidates:
                 candidates.append(skey)
     return next(
@@ -490,7 +495,7 @@ def _pick_group_label_key(elem: Mapping[str, Any], inner_key: str) -> str | None
     lower_map = {
         str(k).lower(): str(k)
         for k in elem
-        if str(k) != inner_key and not _is_secret_key_name(str(k))
+        if str(k) and str(k) != inner_key and not _is_secret_key_name(str(k))
     }
     for pref in _GROUP_LABEL_PRIORITY:
         orig = lower_map.get(pref)
@@ -500,7 +505,8 @@ def _pick_group_label_key(elem: Mapping[str, Any], inner_key: str) -> str | None
         skey = str(key)
         low = skey.lower()
         if (
-            skey != inner_key
+            skey
+            and skey != inner_key
             and not _is_secret_key_name(skey)
             and low != "id"
             and not low.endswith("id")
@@ -640,6 +646,8 @@ def _traverse_mapping(
         return
     for raw_key, value in node.items():
         raw_key_str = str(raw_key)
+        if not raw_key_str:
+            continue
         path = f"{prefix}/{_escape_pointer_segment(raw_key_str)}"
         is_mutable = _is_mutable_path(path, mutable_set)
         if isinstance(value, Mapping):
@@ -838,12 +846,28 @@ def _is_excluded_array_element(
     ) or _is_excluded_path(f"{array_path}/{element_key}", exclude)
 
 
+def _is_excluded_array_sample(
+    array_path: str, sample_pointer: str, exclude: Collection[str]
+) -> bool:
+    """Returns whether `sample_pointer` under `array_path` is excluded by `exclude`."""
+    if _is_excluded_path(sample_pointer, exclude):
+        return True
+    prefix = f"{array_path}/"
+    if sample_pointer.startswith(prefix):
+        idx, sep, col = sample_pointer[len(prefix) :].partition("/")
+        if sep and idx.isdigit() and col:
+            return _is_excluded_array_element(array_path, col, exclude)
+    return False
+
+
 def _filter_array_sample_pointers(
     ptr: PointerSummary, exclude: Collection[str]
 ) -> PointerSummary:
     """Filters excluded subpaths out of an array pointer's element keys and samples."""
     kept_samples = tuple(
-        sp for sp in ptr.sample_pointers if not _is_excluded_path(sp, exclude)
+        sp
+        for sp in ptr.sample_pointers
+        if not _is_excluded_array_sample(ptr.path, sp, exclude)
     )
     kept_keys = tuple(
         k
@@ -881,13 +905,34 @@ def _without_excluded(
     )
 
 
-def _filter_array_secret_keys(ptr: PointerSummary) -> PointerSummary:
+def _filter_array_secret_keys(
+    ptr: PointerSummary,
+    *,
+    secret_filter: Callable[[PointerSummary], bool] = is_secret_pointer,
+) -> PointerSummary:
     """Filters secret keys out of an array pointer's element keys and samples."""
     if not ptr.element_keys and not ptr.sample_pointers:
         return ptr
-    kept_keys = tuple(k for k in ptr.element_keys if not _is_secret_key_name(k))
+    kept_keys = tuple(
+        k
+        for k in ptr.element_keys
+        if not secret_filter(
+            PointerSummary(
+                path=f"{ptr.path}/0/{k}",
+                value_type=cast(
+                    PointerValueType, ptr.sample_type_by_key.get(k, "string")
+                ),
+                cardinality=1,
+                key=_unescape_pointer_segment(k),
+            )
+        )
+    )
     kept_samples = tuple(
-        sp for sp in ptr.sample_pointers if not _path_has_secret_segment(sp)
+        sp
+        for sp in ptr.sample_pointers
+        if not secret_filter(
+            PointerSummary(path=sp, value_type="string", cardinality=1)
+        )
     )
     if len(kept_keys) == len(ptr.element_keys) and len(kept_samples) == len(
         ptr.sample_pointers
@@ -941,14 +986,16 @@ def _without_non_mutable_secrets(
     pointers: Sequence[PointerSummary],
     *,
     secret_filter: Callable[[PointerSummary], bool] | None = None,
+    explicit_mutable_paths: Collection[str] = (),
 ) -> tuple[PointerSummary, ...]:
-    """Strips secret pointers and secret array element keys unless marked mutable."""
+    """Strips secret pointers unless explicitly listed in `explicit_mutable_paths`."""
     check_secret = secret_filter if secret_filter is not None else is_secret_pointer
+    explicit_set = set(explicit_mutable_paths)
     cleaned: list[PointerSummary] = []
     for p in pointers:
-        if not p.mutable_hint and check_secret(p):
+        if p.path not in explicit_set and check_secret(p):
             continue
-        cleaned.append(p if p.mutable_hint else _filter_array_secret_keys(p))
+        cleaned.append(_filter_array_secret_keys(p, secret_filter=check_secret))
     return tuple(cleaned)
 
 
@@ -976,13 +1023,14 @@ def inspect_pointers(
 ) -> tuple[PointerSummary, ...]:
     """Inspects `data` into filtered, labeled, secret-redacted `PointerSummary` entries."""
     exclude_set = _validate_path_collection(exclude, "exclude")
+    mutable_set = _validate_path_collection(mutable_paths, "mutable_paths")
     return tuple(
         _without_non_mutable_secrets(
             _with_labels(
                 _without_excluded(
                     _inspect_payload_pointers(
                         data,
-                        mutable_paths=mutable_paths or (),
+                        mutable_paths=mutable_set,
                         classifier=classifier,
                         detect_groups=detect_groups,
                     ),
@@ -991,5 +1039,6 @@ def inspect_pointers(
                 dict(labels) if labels else {},
             ),
             secret_filter=is_secret,
+            explicit_mutable_paths=mutable_set,
         )
     )

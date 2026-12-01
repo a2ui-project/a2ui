@@ -35,6 +35,7 @@ from a2ui.inference_formats.experimental.decision import (
     DecisionDistribution,
     DecisionModelError,
     DecisionQuestion,
+    DefaultSecretFilter,
     ExpressSurfaceSpec,
     MockDecisionModel,
     QuestionKind,
@@ -512,3 +513,100 @@ def test_macro_dedup_and_transport_multiturn_and_qualified_shadowing() -> None:
     comp_types = [c["component"] for c in dumped[1]["updateComponents"]["components"]]
     assert "Card" in comp_types
     assert "ProductTile" not in comp_types
+
+
+def test_inspect_pointers_exclude_filters_array_sample_pointers() -> None:
+    payload = {
+        "items": [
+            {"name": "First", "photo": ""},
+            {"name": "Second", "photo": "https://example.com/pic.png"},
+        ]
+    }
+    ptrs = {p.path: p for p in inspect_pointers(payload, exclude={"/items/photo"})}
+    items = ptrs["/items"]
+    assert "photo" not in items.element_keys
+    assert "name" in items.element_keys
+    assert all(not sp.endswith("/photo") for sp in items.sample_pointers)
+
+
+def test_inspect_pointers_mutable_paths_secret_redaction() -> None:
+    payload = {
+        "apiKey": "sk-top",
+        "account": {
+            "name": "Acme",
+            "apiKey": "sk-nested",
+            "users": [{"name": "Alice", "apiKey": "sk-array"}],
+        },
+    }
+    slash_ptrs = {p.path: p for p in inspect_pointers(payload, mutable_paths={"/"})}
+    assert "/apiKey" not in slash_ptrs
+    assert "/account/apiKey" not in slash_ptrs
+
+    parent_ptrs = {
+        p.path: p for p in inspect_pointers(payload, mutable_paths={"/account"})
+    }
+    assert parent_ptrs["/account/name"].mutable_hint is True
+    assert "/account/apiKey" not in parent_ptrs
+    assert "apiKey" not in parent_ptrs["/account/users"].element_keys
+    assert "name" in parent_ptrs["/account/users"].element_keys
+
+    explicit_ptrs = {
+        p.path: p for p in inspect_pointers(payload, mutable_paths={"/account/apiKey"})
+    }
+    assert "/account/apiKey" in explicit_ptrs
+    assert explicit_ptrs["/account/apiKey"].mutable_hint is True
+
+    with pytest.raises(TypeError, match="mutable_paths"):
+        inspect_pointers(payload, mutable_paths="")
+
+
+def test_inspect_pointers_array_secret_filter_honors_allowlist_and_extra_keys() -> None:
+    payload = {
+        "users": [{"name": "Alice", "token": "public-id", "badge": "secret-badge"}]
+    }
+    secret_filter = DefaultSecretFilter(allowlist=("token",), extra_keys=("badge",))
+    ptrs = {p.path: p for p in inspect_pointers(payload, is_secret=secret_filter)}
+    users = ptrs["/users"]
+    assert "token" in users.element_keys
+    assert "badge" not in users.element_keys
+    assert all(not sp.endswith("/badge") for sp in users.sample_pointers)
+
+
+def test_inspect_pointers_skips_empty_string_keys() -> None:
+    payload = {
+        "": "root-empty",
+        "ok": 1,
+        "sections": [
+            {"": [{"x": 1}], "title": "A"},
+        ],
+        "labeled": [
+            {"": "EmptyLabel", "items": [{"x": 1}]},
+        ],
+    }
+    ptrs = inspect_pointers(payload)
+    paths = [p.path for p in ptrs]
+    assert "/" not in paths
+    assert "/ok" in paths
+    assert all(not p.endswith("/") for p in paths)
+    for p in ptrs:
+        lbl_ptr = p.hints.get("groupLabelPointer", "")
+        assert not lbl_ptr.endswith("/")
+
+
+def test_normalize_probabilities_ignores_non_candidate_mass() -> None:
+    model = MockDecisionModel(scripted={"q": {"a": 0.3, "b": 0.3, "x": 0.41}})
+    batch = DecisionBatch(
+        questions=(
+            DecisionQuestion(
+                id="q",
+                kind=QuestionKind.CHOICE,
+                prompt="Pick one",
+                options=("a", "b"),
+                allow_none=False,
+            ),
+        )
+    )
+    answers = asyncio.run(invoke_decision_model(model, batch))
+    probs = answers[0].distribution.probabilities
+    assert probs["a"] == pytest.approx(0.3)
+    assert probs["b"] == pytest.approx(0.3)
