@@ -22,6 +22,7 @@ import prettierConfig from 'eslint-config-prettier';
 import gts from 'gts';
 import {
   BOUNDARY_ALLOWLIST,
+  BOUNDARY_FORBIDDEN_PATHS,
   BOUNDARY_FORBIDDEN_PATTERNS,
   BOUNDARY_RESTRICTED,
 } from './eslint.boundary.mjs';
@@ -93,12 +94,15 @@ export default tseslint.config(
       'no-restricted-imports': [
         'error',
         {
-          paths: BOUNDARY_RESTRICTED.from.map(name => ({
-            name,
-            importNames: BOUNDARY_RESTRICTED.names,
-            message:
-              'Adapter views must read ComponentNode.props instead of importing ComponentContext, GenericBinder, or DataContext.',
-          })),
+          paths: [
+            ...BOUNDARY_RESTRICTED.from.map(name => ({
+              name,
+              importNames: BOUNDARY_RESTRICTED.names,
+              message:
+                'Adapter views must read ComponentNode.props instead of importing ComponentContext, GenericBinder, or DataContext.',
+            })),
+            ...BOUNDARY_FORBIDDEN_PATHS,
+          ],
           patterns: [
             {
               group: ['@a2ui/react', '@a2ui/react/*'],
@@ -117,6 +121,7 @@ export default tseslint.config(
       'no-restricted-imports': [
         'error',
         {
+          paths: [...BOUNDARY_FORBIDDEN_PATHS],
           patterns: [
             {
               group: ['@a2ui/react', '@a2ui/react/*'],
@@ -135,6 +140,7 @@ export default tseslint.config(
       'no-restricted-imports': [
         'error',
         {
+          paths: [...BOUNDARY_FORBIDDEN_PATHS],
           patterns: [
             {
               group: ['@a2ui/react', '@a2ui/react/*'],

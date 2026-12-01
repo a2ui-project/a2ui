@@ -14,10 +14,66 @@
  * limitations under the License.
  */
 
+import {execFileSync} from 'node:child_process';
+import {dirname, resolve} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+
 import {describe, expect, it} from 'vitest';
+
 import * as root from '../dist/index.js';
-import * as v09 from '../dist/v0_9/index.js';
 import * as v08 from '../dist/v0_8/index.js';
+import * as v09 from '../dist/v0_9/index.js';
+
+const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+interface LitProbeResult {
+  exportType: string;
+  litHtmlVersions: unknown;
+  litElementVersions: unknown;
+  reactiveElementVersions: unknown;
+}
+
+function probeEntryInFreshNode(
+  mode: 'esm' | 'cjs',
+  relativeDistPath: string,
+  expectedExport: string,
+): LitProbeResult {
+  const entryPath = resolve(PACKAGE_ROOT, relativeDistPath);
+  const entrySpecifier = mode === 'esm' ? pathToFileURL(entryPath).href : entryPath;
+  const script =
+    mode === 'esm'
+      ? `
+        const mod = await import(process.env.A2UI_TEST_ENTRY);
+        console.log(JSON.stringify({
+          exportType: typeof mod[process.env.A2UI_TEST_EXPORT],
+          litHtmlVersions: globalThis.litHtmlVersions ?? null,
+          litElementVersions: globalThis.litElementVersions ?? null,
+          reactiveElementVersions: globalThis.reactiveElementVersions ?? null,
+        }));
+      `
+      : `
+        const mod = require(process.env.A2UI_TEST_ENTRY);
+        console.log(JSON.stringify({
+          exportType: typeof mod[process.env.A2UI_TEST_EXPORT],
+          litHtmlVersions: globalThis.litHtmlVersions ?? null,
+          litElementVersions: globalThis.litElementVersions ?? null,
+          reactiveElementVersions: globalThis.reactiveElementVersions ?? null,
+        }));
+      `;
+
+  const args = mode === 'esm' ? ['--input-type=module', '-e', script] : ['-e', script];
+  const stdout = execFileSync(process.execPath, args, {
+    cwd: PACKAGE_ROOT,
+    env: {
+      ...process.env,
+      A2UI_TEST_ENTRY: entrySpecifier,
+      A2UI_TEST_EXPORT: expectedExport,
+    },
+    encoding: 'utf8',
+  });
+
+  return JSON.parse(stdout.trim()) as LitProbeResult;
+}
 
 describe('React package exports', () => {
   it('re-exports runtime exports in v0_9 with identical identity', () => {
@@ -58,5 +114,22 @@ describe('React package exports', () => {
         );
       }
     }
+  });
+
+  it.each([
+    ['@a2ui/react (ESM)', 'esm', 'dist/index.js', 'A2uiSurface'],
+    ['@a2ui/react/v0_9 (ESM)', 'esm', 'dist/v0_9/index.js', 'A2uiSurface'],
+    ['@a2ui/react/v0_8 (ESM)', 'esm', 'dist/v0_8/index.js', 'A2UIProvider'],
+    ['@a2ui/react (CJS)', 'cjs', 'dist/index.cjs', 'A2uiSurface'],
+    ['@a2ui/react/v0_9 (CJS)', 'cjs', 'dist/v0_9/index.cjs', 'A2uiSurface'],
+    ['@a2ui/react/v0_8 (CJS)', 'cjs', 'dist/v0_8/index.cjs', 'A2UIProvider'],
+  ] as const)('loads %s without evaluating Lit', (_label, mode, distPath, expectedExport) => {
+    const result = probeEntryInFreshNode(mode, distPath, expectedExport);
+    expect(result).toEqual({
+      exportType: 'function',
+      litHtmlVersions: null,
+      litElementVersions: null,
+      reactiveElementVersions: null,
+    });
   });
 });
