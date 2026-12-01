@@ -2475,5 +2475,163 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({notNonEmpty: ['x']}).success, false);
       assert.strictEqual(schema.safeParse({notNonEmpty: 'not-an-array'}).success, false);
     });
+
+    it('enforces typeless array constraints (items, minItems, maxItems, uniqueItems) and negated array bounds', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          typelessList: {
+            items: {type: 'string'},
+            minItems: 1,
+            maxItems: 2,
+            uniqueItems: true,
+          },
+          notNonEmpty: {
+            not: {minItems: 1},
+          },
+        },
+      });
+
+      // Empty array fails minItems: 1
+      assert.strictEqual(schema.safeParse({typelessList: []}).success, false);
+      // Valid 1-2 unique strings succeed
+      assert.strictEqual(schema.safeParse({typelessList: ['a']}).success, true);
+      assert.strictEqual(schema.safeParse({typelessList: ['a', 'b']}).success, true);
+      // Duplicate items fail uniqueItems: true
+      assert.strictEqual(schema.safeParse({typelessList: ['a', 'a']}).success, false);
+      // > 2 items fail maxItems: 2
+      assert.strictEqual(schema.safeParse({typelessList: ['a', 'b', 'c']}).success, false);
+      // Wrong item type fails items: { type: 'string' }
+      assert.strictEqual(schema.safeParse({typelessList: [123]}).success, false);
+      // Non-arrays vacuously pass typeless array constraints
+      assert.strictEqual(schema.safeParse({typelessList: 'not-an-array'}).success, true);
+
+      // { not: { minItems: 1 } } accepts empty arrays and rejects non-empty arrays and non-arrays
+      assert.strictEqual(schema.safeParse({notNonEmpty: []}).success, true);
+      assert.strictEqual(schema.safeParse({notNonEmpty: ['x']}).success, false);
+      assert.strictEqual(schema.safeParse({notNonEmpty: 'not-an-array'}).success, false);
+    });
+
+    it('formats PayloadValidator errors on additionalProperties: false + anyOf without throwing TypeError (Feedback #1)', () => {
+      const catalog = Catalog.fromJson({
+        catalogId: 'https://example.com',
+        protocolVersion: '1.0',
+        components: {
+          StrictUnionCard: {
+            type: 'object',
+            properties: {
+              component: {const: 'StrictUnionCard'},
+              payload: {
+                type: 'object',
+                properties: {
+                  id: {type: 'string'},
+                },
+                additionalProperties: false,
+                anyOf: [{properties: {siblingOnly: {type: 'string'}}}],
+              },
+            },
+            required: ['component', 'payload'],
+          },
+        },
+      });
+
+      const validator = new PayloadValidator(catalog, STRICT_VALIDATION);
+      assert.throws(
+        () =>
+          validator.validateComponent({
+            id: 'card_1',
+            component: 'StrictUnionCard',
+            payload: {id: '123', siblingOnly: 'rejected'},
+          }),
+        A2uiValidationError,
+      );
+    });
+
+    it('supports patternProperties inside $ref and allOf branches in function arguments (Feedback #2)', () => {
+      const catalog = Catalog.fromJson({
+        catalogId: 'https://example.com',
+        protocolVersion: '1.0',
+        $defs: {
+          DynamicMetaBranch: {
+            patternProperties: {
+              '^x_': {type: 'string'},
+            },
+          },
+        },
+        functions: {
+          taggedSearch: {
+            type: 'object',
+            properties: {
+              '@call': {const: 'taggedSearch'},
+              args: {
+                allOf: [
+                  {$ref: '#/$defs/DynamicMetaBranch'},
+                  {
+                    type: 'object',
+                    properties: {query: {type: 'string'}},
+                    required: ['query'],
+                  },
+                ],
+              },
+            },
+            required: ['@call', 'args'],
+          },
+        },
+      });
+
+      const taggedSearch = catalog.functions.get('taggedSearch')!;
+      assert.strictEqual(
+        taggedSearch.schema.safeParse({query: 'shoes', x_tag: 'sale'}).success,
+        true,
+      );
+      assert.strictEqual(
+        taggedSearch.schema.safeParse({query: 'shoes', x_tag: 123}).success,
+        false,
+      );
+      assert.strictEqual(
+        taggedSearch.schema.safeParse({query: 'shoes', unknownKey: 'nope'}).success,
+        false,
+      );
+    });
+
+    it('handles cyclic $defs with unevaluatedProperties: false without infinite recursion (Feedback #3)', () => {
+      const doc = {
+        $defs: {
+          TreeNode: {
+            type: 'object',
+            unevaluatedProperties: false,
+            allOf: [
+              {
+                properties: {
+                  name: {type: 'string'},
+                  parent: {$ref: '#/$defs/TreeNode'},
+                },
+                required: ['name'],
+              },
+            ],
+          },
+        },
+      };
+
+      const schema = convertFunctionArgsJsonSchemaToZod(
+        {
+          type: 'object',
+          properties: {
+            tree: {$ref: '#/$defs/TreeNode'},
+          },
+          required: ['tree'],
+        },
+        doc,
+      );
+
+      assert.strictEqual(
+        schema.safeParse({tree: {name: 'child', parent: {name: 'root'}}}).success,
+        true,
+      );
+      assert.strictEqual(
+        schema.safeParse({tree: {name: 'child', undeclared: true}}).success,
+        false,
+      );
+    });
   });
 });
