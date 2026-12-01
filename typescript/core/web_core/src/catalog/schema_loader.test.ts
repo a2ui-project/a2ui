@@ -2735,5 +2735,15 @@ describe('Catalog.fromJson & schema_loader', () => {
         false,
       );
     });
+
+    it('treats shorthand parameter maps with parameters named items or contains as parameter maps rather than JSON Schemas (Feedback #10)', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        items: {type: 'array', items: {type: 'string'}},
+        contains: {type: 'string'},
+      });
+
+      assert.strictEqual(schema.safeParse({items: ['a', 'b'], contains: 'a'}).success, true);
+      assert.strictEqual(schema.safeParse({items: 'not-an-array', contains: 'a'}).success, false);
+    });
   });
 });

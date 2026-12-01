@@ -1853,11 +1853,6 @@ const SCHEMA_OBJECT_OR_BOOL_KEYWORDS = new Set([
   'if',
   'then',
   'else',
-  'items',
-  'additionalItems',
-  'unevaluatedItems',
-  'contains',
-  'contentSchema',
   'definitions',
 ]);
 
