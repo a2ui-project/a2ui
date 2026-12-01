@@ -26,9 +26,12 @@ import 'primitives.dart';
 const String defaultServerUrl = 'http://localhost:10002';
 
 class RestaurantSession extends ChangeNotifier {
-  RestaurantSession({String serverUrl = defaultServerUrl}) {
+  RestaurantSession({
+    String serverUrl = defaultServerUrl,
+    A2uiAgentConnector? connector,
+  }) {
     final CatalogImplementation catalog = basicCatalog();
-    _connector = A2uiAgentConnector(url: Uri.parse(serverUrl));
+    _connector = connector ?? A2uiAgentConnector(url: Uri.parse(serverUrl));
     _processor = MessageProcessor<ComponentImplementation>(
       catalogs: [catalog],
       defaultVersion: A2uiProtocolVersion.v0_9,
@@ -108,22 +111,22 @@ class RestaurantSession extends ChangeNotifier {
     if (text.isEmpty) return;
     await _sendToAgent(
       () => _connector.sendText(text, clientCapabilities: _capabilities),
-      clearSurfaces: true,
     );
   }
 
   Future<void> _sendToAgent(
-    Stream<AgentToRendererMessage> Function() send, {
-    bool clearSurfaces = false,
-  }) async {
+    Stream<AgentToRendererMessage> Function() send,
+  ) async {
     if (_isDisposed || _isRequesting) return;
     _isRequesting = true;
     _hasSentMessage = true;
     _error = null;
     _startLoadingAnimation();
 
-    // Clear existing surfaces on each new text request.
-    if (clearSurfaces && activeSurfaceIds.isNotEmpty) {
+    // Clear existing surfaces on each request: the restaurant finder agent
+    // creates a new surfaceId per step ('default' -> 'booking-form' ->
+    // 'confirmation') without sending deleteSurface for prior surfaces.
+    if (activeSurfaceIds.isNotEmpty) {
       _processor.processMessages([
         for (final String id in [...activeSurfaceIds])
           DeleteSurfaceMessage(

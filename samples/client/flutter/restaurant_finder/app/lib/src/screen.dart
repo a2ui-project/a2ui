@@ -166,7 +166,10 @@ class _RestaurantScreenState extends State<RestaurantScreen> {
                     final SurfaceModel<ComponentImplementation>? surface =
                         _session.surfaceFor(surfaceIds[i]);
                     if (surface == null) return const SizedBox.shrink();
-                    return A2uiSurface(surface: surface);
+                    return A2uiSurface(
+                      key: ObjectKey(surface),
+                      surface: surface,
+                    );
                   },
                 ),
         ),
