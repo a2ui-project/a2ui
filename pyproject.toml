@@ -36,6 +36,7 @@ members = [
   "python/a2ui_agent_experimental",
   "eval",
   "samples/agent/adk/custom-components-example",
+  "samples/agent/adk/decision_playground",
   "samples/agent/adk/restaurant_finder",
   "samples/community/agent/adk/mcp-apps-in-a2ui-sample",
   "samples/community/agent/adk/mcp_app_proxy",
