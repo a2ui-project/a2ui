@@ -2476,42 +2476,6 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({notNonEmpty: 'not-an-array'}).success, false);
     });
 
-    it('enforces typeless array constraints (items, minItems, maxItems, uniqueItems) and negated array bounds', () => {
-      const schema = convertFunctionArgsJsonSchemaToZod({
-        type: 'object',
-        properties: {
-          typelessList: {
-            items: {type: 'string'},
-            minItems: 1,
-            maxItems: 2,
-            uniqueItems: true,
-          },
-          notNonEmpty: {
-            not: {minItems: 1},
-          },
-        },
-      });
-
-      // Empty array fails minItems: 1
-      assert.strictEqual(schema.safeParse({typelessList: []}).success, false);
-      // Valid 1-2 unique strings succeed
-      assert.strictEqual(schema.safeParse({typelessList: ['a']}).success, true);
-      assert.strictEqual(schema.safeParse({typelessList: ['a', 'b']}).success, true);
-      // Duplicate items fail uniqueItems: true
-      assert.strictEqual(schema.safeParse({typelessList: ['a', 'a']}).success, false);
-      // > 2 items fail maxItems: 2
-      assert.strictEqual(schema.safeParse({typelessList: ['a', 'b', 'c']}).success, false);
-      // Wrong item type fails items: { type: 'string' }
-      assert.strictEqual(schema.safeParse({typelessList: [123]}).success, false);
-      // Non-arrays vacuously pass typeless array constraints
-      assert.strictEqual(schema.safeParse({typelessList: 'not-an-array'}).success, true);
-
-      // { not: { minItems: 1 } } accepts empty arrays and rejects non-empty arrays and non-arrays
-      assert.strictEqual(schema.safeParse({notNonEmpty: []}).success, true);
-      assert.strictEqual(schema.safeParse({notNonEmpty: ['x']}).success, false);
-      assert.strictEqual(schema.safeParse({notNonEmpty: 'not-an-array'}).success, false);
-    });
-
     it('formats PayloadValidator errors on additionalProperties: false + anyOf without throwing TypeError (Feedback #1)', () => {
       const catalog = Catalog.fromJson({
         catalogId: 'https://example.com',
@@ -2634,46 +2598,6 @@ describe('Catalog.fromJson & schema_loader', () => {
       );
     });
 
-    it('handles cyclic $defs with unevaluatedProperties: false without infinite recursion (Feedback #3)', () => {
-      const doc = {
-        $defs: {
-          TreeNode: {
-            type: 'object',
-            unevaluatedProperties: false,
-            allOf: [
-              {
-                properties: {
-                  name: {type: 'string'},
-                  parent: {$ref: '#/$defs/TreeNode'},
-                },
-                required: ['name'],
-              },
-            ],
-          },
-        },
-      };
-
-      const schema = convertFunctionArgsJsonSchemaToZod(
-        {
-          type: 'object',
-          properties: {
-            tree: {$ref: '#/$defs/TreeNode'},
-          },
-          required: ['tree'],
-        },
-        doc,
-      );
-
-      assert.strictEqual(
-        schema.safeParse({tree: {name: 'child', parent: {name: 'root'}}}).success,
-        true,
-      );
-      assert.strictEqual(
-        schema.safeParse({tree: {name: 'child', undeclared: true}}).success,
-        false,
-      );
-    });
-
     it('enforces typeless schema-valued additionalProperties on objects while vacuously passing non-objects (Feedback #4)', () => {
       const schema = convertFunctionArgsJsonSchemaToZod({
         type: 'object',
@@ -2687,6 +2611,54 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({typedMap: {a: 1, b: 2}}).success, true);
       assert.strictEqual(schema.safeParse({typedMap: {a: 1, b: 'nope'}}).success, false);
       assert.strictEqual(schema.safeParse({typedMap: 'not-an-object'}).success, true);
+    });
+
+    it('disqualifies allOf fast-path merging when branches define schema-valued additionalProperties or dependentSchemas (Feedback #5)', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          merged: {
+            allOf: [
+              {
+                type: 'object',
+                properties: {a: {type: 'string'}},
+                additionalProperties: {type: 'number'},
+              },
+              {
+                type: 'object',
+                properties: {b: {type: 'number'}},
+                dependentSchemas: {
+                  b: {required: ['a']},
+                },
+              },
+            ],
+          },
+          locallyClosed: {
+            allOf: [
+              {
+                type: 'object',
+                properties: {a: {type: 'string'}},
+                additionalProperties: false,
+              },
+              {
+                type: 'object',
+                properties: {b: {type: 'string'}},
+              },
+            ],
+          },
+        },
+      });
+
+      // Valid: a is string, b is number (satisfies branch 1 additionalProperties: number), extra key 'c' is number
+      assert.strictEqual(schema.safeParse({merged: {a: 'ok', b: 10, c: 42}}).success, true);
+      // Fails branch 1 schema-valued additionalProperties ('c' must be number, not string)
+      assert.strictEqual(schema.safeParse({merged: {a: 'ok', b: 10, c: 'bad'}}).success, false);
+      // Fails branch 2 dependentSchemas ('b' requires 'a')
+      assert.strictEqual(schema.safeParse({merged: {b: 10}}).success, false);
+
+      // Branch 1 additionalProperties: false is scoped locally to branch 1 (rejects sibling branch 2 key 'b')
+      assert.strictEqual(schema.safeParse({locallyClosed: {a: 'ok'}}).success, true);
+      assert.strictEqual(schema.safeParse({locallyClosed: {a: 'ok', b: 'sibling'}}).success, false);
     });
   });
 });

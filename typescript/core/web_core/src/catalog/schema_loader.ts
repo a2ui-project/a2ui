@@ -755,7 +755,12 @@ function canFastPathMergeAllOf(
   rootDoc: Record<string, unknown>,
   visitedPointers: Set<string>,
 ): boolean {
-  if (isPlainObject(propSchema.properties) || isPlainObject(propSchema.patternProperties)) {
+  if (
+    isPlainObject(propSchema.properties) ||
+    isPlainObject(propSchema.patternProperties) ||
+    propSchema.additionalProperties === false ||
+    isPlainObject(propSchema.additionalProperties)
+  ) {
     return false;
   }
 
@@ -767,36 +772,36 @@ function canFastPathMergeAllOf(
       node.not !== undefined ||
       Array.isArray(node.oneOf) ||
       Array.isArray(node.anyOf) ||
-      node.additionalProperties === false
+      node.additionalProperties === false ||
+      isPlainObject(node.additionalProperties) ||
+      isPlainObject(node.dependentSchemas)
     ) {
       return true;
     }
-
-    if (typeof node.$ref === 'string' && node.$ref.startsWith('#/')) {
-      if (!visited.has(node.$ref)) {
-        const target = resolveJsonPointer(rootDoc, node.$ref);
-        if (isPlainObject(target)) {
-          const nextVisited = new Set(visited);
-          nextVisited.add(node.$ref);
-          if (hasDisqualifyingBranchKeyword(target, nextVisited)) {
-            return true;
-          }
-        }
+    if (typeof node.$ref === 'string') {
+      const refStr = node.$ref;
+      if (refStr.startsWith('#/')) {
+        if (visited.has(refStr)) return true;
+        const target = resolveJsonPointer(rootDoc, refStr);
+        if (!isPlainObject(target)) return true;
+        const nextVisited = new Set(visited);
+        nextVisited.add(refStr);
+        if (hasDisqualifyingBranchKeyword(target, nextVisited)) return true;
+      } else if (!resolveProtocolRef(refStr)) {
+        return true;
       }
     }
-
     if (Array.isArray(node.allOf)) {
       for (const sub of node.allOf) {
-        if (isPlainObject(sub) && hasDisqualifyingBranchKeyword(sub, visited)) {
+        if (!isPlainObject(sub) || hasDisqualifyingBranchKeyword(sub, visited)) {
           return true;
         }
       }
     }
-
     return false;
   };
 
-  return !branches.some(branch => hasDisqualifyingBranchKeyword(branch, visitedPointers));
+  return branches.every(b => !hasDisqualifyingBranchKeyword(b, new Set(visitedPointers)));
 }
 
 /**
