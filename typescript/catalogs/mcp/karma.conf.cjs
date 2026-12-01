@@ -14,27 +14,30 @@
  * limitations under the License.
  */
 
+const path = require('node:path');
+
+const sandboxDir = path.dirname(require.resolve('@a2ui/sandbox/sandbox/sandbox.html'));
+
 module.exports = function (config) {
   config.set({
     basePath: '',
     frameworks: ['jasmine'],
     plugins: [require('karma-jasmine'), require('karma-chrome-launcher'), require('karma-esbuild')],
     files: [
-      // The browser suite: the component, catalog and entry point, and the shared sandbox
-      // code. The catalog functions keep their Node test runner (see `test:node`).
+      // The browser suite: the component, catalog and entry point. The catalog functions keep
+      // their Node test runner (see `test:node`).
       {pattern: 'src/catalog.test.ts', watched: true},
       {pattern: 'src/components/**/*.test.ts', watched: true},
-      {pattern: 'src/shared/**/*.test.ts', watched: true},
       {pattern: 'tests/**/*.test.ts', watched: true},
-      // The real sandbox proxy, built into dist/sandbox/ by `build-sandbox`, and the fixtures of
-      // the real-frame scenarios. Both are served, not included in the test bundle.
-      {pattern: 'dist/sandbox/**', included: false, served: true, watched: false},
+      // The real sandbox proxy from `@a2ui/sandbox`, and the fixtures of the real-frame scenarios.
+      // Both are served, not included in the test bundle.
+      {pattern: path.join(sandboxDir, '**'), included: false, served: true, watched: false},
       {pattern: 'tests/fixtures/**', included: false, served: true, watched: false},
     ],
     // Serves the proxy at its default path and the fixtures next to it, so the tests load them
     // the way a host application would.
     proxies: {
-      '/a2ui-sandbox/': '/base/dist/sandbox/',
+      '/a2ui-sandbox/': `/absolute${sandboxDir}/`,
       '/a2ui-fixtures/': '/base/tests/fixtures/',
     },
     preprocessors: {

@@ -136,6 +136,7 @@ yet" can be used from source.
 | [@a2ui/markdown-it](typescript/renderers/markdown-it/)    | Markdown rendering with markdown-it and DOMPurify, shared by the web renderers.                            | [![npm](https://img.shields.io/npm/v/@a2ui/markdown-it.svg)](https://www.npmjs.com/package/@a2ui/markdown-it) |
 | [@a2ui/agent](typescript/agents/a2ui_agent/)              | Agent SDK: negotiates catalogs, generates prompts and skills, and compiles model output into A2UI.         | [![npm](https://img.shields.io/npm/v/@a2ui/agent.svg)](https://www.npmjs.com/package/@a2ui/agent)             |
 | [@a2ui/catalog-mcp](typescript/catalogs/mcp/)             | MCP catalog: calls MCP tools and renders A2UI messages returned in tool results and UI resources.          | [![npm](https://img.shields.io/npm/v/@a2ui/catalog-mcp.svg)](https://www.npmjs.com/package/@a2ui/catalog-mcp) |
+| [@a2ui/sandbox](typescript/catalogs/sandbox/)             | Double-iframe sandbox proxy and host-side helpers for embedded web apps and frame catalogs.                | Not published yet                                                                                             |
 | [@a2ui/catalog-vegachart](typescript/catalogs/vegachart/) | VegaChart catalog: renders Vega and Vega-Lite chart specifications on A2UI surfaces.                       | Not published yet                                                                                             |
 
 ### Dart and Flutter

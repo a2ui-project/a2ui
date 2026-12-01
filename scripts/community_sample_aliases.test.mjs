@@ -44,6 +44,7 @@ const SAMPLES_ROOT = join(REPO_ROOT, 'samples', 'community');
  */
 const BUILT_BY_COMMUNITY_WORKFLOW = [
   'typescript/catalogs/mcp',
+  'typescript/catalogs/sandbox',
   'typescript/core/web_core',
   'typescript/renderers/lit',
 ];

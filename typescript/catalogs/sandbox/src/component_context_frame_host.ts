@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
-import {isSignal, peekValue, type ComponentContext} from '@a2ui/web_core/v1_0';
+import {isSignal, peekValue} from '@a2ui/web_core/reactivity';
+import type {ComponentContext} from '@a2ui/web_core/resolution';
+
 import type {FrameHost, FrameHostSubscription} from './frame_host.js';
 
 /**

@@ -88,6 +88,7 @@ jobs:
         working-directory: .
         run: |
           yarn install --immutable
+          yarn workspace @a2ui/sandbox run build
           yarn workspace @a2ui/catalog-mcp run build
           yarn workspace @a2ui/lit run build
       - name: Install dependencies
@@ -130,6 +131,7 @@ jobs:
         working-directory: .
         run: |
           yarn install --immutable
+          yarn workspace @a2ui/sandbox run build
           yarn workspace @a2ui/catalog-mcp run build
           yarn workspace @a2ui/lit run build
       - name: Install dependencies

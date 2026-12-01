@@ -35,12 +35,12 @@
       ]
     },
     "copy-sandbox": {
-      "command": "rm -rf public/a2ui-sandbox && mkdir -p public && cp -R ../../../catalogs/mcp/dist/sandbox public/a2ui-sandbox",
+      "command": "rm -rf public/a2ui-sandbox && mkdir -p public && cp -R ../../../catalogs/sandbox/dist/sandbox public/a2ui-sandbox",
       "dependencies": [
-        "../../../catalogs/mcp:build"
+        "../../../catalogs/sandbox:build"
       ],
       "files": [
-        "../../../catalogs/mcp/dist/sandbox/**"
+        "../../../catalogs/sandbox/dist/sandbox/**"
       ],
       "output": [
         "public/a2ui-sandbox/**"
