@@ -10,13 +10,23 @@
   in both a status update and the final artifact. Creating a surface that
   another agent owns still raises `SurfaceIdAlreadyExistsError`.
   [#4418](https://github.com/a2ui-project/a2ui/pull/4418)
-- Add `make_adk_after_tool_callback` (lazily exported from `a2ui.adk` and
-  implemented in `a2ui.adk.decision_callbacks`) to wire
-  `ToolPointerBinder` into ADK `after_tool_callback` pipelines without eagerly
-  importing experimental decision modules.
+- Add `make_tool_ui_callback` to `a2ui.adk`, with `ToolUiContext`,
+  `ToolUiProducer`, `SkipSummarizationPredicate` and `AfterToolCallbackFn`. It
+  makes an ADK `after_tool_callback` that shows a domain tool's response as
+  A2UI messages from any producer: it strips an `A2UI_VALIDATED_JSON_KEY` value
+  that the tool returned itself, validates the messages against the session's
+  processor, and by default skips the model's summary of the response.
+  [#4322](https://github.com/a2ui-project/a2ui/pull/4322)
+- Add `make_tool_pointer_binder_callback`, `ToolBindOptions`, `IntentBuilder`
+  and `ActionsProvider` in the new `a2ui.adk.experimental` package, to bind
+  tool responses with the experimental `ToolPointerBinder` through
+  `make_tool_ui_callback`. Importing `a2ui.adk` does not load it.
+  [#4322](https://github.com/a2ui-project/a2ui/pull/4322)
 - Add `allowed_a2ui_tool_names` allowlist parameter to `A2uiPartConverter` and
   `A2uiEventConverter` so callback-verified domain tools can emit `A2uiPart`
-  items from `A2UI_VALIDATED_JSON_KEY`.
+  items from `A2UI_VALIDATED_JSON_KEY`. A value under that key that is not a
+  list of message objects is ignored.
+  [#4322](https://github.com/a2ui-project/a2ui/pull/4322)
 
 ## 0.3.0 (2026-11-10)
 

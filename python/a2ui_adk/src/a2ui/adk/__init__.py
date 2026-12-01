@@ -14,8 +14,10 @@
 
 """A2UI extension for the Agent Development Kit (ADK).
 
-`SendA2uiToClientToolset`, `A2uiInstruction`, `A2uiProcessorStore` and
-`A2uiRendererCallsStore` only need ADK. The ADK-to-A2A converters
+`SendA2uiToClientToolset`, `A2uiInstruction`, `A2uiProcessorStore`,
+`A2uiRendererCallsStore` and `make_tool_ui_callback` (with `ToolUiContext`,
+`ToolUiProducer`, `SkipSummarizationPredicate` and `AfterToolCallbackFn`) only
+need ADK. The ADK-to-A2A converters
 (`A2uiPartConverter`, `A2uiEventConverter`), the A2UI RPC helpers
 (`a2ui_rpc_callback`, `a2ui_rpc_interceptor`, `exclude_a2ui_rpc_from_prompt`),
 the `a2a` subpackage they live in, and the A2A subagent orchestration helpers
@@ -40,6 +42,13 @@ from .send_a2ui_to_client_toolset import (
     A2uiProcessorProvider,
     SendA2uiToClientToolset,
 )
+from .tool_ui_callback import (
+    AfterToolCallbackFn,
+    SkipSummarizationPredicate,
+    ToolUiContext,
+    ToolUiProducer,
+    make_tool_ui_callback,
+)
 
 if TYPE_CHECKING:
     from . import a2a as a2a
@@ -54,17 +63,7 @@ if TYPE_CHECKING:
         a2ui_rpc_interceptor,
         exclude_a2ui_rpc_from_prompt,
     )
-    from .decision_callbacks import make_adk_after_tool_callback
     from .orchestration import A2uiSubagentMap, SurfaceIdAlreadyExistsError
-
-# Public names loaded lazily without requiring the `a2a` extra (e.g. to avoid
-# eagerly importing experimental modules on plain `import a2ui.adk`).
-_LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
-    "make_adk_after_tool_callback": (
-        ".decision_callbacks",
-        "make_adk_after_tool_callback",
-    ),
-}
 
 # Public names that need the `a2a` extra, mapped to the submodule they live in
 # (relative to this package) and the attribute to read from it (None for the
@@ -105,13 +104,6 @@ def _is_missing_a2a_extra(error: ImportError) -> bool:
 
 
 def __getattr__(name: str) -> Any:
-    lazy_target = _LAZY_EXPORTS.get(name)
-    if lazy_target is not None:
-        module_name, attr = lazy_target
-        module = importlib.import_module(module_name, __name__)
-        value = module if attr is None else getattr(module, attr)
-        globals()[name] = value
-        return value
     target = _A2A_EXPORTS.get(name)
     if target is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
@@ -140,14 +132,18 @@ __all__ = [
     "A2uiRendererCallsStore",
     "A2uiRpcCallback",
     "A2uiSubagentMap",
+    "AfterToolCallbackFn",
     "CatalogsProvider",
     "RendererFunctionCallsProvider",
     "SendA2uiToClientToolset",
+    "SkipSummarizationPredicate",
     "SurfaceIdAlreadyExistsError",
+    "ToolUiContext",
+    "ToolUiProducer",
     "a2a",
     "a2ui_rpc_callback",
     "a2ui_rpc_interceptor",
     "exclude_a2ui_rpc_from_prompt",
-    "make_adk_after_tool_callback",
+    "make_tool_ui_callback",
     "orchestration",
 ]
