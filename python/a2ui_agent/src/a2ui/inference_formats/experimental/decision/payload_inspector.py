@@ -34,85 +34,13 @@ _DEFAULT_CLASSIFIER = BasicEnglishTypeClassifier()
 
 PointerValueType = Literal["string", "number", "boolean", "array", "object"]
 
-_FALLBACK_KEY_TYPES: Mapping[str, str] = {
-    "name": "name",
-    "rating": "rating",
-    "stars": "rating",
-    "score": "rating",
-    "amount": "currency",
-    "price": "currency",
-    "pricefrom": "currency",
-    "fee": "currency",
-    "cost": "currency",
-    "total": "currency",
-    "status": "status",
-    "state": "status",
-    "health": "status",
-    "arrives": "date",
-    "date": "date",
-    "due": "date",
-    "skipforward": "duration",
-    "uptimehours": "integer",
-    "duration": "duration",
-    "about": "long_text",
-    "description": "long_text",
-    "summary": "long_text",
-    "body": "long_text",
+_COARSE_SEMANTIC_TYPES: Mapping[PointerValueType, SemanticType] = {
+    "string": SemanticType.STRING,
+    "number": SemanticType.NUMBER,
+    "boolean": SemanticType.BOOLEAN,
+    "array": SemanticType.ARRAY,
+    "object": SemanticType.OBJECT,
 }
-_FALLBACK_IMAGE_ELEMENT_KEYS: frozenset[str] = frozenset(
-    {"url", "image", "photo", "thumbnail", "avatar"}
-)
-
-
-def _infer_image_key_hint(low_key: str) -> str | None:
-    """Returns a framing key hint if `low_key` names an image role."""
-    for token in ("logo", "icon", "avatar", "photo", "image"):
-        if token in low_key:
-            return token
-    return None
-
-
-def _infer_fallback_semantics(
-    key: str,
-    value_type: PointerValueType,
-    raw_hints: Mapping[str, Any],
-) -> tuple[SemanticType, dict[str, Any]]:
-    """Infers fallback semantic type and hints from `key` and coarse `value_type`."""
-    hints = dict(raw_hints)
-    if value_type in {"array", "object", "boolean"}:
-        return SemanticType(value_type), hints
-    low = key.lower()
-    img_hint = _infer_image_key_hint(low)
-    if img_hint is not None:
-        hints.setdefault("keyHint", img_hint)
-        return SemanticType.IMAGE_URL, hints
-    mapped = _FALLBACK_KEY_TYPES.get(low)
-    if mapped is not None:
-        hints.setdefault("keyHint", low)
-        if mapped == "long_text":
-            hints.setdefault("wordCount", 36)
-            hints.setdefault("length", "blurb")
-        return SemanticType(mapped), hints
-    if value_type == "number":
-        return SemanticType.NUMBER, hints
-    return SemanticType.STRING, hints
-
-
-def _infer_fallback_array_elements(
-    path: str,
-    element_keys: tuple[str, ...],
-    sample_pointers: tuple[str, ...],
-) -> tuple[dict[str, SemanticType], tuple[str, ...]]:
-    """Infers element semantic types and image sample pointers from `element_keys`."""
-    elem_sem: dict[str, SemanticType] = {}
-    samples = list(sample_pointers)
-    for ek in element_keys:
-        is_img = ek.lower() in _FALLBACK_IMAGE_ELEMENT_KEYS
-        elem_sem[ek] = SemanticType.IMAGE_URL if is_img else SemanticType.STRING
-        sample_path = f"{path}/0/{ek}"
-        if is_img and sample_path not in samples:
-            samples.append(sample_path)
-    return elem_sem, tuple(samples)
 
 
 @dataclass(frozen=True)
@@ -167,7 +95,7 @@ class PointerSummary:
         object.__setattr__(
             self,
             "semantic_type",
-            SemanticType.STRING
+            _COARSE_SEMANTIC_TYPES.get(self.value_type, SemanticType.STRING)
             if semantic_type_unset
             else _coerce_semantic_type(self.semantic_type),
         )
@@ -187,27 +115,7 @@ class PointerSummary:
             if self.parent is None:
                 object.__setattr__(self, "parent", parent)
         if was_unlabeled:
-            self._apply_fallback_defaults(infer_semantic_type=semantic_type_unset)
-
-    def _apply_fallback_defaults(self, *, infer_semantic_type: bool = True) -> None:
-        """Populates fallback semantics and humanized label on value-less summaries."""
-        if infer_semantic_type and self.semantic_type is SemanticType.STRING:
-            sem_type, hints = _infer_fallback_semantics(
-                self.key, self.value_type, self.hints
-            )
-            object.__setattr__(self, "semantic_type", sem_type)
-            object.__setattr__(self, "hints", hints)
-        if (
-            self.value_type == "array"
-            and self.element_keys
-            and not self.element_semantic_types
-        ):
-            elem_sem, samples = _infer_fallback_array_elements(
-                self.path, self.element_keys, self.sample_pointers
-            )
-            object.__setattr__(self, "element_semantic_types", elem_sem)
-            object.__setattr__(self, "sample_pointers", samples)
-        object.__setattr__(self, "label", humanize_key(self.key))
+            object.__setattr__(self, "label", humanize_key(self.key))
 
 
 def _escape_pointer_segment(key: str) -> str:
@@ -496,14 +404,24 @@ def _is_group_key_secret(
     parent_path: str,
     idx: int,
     secret_filter: Callable[[PointerSummary], bool] | None,
+    value: Any = None,
+    siblings: Mapping[str, Any] | None = None,
+    classifier: PointerTypeClassifier = _DEFAULT_CLASSIFIER,
 ) -> bool:
     """Evaluates `secret_filter` against a candidate group label/subtitle key."""
     check = secret_filter if secret_filter is not None else is_secret_pointer
     esc_key = _escape_pointer_segment(key)
+    sem_type, hints = (
+        classifier.classify_scalar(value, key, siblings=siblings)
+        if value is not None
+        else (SemanticType.STRING, {})
+    )
     probe = PointerSummary(
         path=f"{parent_path}/{idx}/{esc_key}",
         value_type="string",
         cardinality=1,
+        semantic_type=sem_type,
+        hints=hints,
         key=key,
         label=humanize_key(key),
     )
@@ -517,6 +435,7 @@ def _pick_group_label_key(
     parent_path: str = "",
     idx: int = 0,
     secret_filter: Callable[[PointerSummary], bool] | None = None,
+    classifier: PointerTypeClassifier = _DEFAULT_CLASSIFIER,
 ) -> str | None:
     """Chooses the best scalar label key from one group element mapping."""
     lower_map = {
@@ -525,7 +444,13 @@ def _pick_group_label_key(
         if str(k)
         and str(k) != inner_key
         and not _is_group_key_secret(
-            str(k), parent_path=parent_path, idx=idx, secret_filter=secret_filter
+            str(k),
+            parent_path=parent_path,
+            idx=idx,
+            secret_filter=secret_filter,
+            value=elem.get(k),
+            siblings=elem,
+            classifier=classifier,
         )
     }
     for pref in _GROUP_LABEL_PRIORITY:
@@ -539,7 +464,13 @@ def _pick_group_label_key(
             skey
             and skey != inner_key
             and not _is_group_key_secret(
-                skey, parent_path=parent_path, idx=idx, secret_filter=secret_filter
+                skey,
+                parent_path=parent_path,
+                idx=idx,
+                secret_filter=secret_filter,
+                value=val,
+                siblings=elem,
+                classifier=classifier,
             )
             and low != "id"
             and not low.endswith("id")
@@ -557,6 +488,7 @@ def _pick_group_subtitle_key(
     parent_path: str = "",
     idx: int = 0,
     secret_filter: Callable[[PointerSummary], bool] | None = None,
+    classifier: PointerTypeClassifier = _DEFAULT_CLASSIFIER,
 ) -> str | None:
     """Chooses an optional short subtitle/description key from a group element."""
     for key, val in elem.items():
@@ -565,7 +497,13 @@ def _pick_group_subtitle_key(
             skey
             and skey not in (inner_key, label_key)
             and not _is_group_key_secret(
-                skey, parent_path=parent_path, idx=idx, secret_filter=secret_filter
+                skey,
+                parent_path=parent_path,
+                idx=idx,
+                secret_filter=secret_filter,
+                value=val,
+                siblings=elem,
+                classifier=classifier,
             )
             and skey.lower() in _GROUP_SUBTITLE_KEYS
             and _is_group_text_scalar(val)
@@ -597,7 +535,12 @@ def _summarize_grouped_sections(
             section_path, cast(Sequence[Any], inner_val), is_mutable, classifier
         )
         label_key = _pick_group_label_key(
-            elem, inner_key, parent_path=path, idx=idx, secret_filter=secret_filter
+            elem,
+            inner_key,
+            parent_path=path,
+            idx=idx,
+            secret_filter=secret_filter,
+            classifier=classifier,
         )
         subtitle_key = _pick_group_subtitle_key(
             elem,
@@ -606,6 +549,7 @@ def _summarize_grouped_sections(
             parent_path=path,
             idx=idx,
             secret_filter=secret_filter,
+            classifier=classifier,
         )
         hints: dict[str, str] = {
             **base.hints,
@@ -935,27 +879,31 @@ _SECRET_TOKEN_PAIRS = frozenset({
 })
 
 
+def _is_secret_suffix(tokens: tuple[str, ...]) -> bool:
+    """Returns whether the final token in `tokens` names a secret suffix."""
+    last = tokens[-1]
+    if last == "token":
+        return len(tokens) == 1 or tokens[-2] not in _BENIGN_TOKEN_PREFIXES
+    if last == "tokens":
+        return len(tokens) >= 2 and tokens[-2] in _SECRET_TOKENS_PLURAL_PREFIXES
+    if last in _SECRET_SUFFIX_TOKENS:
+        return not (len(tokens) == 2 and tokens[0] in _BOOLEAN_FLAG_PREFIXES)
+    return False
+
+
 def _is_secret_key_name(key: str) -> bool:
     """Returns whether `key` names a credential or sensitive identifier using whole-token matching."""
-    tokens = _split_key_tokens(key)
+    tokens = tuple(tok.rstrip("0123456789") or tok for tok in _split_key_tokens(key))
     if not tokens:
         return False
     if any(tok in _SECRET_EXACT_TOKENS for tok in tokens):
         return True
-    last = tokens[-1]
-    if last == "token":
-        if len(tokens) == 1 or tokens[-2] not in _BENIGN_TOKEN_PREFIXES:
-            return True
-    elif last == "tokens":
-        if len(tokens) >= 2 and tokens[-2] in _SECRET_TOKENS_PLURAL_PREFIXES:
-            return True
-    elif last in _SECRET_SUFFIX_TOKENS:
-        if not (len(tokens) == 2 and tokens[0] in _BOOLEAN_FLAG_PREFIXES):
-            return True
-    for idx in range(len(tokens) - 1):
-        if (tokens[idx], tokens[idx + 1]) in _SECRET_TOKEN_PAIRS:
-            return True
-    return False
+    if _is_secret_suffix(tokens):
+        return True
+    return any(
+        (tokens[idx], tokens[idx + 1]) in _SECRET_TOKEN_PAIRS
+        for idx in range(len(tokens) - 1)
+    )
 
 
 def _path_has_secret_segment(path: str) -> bool:
@@ -1057,6 +1005,36 @@ def _sample_column_key(array_path: str, sample_pointer: str) -> str | None:
     return None
 
 
+def _make_array_column_probe(
+    ptr: PointerSummary, col_key: str, *, array_is_explicitly_mutable: bool
+) -> PointerSummary:
+    """Builds a `PointerSummary` probe for one array column key."""
+    unescaped = _unescape_pointer_segment(col_key)
+    probe_path = (
+        f"/{col_key}" if array_is_explicitly_mutable else f"{ptr.path}/0/{col_key}"
+    )
+    return PointerSummary(
+        path=probe_path,
+        value_type=cast(
+            PointerValueType, ptr.sample_type_by_key.get(col_key, "string")
+        ),
+        cardinality=1,
+        semantic_type=ptr.element_semantic_types.get(col_key, SemanticType.STRING),
+        key=unescaped,
+        label=humanize_key(unescaped),
+    )
+
+
+def _is_explicit_array_column(
+    array_path: str, col_key: str, explicit_set: set[str]
+) -> bool:
+    """Returns whether `col_key` under `array_path` is explicitly listed as mutable."""
+    return (
+        f"{array_path}/{col_key}" in explicit_set
+        or f"{array_path}/0/{col_key}" in explicit_set
+    )
+
+
 def _filter_array_secret_keys(
     ptr: PointerSummary,
     *,
@@ -1067,26 +1045,15 @@ def _filter_array_secret_keys(
     if not ptr.element_keys and not ptr.sample_pointers:
         return ptr
     explicit_set = set(explicit_mutable_paths)
-    kept_keys: list[str] = []
-    for k in ptr.element_keys:
-        if (
-            ptr.path in explicit_set
-            or f"{ptr.path}/{k}" in explicit_set
-            or f"{ptr.path}/0/{k}" in explicit_set
-        ):
-            kept_keys.append(k)
-            continue
-        unescaped = _unescape_pointer_segment(k)
-        elem_probe = PointerSummary(
-            path=f"{ptr.path}/0/{k}",
-            value_type=cast(PointerValueType, ptr.sample_type_by_key.get(k, "string")),
-            cardinality=1,
-            semantic_type=ptr.element_semantic_types.get(k, SemanticType.STRING),
-            key=unescaped,
-            label=humanize_key(unescaped),
+    array_explicit = ptr.path in explicit_set
+    kept_keys = [
+        k
+        for k in ptr.element_keys
+        if _is_explicit_array_column(ptr.path, k, explicit_set)
+        or not secret_filter(
+            _make_array_column_probe(ptr, k, array_is_explicitly_mutable=array_explicit)
         )
-        if not secret_filter(elem_probe):
-            kept_keys.append(k)
+    ]
 
     kept_key_set = set(kept_keys)
     kept_samples: list[str] = []
@@ -1151,39 +1118,31 @@ class DefaultSecretFilter:
             entry for entry in validated_allow if not entry.startswith("/")
         )
 
-    def _is_allowlisted(self, ptr: PointerSummary) -> bool:
-        if ptr.key in self._allowlist_keys:
+    def _is_segment_secret(self, segment: str) -> bool:
+        """Returns whether a single key or path segment is secret after key allowlisting."""
+        if segment in self._allowlist_keys:
+            return False
+        if _is_secret_key_name(segment):
             return True
+        if not self._extra_token_seqs:
+            return False
+        tokens = _split_key_tokens(segment)
+        return any(
+            _has_token_subsequence(tokens, seq) for seq in self._extra_token_seqs
+        )
+
+    def __call__(self, ptr: PointerSummary) -> bool:
         if any(
             ptr.path == p or ptr.path.startswith(f"{p}/") for p in self._allowlist_paths
         ):
-            return True
-        if self._allowlist_keys and ptr.path and ptr.path != "/":
-            for seg in ptr.path.lstrip("/").split("/"):
-                if _unescape_pointer_segment(seg) in self._allowlist_keys:
-                    return True
-        return False
-
-    def __call__(self, ptr: PointerSummary) -> bool:
-        if self._is_allowlisted(ptr):
             return False
-        if is_secret_pointer(ptr):
+        if self._is_segment_secret(ptr.key):
             return True
-        if self._extra_token_seqs:
-            key_tokens = _split_key_tokens(ptr.key)
-            if any(
-                _has_token_subsequence(key_tokens, seq)
-                for seq in self._extra_token_seqs
-            ):
-                return True
-            if ptr.path and ptr.path != "/":
-                for seg in ptr.path.lstrip("/").split("/"):
-                    seg_tokens = _split_key_tokens(_unescape_pointer_segment(seg))
-                    if any(
-                        _has_token_subsequence(seg_tokens, seq)
-                        for seq in self._extra_token_seqs
-                    ):
-                        return True
+        if ptr.path and ptr.path != "/":
+            return any(
+                self._is_segment_secret(_unescape_pointer_segment(seg))
+                for seg in ptr.path.lstrip("/").split("/")
+            )
         return False
 
 
@@ -1221,6 +1180,37 @@ def _with_labels(
     )
 
 
+_GROUP_LABEL_HINTS = ("groupLabelKey", "groupLabelPointer", "groupLabel")
+_GROUP_SUBTITLE_HINTS = ("groupSubtitlePointer", "groupSubtitle")
+
+
+def _without_hidden_group_labels(
+    pointers: Sequence[PointerSummary],
+) -> tuple[PointerSummary, ...]:
+    """Drops group label and subtitle hints whose source column was filtered out."""
+    visible = {p.path: set(p.element_keys) for p in pointers}
+    cleaned: list[PointerSummary] = []
+    for p in pointers:
+        parent = p.hints.get("groupParent")
+        if parent is None:
+            cleaned.append(p)
+            continue
+        keys = visible.get(parent, set())
+        hints = dict(p.hints)
+        label = p.label
+        if "groupLabelKey" in hints and hints["groupLabelKey"] not in keys:
+            if label == hints.get("groupLabel"):
+                label = humanize_key(p.key)
+            for name in _GROUP_LABEL_HINTS:
+                hints.pop(name, None)
+        subtitle = hints.get("groupSubtitlePointer")
+        if subtitle is not None and subtitle.rpartition("/")[2] not in keys:
+            for name in _GROUP_SUBTITLE_HINTS:
+                hints.pop(name, None)
+        cleaned.append(replace(p, hints=hints, label=label))
+    return tuple(cleaned)
+
+
 @experimental
 def inspect_pointers(
     data: Mapping[str, Any],
@@ -1232,10 +1222,41 @@ def inspect_pointers(
     is_secret: Callable[[PointerSummary], bool] | None = None,
     detect_groups: bool = True,
 ) -> tuple[PointerSummary, ...]:
-    """Inspects `data` into filtered, labeled, secret-redacted `PointerSummary` entries."""
-    exclude_set = _validate_path_collection(exclude, "exclude")
-    mutable_set = _validate_path_collection(mutable_paths, "mutable_paths")
-    return tuple(
+    """Inspects `data` into filtered, labeled, secret-redacted `PointerSummary` entries.
+
+    Args:
+        data: Root mapping representing the surface data model.
+        exclude: RFC 6901 JSON Pointers to drop, along with all nested paths.
+            Array columns may be named as ``/items/name`` or ``/items/0/name``.
+            Trailing slashes are normalized; entries without a leading ``/``
+            match nothing.
+        mutable_paths: JSON Pointers (or parent prefixes) that are
+            user-editable. A secret pointer listed here by its exact path is
+            kept.
+        labels: Display labels keyed by JSON Pointer; overrides derived labels.
+        classifier: Optional `PointerTypeClassifier` overriding the default
+            `BasicEnglishTypeClassifier`.
+        is_secret: Predicate that replaces the default `is_secret_pointer`
+            filter. Compose with `is_secret_pointer` or `DefaultSecretFilter`
+            to extend the default rules instead of replacing them.
+        detect_groups: Whether to synthesize section pointers for arrays of
+            grouped mapping objects.
+
+    Returns:
+        Surviving `PointerSummary` entries in traversal order.
+
+    Raises:
+        TypeError: If `exclude` or `mutable_paths` is a bare string.
+    """
+    exclude_set = tuple(
+        (entry.rstrip("/") or "/") if entry.startswith("/") else entry
+        for entry in _validate_path_collection(exclude, "exclude")
+    )
+    mutable_set = tuple(
+        (entry.rstrip("/") or "/") if entry.startswith("/") else entry
+        for entry in _validate_path_collection(mutable_paths, "mutable_paths")
+    )
+    return _without_hidden_group_labels(
         _without_non_mutable_secrets(
             _with_labels(
                 _without_excluded(
