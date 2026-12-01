@@ -180,7 +180,9 @@ class MacroExpander:
         base_catalogs: Sequence[CatalogApi] | None = None,
         protocol_version: str | ProtocolVersion | None = None,
         on_error: Literal["passthrough", "raise"] = "passthrough",
-        on_collision: Literal["raise", "shadow"] = "raise",
+        on_collision: Literal[
+            "raise", "shadow_same_catalog", "shadow_any_base"
+        ] = "raise",
     ):
         """Initializes the macro expander.
 
@@ -214,21 +216,26 @@ class MacroExpander:
                 component in a registered base catalog (and that base component is not
                 pruned by ``passthrough_components``): ``"raise"`` (default) raises
                 ``A2uiCatalogError`` when augmenting that base catalog in place;
-                ``"shadow"`` omits colliding macros from the inference catalog and skips
-                expanding them at runtime so the base component wins.
+                ``"shadow_same_catalog"`` omits colliding macros from the inference
+                catalog and skips expanding them only when colliding within the same
+                ``catalog_id`` (or any registered base catalog when ``catalog_id`` is
+                ``None``); ``"shadow_any_base"`` shadows colliding macros against every
+                registered base catalog even when ``catalog_id`` is a sidecar URI.
         """
         if on_error not in ("passthrough", "raise"):
             raise ValueError(
                 f"Invalid on_error policy {on_error!r}; expected 'passthrough' or"
                 " 'raise'."
             )
-        if on_collision not in ("raise", "shadow"):
+        if on_collision not in ("raise", "shadow_same_catalog", "shadow_any_base"):
             raise ValueError(
-                f"Invalid on_collision policy {on_collision!r}; expected 'raise' or"
-                " 'shadow'."
+                f"Invalid on_collision policy {on_collision!r}; expected 'raise',"
+                " 'shadow_same_catalog', or 'shadow_any_base'."
             )
         self.on_error: Literal["passthrough", "raise"] = on_error
-        self.on_collision: Literal["raise", "shadow"] = on_collision
+        self.on_collision: Literal[
+            "raise", "shadow_same_catalog", "shadow_any_base"
+        ] = on_collision
         self.macros: list[_MacroMetadata] = []
         if macros:
             for m in macros:
@@ -288,10 +295,10 @@ class MacroExpander:
         return self.catalog_id or _DEFAULT_MACRO_CATALOG_ID
 
     def _shadowed_macro_names(self) -> set[str]:
-        """Returns macro names shadowed by base components under `on_collision='shadow'`."""
-        if self.on_collision != "shadow":
+        """Returns macro names shadowed by base components under a shadow collision policy."""
+        if self.on_collision == "raise":
             return set()
-        if self.catalog_id is not None:
+        if self.on_collision == "shadow_same_catalog" and self.catalog_id is not None:
             shadowed = set(self._catalog_base_components.get(self.catalog_id, set()))
         else:
             shadowed = set()
@@ -302,7 +309,7 @@ class MacroExpander:
         return shadowed
 
     def _active_macros(self) -> list[_MacroMetadata]:
-        """Returns macros that are not shadowed under `on_collision='shadow'`."""
+        """Returns macros that are not shadowed under the active collision policy."""
         shadowed = self._shadowed_macro_names()
         if not shadowed:
             return list(self.macros)
@@ -466,7 +473,7 @@ class MacroExpander:
 
         for name, comp_schema in macro_components.items():
             if name in comps_map:
-                if self.on_collision == "shadow":
+                if self.on_collision in ("shadow_same_catalog", "shadow_any_base"):
                     continue
                 raise A2uiCatalogError(
                     f"Macro component '{name}' collides with an existing component in"
@@ -853,6 +860,209 @@ class MacroExpander:
             return False
         return True
 
+    def _resolve_macro_target(
+        self,
+        comp: dict[str, Any],
+        *,
+        c_name: str,
+        c_id: Any,
+        depth: int,
+        surface_id: str | None,
+        surface_catalog_id: str | None,
+        surface_known: bool,
+        is_v1_0: bool,
+        active_macros: frozenset[str],
+        enclosing_catalog_id: str | None,
+    ) -> tuple[_MacroMetadata | None, str | None]:
+        """Resolves whether `comp` should expand as a macro and its effective catalog ID."""
+        meta = self.processor.get_macro(c_name)
+        if meta is None or c_name in self._shadowed_macro_names():
+            return None, None
+
+        raw_cid = get_envelope_value(
+            comp,
+            "catalogId",
+            at_least_v10=is_v1_0,
+            custom_properties=meta.parameters,
+        )
+        if raw_cid is not None:
+            if not isinstance(raw_cid, str) or not raw_cid:
+                logger.warning(
+                    "Skipping macro %r on component %r: invalid catalogId %r",
+                    c_name,
+                    c_id,
+                    raw_cid,
+                )
+                return None, None
+            effective_catalog_id: str | None = raw_cid
+        elif self._inherits_enclosing_catalog(
+            c_name,
+            depth=depth,
+            enclosing_catalog_id=enclosing_catalog_id,
+            surface_catalog_id=surface_catalog_id,
+            active_macros=active_macros,
+        ):
+            effective_catalog_id = enclosing_catalog_id
+        else:
+            effective_catalog_id = surface_catalog_id
+
+        if depth > 0 and raw_cid is None:
+            if any(c_name in comps for comps in self._catalog_base_components.values()):
+                return None, None
+
+        if c_name in active_macros:
+            is_base_primitive = (
+                effective_catalog_id != enclosing_catalog_id
+                or (
+                    effective_catalog_id is not None
+                    and c_name
+                    in self._catalog_base_components.get(effective_catalog_id, set())
+                )
+                or (
+                    raw_cid is None
+                    and any(
+                        c_name in comps
+                        for comps in self._catalog_base_components.values()
+                    )
+                )
+            )
+            if is_base_primitive:
+                return None, None
+
+        if self.catalog_id is not None:
+            if effective_catalog_id != self.catalog_id:
+                if raw_cid is None and not surface_known and depth == 0:
+                    logger.debug(
+                        "Skipping scoped macro %r on component %r: surface"
+                        " %r has no known catalogId (expected %r)",
+                        c_name,
+                        c_id,
+                        surface_id,
+                        self.catalog_id,
+                    )
+                return None, None
+        elif self._catalog_base_components and effective_catalog_id is not None:
+            if (
+                effective_catalog_id not in self._catalog_base_components
+                and effective_catalog_id != self.macro_catalog_id
+            ):
+                return None, None
+            if c_name in self._catalog_base_components.get(
+                effective_catalog_id, set()
+            ) and (
+                self.passthrough_components is None
+                or c_name in self.passthrough_components
+            ):
+                return None, None
+
+        return meta, effective_catalog_id
+
+    @staticmethod
+    def _extract_macro_params(
+        comp: dict[str, Any], meta: _MacroMetadata, *, is_v1_0: bool
+    ) -> dict[str, Any]:
+        """Extracts macro parameter kwargs from a component dict."""
+        if "parameters" not in meta.parameters and isinstance(
+            comp.get("parameters"), dict
+        ):
+            params = dict(comp["parameters"])
+            for env_key in ENVELOPE_MIXIN_NAMES:
+                if (
+                    env_key in meta.parameters
+                    and comp.get(env_key) is not None
+                    and env_key not in params
+                ):
+                    params[env_key] = comp[env_key]
+            return params
+
+        excluded_keys = (
+            {"component", "id"}
+            if "parameters" in meta.parameters
+            else {"component", "id", "parameters"}
+        )
+        return {
+            k: v
+            for k, v in comp.items()
+            if k not in excluded_keys
+            and not is_envelope_key(
+                k,
+                at_least_v10=is_v1_0,
+                custom_properties=meta.parameters,
+            )
+        }
+
+    def _expand_single_macro(
+        self,
+        comp: dict[str, Any],
+        meta: _MacroMetadata,
+        *,
+        c_name: str,
+        c_id: Any,
+        effective_catalog_id: str | None,
+        depth: int,
+        max_depth: int,
+        surface_id: str | None,
+        surface_catalog_id: str | None,
+        transport_surface_catalog_id: str | None,
+        surface_known: bool,
+        protocol_version: str | None,
+        is_v1_0: bool,
+        active_macros: frozenset[str],
+    ) -> list[dict[str, Any]]:
+        """Expands one resolved macro component and stamps top-level primitives."""
+        params = self._extract_macro_params(comp, meta, is_v1_0=is_v1_0)
+        try:
+            expanded_macro = self.processor.expand(
+                c_name,
+                params,
+                instance_id=c_id,
+                protocol_version=protocol_version,
+            )
+            _apply_envelope_fields(
+                comp,
+                declared_params=meta.parameters,
+                expanded_macro=expanded_macro,
+                instance_id=c_id,
+                protocol_version=protocol_version,
+            )
+            expanded_sub = self._expand_component_list(
+                expanded_macro,
+                depth=depth + 1,
+                max_depth=max_depth,
+                surface_id=surface_id,
+                surface_catalog_id=surface_catalog_id,
+                transport_surface_catalog_id=transport_surface_catalog_id,
+                surface_known=surface_known,
+                protocol_version=protocol_version,
+                active_macros=active_macros | {c_name},
+                enclosing_catalog_id=effective_catalog_id or self.catalog_id,
+            )
+        except (A2uiRecursionError, RecursionError):
+            raise A2uiRecursionError(
+                f"Macro expansion exceeded maximum recursion depth of {max_depth}."
+            )
+        except (_MacroProtocolError, A2uiCatalogError):
+            raise
+        except Exception as e:
+            if self.on_error == "raise":
+                if isinstance(e, A2uiValidationError):
+                    raise
+                raise A2uiValidationError(
+                    f"Failed to expand macro {c_name!r} (id={c_id!r}): {e}"
+                ) from e
+            logger.error("Failed to expand macro %r: %s", c_name, e, exc_info=True)
+            return [comp]
+
+        if depth == 0:
+            self._stamp_lowered_primitives(
+                expanded_sub,
+                surface_id=surface_id,
+                transport_surface_catalog_id=transport_surface_catalog_id,
+                surface_known=surface_known,
+                is_v1_0=is_v1_0,
+            )
+        return expanded_sub
+
     def _expand_component_list(
         self,
         components: list[dict[str, Any]],
@@ -876,189 +1086,46 @@ class MacroExpander:
         is_v1_0 = protocol_version == to_version_number(ProtocolVersion.V1_0)
         expanded: list[dict[str, Any]] = []
         for comp in components:
-            if not isinstance(comp, dict):
+            if not isinstance(comp, dict) or not isinstance(comp.get("component"), str):
                 expanded.append(comp)
                 continue
 
-            c_name = comp.get("component")
+            c_name = comp["component"]
             c_id = comp.get("id")
-            if not isinstance(c_name, str):
+            meta, effective_catalog_id = self._resolve_macro_target(
+                comp,
+                c_name=c_name,
+                c_id=c_id,
+                depth=depth,
+                surface_id=surface_id,
+                surface_catalog_id=surface_catalog_id,
+                surface_known=surface_known,
+                is_v1_0=is_v1_0,
+                active_macros=active_macros,
+                enclosing_catalog_id=enclosing_catalog_id,
+            )
+            if meta is None:
                 expanded.append(comp)
                 continue
 
-            meta = self.processor.get_macro(c_name)
-            if meta is not None and c_name in self._shadowed_macro_names():
-                meta = None
-            effective_catalog_id: str | None = None
-            raw_cid = get_envelope_value(
-                comp,
-                "catalogId",
-                at_least_v10=is_v1_0,
-                custom_properties=meta.parameters if meta is not None else (),
-            )
-
-            if meta is not None:
-                if raw_cid is not None:
-                    if not isinstance(raw_cid, str) or not raw_cid:
-                        logger.warning(
-                            "Skipping macro %r on component %r: invalid catalogId %r",
-                            c_name,
-                            c_id,
-                            raw_cid,
-                        )
-                        meta = None
-                    else:
-                        effective_catalog_id = raw_cid
-                elif self._inherits_enclosing_catalog(
-                    c_name,
+            expanded.extend(
+                self._expand_single_macro(
+                    comp,
+                    meta,
+                    c_name=c_name,
+                    c_id=c_id,
+                    effective_catalog_id=effective_catalog_id,
                     depth=depth,
-                    enclosing_catalog_id=enclosing_catalog_id,
+                    max_depth=max_depth,
+                    surface_id=surface_id,
                     surface_catalog_id=surface_catalog_id,
+                    transport_surface_catalog_id=transport_surface_catalog_id,
+                    surface_known=surface_known,
+                    protocol_version=protocol_version,
+                    is_v1_0=is_v1_0,
                     active_macros=active_macros,
-                ):
-                    effective_catalog_id = enclosing_catalog_id
-                else:
-                    effective_catalog_id = surface_catalog_id
-
-            if meta is not None and depth > 0 and raw_cid is None:
-                if any(
-                    c_name in comps for comps in self._catalog_base_components.values()
-                ):
-                    meta = None
-
-            if meta is not None and c_name in active_macros:
-                is_base_primitive = (
-                    effective_catalog_id != enclosing_catalog_id
-                    or (
-                        effective_catalog_id is not None
-                        and c_name
-                        in self._catalog_base_components.get(
-                            effective_catalog_id, set()
-                        )
-                    )
-                    or (
-                        raw_cid is None
-                        and any(
-                            c_name in comps
-                            for comps in self._catalog_base_components.values()
-                        )
-                    )
                 )
-                if is_base_primitive:
-                    meta = None
-
-            if meta is not None:
-                if self.catalog_id is not None:
-                    if effective_catalog_id != self.catalog_id:
-                        if raw_cid is None and not surface_known and depth == 0:
-                            logger.debug(
-                                "Skipping scoped macro %r on component %r: surface"
-                                " %r has no known catalogId (expected %r)",
-                                c_name,
-                                c_id,
-                                surface_id,
-                                self.catalog_id,
-                            )
-                        meta = None
-                elif self._catalog_base_components:
-                    if effective_catalog_id is not None:
-                        if (
-                            effective_catalog_id not in self._catalog_base_components
-                            and effective_catalog_id != self.macro_catalog_id
-                        ):
-                            meta = None
-                        elif c_name in self._catalog_base_components.get(
-                            effective_catalog_id, set()
-                        ) and (
-                            self.passthrough_components is None
-                            or c_name in self.passthrough_components
-                        ):
-                            meta = None
-
-            if meta is not None:
-                if "parameters" not in meta.parameters and isinstance(
-                    comp.get("parameters"), dict
-                ):
-                    params = dict(comp["parameters"])
-                    for env_key in ENVELOPE_MIXIN_NAMES:
-                        if (
-                            env_key in meta.parameters
-                            and comp.get(env_key) is not None
-                            and env_key not in params
-                        ):
-                            params[env_key] = comp[env_key]
-                else:
-                    excluded_keys = (
-                        {"component", "id"}
-                        if "parameters" in meta.parameters
-                        else {"component", "id", "parameters"}
-                    )
-                    params = {
-                        k: v
-                        for k, v in comp.items()
-                        if k not in excluded_keys
-                        and not is_envelope_key(
-                            k,
-                            at_least_v10=is_v1_0,
-                            custom_properties=meta.parameters,
-                        )
-                    }
-                try:
-                    expanded_macro = self.processor.expand(
-                        c_name,
-                        params,
-                        instance_id=c_id,
-                        protocol_version=protocol_version,
-                    )
-                    _apply_envelope_fields(
-                        comp,
-                        declared_params=meta.parameters,
-                        expanded_macro=expanded_macro,
-                        instance_id=c_id,
-                        protocol_version=protocol_version,
-                    )
-                    expanded_sub = self._expand_component_list(
-                        expanded_macro,
-                        depth=depth + 1,
-                        max_depth=max_depth,
-                        surface_id=surface_id,
-                        surface_catalog_id=surface_catalog_id,
-                        transport_surface_catalog_id=transport_surface_catalog_id,
-                        surface_known=surface_known,
-                        protocol_version=protocol_version,
-                        active_macros=active_macros | {c_name},
-                        enclosing_catalog_id=effective_catalog_id or self.catalog_id,
-                    )
-                except (A2uiRecursionError, RecursionError):
-                    raise A2uiRecursionError(
-                        "Macro expansion exceeded maximum recursion depth of"
-                        f" {max_depth}."
-                    )
-                except (_MacroProtocolError, A2uiCatalogError):
-                    raise
-                except Exception as e:
-                    if self.on_error == "raise":
-                        if isinstance(e, A2uiValidationError):
-                            raise
-                        raise A2uiValidationError(
-                            f"Failed to expand macro {c_name!r} (id={c_id!r}): {e}"
-                        ) from e
-                    logger.error(
-                        "Failed to expand macro %r: %s", c_name, e, exc_info=True
-                    )
-                    expanded.append(comp)
-                else:
-                    if depth == 0:
-                        self._stamp_lowered_primitives(
-                            expanded_sub,
-                            surface_id=surface_id,
-                            transport_surface_catalog_id=transport_surface_catalog_id,
-                            surface_known=surface_known,
-                            is_v1_0=is_v1_0,
-                        )
-                    expanded.extend(expanded_sub)
-            else:
-                expanded.append(comp)
+            )
 
         return expanded
 
