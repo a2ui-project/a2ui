@@ -853,8 +853,9 @@ struct SurfaceRedrawTests {
     #expect(recorder.value(for: "third") == "Tab Three")
   }
 
-  @Test func unrelatedAncestorStateChangeAboveEnvironmentCatalogDoesNotRedrawSurface() throws {
+  @Test func unrelatedAncestorStateChangeAboveEnvironmentCatalogDoesNotRedrawComponents() throws {
     let counter = RedrawCounter()
+    let hostBodyCounter = HostBodyCounter()
     let swiftUICatalog = makeInstrumentedCatalog(counter: counter)
     let coreCatalog = BasicCatalog.makeCatalog(version: .v091)
 
@@ -883,53 +884,32 @@ struct SurfaceRedrawTests {
       state: state,
       viewModel: viewModel,
       catalogID: swiftUICatalog.id,
-      storedComponents: storedComponents
+      storedComponents: storedComponents,
+      hostBodyCounter: hostBodyCounter
     )
 
-    #if canImport(AppKit)
-      let hostingView = NSHostingView(rootView: rootView)
-      hostingView.frame = NSRect(x: 0, y: 0, width: 400, height: 200)
-      let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
-        styleMask: [.borderless],
-        backing: .buffered,
-        defer: false
-      )
-      window.contentView = hostingView
-      flushLayout(in: window, hostingView: hostingView)
-    #elseif canImport(UIKit)
-      let hostingController = UIHostingController(rootView: rootView)
-      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
-      window.rootViewController = hostingController
-      window.makeKeyAndVisible()
-      flushLayout(in: window, hostingView: hostingController.view)
-    #endif
+    let host = HostSession(rootView)
+    defer { host.tearDown() }
 
+    #expect(hostBodyCounter.count == 1)
     #expect(counter.count(for: "root") == 1)
     #expect(counter.count(for: "row") == 1)
     #expect(counter.count(for: "label") == 1)
 
     // Unrelated ancestor redraws rebuild a Catalog inline from stored ComponentImplementations.
-    // Because CatalogRegistry diffs by component identity, no Surface or component redraws occur.
+    // Because CatalogRegistry diffs by component identity, no component redraws occur.
     counter.reset()
     state.unrelatedTick += 1
-    #if canImport(AppKit)
-      flushLayout(in: window, hostingView: hostingView)
-    #elseif canImport(UIKit)
-      flushLayout(in: window, hostingView: hostingController.view)
-    #endif
+    host.flush()
 
+    #expect(hostBodyCounter.count == 2)
     #expect(counter.totalComponentRedraws == 0)
 
     // Re-evaluating Surface.body via a surface metadata update also leaves components untouched
-    // because Stage 2's CatalogRegistry compares equal.
+    // because the active CatalogRegistry compares equal.
     counter.reset()
     try viewModel.setExtension("mode", value: .string("compact"))
-    #if canImport(AppKit)
-      flushLayout(in: window, hostingView: hostingView)
-    #elseif canImport(UIKit)
-      flushLayout(in: window, hostingView: hostingController.view)
-    #endif
+    host.flush()
 
     #expect(counter.totalComponentRedraws == 0)
   }
@@ -995,24 +975,8 @@ struct SurfaceRedrawTests {
       }
     }
 
-    #if canImport(AppKit)
-      let hostingView = NSHostingView(rootView: rootView)
-      hostingView.frame = NSRect(x: 0, y: 0, width: 400, height: 200)
-      let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
-        styleMask: [.borderless],
-        backing: .buffered,
-        defer: false
-      )
-      window.contentView = hostingView
-      flushLayout(in: window, hostingView: hostingView)
-    #elseif canImport(UIKit)
-      let hostingController = UIHostingController(rootView: rootView)
-      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
-      window.rootViewController = hostingController
-      window.makeKeyAndVisible()
-      flushLayout(in: window, hostingView: hostingController.view)
-    #endif
+    let host = HostSession(rootView)
+    defer { host.tearDown() }
 
     #expect(leftCounter.count(for: "v1-root") == 1)
     #expect(rightCounter.count(for: "right-root") == 1)
@@ -1022,11 +986,7 @@ struct SurfaceRedrawTests {
     leftCounter.reset()
     rightCounter.reset()
     state.useAltLeft = true
-    #if canImport(AppKit)
-      flushLayout(in: window, hostingView: hostingView)
-    #elseif canImport(UIKit)
-      flushLayout(in: window, hostingView: hostingController.view)
-    #endif
+    host.flush()
 
     #expect(leftCounter.count(for: "v2-root") == 1)
     #expect(recorder.value(for: "left") == "v2")
@@ -1036,6 +996,7 @@ struct SurfaceRedrawTests {
 
   @Test func shadowedEnvironmentCatalogUpdateDoesNotRedrawLocalSurfaceComponents() throws {
     let counter = RedrawCounter()
+    let hostBodyCounter = HostBodyCounter()
     let schema = try Schema(instance: #"{"type": "object"}"#)
 
     let localCatalog = Catalog(
@@ -1077,39 +1038,22 @@ struct SurfaceRedrawTests {
       viewModel: viewModel,
       localCatalog: localCatalog,
       envV1: envV1,
-      envV2: envV2
+      envV2: envV2,
+      hostBodyCounter: hostBodyCounter
     )
 
-    #if canImport(AppKit)
-      let hostingView = NSHostingView(rootView: rootView)
-      hostingView.frame = NSRect(x: 0, y: 0, width: 400, height: 200)
-      let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
-        styleMask: [.borderless],
-        backing: .buffered,
-        defer: false
-      )
-      window.contentView = hostingView
-      flushLayout(in: window, hostingView: hostingView)
-    #elseif canImport(UIKit)
-      let hostingController = UIHostingController(rootView: rootView)
-      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
-      window.rootViewController = hostingController
-      window.makeKeyAndVisible()
-      flushLayout(in: window, hostingView: hostingController.view)
-    #endif
+    let host = HostSession(rootView)
+    defer { host.tearDown() }
 
+    #expect(hostBodyCounter.count == 1)
     #expect(counter.count(for: "local-root") == 1)
     #expect(counter.count(for: "public-reader") == 1)
 
     counter.reset()
     state.useAltLeft = true
-    #if canImport(AppKit)
-      flushLayout(in: window, hostingView: hostingView)
-    #elseif canImport(UIKit)
-      flushLayout(in: window, hostingView: hostingController.view)
-    #endif
+    host.flush()
 
+    #expect(hostBodyCounter.count == 2)
     #expect(counter.totalComponentRedraws == 0)
   }
 
@@ -1205,6 +1149,15 @@ private struct SegmentItemView: View {
 }
 
 @MainActor
+private final class HostBodyCounter {
+  private(set) var count = 0
+
+  func record() {
+    count += 1
+  }
+}
+
+@MainActor
 @Observable
 private final class AncestorRedrawState {
   var unrelatedTick = 0
@@ -1215,8 +1168,10 @@ private struct AncestorCatalogHostView: View {
   let viewModel: SurfaceViewModel
   let catalogID: String
   let storedComponents: [ComponentImplementation]
+  let hostBodyCounter: HostBodyCounter
 
   var body: some View {
+    let _ = hostBodyCounter.record()
     let catalog = Catalog(
       id: catalogID,
       protocolVersion: .v091,
@@ -1260,8 +1215,10 @@ private struct ShadowedCatalogHostView: View {
   let localCatalog: Catalog<ComponentImplementation>
   let envV1: Catalog<ComponentImplementation>
   let envV2: Catalog<ComponentImplementation>
+  let hostBodyCounter: HostBodyCounter
 
   var body: some View {
+    let _ = hostBodyCounter.record()
     Surface(viewModel: viewModel, catalogs: [localCatalog])
       .a2uiCatalog(state.useAltLeft ? envV2 : envV1)
   }

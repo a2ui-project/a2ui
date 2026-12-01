@@ -22,6 +22,10 @@ extension View {
   /// catalog closer to the ``Surface`` takes precedence, and catalogs passed directly to
   /// ``Surface``'s initializer override environment-provided catalogs.
   ///
+  /// Descendant surfaces relying solely on ancestor-provided catalogs should pass `catalogs: []`
+  /// (or use `Surface.makeWithBasicCatalogs(viewModel:)` to combine Basic Catalog with ancestor
+  /// custom catalogs).
+  ///
   /// Store the catalog (or its ``ComponentImplementation`` values) outside `body` so unrelated
   /// parent redraws do not trigger descendant surface redraws.
   public func a2uiCatalog(_ catalog: Catalog<ComponentImplementation>) -> some View {
@@ -34,6 +38,10 @@ extension View {
   /// catalog closer to the ``Surface`` takes precedence (with later elements winning within the
   /// same array), and catalogs passed directly to ``Surface``'s initializer override
   /// environment-provided catalogs.
+  ///
+  /// Descendant surfaces relying solely on ancestor-provided catalogs should pass `catalogs: []`
+  /// (or use `Surface.makeWithBasicCatalogs(viewModel:)` to combine Basic Catalog with ancestor
+  /// custom catalogs).
   ///
   /// Store the catalogs (or their ``ComponentImplementation`` values) outside `body` so unrelated
   /// parent redraws do not trigger descendant surface redraws.

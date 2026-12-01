@@ -18,12 +18,6 @@ import JSONSchema
 import SwiftUI
 import Testing
 
-#if canImport(AppKit)
-  import AppKit
-#elseif canImport(UIKit)
-  import UIKit
-#endif
-
 private struct CatalogEnvironmentProbeView: View {
   @Environment(\.a2uiCatalogs) private var catalogs
   @Environment(\.a2uiDefaultCatalogID) private var defaultCatalogID
@@ -34,75 +28,6 @@ private struct CatalogEnvironmentProbeView: View {
       .onAppear {
         onRead(catalogs, defaultCatalogID)
       }
-  }
-}
-
-@MainActor
-private final class HostSession {
-  #if canImport(AppKit)
-    private let hostingView: NSHostingView<AnyView>
-    private let window: NSWindow
-  #elseif canImport(UIKit)
-    private let hostingController: UIHostingController<AnyView>
-    private let window: UIWindow
-  #endif
-
-  init<Content: View>(_ view: Content) {
-    let rootView = AnyView(view.frame(width: 400, height: 200))
-    #if canImport(AppKit)
-      let hostingView = NSHostingView(rootView: rootView)
-      hostingView.frame = NSRect(x: 0, y: 0, width: 400, height: 200)
-      let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
-        styleMask: [.borderless],
-        backing: .buffered,
-        defer: false
-      )
-      window.isReleasedWhenClosed = false
-      window.contentView = hostingView
-      window.makeKeyAndOrderFront(nil)
-      self.hostingView = hostingView
-      self.window = window
-    #elseif canImport(UIKit)
-      let hostingController = UIHostingController(rootView: rootView)
-      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
-      window.rootViewController = hostingController
-      window.makeKeyAndVisible()
-      hostingController.view.frame = window.bounds
-      self.hostingController = hostingController
-      self.window = window
-    #endif
-    flush()
-  }
-
-  func flush() {
-    RunLoop.main.run(until: Date())
-    #if canImport(AppKit)
-      hostingView.needsLayout = true
-      hostingView.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
-      RunLoop.main.run(until: Date())
-      hostingView.layoutSubtreeIfNeeded()
-    #elseif canImport(UIKit)
-      hostingController.view.setNeedsLayout()
-      hostingController.view.layoutIfNeeded()
-      RunLoop.main.run(until: Date())
-      hostingController.view.layoutIfNeeded()
-    #endif
-  }
-
-  func tearDown() {
-    #if canImport(AppKit)
-      hostingView.rootView = AnyView(EmptyView())
-      window.contentView = nil
-      window.orderOut(nil)
-      window.close()
-    #elseif canImport(UIKit)
-      hostingController.rootView = AnyView(EmptyView())
-      window.rootViewController = nil
-      window.isHidden = true
-    #endif
-    RunLoop.main.run(until: Date())
   }
 }
 

@@ -71,7 +71,9 @@ let customProfileImplementation = ComponentImplementation(api: UserCardAPI()) { 
 
 2. Register the `ComponentImplementation` in a `Catalog<ComponentImplementation>` and pass it to
    `Surface(viewModel:catalogs:)`, or provide it from an ancestor view with `.a2uiCatalog(_:)` or
-   `.a2uiCatalogs(_:)`.
+   `.a2uiCatalogs(_:)`. Descendant `Surface` views relying solely on ancestor-provided catalogs
+   pass `catalogs: []` (or use `Surface.makeWithBasicCatalogs(viewModel:)` to combine Basic Catalog
+   with ancestor custom catalogs).
 
 ### Accessibility
 
