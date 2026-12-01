@@ -2,7 +2,7 @@
 
 A chat-style sample agent for trying out the standalone A2UI decision-model capabilities interactively:
 
-- `cascade`: routes each request through `DecisionCascadeRouter` across `TEXT_ONLY`, `TEMPLATE`, and `PRUNED_EXPRESS` tiers with an optional latency budget (`/budget <ms>`).
+- `cascade`: routes each request through `DecisionCascadeRouter` across `TEXT_ONLY`, `TEMPLATE`, and `PRUNED_CATALOG` tiers with an optional latency budget (`/budget <ms>`).
 - `binder`: binds structured tool outputs (`get_host_health`, `get_resort`, `get_transfer_quote`, `get_playback_settings`, `get_order_details`, `get_deploy_runbook`, `get_incident_alert`) to Express templates or Python `@macro` components (`IncidentAlertCard`) via `ToolPointerBinder` with zero UI LLM calls and recursive redaction of secret fields (such as `apiKey`) across prompts, traces, and wire surfaces.
 - `gated`: evaluates boolean region gates (`a2ui_gate`) and mutually exclusive layout variants (`a2ui_variant`) stored in A2UI v1.0 `@metadata.extensions` via `GatedTemplateEvaluator` (`service_incident_gated` and `order_status_gated`).
 - `prose`: upgrades plain LLM prose into companion A2UI v1.0 surfaces via `ProseSurfaceUpgrader` (`gate:has_structured_content` + `select:template` + grounded `FieldExtractor`), abstaining on unstructured prose.
