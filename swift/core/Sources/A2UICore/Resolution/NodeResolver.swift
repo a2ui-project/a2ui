@@ -2162,18 +2162,29 @@ public final class NodeResolver: Sendable {
     metadata: [String: JSONValue]? = nil,
     userActivation: Bool = true
   ) throws {
-    let normalizedPayload: JSONValue
     if case .string(let name) = payload {
-      normalizedPayload = .object([
-        "event": .object([
-          "name": .string(name),
-          "context": .object([:]),
-        ])
-      ])
-    } else {
-      normalizedPayload = payload
+      let validatedOverride = try MetadataValidator.validate(
+        metadata,
+        pathPrefix: "action.metadata"
+      )
+      guard !name.isEmpty else {
+        reportInvalidAction()
+        return
+      }
+      runEventAction(
+        name: name,
+        contextEntries: [:],
+        userMessageValue: nil,
+        metadata: validatedOverride,
+        basePath: scope,
+        index: index,
+        componentID: sourceComponentID,
+        isUserActivated: userActivation
+      )
+      return
     }
-    let rawBaseMetadata = normalizedPayload["event"]?["metadata"] ?? normalizedPayload["metadata"]
+
+    let rawBaseMetadata = payload["event"]?["metadata"] ?? payload["metadata"]
     let validatedBase = try MetadataValidator.validate(
       rawBaseMetadata,
       pathPrefix: "action.metadata"
@@ -2182,35 +2193,66 @@ public final class NodeResolver: Sendable {
       metadata,
       pathPrefix: "action.metadata"
     )
-    _ = try MetadataValidator.mergeActionMetadata(
+    let mergedMetadata = MetadataValidator.mergeValidatedActionMetadata(
       base: validatedBase,
       override: validatedOverride
     )
-    guard
-      let resolved = resolveAction(
-        normalizedPayload,
-        checks: [],
+
+    guard let obj = payload.objectValue else {
+      reportInvalidAction()
+      return
+    }
+    if let eventObj =
+      obj["event"]?.objectValue ?? (obj["name"]?.stringValue != nil ? obj : nil),
+      let name = eventObj["name"]?.stringValue,
+      !name.isEmpty
+    {
+      runEventAction(
+        name: name,
+        contextEntries: eventObj["context"]?.objectValue,
+        userMessageValue: eventObj["userMessage"],
+        metadata: mergedMetadata,
         basePath: scope,
         index: index,
         componentID: sourceComponentID,
-        data: dataModel.data
-      )
-    else {
-      let version = effectiveProtocolVersion ?? .v10
-      actionHandler?.handle(
-        error: .generic(
-          GenericError(
-            code: "INVALID_ACTION",
-            surfaceID: surfaceID,
-            message: "Action payload is invalid or missing a valid event 'name'.",
-            version: version
-          )
-        ),
-        from: surfaceID
+        isUserActivated: userActivation
       )
       return
     }
-    try resolved.withUserActivation(userActivation)(metadata: metadata)
+    let callKey = atLeastV10 ? "@call" : "call"
+    let funcCallValue: JSONValue? =
+      if let wrapped = obj["functionCall"], wrapped.objectValue != nil {
+        wrapped
+      } else if obj[callKey]?.stringValue != nil {
+        payload
+      } else {
+        nil
+      }
+    if let funcCallValue, funcCallValue[callKey]?.stringValue != nil {
+      runActionFunctionCall(
+        funcCallValue,
+        basePath: scope,
+        index: index,
+        isUserActivated: userActivation
+      )
+      return
+    }
+    reportInvalidAction()
+  }
+
+  private func reportInvalidAction() {
+    let version = effectiveProtocolVersion ?? .v10
+    actionHandler?.handle(
+      error: .generic(
+        GenericError(
+          code: "INVALID_ACTION",
+          surfaceID: surfaceID,
+          message: "Action payload is invalid or missing a valid event 'name'.",
+          version: version
+        )
+      ),
+      from: surfaceID
+    )
   }
 
   private func resolveAction(
@@ -2284,10 +2326,10 @@ public final class NodeResolver: Sendable {
     let contextEntries = eventObject["context"]?.objectValue
     let userMessageValue = eventObject["userMessage"]
     let rawMetadata = eventObject["metadata"] ?? outerObject["metadata"]
-    let actionMetadata = try? MetadataValidator.validate(
-      rawMetadata,
-      pathPrefix: "action.metadata"
-    )
+    let baseMetadataResult: Result<[String: JSONValue]?, any Error> = Result {
+      try MetadataValidator.validate(rawMetadata, pathPrefix: "action.metadata")
+    }
+    let actionMetadata = try? baseMetadataResult.get()
     let unresolvedIdentity = ResolvedAction.Identity.event(
       name: name,
       context: contextDictionary,
@@ -2304,13 +2346,14 @@ public final class NodeResolver: Sendable {
         guard self.reportFailedActionChecksIfNeeded(checks, componentID: componentID) else {
           return
         }
-        let validatedBase = try MetadataValidator.validate(
-          rawMetadata,
+        let validatedBase = try baseMetadataResult.get()
+        let validatedOverride = try MetadataValidator.validate(
+          callMetadata,
           pathPrefix: "action.metadata"
         )
-        let mergedMetadata = try MetadataValidator.mergeActionMetadata(
+        let mergedMetadata = MetadataValidator.mergeValidatedActionMetadata(
           base: validatedBase,
-          override: callMetadata
+          override: validatedOverride
         )
         self.runEventAction(
           name: name,
