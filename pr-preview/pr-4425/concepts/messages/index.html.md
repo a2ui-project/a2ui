@@ -736,6 +736,8 @@ Attaching capabilities and synchronized surface state to an outgoing transport r
 
 #### v0.9.1
 
+[`client_capabilities.json`](/specification/v0.9.1/schemas/#client_capabilities.json) requires the `"v0.9.1"` entry. The `"v0.9"` entry is optional, and repeats the same capabilities for agents that read only `"v0.9"`.
+
 ```json
 {
   "metadata": {

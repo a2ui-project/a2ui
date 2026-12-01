@@ -1232,7 +1232,7 @@ fun buildCapabilitiesMetadata(): Map<String, Map<String, Any?>> {
 <details>
 <summary>Wire format: renderer capabilities metadata</summary>
 
-`buildCapabilitiesMetadata()` produces the transport metadata envelope below (`"1.0"` in `v1.0`, `"v0.9.1"` with an optional `"v0.9"` entry for dual-version compatibility in `v0.9.1`):
+`buildCapabilitiesMetadata()` produces the transport metadata envelope below (`"1.0"` in `v1.0`; in `v0.9.1`, the schema requires `"v0.9.1"` with an optional `"v0.9"` entry for dual-version compatibility, though Jetpack Compose `1.0.0-alpha02` above emits only `"v0.9"`):
 
 <SchemaChips
   items={[

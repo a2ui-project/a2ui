@@ -3680,6 +3680,8 @@ Attaching capabilities and synchronized surface state to an outgoing transport r
 
 #### v0.9.1
 
+[`client_capabilities.json`](/specification/v0.9.1/schemas/#client_capabilities.json) requires the `"v0.9.1"` entry. The `"v0.9"` entry is optional, and repeats the same capabilities for agents that read only `"v0.9"`.
+
 ```json
 {
   "metadata": {
@@ -5361,6 +5363,8 @@ Because MCP sessions are stateful by default, declare A2UI capabilities once in 
 
 #### v0.9.1
 
+[`client_capabilities.json`](/specification/v0.9.1/schemas/#client_capabilities.json) requires the `"v0.9.1"` entry. The `"v0.9"` entry is optional, and repeats the same capabilities for MCP servers that read only `"v0.9"`.
+
 ```json
 {
   "jsonrpc": "2.0",
@@ -5422,6 +5426,8 @@ When an HTTP MCP server handles each request without session state, pass the sam
 ```
 
 #### v0.9.1
+
+As in the `initialize` request, the optional `"v0.9"` entry repeats the required `"v0.9.1"` entry for MCP servers that read only `"v0.9"`.
 
 ```json
 {
@@ -6489,7 +6495,7 @@ def prepare_negotiated_turn(
 <details>
 <summary>Wire format: inbound renderer capabilities metadata</summary>
 
-Client renderers attach their supported [capabilities](/concepts/glossary/#capabilities) in transport [metadata](/concepts/messages/#metadata) (`a2uiRendererCapabilities` under `"1.0"` in `v1.0`, or `a2uiClientCapabilities` under `"v0.9.1"` in `v0.9.1`; clients can include an optional `"v0.9"` entry beside `"v0.9.1"` for agents that read `"v0.9"`, such as `@a2ui/agent` and Dart `readRendererCapabilities`):
+Client renderers attach their supported [capabilities](/concepts/glossary/#capabilities) in transport [metadata](/concepts/messages/#metadata) (`a2uiRendererCapabilities` under `"1.0"` in `v1.0`, or `a2uiClientCapabilities` under `"v0.9.1"` in `v0.9.1`; clients should also include a `"v0.9"` entry alongside `"v0.9.1"` when talking to agents that read only `"v0.9"`, such as `@a2ui/agent` and Dart `readRendererCapabilities`, or those agents will not find any capabilities):
 
 <SchemaChips
   items={[
@@ -9170,7 +9176,7 @@ fun buildCapabilitiesMetadata(): Map<String, Map<String, Any?>> {
 <details>
 <summary>Wire format: renderer capabilities metadata</summary>
 
-`buildCapabilitiesMetadata()` produces the transport metadata envelope below (`"1.0"` in `v1.0`, `"v0.9.1"` with an optional `"v0.9"` entry for dual-version compatibility in `v0.9.1`):
+`buildCapabilitiesMetadata()` produces the transport metadata envelope below (`"1.0"` in `v1.0`; in `v0.9.1`, the schema requires `"v0.9.1"` with an optional `"v0.9"` entry for dual-version compatibility, though Jetpack Compose `1.0.0-alpha02` above emits only `"v0.9"`):
 
 <SchemaChips
   items={[
@@ -14874,7 +14880,7 @@ Our goal is for your agent to know when and how to use each component.
 
 **Available today**
 
-1. The skill generator (`SkillGenerator`) in the Python and TypeScript [Agent SDKs](/concepts/sdks/#agent-sdk) builds an A2UI skill from your catalog, with grammar rules for the chosen inference format and the signatures of your components and functions. Because the skill comes from the catalog, it changes when your components change. See [Generate the skill](/concepts/overview/#generate-the-skill).
+1. The skill generator (`SkillGenerator`) in the Python, TypeScript and Dart [Agent SDKs](/concepts/sdks/#agent-sdk) builds an A2UI skill from your catalog, with grammar rules for the chosen inference format and the signatures of your components and functions. Because the skill comes from the catalog, it changes when your components change. See [Generate the skill](/concepts/overview/#generate-the-skill).
 2. [Catalog negotiation](/concepts/catalogs/#catalog-negotiation-and-multi-catalog-surfaces) selects the catalogs and protocol version that each client supports. See [Using a catalog in an agent](/concepts/catalogs/#using-a-catalog-in-an-agent).
 3. [Inference formats](/concepts/inference-formats/), such as Express and Direct JSON, compile model output into standard A2UI messages without client changes.
 4. The Agent SDKs [validate output against live surface state](/concepts/overview/#compile-and-validate-the-output), so errors go back to the model before anything reaches the client.
@@ -14884,8 +14890,7 @@ Our goal is for your agent to know when and how to use each component.
 
 1. Official Agent SDK support for decision models, such as [Jev](https://docs.typesafe.ai/) from TypeSafe, as an inference format. A decision model answers typed questions about layouts you define in advance instead of generating the component tree token by token, which makes layout decisions up to 80x faster. [Fast, reliable A2UI](https://developers.googleblog.com/fast-reliable-a2ui/) describes the approach, and [jev2ui](https://github.com/dglazkov/jev2ui) is an open-source example that builds A2UI screens from Jev decisions (try it hosted as [Apparite](https://apparite.cnfg.ai/)).
 2. Clearer error handling and diagnostics in the skill generator when a catalog or inference format cannot be compiled.
-3. Skill generation in the Dart Agent SDK, which does not support it yet.
-4. Integrations with more agent frameworks.
+3. Integrations with more agent frameworks.
 
 ## Evaluate gen-UI quality
 
@@ -15004,7 +15009,7 @@ The following table lists client-side renderers implemented and maintained by th
 | **[muncus/a2term](https://github.com/muncus/a2term)**                                                                                                                                                                                | Go / Terminal (Bubble Tea + A2A)                          | `v0.9.x`         | Active       | Go terminal client for A2A agents that renders interactive A2UI surfaces in keyboard-navigable tabs.              |
 | **[yessGlory17/generative-mui](https://github.com/yessGlory17/generative-mui)**<br />(`@yessglory/generative-mui-react`)                                                                                                             | React + Material UI (Web)                                 | `v0.9.x`         | Active       | Material UI renderer that inherits the host app ThemeProvider, with validation checks and streaming placeholders. |
 | **[ChaliceForAuri/a2ui-svelte](https://github.com/ChaliceForAuri/a2ui-svelte)**<br />(`svelte-a2ui`) · [Demo](https://chaliceforauri.github.io/a2ui-svelte/)                                                                         | Svelte 5 (Web)                                            | `v1.0`           | Active       | Svelte 5 runes renderer targeting the v1.0 spec, supporting HTTP JSONL/SSE and A2A transports.                    |
-| **[Language-Lit/material3-expressive-a2ui](https://github.com/Language-Lit/material3-expressive-a2ui)**<br />(`@language-lit/material3-expressive-a2ui`)<br />[Demo & Docs](https://m3e.language-lit.com/a2ui/)                      | React + Material 3 Expressive (Web)                       | `v0.9.x`         | Active       | Material 3 Expressive React renderer built on `@a2ui/web_core`.                                                   |
+| **[Language-Lit/material3-expressive-a2ui](https://github.com/Language-Lit/material3-expressive-a2ui)**<br />(`@language-lit/material3-expressive-a2ui`)<br />[Demo & Docs](https://m3e.language-lit.com/a2ui/)                      | React + Material 3 Expressive (Web)                       | `v0.9.x`, `v1.0` | Active       | Material 3 Expressive React renderer built on `@a2ui/web_core`.                                                   |
 | **[BinaryTape/a2ui-kmp](https://github.com/BinaryTape/a2ui-kmp)**<br />(`ai.littlepress.a2ui:material3-a2ui`)<br />[Maven](https://central.sonatype.com/artifact/ai.littlepress.a2ui/material3-a2ui)                                 | Compose Multiplatform (Android, desktop JVM, iOS)         | `v0.9.x`         | Active       | Port of Google's Jetpack Compose renderer; official Android artifacts, upstream sources for desktop and iOS.      |
 | **[uny/a2ui-compose](https://github.com/uny/a2ui-compose)**<br />(`dev.ynagai.a2ui:a2ui-material3`)<br />[Docs](https://uny.github.io/a2ui-compose/) · [Maven](https://central.sonatype.com/namespace/dev.ynagai.a2ui)               | Compose Multiplatform (Android, iOS, desktop, macOS, Web) | `v1.0`           | Active       | Compose Multiplatform renderer for desktop, mobile, and web from a single codebase.                               |
 | **[lbb00/a2ui-miniprogram](https://github.com/lbb00/a2ui-miniprogram)**<br />(`a2ui-miniprogram`) · [npm](https://www.npmjs.com/package/a2ui-miniprogram)                                                                            | WeChat Mini Program                                       | `v0.9.x`, `v1.0` | Active       | WeChat Mini Program renderer covering all 18 Basic Catalog components, client RPC, and component generics.        |
