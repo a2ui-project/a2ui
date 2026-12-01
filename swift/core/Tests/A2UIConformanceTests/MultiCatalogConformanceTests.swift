@@ -274,7 +274,17 @@ struct MultiCatalogConformanceTests {
       if let category = expectError["category"] as? String {
         switch category {
         case "CatalogError":
-          #expect(error is A2UICatalogError, "[\(name)] Expected A2UICatalogError, got \(error)")
+          guard let catalogError = error as? A2UICatalogError else {
+            Issue.record("[\(name)] Expected A2UICatalogError, got \(error)")
+            return
+          }
+          if let expectedMessage = expectError["message"] as? String {
+            assertSelectCatalogErrorMessage(
+              actual: catalogError.message,
+              expected: expectedMessage,
+              name: name
+            )
+          }
         default:
           throw UnknownConformanceKeyError(
             "[\(name)] Unknown expected error category '\(category)'"
@@ -282,6 +292,42 @@ struct MultiCatalogConformanceTests {
         }
       }
     }
+  }
+
+  private func assertSelectCatalogErrorMessage(
+    actual: String,
+    expected: String,
+    name: String
+  ) {
+    if let match = try? #/^Catalog '([^']*)' is not supported by surface /#.firstMatch(
+      in: expected
+    ) {
+      #expect(
+        actual == "Catalog not found: \(match.1)",
+        "[\(name)] Expected catalog-not-found message, got '\(actual)'"
+      )
+      return
+    }
+    let mismatchPattern =
+      #"^Protocol version mismatch: cannot mix catalog '([^']*)' \(([^)]*)\) "#
+      + #"with surface version (.+)\.$"#
+    if let match = try? Regex(mismatchPattern).firstMatch(in: expected),
+      let catalogID = match[1].substring,
+      let catalogVersion = match[2].substring,
+      let surfaceVersion = match[3].substring
+    {
+      #expect(
+        actual
+          == "Catalog '\(catalogID)' (version \(catalogVersion)) is incompatible with "
+          + "surface version \(surfaceVersion).",
+        "[\(name)] Expected version-mismatch message, got '\(actual)'"
+      )
+      return
+    }
+    #expect(
+      ConformanceTestHelper.messageMatches(actual, expected: expected),
+      "[\(name)] Expected message matching '\(expected)', got '\(actual)'"
+    )
   }
 
   private func assertSelectedCatalog(
