@@ -122,6 +122,15 @@
           --color-scheme: dark;
         }
       }
+
+      /*
+       * A2UI basic catalog styles are adopted into the shadow root of the shell,
+       * where their `:host` default replaces the `color-scheme` inherited from
+       * `body`. Set it on the shadow host itself so the theme toggle applies.
+       */
+      a2ui-shell {
+        color-scheme: var(--color-scheme);
+      }
     </style>
   </head>
 

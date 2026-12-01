@@ -16,6 +16,7 @@
 
 import * as assert from 'node:assert';
 import {describe, it, before, beforeEach, after, afterEach} from 'node:test';
+import {JSDOM} from 'jsdom';
 import {setupTestDom, teardownTestDom, asyncUpdate} from '../../../test/dom-setup.js';
 import {z} from 'zod';
 import {
@@ -258,6 +259,68 @@ describe('BasicCatalogA2uiLitElement', () => {
     injectBasicCatalogStyles(mockRoot);
     const styleEls = mockRoot.querySelectorAll('style[data-a2ui-basic-catalog]');
     assert.strictEqual(styleEls.length, 1);
+  });
+
+  it('injectBasicCatalogStyles without arguments adopts into the global document once', () => {
+    const existingSheet = new CSSStyleSheet();
+    document.adoptedStyleSheets = [existingSheet];
+
+    injectBasicCatalogStyles();
+    injectBasicCatalogStyles();
+
+    // The default sheet goes after the sheets a document already adopted.
+    assert.strictEqual(document.adoptedStyleSheets.length, 2);
+    assert.strictEqual(document.adoptedStyleSheets[0], existingSheet);
+    // Passing the global document explicitly finds that same sheet.
+    injectBasicCatalogStyles(document);
+    assert.strictEqual(document.adoptedStyleSheets.length, 2);
+  });
+
+  it('injectBasicCatalogStyles creates and caches one stylesheet per document', () => {
+    document.adoptedStyleSheets = [];
+    injectBasicCatalogStyles();
+    const [mainSheet] = document.adoptedStyleSheets;
+
+    const otherDom = new JSDOM('<!DOCTYPE html><body></body>');
+    const otherDocument = otherDom.window.document;
+    // This realm needs its own stand-ins for constructable stylesheet support.
+    otherDom.window.CSSStyleSheet.prototype.replaceSync = () => {};
+    otherDocument.adoptedStyleSheets = [];
+
+    injectBasicCatalogStyles(otherDocument);
+    assert.strictEqual(otherDocument.adoptedStyleSheets.length, 1);
+    const [otherSheet] = otherDocument.adoptedStyleSheets;
+    // A document can only adopt a sheet constructed in its own realm.
+    assert.notStrictEqual(otherSheet, mainSheet);
+    assert.ok(otherSheet instanceof otherDom.window.CSSStyleSheet);
+
+    // A shadow root of that document reuses the cached sheet.
+    const shadowRoot = otherDocument.createElement('div').attachShadow({mode: 'open'});
+    shadowRoot.adoptedStyleSheets = [];
+    injectBasicCatalogStyles(shadowRoot);
+    assert.strictEqual(shadowRoot.adoptedStyleSheets.length, 1);
+    assert.strictEqual(shadowRoot.adoptedStyleSheets[0], otherSheet);
+
+    // The global document still gets its own cached sheet.
+    document.adoptedStyleSheets = [];
+    injectBasicCatalogStyles();
+    assert.strictEqual(document.adoptedStyleSheets[0], mainSheet);
+
+    otherDom.window.close();
+  });
+
+  it('skips basic catalog styles when connectedCallback runs while disconnected', () => {
+    document.adoptedStyleSheets = [];
+    injectBasicCatalogStyles();
+    const [catalogSheet] = document.adoptedStyleSheets;
+    document.adoptedStyleSheets = [];
+
+    element = document.createElement('a2ui-test-basic-element');
+    assert.strictEqual(element.isConnected, false);
+    element.connectedCallback();
+
+    assert.ok(!document.adoptedStyleSheets.includes(catalogSheet));
+    assert.strictEqual(element.querySelector('style[data-a2ui-basic-catalog]'), null);
   });
 
   it('applies flex weight when props.weight is provided and removes when undefined', async () => {

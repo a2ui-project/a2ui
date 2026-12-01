@@ -153,9 +153,9 @@ export function injectBasicCatalogStyles(targetRoot?: Document | ShadowRoot): vo
   if (!target) return;
 
   try {
-    const sheet = getDefaultStyleSheet(getOwnerDocument(target));
     const sheets = target.adoptedStyleSheets;
     if (Array.isArray(sheets)) {
+      const sheet = getDefaultStyleSheet(getOwnerDocument(target));
       if (sheets.includes(sheet)) return;
       // In a shadow root the sheet goes first, so `:host` rules from components
       // that connect later still win by source order.
