@@ -263,7 +263,7 @@ def _is_mutable_path(path: str, mutable_paths: set[str]) -> bool:
     """Returns whether `path` or any of its parent prefixes is in `mutable_paths`."""
     if not mutable_paths:
         return False
-    if "" in mutable_paths or path in mutable_paths:
+    if "" in mutable_paths or "/" in mutable_paths or path in mutable_paths:
         return True
     for candidate in mutable_paths:
         prefix = candidate.rstrip("/")
@@ -476,7 +476,7 @@ def _detect_group_inner_key(
     for el in mapping_items:
         for key, val in el.items():
             skey = str(key)
-            if not skey:
+            if not skey or skey in _FORBIDDEN_POINTER_KEYS:
                 continue
             if _is_mapping_sequence(val) and skey not in candidates:
                 candidates.append(skey)
@@ -498,22 +498,68 @@ def _is_group_text_scalar(val: Any) -> bool:
 
 def _is_group_key_secret(
     key: str,
+    value: Any,
     *,
     parent_path: str,
     idx: int,
+    siblings: Mapping[str, Any],
+    classifier: PointerTypeClassifier,
     secret_filter: Callable[[PointerSummary], bool] | None,
 ) -> bool:
-    """Evaluates `secret_filter` against a candidate group label/subtitle key."""
+    """Evaluates `secret_filter` against a candidate group label/subtitle key.
+
+    The probe carries the semantic type `classifier` assigns to `value`, so a
+    semantic `secret_filter` sees the same pointer `inspect_pointers` offers.
+    """
     check = secret_filter if secret_filter is not None else is_secret_pointer
     esc_key = _escape_pointer_segment(key)
+    sem_type, hints = classifier.classify_scalar(value, key, siblings=siblings)
     probe = PointerSummary(
         path=f"{parent_path}/{idx}/{esc_key}",
-        value_type="string",
+        value_type=_classify_value_type(value) or "string",
         cardinality=1,
+        semantic_type=sem_type,
+        hints=hints,
         key=key,
         label=humanize_key(key),
     )
     return check(probe)
+
+
+def _is_group_key_usable(
+    key: str,
+    elem: Mapping[str, Any],
+    inner_key: str,
+    *,
+    parent_path: str,
+    idx: int,
+    classifier: PointerTypeClassifier,
+    secret_filter: Callable[[PointerSummary], bool] | None,
+    exclude: Collection[str],
+) -> bool:
+    """Returns whether `key` of group element `elem` may label its section.
+
+    A key is unusable when it is empty, the inner array key, a key a JSON
+    Pointer cannot address, excluded (as a field or an array column), or
+    secret.
+    """
+    if not key or key == inner_key or key in _FORBIDDEN_POINTER_KEYS:
+        return False
+    esc_key = _escape_pointer_segment(key)
+    if exclude and (
+        _is_excluded_path(f"{parent_path}/{idx}/{esc_key}", exclude)
+        or _is_excluded_array_column(parent_path, esc_key, exclude)
+    ):
+        return False
+    return not _is_group_key_secret(
+        key,
+        elem.get(key),
+        parent_path=parent_path,
+        idx=idx,
+        siblings=elem,
+        classifier=classifier,
+        secret_filter=secret_filter,
+    )
 
 
 def _pick_group_label_key(
@@ -522,35 +568,34 @@ def _pick_group_label_key(
     *,
     parent_path: str = "",
     idx: int = 0,
+    classifier: PointerTypeClassifier = _DEFAULT_CLASSIFIER,
     secret_filter: Callable[[PointerSummary], bool] | None = None,
+    exclude: Collection[str] = (),
 ) -> str | None:
     """Chooses the best scalar label key from one group element mapping."""
-    lower_map = {
-        str(k).lower(): str(k)
+    usable = [
+        str(k)
         for k in elem
-        if str(k)
-        and str(k) != inner_key
-        and not _is_group_key_secret(
-            str(k), parent_path=parent_path, idx=idx, secret_filter=secret_filter
+        if _is_group_key_usable(
+            str(k),
+            elem,
+            inner_key,
+            parent_path=parent_path,
+            idx=idx,
+            classifier=classifier,
+            secret_filter=secret_filter,
+            exclude=exclude,
         )
-    }
+    ]
+    lower_map = {k.lower(): k for k in usable}
     for pref in _GROUP_LABEL_PRIORITY:
         orig = lower_map.get(pref)
         if orig is not None and _is_group_text_scalar(elem.get(orig)):
             return orig
-    for key, val in elem.items():
-        skey = str(key)
+    for skey in usable:
         low = skey.lower()
-        if (
-            skey
-            and skey != inner_key
-            and not _is_group_key_secret(
-                skey, parent_path=parent_path, idx=idx, secret_filter=secret_filter
-            )
-            and low != "id"
-            and not low.endswith("id")
-        ):
-            if _is_group_text_scalar(val):
+        if low != "id" and not low.endswith("id"):
+            if _is_group_text_scalar(elem.get(skey)):
                 return skey
     return None
 
@@ -562,19 +607,27 @@ def _pick_group_subtitle_key(
     *,
     parent_path: str = "",
     idx: int = 0,
+    classifier: PointerTypeClassifier = _DEFAULT_CLASSIFIER,
     secret_filter: Callable[[PointerSummary], bool] | None = None,
+    exclude: Collection[str] = (),
 ) -> str | None:
     """Chooses an optional short subtitle/description key from a group element."""
     for key, val in elem.items():
         skey = str(key)
         if (
-            skey
-            and skey not in (inner_key, label_key)
-            and not _is_group_key_secret(
-                skey, parent_path=parent_path, idx=idx, secret_filter=secret_filter
-            )
+            skey != label_key
             and skey.lower() in _GROUP_SUBTITLE_KEYS
             and _is_group_text_scalar(val)
+            and _is_group_key_usable(
+                skey,
+                elem,
+                inner_key,
+                parent_path=parent_path,
+                idx=idx,
+                classifier=classifier,
+                secret_filter=secret_filter,
+                exclude=exclude,
+            )
         ):
             return skey
     return None
@@ -588,6 +641,7 @@ def _summarize_grouped_sections(
     classifier: PointerTypeClassifier,
     *,
     secret_filter: Callable[[PointerSummary], bool] | None = None,
+    exclude: Collection[str] = (),
 ) -> list[PointerSummary]:
     """Builds `PointerSummary` entries for non-empty inner mapping arrays under `path`."""
     sections: list[PointerSummary] = []
@@ -603,7 +657,13 @@ def _summarize_grouped_sections(
             section_path, cast(Sequence[Any], inner_val), is_mutable, classifier
         )
         label_key = _pick_group_label_key(
-            elem, inner_key, parent_path=path, idx=idx, secret_filter=secret_filter
+            elem,
+            inner_key,
+            parent_path=path,
+            idx=idx,
+            classifier=classifier,
+            secret_filter=secret_filter,
+            exclude=exclude,
         )
         subtitle_key = _pick_group_subtitle_key(
             elem,
@@ -611,7 +671,9 @@ def _summarize_grouped_sections(
             label_key,
             parent_path=path,
             idx=idx,
+            classifier=classifier,
             secret_filter=secret_filter,
+            exclude=exclude,
         )
         hints: dict[str, str] = {
             **base.hints,
@@ -665,6 +727,7 @@ def _append_sequence_pointers(
     classifier: PointerTypeClassifier,
     detect_groups: bool,
     secret_filter: Callable[[PointerSummary], bool] | None = None,
+    exclude: Collection[str] = (),
 ) -> None:
     """Appends `PointerSummary` entries for `value`, including grouped section arrays."""
     parent_summary = _summarize_array(path, value, is_mutable, classifier)
@@ -679,6 +742,7 @@ def _append_sequence_pointers(
             is_mutable,
             classifier,
             secret_filter=secret_filter,
+            exclude=exclude,
         )
         if inner_key is not None
         else []
@@ -707,6 +771,7 @@ def _traverse_mapping(
     classifier: PointerTypeClassifier,
     detect_groups: bool,
     secret_filter: Callable[[PointerSummary], bool] | None = None,
+    exclude: Collection[str] = (),
     depth: int = 0,
 ) -> None:
     """Recursively walks `node` and appends `PointerSummary` entries to `out`."""
@@ -729,6 +794,7 @@ def _traverse_mapping(
                     classifier=classifier,
                     detect_groups=detect_groups,
                     secret_filter=secret_filter,
+                    exclude=exclude,
                     depth=depth + 1,
                 )
             continue
@@ -743,6 +809,7 @@ def _traverse_mapping(
                 classifier=classifier,
                 detect_groups=detect_groups,
                 secret_filter=secret_filter,
+                exclude=exclude,
             )
             continue
         scalar_type = _classify_value_type(value)
@@ -779,6 +846,7 @@ def _inspect_payload_pointers(
     classifier: PointerTypeClassifier | None = None,
     detect_groups: bool = True,
     secret_filter: Callable[[PointerSummary], bool] | None = None,
+    exclude: Collection[str] = (),
 ) -> list[PointerSummary]:
     """Undecorated core pointer extractor shared by `inspect_payload_pointers` and `inspect_pointers`."""
     mutable_set = _validate_path_collection(mutable_paths, "mutable_paths")
@@ -795,6 +863,7 @@ def _inspect_payload_pointers(
         classifier=active_classifier,
         detect_groups=detect_groups,
         secret_filter=active_secret_filter,
+        exclude=exclude,
     )
     return results
 
@@ -856,6 +925,8 @@ _SECRET_EXACT_TOKENS = frozenset({
     "csrftoken",
     "clientsecret",
     "authheader",
+    "cvv",
+    "cvc",
 })
 _SECRET_SUFFIX_TOKENS = frozenset({
     "password",
@@ -938,6 +1009,10 @@ _SECRET_TOKEN_PAIRS = frozenset({
     ("card", "number"),
     ("credit", "card"),
     ("auth", "header"),
+    ("password", "confirm"),
+    ("password", "confirmation"),
+    ("password", "hash"),
+    ("password", "digest"),
 })
 
 
@@ -1075,11 +1150,7 @@ def _filter_array_secret_keys(
     explicit_set = set(explicit_mutable_paths)
     kept_keys: list[str] = []
     for k in ptr.element_keys:
-        if (
-            ptr.path in explicit_set
-            or f"{ptr.path}/{k}" in explicit_set
-            or f"{ptr.path}/0/{k}" in explicit_set
-        ):
+        if f"{ptr.path}/{k}" in explicit_set or f"{ptr.path}/0/{k}" in explicit_set:
             kept_keys.append(k)
             continue
         unescaped = _unescape_pointer_segment(k)
@@ -1157,39 +1228,39 @@ class DefaultSecretFilter:
             entry for entry in validated_allow if not entry.startswith("/")
         )
 
-    def _is_allowlisted(self, ptr: PointerSummary) -> bool:
-        if ptr.key in self._allowlist_keys:
-            return True
-        if any(
-            ptr.path == p or ptr.path.startswith(f"{p}/") for p in self._allowlist_paths
-        ):
-            return True
-        if self._allowlist_keys and ptr.path and ptr.path != "/":
-            for seg in ptr.path.lstrip("/").split("/"):
-                if _unescape_pointer_segment(seg) in self._allowlist_keys:
-                    return True
-        return False
+    def _segment_is_secret(self, segment: str) -> bool:
+        """Returns whether one unescaped pointer `segment` names a secret.
 
-    def __call__(self, ptr: PointerSummary) -> bool:
-        if self._is_allowlisted(ptr):
+        An allowlisted key clears only its own segment, so an allowlisted
+        ancestor does not expose a secret field nested under it.
+        """
+        if segment in self._allowlist_keys:
             return False
-        if is_secret_pointer(ptr):
+        if _is_secret_key_name(segment):
             return True
         if self._extra_token_seqs:
-            key_tokens = _split_key_tokens(ptr.key)
-            if any(
-                _has_token_subsequence(key_tokens, seq)
+            seg_tokens = _split_key_tokens(segment)
+            return any(
+                _has_token_subsequence(seg_tokens, seq)
                 for seq in self._extra_token_seqs
-            ):
-                return True
-            if ptr.path and ptr.path != "/":
-                for seg in ptr.path.lstrip("/").split("/"):
-                    seg_tokens = _split_key_tokens(_unescape_pointer_segment(seg))
-                    if any(
-                        _has_token_subsequence(seg_tokens, seq)
-                        for seq in self._extra_token_seqs
-                    ):
-                        return True
+            )
+        return False
+
+    def _is_allowlisted_path(self, ptr: PointerSummary) -> bool:
+        return any(
+            ptr.path == p or ptr.path.startswith(f"{p}/") for p in self._allowlist_paths
+        )
+
+    def __call__(self, ptr: PointerSummary) -> bool:
+        if self._is_allowlisted_path(ptr):
+            return False
+        if self._segment_is_secret(ptr.key):
+            return True
+        if ptr.path and ptr.path != "/":
+            return any(
+                self._segment_is_secret(_unescape_pointer_segment(seg))
+                for seg in ptr.path.lstrip("/").split("/")
+            )
         return False
 
 
@@ -1251,6 +1322,7 @@ def inspect_pointers(
                         classifier=classifier,
                         detect_groups=detect_groups,
                         secret_filter=is_secret,
+                        exclude=exclude_set,
                     ),
                     exclude_set,
                 ),
@@ -1287,9 +1359,15 @@ class _RedactionRules:
     exclude: frozenset[str]
     explicit_mutable_paths: frozenset[str]
     is_secret: Callable[[PointerSummary], bool]
+    classifier: PointerTypeClassifier = _DEFAULT_CLASSIFIER
 
     def drops_field(
-        self, path: str, key: str, value: Any, array_path: str | None
+        self,
+        path: str,
+        key: str,
+        value: Any,
+        array_path: str | None,
+        siblings: Mapping[str, Any] | None = None,
     ) -> bool:
         """Returns whether the mapping field at `path` is left out.
 
@@ -1300,23 +1378,51 @@ class _RedactionRules:
             array_path: JSON Pointer of the array whose element holds the
                 field, or None when the field is not directly in an array
                 element.
+            siblings: Mapping that holds the field, passed to the classifier
+                for sibling-aware rules.
         """
-        if key in _FORBIDDEN_POINTER_KEYS:
+        if not key or key in _FORBIDDEN_POINTER_KEYS:
             return True
         if _is_excluded_path(path, self.exclude):
             return True
+        esc_key = _escape_pointer_segment(key)
         if array_path is not None and _is_excluded_array_column(
-            array_path, _escape_pointer_segment(key), self.exclude
+            array_path, esc_key, self.exclude
         ):
             return True
         if path in self.explicit_mutable_paths:
             return False
+        if array_path is not None and (
+            f"{array_path}/{esc_key}" in self.explicit_mutable_paths
+            or f"{array_path}/0/{esc_key}" in self.explicit_mutable_paths
+        ):
+            return False
+        raw_type = _classify_value_type(value)
+        sem_type: str
+        hints: Mapping[str, Any] = {}
+        cardinality = 1
+        if raw_type == "object":
+            sem_type = SemanticType.OBJECT if value else SemanticType.EMPTY
+            cardinality = len(value)
+        elif raw_type == "array":
+            sem_type = SemanticType.ARRAY if value else SemanticType.EMPTY
+            cardinality = len(value)
+        elif raw_type is not None:
+            # Match the semantic type `inspect_pointers` gives this scalar, so
+            # a semantic `is_secret` drops the same fields in both functions.
+            sem_type, hints = self.classifier.classify_scalar(
+                value, key, siblings=siblings
+            )
+        else:
+            sem_type = SemanticType.EMPTY
         probe = PointerSummary(
             path=path,
-            value_type=_classify_value_type(value) or "string",
-            cardinality=1,
+            value_type=raw_type or "string",
+            cardinality=cardinality,
+            semantic_type=sem_type,
+            hints=hints,
             key=key,
-            label=key,
+            label=humanize_key(key),
         )
         return self.is_secret(probe)
 
@@ -1330,7 +1436,9 @@ def _redact_value(
         for raw_key, child in value.items():
             key = str(raw_key)
             child_path = f"{path}/{_escape_pointer_segment(key)}"
-            if not rules.drops_field(child_path, key, child, array_path):
+            if not rules.drops_field(
+                child_path, key, child, array_path, siblings=value
+            ):
                 kept[key] = _redact_value(child, child_path, rules)
         return kept
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
@@ -1354,30 +1462,36 @@ def redact_payload(
     exclude: Collection[str] = (),
     mutable_paths: Collection[str] = (),
     is_secret: Callable[[PointerSummary], bool] | None = None,
+    classifier: PointerTypeClassifier | None = None,
 ) -> dict[str, Any]:
     """Copies `data` without the fields that `inspect_pointers` hides.
 
     Use it on a payload before sending it to a renderer as a data model, with
-    the same `exclude`, `mutable_paths` and `is_secret` that were given to
-    `inspect_pointers`: every pointer that function offers resolves in the
-    copy, and no excluded or secret field is in the copy.
+    the same `exclude`, `mutable_paths`, `is_secret` and `classifier` that
+    were given to `inspect_pointers`: every pointer that function offers
+    resolves in the copy, and no excluded or secret field is in the copy.
 
-    A field is left out when its path is in or under `exclude`, when `exclude`
-    names it as a column of the array that holds it (``"/items/email"`` or
-    ``"/items/0/email"``), when `is_secret` reports it and `mutable_paths`
-    does not list its exact path, or when its key is one a JSON Pointer cannot
-    address on a renderer (``__proto__``, ``constructor``, ``prototype``). An
-    excluded array element (``"/items/0"``) becomes None, so the indices of
-    the other elements do not change, and those elements keep their fields.
+    A field is left out when its key is empty, when its path is in or under
+    `exclude`, when `exclude` names it as a column of the array that holds it
+    (``"/items/email"`` or ``"/items/0/email"``), when `is_secret` reports it
+    and `mutable_paths` lists neither its exact path nor its array column
+    (``"/items/password"`` or ``"/items/0/password"``), or when its key is
+    one a JSON Pointer cannot address on a renderer (``__proto__``,
+    ``constructor``, ``prototype``). An excluded array element
+    (``"/items/0"``) becomes None, so the indices of the other elements do
+    not change, and those elements keep their fields.
     Tuples and other sequences are copied as lists.
 
     Args:
         data: Root mapping of the payload.
         exclude: JSON Pointer paths to leave out, with everything under them.
         mutable_paths: JSON Pointer paths that are user-editable. A secret
-            field is kept only when its exact path is listed.
+            field is kept only when its exact path or its array column is
+            listed.
         is_secret: Reports whether a pointer names a secret. Defaults to
             `is_secret_pointer`.
+        classifier: Assigns the semantic type `is_secret` sees for each
+            scalar field.
 
     Returns:
         A redacted deep copy of `data`'s mappings and sequences.
@@ -1391,6 +1505,7 @@ def redact_payload(
             _validate_path_collection(mutable_paths, "mutable_paths")
         ),
         is_secret=is_secret if is_secret is not None else is_secret_pointer,
+        classifier=classifier if classifier is not None else _DEFAULT_CLASSIFIER,
     )
     redacted: dict[str, Any] = _redact_value(data, "", rules)
     return redacted

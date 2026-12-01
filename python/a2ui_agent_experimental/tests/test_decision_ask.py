@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import inspect
 import pickle
+from unittest import mock
 import warnings
 
 import pytest
@@ -37,6 +39,7 @@ from a2ui.experimental.decision import (
     TextInputPart,
     ask,
     choice,
+    invoke_decision_model,
     score,
     yes_no,
 )
@@ -318,3 +321,25 @@ async def test_ask_round2_hardening_copy_pickle_register_and_pick_nan_abstain() 
     )
     assert literal_none.pick() is None
     assert literal_none.pick(abstain_label=None) == "none"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("p_yes", [0.3, 0.0])
+async def test_mock_keeps_lone_key_boolean_mappings(p_yes: float) -> None:
+    answers_model = MockDecisionModel(scripted_answers={"gate": {"yes": p_yes}})
+    scripted_model = MockDecisionModel(scripted={"gate": {"yes": p_yes}})
+    no_only_model = MockDecisionModel(scripted_answers={"gate": {"no": 1.0 - p_yes}})
+
+    for model in (answers_model, scripted_model, no_only_model):
+        answers = await ask(model, "state", gate=yes_no("Show UI?"))
+        assert answers.gate.yes == pytest.approx(p_yes)
+
+
+@pytest.mark.asyncio
+async def test_experimental_coroutine_functions_stay_coroutine_functions() -> None:
+    assert inspect.iscoroutinefunction(ask)
+    assert inspect.iscoroutinefunction(invoke_decision_model)
+
+    mocked_ask = mock.create_autospec(ask)
+    await mocked_ask(MockDecisionModel(), "state", gate=yes_no("Show UI?"))
+    mocked_ask.assert_awaited_once()

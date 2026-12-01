@@ -108,7 +108,7 @@ _CODE_SYNTAX_RE = re.compile(
     r"^class\s+[A-Z]\w*[\s:(]|"
     r"^(?:import|from)\s+[\w.]+\s+(?:import|as)\b|"
     r"^(?:const|let|var)\s+\w+\s*=|"
-    r"\A\s*\{[^}]*\"[^\"\n]{1,128}\"\s*:[\s\S]{0,4096}\}\s*\Z)",
+    r"\A\s*\{[^}\"]*\"[^\"\n]{1,128}\"\s*:[\s\S]{0,4096}\}\s*\Z)",
     re.MULTILINE,
 )
 _SQL_CLAUSE_RE = re.compile(
@@ -705,7 +705,14 @@ def _detect_url_or_media(
 
     is_http = bool(_HTTP_URL_RE.match(text))
     is_url_like = is_http or text.startswith("/")
-    ext = _url_extension(text) if ("." in text) else ""
+    # Prose that ends in a file name ("see the attached report.pdf") is not a
+    # media URL, so a bare extension only counts on text without whitespace.
+    has_whitespace = any(ch.isspace() for ch in text)
+    ext = (
+        _url_extension(text)
+        if "." in text and (is_url_like or not has_whitespace)
+        else ""
+    )
 
     for sem_type, extensions, key_hints in _MEDIA_RULES:
         matched_hint = _match_key_hint(tokens, key_hints)

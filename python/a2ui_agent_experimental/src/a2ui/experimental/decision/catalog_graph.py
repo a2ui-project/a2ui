@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
+from typing import Any
 
 from a2ui.core import CatalogApi
 from a2ui.utils import (
@@ -110,10 +111,10 @@ class CatalogDecisionGraph:
             CatalogSchemaInspector.for_catalogs(catalogs)
         )
         self._catalogs: tuple[CatalogApi, ...] = tuple(catalogs)
-        raw_ver = next(iter(self._inspectors.values())).protocol_version
-        self.protocol_version: str = (
-            raw_ver if raw_ver.startswith("v") else f"v{raw_ver}"
-        )
+        raw_ver: Any = next(iter(self._inspectors.values())).protocol_version
+        # Older inspectors report a `ProtocolVersion` enum, newer ones a str.
+        ver = raw_ver.value if hasattr(raw_ver, "value") else str(raw_ver)
+        self.protocol_version: str = ver if ver.startswith("v") else f"v{ver}"
         self.surface_catalog_id: str | None = resolve_default_catalog_id(self._catalogs)
 
         self._components: dict[str, ComponentNodeSpec] = {}

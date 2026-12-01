@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import functools
+import inspect
 import os
 from typing import Any, TypeVar, cast
 import warnings
@@ -61,7 +62,8 @@ def experimental(obj: T) -> T:
 
     Returns:
         The class with a warning added to `__init__`, or a wrapper callable
-        that emits a `FutureWarning` before each invocation.
+        that emits a `FutureWarning` before each invocation. A coroutine
+        function gets a coroutine function wrapper.
 
     Raises:
         TypeError: If `obj` is neither a class nor a callable.
@@ -82,6 +84,17 @@ def experimental(obj: T) -> T:
 
     if callable(obj):
         func = cast(Callable[..., Any], obj)
+
+        if inspect.iscoroutinefunction(func):
+            # A coroutine function keeps an `async def` wrapper, so
+            # `inspect.iscoroutinefunction` and `create_autospec` still see
+            # it as one.
+            @functools.wraps(func)
+            async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
+                _warn(name)
+                return await func(*args, **kwargs)
+
+            return cast(T, async_wrapper)
 
         @functools.wraps(func)
         def wrapper(*args: Any, **kwargs: Any) -> Any:

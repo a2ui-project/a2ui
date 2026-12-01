@@ -53,6 +53,7 @@ from a2ui.experimental.decision import (
     inspect_payload_pointers,
     inspect_pointers,
     invoke_decision_model,
+    is_secret_pointer,
     redact_payload,
 )
 from a2ui.inference_formats.express import ExpressFormat
@@ -467,12 +468,13 @@ def _lower_and_commit(
         messages, catalogs=catalogs, renderer_state=renderer_state
     )
     lowered = expander.transform_to_transport(messages, surface_catalogs=seeded)
-    return commit_or_validate_messages(
+    commit_or_validate_messages(
         lowered,
         catalogs=catalogs,
         renderer_state=renderer_state,
         surface_catalog_ids=seeded,
     )
+    return list(lowered)
 
 
 def test_macro_dedup_and_transport_multiturn_and_qualified_shadowing() -> None:
@@ -982,3 +984,226 @@ def test_round2_secret_redaction_and_semantic_types() -> None:
     )
     assert classify_scalar(15, "cookTimeMin")[0] is SemanticType.DURATION
     assert classify_scalar(100, "priceMin")[0] is SemanticType.CURRENCY
+
+
+def _email_secret(ptr: PointerSummary) -> bool:
+    return ptr.semantic_type == SemanticType.EMAIL
+
+
+class _HandleIsEmailClassifier:
+    """Classifies every `handle` scalar as an email, deferring the rest."""
+
+    def classify_scalar(
+        self,
+        value: Any,
+        key: str = "",
+        *,
+        siblings: Mapping[str, Any] | None = None,
+    ) -> tuple[str, Mapping[str, Any]]:
+        if key == "handle":
+            return SemanticType.EMAIL, {}
+        return classify_scalar(value, key, siblings=siblings)
+
+    def classify_array_field(
+        self,
+        values: Sequence[Any],
+        key: str = "",
+        *,
+        siblings_per_item: Sequence[Mapping[str, Any]] | None = None,
+    ) -> str:
+        return SemanticType.STRING
+
+
+def test_redact_payload_applies_semantic_secret_filters_like_inspect_pointers() -> None:
+    data = {"contact": "bob@example.com", "name": "Bob", "": "blank"}
+
+    offered = {p.path for p in inspect_pointers(data, is_secret=_email_secret)}
+    redacted = redact_payload(data, is_secret=_email_secret)
+
+    assert "/contact" not in offered
+    assert redacted == {"name": "Bob"}
+
+    custom = _HandleIsEmailClassifier()
+    handle_data = {"handle": "bobby", "name": "Bob"}
+    assert "/handle" not in {
+        p.path
+        for p in inspect_pointers(
+            handle_data, is_secret=_email_secret, classifier=custom
+        )
+    }
+    assert redact_payload(handle_data, is_secret=_email_secret, classifier=custom) == {
+        "name": "Bob"
+    }
+    assert redact_payload(handle_data, is_secret=_email_secret) == handle_data
+
+
+def test_mutable_array_path_does_not_expose_secret_columns() -> None:
+    data = {
+        "users": [
+            {"name": "Alice", "apiKey": "sk-1"},
+            {"name": "Bob", "apiKey": "sk-2"},
+        ]
+    }
+
+    whole_array = {p.path: p for p in inspect_pointers(data, mutable_paths={"/users"})}
+    assert whole_array["/users"].element_keys == ("name",)
+    assert redact_payload(data, mutable_paths={"/users"}) == {
+        "users": [{"name": "Alice"}, {"name": "Bob"}]
+    }
+
+    for column in ("/users/apiKey", "/users/0/apiKey"):
+        offered = {p.path: p for p in inspect_pointers(data, mutable_paths={column})}
+        assert "apiKey" in offered["/users"].element_keys
+        assert redact_payload(data, mutable_paths={column}) == data
+
+
+def test_allowlisted_ancestor_key_does_not_clear_nested_secrets() -> None:
+    data = {"credentials": {"username": "u", "password": "p"}, "apiKey": "pub"}
+    secret_filter = DefaultSecretFilter(allowlist=("credentials", "apiKey"))
+
+    offered = {p.path for p in inspect_pointers(data, is_secret=secret_filter)}
+
+    assert "/credentials/username" in offered
+    assert "/credentials/password" not in offered
+    assert "/apiKey" in offered
+    assert redact_payload(data, is_secret=secret_filter) == {
+        "credentials": {"username": "u"},
+        "apiKey": "pub",
+    }
+
+
+def _group_sections(pointers: Sequence[PointerSummary]) -> list[PointerSummary]:
+    return [p for p in pointers if "groupParent" in p.hints]
+
+
+def test_group_labels_skip_excluded_forbidden_and_semantic_secret_keys() -> None:
+    data = {
+        "groups": [
+            {"title": "Visible", "description": "Shown", "items": [{"x": 1}]},
+        ]
+    }
+
+    (baseline,) = _group_sections(inspect_pointers(data))
+    assert baseline.hints["groupLabel"] == "Visible"
+    assert baseline.hints["groupSubtitle"] == "Shown"
+
+    for title_path in ("/groups/title", "/groups/0/title"):
+        (section,) = _group_sections(inspect_pointers(data, exclude={title_path}))
+        assert section.label != "Visible"
+        assert section.hints.get("groupLabel") != "Visible"
+        (only_title,) = _group_sections(
+            inspect_pointers(
+                {"groups": [{"title": "Visible", "items": [{"x": 1}]}]},
+                exclude={title_path},
+            )
+        )
+        assert only_title.label != "Visible"
+        assert "groupLabel" not in only_title.hints
+    for sub_path in ("/groups/description", "/groups/0/description"):
+        (section,) = _group_sections(inspect_pointers(data, exclude={sub_path}))
+        assert section.hints["groupLabel"] == "Visible"
+        assert "groupSubtitle" not in section.hints
+
+    (section,) = _group_sections(
+        inspect_pointers(
+            {"groups": [{"__proto__": "Bad", "items": [{"x": 1}]}]},
+        )
+    )
+    assert section.label != "Bad"
+    assert "groupLabel" not in section.hints
+
+    (section,) = _group_sections(
+        inspect_pointers(
+            {
+                "groups": [{
+                    "owner": "bob@example.com",
+                    "description": "alice@example.com",
+                    "items": [{"x": 1}],
+                }]
+            },
+            is_secret=_email_secret,
+        )
+    )
+    assert section.label != "bob@example.com"
+    assert "groupLabel" not in section.hints
+    assert "groupSubtitle" not in section.hints
+
+
+def test_group_detection_ignores_forbidden_inner_keys() -> None:
+    pointers = inspect_pointers(
+        {"rows": [{"name": "A", "__proto__": [{"x": 1}]}]},
+    )
+
+    assert not _group_sections(pointers)
+    assert all("__proto__" not in p.path for p in pointers)
+    rows = next(p for p in pointers if p.path == "/rows")
+    assert "hasGroupedSections" not in rows.hints
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "passwordConfirm",
+        "password_confirmation",
+        "passwordHash",
+        "password_digest",
+        "cvv",
+        "cardCvc",
+    ],
+)
+def test_secret_key_names_cover_password_variants_and_card_codes(key: str) -> None:
+    probe = PointerSummary(path=f"/{key}", value_type="string", cardinality=1)
+
+    assert is_secret_pointer(probe)
+
+
+def test_root_slash_mutable_path_marks_every_pointer_mutable() -> None:
+    pointers = inspect_payload_pointers({"a": 1, "b": {"c": 2}}, mutable_paths={"/"})
+
+    assert pointers
+    assert all(p.mutable_hint for p in pointers)
+
+
+def test_truncated_json_text_is_classified_quickly() -> None:
+    truncated = "{" + '"k": 1, ' * 20_000
+
+    start = time.perf_counter()
+    sem, _ = classify_scalar(truncated)
+    elapsed = time.perf_counter() - start
+
+    assert sem is not SemanticType.CODE
+    assert elapsed < 1.0
+    assert classify_scalar('{"k": 1, "j": "two"}')[0] is SemanticType.CODE
+
+
+def test_prose_ending_in_a_file_name_is_not_a_media_url() -> None:
+    assert classify_scalar("see the attached report.pdf")[0] is SemanticType.STRING
+    assert classify_scalar("report.pdf")[0] is SemanticType.DOCUMENT_URL
+    assert classify_scalar("/files/my report.pdf")[0] is SemanticType.DOCUMENT_URL
+    assert (
+        classify_scalar("https://example.com/report.pdf")[0]
+        is SemanticType.DOCUMENT_URL
+    )
+
+
+def test_normalized_entropy_ignores_non_finite_and_underflowing_values() -> None:
+    # The infinite entry is dropped; the two finite halves give ln 2 / ln 3.
+    assert DecisionDistribution(
+        probabilities={"a": float("inf"), "b": 0.5, "c": 0.5}
+    ).normalized_entropy() == pytest.approx(0.6309297535714574)
+    assert (
+        DecisionDistribution(
+            probabilities={"a": float("inf"), "b": 1.0}
+        ).normalized_entropy()
+        == 0.0
+    )
+    assert (
+        DecisionDistribution(
+            probabilities={"a": float("nan"), "b": 1.0}
+        ).normalized_entropy()
+        == 0.0
+    )
+    assert (
+        DecisionDistribution(probabilities={"a": 4.0, "b": 5e-324}).normalized_entropy()
+        == 0.0
+    )

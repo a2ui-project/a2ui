@@ -86,9 +86,10 @@ def _require_valid_weight(value: Any, *, label: str) -> float:
 @experimental
 @dataclass(frozen=True)
 class Calibration:
-    """Per-model temperature scaling applied to every answer distribution.
+    """Per-model temperature scaling for answer distributions.
 
-    Each probability is raised to the power ``1 / temperature`` and the
+    Callers apply it with `apply` to the answer distributions a model
+    returns; `invoke_decision_model` and `ask` do not apply it. Each probability is raised to the power ``1 / temperature`` and the
     distribution is renormalized, which divides the log-probabilities by
     the temperature. A temperature of 1.0 leaves distributions unchanged.
     """

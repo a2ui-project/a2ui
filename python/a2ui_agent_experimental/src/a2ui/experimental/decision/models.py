@@ -356,12 +356,15 @@ class DecisionDistribution:
         k = len(self.probabilities)
         if k <= 1:
             return 0.0
-        positive = [p for p in self.probabilities.values() if p > 0.0]
+        positive = [
+            p for p in self.probabilities.values() if math.isfinite(p) and p > 0.0
+        ]
         total = sum(positive)
-        if total <= 0.0:
+        if not math.isfinite(total) or total <= 0.0:
             return 0.0
-        probs = [p / total for p in positive]
-        entropy = -sum(p * math.log(p) for p in probs)
+        # A subnormal probability can underflow to 0.0 after division, and
+        # log(0.0) raises, so those terms are skipped (their limit is 0).
+        entropy = -sum(q * math.log(q) for p in positive if (q := p / total) > 0.0)
         if entropy <= 0.0:
             return 0.0
         return min(1.0, entropy / math.log(k))

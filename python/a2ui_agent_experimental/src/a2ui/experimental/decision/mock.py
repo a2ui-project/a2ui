@@ -117,6 +117,33 @@ def _question_context(
     return context
 
 
+_BOOLEAN_COMPLEMENT = {"yes": "no", "no": "yes"}
+
+
+def _mapping_probabilities(
+    question: DecisionQuestion, raw_probs: Mapping[str, Any]
+) -> dict[str, float]:
+    """Converts a scripted probability mapping into candidate probabilities.
+
+    A boolean mapping with a single ``"yes"`` or ``"no"`` key gives that
+    label's probability, and the other label gets the remainder. Without this,
+    ``{"yes": 0.3}`` would renormalize to a certain yes and ``{"yes": 0.0}``
+    to no answer at all.
+    """
+    if question.kind is QuestionKind.BOOLEAN and len(raw_probs) == 1:
+        ((label, value),) = raw_probs.items()
+        other = _BOOLEAN_COMPLEMENT.get(str(label))
+        if (
+            other is not None
+            and not isinstance(value, bool)
+            and isinstance(value, (int, float))
+            and math.isfinite(value)
+        ):
+            p_label = min(max(float(value), 0.0), 1.0)
+            return {str(label): p_label, other: 1.0 - p_label}
+    return _normalize_probabilities(raw_probs, question.candidates())
+
+
 def _choice_option_probabilities(
     chosen: str, probability: float, candidates: tuple[str, ...]
 ) -> dict[str, float]:
@@ -235,7 +262,7 @@ class MockDecisionModel:
         """Converts a non-`DecisionAnswer` scripted spec into probabilities."""
         candidates = question.candidates()
         if isinstance(spec, Mapping):
-            return _normalize_probabilities(spec, candidates)
+            return _mapping_probabilities(question, spec)
         if isinstance(spec, tuple):
             if len(spec) != 2:
                 raise ValueError(
@@ -282,7 +309,7 @@ class MockDecisionModel:
             return _answer_from_distribution(question, self._scorer(question))
         scripted_entry = self._lookup_scripted_entry(question)
         if scripted_entry is not None:
-            probs = _normalize_probabilities(scripted_entry, question.candidates())
+            probs = _mapping_probabilities(question, scripted_entry)
             return _answer_from_distribution(question, self._distribution(probs))
         return self._heuristic_answer(question, shared_context)
 
