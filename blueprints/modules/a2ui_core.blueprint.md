@@ -823,10 +823,15 @@ rendererProcessor.processMessages(incomingMessagesFromAgent);
 const agentProcessor = new MessageProcessor({
   catalogs: [negotiatedCatalog], // Single negotiated catalog enforces catalog compliance
   actionHandler: undefined, // Agent does not render DOM elements or handle clicks
-  // STRICT_VALIDATION fits surfaces delivered whole in one message that never
-  // replace a parent's children. Otherwise use the two-phase streaming pattern
-  // under Graph Validation.
-  validationConfig: STRICT_VALIDATION,
+  // Phase-1 streaming config: rejects unknown elements, schema/composition errors,
+  // and cycles per message; run the phase-2 completeness-boundary check under
+  // Graph Validation once a payload or streamed response completes.
+  validationConfig: {
+    allowDanglingReferences: true,
+    allowMissingRoot: true,
+    allowOrphanComponents: true,
+    allowUnknownElements: false,
+  },
 });
 // Same entry point as the renderer: the processor is kept for the session, so
 // each payload is checked against the state the previous ones built.
@@ -1135,7 +1140,6 @@ export class RpcHandler {
 3. **Renderer Fallback Routing (v1.0+)**:
 
    A renderer sends a function call it cannot run locally to the agent, as "Function Location Resolution & Fallback Routing" under `callAgentFunction` in the [v1.0 protocol](../../specification/v1_0/docs/a2ui_protocol.md) requires. This is required behavior for every renderer core, not an optional feature. The agent's side is the optional [`agent_functions`](../features/agent_functions.blueprint.md) feature.
-
    - **When a call routes**: All of the following hold. The surface is v1.0 or later. The function is not a reserved `@` system function. The call's catalog resolves (its `catalogId`, else the surface default; see [Catalog Scope](#catalog-scope)); a call whose catalog doesn't resolve is a `CATALOG_ERROR` and is never sent. The resolved catalog has no executable implementation of the function: it either doesn't declare it, or declares it schema-only. The surface has an agent function caller. Otherwise nothing changes: an implemented function runs locally, and a missing one is the usual local `EXPRESSION_ERROR`.
    - **The surface's agent function caller**: `SurfaceModel` holds an optional caller that sends a call to the agent and resolves with its result. `MessageProcessor` installs it on each v1.0 surface only when it has an outbound listener, and dispatches through `RpcHandler.callAgentFunction` with the processor's timeout. Without a listener there is no way to reach the agent, so calls keep failing locally rather than with `NO_LISTENER`.
    - **Resolved `catalogId`**: Every outbound `callFunction` names the catalog the call resolved to, also when the payload left `catalogId` out and relied on the surface default, so the agent never tracks surface defaults. `args` carries resolved values.
