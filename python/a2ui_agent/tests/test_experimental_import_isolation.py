@@ -106,8 +106,6 @@ def test_experimental_tracks_have_no_sibling_or_deep_decision_imports() -> None:
     }
     violations: list[str] = []
     for own_pkg, track_dir in tracks:
-        if own_pkg == "a2ui.inference_formats.experimental.decision":
-            continue
         for py_file in sorted(track_dir.rglob("*.py")):
             for mod in _collect_imported_modules(py_file):
                 for other_pkg in sibling_prefixes:
@@ -118,6 +116,8 @@ def test_experimental_tracks_have_no_sibling_or_deep_decision_imports() -> None:
                             f"{py_file.relative_to(_SRC_ROOT)}: cross-track import"
                             f" {mod}"
                         )
+            if own_pkg == _DECISION_BARREL_MODULE:
+                continue
             for mod in _collect_direct_module_imports(py_file):
                 if mod.startswith(_DECISION_BARREL_PREFIX):
                     violations.append(

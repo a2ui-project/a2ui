@@ -339,11 +339,14 @@ class DecisionDistribution:
     top_logit_margin: float | None = None
 
     def __post_init__(self) -> None:
-        object.__setattr__(
-            self,
-            "probabilities",
-            {str(k): float(v) for k, v in self.probabilities.items()},
-        )
+        parsed: dict[str, float] = {}
+        for k, v in self.probabilities.items():
+            if isinstance(v, bool):
+                raise A2uiValidationError(
+                    f"Probability for {k!r} must be a number, not bool ({v!r})."
+                )
+            parsed[str(k)] = float(v)
+        object.__setattr__(self, "probabilities", parsed)
 
     def top_choice(self) -> tuple[str, float]:
         """Returns the highest-probability candidate and its score, or ('', 0.0)."""
@@ -356,12 +359,16 @@ class DecisionDistribution:
         k = len(self.probabilities)
         if k <= 1:
             return 0.0
-        positive = [p for p in self.probabilities.values() if p > 0.0]
-        total = sum(positive)
-        if total <= 0.0:
+        if any(not math.isfinite(p) or p < 0.0 for p in self.probabilities.values()):
             return 0.0
-        probs = [p / total for p in positive]
-        entropy = -sum(p * math.log(p) for p in probs)
+        positive = [p for p in self.probabilities.values() if p > 0.0]
+        if not positive:
+            return 0.0
+        max_p = max(positive)
+        scaled = [p / max_p for p in positive]
+        total = sum(scaled)
+        probs = [val / total for val in scaled]
+        entropy = -sum(p * math.log(p) for p in probs if p > 0.0)
         if entropy <= 0.0:
             return 0.0
         return min(1.0, entropy / math.log(k))
@@ -440,7 +447,9 @@ class DecisionQuestion:
         options: `CHOICE`: option ids; `BOOLEAN`: empty; `SCORE`: level
             labels in order.
         option_texts: Optional descriptions parallel to `options`.
-        context: Extra context a decision model may show the model.
+        context: Extra context a decision model may show the model. For
+            `QuestionKind.BOOLEAN`, `yes_no()` may populate `"yes"` and `"no"`
+            keys with candidate descriptions.
         allow_none: `CHOICE` only; adds an implicit ``"none"`` option.
     """
 
@@ -551,7 +560,9 @@ class DecisionAnswer:
             else None
         )
         raw_probs = self.distribution.probabilities
-        if not raw_probs or any(not math.isfinite(p) for p in raw_probs.values()):
+        if not raw_probs or any(
+            not math.isfinite(p) or p < 0.0 for p in raw_probs.values()
+        ):
             return None
         top_label, top_prob = self.top()
         if (

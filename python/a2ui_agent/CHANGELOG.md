@@ -48,14 +48,23 @@
   `allowedChildren` metadata on generated macro component schemas
   ([#4320](https://github.com/a2ui-project/a2ui/pull/4320)).
 - Add the experimental decision-model kernel in
-  `a2ui.inference_formats.experimental.decision`: `DecisionModel`,
-  `DecisionModelError`, `MockDecisionModel`, `ConversationTurn`,
-  `DecisionBatch`, `Calibration`, `answer_from_distribution`,
-  `invoke_decision_model`, `ask`, `yes_no`, `choice`, `score`, `QuestionSpec`,
-  `DecisionAnswers`, `DecisionAnswer.pick`, `CatalogDecisionGraph`,
-  `inspect_pointers`, `PointerTypeClassifier`, `BasicEnglishTypeClassifier`,
-  `DefaultSecretFilter`, `ExpressSurfaceSpec`, and `lower_for_transport`
-  ([#4320](https://github.com/a2ui-project/a2ui/pull/4320)).
+  `a2ui.inference_formats.experimental.decision`:
+  - Decision models: `DecisionModel`, `DecisionBatch`, `DecisionQuestion`,
+    `QuestionKind`, `DecisionAnswer` (with `pick`), `DecisionDistribution`,
+    `ConversationTurn`, `InputPart`, `TextInputPart`, `MediaInputPart`,
+    `MediaModality`, `MediaResolution`, `DecisionModelError`,
+    `invoke_decision_model`, `answer_from_distribution`, `Calibration`,
+    `MockDecisionModel`, and `ScriptedAnswerSpec`.
+  - Question helpers: `ask`, `yes_no`, `choice`, `score`, `QuestionSpec`, and
+    `DecisionAnswers`.
+  - Payload inspection: `inspect_pointers`, `coerce_decision_payload`,
+    `PointerSummary`, `PointerValueType`, `SemanticType`,
+    `PointerTypeClassifier`, `BasicEnglishTypeClassifier`, `classify_scalar`,
+    `humanize_key`, `DefaultSecretFilter`, and `is_secret_pointer`.
+  - Catalogs and transport: `CatalogDecisionGraph`, `ComponentNodeSpec`,
+    `ComponentSlot`, `ComponentKey`, `SlotKind`, `ActionSpec`,
+    `ExpressSurfaceSpec`, `build_inference_catalogs`, and `lower_for_transport`
+    ([#4320](https://github.com/a2ui-project/a2ui/pull/4320)).
 - Add `DecisionCascadeRouter`, `CascadeConfig`, `CascadeTier`, `RouteDecision`,
   `SurfaceTemplateSpec`, and `CascadeBatchFormatter` in
   `a2ui.inference_formats.experimental.decision_cascade` for single-batch UI

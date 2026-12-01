@@ -248,16 +248,25 @@ async def ask(
         both ``answers["name"]`` and ``answers.name`` access.
 
     Raises:
-        TypeError: If `context_or_state` is not `None`, `str`, or `Mapping`.
+        TypeError: If `context_or_state` is not `None`, `str`, or `Mapping`, or
+            if `conversation` or `input_parts` is a bare string.
+        ValueError: If `timeout_seconds` is non-positive, boolean, or
+            non-finite.
         A2uiValidationError: If `instructions` is not a string, `shared_context`
-            is supplied twice, no questions are provided, any value is not a
-            `QuestionSpec`, or any question name is reserved on `DecisionAnswers`.
+            is not a `Mapping` or is supplied twice, no questions are provided,
+            any value is not a `QuestionSpec`, or any question name is reserved
+            on `DecisionAnswers`.
         DecisionModelError: If `model` fails, times out, or returns invalid answers.
     """
     if instructions is not None and not isinstance(instructions, str):
         raise A2uiValidationError(
             "ask() instructions must be a string or None, got"
             f" {type(instructions).__name__}."
+        )
+    if shared_context is not None and not isinstance(shared_context, Mapping):
+        raise A2uiValidationError(
+            "ask() shared_context must be a Mapping or None, got"
+            f" {type(shared_context).__name__}."
         )
     if context_or_state is None:
         state: str | None = None
