@@ -1,5 +1,9 @@
 # [a2ui_core](https://pub.dev/packages/a2ui_core) Changelog
 
+## Unreleased
+
+- (v1_0) `MessageProcessor` drops `theme` from a raw `createSurface` when its validation config allows unknown elements (`ValidationConfig.relaxed`, or no config), as the v1.0 evolution guide says relaxed renderers do, instead of rejecting the message. A strict config still rejects it, and other unknown `createSurface` fields are still rejected in every mode. `VersionAdapter.toOperations` takes `allowUnknownElements` (`false` by default), and adapters can override the new `VersionAdapter.preparePayloadForValidation` to normalize an envelope before it is parsed ([#4261](https://github.com/a2ui-project/a2ui/pull/4261)).
+
 ## 0.10.0
 
 - **Breaking:** (v1_0) `RpcHandler` evaluates nested `@call` objects and `${...}` template expressions inside `callRendererFunction.callFunction.args` under the agent's caller boundary instead of the renderer's, rejecting `rendererOnly` functions and unactivated `requiresUserActivation` functions with `RpcErrorCode.invalidFunctionCall` while permitting `agentOnly` and `rendererOrAgent` functions, and checking nested `@call` objects before any sibling argument runs. `MessageProcessor.forAgent` applies the same agent-boundary validation to nested `@call` objects (`A2uiValidationError`). Set `allowedCallers` to `rendererOrAgent` or `agentOnly` on functions nested inside `callRendererFunction` arguments ([#3774](https://github.com/a2ui-project/a2ui/issues/3774), [#4336](https://github.com/a2ui-project/a2ui/pull/4336)).
@@ -9,7 +13,6 @@
 
 ## 0.9.0
 
-- (v1_0) `MessageProcessor` drops `theme` from a raw `createSurface` when its validation config allows unknown elements (`ValidationConfig.relaxed`, or no config), as the v1.0 evolution guide says relaxed renderers do, instead of rejecting the message. A strict config still rejects it, and other unknown `createSurface` fields are still rejected in every mode. `VersionAdapter.toOperations` takes `allowUnknownElements` (`false` by default), and adapters can override the new `VersionAdapter.preparePayloadForValidation` to normalize an envelope before it is parsed ([#4261](https://github.com/a2ui-project/a2ui/pull/4261)).
 - **Breaking:** Raises the minimum Dart SDK bound from `sdk: ">=3.5.0 <4.0.0"` to `sdk: ">=3.13.0 <4.0.0"`. Upgrade to Dart 3.13.0+ before updating to this release ([#4305](https://github.com/a2ui-project/a2ui/pull/4305)).
 - Regenerate the v0.9 basic catalog bindings and update documentation paths after moving the pre-1.0 catalogs to `catalogs/` ([#4150](https://github.com/a2ui-project/a2ui/pull/4150)).
 - Added `MessageProcessor.addCatalog`, which adds a catalog to a processor
