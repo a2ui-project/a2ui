@@ -16,12 +16,18 @@
 
 from __future__ import annotations
 
-from a2ui.inference_formats.experimental.decision import ExpressSurfaceSpec
-
-from .binder import BindResult, ToolPointerBinder
+from ._express import ExpressSurfaceTemplate
+from ._prompt import BindingState, StateFormatter, format_binding_state
+from ._targets import SurfaceTemplate
+from .binder import BindResult, PointerInspector, ToolPointerBinder
 
 __all__ = [
     "BindResult",
-    "ExpressSurfaceSpec",
+    "BindingState",
+    "ExpressSurfaceTemplate",
+    "PointerInspector",
+    "StateFormatter",
+    "SurfaceTemplate",
     "ToolPointerBinder",
+    "format_binding_state",
 ]
