@@ -2171,8 +2171,13 @@ export function convertFunctionArgsJsonSchemaToZod(
           isPlainObject(args) && groups.some(group => group.every(key => args[key] !== undefined)),
         {message: `At least one of ${label} must be provided.`},
       );
-    } else if (Array.isArray(s.oneOf) || Array.isArray(s.anyOf)) {
-      const branches = (s.oneOf || s.anyOf) as unknown[];
+    }
+
+    const unionKeywords: Array<'oneOf' | 'anyOf'> = [];
+    if (Array.isArray(s.oneOf)) unionKeywords.push('oneOf');
+    if (Array.isArray(s.anyOf) && !groups) unionKeywords.push('anyOf');
+    for (const kw of unionKeywords) {
+      const branches = s[kw] as unknown[];
       const hasObjectBranch = branches.some(
         b => isPlainObject(b) && (b.type === undefined || b.type === 'object'),
       );
@@ -2180,6 +2185,8 @@ export function convertFunctionArgsJsonSchemaToZod(
         const unionZod = convertUnionToZod(
           {
             ...s,
+            oneOf: kw === 'oneOf' ? s.oneOf : undefined,
+            anyOf: kw === 'anyOf' ? s.anyOf : undefined,
             not: undefined,
             if: undefined,
             then: undefined,

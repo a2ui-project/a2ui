@@ -2782,15 +2782,29 @@ describe('Catalog.fromJson & schema_loader', () => {
         additionalProperties: true,
       });
 
-      // Missing top-level required key 'id' (not listed in properties) must fail
       assert.strictEqual(schema.safeParse({known: 'hi'}).success, false);
-      // Missing fast-path allOf required key 'undeclaredReq' (not listed in properties) must fail
       assert.strictEqual(schema.safeParse({id: '1', nestedAllOf: {a: 'ok'}}).success, false);
-      // Satisfying both required keys passes
       assert.strictEqual(
         schema.safeParse({id: '1', nestedAllOf: {a: 'ok', undeclaredReq: 123}}).success,
         true,
       );
+    });
+
+    it('evaluates oneOf independently when combined with a required-disjunction anyOf in function arguments (Feedback #13)', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          a: {type: 'string'},
+          b: {type: 'string'},
+          mode: {type: 'string'},
+        },
+        anyOf: [{required: ['a']}, {required: ['b']}],
+        oneOf: [{properties: {mode: {const: 'fast'}}}, {properties: {mode: {const: 'safe'}}}],
+      });
+
+      assert.strictEqual(schema.safeParse({a: 'x', mode: 'fast'}).success, true);
+      assert.strictEqual(schema.safeParse({a: 'x', mode: 'invalid'}).success, false);
+      assert.strictEqual(schema.safeParse({mode: 'fast'}).success, false);
     });
   });
 });
