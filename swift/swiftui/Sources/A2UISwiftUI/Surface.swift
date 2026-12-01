@@ -46,7 +46,7 @@ public struct Surface: View {
   ) {
     self.viewModel = viewModel
     self.localCatalogRegistry = CatalogRegistry(catalogs: catalogs)
-    self.defaultCatalogID = defaultCatalogID ?? catalogs.first?.id
+    self.defaultCatalogID = defaultCatalogID ?? viewModel.defaultCatalogID ?? catalogs.first?.id
     self.surfaceID = viewModel.surfaceID
   }
 
@@ -57,7 +57,8 @@ public struct Surface: View {
   ) {
     self.viewModel = viewModel
     self.localCatalogRegistry = CatalogRegistry(catalogs: catalogs)
-    self.defaultCatalogID = defaultCatalogID ?? catalogs.keys.sorted().first
+    self.defaultCatalogID =
+      defaultCatalogID ?? viewModel.defaultCatalogID ?? catalogs.keys.sorted().first
     self.surfaceID = viewModel.surfaceID
   }
 
@@ -71,12 +72,11 @@ public struct Surface: View {
   public var body: some View {
     if let rootNode = viewModel.rootNode {
       let activeCatalogs = providedCatalogs.merging(localCatalogRegistry)
-      let effectiveDefaultCatalogID = defaultCatalogID ?? viewModel.defaultCatalogID
       ComponentNodeView(node: rootNode)
         .environment(\.a2uiTheme, viewModel.theme)
         .environment(\.a2uiSurfaceMetadata, viewModel.metadata)
         .environment(\.a2uiActiveCatalogRegistry, activeCatalogs)
-        .environment(\.a2uiDefaultCatalogID, effectiveDefaultCatalogID)
+        .environment(\.a2uiDefaultCatalogID, defaultCatalogID)
     } else {
       // Nothing to show until the root component arrives.
       EmptyView()

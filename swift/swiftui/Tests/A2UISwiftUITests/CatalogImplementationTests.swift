@@ -471,6 +471,107 @@ struct SwiftUICatalogRenderingTests {
 
     #expect(recorder.snapshots == [["base", "env-a"], ["base", "env-a", "env-b"]])
   }
+
+  @Test func surfaceCatalogsInitPrefersViewModelDefaultBeforeLocalCatalogFallback() throws {
+    let badgeSchema = try Schema(instance: #"{"type": "object"}"#)
+    let hostSchema = try Schema(
+      instance: """
+        {
+          "type": "object",
+          "$defs": { "ComponentId": { "type": "string" } },
+          "properties": {
+            "vmUnqualified": { "$ref": "#/$defs/ComponentId" },
+            "localChild": { "$ref": "#/$defs/ComponentId" }
+          }
+        }
+        """
+    )
+
+    var renderedSources: [String] = []
+    var observedDefaultCatalogID: String?
+
+    let envBadge = ComponentImplementation(name: "badge", schema: badgeSchema) { node in
+      renderedSources.append("env:\(node.id)")
+      return Text("env:\(node.id)")
+    }
+    let localBadge = ComponentImplementation(name: "badge", schema: badgeSchema) { node in
+      renderedSources.append("local:\(node.id)")
+      return Text("local:\(node.id)")
+    }
+    let hostContainer = ComponentImplementation(name: "host", schema: hostSchema) { node in
+      VStack {
+        CatalogEnvironmentProbeView { _, defaultCatalogID in
+          observedDefaultCatalogID = defaultCatalogID
+        }
+        ComponentNodeView(
+          node: Node(id: "nilCatalogBadge", type: "badge", catalogID: nil, properties: [:])
+        )
+        if let vmUnqualified = node.child(for: "vmUnqualified") {
+          ComponentNodeView(node: vmUnqualified)
+        }
+        if let localChild = node.child(for: "localChild") {
+          ComponentNodeView(node: localChild)
+        }
+      }
+    }
+
+    let defaultEnvCatalog = Catalog(
+      id: "env-default",
+      components: [hostContainer, envBadge]
+    )
+    let localCatalog = Catalog(id: "aaa-local", components: [localBadge])
+
+    let vm = SurfaceViewModel(
+      surfaceID: "vm-default-precedence",
+      catalogs: [localCatalog, defaultEnvCatalog],
+      defaultCatalogID: defaultEnvCatalog.id
+    )
+    vm.componentsModel.applyBatch(adding: [
+      ComponentModel(
+        id: "root",
+        type: "host",
+        properties: [
+          "vmUnqualified": .string("vmBadge"),
+          "localChild": .string("localBadge"),
+        ]
+      ),
+      ComponentModel(id: "vmBadge", type: "badge", properties: [:]),
+      ComponentModel(id: "localBadge", type: "badge", catalogID: localCatalog.id, properties: [:]),
+    ])
+    let rootNode = try #require(vm.rootNode)
+    #expect(rootNode.child(for: "vmUnqualified") != nil)
+    #expect(rootNode.child(for: "localChild") != nil)
+
+    let surface = Surface(viewModel: vm, catalogs: [localCatalog])
+    #expect(surface.defaultCatalogID == defaultEnvCatalog.id)
+    #expect(
+      Surface(viewModel: vm, catalogs: [localCatalog.id: localCatalog]).defaultCatalogID
+        == defaultEnvCatalog.id
+    )
+    #expect(Surface(viewModel: vm, catalogs: []).defaultCatalogID == vm.defaultCatalogID)
+    #expect(Surface(viewModel: vm, catalog: localCatalog).defaultCatalogID == localCatalog.id)
+
+    let nilDefaultVM = SurfaceViewModel(
+      surfaceID: "nil-default",
+      catalogs: [:],
+      defaultCatalogID: nil
+    )
+    #expect(nilDefaultVM.defaultCatalogID == nil)
+    #expect(
+      Surface(viewModel: nilDefaultVM, catalogs: [localCatalog]).defaultCatalogID
+        == localCatalog.id
+    )
+    #expect(
+      Surface(viewModel: nilDefaultVM, catalogs: [localCatalog.id: localCatalog]).defaultCatalogID
+        == localCatalog.id
+    )
+
+    let host = HostSession(surface.a2uiCatalog(defaultEnvCatalog))
+    defer { host.tearDown() }
+
+    #expect(observedDefaultCatalogID == defaultEnvCatalog.id)
+    #expect(renderedSources == ["env:nilCatalogBadge", "env:vmBadge", "local:localBadge"])
+  }
 }
 
 @MainActor

@@ -30,7 +30,9 @@
 - Add `View.a2uiCatalog(_:)` and `View.a2uiCatalogs(_:)` modifiers in `A2UISwiftUI` so ancestor
   views can provide shared component catalogs to descendant `Surface` views through the SwiftUI
   environment while keeping initializer catalogs highest-precedence and `EnvironmentValues`
-  read-only. [#4195](https://github.com/a2ui-project/a2ui/issues/4195),
+  read-only, and resolve `Surface.init(viewModel:catalogs:defaultCatalogID:)` via
+  `viewModel.defaultCatalogID` before falling back to local catalog IDs.
+  [#4195](https://github.com/a2ui-project/a2ui/issues/4195),
   [#4293](https://github.com/a2ui-project/a2ui/pull/4293)
 
 ## 0.12.0
