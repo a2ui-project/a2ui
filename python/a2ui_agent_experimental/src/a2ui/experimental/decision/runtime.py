@@ -293,7 +293,7 @@ async def _invoke_decision_model(
             if effective_timeout is not None
             else "Decision model timed out."
         )
-        raise DecisionModelError(msg, cause=exc) from exc
+        raise DecisionModelError(msg, code="DECISION_TIMEOUT", cause=exc) from exc
     except DecisionModelError:
         raise
     except asyncio.CancelledError:
@@ -301,6 +301,7 @@ async def _invoke_decision_model(
     except Exception as exc:
         raise DecisionModelError(
             f"Decision model invocation failed: {exc}",
+            code="DECISION_BACKEND_ERROR",
             cause=exc,
         ) from exc
 
@@ -309,7 +310,8 @@ async def _invoke_decision_model(
     ):
         raise DecisionModelError(
             "Decision model must return an iterable of DecisionAnswer objects,"
-            f" got {type(raw_answers).__name__}."
+            f" got {type(raw_answers).__name__}.",
+            code="DECISION_CONTRACT_ERROR",
         )
 
     try:
@@ -319,6 +321,7 @@ async def _invoke_decision_model(
     except Exception as exc:
         raise DecisionModelError(
             f"Decision model failed while iterating answers: {exc}",
+            code="DECISION_BACKEND_ERROR",
             cause=exc,
         ) from exc
 
@@ -328,22 +331,26 @@ async def _invoke_decision_model(
         if not isinstance(item, DecisionAnswer):
             raise DecisionModelError(
                 "Decision model returned non-DecisionAnswer item:"
-                f" {type(item).__name__}."
+                f" {type(item).__name__}.",
+                code="DECISION_CONTRACT_ERROR",
             )
         if item.question_id not in expected_ids:
             raise DecisionModelError(
-                f"Decision model returned unexpected question_id {item.question_id!r}."
+                f"Decision model returned unexpected question_id {item.question_id!r}.",
+                code="DECISION_CONTRACT_ERROR",
             )
         if item.question_id in by_id:
             raise DecisionModelError(
-                f"Decision model returned duplicate answer for {item.question_id!r}."
+                f"Decision model returned duplicate answer for {item.question_id!r}.",
+                code="DECISION_CONTRACT_ERROR",
             )
         by_id[item.question_id] = item
 
     missing = expected_ids - set(by_id)
     if missing:
         raise DecisionModelError(
-            f"Decision model omitted answers for questions: {sorted(missing)}."
+            f"Decision model omitted answers for questions: {sorted(missing)}.",
+            code="DECISION_CONTRACT_ERROR",
         )
     return tuple(by_id[q.id] for q in batch.questions)
 

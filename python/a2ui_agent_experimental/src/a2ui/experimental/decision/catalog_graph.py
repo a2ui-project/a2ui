@@ -21,6 +21,7 @@ from types import MappingProxyType
 from typing import Any
 
 from a2ui.core import CatalogApi
+from a2ui.core.schema import ProtocolVersion
 from a2ui.utils import (
     CatalogSchemaInspector,
     PropertyInfo,
@@ -42,23 +43,24 @@ _PROPERTY_KIND_TO_SLOT_KIND: Mapping[PropertyKind, SlotKind] = {
     "structured": SlotKind.STRUCTURED,
 }
 
-_CONTAINER_SLOT_KINDS = frozenset({
-    SlotKind.CHILD,
-    SlotKind.CHILD_LIST,
-    SlotKind.NAMED_CHILD_ARRAY,
-})
+_CONTAINER_SLOT_KINDS = frozenset(
+    {
+        SlotKind.CHILD,
+        SlotKind.CHILD_LIST,
+        SlotKind.NAMED_CHILD_ARRAY,
+    }
+)
 
 
 def _slot_from_property_info(info: PropertyInfo) -> ComponentSlot:
     """Converts a public `PropertyInfo` descriptor into a `ComponentSlot`."""
-    enum_values = (
-        tuple(str(val) for val in info.enum_values) if info.enum_values else ()
-    )
+    enum_values = tuple(info.enum_values) if info.enum_values else ()
     return ComponentSlot(
         name=info.name,
         kind=_PROPERTY_KIND_TO_SLOT_KIND[info.kind],
         required=info.required,
         value_type=info.value_type,
+        is_integer=info.is_integer,
         enum_values=enum_values,
         child_id_key=info.child_id_key,
         label_key=info.label_key,
@@ -95,8 +97,7 @@ class CatalogDecisionGraph:
     """Catalog-agnostic component decision graph.
 
     Attributes:
-        protocol_version: Normalized A2UI protocol version string (prefixed
-            with ``"v"``).
+        protocol_version: A2UI `ProtocolVersion` shared by the catalogs.
         surface_catalog_id: Default catalog ID for single-catalog surfaces, or
             None when multiple catalogs are combined.
     """
@@ -107,20 +108,23 @@ class CatalogDecisionGraph:
         Args:
             catalogs: Validated catalogs sharing a single protocol version.
         """
-        self._inspectors: Mapping[str, CatalogSchemaInspector] = (
+        self._init_from_catalogs(catalogs)
+
+    def _init_from_catalogs(self, catalogs: Sequence[CatalogApi]) -> None:
+        """Populates graph state without re-triggering `@experimental`."""
+        inspectors: Mapping[str, CatalogSchemaInspector] = (
             CatalogSchemaInspector.for_catalogs(catalogs)
         )
         self._catalogs: tuple[CatalogApi, ...] = tuple(catalogs)
-        raw_ver: Any = next(iter(self._inspectors.values())).protocol_version
-        # Older inspectors report a `ProtocolVersion` enum, newer ones a str.
-        ver = raw_ver.value if hasattr(raw_ver, "value") else str(raw_ver)
-        self.protocol_version: str = ver if ver.startswith("v") else f"v{ver}"
+        self.protocol_version: ProtocolVersion = next(
+            iter(inspectors.values())
+        ).protocol_version
         self.surface_catalog_id: str | None = resolve_default_catalog_id(self._catalogs)
 
         self._components: dict[str, ComponentNodeSpec] = {}
         self._components_by_key: dict[ComponentKey, ComponentNodeSpec] = {}
         self._bare_name_counts: dict[str, int] = {}
-        for catalog_id, inspector in self._inspectors.items():
+        for catalog_id, inspector in inspectors.items():
             for comp_name in inspector.component_names():
                 spec = _extract_component_spec(inspector, comp_name)
                 self._components_by_key[(catalog_id, comp_name)] = spec
@@ -158,6 +162,11 @@ class CatalogDecisionGraph:
         """The validated catalogs backing this decision graph."""
         return self._catalogs
 
-    def inspectors(self) -> Mapping[str, CatalogSchemaInspector]:
-        """Returns the read-only mapping of catalog IDs to their inspectors."""
-        return self._inspectors
+
+def _build_catalog_decision_graph(
+    catalogs: Sequence[CatalogApi],
+) -> CatalogDecisionGraph:
+    """Internal undecorated factory for `CatalogDecisionGraph`."""
+    graph = object.__new__(CatalogDecisionGraph)
+    graph._init_from_catalogs(catalogs)
+    return graph

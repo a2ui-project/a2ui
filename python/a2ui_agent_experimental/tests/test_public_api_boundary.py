@@ -23,15 +23,26 @@ from pathlib import Path
 import pytest
 
 SRC_ROOT = Path(__file__).resolve().parents[1] / "src"
-PACKAGE_NAME = "a2ui.experimental.decision"
-PACKAGE_ROOT = SRC_ROOT.joinpath(*PACKAGE_NAME.split("."))
-SOURCE_FILES = sorted(PACKAGE_ROOT.rglob("*.py"))
+EXPERIMENTAL_ROOT = SRC_ROOT / "a2ui" / "experimental"
+SOURCE_FILES = sorted(EXPERIMENTAL_ROOT.rglob("*.py"))
 
 _REFLECTIVE_ATTR_FUNCS = frozenset({"getattr", "hasattr", "setattr", "delattr"})
 
 
-def _is_external_a2ui_module(module: str) -> bool:
-    """Returns whether `module` is an `a2ui` module outside `a2ui.experimental.decision`.
+def _owner_package_name(rel_path: Path) -> str:
+    """Returns the `a2ui.experimental.<subpkg>` owning `rel_path`."""
+    if len(rel_path.parts) >= 3 and rel_path.parts[:2] == ("a2ui", "experimental"):
+        return f"a2ui.experimental.{rel_path.parts[2]}"
+    return "a2ui.experimental"
+
+
+def _has_private_segment(module: str) -> bool:
+    """Returns whether any dotted segment in `module` is private (`_*`)."""
+    return any(part.startswith("_") for part in module.split("."))
+
+
+def _is_external_a2ui_module(module: str, owner_package: str) -> bool:
+    """Returns whether `module` is an `a2ui` module outside `owner_package`.
 
     Sibling packages under `a2ui.experimental` count as external, so one
     experiment cannot deep-import another.
@@ -40,7 +51,7 @@ def _is_external_a2ui_module(module: str) -> bool:
         return True
     if not module.startswith("a2ui."):
         return False
-    return module != PACKAGE_NAME and not module.startswith(PACKAGE_NAME + ".")
+    return module != owner_package and not module.startswith(owner_package + ".")
 
 
 def _absolute_module(node: ast.ImportFrom, rel_path: Path) -> str:
@@ -61,8 +72,15 @@ def _check_import_from(
     node: ast.ImportFrom, rel_path: Path, violations: list[str]
 ) -> None:
     """Validates a `from a2ui.* import ...` statement against target `__all__`."""
+    owner_package = _owner_package_name(rel_path)
     module = _absolute_module(node, rel_path)
-    if not _is_external_a2ui_module(module):
+    if not _is_external_a2ui_module(module, owner_package):
+        return
+    if _has_private_segment(module):
+        violations.append(
+            f"{rel_path}:{node.lineno}: external module '{module}' contains a"
+            " private segment (deep internal import)"
+        )
         return
     mod_obj = importlib.import_module(module)
     raw_all = getattr(mod_obj, "__all__", None)
@@ -88,8 +106,15 @@ def _check_import_from(
 
 def _check_import(node: ast.Import, rel_path: Path, violations: list[str]) -> None:
     """Validates an `import a2ui.*` statement targets a public facade barrel."""
+    owner_package = _owner_package_name(rel_path)
     for alias in node.names:
-        if not _is_external_a2ui_module(alias.name):
+        if not _is_external_a2ui_module(alias.name, owner_package):
+            continue
+        if _has_private_segment(alias.name):
+            violations.append(
+                f"{rel_path}:{node.lineno}: external module '{alias.name}'"
+                " contains a private segment (deep internal import)"
+            )
             continue
         mod_obj = importlib.import_module(alias.name)
         if getattr(mod_obj, "__all__", None) is None:
@@ -112,9 +137,16 @@ def _is_macro_dunder_call(node: ast.Call) -> bool:
 
 
 def test_source_files_present_and_pep420_namespace_preserved() -> None:
-    assert SOURCE_FILES, f"No source files found under {PACKAGE_ROOT}"
-    assert (PACKAGE_ROOT / "__init__.py").is_file()
-    for namespace_dir in (SRC_ROOT / "a2ui", SRC_ROOT / "a2ui" / "experimental"):
+    assert SOURCE_FILES, f"No source files found under {EXPERIMENTAL_ROOT}"
+    subpackages = [
+        p
+        for p in EXPERIMENTAL_ROOT.iterdir()
+        if p.is_dir() and not p.name.startswith("_")
+    ]
+    assert subpackages, f"No experimental subpackages found under {EXPERIMENTAL_ROOT}"
+    for subpkg in subpackages:
+        assert (subpkg / "__init__.py").is_file()
+    for namespace_dir in (SRC_ROOT / "a2ui", EXPERIMENTAL_ROOT):
         assert not (namespace_dir / "__init__.py").exists(), (
             "PEP 420 namespace package must not define"
             f" {(namespace_dir / '__init__.py').relative_to(SRC_ROOT.parent)}"
@@ -135,7 +167,12 @@ def test_source_files_present_and_pep420_namespace_preserved() -> None:
     ],
 )
 def test_only_the_decision_experiment_is_exempt(module: str, expected: bool) -> None:
-    assert _is_external_a2ui_module(module) is expected
+    assert _is_external_a2ui_module(module, "a2ui.experimental.decision") is expected
+
+
+def test_private_module_segments_are_rejected_even_with_dunder_all() -> None:
+    assert _has_private_segment("a2ui.inference_formats._shared.catalogs") is True
+    assert _has_private_segment("a2ui.core.schema") is False
 
 
 def test_relative_imports_resolve_against_the_importing_package() -> None:

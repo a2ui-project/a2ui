@@ -129,36 +129,40 @@ def _looks_like_sql(text: str) -> bool:
     return False
 
 
-_IMAGE_EXTENSIONS = frozenset({
-    ".png",
-    ".jpg",
-    ".jpeg",
-    ".gif",
-    ".webp",
-    ".svg",
-    ".avif",
-    ".bmp",
-    ".ico",
-})
+_IMAGE_EXTENSIONS = frozenset(
+    {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".webp",
+        ".svg",
+        ".avif",
+        ".bmp",
+        ".ico",
+    }
+)
 _VIDEO_EXTENSIONS = frozenset(
     {".mp4", ".webm", ".mov", ".m4v", ".mkv", ".avi", ".m3u8"}
 )
 _AUDIO_EXTENSIONS = frozenset(
     {".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac", ".opus"}
 )
-_DOCUMENT_EXTENSIONS = frozenset({
-    ".pdf",
-    ".doc",
-    ".docx",
-    ".xls",
-    ".xlsx",
-    ".ppt",
-    ".pptx",
-    ".csv",
-    ".rtf",
-    ".odt",
-    ".epub",
-})
+_DOCUMENT_EXTENSIONS = frozenset(
+    {
+        ".pdf",
+        ".doc",
+        ".docx",
+        ".xls",
+        ".xlsx",
+        ".ppt",
+        ".pptx",
+        ".csv",
+        ".rtf",
+        ".odt",
+        ".epub",
+    }
+)
 
 _IMAGE_FRAMING_HINTS = (
     "logo",
@@ -171,58 +175,66 @@ _IMAGE_FRAMING_HINTS = (
     "banner",
     "hero",
 )
-_IMAGE_KEY_HINTS = frozenset({
-    *_IMAGE_FRAMING_HINTS,
-    "image",
-    "img",
-    "photo",
-    "picture",
-    "thumb",
-    "artwork",
-    "illustration",
-})
+_IMAGE_KEY_HINTS = frozenset(
+    {
+        *_IMAGE_FRAMING_HINTS,
+        "image",
+        "img",
+        "photo",
+        "picture",
+        "thumb",
+        "artwork",
+        "illustration",
+    }
+)
 _VIDEO_KEY_HINTS = frozenset(
     {"video", "clip", "trailer", "stream", "movie", "recording", "footage"}
 )
 _AUDIO_KEY_HINTS = frozenset(
     {"audio", "track", "song", "podcast", "voice", "sound", "voicemail"}
 )
-_DOCUMENT_KEY_HINTS = frozenset({
-    "document",
-    "doc",
-    "pdf",
-    "invoice",
-    "receipt",
-    "report",
-    "contract",
-    "resume",
-    "attachment",
-    "syllabus",
-    "manual",
-    "datasheet",
-})
-_URL_KEY_HINTS = frozenset({
-    "url",
-    "uri",
-    "href",
-    "link",
-    "website",
-    "homepage",
-    "endpoint",
-    "callback",
-    "webhook",
-})
+_DOCUMENT_KEY_HINTS = frozenset(
+    {
+        "document",
+        "doc",
+        "pdf",
+        "invoice",
+        "receipt",
+        "report",
+        "contract",
+        "resume",
+        "attachment",
+        "syllabus",
+        "manual",
+        "datasheet",
+    }
+)
+_URL_KEY_HINTS = frozenset(
+    {
+        "url",
+        "uri",
+        "href",
+        "link",
+        "website",
+        "homepage",
+        "endpoint",
+        "callback",
+        "webhook",
+    }
+)
 _EMAIL_KEY_HINTS = frozenset({"email", "e_mail", "mail", "contact_email"})
-_PHONE_KEY_HINTS = frozenset({
-    "phone",
-    "tel",
-    "telephone",
-    "mobile",
-    "cell",
-    "fax",
-    "hotline",
-    "contact_phone",
-})
+_PHONE_KEY_HINTS = frozenset(
+    {
+        "phone",
+        "tel",
+        "telephone",
+        "mobile",
+        "cell",
+        "fax",
+        "hotline",
+        "contact_phone",
+    }
+)
 
 _MEDIA_RULES: tuple[tuple[SemanticType, frozenset[str], frozenset[str]], ...] = (
     (SemanticType.IMAGE_URL, _IMAGE_EXTENSIONS, _IMAGE_KEY_HINTS),
@@ -234,38 +246,44 @@ _MEDIA_RULES: tuple[tuple[SemanticType, frozenset[str], frozenset[str]], ...] = 
 _DATE_RANGE_KEY_HINTS = frozenset(
     {"date_range", "daterange", "stay_dates", "booking_window", "date_window"}
 )
-_DATE_KEY_HINTS = frozenset({
-    "date",
-    "birthdate",
-    "birthday",
-    "dob",
-    "arrives",
-    "departs",
-    "check_in",
-    "check_out",
-    "due_date",
-    "expires_on",
-})
-_TIME_KEY_HINTS = frozenset({
-    "time",
-    "start_time",
-    "end_time",
-    "check_in_time",
-    "departure_time",
-    "arrival_time",
-})
-_DURATION_SECONDS_KEY_HINTS = frozenset({
-    "duration",
-    "duration_sec",
-    "duration_seconds",
-    "skip",
-    "skip_forward",
-    "skip_backward",
-    "timeout",
-    "timeout_sec",
-    "ttl",
-    "ttl_seconds",
-})
+_DATE_KEY_HINTS = frozenset(
+    {
+        "date",
+        "birthdate",
+        "birthday",
+        "dob",
+        "arrives",
+        "departs",
+        "check_in",
+        "check_out",
+        "due_date",
+        "expires_on",
+    }
+)
+_TIME_KEY_HINTS = frozenset(
+    {
+        "time",
+        "start_time",
+        "end_time",
+        "check_in_time",
+        "departure_time",
+        "arrival_time",
+    }
+)
+_DURATION_SECONDS_KEY_HINTS = frozenset(
+    {
+        "duration",
+        "duration_sec",
+        "duration_seconds",
+        "skip",
+        "skip_forward",
+        "skip_backward",
+        "timeout",
+        "timeout_sec",
+        "ttl",
+        "ttl_seconds",
+    }
+)
 _DURATION_UNIT_BY_TOKEN: Mapping[str, str] = {
     "ms": "ms",
     "msec": "ms",
@@ -276,21 +294,23 @@ _DURATION_UNIT_BY_TOKEN: Mapping[str, str] = {
     "mins": "minutes",
     "minutes": "minutes",
 }
-_DURATION_MIN_PREFIX_TOKENS = frozenset({
-    "duration",
-    "time",
-    "runtime",
-    "wait",
-    "eta",
-    "elapsed",
-    "timeout",
-    "interval",
-    "cook",
-    "prep",
-    "flight",
-    "drive",
-    "walk",
-})
+_DURATION_MIN_PREFIX_TOKENS = frozenset(
+    {
+        "duration",
+        "time",
+        "runtime",
+        "wait",
+        "eta",
+        "elapsed",
+        "timeout",
+        "interval",
+        "cook",
+        "prep",
+        "flight",
+        "drive",
+        "walk",
+    }
+)
 
 _BOUNDED_KEY_HINTS = frozenset(
     {"progress", "battery", "capacity", "quota", "completion"}
@@ -298,66 +318,74 @@ _BOUNDED_KEY_HINTS = frozenset(
 _RATING_KEY_HINTS = frozenset(
     {"rating", "stars", "score", "review_score", "satisfaction"}
 )
-_CURRENCY_KEY_HINTS = frozenset({
-    "price",
-    "cost",
-    "amount",
-    "fee",
-    "subtotal",
-    "tax",
-    "balance",
-    "salary",
-    "budget",
-    "revenue",
-    "spend",
-    "payment",
-    "charge",
-    "discount",
-    "tip",
-    "fare",
-    "rent",
-    "wage",
-})
-_PERCENT_KEY_HINTS = frozenset({
-    "percent",
-    "percentage",
-    "pct",
-    "apr",
-    "apy",
-    "yield",
-    "margin",
-    "tax_rate",
-    "discount_rate",
-    "completion_rate",
-    "error_rate",
-})
-_RATIO_KEY_HINTS = frozenset({
-    "ratio",
-    "share",
-    "fraction",
-    "proportion",
-    "probability",
-    "confidence",
-    "likelihood",
-    "odds",
-})
-_COUNT_KEY_HINTS = frozenset({
-    "count",
-    "num",
-    "total_count",
-    "items",
-    "qty",
-    "seats",
-    "guests",
-    "followers",
-    "views",
-    "likes",
-    "comments",
-    "retries",
-    "attempts",
-    "page_count",
-    "word_count",
-})
+_CURRENCY_KEY_HINTS = frozenset(
+    {
+        "price",
+        "cost",
+        "amount",
+        "fee",
+        "subtotal",
+        "tax",
+        "balance",
+        "salary",
+        "budget",
+        "revenue",
+        "spend",
+        "payment",
+        "charge",
+        "discount",
+        "tip",
+        "fare",
+        "rent",
+        "wage",
+    }
+)
+_PERCENT_KEY_HINTS = frozenset(
+    {
+        "percent",
+        "percentage",
+        "pct",
+        "apr",
+        "apy",
+        "yield",
+        "margin",
+        "tax_rate",
+        "discount_rate",
+        "completion_rate",
+        "error_rate",
+    }
+)
+_RATIO_KEY_HINTS = frozenset(
+    {
+        "ratio",
+        "share",
+        "fraction",
+        "proportion",
+        "probability",
+        "confidence",
+        "likelihood",
+        "odds",
+    }
+)
+_COUNT_KEY_HINTS = frozenset(
+    {
+        "count",
+        "num",
+        "total_count",
+        "items",
+        "qty",
+        "seats",
+        "guests",
+        "followers",
+        "views",
+        "likes",
+        "comments",
+        "retries",
+        "attempts",
+        "page_count",
+        "word_count",
+    }
+)
 _KEY_UNIT_SUFFIXES: Mapping[str, str] = {
     "kg": "kg",
     "g": "g",
@@ -405,200 +433,220 @@ _HOUR_UNIT_SUFFIXES = frozenset({"hr", "hrs", "hour", "hours"})
 _TELEMETRY_RATIO_KEY_HINTS = frozenset(
     {"cpu", "cpu_delta", "utilization", "load", "memory", "disk"}
 )
-_PRESERVED_ACRONYMS = frozenset({
-    "usd",
-    "cpu",
-    "id",
-    "url",
-    "uri",
-    "api",
-    "ip",
-    "ram",
-    "gpu",
-    "ms",
-    "kb",
-    "mb",
-    "gb",
-    "tb",
-    "utc",
-})
+_PRESERVED_ACRONYMS = frozenset(
+    {
+        "usd",
+        "cpu",
+        "id",
+        "url",
+        "uri",
+        "api",
+        "ip",
+        "ram",
+        "gpu",
+        "ms",
+        "kb",
+        "mb",
+        "gb",
+        "tb",
+        "utc",
+    }
+)
 
-_COLOR_KEY_HINTS = frozenset({
-    "color",
-    "colour",
-    "bg_color",
-    "background_color",
-    "text_color",
-    "fill_color",
-    "stroke_color",
-    "accent_color",
-    "tint",
-})
-_STATUS_KEY_HINTS = frozenset({
-    "status",
-    "state",
-    "health",
-    "phase",
-    "stage",
-    "severity",
-    "condition",
-    "availability",
-    "lifecycle",
-})
-_STATUS_VALUES = frozenset({
-    "active",
-    "inactive",
-    "pending",
-    "completed",
-    "complete",
-    "failed",
-    "error",
-    "ok",
-    "healthy",
-    "degraded",
-    "unhealthy",
-    "critical",
-    "warning",
-    "online",
-    "offline",
-    "running",
-    "stopped",
-    "paused",
-    "cancelled",
-    "canceled",
-    "approved",
-    "rejected",
-    "draft",
-    "published",
-    "archived",
-    "open",
-    "closed",
-    "resolved",
-    "in_progress",
-    "in progress",
-    "queued",
-    "scheduled",
-    "expired",
-    "overdue",
-    "paid",
-    "unpaid",
-    "processing",
-    "shipped",
-    "delivered",
-})
-_ENUM_KEY_HINTS = frozenset({
-    "enum",
-    "category",
-    "type",
-    "kind",
-    "tier",
-    "plan",
-    "role",
-    "mode",
-    "currency",
-    "method",
-    "channel",
-    "environment",
-    "env",
-    "direction",
-    "side",
-    "priority",
-})
+_COLOR_KEY_HINTS = frozenset(
+    {
+        "color",
+        "colour",
+        "bg_color",
+        "background_color",
+        "text_color",
+        "fill_color",
+        "stroke_color",
+        "accent_color",
+        "tint",
+    }
+)
+_STATUS_KEY_HINTS = frozenset(
+    {
+        "status",
+        "state",
+        "health",
+        "phase",
+        "stage",
+        "severity",
+        "condition",
+        "availability",
+        "lifecycle",
+    }
+)
+_STATUS_VALUES = frozenset(
+    {
+        "active",
+        "inactive",
+        "pending",
+        "completed",
+        "complete",
+        "failed",
+        "error",
+        "ok",
+        "healthy",
+        "degraded",
+        "unhealthy",
+        "critical",
+        "warning",
+        "online",
+        "offline",
+        "running",
+        "stopped",
+        "paused",
+        "cancelled",
+        "canceled",
+        "approved",
+        "rejected",
+        "draft",
+        "published",
+        "archived",
+        "open",
+        "closed",
+        "resolved",
+        "in_progress",
+        "in progress",
+        "queued",
+        "scheduled",
+        "expired",
+        "overdue",
+        "paid",
+        "unpaid",
+        "processing",
+        "shipped",
+        "delivered",
+    }
+)
+_ENUM_KEY_HINTS = frozenset(
+    {
+        "enum",
+        "category",
+        "type",
+        "kind",
+        "tier",
+        "plan",
+        "role",
+        "mode",
+        "currency",
+        "method",
+        "channel",
+        "environment",
+        "env",
+        "direction",
+        "side",
+        "priority",
+    }
+)
 
-_CODE_KEY_HINTS = frozenset({
-    "code_snippet",
-    "script",
-    "sql_query",
-    "sql",
-    "regex",
-    "command",
-    "cmd",
-    "shell",
-    "expression",
-    "expr",
-    "formula",
-    "source_code",
-})
+_CODE_KEY_HINTS = frozenset(
+    {
+        "code_snippet",
+        "script",
+        "sql_query",
+        "sql",
+        "regex",
+        "command",
+        "cmd",
+        "shell",
+        "expression",
+        "expr",
+        "formula",
+        "source_code",
+    }
+)
 _MARKDOWN_KEY_HINTS = frozenset({"markdown", "md", "rich_text"})
-_LONG_TEXT_KEY_HINTS = frozenset({
-    "about",
-    "bio",
-    "biography",
-    "description",
-    "summary",
-    "overview",
-    "body",
-    "content",
-    "notes",
-    "comment",
-    "message",
-    "review",
-    "excerpt",
-    "snippet",
-    "abstract",
-    "details",
-    "instructions",
-    "instruction",
-    "story",
-})
-_IDENTIFIER_KEY_HINTS = frozenset({
-    "id",
-    "uuid",
-    "guid",
-    "uid",
-    "slug",
-    "sku",
-    "isbn",
-    "asin",
-    "vin",
-    "iban",
-    "ssn",
-    "account_id",
-    "user_id",
-    "order_id",
-    "transaction_id",
-    "reference_id",
-    "ref_id",
-    "tracking_number",
-    "serial_number",
-    "token",
-    "api_key",
-    "hash",
-    "checksum",
-    "sha",
-    "commit",
-    "revision",
-})
-_NAME_KEY_HINTS = frozenset({
-    "name",
-    "full_name",
-    "fullname",
-    "first_name",
-    "firstname",
-    "last_name",
-    "lastname",
-    "display_name",
-    "username",
-    "author",
-    "artist",
-    "creator",
-    "owner",
-    "vendor",
-    "merchant",
-    "company",
-    "brand",
-    "organization",
-})
-_TITLE_KEY_HINTS = frozenset({
-    "title",
-    "headline",
-    "heading",
-    "subtitle",
-    "subheading",
-    "subject",
-    "topic",
-    "tagline",
-})
+_LONG_TEXT_KEY_HINTS = frozenset(
+    {
+        "about",
+        "bio",
+        "biography",
+        "description",
+        "summary",
+        "overview",
+        "body",
+        "content",
+        "notes",
+        "comment",
+        "message",
+        "review",
+        "excerpt",
+        "snippet",
+        "abstract",
+        "details",
+        "instructions",
+        "instruction",
+        "story",
+    }
+)
+_IDENTIFIER_KEY_HINTS = frozenset(
+    {
+        "id",
+        "uuid",
+        "guid",
+        "uid",
+        "slug",
+        "sku",
+        "isbn",
+        "asin",
+        "vin",
+        "iban",
+        "ssn",
+        "account_id",
+        "user_id",
+        "order_id",
+        "transaction_id",
+        "reference_id",
+        "ref_id",
+        "tracking_number",
+        "serial_number",
+        "token",
+        "api_key",
+        "hash",
+        "checksum",
+        "sha",
+        "commit",
+        "revision",
+    }
+)
+_NAME_KEY_HINTS = frozenset(
+    {
+        "name",
+        "full_name",
+        "fullname",
+        "first_name",
+        "firstname",
+        "last_name",
+        "lastname",
+        "display_name",
+        "username",
+        "author",
+        "artist",
+        "creator",
+        "owner",
+        "vendor",
+        "merchant",
+        "company",
+        "brand",
+        "organization",
+    }
+)
+_TITLE_KEY_HINTS = frozenset(
+    {
+        "title",
+        "headline",
+        "heading",
+        "subtitle",
+        "subheading",
+        "subject",
+        "topic",
+        "tagline",
+    }
+)
 
 
 def prose_length_level(word_count: int) -> str:
@@ -1256,8 +1304,7 @@ class PointerTypeClassifier(Protocol):
         key: str = "",
         *,
         siblings: Mapping[str, Any] | None = None,
-    ) -> tuple[str, Mapping[str, Any]]:
-        ...
+    ) -> tuple[str, Mapping[str, Any]]: ...
 
     def classify_array_field(
         self,
@@ -1265,8 +1312,7 @@ class PointerTypeClassifier(Protocol):
         key: str = "",
         *,
         siblings_per_item: Sequence[Mapping[str, Any]] | None = None,
-    ) -> str:
-        ...
+    ) -> str: ...
 
 
 class BasicEnglishTypeClassifier:

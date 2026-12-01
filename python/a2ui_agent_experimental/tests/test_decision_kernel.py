@@ -50,7 +50,6 @@ from a2ui.experimental.decision import (
     SlotKind,
     answer_from_distribution,
     classify_scalar,
-    inspect_payload_pointers,
     inspect_pointers,
     invoke_decision_model,
     is_secret_pointer,
@@ -181,12 +180,14 @@ def test_classify_scalar_and_long_camel_case_api_key_redaction() -> None:
     assert sem is SemanticType.IMAGE_URL
 
     long_secret = "sk_live_" + ("a" * 80)
-    pointers = inspect_pointers({
-        "title": "Dashboard",
-        "apiKey": long_secret,
-        "api-key": long_secret,
-        "userApiKey": long_secret,
-    })
+    pointers = inspect_pointers(
+        {
+            "title": "Dashboard",
+            "apiKey": long_secret,
+            "api-key": long_secret,
+            "userApiKey": long_secret,
+        }
+    )
     paths = {p.path for p in pointers}
     assert "/title" in paths
     assert "/apiKey" not in paths
@@ -197,24 +198,30 @@ def test_classify_scalar_and_long_camel_case_api_key_redaction() -> None:
 def test_commit_or_validate_messages_runs_topology_and_rolls_back() -> None:
     basic = BasicCatalog("v1.0")
     state = RendererState([basic])
-    invalid_messages = to_message_models([
-        {
-            "version": "1.0",
-            "createSurface": {
-                "surfaceId": "broken",
-                "catalogId": basic.catalog_id,
+    invalid_messages = to_message_models(
+        [
+            {
+                "version": "1.0",
+                "createSurface": {
+                    "surfaceId": "broken",
+                    "catalogId": basic.catalog_id,
+                },
             },
-        },
-        {
-            "version": "1.0",
-            "updateComponents": {
-                "surfaceId": "broken",
-                "components": [
-                    {"id": "root", "component": "Column", "children": ["missing_id"]}
-                ],
+            {
+                "version": "1.0",
+                "updateComponents": {
+                    "surfaceId": "broken",
+                    "components": [
+                        {
+                            "id": "root",
+                            "component": "Column",
+                            "children": ["missing_id"],
+                        }
+                    ],
+                },
             },
-        },
-    ])
+        ]
+    )
 
     with pytest.raises(A2uiValidationError):
         commit_or_validate_messages(
@@ -245,7 +252,7 @@ def test_bare_str_rejected_for_macro_constraints_and_express_surface_spec() -> N
         )
 
 
-def test_kernel_entry_points_emit_experimental_future_warning_and_suppress(
+def test_kernel_entry_points_emit_experimental_warning_and_suppress(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("A2UI_SUPPRESS_EXPERIMENTAL_FEATURE_WARNINGS", raising=False)
@@ -253,16 +260,14 @@ def test_kernel_entry_points_emit_experimental_future_warning_and_suppress(
         warnings.simplefilter("always")
         MockDecisionModel()
         CatalogDecisionGraph([BasicCatalog("v1.0")])
-        inspect_payload_pointers({"title": "Hello"})
+        inspect_pointers({"title": "Hello"})
 
-    # `CatalogDecisionGraph` builds a `CatalogSchemaInspector`, which emits its
-    # own experimental `UserWarning`; count only the kernel's `FutureWarning`s.
     exp_warnings = [
         w
         for w in caught
-        if issubclass(w.category, FutureWarning) and "[EXPERIMENTAL]" in str(w.message)
+        if issubclass(w.category, UserWarning) and "[EXPERIMENTAL]" in str(w.message)
     ]
-    assert len(exp_warnings) == 3
+    assert len(exp_warnings) >= 3
 
     monkeypatch.setenv("A2UI_SUPPRESS_EXPERIMENTAL_FEATURE_WARNINGS", "1")
     with warnings.catch_warnings(record=True) as suppressed:
@@ -274,12 +279,14 @@ def test_kernel_entry_points_emit_experimental_future_warning_and_suppress(
 
 def test_semantic_types_avoids_sql_backtracking_and_prose_false_positives() -> None:
     start = time.perf_counter()
-    ptrs = inspect_pointers({
-        "bio": "select" + (" " * 2000) + "x",
-        "message": "Let me know when you arrive",
-        "title": "From Paris with Love",
-        "postalCode": "94103",
-    })
+    ptrs = inspect_pointers(
+        {
+            "bio": "select" + (" " * 2000) + "x",
+            "message": "Let me know when you arrive",
+            "title": "From Paris with Love",
+            "postalCode": "94103",
+        }
+    )
     elapsed = time.perf_counter() - start
     assert elapsed < 0.5
     by_path = {p.path: p for p in ptrs}
@@ -292,19 +299,21 @@ def test_semantic_types_avoids_sql_backtracking_and_prose_false_positives() -> N
 def test_payload_inspector_redaction_precision_nesting_arrays_and_group_labels() -> (
     None
 ):
-    ptrs = inspect_pointers({
-        "businessName": "Acme Corp",
-        "tokenCount": 512,
-        "passwordHint": "Pet name",
-        "secretary": "Dana",
-        "accessToken": "tok_secret_1",
-        "apiKeys": {"stripe": "sk_live_1"},
-        "secrets": {"github": "ghp_x"},
-        "authorization": "Bearer abc",
-        "privateKey": "-----BEGIN PRIVATE KEY-----",
-        "users": [{"name": "Alice", "password": "pw", "sessionId": "sid_1"}],
-        "accounts": [{"apiKey": "sk_live_SECRET", "items": [{"x": 1}]}],
-    })
+    ptrs = inspect_pointers(
+        {
+            "businessName": "Acme Corp",
+            "tokenCount": 512,
+            "passwordHint": "Pet name",
+            "secretary": "Dana",
+            "accessToken": "tok_secret_1",
+            "apiKeys": {"stripe": "sk_live_1"},
+            "secrets": {"github": "ghp_x"},
+            "authorization": "Bearer abc",
+            "privateKey": "-----BEGIN PRIVATE KEY-----",
+            "users": [{"name": "Alice", "password": "pw", "sessionId": "sid_1"}],
+            "accounts": [{"apiKey": "sk_live_SECRET", "items": [{"x": 1}]}],
+        }
+    )
     paths = {p.path for p in ptrs}
     assert "/businessName" in paths
     assert "/tokenCount" in paths
@@ -331,7 +340,7 @@ def test_catalog_decision_graph_returns_none_for_ambiguous_bare_name() -> None:
     cat_b = Catalog("https://b.example/v1", "1.0", components=[shared_comp])
     graph = CatalogDecisionGraph([cat_a, cat_b])
     assert graph.surface_catalog_id is None
-    assert graph.protocol_version == "v1.0"
+    assert graph.protocol_version is ProtocolVersion.V1_0
     assert graph.get_component(comp_name) is None
     assert graph.get_component(("https://a.example/v1", comp_name)) is not None
     assert graph.get_component(("https://b.example/v1", comp_name)) is not None
@@ -340,16 +349,12 @@ def test_catalog_decision_graph_returns_none_for_ambiguous_bare_name() -> None:
     assert len(graph.catalogs) == 2
 
 
-def test_catalog_decision_graph_structured_slots_and_inspectors() -> None:
+def test_catalog_decision_graph_structured_slots_and_no_inspector_leak() -> None:
     basic = BasicCatalog("v1.0")
     graph = CatalogDecisionGraph([basic])
     assert graph.surface_catalog_id == basic.catalog_id
-    assert graph.protocol_version == "v1.0"
-
-    inspectors = graph.inspectors()
-    assert list(inspectors.keys()) == [basic.catalog_id]
-    inspector = inspectors[basic.catalog_id]
-    assert isinstance(inspector, CatalogSchemaInspector)
+    assert graph.protocol_version is ProtocolVersion.V1_0
+    assert not hasattr(graph, "inspectors")
     assert not hasattr(graph, "helpers")
 
     cp = graph.get_component("ChoicePicker")
@@ -358,6 +363,7 @@ def test_catalog_decision_graph_structured_slots_and_inspectors() -> None:
     assert opt_slot is not None
     assert opt_slot.kind is SlotKind.STRUCTURED
     assert opt_slot.required is True
+    assert not hasattr(opt_slot, "schema")
     assert opt_slot.value_type == "array"
     assert f"{SlotKind.CHILD}" == "child"
 
@@ -396,7 +402,6 @@ def test_payload_inspector_pluggable_classifier_secret_filter_and_single_warning
         inspect_pointers({"title": "Hi"}, exclude="/title")  # type: ignore[arg-type]
 
     class _CustomClassifier:
-
         def classify_scalar(
             self,
             value: Any,
@@ -500,7 +505,7 @@ def test_macro_dedup_and_transport_multiturn_and_qualified_shadowing() -> None:
         catalog_id="urn:test:macros",
         base_catalogs=[basic],
         on_error="raise",
-        on_collision="shadow",
+        on_collision="shadow_any_base",
     )
     inf = expander.transform_catalogs([basic])
     graph = CatalogDecisionGraph(inf)
@@ -547,32 +552,36 @@ def test_macro_dedup_and_transport_multiturn_and_qualified_shadowing() -> None:
         },
         protocol_version=ProtocolVersion.V1_0,
     )
-    qualified_msgs = to_message_models([
-        {
-            "version": "1.0",
-            "createSurface": {"surfaceId": "s1", "catalogId": basic.catalog_id},
-        },
-        {
-            "version": "1.0",
-            "updateComponents": {
-                "surfaceId": "s1",
-                "components": [{
-                    "id": "root",
-                    "component": "ProductTile",
-                    "@catalogId": "urn:test:macros",
-                    "title": {"@path": "/name"},
-                    "sku": "1",
-                }],
+    qualified_msgs = to_message_models(
+        [
+            {
+                "version": "1.0",
+                "createSurface": {"surfaceId": "s1", "catalogId": basic.catalog_id},
             },
-        },
-    ])
+            {
+                "version": "1.0",
+                "updateComponents": {
+                    "surfaceId": "s1",
+                    "components": [
+                        {
+                            "id": "root",
+                            "component": "ProductTile",
+                            "@catalogId": "urn:test:macros",
+                            "title": {"@path": "/name"},
+                            "sku": "1",
+                        }
+                    ],
+                },
+            },
+        ]
+    )
     lowered = _lower_and_commit(
         MacroExpander(
             [ProductTile],
             catalog_id="urn:test:macros",
             base_catalogs=[basic, cst_catalog],
             on_error="raise",
-            on_collision="shadow",
+            on_collision="shadow_same_catalog",
         ),
         qualified_msgs,
         catalogs=[basic, cst_catalog],
@@ -595,21 +604,15 @@ def _imported_modules(tree: ast.AST) -> list[str]:
 
 
 def test_kernel_framework_neutrality() -> None:
-    src_dir = (
-        Path(__file__).resolve().parents[1]
-        / "src"
-        / "a2ui"
-        / "experimental"
-        / "decision"
-    )
+    src_dir = Path(__file__).resolve().parents[1] / "src" / "a2ui" / "experimental"
     assert sorted(src_dir.rglob("*.py")), f"No source files found under {src_dir}"
     forbidden = ("a2a", "google.adk", "google.genai", "httpx", "a2ui.a2a", "a2ui.adk")
     for py_file in sorted(src_dir.rglob("*.py")):
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
         for mod in _imported_modules(tree):
-            assert not any(
-                mod == f or mod.startswith(f + ".") for f in forbidden
-            ), f"{py_file} imports forbidden framework/http module {mod}"
+            assert not any(mod == f or mod.startswith(f + ".") for f in forbidden), (
+                f"{py_file} imports forbidden framework/http module {mod}"
+            )
 
     proc = subprocess.run(
         [
@@ -801,11 +804,13 @@ def test_redact_payload_keeps_what_inspect_pointers_offers_and_drops_the_rest() 
 
 
 def test_inspect_pointers_skips_keys_a_renderer_cannot_address() -> None:
-    pointers = inspect_pointers({
-        "constructor": {"name": "x"},
-        "prototype": "p",
-        "rows": [{"__proto__": 1, "id": 2}],
-    })
+    pointers = inspect_pointers(
+        {
+            "constructor": {"name": "x"},
+            "prototype": "p",
+            "rows": [{"__proto__": 1, "id": 2}],
+        }
+    )
     assert [p.path for p in pointers] == ["/rows"]
     assert pointers[0].element_keys == ("id",)
 
@@ -891,17 +896,19 @@ def test_round2_secret_redaction_and_semantic_types() -> None:
     # Separator-free secret keys redacted; benign tokens/cookieConsent/hasPassword kept.
     ptrs = {
         p.path: p
-        for p in inspect_pointers({
-            "apikey": "sk1",
-            "APIKEY": "sk2",
-            "x_apikey": "sk3",
-            "maxTokens": 4096,
-            "total_tokens": 120,
-            "nextPageToken": "cursor1",
-            "designTokens": {"primary": "#fff"},
-            "cookieConsent": True,
-            "hasPassword": True,
-        })
+        for p in inspect_pointers(
+            {
+                "apikey": "sk1",
+                "APIKEY": "sk2",
+                "x_apikey": "sk3",
+                "maxTokens": 4096,
+                "total_tokens": 120,
+                "nextPageToken": "cursor1",
+                "designTokens": {"primary": "#fff"},
+                "cookieConsent": True,
+                "hasPassword": True,
+            }
+        )
     }
     for leaked in ("/apikey", "/APIKEY", "/x_apikey"):
         assert leaked not in ptrs
@@ -1115,11 +1122,13 @@ def test_group_labels_skip_excluded_forbidden_and_semantic_secret_keys() -> None
     (section,) = _group_sections(
         inspect_pointers(
             {
-                "groups": [{
-                    "owner": "bob@example.com",
-                    "description": "alice@example.com",
-                    "items": [{"x": 1}],
-                }]
+                "groups": [
+                    {
+                        "owner": "bob@example.com",
+                        "description": "alice@example.com",
+                        "items": [{"x": 1}],
+                    }
+                ]
             },
             is_secret=_email_secret,
         )
@@ -1158,7 +1167,7 @@ def test_secret_key_names_cover_password_variants_and_card_codes(key: str) -> No
 
 
 def test_root_slash_mutable_path_marks_every_pointer_mutable() -> None:
-    pointers = inspect_payload_pointers({"a": 1, "b": {"c": 2}}, mutable_paths={"/"})
+    pointers = inspect_pointers({"a": 1, "b": {"c": 2}}, mutable_paths={"/"})
 
     assert pointers
     assert all(p.mutable_hint for p in pointers)
@@ -1248,3 +1257,54 @@ def test_invoke_decision_model_wraps_generator_iteration_errors_and_media_ext_pr
     assert "/auth.token" not in ptrs
     assert "/x:api_key" not in ptrs
     assert "/ok" in ptrs
+
+
+def test_default_secret_filter_path_allowlist_still_redacts_nested_secrets() -> None:
+    payload = {
+        "credentials": {
+            "username": "alice",
+            "password": "secret-password",
+            "nested": {"apiKey": "sk_live_123"},
+        }
+    }
+    redacted = redact_payload(
+        payload,
+        is_secret=DefaultSecretFilter(allowlist=("/credentials",)),
+    )
+    assert redacted == {"credentials": {"username": "alice", "nested": {}}}
+
+
+def test_redact_payload_bounds_deep_nesting_and_cycles() -> None:
+    deep: dict[str, Any] = {}
+    cur = deep
+    for _ in range(100):
+        nxt: dict[str, Any] = {}
+        cur["a"] = nxt
+        cur = nxt
+    redacted_deep = redact_payload(deep)
+    assert isinstance(redacted_deep, dict)
+
+    cyclic: dict[str, Any] = {"name": "ok"}
+    cyclic["self"] = cyclic
+    redacted_cyclic = redact_payload(cyclic)
+    assert redacted_cyclic == {"name": "ok", "self": {}}
+
+
+def test_decision_model_error_sets_structured_codes() -> None:
+    q = DecisionQuestion(id="q1", kind=QuestionKind.BOOLEAN, prompt="Ok?")
+    batch = DecisionBatch(questions=(q,))
+
+    async def slow_model(_b: DecisionBatch) -> list[DecisionAnswer]:
+        await asyncio.sleep(5)
+        return []
+
+    with pytest.raises(DecisionModelError) as timeout_exc:
+        asyncio.run(invoke_decision_model(slow_model, batch, timeout_seconds=0.01))
+    assert timeout_exc.value.code == "DECISION_TIMEOUT"
+
+    async def bad_contract(_b: DecisionBatch) -> Any:
+        return "not-a-list"
+
+    with pytest.raises(DecisionModelError) as contract_exc:
+        asyncio.run(invoke_decision_model(bad_contract, batch))
+    assert contract_exc.value.code == "DECISION_CONTRACT_ERROR"

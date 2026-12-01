@@ -334,13 +334,15 @@ def _is_sequence_or_missing(elem: Mapping[str, Any], key: str) -> bool:
     return isinstance(val, Sequence) and not isinstance(val, (str, bytes, bytearray))
 
 
-_NON_WRAPPER_ELEMENT_TYPES: frozenset[SemanticType] = frozenset({
-    SemanticType.IMAGE_URL,
-    SemanticType.MEDIA_OBJECT,
-    SemanticType.CURRENCY,
-    SemanticType.RATING,
-    SemanticType.OBJECT,
-})
+_NON_WRAPPER_ELEMENT_TYPES: frozenset[SemanticType] = frozenset(
+    {
+        SemanticType.IMAGE_URL,
+        SemanticType.MEDIA_OBJECT,
+        SemanticType.CURRENCY,
+        SemanticType.RATING,
+        SemanticType.OBJECT,
+    }
+)
 
 
 def _is_group_wrapper_summary(
@@ -767,152 +769,134 @@ def _inspect_payload_pointers(
     return results
 
 
-@experimental
-def inspect_payload_pointers(
-    payload: Mapping[str, Any],
-    *,
-    mutable_paths: Collection[str] = (),
-    classifier: PointerTypeClassifier | None = None,
-    detect_groups: bool = True,
-) -> list[PointerSummary]:
-    """Extracts RFC 6901 JSON Pointer summaries from a structured data payload.
-
-    Args:
-        payload: Root mapping representing the surface data model.
-        mutable_paths: JSON Pointer paths (or parent prefixes) that are
-            user-editable.
-        classifier: Optional `PointerTypeClassifier` overriding the default
-            `BasicEnglishTypeClassifier`.
-        detect_groups: Whether to synthesize section pointers for arrays of
-            grouped mapping objects (default `True`).
-
-    Returns:
-        A list of `PointerSummary` entries in traversal order.
-    """
-    return _inspect_payload_pointers(
-        payload,
-        mutable_paths=mutable_paths,
-        classifier=classifier,
-        detect_groups=detect_groups,
-    )
-
-
-_SECRET_EXACT_TOKENS = frozenset({
-    "ssn",
-    "iban",
-    "secret",
-    "secrets",
-    "authorization",
-    "credential",
-    "credentials",
-    "passwd",
-    "passphrase",
-    "apikey",
-    "apikeys",
-    "accesskey",
-    "accesskeys",
-    "privatekey",
-    "privatekeys",
-    "secretkey",
-    "secretkeys",
-    "sessionid",
-    "authtoken",
-    "accesstoken",
-    "refreshtoken",
-    "idtoken",
-    "bearertoken",
-    "csrftoken",
-    "clientsecret",
-    "authheader",
-    "cvv",
-    "cvc",
-})
-_SECRET_SUFFIX_TOKENS = frozenset({
-    "password",
-    "passwords",
-    "secret",
-    "secrets",
-    "cookie",
-    "cookies",
-})
-_BOOLEAN_FLAG_PREFIXES = frozenset({
-    "has",
-    "is",
-    "require",
-    "requires",
-    "allow",
-    "allows",
-    "enable",
-    "enabled",
-    "use",
-    "uses",
-})
-_BENIGN_TOKEN_PREFIXES = frozenset({
-    "page",
-    "next",
-    "prev",
-    "previous",
-    "cursor",
-    "continuation",
-    "design",
-    "style",
-    "theme",
-    "color",
-    "font",
-    "spacing",
-    "max",
-    "min",
-    "total",
-    "input",
-    "output",
-    "prompt",
-    "completion",
-    "cached",
-    "used",
-    "remaining",
-    "budget",
-    "limit",
-    "count",
-})
-_SECRET_TOKENS_PLURAL_PREFIXES = frozenset({
-    "auth",
-    "access",
-    "refresh",
-    "api",
-    "secret",
-    "session",
-    "bearer",
-    "csrf",
-    "oauth",
-    "id",
-    "jwt",
-    "reset",
-    "verify",
-    "verification",
-    "recovery",
-    "invite",
-})
-_SECRET_TOKEN_PAIRS = frozenset({
-    ("api", "key"),
-    ("api", "keys"),
-    ("private", "key"),
-    ("private", "keys"),
-    ("access", "key"),
-    ("access", "keys"),
-    ("secret", "key"),
-    ("secret", "keys"),
-    ("session", "id"),
-    ("session", "cookie"),
-    ("auth", "cookie"),
-    ("set", "cookie"),
-    ("card", "number"),
-    ("credit", "card"),
-    ("auth", "header"),
-    ("password", "confirm"),
-    ("password", "confirmation"),
-    ("password", "hash"),
-    ("password", "digest"),
-})
+_SECRET_EXACT_TOKENS = frozenset(
+    {
+        "ssn",
+        "iban",
+        "secret",
+        "secrets",
+        "authorization",
+        "credential",
+        "credentials",
+        "passwd",
+        "passphrase",
+        "apikey",
+        "apikeys",
+        "accesskey",
+        "accesskeys",
+        "privatekey",
+        "privatekeys",
+        "secretkey",
+        "secretkeys",
+        "sessionid",
+        "authtoken",
+        "accesstoken",
+        "refreshtoken",
+        "idtoken",
+        "bearertoken",
+        "csrftoken",
+        "clientsecret",
+        "authheader",
+        "cvv",
+        "cvc",
+    }
+)
+_SECRET_SUFFIX_TOKENS = frozenset(
+    {
+        "password",
+        "passwords",
+        "secret",
+        "secrets",
+        "cookie",
+        "cookies",
+    }
+)
+_BOOLEAN_FLAG_PREFIXES = frozenset(
+    {
+        "has",
+        "is",
+        "require",
+        "requires",
+        "allow",
+        "allows",
+        "enable",
+        "enabled",
+        "use",
+        "uses",
+    }
+)
+_BENIGN_TOKEN_PREFIXES = frozenset(
+    {
+        "page",
+        "next",
+        "prev",
+        "previous",
+        "cursor",
+        "continuation",
+        "design",
+        "style",
+        "theme",
+        "color",
+        "font",
+        "spacing",
+        "max",
+        "min",
+        "total",
+        "input",
+        "output",
+        "prompt",
+        "completion",
+        "cached",
+        "used",
+        "remaining",
+        "budget",
+        "limit",
+        "count",
+    }
+)
+_SECRET_TOKENS_PLURAL_PREFIXES = frozenset(
+    {
+        "auth",
+        "access",
+        "refresh",
+        "api",
+        "secret",
+        "session",
+        "bearer",
+        "csrf",
+        "oauth",
+        "id",
+        "jwt",
+        "reset",
+        "verify",
+        "verification",
+        "recovery",
+        "invite",
+    }
+)
+_SECRET_TOKEN_PAIRS = frozenset(
+    {
+        ("api", "key"),
+        ("api", "keys"),
+        ("private", "key"),
+        ("private", "keys"),
+        ("access", "key"),
+        ("access", "keys"),
+        ("secret", "key"),
+        ("secret", "keys"),
+        ("session", "id"),
+        ("session", "cookie"),
+        ("auth", "cookie"),
+        ("set", "cookie"),
+        ("card", "number"),
+        ("credit", "card"),
+        ("auth", "header"),
+        ("password", "confirm"),
+        ("password", "confirmation"),
+        ("password", "hash"),
+        ("password", "digest"),
+    }
+)
 
 
 def _is_secret_key_name(key: str) -> bool:
@@ -1145,22 +1129,25 @@ class DefaultSecretFilter:
             )
         return False
 
-    def _is_allowlisted_path(self, ptr: PointerSummary) -> bool:
-        return any(
-            ptr.path == p or ptr.path.startswith(f"{p}/") for p in self._allowlist_paths
-        )
-
     def __call__(self, ptr: PointerSummary) -> bool:
-        if self._is_allowlisted_path(ptr):
+        if ptr.path in self._allowlist_paths:
             return False
-        if self._segment_is_secret(ptr.key):
-            return True
         if ptr.path and ptr.path != "/":
-            return any(
-                self._segment_is_secret(_unescape_pointer_segment(seg))
+            segments = [
+                _unescape_pointer_segment(seg)
                 for seg in ptr.path.lstrip("/").split("/")
+                if seg
+            ]
+            start = max(
+                (
+                    len([s for s in p.lstrip("/").split("/") if s])
+                    for p in self._allowlist_paths
+                    if ptr.path.startswith(f"{p}/")
+                ),
+                default=0,
             )
-        return False
+            return any(self._segment_is_secret(seg) for seg in segments[start:])
+        return self._segment_is_secret(ptr.key)
 
 
 def _without_non_mutable_secrets(
@@ -1327,10 +1314,19 @@ class _RedactionRules:
 
 
 def _redact_value(
-    value: Any, path: str, rules: _RedactionRules, array_path: str | None = None
+    value: Any,
+    path: str,
+    rules: _RedactionRules,
+    array_path: str | None = None,
+    *,
+    depth: int = 0,
+    seen: frozenset[int] = frozenset(),
 ) -> Any:
     """Copies `value`, leaving out the fields that `rules` drops."""
     if isinstance(value, Mapping):
+        if depth >= _MAX_INSPECT_DEPTH or id(value) in seen:
+            return {}
+        next_seen = seen | {id(value)}
         kept: dict[str, Any] = {}
         for raw_key, child in value.items():
             key = str(raw_key)
@@ -1338,16 +1334,28 @@ def _redact_value(
             if not rules.drops_field(
                 child_path, key, child, array_path, siblings=value
             ):
-                kept[key] = _redact_value(child, child_path, rules)
+                kept[key] = _redact_value(
+                    child, child_path, rules, depth=depth + 1, seen=next_seen
+                )
         return kept
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        if depth >= _MAX_INSPECT_DEPTH or id(value) in seen:
+            return []
+        next_seen = seen | {id(value)}
         # An excluded element becomes None rather than being removed, so the
         # indices of the elements after it stay the same.
         return [
             (
                 None
                 if _is_excluded_path(f"{path}/{idx}", rules.exclude)
-                else _redact_value(item, f"{path}/{idx}", rules, array_path=path)
+                else _redact_value(
+                    item,
+                    f"{path}/{idx}",
+                    rules,
+                    array_path=path,
+                    depth=depth + 1,
+                    seen=next_seen,
+                )
             )
             for idx, item in enumerate(value)
         ]

@@ -45,11 +45,11 @@ def _is_suppressed() -> bool:
 
 
 def _warn(name: str) -> None:
-    """Emits an experimental `FutureWarning` unless suppressed."""
+    """Emits an experimental `UserWarning` unless suppressed."""
     if not _is_suppressed():
         warnings.warn(
             f"[EXPERIMENTAL] {name}: {_MESSAGE}",
-            category=FutureWarning,
+            category=UserWarning,
             stacklevel=3,
         )
 
@@ -62,7 +62,7 @@ def experimental(obj: T) -> T:
 
     Returns:
         The class with a warning added to `__init__`, or a wrapper callable
-        that emits a `FutureWarning` before each invocation. A coroutine
+        that emits a `UserWarning` before each invocation. A coroutine
         function gets a coroutine function wrapper.
 
     Raises:

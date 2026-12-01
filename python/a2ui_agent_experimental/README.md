@@ -2,7 +2,7 @@
 
 `a2ui-agent-experimental` holds experimental agent extensions for A2UI, built on [`a2ui-core`](../a2ui_core/README.md) and [`a2ui-agent-sdk`](../a2ui_agent/README.md). Each experiment is a separate subpackage of the `a2ui.experimental` namespace. The first one is `a2ui.experimental.decision`, the framework-neutral decision-model kernel.
 
-Everything in this package can change or be removed in any release. The entry points emit a `FutureWarning` when they are used. Set the `A2UI_SUPPRESS_EXPERIMENTAL_FEATURE_WARNINGS` environment variable to `1` to silence the warnings.
+Everything in this package can change or be removed in any release. The entry points emit a `UserWarning` when they are used. Set the `A2UI_SUPPRESS_EXPERIMENTAL_FEATURE_WARNINGS` environment variable to `1` to silence the warnings.
 
 ## Installation
 
@@ -26,7 +26,7 @@ Available with the base install (`a2ui.experimental.decision`):
 - `DecisionModel`, `DecisionBatch`, `DecisionQuestion`, `DecisionAnswer`, `DecisionDistribution`, `DecisionModelError`: Vendor-agnostic contract and data models for structured decision batches.
 - `ask`, `yes_no`, `choice`, `score`, `QuestionSpec`, `DecisionAnswers`: Ergonomic helpers for composing and invoking decision batches.
 - `CatalogDecisionGraph`, `ComponentNodeSpec`, `ComponentSlot`, `SlotKind`: Catalog-agnostic component and slot graph built on `a2ui.utils.CatalogSchemaInspector`.
-- `inspect_pointers`, `inspect_payload_pointers`, `redact_payload`, `PointerSummary`, `DefaultSecretFilter`, `BasicEnglishTypeClassifier`, `SemanticType`: RFC 6901 JSON Pointer inspection, semantic classification, and secret redaction for structured payloads.
+- `inspect_pointers`, `redact_payload`, `PointerSummary`, `DefaultSecretFilter`, `BasicEnglishTypeClassifier`, `SemanticType`: RFC 6901 JSON Pointer inspection, semantic classification, and secret redaction for structured payloads.
 - `MockDecisionModel`, `Calibration`, `answer_from_distribution`, `invoke_decision_model`: Deterministic offline model and calibration utilities for testing and evaluation.
 
 Public SDK seams consumed from `a2ui-agent-sdk`:

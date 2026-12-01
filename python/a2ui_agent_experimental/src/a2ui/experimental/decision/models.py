@@ -25,26 +25,9 @@ import math
 from typing import Any, Literal, TypeAlias
 
 from a2ui.core import A2uiError, A2uiValidationError
+from a2ui.utils import PropertyValueType
 
-
-class _WireEnum(str, Enum):
-    """String enum whose `str()`, `format()`, and `hash()` follow the wire value.
-
-    Since Python 3.11, `format()` on a plain `(str, Enum)` member returns
-    `ClassName.MEMBER`, which would break f-string keys such as
-    ``f"{query.task}:{query.prompt}"`` used by decision models. Hashing
-    by the string value lets members stand in for their wire strings in sets
-    and dict keys (``SemanticType.IMAGE_URL in {"image_url"}``).
-    """
-
-    def __str__(self) -> str:
-        return str.__str__(self)
-
-    def __format__(self, format_spec: str) -> str:
-        return str.__format__(str(self), format_spec)
-
-    def __hash__(self) -> int:
-        return str.__hash__(self)
+from ._internal import _WireEnum
 
 
 class QuestionKind(_WireEnum):
@@ -259,24 +242,24 @@ class ComponentSlot:
         required: Whether the component schema requires this property.
         value_type: Coarse value type for `DATA_VALUE`, `LITERAL_PRIMITIVE`, or
             `STRUCTURED` slots, when applicable.
-        enum_values: Allowed string values for `STATIC_ENUM` slots.
+        is_integer: Whether a numeric slot requires integer values.
+        enum_values: Allowed typed literal values for `STATIC_ENUM` slots.
         child_id_key: Object key holding the child component ID for
             `NAMED_CHILD_ARRAY` slots.
         label_key: Object key holding the tab or item label for
             `NAMED_CHILD_ARRAY` slots.
         description: Human-readable property description from the catalog.
-        schema: Raw JSON Schema for this property from the catalog.
     """
 
     name: str
     kind: SlotKind
     required: bool
-    value_type: str | None = None
-    enum_values: tuple[str, ...] = ()
+    value_type: PropertyValueType | None = None
+    is_integer: bool = False
+    enum_values: tuple[Any, ...] = ()
     child_id_key: str | None = None
     label_key: str | None = None
     description: str = ""
-    schema: Mapping[str, Any] = field(default_factory=dict, hash=False)
 
 
 @dataclass(frozen=True)
@@ -734,10 +717,20 @@ class ExpressSurfaceSpec:
         object.__setattr__(self, "required_paths", tuple(self.required_paths))
 
 
+DecisionErrorCode: TypeAlias = Literal[
+    "DECISION_MODEL_ERROR",
+    "DECISION_TIMEOUT",
+    "DECISION_BACKEND_ERROR",
+    "DECISION_CONTRACT_ERROR",
+    "DECISION_INVALID_OPTION",
+]
+
+
 class DecisionModelError(A2uiError):
     """Raised when a decision model fails, times out, or returns invalid answers.
 
     Attributes:
+        code: Structured machine-readable error code.
         cause: The underlying exception, when there is one.
     """
 
@@ -745,7 +738,8 @@ class DecisionModelError(A2uiError):
         self,
         message: str,
         *,
+        code: DecisionErrorCode = "DECISION_MODEL_ERROR",
         cause: BaseException | None = None,
     ) -> None:
-        super().__init__(message)
+        super().__init__(message, code=code)
         self.cause = cause
