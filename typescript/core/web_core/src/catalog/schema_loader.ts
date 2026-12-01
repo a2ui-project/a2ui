@@ -1192,14 +1192,12 @@ function convertTypelessSchemaToZod(
     const objectValidator = hasObjectKeywords
       ? convertObjectSchemaToZod(propSchema, rootDoc, visitedPointers, defCache)
       : undefined;
-    const stringValidator = hasStringKeywords
-      ? convertPropertyToZod({...propSchema, type: 'string'}, rootDoc, visitedPointers, defCache)
-      : undefined;
+    const stringValidator = hasStringKeywords ? convertStringSchemaToZod(propSchema) : undefined;
     const numberValidator = hasNumberKeywords
-      ? convertPropertyToZod({...propSchema, type: 'number'}, rootDoc, visitedPointers, defCache)
+      ? convertNumberSchemaToZod(propSchema, false)
       : undefined;
     const arrayValidator = hasArrayKeywords
-      ? convertPropertyToZod({...propSchema, type: 'array'}, rootDoc, visitedPointers, defCache)
+      ? convertArraySchemaToZod(propSchema, rootDoc, visitedPointers, defCache)
       : undefined;
 
     base = z.any().superRefine((val, ctx) => {

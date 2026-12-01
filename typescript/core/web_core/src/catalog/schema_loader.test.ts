@@ -2854,5 +2854,24 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.deepStrictEqual(schema.parse({mode: 'turbo'}), {mode: 'turbo'});
       assert.strictEqual(schema.safeParse({mode: 'x'}).success, false);
     });
+
+    it('handles combinators combining typeless object and primitive keywords without infinite recursion', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          value: {
+            minProperties: 1,
+            minLength: 3,
+            oneOf: [{type: 'object'}, {type: 'string'}],
+          },
+        },
+        required: ['value'],
+      });
+
+      assert.strictEqual(schema.safeParse({value: {a: 1}}).success, true);
+      assert.strictEqual(schema.safeParse({value: {}}).success, false);
+      assert.strictEqual(schema.safeParse({value: 'abc'}).success, true);
+      assert.strictEqual(schema.safeParse({value: 'ab'}).success, false);
+    });
   });
 });
