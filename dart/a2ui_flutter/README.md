@@ -24,7 +24,7 @@ replace the [`genui`](https://pub.dev/packages/genui) package.
 ### Install
 
 ```bash
-flutter pub add a2ui_flutter a2ui_core
+flutter pub add a2ui_flutter a2ui_core material_ui
 ```
 
 ### Render a surface
