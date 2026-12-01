@@ -488,17 +488,15 @@ def _reachable_from_root(
     """Returns component IDs reachable via BFS from `root`."""
     if _ROOT_ID not in by_id:
         return set()
-    reachable: set[str] = set()
+    reachable: set[str] = {_ROOT_ID}
     queue: deque[str] = deque([_ROOT_ID])
     while queue:
         cid = queue.popleft()
-        if cid in reachable or cid not in by_id:
-            continue
-        reachable.add(cid)
         for child_id in _child_ids_of(
             by_id[cid], graph=graph, surface_catalog_id=surface_catalog_id
         ):
             if child_id in by_id and child_id not in reachable:
+                reachable.add(child_id)
                 queue.append(child_id)
     return reachable
 

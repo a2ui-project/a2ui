@@ -682,7 +682,10 @@ def _hint_dict(hint: str | None) -> dict[str, Any]:
 
 def _url_extension(text: str) -> str:
     """Extracts the lowercase file extension from a URL or file path."""
-    path = urlparse(text).path if "://" in text else text.split("?", 1)[0]
+    try:
+        path = urlparse(text).path if "://" in text else text.split("?", 1)[0]
+    except ValueError:
+        path = text.split("?", 1)[0]
     dot = path.rfind(".")
     if dot == -1:
         return ""
