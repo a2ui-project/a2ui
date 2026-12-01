@@ -1291,3 +1291,9 @@ def test_decision_model_error_sets_structured_codes() -> None:
     with pytest.raises(DecisionModelError) as contract_exc:
         asyncio.run(invoke_decision_model(bad_contract, batch))
     assert contract_exc.value.code == "DECISION_CONTRACT_ERROR"
+
+
+def test_inspect_pointers_handles_malformed_ipv6_url() -> None:
+    pointers = inspect_pointers({"link": "http://[invalid/photo.png"})
+    assert len(pointers) == 1
+    assert pointers[0].path == "/link"
