@@ -45,10 +45,19 @@
   `a2ui.inference_formats.experimental.decision_cascade` for single-batch UI
   gating, template selection, and catalog pruning
   ([#4321](https://github.com/a2ui-project/a2ui/pull/4321)).
-- Add `ToolPointerBinder` in
-  `a2ui.inference_formats.experimental.decision_binder` for binding tool-result
-  JSON Pointers directly into Express templates, `@macro` components, and
-  Client-Side Templates without an extra LLM synthesis call.
+- Add `ToolPointerBinder` (`bind_tool_output`, `fill_macro` and `target_keys`)
+  and `BindResult` in `a2ui.inference_formats.experimental.decision_binder` for
+  binding tool-result JSON Pointers directly into surface templates, `@macro`
+  components, and Client-Side Templates without an extra LLM synthesis call.
+  The package also exports `SurfaceTemplate` with the `ExpressSurfaceTemplate`
+  adapter for `ExpressSurfaceSpec`, and the `BindingState`, `StateFormatter`,
+  `format_binding_state` and `PointerInspector` customization hooks
+  ([#4322](https://github.com/a2ui-project/a2ui/pull/4322)).
+- Add `redact_payload` to `a2ui.inference_formats.experimental.decision`, which
+  copies a payload without the fields that `inspect_pointers` hides.
+  `inspect_pointers` no longer offers pointers through `__proto__`,
+  `constructor` or `prototype` keys
+  ([#4322](https://github.com/a2ui-project/a2ui/pull/4322)).
 
 ## 0.12.1 (2026-11-23)
 

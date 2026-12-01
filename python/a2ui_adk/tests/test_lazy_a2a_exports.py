@@ -73,6 +73,11 @@ def test_base_exports_work_without_a2a(adk_without_a2a) -> None:
     assert adk_without_a2a.A2uiInstruction is not None
     assert adk_without_a2a.A2uiProcessorStore is not None
     assert adk_without_a2a.A2uiRendererCallsStore is not None
+    assert adk_without_a2a.ToolUiContext is not None
+    assert adk_without_a2a.ToolUiProducer is not None
+    assert adk_without_a2a.SkipSummarizationPredicate is not None
+    assert adk_without_a2a.AfterToolCallbackFn is not None
+    assert adk_without_a2a.make_tool_ui_callback is not None
 
 
 @pytest.mark.parametrize("name", A2A_EXPORTS)
