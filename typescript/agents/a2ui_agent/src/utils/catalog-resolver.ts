@@ -22,8 +22,8 @@ import {
   V09_STANDARD_DEFS,
   V10_STANDARD_DEFS,
 } from '../internal/web-core.js';
-import {CatalogConfig} from '../processor/catalog-config.js';
-import {catalogFromDocument} from '../processor/catalog-providers.js';
+import {CatalogConfig} from '../processor/catalog-config-base.js';
+import {catalogFromDocument} from '../processor/in-memory-catalog-provider.js';
 import {toWireProtocolVersion} from './protocol-version.js';
 
 const ENTRY_FIELDS = ['supportedCatalogIds', 'inlineCatalogs'] as const;

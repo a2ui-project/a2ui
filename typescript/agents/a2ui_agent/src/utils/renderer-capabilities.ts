@@ -16,7 +16,7 @@
 
 import {A2uiCatalogError} from '../errors.js';
 import {RendererCapabilities, toCanonicalVersion} from '../internal/web-core.js';
-import {catalogFromDocument} from '../processor/catalog-providers.js';
+import {catalogFromDocument} from '../processor/in-memory-catalog-provider.js';
 import {ProtocolVersion} from '../types.js';
 import {assertResolvableInlineCatalogLocalRefs} from './catalog-resolver.js';
 

@@ -6,6 +6,7 @@
 - (v0_9_1) `DirectJsonPromptGenerator` gives the v0.9.1 agent-to-renderer schema the `$id` `https://a2ui.org/specification/v0_9_1/server_to_client.json`, which `specification/v0_9_1/json/server_to_client.json` declares. It gave it v0.9's `$id` ([#3974](https://github.com/a2ui-project/a2ui/issues/3974), [#3975](https://github.com/a2ui-project/a2ui/pull/3975)).
 - `Skill.toMarkdown` writes every frontmatter string value and every `metadata` key double-quoted, and no longer wraps long values, so a YAML parser reads each one back as the same string. A description such as `Use when building:` produced invalid YAML, and one such as `2026-01-01` read back as a date ([#4217](https://github.com/a2ui-project/a2ui/pull/4217)).
 - `SkillGenerator` names a catalog skill after the last segment of the catalog id even when that segment starts with `v`, such as `vegachart`, and skips only a version segment such as `v1` or `v0_9`. The vegachart catalog's skill was named `a2ui-catalogs` and is now `a2ui-vegachart` ([#4217](https://github.com/a2ui-project/a2ui/pull/4217)).
+- Add a browser-safe `@a2ui/agent/browser` subpath export and a `browser` export condition on `@a2ui/agent` so browser bundlers (such as Vite and esbuild) can bundle the SDK without resolving Node.js `fs` or `path`. The browser entry exposes the full public API except Node filesystem helpers (`FileSystemCatalogProvider`, `CatalogConfig.fromPath`, and `SkillSet.exportToDirectory`); Node.js imports of `@a2ui/agent` are unchanged.
 
 ## 0.2.1
 

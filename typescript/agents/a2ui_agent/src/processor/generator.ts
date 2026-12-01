@@ -20,7 +20,7 @@ import {ExpressFormatFactory} from '../inference-formats/express/format.js';
 import {AgentToRendererMessage, RendererCapabilities} from '../internal/web-core.js';
 import {resolveCatalogs} from '../utils/catalog-resolver.js';
 import {validatePayload} from '../utils/validation.js';
-import {CatalogConfig} from './catalog-config.js';
+import {CatalogConfig} from './catalog-config-base.js';
 import {A2uiRequestProcessor, A2uiRequestProcessorOptions} from './processor.js';
 
 /**
