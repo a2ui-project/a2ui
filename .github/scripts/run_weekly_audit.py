@@ -16,8 +16,14 @@
 
 import inspect
 import os
+from pathlib import Path
 import sys
-import time
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from antigravity_client import poll_interaction  # noqa: E402
 
 
 def main() -> None:
@@ -64,30 +70,12 @@ def main() -> None:
     print(f"Interaction created! ID: {interaction.id}")
 
     # Poll for completion with a 30-second interval (max 60 minutes)
-    max_attempts = 120
-    attempts = 0
-    consecutive_failures = 0
-    max_consecutive_failures = 20
-    while interaction.status in ["in_progress", "queued"]:
-        if attempts >= max_attempts:
-            raise TimeoutError("Audit interaction timed out after 60 minutes.")
-        time.sleep(30)
-        attempts += 1
-        try:
-            interaction = client.interactions.get(id=interaction.id)
-            consecutive_failures = 0
-            print(f"Current status: {interaction.status}...")
-        except Exception as err:
-            consecutive_failures += 1
-            print(
-                "Transient error fetching interaction status"
-                f" ({consecutive_failures}/{max_consecutive_failures}): {err}"
-            )
-            if consecutive_failures >= max_consecutive_failures:
-                raise RuntimeError(
-                    f"Failed to fetch interaction status {max_consecutive_failures}"
-                    f" consecutive times: {err}"
-                ) from err
+    interaction = poll_interaction(
+        client,
+        interaction,
+        max_attempts=120,
+        label="Audit interaction",
+    )
 
     print("--- Audit Completed ---")
     print(interaction.output_text)

@@ -1,0 +1,69 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Shared polling utilities for Antigravity Managed Agent interactions."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+POLL_INTERVAL_SECONDS = 30
+MAX_CONSECUTIVE_POLL_ERRORS = 20
+
+
+def _best_effort_cancel(client: Any, interaction_id: Any) -> None:
+    try:
+        client.interactions.cancel(id=interaction_id)
+    except Exception as cancel_err:
+        print(f"Best-effort cancel failed for {interaction_id}: {cancel_err}")
+
+
+def poll_interaction(
+    client: Any,
+    interaction: Any,
+    *,
+    poll_interval: int = POLL_INTERVAL_SECONDS,
+    max_attempts: int = 120,
+    max_consecutive_errors: int = MAX_CONSECUTIVE_POLL_ERRORS,
+    label: str = "Interaction",
+) -> Any:
+    """Polls an Antigravity interaction until terminal status or timeout."""
+    attempts = 0
+    consecutive_failures = 0
+    while interaction.status in ("in_progress", "queued"):
+        if attempts >= max_attempts:
+            _best_effort_cancel(client, interaction.id)
+            raise TimeoutError(
+                f"{label} {interaction.id} timed out after "
+                f"{(max_attempts * poll_interval) // 60} minutes."
+            )
+        time.sleep(poll_interval)
+        attempts += 1
+        try:
+            interaction = client.interactions.get(id=interaction.id)
+            consecutive_failures = 0
+            print(f"[poll {attempts}/{max_attempts}] status={interaction.status}")
+        except Exception as err:
+            consecutive_failures += 1
+            print(
+                "Transient error fetching interaction status "
+                f"({consecutive_failures}/{max_consecutive_errors}): {err}"
+            )
+            if consecutive_failures >= max_consecutive_errors:
+                raise RuntimeError(
+                    "Failed to fetch interaction status "
+                    f"{max_consecutive_errors} consecutive times: {err}"
+                ) from err
+    return interaction

@@ -50,12 +50,14 @@ SEVERITY_ORDER: dict[str, int] = {
     "Nit": 4,
 }
 
+VALID_CHECK_STATUSES: frozenset[str] = frozenset({"passed", "failed", "skipped"})
+
 _HUNK_HEADER_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _STATE_MARKER_RE = re.compile(r"<!--\s*a2ui-review-bot:v1\s+((?:(?!-->).)+?)\s*-->")
 _STATE_KV_RE = re.compile(r"([a-z_]+)=([A-Za-z0-9._:/-]+)")
 _FENCED_JSON_RE = re.compile(r"```(?:json)?\s*\n(.*?)\n```", re.IGNORECASE | re.DOTALL)
 _DISALLOWED_HTML_RE = re.compile(
-    r"</?(?:script|iframe|object|embed|img|svg|style|form|input|meta|link|base)\b[^>]*>",
+    r"<!--[\s\S]*?(?:-->|$)|</?(?:script|iframe|object|embed|img|svg|style|form|input|meta|link|base)\b[^>]*>",
     re.IGNORECASE,
 )
 _UNSAFE_LINK_SCHEME_RE = re.compile(
@@ -65,7 +67,7 @@ _UNSAFE_LINK_SCHEME_RE = re.compile(
 _MENTION_RE = re.compile(
     r"(?<![A-Za-z0-9_/.`])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?(?:/[A-Za-z0-9._-]+)?)(?![A-Za-z0-9_/-])"
 )
-_CODE_SEGMENT_RE = re.compile(r"(```.*?```|`[^`\n]+`)", re.DOTALL)
+_CODE_SEGMENT_RE = re.compile(r"(?<!\\)(```.*?```|`[^`\n]+`)", re.DOTALL)
 
 
 class ReviewPosterClient(Protocol):
@@ -275,6 +277,37 @@ def _normalize_side(raw_side: Any) -> str:
     return "LEFT" if str(raw_side or "").strip().upper() == "LEFT" else "RIGHT"
 
 
+def _is_review_payload_dict(parsed: Any) -> bool:
+    return isinstance(parsed, dict) and (
+        "recommendation" in parsed or "summary" in parsed or "comments" in parsed
+    )
+
+
+def _decode_fenced_review_json(text: str) -> dict[str, Any] | None:
+    for block in reversed(_FENCED_JSON_RE.findall(text)):
+        try:
+            parsed = json.loads(block.strip())
+        except json.JSONDecodeError:
+            continue
+        if _is_review_payload_dict(parsed):
+            return dict(parsed)
+    return None
+
+
+def _decode_embedded_review_json(text: str) -> dict[str, Any] | None:
+    decoder = json.JSONDecoder()
+    for start_idx in range(len(text) - 1, -1, -1):
+        if text[start_idx] != "{":
+            continue
+        try:
+            parsed, _ = decoder.raw_decode(text[start_idx:])
+        except json.JSONDecodeError:
+            continue
+        if _is_review_payload_dict(parsed):
+            return dict(parsed)
+    return None
+
+
 def _extract_json_object(raw_text: str) -> dict[str, Any]:
     text = raw_text.strip()
     if not text:
@@ -282,37 +315,75 @@ def _extract_json_object(raw_text: str) -> dict[str, Any]:
 
     try:
         parsed = json.loads(text)
-        if isinstance(parsed, dict):
-            return parsed
+        if _is_review_payload_dict(parsed):
+            return dict(parsed)
     except json.JSONDecodeError:
         pass
 
-    fenced_blocks = _FENCED_JSON_RE.findall(text)
-    for block in reversed(fenced_blocks):
-        try:
-            parsed = json.loads(block.strip())
-            if isinstance(parsed, dict):
-                return parsed
-        except json.JSONDecodeError:
-            continue
+    fenced = _decode_fenced_review_json(text)
+    if fenced is not None:
+        return fenced
 
-    # Final fallback: decode the last top-level JSON object embedded in prose.
-    decoder = json.JSONDecoder()
-    for start_idx in range(len(text) - 1, -1, -1):
-        if text[start_idx] != "{":
-            continue
-        try:
-            parsed, _ = decoder.raw_decode(text[start_idx:])
-            if isinstance(parsed, dict) and (
-                "recommendation" in parsed
-                or "summary" in parsed
-                or "comments" in parsed
-            ):
-                return parsed
-        except json.JSONDecodeError:
-            continue
+    embedded = _decode_embedded_review_json(text)
+    if embedded is not None:
+        return embedded
 
     raise ValueError("Could not locate a valid review JSON object in agent output.")
+
+
+def _parse_attention_areas(raw_attention: Any) -> tuple[str, ...]:
+    if not isinstance(raw_attention, list):
+        return ()
+    return tuple(text for item in raw_attention if (text := str(item).strip()))
+
+
+def _parse_checks_run(raw_checks: Any) -> tuple[ReviewCheck, ...]:
+    if not isinstance(raw_checks, list):
+        return ()
+    checks: list[ReviewCheck] = []
+    for entry in raw_checks:
+        if not isinstance(entry, Mapping):
+            continue
+        command = str(entry.get("command") or "").strip()
+        if not command:
+            continue
+        raw_status = str(entry.get("status") or "skipped").strip().lower()
+        status = raw_status if raw_status in VALID_CHECK_STATUSES else "skipped"
+        details = str(entry.get("details") or "").strip()
+        checks.append(ReviewCheck(command=command, status=status, details=details))
+    return tuple(checks)
+
+
+def _parse_single_comment(entry: Any) -> ReviewComment | None:
+    if not isinstance(entry, Mapping):
+        return None
+    path = _normalize_repo_path(str(entry.get("path") or ""))
+    main_comment = str(entry.get("main_comment") or "").strip()
+    if not path or not main_comment:
+        return None
+    try:
+        line = int(entry.get("line", 0))
+    except (TypeError, ValueError):
+        line = 0
+    return ReviewComment(
+        path=path,
+        line=line,
+        side=_normalize_side(entry.get("side")),
+        severity=_normalize_severity(entry.get("severity")),
+        main_comment=main_comment,
+        additional_info=str(entry.get("additional_info") or "").strip(),
+    )
+
+
+def _parse_review_comments(raw_comments: Any) -> tuple[ReviewComment, ...]:
+    if not isinstance(raw_comments, list):
+        return ()
+    comments = [
+        parsed
+        for entry in raw_comments
+        if (parsed := _parse_single_comment(entry)) is not None
+    ]
+    return tuple(comments)
 
 
 def parse_review_payload(raw_text: str) -> ReviewPayload:
@@ -327,72 +398,23 @@ def parse_review_payload(raw_text: str) -> ReviewPayload:
     if not summary:
         summary = "Automated review completed without a top-level summary."
 
-    guidance_response = str(data.get("guidance_response") or "").strip()
-
-    raw_attention = data.get("human_attention_areas")
-    attention_items: list[str] = []
-    if isinstance(raw_attention, list):
-        for item in raw_attention:
-            text = str(item).strip()
-            if text:
-                attention_items.append(text)
-
-    raw_checks = data.get("checks_run")
-    checks: list[ReviewCheck] = []
-    if isinstance(raw_checks, list):
-        for entry in raw_checks:
-            if not isinstance(entry, Mapping):
-                continue
-            command = str(entry.get("command") or "").strip()
-            if not command:
-                continue
-            status = str(entry.get("status") or "skipped").strip().lower()
-            details = str(entry.get("details") or "").strip()
-            checks.append(ReviewCheck(command=command, status=status, details=details))
-
-    raw_comments = data.get("comments")
-    comments: list[ReviewComment] = []
-    if isinstance(raw_comments, list):
-        for entry in raw_comments:
-            if not isinstance(entry, Mapping):
-                continue
-            path = _normalize_repo_path(str(entry.get("path") or ""))
-            main_comment = str(entry.get("main_comment") or "").strip()
-            if not path or not main_comment:
-                continue
-            try:
-                line = int(entry.get("line", 0))
-            except (TypeError, ValueError):
-                line = 0
-            comments.append(
-                ReviewComment(
-                    path=path,
-                    line=line,
-                    side=_normalize_side(entry.get("side")),
-                    severity=_normalize_severity(entry.get("severity")),
-                    main_comment=main_comment,
-                    additional_info=str(entry.get("additional_info") or "").strip(),
-                )
-            )
-
     return ReviewPayload(
         recommendation=recommendation,
         summary=summary,
-        guidance_response=guidance_response,
-        human_attention_areas=tuple(attention_items),
-        checks_run=tuple(checks),
-        comments=tuple(comments),
+        guidance_response=str(data.get("guidance_response") or "").strip(),
+        human_attention_areas=_parse_attention_areas(data.get("human_attention_areas")),
+        checks_run=_parse_checks_run(data.get("checks_run")),
+        comments=_parse_review_comments(data.get("comments")),
     )
 
 
 def sanitize_markdown(text: str) -> str:
     """Strips unsafe HTML/schemes and neutralizes `@mentions` outside code spans."""
-    cleaned = _DISALLOWED_HTML_RE.sub("", text)
-    cleaned = _UNSAFE_LINK_SCHEME_RE.sub(r"\1blocked:", cleaned)
-
-    parts = _CODE_SEGMENT_RE.split(cleaned)
+    parts = _CODE_SEGMENT_RE.split(text)
     for idx in range(0, len(parts), 2):
-        parts[idx] = _MENTION_RE.sub(r"`@\1`", parts[idx])
+        segment = _DISALLOWED_HTML_RE.sub("", parts[idx])
+        segment = _UNSAFE_LINK_SCHEME_RE.sub(r"\1blocked:", segment)
+        parts[idx] = _MENTION_RE.sub(r"`@\1`", segment)
     return "".join(parts).strip()
 
 
@@ -444,6 +466,73 @@ def partition_comments(
     return inline, demoted
 
 
+def _format_checks_table(checks: Sequence[ReviewCheck]) -> str:
+    rows = [
+        "| Command | Status | Details |",
+        "| :------ | :----- | :------ |",
+    ]
+    for check in checks:
+        cmd = " ".join(check.command.splitlines()).replace("|", "\\|").replace("`", "'")
+        status = " ".join(sanitize_markdown(check.status).splitlines()).replace(
+            "|", "\\|"
+        )
+        details = " ".join(sanitize_markdown(check.details).splitlines()).replace(
+            "|", "\\|"
+        )
+        rows.append(f"| `{cmd}` | {status} | {details} |")
+    return "#### Sandbox verification\n\n" + "\n".join(rows)
+
+
+def _format_demoted_findings(demoted_comments: Sequence[ReviewComment]) -> str:
+    notes: list[str] = []
+    for comment in demoted_comments:
+        safe_path = " ".join(comment.path.splitlines()).replace("`", "'")
+        loc = f"`{safe_path}:{comment.line}`" if comment.line > 0 else f"`{safe_path}`"
+        entry = (
+            f"- **[{comment.severity}]** {loc}: "
+            f"{sanitize_markdown(comment.main_comment)}"
+        )
+        if comment.additional_info:
+            entry += f"\n  - {sanitize_markdown(comment.additional_info)}"
+        notes.append(entry)
+    return (
+        "<details>\n"
+        f"<summary>Additional findings ({len(demoted_comments)})</summary>\n\n"
+        + "\n".join(notes)
+        + "\n\n</details>"
+    )
+
+
+def _format_review_footer(
+    state: BotStateMarker,
+    *,
+    usage_summary: str,
+    elapsed_seconds: float | None,
+) -> str:
+    meta_parts = [
+        "<kbd>🤖 Automated review</kbd>",
+        f"Round {state.round_number}",
+        f"Model: `{state.model}`",
+        f"Commit: `{state.head_sha[:7]}`",
+    ]
+    if usage_summary:
+        meta_parts.append(usage_summary)
+    if elapsed_seconds is not None:
+        minutes, seconds = divmod(int(round(elapsed_seconds)), 60)
+        meta_parts.append(f"Duration: {minutes}m {seconds:02d}s")
+    return f"<sub>{' · '.join(meta_parts)}</sub>\n\n{format_bot_state_marker(state)}"
+
+
+def _truncate_review_content(content: str, footer_len: int) -> str:
+    max_content_chars = MAX_REVIEW_BODY_CHARS - footer_len - 80
+    if len(content) <= max_content_chars:
+        return content
+    truncated = content[:max_content_chars].rstrip()
+    if truncated.count("<details>") > truncated.count("</details>"):
+        truncated += "\n\n</details>"
+    return truncated + "\n\n_(Review body truncated to fit GitHub's size limit.)_"
+
+
 def format_review_body(
     payload: ReviewPayload,
     demoted_comments: Sequence[ReviewComment],
@@ -483,65 +572,15 @@ def format_review_body(
         sections.append(f"#### Areas requiring human attention\n\n{bullets}")
 
     if payload.checks_run:
-        rows = [
-            "| Command | Status | Details |",
-            "| :------ | :----- | :------ |",
-        ]
-        for check in payload.checks_run:
-            cmd = (
-                " ".join(check.command.splitlines())
-                .replace("|", "\\|")
-                .replace("`", "'")
-            )
-            status = " ".join(check.status.splitlines()).replace("|", "\\|")
-            details = " ".join(sanitize_markdown(check.details).splitlines()).replace(
-                "|", "\\|"
-            )
-            rows.append(f"| `{cmd}` | {status} | {details} |")
-        sections.append("#### Sandbox verification\n\n" + "\n".join(rows))
+        sections.append(_format_checks_table(payload.checks_run))
 
     if demoted_comments:
-        notes: list[str] = []
-        for comment in demoted_comments:
-            loc = (
-                f"`{comment.path}:{comment.line}`"
-                if comment.line > 0
-                else f"`{comment.path}`"
-            )
-            entry = (
-                f"- **[{comment.severity}]** {loc}: "
-                f"{sanitize_markdown(comment.main_comment)}"
-            )
-            if comment.additional_info:
-                entry += f"\n  - {sanitize_markdown(comment.additional_info)}"
-            notes.append(entry)
-        sections.append(
-            "<details>\n"
-            f"<summary>Additional findings ({len(demoted_comments)})</summary>\n\n"
-            + "\n".join(notes)
-            + "\n\n</details>"
-        )
+        sections.append(_format_demoted_findings(demoted_comments))
 
-    meta_parts = [
-        "<kbd>🤖 Automated review</kbd>",
-        f"Round {state.round_number}",
-        f"Model: `{state.model}`",
-        f"Commit: `{state.head_sha[:7]}`",
-    ]
-    if usage_summary:
-        meta_parts.append(usage_summary)
-    if elapsed_seconds is not None:
-        minutes, seconds = divmod(int(round(elapsed_seconds)), 60)
-        meta_parts.append(f"Duration: {minutes}m {seconds:02d}s")
-
-    footer = f"<sub>{' · '.join(meta_parts)}</sub>\n\n{format_bot_state_marker(state)}"
-    content = "\n\n".join(sections)
-    max_content_chars = MAX_REVIEW_BODY_CHARS - len(footer) - 64
-    if len(content) > max_content_chars:
-        content = (
-            content[:max_content_chars].rstrip()
-            + "\n\n_(Review body truncated to fit GitHub's size limit.)_"
-        )
+    footer = _format_review_footer(
+        state, usage_summary=usage_summary, elapsed_seconds=elapsed_seconds
+    )
+    content = _truncate_review_content("\n\n".join(sections), len(footer))
     return f"{content}\n\n{footer}"
 
 

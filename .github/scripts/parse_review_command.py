@@ -63,6 +63,19 @@ def resolve_model(raw_model: str) -> str:
     )
 
 
+def _match_model_flag(remaining: str) -> tuple[str, str] | None:
+    """Matches a leading `--model=<val>` or `--model <val>` flag if present."""
+    match = _MODEL_EQ_FLAG_RE.match(remaining) or _MODEL_SPACE_FLAG_RE.match(remaining)
+    if not match:
+        return None
+    raw_value = match.group(1)
+    if not raw_value:
+        raise InvalidReviewCommandError(
+            "Flag --model requires a value (hydrogen, carbon, or argon)."
+        )
+    return resolve_model(raw_value), (match.group(2) or "").strip()
+
+
 def _parse_leading_flags(tail: str, default_model: str) -> tuple[str, bool, str]:
     """Extracts leading `--model` and `--fresh` flags without choking on quotes."""
     model = resolve_model(default_model)
@@ -76,31 +89,48 @@ def _parse_leading_flags(tail: str, default_model: str) -> tuple[str, bool, str]
             remaining = (fresh_match.group(1) or "").strip()
             continue
 
-        eq_match = _MODEL_EQ_FLAG_RE.match(remaining)
-        if eq_match:
-            raw_value = eq_match.group(1)
-            if not raw_value:
-                raise InvalidReviewCommandError(
-                    "Flag --model requires a value (hydrogen, carbon, or argon)."
-                )
-            model = resolve_model(raw_value)
-            remaining = (eq_match.group(2) or "").strip()
-            continue
-
-        space_match = _MODEL_SPACE_FLAG_RE.match(remaining)
-        if space_match:
-            raw_value = space_match.group(1)
-            if not raw_value:
-                raise InvalidReviewCommandError(
-                    "Flag --model requires a value (hydrogen, carbon, or argon)."
-                )
-            model = resolve_model(raw_value)
-            remaining = (space_match.group(2) or "").strip()
+        model_result = _match_model_flag(remaining)
+        if model_result is not None:
+            model, remaining = model_result
             continue
 
         break
 
     return model, fresh, remaining
+
+
+def _update_fence_state(
+    stripped: str, active_char: str | None, active_len: int
+) -> tuple[bool, str | None, int]:
+    """Updates markdown code-fence state; returns `(matched_fence, char, len)`."""
+    fence_match = _FENCE_RE.match(stripped)
+    if not fence_match:
+        return False, active_char, active_len
+    marker = fence_match.group(1)
+    if active_char is None:
+        return True, marker[0], len(marker)
+    is_closing = (
+        marker[0] == active_char
+        and len(marker) >= active_len
+        and stripped[len(marker) :].strip() == ""
+    )
+    if is_closing:
+        return True, None, 0
+    return True, active_char, active_len
+
+
+def _build_guidance(inline_guidance: str, trailing_lines: list[str]) -> str:
+    """Combines inline and multi-line guidance and enforces `MAX_GUIDANCE_CHARS`."""
+    parts: list[str] = []
+    if inline_guidance:
+        parts.append(inline_guidance)
+    trailing_block = "\n".join(trailing_lines).strip()
+    if trailing_block:
+        parts.append(trailing_block)
+    guidance = "\n\n".join(parts).strip()
+    if len(guidance) > MAX_GUIDANCE_CHARS:
+        return guidance[:MAX_GUIDANCE_CHARS].rstrip() + "..."
+    return guidance
 
 
 def parse_review_command(
@@ -122,33 +152,18 @@ def parse_review_command(
 
     for idx, line in enumerate(lines):
         stripped = line.lstrip()
-
-        fence_match = _FENCE_RE.match(stripped)
-        if fence_match:
-            marker = fence_match.group(1)
-            if active_fence_char is None:
-                active_fence_char = marker[0]
-                active_fence_len = len(marker)
-            elif (
-                marker[0] == active_fence_char
-                and len(marker) >= active_fence_len
-                and stripped[len(marker) :].strip() == ""
-            ):
-                active_fence_char = None
-                active_fence_len = 0
-            continue
-
-        if active_fence_char is not None:
+        matched_fence, active_fence_char, active_fence_len = _update_fence_state(
+            stripped, active_fence_char, active_fence_len
+        )
+        if matched_fence or active_fence_char is not None:
             continue
 
         if not stripped:
             in_quoted_paragraph = False
             continue
-
         if stripped.startswith(">"):
             in_quoted_paragraph = True
             continue
-
         if in_quoted_paragraph:
             continue
 
@@ -158,18 +173,7 @@ def parse_review_command(
 
         tail = trigger_match.group(1) or ""
         model, fresh, inline_guidance = _parse_leading_flags(tail, default_model)
-
-        guidance_parts: list[str] = []
-        if inline_guidance:
-            guidance_parts.append(inline_guidance)
-        trailing_block = "\n".join(lines[idx + 1 :]).strip()
-        if trailing_block:
-            guidance_parts.append(trailing_block)
-
-        guidance = "\n\n".join(guidance_parts).strip()
-        if len(guidance) > MAX_GUIDANCE_CHARS:
-            guidance = guidance[:MAX_GUIDANCE_CHARS].rstrip() + "..."
-
+        guidance = _build_guidance(inline_guidance, lines[idx + 1 :])
         return ReviewCommand(model=model, fresh=fresh, guidance=guidance)
 
     return None

@@ -31,6 +31,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+import antigravity_client as agc  # noqa: E402
 import parse_review_command as prc  # noqa: E402
 import post_pr_review as ppr  # noqa: E402
 import run_pr_review as rpr  # noqa: E402
@@ -102,6 +103,10 @@ class TestParseReviewCommand(unittest.TestCase):
     def test_invalid_model_raises(self) -> None:
         with self.assertRaises(prc.InvalidReviewCommandError):
             prc.parse_review_command("/a2ui review --model invalid-model")
+        with self.assertRaises(prc.InvalidReviewCommandError):
+            prc.parse_review_command("/a2ui review --model=")
+        with self.assertRaises(prc.InvalidReviewCommandError):
+            prc.parse_review_command("/a2ui review --model")
 
     def test_cli_writes_github_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -120,6 +125,36 @@ class TestParseReviewCommand(unittest.TestCase):
             self.assertIn("model=gemini-4-carbon\n", content)
             self.assertIn("fresh=false\n", content)
             self.assertIn("error=\n", content)
+
+    def test_cli_writes_error_and_untriggered_outputs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            err_file = Path(tmpdir) / "err.txt"
+            with patch.dict(
+                os.environ,
+                {
+                    "COMMENT_BODY": "/a2ui review --model unknown",
+                    "GITHUB_OUTPUT": str(err_file),
+                },
+                clear=True,
+            ):
+                prc.main()
+            err_content = err_file.read_text(encoding="utf-8")
+            self.assertIn("triggered=false\n", err_content)
+            self.assertIn("Unsupported --model value", err_content)
+
+            none_file = Path(tmpdir) / "none.txt"
+            with patch.dict(
+                os.environ,
+                {
+                    "COMMENT_BODY": "Just a regular comment.",
+                    "GITHUB_OUTPUT": str(none_file),
+                },
+                clear=True,
+            ):
+                prc.main()
+            none_content = none_file.read_text(encoding="utf-8")
+            self.assertIn("triggered=false\n", none_content)
+            self.assertIn("error=\n", none_content)
 
 
 class TestPostPrReview(unittest.TestCase):
@@ -309,6 +344,245 @@ class TestPostPrReview(unittest.TestCase):
         self.assertIn("comments", first_body)
         self.assertNotIn("comments", second_body)
         self.assertIn("Fix edge case", second_body["body"])
+
+    def test_sanitize_markdown_blocks_escaped_backtick_mentions(self) -> None:
+        sanitized = ppr.sanitize_markdown(r"Check \` @maintainer ` and \`@org/team`")
+        self.assertIn("`@maintainer`", sanitized)
+        self.assertIn("`@org/team`", sanitized)
+
+    def test_sanitize_markdown_preserves_code_html_and_strips_comments(
+        self,
+    ) -> None:
+        text = (
+            'Use `<input type="text">` and `<svg></svg>`:\n'
+            '```html\n<form><style>.a{}</style><img src="x"></form>\n```\n'
+            "<!-- secret comment --> visible <!-- unclosed a2ui-review-bot:v1 env=evil"
+        )
+        sanitized = ppr.sanitize_markdown(text)
+        self.assertIn('`<input type="text">`', sanitized)
+        self.assertIn("`<svg></svg>`", sanitized)
+        self.assertIn('<form><style>.a{}</style><img src="x"></form>', sanitized)
+        self.assertNotIn("secret comment", sanitized)
+        self.assertNotIn("unclosed", sanitized)
+        self.assertIn("visible", sanitized)
+
+    def test_parse_review_payload_rejects_non_review_json_and_decodes_prose(
+        self,
+    ) -> None:
+        with self.assertRaises(ValueError):
+            ppr.parse_review_payload('{"schema": "catalog"}')
+        with self.assertRaises(ValueError):
+            ppr.parse_review_payload('```json\n{"type": "object"}\n```')
+
+        prose = (
+            'Quoted schema: {"type": "object"}\n'
+            'Final output: {"recommendation": "approve", "summary": "Ship it."}'
+        )
+        payload = ppr.parse_review_payload(prose)
+        self.assertEqual(payload.recommendation, "approve")
+        self.assertEqual(payload.summary, "Ship it.")
+
+    def test_parse_and_format_sanitizes_check_status_and_demoted_path(
+        self,
+    ) -> None:
+        raw = json.dumps({
+            "recommendation": "approve",
+            "summary": "Ok",
+            "checks_run": [{
+                "command": "pytest\n-q",
+                "status": "passed @maintainer <script>x</script>",
+                "details": "ok\nline2",
+            }],
+            "comments": [{
+                "path": "foo` @evil\nbar.py",
+                "line": 10,
+                "side": "RIGHT",
+                "severity": "P2",
+                "main_comment": "Note",
+            }],
+        })
+        payload = ppr.parse_review_payload(raw)
+        self.assertEqual(payload.checks_run[0].status, "skipped")
+        state = ppr.BotStateMarker("abc1234", "int_1", "env_1", "gemini-4-hydrogen", 1)
+        body = ppr.format_review_body(payload, payload.comments, state)
+        self.assertNotIn("@maintainer", body)
+        self.assertNotIn("foo`", body)
+        self.assertIn("`foo' @evil bar.py:10`", body)
+
+    def test_format_review_body_closes_unclosed_details_on_truncation(
+        self,
+    ) -> None:
+        huge_comment = ppr.ReviewComment(
+            path="foo.py",
+            line=10,
+            side="RIGHT",
+            severity="P1",
+            main_comment="x" * (ppr.MAX_REVIEW_BODY_CHARS + 500),
+        )
+        payload = ppr.ReviewPayload(
+            recommendation="request_changes",
+            summary="Summary",
+            guidance_response="",
+            human_attention_areas=(),
+            checks_run=(),
+            comments=(huge_comment,),
+        )
+        state = ppr.BotStateMarker("abc1234", "int_1", "env_1", "gemini-4-hydrogen", 1)
+        body = ppr.format_review_body(payload, (huge_comment,), state)
+        self.assertLessEqual(len(body), ppr.MAX_REVIEW_BODY_CHARS)
+        self.assertEqual(body.count("<details>"), body.count("</details>"))
+        self.assertIn(
+            "</details>\n\n_(Review body truncated to fit GitHub's size limit.)_",
+            body,
+        )
+        self.assertEqual(ppr.parse_bot_state_marker(body), state)
+
+    def test_submit_pr_review_reraises_non_422_and_empty_inline_422(
+        self,
+    ) -> None:
+        state = ppr.BotStateMarker("abc1234", "int_1", "env_1", "gemini-4-hydrogen", 1)
+        payload = ppr.ReviewPayload("approve", "Ok", "", (), (), ())
+        for code in (500, 422):
+            client = MagicMock()
+            client.request_json.side_effect = urllib.error.HTTPError(
+                url="https://api.github.com/repos/o/r/pulls/1/reviews",
+                code=code,
+                msg="Error",
+                hdrs=None,  # type: ignore[arg-type]
+                fp=io.BytesIO(b"{}"),
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                ppr.submit_pr_review(
+                    client,
+                    owner="o",
+                    repo="r",
+                    pr_number=1,
+                    payload=payload,
+                    valid_diff_lines={},
+                    state=state,
+                )
+            self.assertEqual(ctx.exception.code, code)
+            self.assertEqual(client.request_json.call_count, 1)
+
+
+class TestGitHubClient(unittest.TestCase):
+
+    @patch("time.sleep", return_value=None)
+    @patch("urllib.request.urlopen")
+    def test_get_retries_on_5xx_and_recovers(
+        self, mock_urlopen: MagicMock, mock_sleep: MagicMock
+    ) -> None:
+        err_502 = urllib.error.HTTPError(
+            url="https://api.github.com/repos/o/r",
+            code=502,
+            msg="Bad Gateway",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=io.BytesIO(b""),
+        )
+        ok_resp = MagicMock()
+        ok_resp.__enter__.return_value.read.return_value = b'{"ok": true}'
+        mock_urlopen.side_effect = [err_502, ok_resp]
+
+        gh = rpr.GitHubClient("tok")
+        result = gh.request_json("GET", "/repos/o/r")
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(mock_urlopen.call_count, 2)
+        mock_sleep.assert_called_once_with(1)
+
+    @patch("time.sleep", return_value=None)
+    @patch("urllib.request.urlopen")
+    def test_post_does_not_retry_on_5xx_or_timeout(
+        self, mock_urlopen: MagicMock, mock_sleep: MagicMock
+    ) -> None:
+        gh = rpr.GitHubClient("tok")
+        mock_urlopen.side_effect = TimeoutError("read timed out")
+        with self.assertRaises(TimeoutError):
+            gh.request_json("POST", "/repos/o/r/pulls/1/reviews", {"event": "COMMENT"})
+        self.assertEqual(mock_urlopen.call_count, 1)
+        mock_sleep.assert_not_called()
+
+        mock_urlopen.reset_mock()
+        mock_urlopen.side_effect = urllib.error.HTTPError(
+            url="https://api.github.com/repos/o/r/pulls/1/reviews",
+            code=502,
+            msg="Bad Gateway",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=io.BytesIO(b""),
+        )
+        with self.assertRaises(urllib.error.HTTPError):
+            gh.request_json("POST", "/repos/o/r/pulls/1/reviews", {"event": "COMMENT"})
+        self.assertEqual(mock_urlopen.call_count, 1)
+        mock_sleep.assert_not_called()
+
+    @patch("time.sleep", return_value=None)
+    @patch("urllib.request.urlopen")
+    def test_get_does_not_retry_on_4xx_and_fails_after_timeout_retries(
+        self, mock_urlopen: MagicMock, mock_sleep: MagicMock
+    ) -> None:
+        gh = rpr.GitHubClient("tok")
+        mock_urlopen.side_effect = urllib.error.HTTPError(
+            url="https://api.github.com/repos/o/r",
+            code=404,
+            msg="Not Found",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=io.BytesIO(b""),
+        )
+        with self.assertRaises(urllib.error.HTTPError):
+            gh.request_json("GET", "/repos/o/r")
+        self.assertEqual(mock_urlopen.call_count, 1)
+
+        mock_urlopen.reset_mock()
+        mock_urlopen.side_effect = TimeoutError("timed out")
+        with self.assertRaises(TimeoutError):
+            gh.request_json("GET", "/repos/o/r")
+        self.assertEqual(mock_urlopen.call_count, 3)
+        self.assertEqual(mock_sleep.call_count, 2)
+
+    def test_list_paginated_stops_on_short_page_and_respects_max_pages(
+        self,
+    ) -> None:
+        gh = rpr.GitHubClient("tok")
+        with patch.object(
+            gh,
+            "request_json",
+            side_effect=[[{"id": i} for i in range(100)], [{"id": 100}]],
+        ) as mock_req:
+            items = gh.list_paginated(
+                "/repos/o/r/pulls/1/comments?sort=created", max_pages=5
+            )
+        self.assertEqual(len(items), 101)
+        self.assertEqual(mock_req.call_count, 2)
+        self.assertIn(
+            "?sort=created&per_page=100&page=1", mock_req.call_args_list[0].args[1]
+        )
+
+
+class TestPollInteraction(unittest.TestCase):
+
+    @patch("time.sleep", return_value=None)
+    def test_poll_interaction_recovers_fails_fast_and_cancels_on_timeout(
+        self, mock_sleep: MagicMock
+    ) -> None:
+        client = MagicMock()
+        queued = MagicMock(id="int_1", status="queued")
+        done = MagicMock(id="int_1", status="completed")
+        client.interactions.get.side_effect = [RuntimeError("500"), done]
+        result = agc.poll_interaction(client, queued, max_attempts=5)
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(mock_sleep.call_count, 2)
+
+        client_fail = MagicMock()
+        client_fail.interactions.get.side_effect = RuntimeError("500")
+        with self.assertRaisesRegex(RuntimeError, "3 consecutive times"):
+            agc.poll_interaction(
+                client_fail, queued, max_attempts=5, max_consecutive_errors=3
+            )
+
+        client_timeout = MagicMock()
+        client_timeout.interactions.get.return_value = queued
+        with self.assertRaises(TimeoutError):
+            agc.poll_interaction(client_timeout, queued, max_attempts=1)
+        client_timeout.interactions.cancel.assert_called_once_with(id="int_1")
 
 
 class TestRunPrReview(unittest.TestCase):
@@ -506,7 +780,8 @@ class TestRunPrReview(unittest.TestCase):
             usage=MagicMock(total_tokens=15000),
         )
         mock_client.interactions.create.return_value = mock_done
-        mock_client.environments.files.download.side_effect = RuntimeError("not found")
+        # Empty workspace/review.json (cleared at resume start) falls back to output_text.
+        mock_client.environments.files.download.return_value = b""
 
         mock_google = MagicMock()
         mock_google.genai = mock_genai
@@ -582,9 +857,176 @@ class TestRunPrReview(unittest.TestCase):
         create_kwargs = mock_client.interactions.create.call_args.kwargs
         self.assertEqual(create_kwargs["previous_interaction_id"], "int_round1")
         self.assertEqual(create_kwargs["environment"], "env_round1")
-        self.assertEqual(mock_client.environments.files.upload.call_count, 4)
+        self.assertEqual(mock_client.environments.files.upload.call_count, 5)
+        uploaded_paths = [
+            call.kwargs["path"]
+            for call in mock_client.environments.files.upload.call_args_list
+        ]
+        self.assertIn("workspace/review.json", uploaded_paths)
         self.assertIn("round=2", str(posted_payloads[0]["body"]))
         mock_sleep.assert_not_called()
+
+    def test_try_download_review_json_ignores_empty_content(self) -> None:
+        client = MagicMock()
+        client.environments.files.download.return_value = b"   \n"
+        self.assertIsNone(rpr._try_download_review_json(client, "env_1"))
+        client.environments.files.download.return_value = "   "
+        self.assertIsNone(rpr._try_download_review_json(client, "env_1"))
+
+    def test_try_resume_environment_fallbacks(self) -> None:
+        state = ppr.BotStateMarker("sha", "int_1", "env_1", "gemini-4-hydrogen", 1)
+        client_deleted = MagicMock()
+        client_deleted.environments.get.return_value = MagicMock(status="deleted")
+        self.assertFalse(rpr._try_resume_environment(client_deleted, state, {}))
+
+        client_err = MagicMock()
+        client_err.environments.get.return_value = MagicMock(status="offline")
+        client_err.environments.files.upload.side_effect = RuntimeError("boom")
+        self.assertFalse(
+            rpr._try_resume_environment(
+                client_err, state, {"workspace/pr_context/metadata.json": "{}"}
+            )
+        )
+
+    def test_round_two_starts_fresh_when_model_changes(self) -> None:
+        prior_state = ppr.BotStateMarker(
+            "oldsha", "int_1", "env_1", "gemini-4-hydrogen", 1
+        )
+        config = rpr._ReviewConfig(
+            api_key="k",
+            gh_token="t",
+            repo_full_name="a2ui-project/a2ui",
+            owner="a2ui-project",
+            repo="a2ui",
+            pr_number=1,
+            comment_body="/a2ui review --model carbon",
+            comment_author="dev",
+            default_model="gemini-4-hydrogen",
+            max_total_tokens=600_000,
+        )
+        pr_ctx = rpr._PrContext(
+            pr_data={},
+            head_sha="newsha",
+            base_sha="basesha",
+            pr_files=[],
+            valid_diff_lines={},
+            diff_text="",
+            reviews=[],
+            review_comments=[],
+            check_runs=[],
+        )
+        command = prc.ReviewCommand("gemini-4-carbon", False, "")
+        client = MagicMock()
+        client.interactions.create.return_value = MagicMock(id="int_fresh")
+        self.assertFalse(rpr._can_resume_prior_session(prior_state, command))
+        interaction, resumed = rpr._launch_or_resume_interaction(
+            client,
+            config=config,
+            pr_context=pr_ctx,
+            command=command,
+            prior_state=prior_state,
+            context_files={},
+        )
+        self.assertFalse(resumed)
+        self.assertEqual(interaction.id, "int_fresh")
+        client.environments.get.assert_not_called()
+        create_kwargs = client.interactions.create.call_args.kwargs
+        self.assertNotIn("previous_interaction_id", create_kwargs)
+        self.assertEqual(create_kwargs["agent_config"]["model"], "gemini-4-carbon")
+
+    def test_fetch_pr_context_uses_deep_review_pagination_and_desc_comments(
+        self,
+    ) -> None:
+        gh = MagicMock()
+        gh.request_json.side_effect = [
+            {
+                "number": 9,
+                "base": {"ref": "main", "sha": "b1"},
+                "head": {"ref": "feat", "sha": "h1", "repo": {}},
+            },
+            {"check_runs": []},
+        ]
+        gh.request_text.return_value = ""
+        gh.list_paginated.side_effect = [
+            [],
+            [{"id": 1}],
+            [{"id": 20}, {"id": 10}],
+        ]
+        config = rpr._ReviewConfig(
+            api_key="k",
+            gh_token="t",
+            repo_full_name="o/r",
+            owner="o",
+            repo="r",
+            pr_number=9,
+            comment_body="/a2ui review",
+            comment_author="m",
+            default_model="gemini-4-hydrogen",
+            max_total_tokens=600_000,
+        )
+        ctx = rpr._fetch_pr_context(gh, config)
+        reviews_call = gh.list_paginated.call_args_list[1]
+        comments_call = gh.list_paginated.call_args_list[2]
+        self.assertEqual(reviews_call.kwargs["max_pages"], 10)
+        self.assertIn("sort=created&direction=desc", comments_call.args[0])
+        self.assertEqual(comments_call.kwargs["max_pages"], 1)
+        self.assertEqual([c["id"] for c in ctx.review_comments], [10, 20])
+
+    @patch("time.sleep", return_value=None)
+    def test_incomplete_wrapup_recovers_malformed_json_and_checks_status(
+        self, mock_sleep: MagicMock
+    ) -> None:
+        valid_json = json.dumps({"recommendation": "approve", "summary": "Wrapped up."})
+        client = MagicMock()
+        client.environments.files.download.side_effect = [
+            b'{"recommendation": "approve", ',
+            valid_json.encode("utf-8"),
+        ]
+        incomplete_main = MagicMock(id="int_main", status="incomplete", output_text="")
+        wrapup_done = MagicMock(id="int_wrap", status="completed", output_text="")
+        client.interactions.create.return_value = wrapup_done
+
+        final_int, payload = rpr._collect_review_payload(
+            client,
+            env_id="env_1",
+            interaction=incomplete_main,
+            model="gemini-4-hydrogen",
+            budget_truncated=True,
+        )
+        self.assertEqual(final_int.id, "int_wrap")
+        self.assertEqual(payload.summary, "Wrapped up.")
+
+        client_failed = MagicMock()
+        client_failed.environments.files.download.return_value = b""
+        client_failed.interactions.create.return_value = MagicMock(
+            id="int_wrap_fail", status="failed", output_text=""
+        )
+        with self.assertRaisesRegex(RuntimeError, "Wrap-up interaction ended"):
+            rpr._collect_review_payload(
+                client_failed,
+                env_id="env_1",
+                interaction=incomplete_main,
+                model="gemini-4-hydrogen",
+                budget_truncated=True,
+            )
+
+    def test_http_406_and_large_diff_fallbacks(self) -> None:
+        gh = MagicMock()
+        gh.request_text.side_effect = urllib.error.HTTPError(
+            url="https://api.github.com/repos/o/r/pulls/1",
+            code=406,
+            msg="Not Acceptable",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=io.BytesIO(b""),
+        )
+        fallback = rpr._fetch_pr_diff(gh, "o", "r", 1, "base123", "head456")
+        self.assertIn("HTTP 406", fallback)
+        self.assertIn("git -C /workspace/repo diff base123...head456", fallback)
+
+        huge_diff = "a" * (rpr.MAX_INLINE_DIFF_BYTES + 10)
+        truncated = rpr._format_diff_context(huge_diff, "base123", "head456")
+        self.assertIn("exceeds", truncated)
+        self.assertIn("git -C /workspace/repo diff base123...head456", truncated)
 
 
 if __name__ == "__main__":

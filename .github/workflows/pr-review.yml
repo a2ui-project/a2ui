@@ -124,7 +124,7 @@ jobs:
       - name: Install Google GenAI SDK
         if: steps.auth.outputs.authorized == 'true' && steps.parse-command.outputs.triggered == 'true'
         run: |
-          pip install "google-genai>=1.0.0"
+          pip install "google-genai>=2.32.0"
 
       - name: Execute Antigravity PR review
         if: steps.auth.outputs.authorized == 'true' && steps.parse-command.outputs.triggered == 'true'
