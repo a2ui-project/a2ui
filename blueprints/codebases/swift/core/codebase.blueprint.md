@@ -35,23 +35,25 @@ The native Swift processing engine and state model for A2UI.
   message and expression evaluation (using `try!` only for static bundled schemas and regexes).
   Runtime failures propagate typed `A2UIError`, `FunctionError`, or `RegexSyntaxError` errors or
   provide fallbacks.
-- **Derived catalogs and `Catalog`**: `Catalog.derive` takes a new `id`, `DerivedCatalogEntry` lists
-  (`.keep`, string literals, or `.add`), and optional `instructions`; a Swift `Catalog` has no
-  `$id`, `title`, or `description` fields to drop. Swift has no `CatalogApi`, and `Catalog` omits
-  `fromJson` and `toJson` (`AnyCatalog` retains `FunctionImplementation` values); static
-  `ComponentAPI.metadata` is emitted verbatim while wire `@metadata` is validated on ingest.
+- **Derived catalogs and `Catalog`**: `Catalog.derive` takes a new `id`, `DerivedCatalogEntry`
+  lists (`.keep`, string literals, or `.add`), and optional `instructions`, dropping source
+  `instructions`; a Swift `Catalog` has no `$id`, `title`, or `description` fields to drop. Swift
+  has no `CatalogApi`, and `Catalog` omits `fromJson` and `toJson` (`AnyCatalog` retains
+  `FunctionImplementation` values); static `ComponentAPI.metadata` is emitted verbatim while wire
+  `@metadata` is validated on ingest.
 - **Reactivity, node identity, and metadata**: `SurfaceViewModel`, `DataModel`, and
   `SurfaceComponentsModel` publish via Combine, while `Node` wraps an `@MainActor` `Observation`
   `NodeBox` tracking `properties` and `metadata` separately. `NodeResolver` shares one `NodeBox` per
   `(instanceID, basePath)` across referencing parents and duplicate explicit siblings. `Node`
-  exposes `id`, `identity`, `dataContextPath`, `scopeKey`, and computed `isValid`,
-  `validationErrors`, and `validationResults`, omitting `instanceId`, `componentId`,
-  `isPlaceholder`, `disposed`, `impl`, `onDestroyed`, and `addCleanup`.
-  `NodeResolutionConformanceTests` leaves `destroyed`, `emissions`, `metadata_emissions`,
-  `replaced_nodes`, and `same_nodes` unasserted, and `DataBinding` exposes `set(_:)` on all
-  bindings (no-op for literals) rather than a separate `WritableBinding`. `SurfaceViewModel` and
-  value-type `ComponentModel` use throwing `setMetadata` and `setExtension` methods, with reactive
-  component updates routed through `SurfaceComponentsModel`.
+  uses `id` for `instanceId` and `identity` for per-instance identity, exposes `dataContextPath`
+  and `scopeKey`, and puts `isValid`, `validationErrors`, and `validationResults` directly on
+  `Node` rather than in `node.properties`, omitting `instanceId`, `componentId`, `isPlaceholder`,
+  `disposed`, `impl`, `onDestroyed`, and `addCleanup`. `NodeResolutionConformanceTests` leaves
+  `destroyed`, `emissions`, `metadata_emissions`, `replaced_nodes`, `same_nodes`, and
+  `validationResults` unasserted, and `DataBinding` exposes `set(_:)` on all bindings (no-op for
+  literals) rather than a separate `WritableBinding`. `SurfaceViewModel` and value-type
+  `ComponentModel` use throwing `setMetadata` and `setExtension` methods, with reactive component
+  updates routed through `SurfaceComponentsModel`.
 - **Renderer fallback routing**: `MessageProcessor` accepts per-call `isUserActivated` and routes
   unresolved calls using `agentFunctionTimeoutSeconds` while keeping `AgentCallCache` fixed at `256`
   entries and `RPCHandler.disposeAllPendingCalls()` parameterless. Because `DataModel.watch` and
@@ -59,20 +61,26 @@ The native Swift processing engine and state model for A2UI.
   `AgentFunctionRoutingConformanceTests` skips
   `test_agent_routing_cancelled_call_is_sent_again_when_its_value_is_rewritten` in favor of
   `test_agent_routing_cancelled_call_is_sent_again_on_unrelated_change`.
-- **Type coercion scope**: `A2UICore` coerces `DynamicBoolean` properties and renderer-evaluated
-  function arguments. Against the property and RPC coercion rules already in `9055207b`,
-  `NodeResolver` returns `nil` on `null` `DynamicString` bindings, leaves numeric `String` and
-  `null` `DynamicNumber` values as `nil`, and `RPCHandler.handleIncomingCall` validates
-  `callRendererFunction` arguments without `DynamicBoolean` coercion. Commit `a641e84f` further
-  extends that coercion table to `DynamicString` and `DynamicNumber` function arguments, which
-  `DataContext` does not implement, so `module_blueprint_commit` stops at `9055207b`. Later module
-  rules for `RegexSubset`, `createSurface` `dataModel` ordering, relaxed v1.0 `theme` dropping,
-  `formatString` catalog inheritance, `@`-prefixed envelope keys, and `addCatalog` are implemented.
-- **Conformance skips and `MessageProcessor` scope**: `MessageProcessor` keeps `catalogs` private
-  and takes no per-call `ValidationConfig` on `process` or `processMessages`, so
-  `MessageProcessorConformanceTests` skips the three `test_v10_call_validation_config_*` cases.
-  `A2UIConformanceTests` also skips `v0.8` suites, `core/agent_to_renderer.yaml`,
-  `common_types_schema`, and `core/adapter_conformance.yaml` (covered in `A2UISwiftUITests`).
+- **Type coercion scope**: `A2UICore` coerces `DynamicBoolean` properties (`NodeResolver`) and
+  renderer-evaluated `DynamicBoolean`/`boolean` function arguments (`DataContext`), including the
+  `null`, `ValidationResult`, and object or array rows that `a641e84f` added. Against the property
+  and RPC coercion rules already in `9055207b`, `NodeResolver` returns `nil` on `null`
+  `DynamicString` bindings, leaves numeric `String` and `null` `DynamicNumber` values as `nil`, and
+  `RPCHandler.handleIncomingCall` validates `callRendererFunction` arguments without coercion.
+  Commit `a641e84f` further extends the coercion table to `DynamicString` and `DynamicNumber`
+  function arguments, which `DataContext` does not implement, so `module_blueprint_commit` stops
+  at `9055207b`. Later module rules for `RegexSubset`, `createSurface` `dataModel` ordering,
+  relaxed v1.0 `theme` dropping, `formatString` catalog inheritance, `@`-prefixed envelope keys,
+  `addCatalog`, and removal of the 5-level call-nesting limit are implemented.
+- **Conformance skips and `MessageProcessor` scope**: The Swift SDK is renderer-only and does not
+  implement the optional `agent_renderer_app` or `agent_functions` features, so `MessageProcessor`
+  keeps `catalogs` private and `rpcHandler` internal, omits `processMessagesAsync` and per-call
+  `ValidationConfig` on `process`/`processMessages`, and `MessageProcessorConformanceTests` skips
+  the three `test_v10_call_validation_config_*` cases. `A2UIConformanceTests` also skips `v0.8`
+  suites and `catalog.yaml` `v0.8` cases, `core/agent_to_renderer.yaml`, `common_types_schema`,
+  `core/adapter_conformance.yaml` (covered in `A2UISwiftUITests`), and
+  `core/message_processor_scaling.yaml` timing cases unless `A2UI_PERFORMANCE=1` or
+  `A2UI_RUN_TIMING=1` is set.
 
 ## **Validation & Execution Recipes**
 
