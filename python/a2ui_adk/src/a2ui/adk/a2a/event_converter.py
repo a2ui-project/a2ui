@@ -135,7 +135,11 @@ class A2uiEventConverter:
               event is dropped.
             allowed_a2ui_tool_names: Optional allowlist of domain tool names
               forwarded to `A2uiPartConverter` so callback-verified tools can
-              emit A2UI parts from `A2UI_VALIDATED_JSON_KEY`.
+              emit A2UI parts from `A2UI_VALIDATED_JSON_KEY`. The converter
+              trusts any `function_response` event passing through it with a
+              matching tool name, including responses forwarded from
+              `RemoteA2aAgent` subagents (the same trust boundary as
+              `send_a2ui_json_to_client`).
         """
         self._bypass_tool_check = bypass_tool_check
         self._fallback_text = fallback_text

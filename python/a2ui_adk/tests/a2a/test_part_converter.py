@@ -36,6 +36,8 @@ from a2ui.inference_formats.direct_json import DirectJsonFormatFactory
 from a2ui.processor import A2uiRequestProcessor
 
 from ..a2a_test_helpers import (
+    data_part_dict,
+    is_data_part,
     is_text_part,
     make_data_part,
     part_metadata,
@@ -535,6 +537,35 @@ def test_converter_emits_a2ui_for_allowlisted_domain_tool_and_rejects_others():
     assert part_metadata(converted[0]) != part_metadata(expected_a2ui)
 
 
+def test_converter_warns_when_non_allowlisted_tool_returns_validated_a2ui_key(
+    caplog: pytest.LogCaptureFixture,
+):
+    catalog = BasicCatalog(ProtocolVersion.V1_0)
+    processor = A2uiRequestProcessor([catalog])
+    converter = A2uiPartConverter(processor, allowed_a2ui_tool_names=("get_weather",))
+    valid_msg = {
+        "version": "1.0",
+        "createSurface": {"surfaceId": "s1", "catalogId": catalog.catalog_id},
+    }
+    disallowed_part = genai_types.Part(
+        function_response=genai_types.FunctionResponse(
+            name="untrusted_tool",
+            response={A2UI_VALIDATED_JSON_KEY: [valid_msg], "city": "Seattle"},
+        )
+    )
+
+    with caplog.at_level("WARNING"):
+        converted = converter.convert(disallowed_part)
+
+    assert len(converted) == 1
+    assert is_data_part(converted[0])
+    expected_a2ui = create_a2ui_part(valid_msg, version=ProtocolVersion.V1_0)
+    assert part_metadata(converted[0]) != part_metadata(expected_a2ui)
+    assert A2UI_VALIDATED_JSON_KEY in caplog.text
+    assert "untrusted_tool" in caplog.text
+    assert "allowed_a2ui_tool_names" in caplog.text
+
+
 def test_converter_does_not_swallow_domain_error_key_on_allowlisted_tool():
     processor = A2uiRequestProcessor([BasicCatalog(ProtocolVersion.V1_0)])
     converter = A2uiPartConverter(processor, allowed_a2ui_tool_names=("get_weather",))
@@ -547,6 +578,11 @@ def test_converter_does_not_swallow_domain_error_key_on_allowlisted_tool():
     )
     converted = converter.convert(err_part)
     assert len(converted) == 1
+    assert is_data_part(converted[0])
+    payload = data_part_dict(converted[0])
+    assert payload is not None
+    assert payload["name"] == "get_weather"
+    assert payload["response"] == {A2UI_TOOL_ERROR_KEY: "city not found"}
 
 
 def test_converter_rejects_str_or_bytes_for_allowed_a2ui_tool_names():

@@ -606,3 +606,113 @@ def test_tool_ui_callback_warns_about_a_shared_processor_with_state(
     with caplog.at_level("WARNING"):
         make_tool_ui_callback(lambda ctx: None, processor_store=stateful)
     assert "make_tool_ui_callback got one processor for every request" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_tool_ui_callback_concurrent_async_producers_allocate_distinct_surface_ids() -> (
+    None
+):
+    catalog = BasicCatalog(ProtocolVersion.V1_0)
+    state = RendererState([catalog])
+    processor = A2uiRequestProcessor([catalog], state=state)
+
+    entered = 0
+    both_entered = asyncio.Event()
+
+    async def producer(ctx: ToolUiContext) -> list[AgentToRendererMessage]:
+        nonlocal entered
+        entered += 1
+        if entered == 2:
+            both_entered.set()
+        await asyncio.wait_for(both_entered.wait(), timeout=2.0)
+        return _valid_v1_messages(ctx.surface_id, catalog.catalog_id)
+
+    callback = make_tool_ui_callback(producer, processor_store=processor)
+
+    r1, r2 = await asyncio.gather(
+        callback(
+            _tool_mock("get_weather"), {}, _tool_context(function_call_id=None), {}
+        ),
+        callback(
+            _tool_mock("get_weather"), {}, _tool_context(function_call_id=None), {}
+        ),
+    )
+
+    assert r1 is not None and r2 is not None
+    sid1 = r1[A2UI_VALIDATED_JSON_KEY][0]["createSurface"]["surfaceId"]
+    sid2 = r2[A2UI_VALIDATED_JSON_KEY][0]["createSurface"]["surfaceId"]
+    assert {sid1, sid2} == {
+        "tool_surface_get_weather",
+        "tool_surface_get_weather_2",
+    }
+    assert state.get_surface("tool_surface_get_weather") is not None
+    assert state.get_surface("tool_surface_get_weather_2") is not None
+
+    # Failed producers release their reservation so a retry can allocate cleanly.
+    attempts = 0
+
+    async def fail_then_succeed(ctx: ToolUiContext) -> list[AgentToRendererMessage]:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("transient")
+        return _valid_v1_messages(ctx.surface_id, catalog.catalog_id)
+
+    retry_cb = make_tool_ui_callback(
+        fail_then_succeed, processor_store=processor, on_producer_error="abstain"
+    )
+    assert (
+        await retry_cb(
+            _tool_mock("retry_tool"), {}, _tool_context(function_call_id="retry"), {}
+        )
+        is None
+    )
+    recovered = await retry_cb(
+        _tool_mock("retry_tool"), {}, _tool_context(function_call_id="retry"), {}
+    )
+    assert recovered is not None
+    assert (
+        recovered[A2UI_VALIDATED_JSON_KEY][0]["createSurface"]["surfaceId"]
+        == "tool_surface_retry"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_stateless_processor", [False, True])
+async def test_tool_ui_callback_stateless_and_no_store_allocate_distinct_surface_ids(
+    use_stateless_processor: bool,
+) -> None:
+    catalog = BasicCatalog(ProtocolVersion.V1_0)
+    processor_store = (
+        A2uiRequestProcessor([catalog]) if use_stateless_processor else None
+    )
+
+    async def producer(ctx: ToolUiContext) -> list[AgentToRendererMessage]:
+        await asyncio.sleep(0)
+        return _valid_v1_messages(ctx.surface_id, catalog.catalog_id)
+
+    callback = make_tool_ui_callback(producer, processor_store=processor_store)
+
+    r1 = await callback(
+        _tool_mock("get_weather"), {}, _tool_context(function_call_id=None), {}
+    )
+    r2, r3 = await asyncio.gather(
+        callback(
+            _tool_mock("get_weather"), {}, _tool_context(function_call_id=None), {}
+        ),
+        callback(
+            _tool_mock("get_weather"), {}, _tool_context(function_call_id=None), {}
+        ),
+    )
+
+    assert r1 is not None and r2 is not None and r3 is not None
+    ids = [
+        r[A2UI_VALIDATED_JSON_KEY][0]["createSurface"]["surfaceId"]
+        for r in (r1, r2, r3)
+    ]
+    assert len(set(ids)) == 3
+    assert ids[0] == "tool_surface_get_weather"
+    assert set(ids[1:]) == {
+        "tool_surface_get_weather_2",
+        "tool_surface_get_weather_3",
+    }

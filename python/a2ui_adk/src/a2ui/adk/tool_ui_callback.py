@@ -33,10 +33,12 @@ from collections.abc import (
     Awaitable,
     Callable,
     Collection,
+    Iterator,
     Mapping,
     MutableMapping,
     Sequence,
 )
+from contextlib import contextmanager
 from dataclasses import dataclass
 import inspect
 import logging
@@ -44,6 +46,7 @@ import math
 import re
 from typing import Any, Literal, TypeAlias, TypeVar
 import uuid
+from weakref import WeakKeyDictionary
 
 from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.tools.base_tool import BaseTool
@@ -151,22 +154,85 @@ def _sanitize_identifier(raw: str, *, fallback: str = "surface") -> str:
     return cleaned or fallback
 
 
-def _allocate_surface_id(
+_IN_FLIGHT_SURFACE_IDS: WeakKeyDictionary[RendererState, set[str]] = WeakKeyDictionary()
+
+
+class _StatelessSurfaceIdAllocator:
+    """Allocates distinct surface IDs per callback when no `RendererState` exists."""
+
+    _MAX_TRACKED_IDS = 4096
+
+    def __init__(self) -> None:
+        self._seen: set[str] = set()
+        self._counter = 1
+
+    def allocate(self, base: str) -> str:
+        """Returns `base` on first use (within capacity), else a monotonic suffix."""
+        if base not in self._seen and len(self._seen) < self._MAX_TRACKED_IDS:
+            self._seen.add(base)
+            return base
+        while True:
+            self._counter += 1
+            candidate = f"{base}_{self._counter}"
+            if candidate not in self._seen:
+                if len(self._seen) < self._MAX_TRACKED_IDS:
+                    self._seen.add(candidate)
+                return candidate
+
+
+def _select_stateful_surface_id(
+    base: str,
+    state: RendererState,
+    in_flight: set[str],
+) -> str:
+    """Selects a surface ID absent from both `state` and `in_flight`."""
+    if state.get_surface(base) is None and base not in in_flight:
+        return base
+    for suffix in range(2, 1000):
+        candidate = f"{base}_{suffix}"
+        if state.get_surface(candidate) is None and candidate not in in_flight:
+            return candidate
+    while True:
+        candidate = f"{base}_{uuid.uuid4().hex[:8]}"
+        if candidate not in in_flight:
+            return candidate
+
+
+@contextmanager
+def _reserve_surface_id(
     prefix: str,
     raw_suffix: str,
     state: RendererState | None,
     *,
     fallback: str = "surface",
-) -> str:
-    """Selects a collision-free surface ID against `state`."""
+    stateless_allocator: _StatelessSurfaceIdAllocator | None = None,
+) -> Iterator[str]:
+    """Allocates and reserves a collision-free surface ID for one invocation.
+
+    When `state` is present, tracks the allocated ID in `_IN_FLIGHT_SURFACE_IDS`
+    until the block exits so concurrent async calls sharing `state` cannot pick
+    the same ID before commit. When `state` is None, delegates to
+    `stateless_allocator` so repeated or concurrent calls never collide.
+    """
     base = f"{prefix}_{_sanitize_identifier(raw_suffix, fallback=fallback)}"
-    if state is None or state.get_surface(base) is None:
-        return base
-    for suffix in range(2, 1000):
-        candidate = f"{base}_{suffix}"
-        if state.get_surface(candidate) is None:
-            return candidate
-    return f"{base}_{uuid.uuid4().hex[:8]}"
+    if state is None:
+        surface_id = (
+            stateless_allocator.allocate(base)
+            if stateless_allocator is not None
+            else base
+        )
+        yield surface_id
+        return
+
+    in_flight = _IN_FLIGHT_SURFACE_IDS.setdefault(state, set())
+    surface_id = _select_stateful_surface_id(base, state, in_flight)
+    in_flight.add(surface_id)
+    try:
+        yield surface_id
+    finally:
+        in_flight.discard(surface_id)
+        if not in_flight:
+            _IN_FLIGHT_SURFACE_IDS.pop(state, None)
 
 
 def _strip_untrusted_a2ui_key(tool_response: Any) -> tuple[Any, bool]:
@@ -280,35 +346,6 @@ def _maybe_sanitized(
     return None
 
 
-def _build_tool_ui_context(
-    prefix: str,
-    tool: BaseTool,
-    args: dict[str, Any],
-    tool_context: ToolContext,
-    sanitized_response: Any,
-    processor: A2uiRequestProcessor | None,
-) -> ToolUiContext:
-    """Builds the `ToolUiContext` with a collision-free surface ID."""
-    fc_id = getattr(tool_context, "function_call_id", None)
-    raw_suffix = fc_id if isinstance(fc_id, str) and fc_id.strip() else tool.name
-    surface_id = _allocate_surface_id(
-        prefix,
-        raw_suffix,
-        processor.state if processor is not None else None,
-    )
-    active_catalogs = (
-        tuple(processor.active_catalogs) if processor is not None else None
-    )
-    return ToolUiContext(
-        tool=tool,
-        args=args,
-        tool_context=tool_context,
-        tool_response=sanitized_response,
-        surface_id=surface_id,
-        active_catalogs=active_catalogs,
-    )
-
-
 @dataclass(frozen=True)
 class _ToolUiCallbackConfig:
     """Immutable configuration captured by `make_tool_ui_callback`."""
@@ -320,6 +357,7 @@ class _ToolUiCallbackConfig:
     timeout_seconds: float | None
     on_producer_error: _ProducerErrorPolicy
     skip_summarization: bool | SkipSummarizationPredicate
+    stateless_allocator: _StatelessSurfaceIdAllocator
 
 
 async def _run_tool_ui_callback(
@@ -348,29 +386,42 @@ async def _run_tool_ui_callback(
     if config.processor_store is not None and processor is None:
         return _maybe_sanitized(sanitized_response, had_untrusted_key)
 
-    ctx = _build_tool_ui_context(
-        config.surface_id_prefix,
-        tool,
-        args,
-        tool_context,
-        sanitized_response,
-        processor,
+    fc_id = getattr(tool_context, "function_call_id", None)
+    raw_suffix = fc_id if isinstance(fc_id, str) and fc_id.strip() else tool.name
+    state = processor.state if processor is not None else None
+    active_catalogs = (
+        tuple(processor.active_catalogs) if processor is not None else None
     )
-    messages = await _invoke_producer(
-        config.producer,
-        ctx,
-        timeout_seconds=config.timeout_seconds,
-        on_producer_error=config.on_producer_error,
-        log=logger,
-        label=f"tool {tool.name!r}",
-    )
-    if not messages:
-        return _maybe_sanitized(sanitized_response, had_untrusted_key)
 
-    if not _validate_and_commit_messages(
-        processor, messages, log=logger, label=f"tool {tool.name!r}"
-    ):
-        return _maybe_sanitized(sanitized_response, had_untrusted_key)
+    with _reserve_surface_id(
+        config.surface_id_prefix,
+        raw_suffix,
+        state,
+        stateless_allocator=config.stateless_allocator,
+    ) as surface_id:
+        ctx = ToolUiContext(
+            tool=tool,
+            args=args,
+            tool_context=tool_context,
+            tool_response=sanitized_response,
+            surface_id=surface_id,
+            active_catalogs=active_catalogs,
+        )
+        messages = await _invoke_producer(
+            config.producer,
+            ctx,
+            timeout_seconds=config.timeout_seconds,
+            on_producer_error=config.on_producer_error,
+            log=logger,
+            label=f"tool {tool.name!r}",
+        )
+        if not messages:
+            return _maybe_sanitized(sanitized_response, had_untrusted_key)
+
+        if not _validate_and_commit_messages(
+            processor, messages, log=logger, label=f"tool {tool.name!r}"
+        ):
+            return _maybe_sanitized(sanitized_response, had_untrusted_key)
 
     skip = config.skip_summarization
     if skip(ctx) if callable(skip) else skip:
@@ -402,6 +453,8 @@ def make_tool_ui_callback(
     `tool_context.actions.skip_summarization = True` unless
     `skip_summarization` says otherwise, and returns
     ``{A2UI_VALIDATED_JSON_KEY: ..., "tool_result": sanitized_tool_response}``.
+    When `processor_store` is None, A2UI catalog and topology validation is
+    skipped and produced messages are emitted as-is.
     On abstention, validation failure, or a caught producer error, it returns
     `None` when no spoofed key was removed. When one was removed, it returns
     the stripped dict, or ``{"tool_result": {}}`` when stripping left the
@@ -432,6 +485,8 @@ def make_tool_ui_callback(
         processor_store: Optional `A2uiProcessorStore`, `A2uiRequestProcessor`,
             or provider returning the session's processor. When provided and it
             resolves to None, the callback abstains without calling `producer`.
+            When omitted (None), A2UI catalog and topology validation is
+            skipped and `ToolUiContext.active_catalogs` is None.
         allowed_tools: Optional allowlist of domain tool names eligible for UI
             production. When None, all tools except `send_a2ui_json_to_client`
             are eligible.
@@ -468,6 +523,7 @@ def make_tool_ui_callback(
         timeout_seconds=timeout_seconds,
         on_producer_error=on_producer_error,
         skip_summarization=skip_summarization,
+        stateless_allocator=_StatelessSurfaceIdAllocator(),
     )
 
     async def after_tool_callback(

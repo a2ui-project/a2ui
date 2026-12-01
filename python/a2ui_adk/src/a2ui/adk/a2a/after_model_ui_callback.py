@@ -42,11 +42,13 @@ from a2ui.core import CatalogApi
 from a2ui.core.schema import AgentToRendererMessage
 from a2ui.processor import A2uiRequestProcessor
 
+from ..send_a2ui_to_client_toolset import _warn_if_shared_state
 from ..tool_ui_callback import (
     _ProcessorSource,
     _ProducerErrorPolicy,
-    _allocate_surface_id,
+    _StatelessSurfaceIdAllocator,
     _invoke_producer,
+    _reserve_surface_id,
     _resolve_processor,
     _validate_and_commit_messages,
     _validate_callback_options,
@@ -116,34 +118,6 @@ def _extract_eligible_text(llm_response: LlmResponse) -> str | None:
     return text if text.strip() else None
 
 
-def _build_after_model_context(
-    prefix: str,
-    callback_context: CallbackContext,
-    llm_response: LlmResponse,
-    text: str,
-    processor: A2uiRequestProcessor | None,
-) -> AfterModelUiContext:
-    """Builds the `AfterModelUiContext` with a collision-free surface ID."""
-    inv_id = getattr(callback_context, "invocation_id", None)
-    raw_suffix = inv_id if isinstance(inv_id, str) and inv_id.strip() else "turn"
-    surface_id = _allocate_surface_id(
-        prefix,
-        raw_suffix,
-        processor.state if processor is not None else None,
-        fallback="turn",
-    )
-    active_catalogs = (
-        tuple(processor.active_catalogs) if processor is not None else None
-    )
-    return AfterModelUiContext(
-        callback_context=callback_context,
-        llm_response=llm_response,
-        text=text,
-        surface_id=surface_id,
-        active_catalogs=active_catalogs,
-    )
-
-
 def _messages_to_genai_parts(
     messages: Sequence[AgentToRendererMessage],
 ) -> list[genai_types.Part]:
@@ -165,6 +139,7 @@ class _AfterModelUiCallbackConfig:
     surface_id_prefix: str
     timeout_seconds: float | None
     on_producer_error: _ProducerErrorPolicy
+    stateless_allocator: _StatelessSurfaceIdAllocator
 
 
 async def _run_after_model_ui_callback(
@@ -183,27 +158,43 @@ async def _run_after_model_ui_callback(
     if processor is not None and processor.parser.has_format_content(text):
         return None
 
-    ctx = _build_after_model_context(
-        config.surface_id_prefix,
-        callback_context,
-        llm_response,
-        text,
-        processor,
+    inv_id = getattr(callback_context, "invocation_id", None)
+    raw_suffix = inv_id if isinstance(inv_id, str) and inv_id.strip() else "turn"
+    state = processor.state if processor is not None else None
+    active_catalogs = (
+        tuple(processor.active_catalogs) if processor is not None else None
     )
-    label = f"model response ({ctx.surface_id})"
-    messages = await _invoke_producer(
-        config.producer,
-        ctx,
-        timeout_seconds=config.timeout_seconds,
-        on_producer_error=config.on_producer_error,
-        log=logger,
-        label=label,
-    )
-    if not messages:
-        return None
 
-    if not _validate_and_commit_messages(processor, messages, log=logger, label=label):
-        return None
+    with _reserve_surface_id(
+        config.surface_id_prefix,
+        raw_suffix,
+        state,
+        fallback="turn",
+        stateless_allocator=config.stateless_allocator,
+    ) as surface_id:
+        ctx = AfterModelUiContext(
+            callback_context=callback_context,
+            llm_response=llm_response,
+            text=text,
+            surface_id=surface_id,
+            active_catalogs=active_catalogs,
+        )
+        label = f"model response ({ctx.surface_id})"
+        messages = await _invoke_producer(
+            config.producer,
+            ctx,
+            timeout_seconds=config.timeout_seconds,
+            on_producer_error=config.on_producer_error,
+            log=logger,
+            label=label,
+        )
+        if not messages:
+            return None
+
+        if not _validate_and_commit_messages(
+            processor, messages, log=logger, label=label
+        ):
+            return None
 
     a2ui_parts = _messages_to_genai_parts(messages)
     if not a2ui_parts:
@@ -238,7 +229,9 @@ def make_after_model_ui_callback(
     `processor.state` when stateful, or checking with `validate_payload` when
     stateless), converts them via `create_a2ui_parts` and ADK's A2A part
     converter, and returns a shallow copy of `llm_response` with the new A2UI
-    parts appended after existing parts.
+    parts appended after existing parts. When `processor_store` is None, A2UI
+    catalog and topology validation and the `has_format_content` guard are
+    skipped and produced messages are emitted as-is.
 
     Args:
         producer: Sync or async callable taking an `AfterModelUiContext` and
@@ -247,6 +240,9 @@ def make_after_model_ui_callback(
         processor_store: Optional `A2uiProcessorStore`, `A2uiRequestProcessor`,
             or provider returning the session's processor. When provided and it
             resolves to None, the callback abstains without calling `producer`.
+            When omitted (None), A2UI catalog and topology validation and the
+            `has_format_content` delimited-text guard are skipped, and
+            `AfterModelUiContext.active_catalogs` is None.
         surface_id_prefix: Prefix for generated collision-free surface IDs.
         timeout_seconds: Optional finite positive timeout in seconds for async
             `producer` invocations.
@@ -262,12 +258,15 @@ def make_after_model_ui_callback(
             `on_producer_error` is not `"abstain"` or `"raise"`.
     """
     _validate_callback_options(timeout_seconds, on_producer_error)
+    if isinstance(processor_store, A2uiRequestProcessor):
+        _warn_if_shared_state(processor_store, caller="make_after_model_ui_callback")
     config = _AfterModelUiCallbackConfig(
         producer=producer,
         processor_store=processor_store,
         surface_id_prefix=surface_id_prefix,
         timeout_seconds=timeout_seconds,
         on_producer_error=on_producer_error,
+        stateless_allocator=_StatelessSurfaceIdAllocator(),
     )
 
     async def after_model_callback(

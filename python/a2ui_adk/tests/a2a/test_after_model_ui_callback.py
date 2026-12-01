@@ -520,3 +520,126 @@ def test_after_model_callback_validates_factory_arguments() -> None:
             lambda ctx: None,
             on_producer_error="ignore",  # type: ignore[arg-type]
         )
+
+
+def test_after_model_callback_warns_about_a_shared_processor_with_state(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    catalog = BasicCatalog(ProtocolVersion.V1_0)
+    with caplog.at_level("WARNING"):
+        make_after_model_ui_callback(
+            lambda ctx: None, processor_store=A2uiRequestProcessor([catalog])
+        )
+        make_after_model_ui_callback(
+            lambda ctx: None, processor_store=A2uiProcessorStore()
+        )
+    assert "every conversation shares that state" not in caplog.text
+
+    stateful = A2uiRequestProcessor([catalog], state=RendererState([catalog]))
+    with caplog.at_level("WARNING"):
+        make_after_model_ui_callback(lambda ctx: None, processor_store=stateful)
+    assert (
+        "make_after_model_ui_callback got one processor for every request"
+        in caplog.text
+    )
+
+
+@pytest.mark.asyncio
+async def test_after_model_callback_concurrent_async_producers_allocate_distinct_surface_ids() -> (
+    None
+):
+    catalog = BasicCatalog(ProtocolVersion.V1_0)
+    state = RendererState([catalog])
+    processor = A2uiRequestProcessor([catalog], state=state)
+
+    entered = 0
+    both_entered = asyncio.Event()
+    seen_ids: list[str] = []
+
+    async def producer(ctx: AfterModelUiContext) -> list[AgentToRendererMessage]:
+        nonlocal entered
+        seen_ids.append(ctx.surface_id)
+        entered += 1
+        if entered == 2:
+            both_entered.set()
+        await asyncio.wait_for(both_entered.wait(), timeout=2.0)
+        return _valid_v1_messages(ctx.surface_id, catalog.catalog_id)
+
+    callback = make_after_model_ui_callback(producer, processor_store=processor)
+    resp = LlmResponse(
+        content=genai_types.Content(
+            role="model", parts=[genai_types.Part(text="Parallel branch output")]
+        )
+    )
+
+    u1, u2 = await asyncio.gather(
+        callback(_callback_context(invocation_id="shared-inv"), resp),
+        callback(_callback_context(invocation_id="shared-inv"), resp),
+    )
+
+    assert u1 is not None and u2 is not None
+    assert set(seen_ids) == {
+        "model_surface_shared_inv",
+        "model_surface_shared_inv_2",
+    }
+    assert state.get_surface("model_surface_shared_inv") is not None
+    assert state.get_surface("model_surface_shared_inv_2") is not None
+
+    # Failed producers release their reservation so a later turn can use the ID.
+    attempts = 0
+    retry_ids: list[str] = []
+
+    async def fail_then_succeed(
+        ctx: AfterModelUiContext,
+    ) -> list[AgentToRendererMessage]:
+        nonlocal attempts
+        attempts += 1
+        retry_ids.append(ctx.surface_id)
+        if attempts == 1:
+            raise RuntimeError("transient")
+        return _valid_v1_messages(ctx.surface_id, catalog.catalog_id)
+
+    retry_cb = make_after_model_ui_callback(
+        fail_then_succeed, processor_store=processor, on_producer_error="abstain"
+    )
+    assert await retry_cb(_callback_context(invocation_id="retry"), resp) is None
+    assert await retry_cb(_callback_context(invocation_id="retry"), resp) is not None
+    assert retry_ids == ["model_surface_retry", "model_surface_retry"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_stateless_processor", [False, True])
+async def test_after_model_callback_stateless_and_no_store_allocate_distinct_surface_ids(
+    use_stateless_processor: bool,
+) -> None:
+    catalog = BasicCatalog(ProtocolVersion.V1_0)
+    processor_store = (
+        A2uiRequestProcessor([catalog]) if use_stateless_processor else None
+    )
+    seen_ids: list[str] = []
+
+    async def producer(ctx: AfterModelUiContext) -> list[AgentToRendererMessage]:
+        seen_ids.append(ctx.surface_id)
+        await asyncio.sleep(0)
+        return _valid_v1_messages(ctx.surface_id, catalog.catalog_id)
+
+    callback = make_after_model_ui_callback(producer, processor_store=processor_store)
+    resp = LlmResponse(
+        content=genai_types.Content(
+            role="model", parts=[genai_types.Part(text="Repeated response")]
+        )
+    )
+
+    u1 = await callback(_callback_context(invocation_id="same"), resp)
+    u2, u3 = await asyncio.gather(
+        callback(_callback_context(invocation_id="same"), resp),
+        callback(_callback_context(invocation_id="same"), resp),
+    )
+
+    assert u1 is not None and u2 is not None and u3 is not None
+    assert len(set(seen_ids)) == 3
+    assert seen_ids[0] == "model_surface_same"
+    assert set(seen_ids[1:]) == {
+        "model_surface_same_2",
+        "model_surface_same_3",
+    }

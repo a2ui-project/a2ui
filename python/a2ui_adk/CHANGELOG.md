@@ -2,15 +2,24 @@
 
 - Added `allowed_a2ui_tool_names` to `A2uiPartConverter` and
   `A2uiEventConverter` so allowlisted domain tools can emit validated A2UI
-  parts from `A2UI_VALIDATED_JSON_KEY` without swallowing domain error payloads.
-- Added `make_tool_ui_callback`, `ToolUiContext`, `ToolUiProducer`, and
-  `AfterToolCallbackFn` to `a2ui.adk` for building decision-agnostic ADK
-  `after_tool_callback` hooks with in-place spoofing protection, collision-free
-  surface IDs, and stateful or stateless A2UI validation.
+  parts from `A2UI_VALIDATED_JSON_KEY` without swallowing domain error payloads,
+  and log a warning when a non-allowlisted tool response carries
+  `A2UI_VALIDATED_JSON_KEY`.
+- Added `make_tool_ui_callback`, `ToolUiContext`, `ToolUiProducer`,
+  `SkipSummarizationPredicate`, and `AfterToolCallbackFn` to `a2ui.adk` for
+  building decision-agnostic ADK `after_tool_callback` hooks with in-place
+  spoofing protection, collision-free surface IDs, configurable
+  `skip_summarization` (boolean or predicate), and stateful or stateless A2UI
+  validation (passing `processor_store=None` skips A2UI catalog and topology
+  validation).
 - Added `make_after_model_ui_callback`, `AfterModelUiContext`,
   `AfterModelUiProducer`, and `AfterModelCallbackFn` to `a2ui.adk.a2a` (lazily
   re-exported from `a2ui.adk`, requiring the `a2a` extra) for appending
-  validated A2UI parts to completed model responses.
+  validated A2UI parts to completed model responses (passing
+  `processor_store=None` skips A2UI catalog and topology validation as well as
+  the `has_format_content` guard).
+- Package dependencies updated to require `a2ui-agent-sdk>0.12.1` (for
+  `a2ui.utils.commit_or_validate_messages`).
 - `A2uiEventConverter`, `A2uiSubagentMap`, `a2ui_rpc_callback` and
   `a2ui_rpc_interceptor` work with `a2a-sdk` 1.x as well as 0.3. The `a2a`
   extra now needs `a2ui-a2a>0.4.0`; with `a2a-sdk` 1.x, use

@@ -68,7 +68,11 @@ class A2uiPartConverter:
         fallback_text: Optional text to fall back on if parsing fails.
         allowed_a2ui_tool_names: Optional allowlist of domain tool names whose
             `A2UI_VALIDATED_JSON_KEY` payloads (populated by trusted callbacks
-            such as `make_tool_ui_callback`) are emitted as A2UI parts.
+            such as `make_tool_ui_callback`) are emitted as A2UI parts. The
+            converter trusts any `function_response` event passing through it
+            with a matching tool name, including responses forwarded from
+            `RemoteA2aAgent` subagents (the same trust boundary as
+            `send_a2ui_json_to_client`).
     """
 
     def __init__(
@@ -140,15 +144,25 @@ class A2uiPartConverter:
         is_a2ui_tool = function_response.name == constants.A2UI_TOOL_NAME
         is_allowed_tool = function_response.name in self._allowed_a2ui_tool_names
 
+        response = function_response.response
         if is_a2ui_tool or is_allowed_tool or self._bypass_tool_check:
             converted = self._convert_validated_tool_response(
-                function_response.response or {},
+                response or {},
                 is_a2ui_tool=is_a2ui_tool,
             )
             if converted is not None:
                 return converted
+        elif (
+            isinstance(response, dict) and constants.A2UI_VALIDATED_JSON_KEY in response
+        ):
+            logger.warning(
+                "Ignored %s in response from non-allowlisted tool %r; add the"
+                " tool to allowed_a2ui_tool_names if it should emit A2UI"
+                " parts.",
+                constants.A2UI_VALIDATED_JSON_KEY,
+                function_response.name,
+            )
 
-        response = function_response.response
         result = response.get("result") if isinstance(response, dict) else None
         if isinstance(result, str) and self._parser.has_format_content(result):
             return parse_content_to_parts(
