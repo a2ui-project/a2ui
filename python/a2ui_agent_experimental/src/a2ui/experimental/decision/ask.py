@@ -23,7 +23,6 @@ from typing import Any
 from a2ui.core import A2uiValidationError
 
 from ._warnings import experimental
-from .mock import invoke_decision_model
 from .models import (
     ConversationTurn,
     DecisionAnswer,
@@ -32,17 +31,12 @@ from .models import (
     DecisionQuestion,
     InputPart,
     QuestionKind,
+    _as_option_tuple,
     _validate_question_fields,
 )
+from .runtime import _invoke_decision_model
 
-
-def _as_option_tuple(values: Sequence[str], *, param_name: str) -> tuple[str, ...]:
-    """Converts a non-string sequence of option labels into a tuple."""
-    if isinstance(values, (str, bytes, bytearray)):
-        raise A2uiValidationError(
-            f"{param_name} must be a sequence of strings, not a single string."
-        )
-    return tuple(values)
+_RESERVED_ANSWER_NAMES = frozenset({"get", "items", "keys", "values"})
 
 
 @dataclass(frozen=True)
@@ -69,8 +63,14 @@ class QuestionSpec:
         if not isinstance(self.prompt, str) or not self.prompt.strip():
             raise A2uiValidationError("QuestionSpec.prompt must be a non-empty string.")
         object.__setattr__(self, "kind", QuestionKind(self.kind))
-        object.__setattr__(self, "options", tuple(self.options))
-        object.__setattr__(self, "option_texts", tuple(self.option_texts))
+        object.__setattr__(
+            self, "options", _as_option_tuple(self.options, param_name="options")
+        )
+        object.__setattr__(
+            self,
+            "option_texts",
+            _as_option_tuple(self.option_texts, param_name="option_texts"),
+        )
         object.__setattr__(self, "context", dict(self.context))
         _validate_question_fields(
             label="QuestionSpec",
@@ -200,8 +200,13 @@ class DecisionAnswers(Mapping[str, DecisionAnswer]):
         return len(self._answers)
 
     def __getattr__(self, name: str) -> DecisionAnswer:
-        if name in self._answers:
-            return self._answers[name]
+        if name.startswith("_"):
+            raise AttributeError(
+                f"{type(self).__name__!r} object has no attribute {name!r}"
+            )
+        answers: dict[str, DecisionAnswer] = object.__getattribute__(self, "_answers")
+        if name in answers:
+            return answers[name]
         raise AttributeError(
             f"{type(self).__name__!r} object has no attribute {name!r}"
         )
@@ -216,6 +221,7 @@ async def ask(
     context_or_state: str | Mapping[str, Any] | None = None,
     /,
     *,
+    shared_context: Mapping[str, Any] | None = None,
     instructions: str | None = None,
     conversation: Sequence[ConversationTurn] = (),
     input_parts: Sequence[InputPart] = (),
@@ -228,6 +234,8 @@ async def ask(
         model: Async `DecisionModel` callable to invoke.
         context_or_state: Optional caller state string (sets `DecisionBatch.state`),
             shared context mapping (sets `DecisionBatch.shared_context`), or None.
+        shared_context: Optional shared context mapping when `context_or_state`
+            is a state string or `None`.
         instructions: Optional system or task instructions for the decision model.
         conversation: Optional multi-turn conversation history.
         input_parts: Optional ordered multimodal input parts.
@@ -241,20 +249,31 @@ async def ask(
 
     Raises:
         TypeError: If `context_or_state` is not `None`, `str`, or `Mapping`.
-        A2uiValidationError: If no questions are provided, any value is not a
-            `QuestionSpec`, or any question name starts with ``"_"`` or collides
-            with a `DecisionAnswers` attribute.
+        A2uiValidationError: If `instructions` is not a string, `shared_context`
+            is supplied twice, no questions are provided, any value is not a
+            `QuestionSpec`, or any question name is reserved on `DecisionAnswers`.
         DecisionModelError: If `model` fails, times out, or returns invalid answers.
     """
+    if instructions is not None and not isinstance(instructions, str):
+        raise A2uiValidationError(
+            "ask() instructions must be a string or None, got"
+            f" {type(instructions).__name__}."
+        )
     if context_or_state is None:
         state: str | None = None
-        shared_context: dict[str, Any] = {}
+        resolved_context: dict[str, Any] = (
+            dict(shared_context) if shared_context is not None else {}
+        )
     elif isinstance(context_or_state, str):
         state = context_or_state
-        shared_context = {}
+        resolved_context = dict(shared_context) if shared_context is not None else {}
     elif isinstance(context_or_state, Mapping):
+        if shared_context is not None:
+            raise A2uiValidationError(
+                "Pass shared_context either positionally or as a keyword, not both."
+            )
         state = None
-        shared_context = dict(context_or_state)
+        resolved_context = dict(context_or_state)
     else:
         raise TypeError(
             "context_or_state must be a str, Mapping, or None,"
@@ -266,7 +285,7 @@ async def ask(
 
     built_questions: list[DecisionQuestion] = []
     for name, spec in questions.items():
-        if name.startswith("_") or hasattr(DecisionAnswers, name):
+        if name.startswith("_") or name in _RESERVED_ANSWER_NAMES:
             raise A2uiValidationError(
                 f"Question name {name!r} is reserved on DecisionAnswers."
             )
@@ -276,14 +295,20 @@ async def ask(
             )
         built_questions.append(spec.to_question(name))
 
+    if isinstance(conversation, (str, bytes, bytearray)):
+        raise TypeError("ask() conversation must be a sequence, not a string.")
+    if isinstance(input_parts, (str, bytes, bytearray)):
+        raise TypeError("ask() input_parts must be a sequence, not a string.")
+
     batch = DecisionBatch(
-        shared_context=shared_context,
+        shared_context=resolved_context,
         questions=tuple(built_questions),
         state=state,
         instructions=instructions,
         conversation=tuple(conversation),
         input_parts=tuple(input_parts),
     )
-    answers = await invoke_decision_model(model, batch, timeout_seconds=timeout_seconds)
-    by_id = {ans.question_id: ans for ans in answers}
-    return DecisionAnswers({q.id: by_id[q.id] for q in batch.questions})
+    answers = await _invoke_decision_model(
+        model, batch, timeout_seconds=timeout_seconds
+    )
+    return DecisionAnswers({ans.question_id: ans for ans in answers})

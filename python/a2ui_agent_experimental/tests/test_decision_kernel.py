@@ -806,3 +806,179 @@ def test_inspect_pointers_skips_keys_a_renderer_cannot_address() -> None:
     })
     assert [p.path for p in pointers] == ["/rows"]
     assert pointers[0].element_keys == ("id",)
+
+
+def test_round2_runtime_validation_alignment_and_calibration(tmp_path: Path) -> None:
+    q_bool = DecisionQuestion(id="b", kind=QuestionKind.BOOLEAN, prompt="Ok?")
+    q_score = DecisionQuestion(
+        id="s", kind=QuestionKind.SCORE, prompt="Rate", options=("low", "mid", "high")
+    )
+    # Lone yes in [0, 1] is preserved, not inflated to 1.0.
+    lone = answer_from_distribution(q_bool, DecisionDistribution({"yes": 0.3}))
+    assert lone.yes == pytest.approx(0.3)
+    assert lone.distribution.probabilities["no"] == pytest.approx(0.7)
+
+    for bad_bool in ({}, {"yes": -1.0, "no": 2.0}, {"yes": float("nan"), "no": 0.5}):
+        with pytest.raises(A2uiValidationError):
+            answer_from_distribution(q_bool, DecisionDistribution(bad_bool))
+
+    for bad_score in ({}, {"low": float("nan"), "mid": 0.5, "high": 0.5}):
+        with pytest.raises(A2uiValidationError):
+            answer_from_distribution(q_score, DecisionDistribution(bad_score))
+
+    # invoke_decision_model aligns order, rejects duplicates/unknowns, wraps errors.
+    q1 = DecisionQuestion(id="q1", kind=QuestionKind.BOOLEAN, prompt="One?")
+    q2 = DecisionQuestion(id="q2", kind=QuestionKind.BOOLEAN, prompt="Two?")
+    a1 = DecisionAnswer("q1", DecisionDistribution({"yes": 0.8, "no": 0.2}))
+    a2 = DecisionAnswer("q2", DecisionDistribution({"yes": 0.2, "no": 0.8}))
+    batch = DecisionBatch(questions=(q1, q2))
+
+    async def reversed_model(_b: DecisionBatch) -> list[DecisionAnswer]:
+        return [a2, a1]
+
+    aligned = asyncio.run(invoke_decision_model(reversed_model, batch))
+    assert [a.question_id for a in aligned] == ["q1", "q2"]
+
+    async def dup_model(_b: DecisionBatch) -> list[DecisionAnswer]:
+        return [a1, a1, a2]
+
+    with pytest.raises(DecisionModelError, match="duplicate"):
+        asyncio.run(invoke_decision_model(dup_model, batch))
+
+    async def unknown_model(_b: DecisionBatch) -> list[DecisionAnswer]:
+        return [a1, a2, DecisionAnswer("extra", DecisionDistribution({"yes": 1.0}))]
+
+    with pytest.raises(DecisionModelError, match="unexpected"):
+        asyncio.run(invoke_decision_model(unknown_model, batch))
+
+    async def boom_model(_b: DecisionBatch) -> list[DecisionAnswer]:
+        raise RuntimeError("boom")
+
+    with pytest.raises(DecisionModelError, match="boom"):
+        asyncio.run(invoke_decision_model(boom_model, batch))
+
+    async def internal_timeout_model(_b: DecisionBatch) -> list[DecisionAnswer]:
+        raise asyncio.TimeoutError()
+
+    with pytest.raises(DecisionModelError, match=r"^Decision model timed out\.$"):
+        asyncio.run(invoke_decision_model(internal_timeout_model, batch))
+
+    # Calibration rejects bool and null JSON temperature; MockDecisionModel validates tuples.
+    with pytest.raises(ValueError, match="positive"):
+        Calibration(temperature=True)  # type: ignore[arg-type]
+    bad_cal = tmp_path / "cal.json"
+    bad_cal.write_text('{"p": {"temperature": null}}', encoding="utf-8")
+    with pytest.raises(ValueError, match="positive"):
+        Calibration.load(bad_cal, profile_key="p")
+
+    q_choice = DecisionQuestion(
+        id="c", kind=QuestionKind.CHOICE, prompt="Pick", options=("a", "b")
+    )
+    for bad_spec in (("a", 1.5), ("a", -0.5), ("a",)):
+        m = MockDecisionModel(scripted_answers={"c": bad_spec})  # type: ignore[dict-item]
+        with pytest.raises(ValueError):
+            asyncio.run(m(DecisionBatch(questions=(q_choice,))))
+
+    # DecisionBatch guards bare strings and supports hash().
+    assert isinstance(hash(DecisionBatch()), int)
+    with pytest.raises(TypeError, match="conversation"):
+        DecisionBatch(conversation="hello")  # type: ignore[arg-type]
+
+
+def test_round2_secret_redaction_and_semantic_types() -> None:
+    # Separator-free secret keys redacted; benign tokens/cookieConsent/hasPassword kept.
+    ptrs = {
+        p.path: p
+        for p in inspect_pointers({
+            "apikey": "sk1",
+            "APIKEY": "sk2",
+            "x_apikey": "sk3",
+            "maxTokens": 4096,
+            "total_tokens": 120,
+            "nextPageToken": "cursor1",
+            "designTokens": {"primary": "#fff"},
+            "cookieConsent": True,
+            "hasPassword": True,
+        })
+    }
+    for leaked in ("/apikey", "/APIKEY", "/x_apikey"):
+        assert leaked not in ptrs
+    for kept in (
+        "/maxTokens",
+        "/total_tokens",
+        "/nextPageToken",
+        "/designTokens",
+        "/designTokens/primary",
+        "/cookieConsent",
+        "/hasPassword",
+    ):
+        assert kept in ptrs
+
+    # DefaultSecretFilter multi-word extra_keys, bare string rejection, prefix allowlist, group labels.
+    with pytest.raises(TypeError, match="extra_keys"):
+        DefaultSecretFilter(extra_keys="badge")
+    multi_filter = DefaultSecretFilter(extra_keys=("badge_id",))
+    multi_ptrs = {
+        p.path: p
+        for p in inspect_pointers(
+            {"userId": "u1", "orderId": "o1", "badgeId": "b1", "name": "Alice"},
+            is_secret=multi_filter,
+        )
+    }
+    assert "/userId" in multi_ptrs and "/orderId" in multi_ptrs
+    assert "/badgeId" not in multi_ptrs
+
+    grp_ptrs = inspect_pointers(
+        {"groups": [{"badge": "SECRET-999", "items": [{"x": 1}]}]},
+        is_secret=DefaultSecretFilter(extra_keys=("badge",)),
+    )
+    for p in grp_ptrs:
+        assert p.label != "SECRET-999"
+        assert p.hints.get("groupLabel") != "SECRET-999"
+
+    # Semantic-type array filter + index>0 sample sync + explicit mutable array column.
+    sem_ptrs = {
+        p.path: p
+        for p in inspect_pointers(
+            {"people": [{"contact": "bob@example.com", "name": "Bob"}]},
+            is_secret=lambda p: p.semantic_type == SemanticType.EMAIL,
+        )
+    }
+    assert "contact" not in sem_ptrs["/people"].element_keys
+
+    photo_ptrs = {
+        p.path: p
+        for p in inspect_pointers(
+            {"items": [{"photo": ""}, {"photo": "https://example.com/p.png"}]},
+            is_secret=lambda p: p.path == "/items/0/photo",
+        )
+    }
+    assert "photo" not in photo_ptrs["/items"].element_keys
+    assert photo_ptrs["/items"].sample_pointers == ()
+
+    mut_arr = {
+        p.path: p
+        for p in inspect_pointers(
+            {"users": [{"name": "Alice", "apiKey": "sk-1"}]},
+            mutable_paths={"/users/0/apiKey"},
+        )
+    }
+    assert "apiKey" in mut_arr["/users"].element_keys
+
+    # SQL / class prose false positives and durationMin.
+    for prose in (
+        "Select an option from the dropdown",
+        "Delete items from your cart",
+        "Update your profile from settings",
+        "Insert coin into slot",
+        "class notes for Monday",
+    ):
+        sem, _ = classify_scalar(prose)
+        assert sem is not SemanticType.CODE, f"Misclassified as CODE: {prose!r}"
+    assert classify_scalar("SELECT id FROM users")[0] is SemanticType.CODE
+    assert classify_scalar(30, "durationMin") == (
+        SemanticType.DURATION,
+        {"unit": "minutes", "keyHint": "min"},
+    )
+    assert classify_scalar(15, "cookTimeMin")[0] is SemanticType.DURATION
+    assert classify_scalar(100, "priceMin")[0] is SemanticType.CURRENCY
