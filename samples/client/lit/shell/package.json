@@ -35,7 +35,7 @@
       ]
     },
     "test:vite-compilation": {
-      "command": "vitest run --environment jsdom",
+      "command": "vitest run --environment jsdom tests/smoke-test.spec.ts",
       "dependencies": [
         "build"
       ]

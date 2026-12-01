@@ -9,7 +9,7 @@ A chat-style sample agent for trying out the standalone A2UI decision-model capa
 - `rpc`: renders interactive forms whose submit buttons invoke `callAgentFunction` against `build_predicate_agent_functions` (guarded by `SessionRateLimiter`) and return `agentFunctionResponse` verdicts inline without clearing the form surface.
 - `express` and `direct`: LLM baselines using `ExpressFormat` and `DirectJsonFormat`, plus `/compare` to run `cascade`, `express`, and `direct` side by side on the same prompt.
 
-When opened in the Lit shell (`?app=playground`), clickable `Mode` and `Backend` pills appear in the header, and the split-screen `<playground-inspector>` renders a four-stage waterfall of the decision batch, per-question probabilities, and synthesized A2UI v1.0 wire messages.
+When opened in the standalone Lit playground client (`samples/client/lit/decision_playground`), clickable `Mode` and `Backend` pills appear in the header, and the split-screen `<playground-inspector>` renders a four-stage waterfall of the decision batch, per-question probabilities, and synthesized A2UI v1.0 wire messages.
 
 ## Prerequisites
 
@@ -34,15 +34,15 @@ A2UI_DECISION_URL=http://localhost:8000/v1/completions ./run.sh step0
 
 The server listens on `http://localhost:10010` by default (`--port` overrides it).
 
-## Running the Lit shell client
+## Running the Lit playground client
 
 ```bash
-cd samples/client/lit/shell
+cd samples/client/lit/decision_playground
 yarn build
 yarn dev
 ```
 
-Open `http://localhost:<port>/?app=playground` using the port Vite prints.
+Open `http://localhost:<port>/` using the port Vite prints.
 
 Use the header `Mode` and `Backend` pills, the quick-action buttons below the input box, or slash commands to switch between features live.
 
