@@ -367,6 +367,52 @@ class DecisionDistribution:
         return min(1.0, entropy / math.log(k))
 
 
+def _validate_question_fields(
+    *,
+    label: str,
+    kind: QuestionKind,
+    options: tuple[str, ...],
+    option_texts: tuple[str, ...],
+    allow_none: bool,
+) -> None:
+    """Validates question options and kind invariants shared by questions and specs."""
+    if len(set(options)) != len(options):
+        raise A2uiValidationError(f"{label}: options must not contain duplicates.")
+    if kind is QuestionKind.CHOICE and allow_none and "none" in options:
+        raise A2uiValidationError(
+            f"{label}: option 'none' is reserved when allow_none=True."
+        )
+    if option_texts and len(option_texts) != len(options):
+        raise A2uiValidationError(
+            f"{label}: option_texts must be empty or match options in length."
+        )
+    if kind is QuestionKind.BOOLEAN and options:
+        raise A2uiValidationError(f"{label}: boolean questions take no options.")
+    if kind is QuestionKind.CHOICE and not options:
+        raise A2uiValidationError(f"{label}: choice questions need options.")
+    if kind is QuestionKind.SCORE and len(options) < 2:
+        raise A2uiValidationError(f"{label}: score questions need at least two levels.")
+
+
+def _validate_pick_bound(
+    value: float,
+    *,
+    name: str,
+    upper: float | None = None,
+) -> float:
+    """Validates a finite non-boolean numeric threshold for `DecisionAnswer.pick`."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise A2uiValidationError(f"{name} must be a finite number, got {value!r}.")
+    parsed = float(value)
+    if not math.isfinite(parsed) or parsed < 0.0:
+        raise A2uiValidationError(
+            f"{name} must be a finite number >= 0.0, got {value!r}."
+        )
+    if upper is not None and parsed > upper:
+        raise A2uiValidationError(f"{name} must be <= {upper}, got {value!r}.")
+    return parsed
+
+
 @dataclass(frozen=True)
 class DecisionQuestion:
     """One question in a `DecisionBatch`.
@@ -399,35 +445,13 @@ class DecisionQuestion:
         object.__setattr__(self, "options", tuple(self.options))
         object.__setattr__(self, "option_texts", tuple(self.option_texts))
         object.__setattr__(self, "context", dict(self.context))
-        if len(set(self.options)) != len(self.options):
-            raise A2uiValidationError(
-                f"Question {self.id!r}: options must not contain duplicates."
-            )
-        if (
-            self.kind is QuestionKind.CHOICE
-            and self.allow_none
-            and "none" in self.options
-        ):
-            raise A2uiValidationError(
-                f"Question {self.id!r}: option 'none' is reserved when allow_none=True."
-            )
-        if self.option_texts and len(self.option_texts) != len(self.options):
-            raise A2uiValidationError(
-                f"Question {self.id!r}: option_texts must be empty or match"
-                " options in length."
-            )
-        if self.kind is QuestionKind.BOOLEAN and self.options:
-            raise A2uiValidationError(
-                f"Question {self.id!r}: boolean questions take no options."
-            )
-        if self.kind is QuestionKind.CHOICE and not self.options:
-            raise A2uiValidationError(
-                f"Question {self.id!r}: choice questions need options."
-            )
-        if self.kind is QuestionKind.SCORE and len(self.options) < 2:
-            raise A2uiValidationError(
-                f"Question {self.id!r}: score questions need at least two levels."
-            )
+        _validate_question_fields(
+            label=f"Question {self.id!r}",
+            kind=self.kind,
+            options=self.options,
+            option_texts=self.option_texts,
+            allow_none=self.allow_none,
+        )
 
     @property
     def task(self) -> str:
@@ -466,6 +490,54 @@ class DecisionAnswer:
     def top(self) -> tuple[str, float]:
         """The highest-probability option and its probability."""
         return self.distribution.top_choice()
+
+    def pick(
+        self,
+        *,
+        min_probability: float = 0.0,
+        min_margin: float = 0.0,
+        min_logit_margin: float | None = None,
+    ) -> str | None:
+        """Returns the chosen candidate label, or None when abstaining or below bounds.
+
+        Args:
+            min_probability: Minimum top-candidate probability in ``[0.0, 1.0]``.
+            min_margin: Minimum probability gap ``top_prob - second_prob`` in
+                ``[0.0, 1.0]``.
+            min_logit_margin: Optional minimum ``distribution.top_logit_margin``
+                (``>= 0.0``). Fails closed (returns ``None``) when the model did
+                not populate ``top_logit_margin``.
+
+        Returns:
+            The winning candidate label, or ``None`` when the top label is
+            ``"none"``, empty, or fails a confidence threshold.
+
+        Raises:
+            A2uiValidationError: If any threshold is non-finite, boolean, or out
+                of bounds.
+        """
+        min_prob = _validate_pick_bound(
+            min_probability, name="min_probability", upper=1.0
+        )
+        min_prob_margin = _validate_pick_bound(min_margin, name="min_margin", upper=1.0)
+        min_logit = (
+            _validate_pick_bound(min_logit_margin, name="min_logit_margin")
+            if min_logit_margin is not None
+            else None
+        )
+        top_label, top_prob = self.top()
+        if not top_label or top_label == "none" or top_prob < min_prob:
+            return None
+        if min_prob_margin > 0.0:
+            probs = sorted(self.distribution.probabilities.values(), reverse=True)
+            prob_margin = probs[0] - probs[1] if len(probs) >= 2 else probs[0]
+            if prob_margin < min_prob_margin:
+                return None
+        if min_logit is not None:
+            logit_margin = self.distribution.top_logit_margin
+            if logit_margin is None or logit_margin < min_logit:
+                return None
+        return top_label
 
 
 @dataclass(frozen=True)
