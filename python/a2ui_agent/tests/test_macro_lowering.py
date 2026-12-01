@@ -218,3 +218,44 @@ def test_macro_transform_and_commit_or_validate_atomic_and_stateless() -> None:
     with pytest.raises(A2uiError):
         commit_or_validate_messages(bad_msgs, catalogs=[cat], renderer_state=state)
     assert state.get_surface("s_bad") is None
+
+
+def test_seed_surface_catalogs_respects_create_and_delete_lifecycle() -> None:
+    cat = _basic_v1_catalog()
+    # A surface created or deleted within the batch should not get a synthetic
+    # pre-batch catalog entry, nor should deleteSurface erase a pre-existing
+    # surface from surface_catalogs before validate_payload replays the batch.
+    msgs = to_message_models([
+        {
+            "version": "1.0",
+            "createSurface": {"surfaceId": "s_new", "catalogId": cat.catalog_id},
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s_new",
+                "components": [{"id": "root", "component": "Text", "text": "Hi"}],
+            },
+        },
+        {"version": "1.0", "deleteSurface": {"surfaceId": "s_existing"}},
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s_existing",
+                "components": [{"id": "root", "component": "Text", "text": "Gone"}],
+            },
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s_bare",
+                "components": [{"id": "root", "component": "Text", "text": "Bare"}],
+            },
+        },
+    ])
+    seeded = seed_surface_catalogs(
+        msgs, catalogs=[cat], surface_catalogs={"s_existing": cat.catalog_id}
+    )
+    assert "s_new" not in seeded
+    assert seeded["s_existing"] == cat.catalog_id
+    assert seeded["s_bare"] == cat.catalog_id
