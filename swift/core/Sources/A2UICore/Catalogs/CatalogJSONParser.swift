@@ -38,6 +38,26 @@ package enum CatalogJSONParser {
     "const", "default", "enum", "examples",
   ]
 
+  private struct DocumentHeader {
+    let root: OrderedDictionary<String, JSONValue>
+    let catalogID: String
+    let declaredProtocolVersion: String?
+    let effectiveProtocolVersion: String
+    let isAtLeastV10: Bool
+  }
+
+  private struct FunctionMetadata {
+    let description: String?
+    let returnType: FunctionReturnType
+    let declaredCallers: AllowedCallers?
+    let declaredActivation: Bool?
+  }
+
+  private static let fallbackEmptyObjectSchema = try! Schema(
+    rawSchema: .object(["type": .string("object")]),
+    context: Context(dialect: .draft2020_12)
+  )
+
   package static func parse(
     _ json: JSONValue,
     id: String? = nil,
@@ -45,23 +65,10 @@ package enum CatalogJSONParser {
     functions liveFunctions: [any FunctionImplementation] = [],
     themeSchema explicitThemeSchema: Schema? = nil
   ) throws -> AnyCatalog {
-    guard let root = json.objectValue else {
-      throw A2UICatalogError("Catalog schema must be a JSON object")
-    }
+    let header = try validateDocumentHeader(json, id: id, protocolVersion: protocolVersion)
+    let root = header.root
 
-    let catalogID = id ?? root["catalogId"]?.stringValue ?? root["id"]?.stringValue
-    guard let catalogID, !catalogID.isEmpty else {
-      throw A2UICatalogError("catalog_id must be provided or exist in catalog schema")
-    }
-
-    let declaredProtocolVersion =
-      root["protocolVersion"]?.stringValue ?? root["protocol_version"]?.stringValue
-    let effectiveProtocolVersion = normalizeProtocolVersion(
-      protocolVersion ?? declaredProtocolVersion
-    )
-    let isAtLeastV10 = Self.isAtLeastV10(effectiveProtocolVersion)
-
-    if isAtLeastV10 {
+    if header.isAtLeastV10 {
       try validateV10Identifiers(root)
       try checkV10ExternalRefs(json)
     }
@@ -78,7 +85,7 @@ package enum CatalogJSONParser {
 
     let (context, allDefs) = makeCompilationContext(
       root: root,
-      isAtLeastV10: isAtLeastV10
+      isAtLeastV10: header.isAtLeastV10
     )
 
     let components = try buildComponents(
@@ -94,7 +101,7 @@ package enum CatalogJSONParser {
     let parsedFunctions = try buildFunctions(
       root: root,
       allowedNames: functionUnion.allowedNames,
-      isAtLeastV10: isAtLeastV10,
+      isAtLeastV10: header.isAtLeastV10,
       allDefs: allDefs,
       context: context,
       liveFunctions: liveMap
@@ -108,6 +115,237 @@ package enum CatalogJSONParser {
       context: context
     )
 
+    let componentOrder = componentUnion.orderedNames ?? components.map(\.name)
+    let functionOrder = functionUnion.orderedNames ?? parsedFunctions.map(\.api.name)
+    let metadata = buildDocumentMetadata(
+      root: root,
+      rawDefs: rawDefs,
+      componentUnion: componentUnion,
+      functionUnion: functionUnion,
+      themeInDefs: themeInDefs,
+      componentOrder: componentOrder,
+      functionOrder: functionOrder
+    )
+
+    let componentJSONs = Dictionary(
+      uniqueKeysWithValues: components.compactMap { comp in
+        comp.authoredSchema.map { (comp.name, $0) }
+      }
+    )
+    let functionJSONs = Dictionary(
+      uniqueKeysWithValues: parsedFunctions.compactMap { fn in
+        fn.api.authoredDefinition.map { (fn.api.name, $0) }
+      }
+    )
+    let schemaID = root["$id"]?.stringValue
+    let defRefIndex = Catalog<AnyComponentAPI>.buildDefRefIndex(
+      components: componentJSONs,
+      functions: functionJSONs,
+      theme: authoredThemeJSON ?? themeSchema?.jsonValue,
+      definitions: metadata.storedDefs,
+      schemaID: schemaID
+    )
+    let hasExplicitIndex = parsedFunctions.contains { $0.api.name == "@index" }
+    return Catalog(
+      id: header.catalogID,
+      protocolVersion: header.effectiveProtocolVersion,
+      declaredProtocolVersion: header.declaredProtocolVersion,
+      components: components,
+      functions: parsedFunctions,
+      themeSchema: themeSchema,
+      authoredThemeSchema: authoredThemeJSON,
+      instructions: root["instructions"]?.stringValue,
+      schemaDialect: root["$schema"]?.stringValue,
+      schemaID: schemaID,
+      title: root["title"]?.stringValue,
+      description: root["description"]?.stringValue,
+      definitions: metadata.storedDefs,
+      otherFields: metadata.otherFields,
+      documentLayout: metadata.layout,
+      hasExplicitIndexFunction: hasExplicitIndex,
+      defRefIndex: defRefIndex
+    )
+  }
+
+  /// Builds an ``AnyCatalog`` from a canonical catalog document paired with precompiled runtime
+  /// component schemas and function implementations, skipping redundant JSON Schema compilation.
+  package static func parseWithPrecompiledRuntime(
+    _ json: JSONValue,
+    id: String,
+    protocolVersion: String,
+    runtimeComponents: [AnyComponentAPI],
+    runtimeFunctions: [any FunctionImplementation],
+    themeSchema explicitThemeSchema: Schema?
+  ) throws -> AnyCatalog {
+    let header = try validateDocumentHeader(json, id: id, protocolVersion: protocolVersion)
+    let root = header.root
+    let rawDefs = root["$defs"]?.objectValue ?? [:]
+    let componentUnion = parseUnionFilter(
+      rawDefs["anyComponent"],
+      sectionPrefix: "#/components/"
+    )
+    let functionUnion = parseUnionFilter(
+      rawDefs["anyFunction"],
+      sectionPrefix: "#/functions/"
+    )
+
+    let compObj = root["components"]?.objectValue ?? [:]
+    var enrichedComponents: [String: AnyComponentAPI] = [:]
+    enrichedComponents.reserveCapacity(runtimeComponents.count)
+    var componentJSONs: [String: JSONValue] = [:]
+    componentJSONs.reserveCapacity(runtimeComponents.count)
+    for runtimeComp in runtimeComponents {
+      let authored = compObj[runtimeComp.name]
+      let meta =
+        if let authored {
+          try extractComponentMetadata(name: runtimeComp.name, schemaValue: authored)
+        } else {
+          (
+            allowedParents: runtimeComp.allowedParents,
+            allowedChildren: runtimeComp.allowedChildren,
+            metadata: runtimeComp.metadata
+          )
+        }
+      enrichedComponents[runtimeComp.name] = AnyComponentAPI(
+        name: runtimeComp.name,
+        schema: runtimeComp.schema,
+        allowedParents: meta.allowedParents ?? runtimeComp.allowedParents,
+        allowedChildren: meta.allowedChildren ?? runtimeComp.allowedChildren,
+        metadata: meta.metadata ?? runtimeComp.metadata,
+        authoredSchema: authored
+      )
+      if let authored {
+        componentJSONs[runtimeComp.name] = authored
+      }
+    }
+
+    var functionMap = Dictionary(
+      runtimeFunctions.map { ($0.api.name, $0) },
+      uniquingKeysWith: { _, last in last }
+    )
+    let parsedFunctionEntries = try parseFunctionEntries(root: root)
+    var authoredAPIs: [String: FunctionAPI] = [:]
+    authoredAPIs.reserveCapacity(parsedFunctionEntries.count)
+    var functionJSONs: [String: JSONValue] = [:]
+    functionJSONs.reserveCapacity(parsedFunctionEntries.count)
+    var parsedOrder: [String] = []
+    parsedOrder.reserveCapacity(parsedFunctionEntries.count)
+    var hasExplicitIndex = false
+
+    for (name, def) in parsedFunctionEntries {
+      let fnMeta = try parseFunctionMetadata(name: name, definition: def)
+      if let allowed = functionUnion.allowedNames, !allowed.contains(name) { continue }
+      if name == "@index" { hasExplicitIndex = true }
+      parsedOrder.append(name)
+      guard name != "@index" else { continue }
+      let api = FunctionAPI(
+        name: name,
+        description: fnMeta.description,
+        returnType: fnMeta.returnType,
+        schema: functionMap[name]?.api.schema ?? fallbackEmptyObjectSchema,
+        allowedCallers: fnMeta.declaredCallers ?? .rendererOnly,
+        requiresUserActivation: fnMeta.declaredActivation ?? false,
+        declaredAllowedCallers: fnMeta.declaredCallers,
+        declaredRequiresUserActivation: fnMeta.declaredActivation,
+        authoredDefinition: def
+      )
+      authoredAPIs[name] = api
+      functionJSONs[name] = def
+    }
+
+    if header.isAtLeastV10 && functionMap["@index"] == nil {
+      functionMap["@index"] = IndexFunction()
+    }
+
+    let topLevelTheme = root["theme"]
+    let defsTheme = rawDefs["theme"]
+    let authoredThemeJSON = topLevelTheme ?? defsTheme ?? explicitThemeSchema?.jsonValue
+    let themeInDefs: Bool? =
+      topLevelTheme != nil ? false : (defsTheme != nil ? true : nil)
+
+    let componentOrder = componentUnion.orderedNames ?? runtimeComponents.map(\.name)
+    let functionOrder = functionUnion.orderedNames ?? parsedOrder
+    let metadata = buildDocumentMetadata(
+      root: root,
+      rawDefs: rawDefs,
+      componentUnion: componentUnion,
+      functionUnion: functionUnion,
+      themeInDefs: themeInDefs,
+      componentOrder: componentOrder,
+      functionOrder: functionOrder
+    )
+    let schemaID = root["$id"]?.stringValue
+    let defRefIndex = Catalog<AnyComponentAPI>.buildDefRefIndex(
+      components: componentJSONs,
+      functions: functionJSONs,
+      theme: authoredThemeJSON ?? explicitThemeSchema?.jsonValue,
+      definitions: metadata.storedDefs,
+      schemaID: schemaID
+    )
+    let storage = CatalogMetadataStorage(
+      instructions: root["instructions"]?.stringValue,
+      schemaDialect: root["$schema"]?.stringValue,
+      schemaID: schemaID,
+      title: root["title"]?.stringValue,
+      description: root["description"]?.stringValue,
+      declaredProtocolVersion: header.declaredProtocolVersion,
+      definitions: metadata.storedDefs,
+      authoredFunctionAPIs: authoredAPIs,
+      authoredThemeSchema: authoredThemeJSON,
+      otherFields: metadata.otherFields,
+      documentLayout: metadata.layout,
+      hasExplicitIndexFunction: hasExplicitIndex,
+      defRefIndex: defRefIndex
+    )
+    return Catalog(
+      id: header.catalogID,
+      protocolVersion: header.effectiveProtocolVersion,
+      componentsMap: enrichedComponents,
+      functionsMap: functionMap,
+      themeSchema: explicitThemeSchema,
+      metadataStorage: storage
+    )
+  }
+
+  private static func validateDocumentHeader(
+    _ json: JSONValue,
+    id: String?,
+    protocolVersion: String?
+  ) throws -> DocumentHeader {
+    guard let root = json.objectValue else {
+      throw A2UICatalogError("Catalog schema must be a JSON object")
+    }
+    let catalogID = id ?? root["catalogId"]?.stringValue ?? root["id"]?.stringValue
+    guard let catalogID, !catalogID.isEmpty else {
+      throw A2UICatalogError("catalog_id must be provided or exist in catalog schema")
+    }
+    let declaredProtocolVersion =
+      root["protocolVersion"]?.stringValue ?? root["protocol_version"]?.stringValue
+    let effectiveProtocolVersion = normalizeProtocolVersion(
+      protocolVersion ?? declaredProtocolVersion
+    )
+    return DocumentHeader(
+      root: root,
+      catalogID: catalogID,
+      declaredProtocolVersion: declaredProtocolVersion,
+      effectiveProtocolVersion: effectiveProtocolVersion,
+      isAtLeastV10: Self.isAtLeastV10(effectiveProtocolVersion)
+    )
+  }
+
+  private static func buildDocumentMetadata(
+    root: OrderedDictionary<String, JSONValue>,
+    rawDefs: OrderedDictionary<String, JSONValue>,
+    componentUnion: UnionFilter,
+    functionUnion: UnionFilter,
+    themeInDefs: Bool?,
+    componentOrder: [String],
+    functionOrder: [String]
+  ) -> (
+    storedDefs: OrderedDictionary<String, JSONValue>,
+    otherFields: OrderedDictionary<String, JSONValue>,
+    layout: CatalogDocumentLayout
+  ) {
     var storedDefs: OrderedDictionary<String, JSONValue> = [:]
     for (key, value) in rawDefs {
       if key == "theme", themeInDefs == true { continue }
@@ -137,29 +375,10 @@ package enum CatalogJSONParser {
       writesFunctionUnion: functionUnion.writesUnion,
       componentUnionDiscriminator: componentUnion.discriminator,
       functionUnionDiscriminator: functionUnion.discriminator,
-      componentOrder: componentUnion.orderedNames ?? components.map(\.name),
-      functionOrder: functionUnion.orderedNames ?? parsedFunctions.map(\.api.name)
+      componentOrder: componentOrder,
+      functionOrder: functionOrder
     )
-
-    let hasExplicitIndex = parsedFunctions.contains { $0.api.name == "@index" }
-    return Catalog(
-      id: catalogID,
-      protocolVersion: effectiveProtocolVersion,
-      declaredProtocolVersion: declaredProtocolVersion,
-      components: components,
-      functions: parsedFunctions,
-      themeSchema: themeSchema,
-      authoredThemeSchema: authoredThemeJSON,
-      instructions: root["instructions"]?.stringValue,
-      schemaDialect: root["$schema"]?.stringValue,
-      schemaID: root["$id"]?.stringValue,
-      title: root["title"]?.stringValue,
-      description: root["description"]?.stringValue,
-      definitions: storedDefs,
-      otherFields: otherFields,
-      documentLayout: layout,
-      hasExplicitIndexFunction: hasExplicitIndex
-    )
+    return (storedDefs, otherFields, layout)
   }
 
   // MARK: - Version Normalization
@@ -425,6 +644,23 @@ package enum CatalogJSONParser {
 
   // MARK: - Components
 
+  private static func extractComponentMetadata(
+    name: String,
+    schemaValue: JSONValue
+  ) throws -> (
+    allowedParents: [String]?,
+    allowedChildren: [String]?,
+    metadata: [String: JSONValue]?
+  ) {
+    let parents = schemaValue["allowedParents"]?.arrayValue?.compactMap(\.stringValue)
+    let children = schemaValue["allowedChildren"]?.arrayValue?.compactMap(\.stringValue)
+    let metadata = try MetadataValidator.validate(
+      schemaValue["metadata"],
+      pathPrefix: "components.\(name).metadata"
+    )
+    return (parents, children, metadata)
+  }
+
   private static func buildComponents(
     root: OrderedDictionary<String, JSONValue>,
     allowedNames: Set<String>?,
@@ -439,19 +675,14 @@ package enum CatalogJSONParser {
     for (name, schemaValue) in compObj {
       if let allowedNames, !allowedNames.contains(name) { continue }
       let schema = try compileSchemaWithDefs(schemaValue, allDefs: allDefs, context: context)
-      let parents = schemaValue["allowedParents"]?.arrayValue?.compactMap(\.stringValue)
-      let children = schemaValue["allowedChildren"]?.arrayValue?.compactMap(\.stringValue)
-      let metadata = try MetadataValidator.validate(
-        schemaValue["metadata"],
-        pathPrefix: "components.\(name).metadata"
-      )
+      let meta = try extractComponentMetadata(name: name, schemaValue: schemaValue)
       components.append(
         AnyComponentAPI(
           name: name,
           schema: schema,
-          allowedParents: parents,
-          allowedChildren: children,
-          metadata: metadata,
+          allowedParents: meta.allowedParents,
+          allowedChildren: meta.allowedChildren,
+          metadata: meta.metadata,
           authoredSchema: schemaValue
         )
       )
@@ -468,6 +699,20 @@ package enum CatalogJSONParser {
     return (name, item)
   }
 
+  private static func parseFunctionEntries(
+    root: OrderedDictionary<String, JSONValue>
+  ) throws -> [(String, JSONValue)] {
+    guard let rawFunctions = root["functions"] else { return [] }
+    switch rawFunctions {
+    case .object(let dict):
+      return dict.map { ($0.key, $0.value) }
+    case .array(let items):
+      return try items.map(parseFunctionListEntry)
+    default:
+      throw A2UICatalogError("Catalog 'functions' must be a JSON object or array")
+    }
+  }
+
   private static func buildFunctions(
     root: OrderedDictionary<String, JSONValue>,
     allowedNames: Set<String>?,
@@ -476,18 +721,8 @@ package enum CatalogJSONParser {
     context: Context,
     liveFunctions: [String: any FunctionImplementation]
   ) throws -> [any FunctionImplementation] {
-    guard let rawFunctions = root["functions"] else { return [] }
-    var entries: [(String, JSONValue)] = []
-    switch rawFunctions {
-    case .object(let dict):
-      for (name, def) in dict {
-        entries.append((name, def))
-      }
-    case .array(let items):
-      entries = try items.map(parseFunctionListEntry)
-    default:
-      throw A2UICatalogError("Catalog 'functions' must be a JSON object or array")
-    }
+    let entries = try parseFunctionEntries(root: root)
+    guard !entries.isEmpty else { return [] }
 
     var included: [any FunctionImplementation] = []
     for (name, def) in entries {
@@ -512,12 +747,10 @@ package enum CatalogJSONParser {
     return included
   }
 
-  private static func parseFunctionAPI(
+  private static func parseFunctionMetadata(
     name: String,
-    definition: JSONValue,
-    allDefs: OrderedDictionary<String, JSONValue>,
-    context: Context
-  ) throws -> FunctionAPI {
+    definition: JSONValue
+  ) throws -> FunctionMetadata {
     let description = definition["description"]?.stringValue
     let rawReturnType =
       definition["returnType"] ?? definition["properties"]?["returnType"]?["const"]
@@ -559,17 +792,32 @@ package enum CatalogJSONParser {
       declaredActivation = nil
     }
 
+    return FunctionMetadata(
+      description: description,
+      returnType: returnType,
+      declaredCallers: declaredCallers,
+      declaredActivation: declaredActivation
+    )
+  }
+
+  private static func parseFunctionAPI(
+    name: String,
+    definition: JSONValue,
+    allDefs: OrderedDictionary<String, JSONValue>,
+    context: Context
+  ) throws -> FunctionAPI {
+    let meta = try parseFunctionMetadata(name: name, definition: definition)
     let argsSchemaValue = extractFunctionArgsSchema(from: definition)
     let schema = try compileSchemaWithDefs(argsSchemaValue, allDefs: allDefs, context: context)
     return FunctionAPI(
       name: name,
-      description: description,
-      returnType: returnType,
+      description: meta.description,
+      returnType: meta.returnType,
       schema: schema,
-      allowedCallers: declaredCallers ?? .rendererOnly,
-      requiresUserActivation: declaredActivation ?? false,
-      declaredAllowedCallers: declaredCallers,
-      declaredRequiresUserActivation: declaredActivation,
+      allowedCallers: meta.declaredCallers ?? .rendererOnly,
+      requiresUserActivation: meta.declaredActivation ?? false,
+      declaredAllowedCallers: meta.declaredCallers,
+      declaredRequiresUserActivation: meta.declaredActivation,
       authoredDefinition: definition
     )
   }

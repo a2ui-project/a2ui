@@ -57,33 +57,18 @@ public enum BasicCatalog: Sendable {
     openURLHandler: (any OpenURLHandler)? = nil
   ) -> AnyCatalog {
     switch version {
-    case .v09:
-      return buildCatalog(
-        id: catalogURI(version: .v09),
-        version: .v09,
-        document: BasicCatalogDocuments.v09Document,
-        runtimeComponents: V09BasicCatalog.v09Components,
-        functions: V09BasicFunctions.makeFunctions(locale: locale, openURLHandler: openURLHandler),
-        themeSchema: V09BasicCatalog.themeSchema
+    case .v09, .v091:
+      let functions = V09BasicFunctions.makeFunctions(
+        locale: locale,
+        openURLHandler: openURLHandler
       )
-    case .v091:
-      return buildCatalog(
-        id: catalogURI(version: .v091),
-        version: .v091,
-        document: BasicCatalogDocuments.v091Document,
-        runtimeComponents: V09BasicCatalog.components,
-        functions: V09BasicFunctions.makeFunctions(locale: locale, openURLHandler: openURLHandler),
-        themeSchema: V09BasicCatalog.themeSchema
-      )
+      return makeCatalog(version: version).withRuntimeFunctions(functions)
     case .v10:
-      return buildCatalog(
-        id: catalogURI(version: .v10),
-        version: .v10,
-        document: BasicCatalogDocuments.v10Document,
-        runtimeComponents: V10BasicCatalog.components,
-        functions: V10BasicFunctions.makeFunctions(locale: locale, openURLHandler: openURLHandler),
-        themeSchema: nil
+      let functions = V10BasicFunctions.makeFunctions(
+        locale: locale,
+        openURLHandler: openURLHandler
       )
+      return V10BasicCatalog.catalog.withRuntimeFunctions(functions)
     }
   }
 
@@ -97,42 +82,14 @@ public enum BasicCatalog: Sendable {
     functions: [any FunctionImplementation],
     themeSchema: Schema?
   ) -> AnyCatalog {
-    let parsed = try! Catalog.fromJSON(
+    try! CatalogJSONParser.parseWithPrecompiledRuntime(
       document,
       id: id,
       protocolVersion: version.rawValue,
+      runtimeComponents: runtimeComponents,
+      runtimeFunctions: functions,
       themeSchema: themeSchema
     )
-    let components = runtimeComponents.map { runtimeComp -> AnyComponentAPI in
-      let parsedComp = parsed.components[runtimeComp.name]
-      return AnyComponentAPI(
-        name: runtimeComp.name,
-        schema: runtimeComp.schema,
-        allowedParents: parsedComp?.allowedParents ?? runtimeComp.allowedParents,
-        allowedChildren: parsedComp?.allowedChildren ?? runtimeComp.allowedChildren,
-        metadata: parsedComp?.metadata ?? runtimeComp.metadata,
-        authoredSchema: parsedComp?.authoredSchema
-      )
-    }
-    var updated = parsed
-    updated.components = Dictionary(
-      components.map { ($0.name, $0) },
-      uniquingKeysWith: { _, last in last }
-    )
-    var authoredAPIs: [String: FunctionAPI] = [:]
-    for (name, fn) in parsed.functions where name != "@index" {
-      authoredAPIs[name] = fn.api
-    }
-    var functionMap = Dictionary(
-      functions.map { ($0.api.name, $0) },
-      uniquingKeysWith: { _, last in last }
-    )
-    if updated.isAtLeastV10 && functionMap["@index"] == nil {
-      functionMap["@index"] = IndexFunction()
-    }
-    updated.functions = functionMap
-    updated.authoredFunctionAPIs = authoredAPIs
-    return updated
   }
 
   /// All supported standard Basic Catalog instances.
