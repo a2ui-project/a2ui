@@ -22,7 +22,19 @@ from pathlib import Path
 _SRC_ROOT = Path(__file__).resolve().parents[1] / "src" / "a2ui"
 _INF_EXP_ROOT = _SRC_ROOT / "inference_formats" / "experimental"
 _RPC_EXP_ROOT = _SRC_ROOT / "rpc" / "experimental"
-_DECISION_BARREL_PREFIX = "a2ui.inference_formats.experimental.decision."
+_DECISION_BARREL_MODULE = "a2ui.inference_formats.experimental.decision"
+_DECISION_BARREL_PREFIX = f"{_DECISION_BARREL_MODULE}."
+
+
+def _decision_submodule_stems() -> set[str]:
+    decision_dir = _INF_EXP_ROOT / "decision"
+    if not decision_dir.is_dir():
+        return set()
+    return {
+        p.stem
+        for p in decision_dir.glob("*.py")
+        if p.stem != "__init__" and not p.stem.startswith("__")
+    }
 
 
 def _collect_imported_modules(py_file: Path) -> list[str]:
@@ -61,10 +73,11 @@ def _iter_track_dirs() -> list[tuple[str, Path]]:
 
 
 def _collect_direct_module_imports(py_file: Path) -> list[str]:
-    """Returns imported module paths (excluding symbol names in `from mod import sym`)."""
+    """Returns imported module paths, including submodule aliases from the decision barrel."""
     tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
     rel_parts = list(py_file.relative_to(_SRC_ROOT.parent).with_suffix("").parts)
     pkg_parts = rel_parts[:-1]
+    decision_stems = _decision_submodule_stems()
     modules: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -77,6 +90,10 @@ def _collect_direct_module_imports(py_file: Path) -> list[str]:
                 mod = node.module or ""
             if mod:
                 modules.append(mod)
+                if mod == _DECISION_BARREL_MODULE:
+                    for alias in node.names:
+                        if alias.name in decision_stems:
+                            modules.append(f"{mod}.{alias.name}")
     return modules
 
 

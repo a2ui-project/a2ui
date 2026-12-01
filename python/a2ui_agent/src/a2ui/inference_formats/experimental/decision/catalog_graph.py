@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import copy
 from enum import Enum
 from typing import Any
 
@@ -233,10 +234,10 @@ def _classify_property_slot(
     prop_name: str,
     prop_schema: Mapping[str, Any],
     is_required: bool,
-) -> ComponentSlot | None:
+) -> ComponentSlot:
     """Classifies a single component property schema into a `ComponentSlot`."""
     description = str(prop_schema.get("description") or "")
-    raw_schema = dict(prop_schema)
+    raw_schema = copy.deepcopy(dict(prop_schema))
     refs = _collect_refs(prop_schema)
     if _is_child_list_schema(prop_schema, refs):
         return ComponentSlot(
@@ -457,7 +458,7 @@ class CatalogDecisionGraph:
             name: Bare component type name or qualified `(catalog_id, name)` key.
 
         Returns:
-            The matching `ComponentNodeSpec`, or None if not registered.
+            The matching `ComponentNodeSpec`, or None if not registered or ambiguous across catalogs.
         """
         if isinstance(name, tuple):
             return self._components_by_key.get(name)

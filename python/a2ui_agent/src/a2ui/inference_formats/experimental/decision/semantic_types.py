@@ -105,26 +105,26 @@ _MARKDOWN_SYNTAX_RE = re.compile(
 _CODE_SYNTAX_RE = re.compile(
     r"(?:^```|"
     r"^(?:def|function)\s+\w+\(|"
-    r"^class\s+\w+[\s:(]|"
+    r"^class\s+[A-Z]\w*[\s:(]|"
     r"^(?:import|from)\s+[\w.]+\s+(?:import|as)\b|"
     r"^(?:const|let|var)\s+\w+\s*=|"
     r"\A\s*\{[^}]*\"[^\"\n]{1,128}\"\s*:[\s\S]{0,4096}\}\s*\Z)",
     re.MULTILINE,
 )
-_SQL_PREFIXES = ("SELECT ", "INSERT ", "UPDATE ", "DELETE ")
+_SQL_CLAUSE_RE = re.compile(
+    r"^(?:SELECT\s+(?:\*|[A-Za-z_][\w.,\s*()]{0,120})\s+FROM\s+[A-Za-z_][\w.]*"
+    r"|INSERT\s+INTO\s+[A-Za-z_][\w.]*"
+    r"|UPDATE\s+[A-Za-z_][\w.]*\s+SET\s+[A-Za-z_][\w.]*\s*="
+    r"|DELETE\s+FROM\s+[A-Za-z_][\w.]*)\b"
+)
 
 
 def _looks_like_sql(text: str) -> bool:
     """Linear-time SQL statement heuristic without regex backtracking."""
     for raw_line in text.splitlines():
-        upper = raw_line.strip().upper()
-        if any(upper.startswith(prefix) for prefix in _SQL_PREFIXES):
-            if (
-                " FROM " in upper
-                or (upper.startswith("INSERT ") and " INTO " in upper)
-                or (upper.startswith("UPDATE ") and " SET " in upper)
-            ):
-                return True
+        line = raw_line.strip()
+        if _SQL_CLAUSE_RE.match(line):
+            return True
     return False
 
 
@@ -275,6 +275,21 @@ _DURATION_UNIT_BY_TOKEN: Mapping[str, str] = {
     "mins": "minutes",
     "minutes": "minutes",
 }
+_DURATION_MIN_PREFIX_TOKENS = frozenset({
+    "duration",
+    "time",
+    "runtime",
+    "wait",
+    "eta",
+    "elapsed",
+    "timeout",
+    "interval",
+    "cook",
+    "prep",
+    "flight",
+    "drive",
+    "walk",
+})
 
 _BOUNDED_KEY_HINTS = frozenset(
     {"progress", "battery", "capacity", "quota", "completion"}
@@ -771,6 +786,12 @@ def _detect_duration_from_number(
     if tokens[-1] in _DURATION_UNIT_BY_TOKEN and len(tokens) >= 2:
         unit = _DURATION_UNIT_BY_TOKEN[tokens[-1]]
         return SemanticType.DURATION, {"unit": unit, "keyHint": tokens[-1]}
+    if (
+        len(tokens) >= 2
+        and tokens[-1] == "min"
+        and any(tok in _DURATION_MIN_PREFIX_TOKENS for tok in tokens[:-1])
+    ):
+        return SemanticType.DURATION, {"unit": "minutes", "keyHint": "min"}
     hint = _match_key_hint(tokens, _DURATION_SECONDS_KEY_HINTS)
     if hint is not None and value >= 0:
         return SemanticType.DURATION, {"unit": "seconds", "keyHint": hint}
