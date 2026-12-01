@@ -2019,19 +2019,29 @@ export function convertFunctionArgsJsonSchemaToZod(
   defCache = new Map<string, z.ZodTypeAny>(),
 ): z.ZodTypeAny {
   const collected = collectArgSubSchemas(rawSchema, rootDoc);
+  const allSchemas = collected.schemas;
+
+  if (allSchemas.length === 0) {
+    if (collected.hasUnresolvable) {
+      return z.record(z.unknown());
+    }
+    const base = isExplicitlyOpen(rawSchema) ? z.record(z.unknown()) : z.object({}).strict();
+    return applyDependentRequiredConstraints(applyObjectKeyCountConstraints(base, [rawSchema]), [
+      rawSchema,
+    ]);
+  }
+
   const requiredSet = new Set<string>();
-  for (const s of collected.schemas) {
+  for (const s of allSchemas) {
     if (Array.isArray(s.required)) {
-      for (const r of s.required) {
-        if (typeof r === 'string') {
-          requiredSet.add(r);
-        }
-      }
+      s.required.forEach((r: unknown) => {
+        if (typeof r === 'string') requiredSet.add(r);
+      });
     }
   }
 
   const shape: Record<string, z.ZodTypeAny> = {};
-  for (const s of collected.schemas) {
+  for (const s of allSchemas) {
     if (s.properties && typeof s.properties === 'object' && !Array.isArray(s.properties)) {
       const propShape = convertPropertiesToShape(
         s.properties as Record<string, unknown>,
@@ -2042,26 +2052,29 @@ export function convertFunctionArgsJsonSchemaToZod(
         defCache,
       );
       for (const [propName, propZod] of Object.entries(propShape)) {
-        shape[propName] = shape[propName]
-          ? mergeOverlappingArgProperty(shape[propName], propZod)
-          : propZod;
+        shape[propName] =
+          propName in shape ? mergeOverlappingArgProperty(shape[propName], propZod) : propZod;
       }
     }
   }
 
-  const obj = z.object(shape);
-  const allSchemas = [rawSchema, ...collected.schemas.filter(s => s !== rawSchema)];
   const hasRootAdditionalPropsFalse = rawSchema.additionalProperties === false;
-  const hasUnevaluatedPropsFalse = allSchemas.some(s => s.unevaluatedProperties === false);
   const allowExtra =
     !hasRootAdditionalPropsFalse &&
-    (hasUnevaluatedPropsFalse ||
-      collected.hasUnresolvable ||
-      collected.schemas.some(isExplicitlyOpen) ||
-      isExplicitlyOpen(rawSchema));
+    (collected.hasUnresolvable || allSchemas.some(s => isExplicitlyOpen(s)));
+
+  const obj = z.object(shape);
+  const closePieces: Record<string, unknown>[] = [rawSchema];
+  if (!hasRootAdditionalPropsFalse) {
+    for (const s of allSchemas) {
+      if (s !== rawSchema && isPlainObject(s.patternProperties)) {
+        closePieces.push({patternProperties: s.patternProperties});
+      }
+    }
+  }
   let closed: z.ZodTypeAny = closeObjectSchema(
     obj,
-    [rawSchema],
+    closePieces,
     !allowExtra,
     rootDoc,
     undefined,
@@ -2071,26 +2084,42 @@ export function convertFunctionArgsJsonSchemaToZod(
     applyObjectKeyCountConstraints(closed, allSchemas),
     allSchemas,
   );
-  if (
-    rawSchema.additionalProperties === false &&
-    (Array.isArray(rawSchema.allOf) ||
-      Array.isArray(rawSchema.anyOf) ||
-      Array.isArray(rawSchema.oneOf))
-  ) {
-    closed = applyLocalObjectConstraints(closed, rawSchema, rootDoc, new Set<string>(), defCache);
-  }
   for (const s of allSchemas) {
-    if (
-      s !== rawSchema &&
-      (s.additionalProperties === false ||
-        isPlainObject(s.additionalProperties) ||
-        isPlainObject(s.patternProperties))
-    ) {
-      closed = applyLocalObjectConstraints(closed, s, rootDoc, new Set<string>(), defCache);
+    if (s !== rawSchema && s.additionalProperties === false) {
+      closed = applyLocalObjectConstraints(closed, s, rootDoc, undefined, defCache);
     }
-    closed = applyConditionalSchemaConstraint(closed, s, rootDoc, undefined, defCache);
-    closed = applyDependentSchemasConstraint(closed, s, rootDoc, undefined, defCache);
-    closed = applyUnevaluatedPropertiesConstraint(closed, s, rootDoc, undefined, defCache);
+    if (s.not && typeof s.not === 'object') {
+      const notSchema = convertPropertyToZod(
+        s.not as Record<string, unknown>,
+        rootDoc,
+        new Set<string>(),
+        defCache,
+      );
+      closed = z.preprocess((val, ctx) => {
+        if (notSchema.safeParse(val).success) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: 'Value matched prohibited "not" schema',
+          });
+        }
+        return val;
+      }, closed);
+    }
+    if (isPlainObject(s.if)) {
+      closed = applyConditionalSchemaConstraint(closed, s, rootDoc, new Set<string>(), defCache);
+    }
+    if (isPlainObject(s.dependentSchemas)) {
+      closed = applyDependentSchemasConstraint(closed, s, rootDoc, new Set<string>(), defCache);
+    }
+    if (s.unevaluatedProperties !== undefined) {
+      closed = applyUnevaluatedPropertiesConstraint(
+        closed,
+        s,
+        rootDoc,
+        new Set<string>(),
+        defCache,
+      );
+    }
     const groups = extractRequiredDisjunction(s.anyOf);
     if (groups) {
       const label = groups.map(g => g.map(k => `'${k}'`).join('+')).join(', ');
@@ -2100,7 +2129,7 @@ export function convertFunctionArgsJsonSchemaToZod(
         {message: `At least one of ${label} must be provided.`},
       );
     } else if (Array.isArray(s.oneOf) || Array.isArray(s.anyOf)) {
-      const branches = (Array.isArray(s.oneOf) ? s.oneOf : s.anyOf) as unknown[];
+      const branches = (s.oneOf || s.anyOf) as unknown[];
       const hasObjectBranch = branches.some(
         b => isPlainObject(b) && (b.type === undefined || b.type === 'object'),
       );
@@ -2133,24 +2162,6 @@ export function convertFunctionArgsJsonSchemaToZod(
           });
         }
       }
-    }
-
-    if (s.not && typeof s.not === 'object' && !Array.isArray(s.not)) {
-      const notSchema = convertPropertyToZod(
-        s.not as Record<string, unknown>,
-        rootDoc,
-        new Set<string>(),
-        defCache,
-      );
-      closed = z.preprocess((val, ctx) => {
-        if (notSchema.safeParse(val).success) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            message: 'Value matched prohibited "not" schema',
-          });
-        }
-        return val;
-      }, closed);
     }
   }
   return closed;
