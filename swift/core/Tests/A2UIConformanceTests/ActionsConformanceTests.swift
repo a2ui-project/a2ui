@@ -13,7 +13,6 @@
 // limitations under the License.
 
 import A2UICore
-import A2UIJSON
 import BasicCatalog
 import Foundation
 import JSONSchema
@@ -259,17 +258,19 @@ struct ActionsConformanceTests {
     if rawAction["functionCall"]?["@call"]?.stringValue == "openUrl"
       || rawAction["functionCall"]?["call"]?.stringValue == "openUrl"
     {
-      if userActivation {
-        let expectedURL = rawAction["functionCall"]?["args"]?["url"]?.stringValue
+      if userActivation && testCase["expectError"] == nil {
+        if let expectedURL = rawAction["functionCall"]?["args"]?["url"]?.stringValue
           .flatMap(URL.init(string:))
-        #expect(
-          openURLHandler.openedURLs == (expectedURL.map { [$0] } ?? []),
-          "\(name): expected real OpenURLFunction handler to open URL"
-        )
+        {
+          #expect(
+            openURLHandler.openedURLs == [expectedURL],
+            "\(name): expected real OpenURLFunction handler to open URL"
+          )
+        }
       } else {
         #expect(
           openURLHandler.openedURLs.isEmpty,
-          "\(name): denied openUrl must not invoke OpenURLHandler"
+          "\(name): denied or failing openUrl must not invoke OpenURLHandler"
         )
       }
     }

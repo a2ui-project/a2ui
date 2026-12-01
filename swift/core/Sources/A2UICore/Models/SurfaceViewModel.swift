@@ -223,13 +223,21 @@ public final class SurfaceViewModel: ObservableObject {
 
   /// Dispatches an A2UI action payload (event or local function call) on this surface.
   ///
+  /// Event actions whose `context` or `userMessage` trigger pending agent function calls settle
+  /// asynchronously after `dispatchAction` returns. Runtime failures (`INVALID_ACTION`,
+  /// `EXPRESSION_ERROR`, `EXECUTION_ERROR`) are reported to `actionHandler` instead of thrown
+  /// (`throws` covers only ``A2UIValidationError`` on action or call-site metadata).
+  /// Component-level `checks` are not evaluated, and for `functionCall` actions `metadata` is
+  /// validated but not attached to local function execution.
+  ///
   /// - Parameters:
-  ///   - payload: The raw action payload (`event`, `functionCall`, or shorthand `name`).
+  ///   - payload: The raw action payload (`event`, `functionCall`, or shorthand `{"name": ...}`).
   ///   - sourceComponentID: The ID of the component originating the action.
   ///   - scope: The JSON Pointer data context scope for relative bindings (defaults to `"/"`).
   ///   - index: Optional list item index when dispatching from inside a template scope.
   ///   - metadata: Optional call-site metadata envelope merged with payload metadata.
-  ///   - userActivation: Whether the action runs within a user activation context.
+  ///   - userActivation: Whether the action runs within a user activation context
+  ///     (defaults to `false`).
   /// - Throws: ``A2UIValidationError`` when action or call-site metadata fails validation.
   public func dispatchAction(
     _ payload: JSONValue,
@@ -237,7 +245,7 @@ public final class SurfaceViewModel: ObservableObject {
     scope: String = "/",
     index: Int? = nil,
     metadata: [String: JSONValue]? = nil,
-    userActivation: Bool = true
+    userActivation: Bool = false
   ) throws {
     try nodeResolver.dispatchAction(
       payload,

@@ -2160,31 +2160,11 @@ public final class NodeResolver: Sendable {
     scope: String = "/",
     index: Int? = nil,
     metadata: [String: JSONValue]? = nil,
-    userActivation: Bool = true
+    userActivation: Bool = false
   ) throws {
-    if case .string(let name) = payload {
-      let validatedOverride = try MetadataValidator.validate(
-        metadata,
-        pathPrefix: "action.metadata"
-      )
-      guard !name.isEmpty else {
-        reportInvalidAction()
-        return
-      }
-      runEventAction(
-        name: name,
-        contextEntries: [:],
-        userMessageValue: nil,
-        metadata: validatedOverride,
-        basePath: scope,
-        index: index,
-        componentID: sourceComponentID,
-        isUserActivated: userActivation
-      )
-      return
+    let rawBaseMetadata = payload.objectValue.flatMap { obj in
+      obj["event"]?["metadata"] ?? obj["metadata"]
     }
-
-    let rawBaseMetadata = payload["event"]?["metadata"] ?? payload["metadata"]
     let validatedBase = try MetadataValidator.validate(
       rawBaseMetadata,
       pathPrefix: "action.metadata"
@@ -2193,54 +2173,37 @@ public final class NodeResolver: Sendable {
       metadata,
       pathPrefix: "action.metadata"
     )
-    let mergedMetadata = MetadataValidator.mergeValidatedActionMetadata(
-      base: validatedBase,
-      override: validatedOverride
-    )
 
-    guard let obj = payload.objectValue else {
-      reportInvalidAction()
-      return
-    }
-    if let eventObj =
-      obj["event"]?.objectValue ?? (obj["name"]?.stringValue != nil ? obj : nil),
-      let name = eventObj["name"]?.stringValue,
-      !name.isEmpty
-    {
+    switch parseAction(payload) {
+    case .event(let name, let eventObject, _):
+      let mergedMetadata = MetadataValidator.mergeValidatedActionMetadata(
+        base: validatedBase,
+        override: validatedOverride
+      )
       runEventAction(
         name: name,
-        contextEntries: eventObj["context"]?.objectValue,
-        userMessageValue: eventObj["userMessage"],
+        contextEntries: eventObject["context"]?.objectValue,
+        userMessageValue: eventObject["userMessage"],
         metadata: mergedMetadata,
         basePath: scope,
         index: index,
         componentID: sourceComponentID,
         isUserActivated: userActivation
       )
-      return
-    }
-    let callKey = atLeastV10 ? "@call" : "call"
-    let funcCallValue: JSONValue? =
-      if let wrapped = obj["functionCall"], wrapped.objectValue != nil {
-        wrapped
-      } else if obj[callKey]?.stringValue != nil {
-        payload
-      } else {
-        nil
-      }
-    if let funcCallValue, funcCallValue[callKey]?.stringValue != nil {
+    case .functionCall(_, let functionCallValue, _):
       runActionFunctionCall(
-        funcCallValue,
+        functionCallValue,
         basePath: scope,
         index: index,
         isUserActivated: userActivation
       )
-      return
+    case nil:
+      reportInvalidAction()
     }
-    reportInvalidAction()
   }
 
   private func reportInvalidAction() {
+    guard !isDisposed else { return }
     let version = effectiveProtocolVersion ?? .v10
     actionHandler?.handle(
       error: .generic(
@@ -2255,6 +2218,53 @@ public final class NodeResolver: Sendable {
     )
   }
 
+  private enum ParsedAction {
+    case event(
+      name: String,
+      eventObject: OrderedDictionary<String, JSONValue>,
+      outerObject: OrderedDictionary<String, JSONValue>
+    )
+    case functionCall(
+      call: String,
+      value: JSONValue,
+      object: OrderedDictionary<String, JSONValue>
+    )
+  }
+
+  private func parseAction(_ payload: JSONValue) -> ParsedAction? {
+    guard let object = payload.objectValue else { return nil }
+    let eventObject: OrderedDictionary<String, JSONValue>? =
+      if let wrapped = object["event"]?.objectValue {
+        wrapped
+      } else if object["name"]?.stringValue != nil {
+        object
+      } else {
+        nil
+      }
+    if let eventObject,
+      let name = eventObject["name"]?.stringValue,
+      !name.isEmpty
+    {
+      return .event(name: name, eventObject: eventObject, outerObject: object)
+    }
+    let callKey = atLeastV10 ? "@call" : "call"
+    let functionCallValue: JSONValue? =
+      if let wrapped = object["functionCall"], wrapped.objectValue != nil {
+        wrapped
+      } else if object[callKey]?.stringValue != nil {
+        payload
+      } else {
+        nil
+      }
+    if let functionCallValue,
+      let functionCallObject = functionCallValue.objectValue,
+      let call = functionCallObject[callKey]?.stringValue
+    {
+      return .functionCall(call: call, value: functionCallValue, object: functionCallObject)
+    }
+    return nil
+  }
+
   private func resolveAction(
     _ value: JSONValue,
     checks: [ResolvedCheck] = [],
@@ -2263,59 +2273,36 @@ public final class NodeResolver: Sendable {
     componentID: String,
     data: JSONValue
   ) -> ResolvedAction? {
-    guard let dict = value.dictionaryValue else { return nil }
-    if let eventObj = extractEventActionObject(dict),
-      let name = eventObj["name"]?.stringValue,
-      !name.isEmpty
-    {
+    switch parseAction(value) {
+    case .event(let name, let eventObject, let outerObject):
       return makeEventResolvedAction(
         name: name,
-        eventObject: eventObj,
-        outerObject: dict,
+        eventObject: eventObject,
+        outerObject: outerObject,
         checks: checks,
         basePath: basePath,
         index: index,
         componentID: componentID
       )
-    }
-    let callKey = atLeastV10 ? "@call" : "call"
-    if let funcCallVal = extractFunctionCallActionValue(value, dict: dict, callKey: callKey),
-      let funcCallDict = funcCallVal.dictionaryValue,
-      let call = funcCallDict[callKey]?.stringValue
-    {
+    case .functionCall(let call, let functionCallValue, let functionCallObject):
       return makeFunctionResolvedAction(
         call: call,
-        functionCallValue: funcCallVal,
-        functionCallDictionary: funcCallDict,
+        functionCallValue: functionCallValue,
+        functionCallObject: functionCallObject,
         checks: checks,
         basePath: basePath,
         index: index,
         componentID: componentID
       )
+    case nil:
+      return nil
     }
-    return nil
-  }
-
-  private func extractEventActionObject(_ dict: [String: JSONValue]) -> [String: JSONValue]? {
-    if let wrapped = dict["event"]?.dictionaryValue { return wrapped }
-    if dict["name"]?.stringValue != nil { return dict }
-    return nil
-  }
-
-  private func extractFunctionCallActionValue(
-    _ value: JSONValue,
-    dict: [String: JSONValue],
-    callKey: String
-  ) -> JSONValue? {
-    if let wrapped = value["functionCall"], wrapped.dictionaryValue != nil { return wrapped }
-    if dict[callKey]?.stringValue != nil { return value }
-    return nil
   }
 
   private func makeEventResolvedAction(
     name: String,
-    eventObject: [String: JSONValue],
-    outerObject: [String: JSONValue],
+    eventObject: OrderedDictionary<String, JSONValue>,
+    outerObject: OrderedDictionary<String, JSONValue>,
     checks: [ResolvedCheck],
     basePath: String?,
     index: Int?,
@@ -2372,13 +2359,13 @@ public final class NodeResolver: Sendable {
   private func makeFunctionResolvedAction(
     call: String,
     functionCallValue: JSONValue,
-    functionCallDictionary: [String: JSONValue],
+    functionCallObject: OrderedDictionary<String, JSONValue>,
     checks: [ResolvedCheck],
     basePath: String?,
     index: Int?,
     componentID: String
   ) -> ResolvedAction {
-    let argsDictionary = functionCallDictionary["args"]?.dictionaryValue
+    let argsDictionary = functionCallObject["args"]?.dictionaryValue
     let unresolvedIdentity = ResolvedAction.Identity.function(call: call, args: argsDictionary)
     return ResolvedAction(
       identity: unresolvedIdentity,
@@ -2531,8 +2518,7 @@ public final class NodeResolver: Sendable {
       }
       switch resolveActionValue(value, in: context, actionCache: actionCache) {
       case .resolved(let resolved):
-        let outKey = atLeastV10 ? DataContext.unescapeObjectKey(key) : key
-        resolvedContext[outKey] = resolved
+        resolvedContext[key] = resolved
       case .pending(let calls):
         resumeAction(after: calls, in: actionCache, resume)
         return

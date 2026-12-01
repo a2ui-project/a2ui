@@ -149,7 +149,7 @@ public enum MetadataValidator {
   }
 
   /// Merges already-validated `base` and `override` metadata dictionaries without re-validating.
-  package static func mergeValidatedActionMetadata(
+  static func mergeValidatedActionMetadata(
     base: [String: JSONValue]?,
     override: [String: JSONValue]?
   ) -> [String: JSONValue]? {
