@@ -575,7 +575,7 @@ class PlaygroundRenderers:
     ) -> tuple[FieldExtractor, bool]:
         """Builds a live Gemini Flash-Lite extractor or offline mock extractor."""
         api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-        if self._backend.backend_kind == "mock" or not api_key:
+        if self.backend_kind == "mock" or not api_key:
             return DeterministicMockExtractor(mock_values or {}), False
 
         from google import genai

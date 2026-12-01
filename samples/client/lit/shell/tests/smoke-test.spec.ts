@@ -49,6 +49,7 @@ describe('a2ui-shell layout and inspector integration', () => {
 
   afterEach(() => {
     document.body.innerHTML = '';
+    document.adoptedStyleSheets = [];
     window.history.replaceState({}, '', '/');
   });
 

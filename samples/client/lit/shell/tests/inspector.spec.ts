@@ -213,6 +213,7 @@ describe('A2UIClient.sendTurn', () => {
 
   afterEach(() => {
     document.body.innerHTML = '';
+    document.adoptedStyleSheets = [];
     vi.restoreAllMocks();
   });
 
@@ -465,6 +466,7 @@ describe('<playground-inspector>', () => {
 
   afterEach(() => {
     document.body.innerHTML = '';
+    document.adoptedStyleSheets = [];
     vi.restoreAllMocks();
   });
 
