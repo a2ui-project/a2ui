@@ -1463,29 +1463,33 @@ public final class MessageProcessor: ObservableObject {
     on surface: SurfaceViewModel
   ) throws -> AnyCatalog {
     let componentCatalogID: String?
+    let catalogIDPath: String
     if surface.protocolVersion.isAtLeastV10 {
       let entry = ComponentEnvelope.catalogIDEntry(
         in: componentDict,
         defaultCatalogSchema: defaultCatalogSchema(for: componentDict, on: surface)
       )
+      catalogIDPath =
+        entry?.key == ComponentEnvelope.Mixin.catalogID.prefixedKey
+        ? ComponentEnvelope.Mixin.catalogID.prefixedKey
+        : CatalogResolutionErrors.componentCatalogIDPath
       componentCatalogID = try resolveV10CatalogID(
         entry?.value,
         subject: "Component '\(id)'",
         on: surface,
-        path: entry?.key == ComponentEnvelope.Mixin.catalogID.prefixedKey
-          ? ComponentEnvelope.Mixin.catalogID.prefixedKey
-          : CatalogResolutionErrors.componentCatalogIDPath
+        path: catalogIDPath
       )
     } else {
       // Before v1.0 a component's `catalogId` is a property of its own.
       componentCatalogID = surface.defaultCatalogID
+      catalogIDPath = CatalogResolutionErrors.componentCatalogIDPath
     }
 
     return try resolveSurfaceCatalog(
       id: componentCatalogID,
       surfaceCatalog: surface.getCatalog(id: componentCatalogID),
       on: surface,
-      path: CatalogResolutionErrors.componentCatalogIDPath
+      path: catalogIDPath
     )
   }
 
@@ -1498,9 +1502,8 @@ public final class MessageProcessor: ObservableObject {
     let resolvedCatalogID = id ?? "default"
     guard let targetCatalog = surfaceCatalog else {
       if let id,
-        let registered = registeredCatalogs.first(where: {
-          $0.id == id && !isCatalogCompatible($0, with: surface.protocolVersion)
-        })
+        let registered = catalogs[id],
+        !isCatalogCompatible(registered, with: surface.protocolVersion)
       {
         throw CatalogResolutionErrors.incompatibleCatalog(
           id,

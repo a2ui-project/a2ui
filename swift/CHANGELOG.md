@@ -2,11 +2,6 @@
 
 ## Unreleased
 
-- Report `INCOMPATIBLE_CATALOG_VERSION` (`A2UICatalogError`) when a component or function call
-  names a catalog registered on `MessageProcessor` whose protocol version is incompatible with
-  the surface, rather than reporting `CATALOG_NOT_FOUND`.
-  [#3842](https://github.com/a2ui-project/a2ui/issues/3842),
-  [#4470](https://github.com/a2ui-project/a2ui/pull/4470)
 - **BREAKING CHANGE**: (v1_0) `RPCHandler` evaluates nested `@call` objects and `${...}` template
   expressions inside `callRendererFunction.callFunction.args` under the agent's caller boundary
   instead of the renderer's, rejecting `rendererOnly` functions and unactivated
@@ -20,6 +15,11 @@
   `A2UICore`. Function call nesting is bounded only by the global depth limit of 50, so payloads
   that failed with `functionCall depth > 5` are now accepted
   ([#4296](https://github.com/a2ui-project/a2ui/pull/4296)).
+- Report `INCOMPATIBLE_CATALOG_VERSION` (`A2UICatalogError`) when a component or function call
+  names a catalog registered on `MessageProcessor` whose protocol version is incompatible with
+  the surface, rather than reporting `CATALOG_NOT_FOUND`.
+  [#3842](https://github.com/a2ui-project/a2ui/issues/3842),
+  [#4470](https://github.com/a2ui-project/a2ui/pull/4470)
 
 ## 0.12.0
 

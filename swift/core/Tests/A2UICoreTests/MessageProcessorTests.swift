@@ -1562,6 +1562,30 @@ struct MessageProcessorTests {
     } catch let error as A2UICatalogError {
       #expect(error.message == expectedMessage)
       #expect(error.details.first?.code == "INCOMPATIBLE_CATALOG_VERSION")
+      #expect(error.details.first?.path == "catalogId")
+    }
+
+    do {
+      try processor.processMessages(
+        try JSONValue.parse(
+          """
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                { "id": "root", "component": "LegacyWidget", "@catalogId": "cat-v09" }
+              ]
+            }
+          }
+          """
+        )
+      )
+      Issue.record("Expected A2UICatalogError for incompatible @catalogId component catalog")
+    } catch let error as A2UICatalogError {
+      #expect(error.message == expectedMessage)
+      #expect(error.details.first?.code == "INCOMPATIBLE_CATALOG_VERSION")
+      #expect(error.details.first?.path == "@catalogId")
     }
 
     do {
@@ -1588,6 +1612,114 @@ struct MessageProcessorTests {
     } catch let error as A2UICatalogError {
       #expect(error.message == expectedMessage)
       #expect(error.details.first?.code == "INCOMPATIBLE_CATALOG_VERSION")
+      #expect(error.details.first?.path == "functions.legacyFn.catalogId")
+    }
+  }
+
+  @Test func unknownPrefixedCatalogIDReportsCatalogNotFound() throws {
+    let openSchema = try Schema(instance: "{\"type\": \"object\"}")
+    let v10Catalog = Catalog(
+      id: "cat-v10",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Text", schema: openSchema)]
+    )
+    let processor = MessageProcessor(catalogs: [v10Catalog])
+    try processor.processMessages(
+      try JSONValue.parse(
+        """
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s1",
+            "catalogId": "cat-v10"
+          }
+        }
+        """
+      )
+    )
+
+    do {
+      try processor.processMessages(
+        try JSONValue.parse(
+          """
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                { "id": "root", "component": "Text", "@catalogId": "missing-cat" }
+              ]
+            }
+          }
+          """
+        )
+      )
+      Issue.record("Expected A2UICatalogError for unknown @catalogId component catalog")
+    } catch let error as A2UICatalogError {
+      #expect(error.message == "Catalog not found: missing-cat")
+      #expect(error.details.first?.code == "CATALOG_NOT_FOUND")
+      #expect(error.details.first?.path == "@catalogId")
+    }
+  }
+
+  @Test func duplicateCatalogIDLastWinsReportsIncompatibleCatalogVersion() throws {
+    let openSchema = try Schema(instance: "{\"type\": \"object\"}")
+    let v10DefaultCatalog = Catalog(
+      id: "default-v10",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Text", schema: openSchema)]
+    )
+    let v10SharedCatalog = Catalog(
+      id: "shared-cat",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "SharedWidget", schema: openSchema)]
+    )
+    let v09SharedCatalog = Catalog(
+      id: "shared-cat",
+      protocolVersion: .v09,
+      components: [AnyComponentAPI(name: "SharedWidget", schema: openSchema)]
+    )
+    let processor = MessageProcessor(
+      catalogs: [v10DefaultCatalog, v10SharedCatalog, v09SharedCatalog]
+    )
+    try processor.processMessages(
+      try JSONValue.parse(
+        """
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s1",
+            "catalogId": "default-v10"
+          }
+        }
+        """
+      )
+    )
+
+    do {
+      try processor.processMessages(
+        try JSONValue.parse(
+          """
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                { "id": "root", "component": "SharedWidget", "@catalogId": "shared-cat" }
+              ]
+            }
+          }
+          """
+        )
+      )
+      Issue.record("Expected A2UICatalogError for overridden incompatible catalog")
+    } catch let error as A2UICatalogError {
+      #expect(
+        error.message
+          == "Catalog 'shared-cat' (version v0.9) is incompatible with surface version 1.0."
+      )
+      #expect(error.details.first?.code == "INCOMPATIBLE_CATALOG_VERSION")
+      #expect(error.details.first?.path == "@catalogId")
     }
   }
 }
