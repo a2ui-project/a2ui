@@ -23,10 +23,9 @@ from __future__ import annotations
 
 from .ask import DecisionAnswers, QuestionSpec, ask, choice, score, yes_no
 from .catalog_graph import CatalogDecisionGraph
-from .mock import (
+from .mock import MockDecisionModel, ScriptedAnswerSpec
+from .runtime import (
     Calibration,
-    MockDecisionModel,
-    ScriptedAnswerSpec,
     answer_from_distribution,
     invoke_decision_model,
 )
