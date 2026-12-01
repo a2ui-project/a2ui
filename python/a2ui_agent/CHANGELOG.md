@@ -36,8 +36,9 @@
   `a2ui.inference_formats.experimental.decision`: `DecisionModel`,
   `DecisionModelError`, `MockDecisionModel`, `ConversationTurn`,
   `DecisionBatch`, `Calibration`, `answer_from_distribution`,
-  `invoke_decision_model`, `CatalogDecisionGraph`, `inspect_pointers`,
-  `ExpressSurfaceSpec`, and `lower_for_transport`
+  `invoke_decision_model`, `ask`, `yes_no`, `choice`, `score`, `QuestionSpec`,
+  `DecisionAnswers`, `DecisionAnswer.pick`, `CatalogDecisionGraph`,
+  `inspect_pointers`, `ExpressSurfaceSpec`, and `lower_for_transport`
   ([#4320](https://github.com/a2ui-project/a2ui/pull/4320)).
 
 ## 0.12.1 (2026-11-23)
