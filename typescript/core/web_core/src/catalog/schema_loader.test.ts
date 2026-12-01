@@ -2806,5 +2806,29 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({a: 'x', mode: 'invalid'}).success, false);
       assert.strictEqual(schema.safeParse({mode: 'fast'}).success, false);
     });
+
+    it('enforces boolean false schemas in conditional then: false and else: false (Feedback #14)', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          legacy: {type: 'boolean'},
+          strictFlag: {type: 'boolean'},
+        },
+        allOf: [
+          {
+            if: {properties: {legacy: {const: true}}, required: ['legacy']},
+            then: false,
+          },
+          {
+            if: {properties: {strictFlag: {const: true}}, required: ['strictFlag']},
+            else: false,
+          },
+        ],
+      });
+
+      assert.strictEqual(schema.safeParse({legacy: false, strictFlag: true}).success, true);
+      assert.strictEqual(schema.safeParse({legacy: true, strictFlag: true}).success, false);
+      assert.strictEqual(schema.safeParse({legacy: false, strictFlag: false}).success, false);
+    });
   });
 });

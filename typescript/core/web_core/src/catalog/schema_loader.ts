@@ -184,28 +184,39 @@ function applyConditionalSchemaConstraint(
   baseZod: z.ZodTypeAny,
   propSchema: Record<string, unknown>,
   rootDoc?: Record<string, unknown>,
-  visitedPointers?: Set<string>,
-  defCache?: Map<string, z.ZodTypeAny>,
+  visitedPointers = new Set<string>(),
+  defCache = new Map<string, z.ZodTypeAny>(),
 ): z.ZodTypeAny {
   if (!isPlainObject(propSchema.if)) {
     return baseZod;
   }
-  const ifSchema = convertPropertyToZod(propSchema.if, rootDoc, new Set(visitedPointers), defCache);
-  const thenSchema = isPlainObject(propSchema.then)
-    ? convertPropertyToZod(propSchema.then, rootDoc, new Set(visitedPointers), defCache)
-    : undefined;
-  const elseSchema = isPlainObject(propSchema.else)
-    ? convertPropertyToZod(propSchema.else, rootDoc, new Set(visitedPointers), defCache)
-    : undefined;
-
-  if (!thenSchema && !elseSchema) {
+  const hasThen = propSchema.then === false || isPlainObject(propSchema.then);
+  const hasElse = propSchema.else === false || isPlainObject(propSchema.else);
+  if (!hasThen && !hasElse) {
     return baseZod;
   }
 
+  const ifSchema = convertPropertyToZod(propSchema.if, rootDoc, new Set(visitedPointers), defCache);
+  const thenSchema =
+    propSchema.then === false
+      ? z.never({message: 'Value matched conditional "if" schema with "then: false"'})
+      : isPlainObject(propSchema.then)
+        ? convertPropertyToZod(propSchema.then, rootDoc, new Set(visitedPointers), defCache)
+        : undefined;
+  const elseSchema =
+    propSchema.else === false
+      ? z.never({message: 'Value failed conditional "if" schema with "else: false"'})
+      : isPlainObject(propSchema.else)
+        ? convertPropertyToZod(propSchema.else, rootDoc, new Set(visitedPointers), defCache)
+        : undefined;
+
   return baseZod.superRefine((val, ctx) => {
-    const branch = ifSchema.safeParse(val).success ? thenSchema : elseSchema;
-    if (!branch) return;
-    const res = branch.safeParse(val);
+    const ifMatched = ifSchema.safeParse(val).success;
+    const branchSchema = ifMatched ? thenSchema : elseSchema;
+    if (!branchSchema) {
+      return;
+    }
+    const res = branchSchema.safeParse(val);
     if (!res.success) {
       for (const issue of res.error.issues) {
         ctx.addIssue({
