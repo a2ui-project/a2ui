@@ -377,7 +377,7 @@ struct NodeResolutionConformanceTests {
     guard let surface,
       let nodePath = step["node"] as? String,
       let propKey = step["property"] as? String,
-      let node = findNodeByPath(nodePath, from: surface.rootNode, surface: surface)
+      let node = findNodeByPath(nodePath, from: surface.rootNode)
     else {
       Issue.record("[\(caseName)] write step could not locate node or surface")
       return
@@ -408,7 +408,7 @@ struct NodeResolutionConformanceTests {
     guard let surface,
       let nodePath = step["node"] as? String,
       let propKey = step["property"] as? String,
-      let node = findNodeByPath(nodePath, from: surface.rootNode, surface: surface),
+      let node = findNodeByPath(nodePath, from: surface.rootNode),
       let action = node.action(for: propKey, userActivation: true)
     else {
       Issue.record("[\(caseName)] invoke step could not locate action")
@@ -422,59 +422,26 @@ struct NodeResolutionConformanceTests {
     }
   }
 
-  private func findNodeByPath(
-    _ path: String,
-    from root: Node?,
-    surface: SurfaceViewModel? = nil
-  ) -> Node? {
+  private func findNodeByPath(_ path: String, from root: Node?) -> Node? {
     guard let root else { return nil }
     let segments = path.split(separator: "/").map(String.init)
     guard segments.first == "root" else { return nil }
     var current: any Resolved = root
-    var lastParentNode: Node? = root
-    var lastPropertyKey: String?
     for segment in segments.dropFirst() {
-      guard
-        let next = stepResolvedValue(
-          current,
-          segment: segment,
-          parentNode: lastParentNode,
-          propertyKey: lastPropertyKey,
-          surface: surface
-        )
-      else {
+      guard let next = stepResolvedValue(current, segment: segment) else {
         return nil
-      }
-      if let currentAsNode = current as? Node {
-        lastParentNode = currentAsNode
-        lastPropertyKey = segment
-      } else {
-        lastParentNode = nil
-        lastPropertyKey = nil
       }
       current = next
     }
     return current as? Node
   }
 
-  private func stepResolvedValue(
-    _ current: any Resolved,
-    segment: String,
-    parentNode: Node? = nil,
-    propertyKey: String? = nil,
-    surface: SurfaceViewModel? = nil
-  ) -> (any Resolved)? {
+  private func stepResolvedValue(_ current: any Resolved, segment: String) -> (any Resolved)? {
     if let node = current as? Node {
       return node.properties[segment]
     }
     if let nodes = current as? [Node], let idx = Int(segment) {
-      return stepNodeArrayElement(
-        nodes: nodes,
-        idx: idx,
-        parentNode: parentNode,
-        propertyKey: propertyKey,
-        surface: surface
-      )
+      return stepNodeArrayElement(nodes: nodes, idx: idx)
     }
     if let arr = current as? ResolvedArray,
       let idx = Int(segment),
@@ -488,31 +455,8 @@ struct NodeResolutionConformanceTests {
     return nil
   }
 
-  private func stepNodeArrayElement(
-    nodes: [Node],
-    idx: Int,
-    parentNode: Node?,
-    propertyKey: String?,
-    surface: SurfaceViewModel?
-  ) -> Node? {
-    if let parentNode, let propertyKey, let surface {
-      let parentDefID =
-        parentNode.id.split(separator: "_").first.map(String.init) ?? parentNode.id
-      if let rawChildren = surface.componentsModel.components[parentDefID]?.properties[
-        propertyKey
-      ]?.arrayValue,
-        rawChildren.indices.contains(idx),
-        let childDefID = rawChildren[idx].stringValue
-      {
-        if let match = nodes.first(where: {
-          $0.id == childDefID || $0.id.hasPrefix("\(childDefID)_")
-            || $0.id.hasPrefix("\(childDefID):")
-        }) {
-          return match
-        }
-      }
-    }
-    return nodes.indices.contains(idx) ? nodes[idx] : nil
+  private func stepNodeArrayElement(nodes: [Node], idx: Int) -> Node? {
+    nodes.indices.contains(idx) ? nodes[idx] : nil
   }
 
   private func collectMountedNodes(
@@ -523,35 +467,41 @@ struct NodeResolutionConformanceTests {
     var result: [String: Node] = [:]
     var seenBoxes: Set<ObjectIdentifier> = []
     guard let root else { return result }
-    func visit(_ value: any Resolved, path: String) {
+    func visit(_ value: any Resolved, path: String, siblingIDs: inout Set<String>) {
       if let node = value as? Node {
         #expect(
           seenBoxes.insert(node.identity).inserted,
           "[\(caseName)] \(stepContext): node at '\(path)' shares identity with another path"
         )
         #expect(
+          siblingIDs.insert(node.id).inserted,
+          "[\(caseName)] \(stepContext): node at '\(path)' shares sibling ID '\(node.id)'"
+        )
+        #expect(
           node.box.disposeCount == 0,
           "[\(caseName)] \(stepContext): mounted node '\(path)' is marked disposed"
         )
         result[path] = node
+        var childSiblingIDs: Set<String> = []
         for (key, propVal) in node.properties {
-          visit(propVal, path: "\(path)/\(key)")
+          visit(propVal, path: "\(path)/\(key)", siblingIDs: &childSiblingIDs)
         }
       } else if let nodes = value as? [Node] {
         for (idx, child) in nodes.enumerated() {
-          visit(child, path: "\(path)/\(idx)")
+          visit(child, path: "\(path)/\(idx)", siblingIDs: &siblingIDs)
         }
       } else if let arr = value as? ResolvedArray {
         for (idx, elem) in arr.elements.enumerated() {
-          visit(elem, path: "\(path)/\(idx)")
+          visit(elem, path: "\(path)/\(idx)", siblingIDs: &siblingIDs)
         }
       } else if let dict = value as? ResolvedDictionary {
         for (key, elem) in dict.storage {
-          visit(elem, path: "\(path)/\(key)")
+          visit(elem, path: "\(path)/\(key)", siblingIDs: &siblingIDs)
         }
       }
     }
-    visit(root, path: "root")
+    var rootSiblingIDs: Set<String> = []
+    visit(root, path: "root", siblingIDs: &rootSiblingIDs)
     return result
   }
 
@@ -594,13 +544,18 @@ struct NodeResolutionConformanceTests {
         got \(Set(currentNodes.keys).sorted()), expected \(Set(expectedNodes.keys).sorted())
         """
       )
-      try assertExpectedNodes(expectedNodes, surface: surface, caseName: caseName)
+      try assertExpectedNodes(
+        expectedNodes,
+        currentNodes: currentNodes,
+        surface: surface,
+        caseName: caseName
+      )
     }
+    let beforeBoxes = Set(beforeNodes.values.map(\.identity))
     let expectedEmissions = (expect["emissions"] as? [String: Int]) ?? [:]
     var retainedEmissions: [String: Int] = [:]
     for (path, node) in currentNodes {
-      if let prev = beforeNodes[path],
-        prev.identity == node.identity,
+      if beforeBoxes.contains(node.identity),
         let state = watchedBoxes[node.identity]
       {
         let delta = Int(node.box.propsRevision - state.lastPropsRevision)
@@ -616,30 +571,26 @@ struct NodeResolutionConformanceTests {
       got \(retainedEmissions), expected \(expectedEmissions)
       """
     )
-    if expect.keys.contains("metadata_emissions") {
-      let expectedMetaEmissions = (expect["metadata_emissions"] as? [String: Int]) ?? [:]
-      var retainedMetaEmissions: [String: Int] = [:]
-      for (path, node) in currentNodes {
-        if let prev = beforeNodes[path],
-          prev.identity == node.identity,
-          let state = watchedBoxes[node.identity]
-        {
-          let delta = Int(node.box.metadataRevision - state.lastMetadataRevision)
-          if delta > 0 {
-            retainedMetaEmissions[path] = delta
-          }
+    let expectedMetaEmissions = (expect["metadata_emissions"] as? [String: Int]) ?? [:]
+    var retainedMetaEmissions: [String: Int] = [:]
+    for (path, node) in currentNodes {
+      if beforeBoxes.contains(node.identity),
+        let state = watchedBoxes[node.identity]
+      {
+        let delta = Int(node.box.metadataRevision - state.lastMetadataRevision)
+        if delta > 0 {
+          retainedMetaEmissions[path] = delta
         }
       }
-      #expect(
-        retainedMetaEmissions == expectedMetaEmissions,
-        """
-        [\(caseName)] \(stepContext): metadata_emissions mismatch: \
-        got \(retainedMetaEmissions), expected \(expectedMetaEmissions)
-        """
-      )
     }
+    #expect(
+      retainedMetaEmissions == expectedMetaEmissions,
+      """
+      [\(caseName)] \(stepContext): metadata_emissions mismatch: \
+      got \(retainedMetaEmissions), expected \(expectedMetaEmissions)
+      """
+    )
     if let expectedCreatedEmissions = expect["created_emissions"] as? [String: Int] {
-      let beforeBoxes = Set(beforeNodes.values.map(\.identity))
       let actualCreated = collectCreatedPropsEmissions(
         from: currentNodes,
         beforeBoxes: beforeBoxes
@@ -718,6 +669,7 @@ struct NodeResolutionConformanceTests {
 
   private func assertExpectedNodes(
     _ expectedNodes: [String: Any],
+    currentNodes: [String: Node],
     surface: SurfaceViewModel?,
     caseName: String
   ) throws {
@@ -733,7 +685,7 @@ struct NodeResolutionConformanceTests {
         "node_resolution.yaml node spec '\(nodePath)' in '\(caseName)'",
         allowMetadata: false
       )
-      guard let node = findNodeByPath(nodePath, from: surface?.rootNode, surface: surface) else {
+      guard let node = currentNodes[nodePath] else {
         Issue.record("[\(caseName)] Expected resolved node at '\(nodePath)'")
         continue
       }
@@ -951,6 +903,7 @@ struct NodeResolutionConformanceTests {
       }
       return .object(ordered)
     }
+    Issue.record("Unhandled Resolved type '\(type(of: value))' at '\(path)'")
     return .null
   }
 
