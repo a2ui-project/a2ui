@@ -497,12 +497,43 @@ def _is_group_text_scalar(val: Any) -> bool:
     return isinstance(val, str) and bool(val.strip())
 
 
-def _pick_group_label_key(elem: Mapping[str, Any], inner_key: str) -> str | None:
+def _is_group_key_secret(
+    key: str,
+    *,
+    parent_path: str,
+    idx: int,
+    secret_filter: Callable[[PointerSummary], bool] | None,
+) -> bool:
+    """Evaluates `secret_filter` against a candidate group label/subtitle key."""
+    check = secret_filter if secret_filter is not None else is_secret_pointer
+    esc_key = _escape_pointer_segment(key)
+    probe = PointerSummary(
+        path=f"{parent_path}/{idx}/{esc_key}",
+        value_type="string",
+        cardinality=1,
+        key=key,
+        label=humanize_key(key),
+    )
+    return check(probe)
+
+
+def _pick_group_label_key(
+    elem: Mapping[str, Any],
+    inner_key: str,
+    *,
+    parent_path: str = "",
+    idx: int = 0,
+    secret_filter: Callable[[PointerSummary], bool] | None = None,
+) -> str | None:
     """Chooses the best scalar label key from one group element mapping."""
     lower_map = {
         str(k).lower(): str(k)
         for k in elem
-        if str(k) and str(k) != inner_key and not _is_secret_key_name(str(k))
+        if str(k)
+        and str(k) != inner_key
+        and not _is_group_key_secret(
+            str(k), parent_path=parent_path, idx=idx, secret_filter=secret_filter
+        )
     }
     for pref in _GROUP_LABEL_PRIORITY:
         orig = lower_map.get(pref)
@@ -514,7 +545,9 @@ def _pick_group_label_key(elem: Mapping[str, Any], inner_key: str) -> str | None
         if (
             skey
             and skey != inner_key
-            and not _is_secret_key_name(skey)
+            and not _is_group_key_secret(
+                skey, parent_path=parent_path, idx=idx, secret_filter=secret_filter
+            )
             and low != "id"
             and not low.endswith("id")
         ):
@@ -524,14 +557,23 @@ def _pick_group_label_key(elem: Mapping[str, Any], inner_key: str) -> str | None
 
 
 def _pick_group_subtitle_key(
-    elem: Mapping[str, Any], inner_key: str, label_key: str | None
+    elem: Mapping[str, Any],
+    inner_key: str,
+    label_key: str | None,
+    *,
+    parent_path: str = "",
+    idx: int = 0,
+    secret_filter: Callable[[PointerSummary], bool] | None = None,
 ) -> str | None:
     """Chooses an optional short subtitle/description key from a group element."""
     for key, val in elem.items():
         skey = str(key)
         if (
-            skey not in (inner_key, label_key)
-            and not _is_secret_key_name(skey)
+            skey
+            and skey not in (inner_key, label_key)
+            and not _is_group_key_secret(
+                skey, parent_path=parent_path, idx=idx, secret_filter=secret_filter
+            )
             and skey.lower() in _GROUP_SUBTITLE_KEYS
             and _is_group_text_scalar(val)
         ):
@@ -545,6 +587,8 @@ def _summarize_grouped_sections(
     inner_key: str,
     is_mutable: bool,
     classifier: PointerTypeClassifier,
+    *,
+    secret_filter: Callable[[PointerSummary], bool] | None = None,
 ) -> list[PointerSummary]:
     """Builds `PointerSummary` entries for non-empty inner mapping arrays under `path`."""
     sections: list[PointerSummary] = []
@@ -559,8 +603,17 @@ def _summarize_grouped_sections(
         base = _summarize_array(
             section_path, cast(Sequence[Any], inner_val), is_mutable, classifier
         )
-        label_key = _pick_group_label_key(elem, inner_key)
-        subtitle_key = _pick_group_subtitle_key(elem, inner_key, label_key)
+        label_key = _pick_group_label_key(
+            elem, inner_key, parent_path=path, idx=idx, secret_filter=secret_filter
+        )
+        subtitle_key = _pick_group_subtitle_key(
+            elem,
+            inner_key,
+            label_key,
+            parent_path=path,
+            idx=idx,
+            secret_filter=secret_filter,
+        )
         hints: dict[str, str] = {
             **base.hints,
             "groupParent": path,
@@ -612,6 +665,7 @@ def _append_sequence_pointers(
     *,
     classifier: PointerTypeClassifier,
     detect_groups: bool,
+    secret_filter: Callable[[PointerSummary], bool] | None = None,
 ) -> None:
     """Appends `PointerSummary` entries for `value`, including grouped section arrays."""
     parent_summary = _summarize_array(path, value, is_mutable, classifier)
@@ -619,7 +673,14 @@ def _append_sequence_pointers(
         _detect_group_inner_key(value, parent_summary) if detect_groups else None
     )
     sections = (
-        _summarize_grouped_sections(path, value, inner_key, is_mutable, classifier)
+        _summarize_grouped_sections(
+            path,
+            value,
+            inner_key,
+            is_mutable,
+            classifier,
+            secret_filter=secret_filter,
+        )
         if inner_key is not None
         else []
     )
@@ -646,6 +707,7 @@ def _traverse_mapping(
     *,
     classifier: PointerTypeClassifier,
     detect_groups: bool,
+    secret_filter: Callable[[PointerSummary], bool] | None = None,
     depth: int = 0,
 ) -> None:
     """Recursively walks `node` and appends `PointerSummary` entries to `out`."""
@@ -667,6 +729,7 @@ def _traverse_mapping(
                     out,
                     classifier=classifier,
                     detect_groups=detect_groups,
+                    secret_filter=secret_filter,
                     depth=depth + 1,
                 )
             continue
@@ -680,6 +743,7 @@ def _traverse_mapping(
                 out,
                 classifier=classifier,
                 detect_groups=detect_groups,
+                secret_filter=secret_filter,
             )
             continue
         scalar_type = _classify_value_type(value)
@@ -715,10 +779,14 @@ def _inspect_payload_pointers(
     mutable_paths: Collection[str] = (),
     classifier: PointerTypeClassifier | None = None,
     detect_groups: bool = True,
+    secret_filter: Callable[[PointerSummary], bool] | None = None,
 ) -> list[PointerSummary]:
     """Undecorated core pointer extractor shared by `inspect_payload_pointers` and `inspect_pointers`."""
     mutable_set = _validate_path_collection(mutable_paths, "mutable_paths")
     active_classifier = classifier if classifier is not None else _DEFAULT_CLASSIFIER
+    active_secret_filter = (
+        secret_filter if secret_filter is not None else is_secret_pointer
+    )
     results: list[PointerSummary] = []
     _traverse_mapping(
         payload,
@@ -727,6 +795,7 @@ def _inspect_payload_pointers(
         results,
         classifier=active_classifier,
         detect_groups=detect_groups,
+        secret_filter=active_secret_filter,
     )
     return results
 
@@ -767,20 +836,92 @@ _SECRET_EXACT_TOKENS = frozenset({
     "secret",
     "secrets",
     "authorization",
-    "cookie",
-    "cookies",
     "credential",
     "credentials",
     "passwd",
     "passphrase",
+    "apikey",
+    "apikeys",
+    "accesskey",
+    "accesskeys",
+    "privatekey",
+    "privatekeys",
+    "secretkey",
+    "secretkeys",
+    "sessionid",
+    "authtoken",
+    "accesstoken",
+    "refreshtoken",
+    "idtoken",
+    "bearertoken",
+    "csrftoken",
+    "clientsecret",
+    "authheader",
 })
 _SECRET_SUFFIX_TOKENS = frozenset({
-    "token",
-    "tokens",
     "password",
     "passwords",
     "secret",
     "secrets",
+    "cookie",
+    "cookies",
+})
+_BOOLEAN_FLAG_PREFIXES = frozenset({
+    "has",
+    "is",
+    "require",
+    "requires",
+    "allow",
+    "allows",
+    "enable",
+    "enabled",
+    "use",
+    "uses",
+})
+_BENIGN_TOKEN_PREFIXES = frozenset({
+    "page",
+    "next",
+    "prev",
+    "previous",
+    "cursor",
+    "continuation",
+    "design",
+    "style",
+    "theme",
+    "color",
+    "font",
+    "spacing",
+    "max",
+    "min",
+    "total",
+    "input",
+    "output",
+    "prompt",
+    "completion",
+    "cached",
+    "used",
+    "remaining",
+    "budget",
+    "limit",
+    "count",
+})
+_SECRET_TOKENS_PLURAL_PREFIXES = frozenset({
+    "auth",
+    "access",
+    "refresh",
+    "api",
+    "secret",
+    "session",
+    "bearer",
+    "csrf",
+    "oauth",
+    "id",
+    "jwt",
+    "reset",
+    "verify",
+    "verification",
+    "recovery",
+    "invite",
 })
 _SECRET_TOKEN_PAIRS = frozenset({
     ("api", "key"),
@@ -792,11 +933,13 @@ _SECRET_TOKEN_PAIRS = frozenset({
     ("secret", "key"),
     ("secret", "keys"),
     ("session", "id"),
+    ("session", "cookie"),
+    ("auth", "cookie"),
+    ("set", "cookie"),
     ("card", "number"),
     ("credit", "card"),
     ("auth", "header"),
 })
-_SECRET_FACT_AVOID_KEYS = ("ssn", "api_key", "token", "iban", "password", "secret")
 
 
 def _is_secret_key_name(key: str) -> bool:
@@ -806,8 +949,16 @@ def _is_secret_key_name(key: str) -> bool:
         return False
     if any(tok in _SECRET_EXACT_TOKENS for tok in tokens):
         return True
-    if tokens[-1] in _SECRET_SUFFIX_TOKENS:
-        return True
+    last = tokens[-1]
+    if last == "token":
+        if len(tokens) == 1 or tokens[-2] not in _BENIGN_TOKEN_PREFIXES:
+            return True
+    elif last == "tokens":
+        if len(tokens) >= 2 and tokens[-2] in _SECRET_TOKENS_PLURAL_PREFIXES:
+            return True
+    elif last in _SECRET_SUFFIX_TOKENS:
+        if not (len(tokens) == 2 and tokens[0] in _BOOLEAN_FLAG_PREFIXES):
+            return True
     for idx in range(len(tokens) - 1):
         if (tokens[idx], tokens[idx + 1]) in _SECRET_TOKEN_PAIRS:
             return True
@@ -824,19 +975,9 @@ def _path_has_secret_segment(path: str) -> bool:
     return False
 
 
-def _is_avoided_key(ptr: PointerSummary, avoid_keys: Sequence[str]) -> bool:
-    """Returns whether `ptr.key`, `ptr.path`, or `ptr.hints['keyHint']` matches a secret."""
-    if not avoid_keys:
-        return False
-    if _is_secret_key_name(ptr.key) or _path_has_secret_segment(ptr.path):
-        return True
-    hint = str(ptr.hints.get("keyHint", "")).lower()
-    return bool(hint and _is_secret_key_name(hint))
-
-
 def is_secret_pointer(ptr: PointerSummary) -> bool:
     """Whether `ptr` names a credential or identity number that facts must not show."""
-    return _is_avoided_key(ptr, _SECRET_FACT_AVOID_KEYS)
+    return _is_secret_key_name(ptr.key) or _path_has_secret_segment(ptr.path)
 
 
 def _is_excluded_path(path: str, exclude: Collection[str]) -> bool:
@@ -912,44 +1053,71 @@ def _without_excluded(
     )
 
 
+def _sample_column_key(array_path: str, sample_pointer: str) -> str | None:
+    """Extracts the escaped element column key from `f'{array_path}/{idx}/{col}'`, if any."""
+    prefix = f"{array_path}/"
+    if not sample_pointer.startswith(prefix):
+        return None
+    idx, sep, col = sample_pointer[len(prefix) :].partition("/")
+    if sep and idx.isdigit() and col:
+        return col
+    return None
+
+
 def _filter_array_secret_keys(
     ptr: PointerSummary,
     *,
     secret_filter: Callable[[PointerSummary], bool] = is_secret_pointer,
+    explicit_mutable_paths: Collection[str] = (),
 ) -> PointerSummary:
     """Filters secret keys out of an array pointer's element keys and samples."""
     if not ptr.element_keys and not ptr.sample_pointers:
         return ptr
-    kept_keys = tuple(
-        k
-        for k in ptr.element_keys
-        if not secret_filter(
-            PointerSummary(
-                path=f"{ptr.path}/0/{k}",
-                value_type=cast(
-                    PointerValueType, ptr.sample_type_by_key.get(k, "string")
-                ),
-                cardinality=1,
-                key=_unescape_pointer_segment(k),
-            )
+    explicit_set = set(explicit_mutable_paths)
+    kept_keys: list[str] = []
+    for k in ptr.element_keys:
+        if (
+            ptr.path in explicit_set
+            or f"{ptr.path}/{k}" in explicit_set
+            or f"{ptr.path}/0/{k}" in explicit_set
+        ):
+            kept_keys.append(k)
+            continue
+        unescaped = _unescape_pointer_segment(k)
+        elem_probe = PointerSummary(
+            path=f"{ptr.path}/0/{k}",
+            value_type=cast(PointerValueType, ptr.sample_type_by_key.get(k, "string")),
+            cardinality=1,
+            semantic_type=ptr.element_semantic_types.get(k, SemanticType.STRING),
+            key=unescaped,
+            label=humanize_key(unescaped),
         )
-    )
-    kept_samples = tuple(
-        sp
-        for sp in ptr.sample_pointers
-        if not secret_filter(
+        if not secret_filter(elem_probe):
+            kept_keys.append(k)
+
+    kept_key_set = set(kept_keys)
+    kept_samples: list[str] = []
+    for sp in ptr.sample_pointers:
+        col = _sample_column_key(ptr.path, sp)
+        if col is not None:
+            if col in kept_key_set:
+                kept_samples.append(sp)
+            continue
+        if sp in explicit_set or not secret_filter(
             PointerSummary(path=sp, value_type="string", cardinality=1)
-        )
-    )
-    if len(kept_keys) == len(ptr.element_keys) and len(kept_samples) == len(
+        ):
+            kept_samples.append(sp)
+
+    kept_keys_tuple = tuple(kept_keys)
+    kept_samples_tuple = tuple(kept_samples)
+    if len(kept_keys_tuple) == len(ptr.element_keys) and len(kept_samples_tuple) == len(
         ptr.sample_pointers
     ):
         return ptr
-    kept_key_set = set(kept_keys)
     return replace(
         ptr,
-        element_keys=kept_keys,
-        sample_pointers=kept_samples,
+        element_keys=kept_keys_tuple,
+        sample_pointers=kept_samples_tuple,
         sample_type_by_key={
             k: v for k, v in ptr.sample_type_by_key.items() if k in kept_key_set
         },
@@ -957,6 +1125,14 @@ def _filter_array_secret_keys(
             k: v for k, v in ptr.element_semantic_types.items() if k in kept_key_set
         },
     )
+
+
+def _has_token_subsequence(tokens: tuple[str, ...], seq: tuple[str, ...]) -> bool:
+    """Returns whether `seq` appears contiguously inside `tokens`."""
+    n = len(seq)
+    if n == 0 or n > len(tokens):
+        return False
+    return any(tokens[i : i + n] == seq for i in range(len(tokens) - n + 1))
 
 
 class DefaultSecretFilter:
@@ -968,24 +1144,53 @@ class DefaultSecretFilter:
         extra_keys: Collection[str] = (),
         allowlist: Collection[str] = (),
     ) -> None:
-        self._extra_tokens = frozenset(
-            tok for key in extra_keys for tok in _split_key_tokens(key)
+        validated_extra = _validate_path_collection(extra_keys, "extra_keys")
+        validated_allow = _validate_path_collection(allowlist, "allowlist")
+        self._extra_token_seqs: tuple[tuple[str, ...], ...] = tuple(
+            toks for key in validated_extra if (toks := _split_key_tokens(key))
         )
-        self._allowlist = frozenset(allowlist)
+        self._allowlist_paths = frozenset(
+            entry.rstrip("/") or "/"
+            for entry in validated_allow
+            if entry.startswith("/")
+        )
+        self._allowlist_keys = frozenset(
+            entry for entry in validated_allow if not entry.startswith("/")
+        )
+
+    def _is_allowlisted(self, ptr: PointerSummary) -> bool:
+        if ptr.key in self._allowlist_keys:
+            return True
+        if any(
+            ptr.path == p or ptr.path.startswith(f"{p}/") for p in self._allowlist_paths
+        ):
+            return True
+        if self._allowlist_keys and ptr.path and ptr.path != "/":
+            for seg in ptr.path.lstrip("/").split("/"):
+                if _unescape_pointer_segment(seg) in self._allowlist_keys:
+                    return True
+        return False
 
     def __call__(self, ptr: PointerSummary) -> bool:
-        if ptr.path in self._allowlist or ptr.key in self._allowlist:
+        if self._is_allowlisted(ptr):
             return False
         if is_secret_pointer(ptr):
             return True
-        if self._extra_tokens:
+        if self._extra_token_seqs:
             key_tokens = _split_key_tokens(ptr.key)
-            if any(tok in self._extra_tokens for tok in key_tokens):
+            if any(
+                _has_token_subsequence(key_tokens, seq)
+                for seq in self._extra_token_seqs
+            ):
                 return True
-            for seg in ptr.path.lstrip("/").split("/"):
-                seg_tokens = _split_key_tokens(_unescape_pointer_segment(seg))
-                if any(tok in self._extra_tokens for tok in seg_tokens):
-                    return True
+            if ptr.path and ptr.path != "/":
+                for seg in ptr.path.lstrip("/").split("/"):
+                    seg_tokens = _split_key_tokens(_unescape_pointer_segment(seg))
+                    if any(
+                        _has_token_subsequence(seg_tokens, seq)
+                        for seq in self._extra_token_seqs
+                    ):
+                        return True
         return False
 
 
@@ -1002,7 +1207,13 @@ def _without_non_mutable_secrets(
     for p in pointers:
         if p.path not in explicit_set and check_secret(p):
             continue
-        cleaned.append(_filter_array_secret_keys(p, secret_filter=check_secret))
+        cleaned.append(
+            _filter_array_secret_keys(
+                p,
+                secret_filter=check_secret,
+                explicit_mutable_paths=explicit_set,
+            )
+        )
     return tuple(cleaned)
 
 
@@ -1040,6 +1251,7 @@ def inspect_pointers(
                         mutable_paths=mutable_set,
                         classifier=classifier,
                         detect_groups=detect_groups,
+                        secret_filter=is_secret,
                     ),
                     exclude_set,
                 ),
