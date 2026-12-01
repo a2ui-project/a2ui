@@ -22,6 +22,7 @@ from typing import Any, Literal, Protocol, runtime_checkable
 
 from a2ui.core import A2uiCatalogError
 from a2ui.core.schema import AgentToRendererMessage
+from a2ui.inference_formats._shared import build_catalog_helpers
 from a2ui.inference_formats.experimental.decision import (
     CatalogDecisionGraph,
     ComponentNodeSpec,
@@ -193,7 +194,7 @@ def missing_required_slot_names(
     graph: CatalogDecisionGraph, node: ComponentNodeSpec
 ) -> tuple[str, ...]:
     """Returns required schema properties on `node` that are not classified slots."""
-    helper = graph.helpers().get(node.catalog_id)
+    helper = build_catalog_helpers(graph.catalogs).get(node.catalog_id)
     if helper is None:
         return ()
     slot_names = {slot.name for slot in node.slots}
@@ -246,7 +247,7 @@ def _extract_slot_schema_hints(
     graph: CatalogDecisionGraph, node: ComponentNodeSpec
 ) -> tuple[frozenset[str], dict[str, dict[str, Any]]]:
     """Reads integer-type flags and raw enum values for `node`'s slots."""
-    helper = graph.helpers().get(node.catalog_id)
+    helper = build_catalog_helpers(graph.catalogs).get(node.catalog_id)
     if helper is None:
         return frozenset(), {}
     integer_slots: set[str] = set()
