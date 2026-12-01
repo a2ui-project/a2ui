@@ -2181,9 +2181,10 @@ export function convertFunctionArgsJsonSchemaToZod(
   );
   const omittedRequired = Array.from(requiredSet).filter(key => !Object.hasOwn(shape, key));
   closed = applyRequiredKeysConstraint(closed, omittedRequired);
+  const branchSchemas = allSchemas.filter(s => s !== rawSchema);
   closed = applyDependentRequiredConstraints(
-    applyObjectKeyCountConstraints(closed, allSchemas),
-    allSchemas,
+    applyObjectKeyCountConstraints(closed, branchSchemas),
+    branchSchemas,
   );
   for (const s of allSchemas) {
     if (
@@ -2251,17 +2252,7 @@ export function convertFunctionArgsJsonSchemaToZod(
       );
       if (hasObjectBranch) {
         const unionZod = convertUnionToZod(
-          {
-            ...s,
-            oneOf: kw === 'oneOf' ? s.oneOf : undefined,
-            anyOf: kw === 'anyOf' ? s.anyOf : undefined,
-            not: undefined,
-            if: undefined,
-            then: undefined,
-            else: undefined,
-            dependentSchemas: undefined,
-            unevaluatedProperties: undefined,
-          },
+          kw === 'oneOf' ? {oneOf: s.oneOf} : {anyOf: s.anyOf},
           rootDoc,
           new Set<string>(),
           defCache,
