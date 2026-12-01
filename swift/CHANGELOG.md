@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **BREAKING CHANGE**: `NodeResolver` now creates an independent `Node` (with its own
+  `Node.identity`) for each mounted position rather than sharing one instance across parents,
+  escapes delimiter characters (`~`, `#`, `[`, `]`, `>`, `@`) in `Node.id`, and suffixes repeated
+  sibling `Node.id` values with `#2`, `#3`, etc., so dropping one parent disposes only its own
+  child nodes. Recommended migration: do not rely on shared `Node.identity` across multiple parents
+  or match raw component IDs directly against `Node.id` when IDs contain delimiter characters or
+  when a parent mounts the same component more than once.
+  [#3842](https://github.com/a2ui-project/a2ui/issues/3842),
+  [#4468](https://github.com/a2ui-project/a2ui/pull/4468)
+- Add `SurfaceViewModel.dispatchAction(_:sourceComponentID:scope:index:metadata:userActivation:)`
+  in `A2UICore` to resolve and execute `event` or `functionCall` action payloads directly on a
+  surface, report `INVALID_ACTION` for malformed or nameless event payloads, and expose existing
+  `userActivation` gating (defaulting to `false`).
+  [#3842](https://github.com/a2ui-project/a2ui/issues/3842),
+  [#4467](https://github.com/a2ui-project/a2ui/pull/4467)
+
+## 0.13.0
+
 - **BREAKING CHANGE**: (v1_0) `RPCHandler` evaluates nested `@call` objects and `${...}` template
   expressions inside `callRendererFunction.callFunction.args` under the agent's caller boundary
   instead of the renderer's, rejecting `rendererOnly` functions and unactivated
@@ -27,12 +45,13 @@
   the surface, rather than reporting `CATALOG_NOT_FOUND`.
   [#3842](https://github.com/a2ui-project/a2ui/issues/3842),
   [#4470](https://github.com/a2ui-project/a2ui/pull/4470)
-- Add `SurfaceViewModel.dispatchAction(_:sourceComponentID:scope:index:metadata:userActivation:)`
-  in `A2UICore` to resolve and execute `event` or `functionCall` action payloads directly on a
-  surface, report `INVALID_ACTION` for malformed or nameless event payloads, and expose existing
-  `userActivation` gating (defaulting to `false`).
-  [#3842](https://github.com/a2ui-project/a2ui/issues/3842),
-  [#4467](https://github.com/a2ui-project/a2ui/pull/4467)
+- Add `View.a2uiCatalog(_:)` and `View.a2uiCatalogs(_:)` modifiers in `A2UISwiftUI` so ancestor
+  views can provide shared component catalogs to descendant `Surface` views through the SwiftUI
+  environment while keeping initializer catalogs highest-precedence and `EnvironmentValues`
+  read-only, and resolve `Surface.init(viewModel:catalogs:defaultCatalogID:)` via
+  `viewModel.defaultCatalogID` before falling back to local catalog IDs.
+  [#4195](https://github.com/a2ui-project/a2ui/issues/4195),
+  [#4293](https://github.com/a2ui-project/a2ui/pull/4293)
 
 ## 0.12.0
 
