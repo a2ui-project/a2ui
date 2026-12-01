@@ -1,5 +1,7 @@
 ## Unreleased
 
+- An array property declared with `maxItems` in JSON Schema (by `Catalog.fromJson` or an `AgentFunction` `schema`) now fails on its length before its items are parsed or checked for `uniqueItems`, so a value over `maxItems` reports a single `too_big` issue and costs no more to validate than its length check under Zod 3 (GHSA-mrhx-c7xc-m3w5, [#4192](https://github.com/a2ui-project/a2ui/issues/4192), [#4399](https://github.com/a2ui-project/a2ui/pull/4399)).
+
 ## 0.17.0
 
 - **BREAKING CHANGE**: (v1_0) `RpcHandler` evaluates nested `@call` objects and `${...}` template expressions inside `callRendererFunction.callFunction.args` under the agent's caller boundary instead of the renderer's, rejecting `rendererOnly` functions and unactivated `requiresUserActivation` functions with `INVALID_FUNCTION_CALL` while permitting `agentOnly` and `rendererOrAgent` functions, and checking nested `@call` objects before any sibling argument executes. Recommended migration: set `allowedCallers` to `'rendererOrAgent'` or `'agentOnly'` on functions nested inside `callRendererFunction` arguments ([#3774](https://github.com/a2ui-project/a2ui/issues/3774), [#4336](https://github.com/a2ui-project/a2ui/pull/4336)).
