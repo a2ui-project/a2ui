@@ -16,6 +16,11 @@
 
 # [a2ui_flutter](https://pub.dev/packages/a2ui_flutter) Changelog
 
+## 0.6.0
+
+- **Breaking:** Requires `a2ui_core` `^0.10.0`, whose types this library
+  re-exports.
+
 ## 0.5.0
 
 - **Breaking:** Requires `a2ui_core` `^0.9.0`, whose types this library
