@@ -57,20 +57,18 @@ PropertyValueType: TypeAlias = Literal[
     "any",
 ]
 
-_EXCLUDED_PROPERTIES = frozenset(
-    {
-        "component",
-        "id",
-        "catalogId",
-        "checks",
-        "accessibility",
-        "metadata",
-        "@catalogId",
-        "@checks",
-        "@accessibility",
-        "@metadata",
-    }
-)
+_EXCLUDED_PROPERTIES = frozenset({
+    "component",
+    "id",
+    "catalogId",
+    "checks",
+    "accessibility",
+    "metadata",
+    "@catalogId",
+    "@checks",
+    "@accessibility",
+    "@metadata",
+})
 
 
 @dataclass(frozen=True)

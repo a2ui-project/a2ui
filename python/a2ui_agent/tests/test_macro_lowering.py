@@ -34,35 +34,33 @@ from a2ui.utils import (
 
 
 def _basic_v1_catalog() -> Catalog:
-    return Catalog.from_json(
-        {
-            "catalogId": "https://a2ui.org/catalogs/basic/v1",
-            "protocolVersion": "1.0",
-            "components": {
-                "Card": {
-                    "type": "object",
-                    "properties": {
-                        "child": {"$ref": "common_types.json#/$defs/ComponentId"},
-                    },
-                    "required": ["child"],
+    return Catalog.from_json({
+        "catalogId": "https://a2ui.org/catalogs/basic/v1",
+        "protocolVersion": "1.0",
+        "components": {
+            "Card": {
+                "type": "object",
+                "properties": {
+                    "child": {"$ref": "common_types.json#/$defs/ComponentId"},
                 },
-                "Column": {
-                    "type": "object",
-                    "properties": {
-                        "children": {"$ref": "common_types.json#/$defs/ChildList"},
-                    },
-                    "required": ["children"],
-                },
-                "Text": {
-                    "type": "object",
-                    "properties": {
-                        "text": {"$ref": "common_types.json#/$defs/DynamicString"},
-                    },
-                    "required": ["text"],
-                },
+                "required": ["child"],
             },
-        }
-    )
+            "Column": {
+                "type": "object",
+                "properties": {
+                    "children": {"$ref": "common_types.json#/$defs/ChildList"},
+                },
+                "required": ["children"],
+            },
+            "Text": {
+                "type": "object",
+                "properties": {
+                    "text": {"$ref": "common_types.json#/$defs/DynamicString"},
+                },
+                "required": ["text"],
+            },
+        },
+    })
 
 
 @macro(allowed_parents=("Column",), allowed_children=("Text",))
@@ -184,24 +182,22 @@ def test_macro_expander_shadow_runtime_with_and_without_passthrough() -> None:
     )
     assert shadowed_expander.transform_catalogs([]) == []
 
-    base_card_msgs = to_message_models(
-        [
-            {
-                "version": "1.0",
-                "createSurface": {"surfaceId": "s1", "catalogId": cat.catalog_id},
+    base_card_msgs = to_message_models([
+        {
+            "version": "1.0",
+            "createSurface": {"surfaceId": "s1", "catalogId": cat.catalog_id},
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s1",
+                "components": [
+                    {"id": "root", "component": "Card", "child": "t1"},
+                    {"id": "t1", "component": "Text", "text": "Base"},
+                ],
             },
-            {
-                "version": "1.0",
-                "updateComponents": {
-                    "surfaceId": "s1",
-                    "components": [
-                        {"id": "root", "component": "Card", "child": "t1"},
-                        {"id": "t1", "component": "Text", "text": "Base"},
-                    ],
-                },
-            },
-        ]
-    )
+        },
+    ])
     lowered_shadowed = to_message_dicts(
         shadowed_expander.transform_to_transport(base_card_msgs)
     )
@@ -225,28 +221,26 @@ def test_macro_expander_shadow_runtime_with_and_without_passthrough() -> None:
     assert "Card" not in pruned_cats[0].components
     assert "Card" in pruned_cats[1].components
 
-    macro_card_msgs = to_message_models(
-        [
-            {
-                "version": "1.0",
-                "createSurface": {"surfaceId": "s2", "catalogId": cat.catalog_id},
+    macro_card_msgs = to_message_models([
+        {
+            "version": "1.0",
+            "createSurface": {"surfaceId": "s2", "catalogId": cat.catalog_id},
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s2",
+                "components": [
+                    {
+                        "id": "root",
+                        "component": "Card",
+                        "@catalogId": pruned_expander.macro_catalog_id,
+                        "title": "Expanded",
+                    },
+                ],
             },
-            {
-                "version": "1.0",
-                "updateComponents": {
-                    "surfaceId": "s2",
-                    "components": [
-                        {
-                            "id": "root",
-                            "component": "Card",
-                            "@catalogId": pruned_expander.macro_catalog_id,
-                            "title": "Expanded",
-                        },
-                    ],
-                },
-            },
-        ]
-    )
+        },
+    ])
     lowered_pruned = to_message_dicts(
         pruned_expander.transform_to_transport(macro_card_msgs)
     )
@@ -276,28 +270,24 @@ def test_macro_expander_shadow_runtime_with_and_without_passthrough() -> None:
 def test_macro_transform_and_commit_or_validate_atomic_and_stateless() -> None:
     cat = _basic_v1_catalog()
     macro_cid = "https://example.com/macros"
-    msgs = to_message_models(
-        [
-            {
-                "version": "1.0",
-                "createSurface": {"surfaceId": "s1", "catalogId": cat.catalog_id},
+    msgs = to_message_models([
+        {
+            "version": "1.0",
+            "createSurface": {"surfaceId": "s1", "catalogId": cat.catalog_id},
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s1",
+                "components": [{
+                    "id": "root",
+                    "component": "AlertCard",
+                    "@catalogId": macro_cid,
+                    "title": "Heads up",
+                }],
             },
-            {
-                "version": "1.0",
-                "updateComponents": {
-                    "surfaceId": "s1",
-                    "components": [
-                        {
-                            "id": "root",
-                            "component": "AlertCard",
-                            "@catalogId": macro_cid,
-                            "title": "Heads up",
-                        }
-                    ],
-                },
-            },
-        ]
-    )
+        },
+    ])
 
     expander = MacroExpander(
         [AlertCard],
@@ -332,23 +322,21 @@ def test_macro_transform_and_commit_or_validate_atomic_and_stateless() -> None:
     assert state.get_surface("s1") is not None
 
     # Invalid update rolls back RendererState cleanly.
-    bad_msgs = to_message_models(
-        [
-            {
-                "version": "1.0",
-                "createSurface": {"surfaceId": "s_bad", "catalogId": cat.catalog_id},
+    bad_msgs = to_message_models([
+        {
+            "version": "1.0",
+            "createSurface": {"surfaceId": "s_bad", "catalogId": cat.catalog_id},
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s_bad",
+                "components": [
+                    {"id": "root", "component": "Card", "child": "missing_child"}
+                ],
             },
-            {
-                "version": "1.0",
-                "updateComponents": {
-                    "surfaceId": "s_bad",
-                    "components": [
-                        {"id": "root", "component": "Card", "child": "missing_child"}
-                    ],
-                },
-            },
-        ]
-    )
+        },
+    ])
     with pytest.raises(A2uiError):
         commit_or_validate_messages(bad_msgs, catalogs=[cat], renderer_state=state)
     assert state.get_surface("s_bad") is None
@@ -359,36 +347,34 @@ def test_seed_surface_catalogs_respects_create_and_delete_lifecycle() -> None:
     # A surface created or deleted within the batch should not get a synthetic
     # pre-batch catalog entry, nor should deleteSurface erase a pre-existing
     # surface from surface_catalog_ids before validate_payload replays the batch.
-    msgs = to_message_models(
-        [
-            {
-                "version": "1.0",
-                "createSurface": {"surfaceId": "s_new", "catalogId": cat.catalog_id},
+    msgs = to_message_models([
+        {
+            "version": "1.0",
+            "createSurface": {"surfaceId": "s_new", "catalogId": cat.catalog_id},
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s_new",
+                "components": [{"id": "root", "component": "Text", "text": "Hi"}],
             },
-            {
-                "version": "1.0",
-                "updateComponents": {
-                    "surfaceId": "s_new",
-                    "components": [{"id": "root", "component": "Text", "text": "Hi"}],
-                },
+        },
+        {"version": "1.0", "deleteSurface": {"surfaceId": "s_existing"}},
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s_existing",
+                "components": [{"id": "root", "component": "Text", "text": "Gone"}],
             },
-            {"version": "1.0", "deleteSurface": {"surfaceId": "s_existing"}},
-            {
-                "version": "1.0",
-                "updateComponents": {
-                    "surfaceId": "s_existing",
-                    "components": [{"id": "root", "component": "Text", "text": "Gone"}],
-                },
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s_bare",
+                "components": [{"id": "root", "component": "Text", "text": "Bare"}],
             },
-            {
-                "version": "1.0",
-                "updateComponents": {
-                    "surfaceId": "s_bare",
-                    "components": [{"id": "root", "component": "Text", "text": "Bare"}],
-                },
-            },
-        ]
-    )
+        },
+    ])
     seeded = seed_surface_catalogs(
         msgs, catalogs=[cat], surface_catalog_ids={"s_existing": cat.catalog_id}
     )
@@ -400,44 +386,38 @@ def test_seed_surface_catalogs_respects_create_and_delete_lifecycle() -> None:
 def test_seed_surface_catalogs_populated_state_and_defaultless_surface() -> None:
     cat = _basic_v1_catalog()
     state = RendererState([cat])
-    state.apply(
-        [
-            {
-                "version": "1.0",
-                "createSurface": {
-                    "surfaceId": "s_default",
-                    "catalogId": cat.catalog_id,
-                },
+    state.apply([
+        {
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": "s_default",
+                "catalogId": cat.catalog_id,
             },
-            {"version": "1.0", "createSurface": {"surfaceId": "s_defaultless"}},
-        ]
-    )
+        },
+        {"version": "1.0", "createSurface": {"surfaceId": "s_defaultless"}},
+    ])
 
-    update_msgs = to_message_models(
-        [
-            {
-                "version": "1.0",
-                "updateComponents": {
-                    "surfaceId": "s_defaultless",
-                    "components": [
-                        {
-                            "id": "root",
-                            "component": "Text",
-                            "@catalogId": cat.catalog_id,
-                            "text": "Explicit",
-                        }
-                    ],
-                },
+    update_msgs = to_message_models([
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s_defaultless",
+                "components": [{
+                    "id": "root",
+                    "component": "Text",
+                    "@catalogId": cat.catalog_id,
+                    "text": "Explicit",
+                }],
             },
-            {
-                "version": "1.0",
-                "updateComponents": {
-                    "surfaceId": "s_bare",
-                    "components": [{"id": "root", "component": "Text", "text": "Bare"}],
-                },
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s_bare",
+                "components": [{"id": "root", "component": "Text", "text": "Bare"}],
             },
-        ]
-    )
+        },
+    ])
 
     seeded = seed_surface_catalogs(update_msgs, catalogs=[cat], renderer_state=state)
     assert seeded["s_default"] == cat.catalog_id
@@ -448,37 +428,25 @@ def test_seed_surface_catalogs_populated_state_and_defaultless_surface() -> None
 
 def test_stateless_commit_or_validate_preserves_defaultless_surface() -> None:
     cat = _basic_v1_catalog()
-    annotated = to_message_models(
-        [
-            {
-                "version": "1.0",
-                "updateComponents": {
-                    "surfaceId": "s_defaultless",
-                    "components": [
-                        {
-                            "id": "root",
-                            "component": "Text",
-                            "@catalogId": cat.catalog_id,
-                            "text": "Explicit",
-                        }
-                    ],
-                },
-            }
-        ]
-    )
-    unannotated = to_message_models(
-        [
-            {
-                "version": "1.0",
-                "updateComponents": {
-                    "surfaceId": "s_defaultless",
-                    "components": [
-                        {"id": "root", "component": "Text", "text": "Missing"}
-                    ],
-                },
-            }
-        ]
-    )
+    annotated = to_message_models([{
+        "version": "1.0",
+        "updateComponents": {
+            "surfaceId": "s_defaultless",
+            "components": [{
+                "id": "root",
+                "component": "Text",
+                "@catalogId": cat.catalog_id,
+                "text": "Explicit",
+            }],
+        },
+    }])
+    unannotated = to_message_models([{
+        "version": "1.0",
+        "updateComponents": {
+            "surfaceId": "s_defaultless",
+            "components": [{"id": "root", "component": "Text", "text": "Missing"}],
+        },
+    }])
 
     assert (
         commit_or_validate_messages(
@@ -497,28 +465,26 @@ def test_stateless_commit_or_validate_preserves_defaultless_surface() -> None:
         )
 
     # Also verify catalogless nested function calls fail on a defaultless surface.
-    fn_cat = Catalog.from_json(
-        {
-            "catalogId": "https://example.com/fn/v1",
-            "protocolVersion": "1.0",
-            "components": {},
-            "functions": {
-                "echo": {
-                    "allowedCallers": "agentOnly",
-                    "args": {
-                        "type": "object",
-                        "properties": {
-                            "label": {"$ref": "common_types.json#/$defs/DynamicString"}
-                        },
+    fn_cat = Catalog.from_json({
+        "catalogId": "https://example.com/fn/v1",
+        "protocolVersion": "1.0",
+        "components": {},
+        "functions": {
+            "echo": {
+                "allowedCallers": "agentOnly",
+                "args": {
+                    "type": "object",
+                    "properties": {
+                        "label": {"$ref": "common_types.json#/$defs/DynamicString"}
                     },
                 },
-                "greet": {
-                    "allowedCallers": "agentOnly",
-                    "args": {"type": "object", "properties": {}},
-                },
             },
-        }
-    )
+            "greet": {
+                "allowedCallers": "agentOnly",
+                "args": {"type": "object", "properties": {}},
+            },
+        },
+    })
     fn_call = {
         "version": "1.0",
         "callRendererFunction": {
