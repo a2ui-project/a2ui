@@ -23,8 +23,8 @@ from urllib.parse import urlparse
 
 from .models import SemanticType
 
-_CAMEL_SPLIT_RE = re.compile(r"([a-z0-9])([A-Z])|([A-Z]+)([A-Z][a-z])")
-_KEY_SEP_RE = re.compile(r"[\s_\-/~]+")
+_CAMEL_SPLIT_RE = re.compile(r"([a-z0-9])([A-Z])|([A-Z])([A-Z][a-z])")
+_KEY_SEP_RE = re.compile(r"[\s_\-/~.:]+")
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$")
 _PHONE_RE = re.compile(
@@ -99,7 +99,8 @@ _QUANTITY_STR_RE = re.compile(
 )
 
 _MARKDOWN_SYNTAX_RE = re.compile(
-    r"(?:^#{1,6}\s+\S|\*\*[^*\n]+\*\*|\[[^\[\]\n]{1,256}\]\(https?://[^()\s]{1,1024}\)|^\s*[-*]\s+\S)",
+    r"(?:^#{1,6}\s+\S|\*\*[^*\n]+\*\*|\[[^\[\]\n]{1,256}\]\(https?://[^()\s]{1,1024}\)|^["
+    r" \t]*[-*][ \t]+\S)",
     re.MULTILINE,
 )
 _CODE_SYNTAX_RE = re.compile(
@@ -707,15 +708,26 @@ def _detect_url_or_media(
     is_url_like = is_http or text.startswith("/")
     ext = _url_extension(text) if ("." in text) else ""
 
-    for sem_type, extensions, key_hints in _MEDIA_RULES:
-        matched_hint = _match_key_hint(tokens, key_hints)
-        if ext in extensions or (is_url_like and matched_hint is not None):
-            hints = (
-                _image_key_hint(tokens)
-                if sem_type == SemanticType.IMAGE_URL
-                else _hint_dict(matched_hint)
-            )
-            return sem_type, hints
+    if ext:
+        for sem_type, extensions, key_hints in _MEDIA_RULES:
+            if ext in extensions:
+                hints = (
+                    _image_key_hint(tokens)
+                    if sem_type == SemanticType.IMAGE_URL
+                    else _hint_dict(_match_key_hint(tokens, key_hints))
+                )
+                return sem_type, hints
+
+    if is_url_like:
+        for sem_type, _, key_hints in _MEDIA_RULES:
+            matched_hint = _match_key_hint(tokens, key_hints)
+            if matched_hint is not None:
+                hints = (
+                    _image_key_hint(tokens)
+                    if sem_type == SemanticType.IMAGE_URL
+                    else _hint_dict(matched_hint)
+                )
+                return sem_type, hints
 
     url_hint = _match_key_hint(tokens, _URL_KEY_HINTS)
     if is_http or (text.startswith("/") and len(text) > 1 and url_hint is not None):
