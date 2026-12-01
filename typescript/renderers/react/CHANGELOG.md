@@ -1,6 +1,6 @@
 ## Unreleased
 
-- Importing `@a2ui/react` or `@a2ui/react/v0_9` no longer loads Lit for applications that use a custom React catalog. [#4488](https://github.com/a2ui-project/a2ui/issues/4488)
+- Importing `@a2ui/react` or `@a2ui/react/v0_9` no longer loads Lit for applications that use a custom React catalog. [#4488](https://github.com/a2ui-project/a2ui/issues/4488), [#4490](https://github.com/a2ui-project/a2ui/pull/4490)
 
 ## 0.16.1
 

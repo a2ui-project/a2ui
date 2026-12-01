@@ -6,7 +6,7 @@
 - Treat an already-registered subclass of `component.element` as idempotent in `registerUniversalElement` instead of throwing a tag-name collision error. [#4396](https://github.com/a2ui-project/a2ui/pull/4396)
 - Add an optional `startDepth` parameter to `validateRecursionAndPaths`, a non-negative integer that defaults to `0`, for checking a value held by a container whose depth is already counted ([#4296](https://github.com/a2ui-project/a2ui/pull/4296)).
 
-- Export `@a2ui/web_core/universal/host` for renderer adapters that need web component registration, accessibility, and Markdown registration helpers without loading Lit. [#4488](https://github.com/a2ui-project/a2ui/issues/4488)
+- Export `@a2ui/web_core/universal/host` for renderer adapters that need web component registration, accessibility, and Markdown registration helpers without loading Lit. [#4488](https://github.com/a2ui-project/a2ui/issues/4488), [#4490](https://github.com/a2ui-project/a2ui/pull/4490)
 
 ## 0.16.1
 
