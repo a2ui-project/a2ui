@@ -58,8 +58,8 @@ on:
       package:
         description: >-
           Packages to release: all, or comma-separated names from a2ui-core,
-          a2ui-agent-sdk, a2ui-a2a, a2ui-adk, a2ui-decision (for example
-          a2ui-a2a,a2ui-adk)
+          a2ui-agent-sdk, a2ui-a2a, a2ui-adk, a2ui-agent-experimental (for
+          example a2ui-a2a,a2ui-adk)
         required: true
         type: string
       bump:
@@ -146,7 +146,7 @@ jobs:
               exit 1
             fi
           done
-          for glob in 'python/a2ui-decision/v*'; do
+          for glob in 'python/a2ui-agent-experimental/v*'; do
             if [ -n "$(git tag --list "$glob")" ] && ! git describe --tags --match "$glob" >/dev/null 2>&1; then
               echo "::error::Tags matching $glob exist but none are reachable."
               exit 1

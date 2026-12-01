@@ -22,7 +22,7 @@ import warnings
 import pytest
 
 from a2ui.core import A2uiValidationError
-from a2ui.decision import (
+from a2ui.experimental.decision import (
     ConversationTurn,
     DecisionAnswer,
     DecisionAnswers,

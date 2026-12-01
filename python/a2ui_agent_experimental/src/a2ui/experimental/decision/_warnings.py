@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Local experimental warning decorator for `a2ui-decision`."""
+"""Local experimental warning decorator for `a2ui-agent-experimental`."""
 
 from __future__ import annotations
 

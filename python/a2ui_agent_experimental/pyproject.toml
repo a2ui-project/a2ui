@@ -13,13 +13,13 @@
 # limitations under the License.
 
 [project]
-name = "a2ui-decision"
+name = "a2ui-agent-experimental"
 dynamic = ["version"]
-description = "Decision-model synthesis kernel and tracks for A2UI"
+description = "Experimental agent extensions for A2UI, including the decision-model kernel"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
-keywords = ["a2ui", "agent", "ui", "decision"]
+keywords = ["a2ui", "agent", "ui", "experimental", "decision"]
 dependencies = [
   "a2ui-core>=0.7.0",
   "a2ui-agent-sdk>0.12.1",
@@ -27,8 +27,8 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://a2ui.org/"
-Repository = "https://github.com/a2ui-project/a2ui/tree/main/python/a2ui_decision"
-Changelog = "https://github.com/a2ui-project/a2ui/blob/main/python/a2ui_decision/CHANGELOG.md"
+Repository = "https://github.com/a2ui-project/a2ui/tree/main/python/a2ui_agent_experimental"
+Changelog = "https://github.com/a2ui-project/a2ui/blob/main/python/a2ui_agent_experimental/CHANGELOG.md"
 Issues = "https://github.com/a2ui-project/a2ui/issues"
 
 [project.optional-dependencies]
@@ -52,7 +52,7 @@ fallback-version = "0.0.0"
 
 [tool.hatch.version.raw-options]
 root = "../.."
-tag_regex = '^python/a2ui-decision/v(?P<version>.+)$'
+tag_regex = '^python/a2ui-agent-experimental/v(?P<version>.+)$'
 local_scheme = "no-local-version"
 git_describe_command = [
   "git",
@@ -61,7 +61,7 @@ git_describe_command = [
   "--tags",
   "--long",
   "--match",
-  "python/a2ui-decision/v*",
+  "python/a2ui-agent-experimental/v*",
 ]
 
 [tool.hatch.build.targets.wheel]

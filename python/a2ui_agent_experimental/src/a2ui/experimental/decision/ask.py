@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Ergonomic direct-caller helpers for the `a2ui.decision` kernel."""
+"""Ergonomic direct-caller helpers for the `a2ui.experimental.decision` kernel."""
 
 from __future__ import annotations
 

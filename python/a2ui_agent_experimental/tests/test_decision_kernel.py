@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Unit tests for the framework-neutral `a2ui.decision` kernel."""
+"""Unit tests for the framework-neutral `a2ui.experimental.decision` kernel."""
 
 from __future__ import annotations
 
@@ -28,10 +28,10 @@ import warnings
 
 import pytest
 
-from a2ui.core import A2uiValidationError, Catalog
+from a2ui.core import A2uiValidationError, Catalog, CatalogApi
 from a2ui.core.basic_catalog import BasicCatalog
-from a2ui.core.schema import ProtocolVersion
-from a2ui.decision import (
+from a2ui.core.schema import AgentToRendererMessage, ProtocolVersion
+from a2ui.experimental.decision import (
     Calibration,
     CatalogDecisionGraph,
     ConversationTurn,
@@ -57,13 +57,13 @@ from a2ui.decision import (
 )
 from a2ui.inference_formats.express import ExpressFormat
 from a2ui.parser import to_message_models
-from a2ui.transformers.macros import (
-    build_inference_catalogs,
-    get_macro_spec,
-    lower_messages,
-    macro,
+from a2ui.transformers.macros import MacroExpander, macro
+from a2ui.utils import (
+    CatalogSchemaInspector,
+    RendererState,
+    commit_or_validate_messages,
+    seed_surface_catalogs,
 )
-from a2ui.utils import CatalogSchemaInspector, RendererState
 
 
 def test_custom_callable_decision_model_and_invoke_helper() -> None:
@@ -193,7 +193,7 @@ def test_classify_scalar_and_long_camel_case_api_key_redaction() -> None:
     assert "/userApiKey" not in paths
 
 
-def test_lower_messages_with_renderer_state_runs_topology_and_rolls_back() -> None:
+def test_commit_or_validate_messages_runs_topology_and_rolls_back() -> None:
     basic = BasicCatalog("v1.0")
     state = RendererState([basic])
     invalid_messages = to_message_models([
@@ -216,10 +216,8 @@ def test_lower_messages_with_renderer_state_runs_topology_and_rolls_back() -> No
     ])
 
     with pytest.raises(A2uiValidationError):
-        lower_messages(
-            invalid_messages,
-            transport_catalogs=[basic],
-            renderer_state=state,
+        commit_or_validate_messages(
+            invalid_messages, catalogs=[basic], renderer_state=state
         )
     assert state.get_surface("broken") is None
 
@@ -256,9 +254,14 @@ def test_kernel_entry_points_emit_experimental_future_warning_and_suppress(
         CatalogDecisionGraph([BasicCatalog("v1.0")])
         inspect_payload_pointers({"title": "Hello"})
 
-    exp_warnings = [w for w in caught if "[EXPERIMENTAL]" in str(w.message)]
+    # `CatalogDecisionGraph` builds a `CatalogSchemaInspector`, which emits its
+    # own experimental `UserWarning`; count only the kernel's `FutureWarning`s.
+    exp_warnings = [
+        w
+        for w in caught
+        if issubclass(w.category, FutureWarning) and "[EXPERIMENTAL]" in str(w.message)
+    ]
     assert len(exp_warnings) == 3
-    assert all(w.category is FutureWarning for w in exp_warnings)
 
     monkeypatch.setenv("A2UI_SUPPRESS_EXPERIMENTAL_FEATURE_WARNINGS", "1")
     with warnings.catch_warnings(record=True) as suppressed:
@@ -452,6 +455,26 @@ def test_semantic_types_price_min_and_bounded_number_range() -> None:
     assert sem_in is SemanticType.BOUNDED
 
 
+def _lower_and_commit(
+    expander: MacroExpander,
+    messages: Sequence[AgentToRendererMessage],
+    *,
+    catalogs: Sequence[CatalogApi],
+    renderer_state: RendererState | None = None,
+) -> list[AgentToRendererMessage]:
+    """Lowers macros in `messages`, then commits to `renderer_state` or validates."""
+    seeded = seed_surface_catalogs(
+        messages, catalogs=catalogs, renderer_state=renderer_state
+    )
+    lowered = expander.transform_to_transport(messages, surface_catalogs=seeded)
+    return commit_or_validate_messages(
+        lowered,
+        catalogs=catalogs,
+        renderer_state=renderer_state,
+        surface_catalog_ids=seeded,
+    )
+
+
 def test_macro_dedup_and_transport_multiturn_and_qualified_shadowing() -> None:
     from a2ui.builder.v1_0 import Card, Column, DynamicString, Text
 
@@ -463,11 +486,6 @@ def test_macro_dedup_and_transport_multiturn_and_qualified_shadowing() -> None:
         """Displays a product tile."""
         return Card(child=Column(children=[Text(text=title), Text(text=sku)]))
 
-    spec = get_macro_spec(ProductTile)
-    assert spec is not None
-    assert spec.allowed_parents == ("Column", "Card")
-    assert spec.allowed_children == ("Text",)
-
     with pytest.raises(ValueError, match="non-empty strings"):
 
         @macro(allowed_parents=("",))
@@ -475,9 +493,14 @@ def test_macro_dedup_and_transport_multiturn_and_qualified_shadowing() -> None:
             return [{"id": "root", "component": "Text", "text": title}]
 
     basic = BasicCatalog("v1.0")
-    inf = build_inference_catalogs(
-        [basic], macros=[ProductTile], macro_catalog_id="urn:test:macros"
+    expander = MacroExpander(
+        [ProductTile],
+        catalog_id="urn:test:macros",
+        base_catalogs=[basic],
+        on_error="raise",
+        on_collision="shadow",
     )
+    inf = expander.transform_catalogs([basic])
     graph = CatalogDecisionGraph(inf)
     tile_node = graph.get_component_by_key(("urn:test:macros", "ProductTile"))
     assert tile_node is not None
@@ -487,22 +510,21 @@ def test_macro_dedup_and_transport_multiturn_and_qualified_shadowing() -> None:
     parser = ExpressFormat(inf).create_parser()
     state = RendererState([basic])
 
-    turn1 = lower_messages(
+    turn1 = _lower_and_commit(
+        expander,
         parser.compile('root = Column(children=[ProductTile(title="A", sku="1")])'),
-        transport_catalogs=[basic],
-        macros=[ProductTile],
-        macro_catalog_id="urn:test:macros",
+        catalogs=[basic],
         renderer_state=state,
     )
     assert turn1
-    turn2 = lower_messages(
+    # The update carries no `createSurface`, so its catalog comes from `state`.
+    turn2 = _lower_and_commit(
+        expander,
         parser.compile(
             'surface("main", update=true)\n'
             'root = Column(children=[ProductTile(title="B", sku="2")])'
         ),
-        transport_catalogs=[basic],
-        macros=[ProductTile],
-        macro_catalog_id="urn:test:macros",
+        catalogs=[basic],
         renderer_state=state,
     )
     assert turn2
@@ -542,11 +564,16 @@ def test_macro_dedup_and_transport_multiturn_and_qualified_shadowing() -> None:
             },
         },
     ])
-    lowered = lower_messages(
+    lowered = _lower_and_commit(
+        MacroExpander(
+            [ProductTile],
+            catalog_id="urn:test:macros",
+            base_catalogs=[basic, cst_catalog],
+            on_error="raise",
+            on_collision="shadow",
+        ),
         qualified_msgs,
-        transport_catalogs=[basic, cst_catalog],
-        macros=[ProductTile],
-        macro_catalog_id="urn:test:macros",
+        catalogs=[basic, cst_catalog],
     )
     dumped = [m.model_dump(by_alias=True, exclude_none=True) for m in lowered]
     comp_types = [c["component"] for c in dumped[1]["updateComponents"]["components"]]
@@ -566,7 +593,14 @@ def _imported_modules(tree: ast.AST) -> list[str]:
 
 
 def test_kernel_framework_neutrality() -> None:
-    src_dir = Path(__file__).resolve().parents[1] / "src" / "a2ui" / "decision"
+    src_dir = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "a2ui"
+        / "experimental"
+        / "decision"
+    )
+    assert sorted(src_dir.rglob("*.py")), f"No source files found under {src_dir}"
     forbidden = ("a2a", "google.adk", "google.genai", "httpx", "a2ui.a2a", "a2ui.adk")
     for py_file in sorted(src_dir.rglob("*.py")):
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
@@ -580,7 +614,7 @@ def test_kernel_framework_neutrality() -> None:
             sys.executable,
             "-c",
             (
-                "import sys, a2ui.decision; "
+                "import sys, a2ui.experimental.decision; "
                 "bad = [m for m in ('a2a', 'google.adk', 'google.genai', 'httpx') "
                 "if m in sys.modules]; "
                 "assert not bad, bad"
