@@ -343,3 +343,22 @@ async def test_experimental_coroutine_functions_stay_coroutine_functions() -> No
     mocked_ask = mock.create_autospec(ask)
     await mocked_ask(MockDecisionModel(), "state", gate=yes_no("Show UI?"))
     mocked_ask.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_ask_rejects_non_mapping_shared_context_and_negative_or_bool_probs() -> (
+    None
+):
+    model = MockDecisionModel()
+    with pytest.raises(A2uiValidationError, match="shared_context"):
+        await ask(
+            model,
+            "state",
+            shared_context="not-a-mapping",  # type: ignore[arg-type]
+            ok=yes_no("Ok?"),
+        )
+    with pytest.raises(A2uiValidationError, match="not bool"):
+        DecisionDistribution({"yes": True})  # type: ignore[dict-item]
+    assert (
+        DecisionAnswer("q", DecisionDistribution({"a": 0.9, "b": -0.1})).pick() is None
+    )

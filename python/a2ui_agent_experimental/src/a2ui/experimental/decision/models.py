@@ -339,11 +339,14 @@ class DecisionDistribution:
     top_logit_margin: float | None = None
 
     def __post_init__(self) -> None:
-        object.__setattr__(
-            self,
-            "probabilities",
-            {str(k): float(v) for k, v in self.probabilities.items()},
-        )
+        parsed: dict[str, float] = {}
+        for k, v in self.probabilities.items():
+            if isinstance(v, bool):
+                raise A2uiValidationError(
+                    f"Probability for {k!r} must be a number, not bool ({v!r})."
+                )
+            parsed[str(k)] = float(v)
+        object.__setattr__(self, "probabilities", parsed)
 
     def top_choice(self) -> tuple[str, float]:
         """Returns the highest-probability candidate and its score, or ('', 0.0)."""
@@ -356,15 +359,17 @@ class DecisionDistribution:
         k = len(self.probabilities)
         if k <= 1:
             return 0.0
-        positive = [
-            p for p in self.probabilities.values() if math.isfinite(p) and p > 0.0
-        ]
-        total = sum(positive)
-        if not math.isfinite(total) or total <= 0.0:
+        if any(not math.isfinite(p) or p < 0.0 for p in self.probabilities.values()):
             return 0.0
+        positive = [p for p in self.probabilities.values() if p > 0.0]
+        if not positive:
+            return 0.0
+        max_p = max(positive)
+        scaled = [p / max_p for p in positive]
+        total = sum(scaled)
         # A subnormal probability can underflow to 0.0 after division, and
         # log(0.0) raises, so those terms are skipped (their limit is 0).
-        entropy = -sum(q * math.log(q) for p in positive if (q := p / total) > 0.0)
+        entropy = -sum(q * math.log(q) for val in scaled if (q := val / total) > 0.0)
         if entropy <= 0.0:
             return 0.0
         return min(1.0, entropy / math.log(k))
@@ -554,7 +559,9 @@ class DecisionAnswer:
             else None
         )
         raw_probs = self.distribution.probabilities
-        if not raw_probs or any(not math.isfinite(p) for p in raw_probs.values()):
+        if not raw_probs or any(
+            not math.isfinite(p) or p < 0.0 for p in raw_probs.values()
+        ):
             return None
         top_label, top_prob = self.top()
         if (

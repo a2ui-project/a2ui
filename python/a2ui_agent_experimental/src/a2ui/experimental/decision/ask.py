@@ -259,6 +259,11 @@ async def ask(
             "ask() instructions must be a string or None, got"
             f" {type(instructions).__name__}."
         )
+    if shared_context is not None and not isinstance(shared_context, Mapping):
+        raise A2uiValidationError(
+            "ask() shared_context must be a Mapping or None, got"
+            f" {type(shared_context).__name__}."
+        )
     if context_or_state is None:
         state: str | None = None
         resolved_context: dict[str, Any] = (

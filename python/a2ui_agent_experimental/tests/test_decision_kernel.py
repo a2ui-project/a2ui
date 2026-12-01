@@ -1187,10 +1187,13 @@ def test_prose_ending_in_a_file_name_is_not_a_media_url() -> None:
 
 
 def test_normalized_entropy_ignores_non_finite_and_underflowing_values() -> None:
-    # The infinite entry is dropped; the two finite halves give ln 2 / ln 3.
-    assert DecisionDistribution(
-        probabilities={"a": float("inf"), "b": 0.5, "c": 0.5}
-    ).normalized_entropy() == pytest.approx(0.6309297535714574)
+    # Any non-finite or negative entry fails closed to 0.0.
+    assert (
+        DecisionDistribution(
+            probabilities={"a": float("inf"), "b": 0.5, "c": 0.5}
+        ).normalized_entropy()
+        == 0.0
+    )
     assert (
         DecisionDistribution(
             probabilities={"a": float("inf"), "b": 1.0}
@@ -1204,6 +1207,44 @@ def test_normalized_entropy_ignores_non_finite_and_underflowing_values() -> None
         == 0.0
     )
     assert (
+        DecisionDistribution(probabilities={"a": -0.1, "b": 1.1}).normalized_entropy()
+        == 0.0
+    )
+    assert (
         DecisionDistribution(probabilities={"a": 4.0, "b": 5e-324}).normalized_entropy()
         == 0.0
     )
+    assert DecisionDistribution(
+        probabilities={"a": 1e308, "b": 1e308}
+    ).normalized_entropy() == pytest.approx(1.0)
+
+
+def test_invoke_decision_model_wraps_generator_iteration_errors_and_media_ext_precedence() -> (
+    None
+):
+    q = DecisionQuestion(id="q1", kind=QuestionKind.BOOLEAN, prompt="Ok?")
+    batch = DecisionBatch(questions=(q,))
+
+    async def failing_iter(_b: DecisionBatch) -> Any:
+        def _gen() -> Any:
+            raise RuntimeError("mid-stream boom")
+            yield  # pragma: no cover
+
+        return _gen()
+
+    with pytest.raises(DecisionModelError, match="mid-stream boom"):
+        asyncio.run(invoke_decision_model(failing_iter, batch))
+
+    # Explicit file extension takes precedence over an earlier key hint.
+    assert (
+        classify_scalar("https://example.com/report.pdf", "avatar")[0]
+        is SemanticType.DOCUMENT_URL
+    )
+    # Dotted and colon-separated secret keys split cleanly into tokens.
+    ptrs = {
+        p.path: p
+        for p in inspect_pointers({"auth.token": "s1", "x:api_key": "s2", "ok": "v"})
+    }
+    assert "/auth.token" not in ptrs
+    assert "/x:api_key" not in ptrs
+    assert "/ok" in ptrs

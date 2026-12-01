@@ -33,92 +33,12 @@ _DEFAULT_CLASSIFIER = BasicEnglishTypeClassifier()
 
 PointerValueType = Literal["string", "number", "boolean", "array", "object"]
 
-_FALLBACK_KEY_TYPES: Mapping[str, str] = {
-    "name": "name",
-    "rating": "rating",
-    "stars": "rating",
-    "score": "rating",
-    "amount": "currency",
-    "price": "currency",
-    "pricefrom": "currency",
-    "fee": "currency",
-    "cost": "currency",
-    "total": "currency",
-    "status": "status",
-    "state": "status",
-    "health": "status",
-    "arrives": "date",
-    "date": "date",
-    "due": "date",
-    "skipforward": "duration",
-    "uptimehours": "integer",
-    "duration": "duration",
-    "about": "long_text",
-    "description": "long_text",
-    "summary": "long_text",
-    "body": "long_text",
-}
-_FALLBACK_IMAGE_ELEMENT_KEYS: frozenset[str] = frozenset(
-    {"url", "image", "photo", "thumbnail", "avatar"}
-)
-
 # Keys that `a2ui.core`'s `DataModel` rejects in a JSON Pointer. A binding to
 # a path through one of them fails on the renderer, so they are neither
 # offered as pointers nor kept in a redacted payload.
 _FORBIDDEN_POINTER_KEYS: frozenset[str] = frozenset(
     {"__proto__", "constructor", "prototype"}
 )
-
-
-def _infer_image_key_hint(low_key: str) -> str | None:
-    """Returns a framing key hint if `low_key` names an image role."""
-    for token in ("logo", "icon", "avatar", "photo", "image"):
-        if token in low_key:
-            return token
-    return None
-
-
-def _infer_fallback_semantics(
-    key: str,
-    value_type: PointerValueType,
-    raw_hints: Mapping[str, Any],
-) -> tuple[SemanticType, dict[str, Any]]:
-    """Infers fallback semantic type and hints from `key` and coarse `value_type`."""
-    hints = dict(raw_hints)
-    if value_type in {"array", "object", "boolean"}:
-        return SemanticType(value_type), hints
-    low = key.lower()
-    img_hint = _infer_image_key_hint(low)
-    if img_hint is not None:
-        hints.setdefault("keyHint", img_hint)
-        return SemanticType.IMAGE_URL, hints
-    mapped = _FALLBACK_KEY_TYPES.get(low)
-    if mapped is not None:
-        hints.setdefault("keyHint", low)
-        if mapped == "long_text":
-            hints.setdefault("wordCount", 36)
-            hints.setdefault("length", "blurb")
-        return SemanticType(mapped), hints
-    if value_type == "number":
-        return SemanticType.NUMBER, hints
-    return SemanticType.STRING, hints
-
-
-def _infer_fallback_array_elements(
-    path: str,
-    element_keys: tuple[str, ...],
-    sample_pointers: tuple[str, ...],
-) -> tuple[dict[str, SemanticType], tuple[str, ...]]:
-    """Infers element semantic types and image sample pointers from `element_keys`."""
-    elem_sem: dict[str, SemanticType] = {}
-    samples = list(sample_pointers)
-    for ek in element_keys:
-        is_img = ek.lower() in _FALLBACK_IMAGE_ELEMENT_KEYS
-        elem_sem[ek] = SemanticType.IMAGE_URL if is_img else SemanticType.STRING
-        sample_path = f"{path}/0/{ek}"
-        if is_img and sample_path not in samples:
-            samples.append(sample_path)
-    return elem_sem, tuple(samples)
 
 
 @dataclass(frozen=True)
@@ -165,7 +85,6 @@ class PointerSummary:
     sample_pointers: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        was_unlabeled = not self.label
         semantic_type_unset = self.semantic_type is None
         object.__setattr__(self, "element_keys", tuple(self.element_keys))
         object.__setattr__(self, "sample_type_by_key", dict(self.sample_type_by_key))
@@ -192,28 +111,8 @@ class PointerSummary:
                 object.__setattr__(self, "key", key)
             if self.parent is None:
                 object.__setattr__(self, "parent", parent)
-        if was_unlabeled:
-            self._apply_fallback_defaults(infer_semantic_type=semantic_type_unset)
-
-    def _apply_fallback_defaults(self, *, infer_semantic_type: bool = True) -> None:
-        """Populates fallback semantics and humanized label on value-less summaries."""
-        if infer_semantic_type and self.semantic_type is SemanticType.STRING:
-            sem_type, hints = _infer_fallback_semantics(
-                self.key, self.value_type, self.hints
-            )
-            object.__setattr__(self, "semantic_type", sem_type)
-            object.__setattr__(self, "hints", hints)
-        if (
-            self.value_type == "array"
-            and self.element_keys
-            and not self.element_semantic_types
-        ):
-            elem_sem, samples = _infer_fallback_array_elements(
-                self.path, self.element_keys, self.sample_pointers
-            )
-            object.__setattr__(self, "element_semantic_types", elem_sem)
-            object.__setattr__(self, "sample_pointers", samples)
-        object.__setattr__(self, "label", humanize_key(self.key))
+        if not self.label:
+            object.__setattr__(self, "label", humanize_key(self.key))
 
 
 def _escape_pointer_segment(key: str) -> str:
