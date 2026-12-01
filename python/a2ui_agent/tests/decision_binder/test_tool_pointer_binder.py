@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Literal
 import warnings
 
@@ -30,22 +31,28 @@ from a2ui.builder.v1_0 import (
     Column,
     ComponentBuilderNode,
     DynamicString,
+    DynamicStringList,
     Text,
 )
-from a2ui.core import A2uiCatalogError, Catalog, CatalogApi
+from a2ui.core import A2uiCatalogError, A2uiValidationError, Catalog, CatalogApi
 from a2ui.core.basic_catalog import BasicCatalog
-from a2ui.core.schema import ProtocolVersion
+from a2ui.core.schema import AgentToRendererMessage, ProtocolVersion
+from a2ui.inference_formats import to_message_models
 from a2ui.inference_formats.experimental.decision import (
     ActionSpec,
+    ConversationTurn,
     DecisionAnswer,
     DecisionBatch,
     DecisionDistribution,
     DecisionModelError,
+    ExpressSurfaceSpec,
     MockDecisionModel,
+    PointerSummary,
     QuestionKind,
 )
 from a2ui.inference_formats.experimental.decision_binder import (
-    ExpressSurfaceSpec,
+    BindingState,
+    ExpressSurfaceTemplate,
     ToolPointerBinder,
 )
 from a2ui.transformers.macros import macro
@@ -53,6 +60,10 @@ from a2ui.transformers.macros import macro
 
 def _basic() -> CatalogApi:
     return BasicCatalog("v1.0")
+
+
+def _express(spec: ExpressSurfaceSpec) -> ExpressSurfaceTemplate:
+    return ExpressSurfaceTemplate(spec, catalogs=[_basic()])
 
 
 class _ScriptedBackend(MockDecisionModel):
@@ -159,11 +170,11 @@ item_row = Text($/items/0/name)
         required_paths=("/items",),
     )
 
-    backend = _ScriptedBackend({"select:target": ("express:weather_card", 0.92)})
+    backend = _ScriptedBackend({"select:target": ("template:weather_card", 0.92)})
     binder = ToolPointerBinder(
         backend,
         transport_catalogs=[basic],
-        express_surfaces=[weather_spec, list_spec],
+        surface_templates=[_express(weather_spec), _express(list_spec)],
     )
     result = await binder.bind_tool_output(
         "Show Seattle weather",
@@ -172,7 +183,7 @@ item_row = Text($/items/0/name)
         surface_id="weather_s1",
     )
     assert not result.abstained
-    assert result.target_id == "express:weather_card"
+    assert result.target_id == "template:weather_card"
     assert result.decision_calls == 1
     assert result.confidence == pytest.approx(0.92)
     dumped = [m.model_dump(by_alias=True, exclude_none=True) for m in result.messages]
@@ -183,11 +194,11 @@ item_row = Text($/items/0/name)
     }
 
     # Root sequence is wrapped as {"items": tool_output} and matches /items.
-    seq_backend = _ScriptedBackend({"select:target": ("express:items_list", 0.88)})
+    seq_backend = _ScriptedBackend({"select:target": ("template:items_list", 0.88)})
     seq_binder = ToolPointerBinder(
         seq_backend,
         transport_catalogs=[basic],
-        express_surfaces=[weather_spec, list_spec],
+        surface_templates=[_express(weather_spec), _express(list_spec)],
     )
     seq_result = await seq_binder.bind_tool_output(
         "List matching products",
@@ -196,7 +207,7 @@ item_row = Text($/items/0/name)
         surface_id="list_s1",
     )
     assert not seq_result.abstained
-    assert seq_result.target_id == "express:items_list"
+    assert seq_result.target_id == "template:items_list"
     seq_dumped = [
         m.model_dump(by_alias=True, exclude_none=True) for m in seq_result.messages
     ]
@@ -403,7 +414,11 @@ async def test_splits_into_two_calls_when_pairs_exceed_400() -> None:
         f"bind:{winner_key}:b": ("/f1", 0.9),
         f"bind:{winner_key}:c": ("/f2", 0.9),
     })
-    binder = ToolPointerBinder(backend, transport_catalogs=[basic, large_cst])
+    binder = ToolPointerBinder(
+        backend,
+        transport_catalogs=[basic, large_cst],
+        template_catalogs=["urn:test:large"],
+    )
     payload = {f"f{i}": f"val_{i}" for i in range(15)}
 
     result = await binder.bind_tool_output("Show card 3", "fetch_data", payload)
@@ -420,7 +435,9 @@ async def test_splits_into_two_calls_when_pairs_exceed_400() -> None:
     # Early abstention on call 1 avoids call 2.
     abstain_backend = _ScriptedBackend({"select:target": ("none", 0.85)})
     abstain_binder = ToolPointerBinder(
-        abstain_backend, transport_catalogs=[basic, large_cst]
+        abstain_backend,
+        transport_catalogs=[basic, large_cst],
+        template_catalogs=["urn:test:large"],
     )
     abstain_res = await abstain_binder.bind_tool_output(
         "Unrelated text", "fetch_data", payload
@@ -538,12 +555,12 @@ async def test_update_data_model_redacts_secrets_and_excluded_paths() -> None:
         required_paths=("/name",),
     )
     backend = MockDecisionModel(
-        scripted_answers={"select:target": ("express:profile", 0.95)}
+        scripted_answers={"select:target": ("template:profile", 0.95)}
     )
     binder = ToolPointerBinder(
         backend,
         transport_catalogs=[basic],
-        express_surfaces=[spec],
+        surface_templates=[_express(spec)],
     )
     result = await binder.bind_tool_output(
         "Show profile",
@@ -584,7 +601,7 @@ async def test_omitted_select_target_answer_raises_decision_backend_error() -> N
     binder = ToolPointerBinder(
         _EmptyModel(),
         transport_catalogs=[basic],
-        express_surfaces=[spec],
+        surface_templates=[_express(spec)],
     )
     with pytest.raises(DecisionModelError, match="select:target"):
         await binder.bind_tool_output("Show profile", "get_profile", {"name": "Ada"})
@@ -747,7 +764,7 @@ async def test_fill_macro_targeted_shadowed_and_auto_selected() -> None:
         backend,
         transport_catalogs=[basic],
         macros=[ProductCard],
-        express_surfaces=[express_spec],
+        surface_templates=[_express(express_spec)],
         macro_catalog_id=macro_cid,
     )
     auto_res = await binder.fill_macro(
@@ -773,7 +790,7 @@ async def test_fill_macro_targeted_shadowed_and_auto_selected() -> None:
     no_macro_binder = ToolPointerBinder(
         backend,
         transport_catalogs=[basic],
-        express_surfaces=[express_spec],
+        surface_templates=[_express(express_spec)],
     )
     with pytest.raises(A2uiCatalogError, match="No @macro targets"):
         await no_macro_binder.fill_macro("Show product", {"title": "X"})
@@ -819,3 +836,602 @@ async def test_fill_macro_targeted_shadowed_and_auto_selected() -> None:
     assert shadow_res.target_id == cst_key
     assert shadow_res.decision_calls == 1
     assert shadow_res.confidence == 1.0
+
+
+def _dump(messages: Sequence[AgentToRendererMessage]) -> list[dict[str, Any]]:
+    return [m.model_dump(by_alias=True, exclude_none=True) for m in messages]
+
+
+def _data_model(messages: Sequence[AgentToRendererMessage]) -> Any:
+    values = [
+        d["updateDataModel"]["value"] for d in _dump(messages) if "updateDataModel" in d
+    ]
+    assert len(values) == 1
+    return values[0]
+
+
+def _cst_catalog(catalog_id: str, components: dict[str, Any]) -> Catalog:
+    return Catalog.from_json(
+        {"catalogId": catalog_id, "components": components},
+        protocol_version=ProtocolVersion.V1_0,
+    )
+
+
+_SUMMARY_CARD = {
+    "type": "object",
+    "description": "Shows a one-line summary.",
+    "properties": {"title": {"$ref": "common_types.json#/$defs/DynamicString"}},
+    "required": ["title"],
+}
+
+
+@pytest.mark.asyncio
+async def test_data_model_redaction_matches_the_pointers_offered() -> None:
+    profile = _express(
+        ExpressSurfaceSpec(
+            id="profile",
+            description="User profile card",
+            dsl="root = Text($/name)",
+            required_paths=("/name",),
+        )
+    )
+    binder = ToolPointerBinder(
+        MockDecisionModel(
+            scripted_answers={"select:target": ("template:profile", 0.95)}
+        ),
+        transport_catalogs=[_basic()],
+        surface_templates=[profile],
+        is_secret=lambda ptr: ptr.key in ("password", "dob"),
+    )
+    result = await binder.bind_tool_output(
+        "Show profile",
+        "get_profile",
+        {
+            "name": "Ada",
+            "dob": "1815-12-10",
+            # A tuple is a sequence the inspector walks, so it is redacted too.
+            "users": (
+                {"name": "Ada", "password": "pw", "email": "ada@example.com"},
+                {"name": "Bob", "password": "pw", "email": "bob@example.com"},
+            ),
+            "rows": [{"id": 1}, {"id": 2}],
+            "constructor": {"polluted": True},
+            # The custom predicate replaces the default, so this key stays.
+            "total_tokens": 12,
+        },
+        exclude=("/users/email", "/rows/0"),
+    )
+    assert not result.abstained
+    assert _data_model(result.messages) == {
+        "name": "Ada",
+        "users": [{"name": "Ada"}, {"name": "Bob"}],
+        # An excluded element is blanked, so `/rows/1` still addresses id 2.
+        "rows": [None, {"id": 2}],
+        "total_tokens": 12,
+    }
+
+
+@pytest.mark.asyncio
+async def test_enum_slot_with_none_value_binds_none_and_can_stay_unset() -> None:
+    macro_cid = "urn:test:macros"
+
+    @macro()
+    def FramedImage(
+        url: DynamicString,
+        fit: Literal["contain", "cover", "none"],
+        border: Literal["none", "thin", "thick"] = "thin",
+    ) -> Card:
+        """Shows an image URL with a fit and a border."""
+        return Card(child=Text(text=f"{fit}/{border}"))
+
+    tkey = f"{macro_cid}:FramedImage"
+
+    async def fill(border_choice: str) -> tuple[Any, _ScriptedBackend]:
+        backend = _ScriptedBackend({
+            f"bind:{tkey}:url": ("/url", 0.95),
+            f"bind:{tkey}:fit": ("none", 0.9),
+            f"bind:{tkey}:border": (border_choice, 0.9),
+        })
+        binder = ToolPointerBinder(
+            backend,
+            transport_catalogs=[_basic()],
+            macros=[FramedImage],
+            macro_catalog_id=macro_cid,
+        )
+        result = await binder.fill_macro(
+            "Show the image", {"url": "https://example.com/a.png"}, macro_name=tkey
+        )
+        return result, backend
+
+    # "none" is a value of both enums, so choosing it binds it.
+    bound, backend = await fill("none")
+    assert not bound.abstained
+    assert bound.bindings["fit"] == "none"
+    assert bound.bindings["border"] == "none"
+
+    questions = {q.id: q for q in backend.batches[0].questions}
+    # The required slot offers only its enum values.
+    assert questions[f"bind:{tkey}:fit"].candidates() == ("contain", "cover", "none")
+    # The optional slot offers a separate way to leave it unset.
+    border_candidates = questions[f"bind:{tkey}:border"].candidates()
+    assert border_candidates == ("none", "thin", "thick", "(unset)")
+
+    unset, _ = await fill("(unset)")
+    assert not unset.abstained
+    assert "border" not in unset.bindings
+
+
+def test_express_template_rejects_unknown_catalog_and_several_surfaces() -> None:
+    with pytest.raises(A2uiCatalogError, match="unknown catalog_id"):
+        ExpressSurfaceTemplate(
+            ExpressSurfaceSpec(
+                id="bad_catalog",
+                description="Names a catalog that is not registered.",
+                dsl="root = Text($/name)",
+                catalog_id="urn:test:missing",
+            ),
+            catalogs=[_basic()],
+        )
+    with pytest.raises(A2uiCatalogError, match="must define one surface"):
+        ExpressSurfaceTemplate(
+            ExpressSurfaceSpec(
+                id="two_surfaces",
+                description="Defines two surfaces.",
+                dsl='surface("a")\nroot = Text("x")\nsurface("b")\nroot = Text("y")',
+            ),
+            catalogs=[_basic()],
+        )
+
+
+@pytest.mark.asyncio
+async def test_express_template_uses_bound_surface_id_defaults_and_macros() -> None:
+    basic = _basic()
+    macro_cid = "urn:test:macros"
+
+    @macro()
+    def Badge(label: DynamicString) -> Text:
+        """Shows a short label."""
+        return Text(text=label, variant="caption")
+
+    weather = ExpressSurfaceTemplate(
+        ExpressSurfaceSpec(
+            id="weather",
+            description="Shows the weather for a city.",
+            # The header names a fixed surface, and the template sets a default.
+            dsl='surface("weather")\n$/ui/tab = "overview"\nroot = Badge($/city)',
+            # Naming a catalog must not hide the macro catalog.
+            catalog_id=basic.catalog_id,
+            required_paths=("/city",),
+        ),
+        catalogs=[basic],
+        macros=[Badge],
+        macro_catalog_id=macro_cid,
+    )
+    binder = ToolPointerBinder(
+        MockDecisionModel(
+            scripted_answers={"select:target": ("template:weather", 0.95)}
+        ),
+        transport_catalogs=[basic],
+        macros=[Badge],
+        macro_catalog_id=macro_cid,
+        surface_templates=[weather],
+    )
+
+    surface_ids = []
+    for surface_id in ("tool_surface_1", "tool_surface_2"):
+        result = await binder.bind_tool_output(
+            "Weather", "get_weather", {"city": "Seattle"}, surface_id=surface_id
+        )
+        assert not result.abstained
+        dumped = _dump(result.messages)
+        surface_ids.append(dumped[0]["createSurface"]["surfaceId"])
+        assert _data_model(result.messages) == {
+            "ui": {"tab": "overview"},
+            "city": "Seattle",
+        }
+        components = dumped[0]["createSurface"]["components"]
+        assert [c["component"] for c in components] == ["Text"]
+    # Each call gets its own surface, so a session can show the tool twice.
+    assert surface_ids == ["tool_surface_1", "tool_surface_2"]
+
+
+class _BuilderTemplate:
+    """A surface template that builds its messages without Express."""
+
+    id = "plain"
+    description = "Shows the name as text."
+    required_paths = ("/name",)
+
+    def __init__(self, catalog_id: str, *, fixed_surface_id: str | None = None) -> None:
+        self._catalog_id = catalog_id
+        self._fixed_surface_id = fixed_surface_id
+
+    def render(
+        self, surface_id: str, data_model: Mapping[str, Any]
+    ) -> list[AgentToRendererMessage]:
+        sid = self._fixed_surface_id or surface_id
+        return list(
+            to_message_models([{
+                "version": "1.0",
+                "createSurface": {
+                    "surfaceId": sid,
+                    "catalogId": self._catalog_id,
+                    "components": [{
+                        "id": "root",
+                        "component": "Text",
+                        "text": {"@path": "/name"},
+                    }],
+                    "dataModel": dict(data_model),
+                },
+            }])
+        )
+
+
+@pytest.mark.asyncio
+async def test_binds_a_surface_template_that_is_not_express() -> None:
+    basic = _basic()
+    model = MockDecisionModel(
+        scripted_answers={"select:target": ("template:plain", 0.9)}
+    )
+    binder = ToolPointerBinder(
+        model,
+        transport_catalogs=[basic],
+        surface_templates=[_BuilderTemplate(basic.catalog_id)],
+    )
+    result = await binder.bind_tool_output(
+        "Show", "get_user", {"name": "Ada"}, surface_id="s1"
+    )
+    assert result.target_id == "template:plain"
+    assert _dump(result.messages)[0]["createSurface"]["dataModel"] == {"name": "Ada"}
+
+    stray = ToolPointerBinder(
+        model,
+        transport_catalogs=[basic],
+        surface_templates=[_BuilderTemplate(basic.catalog_id, fixed_surface_id="x")],
+    )
+    with pytest.raises(A2uiValidationError, match="instead of 's1'"):
+        await stray.bind_tool_output(
+            "Show", "get_user", {"name": "Ada"}, surface_id="s1"
+        )
+
+
+def test_rejects_reserved_macro_parameters_and_pre_v1_catalogs() -> None:
+    @macro()
+    def OrderCard(id: str, title: DynamicString) -> Card:
+        return Card(child=Text(text=title))
+
+    with pytest.raises(A2uiCatalogError, match="reserved parameter"):
+        ToolPointerBinder(
+            MockDecisionModel(), transport_catalogs=[_basic()], macros=[OrderCard]
+        )
+    with pytest.raises(A2uiCatalogError, match="emits v1.0 messages"):
+        ToolPointerBinder(
+            MockDecisionModel(),
+            transport_catalogs=[BasicCatalog(ProtocolVersion.V0_9_1)],
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pointer", ["/items/\u00b2", "/items/01"])
+async def test_pointer_with_an_invalid_array_index_does_not_resolve(
+    pointer: str,
+) -> None:
+    macro_cid = "urn:test:macros"
+
+    @macro()
+    def Note(body: str) -> Text:
+        """Shows a note."""
+        return Text(text=body)
+
+    def inspector(
+        data: Mapping[str, Any],
+        *,
+        exclude: Collection[str],
+        mutable_paths: Collection[str],
+        labels: Mapping[str, str] | None,
+    ) -> list[PointerSummary]:
+        return [PointerSummary(path=pointer, value_type="string", cardinality=1)]
+
+    tkey = f"{macro_cid}:Note"
+    binder = ToolPointerBinder(
+        _ScriptedBackend({f"bind:{tkey}:body": (pointer, 0.9)}),
+        transport_catalogs=[_basic()],
+        macros=[Note],
+        macro_catalog_id=macro_cid,
+        pointer_inspector=inspector,
+    )
+    result = await binder.fill_macro(
+        "Show", {"items": ["zero", "one", "two"]}, macro_name="Note"
+    )
+    # "\u00b2" is a digit to `str.isdigit` but not an array index, and an index
+    # has no leading zero, so neither pointer reads an element.
+    assert result.abstained
+    assert result.reason == "missing required slot 'body'"
+
+
+@pytest.mark.asyncio
+async def test_string_list_slot_only_offers_arrays_of_strings() -> None:
+    macro_cid = "urn:test:macros"
+
+    @macro()
+    def TagList(tags: DynamicStringList) -> Text:
+        """Shows tags."""
+        return Text(text="tags")
+
+    tkey = f"{macro_cid}:TagList"
+    backend = _ScriptedBackend({f"bind:{tkey}:tags": ("/tags", 0.9)})
+    binder = ToolPointerBinder(
+        backend,
+        transport_catalogs=[_basic()],
+        macros=[TagList],
+        macro_catalog_id=macro_cid,
+    )
+    result = await binder.fill_macro(
+        "Show tags",
+        {"tags": ["a", "b"], "users": [{"name": "Ada"}], "counts": [1, 2]},
+        macro_name="TagList",
+    )
+    assert result.bindings == {"tags": {"@path": "/tags"}}
+    assert backend.batches[0].questions[0].options == ("/tags",)
+
+    no_strings = await binder.fill_macro(
+        "Show tags",
+        {"users": [{"name": "Ada"}], "counts": [1, 2]},
+        macro_name="TagList",
+    )
+    assert no_strings.abstained
+    assert "no compatible payload pointers" in no_strings.reason
+
+
+@pytest.mark.asyncio
+async def test_state_formatter_context_conversation_and_array_wrapper_key() -> None:
+    seen: list[BindingState] = []
+
+    def formatter(state: BindingState) -> str:
+        seen.append(state)
+        return f"Intention: {state.intent} ({state.context['locale']})"
+
+    rows = _express(
+        ExpressSurfaceSpec(
+            id="rows",
+            description="Lists rows.",
+            dsl="root = Text($/rows/0/name)",
+            required_paths=("/rows",),
+        )
+    )
+    backend = _ScriptedBackend({"select:target": ("template:rows", 0.9)})
+    binder = ToolPointerBinder(
+        backend,
+        transport_catalogs=[_basic()],
+        surface_templates=[rows],
+        state_formatter=formatter,
+        array_wrapper_key="rows",
+    )
+    history = (ConversationTurn(role="user", content="Liste des produits"),)
+    result = await binder.bind_tool_output(
+        "Montrer",
+        "list_items",
+        [{"name": "Alpha"}],
+        context={"locale": "fr"},
+        conversation=history,
+    )
+    assert not result.abstained
+    assert _data_model(result.messages) == {"rows": [{"name": "Alpha"}]}
+    assert seen[0].source_name == "list_items"
+    assert [p.path for p in seen[0].pointers] == ["/rows"]
+    batch = backend.batches[0]
+    assert batch.state == "Intention: Montrer (fr)"
+    assert batch.shared_context == {"locale": "fr"}
+    assert batch.conversation == history
+
+
+def test_ambiguous_bare_component_target_is_rejected() -> None:
+    first = _cst_catalog("urn:test:first", {"SummaryCard": _SUMMARY_CARD})
+    second = _cst_catalog("urn:test:second", {"SummaryCard": _SUMMARY_CARD})
+    catalogs = [_basic(), first, second]
+    with pytest.raises(A2uiCatalogError, match="ambiguous.*urn:test:first"):
+        ToolPointerBinder(
+            MockDecisionModel(),
+            transport_catalogs=catalogs,
+            component_targets=["SummaryCard"],
+        )
+    qualified = ToolPointerBinder(
+        MockDecisionModel(),
+        transport_catalogs=catalogs,
+        component_targets=[("urn:test:second", "SummaryCard")],
+    )
+    assert qualified.target_keys() == ("urn:test:second:SummaryCard",)
+
+
+@pytest.mark.asyncio
+async def test_fill_macro_rejects_bare_name_shared_by_several_targets() -> None:
+    @macro()
+    def SummaryCard(title: DynamicString) -> Card:
+        """Shows a one-line summary."""
+        return Card(child=Text(text=title))
+
+    first = _cst_catalog("urn:test:first", {"SummaryCard": _SUMMARY_CARD})
+    second = _cst_catalog("urn:test:second", {"SummaryCard": _SUMMARY_CARD})
+    binder = ToolPointerBinder(
+        _ScriptedBackend({"bind:urn:test:second:SummaryCard:title": ("/title", 0.9)}),
+        transport_catalogs=[_basic(), first, second],
+        macros=[SummaryCard],
+    )
+    assert binder.target_keys() == (
+        "urn:test:first:SummaryCard",
+        "urn:test:second:SummaryCard",
+    )
+    with pytest.raises(A2uiCatalogError, match="ambiguous"):
+        await binder.fill_macro("Show", {"title": "Hi"}, macro_name="SummaryCard")
+    result = await binder.fill_macro(
+        "Show", {"title": "Hi"}, macro_name="urn:test:second:SummaryCard"
+    )
+    assert result.target_id == "urn:test:second:SummaryCard"
+
+
+def test_template_catalogs_opt_in_to_component_discovery() -> None:
+    design_system = _cst_catalog(
+        "urn:test:design",
+        {"Badge": _SUMMARY_CARD, "Avatar": _SUMMARY_CARD},
+    )
+    catalogs = [_basic(), design_system]
+    # A catalog of primitives is not a set of whole-surface targets by default.
+    assert (
+        ToolPointerBinder(
+            MockDecisionModel(), transport_catalogs=catalogs
+        ).target_keys()
+        == ()
+    )
+    opted_in = ToolPointerBinder(
+        MockDecisionModel(),
+        transport_catalogs=catalogs,
+        template_catalogs=["urn:test:design"],
+    )
+    assert opted_in.target_keys() == ("urn:test:design:Badge", "urn:test:design:Avatar")
+
+    with pytest.raises(A2uiCatalogError, match="not in transport_catalogs"):
+        ToolPointerBinder(
+            MockDecisionModel(),
+            transport_catalogs=catalogs,
+            template_catalogs=["urn:test:missing"],
+        )
+    with pytest.raises(ValueError, match="not both"):
+        ToolPointerBinder(
+            MockDecisionModel(),
+            transport_catalogs=catalogs,
+            component_targets=[("urn:test:design", "Badge")],
+            template_catalogs=["urn:test:design"],
+        )
+
+
+def _answer(question_id: str, probabilities: dict[str, float]) -> DecisionAnswer:
+    return DecisionAnswer(
+        question_id=question_id, distribution=DecisionDistribution(probabilities)
+    )
+
+
+@pytest.mark.asyncio
+async def test_model_cannot_pick_a_target_that_was_not_offered() -> None:
+    needs_city = _express(
+        ExpressSurfaceSpec(
+            id="weather",
+            description="Weather",
+            dsl="root = Text($/city)",
+            required_paths=("/city",),
+        )
+    )
+    macro_cid = "urn:test:macros"
+    tkey = f"{macro_cid}:ProductCard"
+    # The payload has no "/city", so the template is registered but not offered.
+    backend = _ScriptedBackend(
+        {"select:target": _answer("select:target", {"template:weather": 0.99})}
+    )
+    binder = ToolPointerBinder(
+        backend,
+        transport_catalogs=[_basic()],
+        macros=[ProductCard],
+        macro_catalog_id=macro_cid,
+        surface_templates=[needs_city],
+    )
+    result = await binder.bind_tool_output(
+        "Show", "get_product", {"title": "A", "sku": "S", "inventory": 1}
+    )
+    assert result.abstained
+    assert result.reason == "unknown target choice 'template:weather'"
+    select_question = backend.batches[0].questions[0]
+    assert select_question.id == "select:target"
+    assert select_question.options == (tkey,)
+
+
+@pytest.mark.asyncio
+async def test_rejects_answers_that_do_not_fit_their_question() -> None:
+    macro_cid = "urn:test:macros"
+    tkey = f"{macro_cid}:ProductCard"
+    payload = {"title": "A", "sku": "S", "inventory": 1, "api_key": "k"}
+    good = {
+        f"bind:{tkey}:title": ("/title", 0.95),
+        f"bind:{tkey}:sku": ("/sku", 0.95),
+        f"bind:{tkey}:stock_count": ("/inventory", 0.95),
+        f"bind:{tkey}:variant": ("compact", 0.9),
+    }
+
+    def binder_for(overrides: dict[str, Any], **kwargs: Any) -> ToolPointerBinder:
+        return ToolPointerBinder(
+            _ScriptedBackend({**good, **overrides}),
+            transport_catalogs=[_basic()],
+            macros=[ProductCard],
+            macro_catalog_id=macro_cid,
+            **kwargs,
+        )
+
+    # A pointer that was hidden from the model cannot be bound.
+    hidden = binder_for(
+        {f"bind:{tkey}:title": _answer(f"bind:{tkey}:title", {"/api_key": 0.9})}
+    )
+    with pytest.raises(DecisionModelError, match="not one of the offered options"):
+        await hidden.fill_macro("Show", payload, macro_name="ProductCard")
+
+    # Nor can an enum value the slot does not have.
+    bad_enum = binder_for(
+        {f"bind:{tkey}:variant": _answer(f"bind:{tkey}:variant", {"huge": 0.9})}
+    )
+    with pytest.raises(DecisionModelError, match="not one of the offered options"):
+        await bad_enum.fill_macro("Show", payload, macro_name="ProductCard")
+
+    # A boolean answer with no probability mass is not read as "no".
+    empty_boolean = binder_for(
+        {f"bind:{tkey}:in_stock": _answer(f"bind:{tkey}:in_stock", {})}
+    )
+    with pytest.raises(DecisionModelError, match="no 'yes' or 'no' probability"):
+        await empty_boolean.fill_macro("Show", payload, macro_name="ProductCard")
+
+    only_no = binder_for(
+        {f"bind:{tkey}:in_stock": _answer(f"bind:{tkey}:in_stock", {"no": 0.7})}
+    )
+    result = await only_no.fill_macro("Show", payload, macro_name="ProductCard")
+    assert result.bindings["in_stock"] is False
+
+    for threshold, expected in ((0.5, True), (0.8, False)):
+        thresholded = binder_for(
+            {f"bind:{tkey}:in_stock": 0.6}, boolean_threshold=threshold
+        )
+        result = await thresholded.fill_macro("Show", payload, macro_name="ProductCard")
+        assert result.bindings["in_stock"] is expected
+
+
+@pytest.mark.asyncio
+async def test_slot_questions_are_split_to_fit_max_pairs() -> None:
+    wide = _cst_catalog(
+        "urn:test:wide",
+        {
+            "Wide": {
+                "type": "object",
+                "description": "Three text fields.",
+                "properties": {
+                    name: {"$ref": "common_types.json#/$defs/DynamicString"}
+                    for name in ("a", "b", "c")
+                },
+                "required": ["a", "b", "c"],
+            }
+        },
+    )
+    key = "urn:test:wide:Wide"
+    backend = _ScriptedBackend({
+        "select:target": (key, 0.9),
+        f"bind:{key}:a": ("/f0", 0.9),
+        f"bind:{key}:b": ("/f1", 0.9),
+        f"bind:{key}:c": ("/f2", 0.9),
+    })
+    # Each slot question has 4 candidate pointers, so two fit in 8 pairs.
+    binder = ToolPointerBinder(
+        backend,
+        transport_catalogs=[_basic(), wide],
+        template_catalogs=["urn:test:wide"],
+        max_pairs=8,
+    )
+    result = await binder.bind_tool_output(
+        "Show", "fetch", {f"f{i}": f"v{i}" for i in range(4)}
+    )
+    assert not result.abstained
+    assert result.decision_calls == 3
+    assert [batch.pair_count() for batch in backend.batches] == [2, 8, 4]
