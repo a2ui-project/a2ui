@@ -516,7 +516,7 @@ function applyLocalObjectConstraints(
 ): z.ZodTypeAny {
   const hasLocalObjectKeywords =
     OBJECT_APPLICATOR_KEYWORDS.some(
-      k => k !== 'unevaluatedProperties' && propSchema[k] !== undefined,
+      k => k !== 'unevaluatedProperties' && k !== 'dependentSchemas' && propSchema[k] !== undefined,
     ) || propSchema.type === 'object';
   if (!hasLocalObjectKeywords) {
     return baseZod;
@@ -532,6 +532,7 @@ function applyLocalObjectConstraints(
             else: undefined,
             not: undefined,
             unevaluatedProperties: undefined,
+            dependentSchemas: undefined,
           },
           rootDoc,
           visitedPointers,
@@ -541,11 +542,7 @@ function applyLocalObjectConstraints(
     const res = localValidator.safeParse(val);
     if (!res.success) {
       for (const issue of res.error.issues) {
-        ctx.addIssue({
-          code: issue.code,
-          message: issue.message,
-          path: issue.path,
-        } as z.IssueData);
+        ctx.addIssue({...issue} as z.IssueData);
       }
     }
   });
