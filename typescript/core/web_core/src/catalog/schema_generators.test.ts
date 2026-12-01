@@ -209,7 +209,7 @@ if (a == i) {}`;
     const code = compileDefToZod(def, 'TestUpdate');
     assert.ok(
       code.includes(
-        `"value": z.any().refine(value => value !== undefined, 'Required').describe("Any value.")`,
+        `"value": z.any().refine((value): value is NonNullable<unknown> | null => value !== undefined, 'Required').describe("Any value.")`,
       ),
       code,
     );

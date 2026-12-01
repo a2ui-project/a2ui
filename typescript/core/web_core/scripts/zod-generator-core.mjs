@@ -348,7 +348,7 @@ export function compileDefToZod(rawDef, name, options = {}) {
     // A required property that accepts any value rejects a missing key.
     parserOverride: schema =>
       requiredAnyValue.has(schema)
-        ? "z.any().refine(value => value !== undefined, 'Required')" +
+        ? "z.any().refine((value): value is NonNullable<unknown> | null => value !== undefined, 'Required')" +
           (schema.description ? `.describe(${JSON.stringify(schema.description)})` : '')
         : undefined,
   };

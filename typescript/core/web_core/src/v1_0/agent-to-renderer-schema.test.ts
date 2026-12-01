@@ -20,6 +20,7 @@ import * as assert from 'node:assert';
 import {
   AgentToRendererMessageSchema,
   UpdateDataModelMessageSchema,
+  type UpdateDataModelMessage,
 } from './schema/agent-to-renderer.js';
 
 /** Wraps an `updateDataModel` body in a v1.0 agent-to-renderer envelope. */
@@ -51,5 +52,15 @@ describe('UpdateDataModelMessageSchema', () => {
       );
       assert.strictEqual(AgentToRendererMessageSchema.safeParse(message).success, false);
     }
+  });
+
+  it('types value as required', () => {
+    // @ts-expect-error `value` is required.
+    const missing: UpdateDataModelMessage = {version: '1.0', updateDataModel: {surfaceId: 's1'}};
+    const removal: UpdateDataModelMessage = {
+      version: '1.0',
+      updateDataModel: {surfaceId: 's1', value: null},
+    };
+    assert.ok(missing && removal);
   });
 });
