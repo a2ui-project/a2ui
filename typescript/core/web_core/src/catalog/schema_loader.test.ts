@@ -2907,5 +2907,43 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(rootClosedWithAllOf.safeParse({a: 'ok'}).success, true);
       assert.strictEqual(rootClosedWithAllOf.safeParse({a: 'ok', b: 'sibling'}).success, false);
     });
+
+    it('routes allOf property schemas with nested constraint nodes or overlapping keys to intersection fallback', () => {
+      const definitionsDoc = {
+        $defs: {
+          MixedAllOfNode: {
+            allOf: [{type: 'object', properties: {a: {type: 'string'}}}, {required: ['a']}],
+          },
+        },
+      };
+
+      const schema = convertFunctionArgsJsonSchemaToZod(
+        {
+          type: 'object',
+          properties: {
+            nestedConstraint: {
+              allOf: [
+                {$ref: '#/$defs/MixedAllOfNode'},
+                {type: 'object', properties: {b: {type: 'number'}}},
+              ],
+            },
+            overlappingProp: {
+              allOf: [
+                {type: 'object', properties: {code: {type: 'string', minLength: 2}}},
+                {type: 'object', properties: {code: {type: 'string', maxLength: 4}}},
+              ],
+            },
+          },
+        },
+        definitionsDoc,
+      );
+
+      assert.strictEqual(schema.safeParse({nestedConstraint: {b: 1}}).success, false);
+      assert.strictEqual(schema.safeParse({nestedConstraint: {a: 'ok', b: 1}}).success, true);
+
+      assert.strictEqual(schema.safeParse({overlappingProp: {code: 'x'}}).success, false);
+      assert.strictEqual(schema.safeParse({overlappingProp: {code: 'abc'}}).success, true);
+      assert.strictEqual(schema.safeParse({overlappingProp: {code: 'abcde'}}).success, false);
+    });
   });
 });

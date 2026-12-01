@@ -789,58 +789,108 @@ function convertUnionToZod(
  * hoisting `additionalProperties: false` across sibling branches.
  */
 function canFastPathMergeAllOf(
-  propSchema: Record<string, unknown>,
-  branches: ReadonlyArray<Record<string, unknown>>,
-  rootDoc: Record<string, unknown>,
-  visitedPointers: Set<string>,
+  schema: Record<string, unknown>,
+  allOfBranches: ReadonlyArray<Record<string, unknown>>,
+  docRoot: Record<string, unknown>,
+  activePointers: Set<string>,
 ): boolean {
-  if (
-    isPlainObject(propSchema.properties) ||
-    isPlainObject(propSchema.patternProperties) ||
-    propSchema.additionalProperties === false ||
-    isPlainObject(propSchema.additionalProperties)
-  ) {
+  const hasRootObjectRules =
+    isPlainObject(schema.properties) ||
+    isPlainObject(schema.patternProperties) ||
+    schema.additionalProperties === false ||
+    isPlainObject(schema.additionalProperties);
+  if (hasRootObjectRules) {
     return false;
   }
 
-  const hasDisqualifyingBranchKeyword = (
-    node: Record<string, unknown>,
-    visited: Set<string>,
+  const declaredPropertyKeys = new Set<string>();
+
+  const recordDeclaredKey = (propKey: string): boolean => {
+    if (declaredPropertyKeys.has(propKey)) {
+      return false;
+    }
+    declaredPropertyKeys.add(propKey);
+    return true;
+  };
+
+  const isBranchPureObject = (
+    fragment: Record<string, unknown>,
+    seenRefs: Set<string>,
   ): boolean => {
-    if (
-      node.not !== undefined ||
-      Array.isArray(node.oneOf) ||
-      Array.isArray(node.anyOf) ||
-      node.additionalProperties === false ||
-      isPlainObject(node.additionalProperties) ||
-      isPlainObject(node.dependentSchemas)
-    ) {
-      return true;
+    const hasUnsupportedKeyword =
+      fragment.not !== undefined ||
+      Array.isArray(fragment.oneOf) ||
+      Array.isArray(fragment.anyOf) ||
+      fragment.additionalProperties === false ||
+      isPlainObject(fragment.additionalProperties) ||
+      isPlainObject(fragment.dependentSchemas);
+    if (hasUnsupportedKeyword) {
+      return false;
     }
-    if (typeof node.$ref === 'string') {
-      const refStr = node.$ref;
-      if (refStr.startsWith('#/')) {
-        if (visited.has(refStr)) return true;
-        const target = resolveJsonPointer(rootDoc, refStr);
-        if (!isPlainObject(target)) return true;
-        const nextVisited = new Set(visited);
-        nextVisited.add(refStr);
-        if (hasDisqualifyingBranchKeyword(target, nextVisited)) return true;
-      } else if (!resolveProtocolRef(refStr)) {
-        return true;
+
+    const hasInlineProps = isPlainObject(fragment.properties);
+    const hasRef = typeof fragment.$ref === 'string';
+    const hasNestedAllOf = Array.isArray(fragment.allOf);
+
+    if (hasInlineProps) {
+      for (const propKey of Object.keys(fragment.properties as Record<string, unknown>)) {
+        if (!recordDeclaredKey(propKey)) {
+          return false;
+        }
       }
+    } else if (
+      fragment.required !== undefined ||
+      fragment.minProperties !== undefined ||
+      fragment.maxProperties !== undefined ||
+      fragment.dependentRequired !== undefined ||
+      isPlainObject(fragment.patternProperties) ||
+      isPlainObject(fragment.if) ||
+      fragment.unevaluatedProperties !== undefined ||
+      (!hasRef && !hasNestedAllOf)
+    ) {
+      return false;
     }
-    if (Array.isArray(node.allOf)) {
-      for (const sub of node.allOf) {
-        if (!isPlainObject(sub) || hasDisqualifyingBranchKeyword(sub, visited)) {
-          return true;
+
+    if (hasRef) {
+      const pointer = fragment.$ref as string;
+      if (pointer.startsWith('#/')) {
+        if (seenRefs.has(pointer)) {
+          return false;
+        }
+        const resolved = resolveJsonPointer(docRoot, pointer);
+        if (!isPlainObject(resolved)) {
+          return false;
+        }
+        const nextRefs = new Set(seenRefs);
+        nextRefs.add(pointer);
+        if (!isBranchPureObject(resolved, nextRefs)) {
+          return false;
+        }
+      } else {
+        const protocolSchema = resolveProtocolRef(pointer);
+        if (!protocolSchema) {
+          return false;
+        }
+        for (const protocolKey of getDeclaredSchemaKeys(protocolSchema)) {
+          if (!recordDeclaredKey(protocolKey)) {
+            return false;
+          }
         }
       }
     }
-    return false;
+
+    if (hasNestedAllOf) {
+      for (const child of fragment.allOf as unknown[]) {
+        if (!isPlainObject(child) || !isBranchPureObject(child, seenRefs)) {
+          return false;
+        }
+      }
+    }
+
+    return true;
   };
 
-  return branches.every(b => !hasDisqualifyingBranchKeyword(b, new Set(visitedPointers)));
+  return allOfBranches.every(branch => isBranchPureObject(branch, new Set(activePointers)));
 }
 
 /**
