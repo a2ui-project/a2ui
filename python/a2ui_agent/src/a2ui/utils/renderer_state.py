@@ -1690,26 +1690,26 @@ def _record_message_surface_catalog(
     dumped: Mapping[str, Any],
     default_cid: str | None,
     known: dict[str, str | None],
+    seen_lifecycle: set[str],
 ) -> None:
-    """Records a message's `surfaceId -> catalogId` mapping into `known`."""
+    """Infers pre-batch `default_cid` only for surfaces updated before create/delete."""
     create_op = dumped.get("createSurface")
     if isinstance(create_op, Mapping):
         sid = create_op.get("surfaceId")
         if isinstance(sid, str):
-            cid = create_op.get("catalogId")
-            known[sid] = str(cid) if isinstance(cid, str) else None
+            seen_lifecycle.add(sid)
         return
     delete_op = dumped.get("deleteSurface")
     if isinstance(delete_op, Mapping):
         sid = delete_op.get("surfaceId")
         if isinstance(sid, str):
-            known.pop(sid, None)
+            seen_lifecycle.add(sid)
         return
     update_op = dumped.get("updateComponents")
     if not isinstance(update_op, Mapping) or default_cid is None:
         return
     sid = update_op.get("surfaceId")
-    if isinstance(sid, str) and sid not in known:
+    if isinstance(sid, str) and sid not in known and sid not in seen_lifecycle:
         known[sid] = default_cid
 
 
@@ -1720,7 +1720,7 @@ def seed_surface_catalogs(
     renderer_state: RendererState | None = None,
     surface_catalogs: Mapping[str, str | None] | None = None,
 ) -> dict[str, str | None]:
-    """Builds a per-call `surfaceId -> catalogId` map from state, hints, and messages."""
+    """Builds a pre-batch `surfaceId -> catalogId` map from state, hints, and bare updates."""
     known: dict[str, str | None] = {}
     if renderer_state is not None:
         for sid in renderer_state.surface_ids:
@@ -1733,6 +1733,7 @@ def seed_surface_catalogs(
     if surface_catalogs:
         known.update(surface_catalogs)
     default_cid = catalogs[0].catalog_id if len(catalogs) == 1 else None
+    seen_lifecycle: set[str] = set()
     for msg in messages:
         if isinstance(msg, BaseModel):
             dumped: Mapping[str, Any] = msg.model_dump(by_alias=True, exclude_none=True)
@@ -1740,7 +1741,7 @@ def seed_surface_catalogs(
             dumped = msg
         else:
             continue
-        _record_message_surface_catalog(dumped, default_cid, known)
+        _record_message_surface_catalog(dumped, default_cid, known, seen_lifecycle)
     return known
 
 
