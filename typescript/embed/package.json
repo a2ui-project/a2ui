@@ -35,6 +35,10 @@
       "types": "./dist/mcp/index.d.ts",
       "default": "./dist/mcp/index.js"
     },
+    "./mcp/express": {
+      "types": "./dist/mcp/express/index.d.ts",
+      "default": "./dist/mcp/express/index.js"
+    },
     "./mcp/server": {
       "types": "./dist/mcp/server/index.d.ts",
       "default": "./dist/mcp/server/index.js"
@@ -76,6 +80,7 @@
     "build": {
       "command": "tsc -b --pretty && node scripts/make-bin-executable.mjs",
       "dependencies": [
+        "../agents/a2ui_agent:build",
         "../core/web_core:build",
         "../renderers/lit:build",
         "../renderers/markdown-it:build",
@@ -155,6 +160,7 @@
     "lint": {
       "command": "eslint .",
       "dependencies": [
+        "../agents/a2ui_agent:build",
         "../core/web_core:build",
         "../renderers/lit:build",
         "../renderers/markdown-it:build",
@@ -187,12 +193,16 @@
     "zod": "^3.25.76"
   },
   "peerDependencies": {
+    "@a2ui/agent": "workspace:*",
     "@a2ui/lit": "workspace:*",
     "@a2ui/web_core": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "lit": "^3.3.3"
   },
   "peerDependenciesMeta": {
+    "@a2ui/agent": {
+      "optional": true
+    },
     "@a2ui/lit": {
       "optional": true
     },
@@ -201,6 +211,7 @@
     }
   },
   "devDependencies": {
+    "@a2ui/agent": "workspace:*",
     "@a2ui/lit": "workspace:*",
     "@a2ui/web_core": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.29.0",

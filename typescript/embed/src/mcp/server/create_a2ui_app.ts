@@ -47,6 +47,7 @@ import {
   type CatalogSchemaFile,
 } from '../../contract/index.js';
 import {A2uiValidator, type A2uiValidationResult} from './a2ui_validator.js';
+import {registerAppInternals} from './app_internals.js';
 import {describeActionRoutes} from './describe_actions.js';
 import {
   DEFAULT_MAX_VALUE_LENGTH,
@@ -230,7 +231,8 @@ type ActionRoute =
  */
 export function createA2uiApp(server: McpServer, options: A2uiAppOptions): A2uiApp {
   const resourceUri = options.resourceUri ?? DEFAULT_RESOURCE_URI;
-  const validator = new A2uiValidator(loadCatalogSchemaFile(options.catalogSchema));
+  const catalogSchemaFile = loadCatalogSchemaFile(options.catalogSchema);
+  const validator = new A2uiValidator(catalogSchemaFile);
   const routes = new Map<string, ActionRoute>();
   let actionToolRegistered = false;
 
@@ -331,7 +333,7 @@ export function createA2uiApp(server: McpServer, options: A2uiAppOptions): A2uiA
     );
   }
 
-  return {
+  const app: A2uiApp = {
     resourceUri,
 
     tool<Args extends ZodRawShapeCompat>(
@@ -416,6 +418,8 @@ export function createA2uiApp(server: McpServer, options: A2uiAppOptions): A2uiA
       return validator.validate(messages);
     },
   };
+  registerAppInternals(app, {server, catalogSchema: catalogSchemaFile});
+  return app;
 }
 
 async function readHtml(html: A2uiAppOptions['html']): Promise<string> {

@@ -269,6 +269,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@a2ui/embed@workspace:typescript/embed"
   dependencies:
+    "@a2ui/agent": "workspace:*"
     "@a2ui/lit": "workspace:*"
     "@a2ui/markdown-it": "workspace:*"
     "@a2ui/web_core": "workspace:*"
@@ -294,11 +295,14 @@ __metadata:
     wireit: "npm:^0.15.0-pre.2"
     zod: "npm:^3.25.76"
   peerDependencies:
+    "@a2ui/agent": "workspace:*"
     "@a2ui/lit": "workspace:*"
     "@a2ui/web_core": "workspace:*"
     "@modelcontextprotocol/sdk": ^1.29.0
     lit: ^3.3.3
   peerDependenciesMeta:
+    "@a2ui/agent":
+      optional: true
     "@a2ui/lit":
       optional: true
     lit:
