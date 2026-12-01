@@ -17,6 +17,8 @@
 from __future__ import annotations
 
 import asyncio
+import copy
+import pickle
 import warnings
 
 import pytest
@@ -124,7 +126,9 @@ async def test_ask_with_mapping_context_none_and_question_named_model() -> None:
 
 
 @pytest.mark.asyncio
-async def test_ask_emits_single_experimental_warning_and_enforces_timeout() -> None:
+async def test_ask_emits_single_experimental_warning_and_enforces_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     async def slow_model(batch: DecisionBatch) -> list[DecisionAnswer]:
         await asyncio.sleep(0.2)
         return []
@@ -137,6 +141,7 @@ async def test_ask_emits_single_experimental_warning_and_enforces_timeout() -> N
             )
         ]
 
+    monkeypatch.delenv("A2UI_SUPPRESS_EXPERIMENTAL_FEATURE_WARNINGS", raising=False)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         spec = yes_no("Proceed?")
@@ -248,3 +253,76 @@ def test_decision_answer_pick_thresholds_none_margins_and_validation() -> None:
     # QuestionSpec validates same invariants as DecisionQuestion.
     with pytest.raises(A2uiValidationError, match="at least two levels"):
         QuestionSpec(kind=QuestionKind.SCORE, prompt="Rate", options=("only",))
+
+
+@pytest.mark.asyncio
+async def test_ask_round2_hardening_copy_pickle_register_and_pick_nan_abstain() -> None:
+    # QuestionSpec and DecisionQuestion reject bare strings, empty strings, and non-strings.
+    with pytest.raises(A2uiValidationError, match="sequence of strings"):
+        QuestionSpec(kind=QuestionKind.CHOICE, prompt="Pick", options="abc")  # type: ignore[arg-type]
+    with pytest.raises(A2uiValidationError, match="non-empty string"):
+        choice("Pick", ["", "a"])
+    with pytest.raises(A2uiValidationError, match="non-empty string"):
+        choice("Pick", [1, 2])  # type: ignore[list-item]
+
+    # ask() allows 'register', rejects QuestionSpec as instructions, and supports state + shared_context.
+    seen: list[DecisionBatch] = []
+    mock = MockDecisionModel(scripted_answers={"register": 0.8})
+
+    async def recording(batch: DecisionBatch) -> list[DecisionAnswer]:
+        seen.append(batch)
+        return list(await mock(batch))
+
+    ans_map = await ask(
+        recording,
+        "state text",
+        shared_context={"tenant": "acme"},
+        register=yes_no("Register user?"),
+    )
+    assert ans_map.register.yes == pytest.approx(0.8)
+    assert seen[0].state == "state text"
+    assert seen[0].shared_context == {"tenant": "acme"}
+
+    # copy / deepcopy / pickle do not recurse infinitely.
+    assert copy.copy(ans_map).register.yes == pytest.approx(0.8)
+    assert copy.deepcopy(ans_map).register.yes == pytest.approx(0.8)
+    assert pickle.loads(pickle.dumps(ans_map)).register.yes == pytest.approx(0.8)
+
+    with pytest.raises(A2uiValidationError, match="instructions"):
+        await ask(
+            recording,
+            "hi",
+            instructions=yes_no("Clear?"),  # type: ignore[arg-type]
+            ok=yes_no("Ok?"),
+        )
+    with pytest.raises(A2uiValidationError, match="not both"):
+        await ask(recording, {"a": 1}, shared_context={"b": 2}, ok=yes_no("Ok?"))
+
+    # DecisionAnswer.pick() fails closed on NaN/all-zero and supports abstain_label=None.
+    assert (
+        DecisionAnswer("q", DecisionDistribution({"a": float("nan"), "b": 0.4})).pick(
+            min_probability=0.5
+        )
+        is None
+    )
+    assert (
+        DecisionAnswer("q", DecisionDistribution({"a": 0.6, "b": float("nan")})).pick(
+            min_margin=0.5
+        )
+        is None
+    )
+    assert (
+        DecisionAnswer(
+            "q",
+            DecisionDistribution({"a": 0.9, "b": 0.1}, top_logit_margin=float("nan")),
+        ).pick(min_logit_margin=2.0)
+        is None
+    )
+    assert (
+        DecisionAnswer("q", DecisionDistribution({"a": 0.0, "b": 0.0})).pick() is None
+    )
+    literal_none = DecisionAnswer(
+        "q", DecisionDistribution({"none": 0.95, "mild": 0.04, "severe": 0.01})
+    )
+    assert literal_none.pick() is None
+    assert literal_none.pick(abstain_label=None) == "none"
