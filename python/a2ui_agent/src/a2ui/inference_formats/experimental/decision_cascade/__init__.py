@@ -16,19 +16,20 @@
 
 from __future__ import annotations
 
-from a2ui.inference_formats.experimental.decision import ExpressSurfaceSpec
-
 from .router import (
+    CascadeBatchFormatter,
     CascadeConfig,
     CascadeTier,
     DecisionCascadeRouter,
     RouteDecision,
+    SurfaceTemplateSpec,
 )
 
 __all__ = [
+    "CascadeBatchFormatter",
     "CascadeConfig",
     "CascadeTier",
     "DecisionCascadeRouter",
-    "ExpressSurfaceSpec",
     "RouteDecision",
+    "SurfaceTemplateSpec",
 ]

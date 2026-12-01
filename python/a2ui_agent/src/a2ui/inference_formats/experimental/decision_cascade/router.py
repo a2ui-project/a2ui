@@ -21,30 +21,48 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 import math
+from typing import Any, Generic, Protocol, TypeAlias, TypeVar, overload
+import warnings
 
 from a2ui.catalog_transformers import ComponentPruningTransformer
 from a2ui.core import CatalogApi
+from a2ui.inference_formats._shared.catalogs import check_mixed_catalogs
 from a2ui.inference_formats.experimental.decision import (
     CatalogDecisionGraph,
     ComponentNodeSpec,
+    ConversationTurn,
     DecisionAnswer,
     DecisionBatch,
     DecisionModel,
     DecisionModelError,
     DecisionQuestion,
-    ExpressSurfaceSpec,
+    InputPart,
     QuestionKind,
+    SlotKind,
     invoke_decision_model,
 )
 from a2ui.utils._experimental import experimental
 
-_DEFAULT_LAYOUT_FLOOR: tuple[str, ...] = (
-    "Column",
-    "Row",
-    "Card",
-    "Text",
-    "Button",
-)
+_NodeKey: TypeAlias = tuple[int, str]
+
+
+class SurfaceTemplateSpec(Protocol):
+    """Minimal structural protocol for templates registered with `DecisionCascadeRouter`."""
+
+    @property
+    def id(self) -> str:
+        """Stable unique identifier used as the decision candidate label."""
+
+    @property
+    def description(self) -> str:
+        """Short natural-language description shown to the decision model."""
+
+    @property
+    def catalog_id(self) -> str | None:
+        """Optional target catalog identifier required to render this template."""
+
+
+TemplateT = TypeVar("TemplateT", bound=SurfaceTemplateSpec)
 
 
 class CascadeTier(str, Enum):
@@ -52,8 +70,8 @@ class CascadeTier(str, Enum):
 
     TEXT_ONLY = "text_only"
     TEMPLATE = "template"
-    PRUNED_EXPRESS = "pruned_express"
-    FULL_EXPRESS = "full_express"
+    PRUNED_CATALOG = "pruned_catalog"
+    FULL_CATALOG = "full_catalog"
     SANDBOX_APP = "sandbox_app"
 
     def __str__(self) -> str:
@@ -64,6 +82,28 @@ class CascadeTier(str, Enum):
 
     def __hash__(self) -> int:
         return str.__hash__(self)
+
+
+class CascadeBatchFormatter(Protocol):
+    """Hook for customizing the `DecisionBatch` constructed by `DecisionCascadeRouter`."""
+
+    def __call__(
+        self,
+        *,
+        prompt: str,
+        catalogs: Sequence[CatalogApi],
+        graph: CatalogDecisionGraph | None,
+        templates: Sequence[SurfaceTemplateSpec],
+        config: CascadeConfig,
+        latency_budget_ms: float | None,
+        allow_sandbox_app: bool,
+        include_tier: bool,
+        include_prune: bool,
+        context: Mapping[str, Any] | None,
+        conversation: Sequence[ConversationTurn],
+        input_parts: Sequence[InputPart],
+    ) -> DecisionBatch:
+        """Builds the `DecisionBatch` evaluated for a single `route()` call."""
 
 
 def _validate_unit_interval(name: str, value: float) -> None:
@@ -81,13 +121,24 @@ class CascadeConfig:
         tight_budget_ms: Latency budget below which only `TEMPLATE` or
             `TEXT_ONLY` routes are allowed.
         template_min_confidence: Minimum `route:template` probability required
-            to select `TEMPLATE` under a tight latency budget.
+            to select `TEMPLATE` (applies to both tight-budget and normal-budget
+            routing).
         prune_threshold: Minimum `prune:<cid_idx>:<comp_name>` probability to
             keep a component before closure and floor inclusion.
         max_components: Maximum total components across catalogs eligible for
             per-component pruning questions.
-        layout_floor: Layout primitive names always preserved when present in a
-            catalog during pruning.
+        max_questions: Optional cap on total questions in the routing batch.
+            When adding `prune:*` questions would exceed this cap, pruning
+            questions are omitted and `PRUNED_CATALOG` falls back to
+            `FULL_CATALOG`.
+        layout_floor: Optional explicit sequence of component names always
+            preserved when present in a catalog during pruning. Defaults to
+            `None`, which derives a catalog-agnostic structural floor from
+            `ComponentNodeSpec` metadata (highest-scored Surface-eligible
+            `CHILD_LIST` container, `CHILD` wrapper, string-bearing leaf, and
+            action-capable component). Pass `()` to disable the floor.
+        batch_formatter: Optional callable overriding the default English
+            `DecisionBatch` state and question builder.
     """
 
     needs_ui_threshold: float = 0.50
@@ -95,7 +146,9 @@ class CascadeConfig:
     template_min_confidence: float = 0.70
     prune_threshold: float = 0.25
     max_components: int = 128
-    layout_floor: tuple[str, ...] = _DEFAULT_LAYOUT_FLOOR
+    max_questions: int | None = None
+    layout_floor: tuple[str, ...] | None = None
+    batch_formatter: CascadeBatchFormatter | None = None
 
     def __post_init__(self) -> None:
         _validate_unit_interval("needs_ui_threshold", self.needs_ui_threshold)
@@ -107,38 +160,47 @@ class CascadeConfig:
             )
         if self.max_components < 1:
             raise ValueError(f"max_components must be >= 1, got {self.max_components}.")
-        if isinstance(self.layout_floor, (str, bytes)):
-            raise TypeError(
-                "CascadeConfig.layout_floor must be a sequence of component names, not"
-                " a string."
+        if self.max_questions is not None and self.max_questions < 1:
+            raise ValueError(
+                f"max_questions must be >= 1 when set, got {self.max_questions}."
             )
-        object.__setattr__(self, "layout_floor", tuple(self.layout_floor))
+        if self.layout_floor is not None:
+            if isinstance(self.layout_floor, (str, bytes)):
+                raise TypeError(
+                    "CascadeConfig.layout_floor must be a sequence of component names,"
+                    " not a string."
+                )
+            object.__setattr__(self, "layout_floor", tuple(self.layout_floor))
+        if self.batch_formatter is not None and not callable(self.batch_formatter):
+            raise TypeError(
+                "CascadeConfig.batch_formatter must be callable when provided."
+            )
 
 
 @dataclass(frozen=True)
-class RouteDecision:
+class RouteDecision(Generic[TemplateT]):
     """Routing decision returned by `DecisionCascadeRouter.route`.
 
     Attributes:
         tier: Selected `CascadeTier`.
-        catalogs: Catalogs to pass downstream (pruned for `PRUNED_EXPRESS`,
-            original for `FULL_EXPRESS`/`TEMPLATE`/`SANDBOX_APP`, empty for
+        catalogs: Catalogs to pass downstream (pruned for `PRUNED_CATALOG`,
+            original for `FULL_CATALOG`/`TEMPLATE`/`SANDBOX_APP`, empty for
             `TEXT_ONLY`).
-        template_id: Selected `ExpressSurfaceSpec.id` when `tier` is
+        template_id: Selected template `id` when `tier` is
             `CascadeTier.TEMPLATE`.
-        template: Selected `ExpressSurfaceSpec` when `tier` is
+        template: Selected template object when `tier` is
             `CascadeTier.TEMPLATE`.
         needs_ui_probability: Calibrated probability of `gate:needs_ui`.
         tier_confidence: Confidence score associated with the selected route.
         template_confidence: Confidence score of `template` when selected.
         reason: Short machine-readable explanation of the routing decision.
-        answers: Raw `DecisionAnswer` tuple returned by the backend.
+        answers: Raw `DecisionAnswer` tuple returned by the decision model.
     """
 
     tier: CascadeTier
     catalogs: tuple[CatalogApi, ...] = ()
     template_id: str | None = None
-    template: ExpressSurfaceSpec | None = None
+    template: TemplateT | None = None
     needs_ui_probability: float = 0.0
     tier_confidence: float = 0.0
     template_confidence: float = 0.0
@@ -154,38 +216,47 @@ class RouteDecision:
 def _rank_candidates(
     candidates: Sequence[str], probabilities: Mapping[str, float]
 ) -> list[tuple[str, float]]:
-    """Ranks `candidates` by descending probability with deterministic tie-break."""
-    indexed = [
-        (idx, name, float(probabilities.get(name, 0.0)))
-        for idx, name in enumerate(candidates)
-    ]
-    indexed.sort(key=lambda item: (round(-item[2], 6), item[0]))
-    return [(name, prob) for _, name, prob in indexed]
+    """Ranks `candidates` by descending finite probability with deterministic tie-break."""
+    indexed: list[tuple[int, str, float, float]] = []
+    for idx, name in enumerate(candidates):
+        raw = float(probabilities.get(name, 0.0))
+        sort_score = round(-raw, 6) if math.isfinite(raw) else float("inf")
+        indexed.append((idx, name, raw, sort_score))
+    indexed.sort(key=lambda item: (item[3], item[0]))
+    return [(name, prob) for _, name, prob, _ in indexed]
 
 
-def _best_scored(
-    candidates: Iterable[str],
-    scores: Mapping[str, float],
-    decl_index: Mapping[str, int],
-) -> str | None:
-    """Returns the highest-scoring candidate, breaking ties by declaration index."""
+def _best_scored_key(
+    candidates: Iterable[_NodeKey],
+    scores: Mapping[_NodeKey, float],
+    decl_index: Mapping[_NodeKey, int],
+    *,
+    preferred_cid_idx: int | None = None,
+    preferred_kept: set[_NodeKey] | None = None,
+) -> _NodeKey | None:
+    """Returns the highest-scoring node key with deterministic tie-breaking."""
     items = list(candidates)
     if not items:
         return None
     return min(
         items,
-        key=lambda name: (round(-scores.get(name, 0.0), 6), decl_index[name]),
+        key=lambda key: (
+            0 if preferred_kept is not None and key in preferred_kept else 1,
+            round(-scores.get(key, 0.0), 6),
+            0 if preferred_cid_idx is not None and key[0] == preferred_cid_idx else 1,
+            decl_index[key],
+        ),
     )
 
 
 def _format_cascade_state(
     prompt: str,
     catalogs: Sequence[CatalogApi],
-    templates: Sequence[ExpressSurfaceSpec],
+    templates: Sequence[SurfaceTemplateSpec],
     latency_budget_ms: float | None,
     allow_sandbox_app: bool,
 ) -> str:
-    """Formats the explicit `DecisionBatch.state` string for cascade routing."""
+    """Formats the default English `DecisionBatch.state` string for cascade routing."""
     catalog_summary = ", ".join(
         f"{cat.catalog_id} ({len(cat.components)} components)" for cat in catalogs
     )
@@ -206,23 +277,31 @@ def _build_tier_options(
     """Builds ordered `route:tier` options and parallel descriptions."""
     entries: list[tuple[str, str]] = []
     if has_templates:
-        entries.append((
-            CascadeTier.TEMPLATE.value,
-            "Match a pre-registered Express surface template directly.",
-        ))
-    entries.append((
-        CascadeTier.PRUNED_EXPRESS.value,
-        "Generate an Express surface with a pruned component subset.",
-    ))
-    entries.append((
-        CascadeTier.FULL_EXPRESS.value,
-        "Generate an Express surface with the full component catalogs.",
-    ))
+        entries.append(
+            (
+                CascadeTier.TEMPLATE.value,
+                "Match a pre-registered UI surface template directly.",
+            )
+        )
+    entries.append(
+        (
+            CascadeTier.PRUNED_CATALOG.value,
+            "Generate a UI surface with a pruned component subset.",
+        )
+    )
+    entries.append(
+        (
+            CascadeTier.FULL_CATALOG.value,
+            "Generate a UI surface with the full component catalogs.",
+        )
+    )
     if allow_sandbox_app:
-        entries.append((
-            CascadeTier.SANDBOX_APP.value,
-            "Launch an interactive sandbox app beyond standard components.",
-        ))
+        entries.append(
+            (
+                CascadeTier.SANDBOX_APP.value,
+                "Launch an interactive sandbox app beyond standard components.",
+            )
+        )
     return tuple(k for k, _ in entries), tuple(d for _, d in entries)
 
 
@@ -251,15 +330,22 @@ def _build_prune_questions(
 
 
 def _build_cascade_batch(
+    *,
     prompt: str,
     catalogs: Sequence[CatalogApi],
-    graph: CatalogDecisionGraph,
-    templates: Sequence[ExpressSurfaceSpec],
+    graph: CatalogDecisionGraph | None,
+    templates: Sequence[SurfaceTemplateSpec],
     config: CascadeConfig,
     latency_budget_ms: float | None,
     allow_sandbox_app: bool,
+    include_tier: bool,
+    include_prune: bool,
+    context: Mapping[str, Any] | None,
+    conversation: Sequence[ConversationTurn],
+    input_parts: Sequence[InputPart],
 ) -> DecisionBatch:
-    """Constructs the single `DecisionBatch` evaluated by `route()`."""
+    """Constructs the default single `DecisionBatch` evaluated by `route()`."""
+    del config
     questions: list[DecisionQuestion] = [
         DecisionQuestion(
             id="gate:needs_ui",
@@ -273,40 +359,43 @@ def _build_cascade_batch(
             },
         )
     ]
-    tier_options, tier_texts = _build_tier_options(bool(templates), allow_sandbox_app)
-    questions.append(
-        DecisionQuestion(
-            id="route:tier",
-            kind=QuestionKind.CHOICE,
-            prompt="Which rendering tier best fits this request?",
-            options=tier_options,
-            option_texts=tier_texts,
-            allow_none=False,
+    if include_tier:
+        tier_options, tier_texts = _build_tier_options(
+            bool(templates), allow_sandbox_app
         )
-    )
+        questions.append(
+            DecisionQuestion(
+                id="route:tier",
+                kind=QuestionKind.CHOICE,
+                prompt="Which rendering tier best fits this request?",
+                options=tier_options,
+                option_texts=tier_texts,
+                allow_none=False,
+            )
+        )
     if templates:
         questions.append(
             DecisionQuestion(
                 id="route:template",
                 kind=QuestionKind.CHOICE,
-                prompt=(
-                    "Which registered Express surface template matches this request?"
-                ),
+                prompt="Which registered UI surface template matches this request?",
                 options=tuple(t.id for t in templates),
                 option_texts=tuple(t.description for t in templates),
                 allow_none=True,
             )
         )
-    total_components = sum(len(cat.components) for cat in catalogs)
-    tight_budget = (
-        latency_budget_ms is not None and latency_budget_ms < config.tight_budget_ms
-    )
-    if not tight_budget and total_components <= config.max_components:
+    if include_prune and graph is not None:
         questions.extend(_build_prune_questions(catalogs, graph))
     state = _format_cascade_state(
         prompt, catalogs, templates, latency_budget_ms, allow_sandbox_app
     )
-    return DecisionBatch(state=state, questions=tuple(questions))
+    return DecisionBatch(
+        shared_context=dict(context) if context is not None else {},
+        questions=tuple(questions),
+        state=state,
+        conversation=tuple(conversation),
+        input_parts=tuple(input_parts),
+    )
 
 
 def _index_answers(
@@ -353,100 +442,116 @@ def _edge_allowed(
 
 
 def _build_parent_to_children_edges(
-    comp_names: Sequence[str],
-    specs: Mapping[str, ComponentNodeSpec | None],
-) -> dict[str, list[str]]:
-    """Builds allowed parent-to-child adjacency lists across `comp_names`."""
-    comp_set = set(comp_names)
-    children_by_parent: dict[str, list[str]] = {name: [] for name in comp_names}
-    for child in comp_names:
-        child_spec = specs.get(child)
-        if child_spec is None:
+    all_keys: Sequence[_NodeKey],
+    specs: Mapping[_NodeKey, ComponentNodeSpec | None],
+    keys_by_name: Mapping[str, list[_NodeKey]],
+) -> dict[_NodeKey, list[_NodeKey]]:
+    """Builds allowed parent-to-child adjacency lists across all active catalogs."""
+    children_by_parent: dict[_NodeKey, list[_NodeKey]] = {key: [] for key in all_keys}
+    for child_key in all_keys:
+        child_spec = specs.get(child_key)
+        if child_spec is None or not child_spec.allowed_parents:
             continue
-        for parent in child_spec.allowed_parents:
-            if parent in comp_set and _edge_allowed(
-                specs.get(parent), parent, child_spec, child
-            ):
-                children_by_parent[parent].append(child)
+        child_name = child_key[1]
+        for parent_name in child_spec.allowed_parents:
+            for parent_key in keys_by_name.get(parent_name, ()):
+                if _edge_allowed(
+                    specs.get(parent_key), parent_name, child_spec, child_name
+                ):
+                    children_by_parent[parent_key].append(child_key)
     return children_by_parent
 
 
 def _compute_surface_distances(
-    comp_names: Sequence[str],
-    specs: Mapping[str, ComponentNodeSpec | None],
-) -> dict[str, int]:
+    all_keys: Sequence[_NodeKey],
+    specs: Mapping[_NodeKey, ComponentNodeSpec | None],
+    keys_by_name: Mapping[str, list[_NodeKey]],
+) -> dict[_NodeKey, int]:
     """Computes shortest parent-chain distances to a `"Surface"`-eligible root."""
-    children_by_parent = _build_parent_to_children_edges(comp_names, specs)
-    distances: dict[str, int] = {
-        name: 0 for name in comp_names if _is_surface_eligible(specs.get(name))
+    children_by_parent = _build_parent_to_children_edges(all_keys, specs, keys_by_name)
+    distances: dict[_NodeKey, int] = {
+        key: 0 for key in all_keys if _is_surface_eligible(specs.get(key))
     }
-    queue: deque[str] = deque(distances)
+    queue: deque[_NodeKey] = deque(distances)
     while queue:
-        parent = queue.popleft()
-        next_dist = distances[parent] + 1
-        for child in children_by_parent[parent]:
-            if child not in distances:
-                distances[child] = next_dist
-                queue.append(child)
+        parent_key = queue.popleft()
+        next_dist = distances[parent_key] + 1
+        for child_key in children_by_parent[parent_key]:
+            if child_key not in distances:
+                distances[child_key] = next_dist
+                queue.append(child_key)
     return distances
 
 
 def _kept_reaching_surface(
-    kept: set[str],
-    specs: Mapping[str, ComponentNodeSpec | None],
-) -> set[str]:
+    kept: set[_NodeKey],
+    specs: Mapping[_NodeKey, ComponentNodeSpec | None],
+) -> set[_NodeKey]:
     """Returns the subset of `kept` connected to a `"Surface"`-eligible root."""
-    reaching = {name for name in kept if _is_surface_eligible(specs.get(name))}
-    queue: deque[str] = deque(reaching)
+    reaching = {key for key in kept if _is_surface_eligible(specs.get(key))}
+    queue: deque[_NodeKey] = deque(reaching)
     while queue:
-        parent = queue.popleft()
-        parent_spec = specs.get(parent)
-        for child in kept:
-            if child in reaching:
+        parent_key = queue.popleft()
+        parent_spec = specs.get(parent_key)
+        parent_name = parent_key[1]
+        for child_key in kept:
+            if child_key in reaching:
                 continue
-            child_spec = specs.get(child)
-            if _edge_allowed(parent_spec, parent, child_spec, child):
-                reaching.add(child)
-                queue.append(child)
+            child_spec = specs.get(child_key)
+            if _edge_allowed(parent_spec, parent_name, child_spec, child_key[1]):
+                reaching.add(child_key)
+                queue.append(child_key)
     return reaching
 
 
 def _valid_upward_parents(
-    curr: str,
-    specs: Mapping[str, ComponentNodeSpec | None],
-    comp_set: set[str],
-    dist_to_surface: Mapping[str, int],
-) -> list[str]:
-    """Returns valid parents of `curr` strictly closer to `"Surface"`."""
-    curr_spec = specs.get(curr)
+    curr_key: _NodeKey,
+    specs: Mapping[_NodeKey, ComponentNodeSpec | None],
+    keys_by_name: Mapping[str, list[_NodeKey]],
+    dist_to_surface: Mapping[_NodeKey, int],
+) -> list[_NodeKey]:
+    """Returns valid parents of `curr_key` strictly closer to `"Surface"`."""
+    curr_spec = specs.get(curr_key)
     if curr_spec is None:
         return []
-    curr_dist = dist_to_surface[curr]
-    return [
-        parent
-        for parent in curr_spec.allowed_parents
-        if parent in comp_set
-        and parent in dist_to_surface
-        and dist_to_surface[parent] < curr_dist
-        and _edge_allowed(specs.get(parent), parent, curr_spec, curr)
-    ]
+    curr_dist = dist_to_surface[curr_key]
+    curr_name = curr_key[1]
+    result: list[_NodeKey] = []
+    for parent_name in curr_spec.allowed_parents:
+        for parent_key in keys_by_name.get(parent_name, ()):
+            if (
+                parent_key in dist_to_surface
+                and dist_to_surface[parent_key] < curr_dist
+                and _edge_allowed(
+                    specs.get(parent_key), parent_name, curr_spec, curr_name
+                )
+            ):
+                result.append(parent_key)
+    return result
 
 
 def _trace_upward_path(
-    start: str,
-    reaching: set[str],
-    comp_set: set[str],
-    specs: Mapping[str, ComponentNodeSpec | None],
-    scores: Mapping[str, float],
-    decl_index: Mapping[str, int],
-    dist_to_surface: Mapping[str, int],
-) -> tuple[list[str], bool]:
+    start: _NodeKey,
+    kept: set[_NodeKey],
+    reaching: set[_NodeKey],
+    keys_by_name: Mapping[str, list[_NodeKey]],
+    specs: Mapping[_NodeKey, ComponentNodeSpec | None],
+    scores: Mapping[_NodeKey, float],
+    decl_index: Mapping[_NodeKey, int],
+    dist_to_surface: Mapping[_NodeKey, int],
+) -> tuple[list[_NodeKey], bool]:
     """Traces best-scored upward parents from `start` until reaching a root."""
     curr = start
-    path: list[str] = []
+    path: list[_NodeKey] = []
     while curr not in reaching and not _is_surface_eligible(specs.get(curr)):
-        candidates = _valid_upward_parents(curr, specs, comp_set, dist_to_surface)
-        best_parent = _best_scored(candidates, scores, decl_index)
+        candidates = _valid_upward_parents(curr, specs, keys_by_name, dist_to_surface)
+        best_parent = _best_scored_key(
+            candidates,
+            scores,
+            decl_index,
+            preferred_cid_idx=curr[0],
+            preferred_kept=kept,
+        )
         if best_parent is None:
             return path, False
         path.append(best_parent)
@@ -455,166 +560,287 @@ def _trace_upward_path(
 
 
 def _close_upward(
-    kept: set[str],
-    comp_names: Sequence[str],
-    specs: Mapping[str, ComponentNodeSpec | None],
-    scores: Mapping[str, float],
-    decl_index: Mapping[str, int],
-    dist_to_surface: Mapping[str, int],
+    kept: set[_NodeKey],
+    all_keys: Sequence[_NodeKey],
+    keys_by_name: Mapping[str, list[_NodeKey]],
+    specs: Mapping[_NodeKey, ComponentNodeSpec | None],
+    scores: Mapping[_NodeKey, float],
+    decl_index: Mapping[_NodeKey, int],
+    dist_to_surface: Mapping[_NodeKey, int],
 ) -> bool:
     """Closes `kept` upward along `allowed_parents` to a `"Surface"`-eligible root."""
     added = False
-    comp_set = set(comp_names)
     reaching = _kept_reaching_surface(kept, specs)
-    for name in comp_names:
-        if name not in kept or name in reaching or name not in dist_to_surface:
+    for key in all_keys:
+        if key not in kept or key in reaching or key not in dist_to_surface:
             continue
         path, reached = _trace_upward_path(
-            name, reaching, comp_set, specs, scores, decl_index, dist_to_surface
+            key,
+            kept,
+            reaching,
+            keys_by_name,
+            specs,
+            scores,
+            decl_index,
+            dist_to_surface,
         )
         if not reached:
             continue
+        newly_reaching = [node for node in (*path, key) if node not in reaching]
         for node in path:
             if node not in kept:
                 kept.add(node)
                 added = True
-            reaching.add(node)
-        reaching.add(name)
+        queue: deque[_NodeKey] = deque(newly_reaching)
+        reaching.update(newly_reaching)
+        while queue:
+            parent_key = queue.popleft()
+            parent_spec = specs.get(parent_key)
+            parent_name = parent_key[1]
+            for child_key in kept:
+                if child_key not in reaching and _edge_allowed(
+                    parent_spec, parent_name, specs.get(child_key), child_key[1]
+                ):
+                    reaching.add(child_key)
+                    queue.append(child_key)
     return added
 
 
 def _valid_children_for(
-    parent_name: str,
+    parent_key: _NodeKey,
     parent_spec: ComponentNodeSpec,
-    comp_set: set[str],
-    specs: Mapping[str, ComponentNodeSpec | None],
-) -> list[str]:
-    """Returns valid children in `parent_spec.allowed_children` existing in catalog."""
-    strict = [
-        ch
-        for ch in parent_spec.allowed_children
-        if ch in comp_set and _edge_allowed(parent_spec, parent_name, specs.get(ch), ch)
-    ]
-    if strict:
-        return strict
-    return [ch for ch in parent_spec.allowed_children if ch in comp_set]
+    keys_by_name: Mapping[str, list[_NodeKey]],
+    specs: Mapping[_NodeKey, ComponentNodeSpec | None],
+) -> list[_NodeKey]:
+    """Returns mutually valid children in `parent_spec.allowed_children`."""
+    parent_name = parent_key[1]
+    result: list[_NodeKey] = []
+    for child_name in parent_spec.allowed_children:
+        for child_key in keys_by_name.get(child_name, ()):
+            if _edge_allowed(
+                parent_spec, parent_name, specs.get(child_key), child_name
+            ):
+                result.append(child_key)
+    return result
 
 
 def _close_downward(
-    kept: set[str],
-    comp_names: Sequence[str],
-    specs: Mapping[str, ComponentNodeSpec | None],
-    scores: Mapping[str, float],
-    decl_index: Mapping[str, int],
+    kept: set[_NodeKey],
+    all_keys: Sequence[_NodeKey],
+    keys_by_name: Mapping[str, list[_NodeKey]],
+    specs: Mapping[_NodeKey, ComponentNodeSpec | None],
+    scores: Mapping[_NodeKey, float],
+    decl_index: Mapping[_NodeKey, int],
 ) -> bool:
     """Ensures kept containers with `allowed_children` retain their top valid child."""
     added = False
-    comp_set = set(comp_names)
-    for name in comp_names:
-        if name not in kept:
+    for key in all_keys:
+        if key not in kept:
             continue
-        spec = specs.get(name)
+        spec = specs.get(key)
         if spec is None or not spec.allowed_children:
             continue
-        valid_children = _valid_children_for(name, spec, comp_set, specs)
+        valid_children = _valid_children_for(key, spec, keys_by_name, specs)
         if not valid_children or any(ch in kept for ch in valid_children):
             continue
-        top_child = _best_scored(valid_children, scores, decl_index)
+        top_child = _best_scored_key(
+            valid_children, scores, decl_index, preferred_cid_idx=key[0]
+        )
         if top_child is not None:
             kept.add(top_child)
             added = True
     return added
 
 
-def _prune_single_catalog(
-    catalog: CatalogApi,
-    cid_idx: int,
+def _has_string_slot(spec: ComponentNodeSpec) -> bool:
+    """Returns whether `spec` exposes a string-valued data or literal slot."""
+    return any(
+        slot.kind in (SlotKind.DATA_VALUE, SlotKind.LITERAL_PRIMITIVE)
+        and slot.value_type == "string"
+        for slot in spec.slots
+    )
+
+
+def _derive_structural_floor(
+    all_keys: Sequence[_NodeKey],
+    specs: Mapping[_NodeKey, ComponentNodeSpec | None],
+    scores: Mapping[_NodeKey, float],
+    decl_index: Mapping[_NodeKey, int],
+) -> set[_NodeKey]:
+    """Derives a catalog-agnostic structural floor from `ComponentNodeSpec` metadata."""
+    child_list_roots: list[_NodeKey] = []
+    child_wrapper_roots: list[_NodeKey] = []
+    string_leaves: list[_NodeKey] = []
+    action_nodes: list[_NodeKey] = []
+    for key in all_keys:
+        spec = specs.get(key)
+        if spec is None:
+            continue
+        if _is_surface_eligible(spec):
+            if any(slot.kind is SlotKind.CHILD_LIST for slot in spec.slots):
+                child_list_roots.append(key)
+            if any(slot.kind is SlotKind.CHILD for slot in spec.slots):
+                child_wrapper_roots.append(key)
+        if not spec.is_container and _has_string_slot(spec):
+            string_leaves.append(key)
+        if spec.has_action_slot:
+            action_nodes.append(key)
+
+    floor: set[_NodeKey] = set()
+    for bucket in (
+        child_list_roots,
+        child_wrapper_roots,
+        string_leaves,
+        action_nodes,
+    ):
+        winner = _best_scored_key(bucket, scores, decl_index)
+        if winner is not None:
+            floor.add(winner)
+    return floor
+
+
+def _prune_catalogs(
+    catalogs: Sequence[CatalogApi],
     graph: CatalogDecisionGraph,
     answers: Mapping[str, DecisionAnswer],
     config: CascadeConfig,
-) -> CatalogApi:
-    """Applies threshold pruning, layout floor, closure, and `ComponentPruningTransformer`."""
-    comp_names = list(catalog.components.keys())
-    decl_index = {name: idx for idx, name in enumerate(comp_names)}
-    scores = {name: answers[f"prune:{cid_idx}:{name}"].yes for name in comp_names}
-    specs = {
-        name: graph.get_component_by_key((catalog.catalog_id, name))
-        for name in comp_names
-    }
-    kept: set[str] = {
-        name for name in comp_names if scores[name] >= config.prune_threshold
-    }
-    kept.update(name for name in config.layout_floor if name in decl_index)
+) -> tuple[CatalogApi, ...] | None:
+    """Applies joint cross-catalog pruning, closure, and orphan removal.
 
-    dist_to_surface = _compute_surface_distances(comp_names, specs)
-    for _ in range(len(comp_names) + 1):
+    Returns `None` when no `"Surface"`-eligible root survives after pruning.
+    """
+    all_keys: list[_NodeKey] = []
+    decl_index: dict[_NodeKey, int] = {}
+    keys_by_name: dict[str, list[_NodeKey]] = {}
+    scores: dict[_NodeKey, float] = {}
+    specs: dict[_NodeKey, ComponentNodeSpec | None] = {}
+
+    for cid_idx, catalog in enumerate(catalogs):
+        for comp_name in catalog.components:
+            key: _NodeKey = (cid_idx, comp_name)
+            decl_index[key] = len(all_keys)
+            all_keys.append(key)
+            keys_by_name.setdefault(comp_name, []).append(key)
+            scores[key] = answers[f"prune:{cid_idx}:{comp_name}"].yes
+            specs[key] = graph.get_component_by_key((catalog.catalog_id, comp_name))
+
+    kept: set[_NodeKey] = {
+        key for key in all_keys if scores[key] >= config.prune_threshold
+    }
+    if config.layout_floor is None:
+        kept.update(_derive_structural_floor(all_keys, specs, scores, decl_index))
+    else:
+        floor_names = set(config.layout_floor)
+        kept.update(key for key in all_keys if key[1] in floor_names)
+
+    dist_to_surface = _compute_surface_distances(all_keys, specs, keys_by_name)
+    for _ in range(len(all_keys) + 1):
         changed_up = _close_upward(
-            kept, comp_names, specs, scores, decl_index, dist_to_surface
+            kept, all_keys, keys_by_name, specs, scores, decl_index, dist_to_surface
         )
-        changed_down = _close_downward(kept, comp_names, specs, scores, decl_index)
+        changed_down = _close_downward(
+            kept, all_keys, keys_by_name, specs, scores, decl_index
+        )
         if not changed_up and not changed_down:
             break
 
-    ordered_kept = [name for name in comp_names if name in kept]
-    return ComponentPruningTransformer(ordered_kept).transform(catalog)
+    kept &= _kept_reaching_surface(kept, specs)
+    if not any(_is_surface_eligible(specs.get(key)) for key in kept):
+        return None
+
+    pruned_catalogs: list[CatalogApi] = []
+    for cid_idx, catalog in enumerate(catalogs):
+        ordered_kept = [name for name in catalog.components if (cid_idx, name) in kept]
+        pruned_catalogs.append(
+            ComponentPruningTransformer(ordered_kept).transform(catalog)
+        )
+    return tuple(pruned_catalogs)
 
 
 @experimental
-class DecisionCascadeRouter:
+class DecisionCascadeRouter(Generic[TemplateT]):
     """Single-batch cascade router gating UI rendering, tier selection, and pruning."""
+
+    @overload
+    def __init__(
+        self: DecisionCascadeRouter[SurfaceTemplateSpec],
+        decision_model: DecisionModel,
+        *,
+        config: CascadeConfig | None = None,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self,
+        decision_model: DecisionModel,
+        *,
+        templates: Sequence[TemplateT],
+        config: CascadeConfig | None = None,
+    ) -> None: ...
 
     def __init__(
         self,
         decision_model: DecisionModel,
         *,
-        templates: Sequence[ExpressSurfaceSpec] = (),
+        templates: Sequence[TemplateT] = (),
         config: CascadeConfig | None = None,
     ) -> None:
         """Initializes the cascade router.
 
         Args:
             decision_model: Async callable answering the routing batch.
-            templates: Registered Express `.a2ui` surface templates.
+            templates: Registered surface templates implementing
+                `SurfaceTemplateSpec`.
             config: Threshold and pruning configuration. Defaults to
                 `CascadeConfig()`.
 
         Raises:
             TypeError: If `decision_model` is not callable.
-            ValueError: If `templates` contains duplicate template IDs.
+            ValueError: If `templates` contains duplicate template IDs or the
+                reserved `'none'` ID.
         """
         if not callable(decision_model):
             raise TypeError("DecisionCascadeRouter requires a callable DecisionModel.")
         seen_ids: set[str] = set()
         template_tuple = tuple(templates)
         for tmpl in template_tuple:
+            if tmpl.id == "none":
+                raise ValueError(
+                    "Template id 'none' is reserved for no-template selection."
+                )
             if tmpl.id in seen_ids:
-                raise ValueError(f"Duplicate ExpressSurfaceSpec id {tmpl.id!r}.")
+                raise ValueError(f"Duplicate template id {tmpl.id!r}.")
             seen_ids.add(tmpl.id)
         self._decision_model = decision_model
         self._templates = template_tuple
-        self._templates_by_id = {tmpl.id: tmpl for tmpl in template_tuple}
+        self._templates_by_id: dict[str, TemplateT] = {
+            tmpl.id: tmpl for tmpl in template_tuple
+        }
         self._config = config if config is not None else CascadeConfig()
 
     def _select_template(
-        self, answer: DecisionAnswer
-    ) -> tuple[ExpressSurfaceSpec | None, float]:
+        self,
+        active_templates: Sequence[TemplateT],
+        answer: DecisionAnswer,
+    ) -> tuple[TemplateT | None, float]:
         """Selects the winning registered template or returns `(None, none_prob)`."""
-        candidates = tuple(t.id for t in self._templates) + ("none",)
+        candidates = tuple(t.id for t in active_templates) + ("none",)
         ranked = _rank_candidates(candidates, answer.distribution.probabilities)
         winner_id, winner_prob = ranked[0]
-        if winner_id == "none" or winner_prob <= 0.0:
-            return None, winner_prob
+        if winner_id == "none" or not math.isfinite(winner_prob) or winner_prob <= 0.0:
+            return None, winner_prob if math.isfinite(winner_prob) else 0.0
         return self._templates_by_id[winner_id], winner_prob
 
     def _resolve_tight_budget(
         self,
         catalogs: Sequence[CatalogApi],
+        active_templates: Sequence[TemplateT],
         answer_map: Mapping[str, DecisionAnswer],
         needs_ui_prob: float,
         answers: tuple[DecisionAnswer, ...],
-    ) -> RouteDecision:
+    ) -> RouteDecision[TemplateT]:
         """Restricts tight-budget routing to `TEMPLATE` (>= threshold) or `TEXT_ONLY`."""
-        if not self._templates:
+        if not active_templates:
             return RouteDecision(
                 tier=CascadeTier.TEXT_ONLY,
                 catalogs=(),
@@ -623,7 +849,9 @@ class DecisionCascadeRouter:
                 reason="tight_budget_no_templates",
                 answers=answers,
             )
-        tmpl, tmpl_prob = self._select_template(answer_map["route:template"])
+        tmpl, tmpl_prob = self._select_template(
+            active_templates, answer_map["route:template"]
+        )
         if tmpl is not None and tmpl_prob >= self._config.template_min_confidence:
             return RouteDecision(
                 tier=CascadeTier.TEMPLATE,
@@ -648,30 +876,40 @@ class DecisionCascadeRouter:
     def _resolve_pruned_tier(
         self,
         catalogs: Sequence[CatalogApi],
-        graph: CatalogDecisionGraph,
+        graph: CatalogDecisionGraph | None,
         answer_map: Mapping[str, DecisionAnswer],
         needs_ui_prob: float,
         tier_prob: float,
         answers: tuple[DecisionAnswer, ...],
-    ) -> RouteDecision:
-        """Executes `PRUNED_EXPRESS` or falls back to `FULL_EXPRESS` above cap."""
-        total_components = sum(len(cat.components) for cat in catalogs)
-        if total_components > self._config.max_components:
+        *,
+        exceeds_max_components: bool,
+        exceeds_max_questions: bool,
+    ) -> RouteDecision[TemplateT]:
+        """Executes `PRUNED_CATALOG` or falls back to `FULL_CATALOG` above caps."""
+        if exceeds_max_components:
             return RouteDecision(
-                tier=CascadeTier.FULL_EXPRESS,
+                tier=CascadeTier.FULL_CATALOG,
                 catalogs=tuple(catalogs),
                 needs_ui_probability=needs_ui_prob,
                 tier_confidence=tier_prob,
                 reason="catalog_exceeds_max_components",
                 answers=answers,
             )
-        pruned_catalogs = tuple(
-            _prune_single_catalog(cat, cid_idx, graph, answer_map, self._config)
-            for cid_idx, cat in enumerate(catalogs)
-        )
-        if not any(cat.components for cat in pruned_catalogs):
+        if exceeds_max_questions or graph is None:
             return RouteDecision(
-                tier=CascadeTier.FULL_EXPRESS,
+                tier=CascadeTier.FULL_CATALOG,
+                catalogs=tuple(catalogs),
+                needs_ui_probability=needs_ui_prob,
+                tier_confidence=tier_prob,
+                reason="batch_exceeds_max_questions",
+                answers=answers,
+            )
+        pruned_catalogs = _prune_catalogs(catalogs, graph, answer_map, self._config)
+        if pruned_catalogs is None or not any(
+            cat.components for cat in pruned_catalogs
+        ):
+            return RouteDecision(
+                tier=CascadeTier.FULL_CATALOG,
                 catalogs=tuple(catalogs),
                 needs_ui_probability=needs_ui_prob,
                 tier_confidence=tier_prob,
@@ -679,33 +917,48 @@ class DecisionCascadeRouter:
                 answers=answers,
             )
         return RouteDecision(
-            tier=CascadeTier.PRUNED_EXPRESS,
+            tier=CascadeTier.PRUNED_CATALOG,
             catalogs=pruned_catalogs,
             needs_ui_probability=needs_ui_prob,
             tier_confidence=tier_prob,
-            reason="selected_pruned_express",
+            reason="selected_pruned_catalog",
             answers=answers,
         )
 
     def _resolve_normal_budget(
         self,
         catalogs: Sequence[CatalogApi],
-        graph: CatalogDecisionGraph,
+        graph: CatalogDecisionGraph | None,
+        active_templates: Sequence[TemplateT],
         batch: DecisionBatch,
         answer_map: Mapping[str, DecisionAnswer],
         needs_ui_prob: float,
         answers: tuple[DecisionAnswer, ...],
-    ) -> RouteDecision:
+        *,
+        exceeds_max_components: bool,
+        exceeds_max_questions: bool,
+    ) -> RouteDecision[TemplateT]:
         """Selects the winning normal-budget tier and applies pruning if chosen."""
         tier_question = next(q for q in batch.questions if q.id == "route:tier")
         ranked_tiers = _rank_candidates(
             tier_question.options, answer_map["route:tier"].distribution.probabilities
         )
         chosen_tier, tier_prob = ranked_tiers[0]
+        if not math.isfinite(tier_prob) or tier_prob <= 0.0:
+            return RouteDecision(
+                tier=CascadeTier.FULL_CATALOG,
+                catalogs=tuple(catalogs),
+                needs_ui_probability=needs_ui_prob,
+                tier_confidence=0.0,
+                reason="tier_distribution_empty",
+                answers=answers,
+            )
 
         if chosen_tier == CascadeTier.TEMPLATE.value:
-            tmpl, tmpl_prob = self._select_template(answer_map["route:template"])
-            if tmpl is not None:
+            tmpl, tmpl_prob = self._select_template(
+                active_templates, answer_map["route:template"]
+            )
+            if tmpl is not None and tmpl_prob >= self._config.template_min_confidence:
                 return RouteDecision(
                     tier=CascadeTier.TEMPLATE,
                     catalogs=tuple(catalogs),
@@ -720,10 +973,26 @@ class DecisionCascadeRouter:
             chosen_tier, tier_prob = next(
                 (t, p) for t, p in ranked_tiers if t != CascadeTier.TEMPLATE.value
             )
+            if not math.isfinite(tier_prob) or tier_prob <= 0.0:
+                return RouteDecision(
+                    tier=CascadeTier.FULL_CATALOG,
+                    catalogs=tuple(catalogs),
+                    needs_ui_probability=needs_ui_prob,
+                    tier_confidence=0.0,
+                    reason="tier_distribution_empty",
+                    answers=answers,
+                )
 
-        if chosen_tier == CascadeTier.PRUNED_EXPRESS.value:
+        if chosen_tier == CascadeTier.PRUNED_CATALOG.value:
             return self._resolve_pruned_tier(
-                catalogs, graph, answer_map, needs_ui_prob, tier_prob, answers
+                catalogs,
+                graph,
+                answer_map,
+                needs_ui_prob,
+                tier_prob,
+                answers,
+                exceeds_max_components=exceeds_max_components,
+                exceeds_max_questions=exceeds_max_questions,
             )
         if chosen_tier == CascadeTier.SANDBOX_APP.value:
             return RouteDecision(
@@ -735,11 +1004,11 @@ class DecisionCascadeRouter:
                 answers=answers,
             )
         return RouteDecision(
-            tier=CascadeTier.FULL_EXPRESS,
+            tier=CascadeTier.FULL_CATALOG,
             catalogs=tuple(catalogs),
             needs_ui_probability=needs_ui_prob,
             tier_confidence=tier_prob,
-            reason="selected_full_express",
+            reason="selected_full_catalog",
             answers=answers,
         )
 
@@ -747,11 +1016,14 @@ class DecisionCascadeRouter:
         self,
         prompt: str,
         catalogs: Sequence[CatalogApi],
+        *,
         latency_budget_ms: float | None = None,
         allow_sandbox_app: bool = False,
-        *,
+        context: Mapping[str, Any] | None = None,
+        conversation: Sequence[ConversationTurn] = (),
+        input_parts: Sequence[InputPart] = (),
         timeout_seconds: float | None = None,
-    ) -> RouteDecision:
+    ) -> RouteDecision[TemplateT]:
         """Evaluates UI gating, tier routing, and component pruning in one batch.
 
         Args:
@@ -759,12 +1031,17 @@ class DecisionCascadeRouter:
             catalogs: Validated catalogs available for the turn.
             latency_budget_ms: Optional turn-level latency budget in
                 milliseconds. Restricts tight budgets (`< tight_budget_ms`) to
-                `TEMPLATE` or `TEXT_ONLY` without shortening the decision
-                backend's transport timeout.
+                `TEMPLATE` or `TEXT_ONLY` without shortening `timeout_seconds`.
             allow_sandbox_app: Whether `CascadeTier.SANDBOX_APP` may be selected.
-            timeout_seconds: Optional explicit transport deadline in seconds
-                forwarded to `DecisionBackend.answer`. Defaults to `None` (uses
-                the backend's configured timeout).
+            context: Optional structured context dictionary forwarded to
+                `DecisionBatch.shared_context` (for example active surface or
+                domain metadata).
+            conversation: Optional multi-turn conversation history forwarded to
+                `DecisionBatch.conversation`.
+            input_parts: Optional multimodal input parts forwarded to
+                `DecisionBatch.input_parts`.
+            timeout_seconds: Optional explicit timeout in seconds enforced by
+                `invoke_decision_model`. Defaults to `None` (no extra timeout).
 
         Returns:
             A `RouteDecision` describing the selected tier, catalogs, and
@@ -773,7 +1050,7 @@ class DecisionCascadeRouter:
         Raises:
             ValueError: If `catalogs` is empty, `latency_budget_ms` is
                 non-positive, or `timeout_seconds` is non-positive.
-            DecisionBackendError: If the decision backend fails or omits answers.
+            DecisionModelError: If the decision model fails or omits answers.
         """
         if not catalogs:
             raise ValueError(
@@ -790,15 +1067,55 @@ class DecisionCascadeRouter:
                     f"timeout_seconds must be positive, got {timeout_seconds}."
                 )
 
-        graph = CatalogDecisionGraph(catalogs)
-        batch = _build_cascade_batch(
-            prompt,
-            catalogs,
-            graph,
-            self._templates,
-            self._config,
-            latency_budget_ms,
-            allow_sandbox_app,
+        check_mixed_catalogs(catalogs)
+
+        active_catalog_ids = {cat.catalog_id for cat in catalogs}
+        active_templates = tuple(
+            tmpl
+            for tmpl in self._templates
+            if tmpl.catalog_id is None or tmpl.catalog_id in active_catalog_ids
+        )
+
+        tight_budget = (
+            latency_budget_ms is not None
+            and latency_budget_ms < self._config.tight_budget_ms
+        )
+        include_tier = not tight_budget
+        base_question_count = (
+            1 + (1 if include_tier else 0) + (1 if active_templates else 0)
+        )
+        total_components = sum(len(cat.components) for cat in catalogs)
+        exceeds_max_components = total_components > self._config.max_components
+        exceeds_max_questions = (
+            self._config.max_questions is not None
+            and (base_question_count + total_components) > self._config.max_questions
+        )
+        include_prune = (
+            not tight_budget
+            and not exceeds_max_components
+            and not exceeds_max_questions
+        )
+
+        graph: CatalogDecisionGraph | None = None
+        if include_prune:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                graph = CatalogDecisionGraph(catalogs)
+
+        formatter = self._config.batch_formatter or _build_cascade_batch
+        batch = formatter(
+            prompt=prompt,
+            catalogs=catalogs,
+            graph=graph,
+            templates=active_templates,
+            config=self._config,
+            latency_budget_ms=latency_budget_ms,
+            allow_sandbox_app=allow_sandbox_app,
+            include_tier=include_tier,
+            include_prune=include_prune,
+            context=context,
+            conversation=conversation,
+            input_parts=input_parts,
         )
         answers = await invoke_decision_model(
             self._decision_model, batch, timeout_seconds=timeout_seconds
@@ -806,24 +1123,33 @@ class DecisionCascadeRouter:
         answer_map = _index_answers(answers, [q.id for q in batch.questions])
 
         needs_ui_prob = answer_map["gate:needs_ui"].yes
-        if needs_ui_prob < self._config.needs_ui_threshold:
+        if (
+            not math.isfinite(needs_ui_prob)
+            or needs_ui_prob < self._config.needs_ui_threshold
+        ):
+            safe_prob = needs_ui_prob if math.isfinite(needs_ui_prob) else 0.0
             return RouteDecision(
                 tier=CascadeTier.TEXT_ONLY,
                 catalogs=(),
-                needs_ui_probability=needs_ui_prob,
-                tier_confidence=1.0 - needs_ui_prob,
+                needs_ui_probability=safe_prob,
+                tier_confidence=1.0 - safe_prob,
                 reason="needs_ui_below_threshold",
                 answers=answers,
             )
 
-        if (
-            latency_budget_ms is not None
-            and latency_budget_ms < self._config.tight_budget_ms
-        ):
+        if tight_budget:
             return self._resolve_tight_budget(
-                catalogs, answer_map, needs_ui_prob, answers
+                catalogs, active_templates, answer_map, needs_ui_prob, answers
             )
 
         return self._resolve_normal_budget(
-            catalogs, graph, batch, answer_map, needs_ui_prob, answers
+            catalogs,
+            graph,
+            active_templates,
+            batch,
+            answer_map,
+            needs_ui_prob,
+            answers,
+            exceeds_max_components=exceeds_max_components,
+            exceeds_max_questions=exceeds_max_questions,
         )
