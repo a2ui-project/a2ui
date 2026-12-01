@@ -22,6 +22,11 @@
   disabled. The input keeps its data binding and accessibility properties under any style.
   [#3257](https://github.com/a2ui-project/a2ui/issues/3257),
   [#4361](https://github.com/a2ui-project/a2ui/pull/4361)
+- Report `INCOMPATIBLE_CATALOG_VERSION` (`A2UICatalogError`) when a component or function call
+  names a catalog registered on `MessageProcessor` whose protocol version is incompatible with
+  the surface, rather than reporting `CATALOG_NOT_FOUND`.
+  [#3842](https://github.com/a2ui-project/a2ui/issues/3842),
+  [#4470](https://github.com/a2ui-project/a2ui/pull/4470)
 - Add `View.a2uiCatalog(_:)` and `View.a2uiCatalogs(_:)` modifiers in `A2UISwiftUI` so ancestor
   views can provide shared component catalogs to descendant `Surface` views through the SwiftUI
   environment while keeping initializer catalogs highest-precedence and `EnvironmentValues`
