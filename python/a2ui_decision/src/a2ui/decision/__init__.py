@@ -21,6 +21,7 @@ payload pointer inspector.
 
 from __future__ import annotations
 
+from .ask import DecisionAnswers, QuestionSpec, ask, choice, score, yes_no
 from .catalog_graph import CatalogDecisionGraph
 from .mock import (
     Calibration,
@@ -77,6 +78,7 @@ __all__ = [
     "ComponentSlot",
     "ConversationTurn",
     "DecisionAnswer",
+    "DecisionAnswers",
     "DecisionBatch",
     "DecisionDistribution",
     "DecisionModel",
@@ -93,11 +95,14 @@ __all__ = [
     "PointerTypeClassifier",
     "PointerValueType",
     "QuestionKind",
+    "QuestionSpec",
     "ScriptedAnswerSpec",
     "SemanticType",
     "SlotKind",
     "TextInputPart",
     "answer_from_distribution",
+    "ask",
+    "choice",
     "classify_scalar",
     "coerce_decision_payload",
     "humanize_key",
@@ -105,4 +110,6 @@ __all__ = [
     "inspect_pointers",
     "invoke_decision_model",
     "is_secret_pointer",
+    "score",
+    "yes_no",
 ]
