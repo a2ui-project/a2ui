@@ -6,7 +6,7 @@
   `RendererState` commits, stateless payload validation, and typed catalog
   schema inspection ([#4471](https://github.com/a2ui-project/a2ui/pull/4471)).
 - Added `allowed_parents` and `allowed_children` keyword arguments to `@macro`
-  and `on_collision="raise" | "shadow"` to `MacroExpander`
+  and `on_collision="raise" | "shadow_same_catalog" | "shadow_any_base"` to `MacroExpander`
   ([#4471](https://github.com/a2ui-project/a2ui/pull/4471)).
 - `resolve_catalogs` reads the capabilities of v0.9 and v0.9.1 catalogs from
   the `v0.9.1` entry, falling back to `v0.9` when `v0.9.1` is absent or

@@ -539,19 +539,23 @@ from .common_types import (
 
     schema_helper_lines: list[str] = []
     if os.path.exists(os.path.join(o_root, "schema", "agent_to_renderer_schema.py")):
-        schema_helper_lines.extend([
-            "from .agent_to_renderer_schema import (",
-            "    get_agent_to_renderer_schema_json,",
-            "    get_agent_to_renderer_schema_map,",
-            ")",
-        ])
+        schema_helper_lines.extend(
+            [
+                "from .agent_to_renderer_schema import (",
+                "    get_agent_to_renderer_schema_json,",
+                "    get_agent_to_renderer_schema_map,",
+                ")",
+            ]
+        )
     if os.path.exists(os.path.join(o_root, "schema", "common_types_schema.py")):
-        schema_helper_lines.extend([
-            "from .common_types_schema import (",
-            "    get_common_types_schema_json,",
-            "    get_common_types_schema_map,",
-            ")",
-        ])
+        schema_helper_lines.extend(
+            [
+                "from .common_types_schema import (",
+                "    get_common_types_schema_json,",
+                "    get_common_types_schema_map,",
+                ")",
+            ]
+        )
     schema_helpers_section = (
         "\n" + "\n".join(schema_helper_lines) + "\n" if schema_helper_lines else ""
     )
@@ -623,7 +627,14 @@ ClientToServerMessagePayload = RendererToAgentMessagePayload
 {primary_action}
 A2uiClientAction = A2uiRendererAction
 A2uiClientUserAction = A2uiRendererAction
-{schema_helpers_section}"""
+{schema_helpers_section}
+__all__ = sorted(
+    name
+    for name in globals()
+    if not name.startswith("_")
+    and name not in {{"annotations", "Any", "Enum", "Mapping", "Sequence"}}
+)
+"""
     content = content.replace(
         legacy_reexports,
         _legacy_reexports(o_root, preferred_reexport, _defined_names(content)),
@@ -674,13 +685,15 @@ def _legacy_reexports(o_root: str, module_dir: str, defined: set[str]) -> str:
             continue
         names = sorted(set(_public_type_names(path)) - defined)
         if module == "server_to_client":
-            lines.extend([
-                (
-                    "# The envelope names (`AgentToRendererMessage`, `A2uiMessage` and"
-                    " the like)"
-                ),
-                "# are left out: the multi-version unions below define them.",
-            ])
+            lines.extend(
+                [
+                    (
+                        "# The envelope names (`AgentToRendererMessage`, `A2uiMessage` and"
+                        " the like)"
+                    ),
+                    "# are left out: the multi-version unions below define them.",
+                ]
+            )
         lines.append(f"from .{module_dir}.{module} import (")
         lines.extend(f"    {name}," for name in names)
         lines.append(")")

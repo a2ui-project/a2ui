@@ -19,6 +19,7 @@ from .catalog_inspector import (
     CatalogSchemaInspector,
     PropertyInfo,
     PropertyKind,
+    PropertyValueType,
     resolve_default_catalog_id,
 )
 from .catalog_resolver import resolve_catalogs
@@ -38,6 +39,7 @@ __all__ = [
     "CatalogSchemaInspector",
     "PropertyInfo",
     "PropertyKind",
+    "PropertyValueType",
     "RendererState",
     "agent_callable_functions",
     "commit_or_validate_messages",

@@ -33,6 +33,7 @@ __all__ = [
     "CatalogSchemaInspector",
     "PropertyInfo",
     "PropertyKind",
+    "PropertyValueType",
     "resolve_default_catalog_id",
 ]
 
@@ -47,18 +48,29 @@ PropertyKind: TypeAlias = Literal[
     "structured",
 ]
 
-_EXCLUDED_PROPERTIES = frozenset({
-    "component",
-    "id",
-    "catalogId",
-    "checks",
-    "accessibility",
-    "metadata",
-    "@catalogId",
-    "@checks",
-    "@accessibility",
-    "@metadata",
-})
+PropertyValueType: TypeAlias = Literal[
+    "string",
+    "number",
+    "boolean",
+    "array",
+    "object",
+    "any",
+]
+
+_EXCLUDED_PROPERTIES = frozenset(
+    {
+        "component",
+        "id",
+        "catalogId",
+        "checks",
+        "accessibility",
+        "metadata",
+        "@catalogId",
+        "@checks",
+        "@accessibility",
+        "@metadata",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -68,7 +80,7 @@ class PropertyInfo:
     name: str
     required: bool
     kind: PropertyKind
-    value_type: str | None = None
+    value_type: PropertyValueType | None = None
     is_integer: bool = False
     description: str | None = None
     enum_values: tuple[Any, ...] | None = None
@@ -193,7 +205,7 @@ def _classify_named_child_array(
     )
 
 
-def _single_primitive_to_value_type(prim_type: Any) -> str | None:
+def _single_primitive_to_value_type(prim_type: Any) -> PropertyValueType | None:
     """Maps a single JSON Schema primitive `type` string to a normalized type name."""
     if prim_type == "string":
         return "string"
@@ -208,7 +220,7 @@ def _single_primitive_to_value_type(prim_type: Any) -> str | None:
     return None
 
 
-def _primitive_to_value_type(prim_type: Any) -> str | None:
+def _primitive_to_value_type(prim_type: Any) -> PropertyValueType | None:
     """Maps a JSON Schema primitive `type` string or nullable type list to a normalized name."""
     if isinstance(prim_type, str):
         return _single_primitive_to_value_type(prim_type)
@@ -224,7 +236,9 @@ def _primitive_to_value_type(prim_type: Any) -> str | None:
     return None
 
 
-def _schema_primitive_value_type(prop_schema: Mapping[str, Any]) -> str | None:
+def _schema_primitive_value_type(
+    prop_schema: Mapping[str, Any],
+) -> PropertyValueType | None:
     """Resolves a normalized primitive type from `prop_schema` or its `allOf` sub-schemas."""
     direct = _primitive_to_value_type(prop_schema.get("type"))
     if direct is not None:
@@ -261,9 +275,9 @@ def _is_integer_schema(prop_schema: Mapping[str, Any]) -> bool:
 
 def _resolve_data_value_type(
     prop_schema: Mapping[str, Any], refs: Sequence[str]
-) -> str | None:
+) -> PropertyValueType | None:
     """Determines the data value type for a bindable `data_value` property."""
-    ref_type_pairs = (
+    ref_type_pairs: tuple[tuple[tuple[str, ...], PropertyValueType], ...] = (
         (("DynamicString",), "string"),
         (("DynamicNumber",), "number"),
         (("DynamicBoolean",), "boolean"),

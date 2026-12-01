@@ -14,6 +14,8 @@
 
 """Tests for the internal `experimental` decorator."""
 
+import asyncio
+import inspect
 from typing import Any
 
 import pytest
@@ -23,7 +25,6 @@ from a2ui.utils._experimental import SUPPRESS_ENV_VAR, experimental
 
 @experimental
 class _WithInit:
-
     def __init__(self, value: int) -> None:
         self.value = value
 
@@ -44,6 +45,11 @@ class _FromBuiltin(dict[str, Any]):
 @experimental
 def _function(x: int) -> int:
     return x * 2
+
+
+@experimental
+async def _async_function(x: int) -> int:
+    return x * 3
 
 
 @pytest.fixture(autouse=True)
@@ -87,3 +93,9 @@ def test_warnings_can_be_suppressed(
 def test_rejects_non_callables() -> None:
     with pytest.raises(TypeError):
         experimental(42)
+
+
+def test_async_function_preserves_coroutine_flag_and_warns() -> None:
+    assert inspect.iscoroutinefunction(_async_function)
+    with pytest.warns(UserWarning, match=r"\[EXPERIMENTAL\] _async_function:"):
+        assert asyncio.run(_async_function(5)) == 15
