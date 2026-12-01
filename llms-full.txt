@@ -2381,7 +2381,7 @@ See [Actions and Functions](/concepts/actions-and-functions/) and [`callRenderer
 
 Metadata payloads exchanged via transport handshakes or per-message transport metadata (rather than as [A2UI messages](#a2ui-message)) that advertise which [catalogs](#catalog) each side supports:
 
-1. Renderer capabilities ([`renderer_capabilities.json`](/specification/v1.0/schemas/#renderer_capabilities.json), sent under the `a2uiRendererCapabilities` metadata key in v1.0; [`client_capabilities.json`](/specification/v0.9.1/schemas/#client_capabilities.json) under `a2uiClientCapabilities` in v0.9.1) declare `supportedCatalogIds` and optional `inlineCatalogs` nested under the protocol version key (`"1.0"` in v1.0, `"v0.9"` in v0.9.1).
+1. Renderer capabilities ([`renderer_capabilities.json`](/specification/v1.0/schemas/#renderer_capabilities.json), sent under the `a2uiRendererCapabilities` metadata key in v1.0; [`client_capabilities.json`](/specification/v0.9.1/schemas/#client_capabilities.json) under `a2uiClientCapabilities` in v0.9.1) declare `supportedCatalogIds` and optional `inlineCatalogs` nested under the protocol version key (`"1.0"` in v1.0, `"v0.9.1"` in v0.9.1, or `"v0.9"` in v0.9).
 2. Agent capabilities ([`agent_capabilities.json`](/specification/v1.0/schemas/#agent_capabilities.json) in v1.0; [`server_capabilities.json`](/specification/v0.9.1/schemas/#server_capabilities.json) in v0.9.1) declare the agent's `supportedCatalogIds` and `acceptsInlineCatalogs` flag.
 
 See [Overview: How A2UI Works](/concepts/overview/) and [Capabilities and metadata](/specification/v1.0-a2ui/#capabilities-and-metadata) in the protocol specification.
@@ -3680,10 +3680,18 @@ Attaching capabilities and synchronized surface state to an outgoing transport r
 
 #### v0.9.1
 
+[`client_capabilities.json`](/specification/v0.9.1/schemas/#client_capabilities.json) requires the `"v0.9.1"` entry. The `"v0.9"` entry is optional, and repeats the same capabilities for agents that read only `"v0.9"`.
+
 ```json
 {
   "metadata": {
     "a2uiClientCapabilities": {
+      "v0.9.1": {
+        "supportedCatalogIds": [
+          "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
+          "travel:flights"
+        ]
+      },
       "v0.9": {
         "supportedCatalogIds": [
           "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
@@ -5355,6 +5363,8 @@ Because MCP sessions are stateful by default, declare A2UI capabilities once in 
 
 #### v0.9.1
 
+[`client_capabilities.json`](/specification/v0.9.1/schemas/#client_capabilities.json) requires the `"v0.9.1"` entry. The `"v0.9"` entry is optional, and repeats the same capabilities for MCP servers that read only `"v0.9"`.
+
 ```json
 {
   "jsonrpc": "2.0",
@@ -5369,6 +5379,11 @@ Because MCP sessions are stateful by default, declare A2UI capabilities once in 
     "capabilities": {
       "a2ui": {
         "clientCapabilities": {
+          "v0.9.1": {
+            "supportedCatalogIds": [
+              "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+            ]
+          },
           "v0.9": {
             "supportedCatalogIds": [
               "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
@@ -5412,6 +5427,8 @@ When an HTTP MCP server handles each request without session state, pass the sam
 
 #### v0.9.1
 
+As in the `initialize` request, the optional `"v0.9"` entry repeats the required `"v0.9.1"` entry for MCP servers that read only `"v0.9"`.
+
 ```json
 {
   "jsonrpc": "2.0",
@@ -5423,6 +5440,11 @@ When an HTTP MCP server handles each request without session state, pass the sam
     "_meta": {
       "a2ui": {
         "clientCapabilities": {
+          "v0.9.1": {
+            "supportedCatalogIds": [
+              "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+            ]
+          },
           "v0.9": {
             "supportedCatalogIds": [
               "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
@@ -6473,7 +6495,7 @@ def prepare_negotiated_turn(
 <details>
 <summary>Wire format: inbound renderer capabilities metadata</summary>
 
-Client renderers attach their supported [capabilities](/concepts/glossary/#capabilities) in transport [metadata](/concepts/messages/#metadata) (`a2uiRendererCapabilities` under `"1.0"` in `v1.0`, or `a2uiClientCapabilities` under `"v0.9"` in `v0.9.1`):
+Client renderers attach their supported [capabilities](/concepts/glossary/#capabilities) in transport [metadata](/concepts/messages/#metadata) (`a2uiRendererCapabilities` under `"1.0"` in `v1.0`, or `a2uiClientCapabilities` under `"v0.9.1"` in `v0.9.1`; clients should also include a `"v0.9"` entry alongside `"v0.9.1"` when talking to agents that read only `"v0.9"`, such as `@a2ui/agent` and Dart `readRendererCapabilities`, or those agents will not find any capabilities):
 
 <SchemaChips
   items={[
@@ -6512,6 +6534,9 @@ Client renderers attach their supported [capabilities](/concepts/glossary/#capab
 {
   "metadata": {
     "a2uiClientCapabilities": {
+      "v0.9.1": {
+        "supportedCatalogIds": ["https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"]
+      },
       "v0.9": {
         "supportedCatalogIds": ["https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"]
       }
@@ -9132,7 +9157,7 @@ extension A2UISessionController {
 
 #### Jetpack Compose
 
-Because `1.0.0-alpha02` targets A2UI `v0.9.1`, capabilities are advertised under `a2uiClientCapabilities` (keyed by `"v0.9"`):
+Because `1.0.0-alpha02` targets A2UI `v0.9.1`, capabilities are advertised under `a2uiClientCapabilities`. This release sends only the `"v0.9"` entry, without the `"v0.9.1"` entry shown in the wire format below:
 
 ```kotlin
 import androidx.a2ui.model.protocol.A2uiClientCapabilities
@@ -9151,7 +9176,7 @@ fun buildCapabilitiesMetadata(): Map<String, Map<String, Any?>> {
 <details>
 <summary>Wire format: renderer capabilities metadata</summary>
 
-`buildCapabilitiesMetadata()` produces the transport metadata envelope below (`"1.0"` in `v1.0`, `"v0.9"` in `v0.9.1`):
+`buildCapabilitiesMetadata()` produces the transport metadata envelope below (`"1.0"` in `v1.0`; in `v0.9.1`, the schema requires `"v0.9.1"` with an optional `"v0.9"` entry for dual-version compatibility, though Jetpack Compose `1.0.0-alpha02` above emits only `"v0.9"`):
 
 <SchemaChips
   items={[
@@ -9190,6 +9215,9 @@ fun buildCapabilitiesMetadata(): Map<String, Map<String, Any?>> {
 {
   "metadata": {
     "a2uiClientCapabilities": {
+      "v0.9.1": {
+        "supportedCatalogIds": ["https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"]
+      },
       "v0.9": {
         "supportedCatalogIds": ["https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"]
       }
@@ -15898,8 +15926,10 @@ The `a2uiClientCapabilities` object in the A2A `Message`'s `metadata` field foll
 
 **Properties:**
 
-- `supportedCatalogIds` (array of strings, required): String identifiers of supported catalogs.
-- `inlineCatalogs`: An array of inline catalog definitions provided directly by the client (useful for custom or ad-hoc components and functions).
+- `v0.9.1` (object, required): The capability structure for version 0.9.1 of the A2UI protocol.
+  - `supportedCatalogIds` (array of strings, required): String identifiers of supported catalogs.
+  - `inlineCatalogs` (array, optional): An array of inline catalog definitions provided directly by the client (useful for custom or ad-hoc components and functions).
+- `v0.9` (object, optional): The capability structure for version 0.9 of the A2UI protocol, which a client supporting both versions may include alongside `v0.9.1`, using the same `supportedCatalogIds` and `inlineCatalogs` properties.
 
 #### Client data model
 
