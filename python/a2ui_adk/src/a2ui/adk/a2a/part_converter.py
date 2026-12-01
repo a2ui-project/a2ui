@@ -68,7 +68,7 @@ class A2uiPartConverter:
         fallback_text: Optional text to fall back on if parsing fails.
         allowed_a2ui_tool_names: Optional allowlist of domain tool names whose
             `A2UI_VALIDATED_JSON_KEY` payloads (populated by trusted callbacks
-            such as `make_adk_after_tool_callback`) are emitted as A2UI parts.
+            such as `make_tool_ui_callback`) are emitted as A2UI parts.
     """
 
     def __init__(
@@ -115,8 +115,18 @@ class A2uiPartConverter:
             return []
 
         json_data = response_dict.get(constants.A2UI_VALIDATED_JSON_KEY)
-        if json_data:
+        if (
+            isinstance(json_data, list)
+            and json_data
+            and all(isinstance(message, dict) for message in json_data)
+        ):
             return [create_a2ui_part(message) for message in json_data]
+        if json_data:
+            logger.warning(
+                "Ignored malformed %s value in a tool response: expected a list"
+                " of message objects.",
+                constants.A2UI_VALIDATED_JSON_KEY,
+            )
 
         if is_a2ui_tool:
             logger.info("No result in A2UI tool response")

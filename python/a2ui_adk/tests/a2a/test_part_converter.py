@@ -18,11 +18,12 @@ import json
 from unittest.mock import patch
 
 from google.genai import types as genai_types
+import pytest
 
 from a2ui.a2a import create_a2ui_part
 from a2ui.adk import SendA2uiToClientToolset
 from a2ui.adk.a2a import A2uiPartConverter
-from a2ui.constants import A2UI_CLOSE_TAG, A2UI_OPEN_TAG
+from a2ui.constants import A2UI_CLOSE_TAG, A2UI_OPEN_TAG, A2UI_VALIDATED_JSON_KEY
 from a2ui.core import CatalogApi
 from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.core.schema import ProtocolVersion
@@ -495,3 +496,27 @@ def test_converter_leaves_thought_parts_to_adk():
     assert len(a2a_parts) == 1
     assert is_text_part(a2a_parts[0])
     assert part_metadata(a2a_parts[0]) == {"adk_thought": True}
+
+
+@pytest.mark.parametrize(
+    "malformed",
+    ["not a list", {"version": "1.0"}, ["not a message"], [{"version": "1.0"}, 3]],
+)
+def test_converter_falls_back_on_a_malformed_validated_payload(malformed) -> None:
+    catalog = BasicCatalog(ProtocolVersion.V1_0)
+    converter = A2uiPartConverter(
+        A2uiRequestProcessor([catalog]), allowed_a2ui_tool_names=("get_weather",)
+    )
+    response = {A2UI_VALIDATED_JSON_KEY: malformed, "city": "Seattle"}
+    part = genai_types.Part(
+        function_response=genai_types.FunctionResponse(
+            name="get_weather", response=response
+        )
+    )
+    # The value is not a list of message objects, so the part is converted as
+    # an ordinary function response instead of raising.
+    converted = converter.convert(part)
+    assert len(converted) == 1
+    assert not is_text_part(converted[0])
+    expected = create_a2ui_part({"version": "1.0"}, version=ProtocolVersion.V1_0)
+    assert part_metadata(converted[0]) != part_metadata(expected)

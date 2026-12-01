@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Tests for ADK `make_adk_after_tool_callback` and allowlisted converter emission."""
+"""Tests for `make_tool_pointer_binder_callback` and allowlisted converter emission."""
 
 from __future__ import annotations
 
@@ -26,8 +26,12 @@ from google.genai import types as genai_types
 import pytest
 
 from a2ui.a2a import create_a2ui_part
-from a2ui.adk import A2uiProcessorStore, make_adk_after_tool_callback
+from a2ui.adk import A2uiProcessorStore, ToolUiContext
 from a2ui.adk.a2a import A2uiEventConverter, A2uiPartConverter
+from a2ui.adk.experimental import (
+    ToolBindOptions,
+    make_tool_pointer_binder_callback,
+)
 from a2ui.constants import A2UI_TOOL_NAME, A2UI_VALIDATED_JSON_KEY
 from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.core.schema import ProtocolVersion
@@ -35,10 +39,12 @@ from a2ui.inference_formats.experimental.decision import (
     DecisionAnswer,
     DecisionBatch,
     DecisionDistribution,
+    DecisionModelError,
+    ExpressSurfaceSpec,
     MockDecisionModel,
 )
 from a2ui.inference_formats.experimental.decision_binder import (
-    ExpressSurfaceSpec,
+    ExpressSurfaceTemplate,
     ToolPointerBinder,
 )
 from a2ui.processor import A2uiRequestProcessor
@@ -74,7 +80,10 @@ class _TargetBackend(MockDecisionModel):
 
 
 def _make_binder(
-    target_choice: str = "express:weather", prob: float = 0.93
+    target_choice: str = "template:weather",
+    prob: float = 0.93,
+    *,
+    backend: MockDecisionModel | None = None,
 ) -> ToolPointerBinder:
     basic = BasicCatalog(ProtocolVersion.V1_0)
     spec = ExpressSurfaceSpec(
@@ -89,9 +98,9 @@ root = Card(Column([
         required_paths=("/city", "/summary"),
     )
     return ToolPointerBinder(
-        _TargetBackend(target_choice, prob),
+        backend or _TargetBackend(target_choice, prob),
         transport_catalogs=[basic],
-        express_surfaces=[spec],
+        surface_templates=[ExpressSurfaceTemplate(spec, catalogs=[basic])],
     )
 
 
@@ -129,7 +138,7 @@ async def test_after_tool_callback_binds_updates_state_and_emits_via_converters(
     store.set("sess-1", processor)
 
     binder = _make_binder()
-    callback = make_adk_after_tool_callback(
+    callback = make_tool_pointer_binder_callback(
         binder,
         processor_store=store,
         allowed_tools=("get_weather",),
@@ -218,7 +227,7 @@ async def test_spoofing_rejected_in_part_converter_and_stripped_in_callback() ->
     assert a2a_parts[0].root.metadata != expected_a2ui.root.metadata
 
     # 2. Callback strips untrusted A2UI_VALIDATED_JSON_KEY on non-allowlisted tools.
-    callback = make_adk_after_tool_callback(
+    callback = make_tool_pointer_binder_callback(
         _make_binder(), allowed_tools=("get_weather",)
     )
     ctx = _tool_context()
@@ -226,14 +235,15 @@ async def test_spoofing_rejected_in_part_converter_and_stripped_in_callback() ->
         tool=_tool_mock("untrusted_mcp_tool"),
         args={},
         tool_context=ctx,
-        tool_response=spoofed_response,
+        # The callback strips the key from the response it is given.
+        tool_response=dict(spoofed_response),
     )
     assert stripped == {"city": "Seattle", "summary": "Cloudy"}
     assert A2UI_VALIDATED_JSON_KEY not in stripped
     assert ctx.actions.skip_summarization is False
 
     # 3. Callback also strips untrusted key before binding on allowlisted tools.
-    abstain_callback = make_adk_after_tool_callback(
+    abstain_callback = make_tool_pointer_binder_callback(
         _make_binder(target_choice="none", prob=0.9),
         allowed_tools=("get_weather",),
     )
@@ -242,7 +252,7 @@ async def test_spoofing_rejected_in_part_converter_and_stripped_in_callback() ->
         tool=_tool_mock("get_weather"),
         args={},
         tool_context=ctx2,
-        tool_response=spoofed_response,
+        tool_response=dict(spoofed_response),
     )
     assert stripped_allowlisted == {"city": "Seattle", "summary": "Cloudy"}
     assert A2UI_VALIDATED_JSON_KEY not in stripped_allowlisted
@@ -255,7 +265,7 @@ async def test_abstention_passthrough_and_send_a2ui_tool_ignored() -> None:
     state = RendererState([catalog])
     processor = A2uiRequestProcessor([catalog], state=state)
 
-    callback = make_adk_after_tool_callback(
+    callback = make_tool_pointer_binder_callback(
         _make_binder(target_choice="none", prob=0.95),
         processor_store=processor,
         allowed_tools=("get_weather",),
@@ -296,7 +306,7 @@ async def test_repeated_calls_generate_unique_surface_ids_on_renderer_state() ->
     catalog = BasicCatalog(ProtocolVersion.V1_0)
     state = RendererState([catalog])
     processor = A2uiRequestProcessor([catalog], state=state)
-    callback = make_adk_after_tool_callback(
+    callback = make_tool_pointer_binder_callback(
         _make_binder(),
         processor_store=processor,
         allowed_tools=("get_weather",),
@@ -322,14 +332,14 @@ async def test_repeated_calls_generate_unique_surface_ids_on_renderer_state() ->
     assert state.get_surface(sid2) is not None
 
 
-def test_lazy_export_does_not_eagerly_load_decision_binder_or_warn(
+def test_importing_a2ui_adk_loads_no_experimental_modules(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("A2UI_SUPPRESS_EXPERIMENTAL_FEATURE_WARNINGS", raising=False)
     for mod in list(sys.modules):
         if mod == "a2ui.adk" or mod.startswith((
             "a2ui.adk.",
-            "a2ui.inference_formats.experimental.decision_binder",
+            "a2ui.inference_formats.experimental",
         )):
             monkeypatch.delitem(sys.modules, mod)
 
@@ -337,23 +347,26 @@ def test_lazy_export_does_not_eagerly_load_decision_binder_or_warn(
         warnings.simplefilter("always")
         adk = importlib.import_module("a2ui.adk")
 
-    assert "a2ui.adk.decision_callbacks" not in sys.modules
-    assert "a2ui.inference_formats.experimental.decision_binder" not in sys.modules
+    assert "a2ui.adk.experimental" not in sys.modules
+    assert not any(
+        mod.startswith("a2ui.inference_formats.experimental") for mod in sys.modules
+    )
     assert not any("[EXPERIMENTAL]" in str(w.message) for w in caught)
-    assert "make_adk_after_tool_callback" in adk.__all__
+    assert "make_tool_ui_callback" in adk.__all__
+    assert not hasattr(adk, "make_tool_pointer_binder_callback")
 
-    # Accessing the attribute resolves lazily without requiring a2a.
-    fn = adk.make_adk_after_tool_callback
-    assert callable(fn)
-    assert "a2ui.adk.decision_callbacks" in sys.modules
-    assert "a2ui.inference_formats.experimental.decision_binder" not in sys.modules
+    # The binder callback's module only needs the binder's types for checking.
+    importlib.import_module("a2ui.adk.experimental")
+    assert not any(
+        mod.startswith("a2ui.inference_formats.experimental") for mod in sys.modules
+    )
 
 
 @pytest.mark.asyncio
 async def test_callback_skips_binding_when_processor_store_returns_none() -> None:
     store = A2uiProcessorStore()
     ctx = _tool_context()
-    callback = make_adk_after_tool_callback(
+    callback = make_tool_pointer_binder_callback(
         _make_binder(),
         processor_store=store,
         allowed_tools=("get_weather",),
@@ -372,7 +385,7 @@ def test_bare_str_rejected_for_adk_tool_allowlists() -> None:
     catalog = BasicCatalog(ProtocolVersion.V1_0)
     processor = A2uiRequestProcessor([catalog])
     with pytest.raises(TypeError, match="allowed_tools"):
-        make_adk_after_tool_callback(
+        make_tool_pointer_binder_callback(
             _make_binder(),
             allowed_tools="get_weather",  # type: ignore[arg-type]
         )
@@ -432,7 +445,7 @@ async def test_callback_binds_and_lowers_macro_target() -> None:
         macro_catalog_id=macro_cid,
     )
     ctx = _tool_context()
-    callback = make_adk_after_tool_callback(
+    callback = make_tool_pointer_binder_callback(
         binder,
         allowed_tools=("get_alert",),
     )
@@ -449,3 +462,105 @@ async def test_callback_binds_and_lowers_macro_target() -> None:
     assert "AlertCard" not in comp_types
     assert "Card" in comp_types
     assert ctx.actions.skip_summarization is True
+
+
+@pytest.mark.asyncio
+async def test_binder_failure_falls_back_to_the_tool_response(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class _FailingModel(MockDecisionModel):
+
+        async def __call__(self, batch: DecisionBatch) -> list[DecisionAnswer]:
+            raise DecisionModelError("decision model unavailable")
+
+    callback = make_tool_pointer_binder_callback(
+        _make_binder(backend=_FailingModel()), allowed_tools=("get_weather",)
+    )
+    ctx = _tool_context()
+    with caplog.at_level("WARNING"):
+        result = await callback(
+            tool=_tool_mock("get_weather"),
+            args={},
+            tool_context=ctx,
+            tool_response={"city": "Seattle", "summary": "Sunny"},
+        )
+    # The tool succeeded, so the model still gets its response to summarize.
+    assert result is None
+    assert ctx.actions.skip_summarization is False
+    assert "DecisionModelError" in caplog.text
+
+    raising = make_tool_pointer_binder_callback(
+        _make_binder(backend=_FailingModel()),
+        allowed_tools=("get_weather",),
+        on_binder_error="raise",
+    )
+    with pytest.raises(DecisionModelError, match="unavailable"):
+        await raising(
+            tool=_tool_mock("get_weather"),
+            args={},
+            tool_context=_tool_context(),
+            tool_response={"city": "Seattle", "summary": "Sunny"},
+        )
+
+
+@pytest.mark.asyncio
+async def test_stateless_processor_rejects_messages_its_catalogs_cannot_render(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The session's renderer speaks v0.9.1, but the binder emits v1.0 messages.
+    old_processor = A2uiRequestProcessor([BasicCatalog(ProtocolVersion.V0_9_1)])
+    assert old_processor.state is None
+    callback = make_tool_pointer_binder_callback(
+        _make_binder(), processor_store=old_processor, allowed_tools=("get_weather",)
+    )
+    ctx = _tool_context()
+    with caplog.at_level("WARNING"):
+        result = await callback(
+            tool=_tool_mock("get_weather"),
+            args={},
+            tool_context=ctx,
+            tool_response={"city": "Seattle", "summary": "Sunny"},
+        )
+    assert result is None
+    assert ctx.actions.skip_summarization is False
+    assert "Rejected invalid A2UI payload" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_per_tool_bind_options_intent_and_skip_summarization() -> None:
+    backend = _TargetBackend("template:weather", 0.93)
+    seen: list[ToolUiContext] = []
+
+    def intent(ctx: ToolUiContext) -> str:
+        seen.append(ctx)
+        return f"Weather for {ctx.args['city']}"
+
+    callback = make_tool_pointer_binder_callback(
+        _make_binder(backend=backend),
+        intent_builder=intent,
+        bind_options={
+            "get_weather": ToolBindOptions(
+                exclude=("/station_id",), context={"units": "metric"}
+            )
+        },
+        skip_summarization=False,
+    )
+    ctx = _tool_context()
+    result = await callback(
+        tool=_tool_mock("get_weather"),
+        args={"city": "Seattle"},
+        tool_context=ctx,
+        tool_response={"city": "Seattle", "summary": "Sunny", "station_id": "KSEA"},
+    )
+    assert result is not None
+    # The excluded field stays in the tool result but not in the surface's data.
+    assert result["tool_result"]["station_id"] == "KSEA"
+    data_model = result[A2UI_VALIDATED_JSON_KEY][-1]["updateDataModel"]["value"]
+    assert data_model == {"city": "Seattle", "summary": "Sunny"}
+    assert ctx.actions.skip_summarization is False
+    assert [c.tool.name for c in seen] == ["get_weather"]
+    batch = backend.batches[0]
+    assert batch.state is not None
+    assert "Intent: Weather for Seattle" in batch.state
+    assert "/station_id" not in batch.state
+    assert batch.shared_context == {"units": "metric"}
