@@ -113,22 +113,11 @@ dependencies = [
     { name = "a2ui-core" },
 ]
 
-[package.optional-dependencies]
-adk = [
-    { name = "a2ui-adk" },
-]
-adk-a2a = [
-    { name = "a2ui-adk", extra = ["a2a"] },
-]
-
 [package.metadata]
 requires-dist = [
-    { name = "a2ui-adk", marker = "extra == 'adk'", editable = "python/a2ui_adk" },
-    { name = "a2ui-adk", extras = ["a2a"], marker = "extra == 'adk-a2a'", editable = "python/a2ui_adk" },
     { name = "a2ui-agent-sdk", editable = "python/a2ui_agent" },
     { name = "a2ui-core", editable = "python/a2ui_core" },
 ]
-provides-extras = ["adk", "adk-a2a"]
 
 [[package]]
 name = "a2ui-agent-sdk"

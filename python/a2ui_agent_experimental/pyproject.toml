@@ -31,14 +31,6 @@ Repository = "https://github.com/a2ui-project/a2ui/tree/main/python/a2ui_agent_e
 Changelog = "https://github.com/a2ui-project/a2ui/blob/main/python/a2ui_agent_experimental/CHANGELOG.md"
 Issues = "https://github.com/a2ui-project/a2ui/issues"
 
-[project.optional-dependencies]
-adk = [
-  "a2ui-adk>0.3.0",
-]
-adk-a2a = [
-  "a2ui-adk[a2a]>0.3.0",
-]
-
 [build-system]
 requires = [
   "hatchling",

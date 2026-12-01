@@ -7,21 +7,14 @@ Everything in this package can change or be removed in any release. The entry po
 ## Installation
 
 ```bash
-# Framework-neutral experiments
 pip install a2ui-agent-experimental
-
-# With ADK tool UI integration
-pip install "a2ui-agent-experimental[adk]"
-
-# With ADK + A2A post-model UI integration
-pip install "a2ui-agent-experimental[adk-a2a]"
 ```
 
-The base installation depends only on `a2ui-core` and `a2ui-agent-sdk`, with no dependency on `google-adk`, `a2a-sdk`, `google-genai`, or `httpx`.
+This package depends only on `a2ui-core` and `a2ui-agent-sdk`, with no dependency on `google-adk`, `a2a-sdk`, `google-genai`, or `httpx`.
 
 ## Contents
 
-Available with the base install (`a2ui.experimental.decision`):
+Available in `a2ui.experimental.decision`:
 
 - `DecisionModel`, `DecisionBatch`, `DecisionQuestion`, `DecisionAnswer`, `DecisionDistribution`, `DecisionModelError`: Vendor-agnostic contract and data models for structured decision batches.
 - `ask`, `yes_no`, `choice`, `score`, `QuestionSpec`, `DecisionAnswers`: Ergonomic helpers for composing and invoking decision batches.
@@ -29,11 +22,11 @@ Available with the base install (`a2ui.experimental.decision`):
 - `inspect_pointers`, `redact_payload`, `PointerSummary`, `DefaultSecretFilter`, `BasicEnglishTypeClassifier`, `SemanticType`: RFC 6901 JSON Pointer inspection, semantic classification, and secret redaction for structured payloads.
 - `MockDecisionModel`, `Calibration`, `answer_from_distribution`, `invoke_decision_model`: Deterministic offline model and calibration utilities for testing and evaluation.
 
-Public SDK seams consumed from `a2ui-agent-sdk`:
+Public APIs consumed from `a2ui-agent-sdk`:
 
 - `a2ui.utils.CatalogSchemaInspector`, `a2ui.utils.PropertyInfo`, `a2ui.utils.resolve_default_catalog_id`: Read-only catalog schema inspection. `CatalogSchemaInspector` is itself experimental and warns when it is constructed.
-- `a2ui.transformers.macros.MacroExpander`: Builds inference catalogs from `@macro` functions with `transform_catalogs` and lowers macro components with `transform_to_transport`. Pass `on_collision="shadow"` to drop a macro whose name a base catalog already defines.
-- `a2ui.utils.seed_surface_catalogs`, `a2ui.utils.commit_or_validate_messages`: Resolve each surface's catalog across turns, then commit the lowered messages atomically to a `RendererState` or validate them statelessly.
+- `a2ui.transformers.macros.MacroExpander`: Builds inference catalogs from `@macro` functions with `transform_catalogs` and transforms macro components with `transform_to_transport`. Pass `on_collision="shadow_same_catalog"` or `"shadow_any_base"` to drop a macro whose name a base catalog already defines.
+- `a2ui.utils.seed_surface_catalogs`, `a2ui.utils.commit_or_validate_messages`: Resolve each surface's catalog across turns, then commit the transformed messages atomically to a `RendererState` or validate them statelessly.
 
 ## Running tests
 
