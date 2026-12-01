@@ -210,6 +210,12 @@ class MacroExpander:
                 ``"passthrough"`` (default) logs the error and retains the unexpanded
                 component; ``"raise"`` raises ``A2uiValidationError`` so agent retry
                 loops can surface and self-correct the error.
+            on_collision: Collision handling policy when a macro shares a name with a
+                component in a registered base catalog (and that base component is not
+                pruned by ``passthrough_components``): ``"raise"`` (default) raises
+                ``A2uiCatalogError`` when augmenting that base catalog in place;
+                ``"shadow"`` omits colliding macros from the inference catalog and skips
+                expanding them at runtime so the base component wins.
         """
         if on_error not in ("passthrough", "raise"):
             raise ValueError(
@@ -286,10 +292,13 @@ class MacroExpander:
         if self.on_collision != "shadow":
             return set()
         if self.catalog_id is not None:
-            return set(self._catalog_base_components.get(self.catalog_id, set()))
-        shadowed: set[str] = set()
-        for comps in self._catalog_base_components.values():
-            shadowed.update(comps)
+            shadowed = set(self._catalog_base_components.get(self.catalog_id, set()))
+        else:
+            shadowed = set()
+            for comps in self._catalog_base_components.values():
+                shadowed.update(comps)
+        if self.passthrough_components is not None:
+            shadowed &= self.passthrough_components
         return shadowed
 
     def _active_macros(self) -> list[_MacroMetadata]:
@@ -349,7 +358,7 @@ class MacroExpander:
             self.register_catalog(catalog)
 
         if not catalogs:
-            return [self.to_catalog()] if self.macros else []
+            return [self.to_catalog()] if self._active_macros() else []
 
         if self._target_family == "1.0":
             has_matching_catalog_id = self.catalog_id is not None and any(
@@ -391,7 +400,8 @@ class MacroExpander:
             A new Catalog containing macro component schemas.
 
         Raises:
-            A2uiCatalogError: If a macro component collides with an existing component in the base catalog.
+            A2uiCatalogError: If ``on_collision == "raise"`` and a macro component
+                collides with an existing retained component in the base catalog.
             A2uiValidationError: If macro protocol versions or v1.0 component names are invalid.
         """
         base_family = (

@@ -22,6 +22,8 @@ import sys
 import pytest
 
 from a2ui.core import A2uiCatalogError, Catalog
+from a2ui.core.basic_catalog import BasicCatalog
+from a2ui.core.schema import ProtocolVersion
 from a2ui.utils import (
     CatalogSchemaInspector,
     PropertyInfo,
@@ -72,7 +74,7 @@ def test_property_info_classifies_all_kinds() -> None:
     inspector = CatalogSchemaInspector(cat)
 
     assert inspector.catalog_id == "https://example.com/cat/v1"
-    assert inspector.protocol_version == "1.0"
+    assert inspector.protocol_version is ProtocolVersion.V1_0
     assert inspector.component_names() == ("Card",)
     assert inspector.component_description("Card") == "A container card."
     assert inspector.allowed_parents("Card") == ("Column",)
@@ -122,20 +124,174 @@ def test_for_catalogs_rejects_empty_and_mixed_versions() -> None:
         CatalogSchemaInspector.for_catalogs([c1, v09])
 
 
-def test_unknown_component_error_and_empty_defaults() -> None:
-    inspector = CatalogSchemaInspector(_sample_v1_catalog())
-    assert inspector.component_description("Missing") is None
-    assert inspector.component_properties("Missing") == ()
-    assert inspector.component_required("Missing") == frozenset()
-    assert inspector.is_checkable("Missing") is False
-    assert inspector.custom_envelope_properties("Missing") == frozenset()
-    assert inspector.allowed_parents("Missing") == ()
-    assert inspector.allowed_children("Missing") == ()
+def test_unknown_component_raises_key_error_and_undocumented_returns_none() -> None:
+    cat = Catalog.from_json({
+        "catalogId": "https://example.com/cat/v1",
+        "protocolVersion": "1.0",
+        "components": {
+            "Bare": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "component": {"const": "Bare"},
+                    "title": {"type": "string"},
+                },
+                "required": ["id", "component", "title"],
+            }
+        },
+    })
+    inspector = CatalogSchemaInspector(cat)
+    assert inspector.component_description("Bare") is None
+    assert inspector.component_properties("Bare") == ("title",)
+    assert inspector.allowed_parents("Bare") == ()
+    assert inspector.allowed_children("Bare") == ()
+    assert inspector.is_checkable("Bare") is False
+    assert inspector.custom_envelope_properties("Bare") == frozenset()
 
+    for call in (
+        lambda: inspector.component_description("Missing"),
+        lambda: inspector.component_properties("Missing"),
+        lambda: inspector.component_required("Missing"),
+        lambda: inspector.component_property_infos("Missing"),
+        lambda: inspector.is_checkable("Missing"),
+        lambda: inspector.custom_envelope_properties("Missing"),
+        lambda: inspector.allowed_parents("Missing"),
+        lambda: inspector.allowed_children("Missing"),
+    ):
+        with pytest.raises(KeyError):
+            call()
     with pytest.raises(KeyError):
-        inspector.component_property_infos("Missing")
-    with pytest.raises(KeyError):
-        inspector.property_info("Card", "does_not_exist")
+        inspector.property_info("Bare", "does_not_exist")
+
+
+def test_property_classification_edge_cases() -> None:
+    cat = Catalog.from_json({
+        "catalogId": "https://example.com/cat/edge/v1",
+        "protocolVersion": "1.0",
+        "components": {
+            "Widget": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "component": {"const": "Widget"},
+                    "@checks": {
+                        "type": "array",
+                        "items": {"$ref": "common_types.json#/$defs/CheckRule"},
+                    },
+                    "metadata": {"type": "string"},
+                    "multiDynamic": {
+                        "oneOf": [
+                            {"$ref": "common_types.json#/$defs/DynamicString"},
+                            {"$ref": "common_types.json#/$defs/DynamicNumber"},
+                        ]
+                    },
+                    "nullableInt": {"type": ["integer", "null"]},
+                    "allOfInt": {"allOf": [{"type": "integer"}, {"minimum": 0}]},
+                    "boundAllOfInt": {
+                        "oneOf": [
+                            {"allOf": [{"type": ["integer", "null"]}]},
+                            {"$ref": "common_types.json#/$defs/DataBinding"},
+                        ]
+                    },
+                    "flattenedAction": {
+                        "oneOf": [
+                            {
+                                "type": "object",
+                                "properties": {"event": {"type": "object"}},
+                                "required": ["event"],
+                            },
+                            {
+                                "type": "object",
+                                "properties": {"functionCall": {"type": "object"}},
+                                "required": ["functionCall"],
+                            },
+                        ]
+                    },
+                    "notAnAction": {
+                        "oneOf": [{
+                            "type": "object",
+                            "properties": {
+                                "event": {"type": "string"},
+                                "other": {"type": "string"},
+                            },
+                        }]
+                    },
+                },
+            }
+        },
+    })
+    inspector = CatalogSchemaInspector(cat)
+
+    # Structural and standard envelope keys are excluded, while custom
+    # envelope-named properties (here `metadata: string`) are retained.
+    props = inspector.component_properties("Widget")
+    assert "id" not in props
+    assert "component" not in props
+    assert "@checks" not in props
+    assert "checks" not in props
+    assert "metadata" in props
+    assert inspector.custom_envelope_properties("Widget") == frozenset({"metadata"})
+    assert inspector.is_checkable("Widget") is True
+
+    by_name = {info.name: info for info in inspector.component_property_infos("Widget")}
+    assert by_name["multiDynamic"].kind == "data_value"
+    assert by_name["multiDynamic"].value_type == "any"
+    assert by_name["nullableInt"].kind == "literal"
+    assert by_name["nullableInt"].value_type == "number"
+    assert by_name["nullableInt"].is_integer is True
+    assert by_name["allOfInt"].kind == "literal"
+    assert by_name["allOfInt"].value_type == "number"
+    assert by_name["allOfInt"].is_integer is True
+    assert by_name["boundAllOfInt"].kind == "data_value"
+    assert by_name["boundAllOfInt"].value_type == "number"
+    assert by_name["boundAllOfInt"].is_integer is True
+    assert by_name["flattenedAction"].kind == "action"
+    assert by_name["notAnAction"].kind == "structured"
+
+
+def test_real_v1_basic_catalog_inspection() -> None:
+    basic = BasicCatalog("1.0")
+    inspector = CatalogSchemaInspector(basic)
+
+    assert inspector.protocol_version is ProtocolVersion.V1_0
+    assert inspector.catalog_id == basic.catalog_id
+
+    structural_keys = {
+        "component",
+        "id",
+        "catalogId",
+        "checks",
+        "accessibility",
+        "metadata",
+        "@catalogId",
+        "@checks",
+        "@accessibility",
+        "@metadata",
+    }
+    names = inspector.component_names()
+    assert {"Text", "Button", "Column", "Tabs", "TextField", "Slider"} <= set(names)
+    for comp_name in names:
+        props = set(inspector.component_properties(comp_name))
+        custom = inspector.custom_envelope_properties(comp_name)
+        assert not (props & (structural_keys - custom)), (
+            f"Unexpected structural keys on {comp_name}:"
+            f" {props & (structural_keys - custom)}"
+        )
+
+    assert inspector.property_info("Text", "text").kind == "data_value"
+    assert inspector.property_info("Text", "text").value_type == "string"
+    assert inspector.property_info("Button", "child").kind == "child"
+    assert inspector.property_info("Button", "action").kind == "action"
+    assert inspector.property_info("Column", "children").kind == "child_list"
+    tabs_info = inspector.property_info("Tabs", "tabs")
+    assert tabs_info.kind == "named_child_array"
+    assert tabs_info.child_id_key == "child"
+    assert tabs_info.label_key == "title"
+    assert inspector.is_checkable("TextField") is True
+    assert inspector.property_info("TextField", "value").kind == "data_value"
+    assert inspector.property_info("TextField", "value").value_type == "string"
+    assert inspector.property_info("Slider", "value").kind == "data_value"
+    assert inspector.property_info("Slider", "value").value_type == "number"
 
 
 @pytest.mark.parametrize(

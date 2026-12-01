@@ -19,15 +19,17 @@ from __future__ import annotations
 import pytest
 
 from a2ui.builder.v1_0.catalogs.basic import Card, Column, Text
-from a2ui.core import A2uiCatalogError, A2uiError, Catalog
+from a2ui.core import A2uiCatalogError, A2uiError, A2uiValidationError, Catalog
 from a2ui.core.schema.v1_0 import DynamicString
 from a2ui.inference_formats import to_message_models
+from a2ui.parser import to_message_dicts
 from a2ui.transformers.macros import MacroExpander, macro
 from a2ui.utils import (
     CatalogSchemaInspector,
     RendererState,
     commit_or_validate_messages,
     seed_surface_catalogs,
+    validate_payload,
 )
 
 
@@ -150,6 +152,107 @@ def test_macro_expander_on_collision_shadow_and_raise() -> None:
         MacroExpander([AlertCard], on_collision="ignore")  # type: ignore[arg-type]
 
 
+def test_macro_expander_shadow_runtime_with_and_without_passthrough() -> None:
+    cat = _basic_v1_catalog()
+
+    @macro("Card")
+    def ShadowedCard(title: DynamicString) -> Text:
+        return Text(text=title)
+
+    # Without passthrough_components: base `Card` shadows macro `Card` at both
+    # schema time (including empty transform_catalogs) and runtime.
+    shadowed_expander = MacroExpander(
+        [ShadowedCard],
+        base_catalogs=[cat],
+        on_collision="shadow",
+    )
+    assert shadowed_expander.transform_catalogs([]) == []
+
+    base_card_msgs = to_message_models([
+        {
+            "version": "1.0",
+            "createSurface": {"surfaceId": "s1", "catalogId": cat.catalog_id},
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s1",
+                "components": [
+                    {"id": "root", "component": "Card", "child": "t1"},
+                    {"id": "t1", "component": "Text", "text": "Base"},
+                ],
+            },
+        },
+    ])
+    lowered_shadowed = to_message_dicts(
+        shadowed_expander.transform_to_transport(base_card_msgs)
+    )
+    comps = lowered_shadowed[1]["updateComponents"]["components"]
+    assert comps[0]["component"] == "Card"
+    assert comps[0]["child"] == "t1"
+
+    # With passthrough_components pruning `Card`: macro `Card` is NOT shadowed,
+    # appears in transform_catalogs([]) and expands at runtime.
+    pruned_expander = MacroExpander(
+        [ShadowedCard],
+        base_catalogs=[cat],
+        passthrough_components=["Text"],
+        on_collision="shadow",
+    )
+    empty_cats = pruned_expander.transform_catalogs([])
+    assert len(empty_cats) == 1
+    assert "Card" in empty_cats[0].components
+    pruned_cats = pruned_expander.transform_catalogs([cat])
+    assert len(pruned_cats) == 2
+    assert "Card" not in pruned_cats[0].components
+    assert "Card" in pruned_cats[1].components
+
+    macro_card_msgs = to_message_models([
+        {
+            "version": "1.0",
+            "createSurface": {"surfaceId": "s2", "catalogId": cat.catalog_id},
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s2",
+                "components": [
+                    {
+                        "id": "root",
+                        "component": "Card",
+                        "@catalogId": pruned_expander.macro_catalog_id,
+                        "title": "Expanded",
+                    },
+                ],
+            },
+        },
+    ])
+    lowered_pruned = to_message_dicts(
+        pruned_expander.transform_to_transport(macro_card_msgs)
+    )
+    pruned_comps = lowered_pruned[1]["updateComponents"]["components"]
+    assert len(pruned_comps) == 1
+    assert pruned_comps[0]["id"] == "root"
+    assert pruned_comps[0]["component"] == "Text"
+    assert pruned_comps[0]["text"] == "Expanded"
+
+    # With passthrough_components retaining `Card`: base `Card` still shadows
+    # macro `Card` at both schema time and runtime.
+    retained_expander = MacroExpander(
+        [ShadowedCard],
+        base_catalogs=[cat],
+        passthrough_components=["Card", "Text"],
+        on_collision="shadow",
+    )
+    assert retained_expander.transform_catalogs([]) == []
+    lowered_retained = to_message_dicts(
+        retained_expander.transform_to_transport(base_card_msgs)
+    )
+    retained_comps = lowered_retained[1]["updateComponents"]["components"]
+    assert retained_comps[0]["component"] == "Card"
+    assert retained_comps[0]["child"] == "t1"
+
+
 def test_macro_transform_and_commit_or_validate_atomic_and_stateless() -> None:
     cat = _basic_v1_catalog()
     macro_cid = "https://example.com/macros"
@@ -183,10 +286,12 @@ def test_macro_transform_and_commit_or_validate_atomic_and_stateless() -> None:
     # Stateless transform + validate
     seeded = seed_surface_catalogs(msgs, catalogs=[cat])
     transformed = expander.transform_to_transport(msgs, surface_catalogs=seeded)
-    stateless = commit_or_validate_messages(
-        transformed, catalogs=[cat], surface_catalog_ids=seeded
+    assert (
+        commit_or_validate_messages(
+            transformed, catalogs=[cat], surface_catalog_ids=seeded
+        )
+        is None
     )
-    assert len(stateless) == 2
 
     # Stateful atomic commit
     state = RendererState([cat])
@@ -194,8 +299,11 @@ def test_macro_transform_and_commit_or_validate_atomic_and_stateless() -> None:
     transformed_stateful = expander.transform_to_transport(
         msgs, surface_catalogs=seeded_stateful
     )
-    commit_or_validate_messages(
-        transformed_stateful, catalogs=[cat], renderer_state=state
+    assert (
+        commit_or_validate_messages(
+            transformed_stateful, catalogs=[cat], renderer_state=state
+        )
+        is None
     )
     assert state.get_surface("s1") is not None
 
@@ -224,7 +332,7 @@ def test_seed_surface_catalogs_respects_create_and_delete_lifecycle() -> None:
     cat = _basic_v1_catalog()
     # A surface created or deleted within the batch should not get a synthetic
     # pre-batch catalog entry, nor should deleteSurface erase a pre-existing
-    # surface from surface_catalogs before validate_payload replays the batch.
+    # surface from surface_catalog_ids before validate_payload replays the batch.
     msgs = to_message_models([
         {
             "version": "1.0",
@@ -254,8 +362,125 @@ def test_seed_surface_catalogs_respects_create_and_delete_lifecycle() -> None:
         },
     ])
     seeded = seed_surface_catalogs(
-        msgs, catalogs=[cat], surface_catalogs={"s_existing": cat.catalog_id}
+        msgs, catalogs=[cat], surface_catalog_ids={"s_existing": cat.catalog_id}
     )
     assert "s_new" not in seeded
     assert seeded["s_existing"] == cat.catalog_id
     assert seeded["s_bare"] == cat.catalog_id
+
+
+def test_seed_surface_catalogs_populated_state_and_defaultless_surface() -> None:
+    cat = _basic_v1_catalog()
+    state = RendererState([cat])
+    state.apply([
+        {
+            "version": "1.0",
+            "createSurface": {"surfaceId": "s_default", "catalogId": cat.catalog_id},
+        },
+        {"version": "1.0", "createSurface": {"surfaceId": "s_defaultless"}},
+    ])
+
+    update_msgs = to_message_models([
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s_defaultless",
+                "components": [{
+                    "id": "root",
+                    "component": "Text",
+                    "@catalogId": cat.catalog_id,
+                    "text": "Explicit",
+                }],
+            },
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s_bare",
+                "components": [{"id": "root", "component": "Text", "text": "Bare"}],
+            },
+        },
+    ])
+
+    seeded = seed_surface_catalogs(update_msgs, catalogs=[cat], renderer_state=state)
+    assert seeded["s_default"] == cat.catalog_id
+    assert "s_defaultless" in seeded
+    assert seeded["s_defaultless"] is None
+    assert seeded["s_bare"] == cat.catalog_id
+
+
+def test_stateless_commit_or_validate_preserves_defaultless_surface() -> None:
+    cat = _basic_v1_catalog()
+    annotated = to_message_models([{
+        "version": "1.0",
+        "updateComponents": {
+            "surfaceId": "s_defaultless",
+            "components": [{
+                "id": "root",
+                "component": "Text",
+                "@catalogId": cat.catalog_id,
+                "text": "Explicit",
+            }],
+        },
+    }])
+    unannotated = to_message_models([{
+        "version": "1.0",
+        "updateComponents": {
+            "surfaceId": "s_defaultless",
+            "components": [{"id": "root", "component": "Text", "text": "Missing"}],
+        },
+    }])
+
+    assert (
+        commit_or_validate_messages(
+            annotated,
+            catalogs=[cat],
+            surface_catalog_ids={"s_defaultless": None},
+        )
+        is None
+    )
+
+    with pytest.raises(A2uiValidationError):
+        commit_or_validate_messages(
+            unannotated,
+            catalogs=[cat],
+            surface_catalog_ids={"s_defaultless": None},
+        )
+
+    # Also verify catalogless nested function calls fail on a defaultless surface.
+    fn_cat = Catalog.from_json({
+        "catalogId": "https://example.com/fn/v1",
+        "protocolVersion": "1.0",
+        "components": {},
+        "functions": {
+            "echo": {
+                "allowedCallers": "agentOnly",
+                "args": {
+                    "type": "object",
+                    "properties": {
+                        "label": {"$ref": "common_types.json#/$defs/DynamicString"}
+                    },
+                },
+            },
+            "greet": {
+                "allowedCallers": "agentOnly",
+                "args": {"type": "object", "properties": {}},
+            },
+        },
+    })
+    fn_call = {
+        "version": "1.0",
+        "callRendererFunction": {
+            "functionCallId": "fc1",
+            "surfaceId": "s_defaultless",
+            "callFunction": {
+                "@call": "echo",
+                "catalogId": fn_cat.catalog_id,
+                "args": {"label": {"@call": "greet"}},
+            },
+        },
+    }
+    with pytest.raises(A2uiValidationError, match="has no default catalog"):
+        validate_payload(
+            [fn_cat], [fn_call], surface_catalog_ids={"s_defaultless": None}
+        )
