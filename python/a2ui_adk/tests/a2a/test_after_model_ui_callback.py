@@ -120,7 +120,7 @@ async def test_after_model_callback_appends_a2ui_parts_and_roundtrips_via_event_
         seen_contexts.append(ctx)
         return _valid_v1_messages(ctx.surface_id, catalog.catalog_id)
 
-    callback = make_after_model_ui_callback(producer, processor_store=store)
+    callback = make_after_model_ui_callback(producer, a2ui_processor=store)
 
     original_parts = [genai_types.Part(text="Here is your flight summary.")]
     llm_response = LlmResponse(
@@ -160,11 +160,8 @@ async def test_after_model_callback_appends_a2ui_parts_and_roundtrips_via_event_
     with patch(
         "google.adk.a2a.converters.event_converter.convert_event_to_a2a_events"
     ) as mock_base:
-        mock_base.side_effect = (
-            lambda *args: [
-                converted.extend(args[4](p)) for p in updated.content.parts or ()
-            ]
-            and []
+        mock_base.side_effect = lambda *args: (
+            [converted.extend(args[4](p)) for p in updated.content.parts or ()] and []
         )
         event_converter(event, inv_ctx)
 
@@ -191,7 +188,7 @@ async def test_after_model_callback_filters_thought_parts_and_concatenates_text(
         seen_texts.append(ctx.text)
         return _valid_v1_messages(ctx.surface_id, catalog.catalog_id)
 
-    callback = make_after_model_ui_callback(producer, processor_store=processor)
+    callback = make_after_model_ui_callback(producer, a2ui_processor=processor)
 
     # Thought part contains delimited A2UI, which must NOT trigger has_format_content.
     llm_response = LlmResponse(
@@ -282,7 +279,7 @@ async def test_after_model_callback_skips_function_call_existing_a2ui_and_delimi
         return None
 
     # 1. Response with function_call part
-    callback = make_after_model_ui_callback(producer, processor_store=express_processor)
+    callback = make_after_model_ui_callback(producer, a2ui_processor=express_processor)
     fc_response = LlmResponse(
         content=genai_types.Content(
             role="model",
@@ -335,7 +332,7 @@ async def test_after_model_callback_skips_function_call_existing_a2ui_and_delimi
 
     # 4. Response carrying delimited Direct JSON A2UI text
     json_callback = make_after_model_ui_callback(
-        producer, processor_store=json_processor
+        producer, a2ui_processor=json_processor
     )
     delimited_json = LlmResponse(
         content=genai_types.Content(
@@ -361,7 +358,7 @@ async def test_after_model_callback_skips_when_processor_store_returns_none() ->
         return None
 
     store = A2uiProcessorStore()
-    callback = make_after_model_ui_callback(producer, processor_store=store)
+    callback = make_after_model_ui_callback(producer, a2ui_processor=store)
     resp = LlmResponse(
         content=genai_types.Content(role="model", parts=[genai_types.Part(text="Hi")])
     )
@@ -385,7 +382,7 @@ async def test_after_model_callback_validates_stateless_and_rolls_back_stateful(
     stateless_processor = A2uiRequestProcessor([catalog])
     stateless_cb = make_after_model_ui_callback(
         lambda ctx: _dangling_v1_messages(ctx.surface_id, catalog.catalog_id),
-        processor_store=stateless_processor,
+        a2ui_processor=stateless_processor,
     )
     with caplog.at_level("WARNING"):
         assert await stateless_cb(_callback_context(), resp) is None
@@ -396,7 +393,7 @@ async def test_after_model_callback_validates_stateless_and_rolls_back_stateful(
     stateful_processor = A2uiRequestProcessor([catalog], state=state)
     stateful_cb = make_after_model_ui_callback(
         lambda ctx: _dangling_v1_messages(ctx.surface_id, catalog.catalog_id),
-        processor_store=stateful_processor,
+        a2ui_processor=stateful_processor,
     )
     caplog.clear()
     with caplog.at_level("WARNING"):
@@ -416,7 +413,7 @@ async def test_after_model_callback_surface_id_fallback_and_collision_handling()
     processor = A2uiRequestProcessor([catalog], state=state)
     callback = make_after_model_ui_callback(
         lambda ctx: _valid_v1_messages(ctx.surface_id, catalog.catalog_id),
-        processor_store=processor,
+        a2ui_processor=processor,
     )
     resp = LlmResponse(
         content=genai_types.Content(
@@ -528,16 +525,16 @@ def test_after_model_callback_warns_about_a_shared_processor_with_state(
     catalog = BasicCatalog(ProtocolVersion.V1_0)
     with caplog.at_level("WARNING"):
         make_after_model_ui_callback(
-            lambda ctx: None, processor_store=A2uiRequestProcessor([catalog])
+            lambda ctx: None, a2ui_processor=A2uiRequestProcessor([catalog])
         )
         make_after_model_ui_callback(
-            lambda ctx: None, processor_store=A2uiProcessorStore()
+            lambda ctx: None, a2ui_processor=A2uiProcessorStore()
         )
     assert "every conversation shares that state" not in caplog.text
 
     stateful = A2uiRequestProcessor([catalog], state=RendererState([catalog]))
     with caplog.at_level("WARNING"):
-        make_after_model_ui_callback(lambda ctx: None, processor_store=stateful)
+        make_after_model_ui_callback(lambda ctx: None, a2ui_processor=stateful)
     assert (
         "make_after_model_ui_callback got one processor for every request"
         in caplog.text
@@ -565,7 +562,7 @@ async def test_after_model_callback_concurrent_async_producers_allocate_distinct
         await asyncio.wait_for(both_entered.wait(), timeout=2.0)
         return _valid_v1_messages(ctx.surface_id, catalog.catalog_id)
 
-    callback = make_after_model_ui_callback(producer, processor_store=processor)
+    callback = make_after_model_ui_callback(producer, a2ui_processor=processor)
     resp = LlmResponse(
         content=genai_types.Content(
             role="model", parts=[genai_types.Part(text="Parallel branch output")]
@@ -600,7 +597,7 @@ async def test_after_model_callback_concurrent_async_producers_allocate_distinct
         return _valid_v1_messages(ctx.surface_id, catalog.catalog_id)
 
     retry_cb = make_after_model_ui_callback(
-        fail_then_succeed, processor_store=processor, on_producer_error="abstain"
+        fail_then_succeed, a2ui_processor=processor, on_producer_error="abstain"
     )
     assert await retry_cb(_callback_context(invocation_id="retry"), resp) is None
     assert await retry_cb(_callback_context(invocation_id="retry"), resp) is not None
@@ -623,7 +620,7 @@ async def test_after_model_callback_stateless_and_no_store_allocate_distinct_sur
         await asyncio.sleep(0)
         return _valid_v1_messages(ctx.surface_id, catalog.catalog_id)
 
-    callback = make_after_model_ui_callback(producer, processor_store=processor_store)
+    callback = make_after_model_ui_callback(producer, a2ui_processor=processor_store)
     resp = LlmResponse(
         content=genai_types.Content(
             role="model", parts=[genai_types.Part(text="Repeated response")]
@@ -643,3 +640,36 @@ async def test_after_model_callback_stateless_and_no_store_allocate_distinct_sur
         "model_surface_same_2",
         "model_surface_same_3",
     }
+
+
+@pytest.mark.asyncio
+async def test_after_model_callback_does_not_commit_state_when_part_conversion_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    catalog = BasicCatalog(ProtocolVersion.V1_0)
+    state = RendererState([catalog])
+    processor = A2uiRequestProcessor([catalog], state=state)
+
+    monkeypatch.setattr(
+        "a2ui.adk.a2a.after_model_ui_callback._messages_to_genai_parts",
+        lambda _messages: [],
+    )
+    callback = make_after_model_ui_callback(
+        lambda ctx: _valid_v1_messages(ctx.surface_id, catalog.catalog_id),
+        a2ui_processor=processor,
+    )
+    resp = LlmResponse(
+        content=genai_types.Content(
+            role="model", parts=[genai_types.Part(text="Prose")]
+        )
+    )
+    assert await callback(_callback_context(invocation_id="empty_conv"), resp) is None
+    assert state.surface_ids == []
+
+
+def test_after_model_callback_warns_when_processor_is_none(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level("WARNING"):
+        make_after_model_ui_callback(lambda ctx: None)
+    assert "a2ui_processor=None" in caplog.text

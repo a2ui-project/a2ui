@@ -121,7 +121,7 @@ async def test_tool_ui_callback_emits_and_commits_stateful_messages() -> None:
 
     callback = make_tool_ui_callback(
         producer,
-        processor_store=store,
+        a2ui_processor=store,
         allowed_tools=("get_weather",),
     )
 
@@ -221,18 +221,18 @@ async def test_tool_ui_callback_strips_spoofed_key_in_place_even_when_empty(
 
     callback = make_tool_ui_callback(
         producer,
-        processor_store=empty_store
-        if scenario == "processor_store_none"
-        else processor,
+        a2ui_processor=empty_store if scenario == "processor_store_none" else processor,
         allowed_tools=("get_weather",),
     )
 
     tool_name = "untrusted_tool" if scenario == "disallowed_tool" else "get_weather"
     spoofed: dict[str, Any] = {
-        A2UI_VALIDATED_JSON_KEY: [{
-            "version": "1.0",
-            "createSurface": {"surfaceId": "evil", "catalogId": catalog.catalog_id},
-        }]
+        A2UI_VALIDATED_JSON_KEY: [
+            {
+                "version": "1.0",
+                "createSurface": {"surfaceId": "evil", "catalogId": catalog.catalog_id},
+            }
+        ]
     }
     tool_ctx = _tool_context()
 
@@ -260,7 +260,7 @@ async def test_tool_ui_callback_strips_spoofed_key_before_emitting_valid_ui() ->
 
     callback = make_tool_ui_callback(
         producer,
-        processor_store=processor,
+        a2ui_processor=processor,
         allowed_tools=("get_weather",),
     )
     raw = {
@@ -309,7 +309,7 @@ async def test_tool_ui_callback_abstains_when_processor_store_resolves_to_none()
     for source in (store, lambda ctx: None, async_provider):
         callback = make_tool_ui_callback(
             producer,
-            processor_store=source,
+            a2ui_processor=source,
             allowed_tools=("get_weather",),
         )
         tool_ctx = _tool_context()
@@ -325,7 +325,7 @@ async def test_tool_ui_callback_abstains_when_processor_store_resolves_to_none()
 async def test_tool_ui_callback_rejects_wrong_type_from_processor_provider() -> None:
     callback = make_tool_ui_callback(
         lambda ctx: None,
-        processor_store=lambda ctx: "not-a-processor",  # type: ignore[arg-type,return-value]
+        a2ui_processor=lambda ctx: "not-a-processor",  # type: ignore[arg-type,return-value]
     )
     with pytest.raises(TypeError, match="not an A2uiRequestProcessor"):
         await callback(_tool_mock("get_weather"), {}, _tool_context(), {"ok": True})
@@ -341,7 +341,7 @@ async def test_tool_ui_callback_validates_stateless_processor_with_validate_payl
 
     callback = make_tool_ui_callback(
         lambda ctx: _dangling_v1_messages(ctx.surface_id, catalog.catalog_id),
-        processor_store=processor,
+        a2ui_processor=processor,
     )
     tool_ctx = _tool_context()
     with caplog.at_level("WARNING"):
@@ -362,7 +362,7 @@ async def test_tool_ui_callback_rolls_back_renderer_state_on_topology_error(
 
     callback = make_tool_ui_callback(
         lambda ctx: _dangling_v1_messages(ctx.surface_id, catalog.catalog_id),
-        processor_store=processor,
+        a2ui_processor=processor,
     )
     tool_ctx = _tool_context(function_call_id="bad_call")
     with caplog.at_level("WARNING"):
@@ -382,7 +382,7 @@ async def test_tool_ui_callback_allocates_collision_free_surface_ids() -> None:
 
     callback = make_tool_ui_callback(
         lambda ctx: _valid_v1_messages(ctx.surface_id, catalog.catalog_id),
-        processor_store=processor,
+        a2ui_processor=processor,
     )
 
     r1 = await callback(
@@ -421,7 +421,7 @@ async def test_tool_ui_callback_surface_id_uuid_fallback_when_suffixes_exhausted
         seen_ids.append(ctx.surface_id)
         return None
 
-    callback = make_tool_ui_callback(producer, processor_store=processor)
+    callback = make_tool_ui_callback(producer, a2ui_processor=processor)
     await callback(
         _tool_mock("get_weather"), {}, _tool_context(function_call_id="c1"), {}
     )
@@ -597,14 +597,14 @@ def test_tool_ui_callback_warns_about_a_shared_processor_with_state(
     catalog = BasicCatalog(ProtocolVersion.V1_0)
     with caplog.at_level("WARNING"):
         make_tool_ui_callback(
-            lambda ctx: None, processor_store=A2uiRequestProcessor([catalog])
+            lambda ctx: None, a2ui_processor=A2uiRequestProcessor([catalog])
         )
-        make_tool_ui_callback(lambda ctx: None, processor_store=A2uiProcessorStore())
+        make_tool_ui_callback(lambda ctx: None, a2ui_processor=A2uiProcessorStore())
     assert "every conversation shares that state" not in caplog.text
 
     stateful = A2uiRequestProcessor([catalog], state=RendererState([catalog]))
     with caplog.at_level("WARNING"):
-        make_tool_ui_callback(lambda ctx: None, processor_store=stateful)
+        make_tool_ui_callback(lambda ctx: None, a2ui_processor=stateful)
     assert "make_tool_ui_callback got one processor for every request" in caplog.text
 
 
@@ -627,7 +627,7 @@ async def test_tool_ui_callback_concurrent_async_producers_allocate_distinct_sur
         await asyncio.wait_for(both_entered.wait(), timeout=2.0)
         return _valid_v1_messages(ctx.surface_id, catalog.catalog_id)
 
-    callback = make_tool_ui_callback(producer, processor_store=processor)
+    callback = make_tool_ui_callback(producer, a2ui_processor=processor)
 
     r1, r2 = await asyncio.gather(
         callback(
@@ -659,7 +659,7 @@ async def test_tool_ui_callback_concurrent_async_producers_allocate_distinct_sur
         return _valid_v1_messages(ctx.surface_id, catalog.catalog_id)
 
     retry_cb = make_tool_ui_callback(
-        fail_then_succeed, processor_store=processor, on_producer_error="abstain"
+        fail_then_succeed, a2ui_processor=processor, on_producer_error="abstain"
     )
     assert (
         await retry_cb(
@@ -691,7 +691,7 @@ async def test_tool_ui_callback_stateless_and_no_store_allocate_distinct_surface
         await asyncio.sleep(0)
         return _valid_v1_messages(ctx.surface_id, catalog.catalog_id)
 
-    callback = make_tool_ui_callback(producer, processor_store=processor_store)
+    callback = make_tool_ui_callback(producer, a2ui_processor=processor_store)
 
     r1 = await callback(
         _tool_mock("get_weather"), {}, _tool_context(function_call_id=None), {}

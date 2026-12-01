@@ -42,7 +42,9 @@ from .send_a2ui_to_client_toolset import (
     SendA2uiToClientToolset,
 )
 from .tool_ui_callback import (
+    A2uiProcessorSource,
     AfterToolCallbackFn,
+    ProducerErrorPolicy,
     SkipSummarizationPredicate,
     ToolUiContext,
     ToolUiProducer,
@@ -135,6 +137,7 @@ __all__ = [
     "A2uiInstruction",
     "A2uiPartConverter",
     "A2uiProcessorProvider",
+    "A2uiProcessorSource",
     "A2uiProcessorStore",
     "A2uiRendererCallsStore",
     "A2uiRpcCallback",
@@ -144,6 +147,7 @@ __all__ = [
     "AfterModelUiProducer",
     "AfterToolCallbackFn",
     "CatalogsProvider",
+    "ProducerErrorPolicy",
     "RendererFunctionCallsProvider",
     "SendA2uiToClientToolset",
     "SkipSummarizationPredicate",

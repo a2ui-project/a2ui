@@ -44,8 +44,8 @@ from a2ui.processor import A2uiRequestProcessor
 
 from ..send_a2ui_to_client_toolset import _warn_if_shared_state
 from ..tool_ui_callback import (
-    _ProcessorSource,
-    _ProducerErrorPolicy,
+    A2uiProcessorSource,
+    ProducerErrorPolicy,
     _StatelessSurfaceIdAllocator,
     _invoke_producer,
     _reserve_surface_id,
@@ -135,10 +135,10 @@ class _AfterModelUiCallbackConfig:
     """Immutable configuration captured by `make_after_model_ui_callback`."""
 
     producer: AfterModelUiProducer
-    processor_store: _ProcessorSource
+    a2ui_processor: A2uiProcessorSource | None
     surface_id_prefix: str
     timeout_seconds: float | None
-    on_producer_error: _ProducerErrorPolicy
+    on_producer_error: ProducerErrorPolicy
     stateless_allocator: _StatelessSurfaceIdAllocator
 
 
@@ -152,8 +152,8 @@ async def _run_after_model_ui_callback(
     if text is None:
         return None
 
-    processor = await _resolve_processor(config.processor_store, callback_context)
-    if config.processor_store is not None and processor is None:
+    processor = await _resolve_processor(config.a2ui_processor, callback_context)
+    if config.a2ui_processor is not None and processor is None:
         return None
     if processor is not None and processor.parser.has_format_content(text):
         return None
@@ -191,18 +191,19 @@ async def _run_after_model_ui_callback(
         if not messages:
             return None
 
+        content = llm_response.content
+        if content is None:
+            return None
+
+        a2ui_parts = _messages_to_genai_parts(messages)
+        if not a2ui_parts:
+            return None
+
         if not _validate_and_commit_messages(
             processor, messages, log=logger, label=label
         ):
             return None
 
-    a2ui_parts = _messages_to_genai_parts(messages)
-    if not a2ui_parts:
-        return None
-
-    content = llm_response.content
-    if content is None:
-        return None
     existing_parts = list(content.parts or ())
     updated_content = content.model_copy(
         update={"parts": [*existing_parts, *a2ui_parts]}
@@ -214,22 +215,22 @@ async def _run_after_model_ui_callback(
 def make_after_model_ui_callback(
     producer: AfterModelUiProducer,
     *,
-    processor_store: _ProcessorSource = None,
+    a2ui_processor: A2uiProcessorSource | None = None,
     surface_id_prefix: str = "model_surface",
     timeout_seconds: float | None = None,
-    on_producer_error: _ProducerErrorPolicy = "abstain",
+    on_producer_error: ProducerErrorPolicy = "abstain",
 ) -> AfterModelCallbackFn:
     """Creates an ADK `after_model_callback` that appends validated A2UI parts.
 
     The callback skips partial streaming chunks, error responses, responses with
     `function_call` parts, responses already holding A2UI inline data or
-    delimited A2UI text, and sessions where `processor_store` resolves to None.
+    delimited A2UI text, and sessions where `a2ui_processor` resolves to None.
     When `producer` returns non-empty A2UI messages, the callback validates them
     against the session processor's catalogs (committing atomically to
     `processor.state` when stateful, or checking with `validate_payload` when
     stateless), converts them via `create_a2ui_parts` and ADK's A2A part
     converter, and returns a shallow copy of `llm_response` with the new A2UI
-    parts appended after existing parts. When `processor_store` is None, A2UI
+    parts appended after existing parts. When `a2ui_processor` is None, A2UI
     catalog and topology validation and the `has_format_content` guard are
     skipped and produced messages are emitted as-is.
 
@@ -237,7 +238,7 @@ def make_after_model_ui_callback(
         producer: Sync or async callable taking an `AfterModelUiContext` and
             returning A2UI messages to append, or None / empty sequence to
             abstain.
-        processor_store: Optional `A2uiProcessorStore`, `A2uiRequestProcessor`,
+        a2ui_processor: Optional `A2uiProcessorStore`, `A2uiRequestProcessor`,
             or provider returning the session's processor. When provided and it
             resolves to None, the callback abstains without calling `producer`.
             When omitted (None), A2UI catalog and topology validation and the
@@ -258,11 +259,16 @@ def make_after_model_ui_callback(
             `on_producer_error` is not `"abstain"` or `"raise"`.
     """
     _validate_callback_options(timeout_seconds, on_producer_error)
-    if isinstance(processor_store, A2uiRequestProcessor):
-        _warn_if_shared_state(processor_store, caller="make_after_model_ui_callback")
+    if a2ui_processor is None:
+        logger.warning(
+            "make_after_model_ui_callback called with a2ui_processor=None:"
+            " A2UI catalog and topology validation is disabled for emitted UI."
+        )
+    elif isinstance(a2ui_processor, A2uiRequestProcessor):
+        _warn_if_shared_state(a2ui_processor, caller="make_after_model_ui_callback")
     config = _AfterModelUiCallbackConfig(
         producer=producer,
-        processor_store=processor_store,
+        a2ui_processor=a2ui_processor,
         surface_id_prefix=surface_id_prefix,
         timeout_seconds=timeout_seconds,
         on_producer_error=on_producer_error,

@@ -10,13 +10,13 @@
   building decision-agnostic ADK `after_tool_callback` hooks with in-place
   spoofing protection, collision-free surface IDs, configurable
   `skip_summarization` (boolean or predicate), and stateful or stateless A2UI
-  validation (passing `processor_store=None` skips A2UI catalog and topology
+  validation (passing `a2ui_processor=None` skips A2UI catalog and topology
   validation).
 - Added `make_after_model_ui_callback`, `AfterModelUiContext`,
   `AfterModelUiProducer`, and `AfterModelCallbackFn` to `a2ui.adk.a2a` (lazily
   re-exported from `a2ui.adk`, requiring the `a2a` extra) for appending
   validated A2UI parts to completed model responses (passing
-  `processor_store=None` skips A2UI catalog and topology validation as well as
+  `a2ui_processor=None` skips A2UI catalog and topology validation as well as
   the `has_format_content` guard).
 - Package dependencies updated to require `a2ui-agent-sdk>0.12.1` (for
   `a2ui.utils.commit_or_validate_messages`).

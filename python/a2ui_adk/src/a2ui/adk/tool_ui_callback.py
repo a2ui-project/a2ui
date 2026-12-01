@@ -64,7 +64,9 @@ from .processor_store import A2uiProcessorStore
 from .send_a2ui_to_client_toolset import A2uiProcessorProvider, _warn_if_shared_state
 
 __all__ = [
+    "A2uiProcessorSource",
     "AfterToolCallbackFn",
+    "ProducerErrorPolicy",
     "SkipSummarizationPredicate",
     "ToolUiContext",
     "ToolUiProducer",
@@ -76,10 +78,10 @@ logger = logging.getLogger(__name__)
 _NON_IDENT_RE = re.compile(r"[^A-Za-z0-9_]+")
 _ContextT = TypeVar("_ContextT")
 
-_ProcessorSource: TypeAlias = (
-    A2uiProcessorStore | A2uiRequestProcessor | A2uiProcessorProvider | None
+A2uiProcessorSource: TypeAlias = (
+    A2uiProcessorStore | A2uiRequestProcessor | A2uiProcessorProvider
 )
-_ProducerErrorPolicy: TypeAlias = Literal["abstain", "raise"]
+ProducerErrorPolicy: TypeAlias = Literal["abstain", "raise"]
 
 
 @dataclass(frozen=True)
@@ -134,7 +136,7 @@ _EMPTY_SANITIZED_RESPONSE: Mapping[str, Any] = {"tool_result": {}}
 
 def _validate_callback_options(
     timeout_seconds: float | None,
-    on_producer_error: _ProducerErrorPolicy,
+    on_producer_error: ProducerErrorPolicy,
 ) -> None:
     """Validates `timeout_seconds` and `on_producer_error` options."""
     if timeout_seconds is not None and (
@@ -253,22 +255,22 @@ def _strip_untrusted_a2ui_key(tool_response: Any) -> tuple[Any, bool]:
 
 
 async def _resolve_processor(
-    processor_store: _ProcessorSource,
+    a2ui_processor: A2uiProcessorSource | None,
     ctx: ReadonlyContext,
 ) -> A2uiRequestProcessor | None:
     """Resolves the session's `A2uiRequestProcessor`, if configured."""
-    if processor_store is None:
+    if a2ui_processor is None:
         return None
-    if isinstance(processor_store, A2uiRequestProcessor):
-        return processor_store
-    if isinstance(processor_store, A2uiProcessorStore):
-        return processor_store.get(ctx)
-    resolved = processor_store(ctx)
+    if isinstance(a2ui_processor, A2uiRequestProcessor):
+        return a2ui_processor
+    if isinstance(a2ui_processor, A2uiProcessorStore):
+        return a2ui_processor.get(ctx)
+    resolved = a2ui_processor(ctx)
     if inspect.isawaitable(resolved):
         resolved = await resolved
     if resolved is not None and not isinstance(resolved, A2uiRequestProcessor):
         raise TypeError(
-            "processor_store provider returned"
+            "a2ui_processor provider returned"
             f" {type(resolved).__name__}, not an A2uiRequestProcessor."
         )
     return resolved
@@ -284,7 +286,7 @@ async def _invoke_producer(
     ctx: _ContextT,
     *,
     timeout_seconds: float | None,
-    on_producer_error: _ProducerErrorPolicy,
+    on_producer_error: ProducerErrorPolicy,
     log: logging.Logger,
     label: str,
 ) -> list[AgentToRendererMessage] | None:
@@ -351,11 +353,11 @@ class _ToolUiCallbackConfig:
     """Immutable configuration captured by `make_tool_ui_callback`."""
 
     producer: ToolUiProducer
-    processor_store: _ProcessorSource
+    a2ui_processor: A2uiProcessorSource | None
     allowed_set: frozenset[str] | None
     surface_id_prefix: str
     timeout_seconds: float | None
-    on_producer_error: _ProducerErrorPolicy
+    on_producer_error: ProducerErrorPolicy
     skip_summarization: bool | SkipSummarizationPredicate
     stateless_allocator: _StatelessSurfaceIdAllocator
 
@@ -382,8 +384,8 @@ async def _run_tool_ui_callback(
     if config.allowed_set is not None and tool.name not in config.allowed_set:
         return _maybe_sanitized(sanitized_response, had_untrusted_key)
 
-    processor = await _resolve_processor(config.processor_store, tool_context)
-    if config.processor_store is not None and processor is None:
+    processor = await _resolve_processor(config.a2ui_processor, tool_context)
+    if config.a2ui_processor is not None and processor is None:
         return _maybe_sanitized(sanitized_response, had_untrusted_key)
 
     fc_id = getattr(tool_context, "function_call_id", None)
@@ -418,16 +420,19 @@ async def _run_tool_ui_callback(
         if not messages:
             return _maybe_sanitized(sanitized_response, had_untrusted_key)
 
+        message_dicts = to_message_dicts(messages)
+        skip = config.skip_summarization
+        should_skip = skip(ctx) if callable(skip) else skip
+
         if not _validate_and_commit_messages(
             processor, messages, log=logger, label=f"tool {tool.name!r}"
         ):
             return _maybe_sanitized(sanitized_response, had_untrusted_key)
 
-    skip = config.skip_summarization
-    if skip(ctx) if callable(skip) else skip:
+    if should_skip:
         tool_context.actions.skip_summarization = True
     return {
-        A2UI_VALIDATED_JSON_KEY: to_message_dicts(messages),
+        A2UI_VALIDATED_JSON_KEY: message_dicts,
         "tool_result": sanitized_response,
     }
 
@@ -436,11 +441,11 @@ async def _run_tool_ui_callback(
 def make_tool_ui_callback(
     producer: ToolUiProducer,
     *,
-    processor_store: _ProcessorSource = None,
+    a2ui_processor: A2uiProcessorSource | None = None,
     allowed_tools: Collection[str] | None = None,
     surface_id_prefix: str = "tool_surface",
     timeout_seconds: float | None = None,
-    on_producer_error: _ProducerErrorPolicy = "abstain",
+    on_producer_error: ProducerErrorPolicy = "abstain",
     skip_summarization: bool | SkipSummarizationPredicate = True,
 ) -> AfterToolCallbackFn:
     """Creates an ADK `after_tool_callback` backed by a generic UI producer.
@@ -453,7 +458,7 @@ def make_tool_ui_callback(
     `tool_context.actions.skip_summarization = True` unless
     `skip_summarization` says otherwise, and returns
     ``{A2UI_VALIDATED_JSON_KEY: ..., "tool_result": sanitized_tool_response}``.
-    When `processor_store` is None, A2UI catalog and topology validation is
+    When `a2ui_processor` is None, A2UI catalog and topology validation is
     skipped and produced messages are emitted as-is.
     On abstention, validation failure, or a caught producer error, it returns
     `None` when no spoofed key was removed. When one was removed, it returns
@@ -482,7 +487,7 @@ def make_tool_ui_callback(
     Args:
         producer: Sync or async callable taking a `ToolUiContext` and returning
             A2UI messages to emit, or None / empty sequence to abstain.
-        processor_store: Optional `A2uiProcessorStore`, `A2uiRequestProcessor`,
+        a2ui_processor: Optional `A2uiProcessorStore`, `A2uiRequestProcessor`,
             or provider returning the session's processor. When provided and it
             resolves to None, the callback abstains without calling `producer`.
             When omitted (None), A2UI catalog and topology validation is
@@ -513,11 +518,16 @@ def make_tool_ui_callback(
             "allowed_tools must be a collection of tool names, not a string."
         )
     _validate_callback_options(timeout_seconds, on_producer_error)
-    if isinstance(processor_store, A2uiRequestProcessor):
-        _warn_if_shared_state(processor_store, caller="make_tool_ui_callback")
+    if a2ui_processor is None:
+        logger.warning(
+            "make_tool_ui_callback called with a2ui_processor=None: A2UI"
+            " catalog and topology validation is disabled for emitted UI."
+        )
+    elif isinstance(a2ui_processor, A2uiRequestProcessor):
+        _warn_if_shared_state(a2ui_processor, caller="make_tool_ui_callback")
     config = _ToolUiCallbackConfig(
         producer=producer,
-        processor_store=processor_store,
+        a2ui_processor=a2ui_processor,
         allowed_set=frozenset(allowed_tools) if allowed_tools is not None else None,
         surface_id_prefix=surface_id_prefix,
         timeout_seconds=timeout_seconds,
