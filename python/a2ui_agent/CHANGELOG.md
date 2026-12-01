@@ -54,9 +54,11 @@
   `invoke_decision_model`, `CatalogDecisionGraph`, `inspect_pointers`,
   `ExpressSurfaceSpec`, and `lower_for_transport`
   ([#4320](https://github.com/a2ui-project/a2ui/pull/4320)).
-- Add `DecisionCascadeRouter` in
+- Add `DecisionCascadeRouter`, `CascadeConfig`, `CascadeTier`, `RouteDecision`,
+  `SurfaceTemplateSpec`, and `CascadeBatchFormatter` in
   `a2ui.inference_formats.experimental.decision_cascade` for single-batch UI
-  gating, template selection, and `ComponentPruningTransformer` catalog pruning.
+  gating, template selection, and catalog pruning
+  ([#4321](https://github.com/a2ui-project/a2ui/pull/4321)).
 - Add `ToolPointerBinder` in
   `a2ui.inference_formats.experimental.decision_binder` for binding tool-result
   JSON Pointers directly into Express templates, `@macro` components, and
