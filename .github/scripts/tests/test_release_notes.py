@@ -870,6 +870,17 @@ class TagReleaseTest(unittest.TestCase):
         self.assertIn(["tag", "npm/web_core/v0.16.0", "abc123"], git.calls)
         self.assertIn(["push", "upstream", "npm/web_core/v0.16.0"], git.calls)
 
+    def test_canonical_remote_is_case_insensitive(self):
+        class MixedCaseRemoteGit:
+
+            def run(self, args):
+                return (
+                    "origin\tgit@github.com:me/fork (push)\n"
+                    "upstream\tgit@github.com:A2UI-Project/A2UI.git (push)\n"
+                )
+
+        self.assertEqual(rn._canonical_remote(MixedCaseRemoteGit()), "upstream")
+
     def test_pub_checks_versions_list(self):
         dart = spec(
             id="d", ecosystem="pub", name="a2ui_core", tag="dart/a2ui_core/v{version}"

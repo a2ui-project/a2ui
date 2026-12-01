@@ -1629,9 +1629,10 @@ def _registry_has_version(spec: PackageSpec, version: str, fetch: Fetch) -> bool
 
 
 def _canonical_remote(git: Git) -> str:
+    target = REPO.lower()
     for line in git.run(["remote", "-v"]).splitlines():
         parts = line.split()
-        if len(parts) >= 2 and f"{REPO}" in parts[1] and "(push)" in line:
+        if len(parts) >= 2 and target in parts[1].lower() and "(push)" in line:
             return parts[0]
     return "origin"
 
