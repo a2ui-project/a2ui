@@ -1,6 +1,6 @@
 ## Unreleased
 
-- **BREAKING CHANGE**: Extract the double-iframe sandbox proxy and host helpers into the standalone `@a2ui/sandbox` package and depend on it instead of bundling a copy in `@a2ui/catalog-mcp/sandbox/`. Recommended migration: update static-asset copy paths from `node_modules/@a2ui/catalog-mcp/sandbox` to `node_modules/@a2ui/sandbox/sandbox` (or resolve `@a2ui/sandbox/sandbox/sandbox.html`).
+- **BREAKING CHANGE**: Extract the double-iframe sandbox proxy and host helpers into the standalone `@a2ui/sandbox` package and depend on it instead of bundling a copy in `@a2ui/catalog-mcp/sandbox/`. Recommended migration: update static-asset copy paths from `node_modules/@a2ui/catalog-mcp/sandbox` to `node_modules/@a2ui/sandbox/sandbox` (or resolve `@a2ui/sandbox/sandbox/sandbox.html`). [#4503](https://github.com/a2ui-project/a2ui/pull/4503)
 
 ## 0.2.0
 
