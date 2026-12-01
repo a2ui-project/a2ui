@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+## 0.13.0
+
+- **BREAKING CHANGE**: (v1_0) `RPCHandler` evaluates nested `@call` objects and `${...}` template
+  expressions inside `callRendererFunction.callFunction.args` under the agent's caller boundary
+  instead of the renderer's, rejecting `rendererOnly` functions and unactivated
+  `requiresUserActivation` functions with `INVALID_FUNCTION_CALL` while permitting `agentOnly` and
+  `rendererOrAgent` functions, and checking nested `@call` objects before any sibling argument runs.
+  Recommended migration: set `allowedCallers` to `.rendererOrAgent` or `.agentOnly` on functions
+  nested inside `callRendererFunction` arguments.
+  [#3774](https://github.com/a2ui-project/a2ui/issues/3774),
+  [#4336](https://github.com/a2ui-project/a2ui/pull/4336)
+- **BREAKING CHANGE**: Remove the limit of 5 on nested function calls from message validation in
+  `A2UICore`. Function call nesting is bounded only by the global depth limit of 50, so payloads
+  that failed with `functionCall depth > 5` are now accepted
+  ([#4296](https://github.com/a2ui-project/a2ui/pull/4296)).
+- Add `A2UITextFieldStyle` (`.automatic`), `A2UITextFieldStyleConfiguration`, and
+  `View.a2uiTextFieldStyle(_:)` in `BasicCatalogSwiftUI` to restyle the Basic Catalog `TextField`. A
+  style lays out the whole field. The configuration has the label, the input control, the check
+  message view, the variant, the first failing error check message, and whether the field is
+  disabled. The input keeps its data binding and accessibility properties under any style.
+  [#3257](https://github.com/a2ui-project/a2ui/issues/3257),
+  [#4361](https://github.com/a2ui-project/a2ui/pull/4361)
+- Report `INCOMPATIBLE_CATALOG_VERSION` (`A2UICatalogError`) when a component or function call
+  names a catalog registered on `MessageProcessor` whose protocol version is incompatible with
+  the surface, rather than reporting `CATALOG_NOT_FOUND`.
+  [#3842](https://github.com/a2ui-project/a2ui/issues/3842),
+  [#4470](https://github.com/a2ui-project/a2ui/pull/4470)
+
 ## 0.12.0
 
 - **BREAKING CHANGE**: Make `EnvironmentValues.a2uiCatalogs`,
