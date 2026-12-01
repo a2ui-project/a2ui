@@ -2945,5 +2945,69 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({overlappingProp: {code: 'abc'}}).success, true);
       assert.strictEqual(schema.safeParse({overlappingProp: {code: 'abcde'}}).success, false);
     });
+
+    it('expands recursive $def references on child properties under unevaluatedProperties: false', () => {
+      const definitionsDoc = {
+        $defs: {
+          RecursiveNode: {
+            type: 'object',
+            properties: {
+              name: {type: 'string'},
+              child: {
+                unevaluatedProperties: false,
+                allOf: [
+                  {$ref: '#/$defs/RecursiveNode'},
+                  {
+                    type: 'object',
+                    properties: {
+                      depth: {type: 'number'},
+                    },
+                  },
+                ],
+              },
+            },
+            required: ['name'],
+          },
+        },
+      };
+
+      const schema = convertFunctionArgsJsonSchemaToZod(
+        {
+          type: 'object',
+          properties: {
+            root: {$ref: '#/$defs/RecursiveNode'},
+          },
+          required: ['root'],
+        },
+        definitionsDoc,
+      );
+
+      assert.strictEqual(
+        schema.safeParse({
+          root: {
+            name: 'parent',
+            child: {
+              name: 'nested',
+              depth: 1,
+            },
+          },
+        }).success,
+        true,
+      );
+
+      assert.strictEqual(
+        schema.safeParse({
+          root: {
+            name: 'parent',
+            child: {
+              name: 'nested',
+              depth: 1,
+              invalidKey: true,
+            },
+          },
+        }).success,
+        false,
+      );
+    });
   });
 });

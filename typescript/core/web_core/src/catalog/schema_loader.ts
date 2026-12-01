@@ -241,9 +241,9 @@ function compileEvaluatedKeysNode(
   defCache = new Map<string, z.ZodTypeAny>(),
   nodeCache = new Map<Record<string, unknown>, EvaluatedKeysNode>(),
 ): EvaluatedKeysNode {
-  const cached = nodeCache.get(schema);
-  if (cached) {
-    return cached;
+  const existingNode = nodeCache.get(schema);
+  if (existingNode) {
+    return existingNode;
   }
 
   const staticKeys = new Set<string>();
@@ -290,12 +290,7 @@ function compileEvaluatedKeysNode(
   };
   nodeCache.set(schema, node);
 
-  if (
-    typeof schema.$ref === 'string' &&
-    rootDoc &&
-    schema.$ref.startsWith('#/') &&
-    !visitedPointers.has(schema.$ref)
-  ) {
+  if (typeof schema.$ref === 'string' && rootDoc && schema.$ref.startsWith('#/')) {
     const target = resolveJsonPointer(rootDoc, schema.$ref);
     if (isPlainObject(target)) {
       const nextVisited = new Set(visitedPointers);
