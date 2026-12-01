@@ -143,7 +143,22 @@ void main() {
       processor.addCatalog(
         laterCatalog.withFunctions(const <FunctionImplementation>[]),
       );
+      expect(processor.catalogs.map((c) => c.id), [
+        basicV1.id,
+        extraCatalogId,
+        laterCatalogId,
+      ]);
       expect(state.catalogs.map((c) => c.id), [basicV1.id, extraCatalogId]);
+      expect(
+        () => state.apply([
+          CreateSurfaceMessage(
+            version: '1.0',
+            surfaceId: 's2',
+            catalogId: laterCatalogId,
+          ),
+        ]),
+        throwsA(isA<A2uiValidationError>()),
+      );
     });
 
     test("checks messages by its own rules, whatever the processor's", () {
