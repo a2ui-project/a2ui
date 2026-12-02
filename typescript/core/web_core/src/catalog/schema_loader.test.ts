@@ -1190,7 +1190,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({a: 'x'}).success, true);
     });
 
-    it('enforces typeless "not" subschemas such as {"not": {"required": ["b"]}} (Row 6)', () => {
+    it('enforces typeless "not" subschemas such as {"not": {"required": ["b"]}}', () => {
       const schema = convertFunctionArgsJsonSchemaToZod({
         type: 'object',
         properties: {
@@ -1211,7 +1211,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({payload: {a: 'ok', b: 'forbidden'}}).success, false);
     });
 
-    it('enforces top-level "not" on function argument schemas (Row 5)', () => {
+    it('enforces top-level "not" on function argument schemas', () => {
       const schema = convertFunctionArgsJsonSchemaToZod({
         type: 'object',
         properties: {
@@ -1224,7 +1224,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({a: 'forbidden'}).success, false);
     });
 
-    it('enforces dependentRequired on function argument schemas and nested objects (Row 4)', () => {
+    it('enforces dependentRequired on function argument schemas and nested objects', () => {
       const schema = convertFunctionArgsJsonSchemaToZod({
         type: 'object',
         properties: {
@@ -1265,7 +1265,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({nested: {a: 'present'}}).success, false);
     });
 
-    it('enforces conditional if/then/else subschemas on function args and nested objects (Row 3)', () => {
+    it('enforces conditional if/then/else subschemas on function args and nested objects', () => {
       const schema = convertFunctionArgsJsonSchemaToZod({
         type: 'object',
         properties: {
@@ -1308,7 +1308,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({nested: {mode: 'local'}}).success, true);
     });
 
-    it('enforces top-level allOf, oneOf, and anyOf combinators on function argument schemas (Row 7)', () => {
+    it('enforces top-level allOf, oneOf, and anyOf combinators on function argument schemas', () => {
       const allOfSchema = convertFunctionArgsJsonSchemaToZod({
         allOf: [
           {
@@ -1538,7 +1538,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       );
     });
 
-    it('enforces additionalProperties: false locally without accepting keys from sibling anyOf branches (Issue #3998 Row 4)', () => {
+    it('enforces additionalProperties: false locally without accepting keys from sibling anyOf branches', () => {
       const schema = convertFunctionArgsJsonSchemaToZod({
         type: 'object',
         anyOf: [{properties: {a: {type: 'string'}}, required: ['a']}],
@@ -2476,7 +2476,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({notNonEmpty: 'not-an-array'}).success, false);
     });
 
-    it('formats PayloadValidator errors on additionalProperties: false + anyOf without throwing TypeError (Feedback #1)', () => {
+    it('formats PayloadValidator errors on additionalProperties: false + anyOf without throwing TypeError', () => {
       const catalog = Catalog.fromJson({
         catalogId: 'https://example.com',
         protocolVersion: '1.0',
@@ -2511,7 +2511,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       );
     });
 
-    it('supports patternProperties inside $ref and allOf branches in function arguments (Feedback #2)', () => {
+    it('supports patternProperties inside $ref and allOf branches in function arguments', () => {
       const catalog = Catalog.fromJson({
         catalogId: 'https://example.com',
         protocolVersion: '1.0',
@@ -2558,7 +2558,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       );
     });
 
-    it('handles cyclic $defs with unevaluatedProperties: false without infinite recursion (Feedback #3)', () => {
+    it('handles cyclic $defs with unevaluatedProperties: false without infinite recursion', () => {
       const doc = {
         $defs: {
           TreeNode: {
@@ -2598,7 +2598,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       );
     });
 
-    it('enforces typeless schema-valued additionalProperties on objects while vacuously passing non-objects (Feedback #4)', () => {
+    it('enforces typeless schema-valued additionalProperties on objects while vacuously passing non-objects', () => {
       const schema = convertFunctionArgsJsonSchemaToZod({
         type: 'object',
         properties: {
@@ -2613,7 +2613,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({typedMap: 'not-an-object'}).success, true);
     });
 
-    it('disqualifies allOf fast-path merging when branches define schema-valued additionalProperties or dependentSchemas (Feedback #5)', () => {
+    it('disqualifies allOf fast-path merging when branches define schema-valued additionalProperties or dependentSchemas', () => {
       const schema = convertFunctionArgsJsonSchemaToZod({
         type: 'object',
         properties: {
@@ -2661,7 +2661,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({locallyClosed: {a: 'ok', b: 'sibling'}}).success, false);
     });
 
-    it('does not drop property-less allOf branches when another branch expands into multiple subschemas (Feedback #6)', () => {
+    it('does not drop property-less allOf branches when another branch expands into multiple subschemas', () => {
       const doc = {
         $defs: {
           ExpandedRef: {
@@ -2690,7 +2690,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({item: {a: '1', b: '2', c: '3'}}).success, true);
     });
 
-    it('handles Object.prototype property names like toString and constructor in function arguments (Feedback #7)', () => {
+    it('handles Object.prototype property names like toString and constructor in function arguments', () => {
       const schema = convertFunctionArgsJsonSchemaToZod({
         type: 'object',
         properties: {
@@ -2708,7 +2708,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({toString: 123}).success, false);
     });
 
-    it('enforces schema-valued unevaluatedProperties on unrecognized keys (Feedback #8)', () => {
+    it('enforces schema-valued unevaluatedProperties on unrecognized keys', () => {
       const schema = convertFunctionArgsJsonSchemaToZod({
         type: 'object',
         properties: {
@@ -2736,7 +2736,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       );
     });
 
-    it('treats shorthand parameter maps with parameters named items or contains as parameter maps rather than JSON Schemas (Feedback #10)', () => {
+    it('treats shorthand parameter maps with parameters named items or contains as parameter maps rather than JSON Schemas', () => {
       const schema = convertFunctionArgsJsonSchemaToZod({
         items: {type: 'array', items: {type: 'string'}},
         contains: {type: 'string'},
@@ -2746,7 +2746,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({items: 'not-an-array', contains: 'a'}).success, false);
     });
 
-    it('does not emit duplicate validation issues when dependentSchemas is paired with oneOf in function arguments (Feedback #11)', () => {
+    it('does not emit duplicate validation issues when dependentSchemas is paired with oneOf in function arguments', () => {
       const schema = convertFunctionArgsJsonSchemaToZod({
         type: 'object',
         properties: {
@@ -2766,7 +2766,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       }
     });
 
-    it('enforces required keys absent from properties in function arguments and allOf fast paths (Feedback #12)', () => {
+    it('enforces required keys absent from properties in function arguments and allOf fast paths', () => {
       const schema = convertFunctionArgsJsonSchemaToZod({
         type: 'object',
         properties: {
@@ -2790,7 +2790,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       );
     });
 
-    it('evaluates oneOf independently when combined with a required-disjunction anyOf in function arguments (Feedback #13)', () => {
+    it('evaluates oneOf independently when combined with a required-disjunction anyOf in function arguments', () => {
       const schema = convertFunctionArgsJsonSchemaToZod({
         type: 'object',
         properties: {
@@ -2807,7 +2807,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({mode: 'fast'}).success, false);
     });
 
-    it('enforces boolean false schemas in conditional then: false and else: false (Feedback #14)', () => {
+    it('enforces boolean false schemas in conditional then: false and else: false', () => {
       const schema = convertFunctionArgsJsonSchemaToZod({
         type: 'object',
         properties: {
@@ -2831,7 +2831,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(schema.safeParse({legacy: false, strictFlag: false}).success, false);
     });
 
-    it('merges overlapping function argument properties when both allOf branches define default (Feedback #15)', () => {
+    it('merges overlapping function argument properties when both allOf branches define default', () => {
       const schema = convertFunctionArgsJsonSchemaToZod({
         type: 'object',
         allOf: [
