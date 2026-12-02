@@ -1,5 +1,9 @@
 # [a2ui_core](https://pub.dev/packages/a2ui_core) Changelog
 
+## Unreleased
+
+- **Breaking:** `Catalog.fromJson` keeps the `oneOf` and `anyOf` nested in a component's `allOf` members as `allOf` members of the resolved component schema, so `PayloadValidator` accepts the properties those branches declare and enforces the branches. A component that matches none of a nested `oneOf`'s branches, or fails a nested `anyOf`, is now rejected; fix the payload or relax the catalog's branch ([#4264](https://github.com/a2ui-project/a2ui/pull/4264)).
+
 ## 0.10.0
 
 - **Breaking:** `ExpressionParser` now validates non-empty, non-`@`-prefixed function names and named-argument identifiers as UAX #31 identifiers (`XID_Start` or `_`, followed by `XID_Continue`), throwing `A2uiExpressionError` for path characters (`/`, `.`, `-`), digits or non-`XID_Start` starts, and empty argument names before `:`. Function names containing `~` keep throwing `A2uiExpressionError`, now with the unified `Invalid function name` message. Rename custom expression function and argument names to start with `XID_Start` or `_` and drop `/`, `.`, and `-` from function names ([#2838](https://github.com/a2ui-project/a2ui/issues/2838), [#4448](https://github.com/a2ui-project/a2ui/pull/4448)).
