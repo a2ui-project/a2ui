@@ -224,11 +224,7 @@ function applyConditionalSchemaConstraint(
     const parsed = selectedBranch.safeParse(val);
     if (!parsed.success) {
       for (const issue of parsed.error.issues) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: issue.message,
-          path: issue.path,
-        });
+        ctx.addIssue({...issue} as z.IssueData);
       }
     }
     return val;
@@ -548,15 +544,11 @@ function applyDependentSchemasConstraint(
   return z.preprocess((val, ctx) => {
     if (!isPlainObject(val)) return val;
     for (const {trigger, schema} of entries) {
-      if (Object.prototype.hasOwnProperty.call(val, trigger)) {
+      if (Object.prototype.hasOwnProperty.call(val, trigger) && val[trigger] !== undefined) {
         const res = schema.safeParse(val);
         if (!res.success) {
           for (const issue of res.error.issues) {
-            ctx.addIssue({
-              code: z.ZodIssueCode.custom,
-              message: issue.message,
-              path: issue.path,
-            });
+            ctx.addIssue({...issue} as z.IssueData);
           }
         }
       }
@@ -602,14 +594,15 @@ function applyLocalObjectConstraints(
           visitedPointers,
           defCache,
         );
-  return baseZod.superRefine((val, ctx) => {
+  return z.preprocess((val, ctx) => {
     const res = localValidator.safeParse(val);
     if (!res.success) {
       for (const issue of res.error.issues) {
         ctx.addIssue({...issue} as z.IssueData);
       }
     }
-  });
+    return val;
+  }, baseZod);
 }
 
 /**
@@ -1034,7 +1027,9 @@ function applyRequiredKeysConstraint(
   return baseSchema.refine(
     (val: unknown) =>
       isPlainObject(val) &&
-      requiredKeys.every(key => Object.prototype.hasOwnProperty.call(val, key)),
+      requiredKeys.every(
+        key => Object.prototype.hasOwnProperty.call(val, key) && val[key] !== undefined,
+      ),
     {message: `Object is missing required properties: ${requiredKeys.join(', ')}`},
   );
 }
@@ -1269,11 +1264,7 @@ function convertTypelessSchemaToZod(
       }
       if (parsed && !parsed.success) {
         for (const issue of parsed.error.issues) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            message: issue.message,
-            path: issue.path,
-          });
+          ctx.addIssue({...issue} as z.IssueData);
         }
       }
     });
