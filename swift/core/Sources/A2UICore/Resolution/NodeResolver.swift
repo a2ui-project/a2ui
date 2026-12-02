@@ -39,6 +39,7 @@ public final class NodeResolver: Sendable {
   private struct CachedComponentSchema {
     let propertiesSchema: [String: JSONValue]
     let classifiedTypes: [String: PropertyType]
+    let hasMultipleChildBearingProperties: Bool
   }
 
   private struct ComponentIdentity: Equatable {
@@ -70,68 +71,105 @@ public final class NodeResolver: Sendable {
     }
   }
 
+  private typealias NodeKey = Int
+  private static let rootNodeKey: NodeKey = 0
+  private static let noNodeKey: NodeKey = -1
+
+  private struct ChildNodeKeySpec: Hashable {
+    let parentNodeKey: NodeKey
+    let propertyPath: String
+    let definitionID: String
+    let instanceID: String
+    let normalizedScope: String
+    let occurrence: Int
+  }
+
+  private struct CycleKey: Hashable {
+    let definitionID: String
+    let normalizedScope: String
+  }
+
+  private struct CyclicNodeKey: Hashable {
+    let parentNodeKey: NodeKey
+    let propertyPath: String
+    let definitionID: String
+    let instanceID: String
+    let normalizedScope: String
+    let occurrence: Int
+  }
+
   private struct NodeResolutionRecord {
-    let nodeKey: String
+    let nodeKey: NodeKey
+    let cycleKey: CycleKey
+    let depth: Int
     let definitionID: String
     let instanceID: String
     let basePath: String?
+    let normalizedScope: String
     let index: Int?
     let instanceSuffix: String?
-    let visited: Set<String>
     var componentSnapshot: ComponentModel?
     var readValues: [String: JSONValue?]
     var templateCounts: [String: Int]
-    var childSlots: [String: [NodeBox.ChildSlot]] = [:]
+    var childSlots: [NodeKey: NodeBox.ChildSlot] = [:]
     var agentCalls: Set<AgentFunctionCall>
     /// The keys in `activeCyclicNodes` of the cyclic placeholders this node references.
-    var cyclicKeys: [String] = []
-    /// Ancestor node keys whose cyclic placeholders this node references.
-    var cyclicTargetNodeKeys: Set<String> = []
+    var cyclicKeys: [CyclicNodeKey] = []
+    /// Ancestor cycle keys whose cyclic placeholders this node references.
+    var cyclicTargetCycleKeys: Set<CycleKey> = []
   }
 
   private struct ExpressionErrorKey: Hashable {
-    let nodeKey: String
+    let nodeKey: NodeKey
     let dedupeKey: String
   }
 
   /// The number of `resolveNode` invocations executed during the most recent `resolveTree()` pass.
   package private(set) var lastResolvedNodeCount = 0
 
-  private var activeNodes: [String: Node] = [:]
+  private var activeNodes: [NodeKey: Node] = [:]
   /// Cyclic placeholder nodes, keyed by the referencing node, the property that holds the
   /// reference, the repeated node and the occurrence of that reference within the property.
-  private var activeCyclicNodes: [String: Node] = [:]
+  private var activeCyclicNodes: [CyclicNodeKey: Node] = [:]
   private var schemaCache: [String: CachedComponentSchema] = [:]
-  private var nodeRecords: [String: NodeResolutionRecord] = [:]
-  private var nodesByDefinitionID: [String: Set<String>] = [:]
-  private var parentsByChildInstanceID: [String: Set<String>] = [:]
-  private var closersByCyclicTargetNodeKey: [String: Set<String>] = [:]
-  private var nodesByReadPath: [String: Set<String>] = [:]
+  private var nodeRecords: [NodeKey: NodeResolutionRecord] = [:]
+  private var childNodeKeyTable: [ChildNodeKeySpec: NodeKey] = [:]
+  private var childNodeKeySpecs: [NodeKey: ChildNodeKeySpec] = [:]
+  private var nextNodeKey: NodeKey = 1
+  private var nodesByDefinitionID: [String: Set<NodeKey>] = [:]
+  private var parentByNodeKey: [NodeKey: NodeKey] = [:]
+  private var closersByCyclicTargetCycleKey: [CycleKey: Set<NodeKey>] = [:]
+  private var nodesByReadPath: [String: Set<NodeKey>] = [:]
   private var readPathsByAncestorPath: [String: Set<String>] = [:]
-  private var nodesByTemplatePath: [String: Set<String>] = [:]
+  private var nodesByTemplatePath: [String: Set<NodeKey>] = [:]
   private var dirtyComponentIDs: Set<String> = []
   private var dirtyDataPaths: Set<String> = []
   private var needsFullResolve = false
-  private var resolvedInCurrentPass: Set<String> = []
+  private var resolvedInCurrentPass: Set<NodeKey> = []
   private var isTrackingNodeReplacements = false
   private var replacedNodesInCurrentPass:
-    OrderedDictionary<String, (oldBox: NodeBox, newNode: Node)> = [:]
+    OrderedDictionary<NodeKey, (oldBox: NodeBox, newNode: Node)> = [:]
+  private var activeAncestorCycleKeys: Set<CycleKey>?
+  private var currentNodeCycleKey: CycleKey?
+  private var currentNodeDepth = 0
   private var currentNodeReadValues: [String: JSONValue?]?
   private var currentNodeTemplateCounts: [String: Int]?
-  private var currentNodeChildSlots: [String: [NodeBox.ChildSlot]]?
+  private var currentNodeChildSlots: [NodeKey: NodeBox.ChildSlot]?
+  private var currentNodeFirstChildBaseID: String?
+  private var currentNodeChildOccurrences: [String: Int]?
   /// The cyclic placeholder keys the node being resolved references, in order.
-  private var currentNodeCyclicKeys: [String]?
-  private var currentNodeCyclicTargetNodeKeys: Set<String>?
+  private var currentNodeCyclicKeys: [CyclicNodeKey]?
+  private var currentNodeCyclicTargetCycleKeys: Set<CycleKey>?
   private var reportedExpressionErrors: Set<ExpressionErrorKey> = []
-  /// The error keys each node reported in the current pass, by node key. A node shared by several
-  /// parents resolves once per parent, so these are committed to `reportedExpressionErrors` when
-  /// the pass ends rather than after each visit.
-  private var expressionErrorsInCurrentPass: [String: Set<ExpressionErrorKey>] = [:]
+  /// Reference counts per `dedupeKey` across `reportedExpressionErrors` for O(1) shared lookup.
+  private var reportedDedupeKeyCounts: [String: Int] = [:]
+  /// The error keys each node reported in the current pass, by node key.
+  private var expressionErrorsInCurrentPass: [NodeKey: Set<ExpressionErrorKey>] = [:]
   /// Shared dedupe keys reported in the current pass, so nodes that report the same one in a
   /// pass report it once.
   private var sharedErrorsInCurrentPass: Set<String> = []
   private var isResolvingTree = false
-  private var currentComponentID: String?
+  private var currentComponentKey: NodeKey?
   private var currentPropertyPath: String?
   private var modelCancellables = Set<AnyCancellable>()
 
@@ -151,7 +189,7 @@ public final class NodeResolver: Sendable {
   private var agentCallCancellable: AnyCancellable?
 
   /// Agent function calls made while resolving a node, keyed to the nodes that made them.
-  private var nodesByAgentCall: [AgentFunctionCall: Set<String>] = [:]
+  private var nodesByAgentCall: [AgentFunctionCall: Set<NodeKey>] = [:]
   /// The agent calls the node being resolved makes.
   private var currentNodeAgentCalls: Set<AgentFunctionCall>?
   /// The agent calls the action being run makes.
@@ -308,11 +346,18 @@ public final class NodeResolver: Sendable {
   /// using the stored component and data models.
   public func resolveTree() -> Node? {
     if isResolvingTree {
+      let previousAncestors = activeAncestorCycleKeys
+      activeAncestorCycleKeys = []
+      defer {
+        activeAncestorCycleKeys = previousAncestors
+      }
       return resolveNode(
         definitionID: "root",
         instanceID: "root",
+        nodeKey: Self.rootNodeKey,
+        depth: 0,
         basePath: nil,
-        visited: [],
+        normalizedScope: "/",
         components: componentsModel.components,
         data: dataModel.data,
         recurseIntoChildren: true
@@ -326,23 +371,27 @@ public final class NodeResolver: Sendable {
       return nil
     }
 
-    if activeNodes["root"] != nil && !needsFullResolve {
+    if activeNodes[Self.rootNodeKey] != nil && !needsFullResolve {
       return resolveIncrementalChanges(components: components, currentData: dataModel.data)
     }
 
     resetResolutionState()
     isResolvingTree = true
+    activeAncestorCycleKeys = []
     defer {
       commitExpressionErrorsOfCurrentPass()
       resolvedInCurrentPass.removeAll()
       sharedErrorsInCurrentPass.removeAll()
+      activeAncestorCycleKeys = nil
       isResolvingTree = false
     }
     return resolveNode(
       definitionID: "root",
       instanceID: "root",
+      nodeKey: Self.rootNodeKey,
+      depth: 0,
       basePath: nil,
-      visited: [],
+      normalizedScope: "/",
       components: components,
       data: dataModel.data,
       recurseIntoChildren: true
@@ -350,12 +399,14 @@ public final class NodeResolver: Sendable {
   }
 
   private func resetResolutionState() {
-    activeNodes.removeAll()
-    activeCyclicNodes.removeAll()
+    disposeAllActiveNodes()
     nodeRecords.removeAll()
+    childNodeKeyTable.removeAll()
+    childNodeKeySpecs.removeAll()
+    nextNodeKey = 1
     nodesByDefinitionID.removeAll()
-    parentsByChildInstanceID.removeAll()
-    closersByCyclicTargetNodeKey.removeAll()
+    parentByNodeKey.removeAll()
+    closersByCyclicTargetCycleKey.removeAll()
     nodesByReadPath.removeAll()
     readPathsByAncestorPath.removeAll()
     nodesByTemplatePath.removeAll()
@@ -363,10 +414,12 @@ public final class NodeResolver: Sendable {
     dirtyDataPaths.removeAll()
     needsFullResolve = false
     isTrackingNodeReplacements = false
+    activeAncestorCycleKeys = nil
     resolvedInCurrentPass.removeAll()
     replacedNodesInCurrentPass.removeAll()
     sharedErrorsInCurrentPass.removeAll()
     reportedExpressionErrors.removeAll()
+    reportedDedupeKeyCounts.removeAll()
     expressionErrorsInCurrentPass.removeAll()
     for call in nodesByAgentCall.keys {
       agentCallHost?.agentCallCache.forgetFailure(call)
@@ -388,37 +441,45 @@ public final class NodeResolver: Sendable {
 
     guard !changedCompIDs.isEmpty || !changedDataPaths.isEmpty || !changedAgentCalls.isEmpty
     else {
-      return activeNodes["root"]
+      return activeNodes[Self.rootNodeKey]
     }
 
-    var affectedNodeIDs: Set<String> = []
+    var affectedNodeIDs: Set<NodeKey> = []
 
     for call in changedAgentCalls {
-      affectedNodeIDs.formUnion(nodesByAgentCall[call] ?? [])
+      if let callNodes = nodesByAgentCall[call] {
+        affectedNodeIDs.formUnion(callNodes)
+      }
     }
 
     for compID in changedCompIDs {
       let currentComp = components[compID]
       let currentIdentity = componentIdentity(for: compID, in: components)
+      let instances = nodesByDefinitionID[compID]
 
       let hadClearedErrors: Bool
       if reportedExpressionErrors.isEmpty {
         hadClearedErrors = false
-      } else {
+      } else if let instances, !instances.isEmpty {
         let previousErrorCount = reportedExpressionErrors.count
-        let instances = nodesByDefinitionID[compID] ?? []
-        reportedExpressionErrors = reportedExpressionErrors.filter { key in
-          key.nodeKey != compID && !instances.contains(key.nodeKey)
+        reportedExpressionErrors = reportedExpressionErrors.filter {
+          if instances.contains($0.nodeKey) {
+            decrementReportedDedupeCount(for: $0.dedupeKey)
+            return false
+          }
+          return true
         }
         hadClearedErrors = reportedExpressionErrors.count != previousErrorCount
+      } else {
+        hadClearedErrors = false
       }
 
-      if let instances = nodesByDefinitionID[compID] {
+      if let instances {
         for nodeKey in instances {
           guard let record = nodeRecords[nodeKey] else { continue }
           if record.componentSnapshot != currentComp || hadClearedErrors {
-            if !closersByCyclicTargetNodeKey.isEmpty,
-              let closers = closersByCyclicTargetNodeKey[nodeKey]
+            if !closersByCyclicTargetCycleKey.isEmpty,
+              let closers = closersByCyclicTargetCycleKey[record.cycleKey]
             {
               affectedNodeIDs.formUnion(closers)
             }
@@ -437,14 +498,11 @@ public final class NodeResolver: Sendable {
               if let existing = activeNodes[nodeKey] {
                 existing.updateMetadata(currentComp.metadata)
               }
-            } else if currentIdentity == previousIdentity || nodeKey == "root" {
+            } else if currentIdentity == previousIdentity || nodeKey == Self.rootNodeKey {
               if currentIdentity != nil {
                 affectedNodeIDs.insert(nodeKey)
               }
             } else {
-              if let splitParents = multiParentSplitAncestors(for: nodeKey) {
-                affectedNodeIDs.formUnion(splitParents)
-              }
               affectedNodeIDs.insert(nodeKey)
             }
           }
@@ -452,69 +510,69 @@ public final class NodeResolver: Sendable {
       }
     }
 
-    var candidateReadPaths: Set<String> = []
-    for rawChanged in changedDataPaths {
-      let normChanged = normalizePath(rawChanged)
+    if !changedDataPaths.isEmpty {
+      var candidateReadPaths: Set<String> = []
+      for rawChanged in changedDataPaths {
+        let normChanged = normalizePath(rawChanged)
 
-      if nodesByReadPath[normChanged] != nil {
-        candidateReadPaths.insert(normChanged)
-      }
-      for ancestor in ancestorPaths(of: normChanged) where nodesByReadPath[ancestor] != nil {
-        candidateReadPaths.insert(ancestor)
-      }
-      if let subReadPaths = readPathsByAncestorPath[normChanged] {
-        candidateReadPaths.formUnion(subReadPaths)
-      }
+        if nodesByReadPath[normChanged] != nil {
+          candidateReadPaths.insert(normChanged)
+        }
+        for ancestor in ancestorPaths(of: normChanged) where nodesByReadPath[ancestor] != nil {
+          candidateReadPaths.insert(ancestor)
+        }
+        if let subReadPaths = readPathsByAncestorPath[normChanged] {
+          candidateReadPaths.formUnion(subReadPaths)
+        }
 
-      for (templatePath, templateNodes) in nodesByTemplatePath
-      where pathsOverlap(templatePath, normChanged) {
-        let currentCount = currentData[templatePath]?.arrayValue?.count ?? 0
-        for nodeKey in templateNodes {
-          if nodeRecords[nodeKey]?.templateCounts[templatePath] != currentCount {
-            affectedNodeIDs.insert(nodeKey)
+        for (templatePath, templateNodes) in nodesByTemplatePath
+        where pathsOverlap(templatePath, normChanged) {
+          let currentCount = currentData[templatePath]?.arrayValue?.count ?? 0
+          for nodeKey in templateNodes {
+            if nodeRecords[nodeKey]?.templateCounts[templatePath] != currentCount {
+              affectedNodeIDs.insert(nodeKey)
+            }
           }
         }
       }
-    }
 
-    for readPath in candidateReadPaths {
-      let currentVal = currentData[readPath]
-      if let readers = nodesByReadPath[readPath] {
-        for nodeKey in readers {
-          if let record = nodeRecords[nodeKey],
-            let recordedVal = record.readValues[readPath],
-            recordedVal != currentVal
-          {
-            affectedNodeIDs.insert(nodeKey)
+      for readPath in candidateReadPaths {
+        let currentVal = currentData[readPath]
+        if let readers = nodesByReadPath[readPath] {
+          for nodeKey in readers {
+            if let record = nodeRecords[nodeKey],
+              let recordedVal = record.readValues[readPath],
+              recordedVal != currentVal
+            {
+              affectedNodeIDs.insert(nodeKey)
+            }
           }
         }
       }
     }
 
     guard !affectedNodeIDs.isEmpty else {
-      return activeNodes["root"]
+      return activeNodes[Self.rootNodeKey]
     }
 
-    var depths: [String: Int] = [:]
-    depths.reserveCapacity(affectedNodeIDs.count)
-    for nodeKey in affectedNodeIDs {
-      depths[nodeKey] =
-        liveVisited(
-          for: nodeKey,
-          fallback: nodeRecords[nodeKey]?.visited ?? []
-        ).count
-    }
-    let sortedAffected = affectedNodeIDs.sorted {
-      (depths[$0] ?? 0) < (depths[$1] ?? 0)
+    let sortedAffected: [NodeKey]
+    if affectedNodeIDs.count == 1, let onlyKey = affectedNodeIDs.first {
+      sortedAffected = [onlyKey]
+    } else {
+      sortedAffected = affectedNodeIDs.sorted {
+        (nodeRecords[$0]?.depth ?? 0) < (nodeRecords[$1]?.depth ?? 0)
+      }
     }
 
     isResolvingTree = true
     isTrackingNodeReplacements = true
+    activeAncestorCycleKeys = nil
     resolvedInCurrentPass.removeAll()
     replacedNodesInCurrentPass.removeAll()
     sharedErrorsInCurrentPass.removeAll()
     defer {
       commitExpressionErrorsOfCurrentPass()
+      activeAncestorCycleKeys = nil
       resolvedInCurrentPass.removeAll()
       replacedNodesInCurrentPass.removeAll()
       sharedErrorsInCurrentPass.removeAll()
@@ -531,10 +589,12 @@ public final class NodeResolver: Sendable {
       _ = resolveNode(
         definitionID: record.definitionID,
         instanceID: record.instanceID,
+        nodeKey: nodeKey,
+        depth: record.depth,
         basePath: record.basePath,
+        normalizedScope: record.normalizedScope,
         index: record.index,
         instanceSuffix: record.instanceSuffix,
-        visited: liveVisited(for: nodeKey, fallback: record.visited),
         components: components,
         data: currentData,
         recurseIntoChildren: false
@@ -543,38 +603,31 @@ public final class NodeResolver: Sendable {
 
     // Re-resolve any surviving cycle closer whose cyclic target is no longer a live ancestor
     // (for example, when an intermediate node dropped the branch that closed the cycle).
-    if !closersByCyclicTargetNodeKey.isEmpty {
-      var brokenClosers: Set<String> = []
-      for (targetKey, closers) in closersByCyclicTargetNodeKey {
+    if !closersByCyclicTargetCycleKey.isEmpty {
+      var brokenClosers: Set<NodeKey> = []
+      for (targetCycleKey, closers) in closersByCyclicTargetCycleKey {
         for closerKey in closers where !resolvedInCurrentPass.contains(closerKey) {
           guard nodeRecords[closerKey] != nil else { continue }
-          if !isLiveAncestor(targetKey, of: closerKey) {
+          if !isLiveAncestorCycleKey(targetCycleKey, of: closerKey) {
             brokenClosers.insert(closerKey)
           }
         }
       }
       if !brokenClosers.isEmpty {
-        var closerDepths: [String: Int] = [:]
-        closerDepths.reserveCapacity(brokenClosers.count)
-        for closerKey in brokenClosers {
-          closerDepths[closerKey] =
-            liveVisited(
-              for: closerKey,
-              fallback: nodeRecords[closerKey]?.visited ?? []
-            ).count
-        }
         let sortedClosers = brokenClosers.sorted {
-          (closerDepths[$0] ?? 0) < (closerDepths[$1] ?? 0)
+          (nodeRecords[$0]?.depth ?? 0) < (nodeRecords[$1]?.depth ?? 0)
         }
         for closerKey in sortedClosers where !resolvedInCurrentPass.contains(closerKey) {
           guard let record = nodeRecords[closerKey] else { continue }
           _ = resolveNode(
             definitionID: record.definitionID,
             instanceID: record.instanceID,
+            nodeKey: closerKey,
+            depth: record.depth,
             basePath: record.basePath,
+            normalizedScope: record.normalizedScope,
             index: record.index,
             instanceSuffix: record.instanceSuffix,
-            visited: liveVisited(for: closerKey, fallback: record.visited),
             components: components,
             data: currentData,
             recurseIntoChildren: false
@@ -583,150 +636,89 @@ public final class NodeResolver: Sendable {
       }
     }
 
-    var pendingParentReplacements: OrderedDictionary<String, [NodeBox.ChildSlotReplacement]> = [:]
-    for (nodeKey, replacement) in replacedNodesInCurrentPass
-    where activeNodes[nodeKey]?.box === replacement.newNode.box {
-      guard let parentKeys = parentsByChildInstanceID[nodeKey] else { continue }
-      for parentKey in parentKeys where !resolvedInCurrentPass.contains(parentKey) {
-        guard let slots = nodeRecords[parentKey]?.childSlots[nodeKey] else { continue }
+    if !replacedNodesInCurrentPass.isEmpty {
+      var pendingParentReplacements: OrderedDictionary<NodeKey, [NodeBox.ChildSlotReplacement]> =
+        [:]
+      for (nodeKey, replacement) in replacedNodesInCurrentPass
+      where activeNodes[nodeKey]?.box === replacement.newNode.box {
+        guard let parentKey = parentByNodeKey[nodeKey],
+          !resolvedInCurrentPass.contains(parentKey),
+          let slot = nodeRecords[parentKey]?.childSlots[nodeKey]
+        else {
+          continue
+        }
         pendingParentReplacements[parentKey, default: []].append(
           NodeBox.ChildSlotReplacement(
-            slots: slots,
+            slots: [slot],
             oldBox: replacement.oldBox,
             newNode: replacement.newNode
           )
         )
       }
+
+      for (parentKey, replacements) in pendingParentReplacements {
+        activeNodes[parentKey]?.box.replaceChildSlots(replacements)
+      }
     }
 
-    for (parentKey, replacements) in pendingParentReplacements {
-      activeNodes[parentKey]?.box.replaceChildSlots(replacements)
-    }
-
-    return activeNodes["root"]
+    return activeNodes[Self.rootNodeKey]
   }
 
-  /// Returns the parent set at the nearest multi-parent ancestor of `nodeKey` (including
-  /// `nodeKey` itself), or `nil` when `nodeKey` has a single path from `"root"`.
-  private func multiParentSplitAncestors(for nodeKey: String) -> Set<String>? {
-    guard let directParents = parentsByChildInstanceID[nodeKey] else { return nil }
-    guard directParents.count == 1, let firstParent = directParents.first else {
-      return directParents.count > 1 ? directParents : nil
+  private func internChildNodeKey(_ spec: ChildNodeKeySpec) -> NodeKey {
+    if let existing = childNodeKeyTable[spec] {
+      return existing
     }
-    if firstParent == "root" {
-      return nil
-    }
-    var visitedAncestors: Set<String> = [nodeKey, firstParent]
-    var current = firstParent
-    while let parents = parentsByChildInstanceID[current] {
-      guard parents.count == 1, let parent = parents.first else {
-        return parents.count > 1 ? parents : nil
-      }
-      if parent == "root" {
-        return nil
-      }
-      guard visitedAncestors.insert(parent).inserted else {
-        return parents
-      }
-      current = parent
-    }
-    return nil
+    let key = nextNodeKey
+    nextNodeKey += 1
+    childNodeKeyTable[spec] = key
+    childNodeKeySpecs[key] = spec
+    return key
   }
 
-  /// Computes a live ancestor `visited` set for `nodeKey` so that a node whose previous parent
-  /// branch was pruned does not reuse stale ancestors.
-  private func liveVisited(for nodeKey: String, fallback: Set<String>) -> Set<String> {
-    if nodeKey == "root" { return [] }
-    let cleanFallback = fallback.contains(nodeKey) ? fallback.subtracting([nodeKey]) : fallback
-    guard let directParents = parentsByChildInstanceID[nodeKey] else {
-      return cleanFallback
+  /// Ensures `activeAncestorCycleKeys` holds the live ancestor chain's cycle keys for the node
+  /// currently being resolved.
+  private func ensureActiveAncestorCycleKeysLoaded() -> Set<CycleKey> {
+    if let cached = activeAncestorCycleKeys {
+      return cached
     }
-    if directParents.count == 1, let firstParent = directParents.first {
-      if firstParent == "root" {
-        return cleanFallback.count == 1 && cleanFallback.contains("root") ? cleanFallback : ["root"]
-      }
-      var ancestors: Set<String> = [firstParent]
-      var current = firstParent
-      while let parents = parentsByChildInstanceID[current], parents.count == 1,
-        let parent = parents.first
-      {
-        guard parent != nodeKey, ancestors.insert(parent).inserted else {
-          return cleanFallback
+    var ancestors: Set<CycleKey> = []
+    if let currentNodeCycleKey {
+      ancestors.insert(currentNodeCycleKey)
+    }
+    if var current = currentComponentKey {
+      while let parentKey = parentByNodeKey[current], parentKey < current {
+        if let parentRecord = nodeRecords[parentKey] {
+          ancestors.insert(parentRecord.cycleKey)
         }
-        current = parent
-      }
-      if current == "root" {
-        return ancestors
+        if parentKey == Self.rootNodeKey { break }
+        current = parentKey
       }
     }
-    if let preserved = findLiveAncestorPath(for: nodeKey, within: cleanFallback) {
-      return preserved
-    }
-    if let reconstructed = findLiveAncestorPath(for: nodeKey, within: nil) {
-      return reconstructed
-    }
-    return cleanFallback
+    activeAncestorCycleKeys = ancestors
+    return ancestors
   }
 
-  private func isLiveAncestor(_ targetKey: String, of nodeKey: String) -> Bool {
-    guard targetKey == "root" || activeNodes[targetKey] != nil else {
-      return false
+  private func isLiveAncestorCycleKey(_ targetCycleKey: CycleKey, of nodeKey: NodeKey) -> Bool {
+    if nodeRecords[nodeKey]?.cycleKey == targetCycleKey, activeNodes[nodeKey] != nil {
+      return true
     }
-    var seen: Set<String> = [nodeKey]
-    var stack: [String] = [nodeKey]
-    while let current = stack.popLast() {
-      guard let parents = parentsByChildInstanceID[current] else { continue }
-      for parent in parents {
-        if parent == targetKey {
-          return targetKey == "root"
-            || findLiveAncestorPath(for: targetKey, within: nil, excluding: nodeKey) != nil
-        }
-        if seen.insert(parent).inserted {
-          stack.append(parent)
-        }
+    var current = nodeKey
+    while let parentKey = parentByNodeKey[current], parentKey < current {
+      guard let parentRecord = nodeRecords[parentKey], activeNodes[parentKey] != nil else {
+        return false
       }
+      if parentRecord.cycleKey == targetCycleKey {
+        return true
+      }
+      if parentKey == Self.rootNodeKey {
+        return false
+      }
+      current = parentKey
     }
     return false
   }
 
-  private func findLiveAncestorPath(
-    for nodeKey: String,
-    within allowedAncestors: Set<String>?,
-    excluding excludedKey: String? = nil
-  ) -> Set<String>? {
-    if nodeKey == "root" { return [] }
-    if let allowedAncestors, !allowedAncestors.contains("root") { return nil }
-    var childByAncestor: [String: String] = [:]
-    var queue: [String] = [nodeKey]
-    var head = 0
-    while head < queue.count {
-      let current = queue[head]
-      head += 1
-      guard let parents = parentsByChildInstanceID[current] else { continue }
-      if parents.contains("root") {
-        var path: Set<String> = ["root"]
-        var step = current
-        while step != nodeKey {
-          path.insert(step)
-          guard let next = childByAncestor[step] else { break }
-          step = next
-        }
-        return path
-      }
-      for parent in parents
-      where parent != nodeKey
-        && parent != excludedKey
-        && childByAncestor[parent] == nil
-        && (allowedAncestors?.contains(parent) ?? true)
-      {
-        childByAncestor[parent] = current
-        queue.append(parent)
-      }
-    }
-    return nil
-  }
-
-  private func recordNodeReplacementIfNeeded(for nodeKey: String, newNode: Node) {
+  private func recordNodeReplacementIfNeeded(for nodeKey: NodeKey, newNode: Node) {
     guard isTrackingNodeReplacements,
       let previousBox = activeNodes[nodeKey]?.box,
       previousBox !== newNode.box
@@ -779,25 +771,59 @@ public final class NodeResolver: Sendable {
     }
   }
 
-  private func makeNodeKey(instanceID: String, basePath: String?) -> String {
-    guard let basePath, !basePath.isEmpty else { return instanceID }
-    return "\(instanceID)@\(normalizePath(basePath))"
-  }
-
   private func pathsOverlap(_ pathA: String, _ pathB: String) -> Bool {
     if pathA == pathB || pathA == "/" || pathB == "/" { return true }
-    let prefixA = pathA + "/"
-    let prefixB = pathB + "/"
-    return pathA.hasPrefix(prefixB) || pathB.hasPrefix(prefixA)
+    if pathA.count > pathB.count, pathA.hasPrefix(pathB) {
+      return pathA[pathA.index(pathA.startIndex, offsetBy: pathB.count)] == "/"
+    }
+    if pathB.count > pathA.count, pathB.hasPrefix(pathA) {
+      return pathB[pathB.index(pathB.startIndex, offsetBy: pathA.count)] == "/"
+    }
+    return false
   }
 
   private func normalizePath(_ path: String) -> String {
+    if path.isEmpty || path == "/" { return "/" }
+    if Self.isAlreadyNormalizedPath(path) { return path }
     let segments = JSONValue.parsePath(path).map { segment in
       segment
         .replacingOccurrences(of: "~", with: "~0")
         .replacingOccurrences(of: "/", with: "~1")
     }
     return segments.isEmpty ? "/" : "/" + segments.joined(separator: "/")
+  }
+
+  private static func isAlreadyNormalizedPath(_ path: String) -> Bool {
+    let utf8 = path.utf8
+    guard let first = utf8.first, first == UInt8(ascii: "/") else { return false }
+    if utf8.count == 1 { return true }
+    if utf8.last == UInt8(ascii: "/") { return false }
+
+    var prevSlash = true
+    var segStart = utf8.index(after: utf8.startIndex)
+    var idx = segStart
+    while idx < utf8.endIndex {
+      let byte = utf8[idx]
+      if byte == UInt8(ascii: "~") {
+        return false
+      }
+      if byte == UInt8(ascii: "/") {
+        if prevSlash { return false }
+        if JSONValue.isForbiddenPathSegment(path[segStart..<idx]) {
+          return false
+        }
+        prevSlash = true
+        idx = utf8.index(after: idx)
+        segStart = idx
+        continue
+      }
+      prevSlash = false
+      idx = utf8.index(after: idx)
+    }
+    if JSONValue.isForbiddenPathSegment(path[segStart..<utf8.endIndex]) {
+      return false
+    }
+    return true
   }
 
   private func ancestorPaths(of normalizedPath: String) -> [String] {
@@ -826,14 +852,18 @@ public final class NodeResolver: Sendable {
 
   private func registerNodeDependencies(_ record: NodeResolutionRecord) {
     let nodeKey = record.nodeKey
-    var removedChildren: [String] = []
+    var removedChildren: [NodeKey] = []
 
     if let oldRecord = nodeRecords[nodeKey] {
       if oldRecord.definitionID != record.definitionID {
         nodesByDefinitionID[oldRecord.definitionID]?.remove(nodeKey)
+        if nodesByDefinitionID[oldRecord.definitionID]?.isEmpty == true {
+          nodesByDefinitionID.removeValue(forKey: oldRecord.definitionID)
+        }
+        nodesByDefinitionID[record.definitionID, default: []].insert(nodeKey)
       }
       for oldReadPath in oldRecord.readValues.keys
-      where !record.readValues.keys.contains(oldReadPath) {
+      where record.readValues.index(forKey: oldReadPath) == nil {
         nodesByReadPath[oldReadPath]?.remove(nodeKey)
         if nodesByReadPath[oldReadPath]?.isEmpty == true {
           nodesByReadPath.removeValue(forKey: oldReadPath)
@@ -842,75 +872,116 @@ public final class NodeResolver: Sendable {
           }
         }
       }
+      for readPath in record.readValues.keys
+      where oldRecord.readValues.index(forKey: readPath) == nil {
+        addReadPathIndex(readPath, for: nodeKey)
+      }
       for oldTemplatePath in oldRecord.templateCounts.keys
-      where !record.templateCounts.keys.contains(oldTemplatePath) {
+      where record.templateCounts[oldTemplatePath] == nil {
         nodesByTemplatePath[oldTemplatePath]?.remove(nodeKey)
+        if nodesByTemplatePath[oldTemplatePath]?.isEmpty == true {
+          nodesByTemplatePath.removeValue(forKey: oldTemplatePath)
+        }
+      }
+      for templatePath in record.templateCounts.keys
+      where oldRecord.templateCounts[templatePath] == nil {
+        nodesByTemplatePath[templatePath, default: []].insert(nodeKey)
       }
       for oldCall in oldRecord.agentCalls where !record.agentCalls.contains(oldCall) {
         unregisterAgentCall(oldCall, for: nodeKey)
       }
-      for oldCyclicKey in Set(oldRecord.cyclicKeys).subtracting(record.cyclicKeys) {
-        activeCyclicNodes.removeValue(forKey: oldCyclicKey)
+      for call in record.agentCalls where !oldRecord.agentCalls.contains(call) {
+        nodesByAgentCall[call, default: []].insert(nodeKey)
       }
-      for oldTarget in oldRecord.cyclicTargetNodeKeys
-      where !record.cyclicTargetNodeKeys.contains(oldTarget) {
-        closersByCyclicTargetNodeKey[oldTarget]?.remove(nodeKey)
-        if closersByCyclicTargetNodeKey[oldTarget]?.isEmpty == true {
-          closersByCyclicTargetNodeKey.removeValue(forKey: oldTarget)
+      if !oldRecord.cyclicKeys.isEmpty {
+        for oldCyclicKey in Set(oldRecord.cyclicKeys).subtracting(record.cyclicKeys) {
+          if let removedCyclic = activeCyclicNodes.removeValue(forKey: oldCyclicKey) {
+            removedCyclic.box.markDisposed()
+          }
         }
+      }
+      for oldTarget in oldRecord.cyclicTargetCycleKeys
+      where !record.cyclicTargetCycleKeys.contains(oldTarget) {
+        closersByCyclicTargetCycleKey[oldTarget]?.remove(nodeKey)
+        if closersByCyclicTargetCycleKey[oldTarget]?.isEmpty == true {
+          closersByCyclicTargetCycleKey.removeValue(forKey: oldTarget)
+        }
+      }
+      for target in record.cyclicTargetCycleKeys
+      where !oldRecord.cyclicTargetCycleKeys.contains(target) {
+        closersByCyclicTargetCycleKey[target, default: []].insert(nodeKey)
       }
 
       for oldChild in oldRecord.childSlots.keys where record.childSlots[oldChild] == nil {
         removedChildren.append(oldChild)
       }
       for addedChild in record.childSlots.keys where oldRecord.childSlots[addedChild] == nil {
-        parentsByChildInstanceID[addedChild, default: []].insert(nodeKey)
+        parentByNodeKey[addedChild] = nodeKey
       }
     } else {
+      nodesByDefinitionID[record.definitionID, default: []].insert(nodeKey)
+      for readPath in record.readValues.keys {
+        addReadPathIndex(readPath, for: nodeKey)
+      }
+      for templatePath in record.templateCounts.keys {
+        nodesByTemplatePath[templatePath, default: []].insert(nodeKey)
+      }
+      for call in record.agentCalls {
+        nodesByAgentCall[call, default: []].insert(nodeKey)
+      }
+      for target in record.cyclicTargetCycleKeys {
+        closersByCyclicTargetCycleKey[target, default: []].insert(nodeKey)
+      }
       for child in record.childSlots.keys {
-        parentsByChildInstanceID[child, default: []].insert(nodeKey)
+        parentByNodeKey[child] = nodeKey
       }
     }
 
     nodeRecords[nodeKey] = record
-    nodesByDefinitionID[record.definitionID, default: []].insert(nodeKey)
-    for readPath in record.readValues.keys {
-      nodesByReadPath[readPath, default: []].insert(nodeKey)
+
+    for removedChild in removedChildren {
+      if parentByNodeKey[removedChild] == nodeKey {
+        parentByNodeKey.removeValue(forKey: removedChild)
+      }
+      pruneSubtree(removedChild)
+    }
+  }
+
+  private func addReadPathIndex(_ readPath: String, for nodeKey: NodeKey) {
+    var pathSet = nodesByReadPath[readPath] ?? []
+    let isNewReadPath = pathSet.isEmpty
+    pathSet.insert(nodeKey)
+    nodesByReadPath[readPath] = pathSet
+    if isNewReadPath {
       for ancestor in ancestorPaths(of: readPath) {
         readPathsByAncestorPath[ancestor, default: []].insert(readPath)
       }
     }
-    for templatePath in record.templateCounts.keys {
-      nodesByTemplatePath[templatePath, default: []].insert(nodeKey)
-    }
-    for call in record.agentCalls {
-      nodesByAgentCall[call, default: []].insert(nodeKey)
-    }
-    for target in record.cyclicTargetNodeKeys {
-      closersByCyclicTargetNodeKey[target, default: []].insert(nodeKey)
-    }
-
-    for removedChild in removedChildren {
-      parentsByChildInstanceID[removedChild]?.remove(nodeKey)
-      if parentsByChildInstanceID[removedChild]?.isEmpty ?? true {
-        parentsByChildInstanceID.removeValue(forKey: removedChild)
-        if !record.visited.contains(removedChild) {
-          pruneSubtree(removedChild, protectedNodeKeys: record.visited)
-        }
-      }
-    }
   }
 
-  private func pruneSubtree(_ nodeKey: String, protectedNodeKeys: Set<String> = []) {
-    guard !protectedNodeKeys.contains(nodeKey) else { return }
-    activeNodes.removeValue(forKey: nodeKey)
+  private func pruneSubtree(_ nodeKey: NodeKey) {
+    if let removed = activeNodes.removeValue(forKey: nodeKey) {
+      removed.box.markDisposed()
+    }
+    if let spec = childNodeKeySpecs.removeValue(forKey: nodeKey) {
+      childNodeKeyTable.removeValue(forKey: spec)
+    }
     if !reportedExpressionErrors.isEmpty {
-      reportedExpressionErrors = reportedExpressionErrors.filter { $0.nodeKey != nodeKey }
+      reportedExpressionErrors = reportedExpressionErrors.filter {
+        if $0.nodeKey == nodeKey {
+          decrementReportedDedupeCount(for: $0.dedupeKey)
+          return false
+        }
+        return true
+      }
     }
     expressionErrorsInCurrentPass.removeValue(forKey: nodeKey)
     guard let record = nodeRecords.removeValue(forKey: nodeKey) else { return }
 
     nodesByDefinitionID[record.definitionID]?.remove(nodeKey)
+    if nodesByDefinitionID[record.definitionID]?.isEmpty == true {
+      nodesByDefinitionID.removeValue(forKey: record.definitionID)
+    }
     for readPath in record.readValues.keys {
       nodesByReadPath[readPath]?.remove(nodeKey)
       if nodesByReadPath[readPath]?.isEmpty == true {
@@ -922,31 +993,35 @@ public final class NodeResolver: Sendable {
     }
     for templatePath in record.templateCounts.keys {
       nodesByTemplatePath[templatePath]?.remove(nodeKey)
+      if nodesByTemplatePath[templatePath]?.isEmpty == true {
+        nodesByTemplatePath.removeValue(forKey: templatePath)
+      }
     }
     for call in record.agentCalls {
       unregisterAgentCall(call, for: nodeKey)
     }
     for cyclicKey in record.cyclicKeys {
-      activeCyclicNodes.removeValue(forKey: cyclicKey)
+      if let removedCyclic = activeCyclicNodes.removeValue(forKey: cyclicKey) {
+        removedCyclic.box.markDisposed()
+      }
     }
-    for target in record.cyclicTargetNodeKeys {
-      closersByCyclicTargetNodeKey[target]?.remove(nodeKey)
-      if closersByCyclicTargetNodeKey[target]?.isEmpty == true {
-        closersByCyclicTargetNodeKey.removeValue(forKey: target)
+    for target in record.cyclicTargetCycleKeys {
+      closersByCyclicTargetCycleKey[target]?.remove(nodeKey)
+      if closersByCyclicTargetCycleKey[target]?.isEmpty == true {
+        closersByCyclicTargetCycleKey.removeValue(forKey: target)
       }
     }
 
     for childNodeKey in record.childSlots.keys {
-      parentsByChildInstanceID[childNodeKey]?.remove(nodeKey)
-      if parentsByChildInstanceID[childNodeKey]?.isEmpty ?? true {
-        parentsByChildInstanceID.removeValue(forKey: childNodeKey)
-        pruneSubtree(childNodeKey, protectedNodeKeys: protectedNodeKeys)
+      if parentByNodeKey[childNodeKey] == nodeKey {
+        parentByNodeKey.removeValue(forKey: childNodeKey)
       }
+      pruneSubtree(childNodeKey)
     }
   }
 
   /// Removes a node from the nodes making an agent call.
-  private func unregisterAgentCall(_ call: AgentFunctionCall, for nodeKey: String) {
+  private func unregisterAgentCall(_ call: AgentFunctionCall, for nodeKey: NodeKey) {
     nodesByAgentCall[call]?.remove(nodeKey)
     if nodesByAgentCall[call]?.isEmpty ?? true {
       nodesByAgentCall.removeValue(forKey: call)
@@ -955,20 +1030,33 @@ public final class NodeResolver: Sendable {
     }
   }
 
+  /// Marks all currently active resolved and cyclic node boxes as disposed and clears active maps.
+  private func disposeAllActiveNodes() {
+    for node in activeNodes.values {
+      node.box.markDisposed()
+    }
+    for node in activeCyclicNodes.values {
+      node.box.markDisposed()
+    }
+    activeNodes.removeAll()
+    activeCyclicNodes.removeAll()
+  }
+
+  /// Stores `node` under `nodeKey`, marking any previously active different box as disposed.
+  private func setActiveNode(_ node: Node, for nodeKey: NodeKey) {
+    if let previous = activeNodes[nodeKey], previous.box !== node.box {
+      previous.box.markDisposed()
+    }
+    activeNodes[nodeKey] = node
+  }
+
   /// Disposes the resolver: cancels model change subscriptions, clears cached resolution state,
   /// and suppresses late async callbacks.
   public func dispose() {
     isDisposed = true
     modelCancellables.removeAll()
     agentCallCancellable = nil
-    nodesByAgentCall.removeAll()
-    dirtyAgentCalls.removeAll()
-    activeNodes.removeAll()
-    activeCyclicNodes.removeAll()
-    nodeRecords.removeAll()
-    closersByCyclicTargetNodeKey.removeAll()
-    replacedNodesInCurrentPass.removeAll()
-    isTrackingNodeReplacements = false
+    resetResolutionState()
   }
 
   /// The schema of the accessibility mixin: `AccessibilityAttributes`.
@@ -1011,12 +1099,59 @@ public final class NodeResolver: Sendable {
     if propertiesSchema["@checks"] == nil {
       propertiesSchema["@checks"] = Self.checksMixinSchema
     }
+    let classifiedTypes = propertiesSchema.mapValues { classifySchema($0) }
+    var childBearingCount = 0
+    for (key, propType) in classifiedTypes {
+      if let propSchema = propertiesSchema[key],
+        propertyCanBearChildren(propSchema, classifiedType: propType)
+      {
+        childBearingCount += 1
+        if childBearingCount > 1 { break }
+      }
+    }
     let entry = CachedComponentSchema(
       propertiesSchema: propertiesSchema,
-      classifiedTypes: propertiesSchema.mapValues { classifySchema($0) }
+      classifiedTypes: classifiedTypes,
+      hasMultipleChildBearingProperties: childBearingCount > 1
     )
     schemaCache[cacheKey] = entry
     return entry
+  }
+
+  private func propertyCanBearChildren(
+    _ schemaJSON: JSONValue,
+    classifiedType: PropertyType,
+    depth: Int = 0
+  ) -> Bool {
+    switch classifiedType {
+    case .childList, .componentID:
+      return true
+    case .dynamicBoolean, .dynamicString, .dynamicNumber, .dynamicValue, .dynamicStringList,
+      .checks, .action, .number, .integer:
+      return false
+    case .standard:
+      guard depth < 16 else { return false }
+      if let itemsSchema = schemaJSON["items"],
+        propertyCanBearChildren(
+          itemsSchema,
+          classifiedType: classifySchema(itemsSchema),
+          depth: depth + 1
+        )
+      {
+        return true
+      }
+      let objectProperties = extractPropertiesSchema(from: schemaJSON)
+      for nestedSchema in objectProperties.values {
+        if propertyCanBearChildren(
+          nestedSchema,
+          classifiedType: classifySchema(nestedSchema),
+          depth: depth + 1
+        ) {
+          return true
+        }
+      }
+      return false
+    }
   }
 
   /// Resolves a component definition into a concrete ``Node``.
@@ -1024,79 +1159,101 @@ public final class NodeResolver: Sendable {
   /// - Parameters:
   ///   - definitionID: The ID of the component in `components`.
   ///   - instanceID: The unique identifier for this instance in the tree.
-  ///   - basePath: The data model base path for relative bindings.
-  ///   - visited: The set of node keys currently being resolved in the stack.
+  ///   - nodeKey: The interned integer key identifying this instance slot.
+  ///   - depth: Depth of this node from the tree root (`0` for root).
+  ///   - basePath: The raw data model base path for relative bindings.
+  ///   - normalizedScope: Pre-normalized form of `basePath ?? "/"`, if already computed.
   ///   - components: The current map of component models on the surface.
   ///   - data: The current data model JSON snapshot.
-  /// - Returns: A resolved node, or `nil` if missing, cyclic, or unregistered.
+  /// - Returns: A resolved node, or `nil` if root is missing.
   private func resolveNode(
     definitionID: String,
     instanceID: String,
+    nodeKey: NodeKey = NodeResolver.rootNodeKey,
+    depth: Int = 0,
     basePath: String? = nil,
+    normalizedScope: String? = nil,
     index: Int? = nil,
     instanceSuffix: String? = nil,
-    visited: Set<String> = [],
     components: [String: ComponentModel],
     data: JSONValue,
     recurseIntoChildren: Bool = true
   ) -> Node? {
-    let nodeKey = makeNodeKey(instanceID: instanceID, basePath: basePath)
-    let effectiveDataPath = normalizePath(basePath ?? "/")
-    if visited.contains(nodeKey) {
+    let effectiveDataPath = normalizedScope ?? (basePath.map(normalizePath) ?? "/")
+    let cycleKey = CycleKey(definitionID: definitionID, normalizedScope: effectiveDataPath)
+    if activeAncestorCycleKeys?.contains(cycleKey) == true {
       return resolveCyclicNode(
         definitionID: definitionID,
         instanceID: instanceID,
-        nodeKey: nodeKey,
-        parentKey: currentComponentID,
+        targetCycleKey: cycleKey,
         basePath: basePath,
         dataContextPath: effectiveDataPath
       )
     }
 
     guard let component = components[definitionID] else {
-      guard !(definitionID == "root" && basePath == nil && visited.isEmpty) else {
+      guard nodeKey != Self.rootNodeKey else {
         return nil
       }
       return resolvePendingNode(
         definitionID: definitionID,
         instanceID: instanceID,
         nodeKey: nodeKey,
+        cycleKey: cycleKey,
+        depth: depth,
         basePath: basePath,
         dataContextPath: effectiveDataPath,
         index: index,
-        instanceSuffix: instanceSuffix,
-        visited: visited
+        instanceSuffix: instanceSuffix
       )
     }
 
     lastResolvedNodeCount += 1
     resolvedInCurrentPass.insert(nodeKey)
 
-    let ancestorVisited = visited
-    let previousComponentID = currentComponentID
+    let hadLoadedAncestors = activeAncestorCycleKeys != nil
+    let insertedCycleKey = activeAncestorCycleKeys?.insert(cycleKey).inserted ?? false
+    let previousComponentKey = currentComponentKey
+    let previousCycleKey = currentNodeCycleKey
+    let previousDepth = currentNodeDepth
     let previousPropertyPath = currentPropertyPath
     let previousReadValues = currentNodeReadValues
     let previousTemplateCounts = currentNodeTemplateCounts
     let previousChildSlots = currentNodeChildSlots
+    let previousFirstChildBaseID = currentNodeFirstChildBaseID
+    let previousChildOccurrences = currentNodeChildOccurrences
     let previousAgentCalls = currentNodeAgentCalls
     let previousCyclicKeys = currentNodeCyclicKeys
-    let previousCyclicTargetNodeKeys = currentNodeCyclicTargetNodeKeys
-    currentComponentID = nodeKey
+    let previousCyclicTargetCycleKeys = currentNodeCyclicTargetCycleKeys
+    currentComponentKey = nodeKey
+    currentNodeCycleKey = cycleKey
+    currentNodeDepth = depth
     currentNodeReadValues = [:]
     currentNodeTemplateCounts = [:]
     currentNodeChildSlots = [:]
+    currentNodeFirstChildBaseID = nil
+    currentNodeChildOccurrences = nil
     currentNodeAgentCalls = []
     currentNodeCyclicKeys = []
-    currentNodeCyclicTargetNodeKeys = []
+    currentNodeCyclicTargetCycleKeys = []
     defer {
-      currentComponentID = previousComponentID
+      if !hadLoadedAncestors {
+        activeAncestorCycleKeys = nil
+      } else if insertedCycleKey {
+        activeAncestorCycleKeys?.remove(cycleKey)
+      }
+      currentComponentKey = previousComponentKey
+      currentNodeCycleKey = previousCycleKey
+      currentNodeDepth = previousDepth
       currentPropertyPath = previousPropertyPath
       currentNodeReadValues = previousReadValues
       currentNodeTemplateCounts = previousTemplateCounts
       currentNodeChildSlots = previousChildSlots
+      currentNodeFirstChildBaseID = previousFirstChildBaseID
+      currentNodeChildOccurrences = previousChildOccurrences
       currentNodeAgentCalls = previousAgentCalls
       currentNodeCyclicKeys = previousCyclicKeys
-      currentNodeCyclicTargetNodeKeys = previousCyclicTargetNodeKeys
+      currentNodeCyclicTargetCycleKeys = previousCyclicTargetCycleKeys
     }
 
     let type = component.type
@@ -1110,73 +1267,88 @@ public final class NodeResolver: Sendable {
         code: "UNKNOWN_COMPONENT_TYPE",
         message: "Component '\(definitionID)' has type '\(type)', which is not in catalog "
           + "'\(catalogLabel)'.",
-        dedupeKey: "UNKNOWN_COMPONENT_TYPE:\(type)"
+        dedupeKey: "UNKNOWN_COMPONENT_TYPE:\(definitionID)@\(effectiveDataPath)",
+        sharedAcrossNodes: true
       )
     }
 
-    var visited = visited
-    visited.insert(nodeKey)
-
     let cached = cachedSchema(for: type, catalogID: effectiveCatalogID, catalog: targetCatalog)
-    let propertiesSchema = cached.propertiesSchema
 
     // An unknown-type node stays inert like the `pending` and `cyclic` placeholders: its
     // properties are not resolved, so it reads no data, makes no calls and has no children.
     let resolvesProperties = nodeState == .resolved
     var componentChecks: [ResolvedCheck] = []
     var preResolvedChecksByKey: [String: [ResolvedCheck]] = [:]
-    for (key, val) in component.properties
-    where resolvesProperties && cached.classifiedTypes[key] == .checks {
-      currentPropertyPath = key
-      let resolved = resolveChecks(val, basePath: basePath, index: index, data: data)
-      preResolvedChecksByKey[key] = resolved
-      componentChecks.append(contentsOf: resolved)
-    }
-
     var resolvedProperties: [String: any Resolved] = [:]
-    for (key, val) in component.properties where resolvesProperties {
-      if let preResolved = preResolvedChecksByKey[key] {
-        resolvedProperties[key] = preResolved
-        continue
+    if resolvesProperties {
+      for (key, val) in component.properties where cached.classifiedTypes[key] == .checks {
+        currentPropertyPath = key
+        let resolved = resolveChecks(val, basePath: basePath, index: index, data: data)
+        preResolvedChecksByKey[key] = resolved
+        componentChecks.append(contentsOf: resolved)
       }
-      let propSchema = propertiesSchema[key] ?? .boolean(true)
-      let propType = cached.classifiedTypes[key] ?? .standard
 
-      if let resolvedVal = resolveProperty(
-        value: val,
-        schema: propSchema,
-        type: propType,
-        basePath: basePath,
-        index: index,
-        instanceSuffix: instanceSuffix,
-        componentID: definitionID,
-        propertyKey: key,
-        slotLocation: SlotLocation(property: key),
-        visited: visited,
-        components: components,
-        data: data,
-        checks: componentChecks,
-        recurseIntoChildren: recurseIntoChildren
-      ) {
-        resolvedProperties[key] = resolvedVal
+      resolvedProperties.reserveCapacity(component.properties.count)
+      if cached.hasMultipleChildBearingProperties && component.properties.count > 1 {
+        for key in component.properties.keys.sorted() {
+          if let val = component.properties[key],
+            let resolvedVal = resolveNodeProperty(
+              key: key,
+              value: val,
+              cached: cached,
+              preResolvedChecksByKey: preResolvedChecksByKey,
+              basePath: basePath,
+              index: index,
+              instanceSuffix: instanceSuffix,
+              definitionID: definitionID,
+              components: components,
+              data: data,
+              checks: componentChecks,
+              recurseIntoChildren: recurseIntoChildren
+            )
+          {
+            resolvedProperties[key] = resolvedVal
+          }
+        }
+      } else {
+        for (key, val) in component.properties {
+          if let resolvedVal = resolveNodeProperty(
+            key: key,
+            value: val,
+            cached: cached,
+            preResolvedChecksByKey: preResolvedChecksByKey,
+            basePath: basePath,
+            index: index,
+            instanceSuffix: instanceSuffix,
+            definitionID: definitionID,
+            components: components,
+            data: data,
+            checks: componentChecks,
+            recurseIntoChildren: recurseIntoChildren
+          ) {
+            resolvedProperties[key] = resolvedVal
+          }
+        }
       }
     }
 
     let record = NodeResolutionRecord(
       nodeKey: nodeKey,
+      cycleKey: cycleKey,
+      depth: depth,
       definitionID: definitionID,
       instanceID: instanceID,
       basePath: basePath,
+      normalizedScope: effectiveDataPath,
       index: index,
       instanceSuffix: instanceSuffix,
-      visited: ancestorVisited,
       componentSnapshot: component,
       readValues: currentNodeReadValues ?? [:],
       templateCounts: currentNodeTemplateCounts ?? [:],
       childSlots: currentNodeChildSlots ?? [:],
       agentCalls: currentNodeAgentCalls ?? [],
       cyclicKeys: currentNodeCyclicKeys ?? [],
-      cyclicTargetNodeKeys: currentNodeCyclicTargetNodeKeys ?? []
+      cyclicTargetCycleKeys: currentNodeCyclicTargetCycleKeys ?? []
     )
     registerNodeDependencies(record)
 
@@ -1200,29 +1372,133 @@ public final class NodeResolver: Sendable {
       metadata: component.metadata
     )
     recordNodeReplacementIfNeeded(for: nodeKey, newNode: node)
-    activeNodes[nodeKey] = node
+    setActiveNode(node, for: nodeKey)
     return node
+  }
+
+  private func resolveNodeProperty(
+    key: String,
+    value: JSONValue,
+    cached: CachedComponentSchema,
+    preResolvedChecksByKey: [String: [ResolvedCheck]],
+    basePath: String?,
+    index: Int?,
+    instanceSuffix: String?,
+    definitionID: String,
+    components: [String: ComponentModel],
+    data: JSONValue,
+    checks: [ResolvedCheck],
+    recurseIntoChildren: Bool
+  ) -> (any Resolved)? {
+    if let preResolved = preResolvedChecksByKey[key] {
+      return preResolved
+    }
+    let propSchema = cached.propertiesSchema[key] ?? .boolean(true)
+    let propType = cached.classifiedTypes[key] ?? .standard
+    return resolveProperty(
+      value: value,
+      schema: propSchema,
+      type: propType,
+      basePath: basePath,
+      index: index,
+      instanceSuffix: instanceSuffix,
+      componentID: definitionID,
+      propertyKey: key,
+      slotLocation: SlotLocation(property: key),
+      components: components,
+      data: data,
+      checks: checks,
+      recurseIntoChildren: recurseIntoChildren
+    )
+  }
+
+  /// Escapes delimiter characters (`~`, `#`, `[`, `]`, `>`, `@`) in a single pass so literal
+  /// component IDs cannot collide with `#<n>` occurrence suffixes.
+  private static func escapeIDPart(_ part: String) -> String {
+    let utf8 = part.utf8
+    guard
+      let firstSpecialIndex = utf8.firstIndex(where: { byte in
+        byte == UInt8(ascii: "~") || byte == UInt8(ascii: "#") || byte == UInt8(ascii: "[")
+          || byte == UInt8(ascii: "]") || byte == UInt8(ascii: ">")
+          || byte == UInt8(ascii: "@")
+      })
+    else {
+      return part
+    }
+    var result: [UInt8] = []
+    result.reserveCapacity(utf8.count + 4)
+    result.append(contentsOf: utf8[..<firstSpecialIndex])
+    for byte in utf8[firstSpecialIndex...] {
+      switch byte {
+      case UInt8(ascii: "~"):
+        result.append(UInt8(ascii: "~"))
+        result.append(UInt8(ascii: "0"))
+      case UInt8(ascii: "#"):
+        result.append(UInt8(ascii: "~"))
+        result.append(UInt8(ascii: "1"))
+      case UInt8(ascii: "["):
+        result.append(UInt8(ascii: "~"))
+        result.append(UInt8(ascii: "2"))
+      case UInt8(ascii: "]"):
+        result.append(UInt8(ascii: "~"))
+        result.append(UInt8(ascii: "3"))
+      case UInt8(ascii: ">"):
+        result.append(UInt8(ascii: "~"))
+        result.append(UInt8(ascii: "4"))
+      case UInt8(ascii: "@"):
+        result.append(UInt8(ascii: "~"))
+        result.append(UInt8(ascii: "5"))
+      default:
+        result.append(byte)
+      }
+    }
+    return String(decoding: result, as: UTF8.self)
+  }
+
+  private func nextChildOccurrence(for baseID: String) -> Int {
+    if var occurrences = currentNodeChildOccurrences {
+      currentNodeChildOccurrences = nil
+      let occurrence = occurrences[baseID, default: 0]
+      occurrences[baseID] = occurrence + 1
+      currentNodeChildOccurrences = occurrences
+      return occurrence
+    }
+    if let firstBaseID = currentNodeFirstChildBaseID {
+      currentNodeFirstChildBaseID = nil
+      var occurrences: [String: Int] = [:]
+      occurrences.reserveCapacity(4)
+      occurrences[firstBaseID] = 1
+      let occurrence = occurrences[baseID, default: 0]
+      occurrences[baseID] = occurrence + 1
+      currentNodeChildOccurrences = occurrences
+      return occurrence
+    }
+    currentNodeFirstChildBaseID = baseID
+    return 0
   }
 
   private func resolvePendingNode(
     definitionID: String,
     instanceID: String,
-    nodeKey: String,
+    nodeKey: NodeKey,
+    cycleKey: CycleKey,
+    depth: Int,
     basePath: String?,
     dataContextPath: String,
     index: Int?,
-    instanceSuffix: String?,
-    visited: Set<String>
+    instanceSuffix: String?
   ) -> Node {
     resolvedInCurrentPass.insert(nodeKey)
     let record = NodeResolutionRecord(
       nodeKey: nodeKey,
+      cycleKey: cycleKey,
+      depth: depth,
       definitionID: definitionID,
       instanceID: instanceID,
       basePath: basePath,
+      normalizedScope: dataContextPath,
       index: index,
       instanceSuffix: instanceSuffix,
-      visited: visited,
       componentSnapshot: nil,
       readValues: [:],
       templateCounts: [:],
@@ -1235,38 +1511,48 @@ public final class NodeResolver: Sendable {
     }
     let node = Node.pending(id: instanceID, scopeKey: basePath, dataContextPath: dataContextPath)
     recordNodeReplacementIfNeeded(for: nodeKey, newNode: node)
-    activeNodes[nodeKey] = node
+    setActiveNode(node, for: nodeKey)
     return node
   }
 
   private func resolveCyclicNode(
     definitionID: String,
     instanceID: String,
-    nodeKey: String,
-    parentKey: String?,
+    targetCycleKey: CycleKey,
     basePath: String?,
     dataContextPath: String
   ) -> Node {
     // Every descendant that repeats this ancestor closes the same cycle, so the report is
-    // shared and keyed by the repeated node, as in the other core SDKs.
+    // shared and keyed by the repeated component and data path, as in the other core SDKs.
+    let dedupeKey =
+      "CYCLIC_REFERENCE:\(targetCycleKey.definitionID)@\(targetCycleKey.normalizedScope)"
     reportResolutionError(
       code: "CYCLIC_REFERENCE",
       message: "Component '\(definitionID)' at '\(dataContextPath)' is referenced by one of its "
         + "own descendants; omitting the reference.",
-      dedupeKey: "CYCLIC_REFERENCE:\(nodeKey)",
+      dedupeKey: dedupeKey,
       sharedAcrossNodes: true
     )
     // Each reference that closes a cycle gets its own placeholder, so two slots that repeat the
     // same ancestor never share one node.
-    let slotKey = "\(parentKey ?? "")/\(currentPropertyPath ?? "")->\(nodeKey)"
-    let occurrence = currentNodeCyclicKeys?.filter { $0.hasPrefix("\(slotKey)#") }.count ?? 0
-    let cyclicKey = "\(slotKey)#\(occurrence)"
+    let propertyPath = currentPropertyPath ?? ""
+    let baseID = Self.escapeIDPart(instanceID)
+    let occurrence = nextChildOccurrence(for: baseID)
+    let effectiveID = occurrence == 0 ? baseID : "\(baseID)#\(occurrence + 1)"
+    let cyclicKey = CyclicNodeKey(
+      parentNodeKey: currentComponentKey ?? Self.noNodeKey,
+      propertyPath: propertyPath,
+      definitionID: definitionID,
+      instanceID: instanceID,
+      normalizedScope: dataContextPath,
+      occurrence: occurrence
+    )
     currentNodeCyclicKeys?.append(cyclicKey)
-    currentNodeCyclicTargetNodeKeys?.insert(nodeKey)
+    currentNodeCyclicTargetCycleKeys?.insert(targetCycleKey)
     if let existing = activeCyclicNodes[cyclicKey] {
       return existing
     }
-    let node = Node.cyclic(id: instanceID, scopeKey: basePath, dataContextPath: dataContextPath)
+    let node = Node.cyclic(id: effectiveID, scopeKey: basePath, dataContextPath: dataContextPath)
     activeCyclicNodes[cyclicKey] = node
     return node
   }
@@ -1276,27 +1562,42 @@ public final class NodeResolver: Sendable {
     instanceID childInstanceID: String,
     slot: NodeBox.ChildSlot,
     basePath: String?,
+    normalizedScope preNormalizedScope: String? = nil,
+    precomputedIdentity: ComponentIdentity?? = nil,
     index: Int?,
     instanceSuffix: String?,
-    visited: Set<String>,
     components: [String: ComponentModel],
     data: JSONValue,
     recurseIntoChildren: Bool
   ) -> Node? {
-    let childIdentity = componentIdentity(for: childID, in: components)
-
-    let childNodeKey = makeNodeKey(instanceID: childInstanceID, basePath: basePath)
-    if visited.contains(childNodeKey) {
+    let resolvedScope = preNormalizedScope ?? (basePath.map(normalizePath) ?? "/")
+    let childCycleKey = CycleKey(definitionID: childID, normalizedScope: resolvedScope)
+    if ensureActiveAncestorCycleKeysLoaded().contains(childCycleKey) {
       return resolveCyclicNode(
         definitionID: childID,
         instanceID: childInstanceID,
-        nodeKey: childNodeKey,
-        parentKey: currentComponentID,
+        targetCycleKey: childCycleKey,
         basePath: basePath,
-        dataContextPath: normalizePath(basePath ?? "/")
+        dataContextPath: resolvedScope
       )
     }
 
+    let parentNodeKey = currentComponentKey ?? Self.rootNodeKey
+    let propertyPath = currentPropertyPath ?? ""
+    let baseID = Self.escapeIDPart(childInstanceID)
+    let occurrence = nextChildOccurrence(for: baseID)
+    let effectiveInstanceID = occurrence == 0 ? baseID : "\(baseID)#\(occurrence + 1)"
+    let spec = ChildNodeKeySpec(
+      parentNodeKey: parentNodeKey,
+      propertyPath: propertyPath,
+      definitionID: childID,
+      instanceID: childInstanceID,
+      normalizedScope: resolvedScope,
+      occurrence: occurrence
+    )
+    let childNodeKey = internChildNodeKey(spec)
+
+    let childIdentity = precomputedIdentity ?? componentIdentity(for: childID, in: components)
     let existingRecord = nodeRecords[childNodeKey]
     let expectedState = childIdentity?.state ?? .pending
     let expectedType = childIdentity?.type ?? "Placeholder"
@@ -1304,14 +1605,14 @@ public final class NodeResolver: Sendable {
       let existing = activeNodes[childNodeKey],
       let existingRecord,
       existingRecord.definitionID == childID,
+      existingRecord.instanceID == effectiveInstanceID,
       existingRecord.basePath == basePath,
       existingRecord.index == index,
       existingRecord.instanceSuffix == instanceSuffix,
-      existingRecord.visited == visited,
       existing.state == expectedState,
       existing.type == expectedType && existing.catalogID == childIdentity?.catalogID
     {
-      currentNodeChildSlots?[childNodeKey, default: []].append(slot)
+      currentNodeChildSlots?[childNodeKey] = slot
       return existing
     }
 
@@ -1320,20 +1621,21 @@ public final class NodeResolver: Sendable {
       || (existingRecord != nil
         && (existingRecord?.basePath != basePath
           || existingRecord?.index != index
-          || existingRecord?.instanceSuffix != instanceSuffix
-          || existingRecord?.visited != visited))
+          || existingRecord?.instanceSuffix != instanceSuffix))
     if let childNode = resolveNode(
       definitionID: childID,
-      instanceID: childInstanceID,
+      instanceID: effectiveInstanceID,
+      nodeKey: childNodeKey,
+      depth: currentNodeDepth + 1,
       basePath: basePath,
+      normalizedScope: resolvedScope,
       index: index,
       instanceSuffix: instanceSuffix,
-      visited: visited,
       components: components,
       data: data,
       recurseIntoChildren: shouldRecurse
     ) {
-      currentNodeChildSlots?[childNodeKey, default: []].append(slot)
+      currentNodeChildSlots?[childNodeKey] = slot
       return childNode
     }
     return nil
@@ -1506,7 +1808,6 @@ public final class NodeResolver: Sendable {
     componentID: String,
     propertyKey: String,
     slotLocation: SlotLocation,
-    visited: Set<String>,
     components: [String: ComponentModel],
     data: JSONValue,
     checks: [ResolvedCheck] = [],
@@ -1547,7 +1848,6 @@ public final class NodeResolver: Sendable {
         instanceSuffix: instanceSuffix,
         componentID: componentID,
         slotLocation: slotLocation,
-        visited: visited,
         components: components,
         data: data,
         recurseIntoChildren: recurseIntoChildren
@@ -1559,7 +1859,6 @@ public final class NodeResolver: Sendable {
         basePath: basePath,
         index: index,
         instanceSuffix: instanceSuffix,
-        visited: visited,
         components: components,
         data: data,
         recurseIntoChildren: recurseIntoChildren
@@ -1578,7 +1877,6 @@ public final class NodeResolver: Sendable {
         componentID: componentID,
         propertyKey: propertyKey,
         slotLocation: slotLocation,
-        visited: visited,
         components: components,
         data: data,
         checks: checks,
@@ -1593,7 +1891,6 @@ public final class NodeResolver: Sendable {
     basePath: String?,
     index: Int?,
     instanceSuffix: String?,
-    visited: Set<String>,
     components: [String: ComponentModel],
     data: JSONValue,
     recurseIntoChildren: Bool = true
@@ -1608,7 +1905,6 @@ public final class NodeResolver: Sendable {
       basePath: basePath,
       index: index,
       instanceSuffix: effectiveSuffix,
-      visited: visited,
       components: components,
       data: data,
       recurseIntoChildren: recurseIntoChildren
@@ -1624,7 +1920,6 @@ public final class NodeResolver: Sendable {
     componentID: String,
     propertyKey: String,
     slotLocation: SlotLocation,
-    visited: Set<String>,
     components: [String: ComponentModel],
     data: JSONValue,
     checks: [ResolvedCheck],
@@ -1641,7 +1936,6 @@ public final class NodeResolver: Sendable {
         componentID: componentID,
         propertyKey: propertyKey,
         slotLocation: slotLocation,
-        visited: visited,
         components: components,
         data: data,
         checks: checks,
@@ -1660,7 +1954,6 @@ public final class NodeResolver: Sendable {
           componentID: componentID,
           propertyKey: propertyKey,
           slotLocation: slotLocation,
-          visited: visited,
           components: components,
           data: data,
           checks: checks,
@@ -1681,7 +1974,6 @@ public final class NodeResolver: Sendable {
     componentID: String,
     propertyKey: String,
     slotLocation: SlotLocation,
-    visited: Set<String>,
     components: [String: ComponentModel],
     data: JSONValue,
     checks: [ResolvedCheck],
@@ -1706,7 +1998,6 @@ public final class NodeResolver: Sendable {
         componentID: componentID,
         propertyKey: "\(propertyKey)/\(itemIndex)",
         slotLocation: itemSlotLocation,
-        visited: visited,
         components: components,
         data: data,
         checks: checks,
@@ -1729,7 +2020,6 @@ public final class NodeResolver: Sendable {
     componentID: String,
     propertyKey: String,
     slotLocation: SlotLocation,
-    visited: Set<String>,
     components: [String: ComponentModel],
     data: JSONValue,
     checks: [ResolvedCheck],
@@ -1753,7 +2043,6 @@ public final class NodeResolver: Sendable {
         componentID: componentID,
         propertyKey: "\(propertyKey)/\(key)",
         slotLocation: slotLocation.appending(.key(key)),
-        visited: visited,
         components: components,
         data: data,
         checks: checks,
@@ -1832,6 +2121,25 @@ public final class NodeResolver: Sendable {
 
   // MARK: - Dynamic Type-Specific Resolvers
 
+  /// Writes a two-way binding's new value to the data model.
+  ///
+  /// A write the data model rejects, such as a child path under a primitive value, leaves the
+  /// data model unchanged and is reported to the action handler as a `DATA_ERROR`.
+  private func writeBinding(_ path: String, value: JSONValue?) {
+    // A binding held by a view that outlives a deleted surface must not write to it.
+    guard !isDisposed else { return }
+    do {
+      try dataModel.setThrowing(path, value: value)
+    } catch {
+      let rendererError = MessageErrorMapper.map(
+        error,
+        surfaceID: surfaceID,
+        version: effectiveProtocolVersion ?? .v09
+      )
+      actionHandler?.handle(error: rendererError, from: surfaceID)
+    }
+  }
+
   private func resolveDynamicBoolean(
     _ value: JSONValue,
     basePath: String?,
@@ -1848,7 +2156,7 @@ public final class NodeResolver: Sendable {
         identity: .path(absPath),
         value: resolvedValue,
         set: { [weak self] newValue in
-          self?.dataModel.set(absPath, value: .boolean(newValue))
+          self?.writeBinding(absPath, value: .boolean(newValue))
         }
       )
     }
@@ -1878,7 +2186,7 @@ public final class NodeResolver: Sendable {
         identity: .path(absPath),
         value: resolvedValue,
         set: { [weak self] newValue in
-          self?.dataModel.set(absPath, value: .string(newValue))
+          self?.writeBinding(absPath, value: .string(newValue))
         }
       )
     }
@@ -1907,7 +2215,7 @@ public final class NodeResolver: Sendable {
         identity: .path(absPath),
         value: resolvedValue,
         set: { [weak self] newValue in
-          self?.dataModel.set(absPath, value: .number(newValue))
+          self?.writeBinding(absPath, value: .number(newValue))
         }
       )
     }
@@ -1935,7 +2243,7 @@ public final class NodeResolver: Sendable {
         identity: .path(absPath),
         value: resolvedValue,
         set: { [weak self] newValue in
-          self?.dataModel.set(absPath, value: newValue)
+          self?.writeBinding(absPath, value: newValue)
         }
       )
     }
@@ -1965,7 +2273,7 @@ public final class NodeResolver: Sendable {
         identity: .path(absPath),
         value: resolvedValue,
         set: { [weak self] newValue in
-          self?.dataModel.set(absPath, value: .array(newValue.map { .string($0) }))
+          self?.writeBinding(absPath, value: .array(newValue.map { .string($0) }))
         }
       )
     }
@@ -2078,7 +2386,7 @@ public final class NodeResolver: Sendable {
         identity: .path(absPath),
         value: valid,
         set: { [weak self] newValue in
-          self?.dataModel.set(absPath, value: .boolean(newValue))
+          self?.writeBinding(absPath, value: .boolean(newValue))
         }
       ),
       message: fallbackMessage,
@@ -2134,6 +2442,118 @@ public final class NodeResolver: Sendable {
 
   // MARK: - Action Resolution
 
+  /// Dispatches an A2UI action payload (event or local function call) on the surface.
+  package func dispatchAction(
+    _ payload: JSONValue,
+    sourceComponentID: String,
+    scope: String = "/",
+    index: Int? = nil,
+    metadata: [String: JSONValue]? = nil,
+    userActivation: Bool = false
+  ) throws {
+    let rawBaseMetadata = payload.objectValue.flatMap { obj in
+      obj["event"]?["metadata"] ?? obj["metadata"]
+    }
+    let validatedBase = try MetadataValidator.validate(
+      rawBaseMetadata,
+      pathPrefix: "action.metadata"
+    )
+    let validatedOverride = try MetadataValidator.validate(
+      metadata,
+      pathPrefix: "action.metadata"
+    )
+
+    switch parseAction(payload) {
+    case .event(let name, let eventObject, _):
+      let mergedMetadata = MetadataValidator.mergeValidatedActionMetadata(
+        base: validatedBase,
+        override: validatedOverride
+      )
+      runEventAction(
+        name: name,
+        contextEntries: eventObject["context"]?.objectValue,
+        userMessageValue: eventObject["userMessage"],
+        metadata: mergedMetadata,
+        basePath: scope,
+        index: index,
+        componentID: sourceComponentID,
+        isUserActivated: userActivation
+      )
+    case .functionCall(_, let functionCallValue, _):
+      runActionFunctionCall(
+        functionCallValue,
+        basePath: scope,
+        index: index,
+        isUserActivated: userActivation
+      )
+    case nil:
+      reportInvalidAction()
+    }
+  }
+
+  private func reportInvalidAction() {
+    guard !isDisposed else { return }
+    let version = effectiveProtocolVersion ?? .v10
+    actionHandler?.handle(
+      error: .generic(
+        GenericError(
+          code: "INVALID_ACTION",
+          surfaceID: surfaceID,
+          message: "Action payload is invalid or missing a valid event 'name'.",
+          version: version
+        )
+      ),
+      from: surfaceID
+    )
+  }
+
+  private enum ParsedAction {
+    case event(
+      name: String,
+      eventObject: OrderedDictionary<String, JSONValue>,
+      outerObject: OrderedDictionary<String, JSONValue>
+    )
+    case functionCall(
+      call: String,
+      value: JSONValue,
+      object: OrderedDictionary<String, JSONValue>
+    )
+  }
+
+  private func parseAction(_ payload: JSONValue) -> ParsedAction? {
+    guard let object = payload.objectValue else { return nil }
+    let eventObject: OrderedDictionary<String, JSONValue>? =
+      if let wrapped = object["event"]?.objectValue {
+        wrapped
+      } else if object["name"]?.stringValue != nil {
+        object
+      } else {
+        nil
+      }
+    if let eventObject,
+      let name = eventObject["name"]?.stringValue,
+      !name.isEmpty
+    {
+      return .event(name: name, eventObject: eventObject, outerObject: object)
+    }
+    let callKey = atLeastV10 ? "@call" : "call"
+    let functionCallValue: JSONValue? =
+      if let wrapped = object["functionCall"], wrapped.objectValue != nil {
+        wrapped
+      } else if object[callKey]?.stringValue != nil {
+        payload
+      } else {
+        nil
+      }
+    if let functionCallValue,
+      let functionCallObject = functionCallValue.objectValue,
+      let call = functionCallObject[callKey]?.stringValue
+    {
+      return .functionCall(call: call, value: functionCallValue, object: functionCallObject)
+    }
+    return nil
+  }
+
   private func resolveAction(
     _ value: JSONValue,
     checks: [ResolvedCheck] = [],
@@ -2142,58 +2562,36 @@ public final class NodeResolver: Sendable {
     componentID: String,
     data: JSONValue
   ) -> ResolvedAction? {
-    guard let dict = value.dictionaryValue else { return nil }
-    if let eventObj = extractEventActionObject(dict),
-      let name = eventObj["name"]?.stringValue
-    {
+    switch parseAction(value) {
+    case .event(let name, let eventObject, let outerObject):
       return makeEventResolvedAction(
         name: name,
-        eventObject: eventObj,
-        outerObject: dict,
+        eventObject: eventObject,
+        outerObject: outerObject,
         checks: checks,
         basePath: basePath,
         index: index,
         componentID: componentID
       )
-    }
-    let callKey = atLeastV10 ? "@call" : "call"
-    if let funcCallVal = extractFunctionCallActionValue(value, dict: dict, callKey: callKey),
-      let funcCallDict = funcCallVal.dictionaryValue,
-      let call = funcCallDict[callKey]?.stringValue
-    {
+    case .functionCall(let call, let functionCallValue, let functionCallObject):
       return makeFunctionResolvedAction(
         call: call,
-        functionCallValue: funcCallVal,
-        functionCallDictionary: funcCallDict,
+        functionCallValue: functionCallValue,
+        functionCallObject: functionCallObject,
         checks: checks,
         basePath: basePath,
         index: index,
         componentID: componentID
       )
+    case nil:
+      return nil
     }
-    return nil
-  }
-
-  private func extractEventActionObject(_ dict: [String: JSONValue]) -> [String: JSONValue]? {
-    if let wrapped = dict["event"]?.dictionaryValue { return wrapped }
-    if dict["name"]?.stringValue != nil { return dict }
-    return nil
-  }
-
-  private func extractFunctionCallActionValue(
-    _ value: JSONValue,
-    dict: [String: JSONValue],
-    callKey: String
-  ) -> JSONValue? {
-    if let wrapped = value["functionCall"], wrapped.dictionaryValue != nil { return wrapped }
-    if dict[callKey]?.stringValue != nil { return value }
-    return nil
   }
 
   private func makeEventResolvedAction(
     name: String,
-    eventObject: [String: JSONValue],
-    outerObject: [String: JSONValue],
+    eventObject: OrderedDictionary<String, JSONValue>,
+    outerObject: OrderedDictionary<String, JSONValue>,
     checks: [ResolvedCheck],
     basePath: String?,
     index: Int?,
@@ -2204,10 +2602,10 @@ public final class NodeResolver: Sendable {
     let contextEntries = eventObject["context"]?.objectValue
     let userMessageValue = eventObject["userMessage"]
     let rawMetadata = eventObject["metadata"] ?? outerObject["metadata"]
-    let actionMetadata = try? MetadataValidator.validate(
-      rawMetadata,
-      pathPrefix: "action.metadata"
-    )
+    let baseMetadataResult: Result<[String: JSONValue]?, any Error> = Result {
+      try MetadataValidator.validate(rawMetadata, pathPrefix: "action.metadata")
+    }
+    let actionMetadata = try? baseMetadataResult.get()
     let unresolvedIdentity = ResolvedAction.Identity.event(
       name: name,
       context: contextDictionary,
@@ -2224,13 +2622,14 @@ public final class NodeResolver: Sendable {
         guard self.reportFailedActionChecksIfNeeded(checks, componentID: componentID) else {
           return
         }
-        let validatedBase = try MetadataValidator.validate(
-          rawMetadata,
+        let validatedBase = try baseMetadataResult.get()
+        let validatedOverride = try MetadataValidator.validate(
+          callMetadata,
           pathPrefix: "action.metadata"
         )
-        let mergedMetadata = try MetadataValidator.mergeActionMetadata(
+        let mergedMetadata = MetadataValidator.mergeValidatedActionMetadata(
           base: validatedBase,
-          override: callMetadata
+          override: validatedOverride
         )
         self.runEventAction(
           name: name,
@@ -2249,13 +2648,13 @@ public final class NodeResolver: Sendable {
   private func makeFunctionResolvedAction(
     call: String,
     functionCallValue: JSONValue,
-    functionCallDictionary: [String: JSONValue],
+    functionCallObject: OrderedDictionary<String, JSONValue>,
     checks: [ResolvedCheck],
     basePath: String?,
     index: Int?,
     componentID: String
   ) -> ResolvedAction {
-    let argsDictionary = functionCallDictionary["args"]?.dictionaryValue
+    let argsDictionary = functionCallObject["args"]?.dictionaryValue
     let unresolvedIdentity = ResolvedAction.Identity.function(call: call, args: argsDictionary)
     return ResolvedAction(
       identity: unresolvedIdentity,
@@ -2568,7 +2967,6 @@ public final class NodeResolver: Sendable {
     instanceSuffix: String? = nil,
     componentID: String,
     slotLocation: SlotLocation,
-    visited: Set<String>,
     components: [String: ComponentModel],
     data: JSONValue,
     recurseIntoChildren: Bool = true
@@ -2581,7 +2979,6 @@ public final class NodeResolver: Sendable {
         basePath: basePath,
         index: index,
         instanceSuffix: instanceSuffix,
-        visited: visited,
         components: components,
         data: data,
         recurseIntoChildren: recurseIntoChildren
@@ -2592,7 +2989,6 @@ public final class NodeResolver: Sendable {
         slotLocation: slotLocation,
         basePath: basePath,
         instanceSuffix: instanceSuffix,
-        visited: visited,
         components: components,
         data: data,
         recurseIntoChildren: recurseIntoChildren
@@ -2602,19 +2998,26 @@ public final class NodeResolver: Sendable {
     }
   }
 
+  private func reserveChildSlotCapacity(_ additionalCount: Int) {
+    let existingCount = currentNodeChildSlots?.count ?? 0
+    currentNodeChildSlots?.reserveCapacity(existingCount + additionalCount)
+  }
+
   private func resolveStaticChildList(
     _ arr: [JSONValue],
     slotLocation: SlotLocation,
     basePath: String?,
     index: Int?,
     instanceSuffix: String?,
-    visited: Set<String>,
     components: [String: ComponentModel],
     data: JSONValue,
     recurseIntoChildren: Bool = true
   ) -> [Node] {
     let effectiveSuffix = instanceSuffix ?? index.map { "\($0)" }
+    let resolvedScope = basePath.map(normalizePath) ?? "/"
     var resolvedNodes: [Node] = []
+    resolvedNodes.reserveCapacity(arr.count)
+    reserveChildSlotCapacity(arr.count)
     for item in arr {
       guard let childID = item.stringValue else { continue }
       let childInstanceID = effectiveSuffix.map { "\(childID)_\($0)" } ?? childID
@@ -2624,9 +3027,9 @@ public final class NodeResolver: Sendable {
         instanceID: childInstanceID,
         slot: slot,
         basePath: basePath,
+        normalizedScope: resolvedScope,
         index: index,
         instanceSuffix: effectiveSuffix,
-        visited: visited,
         components: components,
         data: data,
         recurseIntoChildren: recurseIntoChildren
@@ -2642,7 +3045,6 @@ public final class NodeResolver: Sendable {
     slotLocation: SlotLocation,
     basePath: String?,
     instanceSuffix: String?,
-    visited: Set<String>,
     components: [String: ComponentModel],
     data: JSONValue,
     recurseIntoChildren: Bool = true
@@ -2660,20 +3062,26 @@ public final class NodeResolver: Sendable {
       return []
     }
     currentNodeTemplateCounts?[normalizedTemplatePath] = dataItems.count
+    let templateIdentity = componentIdentity(for: templateID, in: components)
     var expandedNodes: [Node] = []
+    expandedNodes.reserveCapacity(dataItems.count)
+    reserveChildSlotCapacity(dataItems.count)
     for itemIndex in dataItems.indices {
       let itemSuffix = instanceSuffix.map { "\($0)_\(itemIndex)" } ?? "\(itemIndex)"
       let itemID = "\(templateID)_\(itemSuffix)"
-      let itemBasePath = "\(normalizedTemplatePath)/\(itemIndex)"
+      let itemBasePath =
+        normalizedTemplatePath == "/"
+        ? "/\(itemIndex)" : "\(normalizedTemplatePath)/\(itemIndex)"
       let slot = slotLocation.makeListSlot(index: expandedNodes.count)
       if let itemNode = resolveChildReference(
         definitionID: templateID,
         instanceID: itemID,
         slot: slot,
         basePath: itemBasePath,
+        normalizedScope: itemBasePath,
+        precomputedIdentity: .some(templateIdentity),
         index: itemIndex,
         instanceSuffix: itemSuffix,
-        visited: visited,
         components: components,
         data: data,
         recurseIntoChildren: recurseIntoChildren
@@ -2759,7 +3167,7 @@ extension NodeResolver: FunctionHandler {
     if let actionCache = currentActionCallCache {
       return agentCallHost.actionAgentFunctionValue(for: call, in: actionCache)
     }
-    if let nodeKey = currentComponentID,
+    if let nodeKey = currentComponentKey,
       !hadCallInCurrentPass,
       !(nodesByAgentCall[call]?.contains(nodeKey) ?? false)
     {
@@ -2856,18 +3264,33 @@ extension NodeResolver: FunctionHandler {
 // MARK: - Error Reporting
 
 extension NodeResolver {
+  private func decrementReportedDedupeCount(for dedupeKey: String) {
+    guard let count = reportedDedupeKeyCounts[dedupeKey] else { return }
+    if count <= 1 {
+      reportedDedupeKeyCounts.removeValue(forKey: dedupeKey)
+    } else {
+      reportedDedupeKeyCounts[dedupeKey] = count - 1
+    }
+  }
+
   /// Replaces the errors recorded for each node resolved in the pass with the ones it reported in
   /// the pass, so an error is reported again only after its node resolves without it.
   private func commitExpressionErrorsOfCurrentPass() {
     if !reportedExpressionErrors.isEmpty {
       reportedExpressionErrors = reportedExpressionErrors.filter {
-        !resolvedInCurrentPass.contains($0.nodeKey)
+        if resolvedInCurrentPass.contains($0.nodeKey) {
+          decrementReportedDedupeCount(for: $0.dedupeKey)
+          return false
+        }
+        return true
       }
     }
     if !expressionErrorsInCurrentPass.isEmpty {
       for nodeKey in resolvedInCurrentPass {
         if let keys = expressionErrorsInCurrentPass[nodeKey] {
-          reportedExpressionErrors.formUnion(keys)
+          for key in keys where reportedExpressionErrors.insert(key).inserted {
+            reportedDedupeKeyCounts[key.dedupeKey, default: 0] += 1
+          }
         }
       }
       expressionErrorsInCurrentPass.removeAll()
@@ -2900,7 +3323,7 @@ extension NodeResolver {
   ///   reports it.
   private func report(_ error: RendererError, dedupeKey: String, sharedAcrossNodes: Bool = false) {
     if isResolvingTree {
-      let nodeKey = currentComponentID ?? ""
+      let nodeKey = currentComponentKey ?? Self.noNodeKey
       let key = ExpressionErrorKey(nodeKey: nodeKey, dedupeKey: dedupeKey)
       let isFirstInPass = expressionErrorsInCurrentPass[nodeKey, default: []].insert(key).inserted
       guard isFirstInPass, !reportedExpressionErrors.contains(key) else {
@@ -2908,7 +3331,7 @@ extension NodeResolver {
       }
       if sharedAcrossNodes {
         guard sharedErrorsInCurrentPass.insert(dedupeKey).inserted,
-          !reportedExpressionErrors.contains(where: { $0.dedupeKey == dedupeKey })
+          reportedDedupeKeyCounts[dedupeKey] == nil
         else {
           return
         }

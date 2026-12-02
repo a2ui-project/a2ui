@@ -1,6 +1,6 @@
 {
   "name": "@a2ui/web_core",
-  "version": "0.15.0",
+  "version": "0.17.0",
   "description": "A2UI Core Library",
   "homepage": "https://a2ui.org/",
   "repository": {
@@ -113,6 +113,10 @@
     "./universal": {
       "types": "./dist/src/universal/index.d.ts",
       "default": "./dist/src/universal/index.js"
+    },
+    "./universal/host": {
+      "types": "./dist/src/universal/host.d.ts",
+      "default": "./dist/src/universal/host.js"
     },
     "./data/*": {
       "types": "./dist/src/v0_8/data/*.d.ts",
@@ -289,7 +293,7 @@
   "author": "Google",
   "license": "Apache-2.0",
   "devDependencies": {
-    "@angular/core": "^21.2.5",
+    "@angular/core": "^22.2.3",
     "@types/js-yaml": "^4.0.9",
     "@types/jsdom": "^28.0.3",
     "@types/node": "^25.9.3",
@@ -301,7 +305,7 @@
     "jsdom": "^29.1.1",
     "json-schema-to-zod": "^2.8.1",
     "rxjs": "^7.8.2",
-    "typescript": "5.9.3",
+    "typescript": "6.0.3",
     "wireit": "^0.15.0-pre.2",
     "yaml": "^2.8.1"
   },
