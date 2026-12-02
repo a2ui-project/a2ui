@@ -31,12 +31,16 @@ export const playgroundConfig: AppConfig = {
   clearSurfacesOnResponse: false,
   inspector: true,
   modeControls: {
-    modes: ['cascade', 'binder', 'gated', 'prose', 'rpc', 'express', 'direct'],
+    modes: ['cascade', 'synthesizer', 'binder', 'gated', 'prose', 'rpc', 'express', 'direct'],
     backends: ['mock', 'gemini', 'jev', 'step0'],
     modeExplainers: {
       cascade: {
         title: 'Cascade Mode (DecisionCascadeRouter)',
         body: 'Runs one batched decision call (up to 21 questions) to route each request to the cheapest tier that fits: plain text for factual questions (try "What is the capital of France?"), a 0-LLM pre-authored template for known shapes (try clicking Host Health or Ski Resorts), or an LLM call over a pruned component subset for novel UIs (try "Build a monthly budget calculator"). Use /budget 300 to test latency-budget downgrading.',
+      },
+      synthesizer: {
+        title: 'Synthesizer Mode (DecisionSynthesizer + ArchetypeGrammar)',
+        body: 'Synthesizes full A2UI v1.0 surfaces from structured tool outputs or pasted JSON with 0 UI LLM calls. Compiles a single closed-choice decision batch from ArchetypeGrammar and catalog patterns, caches shape signatures in PlanCache across repeated turns, and displays the winning layoutPlan block tree in Stage 3 of the inspector.',
       },
       binder: {
         title: 'Binder Mode (ToolPointerBinder + @macro)',
@@ -68,32 +72,32 @@ export const playgroundConfig: AppConfig = {
     {
       label: 'Host Health',
       message: '/tool host',
-      title: 'Render server health metrics (redacts apiKey in binder/cascade)',
-      modes: ['cascade', 'binder', 'express', 'direct'],
+      title: 'Render server health metrics (redacts apiKey in binder/cascade/synthesizer)',
+      modes: ['cascade', 'synthesizer', 'binder', 'express', 'direct'],
     },
     {
       label: 'Ski Resorts',
       message: '/tool resort',
       title: 'Render mountain resort snow report',
-      modes: ['cascade', 'binder', 'express', 'direct'],
+      modes: ['cascade', 'synthesizer', 'binder', 'express', 'direct'],
     },
     {
       label: 'Transfer Quote',
       message: '/tool transfer',
       title: 'Render wire transfer confirmation summary',
-      modes: ['cascade', 'binder', 'express', 'direct'],
+      modes: ['cascade', 'synthesizer', 'binder', 'express', 'direct'],
     },
     {
       label: 'Playback Settings',
       message: '/tool settings',
       title: 'Render editable playback settings panel',
-      modes: ['cascade', 'binder', 'express', 'direct'],
+      modes: ['cascade', 'synthesizer', 'binder', 'express', 'direct'],
     },
     {
       label: 'Order Details',
       message: '/tool order',
       title: 'Render order status and delivery estimate',
-      modes: ['cascade', 'binder', 'express', 'direct'],
+      modes: ['cascade', 'synthesizer', 'binder', 'express', 'direct'],
     },
     {
       label: 'Incident Alert (Macro)',

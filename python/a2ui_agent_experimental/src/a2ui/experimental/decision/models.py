@@ -88,6 +88,16 @@ class SemanticType(_WireEnum):
     STATUS = "status"
     BOOLEAN = "boolean"
     COLOR = "color"
+    # Places and geography
+    ADDRESS = "address"
+    LOCATION = "location"
+    PLACE_NAME = "place_name"
+    COUNTRY = "country"
+    REGION = "region"
+    TIMEZONE = "timezone"
+    LANGUAGE = "language"
+    LOCALE = "locale"
+    DISTANCE = "distance"
     # Structure
     ARRAY = "array"
     OBJECT = "object"
@@ -291,6 +301,14 @@ class ComponentNodeSpec:
     allowed_parents: tuple[str, ...] = ()
     allowed_children: tuple[str, ...] = ()
 
+    def get_slot(self, name: str) -> ComponentSlot | None:
+        """Returns the `ComponentSlot` matching `name` (ignoring index brackets)."""
+        base_name = name.split("[", 1)[0]
+        for slot in self.slots:
+            if slot.name == base_name or slot.name == name:
+                return slot
+        return None
+
 
 @dataclass(frozen=True, eq=True)
 class DecisionDistribution:
@@ -348,6 +366,22 @@ class DecisionDistribution:
         if not self.probabilities:
             return ("", 0.0)
         return max(self.probabilities.items(), key=lambda item: item[1])
+
+    def normalized_entropy(self) -> float:
+        """Computes normalized Shannon entropy in [0.0, 1.0] over candidates."""
+        k = len(self.probabilities)
+        if k <= 1:
+            return 0.0
+        if any(not math.isfinite(p) or p < 0.0 for p in self.probabilities.values()):
+            return 0.0
+        positive = [p for p in self.probabilities.values() if p > 0.0]
+        if not positive:
+            return 0.0
+        max_p = max(positive)
+        scaled = [p / max_p for p in positive]
+        total = sum(scaled)
+        entropy = -sum(q * math.log(q) for val in scaled if (q := val / total) > 0.0)
+        return min(max(entropy / math.log(k), 0.0), 1.0)
 
 
 def _as_option_tuple(values: Sequence[str], *, param_name: str) -> tuple[str, ...]:
@@ -655,10 +689,62 @@ class DecisionBatch:
                 )
             seen.add(question.id)
 
+    def pair_count(self) -> int:
+        """Returns the number of (question, candidate) pairs in this batch."""
+        return sum(len(q.candidates()) for q in self.questions)
+
 
 DecisionModel: TypeAlias = Callable[
     [DecisionBatch], Awaitable[Sequence[DecisionAnswer]]
 ]
+
+
+class ActionStyle(_WireEnum):
+    """Presentational emphasis of an action button."""
+
+    PRIMARY = "primary"
+    SECONDARY = "secondary"
+    DESTRUCTIVE = "destructive"
+
+
+_ACTION_OPTION_KEYS = frozenset({"label", "scope", "key", "context", "style"})
+
+
+def _action_pointer(action_id: str, name: str, value: Any) -> str:
+    """Validates one JSON Pointer used in an action's options."""
+    if not isinstance(value, str) or not value.startswith("/"):
+        raise A2uiValidationError(
+            f"Action {action_id!r}: {name} must be a JSON Pointer starting with"
+            f" '/', got {value!r}."
+        )
+    return value
+
+
+def _action_context(action_id: str, raw: Any) -> dict[str, str]:
+    """Validates an action's ``context`` map of names to JSON Pointers."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise A2uiValidationError(
+            f"Action {action_id!r}: context must be an object, got {raw!r}."
+        )
+    return {
+        str(name): _action_pointer(action_id, f"context[{name!r}]", pointer)
+        for name, pointer in raw.items()
+    }
+
+
+def _action_style(action_id: str, raw: Any) -> ActionStyle | None:
+    """Parses an action's optional ``style`` into an `ActionStyle`."""
+    if raw is None:
+        return None
+    try:
+        return ActionStyle(raw)
+    except ValueError:
+        choices = ", ".join(repr(s.value) for s in ActionStyle)
+        raise A2uiValidationError(
+            f"Action {action_id!r}: style must be one of {choices}, got {raw!r}."
+        ) from None
 
 
 @dataclass(frozen=True)
@@ -669,11 +755,15 @@ class ActionSpec:
         id: Event name the agent receives when the action fires.
         label: Button text; presentational only.
         context: Event context, as non-blank names mapped to RFC 6901 JSON Pointers.
+        style: Optional presentational emphasis.
     """
 
     id: str
     label: str
+    scope: str | None = None
+    key: str | None = None
     context: Mapping[str, str] = field(default_factory=dict, hash=False)
+    style: ActionStyle | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.id, str) or not self.id.strip():
@@ -682,6 +772,8 @@ class ActionSpec:
             raise A2uiValidationError(
                 f"Action {self.id!r}: label must be a non-empty string."
             )
+        if self.scope is not None:
+            _validate_rfc6901_pointer(self.scope, label=f"Action {self.id!r}: scope")
         if not isinstance(self.context, Mapping):
             raise A2uiValidationError(
                 f"Action {self.id!r}: context must be a mapping, got"
@@ -698,6 +790,53 @@ class ActionSpec:
                 ctx_ptr, label=f"Action {self.id!r}: context pointer for {ctx_key!r}"
             )
         object.__setattr__(self, "context", dict(cleaned_context))
+
+    @classmethod
+    def from_block_value(
+        cls, action_id: str, value: str | Mapping[str, Any]
+    ) -> ActionSpec:
+        """Builds an `ActionSpec` from one entry of the block's ``actions`` map.
+
+        Args:
+            action_id: The map key, used as the event name.
+            value: Either the label string, or an options object with
+                ``label`` (required) and optional ``scope``, ``key``,
+                ``context``, and ``style``.
+
+        Raises:
+            A2uiValidationError: If the id or label is empty, the value is
+                neither a string nor an object, an option key is unknown, or
+                an option value is malformed.
+        """
+        if isinstance(value, str):
+            return cls(id=action_id, label=value)
+        if not isinstance(value, Mapping):
+            raise A2uiValidationError(
+                f"Action {action_id!r}: value must be a label string or an"
+                f" options object, got {type(value).__name__}."
+            )
+        unknown = sorted(set(value) - _ACTION_OPTION_KEYS)
+        if unknown:
+            raise A2uiValidationError(
+                f"Action {action_id!r}: unknown option keys {unknown}; allowed"
+                f" keys are {sorted(_ACTION_OPTION_KEYS)}."
+            )
+        label = value.get("label")
+        if not isinstance(label, str) or not label.strip():
+            raise A2uiValidationError(
+                f"Action {action_id!r}: label is required and must be a non-empty"
+                " string."
+            )
+        scope = value.get("scope")
+        key = value.get("key")
+        return cls(
+            id=action_id,
+            label=label,
+            scope=None if scope is None else _action_pointer(action_id, "scope", scope),
+            key=None if key is None else str(key),
+            context=_action_context(action_id, value.get("context")),
+            style=_action_style(action_id, value.get("style")),
+        )
 
 
 @dataclass(frozen=True)

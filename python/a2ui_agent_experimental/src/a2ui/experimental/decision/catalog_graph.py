@@ -169,6 +169,32 @@ class CatalogDecisionGraph:
         """The validated catalogs backing this decision graph."""
         return self._catalogs
 
+    def root_candidates(self) -> tuple[ComponentNodeSpec, ...]:
+        """Returns all registered component specs eligible as a surface root."""
+        return tuple(self._components_by_key.values())
+
+    def declared_functions(self, catalog_id: str | None = None) -> tuple[str, ...]:
+        """Returns declared function names from backing catalogs, preserving order.
+
+        Args:
+            catalog_id: Optional catalog ID to filter functions to a single
+                catalog. When omitted, functions from all registered catalogs
+                are returned.
+
+        Returns:
+            Deduplicated tuple of declared function names in registration order.
+        """
+        catalogs = (
+            tuple(c for c in self._catalogs if c.catalog_id == catalog_id)
+            if catalog_id is not None
+            else self._catalogs
+        )
+        names: dict[str, None] = {}
+        for catalog in catalogs:
+            for fn_name in catalog.functions:
+                names.setdefault(fn_name, None)
+        return tuple(names)
+
 
 def _build_catalog_decision_graph(
     catalogs: Sequence[CatalogApi],

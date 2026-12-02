@@ -108,6 +108,7 @@ class SampleToolEntry:
     fn: Callable[..., dict[str, Any]]
     intent: str
     actions: tuple[ActionSpec, ...] = ()
+    mutable_paths: tuple[str, ...] = ()
 
 
 SAMPLE_TOOLS: tuple[SampleToolEntry, ...] = (
@@ -136,6 +137,7 @@ SAMPLE_TOOLS: tuple[SampleToolEntry, ...] = (
         fn=get_playback_settings,
         intent="Edit audio and playback settings",
         actions=(ActionSpec(id="save_settings", label="Save Settings"),),
+        mutable_paths=("/volume", "/subtitles", "/theme"),
     ),
     SampleToolEntry(
         alias="order",

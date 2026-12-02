@@ -730,6 +730,153 @@ async def test_moved_http_adapters_callable_conversation_sanitization_and_step0(
 
 
 @pytest.mark.asyncio
+async def test_synthesizer_mode_alias_layout_plan_and_plan_cache_hit() -> None:
+    agent = _make_agent()
+    alias_res = await agent.handle_text_turn(
+        "/mode decision", context_id="ctx-synth", include_trace=True
+    )
+    assert agent.get_settings("ctx-synth").mode is RenderMode.SYNTHESIZER
+    assert alias_res.trace is not None
+    assert alias_res.trace["activeMode"] == "synthesizer"
+
+    first = await agent.handle_text_turn(
+        "/tool host", context_id="ctx-synth", include_trace=True
+    )
+    assert first.trace is not None
+    assert first.trace["activeMode"] == "synthesizer"
+    cand1 = first.trace["candidates"][0]
+    assert cand1["ok"] is True
+    assert cand1["mode"] == "synthesizer"
+    assert cand1["metrics"]["llmCalls"] == 0
+    assert cand1["metrics"]["cacheHit"] is False
+    assert cand1["decisionInput"]["shapeSignature"]
+    layout_plan = cand1["decisionOutput"]["layoutPlan"]
+    assert layout_plan is not None
+    assert layout_plan["surfaceId"] == "main"
+    assert layout_plan["archetype"]
+    assert layout_plan["blocks"]
+    wire_json = json.dumps(first.messages)
+    assert "sk_demo_" not in wire_json
+    assert "apiKey" not in wire_json
+
+    # Switching backend preserves PlanCache (entries keyed by model_id) and
+    # repeating the same shape on the same backend hits the cache with 0 calls.
+    cache_before = agent._renderers._plan_cache
+    await agent._renderers.set_backend("mock")
+    assert agent._renderers._plan_cache is cache_before
+
+    second = await agent.handle_text_turn(
+        "/tool host", context_id="ctx-synth", include_trace=True
+    )
+    assert second.trace is not None
+    cand2 = second.trace["candidates"][0]
+    assert cand2["ok"] is True
+    assert cand2["metrics"]["cacheHit"] is True
+    assert cand2["metrics"]["decisionCalls"] == 0
+    assert cand2["decisionInput"]["cacheHit"] is True
+    plan2 = cand2["decisionOutput"]["layoutPlan"]
+    assert plan2 is not None
+    # Cache hits preserve real committed component types rather than pattern names.
+    assert [b["component"] for b in plan2["blocks"]] == [
+        b["component"] for b in layout_plan["blocks"]
+    ]
+
+    # Overwriting 'main' in another mode invalidates cached synthesizer state so
+    # returning to synthesizer mode emits a fresh createSurface (cacheHit=False).
+    await agent.handle_text_turn("/mode gated", context_id="ctx-synth")
+    await agent.handle_text_turn("/mode synthesizer", context_id="ctx-synth")
+    third = await agent.handle_text_turn(
+        "/tool host", context_id="ctx-synth", include_trace=True
+    )
+    assert third.trace is not None
+    cand3 = third.trace["candidates"][0]
+    assert cand3["metrics"]["cacheHit"] is False
+    assert any("createSurface" in m for m in third.messages)
+
+
+def test_recording_backend_forwards_capabilities() -> None:
+    from a2ui_decision_adapters import BackendCapabilities
+
+    class _CapModel:
+        capabilities = BackendCapabilities(two_stage=True, max_questions_per_call=8)
+
+        async def __call__(self, batch: DecisionBatch) -> tuple[DecisionAnswer, ...]:
+            del batch
+            return ()
+
+    rec = RecordingDecisionBackend(_CapModel())
+    assert rec.capabilities == BackendCapabilities(
+        two_stage=True, max_questions_per_call=8
+    )
+
+
+@pytest.mark.asyncio
+async def test_synthesizer_mode_sanitizes_backend_error_credentials() -> None:
+    from a2ui.experimental.decision import DecisionErrorCode, DecisionModelError
+
+    class _FailingModel:
+        backend_kind = "gemini"
+        model_id = "gemini-decision-1"
+
+        async def __call__(self, batch: DecisionBatch) -> tuple[DecisionAnswer, ...]:
+            del batch
+            raise DecisionModelError(
+                "HTTP 502 from https://example.invalid/v1beta/decisions?key=SECRET_XYZ",
+                code=DecisionErrorCode.UNAVAILABLE,
+            )
+
+    agent = PlaygroundAgent(
+        PlaygroundRenderers(backend=_FailingModel()),
+        initial_mode=RenderMode.SYNTHESIZER,
+    )
+    res = await agent.handle_text_turn(
+        "/tool host", context_id="ctx-synth-err", include_trace=True
+    )
+    assert res.trace is not None
+    cand = res.trace["candidates"][0]
+    assert cand["ok"] is False
+    assert "SECRET_XYZ" not in (cand["error"] or "")
+    assert "SECRET_XYZ" not in json.dumps(res.messages)
+
+
+def test_serialize_planned_block_excludes_longer_sibling_prefixes() -> None:
+    from a2ui.experimental.decision.synthesizer import (
+        BlockBindings,
+        PlannedBlock,
+        SlotBinding,
+    )
+    from trace_adapter import _serialize_planned_block
+
+    short_block = PlannedBlock(
+        block_id="facts",
+        pattern="facts",
+        id_prefix="facts",
+        bindings=BlockBindings(slots={"items": SlotBinding(pointer="/cpu")}),
+    )
+    long_block = PlannedBlock(
+        block_id="facts_extra",
+        pattern="facts",
+        id_prefix="facts_extra",
+        bindings=BlockBindings(slots={"items": SlotBinding(pointer="/uptime")}),
+    )
+    components = [
+        {"id": "facts", "component": "Column"},
+        {"id": "facts_row_0", "component": "Row"},
+        {"id": "facts_extra", "component": "Column"},
+        {"id": "facts_extra_row_0", "component": "Row"},
+    ]
+    all_prefixes = frozenset({"facts_", "facts_extra_"})
+    short_out = _serialize_planned_block(
+        short_block, components, all_prefixes=all_prefixes
+    )
+    long_out = _serialize_planned_block(
+        long_block, components, all_prefixes=all_prefixes
+    )
+    assert short_out["children"] == ["facts_row_0"]
+    assert long_out["children"] == ["facts_extra_row_0"]
+
+
+@pytest.mark.asyncio
 async def test_finite_margins_sanitized_endpoints_and_env_isolation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -737,14 +884,16 @@ async def test_finite_margins_sanitized_endpoints_and_env_isolation(
     import math
     import httpx
     from a2ui.experimental.decision import Calibration, DecisionModelError
-    from adapters import (
+    from a2ui_decision_adapters import (
         JevDecisionAdapter,
         StepZeroLogprobAdapter,
+        create_playground_model,
+    )
+    from a2ui_decision_adapters.adapters import (
         _MAX_LOGIT_MARGIN,
         _apply_calibration,
         _probability_margin,
         _single_candidate_answer,
-        create_playground_model,
     )
 
     assert _probability_margin({"only": 1.0}) == _MAX_LOGIT_MARGIN

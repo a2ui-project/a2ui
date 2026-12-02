@@ -74,8 +74,11 @@ def parse_command(text: str) -> ParsedCommand | None:
 
 def parse_render_mode(value: str) -> RenderMode | None:
     """Parses a mode name string into `RenderMode`, or returns None."""
+    normalized = value.strip().lower()
+    if normalized == "decision":
+        return RenderMode.SYNTHESIZER
     try:
-        return RenderMode(value.strip().lower())
+        return RenderMode(normalized)
     except ValueError:
         return None
 
@@ -118,7 +121,10 @@ def format_help(
         f"- Latency budget: `{budget_label}`",
         "",
         "**Commands**",
-        "- `/mode cascade | binder | gated | prose | rpc | express | direct`",
+        (
+            "- `/mode cascade | synthesizer | binder | gated | prose | rpc | express |"
+            " direct`"
+        ),
         "- `/backend mock | gemini | jev | step0`",
         (
             "- `/budget <ms> | off` (for example `/budget 300` to test tight-budget"

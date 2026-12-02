@@ -79,15 +79,22 @@ class PointerSummary:
 
     path: str
     value_type: PointerValueType
+    cardinality: int = 0
     element_keys: tuple[str, ...] = ()
+    sample_type_by_key: Mapping[str, str] = field(default_factory=dict, hash=False)
     semantic_type: str = field(default=cast(str, None))
+    mutable_hint: bool = False
+    hints: Mapping[str, Any] = field(default_factory=dict, hash=False)
+    parent: str | None = None
     key: str = ""
     label: str = ""
     sample_pointers: tuple[str, ...] = ()
+    element_semantic_types: Mapping[str, str] = field(default_factory=dict, hash=False)
 
     def __post_init__(self) -> None:
         semantic_type_unset = self.semantic_type is None
         object.__setattr__(self, "element_keys", tuple(self.element_keys))
+        object.__setattr__(self, "sample_type_by_key", dict(self.sample_type_by_key))
         object.__setattr__(
             self,
             "semantic_type",
@@ -95,9 +102,15 @@ class PointerSummary:
             if semantic_type_unset
             else _coerce_semantic_type(self.semantic_type),
         )
+        object.__setattr__(self, "hints", dict(self.hints))
         object.__setattr__(self, "sample_pointers", tuple(self.sample_pointers))
+        object.__setattr__(
+            self, "element_semantic_types", dict(self.element_semantic_types)
+        )
+        parent_path, key = split_pointer(self.path)
+        if self.parent is None:
+            object.__setattr__(self, "parent", parent_path or None)
         if not self.key:
-            _, key = split_pointer(self.path)
             object.__setattr__(self, "key", key)
         if not self.label:
             object.__setattr__(self, "label", humanize_key(self.key))
@@ -297,11 +310,14 @@ def _summarize_array(
     summary = PointerSummary(
         path=path,
         value_type="array",
+        cardinality=len(items),
         element_keys=tuple(element_keys),
+        sample_type_by_key=sample_type_by_key,
         semantic_type=sem_type,
         key=unescaped_key,
         label=humanize_key(unescaped_key),
         sample_pointers=sample_pointers,
+        element_semantic_types=element_semantic_types,
     )
     return summary, sample_type_by_key, element_semantic_types
 
@@ -539,9 +555,43 @@ def _summarize_grouped_sections(
             exclude=exclude,
         )
         sec_label = base.label
+        sec_hints = dict(base.hints)
+        sec_hints["groupParent"] = path
+        sec_hints["groupIndex"] = str(idx)
+        sec_hints["groupInnerKey"] = esc_inner
         if label_key is not None:
-            sec_label = str(elem[label_key]).strip()
-        sections.append((replace(base, label=sec_label), sample_types, elem_sems))
+            esc_lbl = _escape_pointer_segment(label_key)
+            lbl_val = str(elem[label_key]).strip()
+            sec_hints["groupLabelKey"] = esc_lbl
+            sec_hints["groupLabelPointer"] = f"{path}/{idx}/{esc_lbl}"
+            sec_hints["groupLabel"] = lbl_val
+            sec_label = lbl_val
+        for sub_cand in ("subtitle", "description", "summary"):
+            if (
+                sub_cand != label_key
+                and sub_cand in elem
+                and isinstance(elem[sub_cand], str)
+                and elem[sub_cand].strip()
+                and _is_group_key_usable(
+                    sub_cand,
+                    elem,
+                    inner_key,
+                    parent_path=path,
+                    idx=idx,
+                    classifier=classifier,
+                    secret_filter=secret_filter,
+                    exclude=exclude,
+                )
+            ):
+                esc_sub = _escape_pointer_segment(sub_cand)
+                sec_hints["groupSubtitlePointer"] = f"{path}/{idx}/{esc_sub}"
+                sec_hints["groupSubtitle"] = elem[sub_cand].strip()
+                break
+        sections.append((
+            replace(base, label=sec_label, hints=sec_hints, parent=f"{path}/{idx}"),
+            sample_types,
+            elem_sems,
+        ))
     return sections
 
 
@@ -664,11 +714,71 @@ def _traverse_mapping(
         if scalar_type is None:
             continue
         sem_type = classifier.classify_scalar(value, raw_key_str, siblings=node)
+        scalar_hints: dict[str, Any] = {}
+        if isinstance(value, str):
+            words = value.split()
+            scalar_hints["wordCount"] = len(words)
+            char_len = len(value)
+            scalar_hints["length"] = (
+                "short" if char_len <= 30 else ("medium" if char_len <= 140 else "long")
+            )
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            key_tokens = tuple(
+                t.lower()
+                for t in re.findall(
+                    r"[A-Z]+(?=[A-Z][a-z]|\b)|[A-Z]?[a-z]+|\d+", raw_key_str
+                )
+            )
+            for bound_key in ("min", "max"):
+                bval = node.get(bound_key)
+                if isinstance(bval, (int, float)) and not isinstance(bval, bool):
+                    scalar_hints[bound_key] = bval
+            curr_val = node.get("currency")
+            if isinstance(curr_val, str) and curr_val.strip():
+                scalar_hints["currency"] = curr_val.strip().upper()
+            if sem_type == SemanticType.CURRENCY:
+                scalar_hints["keyHint"] = "_".join(key_tokens)
+            if len(key_tokens) >= 2 and key_tokens[-1] in ("hours", "hrs", "hr"):
+                scalar_hints["unit"] = "hrs"
+                scalar_hints["keyHint"] = key_tokens[-1]
+            elif (
+                isinstance(value, float)
+                and -1.0 <= value <= 1.0
+                and sem_type == SemanticType.NUMBER
+            ):
+                ratio_tokens = {
+                    "cpu",
+                    "mem",
+                    "memory",
+                    "ram",
+                    "disk",
+                    "load",
+                    "usage",
+                    "utilization",
+                    "util",
+                    "rate",
+                    "ratio",
+                    "delta",
+                    "change",
+                    "error",
+                    "errors",
+                    "hit",
+                    "miss",
+                    "saturation",
+                    "occupancy",
+                    "capacity",
+                }
+                joined_key = "_".join(key_tokens)
+                if any(tok in ratio_tokens for tok in key_tokens):
+                    scalar_hints["format"] = "percent"
+                    scalar_hints["scale"] = 100
+                    scalar_hints["keyHint"] = joined_key
         out.append(
             PointerSummary(
                 path=path,
                 value_type=scalar_type,
                 semantic_type=sem_type,
+                hints=scalar_hints,
                 key=raw_key_str,
                 label=humanize_key(raw_key_str),
             )
@@ -1110,6 +1220,12 @@ def _filter_array_secret_keys(
         ptr,
         element_keys=kept_keys_tuple,
         sample_pointers=kept_samples_tuple,
+        sample_type_by_key={
+            k: v for k, v in ptr.sample_type_by_key.items() if k in kept_key_set
+        },
+        element_semantic_types={
+            k: v for k, v in ptr.element_semantic_types.items() if k in kept_key_set
+        },
     )
 
 
@@ -1245,6 +1361,18 @@ def _inspect_pointers(
         secret_filter=is_secret,
         exclude=exclude_set,
     )
+    if mutable_set:
+        raw_pointers = [
+            replace(
+                p,
+                mutable_hint=(
+                    p.path in mutable_set
+                    or "/" in mutable_set
+                    or any(p.path.startswith(f"{m}/") for m in mutable_set if m != "/")
+                ),
+            )
+            for p in raw_pointers
+        ]
     return tuple(
         _without_non_mutable_secrets(
             _with_labels(

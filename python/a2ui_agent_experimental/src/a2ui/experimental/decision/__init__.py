@@ -26,6 +26,7 @@ from .catalog_graph import CatalogDecisionGraph
 from .mock import MockDecisionModel
 from .models import (
     ActionSpec,
+    ActionStyle,
     ComponentKey,
     ComponentNodeSpec,
     ComponentSlot,
@@ -61,6 +62,7 @@ from .runtime import (
 
 __all__ = [
     "ActionSpec",
+    "ActionStyle",
     "Calibration",
     "CatalogDecisionGraph",
     "ComponentKey",

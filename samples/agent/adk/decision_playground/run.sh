@@ -58,7 +58,10 @@ Presets:
   step0       Step-0 single-token logprob endpoint in cascade mode.
               Requires A2UI_DECISION_URL.
   cascade     Starts in `cascade` mode (backend defaults to mock).
+  synthesizer Starts in `synthesizer` mode (grammar layout synthesis; backend defaults to mock).
   binder      Starts in `binder` mode (backend defaults to mock).
+  gated       Starts in `gated` mode (backend defaults to mock).
+  prose       Starts in `prose` mode (backend defaults to mock).
   rpc         Starts in `rpc` mode (backend defaults to mock).
   express     Starts in `express` baseline mode (requires GEMINI_API_KEY).
   direct      Starts in `direct` baseline mode (requires GEMINI_API_KEY).
@@ -137,12 +140,12 @@ case "${PRESET}" in
     fi
     RENDER_MODE="cascade"
     ;;
-  cascade|binder|rpc|express|direct)
+  cascade|synthesizer|binder|gated|prose|rpc|express|direct)
     export A2UI_DECISION_BACKEND="${A2UI_DECISION_BACKEND:-mock}"
     RENDER_MODE="${PRESET}"
     ;;
   *)
-    echo "Error: Unknown preset '${PRESET}'. Choose from: mock, gemini, jev, step0, cascade, binder, rpc, express, direct." >&2
+    echo "Error: Unknown preset '${PRESET}'. Choose from: mock, gemini, jev, step0, cascade, synthesizer, binder, gated, prose, rpc, express, direct." >&2
     usage >&2
     exit 1
     ;;

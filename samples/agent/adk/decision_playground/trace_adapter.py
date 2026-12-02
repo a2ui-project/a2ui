@@ -25,8 +25,149 @@ from a2ui.experimental.decision import (
     DecisionQuestion,
     QuestionKind,
 )
+from a2ui.experimental.decision.synthesizer import (
+    DecisionRecord,
+    LayoutPlan,
+    PlannedBlock,
+)
 from modes import RenderMode, RenderOutcome
 from recording_backend import RecordedBatchCall, flatten_recorded_calls
+
+
+def _extract_surface_components(
+    messages: Sequence[Mapping[str, Any]],
+) -> list[Mapping[str, Any]]:
+    """Collects component dictionaries from `createSurface` or `updateComponents`."""
+    found: list[Mapping[str, Any]] = []
+    for msg in messages:
+        for key in ("createSurface", "updateComponents"):
+            body = msg.get(key)
+            if isinstance(body, Mapping) and isinstance(body.get("components"), list):
+                found.extend(c for c in body["components"] if isinstance(c, Mapping))
+    return found
+
+
+def _component_type_name(comp: Mapping[str, Any]) -> str:
+    """Extracts the component type name from a v1.0 or v0.9 component dictionary."""
+    raw = comp.get("component")
+    if isinstance(raw, str):
+        return raw
+    if isinstance(raw, Mapping) and raw:
+        return str(next(iter(raw.keys())))
+    return ""
+
+
+def _serialize_planned_block(
+    planned: PlannedBlock,
+    components: Sequence[Mapping[str, Any]],
+    *,
+    all_prefixes: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
+    """Serializes one `PlannedBlock` for `DecisionOutputStage.layoutPlan.blocks`."""
+    base_id = planned.id_prefix or planned.block_id
+    prefix = f"{base_id}_"
+    longer_sibling_prefixes = tuple(
+        p for p in all_prefixes if len(p) > len(prefix) and p.startswith(prefix)
+    )
+    longer_sibling_bases = frozenset(p[:-1] for p in longer_sibling_prefixes)
+    matching = [
+        c
+        for c in components
+        if isinstance(c.get("id"), str)
+        and (c["id"] == base_id or c["id"].startswith(prefix))
+        and c["id"] not in longer_sibling_bases
+        and not c["id"].startswith(longer_sibling_prefixes)
+    ]
+    comp_name = (
+        _component_type_name(matching[0]) if matching else ""
+    ) or planned.pattern
+    child_ids = [str(c["id"]) for c in matching[1:] if isinstance(c.get("id"), str)]
+    pointers = list(planned.bindings.pointers())
+    slots = {
+        slot_name: list(binding.pointers())
+        for slot_name, binding in planned.bindings.slots.items()
+        if binding.bound
+    }
+    knob_summary = ", ".join(f"{k}={v}" for k, v in planned.variant_knobs.items())
+    return {
+        "blockId": planned.block_id,
+        "pattern": planned.pattern,
+        "component": comp_name,
+        "pointer": ", ".join(pointers),
+        "label": knob_summary or planned.block_id,
+        "role": planned.block_id,
+        "children": child_ids,
+        "probability": float(planned.probability),
+        "variantKnobs": dict(planned.variant_knobs),
+        "slots": slots,
+    }
+
+
+def _serialize_layout_plan(
+    plan: LayoutPlan,
+    surface_id: str,
+    fit_score: float | None,
+    messages: Sequence[Mapping[str, Any]],
+    *,
+    fallback_components: Sequence[Mapping[str, Any]] = (),
+) -> dict[str, Any]:
+    """Serializes `LayoutPlan` for `DecisionOutputStage.layoutPlan`."""
+    components = _extract_surface_components(messages) or list(fallback_components)
+    root_comp = next((c for c in components if c.get("id") == "root"), None)
+    root_container = (
+        _component_type_name(root_comp) if root_comp is not None else ""
+    ) or "Column"
+    title = str(plan.page.title.literal or plan.page.title.pointer or "")
+    summary = str(plan.page.subtitle.literal or plan.page.subtitle.pointer or "")
+    effective_fit = float(
+        plan.fit_score if plan.fit_score is not None else (fit_score or 0.0)
+    )
+    all_prefixes = frozenset(f"{b.id_prefix or b.block_id}_" for b in plan.blocks)
+    return {
+        "surfaceId": surface_id,
+        "family": plan.family,
+        "archetype": plan.archetype,
+        "rootContainer": root_container,
+        "title": title,
+        "summary": summary,
+        "confidence": float(plan.confidence),
+        "fitScore": effective_fit,
+        "stakes": float(plan.stakes),
+        "urgency": float(plan.urgency),
+        "actionsAllowed": bool(plan.actions_allowed),
+        "blocks": [
+            _serialize_planned_block(b, components, all_prefixes=all_prefixes)
+            for b in plan.blocks
+        ],
+    }
+
+
+def _serialize_decision_record(rec: DecisionRecord) -> dict[str, Any]:
+    """Serializes one synthesizer `DecisionRecord` for Stage 3 probability bars."""
+    question = rec.question
+    is_bool = question.kind is QuestionKind.BOOLEAN
+    if rec.answer is not None:
+        winner, winner_prob = rec.answer.top()
+        ranked = sorted(
+            rec.answer.distribution.probabilities.items(),
+            key=lambda item: item[1],
+            reverse=True,
+        )
+    else:
+        winner, winner_prob = "", 0.0
+        ranked = []
+    return {
+        "questionId": question.id,
+        "kind": "boolean" if is_bool else "categorical",
+        "winner": winner,
+        "winnerProb": round(winner_prob, 4),
+        "threshold": round(rec.threshold, 4) if rec.threshold is not None else None,
+        "outcome": rec.outcome or ("selected" if not is_bool else "pass"),
+        "pruned": rec.outcome == "pruned",
+        "probabilities": [
+            {"option": opt, "prob": round(prob, 4)} for opt, prob in ranked
+        ],
+    }
 
 
 def _wire_format_for_backend(backend_kind: str) -> str:
@@ -40,7 +181,9 @@ def _wire_format_for_backend(backend_kind: str) -> str:
     return mapping.get(backend_kind, "in_process")
 
 
-def _serialize_question(question: DecisionQuestion) -> dict[str, Any]:
+def _serialize_question(
+    question: DecisionQuestion, *, pruned: bool = False
+) -> dict[str, Any]:
     """Serializes one `DecisionQuestion` for Stage 2."""
     is_bool = question.kind is QuestionKind.BOOLEAN
     opt_map = dict(zip(question.options, question.option_texts, strict=False))
@@ -55,7 +198,7 @@ def _serialize_question(question: DecisionQuestion) -> dict[str, Any]:
         ],
         "trueDescription": str(question.context.get("yes", "")),
         "falseDescription": str(question.context.get("no", "")),
-        "pruned": False,
+        "pruned": pruned,
     }
 
 
@@ -117,44 +260,71 @@ def _build_decision_stages(
     endpoint_url: str | None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, float | None, int | None]:
     """Builds Stage 2 (`decisionInput`) and Stage 3 (`decisionOutput`) dicts."""
-    if not calls:
+    if not calls and not outcome.cache_hit and outcome.layout_plan is None:
         return None, None, None, None
     questions, answers, total_ms, state_text = flatten_recorded_calls(calls)
     answer_by_id = {ans.question_id: ans for ans in answers}
-    records = [
-        _serialize_answer_record(q, answer_by_id[q.id])
-        for q in questions
-        if q.id in answer_by_id
-    ]
+    pruned_ids: set[str] = set()
+    if outcome.decision_trace:
+        records = [_serialize_decision_record(rec) for rec in outcome.decision_trace]
+        trace_ids = {rec.question.id for rec in outcome.decision_trace}
+        pruned_ids = {q.id for q in questions if q.id not in trace_ids} | {
+            rec.question.id for rec in outcome.decision_trace if rec.outcome == "pruned"
+        }
+    else:
+        records = [
+            _serialize_answer_record(q, answer_by_id[q.id])
+            for q in questions
+            if q.id in answer_by_id
+        ]
     wire_format = _wire_format_for_backend(backend_kind)
+    layout_plan_dict = (
+        _serialize_layout_plan(
+            outcome.layout_plan,
+            outcome.surface_id,
+            outcome.fit_score,
+            outcome.messages,
+            fallback_components=outcome.surface_components,
+        )
+        if outcome.layout_plan is not None
+        else None
+    )
     decision_input = {
         "backendKind": backend_kind,
         "modelId": model_id,
         "endpointUrl": endpoint_url,
         "wireFormat": wire_format,
         "decisionCalls": len(calls),
-        "cacheHit": False,
-        "shapeSignature": None,
+        "cacheHit": outcome.cache_hit,
+        "shapeSignature": outcome.shape_signature,
         "contextJson": state_text,
         "questionCount": len(questions),
-        "questions": [_serialize_question(q) for q in questions],
-        "wireRequest": _build_wire_request_preview(
-            backend_kind=backend_kind,
-            model_id=model_id,
-            wire_format=wire_format,
-            calls=calls,
+        "questions": [
+            _serialize_question(q, pruned=q.id in pruned_ids) for q in questions
+        ],
+        "wireRequest": (
+            _build_wire_request_preview(
+                backend_kind=backend_kind,
+                model_id=model_id,
+                wire_format=wire_format,
+                calls=calls,
+            )
+            if calls
+            else None
         ),
     }
     decision_output = {
         "stage": outcome.stage,
         "confidence": round(outcome.confidence, 4),
-        "fitScore": None,
+        "fitScore": (
+            round(outcome.fit_score, 4) if outcome.fit_score is not None else None
+        ),
         "selectedTemplateId": outcome.selected_template_id,
         "fallbackSource": outcome.fallback_source,
         "fallbackReason": outcome.fallback_reason,
         "operation": outcome.operation,
         "records": records,
-        "layoutPlan": None,
+        "layoutPlan": layout_plan_dict,
         "rawAnswers": [
             {
                 "id": ans.question_id,
@@ -216,15 +386,15 @@ def build_candidate_trace(
         "ok": outcome.ok,
         "error": outcome.error,
         "metrics": {
-            "backend": backend_kind if calls else "llm",
-            "modelId": model_id if calls else None,
+            "backend": backend_kind if (calls or outcome.cache_hit) else "llm",
+            "modelId": model_id if (calls or outcome.cache_hit) else None,
             "llmCalls": outcome.llm_calls,
             "totalLatencyMs": round(outcome.total_latency_ms, 2),
             "decisionLatencyMs": decision_ms,
             "decisionCalls": decision_calls,
             "promptTokens": outcome.prompt_tokens,
             "outputTokens": outcome.output_tokens,
-            "cacheHit": False,
+            "cacheHit": outcome.cache_hit,
         },
         "decisionInput": decision_input,
         "decisionOutput": decision_output,

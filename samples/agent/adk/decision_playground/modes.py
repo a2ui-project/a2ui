@@ -16,10 +16,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
+
+if TYPE_CHECKING:
+    from a2ui.experimental.decision.synthesizer import DecisionRecord, LayoutPlan
 
 PLAYGROUND_TRACE_MIME_TYPE = "application/x-a2ui-playground-trace+json"
 
@@ -28,6 +31,7 @@ class RenderMode(str, Enum):
     """Interactive mode a playground turn executes in."""
 
     CASCADE = "cascade"
+    SYNTHESIZER = "synthesizer"
     BINDER = "binder"
     GATED = "gated"
     PROSE = "prose"
@@ -131,6 +135,12 @@ class RenderOutcome:
     total_latency_ms: float = 0.0
     decompiled_express: str = ""
     extra_summary: str = ""
+    layout_plan: LayoutPlan | None = None
+    fit_score: float | None = None
+    cache_hit: bool = False
+    shape_signature: str | None = None
+    decision_trace: tuple[DecisionRecord, ...] = ()
+    surface_components: tuple[Mapping[str, Any], ...] = ()
     llm_prompt_preview: str | None = None
     llm_raw_reply: str | None = None
     llm_retries: int = 0
