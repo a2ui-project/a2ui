@@ -19,11 +19,12 @@ from __future__ import annotations
 import argparse
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 import json
 from pathlib import Path
 import re
 import sys
-from typing import Any
+from typing import Any, TypeVar
 
 import jsonschema
 import yaml
@@ -34,6 +35,11 @@ CORPORA_PATH = CONFORMANCE_ROOT / "manifest_corpora.json"
 
 STATUSES: tuple[str, ...] = ("passed", "failed", "skipped", "xfailed")
 REASON_REQUIRED_STATUSES: frozenset[str] = frozenset({"skipped", "xfailed"})
+ALLOWED_SKIP_KEYS: frozenset[str] = frozenset(
+    {"suites", "why", "cases", "protocolVersions"}
+)
+
+_T = TypeVar("_T")
 
 _SCHEMA: dict[str, Any] = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 _VALIDATOR = jsonschema.Draft202012Validator(_SCHEMA)
@@ -55,25 +61,38 @@ class ManifestRecord:
 class AllowedSkip:
     """A kind of case a harness may skip by design, from the allowed-skips file.
 
-    A `skipped` record is allowed when its suite matches one of `suites` and,
-    when `reason_pattern` is set, its reason matches the pattern.
+    A `skipped` record is allowed when its suite matches one of `suites`, its
+    case matches one of `cases` (when the entry lists any), and the case's
+    `protocolVersion` in the suite YAML is one of `protocol_versions` (when
+    the entry lists any). The entry is keyed on the suite YAML, not on the
+    reason text a harness records, so a harness cannot widen it by wording.
     """
 
     suites: tuple[str, ...]
     why: str
-    reason_pattern: re.Pattern[str] | None = None
+    cases: tuple[str, ...] = ()
+    protocol_versions: tuple[str, ...] = ()
 
     def covers_suite(self, suite: str) -> bool:
         """Whether one of this entry's suite globs matches `suite`."""
         return any(_glob_to_regex(glob).match(suite) for glob in self.suites)
 
-    def allows(self, record: ManifestRecord) -> bool:
-        """Whether this entry allows `record` to be skipped."""
+    def matching_globs(self, suite: str) -> list[str]:
+        """The suite globs of this entry that match `suite`."""
+        return [glob for glob in self.suites if _glob_to_regex(glob).match(suite)]
+
+    def matching_cases(self, case: str) -> list[str]:
+        """The case patterns of this entry that match `case`."""
+        return [pattern for pattern in self.cases if fnmatchcase(case, pattern)]
+
+    def allows(self, record: ManifestRecord, protocol_version: str | None) -> bool:
+        """Whether this entry allows `record`, whose case targets
+        `protocol_version` in the suite YAML, to be skipped."""
         if record.status != "skipped" or not self.covers_suite(record.suite):
             return False
-        return self.reason_pattern is None or bool(
-            self.reason_pattern.search(record.reason or "")
-        )
+        if self.cases and not self.matching_cases(record.case):
+            return False
+        return not self.protocol_versions or protocol_version in self.protocol_versions
 
 
 @dataclass(frozen=True)
@@ -118,21 +137,31 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
     return re.compile("".join(regex_parts))
 
 
-def _extract_suite_cases(suite_path: Path) -> set[str]:
+def _case_protocol_version(item: Mapping[str, Any]) -> str | None:
+    version = item.get("protocolVersion")
+    return None if version is None else str(version)
+
+
+def _extract_suite_case_versions(suite_path: Path) -> dict[str, str | None]:
+    """Maps each case name in a suite file to the `protocolVersion` it states."""
     data = yaml.safe_load(suite_path.read_text(encoding="utf-8"))
     if isinstance(data, list):
         return {
-            str(item["name"])
+            str(item["name"]): _case_protocol_version(item)
             for item in data
             if isinstance(item, dict) and item.get("name")
         }
     if isinstance(data, dict) and isinstance(data.get("tests"), list):
         return {
-            str(item.get("id") or item.get("name"))
+            str(item.get("id") or item.get("name")): _case_protocol_version(item)
             for item in data["tests"]
             if isinstance(item, dict) and (item.get("id") or item.get("name"))
         }
     raise ValueError(f"Unsupported suite YAML structure in {suite_path}")
+
+
+def _extract_suite_cases(suite_path: Path) -> set[str]:
+    return set(_extract_suite_case_versions(suite_path))
 
 
 def _iter_pattern_files(conformance_root: Path, patterns: Sequence[str]) -> list[Path]:
@@ -144,21 +173,42 @@ def _iter_pattern_files(conformance_root: Path, patterns: Sequence[str]) -> list
     return files
 
 
-def _filter_corpus_by_only(
-    corpus: dict[str, set[str]],
+def _filter_suites_by_only(
+    suites: dict[str, _T],
     only: Sequence[str],
     corpus_names: Sequence[str],
-) -> dict[str, set[str]]:
+) -> dict[str, _T]:
     matched_suites: set[str] = set()
     for pat in only:
         rx = _glob_to_regex(pat)
-        hits = {suite for suite in corpus if rx.match(suite) is not None}
+        hits = {suite for suite in suites if rx.match(suite) is not None}
         if not hits:
             raise ValueError(
                 f"--only pattern {pat!r} matched no suites in {list(corpus_names)}"
             )
         matched_suites.update(hits)
-    return {suite: cases for suite, cases in corpus.items() if suite in matched_suites}
+    return {suite: cases for suite, cases in suites.items() if suite in matched_suites}
+
+
+def load_case_versions(
+    conformance_root: Path,
+    corpus_names: Sequence[str],
+    only: Sequence[str] | None = None,
+) -> dict[str, dict[str, str | None]]:
+    """Loads, per suite of the named corpora, each case's stated `protocolVersion`."""
+    corpora_file = conformance_root / "manifest_corpora.json"
+    corpora_spec: dict[str, Any] = json.loads(corpora_file.read_text(encoding="utf-8"))
+    suites: dict[str, dict[str, str | None]] = {}
+    for name in corpus_names:
+        if name not in corpora_spec:
+            raise ValueError(f"Unknown corpus {name!r} in {corpora_file}")
+        patterns: Sequence[str] = corpora_spec[name].get("include", [])
+        for suite_path in _iter_pattern_files(conformance_root, patterns):
+            rel_suite = suite_path.relative_to(conformance_root).as_posix()
+            suites[rel_suite] = _extract_suite_case_versions(suite_path)
+    if not only:
+        return suites
+    return _filter_suites_by_only(suites, only, corpus_names)
 
 
 def load_corpus(
@@ -167,19 +217,12 @@ def load_corpus(
     only: Sequence[str] | None = None,
 ) -> dict[str, set[str]]:
     """Loads suite-to-case sets for the named corpora from manifest_corpora.json."""
-    corpora_file = conformance_root / "manifest_corpora.json"
-    corpora_spec: dict[str, Any] = json.loads(corpora_file.read_text(encoding="utf-8"))
-    corpus: dict[str, set[str]] = {}
-    for name in corpus_names:
-        if name not in corpora_spec:
-            raise ValueError(f"Unknown corpus {name!r} in {corpora_file}")
-        patterns: Sequence[str] = corpora_spec[name].get("include", [])
-        for suite_path in _iter_pattern_files(conformance_root, patterns):
-            rel_suite = suite_path.relative_to(conformance_root).as_posix()
-            corpus[rel_suite] = _extract_suite_cases(suite_path)
-    if not only:
-        return corpus
-    return _filter_corpus_by_only(corpus, only, corpus_names)
+    return {
+        suite: set(cases)
+        for suite, cases in load_case_versions(
+            conformance_root, corpus_names, only
+        ).items()
+    }
 
 
 def _is_unreasoned_only(raw: Mapping[str, Any]) -> bool:
@@ -275,41 +318,53 @@ def _record_schema_error(record: ManifestRecord) -> str | None:
     return str(first_error.message)
 
 
+def _string_list(
+    raw: Mapping[str, Any], key: str, where: str, required: bool
+) -> tuple[str, ...]:
+    value = raw.get(key)
+    if value is None and not required:
+        return ()
+    if (
+        not isinstance(value, list)
+        or not value
+        or not all(isinstance(item, str) and item.strip() for item in value)
+    ):
+        raise ValueError(f"{where} `{key}` must be a non-empty list of strings")
+    return tuple(item.strip() for item in value)
+
+
 def load_allowed_skips(path: Path, harness: str) -> list[AllowedSkip]:
     """Loads the entries the allowed-skips file at `path` lists for `harness`.
 
     The file maps a harness name to a list of entries, each with `suites` (a
-    list of suite globs), `why` (the design reason), and an optional
-    `reasonPattern` (a regular expression a skip reason must match).
+    list of suite globs), `why` (the design reason), and optionally `cases` (a
+    list of case-name globs) and `protocolVersions` (the `protocolVersion`
+    values, as the suite YAML writes them, of the cases it allows).
     """
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if not isinstance(data, dict):
         raise ValueError(f"{path} must map harness names to lists of entries")
+    raw_entries = data.get(harness)
+    if raw_entries is not None and not isinstance(raw_entries, list):
+        raise ValueError(f"{path} {harness} must be a list of entries")
     entries: list[AllowedSkip] = []
-    for index, raw in enumerate(data.get(harness) or []):
+    for index, raw in enumerate(raw_entries or []):
         where = f"{path} {harness}[{index}]"
-        if not isinstance(raw, dict) or set(raw) - {"suites", "why", "reasonPattern"}:
+        if not isinstance(raw, dict) or set(raw) - ALLOWED_SKIP_KEYS:
             raise ValueError(
-                f"{where} must hold only `suites`, `why` and `reasonPattern`"
+                f"{where} must hold only {', '.join(sorted(ALLOWED_SKIP_KEYS))}"
             )
-        suites = raw.get("suites")
         why = raw.get("why")
-        pattern = raw.get("reasonPattern")
-        if (
-            not isinstance(suites, list)
-            or not suites
-            or not all(isinstance(glob, str) and glob for glob in suites)
-        ):
-            raise ValueError(f"{where} needs a non-empty list of suite globs")
         if not isinstance(why, str) or not why.strip():
             raise ValueError(f"{where} needs a non-empty `why`")
-        if pattern is not None and not isinstance(pattern, str):
-            raise ValueError(f"{where} `reasonPattern` must be a string")
         entries.append(
             AllowedSkip(
-                suites=tuple(suites),
+                suites=_string_list(raw, "suites", where, required=True),
                 why=why.strip(),
-                reason_pattern=re.compile(pattern) if pattern else None,
+                cases=_string_list(raw, "cases", where, required=False),
+                protocol_versions=_string_list(
+                    raw, "protocolVersions", where, required=False
+                ),
             )
         )
     return entries
@@ -320,14 +375,16 @@ def _check_gaps(
     corpus: Mapping[str, set[str]],
     excluded_map: Mapping[str, str],
     allowed_skips: Sequence[AllowedSkip],
+    case_versions: Mapping[str, Mapping[str, str | None]],
 ) -> list[Finding]:
     """Reports skipped or expected-to-fail cases the allowed skips do not cover.
 
-    Also reports an entry that covers a suite in the corpus but allows no
-    record, so the file lists only skips that still happen.
+    Also reports each suite glob, case pattern and protocol version of an
+    entry that covers a suite in the corpus but allowed no record, so the
+    file lists only skips that still happen.
     """
     findings: list[Finding] = []
-    used: set[int] = set()
+    used: set[tuple[int, str, str]] = set()
     for record in records:
         if (
             record.error is not None
@@ -349,12 +406,23 @@ def _check_gaps(
                 )
             )
         elif record.status == "skipped":
+            version = case_versions.get(record.suite, {}).get(record.case)
             allowing = [
-                index
+                (index, entry)
                 for index, entry in enumerate(allowed_skips)
-                if entry.allows(record)
+                if entry.allows(record, version)
             ]
-            used.update(allowing)
+            for index, entry in allowing:
+                used.update(
+                    (index, "suite", glob)
+                    for glob in entry.matching_globs(record.suite)
+                )
+                used.update(
+                    (index, "case", pattern)
+                    for pattern in entry.matching_cases(record.case)
+                )
+                if entry.protocol_versions:
+                    used.add((index, "protocolVersion", str(version)))
             if not allowing:
                 findings.append(
                     Finding(
@@ -369,19 +437,36 @@ def _check_gaps(
                 )
     active_suites = [suite for suite in corpus if suite not in excluded_map]
     for index, entry in enumerate(allowed_skips):
-        if index in used or not any(entry.covers_suite(s) for s in active_suites):
+        if not any(entry.covers_suite(s) for s in active_suites):
             continue
-        findings.append(
-            Finding(
-                kind="UNUSED_ALLOWED_SKIP",
-                suite=", ".join(entry.suites),
-                case=None,
-                message=(
-                    f"Allowed skip for {', '.join(entry.suites)} ({entry.why})"
-                    " matched no skipped case"
-                ),
-            )
+        unused = [
+            ("suite", glob)
+            for glob in entry.suites
+            if (index, "suite", glob) not in used
+            and any(_glob_to_regex(glob).match(s) for s in active_suites)
+        ]
+        unused.extend(
+            ("case", pattern)
+            for pattern in entry.cases
+            if (index, "case", pattern) not in used
         )
+        unused.extend(
+            ("protocolVersion", version)
+            for version in entry.protocol_versions
+            if (index, "protocolVersion", version) not in used
+        )
+        for kind, value in unused:
+            findings.append(
+                Finding(
+                    kind="UNUSED_ALLOWED_SKIP",
+                    suite=", ".join(entry.suites),
+                    case=value if kind == "case" else None,
+                    message=(
+                        f"Allowed skip for {', '.join(entry.suites)} ({entry.why}):"
+                        f" {kind} {value!r} matched no skipped case"
+                    ),
+                )
+            )
     return findings
 
 
@@ -455,11 +540,15 @@ def compare(
     records: Sequence[ManifestRecord],
     excluded: Mapping[str, str] | None = None,
     allowed_skips: Sequence[AllowedSkip] | None = None,
+    case_versions: Mapping[str, Mapping[str, str | None]] | None = None,
 ) -> list[Finding]:
     """Compares manifest records against expected corpus suites and cases.
 
     With `allowed_skips`, a skipped case they do not cover and any expected
-    failure are findings too.
+    failure are findings too. `case_versions` maps each suite and case to the
+    `protocolVersion` the suite YAML states, which entries listing
+    `protocolVersions` match against; without it, no such entry allows a
+    skip.
     """
     excluded_map = dict(excluded or {})
     findings: list[Finding] = []
@@ -482,7 +571,11 @@ def compare(
                     )
                 )
     if allowed_skips is not None:
-        findings.extend(_check_gaps(records, corpus, excluded_map, allowed_skips))
+        findings.extend(
+            _check_gaps(
+                records, corpus, excluded_map, allowed_skips, case_versions or {}
+            )
+        )
     return findings
 
 
@@ -612,14 +705,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     for suite, reason in sorted(excluded.items()):
         print(f"Excluded {suite}: {reason}")
 
-    corpus = load_corpus(args.conformance_root, args.corpora, only=args.only)
+    case_versions = load_case_versions(
+        args.conformance_root, args.corpora, only=args.only
+    )
+    corpus = {suite: set(cases) for suite, cases in case_versions.items()}
     records = load_records(args.manifest_dir, args.harness)
     allowed_skips = (
         load_allowed_skips(args.allowed_skips, args.harness)
         if args.allowed_skips is not None
         else None
     )
-    findings = compare(corpus, records, excluded, allowed_skips)
+    findings = compare(corpus, records, excluded, allowed_skips, case_versions)
 
     if args.matrix_out is not None:
         in_corpus_records = [

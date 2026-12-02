@@ -13,14 +13,17 @@
 // limitations under the License.
 
 /// A copy of [args] with the `default` of each property [schema] declares
-/// filled in where [args] has no value for it, at every depth of nested
-/// objects that [args] holds.
+/// filled in where [args] has no entry for it, at every depth of nested
+/// objects that [args] holds or a default supplies.
 ///
-/// A null value counts as absent, as an unresolved argument does. Defaults are
-/// read from `properties`, from the members of `allOf`, and through `$ref`
+/// Only a missing key takes a default: an entry whose value is null, such as
+/// an explicit null or a binding whose data has not arrived, is kept as it
+/// is, as the Python core and the Dart agent fill defaults. Defaults are read
+/// from `properties`, from the members of `allOf`, and through `$ref`
 /// pointers into the `$defs` of [schema], which is the shape
-/// `resolveSchemaRefs` produces. A nested object that [args] leaves out is not
-/// created to hold its defaults.
+/// `resolveSchemaRefs` produces. A nested object that [args] leaves out is
+/// not created to hold its defaults, but one a default supplies has its own
+/// defaults filled in.
 Map<String, Object?> withSchemaDefaults(
   Map<String, Object?> args,
   Map<String, Object?> schema,
@@ -48,14 +51,14 @@ void _fillDefaults(
       final Object? key = entry.key;
       final Object? propertySchema = entry.value;
       if (key is! String || propertySchema is! Map<Object?, Object?>) continue;
-      final Object? value = target[key];
-      if (value == null) {
+      if (!target.containsKey(key)) {
         final (Object?,)? found = _defaultOf(propertySchema, defs, const {});
         if (found case (final Object? defaultValue,)) {
           target[key] = _copyJson(defaultValue);
         }
-      } else if (value is Map<String, Object?>) {
-        _fillDefaults(value, propertySchema, defs, const {});
+      }
+      if (target[key] case final Map<String, Object?> nested) {
+        _fillDefaults(nested, propertySchema, defs, const {});
       }
     }
   }

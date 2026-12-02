@@ -15,6 +15,7 @@
 import 'dart:async';
 
 import 'package:a2ui_core/a2ui_core.dart';
+import 'package:a2ui_core/src/core/catalog.dart' show SchemaOnlyFunction;
 import 'package:json_schema_builder/json_schema_builder.dart';
 import 'package:test/test.dart';
 
@@ -151,6 +152,47 @@ void main() {
       await _flush();
 
       expect(agentCalls.single.args, {'symbol': 'GOOG', 'currency': 'USD'});
+    });
+
+    test('does not send a required argument whose data is missing', () async {
+      final DataContext context = contextFor(rendererCatalog());
+      final ReadonlySignal<Object?> binding = context.resolveSignal({
+        '@call': 'quote',
+        'args': {
+          'symbol': {'@path': '/sym'},
+        },
+      });
+      addTearDown(binding.subscribe((_) {}));
+
+      // While `/sym` is unset the argument is null, which the schema, with
+      // no exemption for unresolved data, rejects; nothing reaches the agent.
+      expect(binding.value, isNull);
+      await _flush();
+      expect(agentCalls, isEmpty);
+      expect(errors.single.code, 'EXPRESSION_ERROR');
+      expect(
+        errors.single.message,
+        contains("Validation failed for function 'quote' in catalog 'cat'"),
+      );
+
+      // Once the data arrives, the call is sent with it.
+      context.dataModel.set('/sym', 'GOOG');
+      await _flush();
+      expect(agentCalls.single.args, {'symbol': 'GOOG', 'currency': 'USD'});
+    });
+
+    test('does not default an argument given as null', () async {
+      final DataContext context = contextFor(rendererCatalog());
+      final ReadonlySignal<Object?> binding = context.resolveSignal({
+        '@call': 'quote',
+        'args': {'symbol': 'GOOG', 'currency': null},
+      });
+      addTearDown(binding.subscribe((_) {}));
+
+      expect(binding.value, isNull);
+      await _flush();
+      expect(agentCalls, isEmpty);
+      expect(errors.single.code, 'EXPRESSION_ERROR');
     });
 
     test('a one-shot read reports it without sending it', () async {

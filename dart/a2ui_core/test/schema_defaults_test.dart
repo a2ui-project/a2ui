@@ -17,7 +17,7 @@ import 'package:test/test.dart';
 
 void main() {
   group('withSchemaDefaults', () {
-    test('fills in absent and null properties', () {
+    test('fills in absent properties and keeps null ones', () {
       expect(
         withSchemaDefaults(
           {'a': 1, 'b': null},
@@ -30,7 +30,7 @@ void main() {
             },
           },
         ),
-        {'a': 1, 'b': 'b', 'c': null},
+        {'a': 1, 'b': null, 'c': null},
       );
     });
 
@@ -52,6 +52,23 @@ void main() {
         },
       };
       expect(withSchemaDefaults({'options': <String, Object?>{}}, schema), {
+        'options': {'extended': false},
+      });
+    });
+
+    test('fills in the nested defaults of a defaulted object', () {
+      const Map<String, Object?> schema = {
+        'properties': {
+          'options': {
+            'type': 'object',
+            'default': <String, Object?>{},
+            'properties': {
+              'extended': {'default': false},
+            },
+          },
+        },
+      };
+      expect(withSchemaDefaults({}, schema), {
         'options': {'extended': false},
       });
     });

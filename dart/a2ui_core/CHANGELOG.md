@@ -18,24 +18,13 @@
   `server_to_client.json` for v0.9 and v0.9.1, and `agent_to_renderer.json` for
   v1.0. Each call returns a fresh document
   ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
-- (v1_0) Add `SchemaOnlyFunction`, a `FunctionImplementation` that declares a
-  function the renderer does not implement. A call to it is checked against
-  its `allowedCallers`, `requiresUserActivation` and argument schema, then sent
-  to the agent with `callAgentFunction`, its arguments carrying the schema's
-  defaults; arguments that fail the schema are reported as an
-  `EXPRESSION_ERROR` and not sent. `SchemaOnlyFunction.fromApi` declares a
-  function that `Catalog.fromJson` read. `RpcHandler` refuses a
-  `callRendererFunction` naming one, and `Catalog.rendererFunctions` leaves it
-  out
-  ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
-- The resolved properties of a component with checks include
-  `validationResult`: the first failing check's `ValidationResult`, or a valid
-  one when no check fails
-  ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
-- `Catalog.fromJson` keeps `oneOf`, `anyOf` and other keywords nested in an
-  inline `allOf` member of a component in `resolvedComponentSchemas`, so
+- `Catalog.fromJson` keeps `oneOf`, `anyOf` and the other keywords that
+  constrain a component beyond its properties, whether written in an inline
+  `allOf` member, beside a `$ref` in one, or in the local `$defs` entry one
+  refers to, as `allOf` members of `resolvedComponentSchemas`, so
   `PayloadValidator` checks properties declared only in those branches instead
-  of rejecting them as unknown
+  of rejecting them as unknown. Annotations such as `title` and `$comment`
+  are not kept
   ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
 - A function call whose arguments do not match the function's schema is
   reported as "Validation failed for function '<name>' in catalog '<id>'", as

@@ -238,6 +238,40 @@ void main() {
     expect(tester.widget<Text>(find.text('- c')).data, '- c');
   });
 
+  testWidgets('keeps nested styles and private use characters without a '
+      'builder', (tester) async {
+    // U+E002 and U+E040 lie in the block the renderer marks text with
+    // internally; U+E040 is also a Material icon code point.
+    const String icons = '\uE002x\uE040';
+    await pumpComponents(tester, [
+      {
+        'id': 'root',
+        'component': 'Column',
+        'children': ['nested', 'icons', 'plainIcons'],
+      },
+      {'id': 'nested', 'component': 'Text', 'text': '**a __b__ c** *d _e_ f*'},
+      {'id': 'icons', 'component': 'Text', 'text': '**$icons** `$icons!`'},
+      {'id': 'plainIcons', 'component': 'Text', 'text': icons},
+    ], catalog: _catalog);
+
+    expect(find.text('a b c d e f'), findsOneWidget);
+    for (final String bold in ['a ', 'b', ' c']) {
+      expect(_style(tester, bold)?.fontWeight, FontWeight.bold, reason: bold);
+    }
+    for (final String italic in ['d ', 'e', ' f']) {
+      expect(
+        _style(tester, italic)?.fontStyle,
+        FontStyle.italic,
+        reason: italic,
+      );
+    }
+
+    expect(find.text('$icons $icons!'), findsOneWidget);
+    expect(_style(tester, icons)?.fontWeight, FontWeight.bold);
+    expect(_style(tester, '$icons!')?.fontFamily, 'monospace');
+    expect(tester.widget<Text>(find.text(icons)).data, icons);
+  });
+
   testWidgets('removes markers in time linear in the text', (tester) async {
     String repeat(String s, int n) => List.filled(n, s).join();
     final List<String> texts = [

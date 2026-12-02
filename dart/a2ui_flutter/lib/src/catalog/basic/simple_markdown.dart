@@ -24,21 +24,27 @@ import 'package:flutter/painting.dart';
 /// level, list items start with a bullet, and blank lines around the text are
 /// dropped; without, list markers stay as written.
 ///
+/// Styles nest, so `**a __b__ c**` is bold throughout. Every character of
+/// [markdown] reaches the span as written, including the private use
+/// characters the function marks the text with internally, such as the
+/// Material icon code points.
+///
 /// The span has no children when none of its text is styled.
 TextSpan simpleMarkdown(
   String markdown, {
   required bool blocks,
   required TextStyle? Function(int level) headingStyle,
 }) {
-  final String literal = markdown.replaceAllMapped(_literal, (m) {
+  final String escaped = _escapeMarks(markdown);
+  final String literal = escaped.replaceAllMapped(_literal, (m) {
     final String hidden = _hide(m[1] ?? m[2]!);
     return m[1] == null ? hidden : '$_code$hidden$_code';
   });
   String text = _markLines(literal, blocks: blocks);
-  for (final (RegExp marker, String? toggle) in _inlineMarkers) {
+  for (final (RegExp marker, (String, String)? wrap) in _inlineMarkers) {
     text = text.replaceAllMapped(
       marker,
-      (m) => toggle == null ? m[1]! : '$toggle${m[1]!}$toggle',
+      (m) => wrap == null ? m[1]! : '${wrap.$1}${m[1]!}${wrap.$2}',
     );
   }
   return _span(text, headingStyle);
@@ -85,27 +91,31 @@ String _withoutClosingHashes(String content) {
       : trimmed.trim();
 }
 
-/// The span of [text], whose styles [simpleMarkdown] marked with toggles,
-/// heading levels and bullets.
+/// The span of [text], whose styles [simpleMarkdown] marked with opening and
+/// closing marks, heading levels and bullets.
 TextSpan _span(String text, TextStyle? Function(int level) headingStyle) {
   final runs = <TextSpan>[];
   final buffer = StringBuffer();
-  var strong = false;
-  var emphasis = false;
-  var strikethrough = false;
+  var strong = 0;
+  var emphasis = 0;
+  var strikethrough = 0;
   var code = false;
   var level = 0;
 
   TextStyle? style() {
-    if (!strong && !emphasis && !strikethrough && !code && level == 0) {
+    if (strong == 0 &&
+        emphasis == 0 &&
+        strikethrough == 0 &&
+        !code &&
+        level == 0) {
       return null;
     }
     final TextStyle? heading = level == 0 ? null : headingStyle(level);
     return TextStyle(
       fontSize: heading?.fontSize,
-      fontWeight: strong ? FontWeight.bold : heading?.fontWeight,
-      fontStyle: emphasis ? FontStyle.italic : null,
-      decoration: strikethrough ? TextDecoration.lineThrough : null,
+      fontWeight: strong > 0 ? FontWeight.bold : heading?.fontWeight,
+      fontStyle: emphasis > 0 ? FontStyle.italic : null,
+      decoration: strikethrough > 0 ? TextDecoration.lineThrough : null,
       fontFamily: code ? 'monospace' : null,
       fontFamilyFallback: code ? const ['Courier'] : null,
     );
@@ -117,8 +127,14 @@ TextSpan _span(String text, TextStyle? Function(int level) headingStyle) {
     buffer.clear();
   }
 
-  for (final int unit in text.codeUnits) {
-    if (unit >= _firstHidden && unit <= _lastHidden) {
+  final List<int> units = text.codeUnits;
+  for (var i = 0; i < units.length; i++) {
+    final int unit = units[i];
+    if (unit == _escapeUnit && i + 1 < units.length) {
+      // A character of the input that lies in the mark range, escaped by
+      // [_escapeMarks].
+      buffer.writeCharCode(units[++i] - _escapeOffset);
+    } else if (unit >= _firstHidden && unit <= _lastHidden) {
       buffer.writeCharCode(unit - _hiddenOffset);
     } else if (unit >= _headingLevel0 && unit <= _headingLevel0 + 6) {
       flush();
@@ -126,15 +142,16 @@ TextSpan _span(String text, TextStyle? Function(int level) headingStyle) {
     } else if (unit == _bulletUnit) {
       flush();
       runs.add(const TextSpan(text: '• ', semanticsLabel: ''));
-    } else if (unit == _strongUnit) {
+    } else if (unit == _strongOpenUnit || unit == _strongCloseUnit) {
       flush();
-      strong = !strong;
-    } else if (unit == _emphasisUnit) {
+      strong += unit == _strongOpenUnit ? 1 : -1;
+    } else if (unit == _emphasisOpenUnit || unit == _emphasisCloseUnit) {
       flush();
-      emphasis = !emphasis;
-    } else if (unit == _strikethroughUnit) {
+      emphasis += unit == _emphasisOpenUnit ? 1 : -1;
+    } else if (unit == _strikethroughOpenUnit ||
+        unit == _strikethroughCloseUnit) {
       flush();
-      strikethrough = !strikethrough;
+      strikethrough += unit == _strikethroughOpenUnit ? 1 : -1;
     } else if (unit == _codeUnit) {
       flush();
       code = !code;
@@ -152,18 +169,26 @@ TextSpan _span(String text, TextStyle? Function(int level) headingStyle) {
 }
 
 // The marks [simpleMarkdown] puts in the text, each a character from the
-// private use area below the characters [_hide] uses. Each toggle starts and
-// ends a style, and each heading level mark sets the level of the text after
-// it, 0 for none.
+// private use area block U+E000 to U+E0FF, which [_escapeMarks] clears of
+// input characters first. Each style has an opening and a closing mark, so
+// nested styles count rather than toggle, and each heading level mark sets
+// the level of the text after it, 0 for none.
+const int _escapeUnit = 0xE000;
 const int _codeUnit = 0xE001;
-const int _strongUnit = 0xE002;
-const int _emphasisUnit = 0xE003;
-const int _strikethroughUnit = 0xE004;
-const int _bulletUnit = 0xE005;
+const int _strongOpenUnit = 0xE002;
+const int _strongCloseUnit = 0xE003;
+const int _emphasisOpenUnit = 0xE004;
+const int _emphasisCloseUnit = 0xE005;
+const int _strikethroughOpenUnit = 0xE006;
+const int _strikethroughCloseUnit = 0xE007;
+const int _bulletUnit = 0xE008;
 const int _headingLevel0 = 0xE010;
 final String _code = String.fromCharCode(_codeUnit);
 final String _bullet = String.fromCharCode(_bulletUnit);
 String _headingLevel(int level) => String.fromCharCode(_headingLevel0 + level);
+
+(String, String) _wrap(int open, int close) =>
+    (String.fromCharCode(open), String.fromCharCode(close));
 
 /// The start of a line that is a Markdown heading, with its `#` markers in
 /// group 1.
@@ -175,21 +200,24 @@ final RegExp _quote = RegExp(r'^ {0,3}>[ \t]?');
 /// The marker at the start of a bullet list item, with its indent in group 1.
 final RegExp _listItem = RegExp(r'^( *)[-*+][ \t]+');
 
-/// The inline markers [simpleMarkdown] removes, each with the toggle of the
-/// style of the text it keeps in group 1, or null for none. None of the
-/// patterns backtracks over more than one line.
-final List<(RegExp, String?)> _inlineMarkers = [
+/// The inline markers [simpleMarkdown] removes, each with the opening and
+/// closing marks of the style of the text it keeps in group 1, or null for
+/// none. None of the patterns backtracks over more than one line.
+final List<(RegExp, (String, String)?)> _inlineMarkers = [
   (RegExp(r'!?\[([^\[\]\n]*)\]\([^()\[\]\n]*\)'), null),
-  (RegExp(r'\*\*(.+?)\*\*'), String.fromCharCode(_strongUnit)),
-  (RegExp(r'__(.+?)__'), String.fromCharCode(_strongUnit)),
-  (RegExp(r'~~(.+?)~~'), String.fromCharCode(_strikethroughUnit)),
+  (RegExp(r'\*\*(.+?)\*\*'), _wrap(_strongOpenUnit, _strongCloseUnit)),
+  (RegExp(r'__(.+?)__'), _wrap(_strongOpenUnit, _strongCloseUnit)),
+  (
+    RegExp(r'~~(.+?)~~'),
+    _wrap(_strikethroughOpenUnit, _strikethroughCloseUnit),
+  ),
   (
     RegExp(r'(?<![\w*])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![\w*])'),
-    String.fromCharCode(_emphasisUnit),
+    _wrap(_emphasisOpenUnit, _emphasisCloseUnit),
   ),
   (
     RegExp(r'(?<!\w)_(?![\s_])([^_\n]+?)(?<![\s_])_(?!\w)'),
-    String.fromCharCode(_emphasisUnit),
+    _wrap(_emphasisOpenUnit, _emphasisCloseUnit),
   ),
 ];
 
@@ -213,3 +241,21 @@ const int _hiddenOffset = 0xE000;
 /// The range of characters [_hide] produces.
 const int _firstHidden = 0x21 + _hiddenOffset;
 const int _lastHidden = 0x7E + _hiddenOffset;
+
+/// A character of the private use area block U+E000 to U+E0FF, which the
+/// marks and hidden characters occupy and [_escapeMarks] escapes.
+final RegExp _markCharacter = RegExp('[\uE000-\uE0FF]');
+
+/// How far [_escapeMarks] moves an escaped character, into a block that no
+/// mark lies in.
+const int _escapeOffset = 0x100;
+
+/// [text] with each character of the mark block, which the input may hold
+/// since Flutter's icon fonts use the private use area, replaced by
+/// [_escapeUnit] and the character moved by [_escapeOffset], so that [_span]
+/// reads it back as text and never as a mark.
+String _escapeMarks(String text) => text.replaceAllMapped(
+  _markCharacter,
+  (m) =>
+      String.fromCharCodes([_escapeUnit, m[0]!.codeUnitAt(0) + _escapeOffset]),
+);

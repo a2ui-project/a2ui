@@ -15,6 +15,7 @@
 import 'dart:async';
 
 import 'package:a2ui_core/a2ui_core.dart';
+import 'package:a2ui_core/src/core/catalog.dart' show SchemaOnlyFunction;
 import 'package:json_schema_builder/json_schema_builder.dart';
 import 'package:test/test.dart';
 

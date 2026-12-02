@@ -2416,12 +2416,34 @@ extension CatalogInvokerExtension
       );
     }
     if (fn is SchemaOnlyFunction) {
+      // The call goes over the wire, so the arguments it carries are checked
+      // whole, with the schema's defaults and without the null exemption
+      // above: a required argument whose data has not arrived is not sent
+      // as null for the agent to reject, as TypeScript and Python do not
+      // send it either.
+      final Map<String, Object?> outbound = withSchemaDefaults(
+        callArgs,
+        _argumentSchemaWithRefsResolved(fn),
+      );
+      final List<ValidationError> outboundErrors =
+          Schema.fromMap(_resolvedArgumentSchema(fn)).validateSync({
+            for (final MapEntry<String, Object?> entry in outbound.entries)
+              entry.key: _asJson(entry.value),
+          });
+      if (outboundErrors.isNotEmpty) {
+        throw A2uiExpressionError(
+          "Validation failed for function '$name' in catalog '$id': "
+          '${outboundErrors.map((e) => e.toErrorString()).join('; ')}',
+          expression: name,
+          details: outbound,
+        );
+      }
       throw _SchemaOnlyCall(
         "Function '$name' in catalog '$id' is schema-only and has no "
         'implementation on this renderer.',
         catalogId: id,
         functionName: name,
-        args: withSchemaDefaults(callArgs, _argumentSchemaWithRefsResolved(fn)),
+        args: outbound,
       );
     }
     final bool markFailures = context._marksExecutionFailures;
