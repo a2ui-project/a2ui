@@ -1,5 +1,14 @@
 ## Unreleased
 
+- The Express decompiler writes every multi-line string as a raw
+  triple-quoted string (`r"""..."""`), falling back to an escaped triple-quoted
+  string when a value contains `"""` or ends in `"`, and the Express prompt
+  tells the model to write code and long multi-line text the same way.
+  `ExpressParser` now recognizes `r`/`R` raw string prefixes (via an optional
+  `raw_string_prefixes` argument on `BlockLexer`) so a raw string ending in `\`
+  does not swallow the closing `</a2ui>` tag
+  ([#4480](https://github.com/a2ui-project/a2ui/pull/4480)).
+
 ## 0.13.0 (2026-12-02)
 
 - `resolve_catalogs` reads the capabilities of v0.9 and v0.9.1 catalogs from
