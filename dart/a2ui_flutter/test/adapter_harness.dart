@@ -21,12 +21,11 @@ import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:a2ui_flutter/basic_catalog.dart';
 import 'package:a2ui_flutter/v0_9/basic_catalog.dart' as v0_9;
-// ignore: deprecated_member_use, see https://github.com/a2ui-project/a2ui/issues/3235
-import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:json_schema_builder/json_schema_builder.dart'
     hide ValidationResult;
+import 'package:material_ui/material_ui.dart';
 import 'package:yaml/yaml.dart';
 
 /// Reasoned skip entries keyed by `<case>` or `<case>/<op|expectKey>`.
@@ -451,40 +450,7 @@ CatalogImplementation _buildV09BasicCatalog({
     for (final ComponentImplementation impl in base.components.values)
       ComponentImplementation(
         name: impl.name,
-        schema: impl.name == 'Button'
-            ? Schema.fromMap(const <String, Object?>{
-                'type': 'object',
-                'properties': <String, Object?>{
-                  'component': <String, Object?>{'const': 'Button'},
-                  'child': <String, Object?>{
-                    r'$ref': r'https://a2ui.org/specification/v0_9/common_types.json#/$defs/ComponentId',
-                  },
-                  'variant': <String, Object?>{'type': 'string'},
-                  'action': <String, Object?>{
-                    'oneOf': <Object?>[
-                      <String, Object?>{
-                        r'$ref': r'https://a2ui.org/specification/v0_9/common_types.json#/$defs/Action',
-                      },
-                      <String, Object?>{
-                        'type': 'object',
-                        'properties': <String, Object?>{
-                          'functionCall': <String, Object?>{
-                            'type': 'object',
-                            'properties': <String, Object?>{
-                              'call': <String, Object?>{'type': 'string'},
-                              'args': <String, Object?>{'type': 'object'},
-                            },
-                            'required': <Object?>['call'],
-                          },
-                        },
-                        'required': <Object?>['functionCall'],
-                      },
-                    ],
-                  },
-                },
-                'required': <Object?>['component', 'child'],
-              })
-            : impl.schema,
+        schema: impl.schema,
         builder: (context, node, props, buildChild) {
           renderedNodes[node.instanceId] = node;
           return impl.builder(context, node, props, buildChild);
@@ -582,7 +548,10 @@ class _IncrementCounterFunction extends FunctionImplementation {
   _IncrementCounterFunction()
     : super(
         name: 'incrementCounter',
-        argumentSchema: Schema.fromMap({'type': 'object'}),
+        argumentSchema: Schema.fromMap(const {
+          'type': 'object',
+          'additionalProperties': true,
+        }),
       );
 
   @override

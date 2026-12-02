@@ -38,6 +38,13 @@ package final class NodeBox: Observable {
   private var _metadata: [String: JSONValue]?
   package private(set) var revision: UInt64 = 0
   package private(set) var propsRevision: UInt64 = 0
+  package private(set) var metadataRevision: UInt64 = 0
+  package private(set) var disposeCount: Int = 0
+
+  /// Marks this node box as disposed when retired or replaced in the active tree.
+  package func markDisposed() {
+    disposeCount += 1
+  }
 
   var properties: [String: any Resolved] {
     registrar.access(self, keyPath: \.properties)
@@ -89,6 +96,7 @@ package final class NodeBox: Observable {
       registrar.withMutation(of: self, keyPath: \.metadata) {
         _metadata = newMetadata
       }
+      metadataRevision &+= 1
     } else {
       _metadata = newMetadata
     }
@@ -121,6 +129,7 @@ package final class NodeBox: Observable {
     registrar.withMutation(of: self, keyPath: \.metadata) {
       _metadata = newMetadata
     }
+    metadataRevision &+= 1
     revision &+= 1
   }
 
