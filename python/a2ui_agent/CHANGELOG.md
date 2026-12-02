@@ -1,5 +1,17 @@
 ## Unreleased
 
+- Added `RendererState.commit(payload)` for atomic apply + topology validation
+  and `RendererState.surface_catalogs` for reading tracked surface default
+  catalogs, and updated `validate_payload` to preserve
+  `surface_catalog_ids={surface_id: None}` as defaultless v1.0 surfaces
+  ([#4471](https://github.com/a2ui-project/a2ui/pull/4471)).
+- Added the `@experimental` catalog inspection module `a2ui.utils.experimental`
+  (`CatalogSchemaInspector`, `PropertyInfo`, `PropertyKind`,
+  `PropertyValueType`, and `resolve_default_catalog_id`)
+  ([#4471](https://github.com/a2ui-project/a2ui/pull/4471)).
+- Added advisory v1.0 placement hints (`allowed_parents`, `allowed_children`)
+  to `@macro` and a read-only `MacroExpander.surface_catalogs` snapshot
+  ([#4471](https://github.com/a2ui-project/a2ui/pull/4471)).
 - `resolve_catalogs` reads the capabilities of v0.9 and v0.9.1 catalogs from
   the `v0.9.1` entry, falling back to `v0.9` when `v0.9.1` is absent or
   activates no catalog. When a renderer sends both entries, both are validated,
