@@ -1297,11 +1297,17 @@ function convertTypelessSchemaToZod(
  * @returns Runtime Zod schema enforcing the declared JSON Schema constraints.
  */
 function convertPropertyToZod(
-  propSchema: Record<string, unknown>,
+  propSchema: Record<string, unknown> | boolean,
   rootDoc?: Record<string, unknown>,
   visitedPointers = new Set<string>(),
   defCache = new Map<string, z.ZodTypeAny>(),
 ): z.ZodTypeAny {
+  if (propSchema === false) {
+    return z.never({message: 'Value matched boolean "false" schema'});
+  }
+  if (propSchema === true) {
+    return z.unknown();
+  }
   if (!propSchema || typeof propSchema !== 'object') {
     return z.unknown();
   }
@@ -1317,7 +1323,15 @@ function convertPropertyToZod(
       visitedPointers,
       defCache,
     );
-    if (resolvedRef) return resolvedRef;
+    if (resolvedRef) {
+      return finalizePropertyZod(
+        resolvedRef,
+        {...propSchema, description: undefined},
+        rootDoc,
+        visitedPointers,
+        defCache,
+      );
+    }
   }
 
   // oneOf / anyOf inspection
@@ -1458,10 +1472,12 @@ function convertPropertiesToShape(
     if (omitEnvelopeFields && isEnvelopeField(propName)) {
       continue;
     }
+    const normalizedPropSchema =
+      typeof propSchema === 'boolean' || (typeof propSchema === 'object' && propSchema !== null)
+        ? (propSchema as Record<string, unknown> | boolean)
+        : {};
     const zodField = convertPropertyToZod(
-      typeof propSchema === 'object' && propSchema !== null
-        ? (propSchema as Record<string, unknown>)
-        : {},
+      normalizedPropSchema,
       rootDoc,
       visitedPointers ? new Set(visitedPointers) : new Set<string>(),
       defCache,

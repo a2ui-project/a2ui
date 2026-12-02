@@ -3221,5 +3221,25 @@ describe('Catalog.fromJson & schema_loader', () => {
       assert.strictEqual(topLevelNotTrue.safeParse({}).success, false);
       assert.strictEqual(topLevelNotTrue.safeParse({a: 'x'}).success, false);
     });
+
+    it('enforces boolean false subschemas in properties and keywords adjacent to $ref', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          forbiddenProp: false,
+          allowedAny: true,
+          greeting: {
+            $ref: 'common_types.json#/$defs/DynamicString',
+            default: 'Hi',
+          },
+        },
+      });
+
+      assert.deepStrictEqual(schema.parse({allowedAny: 123}), {
+        allowedAny: 123,
+        greeting: 'Hi',
+      });
+      assert.strictEqual(schema.safeParse({forbiddenProp: 'anything'}).success, false);
+    });
   });
 });
