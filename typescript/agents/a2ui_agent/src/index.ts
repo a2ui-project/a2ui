@@ -203,6 +203,9 @@ export {
   type FlattenComponentTreeOptions,
 } from './component-tree/flatten.js';
 
+// Macros
+export * as Macros from './macros/index.js';
+
 // Renderer-to-agent messages
 export {
   type ProcessResult,
