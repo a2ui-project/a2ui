@@ -798,6 +798,102 @@ function convertUnionToZod(
   return result;
 }
 
+const FAST_PATH_UNSUPPORTED_KEYWORDS = [
+  'not',
+  'additionalProperties',
+  'dependentSchemas',
+  'const',
+  'enum',
+  'minLength',
+  'maxLength',
+  'pattern',
+  'format',
+  'minimum',
+  'maximum',
+  'exclusiveMinimum',
+  'exclusiveMaximum',
+  'multipleOf',
+  'items',
+  'minItems',
+  'maxItems',
+  'uniqueItems',
+] as const;
+
+const FAST_PATH_CONSTRAINT_ONLY_KEYWORDS = [
+  'required',
+  'minProperties',
+  'maxProperties',
+  'dependentRequired',
+  'patternProperties',
+  'if',
+  'unevaluatedProperties',
+] as const;
+
+function isBranchPureObject(
+  node: Record<string, unknown>,
+  docRoot: Record<string, unknown>,
+  seenKeys: Set<string>,
+  seenPointers: Set<string>,
+): boolean {
+  if (
+    Array.isArray(node.oneOf) ||
+    Array.isArray(node.anyOf) ||
+    (node.type !== undefined && node.type !== 'object') ||
+    FAST_PATH_UNSUPPORTED_KEYWORDS.some(kw => node[kw] !== undefined)
+  ) {
+    return false;
+  }
+
+  const hasProps = isPlainObject(node.properties);
+  const hasRef = typeof node.$ref === 'string';
+  const hasSubAllOf = Array.isArray(node.allOf);
+
+  if (hasRef && (hasProps || hasSubAllOf)) {
+    return false;
+  }
+
+  if (hasProps) {
+    for (const k of Object.keys(node.properties as Record<string, unknown>)) {
+      if (seenKeys.has(k)) return false;
+      seenKeys.add(k);
+    }
+  } else if (
+    FAST_PATH_CONSTRAINT_ONLY_KEYWORDS.some(kw => node[kw] !== undefined) ||
+    (!hasRef && !hasSubAllOf)
+  ) {
+    return false;
+  }
+
+  if (hasRef) {
+    const refTarget = node.$ref as string;
+    if (refTarget.startsWith('#/')) {
+      if (seenPointers.has(refTarget)) return false;
+      const resolved = resolveJsonPointer(docRoot, refTarget);
+      if (!isPlainObject(resolved)) return false;
+      const nextPointers = new Set(seenPointers);
+      nextPointers.add(refTarget);
+      if (!isBranchPureObject(resolved, docRoot, seenKeys, nextPointers)) return false;
+    } else {
+      const protocolZod = resolveProtocolRef(refTarget);
+      if (!protocolZod) return false;
+      for (const k of getDeclaredSchemaKeys(protocolZod)) {
+        if (seenKeys.has(k)) return false;
+        seenKeys.add(k);
+      }
+    }
+  }
+
+  if (hasSubAllOf) {
+    for (const item of node.allOf as unknown[]) {
+      if (!isPlainObject(item) || !isBranchPureObject(item, docRoot, seenKeys, seenPointers)) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
 /**
  * Checks whether an `allOf` schema and all of its branches can safely be
  * flattened into a single `z.object(...)` without dropping constraints or
@@ -805,107 +901,23 @@ function convertUnionToZod(
  */
 function canFastPathMergeAllOf(
   schema: Record<string, unknown>,
-  allOfBranches: ReadonlyArray<Record<string, unknown>>,
+  branches: ReadonlyArray<Record<string, unknown>>,
   docRoot: Record<string, unknown>,
   activePointers: Set<string>,
 ): boolean {
-  const hasRootObjectRules =
+  if (
     isPlainObject(schema.properties) ||
     isPlainObject(schema.patternProperties) ||
     schema.additionalProperties === false ||
-    isPlainObject(schema.additionalProperties);
-  if (hasRootObjectRules) {
+    isPlainObject(schema.additionalProperties)
+  ) {
     return false;
   }
 
-  const declaredPropertyKeys = new Set<string>();
-
-  const recordDeclaredKey = (propKey: string): boolean => {
-    if (declaredPropertyKeys.has(propKey)) {
-      return false;
-    }
-    declaredPropertyKeys.add(propKey);
-    return true;
-  };
-
-  const isBranchPureObject = (
-    fragment: Record<string, unknown>,
-    seenRefs: Set<string>,
-  ): boolean => {
-    const hasUnsupportedKeyword =
-      fragment.not !== undefined ||
-      Array.isArray(fragment.oneOf) ||
-      Array.isArray(fragment.anyOf) ||
-      fragment.additionalProperties === false ||
-      isPlainObject(fragment.additionalProperties) ||
-      isPlainObject(fragment.dependentSchemas);
-    if (hasUnsupportedKeyword) {
-      return false;
-    }
-
-    const hasInlineProps = isPlainObject(fragment.properties);
-    const hasRef = typeof fragment.$ref === 'string';
-    const hasNestedAllOf = Array.isArray(fragment.allOf);
-
-    if (hasInlineProps) {
-      for (const propKey of Object.keys(fragment.properties as Record<string, unknown>)) {
-        if (!recordDeclaredKey(propKey)) {
-          return false;
-        }
-      }
-    } else if (
-      fragment.required !== undefined ||
-      fragment.minProperties !== undefined ||
-      fragment.maxProperties !== undefined ||
-      fragment.dependentRequired !== undefined ||
-      isPlainObject(fragment.patternProperties) ||
-      isPlainObject(fragment.if) ||
-      fragment.unevaluatedProperties !== undefined ||
-      (!hasRef && !hasNestedAllOf)
-    ) {
-      return false;
-    }
-
-    if (hasRef) {
-      const pointer = fragment.$ref as string;
-      if (pointer.startsWith('#/')) {
-        if (seenRefs.has(pointer)) {
-          return false;
-        }
-        const resolved = resolveJsonPointer(docRoot, pointer);
-        if (!isPlainObject(resolved)) {
-          return false;
-        }
-        const nextRefs = new Set(seenRefs);
-        nextRefs.add(pointer);
-        if (!isBranchPureObject(resolved, nextRefs)) {
-          return false;
-        }
-      } else {
-        const protocolSchema = resolveProtocolRef(pointer);
-        if (!protocolSchema) {
-          return false;
-        }
-        for (const protocolKey of getDeclaredSchemaKeys(protocolSchema)) {
-          if (!recordDeclaredKey(protocolKey)) {
-            return false;
-          }
-        }
-      }
-    }
-
-    if (hasNestedAllOf) {
-      for (const child of fragment.allOf as unknown[]) {
-        if (!isPlainObject(child) || !isBranchPureObject(child, seenRefs)) {
-          return false;
-        }
-      }
-    }
-
-    return true;
-  };
-
-  return allOfBranches.every(branch => isBranchPureObject(branch, new Set(activePointers)));
+  const seenKeys = new Set<string>();
+  return branches.every(branch =>
+    isBranchPureObject(branch, docRoot, seenKeys, new Set(activePointers)),
+  );
 }
 
 /**
