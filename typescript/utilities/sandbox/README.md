@@ -1,6 +1,6 @@
 # `@a2ui/sandbox`
 
-Double-iframe sandbox proxy and host-side helpers for A2UI web catalogs that embed untrusted HTML or web applications (such as [`@a2ui/catalog-mcp`](../mcp/README.md) and third-party or labs frame catalogs).
+Double-iframe sandbox proxy and host-side helpers for A2UI web catalogs that embed untrusted HTML or web applications (such as [`@a2ui/catalog-mcp`](../../catalogs/mcp/README.md) and third-party or labs frame catalogs).
 
 The MCP Apps specification requires web hosts to wrap embedded views in a sandbox proxy and recommends serving that proxy from a dedicated origin. This package implements that proxy once for every catalog package. The outer frame is the proxy page, embedded without a `sandbox` attribute because it checks who embeds it (`document.referrer`) and exchanges messages with the host by origin. The inner frame holds the untrusted content, omitting `allow-same-origin` by default and always stripping it for inline HTML (while allowing external `url` frames to opt in when configured by the host), and the proxy relays messages between the host and that inner frame. The [MCP App specification](../../../catalogs/mcp/v1/mcp_app_specification.md) defines the controls.
 

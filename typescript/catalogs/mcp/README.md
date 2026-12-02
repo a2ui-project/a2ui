@@ -430,7 +430,7 @@ An app that asks for a size through `ui/notifications/size-changed` resizes the 
 
 Untrusted content never runs directly in the host page. The host embeds `sandbox.html`, an un-sandboxed proxy page served from the host's own origin, and the proxy creates a strictly sandboxed inner frame for the app: `sandbox="allow-scripts"` only, so no `allow-same-origin`, no forms, no modal dialogs, no top navigation, no popups, and every sensitive permission denied. This double iframe keeps the outer frame reachable for developer tools and browser extensions, which crash with `SecurityError` when they meet a sandboxed frame directly in the page, while the app runs in an opaque origin with no access to the host's cookies, storage or DOM. The proxy checks the embedding page's origin, relays messages between the host and the inner frame, and rejects everything else.
 
-The proxy is shipped by the [`@a2ui/sandbox`](../sandbox/README.md) dependency in its `sandbox/` directory (`dist/sandbox/` in the repository):
+The proxy is shipped by the [`@a2ui/sandbox`](../../utilities/sandbox/README.md) dependency in its `sandbox/` directory (`dist/sandbox/` in the repository):
 
 | File               | Purpose                                                                                  |
 | :----------------- | :--------------------------------------------------------------------------------------- |
@@ -504,7 +504,7 @@ The component owns its bridge: `McpAppBridge` (`src/components/mcp_app_bridge.ts
 | `src/components/mcp_app_bridge.ts`     | `McpAppBridge`: `AppBridge` setup, tool calls, function calls and data model sync                                                                                             |
 | `src/components/payload_validation.ts` | JSON Schema validation of function call arguments against `allowedFunctions`                                                                                                  |
 
-The double-iframe sandbox proxy, base element, host adapter, and shared helpers live in [`@a2ui/sandbox`](../sandbox/README.md).
+The double-iframe sandbox proxy, base element, host adapter, and shared helpers live in [`@a2ui/sandbox`](../../utilities/sandbox/README.md).
 
 ## Building
 

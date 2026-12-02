@@ -34,8 +34,8 @@ import {fileURLToPath} from 'node:url';
 const monorepoAliases = Object.entries({
   '@a2ui/catalog-mcp': 'typescript/catalogs/mcp/dist/index.js',
   '@a2ui/lit': 'typescript/renderers/lit/dist/src/index.js',
-  '@a2ui/sandbox': 'typescript/catalogs/sandbox/dist/index.js',
-  '@a2ui/sandbox/lit': 'typescript/catalogs/sandbox/dist/sandboxed_frame_element.js',
+  '@a2ui/sandbox': 'typescript/utilities/sandbox/dist/index.js',
+  '@a2ui/sandbox/lit': 'typescript/utilities/sandbox/dist/sandboxed_frame_element.js',
   '@a2ui/web_core': 'typescript/core/web_core/dist/src/index.js',
   '@a2ui/web_core/reactivity': 'typescript/core/web_core/dist/src/reactivity/index.js',
   '@a2ui/web_core/v0_9': 'typescript/core/web_core/dist/src/v0_9/index.js',

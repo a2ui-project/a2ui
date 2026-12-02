@@ -117,7 +117,7 @@ describe('upload_manifest script integration test', () => {
     assert.ok(graph['@a2ui/catalog-mcp']);
     assert.match(graph['@a2ui/catalog-mcp'].dir, /\/typescript\/catalogs\/mcp$/);
     assert.ok(graph['@a2ui/sandbox']);
-    assert.match(graph['@a2ui/sandbox'].dir, /\/typescript\/catalogs\/sandbox$/);
+    assert.match(graph['@a2ui/sandbox'].dir, /\/typescript\/utilities\/sandbox$/);
     assert.ok(graph['@a2ui/catalog-vegachart']);
     assert.match(graph['@a2ui/catalog-vegachart'].dir, /\/typescript\/catalogs\/vegachart$/);
     assert.ok(graph['@a2ui/lit']);

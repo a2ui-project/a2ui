@@ -66,7 +66,7 @@
       "command": "tsc -b --pretty",
       "dependencies": [
         "../../../typescript/core/web_core:build",
-        "../sandbox:build",
+        "../../utilities/sandbox:build",
         "copy-catalog"
       ],
       "files": [
@@ -125,7 +125,7 @@
       "command": "karma start karma.conf.cjs --single-run=true",
       "dependencies": [
         "build",
-        "../sandbox:build",
+        "../../utilities/sandbox:build",
         "build:test-fixtures",
         "test:types"
       ],
@@ -133,7 +133,7 @@
         "src/**/*.ts",
         "src/**/*.json",
         "tests/**",
-        "../sandbox/dist/sandbox/**",
+        "../../utilities/sandbox/dist/sandbox/**",
         "../../../catalogs/mcp/v1/examples/*.json",
         "karma.conf.cjs",
         "tsconfig.test.json"
@@ -150,7 +150,7 @@
       "command": "eslint .",
       "dependencies": [
         "../../../typescript/core/web_core:build",
-        "../sandbox:build",
+        "../../utilities/sandbox:build",
         "build:tsc"
       ],
       "files": [

@@ -39,8 +39,8 @@ const MCP_PROXY_URL = process.env['A2UI_MCP_URL'] ?? 'http://127.0.0.1:8787';
 const monorepoAliases = Object.entries({
   '@a2ui/catalog-mcp': 'typescript/catalogs/mcp/dist/index.js',
   '@a2ui/lit': 'typescript/renderers/lit/dist/src/index.js',
-  '@a2ui/sandbox': 'typescript/catalogs/sandbox/dist/index.js',
-  '@a2ui/sandbox/lit': 'typescript/catalogs/sandbox/dist/sandboxed_frame_element.js',
+  '@a2ui/sandbox': 'typescript/utilities/sandbox/dist/index.js',
+  '@a2ui/sandbox/lit': 'typescript/utilities/sandbox/dist/sandboxed_frame_element.js',
   '@a2ui/web_core/reactivity': 'typescript/core/web_core/dist/src/reactivity/index.js',
   '@a2ui/web_core/v1_0': 'typescript/core/web_core/dist/src/v1_0/index.js',
 }).map(([specifier, path]) => ({
