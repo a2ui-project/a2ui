@@ -209,10 +209,28 @@
   expect: ["sum is ", {call: "add", args: {a: 10, b: 20}, returnType: "any"}]
 
 - name: test_expr_non_ascii_function_and_argument_names
-  description: Function and argument names may use any UAX 31 XID_Continue character.
+  description: Function and argument names must start with UAX 31 XID_Start or '_' and continue with XID_Continue characters.
   action: parse_expression_template
   input: "${größe(wartość: 1, 値: 2)}"
   expect: [{call: "größe", args: {wartość: 1, 値: 2}, returnType: "any"}]
+
+- name: test_expr_underscore_and_combining_function_and_arg_names
+  description: Function and argument names may start with '_' and include decomposed XID_Continue combining marks.
+  action: parse_expression_template
+  input: "${_fn(_arg: 1, a\u0301: 2)}"
+  expect: [{call: "_fn", args: {_arg: 1, "a\u0301": 2}, returnType: "any"}]
+
+- name: test_expr_decomposed_function_name
+  description: A function name whose first grapheme cluster is an XID_Start letter plus a combining mark is accepted.
+  action: parse_expression_template
+  input: "${a\u0301(b: 1)}"
+  expect: [{call: "a\u0301", args: {b: 1}, returnType: "any"}]
+
+- name: test_expr_supplementary_plane_function_and_arg_names
+  description: Function and argument names may start with supplementary-plane XID_Start characters such as 𠮷.
+  action: parse_expression_template
+  input: "${𠮷(𠮷: 1)}"
+  expect: [{call: "𠮷", args: {"𠮷": 1}, returnType: "any"}]
 
 - name: test_expr_error_non_identifier_character_in_argument_name
   description: A character outside XID_Continue, such as ½, is not part of an argument name.
@@ -221,6 +239,86 @@
   expect_error:
     category: "ParseError"
     message: "after argument name"
+
+- name: test_expr_error_non_xid_start_function_name_arabic_digit
+  description: A function name starting with a non-ASCII digit in XID_Continue but not XID_Start (U+0660) is rejected.
+  action: parse_expression_template
+  input: "${\u0660foo()}"
+  expect_error:
+    category: "ParseError"
+    message: "Invalid function name"
+
+- name: test_expr_error_non_xid_start_function_name_middle_dot
+  description: A function name starting with middle dot (U+00B7, XID_Continue but not XID_Start) is rejected.
+  action: parse_expression_template
+  input: "${\u00b7foo()}"
+  expect_error:
+    category: "ParseError"
+    message: "Invalid function name"
+
+- name: test_expr_error_function_name_with_hyphen
+  description: A function name containing a path-only hyphen is rejected.
+  action: parse_expression_template
+  input: "${foo-bar()}"
+  expect_error:
+    category: "ParseError"
+    message: "Invalid function name"
+
+- name: test_expr_error_function_name_with_dot
+  description: A function name containing a path-only dot is rejected.
+  action: parse_expression_template
+  input: "${foo.bar()}"
+  expect_error:
+    category: "ParseError"
+    message: "Invalid function name"
+
+- name: test_expr_error_function_name_with_slash
+  description: A function name starting with a path-only slash is rejected.
+  action: parse_expression_template
+  input: "${/foo()}"
+  expect_error:
+    category: "ParseError"
+    message: "Invalid function name"
+
+- name: test_expr_error_digit_leading_argument_name
+  description: An argument name starting with an ASCII digit is rejected.
+  action: parse_expression_template
+  input: "${add(0a: 1)}"
+  expect_error:
+    category: "ParseError"
+    message: "after argument name"
+
+- name: test_expr_error_numeric_argument_name
+  description: A purely numeric argument name is rejected.
+  action: parse_expression_template
+  input: "${add(1: 2)}"
+  expect_error:
+    category: "ParseError"
+    message: "after argument name"
+
+- name: test_expr_error_non_xid_start_argument_name_arabic_digit
+  description: An argument name starting with a non-ASCII digit in XID_Continue but not XID_Start (U+0660) is rejected.
+  action: parse_expression_template
+  input: "${add(\u0660a: 1)}"
+  expect_error:
+    category: "ParseError"
+    message: "after argument name"
+
+- name: test_expr_error_non_xid_start_argument_name_middle_dot
+  description: An argument name starting with middle dot (U+00B7, XID_Continue but not XID_Start) is rejected.
+  action: parse_expression_template
+  input: "${add(\u00b7a: 1)}"
+  expect_error:
+    category: "ParseError"
+    message: "after argument name"
+
+- name: test_expr_error_empty_argument_name
+  description: An empty argument name before ':' is rejected.
+  action: parse_expression_template
+  input: "${add(: 1)}"
+  expect_error:
+    category: "ParseError"
+    message: "Expected argument name before ':'"
 
 - name: test_expr_function_call_negative_args
   description: Function arguments may be negative numeric literals.

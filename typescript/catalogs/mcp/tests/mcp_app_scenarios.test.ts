@@ -16,21 +16,23 @@
 
 /**
  * Real-frame scenarios. The component loads the real sandbox proxy from `/a2ui-sandbox/`, which
- * Karma serves from `dist/sandbox/`, and a real MCP App built on the App SDK,
+ * Karma serves from `@a2ui/sandbox`, and a real MCP App built on the App SDK,
  * `fixtures/apps/test_app.ts`, bundled into `fixtures/generated/` and inlined into the
  * component's `htmlContent`. The app reports what it observes through tool calls and takes its
  * commands from the data model, so the tests never reach into the sandboxed frame; see the
  * fixture for the commands.
  */
 
-import type {ActionPayload} from '@a2ui/web_core/v1_0';
 import {ErrorCode} from '@modelcontextprotocol/sdk/types.js';
+
+import {resetSandboxConfig, resolveSandboxUrl} from '@a2ui/sandbox';
+import type {ActionPayload} from '@a2ui/web_core/v1_0';
+
 import {MCP_CATALOG_ID} from '../src/catalog.js';
 import {MCP_APP_INNER_SANDBOX} from '../src/components/mcp_app.js';
 import {DEFAULT_MCP_APP_HOST_INFO} from '../src/components/mcp_app_bridge.js';
 import type {McpToolClient} from '../src/functions/callMcpTool.js';
 import {configureMcpCatalog, resetMcpCatalogConfig} from '../src/mcp_catalog_config.js';
-import {resetSandboxConfig, resolveSandboxUrl} from '../src/shared/sandbox/sandbox_config.js';
 import {
   FrameTestHarness,
   innerFrameOf,

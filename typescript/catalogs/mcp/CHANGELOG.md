@@ -1,5 +1,15 @@
 ## Unreleased
 
+- **BREAKING CHANGE**: Extract the double-iframe sandbox proxy and host helpers into the standalone `@a2ui/sandbox` package and depend on it instead of bundling a copy in `@a2ui/catalog-mcp/sandbox/`; remove the `SandboxConfig` type re-export from `@a2ui/catalog-mcp`. Recommended migration: import `SandboxConfig` from `@a2ui/sandbox` if referenced directly, and update static-asset copy paths from `node_modules/@a2ui/catalog-mcp/sandbox` to `node_modules/@a2ui/sandbox/sandbox` (under strict `node_modules` layouts such as pnpm or Yarn PnP, resolve `@a2ui/sandbox/sandbox/sandbox.html` from `@a2ui/catalog-mcp`'s module context or add `@a2ui/sandbox` at a matching version). [#4503](https://github.com/a2ui-project/a2ui/pull/4503)
+
+## 0.2.0
+
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.17.0`.
+
+## 0.1.1
+
+- The shared sandbox proxy accepts messages from external `url` frames configured with `allow-same-origin` when `event.origin` matches the resolved URL origin, revokes prior cross-origin and same-origin URL allowances on later resource updates, and anchors `normalizeOrigin` to a hostname boundary. [#4329](https://github.com/a2ui-project/a2ui/pull/4329)
+
 ## 0.1.0
 
 - **BREAKING CHANGE**: `regexCapture` now validates patterns with `analyzeRegex` from `@a2ui/web_core` and compiles them in Unicode mode (`new RegExp(pattern, 'u')`), converging on the A2UI regex dialect and static safety guard (allowing lookahead assertions while rejecting lookbehind, backreferences, named groups, `\p{...}`, inline flags, and patterns that risk catastrophic backtracking) and removing the `redos-detector` dependency. Recommended migration: rewrite `regexCapture` patterns that use constructs outside the A2UI portable regex subset or exceed 256 code points. [#3854](https://github.com/a2ui-project/a2ui/pull/3854)

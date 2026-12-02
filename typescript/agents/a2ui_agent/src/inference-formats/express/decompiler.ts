@@ -144,11 +144,17 @@ export function flattenDataModel(dataDict: unknown): Array<[string, unknown]> {
  * @param propSchema The property JSON schema to inspect.
  * @returns True if property references component ID.
  */
-export function isComponentReferenceProperty(propSchema: unknown): boolean {
-  if (!propSchema || typeof propSchema !== 'object') {
+export function isComponentReferenceProperty(
+  propSchema: unknown,
+  helper?: CatalogSchemaHelper,
+  visited: Set<unknown> = new Set(),
+): boolean {
+  if (!propSchema || typeof propSchema !== 'object' || visited.has(propSchema)) {
     return false;
   }
-  const schema = propSchema as Record<string, unknown>;
+  visited.add(propSchema);
+  const schema =
+    helper?.dereferenceLocalSchema(propSchema) ?? (propSchema as Record<string, unknown>);
   if (typeof schema.$ref === 'string') {
     const def = commonDefName(schema.$ref);
     if (def === 'ComponentId' || def === 'Child' || def === 'ChildList') {
@@ -159,14 +165,14 @@ export function isComponentReferenceProperty(propSchema: unknown): boolean {
     const subs = schema[key];
     if (Array.isArray(subs)) {
       for (const sub of subs) {
-        if (isComponentReferenceProperty(sub)) {
+        if (isComponentReferenceProperty(sub, helper, visited)) {
           return true;
         }
       }
     }
   }
   if (schema.type === 'array' && schema.items) {
-    return isComponentReferenceProperty(schema.items);
+    return isComponentReferenceProperty(schema.items, helper, visited);
   }
   return false;
 }
@@ -199,33 +205,25 @@ export function decompileNumber(val: number): string {
  * @returns The quoted Express string literal.
  */
 export function decompileString(val: string): string {
-  const hasNewline = val.includes('\n') || val.includes('\r');
-  const hasTab = val.includes('\t');
-  const hasBackslash = val.includes('\\');
-
-  // 1. Multi-line strings use triple-quotes
-  if (hasNewline && !val.endsWith('"') && !val.includes('"""')) {
-    // Use raw triple quotes if there are backslashes but no tabs
-    if (hasBackslash && !hasTab) {
+  // 1. Multi-line strings are raw triple-quoted, so code reads as written. A
+  // raw string ends at the first `"""`, so a value that contains one or ends
+  // in `"` is escaped instead: every `"` that starts a `""` pair or ends the
+  // value is written `\"`.
+  if (val.includes('\n') || val.includes('\r')) {
+    if (!val.includes('"""') && !val.endsWith('"')) {
       return `r"""${val}"""`;
     }
-    // Otherwise standard triple quotes
-    const escaped = val.replaceAll('\\', '\\\\').replaceAll('\t', '\\t');
+    const escaped = val.replaceAll('\\', '\\\\').replace(/"(?="|$)/g, '\\"');
     return `"""${escaped}"""`;
   }
 
-  // 2. Use single-line raw string if it has backslashes but no quotes/tabs/newlines
-  if (hasBackslash && !hasNewline && !hasTab && !val.includes('"')) {
+  // 2. Use single-line raw string if it has backslashes but no quotes or tabs
+  if (val.includes('\\') && !val.includes('\t') && !val.includes('"')) {
     return `r"${val}"`;
   }
 
   // 3. Fall back to standard double-quoted string with escapes
-  const escaped = val
-    .replaceAll('\\', '\\\\')
-    .replaceAll('"', '\\"')
-    .replaceAll('\n', '\\n')
-    .replaceAll('\r', '\\r')
-    .replaceAll('\t', '\\t');
+  const escaped = val.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\t', '\\t');
   return `"${escaped}"`;
 }
 
@@ -751,7 +749,7 @@ export class ExpressDecompiler {
   ): string | undefined {
     if (propName in comp) {
       const pSchema = helper.getPropertySchema(compName, propName);
-      const isPropRef = isComponentReferenceProperty(pSchema);
+      const isPropRef = isComponentReferenceProperty(pSchema, helper);
       const valStr = this.decompileValue(
         comp[propName],
         varNames,
