@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 import asyncio
 import json
@@ -54,6 +55,10 @@ from a2ui.experimental.decision.rpc import (
     SessionRateLimiter,
     build_predicate_agent_functions,
 )
+from a2ui.experimental.decision.synthesizer import (
+    DecisionSynthesizer,
+    PlanCache,
+)
 from a2ui.inference_formats import (
     DirectJsonFormat,
     ExpressFormat,
@@ -62,10 +67,12 @@ from a2ui.inference_formats import (
 from a2ui.inference_formats.express import ExpressCompiler, ExpressDecompiler
 from a2ui.parser import A2uiPart
 from a2ui.rpc import RendererToAgentMessageProcessor
+from a2ui.utils import RendererState, commit_or_validate_messages
 from adapters import (
     DEFAULT_GEMINI_DECISION_MODEL,
     DEFAULT_TYPESAFE_MODEL,
     create_playground_model,
+    sanitize_error_text,
 )
 from modes import LlmCaller, RenderMode, RenderOutcome
 from recording_backend import (
@@ -248,6 +255,29 @@ class PlaygroundRenderers:
             if rate_limiter is not None
             else SessionRateLimiter(max_calls=20, window_seconds=60.0)
         )
+        self._plan_cache = PlanCache()
+        self._synth_states: OrderedDict[str, RendererState] = OrderedDict()
+
+    def _synth_state_for(self, session_id: str | None) -> RendererState:
+        """Returns or initializes a bounded per-session `RendererState`."""
+        key = session_id or "__default__"
+        state = self._synth_states.get(key)
+        if state is not None:
+            self._synth_states.move_to_end(key)
+            return state
+        while len(self._synth_states) >= 128:
+            _, evicted = self._synth_states.popitem(last=False)
+            self._plan_cache.invalidate(evicted, "main")
+        state = RendererState([self._catalog])
+        self._synth_states[key] = state
+        return state
+
+    def invalidate_synthesizer_state(self, session_id: str | None) -> None:
+        """Clears cached synthesizer surface state when another mode overwrites `main`."""
+        key = session_id or "__default__"
+        evicted = self._synth_states.pop(key, None)
+        if evicted is not None:
+            self._plan_cache.invalidate(evicted, "main")
 
     @property
     def backend_kind(self) -> str:
@@ -265,7 +295,13 @@ class PlaygroundRenderers:
         """Switches to `kind`, keeping the prior backend intact if creation fails."""
         new_backend = _create_playground_backend(kind)
         old_backend = self._backend
+        old_kind = str(getattr(old_backend, "backend_kind", ""))
+        new_kind = str(getattr(new_backend, "backend_kind", ""))
         self._backend = new_backend
+        if old_kind != new_kind:
+            for state in list(self._synth_states.values()):
+                self._plan_cache.invalidate(state, "main")
+            self._synth_states.clear()
         close_fn = getattr(old_backend, "aclose", None)
         if callable(close_fn):
             await close_fn()
@@ -277,6 +313,135 @@ class PlaygroundRenderers:
 
     def _recorder(self) -> RecordingDecisionBackend:
         return RecordingDecisionBackend(self._backend)
+
+    async def run_synthesizer(
+        self,
+        *,
+        intent: str,
+        payload: Any,
+        actions: Sequence[ActionSpec] = (),
+        surface_id: str = "main",
+        session_id: str | None = None,
+        mutable_paths: Sequence[str] = (),
+        labels: Mapping[str, str] | None = None,
+        layout: Sequence[str] | None = None,
+        title: str | None = None,
+        summary: str | None = None,
+    ) -> tuple[RenderOutcome, list[RecordedBatchCall]]:
+        """Executes `DecisionSynthesizer` with persistent `PlanCache` and 0 LLM calls."""
+        start = time.perf_counter()
+        rec = self._recorder()
+        state = self._synth_state_for(session_id)
+        safe_payload = redact_payload(payload)
+        synthesizer = DecisionSynthesizer(
+            [self._catalog],
+            rec,
+            plan_cache=self._plan_cache,
+        )
+        shape_sig: str | None = None
+        inspect_data: Mapping[str, Any] | None = None
+        if isinstance(safe_payload, Mapping):
+            inspect_data = safe_payload
+        elif isinstance(safe_payload, Sequence) and not isinstance(
+            safe_payload, (str, bytes)
+        ):
+            inspect_data = {"items": list(safe_payload)}
+        if inspect_data is not None:
+            try:
+                pointers = synthesizer.inspect_pointers(
+                    inspect_data,
+                    mutable_paths=mutable_paths,
+                    labels=labels,
+                )
+                shape_sig = synthesizer.make_cache_key(
+                    surface_id,
+                    intent,
+                    pointers,
+                    actions=actions,
+                    mutable_paths=mutable_paths,
+                    labels=labels,
+                    layout=layout,
+                    title=title,
+                    summary=summary,
+                ).shape_signature
+            except Exception:
+                shape_sig = None
+
+        try:
+            output = await synthesizer.synthesize(
+                intent,
+                safe_payload,
+                surface_id=surface_id,
+                actions=actions,
+                mutable_paths=mutable_paths,
+                labels=labels,
+                layout=layout,
+                title=title,
+                summary=summary,
+                state=state,
+            )
+        except DecisionModelError as exc:
+            self.invalidate_synthesizer_state(session_id)
+            elapsed = (time.perf_counter() - start) * 1000.0
+            msg = f"Decision backend error: {sanitize_error_text(str(exc))}"
+            return (
+                RenderOutcome(
+                    mode=RenderMode.SYNTHESIZER,
+                    surface_id=surface_id,
+                    messages=tuple(build_status_card_messages(surface_id, msg)),
+                    ok=False,
+                    error=msg,
+                    stage="abstain_fallback",
+                    fallback_reason="backend_error",
+                    total_latency_ms=elapsed,
+                    shape_signature=shape_sig,
+                ),
+                rec.calls,
+            )
+
+        if output.messages:
+            commit_or_validate_messages(
+                output.messages, catalogs=[self._catalog], renderer_state=state
+            )
+        committed_components: tuple[Mapping[str, Any], ...] = ()
+        if output.cache_hit:
+            surface = state.get_surface(surface_id)
+            if surface is not None:
+                committed_components = tuple(
+                    {"id": comp.id, "component": comp.type}
+                    for comp in surface.components_model.get_all().values()
+                )
+        elapsed = (time.perf_counter() - start) * 1000.0
+        dicts = tuple(to_message_dicts(output.messages))
+        fit_score = (
+            output.layout_plan.fit_score if output.layout_plan is not None else None
+        )
+        return (
+            RenderOutcome(
+                mode=RenderMode.SYNTHESIZER,
+                surface_id=surface_id,
+                messages=dicts,
+                stage=output.stage.value,
+                confidence=output.confidence,
+                fit_score=fit_score,
+                selected_template_id=output.selected_template_id,
+                fallback_source=(
+                    output.fallback_source.value
+                    if output.fallback_source is not None
+                    else None
+                ),
+                fallback_reason=output.fallback_reason,
+                operation=output.operation.value,
+                total_latency_ms=elapsed,
+                decompiled_express=_decompile_express([self._catalog], output.messages),
+                layout_plan=output.layout_plan,
+                cache_hit=output.cache_hit,
+                shape_signature=shape_sig,
+                decision_trace=output.trace,
+                surface_components=committed_components,
+            ),
+            rec.calls,
+        )
 
     async def run_cascade(
         self,

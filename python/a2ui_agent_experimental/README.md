@@ -10,13 +10,14 @@ Everything in this package can change or be removed in any release. The entry po
 pip install a2ui-agent-experimental
 ```
 
-This package depends only on `a2ui-core` and `a2ui-agent-sdk`, with no dependency on `google-adk`, `a2a-sdk`, `google-genai`, or `httpx`.
+This package depends only on `a2ui-core`, `a2ui-agent-sdk`, and `jsonschema`, with no dependency on `google-adk`, `a2a-sdk`, `google-genai`, or `httpx`.
 
 ## Contents
 
 Available in `a2ui.experimental.decision`:
 
-- `a2ui.experimental.decision`: Kernel contracts and utilities (`DecisionModel`, `DecisionBatch`, `DecisionQuestion`, `DecisionAnswer`, `DecisionDistribution`, `DecisionModelError`, `DecisionErrorCode`, `ask`, `yes_no`, `choice`, `score`, `QuestionSpec`, `DecisionAnswers`, `CatalogDecisionGraph`, `inspect_pointers`, `redact_payload`, `MockDecisionModel`, `Calibration`, `invoke_decision_model`).
+- `a2ui.experimental.decision`: Kernel contracts and utilities (`DecisionModel`, `DecisionBatch`, `DecisionQuestion`, `DecisionAnswer`, `DecisionDistribution`, `DecisionModelError`, `DecisionErrorCode`, `ActionSpec`, `ActionStyle`, `ask`, `yes_no`, `choice`, `score`, `QuestionSpec`, `DecisionAnswers`, `CatalogDecisionGraph`, `inspect_pointers`, `redact_payload`, `MockDecisionModel`, `Calibration`, `invoke_decision_model`).
+- `a2ui.experimental.decision.synthesizer`: Grammar-driven v1.0 layout synthesis, pattern expansion, and caching (`DecisionFormat`, `DecisionSynthesizer`, `DecisionRenderTool`, `DecisionBlock`, `ArchetypeGrammar`, `LayoutPlanner`, `LayoutPlan`, `PatternLibrary`, `MergedPatternLibrary`, `PatternExpander`, `PlanCache`, `TemplateRegistry`, `SynthesisConfig`, `SynthesisOutput`).
 - `a2ui.experimental.decision.cascade`: Single-batch UI gate, routing tier selector, and closure-preserving catalog pruner (`DecisionCascadeRouter`, `CascadeConfig`, `CascadeTier`, `RouteDecision`, `SurfaceTemplateSpec`, `CascadeBatchFormatter`).
 - `a2ui.experimental.decision.binder`: Tool output pointer binding across `SurfaceTemplate` / `ExpressSurfaceTemplate`, `@macro` components, and Client-Side Templates (`ToolPointerBinder`, `BinderConfig`, `BindResult`, `SurfaceTemplate`, `ExpressSurfaceTemplate`).
 - `a2ui.experimental.decision.rpc`: Server-owned submit-time named boolean predicates with per-session sliding-window rate limiting (`NamedPredicateSpec`, `SessionRateLimiter`, `build_predicate_agent_functions`).

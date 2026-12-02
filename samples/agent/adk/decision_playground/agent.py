@@ -22,6 +22,7 @@ from dataclasses import dataclass, replace
 import json
 from typing import Any
 
+from a2ui.experimental.decision import redact_payload
 from commands import (
     VALID_BACKENDS,
     ParsedCommand,
@@ -31,7 +32,7 @@ from commands import (
     parse_render_mode,
 )
 from modes import COMPARE_MODES, PlaygroundSettings, RenderMode, RenderOutcome
-from renderers import PlaygroundRenderers, redact_payload
+from renderers import PlaygroundRenderers
 from surfaces import (
     GATED_PRESET_ALIASES,
     GATED_PRESET_BY_ALIAS,
@@ -337,31 +338,42 @@ class PlaygroundAgent:
         prompt_with_data = (
             f"{entry.intent}\n\nData:\n```json\n{json.dumps(safe_payload, indent=2)}\n```"
         )
-        if active_mode is RenderMode.CASCADE:
-            outcome, calls = await self._renderers.run_cascade(
-                prompt_with_data,
-                surface_id="main",
-                budget_ms=updated.budget_ms,
-                session_id=context_id,
-                data_payload=safe_payload
-                if isinstance(safe_payload, Mapping)
-                else None,
-            )
-        elif active_mode in (RenderMode.EXPRESS, RenderMode.DIRECT):
-            outcome, calls = await self._renderers.run_baseline(
-                prompt_with_data,
-                mode=active_mode,
-                surface_id=f"turn-{updated.turn}-{active_mode.value}",
-                session_id=context_id,
-            )
-        else:
-            outcome, calls = await self._renderers.run_binder_direct(
+        if active_mode is RenderMode.SYNTHESIZER:
+            outcome, calls = await self._renderers.run_synthesizer(
                 intent=entry.intent,
-                tool_name=entry.fn.__name__,
-                tool_output=payload,
+                payload=safe_payload,
                 actions=entry.actions,
                 surface_id="main",
+                session_id=context_id,
+                mutable_paths=entry.mutable_paths,
             )
+        else:
+            self._renderers.invalidate_synthesizer_state(context_id)
+            if active_mode is RenderMode.CASCADE:
+                outcome, calls = await self._renderers.run_cascade(
+                    prompt_with_data,
+                    surface_id="main",
+                    budget_ms=updated.budget_ms,
+                    session_id=context_id,
+                    data_payload=safe_payload
+                    if isinstance(safe_payload, Mapping)
+                    else None,
+                )
+            elif active_mode in (RenderMode.EXPRESS, RenderMode.DIRECT):
+                outcome, calls = await self._renderers.run_baseline(
+                    prompt_with_data,
+                    mode=active_mode,
+                    surface_id=f"turn-{updated.turn}-{active_mode.value}",
+                    session_id=context_id,
+                )
+            else:
+                outcome, calls = await self._renderers.run_binder_direct(
+                    intent=entry.intent,
+                    tool_name=entry.fn.__name__,
+                    tool_output=payload,
+                    actions=entry.actions,
+                    surface_id="main",
+                )
         candidate = build_candidate_trace(
             outcome,
             calls,
@@ -405,6 +417,7 @@ class PlaygroundAgent:
             )
         updated = replace(settings.next_turn(), mode=RenderMode.GATED)
         self._set_settings(context_id, updated)
+        self._renderers.invalidate_synthesizer_state(context_id)
         outcome, calls = await self._renderers.run_gated(
             template_id=preset.template_id,
             intent=preset.intent,
@@ -454,6 +467,7 @@ class PlaygroundAgent:
             )
         updated = replace(settings.next_turn(), mode=RenderMode.PROSE)
         self._set_settings(context_id, updated)
+        self._renderers.invalidate_synthesizer_state(context_id)
         outcome, calls = await self._renderers.run_prose(
             prose=preset.prose,
             mock_values=preset.mock_values,
@@ -501,6 +515,7 @@ class PlaygroundAgent:
             )
         updated = replace(settings.next_turn(), mode=RenderMode.RPC)
         self._set_settings(context_id, updated)
+        self._renderers.invalidate_synthesizer_state(context_id)
         msgs = build_rpc_form_messages(form, surface_id="main")
         outcome = RenderOutcome(
             mode=RenderMode.RPC,
@@ -546,12 +561,16 @@ class PlaygroundAgent:
         self._set_settings(context_id, updated)
 
         if compare:
+            self._renderers.invalidate_synthesizer_state(context_id)
             return await self._run_compare_turn(
                 text,
                 context_id=context_id,
                 settings=updated,
                 include_trace=include_trace,
             )
+
+        if updated.mode is not RenderMode.SYNTHESIZER:
+            self._renderers.invalidate_synthesizer_state(context_id)
 
         if updated.mode is RenderMode.PROSE:
             prose_text = text.strip() or PROSE_PRESET_BY_ALIAS["order"].prose
@@ -580,6 +599,24 @@ class PlaygroundAgent:
                 surface_id="main",
             )
             source = "pasted_json" if pasted_payload is not None else "direct_tool"
+        elif updated.mode is RenderMode.SYNTHESIZER:
+            default_tool = TOOL_BY_ALIAS["host"]
+            payload = (
+                pasted_payload if pasted_payload is not None else default_tool.fn()
+            )
+            outcome, calls = await self._renderers.run_synthesizer(
+                intent=text
+                or (
+                    "Render payload"
+                    if pasted_payload is not None
+                    else default_tool.intent
+                ),
+                payload=redact_payload(payload),
+                actions=() if pasted_payload is not None else default_tool.actions,
+                surface_id="main",
+                session_id=context_id,
+            )
+            source = "pasted_json" if pasted_payload is not None else "tool_call"
         elif pasted_payload is not None or updated.mode is RenderMode.BINDER:
             payload = (
                 pasted_payload

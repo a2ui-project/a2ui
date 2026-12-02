@@ -185,6 +185,7 @@ export interface WireJsonStage {
 /** Rendering mode identifier supported by the playground inspector. */
 export type PlaygroundMode =
   | 'cascade'
+  | 'synthesizer'
   | 'binder'
   | 'gated'
   | 'prose'

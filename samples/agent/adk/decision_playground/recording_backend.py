@@ -64,6 +64,10 @@ class RecordingDecisionBackend:
     def endpoint_url(self) -> str | None:
         return getattr(self._inner, "endpoint_url", None)
 
+    @property
+    def capabilities(self) -> Any:
+        return getattr(self._inner, "capabilities", None)
+
     async def __call__(
         self,
         batch: DecisionBatch,
@@ -165,6 +169,54 @@ def _best_keyword_candidate(
     return best, best_hits
 
 
+def _pick_synthesizer_choice(
+    state_low: str, question: DecisionQuestion, candidates: Sequence[str]
+) -> str | None:
+    """Offline heuristic for `DecisionSynthesizer` grammar choice questions."""
+    non_none = [c for c in candidates if c != "none"]
+    if not non_none:
+        return None
+    qid = question.id
+    if qid == "family":
+        if (
+            any(cue in state_low for cue in _FACTUAL_TEXT_ONLY_CUES)
+            and "none" in candidates
+        ):
+            return "none"
+        cue_map = (
+            (("setting", "edit", "volume", "subtitle", "preference", "form"), "input"),
+            (("transfer", "confirm", "rollback", "checkout", "wire"), "act"),
+            (
+                ("health", "metric", "cpu", "uptime", "monitor", "incident", "alert"),
+                "monitor",
+            ),
+            (("resort", "snow", "list", "catalog", "browse", "compare"), "browse"),
+        )
+        for cues, target in cue_map:
+            if target in non_none and any(cue in state_low for cue in cues):
+                return target
+        return "inspect" if "inspect" in non_none else non_none[0]
+    if qid in ("stakes", "urgency"):
+        high = any(
+            cue in state_low
+            for cue in (
+                "critical",
+                "degraded",
+                "transfer",
+                "rollback",
+                "spike",
+                "incident",
+            )
+        )
+        if high and len(non_none) >= 3:
+            return non_none[-2]
+        return non_none[1] if len(non_none) > 1 else non_none[0]
+    if qid.startswith(("archetype:", "knob:", "salience:", "instance:")):
+        best, best_hits = _best_keyword_candidate(state_low, non_none)
+        return best if best_hits > 0 else non_none[0]
+    return None
+
+
 def _score_choice_offline(
     state_low: str, question: DecisionQuestion
 ) -> dict[str, float]:
@@ -174,15 +226,19 @@ def _score_choice_offline(
         return {}
     if len(candidates) == 1:
         return {candidates[0]: 1.0}
-    best, best_hits = _best_keyword_candidate(state_low, candidates)
-    if question.id == "route:tier":
-        chosen = "template" if best_hits > 0 else "pruned_catalog"
-        if chosen not in candidates:
-            chosen = candidates[0]
-    elif best_hits <= 0 and "none" in candidates:
-        chosen = "none"
+    synth_choice = _pick_synthesizer_choice(state_low, question, candidates)
+    if synth_choice is not None:
+        chosen = synth_choice
     else:
-        chosen = best
+        best, best_hits = _best_keyword_candidate(state_low, candidates)
+        if question.id == "route:tier":
+            chosen = "template" if best_hits > 0 else "pruned_catalog"
+            if chosen not in candidates:
+                chosen = candidates[0]
+        elif best_hits <= 0 and "none" in candidates:
+            chosen = "none"
+        else:
+            chosen = best
     others = [c for c in candidates if c != chosen]
     rest = (0.12 / len(others)) if others else 0.0
     return {c: 0.88 if c == chosen else rest for c in candidates}

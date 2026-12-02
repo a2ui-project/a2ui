@@ -520,5 +520,20 @@ describe('a2ui-shell layout and inspector integration', () => {
       'Ski Report Prose',
       'Unstructured Prose',
     ]);
+
+    expect(playgroundConfig.modeControls?.modes).toContain('synthesizer');
+    expect(playgroundConfig.modeControls?.modeExplainers?.synthesizer?.title).toContain(
+      'Synthesizer Mode',
+    );
+    const synthesizerActions = (playgroundConfig.quickActions ?? []).filter(
+      a => !a.modes || a.modes.includes('synthesizer'),
+    );
+    expect(synthesizerActions.map(a => a.label)).toEqual([
+      'Host Health',
+      'Ski Resorts',
+      'Transfer Quote',
+      'Playback Settings',
+      'Order Details',
+    ]);
   });
 });
