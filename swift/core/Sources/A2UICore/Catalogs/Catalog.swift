@@ -58,7 +58,13 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
   public var id: String
 
   /// Optional protocol version this catalog conforms to.
-  public var protocolVersion: String?
+  public var protocolVersion: String? {
+    didSet {
+      if protocolVersion != oldValue {
+        declaredProtocolVersion = protocolVersion
+      }
+    }
+  }
 
   /// Map of component name → component implementation conforming to ``ComponentAPI``.
   public var components: [String: Component] {
@@ -67,12 +73,22 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
 
   /// Map of function name → ``FunctionImplementation``.
   public var functions: [String: any FunctionImplementation] {
-    didSet { invalidateDefRefIndexIfNeeded() }
+    didSet {
+      if !metadataStorage.authoredFunctionAPIs.isEmpty {
+        authoredFunctionAPIs = [:]
+      }
+      invalidateDefRefIndexIfNeeded()
+    }
   }
 
   /// Optional theme schema for this catalog.
   public var themeSchema: Schema? {
-    didSet { invalidateDefRefIndexIfNeeded() }
+    didSet {
+      if metadataStorage.authoredThemeSchema != nil {
+        authoredThemeSchema = nil
+      }
+      invalidateDefRefIndexIfNeeded()
+    }
   }
 
   package var metadataStorage: CatalogMetadataStorage
@@ -211,7 +227,9 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
     themeSchema: Schema? = nil,
     instructions: String? = nil
   ) {
-    let hasExplicitIndex = functions.contains { $0.api.name == "@index" }
+    let hasExplicitIndex =
+      !CatalogJSONParser.isAtLeastV10(protocolVersion)
+      && functions.contains { $0.api.name == "@index" }
     let storage: CatalogMetadataStorage
     if instructions == nil && protocolVersion == nil && !hasExplicitIndex {
       storage = .empty
@@ -428,6 +446,7 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
       nextStorage.description = nil
       if isAtLeastV10 {
         nextStorage.documentLayout.listsFunctions = false
+        nextStorage.hasExplicitIndexFunction = false
       }
       return Catalog(
         id: id,
@@ -464,7 +483,7 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
 
     var nextFunctionsMap = self.functions
     var nextFunctionOrder = documentLayout.functionOrder
-    var nextHasExplicitIndexFunction = hasExplicitIndexFunction
+    var nextHasExplicitIndexFunction = isAtLeastV10 ? false : hasExplicitIndexFunction
     let nextAuthoredFunctionAPIs: [String: FunctionAPI]
     if let functions {
       nextFunctionsMap = [:]
@@ -486,9 +505,10 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
           }
         case .add(let added):
           function = added
+          updatedAuthoredAPIs[added.api.name] = nil
         }
         let fnName = function.api.name
-        if fnName == "@index" { explicitIndex = true }
+        if !isAtLeastV10, fnName == "@index" { explicitIndex = true }
         nextFunctionsMap[fnName] = function
         nextFunctionOrder.append(fnName)
       }
@@ -681,15 +701,32 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
       nextByFunction = baseIndex.byFunction
     }
 
+    let componentsChanged = components != nil
+    let functionsChanged = functions != nil
+    var extraSeeds: Set<String> = []
+    if !otherFields.isEmpty {
+      extraSeeds.formUnion(
+        Self.directDefNames(
+          in: .object(otherFields),
+          schemaID: schemaID,
+          validDefKeys: definitions
+        )
+      )
+    }
+    for key in definitions.keys where !before.contains(key) {
+      if componentsChanged && key == "anyComponent" { continue }
+      if functionsChanged && key == "anyFunction" { continue }
+      extraSeeds.insert(key)
+    }
+
     let after = Self.expandReferencedDefs(
       byComponent: nextByComponent,
       byFunction: nextByFunction,
       byTheme: baseIndex.byTheme,
-      byDef: baseIndex.byDef
+      byDef: baseIndex.byDef,
+      extraSeeds: extraSeeds
     )
 
-    let componentsChanged = components != nil
-    let functionsChanged = functions != nil
     var pruned: OrderedDictionary<String, JSONValue> = [:]
     for (key, value) in definitions {
       if componentsChanged && key == "anyComponent" { continue }
@@ -707,12 +744,21 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
         nextByDef[key] = refs
       }
     }
+    let nextReferenced =
+      extraSeeds.isEmpty
+      ? after
+      : Self.expandReferencedDefs(
+        byComponent: nextByComponent,
+        byFunction: nextByFunction,
+        byTheme: baseIndex.byTheme,
+        byDef: nextByDef
+      )
     let nextIndex = CatalogMetadataStorage.DefRefIndex(
       byComponent: nextByComponent,
       byFunction: nextByFunction,
       byTheme: baseIndex.byTheme,
       byDef: nextByDef,
-      allReferenced: after
+      allReferenced: nextReferenced
     )
     return (pruned, nextIndex)
   }
@@ -721,9 +767,11 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
     byComponent: [String: Set<String>],
     byFunction: [String: Set<String>],
     byTheme: Set<String>,
-    byDef: [String: Set<String>]
+    byDef: [String: Set<String>],
+    extraSeeds: Set<String> = []
   ) -> Set<String> {
     var referenced = byTheme
+    referenced.formUnion(extraSeeds)
     for refs in byComponent.values {
       referenced.formUnion(refs)
     }

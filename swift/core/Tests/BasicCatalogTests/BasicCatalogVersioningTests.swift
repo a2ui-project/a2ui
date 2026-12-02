@@ -14,6 +14,7 @@
 
 import A2UICore
 import BasicCatalog
+import JSONSchema
 import OrderedJSON
 import Testing
 
@@ -92,5 +93,44 @@ struct BasicCatalogVersioningTests {
     #expect(v10Schema["protocolVersion"]?.stringValue == "1.0")
     #expect(v10Schema["functions"]?["@index"] == nil)
     #expect(v10Schema["$defs"]?["Weight"] != nil)
+
+    let reparsed = try Catalog.fromJSON(v10Schema)
+    #expect(reparsed.components["Button"] != nil)
+  }
+
+  @Test func mutatingBasicCatalogFunctionsInvalidatesAuthoredAPIs() throws {
+    struct OverrideOpenURLFunction: FunctionImplementation {
+      let api: FunctionAPI
+
+      init(schema: Schema) {
+        self.api = FunctionAPI(
+          name: "openUrl",
+          description: "Custom override",
+          returnType: .boolean,
+          schema: schema
+        )
+      }
+
+      @MainActor
+      func evaluate(arguments: [String: JSONValue], context: DataContext) throws -> JSONValue {
+        .boolean(true)
+      }
+    }
+
+    var v10 = BasicCatalog.makeCatalog(version: .v10)
+    let customSchema = try Schema(instance: #"{"type": "object"}"#)
+    let customOpenURL = OverrideOpenURLFunction(schema: customSchema)
+    v10.functions["openUrl"] = customOpenURL
+    #expect(v10.toJSON()["functions"]?["openUrl"]?["returnType"]?.stringValue == "boolean")
+    #expect(
+      v10.validationSchema()["functions"]?["openUrl"]?["returnType"]?.stringValue == "boolean"
+    )
+
+    let fresh = BasicCatalog.makeCatalog(version: .v10)
+    let derived = try fresh.derive(
+      id: "https://example.com/derived-basic",
+      functions: [.keep("openUrl"), .add(customOpenURL)]
+    )
+    #expect(derived.toJSON()["functions"]?["openUrl"]?["returnType"]?.stringValue == "boolean")
   }
 }

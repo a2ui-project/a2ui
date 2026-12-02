@@ -51,7 +51,12 @@ public struct AnyComponentAPI: ComponentAPI, Sendable, Equatable {
 
   /// The compiled JSON Schema used for validation and capability
   /// generation.
-  public var schema: Schema
+  public var schema: Schema {
+    didSet {
+      guard schema != oldValue else { return }
+      authoredSchema = nil
+    }
+  }
 
   /// Allowed parent component names. If nil, any parent is allowed.
   public var allowedParents: [String]?

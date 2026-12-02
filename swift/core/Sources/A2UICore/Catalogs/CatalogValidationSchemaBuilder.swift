@@ -22,11 +22,8 @@ import OrderedJSON
 package enum CatalogValidationSchemaBuilder {
   private static let draft202012Dialect = "https://json-schema.org/draft/2020-12/schema"
   private static let builtDefNames: Set<String> = ["theme", "anyComponent", "anyFunction"]
-  private static let annotationKeywords: Set<String> = [
-    "$comment", "default", "deprecated", "description", "examples", "readOnly", "title",
-    "writeOnly",
-  ]
   private static let componentMergedKeys: Set<String> = [
+    "$defs",
     "additionalProperties",
     "allOf",
     "allowedChildren",
@@ -53,13 +50,14 @@ package enum CatalogValidationSchemaBuilder {
       preferredOrder: catalog.documentLayout.componentOrder
     )
     let rawFunctionNames = catalog.functions.keys.filter { name in
-      name != "@index" || catalog.hasExplicitIndexFunction
+      name != "@index" || (!isAtLeastV10 && catalog.hasExplicitIndexFunction)
     }
     let functionNames = CatalogDocumentLayout.orderedNames(
       Array(rawFunctionNames),
       preferredOrder: catalog.documentLayout.functionOrder
     )
 
+    var hoistedLocalDefs: OrderedDictionary<String, JSONValue> = [:]
     var serializedComponents: OrderedDictionary<String, JSONValue> = [:]
     for name in componentNames {
       if let component = catalog.components[name] {
@@ -70,7 +68,8 @@ package enum CatalogValidationSchemaBuilder {
           authoredDefs: catalog.definitions,
           isAtLeastV10: isAtLeastV10,
           standardDefs: standardDefs,
-          v10StandardDefs: v10StandardDefs
+          v10StandardDefs: v10StandardDefs,
+          hoistedLocalDefs: &hoistedLocalDefs
         )
       }
     }
@@ -92,15 +91,38 @@ package enum CatalogValidationSchemaBuilder {
 
     var defs: OrderedDictionary<String, JSONValue> = [:]
     if let themeValue = catalog.authoredThemeSchema ?? catalog.themeSchema?.jsonValue {
-      defs["theme"] = validationTheme(from: themeValue)
+      let keptTheme = keepAuthoredDefRefs(
+        themeValue,
+        rootDoc: catalogDocument,
+        authoredDefs: catalog.definitions,
+        standardDefs: standardDefs
+      )
+      let localizedTheme = restoreRefs(keptTheme, standardDefs: standardDefs)
+      let validatedTheme = validationTheme(from: localizedTheme)
+      if let localThemeDefs = themeValue["$defs"]?.objectValue {
+        defs["theme"] = hoistRemainingLocalDefs(
+          in: validatedTheme,
+          localDefs: localThemeDefs,
+          prefix: "theme",
+          authoredDefs: catalog.definitions,
+          standardDefs: standardDefs,
+          rootDoc: catalogDocument,
+          into: &hoistedLocalDefs
+        )
+      } else {
+        defs["theme"] = validatedTheme
+      }
     }
     let componentRefs: [JSONValue] = componentNames.map { name in
       .object(["$ref": .string("#/components/\(CatalogJSONPointer.escapeSegment(name))")])
     }
-    defs["anyComponent"] = .object([
-      "oneOf": .array(componentRefs),
-      "discriminator": .object(["propertyName": .string("component")]),
-    ])
+    defs["anyComponent"] =
+      componentRefs.isEmpty
+      ? .object(["not": .object([:])])
+      : .object([
+        "oneOf": .array(componentRefs),
+        "discriminator": .object(["propertyName": .string("component")]),
+      ])
     if !functionNames.isEmpty {
       let functionRefs: [JSONValue] = functionNames.map { name in
         .object(["$ref": .string("#/functions/\(CatalogJSONPointer.escapeSegment(name))")])
@@ -119,7 +141,9 @@ package enum CatalogValidationSchemaBuilder {
 
       for refName in referenced.sorted() {
         if defs[refName] != nil { continue }
-        if let standardDef = standardDefs[refName] {
+        if let hoistedDef = hoistedLocalDefs[refName] {
+          defs[refName] = hoistedDef
+        } else if let standardDef = standardDefs[refName] {
           defs[refName] = standardDef
         } else if let authoredDef = catalog.definitions[refName],
           !builtDefNames.contains(refName)
@@ -130,11 +154,7 @@ package enum CatalogValidationSchemaBuilder {
             authoredDefs: catalog.definitions,
             standardDefs: standardDefs
           )
-          defs[refName] = restoreRefs(
-            kept,
-            authoredDefs: catalog.definitions,
-            standardDefs: standardDefs
-          )
+          defs[refName] = restoreRefs(kept, standardDefs: standardDefs)
         }
       }
     }
@@ -171,26 +191,34 @@ package enum CatalogValidationSchemaBuilder {
     authoredDefs: OrderedDictionary<String, JSONValue>,
     isAtLeastV10: Bool,
     standardDefs: OrderedDictionary<String, JSONValue>,
-    v10StandardDefs: OrderedDictionary<String, JSONValue>
+    v10StandardDefs: OrderedDictionary<String, JSONValue>,
+    hoistedLocalDefs: inout OrderedDictionary<String, JSONValue>
   ) -> JSONValue {
     let rawComponent =
       (component as? AnyComponentAPI)?.authoredSchema ?? component.schema.jsonValue
-    let inspection = inspectAuthoredComponent(
+    if case .boolean = rawComponent {
+      return rawComponent
+    }
+    let rawObj = rawComponent.objectValue ?? [:]
+    var localComponentDefs = rawObj["$defs"]?.objectValue ?? [:]
+    let componentLookupDoc = mergeDefs(localComponentDefs, into: catalogDocument)
+    let customProperties = inspectAuthoredComponent(
       rawComponent,
-      rootDoc: catalogDocument
+      rootDoc: componentLookupDoc
     )
 
     var subSchemas: [OrderedDictionary<String, JSONValue>] = []
     var unmerged: [JSONValue] = []
     var visitedPointers: Set<String> = []
     collectComponentSubSchemas(
-      rawComponent.objectValue ?? [:],
-      rootDoc: catalogDocument,
+      rawObj,
+      rootDoc: componentLookupDoc,
       into: &subSchemas,
       visited: &visitedPointers,
       isAtLeastV10: isAtLeastV10,
       v10StandardDefs: v10StandardDefs,
-      unmerged: &unmerged
+      unmerged: &unmerged,
+      localDefs: &localComponentDefs
     )
 
     var mergedProperties: OrderedDictionary<String, JSONValue> = [:]
@@ -217,7 +245,7 @@ package enum CatalogValidationSchemaBuilder {
     }
 
     var envelope: Set<String> = ["id", "component", "@catalogId"]
-    if !inspection.customProperties.contains("catalogId") {
+    if !customProperties.contains("catalogId") {
       envelope.insert("catalogId")
     }
 
@@ -232,13 +260,10 @@ package enum CatalogValidationSchemaBuilder {
         propValue,
         rootDoc: catalogDocument,
         authoredDefs: authoredDefs,
-        standardDefs: standardDefs
+        standardDefs: standardDefs,
+        inheritedLocalDefs: localComponentDefs
       )
-      innerProperties[propKey] = restoreRefs(
-        kept,
-        authoredDefs: authoredDefs,
-        standardDefs: standardDefs
-      )
+      innerProperties[propKey] = restoreRefs(kept, standardDefs: standardDefs)
     }
 
     var innerRequired: [JSONValue] = [.string("id")]
@@ -247,13 +272,49 @@ package enum CatalogValidationSchemaBuilder {
     }
     innerRequired.append(.string("component"))
 
-    let rawObj = rawComponent.objectValue ?? [:]
     let compDescription = rawObj["description"]?.stringValue ?? subSchemaDescription
-    let closed = rawObj["unevaluatedProperties"] ?? rawObj["additionalProperties"]
+    let rawClosed = rawObj["unevaluatedProperties"] ?? rawObj["additionalProperties"]
+    let closed = rawClosed.map { closedSchema in
+      let kept = keepAuthoredDefRefs(
+        closedSchema,
+        rootDoc: catalogDocument,
+        authoredDefs: authoredDefs,
+        standardDefs: standardDefs,
+        inheritedLocalDefs: localComponentDefs
+      )
+      return restoreRefs(kept, standardDefs: standardDefs)
+    }
+
+    var extraKeywords: OrderedDictionary<String, JSONValue> = [:]
+    var preservedLocalTopRef: String?
+    for (key, value) in rawObj where !componentMergedKeys.contains(key) {
+      if key == "$ref", let refStr = value.stringValue,
+        let refDefName = CatalogJSONPointer.defName(from: refStr),
+        localComponentDefs[refDefName] != nil
+      {
+        preservedLocalTopRef = refStr
+        continue
+      }
+      extraKeywords[key] = value
+    }
 
     var output: OrderedDictionary<String, JSONValue> = ["type": .string("object")]
-    for (key, value) in rawObj where !componentMergedKeys.contains(key) {
-      output[key] = value
+    if let preservedLocalTopRef {
+      output["$ref"] = .string(preservedLocalTopRef)
+    }
+    if !extraKeywords.isEmpty {
+      let keptExtra = keepAuthoredDefRefs(
+        .object(extraKeywords),
+        rootDoc: catalogDocument,
+        authoredDefs: authoredDefs,
+        standardDefs: standardDefs,
+        inheritedLocalDefs: localComponentDefs
+      )
+      if let localizedExtra = restoreRefs(keptExtra, standardDefs: standardDefs).objectValue {
+        for (key, value) in localizedExtra {
+          output[key] = value
+        }
+      }
     }
     if let compDescription {
       output["description"] = .string(compDescription)
@@ -267,14 +328,33 @@ package enum CatalogValidationSchemaBuilder {
     output["properties"] = .object(innerProperties)
     output["required"] = .array(innerRequired)
     if !unmerged.isEmpty {
-      output["allOf"] = .array(unmerged)
+      output["allOf"] = .array(
+        unmerged.map { item in
+          let kept = keepAuthoredDefRefs(
+            item,
+            rootDoc: catalogDocument,
+            authoredDefs: authoredDefs,
+            standardDefs: standardDefs,
+            inheritedLocalDefs: localComponentDefs
+          )
+          return restoreRefs(kept, standardDefs: standardDefs)
+        }
+      )
     }
     if let closed {
       output["unevaluatedProperties"] = closed
     } else if !isAtLeastV10 {
       output["unevaluatedProperties"] = .boolean(false)
     }
-    return .object(output)
+    return hoistRemainingLocalDefs(
+      in: .object(output),
+      localDefs: localComponentDefs,
+      prefix: name,
+      authoredDefs: authoredDefs,
+      standardDefs: standardDefs,
+      rootDoc: catalogDocument,
+      into: &hoistedLocalDefs
+    )
   }
 
   private static func collectComponentSubSchemas(
@@ -284,15 +364,30 @@ package enum CatalogValidationSchemaBuilder {
     visited: inout Set<String>,
     isAtLeastV10: Bool,
     v10StandardDefs: OrderedDictionary<String, JSONValue>,
-    unmerged: inout [JSONValue]
+    unmerged: inout [JSONValue],
+    localDefs: inout OrderedDictionary<String, JSONValue>,
+    isRoot: Bool = true
   ) {
+    var activeRootDoc = rootDoc
+    if let schemaDefs = schema["$defs"]?.objectValue, !schemaDefs.isEmpty {
+      for (key, value) in schemaDefs where localDefs[key] == nil {
+        localDefs[key] = value
+      }
+      activeRootDoc = mergeDefs(schemaDefs, into: rootDoc)
+    }
+
     if let allOf = schema["allOf"]?.arrayValue {
       var commonSubs: [OrderedDictionary<String, JSONValue>] = []
       var localRefSubs: [OrderedDictionary<String, JSONValue>] = []
       var inlineSubs: [OrderedDictionary<String, JSONValue>] = []
 
       for item in allOf {
-        guard let subMap = item.objectValue else { continue }
+        guard let subMap = item.objectValue else {
+          if case .boolean(false) = item {
+            unmerged.append(item)
+          }
+          continue
+        }
         if let ref = subMap["$ref"]?.stringValue {
           var siblings = subMap
           siblings.removeValue(forKey: "$ref")
@@ -306,32 +401,28 @@ package enum CatalogValidationSchemaBuilder {
               checkableMixin(isAtLeastV10: isAtLeastV10, v10StandardDefs: v10StandardDefs)
             )
           } else if ref.hasPrefix("#/"),
-            let target = CatalogJSONPointer.resolve(ref, in: rootDoc)?.objectValue
+            let target = CatalogJSONPointer.resolve(ref, in: activeRootDoc)?.objectValue
           {
             if visited.insert(ref).inserted {
               collectComponentSubSchemas(
                 target,
-                rootDoc: rootDoc,
+                rootDoc: activeRootDoc,
                 into: &localRefSubs,
                 visited: &visited,
                 isAtLeastV10: isAtLeastV10,
                 v10StandardDefs: v10StandardDefs,
-                unmerged: &unmerged
+                unmerged: &unmerged,
+                localDefs: &localDefs,
+                isRoot: false
               )
             }
           } else if !siblings.isEmpty,
             siblings["properties"] != nil
               || siblings["description"] != nil
+              || siblings["required"] != nil
               || siblings["allOf"] != nil
           {
-            var remaining = subMap
-            if siblings["properties"] != nil {
-              remaining.removeValue(forKey: "properties")
-              remaining.removeValue(forKey: "required")
-            }
-            remaining.removeValue(forKey: "description")
-            remaining.removeValue(forKey: "allOf")
-            unmerged.append(.object(remaining))
+            unmerged.append(.object(["$ref": .string(ref)]))
           } else {
             unmerged.append(item)
             continue
@@ -340,24 +431,28 @@ package enum CatalogValidationSchemaBuilder {
           if !siblings.isEmpty {
             collectComponentSubSchemas(
               siblings,
-              rootDoc: rootDoc,
+              rootDoc: activeRootDoc,
               into: &inlineSubs,
               visited: &visited,
               isAtLeastV10: isAtLeastV10,
               v10StandardDefs: v10StandardDefs,
-              unmerged: &unmerged
+              unmerged: &unmerged,
+              localDefs: &localDefs,
+              isRoot: false
             )
           }
           continue
         }
         collectComponentSubSchemas(
           subMap,
-          rootDoc: rootDoc,
+          rootDoc: activeRootDoc,
           into: &inlineSubs,
           visited: &visited,
           isAtLeastV10: isAtLeastV10,
           v10StandardDefs: v10StandardDefs,
-          unmerged: &unmerged
+          unmerged: &unmerged,
+          localDefs: &localDefs,
+          isRoot: false
         )
       }
       result.append(contentsOf: commonSubs)
@@ -365,8 +460,21 @@ package enum CatalogValidationSchemaBuilder {
       result.append(contentsOf: inlineSubs)
     }
 
-    if schema["properties"] != nil || schema["description"] != nil {
+    if schema["properties"] != nil
+      || schema["description"] != nil
+      || schema["required"] != nil
+    {
       result.append(schema)
+    }
+
+    if !isRoot {
+      var residual = schema
+      for mergedKey in componentMergedKeys {
+        residual.removeValue(forKey: mergedKey)
+      }
+      if !residual.isEmpty {
+        unmerged.append(.object(residual))
+      }
     }
   }
 
@@ -433,31 +541,25 @@ package enum CatalogValidationSchemaBuilder {
   private static func inspectAuthoredComponent(
     _ comp: JSONValue,
     rootDoc: JSONValue
-  ) -> (customProperties: Set<String>, isCheckable: Bool) {
+  ) -> Set<String> {
     var customProperties: Set<String> = []
-    var isCheckable = false
     var visitedRefs: Set<String> = []
 
     func visit(_ node: JSONValue) {
       guard let obj = node.objectValue else { return }
-      if let ref = obj["$ref"]?.stringValue {
-        if ref.hasSuffix("/ComponentCommon") {
-          // Protocol mixin properties only; still inspect any Draft 2020-12 siblings below.
-        } else if ref.hasSuffix("/Checkable") {
-          isCheckable = true
-        } else if ref.hasPrefix("#/"), visitedRefs.insert(ref).inserted,
-          let resolved = CatalogJSONPointer.resolve(ref, in: rootDoc)
-        {
-          visit(resolved)
-        }
+      if let ref = obj["$ref"]?.stringValue,
+        !ref.hasSuffix("/ComponentCommon"),
+        !ref.hasSuffix("/Checkable"),
+        ref.hasPrefix("#/"),
+        visitedRefs.insert(ref).inserted,
+        let resolved = CatalogJSONPointer.resolve(ref, in: rootDoc)
+      {
+        visit(resolved)
       }
       if let props = obj["properties"]?.objectValue {
         let hasInlineID = props["id"] != nil
         for (key, propSchema) in props where key != "id" && key != "component" {
           if isProtocolMixinProperty(key: key, propSchema: propSchema, hasInlineID: hasInlineID) {
-            if key == "checks" || key == "@checks" {
-              isCheckable = true
-            }
             continue
           }
           customProperties.insert(key)
@@ -471,7 +573,7 @@ package enum CatalogValidationSchemaBuilder {
     }
 
     visit(comp)
-    return (customProperties, isCheckable)
+    return customProperties
   }
 
   private static func isProtocolMixinProperty(
@@ -535,11 +637,7 @@ package enum CatalogValidationSchemaBuilder {
       authoredDefs: authoredDefs,
       standardDefs: standardDefs
     )
-    var argsValue = restoreRefs(
-      keptArgs,
-      authoredDefs: authoredDefs,
-      standardDefs: standardDefs
-    )
+    var argsValue = restoreRefs(keptArgs, standardDefs: standardDefs)
     if case .object(var argsObj) = argsValue, argsObj["type"]?.stringValue == "object" {
       let additional = argsObj.removeValue(forKey: "additionalProperties")
       argsObj["unevaluatedProperties"] =
@@ -601,22 +699,35 @@ package enum CatalogValidationSchemaBuilder {
 
   // MARK: - Ref Localization & Defs
 
+  private static func mergeDefs(
+    _ extraDefs: OrderedDictionary<String, JSONValue>,
+    into rootDoc: JSONValue
+  ) -> JSONValue {
+    guard !extraDefs.isEmpty else { return rootDoc }
+    var lookupRoot = rootDoc.objectValue ?? [:]
+    var mergedDefs = lookupRoot["$defs"]?.objectValue ?? [:]
+    for (key, value) in extraDefs {
+      mergedDefs[key] = value
+    }
+    lookupRoot["$defs"] = .object(mergedDefs)
+    return .object(lookupRoot)
+  }
+
   private static func keepAuthoredDefRefs(
     _ node: JSONValue,
     rootDoc: JSONValue,
     authoredDefs: OrderedDictionary<String, JSONValue>,
-    standardDefs: OrderedDictionary<String, JSONValue>
+    standardDefs: OrderedDictionary<String, JSONValue>,
+    inheritedLocalDefs: OrderedDictionary<String, JSONValue>? = nil
   ) -> JSONValue {
-    let localNodeDefs = node["$defs"]?.objectValue
-    var lookupRoot = rootDoc.objectValue ?? [:]
-    if let localNodeDefs {
-      var mergedDefs = lookupRoot["$defs"]?.objectValue ?? [:]
-      for (key, value) in localNodeDefs {
-        mergedDefs[key] = value
+    let nodeLocalDefs = node["$defs"]?.objectValue
+    var mergedLocalDefs = inheritedLocalDefs ?? [:]
+    if let nodeLocalDefs {
+      for (key, value) in nodeLocalDefs {
+        mergedLocalDefs[key] = value
       }
-      lookupRoot["$defs"] = .object(mergedDefs)
     }
-    let lookupDoc: JSONValue = .object(lookupRoot)
+    let lookupDoc = mergeDefs(mergedLocalDefs, into: rootDoc)
 
     func visit(_ current: JSONValue, visited: Set<String>) -> JSONValue {
       switch current {
@@ -625,7 +736,7 @@ package enum CatalogValidationSchemaBuilder {
       case .object(let obj):
         if let ref = obj["$ref"]?.stringValue, ref.hasPrefix("#/") {
           let defName = CatalogJSONPointer.defName(from: ref)
-          let isLocalOverride = defName.map { localNodeDefs?[$0] != nil } ?? false
+          let isLocalOverride = defName.map { mergedLocalDefs[$0] != nil } ?? false
           let keep =
             ref.hasPrefix("#/$defs/")
             && !isLocalOverride
@@ -658,12 +769,12 @@ package enum CatalogValidationSchemaBuilder {
     }
 
     let rewritten = visit(node, visited: [])
-    if let localNodeDefs, var obj = rewritten.objectValue {
+    if let nodeLocalDefs, var obj = rewritten.objectValue {
       var withoutDefs = obj
       withoutDefs.removeValue(forKey: "$defs")
       var remainingRefs: Set<String> = []
       collectReferencedDefs(.object(withoutDefs), into: &remainingRefs)
-      let needsLocalDefs = localNodeDefs.keys.contains { remainingRefs.contains($0) }
+      let needsLocalDefs = nodeLocalDefs.keys.contains { remainingRefs.contains($0) }
       if !needsLocalDefs {
         obj.removeValue(forKey: "$defs")
         return .object(obj)
@@ -672,18 +783,124 @@ package enum CatalogValidationSchemaBuilder {
     return rewritten
   }
 
+  private static func hoistRemainingLocalDefs(
+    in node: JSONValue,
+    localDefs: OrderedDictionary<String, JSONValue>,
+    prefix: String,
+    authoredDefs: OrderedDictionary<String, JSONValue>,
+    standardDefs: OrderedDictionary<String, JSONValue>,
+    rootDoc: JSONValue,
+    into hoistedDefs: inout OrderedDictionary<String, JSONValue>
+  ) -> JSONValue {
+    var referenced: Set<String> = []
+    collectReferencedDefs(node, into: &referenced)
+    let needed = localDefs.keys.filter { referenced.contains($0) }
+    guard !needed.isEmpty else { return node }
+
+    var renameMap: [String: String] = [:]
+    var pending = Array(needed)
+    var processed: Set<String> = []
+
+    func targetName(for localName: String) -> String {
+      if let mapped = renameMap[localName] { return mapped }
+      let hasCollision =
+        authoredDefs[localName] != nil
+        || standardDefs[localName] != nil
+        || builtDefNames.contains(localName)
+        || hoistedDefs[localName] != nil
+      if !hasCollision {
+        renameMap[localName] = localName
+        return localName
+      }
+      var candidate = "\(prefix)_\(localName)"
+      var suffix = 2
+      while authoredDefs[candidate] != nil
+        || standardDefs[candidate] != nil
+        || builtDefNames.contains(candidate)
+        || hoistedDefs[candidate] != nil
+        || renameMap.values.contains(candidate)
+      {
+        candidate = "\(prefix)_\(localName)_\(suffix)"
+        suffix += 1
+      }
+      renameMap[localName] = candidate
+      return candidate
+    }
+
+    while let localName = pending.popLast() {
+      guard processed.insert(localName).inserted,
+        let rawDef = localDefs[localName]
+      else { continue }
+      let mappedName = targetName(for: localName)
+      let kept = keepAuthoredDefRefs(
+        rawDef,
+        rootDoc: rootDoc,
+        authoredDefs: authoredDefs,
+        standardDefs: standardDefs,
+        inheritedLocalDefs: localDefs
+      )
+      let restored = restoreRefs(kept, standardDefs: standardDefs)
+      var nestedRefs: Set<String> = []
+      collectReferencedDefs(restored, into: &nestedRefs)
+      for nested in nestedRefs where localDefs[nested] != nil && !processed.contains(nested) {
+        pending.append(nested)
+      }
+      hoistedDefs[mappedName] = restored
+    }
+
+    var cleanedNode = node
+    if case .object(var nodeObj) = cleanedNode, nodeObj["$defs"] != nil {
+      nodeObj.removeValue(forKey: "$defs")
+      cleanedNode = .object(nodeObj)
+    }
+    let activeRenames = renameMap.filter { $0.key != $0.value }
+    guard !activeRenames.isEmpty else { return cleanedNode }
+    for mappedName in renameMap.values {
+      if let defVal = hoistedDefs[mappedName] {
+        hoistedDefs[mappedName] = rewriteDefRefs(defVal, renames: activeRenames)
+      }
+    }
+    return rewriteDefRefs(cleanedNode, renames: activeRenames)
+  }
+
+  private static func rewriteDefRefs(
+    _ value: JSONValue,
+    renames: [String: String]
+  ) -> JSONValue {
+    switch value {
+    case .array(let items):
+      return .array(items.map { rewriteDefRefs($0, renames: renames) })
+    case .object(var obj):
+      if let ref = obj["$ref"]?.stringValue, ref.hasPrefix("#/$defs/") {
+        let tail = String(ref.dropFirst("#/$defs/".count))
+        let parts = tail.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+        if let rawName = parts.first {
+          let decoded = CatalogJSONPointer.unescapeSegment(String(rawName))
+          if let newName = renames[decoded] {
+            let escaped = CatalogJSONPointer.escapeSegment(newName)
+            let suffix = parts.count > 1 ? "/\(parts[1])" : ""
+            obj["$ref"] = .string("#/$defs/\(escaped)\(suffix)")
+          }
+        }
+      }
+      for (key, child) in obj {
+        obj[key] = rewriteDefRefs(child, renames: renames)
+      }
+      return .object(obj)
+    default:
+      return value
+    }
+  }
+
   private static func restoreRefs(
     _ node: JSONValue,
-    authoredDefs: OrderedDictionary<String, JSONValue>,
     standardDefs: OrderedDictionary<String, JSONValue>,
     isPropertiesMap: Bool = false
   ) -> JSONValue {
     switch node {
     case .array(let items):
       return .array(
-        items.map {
-          restoreRefs($0, authoredDefs: authoredDefs, standardDefs: standardDefs)
-        }
+        items.map { restoreRefs($0, standardDefs: standardDefs) }
       )
     case .object(var obj):
       if !isPropertiesMap, let ref = obj["$ref"]?.stringValue,
@@ -695,7 +912,6 @@ package enum CatalogValidationSchemaBuilder {
       for (key, value) in obj {
         result[key] = restoreRefs(
           value,
-          authoredDefs: authoredDefs,
           standardDefs: standardDefs,
           isPropertiesMap: !isPropertiesMap && key == "properties"
         )
@@ -798,6 +1014,9 @@ package enum CatalogValidationSchemaBuilder {
   }
 
   private static func validationTheme(from raw: JSONValue) -> JSONValue {
+    if case .boolean = raw {
+      return raw
+    }
     var obj = raw.objectValue ?? [:]
     if obj["additionalProperties"] == nil && obj["unevaluatedProperties"] == nil {
       obj["additionalProperties"] = .boolean(true)

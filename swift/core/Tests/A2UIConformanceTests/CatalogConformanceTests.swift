@@ -127,8 +127,18 @@ struct CatalogConformanceTests {
     expectError: ConformanceExpectError,
     caseName: String
   ) {
-    do {
+    assertCatalogError(expectError: expectError, caseName: caseName) {
       _ = try loadCatalogFromTestCase(testCase)
+    }
+  }
+
+  private func assertCatalogError(
+    expectError: ConformanceExpectError,
+    caseName: String,
+    operation: () throws -> Void
+  ) {
+    do {
+      try operation()
       Issue.record("[\(caseName)] Expected \(expectError.category ?? "error") to be thrown")
     } catch let error as A2UICatalogError {
       #expect(
@@ -226,7 +236,11 @@ struct CatalogConformanceTests {
         "catalog.yaml validation_schema expectError in '\(name)'",
         allowMetadata: false
       )
-      #expect(throws: (any Error).self, "[\(name)] Expected validationSchema error") {
+    }
+    if let expectError = ConformanceTestHelper.parseExpectError(
+      testCase["expectError"] ?? testCase["expect_error"]
+    ) {
+      assertCatalogError(expectError: expectError, caseName: name) {
         let catalog = try loadCatalogFromTestCase(testCase)
         _ = catalog.validationSchema()
       }
@@ -286,8 +300,16 @@ struct CatalogConformanceTests {
     if expect["selfContained"] as? Bool == true {
       assertSelfContained(catalog.validationSchema(), caseName: caseName, requireRefs: true)
     }
-    if let expectedTheme = expect["theme"] as? [String: Any], !expectedTheme.isEmpty {
+    if let rawExpectedTheme = expect["theme"] {
       #expect(catalog.themeSchema != nil, "[\(caseName)] Expected non-nil themeSchema")
+      let doc = catalog.toJSON()
+      let actualTheme = doc["theme"] ?? doc["$defs"]?["theme"] ?? .null
+      let expectedTheme = ConformanceTestHelper.toJSONValue(rawExpectedTheme)
+      let diffs = ConformanceTestHelper.jsonDifferences(actualTheme, expected: expectedTheme)
+      #expect(
+        diffs.isEmpty,
+        "[\(caseName)] theme differs from expected:\n\(diffs.joined(separator: "\n"))"
+      )
     }
     if expect["matchesBuiltinCatalog"] as? Bool == true {
       try assertMatchesBuiltinCatalog(loaded: catalog, caseName: caseName)

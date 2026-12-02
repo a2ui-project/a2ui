@@ -38,6 +38,10 @@ package enum CatalogJSONParser {
     "const", "default", "enum", "examples",
   ]
 
+  private static let v10ComponentEnvelopeKeys: Set<String> = [
+    "@catalogId", "@accessibility", "@metadata", "@checks",
+  ]
+
   private struct DocumentHeader {
     let root: OrderedDictionary<String, JSONValue>
     let catalogID: String
@@ -145,7 +149,8 @@ package enum CatalogJSONParser {
       definitions: metadata.storedDefs,
       schemaID: schemaID
     )
-    let hasExplicitIndex = parsedFunctions.contains { $0.api.name == "@index" }
+    let hasExplicitIndex =
+      !header.isAtLeastV10 && parsedFunctions.contains { $0.api.name == "@index" }
     return Catalog(
       id: header.catalogID,
       protocolVersion: header.effectiveProtocolVersion,
@@ -414,6 +419,7 @@ package enum CatalogJSONParser {
   private static func validateV10Identifiers(
     _ root: OrderedDictionary<String, JSONValue>
   ) throws {
+    let rootJSON = JSONValue.object(root)
     if let components = root["components"]?.objectValue {
       for (name, def) in components {
         guard UnicodeIdentifierValidator.isValidIdentifier(name) else {
@@ -422,27 +428,71 @@ package enum CatalogJSONParser {
         if let rawMeta = def["metadata"] {
           _ = try MetadataValidator.validate(rawMeta, pathPrefix: "components.\(name).metadata")
         }
-        try validateComponentPropertyIdentifiers(def, componentName: name)
+        var visitedRefs: Set<String> = []
+        try validateComponentPropertyIdentifiers(
+          def,
+          componentName: name,
+          rootJSON: rootJSON,
+          visitedRefs: &visitedRefs
+        )
       }
     }
     if let functions = root["functions"]?.objectValue {
       for (name, def) in functions {
-        try validateV10FunctionIdentifiers(name: name, definition: def)
+        try validateV10FunctionIdentifiers(name: name, definition: def, rootJSON: rootJSON)
       }
     } else if let functionList = root["functions"]?.arrayValue {
       for entry in functionList {
         let (name, definition) = try parseFunctionListEntry(entry)
-        try validateV10FunctionIdentifiers(name: name, definition: definition)
+        try validateV10FunctionIdentifiers(
+          name: name,
+          definition: definition,
+          rootJSON: rootJSON
+        )
       }
     }
   }
 
+  private static func mergedLocalDefsRoot(
+    for node: JSONValue,
+    baseRoot: JSONValue
+  ) -> JSONValue {
+    guard let localDefs = node["$defs"]?.objectValue, !localDefs.isEmpty else {
+      return baseRoot
+    }
+    var rootObj = baseRoot.objectValue ?? [:]
+    var defs = rootObj["$defs"]?.objectValue ?? [:]
+    for (key, value) in localDefs {
+      defs[key] = value
+    }
+    rootObj["$defs"] = .object(defs)
+    return .object(rootObj)
+  }
+
   private static func validateComponentPropertyIdentifiers(
     _ definition: JSONValue,
-    componentName: String
+    componentName: String,
+    rootJSON: JSONValue,
+    visitedRefs: inout Set<String>
   ) throws {
+    let lookupJSON = mergedLocalDefsRoot(for: definition, baseRoot: rootJSON)
+    if let ref = definition["$ref"]?.stringValue,
+      ref.hasPrefix("#/$defs/"),
+      visitedRefs.insert(ref).inserted,
+      let resolved = CatalogJSONPointer.resolve(ref, in: lookupJSON)
+    {
+      try validateComponentPropertyIdentifiers(
+        resolved,
+        componentName: componentName,
+        rootJSON: lookupJSON,
+        visitedRefs: &visitedRefs
+      )
+    }
     if let props = definition["properties"]?.objectValue {
-      for propName in props.keys where !UnicodeIdentifierValidator.isValidIdentifier(propName) {
+      for propName in props.keys
+      where !v10ComponentEnvelopeKeys.contains(propName)
+        && !UnicodeIdentifierValidator.isValidIdentifier(propName)
+      {
         throw A2UICatalogError(
           "Invalid UAX #31 property identifier '\(propName)' in component '\(componentName)'"
         )
@@ -450,26 +500,103 @@ package enum CatalogJSONParser {
     }
     if let branches = definition["allOf"]?.arrayValue {
       for branch in branches {
-        try validateComponentPropertyIdentifiers(branch, componentName: componentName)
+        try validateComponentPropertyIdentifiers(
+          branch,
+          componentName: componentName,
+          rootJSON: lookupJSON,
+          visitedRefs: &visitedRefs
+        )
       }
     }
   }
 
   private static func validateV10FunctionIdentifiers(
     name: String,
-    definition: JSONValue
+    definition: JSONValue,
+    rootJSON: JSONValue
   ) throws {
     guard !name.hasPrefix("@"), UnicodeIdentifierValidator.isValidIdentifier(name) else {
       throw A2UICatalogError("Invalid UAX #31 function identifier: '\(name)'")
     }
-    let paramDict =
-      definition["parameters"]?.objectValue
-      ?? definition["properties"]?["args"]?["properties"]?.objectValue
-    guard let paramDict else { return }
-    for argName in paramDict.keys where !UnicodeIdentifierValidator.isValidIdentifier(argName) {
-      throw A2UICatalogError(
-        "Invalid UAX #31 argument identifier '\(argName)' in function '\(name)'"
+    var visitedRefs: Set<String> = []
+    if let paramsSchema = definition["parameters"] {
+      guard let paramsObj = paramsSchema.objectValue else { return }
+      if isFullParameterSchema(paramsObj) {
+        try validateFunctionSchemaParameterIdentifiers(
+          paramsSchema,
+          functionName: name,
+          rootJSON: rootJSON,
+          visitedRefs: &visitedRefs
+        )
+      } else {
+        for argName in paramsObj.keys where !UnicodeIdentifierValidator.isValidIdentifier(argName) {
+          throw A2UICatalogError(
+            "Invalid UAX #31 argument identifier '\(argName)' in function '\(name)'"
+          )
+        }
+      }
+    } else if let argsSchema = definition["properties"]?["args"] {
+      try validateFunctionSchemaParameterIdentifiers(
+        argsSchema,
+        functionName: name,
+        rootJSON: rootJSON,
+        visitedRefs: &visitedRefs
       )
+    }
+  }
+
+  private static func isFullParameterSchema(
+    _ obj: OrderedDictionary<String, JSONValue>
+  ) -> Bool {
+    obj["properties"]?.objectValue != nil
+      || obj["type"]?.stringValue != nil
+      || obj["type"]?.arrayValue != nil
+      || obj["allOf"]?.arrayValue != nil
+      || obj["anyOf"]?.arrayValue != nil
+      || obj["oneOf"]?.arrayValue != nil
+      || obj["$ref"]?.stringValue != nil
+      || obj["$defs"]?.objectValue != nil
+      || obj["$schema"]?.stringValue != nil
+      || obj["required"]?.arrayValue != nil
+  }
+
+  private static func validateFunctionSchemaParameterIdentifiers(
+    _ schema: JSONValue,
+    functionName: String,
+    rootJSON: JSONValue,
+    visitedRefs: inout Set<String>
+  ) throws {
+    let lookupJSON = mergedLocalDefsRoot(for: schema, baseRoot: rootJSON)
+    if let ref = schema["$ref"]?.stringValue,
+      ref.hasPrefix("#/$defs/"),
+      visitedRefs.insert(ref).inserted,
+      let resolved = CatalogJSONPointer.resolve(ref, in: lookupJSON)
+    {
+      try validateFunctionSchemaParameterIdentifiers(
+        resolved,
+        functionName: functionName,
+        rootJSON: lookupJSON,
+        visitedRefs: &visitedRefs
+      )
+    }
+    if let props = schema["properties"]?.objectValue {
+      for argName in props.keys where !UnicodeIdentifierValidator.isValidIdentifier(argName) {
+        throw A2UICatalogError(
+          "Invalid UAX #31 argument identifier '\(argName)' in function '\(functionName)'"
+        )
+      }
+    }
+    for combinator in ["allOf", "anyOf", "oneOf"] {
+      if let branches = schema[combinator]?.arrayValue {
+        for branch in branches {
+          try validateFunctionSchemaParameterIdentifiers(
+            branch,
+            functionName: functionName,
+            rootJSON: lookupJSON,
+            visitedRefs: &visitedRefs
+          )
+        }
+      }
     }
   }
 
@@ -707,7 +834,14 @@ package enum CatalogJSONParser {
     case .object(let dict):
       return dict.map { ($0.key, $0.value) }
     case .array(let items):
-      return try items.map(parseFunctionListEntry)
+      var seen: Set<String> = []
+      return try items.map { item in
+        let (name, entry) = try parseFunctionListEntry(item)
+        guard seen.insert(name).inserted else {
+          throw A2UICatalogError("Duplicate function name '\(name)'")
+        }
+        return (name, entry)
+      }
     default:
       throw A2UICatalogError("Catalog 'functions' must be a JSON object or array")
     }
@@ -739,7 +873,17 @@ package enum CatalogJSONParser {
       }
       if let allowedNames, !allowedNames.contains(name) { continue }
       if let liveImpl = liveFunctions[name] {
-        included.append(CatalogBoundFunction(api: api, implementation: liveImpl))
+        var boundAPI = api
+        if boundAPI.declaredAllowedCallers == nil {
+          boundAPI.allowedCallers = liveImpl.api.allowedCallers
+        }
+        if boundAPI.declaredRequiresUserActivation == nil {
+          boundAPI.requiresUserActivation = liveImpl.api.requiresUserActivation
+        }
+        if isAtLeastV10 {
+          try boundAPI.validateCallerConstraints()
+        }
+        included.append(CatalogBoundFunction(api: boundAPI, implementation: liveImpl))
       } else {
         included.append(SchemaOnlyFunction(api: api))
       }
@@ -854,7 +998,7 @@ package enum CatalogJSONParser {
       topLevelTheme != nil ? false : (defsTheme != nil ? true : nil)
 
     if let explicitThemeSchema {
-      return (explicitThemeSchema, authoredThemeJSON ?? explicitThemeSchema.jsonValue, themeInDefs)
+      return (explicitThemeSchema, explicitThemeSchema.jsonValue, themeInDefs)
     }
     guard let authoredThemeJSON else {
       return (nil, nil, themeInDefs)

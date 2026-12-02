@@ -30,7 +30,7 @@ package enum CatalogJSONSerializer {
       preferredOrder: layout.componentOrder
     )
     let rawFunctionNames = catalog.functions.keys.filter { name in
-      name != "@index" || catalog.hasExplicitIndexFunction
+      name != "@index" || (!catalog.isAtLeastV10 && catalog.hasExplicitIndexFunction)
     }
     let functionNames = CatalogDocumentLayout.orderedNames(
       Array(rawFunctionNames),
@@ -134,15 +134,43 @@ package enum CatalogJSONSerializer {
   ) -> JSONValue {
     let baseJSON =
       (component as? AnyComponentAPI)?.authoredSchema ?? component.schema.jsonValue
+    if case .boolean = baseJSON,
+      component.allowedParents == nil,
+      component.allowedChildren == nil,
+      component.metadata == nil
+    {
+      return baseJSON
+    }
     var obj = baseJSON.objectValue ?? [:]
     if let allowedParents = component.allowedParents {
       obj["allowedParents"] = .array(allowedParents.map(JSONValue.string))
+    } else {
+      obj.removeValue(forKey: "allowedParents")
     }
     if let allowedChildren = component.allowedChildren {
       obj["allowedChildren"] = .array(allowedChildren.map(JSONValue.string))
+    } else {
+      obj.removeValue(forKey: "allowedChildren")
     }
     if let metadata = component.metadata {
-      obj["metadata"] = .object(OrderedDictionary(uniqueKeysWithValues: metadata))
+      if let authoredMeta = baseJSON["metadata"]?.objectValue,
+        MetadataValidator.areEqual(
+          Dictionary(uniqueKeysWithValues: Array(authoredMeta)),
+          metadata
+        )
+      {
+        obj["metadata"] = .object(authoredMeta)
+      } else {
+        obj["metadata"] = .object(
+          OrderedDictionary(
+            uniqueKeysWithValues: metadata.keys.sorted().compactMap { key in
+              metadata[key].map { (key, $0) }
+            }
+          )
+        )
+      }
+    } else {
+      obj.removeValue(forKey: "metadata")
     }
     return .object(obj)
   }
