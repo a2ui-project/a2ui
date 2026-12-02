@@ -310,3 +310,25 @@ def test_cold_import_order_has_no_cycle(snippet: str) -> None:
         check=False,
     )
     assert proc.returncode == 0, f"Cold import failed: {proc.stderr}"
+
+
+@pytest.mark.parametrize("version", ["0.9", "1.0"])
+def test_icon_name_classifies_as_bindable_data_value_with_enum_values(
+    version: str,
+) -> None:
+    inspector = CatalogSchemaInspector(BasicCatalog(version))
+    icon_name = inspector.property_info("Icon", "name")
+    assert icon_name.kind == "data_value"
+    assert icon_name.enum_values is not None
+    assert "accountCircle" in icon_name.enum_values
+
+
+def test_v0_8_catalog_rejected_by_catalog_schema_inspector() -> None:
+    with pytest.raises(A2uiCatalogError, match="v0.8"):
+        CatalogSchemaInspector(BasicCatalog("0.8"))
+
+
+def test_resolve_default_catalog_id_emits_experimental_warning() -> None:
+    cat = BasicCatalog("1.0")
+    with pytest.warns(UserWarning, match="EXPERIMENTAL"):
+        assert resolve_default_catalog_id([cat]) == cat.catalog_id
