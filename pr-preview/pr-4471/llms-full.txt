@@ -11259,16 +11259,16 @@ Extend the A2UI [Agent SDK](/concepts/sdks/#agent-sdk) through public, framework
 
 ## Extension points at a glance
 
-| Goal | Public interface | Scope |
-| :--- | :--- | :--- |
-| Add a new LLM syntax or wire notation | `InferenceFormatFactory`, `InferenceFormat`, `PromptGenerator`, `Parser`, `ResponseStream` | TypeScript, Python, Dart |
-| Rewrite catalogs and outbound messages together | `A2uiTransformer` (wired via `A2uiRequestProcessor(transformers=...)` and `A2uiGenerator`) | Python (TypeScript and Dart planned) |
-| Prune or rewrite a single catalog statically | `CatalogTransformer` on `CatalogConfig` | TypeScript, Python, Dart |
-| Load catalogs from a database, service, or registry | `CatalogProvider` | TypeScript, Python, Dart |
-| Define server-side composite components | `@macro`, `MacroExpander` | Python |
-| Validate and commit messages from a custom loop | `RendererState`, `seed_surface_catalogs`, `commit_or_validate_messages` | Python (`RendererState` + `validatePayload` in TS and Dart) |
-| Inspect component properties dynamically | `CatalogSchemaInspector` (`@experimental`, transitioning to `CatalogModel`) | Python |
-| Handle renderer-to-agent RPC and client actions | `RendererToAgentMessageProcessor`, `RendererFunctionCalls` | TypeScript, Python, Dart |
+| Goal                                                | Public interface                                                                           | Scope                                                       |
+| :-------------------------------------------------- | :----------------------------------------------------------------------------------------- | :---------------------------------------------------------- |
+| Add a new LLM syntax or wire notation               | `InferenceFormatFactory`, `InferenceFormat`, `PromptGenerator`, `Parser`, `ResponseStream` | TypeScript, Python, Dart                                    |
+| Rewrite catalogs and outbound messages together     | `A2uiTransformer` (wired via `A2uiRequestProcessor(transformers=...)` and `A2uiGenerator`) | Python (TypeScript and Dart planned)                        |
+| Prune or rewrite a single catalog statically        | `CatalogTransformer` on `CatalogConfig`                                                    | TypeScript, Python, Dart                                    |
+| Load catalogs from a database, service, or registry | `CatalogProvider`                                                                          | TypeScript, Python, Dart                                    |
+| Define server-side composite components             | `@macro`, `MacroExpander`                                                                  | Python                                                      |
+| Validate and commit messages from a custom loop     | `RendererState`, `seed_surface_catalogs`, `commit_or_validate_messages`                    | Python (`RendererState` + `validatePayload` in TS and Dart) |
+| Inspect component properties dynamically            | `CatalogSchemaInspector` (`@experimental`, transitioning to `CatalogModel`)                | Python                                                      |
+| Handle renderer-to-agent RPC and client actions     | `RendererToAgentMessageProcessor`, `RendererFunctionCalls`                                 | TypeScript, Python, Dart                                    |
 
 ## Import from the single SDK entry point
 
@@ -11457,7 +11457,9 @@ class CustomFormatFactory implements InferenceFormatFactory {
 ```
 
 > **Note**
-  `PromptGenerator.generate()` is final in Python and shared with `SkillGenerator`. Override `generate_base_rules()`, `generate_catalog_instructions()`, and `generate_examples()` so prompt snippets and generated skills stay identical.
+  `PromptGenerator.generate()` is final in Python and shared with `SkillGenerator`. Override
+  `generate_base_rules()`, `generate_catalog_instructions()`, and `generate_examples()` so prompt
+  snippets and generated skills stay identical.
 
 ## Compose catalog and message transformers
 
@@ -12153,7 +12155,7 @@ After registering `mcpCatalog` and `configureMcpCatalog` in your Lit, React, or 
 
 ### Serve the sandbox files
 
-`McpApp` loads its outer sandbox relay from `/a2ui-sandbox/` on your app's origin. Configure your bundler or web server to serve `node_modules/@a2ui/catalog-mcp/sandbox` at `/a2ui-sandbox/`:
+`McpApp` loads its outer sandbox relay from `/a2ui-sandbox/` on your app's origin. Configure your bundler or web server to serve `node_modules/@a2ui/sandbox/sandbox` at `/a2ui-sandbox/`:
 
 #### Vite
 
@@ -12166,7 +12168,7 @@ import {viteStaticCopy} from 'vite-plugin-static-copy';
 export default defineConfig({
   plugins: [
     viteStaticCopy({
-      targets: [{src: 'node_modules/@a2ui/catalog-mcp/sandbox/*', dest: 'a2ui-sandbox'}],
+      targets: [{src: 'node_modules/@a2ui/sandbox/sandbox/*', dest: 'a2ui-sandbox'}],
     }),
   ],
 });
@@ -12179,14 +12181,21 @@ Add the sandbox directory to the `assets` array in `angular.json`:
 ```json
 {
   "glob": "**/*",
-  "input": "node_modules/@a2ui/catalog-mcp/sandbox",
+  "input": "node_modules/@a2ui/sandbox/sandbox",
   "output": "a2ui-sandbox"
 }
 ```
 
 #### Static server
 
-Copy `node_modules/@a2ui/catalog-mcp/sandbox` to `<web root>/a2ui-sandbox` on the same origin as your app.
+Copy `node_modules/@a2ui/sandbox/sandbox` to `<web root>/a2ui-sandbox` on the same origin as your app.
+
+> **Note**
+  `@a2ui/sandbox` is a dependency of `@a2ui/catalog-mcp`. Under strict `node_modules` layouts that
+  do not hoist transitive dependencies to the root `node_modules/@a2ui/sandbox` directory, either
+  add `@a2ui/sandbox` as a direct dependency at a version compatible with `@a2ui/catalog-mcp` (so a
+  single copy is installed) or resolve `@a2ui/sandbox/sandbox/sandbox.html` from
+  `@a2ui/catalog-mcp`'s module context with `createRequire`.
 
 ### Add McpApp to a surface
 
@@ -12504,7 +12513,7 @@ In the Kanban showcase above, every interaction maps to one of these channels:
 
 ### The McpApp frame stays blank (404 under /a2ui-sandbox/)
 
-Check that `node_modules/@a2ui/catalog-mcp/sandbox` is served at `/a2ui-sandbox/` on your app's origin (see [Serve the sandbox files](#serve-the-sandbox-files)), or pass `configureMcpCatalog({sandbox: {baseUrl}})` with the path where you host those files.
+Check that `node_modules/@a2ui/sandbox/sandbox` is served at `/a2ui-sandbox/` on your app's origin (see [Serve the sandbox files](#serve-the-sandbox-files)), or pass `configureMcpCatalog({sandbox: {baseUrl}})` with the path where you host those files.
 
 ### Tool or function calls from an embedded McpApp are rejected
 

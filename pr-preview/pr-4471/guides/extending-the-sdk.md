@@ -8,16 +8,16 @@ Extend the A2UI [Agent SDK](/concepts/sdks/#agent-sdk) through public, framework
 
 ## Extension points at a glance
 
-| Goal | Public interface | Scope |
-| :--- | :--- | :--- |
-| Add a new LLM syntax or wire notation | `InferenceFormatFactory`, `InferenceFormat`, `PromptGenerator`, `Parser`, `ResponseStream` | TypeScript, Python, Dart |
-| Rewrite catalogs and outbound messages together | `A2uiTransformer` (wired via `A2uiRequestProcessor(transformers=...)` and `A2uiGenerator`) | Python (TypeScript and Dart planned) |
-| Prune or rewrite a single catalog statically | `CatalogTransformer` on `CatalogConfig` | TypeScript, Python, Dart |
-| Load catalogs from a database, service, or registry | `CatalogProvider` | TypeScript, Python, Dart |
-| Define server-side composite components | `@macro`, `MacroExpander` | Python |
-| Validate and commit messages from a custom loop | `RendererState`, `seed_surface_catalogs`, `commit_or_validate_messages` | Python (`RendererState` + `validatePayload` in TS and Dart) |
-| Inspect component properties dynamically | `CatalogSchemaInspector` (`@experimental`, transitioning to `CatalogModel`) | Python |
-| Handle renderer-to-agent RPC and client actions | `RendererToAgentMessageProcessor`, `RendererFunctionCalls` | TypeScript, Python, Dart |
+| Goal                                                | Public interface                                                                           | Scope                                                       |
+| :-------------------------------------------------- | :----------------------------------------------------------------------------------------- | :---------------------------------------------------------- |
+| Add a new LLM syntax or wire notation               | `InferenceFormatFactory`, `InferenceFormat`, `PromptGenerator`, `Parser`, `ResponseStream` | TypeScript, Python, Dart                                    |
+| Rewrite catalogs and outbound messages together     | `A2uiTransformer` (wired via `A2uiRequestProcessor(transformers=...)` and `A2uiGenerator`) | Python (TypeScript and Dart planned)                        |
+| Prune or rewrite a single catalog statically        | `CatalogTransformer` on `CatalogConfig`                                                    | TypeScript, Python, Dart                                    |
+| Load catalogs from a database, service, or registry | `CatalogProvider`                                                                          | TypeScript, Python, Dart                                    |
+| Define server-side composite components             | `@macro`, `MacroExpander`                                                                  | Python                                                      |
+| Validate and commit messages from a custom loop     | `RendererState`, `seed_surface_catalogs`, `commit_or_validate_messages`                    | Python (`RendererState` + `validatePayload` in TS and Dart) |
+| Inspect component properties dynamically            | `CatalogSchemaInspector` (`@experimental`, transitioning to `CatalogModel`)                | Python                                                      |
+| Handle renderer-to-agent RPC and client actions     | `RendererToAgentMessageProcessor`, `RendererFunctionCalls`                                 | TypeScript, Python, Dart                                    |
 
 ## Import from the single SDK entry point
 
@@ -206,7 +206,9 @@ class CustomFormatFactory implements InferenceFormatFactory {
 ```
 
 > **Note**
-  `PromptGenerator.generate()` is final in Python and shared with `SkillGenerator`. Override `generate_base_rules()`, `generate_catalog_instructions()`, and `generate_examples()` so prompt snippets and generated skills stay identical.
+  `PromptGenerator.generate()` is final in Python and shared with `SkillGenerator`. Override
+  `generate_base_rules()`, `generate_catalog_instructions()`, and `generate_examples()` so prompt
+  snippets and generated skills stay identical.
 
 ## Compose catalog and message transformers
 
