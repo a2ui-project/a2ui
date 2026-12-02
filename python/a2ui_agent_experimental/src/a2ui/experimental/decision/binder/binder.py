@@ -22,8 +22,6 @@ import math
 from typing import Any, Protocol
 from weakref import WeakKeyDictionary
 
-from pydantic_core import to_jsonable_python
-
 from a2ui.core import (
     A2uiCatalogError,
     A2uiValidationError,
@@ -52,11 +50,19 @@ from a2ui.utils import (
     validate_payload,
 )
 
-from .._internal import _compose_secret_filter, _validate_unit_interval
+from .._internal import (
+    _compose_secret_filter,
+    _to_jsonable,
+    _validate_unit_interval,
+)
 from .._warnings import experimental
 from ..catalog_graph import _build_catalog_decision_graph
 from ..models import _coerce_decision_payload
-from ..payload_inspector import _inspect_pointers, _redact_payload
+from ..payload_inspector import (
+    _inspect_pointers,
+    _redact_payload,
+    _redact_payload_with_status,
+)
 from ..runtime import _invoke_decision_model
 
 from ._prompt import BindingState, StateFormatter, _format_binding_state
@@ -157,35 +163,6 @@ class _Prompt:
         )
 
 
-def _sort_sets(obj: Any) -> Any:
-    """Recursively converts `set`/`frozenset` values into deterministically sorted lists."""
-    if isinstance(obj, (set, frozenset)):
-        return sorted(
-            (_sort_sets(item) for item in obj),
-            key=lambda x: (type(x).__name__, str(x)),
-        )
-    if isinstance(obj, Mapping):
-        return {k: _sort_sets(v) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [_sort_sets(item) for item in obj]
-    if isinstance(obj, tuple):
-        return tuple(_sort_sets(item) for item in obj)
-    return obj
-
-
-def _jsonable_fallback(obj: Any) -> Any:
-    """Passes through non-JSONable objects so downstream validators report them cleanly."""
-    return obj
-
-
-def _to_jsonable(value: Any) -> Any:
-    """Normalizes JSON-compatible Python types (`Decimal`, `date`, `datetime`, `set`)."""
-    try:
-        return to_jsonable_python(_sort_sets(value), fallback=_jsonable_fallback)
-    except Exception:
-        return value
-
-
 def _normalize_tool_output(
     tool_output: Any, array_wrapper_key: str
 ) -> dict[str, Any] | None:
@@ -278,6 +255,18 @@ class BinderConfig:
 
     Mirrors `CascadeConfig` so callers can configure a binder without passing
     individual tuning keyword arguments.
+
+    Attributes:
+        min_confidence: Minimum probability required to bind a target or slot.
+        max_pairs: Maximum pointer/slot pairs per decision batch.
+        boolean_threshold: Threshold for binding boolean slots to `True`.
+        array_wrapper_key: Wrapper key when the tool output is a root sequence.
+        state_formatter: Optional custom state text formatter.
+        pointer_inspector: Optional custom pointer inspector.
+        is_secret: Optional secret predicate composed additively with
+            `a2ui.experimental.decision.payload.is_secret_pointer`; pass
+            `a2ui.experimental.decision.payload.DefaultSecretFilter(allowlist=...)`
+            to selectively allow default secret keys.
     """
 
     min_confidence: float = DEFAULT_MIN_CONFIDENCE
@@ -374,7 +363,8 @@ class ToolPointerBinder:
             is_secret: Optional predicate reporting whether a pointer names a
                 secret, used for both the pointers offered to the model and
                 the data model sent to the renderer. Composed additively (OR)
-                with `is_secret_pointer`; pass `DefaultSecretFilter(allowlist=...)`
+                with `a2ui.experimental.decision.payload.is_secret_pointer`;
+                pass `a2ui.experimental.decision.payload.DefaultSecretFilter(allowlist=...)`
                 to selectively allow default secret keys.
 
         Raises:
@@ -662,7 +652,14 @@ class ToolPointerBinder:
         data_model = _normalize_tool_output(payload, self._array_wrapper_key)
         if data_model is None:
             return "empty or non-structured payload"
-        redacted = self._redact(data_model, exclude, mutable_paths)
+        redacted, truncated = _redact_payload_with_status(
+            data_model,
+            exclude=exclude,
+            mutable_paths=mutable_paths,
+            is_secret=self._is_secret,
+        )
+        if truncated:
+            return "payload shared-reference redaction budget exhausted"
         if self._pointer_inspector is not None:
             pointers = tuple(
                 self._pointer_inspector(
@@ -1305,37 +1302,46 @@ class ToolPointerBinder:
 
         transformed: list[AgentToRendererMessage] = list(raw_messages)
         if self._macro_expander is not None:
-            tracked_sidecars = (
-                self._sidecar_surfaces_by_state.setdefault(renderer_state, {})
-                if renderer_state is not None
-                else {}
-            )
             surface_catalogs: dict[str, str | None] = (
                 renderer_state.surface_catalogs if renderer_state is not None else {}
             )
-            surface_catalogs.update(tracked_sidecars)
+            if renderer_state is not None:
+                tracked_sidecars = self._sidecar_surfaces_by_state.get(renderer_state)
+                if tracked_sidecars:
+                    for sid, cid in list(tracked_sidecars.items()):
+                        if sid not in surface_catalogs or cid != self._macro_catalog_id:
+                            tracked_sidecars.pop(sid, None)
+                    surface_catalogs.update(tracked_sidecars)
             transformed = list(
                 self._macro_expander.transform_to_transport(
                     transformed, surface_catalogs=surface_catalogs
                 )
             )
-            if renderer_state is not None:
+        if renderer_state is not None:
+            renderer_state.commit(transformed)
+            if self._macro_expander is not None:
+                tracked_sidecars = self._sidecar_surfaces_by_state.setdefault(
+                    renderer_state, {}
+                )
+                live_surfaces = renderer_state.surface_catalogs
+                for sid in list(tracked_sidecars):
+                    if sid not in live_surfaces:
+                        tracked_sidecars.pop(sid, None)
                 for msg_dict in to_message_dicts(raw_messages):
                     create_op = msg_dict.get("createSurface")
                     if isinstance(create_op, Mapping) and isinstance(
                         create_op.get("surfaceId"), str
                     ):
                         cid = create_op.get("catalogId")
-                        tracked_sidecars[create_op["surfaceId"]] = (
-                            cid if isinstance(cid, str) else None
-                        )
+                        if isinstance(cid, str) and cid == self._macro_catalog_id:
+                            tracked_sidecars[create_op["surfaceId"]] = cid
+                        else:
+                            tracked_sidecars.pop(create_op["surfaceId"], None)
                     delete_op = msg_dict.get("deleteSurface")
                     if isinstance(delete_op, Mapping) and isinstance(
                         delete_op.get("surfaceId"), str
                     ):
                         tracked_sidecars.pop(delete_op["surfaceId"], None)
-        if renderer_state is not None:
-            renderer_state.commit(transformed)
         else:
             validate_payload(self._transport_catalogs, transformed)
         return BindResult(

@@ -21,7 +21,6 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 import json
 import math
-from types import MappingProxyType
 from typing import Any, Literal, TypeAlias
 
 from a2ui.core import A2uiError, A2uiValidationError
@@ -698,7 +697,7 @@ class ActionSpec:
             cleaned_context[ctx_key] = _validate_rfc6901_pointer(
                 ctx_ptr, label=f"Action {self.id!r}: context pointer for {ctx_key!r}"
             )
-        object.__setattr__(self, "context", MappingProxyType(cleaned_context))
+        object.__setattr__(self, "context", dict(cleaned_context))
 
 
 @dataclass(frozen=True)

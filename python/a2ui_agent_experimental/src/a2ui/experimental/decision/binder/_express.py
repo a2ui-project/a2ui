@@ -31,7 +31,7 @@ from .._express import (
 )
 from .._internal import _require_v1_0_catalogs
 from .._warnings import experimental
-from ._targets import validate_macro_registration
+from ._targets import macro_component_name
 
 # The surface ID used to check a template when it is registered.
 _PROBE_SURFACE_ID = "express_surface_template_probe"
@@ -77,8 +77,8 @@ class ExpressSurfaceTemplate:
         base_component_names = {name for cat in catalogs for name in cat.components}
         unshadowed_macros = [
             fn
-            for fn in macros
-            if validate_macro_registration(fn) not in base_component_names
+            for fn in macros or ()
+            if macro_component_name(fn) not in base_component_names
         ]
         if unshadowed_macros:
             inference_catalogs: list[CatalogApi] = MacroExpander(

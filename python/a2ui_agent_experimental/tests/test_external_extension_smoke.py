@@ -148,7 +148,7 @@ class _ToyExternalToolBinder:
             },
         ])
         surface_catalogs = (
-            renderer_state.surface_catalogs if renderer_state is not None else None
+            renderer_state.surface_catalogs if renderer_state is not None else {}
         )
         transformed = list(
             self._expander.transform_to_transport(

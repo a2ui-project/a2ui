@@ -19,13 +19,16 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from a2ui.core import A2uiError
+from a2ui.core.schema import AgentToRendererMessage
 
 from .. import ExpressSurfaceSpec
 from .._internal import _WireEnum, _validate_unit_interval
-from a2ui.core.schema import AgentToRendererMessage
+
+if TYPE_CHECKING:
+    from ..binder import SurfaceTemplate
 
 _FLAT_POINTER_RE = re.compile(r"^/[^/]+$")
 
@@ -76,16 +79,20 @@ class TypedFieldSpec:
 
 @dataclass(frozen=True)
 class ProseTemplateSpec:
-    """Pairs an `ExpressSurfaceSpec` with its flat typed extraction schema."""
+    """Pairs a surface template (`SurfaceTemplate` or `ExpressSurfaceSpec`) with its flat typed extraction schema."""
 
     id: str
     description: str
-    surface: ExpressSurfaceSpec
+    surface: ExpressSurfaceSpec | SurfaceTemplate
     fields: tuple[TypedFieldSpec, ...]
 
     def __post_init__(self) -> None:
-        if not self.id.strip():
+        if not isinstance(self.id, str) or not self.id.strip():
             raise ValueError("ProseTemplateSpec.id must be non-empty.")
+        if self.id.strip() == "none":
+            raise ValueError(
+                "ProseTemplateSpec.id cannot be 'none' (reserved for abstention)."
+            )
         if not self.fields:
             raise ValueError(
                 f"ProseTemplateSpec '{self.id}' must declare at least one"

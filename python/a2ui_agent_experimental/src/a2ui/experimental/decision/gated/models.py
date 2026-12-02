@@ -91,6 +91,14 @@ class GatedTemplateSpec:
     default_data: Mapping[str, Any] = field(default_factory=dict)
     send_data_model: bool = False
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.id, str) or not self.id.strip():
+            raise ValueError("GatedTemplateSpec.id must be a non-empty string.")
+        if self.id.strip() == "none":
+            raise ValueError(
+                "GatedTemplateSpec.id cannot be 'none' (reserved for abstention)."
+            )
+
     @classmethod
     def from_messages(
         cls,

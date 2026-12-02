@@ -104,6 +104,19 @@ _SUPPORTED_MACRO_PROPERTY_KINDS: frozenset[str] = frozenset(
 )
 
 
+def macro_component_name(fn: Callable[..., Any]) -> str:
+    """Extracts a v1.0 `@macro` function's registered component name without flat-slot checks."""
+    try:
+        macro_catalog = MacroExpander([fn], protocol_version="1.0").to_catalog()
+    except (ValueError, A2uiValidationError) as exc:
+        raise A2uiCatalogError(
+            f"Macro target {fn!r} must be decorated with @macro: {exc}"
+        ) from exc
+    if not macro_catalog.components:
+        raise A2uiCatalogError(f"Macro target {fn!r} must be decorated with @macro.")
+    return next(iter(macro_catalog.components))
+
+
 def validate_macro_registration(fn: Callable[..., Any]) -> str:
     """Validates `@macro` parameter schemas at registration time.
 
@@ -116,7 +129,7 @@ def validate_macro_registration(fn: Callable[..., Any]) -> str:
             `ChildList`, `CheckRule`, or nested model parameters.
     """
     try:
-        macro_catalog = MacroExpander([fn]).to_catalog()
+        macro_catalog = MacroExpander([fn], protocol_version="1.0").to_catalog()
     except (ValueError, A2uiValidationError) as exc:
         raise A2uiCatalogError(
             f"Macro target {fn!r} must be decorated with @macro: {exc}"

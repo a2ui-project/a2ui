@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from enum import Enum
 import json
 import math
@@ -30,8 +30,9 @@ from a2ui.core import (
     to_protocol_version,
 )
 from a2ui.core.schema import ProtocolVersion
+from pydantic_core import to_jsonable_python
 
-_RFC6901_POINTER_RE = re.compile(r"^(/([^~/]|~[01])*)*$")
+_RFC6901_POINTER_RE = re.compile(r"^(/([^~/\r\n]|~[01])*)*\Z")
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 
@@ -74,21 +75,102 @@ def _compose_secret_filter(
 
     `DefaultSecretFilter` instances are returned as-is so explicit allowlists
     remain effective; any other custom callable is OR-ed with `is_secret_pointer`
-    so callers adding one extra secret key never silently expose default secrets.
+    and also evaluated against ancestor path probes so redacting a parent key
+    covers nested mappings under it.
     """
     if is_secret is None:
         return None
-    from .payload_inspector import DefaultSecretFilter, is_secret_pointer
+    from .payload_inspector import (
+        DefaultSecretFilter,
+        PointerSummary,
+        is_secret_pointer,
+        split_pointer,
+    )
 
     if isinstance(is_secret, DefaultSecretFilter):
         return is_secret
-    return lambda ptr: is_secret_pointer(ptr) or bool(is_secret(ptr))
+
+    def _composed(ptr: PointerSummary) -> bool:
+        if is_secret_pointer(ptr) or bool(is_secret(ptr)):
+            return True
+        parent, _ = split_pointer(ptr.path)
+        while parent:
+            grandparent, seg_key = split_pointer(parent)
+            if is_secret(PointerSummary(path=parent, value_type="object", key=seg_key)):
+                return True
+            parent = grandparent
+        return False
+
+    return _composed
+
+
+def _escape_control_chars(text: str) -> str:
+    """Escapes ASCII/C1 control characters and Unicode line separators."""
+    return _CONTROL_CHAR_RE.sub(lambda m: f"\\u{ord(m.group(0)):04x}", text)
 
 
 def _quote_prompt_value(value: Any) -> str:
     """Quotes `value` as a single-line JSON string, escaping control and Unicode line separators."""
     raw = json.dumps(str(value), ensure_ascii=False)
-    return _CONTROL_CHAR_RE.sub(lambda m: f"\\u{ord(m.group(0)):04x}", raw)
+    return _escape_control_chars(raw)
+
+
+def merge_over_defaults(
+    defaults: Mapping[str, Any], data: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Returns `data` merged over `defaults`, recursing into nested mappings."""
+    merged: dict[str, Any] = dict(defaults)
+    for key, value in data.items():
+        default = merged.get(key)
+        if isinstance(default, Mapping) and isinstance(value, Mapping):
+            merged[key] = merge_over_defaults(default, value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _to_jsonable(
+    value: Any,
+    *,
+    _seen: frozenset[int] = frozenset(),
+    _memo: dict[int, Any] | None = None,
+) -> Any:
+    """Recursively normalizes JSON-compatible Python types per leaf without all-or-nothing fallback."""
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if _memo is None:
+        _memo = {}
+    obj_id = id(value)
+    if obj_id in _memo:
+        return _memo[obj_id]
+    if isinstance(value, Mapping):
+        if obj_id in _seen:
+            return value
+        next_seen = _seen | {obj_id}
+        out_map = {
+            k: _to_jsonable(v, _seen=next_seen, _memo=_memo) for k, v in value.items()
+        }
+        _memo[obj_id] = out_map
+        return out_map
+    if isinstance(value, (set, frozenset)):
+        if obj_id in _seen:
+            return []
+        next_seen = _seen | {obj_id}
+        items = [_to_jsonable(item, _seen=next_seen, _memo=_memo) for item in value]
+        out_set = sorted(items, key=lambda x: (type(x).__qualname__, repr(x)))
+        _memo[obj_id] = out_set
+        return out_set
+    if isinstance(value, (list, tuple)):
+        if obj_id in _seen:
+            return value
+        next_seen = _seen | {obj_id}
+        out_list = [_to_jsonable(item, _seen=next_seen, _memo=_memo) for item in value]
+        _memo[obj_id] = out_list
+        return out_list
+    try:
+        return to_jsonable_python(value)
+    except Exception:
+        return value
 
 
 def _validate_rfc6901_pointer(ptr: Any, *, label: str) -> str:

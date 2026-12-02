@@ -36,6 +36,7 @@ from .. import (
     DecisionModel,
     DecisionModelError,
     DecisionQuestion,
+    ExpressSurfaceSpec,
     PointerSummary,
     QuestionKind,
 )
@@ -46,6 +47,7 @@ from .._internal import (
 )
 from .._warnings import experimental
 from ..binder._express import ExpressSurfaceTemplate
+from ..binder._targets import SurfaceTemplate
 from ..payload_inspector import _redact_payload
 from ..runtime import _invoke_decision_model
 from .extractors import FieldExtractor
@@ -66,11 +68,14 @@ _PROBE_SURFACE_ID = "prose_surface_template_probe"
 
 
 _NUMBER_TOKEN_RE = re.compile(
-    r"(?<![\w.,-])(?:-(?=\d|\.\d))?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?!\w|\.\d|,\d)"
+    r"(?<![\w.,-])(?:-(?=\d|\.\d))?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?!\w|\.\d|,\d|-\d|:\d)"
 )
 _NEGATION_WORDS = frozenset({
     "not",
     "never",
+    "neither",
+    "nor",
+    "nothing",
     "without",
     "cannot",
     "isn't",
@@ -89,8 +94,15 @@ _NEGATION_WORDS = frozenset({
     "wouldn't",
     "couldn't",
 })
-_CLAUSE_SPLIT_RE = re.compile(r"[,;:.!?]")
+_CLAUSE_SPLIT_RE = re.compile(r"[,;.!]")
 _WORD_TOKEN_RE = re.compile(r"[A-Za-z]+(?:['\u2019]t)?|\d+")
+_DURATION_JOINER_RE = re.compile(r"^(?:\s*,\s*|\s+and\s+|\s+)$", re.IGNORECASE)
+_DISTANCE_CUE_RE = re.compile(
+    r"\b(?:walk|walked|walking|drive|drove|driving|run|ran|running|distance|"
+    r"north|south|east|west|away|tall|high|wide|long|deep|elevation|altitude|"
+    r"meters?|metres?)\b",
+    re.IGNORECASE,
+)
 _ISO_DURATION_TOTAL_RE = re.compile(
     r"^P"
     r"(?:(\d+(?:\.\d+)?)W)?"
@@ -141,12 +153,13 @@ def _has_preceding_negation(
     prefix: str,
     *,
     matched_text: str = "",
+    window: int = 3,
 ) -> bool:
     """Returns whether the same-clause token window before a match negates it."""
     clause = _CLAUSE_SPLIT_RE.split(prefix)[-1]
     tokens = [
         tok.replace("\u2019", "'").lower() for tok in _WORD_TOKEN_RE.findall(clause)
-    ][-3:]
+    ][-window:]
     if not tokens:
         return False
     if any(tok in _NEGATION_WORDS for tok in tokens):
@@ -155,9 +168,10 @@ def _has_preceding_negation(
         if tokens[i] == "no" and tokens[i + 1] == "longer":
             return True
     if tokens[-1] == "no":
-        # Treat "Invoice No 4471" / "Order No #12" as a number label, not negation.
+        # Treat "Invoice No 4471" / "Order No A4471" / "Order No #12" as a
+        # number/code label rather than negation.
         stripped = matched_text.lstrip()
-        if stripped and (stripped[0].isdigit() or stripped[0] == "#"):
+        if stripped and (stripped[0] == "#" or any(ch.isdigit() for ch in stripped)):
             return False
         return True
     return False
@@ -168,11 +182,21 @@ _BOOL_TRUE_RE = re.compile(
     r"completed|verified)\b",
     re.IGNORECASE,
 )
+_BOOL_EXPLICIT_FALSE_RE = re.compile(
+    r"\b(?:false|disabled|inactive|denied|rejected|unavailable|unpaid|"
+    r"canceled|cancelled|unconfirmed|unverified|failed)\b",
+    re.IGNORECASE,
+)
 _BOOL_FALSE_RE = re.compile(
     r"\b(?:no|false|disabled|inactive|denied|rejected|unavailable|unpaid|"
-    r"canceled|cancelled|not|none|never|cannot|"
+    r"canceled|cancelled|unconfirmed|unverified|failed|not|none|never|cannot|"
+    r"neither|nor|nothing|"
     r"(?:isn|aren|wasn|weren|didn|doesn|don|can|won|hasn|haven|hadn|"
     r"shouldn|wouldn|couldn)['\u2019]t)\b",
+    re.IGNORECASE,
+)
+_BOOL_KV_OR_STANDALONE_NO_RE = re.compile(
+    r"(?:^|[:?]\s*)\b(?:no|none|never)\b(?:\s*[.!?]?\s*$)",
     re.IGNORECASE,
 )
 _ISO_DATE_RE = re.compile(r"(?<!\w)(\d{4}-\d{2}-\d{2})(?:(?=[Tt]\d{2}:\d{2})|(?!\w))")
@@ -208,13 +232,9 @@ _NAMED_DATE_RE = re.compile(
     r"|\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9}),?\s+(\d{4})\b"
 )
 _TIME_TOKEN_RE = re.compile(
-    r"(?:(?<!\w)|(?<=\d{4}-\d{2}-\d{2}[Tt]))"
+    r"(?:(?<![\w+-])|(?<=\d{4}-\d{2}-\d{2}[Tt]))"
     r"(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([AaPp][Mm]))?"
     r"(?:(?=[Zz](?!\w)|[+-]\d{2}:?\d{2})|(?!\w))"
-)
-_ISO_DURATION_RE = re.compile(
-    r"^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$",
-    re.IGNORECASE,
 )
 
 
@@ -303,8 +323,14 @@ def _parse_time_match(match: re.Match[str]) -> tuple[int, int, int | None] | Non
     return (h, m, s)
 
 
-def _time_matches_span(value: str, norm_span: str) -> bool:
-    """Returns whether time `value` matches a validated time token in `norm_span`."""
+def _time_matches_span(
+    value: str,
+    norm_span: str,
+    *,
+    norm_prose: str | None = None,
+    span_bounds: tuple[int, int] | None = None,
+) -> bool:
+    """Returns whether time `value` matches a validated time token overlapping `norm_span`."""
     val_norm = _normalize_text(value)
     val_match = _TIME_TOKEN_RE.fullmatch(val_norm)
     if val_match is None:
@@ -313,7 +339,16 @@ def _time_matches_span(value: str, norm_span: str) -> bool:
     if target is None:
         return False
     target_h, target_m, target_s = target
-    for match in _TIME_TOKEN_RE.finditer(norm_span):
+    if norm_prose is not None and span_bounds is not None:
+        start, end = span_bounds
+        candidates = [
+            match
+            for match in _TIME_TOKEN_RE.finditer(norm_prose)
+            if match.start() < end and match.end() > start
+        ]
+    else:
+        candidates = list(_TIME_TOKEN_RE.finditer(norm_span))
+    for match in candidates:
         parsed = _parse_time_match(match)
         if parsed is None:
             continue
@@ -334,7 +369,13 @@ def _time_matches_span(value: str, norm_span: str) -> bool:
     return False
 
 
-def _datetime_matches_span(value: str, norm_span: str) -> bool:
+def _datetime_matches_span(
+    value: str,
+    norm_span: str,
+    *,
+    norm_prose: str | None = None,
+    span_bounds: tuple[int, int] | None = None,
+) -> bool:
     """Returns whether ISO datetime `value` is grounded in `norm_span`."""
     val_norm = _normalize_text(value)
     try:
@@ -345,10 +386,23 @@ def _datetime_matches_span(value: str, norm_span: str) -> bool:
         return False
     if dt.date() not in _extract_dates_from_span(norm_span):
         return False
-    has_span_time = _TIME_TOKEN_RE.search(norm_span) is not None
-    if has_span_time or dt.hour != 0 or dt.minute != 0 or dt.second != 0:
+    if norm_prose is not None and span_bounds is not None:
+        start, end = span_bounds
+        clause_start = 0
+        for punct in _CLAUSE_SPLIT_RE.finditer(norm_prose, 0, start):
+            clause_start = punct.end()
+        next_punct = _CLAUSE_SPLIT_RE.search(norm_prose, end)
+        clause_end = next_punct.start() if next_punct is not None else len(norm_prose)
+        clause_text = norm_prose[clause_start:clause_end]
+        has_context_time = _TIME_TOKEN_RE.search(clause_text) is not None
+    else:
+        has_context_time = _TIME_TOKEN_RE.search(norm_span) is not None
+    if has_context_time or dt.hour != 0 or dt.minute != 0 or dt.second != 0:
         return _time_matches_span(
-            f"{dt.hour:02d}:{dt.minute:02d}:{dt.second:02d}", norm_span
+            f"{dt.hour:02d}:{dt.minute:02d}:{dt.second:02d}",
+            norm_span,
+            norm_prose=norm_prose,
+            span_bounds=span_bounds,
         )
     return True
 
@@ -356,9 +410,15 @@ def _datetime_matches_span(value: str, norm_span: str) -> bool:
 def _duration_matches_span(value: str, norm_span: str) -> bool:
     """Returns whether duration `value` is grounded in `norm_span`."""
     val_norm = _normalize_text(value)
-    if _token_boundary_search(norm_span, val_norm, ignore_case=True) is not None:
-        return True
     iso = _ISO_DURATION_TOTAL_RE.match(val_norm)
+    is_duration_shaped = (iso is not None and any(iso.groups())) or (
+        _SPAN_DURATION_TOKEN_RE.fullmatch(val_norm) is not None
+    )
+    if (
+        is_duration_shaped
+        and _token_boundary_search(norm_span, val_norm, ignore_case=True) is not None
+    ):
+        return True
     if iso is None or not any(iso.groups()):
         return False
     iso_seconds = (
@@ -368,14 +428,35 @@ def _duration_matches_span(value: str, norm_span: str) -> bool:
         + float(iso.group(4) or 0.0) * 60.0
         + float(iso.group(5) or 0.0)
     )
-    span_tokens = list(_SPAN_DURATION_TOKEN_RE.finditer(norm_span))
+    has_distance_cue = _DISTANCE_CUE_RE.search(norm_span) is not None
+    span_tokens = [
+        m
+        for m in _SPAN_DURATION_TOKEN_RE.finditer(norm_span)
+        if not (
+            has_distance_cue and m.group(3) is not None and m.group(3).lower() == "m"
+        )
+    ]
     if not span_tokens:
         return False
-    span_seconds = sum(
-        float(m.group(1)) * _UNIT_TO_SECONDS[(m.group(2) or m.group(3)).lower()]
-        for m in span_tokens
-    )
-    return math.isclose(iso_seconds, span_seconds, rel_tol=1e-6, abs_tol=1e-6)
+    # Group only contiguous compound duration phrases (e.g. "2 hours 30 minutes",
+    # "1h 30m", "2 days, 4 hours", "1 hour and 30 minutes"), never summing
+    # disjoint tokens across alternatives or separate items.
+    groups: list[list[re.Match[str]]] = [[span_tokens[0]]]
+    for match in span_tokens[1:]:
+        prev = groups[-1][-1]
+        gap = norm_span[prev.end() : match.start()]
+        if _DURATION_JOINER_RE.match(gap):
+            groups[-1].append(match)
+        else:
+            groups.append([match])
+    for group in groups:
+        phrase_seconds = sum(
+            float(m.group(1)) * _UNIT_TO_SECONDS[(m.group(2) or m.group(3)).lower()]
+            for m in group
+        )
+        if math.isclose(iso_seconds, phrase_seconds, rel_tol=1e-6, abs_tol=1e-6):
+            return True
+    return False
 
 
 def _text_grounded_without_negation(
@@ -387,15 +468,36 @@ def _text_grounded_without_negation(
     span_match = _token_boundary_search(norm_span, norm_val)
     if span_match is None:
         return False
-    if _has_preceding_negation(norm_span[: span_match.start()], matched_text=norm_val):
+    if _has_preceding_negation(
+        norm_span[: span_match.start()], matched_text=norm_val, window=1
+    ):
         return False
     prose_span_match = _token_boundary_search(norm_prose, norm_span)
     if prose_span_match is None:
         return False
     val_start_in_prose = prose_span_match.start() + span_match.start()
-    if _has_preceding_negation(norm_prose[:val_start_in_prose], matched_text=norm_val):
+    if _has_preceding_negation(
+        norm_prose[:val_start_in_prose], matched_text=norm_val, window=1
+    ):
         return False
     return True
+
+
+def _boolean_false_grounded(norm_span: str) -> bool:
+    """Returns whether `norm_span` explicitly supports `False` without double negation."""
+    for match in _BOOL_EXPLICIT_FALSE_RE.finditer(norm_span):
+        if not _has_preceding_negation(
+            norm_span[: match.start()], matched_text=match.group(0), window=3
+        ):
+            return True
+    if _BOOL_KV_OR_STANDALONE_NO_RE.search(norm_span) is not None:
+        return True
+    for true_match in _BOOL_TRUE_RE.finditer(norm_span):
+        if _has_preceding_negation(
+            norm_span[: true_match.start()], matched_text=true_match.group(0), window=3
+        ):
+            return True
+    return False
 
 
 def _is_grounded_in_prose(
@@ -413,6 +515,7 @@ def _is_grounded_in_prose(
     prose_span_match = _token_boundary_search(norm_prose, norm_span)
     if prose_span_match is None:
         return False
+    span_bounds = (prose_span_match.start(), prose_span_match.end())
     if field_type is FieldType.TEXT and isinstance(value, str):
         return _text_grounded_without_negation(
             norm_prose, norm_span, _normalize_text(value)
@@ -431,7 +534,9 @@ def _is_grounded_in_prose(
         and not isinstance(value, bool)
     ):
         tokens = [
-            float(tok.replace(",", "")) for tok in _NUMBER_TOKEN_RE.findall(norm_span)
+            float(match.group(0).replace(",", ""))
+            for match in _NUMBER_TOKEN_RE.finditer(norm_prose)
+            if match.start() >= span_bounds[0] and match.end() <= span_bounds[1]
         ]
         return any(
             math.isclose(tok, float(value), rel_tol=1e-6, abs_tol=1e-9)
@@ -453,16 +558,20 @@ def _is_grounded_in_prose(
             if _BOOL_FALSE_RE.search(norm_span[clause_start:clause_end]) is not None:
                 return False
             if _has_preceding_negation(
-                norm_span[: true_match.start()], matched_text=true_match.group(0)
+                norm_span[: true_match.start()],
+                matched_text=true_match.group(0),
+                window=3,
             ):
                 return False
             val_start_in_prose = prose_span_match.start() + true_match.start()
             if _has_preceding_negation(
-                norm_prose[:val_start_in_prose], matched_text=true_match.group(0)
+                norm_prose[:val_start_in_prose],
+                matched_text=true_match.group(0),
+                window=3,
             ):
                 return False
             return True
-        return _BOOL_FALSE_RE.search(norm_span) is not None
+        return _boolean_false_grounded(norm_span)
     if field_type is FieldType.DATE and isinstance(value, str):
         return _date_matches_span(value, norm_span)
     if field_type is FieldType.LIST_DATE and isinstance(value, list):
@@ -471,9 +580,13 @@ def _is_grounded_in_prose(
             for item in value
         )
     if field_type is FieldType.TIME and isinstance(value, str):
-        return _time_matches_span(value, norm_span)
+        return _time_matches_span(
+            value, norm_span, norm_prose=norm_prose, span_bounds=span_bounds
+        )
     if field_type is FieldType.DATETIME and isinstance(value, str):
-        return _datetime_matches_span(value, norm_span)
+        return _datetime_matches_span(
+            value, norm_span, norm_prose=norm_prose, span_bounds=span_bounds
+        )
     if field_type is FieldType.DURATION and isinstance(value, str):
         return _duration_matches_span(value, norm_span)
     return False
@@ -570,8 +683,9 @@ class ProseSurfaceUpgrader:
             extraction_thresholds: Optional per-field extraction guards.
             on_extractor_error: Either `"raise"` or `"abstain"`.
             is_secret: Optional custom secret predicate composed additively with
-                the built-in `DefaultSecretFilter`. To allowlist specific keys
-                normally treated as secret, pass a `DefaultSecretFilter(allowlist=...)`
+                the built-in `a2ui.experimental.decision.payload.DefaultSecretFilter`.
+                To allowlist specific keys normally treated as secret, pass an
+                `a2ui.experimental.decision.payload.DefaultSecretFilter(allowlist=...)`
                 directly instead of a bare predicate.
         """
         if not callable(decision_model):
@@ -604,14 +718,17 @@ class ProseSurfaceUpgrader:
         self._on_extractor_error: Literal["abstain", "raise"] = on_extractor_error
         self._is_secret = _compose_secret_filter(is_secret)
         self._templates: dict[str, ProseTemplateSpec] = {}
-        self._express_templates: dict[str, ExpressSurfaceTemplate] = {}
+        self._surface_templates: dict[str, SurfaceTemplate] = {}
         for tmpl in templates:
             if tmpl.id in self._templates:
                 raise A2uiCatalogError(f"Duplicate ProseTemplateSpec id '{tmpl.id}'.")
-            self._express_templates[tmpl.id] = ExpressSurfaceTemplate(
-                tmpl.surface,
-                catalogs=self._transport_catalogs,
-            )
+            if isinstance(tmpl.surface, ExpressSurfaceSpec):
+                self._surface_templates[tmpl.id] = ExpressSurfaceTemplate(
+                    tmpl.surface,
+                    catalogs=self._transport_catalogs,
+                )
+            else:
+                self._surface_templates[tmpl.id] = tmpl.surface
             self._templates[tmpl.id] = tmpl
 
     def template_ids(self) -> tuple[str, ...]:
@@ -761,6 +878,39 @@ class ProseSurfaceUpgrader:
                 "Field extractor must return an ExtractionResult with a fields"
                 f" mapping of ExtractedField values, got {type(extraction).__name__}."
             )
+        if error is None and extraction is not None:
+            for field_key, entry in extraction.fields.items():
+                if not isinstance(entry.found, bool):
+                    error = FieldExtractionError(
+                        f"ExtractedField '{field_key}': found must be bool, got"
+                        f" {type(entry.found).__name__}."
+                    )
+                    break
+                if entry.source_span is not None and not isinstance(
+                    entry.source_span, str
+                ):
+                    error = FieldExtractionError(
+                        f"ExtractedField '{field_key}': source_span must be str or"
+                        f" None, got {type(entry.source_span).__name__}."
+                    )
+                    break
+                for metric_name, metric_val in (
+                    ("confidence", entry.confidence),
+                    ("p_null", entry.p_null),
+                ):
+                    if (
+                        isinstance(metric_val, bool)
+                        or not isinstance(metric_val, (int, float))
+                        or not math.isfinite(metric_val)
+                        or not (0.0 <= metric_val <= 1.0)
+                    ):
+                        error = FieldExtractionError(
+                            f"ExtractedField '{field_key}': {metric_name} must be a"
+                            f" finite number in [0.0, 1.0], got {metric_val!r}."
+                        )
+                        break
+                if error is not None:
+                    break
 
         if error is not None:
             if self._on_extractor_error == "abstain":
@@ -921,7 +1071,7 @@ class ProseSurfaceUpgrader:
         renderer_state: RendererState | None,
     ) -> list[AgentToRendererMessage]:
         compiled = list(
-            self._express_templates[template.id].render(
+            self._surface_templates[template.id].render(
                 surface_id,
                 data_model,
             )

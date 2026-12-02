@@ -102,9 +102,19 @@ def test_coerce_decision_payload_rejects_memoryview_and_nan_constants() -> None:
 
 
 def test_action_spec_and_express_surface_spec_validation() -> None:
-    action = ActionSpec(id="submit", label="Submit", context={"id": "/order/id"})
-    assert isinstance(action.context, MappingProxyType)
+    import copy
+    from dataclasses import asdict
+    import pickle
+
+    src_ctx = {"id": "/order/id"}
+    action = ActionSpec(id="submit", label="Submit", context=src_ctx)
+    src_ctx["id"] = "/mutated"
     assert action.context["id"] == "/order/id"
+    assert copy.deepcopy(action) == action
+    assert asdict(action)["context"] == {"id": "/order/id"}
+    assert pickle.loads(pickle.dumps(action)) == action
+    with pytest.raises(A2uiValidationError, match="RFC 6901"):
+        ActionSpec(id="submit", label="Submit", context={"id": "/title\n"})
     with pytest.raises(A2uiValidationError, match="mapping"):
         ActionSpec(id="submit", label="Submit", context=["/a"])  # type: ignore[arg-type]
     with pytest.raises(A2uiValidationError, match="non-empty"):
@@ -1086,3 +1096,447 @@ async def test_r4_binder_accepts_macro_catalog_express_template_and_quotes_optio
         for q in batch.questions:
             for opt_text in q.option_texts:
                 assert "\n" not in opt_text
+
+
+@pytest.mark.asyncio
+async def test_r5_nested_custom_secret_and_access_key_redaction_and_shared_budget() -> (
+    None
+):
+    from datetime import date
+    from decimal import Decimal
+
+    basic = BasicCatalog("1.0")
+
+    async def _first_choice_model(batch: DecisionBatch) -> list[DecisionAnswer]:
+        return [
+            DecisionAnswer(q.id, DecisionDistribution({q.candidates()[0]: 0.95}))
+            for q in batch.questions
+        ]
+
+    binder = ToolPointerBinder(
+        _first_choice_model,
+        transport_catalogs=[basic],
+        component_targets=["Text"],
+        is_secret=lambda p: p.key == "owner_code",
+    )
+
+    class _Opaque:
+        pass
+
+    res = await binder.bind_tool_output(
+        intent="Show summary",
+        tool_name="fetch",
+        tool_output={
+            "title": "Hello",
+            "owner_code": {"nested": "TOP_SECRET_VALUE", "sub": 123},
+            "accessKey": "AKIA-SECRET-1",
+            "access_key": "AKIA-SECRET-2",
+            "aws_access_key_id": "AKID-SECRET",
+            "d": date(2026, 5, 1),
+            "price": Decimal("9.99"),
+            "tags": {"b", "a"},
+            "opaque": _Opaque(),
+        },
+    )
+    assert not res.abstained
+    data_msgs = [
+        m.update_data_model
+        for m in res.messages
+        if getattr(m, "update_data_model", None) is not None
+    ]
+    assert data_msgs
+    val = data_msgs[-1].value
+    assert isinstance(val, dict)
+    assert "owner_code" not in val
+    assert "accessKey" not in val
+    assert "access_key" not in val
+    assert "aws_access_key_id" not in val
+    assert val["d"] == "2026-05-01"
+    assert val["price"] == "9.99"
+    assert val["tags"] == ["a", "b"]
+
+    # Shared-budget exhaustion abstains cleanly instead of blanking trailing rows.
+    shared_meta = {"currency": "USD"}
+    heavy = {"items": [{"id": i, "meta": shared_meta} for i in range(5000)]}
+    heavy_res = await binder.bind_tool_output(
+        intent="Show items", tool_name="fetch", tool_output=heavy
+    )
+    assert heavy_res.abstained
+    assert "budget" in heavy_res.reason
+
+
+@pytest.mark.asyncio
+async def test_r5_gated_evaluator_validation_jsonable_escaping_and_budget() -> None:
+    from datetime import date
+    from decimal import Decimal
+
+    basic = BasicCatalog("1.0")
+    with pytest.raises(ValueError, match="none"):
+        GatedTemplateSpec(
+            id="none",
+            description="Reserved",
+            components=({"id": "root", "component": "Text", "text": "Hi"},),
+        )
+    with pytest.raises(ValueError, match="non-empty"):
+        GatedTemplateSpec(
+            id="  ",
+            description="Blank",
+            components=({"id": "root", "component": "Text", "text": "Hi"},),
+        )
+
+    seen_states: list[str] = []
+
+    async def _recording_model(batch: DecisionBatch) -> list[DecisionAnswer]:
+        seen_states.append(batch.state)
+        return [
+            DecisionAnswer(q.id, DecisionDistribution({q.candidates()[0]: 0.95}))
+            for q in batch.questions
+        ]
+
+    spec = GatedTemplateSpec(
+        id="card",
+        description="Simple card",
+        components=({"id": "root", "component": "Text", "text": {"path": "/title"}},),
+    )
+    evaluator = GatedTemplateEvaluator(
+        _recording_model,
+        transport_catalogs=[basic],
+        templates=[spec],
+        is_secret=lambda p: p.key == "owner_code",
+    )
+    res = await evaluator.select_and_evaluate(
+        intent="Show",
+        payload={
+            "title": "Hello",
+            "d": date(2026, 5, 1),
+            "price": Decimal("9.99"),
+            "owner_code": {"nested": "TOP_SECRET"},
+        },
+    )
+    assert not res.abstained
+    assert seen_states
+    assert 'Values: {"title": "Hello"' in seen_states[0]
+    assert '\\"title\\"' not in seen_states[0]
+    assert "TOP_SECRET" not in seen_states[0]
+    data_msgs = [
+        m.update_data_model
+        for m in res.messages
+        if getattr(m, "update_data_model", None) is not None
+    ]
+    assert data_msgs[-1].value["d"] == "2026-05-01"
+    assert data_msgs[-1].value["price"] == "9.99"
+
+    shared_meta = {"currency": "USD"}
+    heavy = {"items": [{"id": i, "meta": shared_meta} for i in range(5000)]}
+    heavy_res = await evaluator.select_and_evaluate(intent="Show", payload=heavy)
+    assert heavy_res.abstained
+    assert "budget" in heavy_res.reason
+
+
+@pytest.mark.asyncio
+async def test_r5_prose_grounding_edge_cases_and_format_agnostic_surface_template() -> (
+    None
+):
+    basic = BasicCatalog("1.0")
+    spec_ok = ExpressSurfaceSpec(
+        id="ok", description="ok", dsl="root = Text($/v)", required_paths=("/v",)
+    )
+    with pytest.raises(ValueError, match="none"):
+        ProseTemplateSpec(
+            id="none",
+            description="Reserved",
+            surface=spec_ok,
+            fields=(
+                TypedFieldSpec(
+                    path="/v", description="value", field_type=FieldType.TEXT
+                ),
+            ),
+        )
+
+    async def _run_single(prose: str, span: str, ftype: FieldType, val: Any) -> bool:
+        tmpl = ProseTemplateSpec(
+            id="t",
+            description="t",
+            surface=spec_ok,
+            fields=(
+                TypedFieldSpec(
+                    path="/v",
+                    description="value",
+                    field_type=ftype,
+                    required=True,
+                ),
+            ),
+        )
+        ext = DeterministicMockExtractor(
+            {"/v": ExtractedField(path="/v", value=val, found=True, source_span=span)}
+        )
+
+        async def _yes_model(batch: DecisionBatch) -> list[DecisionAnswer]:
+            return [
+                DecisionAnswer(
+                    q.id,
+                    DecisionDistribution(
+                        {"yes": 0.95, "no": 0.05}
+                        if q.kind is QuestionKind.BOOLEAN
+                        else {"t": 0.95, "none": 0.05}
+                    ),
+                )
+                for q in batch.questions
+            ]
+
+        up = ProseSurfaceUpgrader(
+            _yes_model, ext, transport_catalogs=[basic], templates=[tmpl]
+        )
+        res = await up.upgrade(prose)
+        return not res.abstained
+
+    # Timezone offsets must not ground as standalone times.
+    assert not await _run_single(
+        "Event 2026-05-01T14:30:00-05:00.",
+        "2026-05-01T14:30:00-05:00",
+        FieldType.DATETIME,
+        "2026-05-01T05:00:00Z",
+    )
+    assert not await _run_single(
+        "Event 2026-05-01T14:30:00+02:00.",
+        "2026-05-01T14:30:00+02:00",
+        FieldType.TIME,
+        "02:00",
+    )
+
+    # Duration: contiguous phrases only, no distance 500m, no arbitrary words.
+    assert await _run_single(
+        "2 days or 48 hours", "2 days or 48 hours", FieldType.DURATION, "P2D"
+    )
+    assert not await _run_single(
+        "2 days or 48 hours", "2 days or 48 hours", FieldType.DURATION, "P4D"
+    )
+    assert await _run_single(
+        "Flight 2 hours, layover 1 hour",
+        "Flight 2 hours, layover 1 hour",
+        FieldType.DURATION,
+        "PT2H",
+    )
+    assert not await _run_single(
+        "Flight 2 hours, layover 1 hour",
+        "Flight 2 hours, layover 1 hour",
+        FieldType.DURATION,
+        "PT3H",
+    )
+    assert not await _run_single(
+        "Walk 500m north.", "Walk 500m north.", FieldType.DURATION, "PT500M"
+    )
+    assert not await _run_single(
+        "Takes 2 hours.", "Takes 2 hours.", FieldType.DURATION, "Takes"
+    )
+
+    # Surrounding norm_prose boundaries for numbers, times, and midnight datetimes.
+    assert not await _run_single("Total is $100.50.", "100", FieldType.NUMBER, 100)
+    assert not await _run_single("Range 3-5 degrees.", "-5", FieldType.NUMBER, -5)
+    assert not await _run_single(
+        "Date 2026-05-01.", "2026-05-01", FieldType.NUMBER, 2026
+    )
+    assert not await _run_single("Meeting at 3:00 PM.", "3:00", FieldType.TIME, "3:00")
+    assert not await _run_single(
+        "Meeting on 2026-05-01 at 14:30.",
+        "2026-05-01",
+        FieldType.DATETIME,
+        "2026-05-01T00:00:00Z",
+    )
+
+    # Boolean key-value, Q&A, neither/nor, and False contradiction guards.
+    assert not await _run_single(
+        "Confirmed: false", "Confirmed: false", FieldType.BOOLEAN, True
+    )
+    assert not await _run_single("Active: no", "Active: no", FieldType.BOOLEAN, True)
+    assert not await _run_single(
+        "Verified? No.", "Verified? No.", FieldType.BOOLEAN, True
+    )
+    assert not await _run_single(
+        "Neither confirmed nor approved.",
+        "Neither confirmed nor approved.",
+        FieldType.BOOLEAN,
+        True,
+    )
+    assert not await _run_single(
+        "Booking confirmed, no issues.",
+        "Booking confirmed, no issues.",
+        FieldType.BOOLEAN,
+        False,
+    )
+    assert not await _run_single(
+        "Status: active, not cancelled.",
+        "Status: active, not cancelled.",
+        FieldType.BOOLEAN,
+        False,
+    )
+
+    # Text negation window and alphanumeric "No A4471" exemption.
+    assert await _run_single(
+        "Do not miss Paris!", "Do not miss Paris!", FieldType.TEXT, "Paris"
+    )
+    assert await _run_single(
+        "Order No A4471 is ready.",
+        "Order No A4471 is ready.",
+        FieldType.TEXT,
+        "A4471",
+    )
+
+    # Malformed custom extractor metadata honors on_extractor_error="abstain".
+    class _BadMetaExtractor:
+
+        async def extract(self, prose: str, fields: Any) -> ExtractionResult:
+            del prose, fields
+            return ExtractionResult(
+                fields={
+                    "/v": ExtractedField(
+                        path="/v",
+                        value="hi",
+                        found=True,
+                        confidence=None,  # type: ignore[arg-type]
+                        source_span=123,  # type: ignore[arg-type]
+                    )
+                }
+            )
+
+    tmpl_meta = ProseTemplateSpec(
+        id="t",
+        description="t",
+        surface=spec_ok,
+        fields=(
+            TypedFieldSpec(path="/v", description="value", field_type=FieldType.TEXT),
+        ),
+    )
+
+    async def _yes_model2(batch: DecisionBatch) -> list[DecisionAnswer]:
+        return [
+            DecisionAnswer(
+                q.id,
+                DecisionDistribution(
+                    {"yes": 0.95, "no": 0.05}
+                    if q.kind is QuestionKind.BOOLEAN
+                    else {"t": 0.95, "none": 0.05}
+                ),
+            )
+            for q in batch.questions
+        ]
+
+    up_bad = ProseSurfaceUpgrader(
+        _yes_model2,
+        _BadMetaExtractor(),
+        transport_catalogs=[basic],
+        templates=[tmpl_meta],
+        on_extractor_error="abstain",
+    )
+    bad_res = await up_bad.upgrade("hi")
+    assert bad_res.abstained
+
+    # Format-agnostic SurfaceTemplate works directly on ProseTemplateSpec.
+    class _DirectJsonTemplate:
+        id = "direct"
+        description = "Direct JSON template"
+        required_paths = ("/v",)
+
+        def render(self, surface_id: str, data_model: Mapping[str, Any]) -> list[Any]:
+            return list(
+                to_message_models([
+                    {
+                        "version": "1.0",
+                        "createSurface": {
+                            "surfaceId": surface_id,
+                            "catalogId": basic.catalog_id,
+                        },
+                    },
+                    {
+                        "version": "1.0",
+                        "updateComponents": {
+                            "surfaceId": surface_id,
+                            "components": [{
+                                "id": "root",
+                                "component": "Text",
+                                "text": {"path": "/v"},
+                            }],
+                        },
+                    },
+                    {
+                        "version": "1.0",
+                        "updateDataModel": {
+                            "surfaceId": surface_id,
+                            "path": "/",
+                            "value": dict(data_model),
+                        },
+                    },
+                ])
+            )
+
+    tmpl_direct = ProseTemplateSpec(
+        id="t",
+        description="t",
+        surface=_DirectJsonTemplate(),
+        fields=(
+            TypedFieldSpec(path="/v", description="value", field_type=FieldType.TEXT),
+        ),
+    )
+    up_direct = ProseSurfaceUpgrader(
+        _yes_model2,
+        DeterministicMockExtractor({
+            "/v": ExtractedField(
+                path="/v", value="Hello", found=True, source_span="Hello"
+            )
+        }),
+        transport_catalogs=[basic],
+        templates=[tmpl_direct],
+    )
+    direct_res = await up_direct.upgrade("Hello")
+    assert not direct_res.abstained
+
+
+@pytest.mark.asyncio
+async def test_r5_express_container_macro_and_rpc_no_hot_path_warning() -> None:
+    import warnings
+    from a2ui.builder.v1_0 import Card as BuilderCard, Child, Text as BuilderText
+    from a2ui.experimental.decision.rpc import (
+        NamedPredicateSpec,
+        SessionRateLimiter,
+        build_predicate_agent_functions,
+    )
+    from a2ui.transformers import macro
+
+    basic = BasicCatalog("1.0")
+
+    @macro
+    def WrapperCard(body: Child) -> BuilderCard:
+        return BuilderCard(child=body)
+
+    spec = ExpressSurfaceSpec(
+        id="wrapped",
+        description="Wrapped card",
+        dsl="root = WrapperCard(body=Text($/title))",
+    )
+    tmpl = ExpressSurfaceTemplate(spec, catalogs=[basic], macros=[WrapperCard])
+    assert tmpl.id == "wrapped"
+    tmpl_none = ExpressSurfaceTemplate(
+        ExpressSurfaceSpec(id="plain", description="Plain", dsl="root = Text($/title)"),
+        catalogs=[basic],
+        macros=None,  # type: ignore[arg-type]
+    )
+    assert tmpl_none.id == "plain"
+
+    # RPC predicate invocation should not emit invoke_decision_model UserWarning.
+    async def _yes_rpc_model(batch: DecisionBatch) -> list[DecisionAnswer]:
+        return [
+            DecisionAnswer(q.id, DecisionDistribution({"yes": 0.9, "no": 0.1}))
+            for q in batch.questions
+        ]
+
+    fns = build_predicate_agent_functions(
+        _yes_rpc_model,
+        [NamedPredicateSpec(name="is_urgent", question_prompt="Urgent?")],
+        session_id="sess_1",
+        rate_limiter=SessionRateLimiter(),
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = await fns[0].handler({"value": "server down"}, None)
+    assert result is True
+    assert not any("invoke_decision_model" in str(w.message) for w in caught)

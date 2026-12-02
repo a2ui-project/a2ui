@@ -42,17 +42,23 @@ from .. import (
     PointerSummary,
     QuestionKind,
 )
-from .._express import merge_over_defaults
 from .._internal import (
     _compose_secret_filter,
+    _escape_control_chars,
     _quote_prompt_value,
+    _to_jsonable,
     _validate_unit_interval,
+    merge_over_defaults,
 )
 from .._warnings import experimental
 from ..binder._slots import resolve_json_pointer
 from ..catalog_graph import _build_catalog_decision_graph
 from ..models import _coerce_decision_payload
-from ..payload_inspector import _inspect_pointers, _redact_payload
+from ..payload_inspector import (
+    _inspect_pointers,
+    _redact_payload,
+    _redact_payload_with_status,
+)
 from ..runtime import _invoke_decision_model
 from .models import (
     GatedTemplateResult,
@@ -87,11 +93,20 @@ def _normalize_payload(payload: Any) -> dict[str, Any] | None:
         except (TypeError, ValueError, A2uiValidationError):
             return None
     if isinstance(payload, Mapping):
-        return dict(payload)
+        normalized = _to_jsonable(dict(payload))
+        return dict(normalized) if isinstance(normalized, Mapping) else dict(payload)
     if isinstance(payload, Sequence) and not isinstance(
         payload, (str, bytes, bytearray, memoryview)
     ):
-        return {_ARRAY_PAYLOAD_KEY: list(payload)}
+        normalized_seq = _to_jsonable(list(payload))
+        return {
+            _ARRAY_PAYLOAD_KEY: (
+                list(normalized_seq)
+                if isinstance(normalized_seq, Sequence)
+                and not isinstance(normalized_seq, (str, bytes, bytearray))
+                else list(payload)
+            )
+        }
     return None
 
 
@@ -127,7 +142,7 @@ def _format_state_text(
     )
     if redacted:
         raw_values = json.dumps(redacted, ensure_ascii=False)
-        values_line = f"Values: {_quote_prompt_value(raw_values)[1:-1]}"
+        values_line = f"Values: {_escape_control_chars(raw_values)}"
         if len(values_line) > max_values_chars:
             if max_values_chars > len(_TRUNCATED_SUFFIX):
                 values_line = (
@@ -307,8 +322,9 @@ class GatedTemplateEvaluator:
             max_pairs: Maximum pointer-summary pairs included in prompts.
             max_values_chars: Maximum character budget for pointer summaries.
             is_secret: Optional custom secret predicate composed additively with
-                the built-in `DefaultSecretFilter`. To allowlist specific keys
-                normally treated as secret, pass a `DefaultSecretFilter(allowlist=...)`
+                the built-in `a2ui.experimental.decision.payload.DefaultSecretFilter`.
+                To allowlist specific keys normally treated as secret, pass an
+                `a2ui.experimental.decision.payload.DefaultSecretFilter(allowlist=...)`
                 directly instead of a bare predicate.
         """
         if not callable(decision_model):
@@ -599,12 +615,17 @@ class GatedTemplateEvaluator:
             )
 
         effective_surface_id = surface_id or f"gated_{uuid.uuid4().hex[:12]}"
-        redacted_data = _redact_payload(
+        redacted_data, truncated = _redact_payload_with_status(
             data_model,
             exclude=exclude,
             mutable_paths=mutable_paths,
             is_secret=self._is_secret,
         )
+        if truncated:
+            return GatedTemplateResult(
+                abstained=True,
+                reason="payload shared-reference redaction budget exhausted",
+            )
         eligible = [
             prep
             for prep in self._templates.values()
@@ -706,12 +727,21 @@ class GatedTemplateEvaluator:
                 reason="root component lost a required child after pruning",
             )
 
-        safe_data = _redact_payload(
+        safe_data, truncated = _redact_payload_with_status(
             data_model,
             exclude=exclude,
             mutable_paths=mutable_paths,
             is_secret=self._is_secret,
         )
+        if truncated:
+            return GatedTemplateResult(
+                template_id=prepared.spec.id,
+                pruned_component_ids=final_pruned,
+                decisions=tuple(records),
+                decision_calls=decision_calls,
+                abstained=True,
+                reason="payload shared-reference redaction budget exhausted",
+            )
         if prepared.spec.default_data:
             safe_data = merge_over_defaults(prepared.spec.default_data, safe_data)
         create_surface_op: dict[str, Any] = {"surfaceId": surface_id}

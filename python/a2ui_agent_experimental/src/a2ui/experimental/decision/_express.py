@@ -24,19 +24,7 @@ from a2ui.core.schema import AgentToRendererMessage
 from a2ui.inference_formats import to_message_dicts, to_message_models
 from a2ui.inference_formats.express import ExpressCompiler
 
-
-def merge_over_defaults(
-    defaults: Mapping[str, Any], data: Mapping[str, Any]
-) -> dict[str, Any]:
-    """Returns `data` merged over `defaults`, recursing into nested mappings."""
-    merged: dict[str, Any] = dict(defaults)
-    for key, value in data.items():
-        default = merged.get(key)
-        if isinstance(default, Mapping) and isinstance(value, Mapping):
-            merged[key] = merge_over_defaults(default, value)
-        else:
-            merged[key] = value
-    return merged
+from ._internal import merge_over_defaults
 
 
 def _operations(message: Mapping[str, Any]) -> list[dict[str, Any]]:

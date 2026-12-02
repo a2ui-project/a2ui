@@ -46,9 +46,9 @@ from .. import (
     DecisionModel,
     DecisionQuestion,
     QuestionKind,
-    invoke_decision_model,
 )
 from .._warnings import experimental
+from ..runtime import _invoke_decision_model
 
 logger = logging.getLogger(__name__)
 
@@ -282,7 +282,7 @@ def _build_single_predicate_function(
         limiter.acquire(session_id)
         batch = DecisionBatch(state=value, questions=(question,))
         try:
-            answers = await invoke_decision_model(
+            answers = await _invoke_decision_model(
                 decision_model, batch, timeout_seconds=spec.timeout_seconds
             )
         except Exception as exc:
