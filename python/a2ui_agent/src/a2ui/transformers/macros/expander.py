@@ -34,7 +34,6 @@ from a2ui.core import (
 )
 from a2ui.core.schema import AgentToRendererMessage, ProtocolVersion
 from a2ui.inference_formats._shared.schema_helper import CatalogSchemaHelper
-from a2ui.transformers.base import A2uiTransformer
 from a2ui.transformers.macros.macro import (
     MacroVersionFamily,
     _MacroMetadata,
@@ -156,7 +155,7 @@ def _apply_envelope_fields(
             root_comp[meta_key] = meta_copy
 
 
-class MacroExpander(A2uiTransformer):
+class MacroExpander:
     """Expands composite macro components into standard A2UI primitive component subtrees.
 
     Acts as a catalog and message transformer:
@@ -717,18 +716,6 @@ class MacroExpander(A2uiTransformer):
                         " and is not found in any registered base catalog:"
                         f" {self._registered_base_catalog_ids}."
                     )
-
-    def transform_messages(
-        self,
-        messages: Sequence[AgentToRendererMessage],
-        *,
-        surface_catalogs: Mapping[str, str | None] | None = None,
-    ) -> list[AgentToRendererMessage]:
-        """Expands outbound inference messages into transport messages.
-
-        Delegates to `transform_to_transport` to satisfy `A2uiTransformer`.
-        """
-        return self.transform_to_transport(messages, surface_catalogs=surface_catalogs)
 
     def transform_to_transport(
         self,

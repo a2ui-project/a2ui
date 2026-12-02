@@ -14,9 +14,6 @@
 
 from __future__ import annotations
 
-from a2ui.inference_format import InferenceFormat
-from a2ui.inference_format import InferenceFormatFactory
-
 from . import direct_json as direct_json
 from . import express as express
 from ._shared import to_message_dicts
@@ -51,8 +48,6 @@ __all__ = [
     "ExpressFormatFactory",
     "ExpressParser",
     "ExpressResponseStream",
-    "InferenceFormat",
-    "InferenceFormatFactory",
     "direct_json",
     "express",
     "to_message_dicts",
