@@ -8,7 +8,7 @@ A [triage bot](../core.blueprint.md#contributors) comment, which starts with `**
 
 The flagger uses the following rules to decide if a PR or issue should get **the label `status: needs-triage`**:
 
-0. Is the item **a draft PR**?
+0. Is the item **a draft PR** or **a team member's PR**?
 
    - If yes: **NO LABEL**. A draft PR is still in its author's hands, so it is not triage work until the author marks it ready for review.
    - If no: continue processing.
@@ -53,14 +53,10 @@ The flagger uses the following rules to decide if a PR or issue should get **the
 6. Is the item **a PR**?
 
    - If yes:
-     - **LABEL** when one of the following is true:
-       - It has no assignee.
-       - It was opened by a team member, has an assignee, and has been stale for more than 7 days. A stale PR from an out-of-team contributor is flagged by step 2.
+     - **LABEL** when it has no assignee.
      - **NO LABEL** otherwise.
 
 The opening post does not count as a comment.
-
-In step 6, staleness is calculated from the last human contribution (a comment, a PR review or review comment, or the item's creation) rather than `updated_at` to avoid bot edits resetting the timer. Pushing commits to a PR does not count as a contribution.
 
 If an item's comments, reviews or label history fail to load, the flagger leaves the item's labels as they are, and a later run judges it: the rules, applied to part of the history, could flag or unflag it wrongly.
 
