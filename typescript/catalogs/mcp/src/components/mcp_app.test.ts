@@ -21,12 +21,15 @@
  */
 
 import {ErrorCode} from '@modelcontextprotocol/sdk/types.js';
-import {PROXY_READY_NOTIFICATION, RESOURCE_READY_NOTIFICATION} from '../shared/sandbox/sandbox.js';
+
 import {
+  PROXY_READY_NOTIFICATION,
+  RESOURCE_READY_NOTIFICATION,
   configureSandbox,
   resetSandboxConfig,
   resolveSandboxUrl,
-} from '../shared/sandbox/sandbox_config.js';
+} from '@a2ui/sandbox';
+
 import {
   catalogPropertyNames,
   FrameTestHarness,
