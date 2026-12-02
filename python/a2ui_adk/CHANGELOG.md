@@ -1,5 +1,7 @@
 ## Unreleased
 
+## 0.4.0 (2026-12-02)
+
 - `A2uiEventConverter`, `A2uiSubagentMap`, `a2ui_rpc_callback` and
   `a2ui_rpc_interceptor` work with `a2a-sdk` 1.x as well as 0.3. The `a2a`
   extra now needs `a2ui-a2a>0.4.0`; with `a2a-sdk` 1.x, use
