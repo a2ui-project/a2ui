@@ -501,3 +501,80 @@ def test_stateless_commit_or_validate_preserves_defaultless_surface() -> None:
         validate_payload(
             [fn_cat], [fn_call], surface_catalog_ids={"s_defaultless": None}
         )
+
+
+def test_two_turn_sidecar_macro_uses_expander_surface_catalogs_separately_from_renderer_state() -> (
+    None
+):
+    cat = _basic_v1_catalog()
+    sidecar_cid = "https://example.com/sidecar"
+    expander = MacroExpander(
+        [AlertCard],
+        catalog_id=sidecar_cid,
+        base_catalogs=[cat],
+        on_error="raise",
+    )
+    state = RendererState([cat])
+
+    # Turn 1: createSurface targets sidecar_cid + unannotated AlertCard.
+    turn1 = to_message_models([
+        {
+            "version": "1.0",
+            "createSurface": {"surfaceId": "s1", "catalogId": sidecar_cid},
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s1",
+                "components": [{
+                    "id": "root",
+                    "component": "AlertCard",
+                    "title": "Turn 1",
+                }],
+            },
+        },
+    ])
+    expanded_turn1 = expander.transform_to_transport(turn1)
+    assert expander.surface_catalogs["s1"] == sidecar_cid
+    commit_or_validate_messages(expanded_turn1, catalogs=[cat], renderer_state=state)
+    surf = state.get_surface("s1")
+    assert surf is not None
+    assert surf.default_catalog is not None
+    assert surf.default_catalog.catalog_id == cat.catalog_id
+
+    # Turn 2: RendererState holds the transport default catalog, while
+    # expander.surface_catalogs preserves the sidecar catalog ID.
+    turn2 = to_message_models([{
+        "version": "1.0",
+        "updateComponents": {
+            "surfaceId": "s1",
+            "components": [{
+                "id": "root",
+                "component": "AlertCard",
+                "title": "Turn 2",
+            }],
+        },
+    }])
+    expanded_turn2 = expander.transform_to_transport(
+        turn2, surface_catalogs=expander.surface_catalogs
+    )
+    commit_or_validate_messages(expanded_turn2, catalogs=[cat], renderer_state=state)
+    dumped = to_message_dicts(expanded_turn2)
+    comp_types = [c["component"] for c in dumped[0]["updateComponents"]["components"]]
+    assert "AlertCard" not in comp_types
+    assert "Card" in comp_types
+
+
+def test_allowed_parents_children_v1_only_and_validates_identifiers() -> None:
+    with pytest.raises(ValueError, match="valid component identifiers"):
+
+        @macro(allowed_parents=("not a component!",))
+        def BadParent(title: str) -> Card:
+            return Card(child=Text(text=title))
+
+    meta = getattr(AlertCard, "__a2ui_macro__")
+    v1_schema = meta.to_json_schema(use_v1_0=True)
+    v09_schema = meta.to_json_schema(use_v1_0=False)
+    assert v1_schema.get("allowedParents") == ["Column"]
+    assert "allowedParents" not in v09_schema
+    assert "allowedChildren" not in v09_schema

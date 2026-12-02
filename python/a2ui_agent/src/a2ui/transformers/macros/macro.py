@@ -819,9 +819,9 @@ class _MacroMetadata:
             schema["required"] = required
         if self.description:
             schema["description"] = self.description
-        if self.allowed_parents:
+        if effective_v1_0 and self.allowed_parents:
             schema["allowedParents"] = list(self.allowed_parents)
-        if self.allowed_children:
+        if effective_v1_0 and self.allowed_children:
             schema["allowedChildren"] = list(self.allowed_children)
         return schema
 
@@ -836,9 +836,10 @@ def _normalize_component_names(
         )
     normalized: list[str] = []
     for item in values:
-        if not isinstance(item, str) or not item.strip():
+        if not isinstance(item, str) or not is_valid_uax31_identifier(item):
             raise ValueError(
-                f"{param_name} entries must be non-empty strings, got {item!r}."
+                f"{param_name} entries must be valid component identifiers, got"
+                f" {item!r}."
             )
         normalized.append(item)
     return tuple(dict.fromkeys(normalized))
@@ -859,10 +860,12 @@ def macro(
     Args:
         name: Optional explicit macro name or the decorated callable when used bare.
         description: Optional macro description overriding the callable docstring.
-        allowed_parents: Component names this macro may be placed under; emitted
-            as `allowedParents` in the generated macro schema when non-empty.
-        allowed_children: Component names this macro may contain; emitted as
-            `allowedChildren` in the generated macro schema when non-empty.
+        allowed_parents: Advisory placement hint listing component names this
+            macro may be placed under; emitted as `allowedParents` in v1.0
+            macro schemas when non-empty (not enforced at expansion time).
+        allowed_children: Advisory placement hint listing component names this
+            macro may contain; emitted as `allowedChildren` in v1.0 macro
+            schemas when non-empty (not enforced at expansion time).
 
     Example:
         @macro
