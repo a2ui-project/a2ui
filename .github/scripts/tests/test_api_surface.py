@@ -349,6 +349,10 @@ class NpmTarballAndFallbackTest(unittest.TestCase):
             "package/src/index.test.d.ts": (
                 "export declare function testOnly(): void;\n"
             ),
+            "package/test/helper.d.ts": "export declare function helperOnly(): void;\n",
+            "package/src/test/inner.d.ts": (
+                "export declare function innerOnly(): void;\n"
+            ),
             "package/dist/extra.d.ts": "export declare const X: number;\n",
         })
         meta_url = "https://registry.npmjs.org/@a2ui%2Fweb_core/0.15.0"
@@ -431,6 +435,7 @@ class NpmTarballAndFallbackTest(unittest.TestCase):
             repo.write(
                 "typescript/core/web_core/src/surface.ts", "export const a = 2;\n"
             )
+            repo.write("typescript/core/web_core/src/helper.test.ts", "// src test\n")
             repo.write("typescript/core/web_core/tests/surface.test.ts", "// test 2\n")
             repo.write("typescript/core/web_core/README.md", "# docs\n")
             head = repo.commit("change")
@@ -865,6 +870,16 @@ class PythonAstDiffTest(unittest.TestCase):
             self.assertIs(by_sym["Config.retries"]["breaking"], False)
             # Default added with disjoint type change -> breaking True.
             self.assertIs(by_sym["Config.label"]["breaking"], True)
+
+    def test_relative_module_beyond_package_root_clamps(self):
+        self.assertEqual(
+            apis._resolve_relative_module("pkg.mod", False, 5, "target"),
+            "target",
+        )
+        self.assertEqual(
+            apis._resolve_relative_module("pkg.mod", False, 5, None),
+            "",
+        )
 
 
 class DartAndSwiftDegradedModeTest(unittest.TestCase):

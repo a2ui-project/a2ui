@@ -233,7 +233,11 @@ def _git_changed_files(
         )
     except subprocess.CalledProcessError:
         return []
-    return sorted({line.strip() for line in output.splitlines() if line.strip()})
+    return sorted({
+        line.strip()
+        for line in output.splitlines()
+        if line.strip() and _path_matches_spec(line.strip(), spec)
+    })
 
 
 def _git_ls_tree_files(ref: str, paths: Sequence[str], git: rn.Git) -> list[str]:
@@ -687,7 +691,7 @@ def _resolve_relative_module(
     parts = current_module.split(".") if current_module else []
     base = parts if is_init else parts[:-1]
     trim = level - 1
-    prefix = base[: len(base) - trim] if trim else base
+    prefix = base[: max(0, len(base) - trim)] if trim else base
     if target:
         return ".".join([*prefix, target]) if prefix else target
     return ".".join(prefix)
@@ -1579,8 +1583,9 @@ def _normalize_dts_path(raw_path: str) -> str | None:
         return None
     if (
         norm.endswith((".test.d.ts", ".spec.d.ts"))
-        or norm.startswith("tests/")
+        or norm.startswith(("tests/", "test/"))
         or "/tests/" in norm
+        or "/test/" in norm
     ):
         return None
     return norm
@@ -1761,7 +1766,14 @@ def _run_yarn_build(
                 timeout=timeout,
             )
         return True
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
+    except subprocess.CalledProcessError as error:
+        detail = (error.stderr or error.stdout or "").strip() or str(error)
+        print(
+            f"warning: {' '.join(error.cmd)} failed: {detail}",
+            file=sys.stderr,
+        )
+        return False
+    except (subprocess.TimeoutExpired, OSError):
         return False
 
 
