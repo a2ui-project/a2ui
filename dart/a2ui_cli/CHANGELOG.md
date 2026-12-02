@@ -1,5 +1,10 @@
 # [a2ui_cli](https://pub.dev/packages/a2ui_cli) Changelog
 
+## 0.6.0
+
+- **Breaking:** Requires `a2ui_core` `^0.10.0` (`a2ui_cli` exposes `a2ui_core`
+  types in its public API).
+
 ## 0.5.0
 
 - **Breaking:** Requires `a2ui_core` `^0.9.0` (`a2ui_cli` exposes `a2ui_core`

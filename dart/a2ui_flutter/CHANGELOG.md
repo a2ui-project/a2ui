@@ -18,10 +18,19 @@
 
 ## Unreleased
 
+- `Image` renders a `data:` URL of an `image/*` type, such as an inline
+  base64 PNG, as the web renderers do since
+  [#3108](https://github.com/a2ui-project/a2ui/pull/3108). A `data:` URL of
+  another type, or one that does not decode, shows the broken-image icon.
 - `Slider` treats an infinite `min` or `max`, which a JSON number such as
   `-1e400` decodes to, as absent, as an HTML range input does. A `min` of
   negative infinity failed a Material `Slider` assertion
   ([#4108](https://github.com/a2ui-project/a2ui/pull/4108)).
+
+## 0.6.0
+
+- **Breaking:** Requires `a2ui_core` `^0.10.0`, whose types this library
+  re-exports.
 
 ## 0.5.0
 
