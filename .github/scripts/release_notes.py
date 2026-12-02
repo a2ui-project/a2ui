@@ -41,6 +41,15 @@ invoked with a bare `python3`.
 Tags are read from the local checkout. In a workflow, check out with
 `fetch-depth: 0` and `fetch-tags: true`; otherwise `context` falls back to the
 manifest's `bootstrap_since` and `verify-release` cannot see existing tags.
+
+Optional local PR cache (`packrat`):
+  `context` resolves PR descriptions through a three-tier chain: first, an
+  optional local `packrat` SQLite mirror (`$XDG_DATA_HOME/packrat/repos.sqlite`,
+  default `~/.local/share/packrat/repos.sqlite`); second, batched `gh api
+  graphql` queries; third, squash commit bodies. `packrat` is an optional local
+  GitHub metadata mirror (https://github.com/gspencergoog/skills/tree/main/skills/packrat)
+  that speeds up local runs and avoids GraphQL rate limits. It is not required;
+  when absent, `context` falls back automatically to `gh api graphql`.
 """
 
 from __future__ import annotations
@@ -579,7 +588,14 @@ def _default_packrat_db() -> Path:
 def _fetch_packrat_bodies(
     repo: str, pr_numbers: Sequence[int], db_path: Path | None = None
 ) -> dict[int, str]:
-    """Reads PR bodies from local packrat SQLite if available and tracking repo."""
+    """Reads PR bodies from an optional local `packrat` SQLite mirror.
+
+    `packrat` (https://github.com/gspencergoog/skills/tree/main/skills/packrat)
+    mirrors GitHub pull request metadata locally into
+    `$XDG_DATA_HOME/packrat/repos.sqlite` (`repos` and `pull_requests` tables).
+    Returns `{}` when the database is missing or does not track `repo`, allowing
+    `fetch_pr_bodies` to fall back cleanly to batched `gh api graphql`.
+    """
     if not pr_numbers:
         return {}
     path = db_path or _default_packrat_db()
