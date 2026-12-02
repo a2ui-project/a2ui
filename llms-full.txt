@@ -11778,7 +11778,7 @@ After registering `mcpCatalog` and `configureMcpCatalog` in your Lit, React, or 
 
 ### Serve the sandbox files
 
-`McpApp` loads its outer sandbox relay from `/a2ui-sandbox/` on your app's origin. Configure your bundler or web server to serve `node_modules/@a2ui/catalog-mcp/sandbox` at `/a2ui-sandbox/`:
+`McpApp` loads its outer sandbox relay from `/a2ui-sandbox/` on your app's origin. Configure your bundler or web server to serve `node_modules/@a2ui/sandbox/sandbox` at `/a2ui-sandbox/`:
 
 #### Vite
 
@@ -11791,7 +11791,7 @@ import {viteStaticCopy} from 'vite-plugin-static-copy';
 export default defineConfig({
   plugins: [
     viteStaticCopy({
-      targets: [{src: 'node_modules/@a2ui/catalog-mcp/sandbox/*', dest: 'a2ui-sandbox'}],
+      targets: [{src: 'node_modules/@a2ui/sandbox/sandbox/*', dest: 'a2ui-sandbox'}],
     }),
   ],
 });
@@ -11804,14 +11804,21 @@ Add the sandbox directory to the `assets` array in `angular.json`:
 ```json
 {
   "glob": "**/*",
-  "input": "node_modules/@a2ui/catalog-mcp/sandbox",
+  "input": "node_modules/@a2ui/sandbox/sandbox",
   "output": "a2ui-sandbox"
 }
 ```
 
 #### Static server
 
-Copy `node_modules/@a2ui/catalog-mcp/sandbox` to `<web root>/a2ui-sandbox` on the same origin as your app.
+Copy `node_modules/@a2ui/sandbox/sandbox` to `<web root>/a2ui-sandbox` on the same origin as your app.
+
+> **Note**
+  `@a2ui/sandbox` is a dependency of `@a2ui/catalog-mcp`. Under strict `node_modules` layouts that
+  do not hoist transitive dependencies to the root `node_modules/@a2ui/sandbox` directory, either
+  add `@a2ui/sandbox` as a direct dependency at a version compatible with `@a2ui/catalog-mcp` (so a
+  single copy is installed) or resolve `@a2ui/sandbox/sandbox/sandbox.html` from
+  `@a2ui/catalog-mcp`'s module context with `createRequire`.
 
 ### Add McpApp to a surface
 
@@ -12129,7 +12136,7 @@ In the Kanban showcase above, every interaction maps to one of these channels:
 
 ### The McpApp frame stays blank (404 under /a2ui-sandbox/)
 
-Check that `node_modules/@a2ui/catalog-mcp/sandbox` is served at `/a2ui-sandbox/` on your app's origin (see [Serve the sandbox files](#serve-the-sandbox-files)), or pass `configureMcpCatalog({sandbox: {baseUrl}})` with the path where you host those files.
+Check that `node_modules/@a2ui/sandbox/sandbox` is served at `/a2ui-sandbox/` on your app's origin (see [Serve the sandbox files](#serve-the-sandbox-files)), or pass `configureMcpCatalog({sandbox: {baseUrl}})` with the path where you host those files.
 
 ### Tool or function calls from an embedded McpApp are rejected
 
