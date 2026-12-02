@@ -1223,8 +1223,7 @@ def _with_labels(
     )
 
 
-@experimental
-def inspect_pointers(
+def _inspect_pointers(
     data: Mapping[str, Any],
     *,
     exclude: Collection[str] = (),
@@ -1234,7 +1233,7 @@ def inspect_pointers(
     is_secret: Callable[[PointerSummary], bool] | None = None,
     detect_groups: bool = True,
 ) -> tuple[PointerSummary, ...]:
-    """Inspects `data` into filtered, labeled, secret-redacted `PointerSummary` entries."""
+    """Undecorated internal implementation of `inspect_pointers`."""
     if not isinstance(data, Mapping):
         raise TypeError(f"data must be a mapping, got {type(data).__name__}.")
     exclude_set = _validate_path_collection(exclude, "exclude")
@@ -1256,6 +1255,29 @@ def inspect_pointers(
             secret_filter=is_secret,
             explicit_mutable_paths=mutable_set,
         )
+    )
+
+
+@experimental
+def inspect_pointers(
+    data: Mapping[str, Any],
+    *,
+    exclude: Collection[str] = (),
+    mutable_paths: Collection[str] = (),
+    labels: Mapping[str, str] | None = None,
+    classifier: PointerTypeClassifier | None = None,
+    is_secret: Callable[[PointerSummary], bool] | None = None,
+    detect_groups: bool = True,
+) -> tuple[PointerSummary, ...]:
+    """Inspects `data` into filtered, labeled, secret-redacted `PointerSummary` entries."""
+    return _inspect_pointers(
+        data,
+        exclude=exclude,
+        mutable_paths=mutable_paths,
+        labels=labels,
+        classifier=classifier,
+        is_secret=is_secret,
+        detect_groups=detect_groups,
     )
 
 
@@ -1479,6 +1501,25 @@ def _redact_payload_with_status(
     truncated = [False]
     redacted: dict[str, Any] = _redact_value(data, "", rules, truncated=truncated)
     return redacted, truncated[0]
+
+
+def _redact_payload(
+    data: Mapping[str, Any],
+    *,
+    exclude: Collection[str] = (),
+    mutable_paths: Collection[str] = (),
+    is_secret: Callable[[PointerSummary], bool] | None = None,
+    classifier: PointerTypeClassifier | None = None,
+) -> dict[str, Any]:
+    """Undecorated internal implementation of `redact_payload`."""
+    redacted, _ = _redact_payload_with_status(
+        data,
+        exclude=exclude,
+        mutable_paths=mutable_paths,
+        is_secret=is_secret,
+        classifier=classifier,
+    )
+    return redacted
 
 
 @experimental

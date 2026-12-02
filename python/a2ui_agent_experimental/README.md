@@ -16,15 +16,18 @@ This package depends only on `a2ui-core` and `a2ui-agent-sdk`, with no dependenc
 
 Available in `a2ui.experimental.decision`:
 
-- `DecisionModel`, `DecisionBatch`, `DecisionQuestion`, `QuestionKind`, `DecisionAnswer`, `DecisionDistribution`, `DecisionModelError`, `DecisionErrorCode`, `ConversationTurn`, `InputPart`, `TextInputPart`, `MediaInputPart`, `MediaModality`, `MediaResolution`: Vendor-agnostic contract, multimodal inputs, and data models for structured decision batches.
-- `ask`, `yes_no`, `choice`, `score`, `QuestionSpec`, `DecisionAnswers`: Ergonomic helpers for composing and invoking decision batches.
-- `CatalogDecisionGraph`, `ComponentKey`, `ComponentNodeSpec`, `ComponentSlot`, `SlotKind`: Catalog-agnostic component and slot graph built on `a2ui.utils.experimental.CatalogSchemaInspector`.
-- `inspect_pointers`, `redact_payload`, `PointerSummary`, `SemanticType`: RFC 6901 JSON Pointer inspection, semantic classification, and secret redaction for structured payloads.
-- `MockDecisionModel`, `Calibration`, `answer_from_distribution`, `invoke_decision_model`: Deterministic offline model and calibration utilities for testing and evaluation.
+- `a2ui.experimental.decision`: Kernel contracts, models, and utilities (`DecisionModel`, `DecisionBatch`, `DecisionQuestion`, `QuestionKind`, `DecisionAnswer`, `DecisionDistribution`, `DecisionModelError`, `DecisionErrorCode`, `ConversationTurn`, `InputPart`, `TextInputPart`, `MediaInputPart`, `MediaModality`, `MediaResolution`, `ActionSpec`, `ExpressSurfaceSpec`, `coerce_decision_payload`, `ask`, `yes_no`, `choice`, `score`, `QuestionSpec`, `DecisionAnswers`, `CatalogDecisionGraph`, `ComponentKey`, `ComponentNodeSpec`, `ComponentSlot`, `SlotKind`, `inspect_pointers`, `redact_payload`, `PointerSummary`, `SemanticType`, `MockDecisionModel`, `Calibration`, `answer_from_distribution`, `invoke_decision_model`).
+- `a2ui.experimental.decision.cascade`: Single-batch UI gate, routing tier selector, and closure-preserving catalog pruner (`DecisionCascadeRouter`, `CascadeConfig`, `CascadeTier`, `RouteDecision`, `SurfaceTemplateSpec`, `CascadeBatchFormatter`).
+- `a2ui.experimental.decision.binder`: Tool output pointer binding across `SurfaceTemplate` / `ExpressSurfaceTemplate`, `@macro` components, and Client-Side Templates (`ToolPointerBinder`, `BinderConfig`, `BindResult`, `SurfaceTemplate`, `ExpressSurfaceTemplate`).
+- `a2ui.experimental.decision.rpc`: Server-owned submit-time named boolean predicates with per-session sliding-window rate limiting (`NamedPredicateSpec`, `SessionRateLimiter`, `build_predicate_agent_functions`).
+- `a2ui.experimental.decision.gated`: Boolean region gating and mutually exclusive variants over A2UI v1.0 templates (`GatedTemplateEvaluator`, `GatedTemplateSpec`, `extract_gates_and_variants`, `prune_components`).
+- `a2ui.experimental.decision.prose`: Decision-gated prose-to-surface upgrade with flat typed field extraction (`ProseSurfaceUpgrader`, `ProseTemplateSpec`, `TypedFieldSpec`, `StructuredOutputExtractor`, `DeterministicMockExtractor`).
 
 Public APIs consumed from `a2ui-agent-sdk`:
 
-- `a2ui.utils.experimental.CatalogSchemaInspector`, `PropertyInfo`, `PropertyKind`, `PropertyValueType`: Read-only catalog schema inspection. `CatalogSchemaInspector` is itself experimental and warns when it is constructed.
+- `a2ui.utils.experimental.CatalogSchemaInspector`, `PropertyInfo`, `PropertyKind`, `PropertyValueType`, `resolve_default_catalog_id`: Read-only catalog schema inspection (`CatalogSchemaInspector` is `@experimental` and scheduled to be superseded by `CatalogModel`).
+- `a2ui.transformers.macros.MacroExpander`: Builds inference catalogs from `@macro` functions with `transform_catalogs` and transforms macro components with `transform_to_transport`.
+- `a2ui.utils.RendererState` (`commit`, `surface_catalogs`) and `a2ui.utils.validate_payload`: Commit messages atomically to a `RendererState` or validate them statelessly.
 
 ## Running tests
 

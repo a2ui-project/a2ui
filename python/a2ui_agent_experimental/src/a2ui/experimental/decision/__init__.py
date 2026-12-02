@@ -25,6 +25,7 @@ from .ask import DecisionAnswers, QuestionSpec, ask, choice, score, yes_no
 from .catalog_graph import CatalogDecisionGraph
 from .mock import MockDecisionModel
 from .models import (
+    ActionSpec,
     ComponentKey,
     ComponentNodeSpec,
     ComponentSlot,
@@ -36,6 +37,7 @@ from .models import (
     DecisionModel,
     DecisionModelError,
     DecisionQuestion,
+    ExpressSurfaceSpec,
     InputPart,
     MediaInputPart,
     MediaModality,
@@ -44,6 +46,7 @@ from .models import (
     SemanticType,
     SlotKind,
     TextInputPart,
+    coerce_decision_payload,
 )
 from .payload_inspector import (
     PointerSummary,
@@ -57,6 +60,7 @@ from .runtime import (
 )
 
 __all__ = [
+    "ActionSpec",
     "Calibration",
     "CatalogDecisionGraph",
     "ComponentKey",
@@ -71,6 +75,7 @@ __all__ = [
     "DecisionModel",
     "DecisionModelError",
     "DecisionQuestion",
+    "ExpressSurfaceSpec",
     "InputPart",
     "MediaInputPart",
     "MediaModality",
@@ -85,6 +90,7 @@ __all__ = [
     "answer_from_distribution",
     "ask",
     "choice",
+    "coerce_decision_payload",
     "inspect_pointers",
     "invoke_decision_model",
     "redact_payload",
