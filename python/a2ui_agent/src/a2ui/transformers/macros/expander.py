@@ -20,6 +20,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 import copy
 import logging
+from types import MappingProxyType
 from typing import Any, Literal
 
 from a2ui.catalog_transformers import ComponentPruningTransformer
@@ -293,6 +294,16 @@ class MacroExpander:
     def macro_catalog_id(self) -> str:
         """Returns the catalog ID used for standalone sidecar macro schemas."""
         return self.catalog_id or _DEFAULT_MACRO_CATALOG_ID
+
+    @property
+    def surface_catalogs(self) -> Mapping[str, str | None]:
+        """Returns a read-only snapshot of inference-side `surfaceId -> catalogId` tracking.
+
+        Unlike `RendererState` (which stores post-expansion transport catalog IDs),
+        this mapping preserves sidecar macro catalog IDs declared on `createSurface`
+        so later unannotated macro turns can still be resolved.
+        """
+        return MappingProxyType(dict(self._surface_catalogs))
 
     def _shadowed_macro_names(self) -> set[str]:
         """Returns macro names shadowed by base components under a shadow collision policy."""

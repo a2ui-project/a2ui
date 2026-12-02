@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Literal, TypeAlias
 
-from a2ui.core import CatalogApi
+from a2ui.core import A2uiCatalogError, CatalogApi
 from a2ui.core.common import to_protocol_version
 from a2ui.core.schema import ProtocolVersion
 
@@ -73,7 +73,11 @@ _EXCLUDED_PROPERTIES = frozenset({
 
 @dataclass(frozen=True)
 class PropertyInfo:
-    """Typed description of a single component or macro property."""
+    """Experimental typed description of a single component or macro property.
+
+    Part of the experimental `CatalogSchemaInspector` API; scheduled to be
+    superseded by canonical `CatalogModel` / `ComponentDefinition` in `a2ui-core`.
+    """
 
     name: str
     required: bool
@@ -320,6 +324,16 @@ def _extract_enum_values(
     return None
 
 
+def _has_non_enum_object_branch(prop_schema: Mapping[str, Any]) -> bool:
+    """Returns whether any combinator branch accepts an object value without enum."""
+    for sub in _combinator_objects(prop_schema, ("oneOf", "anyOf")):
+        if sub.get("enum") is not None:
+            continue
+        if sub.get("type") == "object" or isinstance(sub.get("properties"), Mapping):
+            return True
+    return False
+
+
 def _classify_property_schema(
     prop_name: str,
     prop_schema: Mapping[str, Any],
@@ -351,8 +365,14 @@ def _classify_property_schema(
         return PropertyInfo(
             name=prop_name, required=required, kind="action", description=description
         )
+    is_int = _is_integer_schema(prop_schema)
     enum_values = _extract_enum_values(prop_schema, helper_enum)
-    if enum_values is not None:
+    value_type = _resolve_data_value_type(prop_schema, refs)
+    if (
+        enum_values is not None
+        and value_type is None
+        and not _has_non_enum_object_branch(prop_schema)
+    ):
         return PropertyInfo(
             name=prop_name,
             required=required,
@@ -360,8 +380,6 @@ def _classify_property_schema(
             description=description,
             enum_values=enum_values,
         )
-    is_int = _is_integer_schema(prop_schema)
-    value_type = _resolve_data_value_type(prop_schema, refs)
     if value_type is not None:
         return PropertyInfo(
             name=prop_name,
@@ -370,6 +388,7 @@ def _classify_property_schema(
             value_type=value_type,
             is_integer=is_int,
             description=description,
+            enum_values=enum_values,
         )
     prim_type = _schema_primitive_value_type(prop_schema)
     if prim_type in ("string", "number", "boolean"):
@@ -380,6 +399,7 @@ def _classify_property_schema(
             value_type=prim_type,
             is_integer=is_int,
             description=description,
+            enum_values=enum_values,
         )
     return PropertyInfo(
         name=prop_name,
@@ -388,6 +408,7 @@ def _classify_property_schema(
         value_type=prim_type or "any",
         is_integer=is_int,
         description=description,
+        enum_values=enum_values,
     )
 
 
@@ -408,11 +429,16 @@ class CatalogSchemaInspector:
     """
 
     def __init__(self, catalog: CatalogApi) -> None:
-        self._catalog = catalog
-        self._helper = CatalogSchemaHelper(catalog)
         self._protocol_version: ProtocolVersion = to_protocol_version(
             catalog.protocol_version
         )
+        if self._protocol_version == ProtocolVersion.V0_8:
+            raise A2uiCatalogError(
+                "CatalogSchemaInspector does not support deprecated A2UI v0.8"
+                f" catalogs (got {catalog.catalog_id!r}); use v0.9 or later."
+            )
+        self._catalog = catalog
+        self._helper = CatalogSchemaHelper(catalog)
         self._property_info_cache: dict[str, tuple[PropertyInfo, ...]] = {}
 
     @classmethod
@@ -581,7 +607,8 @@ class CatalogSchemaInspector:
         return _extract_string_tuple(comp_schema, "allowedChildren")
 
 
+@experimental
 def resolve_default_catalog_id(catalogs: Sequence[CatalogApi]) -> str | None:
-    """Returns the single catalog's ID, or `None` when multiple catalogs are active."""
+    """Experimental helper returning the single catalog's ID, or `None` when multiple catalogs are active."""
     checked = check_mixed_catalogs(catalogs)
     return surface_catalog_id(checked)
