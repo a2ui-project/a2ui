@@ -1125,9 +1125,10 @@ function convertArraySchemaToZod(
   defCache = new Map<string, z.ZodTypeAny>(),
 ): z.ZodTypeAny {
   const itemSchema =
-    propSchema.items && typeof propSchema.items === 'object'
+    typeof propSchema.items === 'boolean' ||
+    (typeof propSchema.items === 'object' && propSchema.items !== null)
       ? convertPropertyToZod(
-          propSchema.items as Record<string, unknown>,
+          propSchema.items as Record<string, unknown> | boolean,
           rootDoc,
           new Set(visitedPointers),
           defCache,
@@ -1300,104 +1301,115 @@ function convertTypelessSchemaToZod(
  * @returns Runtime Zod schema enforcing the declared JSON Schema constraints.
  */
 function convertPropertyToZod(
-  propSchema: Record<string, unknown> | boolean,
-  rootDoc?: Record<string, unknown>,
-  visitedPointers = new Set<string>(),
-  defCache = new Map<string, z.ZodTypeAny>(),
+  schema: Record<string, unknown> | boolean,
+  docRoot?: Record<string, unknown>,
+  activePointers = new Set<string>(),
+  cache = new Map<string, z.ZodTypeAny>(),
 ): z.ZodTypeAny {
-  if (propSchema === false) {
+  if (schema === false) {
     return z.never({message: 'Value matched boolean "false" schema'});
   }
-  if (propSchema === true) {
+  if (schema === true || !schema || typeof schema !== 'object') {
     return z.unknown();
   }
-  if (!propSchema || typeof propSchema !== 'object') {
-    return z.unknown();
-  }
-  if (propSchema instanceof z.ZodType) {
-    return propSchema;
+  if (schema instanceof z.ZodType) {
+    return schema;
   }
 
-  if (propSchema.$ref && typeof propSchema.$ref === 'string') {
-    const resolvedRef = convertRefToZod(
-      propSchema.$ref,
-      propSchema,
-      rootDoc,
-      visitedPointers,
-      defCache,
-    );
+  if (typeof schema.$ref === 'string') {
+    const resolvedRef = convertRefToZod(schema.$ref, schema, docRoot, activePointers, cache);
     if (resolvedRef) {
-      return finalizePropertyZod(
-        resolvedRef,
-        {...propSchema, description: undefined},
-        rootDoc,
-        visitedPointers,
-        defCache,
+      const hasInheritedDefault =
+        schema.default === undefined && resolvedRef instanceof z.ZodDefault;
+      const inheritedDefault = hasInheritedDefault ? resolvedRef._def.defaultValue() : undefined;
+      const baseSchema = hasInheritedDefault ? resolvedRef._def.innerType : resolvedRef;
+
+      const finalized = finalizePropertyZod(
+        baseSchema,
+        {
+          ...schema,
+          description: undefined,
+          ...(hasInheritedDefault ? {default: inheritedDefault} : {}),
+        },
+        docRoot,
+        activePointers,
+        cache,
       );
+
+      return resolvedRef.description && finalized.description !== resolvedRef.description
+        ? finalized.describe(resolvedRef.description)
+        : finalized;
     }
   }
 
-  // oneOf / anyOf inspection
-  if (Array.isArray(propSchema.oneOf) || Array.isArray(propSchema.anyOf)) {
-    const resolvedUnion = convertUnionToZod(propSchema, rootDoc, visitedPointers, defCache);
+  if (Array.isArray(schema.oneOf) || Array.isArray(schema.anyOf)) {
+    const resolvedUnion = convertUnionToZod(schema, docRoot, activePointers, cache);
     if (resolvedUnion) return resolvedUnion;
   }
 
-  // allOf inspection
-  if (Array.isArray(propSchema.allOf) && propSchema.allOf.length > 0) {
-    const resolvedAllOf = convertAllOfPropertyToZod(propSchema, rootDoc, visitedPointers, defCache);
+  if (Array.isArray(schema.allOf) && schema.allOf.length > 0) {
+    const resolvedAllOf = convertAllOfPropertyToZod(schema, docRoot, activePointers, cache);
     if (resolvedAllOf) return resolvedAllOf;
   }
 
-  // Const literal
-  if (propSchema.const !== undefined) {
-    const constZod = z.literal(propSchema.const as string | number | boolean);
-    return finalizePropertyZod(constZod, propSchema, rootDoc, visitedPointers, defCache);
+  if (schema.const !== undefined) {
+    return finalizePropertyZod(
+      z.literal(schema.const as string | number | boolean),
+      schema,
+      docRoot,
+      activePointers,
+      cache,
+    );
   }
 
-  // Enums
-  if (Array.isArray(propSchema.enum) && propSchema.enum.length > 0) {
-    const enumZod = convertEnumToZod(propSchema.enum);
-    return finalizePropertyZod(enumZod, propSchema, rootDoc, visitedPointers, defCache);
+  if (Array.isArray(schema.enum) && schema.enum.length > 0) {
+    return finalizePropertyZod(
+      convertEnumToZod(schema.enum),
+      schema,
+      docRoot,
+      activePointers,
+      cache,
+    );
   }
 
-  // Arrays
-  if (propSchema.type === 'array') {
-    const arr = convertArraySchemaToZod(propSchema, rootDoc, visitedPointers, defCache);
-    return finalizePropertyZod(arr, propSchema, rootDoc, visitedPointers, defCache);
-  }
-
-  // Primitives
-  switch (propSchema.type) {
-    case 'string': {
+  switch (schema.type) {
+    case 'array':
       return finalizePropertyZod(
-        convertStringSchemaToZod(propSchema),
-        propSchema,
-        rootDoc,
-        visitedPointers,
-        defCache,
+        convertArraySchemaToZod(schema, docRoot, activePointers, cache),
+        schema,
+        docRoot,
+        activePointers,
+        cache,
       );
-    }
+    case 'string':
+      return finalizePropertyZod(
+        convertStringSchemaToZod(schema),
+        schema,
+        docRoot,
+        activePointers,
+        cache,
+      );
     case 'integer':
-    case 'number': {
+    case 'number':
       return finalizePropertyZod(
-        convertNumberSchemaToZod(propSchema, propSchema.type === 'integer'),
-        propSchema,
-        rootDoc,
-        visitedPointers,
-        defCache,
+        convertNumberSchemaToZod(schema, schema.type === 'integer'),
+        schema,
+        docRoot,
+        activePointers,
+        cache,
       );
-    }
-    case 'boolean': {
-      return finalizePropertyZod(z.boolean(), propSchema, rootDoc, visitedPointers, defCache);
-    }
-    case 'object': {
-      const obj = convertObjectSchemaToZod(propSchema, rootDoc, visitedPointers, defCache);
-      return finalizePropertyZod(obj, propSchema, rootDoc, visitedPointers, defCache);
-    }
-    default: {
-      return convertTypelessSchemaToZod(propSchema, rootDoc, visitedPointers, defCache);
-    }
+    case 'boolean':
+      return finalizePropertyZod(z.boolean(), schema, docRoot, activePointers, cache);
+    case 'object':
+      return finalizePropertyZod(
+        convertObjectSchemaToZod(schema, docRoot, activePointers, cache),
+        schema,
+        docRoot,
+        activePointers,
+        cache,
+      );
+    default:
+      return convertTypelessSchemaToZod(schema, docRoot, activePointers, cache);
   }
 }
 
@@ -1672,12 +1684,15 @@ function closeObjectSchema(
         } catch {
           continue;
         }
+        const normalizedPatternSchema =
+          typeof patternSchema === 'boolean' ||
+          (typeof patternSchema === 'object' && patternSchema !== null)
+            ? (patternSchema as Record<string, unknown> | boolean)
+            : {};
         patterns.push({
           regex,
           schema: convertPropertyToZod(
-            typeof patternSchema === 'object' && patternSchema !== null
-              ? (patternSchema as Record<string, unknown>)
-              : {},
+            normalizedPatternSchema,
             rootDoc,
             visitedPointers ? new Set(visitedPointers) : new Set<string>(),
             defCache,
@@ -1715,11 +1730,7 @@ function closeObjectSchema(
         const result = schema.safeParse(entry);
         if (!result.success) {
           for (const issue of result.error.issues) {
-            ctx.addIssue({
-              code: z.ZodIssueCode.custom,
-              message: issue.message,
-              path: [key, ...issue.path],
-            });
+            ctx.addIssue({...issue, path: [key, ...issue.path]} as z.IssueData);
           }
         }
       }
@@ -1731,11 +1742,7 @@ function closeObjectSchema(
             const result = addlSchema.safeParse(entry);
             if (!result.success) {
               for (const issue of result.error.issues) {
-                ctx.addIssue({
-                  code: z.ZodIssueCode.custom,
-                  message: issue.message,
-                  path: [key, ...issue.path],
-                });
+                ctx.addIssue({...issue, path: [key, ...issue.path]} as z.IssueData);
               }
             }
           }
