@@ -1365,3 +1365,84 @@
                   - id: "root"
                     component: "Text"
                     text: "dir C:\\temp\nmsg = \"hi\";\n"
+
+- name: test_express_stream_identifier_ending_in_r_split_before_quote
+  features: [F-AGT-22, F-AGT-46]
+  description: An identifier ending in `r` split from a following standard string across a chunk boundary does not turn `r"` into a raw string, so an escaped `\"` before `</a2ui>` stays inside the string and does not close the block early.
+  action: parse_chunk
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+    progressive_keys: []
+    after_rejected_block: continue
+  steps:
+    - input: "<a2ui>\nbar"
+      expect: []
+      expect_in_block: true
+    - input: "\"escaped \\\"</a2ui>\\\"\"\n"
+      expect: []
+      expect_in_block: true
+    - input: "</a2ui>\nAfter"
+      expect:
+        - error:
+            category: "ParseError"
+        - text: "After"
+      expect_in_block: false
+  expect_close: []
+
+- name: test_express_stream_identifier_split_before_trailing_r_and_quote
+  features: [F-AGT-22, F-AGT-46]
+  description: An identifier split just before its trailing `r` and a following standard string does not treat `r"` as a raw string, so `</a2ui>` after an escaped `\"` stays inside the string.
+  action: parse_chunk
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+    progressive_keys: []
+    after_rejected_block: continue
+  steps:
+    - input: "<a2ui>\nba"
+      expect: []
+      expect_in_block: true
+    - input: "r\"escaped \\\"</a2ui>\\\"\"\n"
+      expect: []
+      expect_in_block: true
+    - input: "</a2ui>\nAfter"
+      expect:
+        - error:
+            category: "ParseError"
+        - text: "After"
+      expect_in_block: false
+  expect_close: []
+
+- name: test_express_stream_statement_split_guards_raw_prefix_boundary
+  features: [F-AGT-22, F-AGT-46]
+  description: Statement splitting requires an identifier boundary before `r"` so an escaped quote inside a string immediately after an identifier ending in `r` does not prematurely close the string or split the statement mid-string.
+  action: parse_chunk
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+    progressive_keys: []
+    after_rejected_block: continue
+  steps:
+    - input: "<a2ui>\nsurface(\"s1\")\nroot = Text(\"Kept\")\n"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              createSurface:
+                surfaceId: "s1"
+                catalogId: "conformance/simplified"
+                components:
+                  - id: "root"
+                    component: "Text"
+                    text: "Kept"
+      expect_in_block: true
+    - input: "$/a = bar\"escaped \\\";"
+      expect: []
+      expect_in_block: true
+    - input: "\")(\n</a2ui>\nAfter"
+      expect:
+        - error:
+            category: "ParseError"
+        - text: "After"
+      expect_in_block: false
+  expect_close: []
