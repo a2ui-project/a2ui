@@ -242,7 +242,7 @@ void main() {
       'builder', (tester) async {
     // U+E002 and U+E040 lie in the block the renderer marks text with
     // internally; U+E040 is also a Material icon code point.
-    const String icons = '\uE002x\uE040';
+    const icons = '\uE002x\uE040';
     await pumpComponents(tester, [
       {
         'id': 'root',
@@ -255,10 +255,10 @@ void main() {
     ], catalog: _catalog);
 
     expect(find.text('a b c d e f'), findsOneWidget);
-    for (final String bold in ['a ', 'b', ' c']) {
+    for (final bold in ['a ', 'b', ' c']) {
       expect(_style(tester, bold)?.fontWeight, FontWeight.bold, reason: bold);
     }
-    for (final String italic in ['d ', 'e', ' f']) {
+    for (final italic in ['d ', 'e', ' f']) {
       expect(
         _style(tester, italic)?.fontStyle,
         FontStyle.italic,
