@@ -57,25 +57,25 @@ package enum A2UISchemaGenerator {
     }
   }
 
-  package static func run(arguments args: [String]) throws {
+  package static func run(arguments: [String]) throws {
     var target: String?
     var repoRootPath: String?
     var outputPath: String?
 
     var index = 0
-    while index < args.count {
-      switch args[index] {
+    while index < arguments.count {
+      switch arguments[index] {
       case "--target":
         index += 1
-        if index < args.count { target = args[index] }
+        if index < arguments.count { target = arguments[index] }
       case "--repo-root":
         index += 1
-        if index < args.count { repoRootPath = args[index] }
+        if index < arguments.count { repoRootPath = arguments[index] }
       case "--output":
         index += 1
-        if index < args.count { outputPath = args[index] }
+        if index < arguments.count { outputPath = arguments[index] }
       default:
-        throw GeneratorError.invalidArguments("Unknown flag '\(args[index])'")
+        throw GeneratorError.invalidArguments("Unknown flag '\(arguments[index])'")
       }
       index += 1
     }
@@ -130,9 +130,6 @@ package enum A2UISchemaGenerator {
   }
 
   private static func isDisallowedControlOrSeparator(_ scalar: Unicode.Scalar) -> Bool {
-    if scalar.value < 0x20 || scalar.value == 0x7F || (0x80...0x9F).contains(scalar.value) {
-      return true
-    }
     switch scalar.properties.generalCategory {
     case .control, .format, .lineSeparator, .paragraphSeparator:
       return true
@@ -177,13 +174,14 @@ package enum A2UISchemaGenerator {
     guard value.hasPrefix("https://") else {
       throw GeneratorError.invalidSchemaURI(context: context, value: value)
     }
-    for scalar in value.unicodeScalars {
-      if scalar == "\"" || scalar == "\\"
-        || scalar.properties.isWhitespace
-        || isDisallowedControlOrSeparator(scalar)
-      {
-        throw GeneratorError.invalidSchemaURI(context: context, value: value)
-      }
+    guard
+      !value.unicodeScalars.contains(where: {
+        $0 == "\"" || $0 == "\\"
+          || $0.properties.isWhitespace
+          || isDisallowedControlOrSeparator($0)
+      })
+    else {
+      throw GeneratorError.invalidSchemaURI(context: context, value: value)
     }
     guard
       let components = URLComponents(string: value, encodingInvalidCharacters: false),
@@ -209,27 +207,30 @@ package enum A2UISchemaGenerator {
     fallback: String,
     context: String
   ) throws -> String {
-    if let rawID = schema["$id"] {
-      guard let idString = rawID as? String else {
-        throw GeneratorError.invalidSchemaURI(context: context, value: String(describing: rawID))
-      }
-      return try validateSchemaURI(idString, context: context)
+    guard let rawID = schema["$id"] else {
+      return try validateSchemaURI(fallback, context: context)
     }
-    return try validateSchemaURI(fallback, context: context)
+    guard let idString = rawID as? String else {
+      throw GeneratorError.invalidSchemaURI(context: context, value: String(describing: rawID))
+    }
+    return try validateSchemaURI(idString, context: context)
   }
 
   package static func escapeSwiftStringLiteral(_ value: String) -> String {
     var result = ""
-    result.reserveCapacity(value.count)
+    result.reserveCapacity(value.utf8.count)
     for scalar in value.unicodeScalars {
-      if scalar == "\\" {
+      switch scalar {
+      case "\\":
         result.append("\\\\")
-      } else if scalar == "\"" {
+      case "\"":
         result.append("\\\"")
-      } else if let escaped = escapeControlScalar(scalar) {
-        result.append(escaped)
-      } else {
-        result.unicodeScalars.append(scalar)
+      default:
+        if let escaped = escapeControlScalar(scalar) {
+          result.append(escaped)
+        } else {
+          result.unicodeScalars.append(scalar)
+        }
       }
     }
     return result
@@ -237,14 +238,13 @@ package enum A2UISchemaGenerator {
 
   package static func escapeSwiftMultilineString(_ raw: String) -> String {
     var result = ""
-    result.reserveCapacity(raw.count)
+    result.reserveCapacity(raw.utf8.count)
     var quoteCount = 0
 
     func flushQuotes() {
-      if quoteCount > 0 {
-        result.append(String(repeating: "\"", count: quoteCount))
-        quoteCount = 0
-      }
+      guard quoteCount > 0 else { return }
+      result.append(String(repeating: "\"", count: quoteCount))
+      quoteCount = 0
     }
 
     for scalar in raw.unicodeScalars {
@@ -257,14 +257,17 @@ package enum A2UISchemaGenerator {
         continue
       }
       flushQuotes()
-      if scalar == "\\" {
+      switch scalar {
+      case "\\":
         result.append("\\\\")
-      } else if scalar == "\n" {
+      case "\n":
         result.unicodeScalars.append(scalar)
-      } else if let escaped = escapeControlScalar(scalar) {
-        result.append(escaped)
-      } else {
-        result.unicodeScalars.append(scalar)
+      default:
+        if let escaped = escapeControlScalar(scalar) {
+          result.append(escaped)
+        } else {
+          result.unicodeScalars.append(scalar)
+        }
       }
     }
     flushQuotes()
@@ -747,14 +750,14 @@ package enum A2UISchemaGenerator {
       """
     ]
 
-    for compName in v091Components.keys.sorted() {
-      _ = try validateIdentifier(compName, context: "v0.9.1 catalog component")
+    for componentName in v091Components.keys.sorted() {
+      _ = try validateIdentifier(componentName, context: "v0.9.1 catalog component")
     }
-    for compName in v10Components.keys.sorted() {
-      _ = try validateIdentifier(compName, context: "v1.0 catalog component")
+    for componentName in v10Components.keys.sorted() {
+      _ = try validateIdentifier(componentName, context: "v1.0 catalog component")
     }
 
-    var seenPropNames: Set<String> = []
+    var seenPropertyNames: Set<String> = []
     for compName in v091Components.keys.sorted() {
       guard
         let v091Def = v091Components[compName],
@@ -766,18 +769,18 @@ package enum A2UISchemaGenerator {
       let v09Schema = buildV09ComponentSchema(v091Def, localDefs: v091Defs)
       let v10Schema = buildV10ComponentSchema(v10Def, localDefs: v10Defs)
 
-      let rawPropName = compName.prefix(1).lowercased() + compName.dropFirst()
+      let rawPropertyName = compName.prefix(1).lowercased() + compName.dropFirst()
       let propName = try validateIdentifier(
-        rawPropName,
+        rawPropertyName,
         context: "component property name for '\(compName)'"
       )
-      guard seenPropNames.insert(propName).inserted else {
+      guard seenPropertyNames.insert(propName).inserted else {
         throw GeneratorError.duplicatePropertyName(
           propertyName: propName,
           componentName: compName
         )
       }
-      let escapedCompName = escapeSwiftStringLiteral(compName)
+      let escapedComponentName = escapeSwiftStringLiteral(compName)
       let v09Body = try formatEmbeddedJSON(v09Schema, indent: 8)
       let v10Body = try formatEmbeddedJSON(v10Schema, indent: 8)
       let formatValidatorsArg =
@@ -790,7 +793,7 @@ package enum A2UISchemaGenerator {
         extension V09BasicCatalogComponents {
           // MARK: - \(compName) (v0.9)
           public static let \(propName) = AnyComponentAPI(
-            name: "\(escapedCompName)",
+            name: "\(escapedComponentName)",
             schema: try! Schema(
               instance: \"\"\"
         \(v09Body)
@@ -803,7 +806,7 @@ package enum A2UISchemaGenerator {
         extension V10BasicCatalogComponents {
           // MARK: - \(compName) (v1.0)
           public static let \(propName) = AnyComponentAPI(
-            name: "\(escapedCompName)",
+            name: "\(escapedComponentName)",
             schema: try! Schema(
               instance: \"\"\"
         \(v10Body)

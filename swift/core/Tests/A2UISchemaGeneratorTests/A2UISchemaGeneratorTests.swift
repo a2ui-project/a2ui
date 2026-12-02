@@ -51,15 +51,13 @@ struct A2UISchemaGeneratorTests {
       "Café",
     ]
     for name in invalid {
-      #expect {
+      #expect(
+        throws: A2UISchemaGenerator.GeneratorError.invalidIdentifier(
+          context: "test",
+          value: name
+        )
+      ) {
         try A2UISchemaGenerator.validateIdentifier(name, context: "test")
-      } throws: { error in
-        if case .invalidIdentifier(context: "test", value: name) =
-          error as? A2UISchemaGenerator.GeneratorError
-        {
-          return true
-        }
-        return false
       }
     }
   }
@@ -67,15 +65,13 @@ struct A2UISchemaGeneratorTests {
   @Test func rejectsSwiftKeywordsAndWildcard() {
     let reserved = ["_", "class", "import", "let", "var", "return", "Self", "self", "Any", "nil"]
     for name in reserved {
-      #expect {
+      #expect(
+        throws: A2UISchemaGenerator.GeneratorError.invalidIdentifier(
+          context: "test",
+          value: name
+        )
+      ) {
         try A2UISchemaGenerator.validateIdentifier(name, context: "test")
-      } throws: { error in
-        if case .invalidIdentifier(context: "test", value: name) =
-          error as? A2UISchemaGenerator.GeneratorError
-        {
-          return true
-        }
-        return false
       }
     }
   }
@@ -119,17 +115,46 @@ struct A2UISchemaGeneratorTests {
       "https://a2ui.org/a<b>c",
       "https://a2ui.org/a{b}c",
       "https://a2ui.org/a`b",
+      "https://a2ui.org/foo\u{0301}",
     ]
     for uri in invalid {
-      #expect {
+      #expect(
+        throws: A2UISchemaGenerator.GeneratorError.invalidSchemaURI(
+          context: "test",
+          value: uri
+        )
+      ) {
         try A2UISchemaGenerator.validateSchemaURI(uri, context: "test")
-      } throws: { error in
-        if case .invalidSchemaURI(context: "test", value: uri) =
-          error as? A2UISchemaGenerator.GeneratorError
-        {
-          return true
-        }
-        return false
+      }
+    }
+  }
+
+  // MARK: - Doc Comments
+
+  @Test func validatesDocComments() throws {
+    #expect(
+      try A2UISchemaGenerator.validateDocComment("Valid doc comment.", context: "test")
+        == "Valid doc comment."
+    )
+    let invalid = [
+      "Line 1\nLine 2",
+      "Line 1\rLine 2",
+      "Tab\there",
+      "Null\0byte",
+      "Del\u{007F}char",
+      "Nel\u{0085}break",
+      "LineSep\u{2028}break",
+      "ParaSep\u{2029}break",
+      "Bidi\u{202E}override",
+    ]
+    for comment in invalid {
+      #expect(
+        throws: A2UISchemaGenerator.GeneratorError.invalidDocComment(
+          context: "test",
+          value: comment
+        )
+      ) {
+        try A2UISchemaGenerator.validateDocComment(comment, context: "test")
       }
     }
   }
@@ -176,6 +201,10 @@ struct A2UISchemaGeneratorTests {
     #expect(
       A2UISchemaGenerator.escapeSwiftMultilineString("\\\"\\\"\\\"") == "\\\\\"\\\\\"\\\\\""
     )
+    // Trailing backslash before newline must be escaped to avoid multiline line continuation.
+    #expect(
+      A2UISchemaGenerator.escapeSwiftMultilineString("line1\\\nline2") == "line1\\\\\nline2"
+    )
     // Literal LF is kept for indentation; CR, tab, NUL, DEL, C1, separators, and bidi are escaped.
     #expect(
       A2UISchemaGenerator.escapeSwiftMultilineString(
@@ -197,38 +226,44 @@ struct A2UISchemaGeneratorTests {
   // MARK: - Standalone Enum Rendering
 
   @Test func renderStandaloneSchemaEnumRejectsUnsafeInputs() throws {
-    #expect {
+    #expect(
+      throws: A2UISchemaGenerator.GeneratorError.invalidIdentifier(
+        context: "schema enum typeName",
+        value: "Bad { let x = 1 } enum Ignore"
+      )
+    ) {
       try A2UISchemaGenerator.renderStandaloneSchemaEnum(
         typeName: "Bad { let x = 1 } enum Ignore",
         docComment: "Doc",
         schemaURI: "https://a2ui.org/ok.json",
         schemaData: [:]
       )
-    } throws: { error in
-      if case .invalidIdentifier = error as? A2UISchemaGenerator.GeneratorError { return true }
-      return false
     }
-    #expect {
+    #expect(
+      throws: A2UISchemaGenerator.GeneratorError.invalidDocComment(
+        context: "OkSchema docComment",
+        value: "Line 1\npublic let injected = 1"
+      )
+    ) {
       try A2UISchemaGenerator.renderStandaloneSchemaEnum(
         typeName: "OkSchema",
         docComment: "Line 1\npublic let injected = 1",
         schemaURI: "https://a2ui.org/ok.json",
         schemaData: [:]
       )
-    } throws: { error in
-      if case .invalidDocComment = error as? A2UISchemaGenerator.GeneratorError { return true }
-      return false
     }
-    #expect {
+    #expect(
+      throws: A2UISchemaGenerator.GeneratorError.invalidSchemaURI(
+        context: "OkSchema schemaURI",
+        value: "https://a2ui.org/ok\"; let x = 1 //"
+      )
+    ) {
       try A2UISchemaGenerator.renderStandaloneSchemaEnum(
         typeName: "OkSchema",
         docComment: "Doc",
         schemaURI: "https://a2ui.org/ok\"; let x = 1 //",
         schemaData: [:]
       )
-    } throws: { error in
-      if case .invalidSchemaURI = error as? A2UISchemaGenerator.GeneratorError { return true }
-      return false
     }
     let rendered = try A2UISchemaGenerator.renderStandaloneSchemaEnum(
       typeName: "OkSchema",
@@ -243,18 +278,21 @@ struct A2UISchemaGeneratorTests {
   // MARK: - End-to-End Fixtures
 
   @Test func generateA2UIJSONSchemasRejectsMaliciousID() throws {
+    let maliciousID = "https://a2ui.org/x\"; public static let injected = 1; //"
     let root = try makeSpecFixture(overrides: [
       "specification/v0_9_1/json/server_to_client.json": [
-        "$id": "https://a2ui.org/x\"; public static let injected = 1; //"
+        "$id": maliciousID
       ]
     ])
     defer { try? FileManager.default.removeItem(at: root) }
 
-    #expect {
+    #expect(
+      throws: A2UISchemaGenerator.GeneratorError.invalidSchemaURI(
+        context: "v0_9_1/server_to_client.json $id",
+        value: maliciousID
+      )
+    ) {
       try A2UISchemaGenerator.generateA2UIJSONSchemas(repoRoot: root)
-    } throws: { error in
-      if case .invalidSchemaURI = error as? A2UISchemaGenerator.GeneratorError { return true }
-      return false
     }
   }
 
@@ -297,11 +335,13 @@ struct A2UISchemaGeneratorTests {
     )
     defer { try? FileManager.default.removeItem(at: root) }
 
-    #expect {
+    #expect(
+      throws: A2UISchemaGenerator.GeneratorError.invalidIdentifier(
+        context: "v0.9.1 catalog component",
+        value: "Card = AnyComponentAPI(); //"
+      )
+    ) {
       try A2UISchemaGenerator.generateBasicCatalogComponents(repoRoot: root)
-    } throws: { error in
-      if case .invalidIdentifier = error as? A2UISchemaGenerator.GeneratorError { return true }
-      return false
     }
   }
 
@@ -313,11 +353,13 @@ struct A2UISchemaGeneratorTests {
     )
     defer { try? FileManager.default.removeItem(at: v091Root) }
 
-    #expect {
+    #expect(
+      throws: A2UISchemaGenerator.GeneratorError.invalidIdentifier(
+        context: "v0.9.1 catalog component",
+        value: "Bad-Key"
+      )
+    ) {
       try A2UISchemaGenerator.generateBasicCatalogComponents(repoRoot: v091Root)
-    } throws: { error in
-      if case .invalidIdentifier = error as? A2UISchemaGenerator.GeneratorError { return true }
-      return false
     }
 
     let v10Root = try makeCatalogFixture(
@@ -326,11 +368,13 @@ struct A2UISchemaGeneratorTests {
     )
     defer { try? FileManager.default.removeItem(at: v10Root) }
 
-    #expect {
+    #expect(
+      throws: A2UISchemaGenerator.GeneratorError.invalidIdentifier(
+        context: "v1.0 catalog component",
+        value: "Bad Key"
+      )
+    ) {
       try A2UISchemaGenerator.generateBasicCatalogComponents(repoRoot: v10Root)
-    } throws: { error in
-      if case .invalidIdentifier = error as? A2UISchemaGenerator.GeneratorError { return true }
-      return false
     }
   }
 
@@ -342,11 +386,13 @@ struct A2UISchemaGeneratorTests {
     )
     defer { try? FileManager.default.removeItem(at: keywordRoot) }
 
-    #expect {
+    #expect(
+      throws: A2UISchemaGenerator.GeneratorError.invalidIdentifier(
+        context: "component property name for 'Class'",
+        value: "class"
+      )
+    ) {
       try A2UISchemaGenerator.generateBasicCatalogComponents(repoRoot: keywordRoot)
-    } throws: { error in
-      if case .invalidIdentifier = error as? A2UISchemaGenerator.GeneratorError { return true }
-      return false
     }
 
     let collisionRoot = try makeCatalogFixture(
@@ -355,20 +401,18 @@ struct A2UISchemaGeneratorTests {
     )
     defer { try? FileManager.default.removeItem(at: collisionRoot) }
 
-    #expect {
+    #expect(
+      throws: A2UISchemaGenerator.GeneratorError.duplicatePropertyName(
+        propertyName: "card",
+        componentName: "card"
+      )
+    ) {
       try A2UISchemaGenerator.generateBasicCatalogComponents(repoRoot: collisionRoot)
-    } throws: { error in
-      if case .duplicatePropertyName(propertyName: "card", componentName: "card") =
-        error as? A2UISchemaGenerator.GeneratorError
-      {
-        return true
-      }
-      return false
     }
   }
 
   @Test func generateBasicCatalogEscapesCombiningScalarAfterBackslash() throws {
-    let comp: [String: Any] = [
+    let component: [String: Any] = [
       "type": "object",
       "properties": [
         "label": [
@@ -378,8 +422,8 @@ struct A2UISchemaGeneratorTests {
       ],
     ]
     let root = try makeCatalogFixture(
-      v091Components: ["Card": comp],
-      v10Components: ["Card": comp]
+      v091Components: ["Card": component],
+      v10Components: ["Card": component]
     )
     defer { try? FileManager.default.removeItem(at: root) }
 
@@ -391,12 +435,12 @@ struct A2UISchemaGeneratorTests {
   // MARK: - Fixture Helpers
 
   private func makeTempDirectory() throws -> URL {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
       "a2ui-schema-gen-\(UUID().uuidString)",
       isDirectory: true
     )
-    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    return dir
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    return directory
   }
 
   private func writeJSON(_ object: [String: Any], to url: URL) throws {
@@ -439,8 +483,8 @@ struct A2UISchemaGeneratorTests {
         "$id": "https://a2ui.org/specification/v1_0/renderer_capabilities.json"
       ],
     ]
-    for (relPath, body) in defaults {
-      try writeJSON(overrides[relPath] ?? body, to: root.appendingPathComponent(relPath))
+    for (relativePath, body) in defaults {
+      try writeJSON(overrides[relativePath] ?? body, to: root.appendingPathComponent(relativePath))
     }
     return root
   }
