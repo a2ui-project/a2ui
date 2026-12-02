@@ -848,6 +848,8 @@ _SECRET_TOKENS_PLURAL_PREFIXES = frozenset({
     "invite",
 })
 _SECRET_TOKEN_PAIRS = frozenset({
+    ("access", "key"),
+    ("access", "keys"),
     ("api", "key"),
     ("api", "keys"),
     ("api", "signature"),
@@ -1359,17 +1361,21 @@ def _redact_value(
     seen: frozenset[int] = frozenset(),
     ever_seen: set[int] | None = None,
     shared_budget: list[int] | None = None,
+    truncated: list[bool] | None = None,
 ) -> Any:
     """Copies `value`, leaving out excluded and unallowed secret fields."""
     if ever_seen is None:
         ever_seen = set()
     if shared_budget is None:
         shared_budget = [_MAX_REDACT_CONTAINERS]
+    if truncated is None:
+        truncated = [False]
     if isinstance(value, Mapping):
         if depth >= _MAX_INSPECT_DEPTH or id(value) in seen:
             return {}
         if id(value) in ever_seen:
             if shared_budget[0] <= 0:
+                truncated[0] = True
                 return {}
             shared_budget[0] -= 1
         else:
@@ -1394,6 +1400,7 @@ def _redact_value(
                         seen=next_seen,
                         ever_seen=ever_seen,
                         shared_budget=shared_budget,
+                        truncated=truncated,
                     )
                     if pruned:
                         kept[key] = pruned
@@ -1407,6 +1414,7 @@ def _redact_value(
                 seen=next_seen,
                 ever_seen=ever_seen,
                 shared_budget=shared_budget,
+                truncated=truncated,
             )
         return kept
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
@@ -1418,6 +1426,7 @@ def _redact_value(
             return []
         if id(value) in ever_seen:
             if shared_budget[0] <= 0:
+                truncated[0] = True
                 return []
             shared_budget[0] -= 1
         else:
@@ -1440,11 +1449,36 @@ def _redact_value(
                     seen=next_seen,
                     ever_seen=ever_seen,
                     shared_budget=shared_budget,
+                    truncated=truncated,
                 )
             )
             for idx, item in enumerate(value)
         ]
     return value if _is_json_value(value) else None
+
+
+def _redact_payload_with_status(
+    data: Mapping[str, Any],
+    *,
+    exclude: Collection[str] = (),
+    mutable_paths: Collection[str] = (),
+    is_secret: Callable[[PointerSummary], bool] | None = None,
+    classifier: PointerTypeClassifier | None = None,
+) -> tuple[dict[str, Any], bool]:
+    """Undecorated helper returning `(redacted_copy, shared_budget_exhausted)`."""
+    if not isinstance(data, Mapping):
+        raise TypeError(f"data must be a mapping, got {type(data).__name__}.")
+    rules = _RedactionRules(
+        exclude=frozenset(_validate_path_collection(exclude, "exclude")),
+        explicit_mutable_paths=frozenset(
+            _validate_path_collection(mutable_paths, "mutable_paths")
+        ),
+        is_secret=is_secret if is_secret is not None else is_secret_pointer,
+        classifier=classifier if classifier is not None else _DEFAULT_CLASSIFIER,
+    )
+    truncated = [False]
+    redacted: dict[str, Any] = _redact_value(data, "", rules, truncated=truncated)
+    return redacted, truncated[0]
 
 
 @experimental
@@ -1455,6 +1489,7 @@ def redact_payload(
     mutable_paths: Collection[str] = (),
     is_secret: Callable[[PointerSummary], bool] | None = None,
     classifier: PointerTypeClassifier | None = None,
+    on_budget_exhausted: Literal["truncate", "raise"] = "truncate",
 ) -> dict[str, Any]:
     """Copies `data` without the fields that `inspect_pointers` hides.
 
@@ -1492,15 +1527,20 @@ def redact_payload(
         TypeError: If `data` is not a mapping, or if `exclude` or
             `mutable_paths` is a string.
     """
-    if not isinstance(data, Mapping):
-        raise TypeError(f"data must be a mapping, got {type(data).__name__}.")
-    rules = _RedactionRules(
-        exclude=frozenset(_validate_path_collection(exclude, "exclude")),
-        explicit_mutable_paths=frozenset(
-            _validate_path_collection(mutable_paths, "mutable_paths")
-        ),
-        is_secret=is_secret if is_secret is not None else is_secret_pointer,
-        classifier=classifier if classifier is not None else _DEFAULT_CLASSIFIER,
+    if on_budget_exhausted not in ("truncate", "raise"):
+        raise ValueError(
+            "on_budget_exhausted must be 'truncate' or 'raise', got"
+            f" {on_budget_exhausted!r}."
+        )
+    redacted, truncated = _redact_payload_with_status(
+        data,
+        exclude=exclude,
+        mutable_paths=mutable_paths,
+        is_secret=is_secret,
+        classifier=classifier,
     )
-    redacted: dict[str, Any] = _redact_value(data, "", rules)
+    if truncated and on_budget_exhausted == "raise":
+        raise A2uiValidationError(
+            "Payload shared-reference redaction budget exhausted."
+        )
     return redacted

@@ -1573,3 +1573,24 @@ def test_r4_redact_payload_preserves_large_arrays_and_trailing_sibling_keys() ->
     assert redacted["items"][0] == {"name": "n0"}
     assert redacted["items"][4999] == {"name": "n4999"}
     assert redacted["title"] == "Hello"
+
+
+def test_r5_access_key_pairs_redacted_and_shared_budget_signals_truncation() -> None:
+    payload = {
+        "title": "Hello",
+        "access_key": "AKIA-SECRET-1",
+        "accessKey": "AKIA-SECRET-2",
+        "access_keys": ["AKIA-SECRET-3"],
+        "aws_access_key_id": "AKID-SECRET",
+    }
+    redacted = redact_payload(payload)
+    assert redacted == {"title": "Hello"}
+
+    shared_meta = {"currency": "USD"}
+    heavy = {"items": [{"id": i, "meta": shared_meta} for i in range(5000)]}
+    with pytest.raises(A2uiValidationError, match="redaction budget exhausted"):
+        redact_payload(heavy, on_budget_exhausted="raise")
+
+    distinct = {"items": [{"id": i, "meta": {"currency": "USD"}} for i in range(5000)]}
+    redacted_distinct = redact_payload(distinct, on_budget_exhausted="raise")
+    assert len(redacted_distinct["items"]) == 5000
