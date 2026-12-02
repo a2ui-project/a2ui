@@ -1551,7 +1551,7 @@ export class DataContext {
    * @param argSignals Resolved argument signals to read and clean up.
    * @param invoker Invoker of the catalog the call resolved to.
    * @param keepPending Whether the call is nested inside a function argument.
-   * @returns A `Signal` holding the evaluated result.
+   * @return A `Signal` holding the evaluated result.
    */
   private resolveImmediateFunctionSignal<V>(
     callName: string,

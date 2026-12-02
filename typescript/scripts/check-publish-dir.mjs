@@ -22,7 +22,7 @@ import {fileURLToPath} from 'node:url';
  * Ensures that publishing is only triggered from a package's `dist/` directory.
  *
  * @param {string} [cwd=process.cwd()] - The working directory to verify.
- * @returns {boolean} Whether the directory basename is 'dist'.
+ * @return {boolean} Whether the directory basename is 'dist'.
  */
 export function checkPublishDir(cwd = process.cwd()) {
   if (basename(cwd) !== 'dist') {
