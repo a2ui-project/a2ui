@@ -1323,9 +1323,16 @@ function convertPropertyToZod(
         schema.default === undefined && resolvedRef instanceof z.ZodDefault;
       const inheritedDefault = hasInheritedDefault ? resolvedRef._def.defaultValue() : undefined;
       const baseSchema = hasInheritedDefault ? resolvedRef._def.innerType : resolvedRef;
+      const constrainedRef = applyLocalObjectConstraints(
+        baseSchema,
+        schema,
+        docRoot,
+        activePointers,
+        cache,
+      );
 
       const finalized = finalizePropertyZod(
-        baseSchema,
+        constrainedRef,
         {
           ...schema,
           description: undefined,

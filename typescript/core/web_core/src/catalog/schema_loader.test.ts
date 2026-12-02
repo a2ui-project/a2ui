@@ -3241,5 +3241,239 @@ describe('Catalog.fromJson & schema_loader', () => {
       });
       assert.strictEqual(schema.safeParse({forbiddenProp: 'anything'}).success, false);
     });
+
+    it('emits a single unrecognized_keys issue for unevaluatedProperties: false on function arguments', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {a: {type: 'string'}},
+        unevaluatedProperties: false,
+      });
+
+      const res = schema.safeParse({a: 'ok', extra: 1});
+      assert.strictEqual(res.success, false);
+      if (!res.success) {
+        const unrecognized = res.error.issues.filter(
+          i => i.code === z.ZodIssueCode.unrecognized_keys,
+        );
+        assert.strictEqual(unrecognized.length, 1);
+      }
+    });
+
+    it('evaluates local additionalProperties: false before sibling branch defaults materialize', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        allOf: [
+          {
+            type: 'object',
+            properties: {a: {type: 'string'}},
+            additionalProperties: false,
+          },
+          {
+            type: 'object',
+            properties: {b: {type: 'string', default: 'auto'}},
+          },
+        ],
+      });
+
+      assert.deepStrictEqual(schema.parse({a: 'ok'}), {a: 'ok', b: 'auto'});
+      assert.strictEqual(schema.safeParse({a: 'ok', b: 'explicit'}).success, false);
+    });
+
+    it('disqualifies allOf fast-path merge for $ref sibling keywords, boolean if, and non-object constraints', () => {
+      const doc = {
+        $defs: {
+          BaseObj: {
+            type: 'object',
+            properties: {a: {type: 'string'}},
+          },
+          RefWithSibling: {
+            allOf: [
+              {
+                $ref: '#/$defs/BaseObj',
+                properties: {b: {type: 'number'}},
+                required: ['b'],
+              },
+            ],
+          },
+          BooleanIfObj: {
+            allOf: [
+              {type: 'object', properties: {flag: {type: 'boolean'}}},
+              {if: false, then: {required: ['missing']}, else: {required: ['flag']}},
+            ],
+          },
+          MixedStringConstraint: {
+            allOf: [{minLength: 3}, {maxLength: 5}],
+          },
+        },
+      };
+
+      const schema = convertFunctionArgsJsonSchemaToZod(
+        {
+          type: 'object',
+          properties: {
+            refSibling: {$ref: '#/$defs/RefWithSibling'},
+            boolIf: {$ref: '#/$defs/BooleanIfObj'},
+            strVal: {$ref: '#/$defs/MixedStringConstraint'},
+          },
+        },
+        doc,
+      );
+
+      assert.strictEqual(schema.safeParse({refSibling: {a: 'x'}}).success, false);
+      assert.strictEqual(schema.safeParse({refSibling: {a: 'x', b: 1}}).success, true);
+      assert.strictEqual(schema.safeParse({boolIf: {}}).success, false);
+      assert.strictEqual(schema.safeParse({boolIf: {flag: true}}).success, true);
+      assert.strictEqual(schema.safeParse({strVal: 'abcd'}).success, true);
+      assert.strictEqual(schema.safeParse({strVal: 'ab'}).success, false);
+    });
+
+    it('enforces boolean false subschemas in array items and patternProperties', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          emptyArrOnly: {
+            type: 'array',
+            items: false,
+          },
+          noPrivateKeys: {
+            type: 'object',
+            properties: {ok: {type: 'string'}},
+            patternProperties: {'^_': false},
+          },
+        },
+      });
+
+      assert.strictEqual(schema.safeParse({emptyArrOnly: []}).success, true);
+      assert.strictEqual(schema.safeParse({emptyArrOnly: ['item']}).success, false);
+      assert.strictEqual(schema.safeParse({noPrivateKeys: {ok: 'yes'}}).success, true);
+      assert.strictEqual(schema.safeParse({noPrivateKeys: {ok: 'yes', _secret: 1}}).success, false);
+    });
+
+    it('preserves default values on optional $ref properties with sibling constraints', () => {
+      const doc = {
+        $defs: {
+          DefaultedMode: {
+            type: 'string',
+            default: 'standard',
+          },
+        },
+      };
+
+      const schema = convertFunctionArgsJsonSchemaToZod(
+        {
+          type: 'object',
+          properties: {
+            mode: {
+              $ref: '#/$defs/DefaultedMode',
+              not: {const: 'forbidden'},
+            },
+          },
+        },
+        doc,
+      );
+
+      assert.deepStrictEqual(schema.parse({}), {mode: 'standard'});
+      assert.strictEqual(schema.safeParse({mode: 'forbidden'}).success, false);
+    });
+    it('preserves unrecognized_keys metadata on conditional if/then/else failures', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {mode: {type: 'string'}},
+        if: {properties: {mode: {const: 'strict'}}, required: ['mode']},
+        then: {
+          type: 'object',
+          properties: {mode: {type: 'string'}},
+          additionalProperties: false,
+        },
+      });
+
+      const res = schema.safeParse({mode: 'strict', extraKey: 123});
+      assert.strictEqual(res.success, false);
+      if (!res.success) {
+        const unrecognized = res.error.issues.find(
+          i => i.code === z.ZodIssueCode.unrecognized_keys,
+        );
+        assert.ok(unrecognized);
+        if (unrecognized?.code === z.ZodIssueCode.unrecognized_keys) {
+          assert.deepStrictEqual(unrecognized.keys, ['extraKey']);
+        }
+      }
+    });
+
+    it('enforces function-argument oneOf/anyOf with boolean false branches or array-typed object branches', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          payload: {
+            oneOf: [
+              {type: ['object', 'null'], properties: {id: {type: 'string'}}, required: ['id']},
+              false,
+            ],
+          },
+        },
+        anyOf: [
+          {type: ['object', 'null'], properties: {payload: {}}, required: ['payload']},
+          false,
+        ],
+      });
+
+      assert.strictEqual(schema.safeParse({payload: {id: '123'}}).success, true);
+      assert.strictEqual(schema.safeParse({payload: null}).success, true);
+      assert.strictEqual(schema.safeParse({}).success, false);
+    });
+
+    it('treats explicit undefined property values as absent for required and dependentSchemas', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {
+          trigger: {type: 'string'},
+          target: {type: 'string'},
+        },
+        required: ['id'],
+        dependentSchemas: {
+          trigger: {required: ['target']},
+        },
+      });
+
+      assert.strictEqual(schema.safeParse({id: undefined}).success, false);
+      assert.strictEqual(schema.safeParse({id: '1', trigger: undefined}).success, true);
+      assert.strictEqual(schema.safeParse({id: '1', trigger: 'on'}).success, false);
+      assert.strictEqual(schema.safeParse({id: '1', trigger: 'on', target: 'ok'}).success, true);
+    });
+
+    it('preserves REF marker when a second allOf branch overrides plain description on a common type', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        allOf: [
+          {
+            type: 'object',
+            properties: {
+              enabled: {$ref: 'common_types.json#/$defs/DynamicBoolean'},
+            },
+          },
+          {
+            type: 'object',
+            properties: {
+              enabled: {description: 'Whether the feature is active'},
+            },
+          },
+        ],
+      }) as z.ZodObject<z.ZodRawShape>;
+
+      assert.strictEqual(
+        schema.shape.enabled.description,
+        'REF:common_types.json#/$defs/DynamicBoolean|Whether the feature is active',
+      );
+    });
+
+    it('uses Object.prototype.hasOwnProperty in anyOf required-disjunction checks', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        additionalProperties: true,
+        anyOf: [{required: ['toString']}, {required: ['valueOf']}],
+      });
+
+      assert.strictEqual(schema.safeParse({}).success, false);
+      assert.strictEqual(schema.safeParse({toString: 'custom'}).success, true);
+    });
   });
 });
