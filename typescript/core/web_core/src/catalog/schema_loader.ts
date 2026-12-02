@@ -2116,7 +2116,15 @@ function extractRequiredDisjunction(branches: unknown): string[][] | undefined {
  * and another leaves the same optional property as `.optional()`.
  */
 function mergeOverlappingArgProperty(first: z.ZodTypeAny, second: z.ZodTypeAny): z.ZodTypeAny {
-  const preservedDescription = second.description ?? first.description;
+  let preservedDescription = second.description ?? first.description;
+  if (
+    first.description?.startsWith('REF:') &&
+    second.description !== undefined &&
+    !second.description.startsWith('REF:')
+  ) {
+    const refPart = first.description.slice(4).split('|')[0];
+    preservedDescription = `REF:${refPart}|${second.description}`;
+  }
   let combined: z.ZodTypeAny;
   if (first instanceof z.ZodDefault && second instanceof z.ZodDefault) {
     combined = first._def.innerType.and(second._def.innerType).default(second._def.defaultValue());
@@ -2146,177 +2154,213 @@ function mergeOverlappingArgProperty(first: z.ZodTypeAny, second: z.ZodTypeAny):
  *     refinement when `patternProperties` apply.
  */
 export function convertFunctionArgsJsonSchemaToZod(
-  rawSchema: Record<string, unknown>,
-  rootDoc?: Record<string, unknown>,
-  defCache = new Map<string, z.ZodTypeAny>(),
+  inputSchema: Record<string, unknown>,
+  docRoot?: Record<string, unknown>,
+  cache = new Map<string, z.ZodTypeAny>(),
 ): z.ZodTypeAny {
-  const collected = collectArgSubSchemas(rawSchema, rootDoc);
-  const allSchemas = collected.schemas;
+  const {schemas: subSchemas, hasUnresolvable} = collectArgSubSchemas(inputSchema, docRoot);
 
-  if (allSchemas.length === 0) {
-    if (collected.hasUnresolvable) {
+  if (subSchemas.length === 0) {
+    if (hasUnresolvable) {
       return z.record(z.unknown());
     }
-    const base = isExplicitlyOpen(rawSchema) ? z.record(z.unknown()) : z.object({}).strict();
-    return applyDependentRequiredConstraints(applyObjectKeyCountConstraints(base, [rawSchema]), [
-      rawSchema,
-    ]);
+    const emptyBase = isExplicitlyOpen(inputSchema) ? z.record(z.unknown()) : z.object({}).strict();
+    return applyDependentRequiredConstraints(
+      applyObjectKeyCountConstraints(emptyBase, [inputSchema]),
+      [inputSchema],
+    );
   }
 
-  const requiredSet = new Set<string>();
-  for (const s of allSchemas) {
-    if (Array.isArray(s.required)) {
-      s.required.forEach((r: unknown) => {
-        if (typeof r === 'string') requiredSet.add(r);
-      });
+  const requiredKeys = new Set<string>();
+  for (const sub of subSchemas) {
+    if (Array.isArray(sub.required)) {
+      for (const reqKey of sub.required) {
+        if (typeof reqKey === 'string') {
+          requiredKeys.add(reqKey);
+        }
+      }
     }
   }
 
-  const shape: Record<string, z.ZodTypeAny> = {};
-  for (const s of allSchemas) {
-    if (s.properties && typeof s.properties === 'object' && !Array.isArray(s.properties)) {
-      const propShape = convertPropertiesToShape(
-        s.properties as Record<string, unknown>,
-        requiredSet,
+  const propShapeMap: Record<string, z.ZodTypeAny> = {};
+  for (const sub of subSchemas) {
+    if (isPlainObject(sub.properties)) {
+      const convertedProps = convertPropertiesToShape(
+        sub.properties,
+        requiredKeys,
         false,
-        rootDoc,
+        docRoot,
         undefined,
-        defCache,
+        cache,
       );
-      for (const [propName, propZod] of Object.entries(propShape)) {
-        shape[propName] = Object.hasOwn(shape, propName)
-          ? mergeOverlappingArgProperty(shape[propName], propZod)
-          : propZod;
+      for (const [key, fieldZod] of Object.entries(convertedProps)) {
+        propShapeMap[key] = Object.hasOwn(propShapeMap, key)
+          ? mergeOverlappingArgProperty(propShapeMap[key], fieldZod)
+          : fieldZod;
       }
     }
   }
 
-  const hasRootAdditionalPropsFalse = rawSchema.additionalProperties === false;
-  const allowExtra =
-    !hasRootAdditionalPropsFalse &&
-    (collected.hasUnresolvable || allSchemas.some(s => isExplicitlyOpen(s)));
+  const rootForbidsExtra = inputSchema.additionalProperties === false;
+  const permitExtraKeys =
+    !rootForbidsExtra &&
+    (hasUnresolvable ||
+      subSchemas.some(sub => isExplicitlyOpen(sub) || sub.unevaluatedProperties === false));
 
-  const obj = z.object(shape);
-  const rootClosePiece =
-    allSchemas.length > 1 && isPlainObject(rawSchema.additionalProperties)
-      ? {...rawSchema, additionalProperties: undefined}
-      : rawSchema;
-  const closePieces: Record<string, unknown>[] = [rootClosePiece];
-  if (!hasRootAdditionalPropsFalse) {
-    for (const s of allSchemas) {
-      if (s !== rawSchema && isPlainObject(s.patternProperties)) {
-        closePieces.push({patternProperties: s.patternProperties});
+  const baseObjectZod = z.object(propShapeMap);
+  const rootCloseFragment =
+    subSchemas.length > 1 && isPlainObject(inputSchema.additionalProperties)
+      ? {...inputSchema, additionalProperties: undefined}
+      : inputSchema;
+  const closeFragments: Record<string, unknown>[] = [rootCloseFragment];
+  if (!rootForbidsExtra) {
+    for (const sub of subSchemas) {
+      if (sub !== inputSchema && isPlainObject(sub.patternProperties)) {
+        closeFragments.push({patternProperties: sub.patternProperties});
       }
     }
   }
-  let closed: z.ZodTypeAny = closeObjectSchema(
-    obj,
-    closePieces,
-    !allowExtra,
-    rootDoc,
+
+  let validatedZod: z.ZodTypeAny = closeObjectSchema(
+    baseObjectZod,
+    closeFragments,
+    !permitExtraKeys,
+    docRoot,
     undefined,
-    defCache,
+    cache,
   );
-  const omittedRequired = Array.from(requiredSet).filter(key => !Object.hasOwn(shape, key));
-  closed = applyRequiredKeysConstraint(closed, omittedRequired);
-  const branchSchemas = allSchemas.filter(s => s !== rawSchema);
-  closed = applyDependentRequiredConstraints(
-    applyObjectKeyCountConstraints(closed, branchSchemas),
-    branchSchemas,
+
+  const missingDeclaredRequired = Array.from(requiredKeys).filter(
+    key => !Object.hasOwn(propShapeMap, key),
   );
-  for (const s of allSchemas) {
+  validatedZod = applyRequiredKeysConstraint(validatedZod, missingDeclaredRequired);
+
+  const nonRootSchemas = subSchemas.filter(sub => sub !== inputSchema);
+  validatedZod = applyDependentRequiredConstraints(
+    applyObjectKeyCountConstraints(validatedZod, nonRootSchemas),
+    nonRootSchemas,
+  );
+
+  for (const sub of subSchemas) {
     if (
-      (s !== rawSchema || allSchemas.length > 1) &&
-      (s.additionalProperties === false || isPlainObject(s.additionalProperties))
+      (sub !== inputSchema || subSchemas.length > 1) &&
+      (sub.additionalProperties === false || isPlainObject(sub.additionalProperties))
     ) {
-      closed = applyLocalObjectConstraints(closed, s, rootDoc, undefined, defCache);
+      validatedZod = applyLocalObjectConstraints(validatedZod, sub, docRoot, undefined, cache);
     }
-    if (s.not === true || isPlainObject(s.not)) {
-      const notSchema =
-        s.not === true
+
+    if (sub.not === true || isPlainObject(sub.not)) {
+      const prohibitedSchema =
+        sub.not === true
           ? z.any()
           : convertPropertyToZod(
-              s.not as Record<string, unknown>,
-              rootDoc,
+              sub.not as Record<string, unknown>,
+              docRoot,
               new Set<string>(),
-              defCache,
+              cache,
             );
-      closed = z.preprocess((val, ctx) => {
-        if (notSchema.safeParse(val).success) {
+      validatedZod = z.preprocess((val, ctx) => {
+        if (prohibitedSchema.safeParse(val).success) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
             message: 'Value matched prohibited "not" schema',
           });
         }
         return val;
-      }, closed);
+      }, validatedZod);
     }
-    if (typeof s.if === 'boolean' || isPlainObject(s.if)) {
-      closed = applyConditionalSchemaConstraint(closed, s, rootDoc, new Set<string>(), defCache);
-    }
-    if (isPlainObject(s.dependentSchemas)) {
-      closed = applyDependentSchemasConstraint(closed, s, rootDoc, new Set<string>(), defCache);
-    }
-    if (s.unevaluatedProperties !== undefined) {
-      closed = applyUnevaluatedPropertiesConstraint(
-        closed,
-        s,
-        rootDoc,
+
+    if (typeof sub.if === 'boolean' || isPlainObject(sub.if)) {
+      validatedZod = applyConditionalSchemaConstraint(
+        validatedZod,
+        sub,
+        docRoot,
         new Set<string>(),
-        defCache,
+        cache,
       );
     }
-    const groups = extractRequiredDisjunction(s.anyOf);
-    if (groups) {
-      const label = groups.map(g => g.map(k => `'${k}'`).join('+')).join(', ');
-      closed = z.preprocess((args, ctx) => {
+
+    if (isPlainObject(sub.dependentSchemas)) {
+      validatedZod = applyDependentSchemasConstraint(
+        validatedZod,
+        sub,
+        docRoot,
+        new Set<string>(),
+        cache,
+      );
+    }
+
+    if (sub.unevaluatedProperties !== undefined) {
+      validatedZod = applyUnevaluatedPropertiesConstraint(
+        validatedZod,
+        sub,
+        docRoot,
+        new Set<string>(),
+        cache,
+      );
+    }
+
+    const reqDisjunctionGroups = extractRequiredDisjunction(sub.anyOf);
+    if (reqDisjunctionGroups) {
+      const formattedLabel = reqDisjunctionGroups
+        .map(grp => grp.map(k => `'${k}'`).join('+'))
+        .join(', ');
+      validatedZod = z.preprocess((args, ctx) => {
         if (
           !isPlainObject(args) ||
-          !groups.some(group => group.every(key => args[key] !== undefined))
+          !reqDisjunctionGroups.some(grp =>
+            grp.every(
+              key => Object.prototype.hasOwnProperty.call(args, key) && args[key] !== undefined,
+            ),
+          )
         ) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
-            message: `At least one of ${label} must be provided.`,
+            message: `At least one of ${formattedLabel} must be provided.`,
           });
         }
         return args;
-      }, closed);
+      }, validatedZod);
     }
 
-    const unionKeywords: Array<'oneOf' | 'anyOf'> = [];
-    if (Array.isArray(s.oneOf)) unionKeywords.push('oneOf');
-    if (Array.isArray(s.anyOf) && !groups) unionKeywords.push('anyOf');
-    for (const kw of unionKeywords) {
-      const branches = s[kw] as unknown[];
-      const hasObjectBranch = branches.some(
-        b => isPlainObject(b) && (b.type === undefined || b.type === 'object'),
+    const activeUnions: Array<'oneOf' | 'anyOf'> = [];
+    if (Array.isArray(sub.oneOf)) activeUnions.push('oneOf');
+    if (Array.isArray(sub.anyOf) && !reqDisjunctionGroups) activeUnions.push('anyOf');
+
+    for (const unionKw of activeUnions) {
+      const branches = sub[unionKw] as unknown[];
+      const canMatchObjectOrFalse = branches.some(
+        b =>
+          b === false ||
+          b === true ||
+          (isPlainObject(b) &&
+            (b.type === undefined ||
+              b.type === 'object' ||
+              (Array.isArray(b.type) && b.type.includes('object')))),
       );
-      if (hasObjectBranch) {
+      if (canMatchObjectOrFalse) {
         const unionZod = convertUnionToZod(
-          kw === 'oneOf' ? {oneOf: s.oneOf} : {anyOf: s.anyOf},
-          rootDoc,
+          unionKw === 'oneOf' ? {oneOf: sub.oneOf} : {anyOf: sub.anyOf},
+          docRoot,
           new Set<string>(),
-          defCache,
+          cache,
         );
         if (unionZod) {
-          closed = z.preprocess((val, ctx) => {
-            const res = unionZod.safeParse(val);
-            if (!res.success) {
-              for (const issue of res.error.issues) {
-                ctx.addIssue({
-                  code: z.ZodIssueCode.custom,
-                  message: issue.message,
-                  path: issue.path,
-                });
+          validatedZod = z.preprocess((val, ctx) => {
+            const parsed = unionZod.safeParse(val);
+            if (!parsed.success) {
+              for (const issue of parsed.error.issues) {
+                ctx.addIssue({...issue} as z.IssueData);
               }
             }
             return val;
-          }, closed);
+          }, validatedZod);
         }
       }
     }
   }
-  return closed;
+
+  return validatedZod;
 }
 
 /**
