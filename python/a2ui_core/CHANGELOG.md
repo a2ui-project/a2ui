@@ -1,5 +1,7 @@
 ## Unreleased
 
+## 0.8.0 (2026-12-02)
+
 - **BREAKING CHANGE**: (v0_9_1) `get_agent_to_renderer_schema_map` and
   `get_agent_to_renderer_schema_json` give the v0.9.1 schema the `$id`
   `https://a2ui.org/specification/v0_9_1/server_to_client.json`, which

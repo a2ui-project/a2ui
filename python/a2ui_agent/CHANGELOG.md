@@ -1,5 +1,7 @@
 ## Unreleased
 
+## 0.13.0 (2026-12-02)
+
 - `resolve_catalogs` reads the capabilities of v0.9 and v0.9.1 catalogs from
   the `v0.9.1` entry, falling back to `v0.9` when `v0.9.1` is absent or
   activates no catalog. When a renderer sends both entries, both are validated,
