@@ -453,13 +453,18 @@ void main() {
     // The dropdown shows a dot of the label's color.
     await tester.tap(find.byTooltip('Choose labels').first);
     await tester.pumpAndSettle();
+    // The predicate runs on every box in the app, and not all of them have a
+    // BoxDecoration: on macOS, the page transition draws its shadow with a
+    // decoration of its own.
     expect(
       find.descendant(
         of: find.widgetWithText(MenuItemButton, 'area: docs'),
         matching: find.byWidgetPredicate(
-          (w) =>
-              w is DecoratedBox &&
-              (w.decoration as BoxDecoration).color == const Color(0xFF1D76DB),
+          (w) => switch (w) {
+            DecoratedBox(decoration: BoxDecoration(:final Color? color)) =>
+              color == const Color(0xFF1D76DB),
+            _ => false,
+          },
         ),
       ),
       findsOneWidget,
@@ -1400,6 +1405,69 @@ void main() {
     expect(find.byIcon(Icons.check_circle), findsOneWidget);
     expect(find.byTooltip(RegExp('no longer belongs')), findsOneWidget);
     expect(find.text('Needs triage (2/3)'), findsOneWidget);
+  });
+
+  group('after Refresh next to the tabs, a closed item', () {
+    /// The colors of the item icons that [label] names.
+    List<Color?> colorsOf(WidgetTester tester, String label) => [
+      for (final Icon icon in tester.widgetList<Icon>(
+        find.byWidgetPredicate((w) => w is Icon && w.semanticLabel == label),
+      ))
+        icon.color,
+    ];
+
+    Future<void> refreshTabs(WidgetTester tester) => settle(tester, () async {
+      await tester.tap(find.byTooltip(RegExp('^Refresh the items')));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    });
+
+    testWidgets('has a purple icon in the list and on its tab, for an '
+        'issue', (tester) async {
+      await pumpApp(tester);
+      await tester.tap(find.byTooltip('Locate in the list'));
+      await tester.pumpAndSettle();
+      // One icon in the list, and one on the tab.
+      expect(colorsOf(tester, 'Issue with open PRs'), [
+        Colors.green.shade700,
+        Colors.green.shade700,
+      ]);
+
+      github.change(10, (item) => item['state'] = 'CLOSED');
+      await refreshTabs(tester);
+
+      expect(colorsOf(tester, 'Issue with open PRs'), isEmpty);
+      expect(colorsOf(tester, 'Issue with open PRs, closed'), [
+        Colors.purple.shade700,
+        Colors.purple.shade700,
+      ]);
+      expect(find.byTooltip('Issue with open PRs, closed'), findsOneWidget);
+    });
+
+    testWidgets('has a red icon for a PR closed without merging, and a '
+        'purple one for a merged PR', (tester) async {
+      await pumpApp(tester, selectFirst: false);
+      controller.select(a2ui(20));
+      await tester.pumpAndSettle();
+      expect(
+        colorsOf(tester, 'PR with issues'),
+        contains(Colors.orange.shade700),
+      );
+
+      github.change(20, (item) => item['state'] = 'CLOSED');
+      await refreshTabs(tester);
+      expect(colorsOf(tester, 'PR with issues'), isEmpty);
+      expect(
+        colorsOf(tester, 'PR with issues, closed'),
+        allOf(isNotEmpty, everyElement(Colors.red.shade700)),
+      );
+
+      github.change(20, (item) => item['state'] = 'MERGED');
+      await refreshTabs(tester);
+      expect(
+        colorsOf(tester, 'PR with issues, merged'),
+        allOf(isNotEmpty, everyElement(Colors.purple.shade700)),
+      );
+    });
   });
 
   testWidgets('X removes the selected item from the list', (tester) async {
