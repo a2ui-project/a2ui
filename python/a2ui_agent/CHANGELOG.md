@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Added the unified `a2ui.agent` public facade and re-exported `InferenceFormat`
+  and `InferenceFormatFactory` from `a2ui.inference_formats`.
 - Added `RendererState.commit(payload)` for atomic apply + topology validation
   and `RendererState.surface_catalogs` for reading tracked surface default
   catalogs, and updated `validate_payload` to preserve
