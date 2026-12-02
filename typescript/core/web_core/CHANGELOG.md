@@ -1,6 +1,6 @@
 ## Unreleased
 
-- (v0_9) `MessageProcessor` stores an explicit `null` that an `updateDataModel` sets at a non-root path on a v0.9 or v0.9.1 surface, instead of removing the key, as `DataContext.set` already does; v1.0 surfaces still remove the key ([#4525](https://github.com/a2ui-project/a2ui/issues/4525), [#PRNUM](https://github.com/a2ui-project/a2ui/pull/PRNUM)).
+- (v0_9) `MessageProcessor` stores an explicit `null` that an `updateDataModel` sets at a non-root path on a v0.9 or v0.9.1 surface, instead of removing the key, as `DataContext.set` already does; v1.0 surfaces still remove the key ([#4525](https://github.com/a2ui-project/a2ui/issues/4525), [#4537](https://github.com/a2ui-project/a2ui/pull/4537)).
 - Add Lit-free `@a2ui/web_core/universal/host` entry point exporting Web Component registration, element-connected event, host accessibility, and Markdown renderer registration APIs while keeping `@a2ui/web_core/universal` intact ([#4488](https://github.com/a2ui-project/a2ui/issues/4488), [#4502](https://github.com/a2ui-project/a2ui/pull/4502)).
 
 ## 0.17.0
