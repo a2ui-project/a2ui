@@ -19,13 +19,14 @@
  * `sandbox.js`, the proxy script bundled into one self-contained file. Host apps serve this
  * directory as static files (see the README).
  */
-import {build} from 'esbuild';
 import {copyFileSync, mkdirSync, readFileSync, rmSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
+import {build} from 'esbuild';
+
 const packageDir = join(dirname(fileURLToPath(import.meta.url)), '..');
-const sourceDir = join(packageDir, 'src', 'shared', 'sandbox');
+const sourceDir = join(packageDir, 'src');
 const outDir = join(packageDir, 'dist', 'sandbox');
 const entryPoint = join(sourceDir, 'sandbox_main.ts');
 
