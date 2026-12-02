@@ -30,7 +30,7 @@ The flagger uses the following rules to decide if a PR or issue should get **the
      - **NO LABEL** otherwise.
    - If no: continue processing.
 
-4. Was the item opened by a team member, with no unanswered contribution from an out-of-team contributor? A contribution (a comment, a PR review or a review comment) is unanswered while it is the latest human contribution, so a reply or review from a team member answers it.
+4. Is it issue opened by a team member, with no unanswered contribution from an out-of-team comment?
 
    - If yes: **NO LABEL**.
    - If no: continue processing.
