@@ -827,19 +827,30 @@ class _MacroMetadata:
 
 
 def _normalize_component_names(
-    values: Sequence[str], param_name: str
+    values: Sequence[str] | None, param_name: str
 ) -> tuple[str, ...]:
     """Validates and deduplicates a sequence of component names."""
+    if values is None:
+        return ()
     if isinstance(values, (str, bytes, bytearray)):
         raise TypeError(
             f"{param_name} must be a sequence of component names, not a string."
         )
     normalized: list[str] = []
     for item in values:
-        if not isinstance(item, str) or not is_valid_uax31_identifier(item):
+        if not isinstance(item, str):
+            raise TypeError(
+                f"{param_name} entries must be strings, got {type(item).__name__}."
+            )
+        if not is_valid_uax31_identifier(item):
             raise ValueError(
                 f"{param_name} entries must be valid component identifiers, got"
                 f" {item!r}."
+            )
+        if param_name == "allowed_children" and item == "Surface":
+            raise ValueError(
+                "allowed_children cannot contain 'Surface'; 'Surface' is only"
+                " valid in allowed_parents."
             )
         normalized.append(item)
     return tuple(dict.fromkeys(normalized))
@@ -849,8 +860,8 @@ def macro(
     name: str | Callable[..., Any] | None = None,
     description: str | None = None,
     *,
-    allowed_parents: Sequence[str] = (),
-    allowed_children: Sequence[str] = (),
+    allowed_parents: Sequence[str] | None = (),
+    allowed_children: Sequence[str] | None = (),
 ) -> Any:
     """Decorator to define an A2UI macro.
 

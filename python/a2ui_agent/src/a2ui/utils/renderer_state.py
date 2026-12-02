@@ -71,8 +71,6 @@ from a2ui.utils.component_envelope import get_envelope_value
 
 __all__ = [
     "RendererState",
-    "commit_or_validate_messages",
-    "seed_surface_catalogs",
     "validate_payload",
 ]
 
@@ -234,9 +232,45 @@ class RendererState:
         """The ids of the surfaces the renderer holds, in no particular order."""
         return list(self._processor.model.surfaces)
 
+    @property
+    def surface_catalogs(self) -> dict[str, str | None]:
+        """Returns a snapshot mapping each tracked surface id to its default catalog id (or `None`)."""
+        result: dict[str, str | None] = {}
+        for sid in self.surface_ids:
+            surf = self.get_surface(sid)
+            result[sid] = (
+                surf.default_catalog.catalog_id
+                if surf is not None and surf.default_catalog is not None
+                else None
+            )
+        return result
+
     def get_surface(self, surface_id: str) -> SurfaceModel | None:
         """Returns the surface with the id, or None. Callers must not modify it."""
         return self._processor.model.get_surface(surface_id)
+
+    def commit(self, payload: _MessagePayload) -> list[str]:
+        """Applies and topology-checks `payload` atomically, rolling back on error.
+
+        Equivalent to running `apply(payload)` and `check_topology(touched)`
+        inside `with self.transaction():`.
+
+        Args:
+          payload: One message or an iterable of messages, as parsed JSON
+            mappings or typed schema models, which may be mixed.
+
+        Returns:
+          The ids of the surfaces the messages create, update, or delete, in
+          the order the messages first name them.
+
+        Raises:
+          A2uiValidationError: If any message or resulting surface topology is
+            invalid; the state is rolled back unchanged.
+        """
+        with self.transaction():
+            touched = self.apply(payload)
+            self.check_topology(touched)
+        return touched
 
     def apply(self, payload: _MessagePayload) -> list[str]:
         """Checks the messages against the state and applies them.
@@ -1697,100 +1731,3 @@ def _component_types(messages: list[dict[str, Any]]) -> set[str]:
                         name for name in component_type if isinstance(name, str)
                     )
     return component_types
-
-
-def _record_message_surface_catalog(
-    dumped: Mapping[str, Any],
-    default_cid: str | None,
-    known: dict[str, str | None],
-    seen_lifecycle: set[str],
-) -> None:
-    """Infers pre-batch `default_cid` only for surfaces updated before create/delete."""
-    create_op = dumped.get("createSurface")
-    if isinstance(create_op, Mapping):
-        sid = create_op.get("surfaceId")
-        if isinstance(sid, str):
-            seen_lifecycle.add(sid)
-        return
-    delete_op = dumped.get("deleteSurface")
-    if isinstance(delete_op, Mapping):
-        sid = delete_op.get("surfaceId")
-        if isinstance(sid, str):
-            seen_lifecycle.add(sid)
-        return
-    update_op = dumped.get("updateComponents")
-    if not isinstance(update_op, Mapping) or default_cid is None:
-        return
-    sid = update_op.get("surfaceId")
-    if isinstance(sid, str) and sid not in known and sid not in seen_lifecycle:
-        known[sid] = default_cid
-
-
-def seed_surface_catalogs(
-    messages: Sequence[Any],
-    *,
-    catalogs: Sequence[CatalogApi] = (),
-    renderer_state: RendererState | None = None,
-    surface_catalog_ids: Mapping[str, str | None] | None = None,
-) -> dict[str, str | None]:
-    """Builds a pre-batch `surfaceId -> catalogId` map from state, hints, and bare updates.
-
-    Note that `renderer_state` stores post-expansion transport catalog IDs. When
-    expanding sidecar macro catalogs across multiple turns with `MacroExpander`,
-    pass `MacroExpander.surface_catalogs` (or omit `surface_catalogs` on
-    `transform_to_transport` to use instance tracking) for expansion, and use
-    `seed_surface_catalogs` for transport-side validation.
-    """
-    known: dict[str, str | None] = {}
-    if renderer_state is not None:
-        for sid in renderer_state.surface_ids:
-            surf = renderer_state.get_surface(sid)
-            known[sid] = (
-                surf.default_catalog.catalog_id
-                if surf is not None and surf.default_catalog is not None
-                else None
-            )
-    if surface_catalog_ids:
-        known.update(surface_catalog_ids)
-    default_cid = catalogs[0].catalog_id if len(catalogs) == 1 else None
-    seen_lifecycle: set[str] = set()
-    for msg in messages:
-        if isinstance(msg, BaseModel):
-            dumped: Mapping[str, Any] = msg.model_dump(by_alias=True, exclude_none=True)
-        elif isinstance(msg, Mapping):
-            dumped = msg
-        else:
-            continue
-        _record_message_surface_catalog(dumped, default_cid, known, seen_lifecycle)
-    return known
-
-
-def commit_or_validate_messages(
-    messages: Sequence[Any],
-    *,
-    catalogs: Sequence[CatalogApi],
-    renderer_state: RendererState | None = None,
-    surface_catalog_ids: Mapping[str, str | None] | None = None,
-) -> None:
-    """Commits `messages` atomically to `renderer_state`, or runs `validate_payload`.
-
-    When `renderer_state` is provided (stateful mode), applies and
-    topology-checks `messages` inside `renderer_state.transaction()`, rolling
-    back on any validation or topology error; `catalogs` and
-    `surface_catalog_ids` are ignored because `renderer_state` already holds
-    the active catalogs and tracked surfaces.
-
-    When `renderer_state` is `None` (stateless mode), runs `validate_payload`
-    using `catalogs` and `surface_catalog_ids`, preserving `{surface_id: None}`
-    entries as defaultless v1.0 surfaces.
-    """
-    if renderer_state is not None:
-        with renderer_state.transaction():
-            touched = renderer_state.apply(cast(_MessagePayload, messages))
-            renderer_state.check_topology(touched)
-    else:
-        validate_payload(
-            catalogs,
-            cast(_MessagePayload, messages),
-            surface_catalog_ids=surface_catalog_ids,
-        )

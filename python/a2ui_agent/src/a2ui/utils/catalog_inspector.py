@@ -26,7 +26,7 @@ from a2ui.core.common import to_protocol_version
 from a2ui.core.schema import ProtocolVersion
 
 from ._catalogs import check_mixed_catalogs, surface_catalog_id
-from ._experimental import experimental
+from ._experimental import _warn, experimental
 from ._schema_helper import CatalogSchemaHelper, is_action_slot
 
 __all__ = [
@@ -266,13 +266,45 @@ def _type_is_integer(raw_type: Any) -> bool:
     return False
 
 
+def _is_null_branch(schema: Mapping[str, Any]) -> bool:
+    """Returns whether `schema` represents only JSON `null`."""
+    return schema.get("type") == "null" and not any(
+        k in schema for k in ("$ref", "oneOf", "anyOf", "allOf", "enum", "const")
+    )
+
+
+def _is_ignored_integer_union_branch(schema: Mapping[str, Any]) -> bool:
+    """Returns whether a union branch is null or a DataBinding/FunctionCall wrapper."""
+    if _is_null_branch(schema):
+        return True
+    ref = schema.get("$ref")
+    return (
+        isinstance(ref, str)
+        and "type" not in schema
+        and _ref_matches((ref,), ("DataBinding", "FunctionCall"))
+    )
+
+
 def _is_integer_schema(prop_schema: Mapping[str, Any]) -> bool:
-    """Returns whether `prop_schema` or its combinator branches specify `integer`."""
+    """Returns whether `prop_schema` strictly specifies `integer` (ignoring null/binding branches)."""
     if _type_is_integer(prop_schema.get("type")):
         return True
-    return any(
-        _type_is_integer(sub.get("type")) for sub in _combinator_objects(prop_schema)
-    )
+    all_of = prop_schema.get("allOf")
+    if isinstance(all_of, Sequence) and not isinstance(all_of, (str, bytes)):
+        if any(isinstance(sub, Mapping) and _is_integer_schema(sub) for sub in all_of):
+            return True
+    for combinator in ("oneOf", "anyOf"):
+        branches = prop_schema.get(combinator)
+        if not isinstance(branches, Sequence) or isinstance(branches, (str, bytes)):
+            continue
+        value_branches = [
+            sub
+            for sub in branches
+            if isinstance(sub, Mapping) and not _is_ignored_integer_union_branch(sub)
+        ]
+        if value_branches and all(_is_integer_schema(sub) for sub in value_branches):
+            return True
+    return False
 
 
 def _resolve_data_value_type(
@@ -324,12 +356,17 @@ def _extract_enum_values(
     return None
 
 
-def _has_non_enum_object_branch(prop_schema: Mapping[str, Any]) -> bool:
-    """Returns whether any combinator branch accepts an object value without enum."""
+def _has_non_enum_branch(prop_schema: Mapping[str, Any]) -> bool:
+    """Returns whether any `oneOf`/`anyOf` branch accepts a non-null, non-enum value."""
     for sub in _combinator_objects(prop_schema, ("oneOf", "anyOf")):
-        if sub.get("enum") is not None:
+        if sub.get("enum") is not None or "const" in sub or _is_null_branch(sub):
             continue
-        if sub.get("type") == "object" or isinstance(sub.get("properties"), Mapping):
+        if (
+            "$ref" in sub
+            or sub.get("type") is not None
+            or isinstance(sub.get("properties"), Mapping)
+            or "items" in sub
+        ):
             return True
     return False
 
@@ -371,7 +408,7 @@ def _classify_property_schema(
     if (
         enum_values is not None
         and value_type is None
-        and not _has_non_enum_object_branch(prop_schema)
+        and not _has_non_enum_branch(prop_schema)
     ):
         return PropertyInfo(
             name=prop_name,
@@ -429,6 +466,9 @@ class CatalogSchemaInspector:
     """
 
     def __init__(self, catalog: CatalogApi) -> None:
+        self._init_catalog(catalog)
+
+    def _init_catalog(self, catalog: CatalogApi) -> None:
         self._protocol_version: ProtocolVersion = to_protocol_version(
             catalog.protocol_version
         )
@@ -442,6 +482,13 @@ class CatalogSchemaInspector:
         self._property_info_cache: dict[str, tuple[PropertyInfo, ...]] = {}
 
     @classmethod
+    def _construct(cls, catalog: CatalogApi) -> CatalogSchemaInspector:
+        """Constructs an inspector without emitting a per-item experimental warning."""
+        instance = cls.__new__(cls)
+        instance._init_catalog(catalog)
+        return instance
+
+    @classmethod
     def for_catalogs(
         cls, catalogs: Sequence[CatalogApi]
     ) -> Mapping[str, CatalogSchemaInspector]:
@@ -450,10 +497,12 @@ class CatalogSchemaInspector:
         Raises:
             TypeError: If `catalogs` is not a sequence of catalogs.
             A2uiCatalogError: If `catalogs` is empty, has duplicate IDs, targets
-                mixed protocol versions, or mixes multiple catalogs before v1.0.
+                deprecated v0.8 or mixed protocol versions, or mixes multiple
+                catalogs before v1.0.
         """
+        _warn(cls.__name__)
         checked = check_mixed_catalogs(catalogs)
-        return MappingProxyType({c.catalog_id: cls(c) for c in checked})
+        return MappingProxyType({c.catalog_id: cls._construct(c) for c in checked})
 
     @property
     def catalog_id(self) -> str:
@@ -503,7 +552,7 @@ class CatalogSchemaInspector:
         )
 
     def component_required(self, component_name: str) -> frozenset[str]:
-        """Returns required property names for `component_name`.
+        """Returns required non-structural property names for `component_name`.
 
         Raises:
             KeyError: If `component_name` is not defined in this catalog.
@@ -517,7 +566,10 @@ class CatalogSchemaInspector:
                 direct_req, (str, bytes)
             ):
                 required.update(str(r) for r in direct_req)
-        return frozenset(required)
+        excluded = _EXCLUDED_PROPERTIES - self.custom_envelope_properties(
+            component_name
+        )
+        return frozenset(required - excluded)
 
     def component_property_infos(self, component_name: str) -> tuple[PropertyInfo, ...]:
         """Returns typed `PropertyInfo` descriptors for bindable properties of `component_name`.

@@ -181,9 +181,6 @@ class MacroExpander:
         base_catalogs: Sequence[CatalogApi] | None = None,
         protocol_version: str | ProtocolVersion | None = None,
         on_error: Literal["passthrough", "raise"] = "passthrough",
-        on_collision: Literal[
-            "raise", "shadow_same_catalog", "shadow_any_base"
-        ] = "raise",
     ):
         """Initializes the macro expander.
 
@@ -213,30 +210,13 @@ class MacroExpander:
                 ``"passthrough"`` (default) logs the error and retains the unexpanded
                 component; ``"raise"`` raises ``A2uiValidationError`` so agent retry
                 loops can surface and self-correct the error.
-            on_collision: Collision handling policy when a macro shares a name with a
-                component in a registered base catalog (and that base component is not
-                pruned by ``passthrough_components``): ``"raise"`` (default) raises
-                ``A2uiCatalogError`` when augmenting that base catalog in place;
-                ``"shadow_same_catalog"`` omits colliding macros from the inference
-                catalog and skips expanding them only when colliding within the same
-                ``catalog_id`` (or any registered base catalog when ``catalog_id`` is
-                ``None``); ``"shadow_any_base"`` shadows colliding macros against every
-                registered base catalog even when ``catalog_id`` is a sidecar URI.
         """
         if on_error not in ("passthrough", "raise"):
             raise ValueError(
                 f"Invalid on_error policy {on_error!r}; expected 'passthrough' or"
                 " 'raise'."
             )
-        if on_collision not in ("raise", "shadow_same_catalog", "shadow_any_base"):
-            raise ValueError(
-                f"Invalid on_collision policy {on_collision!r}; expected 'raise',"
-                " 'shadow_same_catalog', or 'shadow_any_base'."
-            )
         self.on_error: Literal["passthrough", "raise"] = on_error
-        self.on_collision: Literal[
-            "raise", "shadow_same_catalog", "shadow_any_base"
-        ] = on_collision
         self.macros: list[_MacroMetadata] = []
         if macros:
             for m in macros:
@@ -305,27 +285,6 @@ class MacroExpander:
         """
         return MappingProxyType(dict(self._surface_catalogs))
 
-    def _shadowed_macro_names(self) -> set[str]:
-        """Returns macro names shadowed by base components under a shadow collision policy."""
-        if self.on_collision == "raise":
-            return set()
-        if self.on_collision == "shadow_same_catalog" and self.catalog_id is not None:
-            shadowed = set(self._catalog_base_components.get(self.catalog_id, set()))
-        else:
-            shadowed = set()
-            for comps in self._catalog_base_components.values():
-                shadowed.update(comps)
-        if self.passthrough_components is not None:
-            shadowed &= self.passthrough_components
-        return shadowed
-
-    def _active_macros(self) -> list[_MacroMetadata]:
-        """Returns macros that are not shadowed under the active collision policy."""
-        shadowed = self._shadowed_macro_names()
-        if not shadowed:
-            return list(self.macros)
-        return [m for m in self.macros if m.name not in shadowed]
-
     def _register_base_components(self, catalog: CatalogApi) -> None:
         """Records a transport catalog's primitive component names without mutating protocol version state."""
         if not catalog.catalog_id:
@@ -376,7 +335,7 @@ class MacroExpander:
             self.register_catalog(catalog)
 
         if not catalogs:
-            return [self.to_catalog()] if self._active_macros() else []
+            return [self.to_catalog()] if self.macros else []
 
         if self._target_family == "1.0":
             has_matching_catalog_id = self.catalog_id is not None and any(
@@ -395,7 +354,7 @@ class MacroExpander:
                     out.append(pruner.transform(c))
                 else:
                     out.append(c)
-            if not has_matching_catalog_id and self._active_macros():
+            if not has_matching_catalog_id and self.macros:
                 out.append(self.to_catalog())
             return out
 
@@ -418,8 +377,8 @@ class MacroExpander:
             A new Catalog containing macro component schemas.
 
         Raises:
-            A2uiCatalogError: If ``on_collision == "raise"`` and a macro component
-                collides with an existing retained component in the base catalog.
+            A2uiCatalogError: If a macro component collides with an existing
+                retained component in the base catalog.
             A2uiValidationError: If macro protocol versions or v1.0 component names are invalid.
         """
         base_family = (
@@ -484,8 +443,6 @@ class MacroExpander:
 
         for name, comp_schema in macro_components.items():
             if name in comps_map:
-                if self.on_collision in ("shadow_same_catalog", "shadow_any_base"):
-                    continue
                 raise A2uiCatalogError(
                     f"Macro component '{name}' collides with an existing component in"
                     " the base catalog."
@@ -538,9 +495,8 @@ class MacroExpander:
             version = to_version_number(ProtocolVersion.V0_9_1)
 
         is_v1_0 = _normalize_version_family(version) == "1.0"
-        active_macro_list = self._active_macros()
         if is_v1_0:
-            for m in active_macro_list:
+            for m in self.macros:
                 _validate_v1_0_macro_name(m.name)
 
         catalog_id = self.macro_catalog_id
@@ -550,10 +506,10 @@ class MacroExpander:
                 include_component_const=is_v1_0,
                 use_v1_0=is_v1_0,
             )
-            for m in active_macro_list
+            for m in self.macros
         }
         any_comp_refs = [
-            {"$ref": f"#/{CATALOG_COMPONENTS_KEY}/{m.name}"} for m in active_macro_list
+            {"$ref": f"#/{CATALOG_COMPONENTS_KEY}/{m.name}"} for m in self.macros
         ]
         if is_v1_0:
             any_comp_def: dict[str, Any] = (
@@ -887,7 +843,7 @@ class MacroExpander:
     ) -> tuple[_MacroMetadata | None, str | None]:
         """Resolves whether `comp` should expand as a macro and its effective catalog ID."""
         meta = self.processor.get_macro(c_name)
-        if meta is None or c_name in self._shadowed_macro_names():
+        if meta is None:
             return None, None
 
         raw_cid = get_envelope_value(

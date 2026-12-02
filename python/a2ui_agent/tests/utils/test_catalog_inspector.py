@@ -24,7 +24,8 @@ import pytest
 from a2ui.core import A2uiCatalogError, Catalog
 from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.core.schema import ProtocolVersion
-from a2ui.utils import (
+import a2ui.utils as a2ui_utils
+from a2ui.utils.experimental import (
     CatalogSchemaInspector,
     PropertyInfo,
     resolve_default_catalog_id,
@@ -332,3 +333,87 @@ def test_resolve_default_catalog_id_emits_experimental_warning() -> None:
     cat = BasicCatalog("1.0")
     with pytest.warns(UserWarning, match="EXPERIMENTAL"):
         assert resolve_default_catalog_id([cat]) == cat.catalog_id
+
+
+def test_experimental_symbols_not_reexported_on_stable_utils() -> None:
+    for name in (
+        "CatalogSchemaInspector",
+        "PropertyInfo",
+        "PropertyKind",
+        "PropertyValueType",
+        "resolve_default_catalog_id",
+    ):
+        assert name not in a2ui_utils.__all__
+        assert not hasattr(a2ui_utils, name)
+
+
+def test_for_catalogs_emits_single_experimental_warning() -> None:
+    c1 = _sample_v1_catalog("https://example.com/cat/1")
+    c2 = _sample_v1_catalog("https://example.com/cat/2")
+    with pytest.warns(UserWarning, match="EXPERIMENTAL") as record:
+        inspectors = CatalogSchemaInspector.for_catalogs([c1, c2])
+    assert len(inspectors) == 2
+    assert len(record) == 1
+
+
+def test_component_required_excludes_structural_envelope_properties() -> None:
+    cat = Catalog.from_json({
+        "catalogId": "https://example.com/cat/req",
+        "protocolVersion": "1.0",
+        "components": {
+            "Badge": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "component": {"const": "Badge"},
+                    "label": {"type": "string"},
+                },
+                "required": ["id", "component", "label"],
+            }
+        },
+    })
+    inspector = CatalogSchemaInspector(cat)
+    assert inspector.component_required("Badge") == frozenset({"label"})
+
+
+def test_integer_and_open_enum_union_classification() -> None:
+    cat = Catalog.from_json({
+        "catalogId": "https://example.com/cat/unions",
+        "protocolVersion": "1.0",
+        "$defs": {
+            "CustomToken": {"type": "object", "properties": {"key": {"type": "string"}}}
+        },
+        "components": {
+            "Widget": {
+                "type": "object",
+                "properties": {
+                    "nullable_int": {"oneOf": [{"type": "integer"}, {"type": "null"}]},
+                    "mixed_int_str": {
+                        "oneOf": [{"type": "integer"}, {"type": "string"}]
+                    },
+                    "mixed_int_num": {
+                        "anyOf": [{"type": "integer"}, {"type": "number"}]
+                    },
+                    "nullable_enum": {
+                        "oneOf": [{"enum": ["a", "b"]}, {"type": "null"}]
+                    },
+                    "open_enum_str": {
+                        "oneOf": [{"enum": ["a", "b"]}, {"type": "string"}]
+                    },
+                    "open_enum_ref": {
+                        "anyOf": [
+                            {"enum": ["a", "b"]},
+                            {"$ref": "#/$defs/CustomToken"},
+                        ]
+                    },
+                },
+            }
+        },
+    })
+    inspector = CatalogSchemaInspector(cat)
+    assert inspector.property_info("Widget", "nullable_int").is_integer is True
+    assert inspector.property_info("Widget", "mixed_int_str").is_integer is False
+    assert inspector.property_info("Widget", "mixed_int_num").is_integer is False
+    assert inspector.property_info("Widget", "nullable_enum").kind == "enum"
+    assert inspector.property_info("Widget", "open_enum_str").kind != "enum"
+    assert inspector.property_info("Widget", "open_enum_ref").kind != "enum"

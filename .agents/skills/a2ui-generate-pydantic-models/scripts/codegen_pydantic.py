@@ -624,19 +624,69 @@ ClientToServerMessagePayload = RendererToAgentMessagePayload
 A2uiClientAction = A2uiRendererAction
 A2uiClientUserAction = A2uiRendererAction
 {schema_helpers_section}
-__all__ = sorted(
-    name
-    for name in globals()
-    if not name.startswith("_")
-    and name not in {{"annotations", "Any", "Enum", "Mapping", "Sequence"}}
-)
 """
     content = content.replace(
         legacy_reexports,
         _legacy_reexports(o_root, preferred_reexport, _defined_names(content)),
     )
+    export_names = _compute_schema_exports(content, o_root, preferred_reexport)
+    all_lines = ["__all__ = ["] + [f'    "{name}",' for name in export_names] + ["]\n"]
+    content = content + "\n".join(all_lines)
     with open(os.path.join(o_root, "schema/__init__.py"), "w", encoding="utf-8") as f:
         f.write(content)
+
+
+def _module_star_exports(path: str) -> list[str]:
+    """Returns public names exported by `from <module> import *`."""
+    if not os.path.exists(path):
+        return []
+    with open(path, "r", encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == "__all__":
+                    try:
+                        val = ast.literal_eval(node.value)
+                        if isinstance(val, (list, tuple)):
+                            return [str(n) for n in val if isinstance(n, str)]
+                    except Exception:
+                        pass
+    names: list[str] = []
+    for node in tree.body:
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            names.append(node.name)
+        elif isinstance(node, ast.Assign):
+            names.extend(t.id for t in node.targets if isinstance(t, ast.Name))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names.append(node.target.id)
+    return [n for n in names if not n.startswith("_")]
+
+
+def _compute_schema_exports(
+    source: str, o_root: str, preferred_reexport: str
+) -> list[str]:
+    """Computes the sorted static `__all__` export list for `schema/__init__.py`."""
+    excluded = {"annotations", "Any", "Enum", "Mapping", "Sequence"}
+    tree = ast.parse(source)
+    exports: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            exports.add(node.name)
+        elif isinstance(node, ast.Assign):
+            exports.update(t.id for t in node.targets if isinstance(t, ast.Name))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            exports.add(node.target.id)
+        elif isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            for alias in node.names:
+                if alias.name == "*":
+                    rel_parts = [p for p in mod.split(".") if p]
+                    mod_path = os.path.join(o_root, "schema", *rel_parts) + ".py"
+                    exports.update(_module_star_exports(mod_path))
+                else:
+                    exports.add(alias.asname or alias.name)
+    return sorted(n for n in exports if not n.startswith("_") and n not in excluded)
 
 
 def _defined_names(source: str) -> set[str]:
