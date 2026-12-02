@@ -19,12 +19,14 @@ on:
     branches: [main]
     paths:
       - "python/**"
+      - "eval/**"
       - "specification/**/json/**"
       - "specification/inference_formats/**"
       - "catalogs/**"
       - "conformance/**"
       - "samples/agent/adk/**"
       - "tools/build_catalog/**"
+      - "tools/decision_adapters/**"
       - ".agents/skills/**"
       - "dart/a2ui_cli/**"
       - "scripts/run_skills_tests.py"
@@ -34,12 +36,14 @@ on:
   pull_request:
     paths:
       - "python/**"
+      - "eval/**"
       - "specification/**/json/**"
       - "specification/inference_formats/**"
       - "catalogs/**"
       - "conformance/**"
       - "samples/agent/adk/**"
       - "tools/build_catalog/**"
+      - "tools/decision_adapters/**"
       - ".agents/skills/**"
       - "dart/a2ui_cli/**"
       - "scripts/run_skills_tests.py"
