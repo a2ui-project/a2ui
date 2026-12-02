@@ -1,5 +1,14 @@
 ## Unreleased
 
+- `resolve_catalogs` reads the capabilities of v0.9 and v0.9.1 catalogs from
+  the `v0.9.1` entry, falling back to `v0.9` when `v0.9.1` is absent or
+  activates no catalog. When a renderer sends both entries, both are validated,
+  and each inline catalog targets the protocol version of its declaring entry.
+  `read_renderer_capabilities` returns each of the two entries present.
+  [#3135](https://github.com/a2ui-project/a2ui/pull/3135)
+- `DirectJsonFormat`, `DirectJsonParser` and `schema_to_prompt` accept v0.9 and
+  v0.9.1 catalogs together, as `RendererState` does.
+  [#3135](https://github.com/a2ui-project/a2ui/pull/3135)
 - **BREAKING CHANGE**: (v1_0) `validate_payload`, `RendererState.apply`, and inference format parsers check function calls nested in `callRendererFunction.callFunction.args` under the agent's caller boundary instead of the renderer's, rejecting `rendererOnly` functions while accepting `agentOnly` and `rendererOrAgent` functions. Recommended migration: set `allowedCallers` to `"rendererOrAgent"` or `"agentOnly"` on functions nested inside `callRendererFunction` arguments ([#3774](https://github.com/a2ui-project/a2ui/issues/3774), [#4336](https://github.com/a2ui-project/a2ui/pull/4336)).
 - **BREAKING CHANGE**: `resolve_catalogs` and `read_renderer_capabilities`
   reject inline catalogs whose local `#...` `$ref` pointers do not resolve
@@ -19,6 +28,12 @@
   bindings
   ([#3400](https://github.com/a2ui-project/a2ui/issues/3400),
   [#4184](https://github.com/a2ui-project/a2ui/pull/4184)).
+- `SkillGenerator` names a catalog skill after the last segment of the catalog
+  id even when that segment starts with `v`, such as `vegachart`, and skips
+  only a version segment such as `v1` or `v0_9`. The vegachart catalog's skill
+  was named `a2ui-catalogs` and is now `a2ui-vegachart`
+  ([#4217](https://github.com/a2ui-project/a2ui/pull/4217)).
+- Package dependency updated to require `a2ui-core>=0.8.0,<0.9.0`.
 
 ## 0.12.1 (2026-11-23)
 

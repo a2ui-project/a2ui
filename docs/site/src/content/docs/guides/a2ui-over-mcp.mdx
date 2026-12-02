@@ -757,6 +757,8 @@ Because MCP sessions are stateful by default, declare A2UI capabilities once in 
   </TabItem>
   <TabItem label="v0.9.1">
 
+[`client_capabilities.json`](/specification/v0.9.1/schemas/#client_capabilities.json) requires the `"v0.9.1"` entry. The `"v0.9"` entry is optional, and repeats the same capabilities for MCP servers that read only `"v0.9"`.
+
 ```json
 {
   "jsonrpc": "2.0",
@@ -771,6 +773,11 @@ Because MCP sessions are stateful by default, declare A2UI capabilities once in 
     "capabilities": {
       "a2ui": {
         "clientCapabilities": {
+          "v0.9.1": {
+            "supportedCatalogIds": [
+              "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+            ]
+          },
           "v0.9": {
             "supportedCatalogIds": [
               "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
@@ -819,6 +826,8 @@ When an HTTP MCP server handles each request without session state, pass the sam
   </TabItem>
   <TabItem label="v0.9.1">
 
+As in the `initialize` request, the optional `"v0.9"` entry repeats the required `"v0.9.1"` entry for MCP servers that read only `"v0.9"`.
+
 ```json
 {
   "jsonrpc": "2.0",
@@ -830,6 +839,11 @@ When an HTTP MCP server handles each request without session state, pass the sam
     "_meta": {
       "a2ui": {
         "clientCapabilities": {
+          "v0.9.1": {
+            "supportedCatalogIds": [
+              "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+            ]
+          },
           "v0.9": {
             "supportedCatalogIds": [
               "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
