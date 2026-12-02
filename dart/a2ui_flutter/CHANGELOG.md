@@ -25,11 +25,19 @@
   starts list items with a bullet, which screen readers skip. Wrap the surface
   in an `A2uiMarkdown` to render Markdown with a package of your choice
   ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
-
+- `Image` renders a `data:` URL of an `image/*` type, such as an inline
+  base64 PNG, as the web renderers do since
+  [#3108](https://github.com/a2ui-project/a2ui/pull/3108). A `data:` URL of
+  another type, or one that does not decode, shows the broken-image icon.
 - Add `ComponentProps.validationResult`, the result of the first failing
   check, or a valid result when none fails. Needs the next `a2ui_core`
   release
   ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
+
+## 0.6.0
+
+- **Breaking:** Requires `a2ui_core` `^0.10.0`, whose types this library
+  re-exports.
 
 ## 0.5.0
 
