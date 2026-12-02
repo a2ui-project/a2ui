@@ -46,7 +46,10 @@ workflow tags the commit that added that heading as `dart/<pkg>/vX.Y.Z` and
 pushes the tag. You can also dispatch
 [tag_releases.yml](../../../.github/workflows/tag_releases.yml) manually from
 the Actions tab (with an optional `dry_run` input) or run
-[release_notes.py](../../../.github/scripts/release_notes.py) locally:
+[release_notes.py](../../../.github/scripts/release_notes.py) locally (the
+manifest id for `a2ui_core` in
+[release_packages.json](../../../.github/release_packages.json) is
+`dart-a2ui_core` to distinguish it from Python's `a2ui-core`):
 
 ```sh
 python3 .github/scripts/release_notes.py tag --package dart-a2ui_core --version X.Y.Z
