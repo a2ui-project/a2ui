@@ -453,13 +453,18 @@ void main() {
     // The dropdown shows a dot of the label's color.
     await tester.tap(find.byTooltip('Choose labels').first);
     await tester.pumpAndSettle();
+    // The predicate runs on every box in the app, and not all of them have a
+    // BoxDecoration: on macOS, the page transition draws its shadow with a
+    // decoration of its own.
     expect(
       find.descendant(
         of: find.widgetWithText(MenuItemButton, 'area: docs'),
         matching: find.byWidgetPredicate(
-          (w) =>
-              w is DecoratedBox &&
-              (w.decoration as BoxDecoration).color == const Color(0xFF1D76DB),
+          (w) => switch (w) {
+            DecoratedBox(decoration: BoxDecoration(:final Color? color)) =>
+              color == const Color(0xFF1D76DB),
+            _ => false,
+          },
         ),
       ),
       findsOneWidget,
