@@ -1,5 +1,9 @@
 # [a2ui_core](https://pub.dev/packages/a2ui_core) Changelog
 
+## Unreleased
+
+- `formatCurrency` no longer shows two currencies the same way. In `en-US`, Mexican and Colombian pesos looked like US dollars, `$1,234.50`, and are now `MX$1,234.50` and `COP 1,234.50`, as in the other SDKs. A symbol that is text is separated from the amount, so rupiahs in `id` are `Rp 1.234,50` instead of `Rp1.234,50` ([#4538](https://github.com/a2ui-project/a2ui/issues/4538), [#4539](https://github.com/a2ui-project/a2ui/pull/4539)).
+
 ## 0.10.0
 
 - **Breaking:** (v1_0) `RpcHandler` evaluates nested `@call` objects and `${...}` template expressions inside `callRendererFunction.callFunction.args` under the agent's caller boundary instead of the renderer's, rejecting `rendererOnly` functions and unactivated `requiresUserActivation` functions with `RpcErrorCode.invalidFunctionCall` while permitting `agentOnly` and `rendererOrAgent` functions, and checking nested `@call` objects before any sibling argument runs. `MessageProcessor.forAgent` applies the same agent-boundary validation to nested `@call` objects (`A2uiValidationError`). Set `allowedCallers` to `rendererOrAgent` or `agentOnly` on functions nested inside `callRendererFunction` arguments ([#3774](https://github.com/a2ui-project/a2ui/issues/3774), [#4336](https://github.com/a2ui-project/a2ui/pull/4336)).

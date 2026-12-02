@@ -1026,6 +1026,26 @@
     decimals: 2
   expect: "$99.99"
 
+- name: test_evaluate_function_format_currency_foreign_symbol
+  description: Verifies formatCurrency does not show Mexican pesos with the symbol of the US dollar.
+  action: evaluate_function
+  function: formatCurrency
+  args:
+    value: 1234.5
+    currency: "MXN"
+    decimals: 2
+  expect: "MX$1,234.50"
+
+- name: test_evaluate_function_format_currency_code_without_symbol
+  description: Verifies formatCurrency shows the code of a currency without a symbol, followed by a no-break space.
+  action: evaluate_function
+  function: formatCurrency
+  args:
+    value: 1234.5
+    currency: "COP"
+    decimals: 2
+  expect: "COP\u00a01,234.50"
+
 # --- FormatDateFunction (D29) ---
 - name: test_evaluate_function_format_date_custom_pattern
   description: Verifies formatDate formats date with custom pattern.
