@@ -647,6 +647,54 @@ DecisionModel: TypeAlias = Callable[
 ]
 
 
+class ActionStyle(_WireEnum):
+    """Presentational emphasis of an action button."""
+
+    PRIMARY = "primary"
+    SECONDARY = "secondary"
+    DESTRUCTIVE = "destructive"
+
+
+_ACTION_OPTION_KEYS = frozenset({"label", "scope", "key", "context", "style"})
+
+
+def _action_pointer(action_id: str, name: str, value: Any) -> str:
+    """Validates one JSON Pointer used in an action's options."""
+    if not isinstance(value, str) or not value.startswith("/"):
+        raise A2uiValidationError(
+            f"Action {action_id!r}: {name} must be a JSON Pointer starting with"
+            f" '/', got {value!r}."
+        )
+    return value
+
+
+def _action_context(action_id: str, raw: Any) -> dict[str, str]:
+    """Validates an action's ``context`` map of names to JSON Pointers."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise A2uiValidationError(
+            f"Action {action_id!r}: context must be an object, got {raw!r}."
+        )
+    return {
+        str(name): _action_pointer(action_id, f"context[{name!r}]", pointer)
+        for name, pointer in raw.items()
+    }
+
+
+def _action_style(action_id: str, raw: Any) -> ActionStyle | None:
+    """Parses an action's optional ``style`` into an `ActionStyle`."""
+    if raw is None:
+        return None
+    try:
+        return ActionStyle(raw)
+    except ValueError:
+        choices = ", ".join(repr(s.value) for s in ActionStyle)
+        raise A2uiValidationError(
+            f"Action {action_id!r}: style must be one of {choices}, got {raw!r}."
+        ) from None
+
+
 @dataclass(frozen=True)
 class ActionSpec:
     """One action button declared for a decision-bound surface.
@@ -658,6 +706,7 @@ class ActionSpec:
             per-item actions.
         key: Item field used as the item's identity within `scope`.
         context: Event context, as names mapped to JSON Pointers.
+        style: Optional presentational emphasis.
     """
 
     id: str
@@ -665,6 +714,7 @@ class ActionSpec:
     scope: str | None = None
     key: str | None = None
     context: Mapping[str, str] = field(default_factory=dict, hash=False)
+    style: ActionStyle | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.id, str) or not self.id.strip():
@@ -674,6 +724,47 @@ class ActionSpec:
                 f"Action {self.id!r}: label must be a non-empty string."
             )
         object.__setattr__(self, "context", dict(self.context))
+
+    @classmethod
+    def from_block_value(
+        cls, action_id: str, value: str | Mapping[str, Any]
+    ) -> ActionSpec:
+        """Builds an `ActionSpec` from one entry of the block's ``actions`` map.
+
+        Args:
+            action_id: The map key, used as the event name.
+            value: Either the label string, or an options object with
+                ``label`` (required) and optional ``scope``, ``key``,
+                ``context``, and ``style``.
+
+        Raises:
+            A2uiValidationError: If the id or label is empty, the value is
+                neither a string nor an object, an option key is unknown, or
+                an option value is malformed.
+        """
+        if isinstance(value, str):
+            return cls(id=action_id, label=value)
+        if not isinstance(value, Mapping):
+            raise A2uiValidationError(
+                f"Action {action_id!r}: value must be a label string or an"
+                f" options object, got {type(value).__name__}."
+            )
+        unknown = sorted(set(value) - _ACTION_OPTION_KEYS)
+        if unknown:
+            raise A2uiValidationError(
+                f"Action {action_id!r}: unknown option keys {unknown}; allowed"
+                f" keys are {sorted(_ACTION_OPTION_KEYS)}."
+            )
+        scope = value.get("scope")
+        key = value.get("key")
+        return cls(
+            id=action_id,
+            label=value.get("label", ""),
+            scope=None if scope is None else _action_pointer(action_id, "scope", scope),
+            key=None if key is None else str(key),
+            context=_action_context(action_id, value.get("context")),
+            style=_action_style(action_id, value.get("style")),
+        )
 
 
 @dataclass(frozen=True)

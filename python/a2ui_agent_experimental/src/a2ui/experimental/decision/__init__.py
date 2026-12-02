@@ -26,6 +26,7 @@ from .catalog_graph import CatalogDecisionGraph
 from .mock import MockDecisionModel, ScriptedAnswerSpec
 from .models import (
     ActionSpec,
+    ActionStyle,
     ComponentKey,
     ComponentNodeSpec,
     ComponentSlot,
@@ -70,6 +71,7 @@ from .semantic_types import (
 
 __all__ = [
     "ActionSpec",
+    "ActionStyle",
     "BasicEnglishTypeClassifier",
     "Calibration",
     "CatalogDecisionGraph",
