@@ -141,12 +141,29 @@ from a2ui.core.schema import AgentToRendererMessage, ProtocolVersion
 
 
 class CustomParser(Parser):
-    """Subclass Parser and implement its six abstract members:
-    catalogs, has_format_content, wrap, unwrap, compile, and decompile.
-    """
+    """Subclass Parser and implement its six abstract members."""
 
     def __init__(self, catalogs: Sequence[CatalogApi]) -> None:
         self._catalogs = list(catalogs)
+
+    @property
+    def catalogs(self) -> list[CatalogApi]:
+        return list(self._catalogs)
+
+    def has_format_content(self, response: str) -> bool:
+        raise NotImplementedError()
+
+    def wrap(self, content: str) -> str:
+        raise NotImplementedError()
+
+    def unwrap(self, response: str) -> str:
+        raise NotImplementedError()
+
+    def compile(self, block: str) -> list[AgentToRendererMessage]:
+        raise NotImplementedError()
+
+    def decompile(self, messages: Sequence[AgentToRendererMessage]) -> str:
+        raise NotImplementedError()
 
 
 class CustomPromptGenerator(PromptGenerator):
@@ -168,6 +185,9 @@ class CustomPromptGenerator(PromptGenerator):
         del include_schema
         targets = [catalog] if catalog is not None else self._catalogs
         return "\n".join(f"Catalog: {c.catalog_id}" for c in targets)
+
+    def generate_examples(self) -> str:
+        return ""
 
 
 class CustomFormat(InferenceFormat):
@@ -218,6 +238,9 @@ class CustomPromptGenerator extends PromptGenerator {
     final targets = catalog != null ? [catalog] : catalogs;
     return targets.map((c) => 'Catalog: ${c.id}').join('\n');
   }
+
+  @override
+  String generateExamples() => '';
 }
 
 class CustomFormat implements InferenceFormat {
