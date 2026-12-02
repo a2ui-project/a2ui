@@ -95,11 +95,11 @@ export {
   FunctionPruningTransformer,
 } from './catalog-transformers/pruning.js';
 
+export {FileSystemCatalogProvider} from './processor/catalog-providers.js';
 export {
   type CatalogProvider,
-  FileSystemCatalogProvider,
   InMemoryCatalogProvider,
-} from './processor/catalog-providers.js';
+} from './processor/in-memory-catalog-provider.js';
 
 export {CatalogConfig} from './processor/catalog-config.js';
 

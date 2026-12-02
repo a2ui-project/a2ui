@@ -14,49 +14,15 @@
  * limitations under the License.
  */
 
-import {CatalogApi} from '../internal/web-core.js';
-import {ProtocolVersion} from '../types.js';
-import {CatalogTransformer} from '../catalog-transformers/base.js';
+import {type CatalogTransformer} from '../catalog-transformers/base.js';
+import {type ProtocolVersion} from '../types.js';
+import {CatalogConfig as BaseCatalogConfig} from './catalog-config-base.js';
 import {FileSystemCatalogProvider} from './catalog-providers.js';
 
 /**
  * Associates a catalog with the transformations to apply to it.
  */
-export class CatalogConfig {
-  private _transformedCatalogMemo?: CatalogApi;
-
-  /**
-   * Initializes a CatalogConfig.
-   *
-   * @param catalog The resolved catalog instance.
-   * @param transformers Optional list of transformers to apply sequentially.
-   */
-  constructor(
-    readonly catalog: CatalogApi,
-    readonly transformers?: CatalogTransformer[],
-  ) {}
-
-  /**
-   * The catalog with all configured transformers applied in order.
-   *
-   * @remarks
-   * This property memoizes the transformed catalog instance on first access.
-   * Modifying the `transformers` array after accessing this getter will not
-   * recompute the transformed catalog.
-   */
-  get transformedCatalog(): CatalogApi {
-    if (!this._transformedCatalogMemo) {
-      let current = this.catalog;
-      if (this.transformers) {
-        for (const t of this.transformers) {
-          current = t.transform(current);
-        }
-      }
-      this._transformedCatalogMemo = current;
-    }
-    return this._transformedCatalogMemo;
-  }
-
+export class CatalogConfig extends BaseCatalogConfig {
   /**
    * Loads a catalog from disk into a CatalogConfig.
    *

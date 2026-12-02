@@ -135,6 +135,16 @@ const v09Catalog = CatalogConfig.fromPath(
 );
 ```
 
+### Browser and edge runtimes
+
+Browser bundlers (such as Vite and esbuild with `--platform=browser`) resolve `@a2ui/agent` through its `browser` export condition to a runtime-agnostic entry that excludes Node.js filesystem helpers (`FileSystemCatalogProvider`, `CatalogConfig.fromPath`, and `SkillSet.exportToDirectory`). Use `InMemoryCatalogProvider` and `new CatalogConfig(catalog)` when running without filesystem access.
+
+To target the runtime-agnostic entry directly, for example in edge workers or for compile-time TypeScript checks that reject Node-only APIs, import from `@a2ui/agent/browser`:
+
+```ts
+import {A2uiGenerator, CatalogConfig, InMemoryCatalogProvider} from '@a2ui/agent/browser';
+```
+
 ## Agent functions
 
 From v1.0, a catalog can declare functions that run on the agent: a renderer that doesn't implement a function sends `callAgentFunction` and waits for the agent's `agentFunctionResponse`. Add agent functions to your copy of a catalog with `copyWith`. `AgentFunction.fromApi` binds a handler to a function the catalog already declares, and `new AgentFunction(...)` adds a new one, with its arguments as a Zod schema (which types the handler) or a JSON Schema object. A v1.0 catalog checks that the parameter names are UAX #31 identifiers when it gets the function. A handler takes `(args)` or `(args, context)`, where `context` has the catalog, surface and call IDs. `withHandler` returns a copy bound to another handler, such as a test double.

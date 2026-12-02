@@ -76,30 +76,25 @@ if (!skipPathAdjustment) {
   pkg.module = adjustPath(pkg.module);
   pkg.types = adjustPath(pkg.types);
 
-  if (pkg.exports) {
-    for (const key in pkg.exports) {
-      const exp = pkg.exports[key];
-      if (typeof exp === 'string') {
-        pkg.exports[key] = adjustPath(exp);
-      } else {
-        if (exp.types) exp.types = adjustPath(exp.types);
-        if (exp.default) exp.default = adjustPath(exp.default);
-        if (exp.import) {
-          if (typeof exp.import === 'string') exp.import = adjustPath(exp.import);
-          else {
-            if (exp.import.types) exp.import.types = adjustPath(exp.import.types);
-            if (exp.import.default) exp.import.default = adjustPath(exp.import.default);
-          }
-        }
-        if (exp.require) {
-          if (typeof exp.require === 'string') exp.require = adjustPath(exp.require);
-          else {
-            if (exp.require.types) exp.require.types = adjustPath(exp.require.types);
-            if (exp.require.default) exp.require.default = adjustPath(exp.require.default);
-          }
-        }
-      }
+  function adjustExports(exp) {
+    if (typeof exp === 'string') {
+      return adjustPath(exp);
     }
+    if (Array.isArray(exp)) {
+      return exp.map(adjustExports);
+    }
+    if (exp && typeof exp === 'object') {
+      const adjusted = {};
+      for (const [key, value] of Object.entries(exp)) {
+        adjusted[key] = adjustExports(value);
+      }
+      return adjusted;
+    }
+    return exp;
+  }
+
+  if (pkg.exports) {
+    pkg.exports = adjustExports(pkg.exports);
   }
 }
 
