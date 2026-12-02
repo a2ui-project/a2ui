@@ -22,6 +22,7 @@ from a2ui.core import A2uiCatalogError
 from a2ui.core.schema import A2uiRendererCapabilities, AgentToRendererMessage
 from a2ui.inference_format import InferenceFormatFactory
 from a2ui.inference_formats.express import ExpressFormatFactory
+from a2ui.transformers.base import A2uiTransformer
 from a2ui.utils import RendererState, resolve_catalogs
 
 from .catalog_config import CatalogConfig
@@ -48,6 +49,7 @@ class A2uiGenerator:
         inference_format_factory: InferenceFormatFactory | None = None,
         *,
         accepts_inline_catalogs: bool = False,
+        transformers: Sequence[A2uiTransformer] | None = None,
     ):
         """Initializes A2uiGenerator with supported catalog configurations and format factory.
 
@@ -56,6 +58,8 @@ class A2uiGenerator:
             examples: Optional list of prompt example turns.
             inference_format_factory: Optional default InferenceFormatFactory (defaults to ExpressFormatFactory).
             accepts_inline_catalogs: Whether inline catalogs sent in renderer capabilities become active.
+            transformers: Optional default `A2uiTransformer` chain applied to
+                created processors unless overridden in `create_processor`.
         """
         self.catalogs = list(catalogs)
         self.examples = (
@@ -67,6 +71,9 @@ class A2uiGenerator:
             else ExpressFormatFactory()
         )
         self.accepts_inline_catalogs = accepts_inline_catalogs
+        self.transformers: tuple[A2uiTransformer, ...] = (
+            tuple(transformers) if transformers else ()
+        )
 
     def create_processor(
         self,
@@ -74,6 +81,7 @@ class A2uiGenerator:
         inference_format_factory: InferenceFormatFactory | None = None,
         *,
         state: RendererState | None = None,
+        transformers: Sequence[A2uiTransformer] | None = None,
     ) -> A2uiRequestProcessor:
         """Creates an A2uiRequestProcessor bound to the specified renderer capabilities.
 
@@ -85,6 +93,8 @@ class A2uiGenerator:
             state: The renderer state a canvas agent keeps for the
                 conversation, bound to the processor so that its
                 `parse_response` and `open_stream` use it.
+            transformers: Optional override `A2uiTransformer` chain for this
+                processor (defaults to `self.transformers`).
 
         Returns:
             Pre-negotiated client-bound A2uiRequestProcessor instance.
@@ -108,9 +118,13 @@ class A2uiGenerator:
             if inference_format_factory is not None
             else self.factory
         )
+        effective_transformers = (
+            transformers if transformers is not None else self.transformers
+        )
         return A2uiRequestProcessor(
             catalogs=active_catalogs,
             examples=self.examples,
             format_factory=factory,
             state=state,
+            transformers=effective_transformers,
         )

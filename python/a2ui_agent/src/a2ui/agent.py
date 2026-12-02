@@ -1,0 +1,139 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Unified public facade for the A2UI Python Agent SDK.
+
+Re-exports the primary agent coordination, inference format, transformer,
+validation, skill generation, and RPC contracts from a single entry point,
+matching `@a2ui/agent` in TypeScript and `package:a2ui_agent/a2ui_agent.dart`
+in Dart.
+"""
+
+from __future__ import annotations
+
+from a2ui.catalog_transformers import (
+    CatalogTransformer,
+    ComponentPruningTransformer,
+    FunctionPruningTransformer,
+)
+from a2ui.inference_format import InferenceFormat, InferenceFormatFactory
+from a2ui.inference_formats import (
+    DirectJsonFormat,
+    DirectJsonFormatFactory,
+    DirectJsonParser,
+    ExpressFormat,
+    ExpressFormatFactory,
+    ExpressParser,
+    ExpressResponseStream,
+    to_message_dicts,
+    to_message_models,
+)
+from a2ui.parser import (
+    A2uiPart,
+    ErrorPart,
+    Parser,
+    RawA2uiPart,
+    RawResponsePart,
+    ResponsePart,
+    ResponseStream,
+    StreamPart,
+    TextPart,
+)
+from a2ui.processor import (
+    A2uiGenerator,
+    A2uiRequestProcessor,
+    CatalogConfig,
+    CatalogProvider,
+    FileSystemCatalogProvider,
+    InMemoryCatalogProvider,
+)
+from a2ui.prompt import PromptGenerator, assemble_instructions
+from a2ui.rpc import (
+    DEFAULT_RENDERER_CALL_TIMEOUT,
+    ProcessResult,
+    RendererFunctionCalls,
+    RendererToAgentMessageProcessor,
+)
+from a2ui.skill import Skill, SkillGenerator, SkillSet
+from a2ui.transformers import A2uiTransformer, MacroExpander, macro
+from a2ui.utils import (
+    CatalogSchemaInspector,
+    PropertyInfo,
+    PropertyKind,
+    PropertyValueType,
+    RendererState,
+    agent_callable_functions,
+    commit_or_validate_messages,
+    read_renderer_capabilities,
+    resolve_catalogs,
+    resolve_default_catalog_id,
+    seed_surface_catalogs,
+    validate_payload,
+)
+
+__all__ = [
+    "A2uiGenerator",
+    "A2uiPart",
+    "A2uiRequestProcessor",
+    "A2uiTransformer",
+    "CatalogConfig",
+    "CatalogProvider",
+    "CatalogSchemaInspector",
+    "CatalogTransformer",
+    "ComponentPruningTransformer",
+    "DEFAULT_RENDERER_CALL_TIMEOUT",
+    "DirectJsonFormat",
+    "DirectJsonFormatFactory",
+    "DirectJsonParser",
+    "ErrorPart",
+    "ExpressFormat",
+    "ExpressFormatFactory",
+    "ExpressParser",
+    "ExpressResponseStream",
+    "FileSystemCatalogProvider",
+    "FunctionPruningTransformer",
+    "InMemoryCatalogProvider",
+    "InferenceFormat",
+    "InferenceFormatFactory",
+    "MacroExpander",
+    "Parser",
+    "ProcessResult",
+    "PromptGenerator",
+    "PropertyInfo",
+    "PropertyKind",
+    "PropertyValueType",
+    "RawA2uiPart",
+    "RawResponsePart",
+    "RendererFunctionCalls",
+    "RendererState",
+    "RendererToAgentMessageProcessor",
+    "ResponsePart",
+    "ResponseStream",
+    "Skill",
+    "SkillGenerator",
+    "SkillSet",
+    "StreamPart",
+    "TextPart",
+    "agent_callable_functions",
+    "assemble_instructions",
+    "commit_or_validate_messages",
+    "macro",
+    "read_renderer_capabilities",
+    "resolve_catalogs",
+    "resolve_default_catalog_id",
+    "seed_surface_catalogs",
+    "to_message_dicts",
+    "to_message_models",
+    "validate_payload",
+]
