@@ -133,4 +133,36 @@ struct BasicCatalogVersioningTests {
     )
     #expect(derived.toJSON()["functions"]?["openUrl"]?["returnType"]?.stringValue == "boolean")
   }
+
+  @Test func basicCatalogFunctionDescriptionsMatchCatalogJSON() throws {
+    let cases: [(A2UIProtocolVersion, JSONValue)] = [
+      (.v09, BasicCatalogDocuments.v09Document),
+      (.v091, BasicCatalogDocuments.v091Document),
+      (.v10, BasicCatalogDocuments.v10Document),
+    ]
+
+    for (version, document) in cases {
+      let catalog = BasicCatalog.makeCatalog(version: version)
+      let parsedFromJSON = try Catalog.fromJSON(document)
+
+      for (name, parsedFn) in parsedFromJSON.functions where name != "@index" {
+        let runtimeFn = try #require(catalog.functions[name])
+        let runtimeDesc = try #require(runtimeFn.api.description)
+        let parsedDesc = try #require(parsedFn.api.description)
+        #expect(!runtimeDesc.isEmpty)
+        #expect(runtimeDesc == parsedDesc)
+      }
+
+      for (name, runtimeFn) in catalog.functions where name != "@index" {
+        let runtimeDesc = try #require(runtimeFn.api.description)
+        #expect(runtimeDesc == parsedFromJSON.functions[name]?.api.description)
+      }
+    }
+
+    #expect(OpenURLFunction().api.description != nil)
+    #expect(
+      OpenURLFunction(requiresUserActivation: false).api.description
+        != OpenURLFunction(requiresUserActivation: true).api.description
+    )
+  }
 }

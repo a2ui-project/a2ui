@@ -87,7 +87,7 @@ package enum CatalogJSONParser {
       sectionPrefix: "#/functions/"
     )
 
-    let (context, allDefs) = makeCompilationContext(
+    let (remoteSchemas, allDefs) = makeCompilationContext(
       root: root,
       isAtLeastV10: header.isAtLeastV10
     )
@@ -96,7 +96,7 @@ package enum CatalogJSONParser {
       root: root,
       allowedNames: componentUnion.allowedNames,
       allDefs: allDefs,
-      context: context
+      remoteSchemas: remoteSchemas
     )
     let liveMap = Dictionary(
       liveFunctions.map { ($0.api.name, $0) },
@@ -107,7 +107,7 @@ package enum CatalogJSONParser {
       allowedNames: functionUnion.allowedNames,
       isAtLeastV10: header.isAtLeastV10,
       allDefs: allDefs,
-      context: context,
+      remoteSchemas: remoteSchemas,
       liveFunctions: liveMap
     )
 
@@ -116,7 +116,7 @@ package enum CatalogJSONParser {
       rawDefs: rawDefs,
       explicitThemeSchema: explicitThemeSchema,
       allDefs: allDefs,
-      context: context
+      remoteSchemas: remoteSchemas
     )
 
     let componentOrder = componentUnion.orderedNames ?? components.map(\.name)
@@ -320,12 +320,11 @@ package enum CatalogJSONParser {
     guard let root = json.objectValue else {
       throw A2UICatalogError("Catalog schema must be a JSON object")
     }
-    let catalogID = id ?? root["catalogId"]?.stringValue ?? root["id"]?.stringValue
+    let catalogID = id ?? root["catalogId"]?.stringValue
     guard let catalogID, !catalogID.isEmpty else {
       throw A2UICatalogError("catalog_id must be provided or exist in catalog schema")
     }
-    let declaredProtocolVersion =
-      root["protocolVersion"]?.stringValue ?? root["protocol_version"]?.stringValue
+    let declaredProtocolVersion = root["protocolVersion"]?.stringValue
     let effectiveProtocolVersion = normalizeProtocolVersion(
       protocolVersion ?? declaredProtocolVersion
     )
@@ -704,7 +703,7 @@ package enum CatalogJSONParser {
   private static func makeCompilationContext(
     root: OrderedDictionary<String, JSONValue>,
     isAtLeastV10: Bool
-  ) -> (Context, OrderedDictionary<String, JSONValue>) {
+  ) -> ([String: JSONValue], OrderedDictionary<String, JSONValue>) {
     let commonTypesDoc =
       isAtLeastV10 ? A2UICommonSchema.v10Document : A2UICommonSchema.document
     let functionStubDoc =
@@ -741,32 +740,154 @@ package enum CatalogJSONParser {
       allDefs[key] = value
     }
 
-    let context = Context(
-      dialect: .draft2020_12,
-      remoteSchema: RemoteSchemaAliases.identifyingAliases(in: remoteSchemas)
-    )
-    return (context, allDefs)
+    return (RemoteSchemaAliases.identifyingAliases(in: remoteSchemas), allDefs)
+  }
+
+  private struct LocalRefResolver {
+    let root: OrderedDictionary<String, JSONValue>
+    let rootJSON: JSONValue
+    let rootSchemaID: String?
+    var defs: OrderedDictionary<String, JSONValue>
+    private var hoistedKeys: [String: String] = [:]
+    private var walkedDefs: Set<String> = []
+    private var nextHoistedIndex = 0
+
+    init(
+      root: OrderedDictionary<String, JSONValue>,
+      initialDefs: OrderedDictionary<String, JSONValue>,
+      allDefs: OrderedDictionary<String, JSONValue>
+    ) {
+      self.root = root
+      self.rootJSON = .object(root)
+      self.rootSchemaID = root["$id"]?.stringValue
+      var merged = initialDefs
+      for (key, value) in allDefs where merged[key] == nil {
+        merged[key] = value
+      }
+      self.defs = merged
+    }
+
+    mutating func resolveLocalDefs(_ localKeys: [String]) throws {
+      for key in localKeys where !walkedDefs.contains(key) {
+        walkedDefs.insert(key)
+        if let value = defs[key] {
+          defs[key] = try walk(value, isSchemaMap: false)
+        }
+      }
+    }
+
+    mutating func walk(_ value: JSONValue, isSchemaMap: Bool) throws -> JSONValue {
+      switch value {
+      case .object(var dict):
+        if !isSchemaMap, let ref = dict["$ref"]?.stringValue {
+          if let pointer = nonDefsLocalPointer(for: ref) {
+            let defKey = try hoistPointer(pointer, originalRef: ref)
+            dict["$ref"] = .string("#/$defs/\(CatalogJSONPointer.escapeSegment(defKey))")
+          } else if ref.hasPrefix("#/$defs/") {
+            try ensureDefWalked(forDefsRef: ref)
+          }
+        }
+        for (key, child) in dict {
+          if !isSchemaMap && (key == "$ref" || instanceDataKeywords.contains(key)) {
+            continue
+          }
+          let isMapKey =
+            key == "properties" || key == "patternProperties"
+            || key == "dependentSchemas" || key == "$defs"
+          dict[key] = try walk(child, isSchemaMap: !isSchemaMap && isMapKey)
+        }
+        return .object(dict)
+      case .array(let items):
+        return .array(try items.map { try walk($0, isSchemaMap: false) })
+      default:
+        return value
+      }
+    }
+
+    private func nonDefsLocalPointer(for ref: String) -> String? {
+      if ref.hasPrefix("#/") {
+        return ref.hasPrefix("#/$defs/") ? nil : ref
+      }
+      for prefix in ["catalog.json", rootSchemaID].compactMap(\.self) where !prefix.isEmpty {
+        let base = "\(prefix)#/"
+        guard ref.hasPrefix(base) else { continue }
+        let fragment = String(ref.dropFirst(prefix.count))
+        if fragment == "#/$defs/anyComponent" || fragment == "#/$defs/anyFunction" {
+          return nil
+        }
+        return fragment
+      }
+      return nil
+    }
+
+    private mutating func ensureDefWalked(forDefsRef ref: String) throws {
+      let afterPrefix = String(ref.dropFirst("#/$defs/".count))
+      let rawSegment =
+        afterPrefix.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first
+        .map(String.init) ?? ""
+      let defKey = CatalogJSONPointer.unescapeSegment(rawSegment)
+      guard !defKey.isEmpty, !walkedDefs.contains(defKey), let defValue = defs[defKey] else {
+        return
+      }
+      walkedDefs.insert(defKey)
+      defs[defKey] = try walk(defValue, isSchemaMap: false)
+    }
+
+    private mutating func hoistPointer(_ pointer: String, originalRef: String) throws -> String {
+      if let existingKey = hoistedKeys[pointer] {
+        return existingKey
+      }
+      guard let target = CatalogJSONPointer.resolve(pointer, in: rootJSON) else {
+        throw A2UICatalogError("Unresolved local $ref '\(originalRef)'")
+      }
+      let key = allocateHoistedKey()
+      // Register the pointer and a placeholder before recursing so direct or mutual cycles halt.
+      hoistedKeys[pointer] = key
+      walkedDefs.insert(key)
+      defs[key] = .object([:])
+      defs[key] = try walk(target, isSchemaMap: false)
+      return key
+    }
+
+    private mutating func allocateHoistedKey() -> String {
+      while true {
+        let candidate = "__local_ref_\(nextHoistedIndex)"
+        nextHoistedIndex += 1
+        if defs[candidate] == nil && candidate != "anyComponent" && candidate != "anyFunction" {
+          return candidate
+        }
+      }
+    }
   }
 
   private static func compileSchemaWithDefs(
     _ rawValue: JSONValue,
+    root: OrderedDictionary<String, JSONValue>,
     allDefs: OrderedDictionary<String, JSONValue>,
-    context: Context
+    remoteSchemas: [String: JSONValue]
   ) throws -> Schema {
+    // Each standalone component/function/theme schema needs its own Context because JSONSchema
+    // caches the root in-memory document by its default URI, which would collide across schemas.
+    let context = Context(dialect: .draft2020_12, remoteSchema: remoteSchemas)
     if case .boolean = rawValue {
       return try Schema(rawSchema: rawValue, context: context)
     }
     guard var obj = rawValue.objectValue else {
       throw A2UICatalogError("Schema definition must be a JSON object or boolean")
     }
-    if !allDefs.isEmpty {
-      var defs = obj["$defs"]?.objectValue ?? [:]
-      for (key, value) in allDefs where defs[key] == nil {
-        defs[key] = value
-      }
-      obj["$defs"] = .object(defs)
+    let initialDefs = obj["$defs"]?.objectValue ?? [:]
+    let localDefKeys = Array(initialDefs.keys)
+    obj.removeValue(forKey: "$defs")
+
+    var resolver = LocalRefResolver(root: root, initialDefs: initialDefs, allDefs: allDefs)
+    try resolver.resolveLocalDefs(localDefKeys)
+    guard case .object(var walkedObj) = try resolver.walk(.object(obj), isSchemaMap: false) else {
+      return try Schema(rawSchema: rawValue, context: context)
     }
-    return try Schema(rawSchema: .object(obj), context: context)
+    if !resolver.defs.isEmpty {
+      walkedObj["$defs"] = .object(resolver.defs)
+    }
+    return try Schema(rawSchema: .object(walkedObj), context: context)
   }
 
   // MARK: - Components
@@ -792,7 +913,7 @@ package enum CatalogJSONParser {
     root: OrderedDictionary<String, JSONValue>,
     allowedNames: Set<String>?,
     allDefs: OrderedDictionary<String, JSONValue>,
-    context: Context
+    remoteSchemas: [String: JSONValue]
   ) throws -> [AnyComponentAPI] {
     guard let rawComponents = root["components"] else { return [] }
     guard let compObj = rawComponents.objectValue else {
@@ -801,7 +922,12 @@ package enum CatalogJSONParser {
     var components: [AnyComponentAPI] = []
     for (name, schemaValue) in compObj {
       if let allowedNames, !allowedNames.contains(name) { continue }
-      let schema = try compileSchemaWithDefs(schemaValue, allDefs: allDefs, context: context)
+      let schema = try compileSchemaWithDefs(
+        schemaValue,
+        root: root,
+        allDefs: allDefs,
+        remoteSchemas: remoteSchemas
+      )
       let meta = try extractComponentMetadata(name: name, schemaValue: schemaValue)
       components.append(
         AnyComponentAPI(
@@ -852,7 +978,7 @@ package enum CatalogJSONParser {
     allowedNames: Set<String>?,
     isAtLeastV10: Bool,
     allDefs: OrderedDictionary<String, JSONValue>,
-    context: Context,
+    remoteSchemas: [String: JSONValue],
     liveFunctions: [String: any FunctionImplementation]
   ) throws -> [any FunctionImplementation] {
     let entries = try parseFunctionEntries(root: root)
@@ -863,8 +989,9 @@ package enum CatalogJSONParser {
       let api = try parseFunctionAPI(
         name: name,
         definition: def,
+        root: root,
         allDefs: allDefs,
-        context: context
+        remoteSchemas: remoteSchemas
       )
       // Caller constraints are validated for every declared function, including entries left out
       // by `$defs.anyFunction`.
@@ -947,12 +1074,18 @@ package enum CatalogJSONParser {
   private static func parseFunctionAPI(
     name: String,
     definition: JSONValue,
+    root: OrderedDictionary<String, JSONValue>,
     allDefs: OrderedDictionary<String, JSONValue>,
-    context: Context
+    remoteSchemas: [String: JSONValue]
   ) throws -> FunctionAPI {
     let meta = try parseFunctionMetadata(name: name, definition: definition)
     let argsSchemaValue = extractFunctionArgsSchema(from: definition)
-    let schema = try compileSchemaWithDefs(argsSchemaValue, allDefs: allDefs, context: context)
+    let schema = try compileSchemaWithDefs(
+      argsSchemaValue,
+      root: root,
+      allDefs: allDefs,
+      remoteSchemas: remoteSchemas
+    )
     return FunctionAPI(
       name: name,
       description: meta.description,
@@ -989,7 +1122,7 @@ package enum CatalogJSONParser {
     rawDefs: OrderedDictionary<String, JSONValue>,
     explicitThemeSchema: Schema?,
     allDefs: OrderedDictionary<String, JSONValue>,
-    context: Context
+    remoteSchemas: [String: JSONValue]
   ) throws -> (Schema?, JSONValue?, Bool?) {
     let topLevelTheme = root["theme"]
     let defsTheme = rawDefs["theme"]
@@ -1003,7 +1136,12 @@ package enum CatalogJSONParser {
     guard let authoredThemeJSON else {
       return (nil, nil, themeInDefs)
     }
-    let compiled = try compileSchemaWithDefs(authoredThemeJSON, allDefs: allDefs, context: context)
+    let compiled = try compileSchemaWithDefs(
+      authoredThemeJSON,
+      root: root,
+      allDefs: allDefs,
+      remoteSchemas: remoteSchemas
+    )
     return (compiled, authoredThemeJSON, themeInDefs)
   }
 }

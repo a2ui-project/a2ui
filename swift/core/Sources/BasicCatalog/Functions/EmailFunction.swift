@@ -24,6 +24,7 @@ public final class EmailFunction: FunctionImplementation, Sendable {
     self.returnValidationResult = returnValidationResult
     self.api = FunctionAPI(
       name: "email",
+      description: "Checks that the value is a valid email address.",
       returnType: returnValidationResult ? .validationResult : .boolean,
       schema: try! Schema(
         instance: """

@@ -23,6 +23,7 @@ public final class RequiredFunction: FunctionImplementation, Sendable {
     self.returnValidationResult = returnValidationResult
     self.api = FunctionAPI(
       name: "required",
+      description: "Checks that the value is not null, undefined, or empty.",
       returnType: returnValidationResult ? .validationResult : .boolean,
       schema: try! Schema(
         instance: """

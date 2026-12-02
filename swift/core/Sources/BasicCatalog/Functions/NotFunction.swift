@@ -18,6 +18,7 @@ import JSONSchema
 public final class NotFunction: FunctionImplementation, Sendable {
   public let api = FunctionAPI(
     name: "not",
+    description: "Performs a logical NOT operation on a boolean value.",
     returnType: .boolean,
     schema: try! Schema(
       instance: """

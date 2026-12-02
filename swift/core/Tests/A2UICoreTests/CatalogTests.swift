@@ -1238,4 +1238,261 @@ struct CatalogTests {
     )
     #expect(v09.toJSON()["functions"]?["@index"] != nil)
   }
+
+  @Test func localNonDefsComponentPointerCompilesAndPreservesAuthoredRef() throws {
+    let rawCatalog = JSONValue.object([
+      "catalogId": .string("https://example.com/local-comp-ref"),
+      "protocolVersion": .string("1.0"),
+      "components": .object([
+        "Button": .object([
+          "type": .string("object"),
+          "properties": .object([
+            "label": .object([
+              "type": .string("string"),
+              "minLength": .integer(2),
+            ])
+          ]),
+          "allOf": .array([
+            .object([
+              "properties": .object([
+                "count": .object([
+                  "type": .string("integer"),
+                  "minimum": .integer(1),
+                ])
+              ])
+            ])
+          ]),
+        ]),
+        "Badge": .object([
+          "type": .string("object"),
+          "properties": .object([
+            "label": .object([
+              "$ref": .string("#/components/Button/properties/label"),
+              "description": .string("Inherited label constraint"),
+            ]),
+            "count": .object([
+              "$ref": .string("#/components/Button/allOf/0/properties/count")
+            ]),
+            "alias": .object([
+              "$ref": .string("#/$defs/LabelAlias")
+            ]),
+          ]),
+          "required": .array([.string("label"), .string("count")]),
+        ]),
+      ]),
+      "$defs": .object([
+        "LabelAlias": .object([
+          "$ref": .string("#/components/Button/properties/label")
+        ])
+      ]),
+    ])
+
+    let catalog = try Catalog.fromJSON(rawCatalog)
+    let badgeSchema = try #require(catalog.components["Badge"]?.schema)
+    #expect(
+      badgeSchema.validate(.object(["label": .string("OK"), "count": .integer(1)])).isValid
+    )
+    #expect(
+      !badgeSchema.validate(.object(["label": .string("X"), "count": .integer(1)])).isValid
+    )
+    #expect(
+      !badgeSchema.validate(.object(["label": .string("OK"), "count": .integer(0)])).isValid
+    )
+    #expect(
+      badgeSchema.validate(
+        .object(["label": .string("OK"), "count": .integer(1), "alias": .string("AB")])
+      ).isValid
+    )
+    #expect(
+      !badgeSchema.validate(
+        .object(["label": .string("OK"), "count": .integer(1), "alias": .string("A")])
+      ).isValid
+    )
+
+    let serializedLabel =
+      catalog.toJSON()["components"]?["Badge"]?["properties"]?["label"]
+    #expect(serializedLabel?["$ref"]?.stringValue == "#/components/Button/properties/label")
+    #expect(serializedLabel?["description"]?.stringValue == "Inherited label constraint")
+  }
+
+  @Test func cyclicLocalNonDefsPointersCompileAndValidate() throws {
+    let rawCatalog = JSONValue.object([
+      "catalogId": .string("https://example.com/local-cyclic-ref"),
+      "protocolVersion": .string("1.0"),
+      "components": .object([
+        "Node": .object([
+          "type": .string("object"),
+          "properties": .object([
+            "next": .object([
+              "$ref": .string("#/components/Node")
+            ])
+          ]),
+        ]),
+        "Left": .object([
+          "type": .string("object"),
+          "properties": .object([
+            "right": .object([
+              "$ref": .string("#/components/Right")
+            ])
+          ]),
+        ]),
+        "Right": .object([
+          "type": .string("object"),
+          "properties": .object([
+            "left": .object([
+              "$ref": .string("#/components/Left")
+            ])
+          ]),
+        ]),
+      ]),
+    ])
+
+    let catalog = try Catalog.fromJSON(rawCatalog)
+    let nodeSchema = try #require(catalog.components["Node"]?.schema)
+    #expect(nodeSchema.validate(.object(["next": .object(["next": .object([:])])])).isValid)
+    #expect(!nodeSchema.validate(.object(["next": .string("not-a-node")])).isValid)
+
+    let leftSchema = try #require(catalog.components["Left"]?.schema)
+    #expect(leftSchema.validate(.object(["right": .object(["left": .object([:])])])).isValid)
+    #expect(
+      !leftSchema.validate(.object(["right": .object(["left": .number(42)])])).isValid
+    )
+
+    #expect(
+      catalog.toJSON()["components"]?["Node"]?["properties"]?["next"]?["$ref"]?.stringValue
+        == "#/components/Node"
+    )
+  }
+
+  @Test func localNonDefsFunctionPointersCompileAndValidate() throws {
+    let rawCatalog = JSONValue.object([
+      "catalogId": .string("https://example.com/local-fn-ref"),
+      "protocolVersion": .string("1.0"),
+      "components": .object([
+        "Badge": .object([
+          "type": .string("object"),
+          "properties": .object([
+            "tone": .object([
+              "type": .string("string"),
+              "enum": .array([.string("info"), .string("warn")]),
+            ])
+          ]),
+        ])
+      ]),
+      "functions": .object([
+        "formatTone": .object([
+          "returnType": .string("string"),
+          "properties": .object([
+            "args": .object([
+              "type": .string("object"),
+              "properties": .object([
+                "tone": .object([
+                  "$ref": .string("#/components/Badge/properties/tone")
+                ])
+              ]),
+              "required": .array([.string("tone")]),
+            ])
+          ]),
+        ]),
+        "aliasTone": .object([
+          "returnType": .string("string"),
+          "properties": .object([
+            "args": .object([
+              "type": .string("object"),
+              "properties": .object([
+                "tone": .object([
+                  "$ref": .string(
+                    "catalog.json#/functions/formatTone/properties/args/properties/tone")
+                ])
+              ]),
+              "required": .array([.string("tone")]),
+            ])
+          ]),
+        ]),
+      ]),
+    ])
+
+    let catalog = try Catalog.fromJSON(rawCatalog)
+    let formatArgsSchema = try #require(catalog.functions["formatTone"]?.api.schema)
+    #expect(formatArgsSchema.validate(.object(["tone": .string("info")])).isValid)
+    #expect(!formatArgsSchema.validate(.object(["tone": .string("error")])).isValid)
+
+    let aliasArgsSchema = try #require(catalog.functions["aliasTone"]?.api.schema)
+    #expect(aliasArgsSchema.validate(.object(["tone": .string("warn")])).isValid)
+    #expect(!aliasArgsSchema.validate(.object(["tone": .string("other")])).isValid)
+
+    #expect(
+      catalog.toJSON()["functions"]?["formatTone"]?["properties"]?["args"]?["properties"]?[
+        "tone"
+      ]?["$ref"]?.stringValue == "#/components/Badge/properties/tone"
+    )
+    #expect(
+      catalog.toJSON()["functions"]?["aliasTone"]?["properties"]?["args"]?["properties"]?[
+        "tone"
+      ]?["$ref"]?.stringValue
+        == "catalog.json#/functions/formatTone/properties/args/properties/tone"
+    )
+  }
+
+  @Test func brokenLocalNonDefsPointerThrowsCatalogError() throws {
+    let missingComponentDoc = JSONValue.object([
+      "catalogId": .string("https://example.com/broken-comp-ref"),
+      "protocolVersion": .string("1.0"),
+      "components": .object([
+        "Card": .object([
+          "type": .string("object"),
+          "properties": .object([
+            "header": .object(["$ref": .string("#/components/Missing")])
+          ]),
+        ])
+      ]),
+    ])
+    #expect(throws: A2UICatalogError.self) {
+      _ = try Catalog.fromJSON(missingComponentDoc)
+    }
+
+    let missingFunctionDoc = JSONValue.object([
+      "catalogId": .string("https://example.com/broken-fn-ref"),
+      "protocolVersion": .string("1.0"),
+      "functions": .object([
+        "caller": .object([
+          "returnType": .string("string"),
+          "properties": .object([
+            "args": .object([
+              "type": .string("object"),
+              "properties": .object([
+                "x": .object(["$ref": .string("#/functions/missing")])
+              ]),
+            ])
+          ]),
+        ])
+      ]),
+    ])
+    #expect(throws: A2UICatalogError.self) {
+      _ = try Catalog.fromJSON(missingFunctionDoc)
+    }
+  }
+
+  @Test func fromJSONRejectsLegacyIdHeaderFallback() throws {
+    let legacyIDDoc = JSONValue.object([
+      "id": .string("https://example.com/legacy-id"),
+      "protocolVersion": .string("1.0"),
+    ])
+    #expect(throws: A2UICatalogError.self) {
+      _ = try Catalog.fromJSON(legacyIDDoc)
+    }
+  }
+
+  @Test func fromJSONIgnoresLegacyProtocolVersionHeaderAlias() throws {
+    let snakeVersionDoc = JSONValue.object([
+      "catalogId": .string("https://example.com/snake-protocol-version"),
+      "protocol_version": .string("1.0"),
+    ])
+    let catalog = try Catalog.fromJSON(snakeVersionDoc)
+    #expect(catalog.protocolVersion == "v0.9")
+
+    let serialized = catalog.toJSON()
+    #expect(serialized["protocolVersion"] == nil)
+    #expect(serialized["protocol_version"]?.stringValue == "1.0")
+  }
 }

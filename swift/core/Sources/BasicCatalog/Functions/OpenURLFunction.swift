@@ -48,8 +48,18 @@ public final class OpenURLFunction: FunctionImplementation, @unchecked Sendable 
   ) {
     self.handler = handler
     self.baseURL = baseURL
+    let description =
+      if requiresUserActivation {
+        """
+        Opens the specified URL in a browser or handler (requires user activation). \
+        This function has no return value.
+        """
+      } else {
+        "Opens the specified URL in a browser or handler. This function has no return value."
+      }
     self.api = FunctionAPI(
       name: "openUrl",
+      description: description,
       returnType: .void,
       schema: try! Schema(
         instance: """
