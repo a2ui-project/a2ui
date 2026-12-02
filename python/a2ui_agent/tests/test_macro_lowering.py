@@ -19,7 +19,13 @@ from __future__ import annotations
 import pytest
 
 from a2ui.builder.v1_0 import Card, Column, Text
-from a2ui.core import A2uiCatalogError, A2uiError, A2uiValidationError, Catalog
+from a2ui.core import (
+    A2uiCatalogError,
+    A2uiError,
+    A2uiIntegrityError,
+    A2uiValidationError,
+    Catalog,
+)
 from a2ui.core.schema.v1_0 import DynamicString
 from a2ui.inference_formats import to_message_models
 from a2ui.parser import to_message_dicts
@@ -380,3 +386,146 @@ def test_allowed_parents_children_v1_only_and_validates_identifiers() -> None:
     assert v1_schema.get("allowedParents") == ["Column"]
     assert "allowedParents" not in v09_schema
     assert "allowedChildren" not in v09_schema
+
+
+def test_macro_expander_transaction_rolls_back_with_rejected_renderer_state_commit() -> (
+    None
+):
+    cat = _basic_v1_catalog()
+    sidecar_cid = "https://example.com/sidecar"
+    expander = MacroExpander(
+        [AlertCard],
+        catalog_id=sidecar_cid,
+        base_catalogs=[cat],
+        on_error="raise",
+    )
+    state = RendererState([cat])
+
+    # Turn 1: create s1 targeting sidecar_cid and expand AlertCard.
+    turn1 = to_message_models([
+        {
+            "version": "1.0",
+            "createSurface": {"surfaceId": "s1", "catalogId": sidecar_cid},
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s1",
+                "components": [{
+                    "id": "root",
+                    "component": "AlertCard",
+                    "title": "Turn 1",
+                }],
+            },
+        },
+    ])
+    with expander.transaction():
+        expanded_turn1 = expander.transform_to_transport(turn1)
+        state.commit(expanded_turn1)
+    assert expander.surface_catalogs == {"s1": sidecar_cid}
+    assert state.surface_catalogs == {"s1": cat.catalog_id}
+
+    # Turn 2: deletes s1, then targets unknown surface s9 so state.commit rejects it.
+    turn2_bad = to_message_models([
+        {"version": "1.0", "deleteSurface": {"surfaceId": "s1"}},
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s9",
+                "components": [{
+                    "id": "root",
+                    "component": "Text",
+                    "text": "Missing surface",
+                }],
+            },
+        },
+    ])
+    with pytest.raises(A2uiIntegrityError):
+        with expander.transaction():
+            expanded_turn2 = expander.transform_to_transport(turn2_bad)
+            state.commit(expanded_turn2)
+
+    # Both expander and renderer state roll back to Turn 1.
+    assert expander.surface_catalogs == {"s1": sidecar_cid}
+    assert state.surface_catalogs == {"s1": cat.catalog_id}
+
+    # Turn 3: unannotated AlertCard update on s1 still expands and commits cleanly.
+    turn3 = to_message_models([{
+        "version": "1.0",
+        "updateComponents": {
+            "surfaceId": "s1",
+            "components": [{
+                "id": "root",
+                "component": "AlertCard",
+                "title": "Turn 3",
+            }],
+        },
+    }])
+    with expander.transaction():
+        expanded_turn3 = expander.transform_to_transport(turn3)
+        state.commit(expanded_turn3)
+    dumped = to_message_dicts(expanded_turn3)
+    comp_types = [c["component"] for c in dumped[0]["updateComponents"]["components"]]
+    assert "AlertCard" not in comp_types
+    assert "Card" in comp_types
+
+
+def test_transform_to_transport_is_atomic_on_mid_batch_error_and_nested_transactions() -> (
+    None
+):
+    cat = _basic_v1_catalog()
+    sidecar_cid = "https://example.com/sidecar"
+    expander = MacroExpander(
+        [AlertCard],
+        catalog_id=sidecar_cid,
+        base_catalogs=[cat],
+        on_error="raise",
+    )
+
+    expander.transform_to_transport(
+        to_message_models([{
+            "version": "1.0",
+            "createSurface": {"surfaceId": "s1", "catalogId": sidecar_cid},
+        }])
+    )
+    assert expander.surface_catalogs == {"s1": sidecar_cid}
+
+    # Mid-batch error after deleteSurface must not mutate _surface_catalogs.
+    bad_batch = to_message_models([
+        {"version": "1.0", "deleteSurface": {"surfaceId": "s1"}},
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s1",
+                "components": [{
+                    "id": "root",
+                    "component": "AlertCard",
+                    "catalogId": sidecar_cid,
+                    # Missing required 'title' parameter triggers expansion error.
+                }],
+            },
+        },
+    ])
+    with pytest.raises(A2uiError):
+        expander.transform_to_transport(bad_batch)
+    assert expander.surface_catalogs == {"s1": sidecar_cid}
+
+    # Nested transactions isolate inner rollbacks while keeping outer updates.
+    with expander.transaction():
+        expander.transform_to_transport(
+            to_message_models([{
+                "version": "1.0",
+                "createSurface": {"surfaceId": "s2", "catalogId": sidecar_cid},
+            }])
+        )
+        with pytest.raises(RuntimeError, match="inner boom"):
+            with expander.transaction():
+                expander.transform_to_transport(
+                    to_message_models([
+                        {"version": "1.0", "deleteSurface": {"surfaceId": "s1"}},
+                    ])
+                )
+                assert "s1" not in expander.surface_catalogs
+                raise RuntimeError("inner boom")
+        assert expander.surface_catalogs == {"s1": sidecar_cid, "s2": sidecar_cid}
+    assert expander.surface_catalogs == {"s1": sidecar_cid, "s2": sidecar_cid}

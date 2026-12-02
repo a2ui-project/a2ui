@@ -17,7 +17,8 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 import copy
 import logging
 from types import MappingProxyType
@@ -284,6 +285,23 @@ class MacroExpander:
         so later unannotated macro turns can still be resolved.
         """
         return MappingProxyType(dict(self._surface_catalogs))
+
+    @contextmanager
+    def transaction(self) -> Iterator[MacroExpander]:
+        """Runs a block against tracked surface catalogs, rolling back on error.
+
+        If the block exits normally, any surface-tracking updates applied by
+        ``transform_to_transport`` remain in effect. If an exception is raised
+        (for example, when ``RendererState.commit`` rejects the lowered batch),
+        tracked surface catalogs are restored to their pre-block state and the
+        exception propagates. Transactions nest safely.
+        """
+        snapshot = OrderedDict(self._surface_catalogs)
+        try:
+            yield self
+        except BaseException:
+            self._surface_catalogs = snapshot
+            raise
 
     def _register_base_components(self, catalog: CatalogApi) -> None:
         """Records a transport catalog's primitive component names without mutating protocol version state."""
@@ -698,7 +716,7 @@ class MacroExpander:
         active_surfaces: OrderedDict[str, str | None] = (
             OrderedDict(surface_catalogs)
             if surface_catalogs is not None
-            else self._surface_catalogs
+            else OrderedDict(self._surface_catalogs)
         )
 
         result: list[AgentToRendererMessage] = []
@@ -793,6 +811,9 @@ class MacroExpander:
 
             lowered = type(msg).model_validate(msg_dict)
             result.append(lowered)
+
+        if surface_catalogs is None:
+            self._surface_catalogs = active_surfaces
 
         return result
 
