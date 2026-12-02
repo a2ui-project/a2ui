@@ -2,28 +2,36 @@
 
 ## Unreleased
 
+- **BREAKING CHANGE**: `ExpressionParser` now validates non-empty, non-`@`-prefixed function names
+  and named-argument identifiers as UAX #31 identifiers (`XID_Start` or `_`, followed by
+  `XID_Continue`), throwing `FunctionError.executionFailed` for path characters (`/`, `.`, `-`),
+  digits or non-`XID_Start` starts, and empty argument names before `:`. Recommended migration:
+  rename custom expression function and argument names to start with `XID_Start` or `_` and drop
+  `/`, `.`, and `-` from function names
+  ([#2838](https://github.com/a2ui-project/a2ui/issues/2838),
+  [#4448](https://github.com/a2ui-project/a2ui/pull/4448)).
 - **BREAKING CHANGE**: `NodeResolver` now creates an independent `Node` (with its own
   `Node.identity`) for each mounted position rather than sharing one instance across parents,
   escapes delimiter characters (`~`, `#`, `[`, `]`, `>`, `@`) in `Node.id`, and suffixes repeated
   sibling `Node.id` values with `#2`, `#3`, etc., so dropping one parent disposes only its own
   child nodes. Recommended migration: do not rely on shared `Node.identity` across multiple parents
   or match raw component IDs directly against `Node.id` when IDs contain delimiter characters or
-  when a parent mounts the same component more than once.
-  [#3842](https://github.com/a2ui-project/a2ui/issues/3842),
-  [#4468](https://github.com/a2ui-project/a2ui/pull/4468)
+  when a parent mounts the same component more than once
+  ([#3842](https://github.com/a2ui-project/a2ui/issues/3842),
+  [#4468](https://github.com/a2ui-project/a2ui/pull/4468)).
 - Add `SurfaceViewModel.dispatchAction(_:sourceComponentID:scope:index:metadata:userActivation:)`
   in `A2UICore` to resolve and execute `event` or `functionCall` action payloads directly on a
   surface, report `INVALID_ACTION` for malformed or nameless event payloads, and expose existing
-  `userActivation` gating (defaulting to `false`).
-  [#3842](https://github.com/a2ui-project/a2ui/issues/3842),
-  [#4467](https://github.com/a2ui-project/a2ui/pull/4467)
+  `userActivation` gating (defaulting to `false`)
+  ([#3842](https://github.com/a2ui-project/a2ui/issues/3842),
+  [#4467](https://github.com/a2ui-project/a2ui/pull/4467)).
 - Add `Catalog.fromJSON(_:id:protocolVersion:functions:themeSchema:)`, `Catalog.toJSON()`, and
   `Catalog.validationSchema()` in `A2UICore`, along with catalog document metadata properties
   (`schemaDialect`, `schemaID`, `title`, `description`) and `FunctionAPI.description`. Built-in
   `BasicCatalog` instances now preserve canonical published documents across v0.9, v0.9.1, and
-  v1.0.
-  [#3842](https://github.com/a2ui-project/a2ui/issues/3842),
-  [#4469](https://github.com/a2ui-project/a2ui/pull/4469)
+  v1.0
+  ([#3842](https://github.com/a2ui-project/a2ui/issues/3842),
+  [#4469](https://github.com/a2ui-project/a2ui/pull/4469)).
 
 ## 0.13.0
 

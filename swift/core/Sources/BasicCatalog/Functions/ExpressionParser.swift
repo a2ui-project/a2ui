@@ -274,6 +274,14 @@ public struct ExpressionParser: Sendable {
     scanner: inout Scanner,
     depth: Int
   ) throws -> JSONValue {
+    if !funcName.isEmpty && !funcName.hasPrefix("@")
+      && !UnicodeIdentifierValidator.isValidIdentifier(funcName)
+    {
+      throw FunctionError.executionFailed(
+        name: "expressionParser",
+        message: "Invalid function name '\(funcName)'"
+      )
+    }
     _ = scanner.match("(")
     scanner.skipWhitespace()
 
@@ -286,6 +294,12 @@ public struct ExpressionParser: Sendable {
         throw FunctionError.executionFailed(
           name: "expressionParser",
           message: "Expected ':' after argument name '\(argName)' in function '\(funcName)'"
+        )
+      }
+      if argName.isEmpty {
+        throw FunctionError.executionFailed(
+          name: "expressionParser",
+          message: "Expected argument name before ':' in function '\(funcName)'"
         )
       }
       scanner.skipWhitespace()
@@ -338,7 +352,12 @@ public struct ExpressionParser: Sendable {
   }
 
   private func scanIdentifier(_ scanner: inout Scanner) -> String {
+    guard let first = scanner.peek(), UnicodeIdentifierValidator.isValidIdentifier(String(first))
+    else {
+      return ""
+    }
     let start = scanner.pos
+    scanner.advance(by: 1)
     while let character = scanner.peek(), Self.isIdentifierCharacter(character) {
       scanner.advance(by: 1)
     }
