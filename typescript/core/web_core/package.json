@@ -1,6 +1,6 @@
 {
   "name": "@a2ui/web_core",
-  "version": "0.16.1",
+  "version": "0.17.0",
   "description": "A2UI Core Library",
   "homepage": "https://a2ui.org/",
   "repository": {
@@ -113,6 +113,10 @@
     "./universal": {
       "types": "./dist/src/universal/index.d.ts",
       "default": "./dist/src/universal/index.js"
+    },
+    "./universal/host": {
+      "types": "./dist/src/universal/host.d.ts",
+      "default": "./dist/src/universal/host.js"
     },
     "./data/*": {
       "types": "./dist/src/v0_8/data/*.d.ts",
