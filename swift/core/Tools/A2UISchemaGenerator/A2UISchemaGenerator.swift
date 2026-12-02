@@ -83,7 +83,39 @@ enum A2UISchemaGenerator {
       throw GeneratorError.invalidArguments("Unsupported target '\(target)'")
     }
 
-    try generatedSource.write(to: outputURL, atomically: true, encoding: .utf8)
+    try writeOutput(generatedSource, to: outputURL)
+  }
+
+  // MARK: - File Output
+
+  /// Writes `contents` to `url` without Foundation's protected temporary file.
+  ///
+  /// `String.write(to:atomically:)` stages output through a protected temporary file whose
+  /// creation checks in with CoreServices; under the build-tool plugin sandbox that check-in
+  /// can hang indefinitely. Write the bytes to a unique sibling file with plain non-atomic
+  /// I/O, then publish with `rename(2)`, which is atomic on the same volume.
+  private static func writeOutput(_ contents: String, to url: URL) throws {
+    let tempURL = url.deletingLastPathComponent().appendingPathComponent(
+      "\(url.lastPathComponent).\(ProcessInfo.processInfo.processIdentifier)."
+        + "\(UUID().uuidString).tmp"
+    )
+
+    do {
+      try Data(contents.utf8).write(to: tempURL)
+    } catch {
+      try? FileManager.default.removeItem(at: tempURL)
+      throw error
+    }
+
+    if rename(tempURL.path, url.path) != 0 {
+      let error = NSError(
+        domain: NSPOSIXErrorDomain,
+        code: Int(errno),
+        userInfo: [NSFilePathErrorKey: url.path]
+      )
+      try? FileManager.default.removeItem(at: tempURL)
+      throw error
+    }
   }
 
   // MARK: - JSON Helpers
