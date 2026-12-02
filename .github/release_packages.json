@@ -213,15 +213,33 @@
       "auto_tag": true
     },
     {
+      "id": "sandbox",
+      "ecosystem": "npm",
+      "name": "@a2ui/sandbox",
+      "paths": ["typescript/utilities/sandbox/"],
+      "exclude": [
+        "typescript/utilities/sandbox/tests/",
+        "**/*.test.ts",
+        "**/*.test.mjs",
+        "**/*.md"
+      ],
+      "changelog": "typescript/utilities/sandbox/CHANGELOG.md",
+      "tag": "npm/sandbox/v{version}",
+      "bootstrap_since": "17c8beb6d292951bbd21f1742ce08d8765da2311",
+      "internal_deps": ["web_core"],
+      "pre_1_0_feature_bump": "minor",
+      "auto_tag": true
+    },
+    {
       "id": "catalog-mcp",
       "ecosystem": "npm",
       "name": "@a2ui/catalog-mcp",
-      "paths": ["typescript/catalogs/mcp/", "typescript/catalogs/shared/", "catalogs/mcp/"],
+      "paths": ["typescript/catalogs/mcp/", "catalogs/mcp/"],
       "exclude": ["typescript/catalogs/mcp/tests/", "**/*.test.ts", "**/*.md"],
       "changelog": "typescript/catalogs/mcp/CHANGELOG.md",
       "tag": "npm/catalog-mcp/v{version}",
       "bootstrap_since": "f005e440d134338e11a013267fe44d7d09ff5d08",
-      "internal_deps": ["web_core"],
+      "internal_deps": ["web_core", "sandbox"],
       "pre_1_0_feature_bump": "minor",
       "auto_tag": true
     },

@@ -232,9 +232,12 @@ class ManifestTest(unittest.TestCase):
             python, ["a2ui-core", "a2ui-agent-sdk", "a2ui-a2a", "a2ui-adk"]
         )
 
-    def test_catalog_mcp_includes_shared_sources(self):
-        mcp = rn.find_package(rn.load_manifest(MANIFEST), "catalog-mcp")
-        self.assertIn("typescript/catalogs/shared/", mcp.paths)
+    def test_catalog_mcp_depends_on_sandbox(self):
+        specs = rn.load_manifest(MANIFEST)
+        mcp = rn.find_package(specs, "catalog-mcp")
+        sandbox = rn.find_package(specs, "sandbox")
+        self.assertIn("sandbox", mcp.internal_deps)
+        self.assertEqual(sandbox.name, "@a2ui/sandbox")
 
 
 class TagTest(unittest.TestCase):
