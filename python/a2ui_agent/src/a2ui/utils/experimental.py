@@ -18,7 +18,7 @@ These interim APIs are scheduled to be superseded by canonical `CatalogModel`
 and `ComponentDefinition` abstractions in `a2ui-core`.
 """
 
-from .catalog_inspector import (
+from ._catalog_inspector import (
     CatalogSchemaInspector,
     PropertyInfo,
     PropertyKind,

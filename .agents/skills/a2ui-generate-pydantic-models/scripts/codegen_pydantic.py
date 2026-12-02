@@ -629,7 +629,7 @@ A2uiClientUserAction = A2uiRendererAction
         legacy_reexports,
         _legacy_reexports(o_root, preferred_reexport, _defined_names(content)),
     )
-    export_names = _compute_schema_exports(content, o_root, preferred_reexport)
+    export_names = _compute_schema_exports(content, o_root)
     all_lines = ["__all__ = ["] + [f'    "{name}",' for name in export_names] + ["]\n"]
     content = content + "\n".join(all_lines)
     with open(os.path.join(o_root, "schema/__init__.py"), "w", encoding="utf-8") as f:
@@ -663,9 +663,7 @@ def _module_star_exports(path: str) -> list[str]:
     return [n for n in names if not n.startswith("_")]
 
 
-def _compute_schema_exports(
-    source: str, o_root: str, preferred_reexport: str
-) -> list[str]:
+def _compute_schema_exports(source: str, o_root: str) -> list[str]:
     """Computes the sorted static `__all__` export list for `schema/__init__.py`."""
     excluded = {"annotations", "Any", "Enum", "Mapping", "Sequence"}
     tree = ast.parse(source)
