@@ -25,6 +25,13 @@
   `userActivation` gating (defaulting to `false`)
   ([#3842](https://github.com/a2ui-project/a2ui/issues/3842),
   [#4467](https://github.com/a2ui-project/a2ui/pull/4467)).
+- Add `Catalog.fromJSON(_:id:protocolVersion:functions:themeSchema:)`, `Catalog.toJSON()`, and
+  `Catalog.validationSchema()` in `A2UICore`, along with catalog document metadata properties
+  (`schemaDialect`, `schemaID`, `title`, `description`) and `FunctionAPI.description`. Built-in
+  `BasicCatalog` instances now preserve canonical published documents across v0.9, v0.9.1, and
+  v1.0
+  ([#3842](https://github.com/a2ui-project/a2ui/issues/3842),
+  [#4469](https://github.com/a2ui-project/a2ui/pull/4469)).
 
 ## 0.13.0
 

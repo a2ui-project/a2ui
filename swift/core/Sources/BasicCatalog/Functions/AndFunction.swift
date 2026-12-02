@@ -18,6 +18,7 @@ import JSONSchema
 public final class AndFunction: FunctionImplementation, Sendable {
   public let api = FunctionAPI(
     name: "and",
+    description: "Performs a logical AND operation on a list of boolean values.",
     returnType: .boolean,
     schema: try! Schema(
       instance: """

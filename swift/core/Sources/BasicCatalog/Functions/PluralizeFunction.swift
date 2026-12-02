@@ -33,6 +33,11 @@ public protocol PluralResolver: AnyObject, Sendable {
 public final class PluralizeFunction: FunctionImplementation, @unchecked Sendable {
   public let api = FunctionAPI(
     name: "pluralize",
+    description: """
+      Returns a localized string based on the Common Locale Data Repository (CLDR) \
+      plural category of the count (zero, one, two, few, many, other). \
+      Requires an 'other' fallback. For English, just use 'one' and 'other'.
+      """,
     returnType: .string,
     schema: try! Schema(
       instance: """

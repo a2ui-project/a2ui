@@ -19,6 +19,7 @@ import JSONSchema
 public final class FormatNumberFunction: FunctionImplementation, Sendable {
   public let api = FunctionAPI(
     name: "formatNumber",
+    description: "Formats a number with the specified grouping and decimal precision.",
     returnType: .string,
     schema: try! Schema(
       instance: """

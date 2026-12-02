@@ -511,6 +511,9 @@ enum A2UISchemaGenerator {
   // MARK: - BasicCatalog Generation
 
   private static func generateBasicCatalogComponents(repoRoot: URL) throws -> String {
+    let v09CatalogURL = repoRoot.appendingPathComponent(
+      "catalogs/basic/v0_9/catalog.json"
+    )
     let v091CatalogURL = repoRoot.appendingPathComponent(
       "catalogs/basic/v0_9_1/catalog.json"
     )
@@ -518,18 +521,25 @@ enum A2UISchemaGenerator {
       "catalogs/basic/v1/catalog.json"
     )
 
+    let v09Catalog = try loadJSONObject(at: v09CatalogURL)
     let v091Catalog = try loadJSONObject(at: v091CatalogURL)
     let v10Catalog = try loadJSONObject(at: v10CatalogURL)
 
     guard
+      let v09Components = v09Catalog["components"] as? [String: [String: Any]],
       let v091Components = v091Catalog["components"] as? [String: [String: Any]],
       let v10Components = v10Catalog["components"] as? [String: [String: Any]]
     else {
       throw GeneratorError.invalidJSON("catalog.json components")
     }
 
+    let v09Defs = (v09Catalog["$defs"] as? [String: Any]) ?? [:]
     let v091Defs = (v091Catalog["$defs"] as? [String: Any]) ?? [:]
     let v10Defs = (v10Catalog["$defs"] as? [String: Any]) ?? [:]
+
+    let v09BodyDoc = try formatEmbeddedJSON(v09Catalog, indent: 6)
+    let v091BodyDoc = try formatEmbeddedJSON(v091Catalog, indent: 6)
+    let v10BodyDoc = try formatEmbeddedJSON(v10Catalog, indent: 6)
 
     var sections: [String] = [
       """
@@ -537,8 +547,58 @@ enum A2UISchemaGenerator {
       import A2UICore
       import A2UIJSON
       import JSONSchema
+      import OrderedJSON
+
+      /// Canonical Basic Catalog documents embedded from `catalogs/basic/*/catalog.json`.
+      package enum BasicCatalogDocuments {
+        package static let v09Document: JSONValue = parseEmbedded(rawV09Document)
+        package static let v091Document: JSONValue = parseEmbedded(rawV091Document)
+        package static let v10Document: JSONValue = parseEmbedded(rawV10Document)
+
+        private static func parseEmbedded(_ raw: String) -> JSONValue {
+          do {
+            return try JSONValue.parse(raw)
+          } catch {
+            assertionFailure("Failed to parse embedded BasicCatalog document: \\(error)")
+            return .object([:])
+          }
+        }
+
+        private static let rawV09Document = \"\"\"
+      \(v09BodyDoc)
+            \"\"\"
+
+        private static let rawV091Document = \"\"\"
+      \(v091BodyDoc)
+            \"\"\"
+
+        private static let rawV10Document = \"\"\"
+      \(v10BodyDoc)
+            \"\"\"
+      }
       """
     ]
+
+    if let v09ListDef = v09Components["List"] {
+      let v09ListSchema = buildV09ComponentSchema(v09ListDef, localDefs: v09Defs)
+      let v09ListBody = try formatEmbeddedJSON(v09ListSchema, indent: 8)
+      sections.append(
+        """
+        extension V09BasicCatalogComponents {
+          // MARK: - List (v0.9)
+          package static let v09List = AnyComponentAPI(
+            name: "List",
+            schema: try! Schema(
+              instance: \"\"\"
+        \(v09ListBody)
+                \"\"\",
+              remoteSchemas: A2UICommonSchema.allSchemas
+            )
+          )
+        }
+        """
+      )
+    }
 
     for compName in v091Components.keys.sorted() {
       guard
