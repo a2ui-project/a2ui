@@ -1,5 +1,17 @@
 # [a2ui_core](https://pub.dev/packages/a2ui_core) Changelog
 
+## Unreleased
+
+- **Breaking:** `analyzeRegex`, `checkRegexSafety`, `compileGuarded`, and the
+  basic catalog `regex` function reject a repetition of a group that can match
+  the empty string in more than one way, such as `(a?){1000}a{1000}` or
+  `(a?a?)+c`, with `NESTED_QUANTIFIER`. Dart's `RegExp` ran for seconds or
+  longer on such a pattern with a value only a few characters long. To
+  migrate, rewrite the group so each repetition consumes at least one
+  character, for example `(?:ab?){3}` instead of `(?:a?b?){3}`
+  ([#4236](https://github.com/a2ui-project/a2ui/issues/4236),
+  [#4360](https://github.com/a2ui-project/a2ui/pull/4360)).
+
 ## 0.10.0
 
 - **Breaking:** `ExpressionParser` now validates non-empty, non-`@`-prefixed function names and named-argument identifiers as UAX #31 identifiers (`XID_Start` or `_`, followed by `XID_Continue`), throwing `A2uiExpressionError` for path characters (`/`, `.`, `-`), digits or non-`XID_Start` starts, and empty argument names before `:`. Function names containing `~` keep throwing `A2uiExpressionError`, now with the unified `Invalid function name` message. Rename custom expression function and argument names to start with `XID_Start` or `_` and drop `/`, `.`, and `-` from function names ([#2838](https://github.com/a2ui-project/a2ui/issues/2838), [#4448](https://github.com/a2ui-project/a2ui/pull/4448)).
