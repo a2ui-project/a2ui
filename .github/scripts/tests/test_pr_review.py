@@ -94,6 +94,12 @@ class TestParseReviewCommand(unittest.TestCase):
         )
         self.assertIsNone(prc.parse_review_command(body))
 
+    def test_inline_triple_backtick_does_not_open_unclosed_fence(self) -> None:
+        body = "```inline code```\n/a2ui review Check inline fences"
+        cmd = prc.parse_review_command(body)
+        assert cmd is not None
+        self.assertEqual(cmd.guidance, "Check inline fences")
+
     def test_multiline_guidance_with_crlf_line_endings(self) -> None:
         body = "/a2ui review Focus on DX\r\nCheck edge cases too.\r\n"
         cmd = prc.parse_review_command(body)
@@ -205,10 +211,24 @@ class TestPostPrReview(unittest.TestCase):
             "+added_line_2()\n"
             " trailing_context()\n"
             "\\ No newline at end of file\n"
+            "@@ -40,2 +41,3 @@ def bar():\n"
+            " keep()\n"
+            "+new_bar_line()\n"
+            " end()\n"
         )
         valid = ppr.parse_patch_valid_lines(patch_text)
-        self.assertEqual(valid["LEFT"], {10, 11, 12})
-        self.assertEqual(valid["RIGHT"], {10, 11, 12, 13})
+        self.assertEqual(valid["LEFT"], {10, 11, 12, 40, 41})
+        self.assertEqual(valid["RIGHT"], {10, 11, 12, 13, 41, 42, 43})
+
+    def test_parse_review_payload_ignores_preceding_non_json_fences(self) -> None:
+        raw = (
+            '```json\n{"recommendation": "request_changes", "summary": "old"}\n```\n\n'
+            "```python\nx = 1\n```\n\n"
+            '```json\n{"recommendation": "approve", "summary": "final"}\n```\n'
+        )
+        payload = ppr.parse_review_payload(raw)
+        self.assertEqual(payload.recommendation, "approve")
+        self.assertEqual(payload.summary, "final")
 
     def test_parse_review_payload_from_fenced_markdown(self) -> None:
         raw = (
@@ -318,7 +338,12 @@ class TestPostPrReview(unittest.TestCase):
             guidance_response="",
             human_attention_areas=("Public API change in foo.py",),
             checks_run=(),
-            comments=(ppr.ReviewComment("foo.py", 10, "RIGHT", "P1", "Fix edge case"),),
+            comments=(
+                ppr.ReviewComment("foo.py", 12, "RIGHT", "P3", "Minor nit"),
+                ppr.ReviewComment(
+                    "foo.py", 10, "RIGHT", "P0", "Fix critical edge case"
+                ),
+            ),
         )
         state = ppr.BotStateMarker(
             head_sha="1234567890abcdef",
@@ -333,7 +358,7 @@ class TestPostPrReview(unittest.TestCase):
             repo="r",
             pr_number=1,
             payload=payload,
-            valid_diff_lines={"foo.py": {"LEFT": set(), "RIGHT": {10}}},
+            valid_diff_lines={"foo.py": {"LEFT": set(), "RIGHT": {10, 12}}},
             state=state,
         )
         self.assertEqual(result, {"id": 42})
@@ -343,12 +368,50 @@ class TestPostPrReview(unittest.TestCase):
         self.assertEqual(first_body["event"], "COMMENT")
         self.assertIn("comments", first_body)
         self.assertNotIn("comments", second_body)
-        self.assertIn("Fix edge case", second_body["body"])
+        self.assertIn("Fix critical edge case", second_body["body"])
+        self.assertLess(
+            second_body["body"].index("Fix critical edge case"),
+            second_body["body"].index("Minor nit"),
+        )
 
-    def test_sanitize_markdown_blocks_escaped_backtick_mentions(self) -> None:
-        sanitized = ppr.sanitize_markdown(r"Check \` @maintainer ` and \`@org/team`")
-        self.assertIn("`@maintainer`", sanitized)
-        self.assertIn("`@org/team`", sanitized)
+    def test_sanitize_markdown_blocks_escaped_and_mismatched_backtick_bypasses(
+        self,
+    ) -> None:
+        sanitized_escaped = ppr.sanitize_markdown(
+            r"Check \` @maintainer ` and \`@org/team`"
+        )
+        self.assertIn("`@maintainer`", sanitized_escaped)
+        self.assertIn("`@org/team`", sanitized_escaped)
+
+        sanitized_mismatch = ppr.sanitize_markdown("`` @org/team <img src=x> `")
+        self.assertIn("`@org/team`", sanitized_mismatch)
+        self.assertNotIn("<img", sanitized_mismatch)
+
+        sanitized_midline = ppr.sanitize_markdown(
+            "text ```\n\n@org/team <img src=x>\n\n```"
+        )
+        self.assertIn("`@org/team`", sanitized_midline)
+        self.assertNotIn("<img", sanitized_midline)
+
+    def test_truncate_review_content_closes_nested_details_and_code_fence(
+        self,
+    ) -> None:
+        content = (
+            "<details>\n<summary>Outer</summary>\n\n"
+            "<details>\n<summary>Inner</summary>\n\n"
+            "```python\n"
+            + ("x = 1\n" * 15000)
+            + "```\n</details>\n</details>"
+        )
+        footer_len = 200
+        truncated = ppr._truncate_review_content(content, footer_len)
+        self.assertLessEqual(len(truncated) + 2 + footer_len, ppr.MAX_REVIEW_BODY_CHARS)
+        self.assertEqual(truncated.count("```") % 2, 0)
+        self.assertEqual(truncated.count("<details>"), truncated.count("</details>"))
+        self.assertLess(
+            truncated.rindex("</details>"),
+            truncated.index("_(Review body truncated"),
+        )
 
     def test_sanitize_markdown_preserves_code_html_and_strips_comments(
         self,
@@ -556,6 +619,11 @@ class TestGitHubClient(unittest.TestCase):
             "?sort=created&per_page=100&page=1", mock_req.call_args_list[0].args[1]
         )
 
+    def test_rejects_non_relative_api_paths(self) -> None:
+        gh = rpr.GitHubClient("tok")
+        with self.assertRaises(ValueError):
+            gh.request_json("GET", "https://evil.example/steal-token")
+
 
 class TestPollInteraction(unittest.TestCase):
 
@@ -583,6 +651,37 @@ class TestPollInteraction(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             agc.poll_interaction(client_timeout, queued, max_attempts=1)
         client_timeout.interactions.cancel.assert_called_once_with(id="int_1")
+
+    @patch("time.sleep", return_value=None)
+    def test_poll_interaction_fails_fast_on_4xx_and_programming_errors_but_retries_429(
+        self, mock_sleep: MagicMock
+    ) -> None:
+        queued = MagicMock(id="int_1", status="queued")
+        done = MagicMock(id="int_1", status="completed")
+
+        class FakeApiError(Exception):
+
+            def __init__(self, code: int) -> None:
+                super().__init__(f"HTTP {code}")
+                self.code = code
+
+        client_401 = MagicMock()
+        client_401.interactions.get.side_effect = FakeApiError(401)
+        with self.assertRaises(FakeApiError):
+            agc.poll_interaction(client_401, queued, max_attempts=5)
+        self.assertEqual(client_401.interactions.get.call_count, 1)
+
+        client_type = MagicMock()
+        client_type.interactions.get.side_effect = TypeError("bad signature")
+        with self.assertRaises(TypeError):
+            agc.poll_interaction(client_type, queued, max_attempts=5)
+        self.assertEqual(client_type.interactions.get.call_count, 1)
+
+        client_429 = MagicMock()
+        client_429.interactions.get.side_effect = [FakeApiError(429), done]
+        res = agc.poll_interaction(client_429, queued, max_attempts=5)
+        self.assertEqual(res.status, "completed")
+        self.assertEqual(client_429.interactions.get.call_count, 2)
 
 
 class TestRunPrReview(unittest.TestCase):
@@ -857,35 +956,88 @@ class TestRunPrReview(unittest.TestCase):
         create_kwargs = mock_client.interactions.create.call_args.kwargs
         self.assertEqual(create_kwargs["previous_interaction_id"], "int_round1")
         self.assertEqual(create_kwargs["environment"], "env_round1")
-        self.assertEqual(mock_client.environments.files.upload.call_count, 5)
         uploaded_paths = [
             call.kwargs["path"]
             for call in mock_client.environments.files.upload.call_args_list
         ]
+        self.assertIn(".agents/AGENTS.md", uploaded_paths)
+        self.assertIn(".agents/skills/a2ui-pr-review/SKILL.md", uploaded_paths)
+        self.assertIn("workspace/pr_context/metadata.json", uploaded_paths)
         self.assertIn("workspace/review.json", uploaded_paths)
         self.assertIn("round=2", str(posted_payloads[0]["body"]))
         mock_sleep.assert_not_called()
 
-    def test_try_download_review_json_ignores_empty_content(self) -> None:
+    def test_try_download_review_json_ignores_empty_and_logs_error(self) -> None:
         client = MagicMock()
         client.environments.files.download.return_value = b"   \n"
         self.assertIsNone(rpr._try_download_review_json(client, "env_1"))
         client.environments.files.download.return_value = "   "
         self.assertIsNone(rpr._try_download_review_json(client, "env_1"))
+        client.environments.files.download.side_effect = RuntimeError("404 not found")
+        with patch("builtins.print") as mock_print:
+            self.assertIsNone(rpr._try_download_review_json(client, "env_1"))
+        mock_print.assert_called_once()
+        self.assertIn("404 not found", mock_print.call_args.args[0])
 
     def test_try_resume_environment_fallbacks(self) -> None:
         state = ppr.BotStateMarker("sha", "int_1", "env_1", "gemini-4-hydrogen", 1)
         client_deleted = MagicMock()
         client_deleted.environments.get.return_value = MagicMock(status="deleted")
-        self.assertFalse(rpr._try_resume_environment(client_deleted, state, {}))
+        self.assertFalse(rpr._try_resume_environment(client_deleted, state, [], {}))
 
         client_err = MagicMock()
         client_err.environments.get.return_value = MagicMock(status="offline")
         client_err.environments.files.upload.side_effect = RuntimeError("boom")
         self.assertFalse(
             rpr._try_resume_environment(
-                client_err, state, {"workspace/pr_context/metadata.json": "{}"}
+                client_err, state, [], {"workspace/pr_context/metadata.json": "{}"}
             )
+        )
+
+    def test_same_commit_resumed_prompt_and_fresh_metadata(self) -> None:
+        prior_state = ppr.BotStateMarker(
+            "same_sha", "int_1", "env_1", "gemini-4-hydrogen", 1
+        )
+        prompt = rpr.build_review_prompt(
+            pr_number=7,
+            base_sha="base_sha",
+            head_sha="same_sha",
+            guidance="Check API",
+            prior_state=prior_state,
+            resumed_env=True,
+        )
+        self.assertNotIn("same_sha..same_sha", prompt)
+        self.assertIn("base_sha...same_sha", prompt)
+        self.assertIn("needs_human_decision", prompt)
+
+        fresh_files = rpr.build_pr_context_files(
+            pr_data={
+                "number": 7,
+                "base": {"ref": "main", "sha": "base_sha"},
+                "head": {"ref": "feat", "sha": "same_sha", "repo": {}},
+            },
+            pr_files=[],
+            diff_text="",
+            reviews=[],
+            review_comments=[],
+            check_runs=[],
+            command=prc.ReviewCommand("gemini-4-hydrogen", True, ""),
+            comment_author="dev",
+            prior_state=prior_state,
+            round_number=2,
+        )
+        meta = json.loads(fresh_files["workspace/pr_context/metadata.json"])
+        self.assertTrue(meta["fresh_review"])
+        self.assertEqual(meta["previous_reviewed_sha"], "")
+
+    def test_format_usage_summary_sums_main_and_wrapup_tokens(self) -> None:
+        main_int = MagicMock(usage=MagicMock(total_tokens=600_000))
+        wrap_int = MagicMock(usage=MagicMock(total_tokens=12_500))
+        self.assertEqual(
+            rpr._format_usage_summary(main_int, main_int), "Tokens: 600,000"
+        )
+        self.assertEqual(
+            rpr._format_usage_summary(main_int, wrap_int), "Tokens: 612,500"
         )
 
     def test_round_two_starts_fresh_when_model_changes(self) -> None:

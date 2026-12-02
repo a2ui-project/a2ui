@@ -21,24 +21,24 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: a2ui-pr-review-${{ github.event.issue.number }}
-  cancel-in-progress: false
-
 jobs:
-  pr-review:
-    name: Run Antigravity PR Review
+  # Run command parsing and collaborator authorization outside the review
+  # concurrency group so ordinary or unauthorized comments never evict a queued
+  # maintainer review.
+  authorize:
+    name: Authorize /a2ui review command
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 5
     if: >-
       github.event.issue.pull_request != null &&
       github.event.comment.user.type != 'Bot' &&
       contains(github.event.comment.body, '/a2ui')
     permissions:
-      checks: read
       contents: read
       issues: write
-      pull-requests: write
+    outputs:
+      authorized: ${{ steps.auth.outputs.authorized }}
+      triggered: ${{ steps.parse-command.outputs.triggered }}
 
     steps:
       # Always run workflow scripts and skills from main so untrusted PR edits
@@ -102,8 +102,29 @@ jobs:
               body: `Could not start A2UI PR review: ${process.env.PARSE_ERROR}\n\nUsage: \`/a2ui review [--model hydrogen|carbon|argon] [--fresh] [optional guidance]\``,
             });
 
+  pr-review:
+    name: Run Antigravity PR Review
+    needs: authorize
+    if: needs.authorize.outputs.authorized == 'true' && needs.authorize.outputs.triggered == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: a2ui-pr-review-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    permissions:
+      checks: read
+      contents: read
+      issues: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout trusted main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
       - name: React with eyes to trigger comment
-        if: steps.auth.outputs.authorized == 'true' && steps.parse-command.outputs.triggered == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
@@ -115,19 +136,16 @@ jobs:
             });
 
       - name: Set up Python
-        if: steps.auth.outputs.authorized == 'true' && steps.parse-command.outputs.triggered == 'true'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.11"
           cache: "pip"
 
       - name: Install Google GenAI SDK
-        if: steps.auth.outputs.authorized == 'true' && steps.parse-command.outputs.triggered == 'true'
         run: |
           pip install "google-genai>=2.32.0"
 
       - name: Execute Antigravity PR review
-        if: steps.auth.outputs.authorized == 'true' && steps.parse-command.outputs.triggered == 'true'
         env:
           GEMINI_API_KEY: ${{ secrets.REPO_GEMINI_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -141,7 +159,7 @@ jobs:
           python3 .github/scripts/run_pr_review.py
 
       - name: React with rocket on success
-        if: success() && steps.auth.outputs.authorized == 'true' && steps.parse-command.outputs.triggered == 'true'
+        if: success()
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
@@ -153,7 +171,7 @@ jobs:
             });
 
       - name: Report review failure
-        if: failure() && steps.auth.outputs.authorized == 'true' && steps.parse-command.outputs.triggered == 'true'
+        if: failure()
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |

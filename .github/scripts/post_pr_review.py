@@ -55,7 +55,10 @@ VALID_CHECK_STATUSES: frozenset[str] = frozenset({"passed", "failed", "skipped"}
 _HUNK_HEADER_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _STATE_MARKER_RE = re.compile(r"<!--\s*a2ui-review-bot:v1\s+((?:(?!-->).)+?)\s*-->")
 _STATE_KV_RE = re.compile(r"([a-z_]+)=([A-Za-z0-9._:/-]+)")
-_FENCED_JSON_RE = re.compile(r"```(?:json)?\s*\n(.*?)\n```", re.IGNORECASE | re.DOTALL)
+_FENCED_BLOCK_RE = re.compile(
+    r"(?m)^[ \t]*(`{3,})([A-Za-z0-9_-]*)[ \t]*\r?\n(.*?)\r?\n[ \t]*\1`*[ \t]*$",
+    re.DOTALL,
+)
 _DISALLOWED_HTML_RE = re.compile(
     r"<!--[\s\S]*?(?:-->|$)|</?(?:script|iframe|object|embed|img|svg|style|form|input|meta|link|base)\b[^>]*>",
     re.IGNORECASE,
@@ -67,7 +70,12 @@ _UNSAFE_LINK_SCHEME_RE = re.compile(
 _MENTION_RE = re.compile(
     r"(?<![A-Za-z0-9_/.`])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?(?:/[A-Za-z0-9._-]+)?)(?![A-Za-z0-9_/-])"
 )
-_CODE_SEGMENT_RE = re.compile(r"(?<!\\)(```.*?```|`[^`\n]+`)", re.DOTALL)
+_CODE_SEGMENT_RE = re.compile(
+    r"^[ ]{0,3}(?:(`{3,})[^`\n]*\n(?:[\s\S]*?\n)?[ ]{0,3}\1`*[ \t]*(?=\n|$)"
+    r"|(~{3,})[^\n]*\n(?:[\s\S]*?\n)?[ ]{0,3}\2~*[ \t]*(?=\n|$))"
+    r"|(?<![\\`])(`+)(?!`)[^`\n]+?(?<!`)\3(?!`)",
+    re.MULTILINE,
+)
 
 
 class ReviewPosterClient(Protocol):
@@ -284,7 +292,9 @@ def _is_review_payload_dict(parsed: Any) -> bool:
 
 
 def _decode_fenced_review_json(text: str) -> dict[str, Any] | None:
-    for block in reversed(_FENCED_JSON_RE.findall(text)):
+    for _, lang, block in reversed(_FENCED_BLOCK_RE.findall(text)):
+        if lang.lower() not in ("", "json"):
+            continue
         try:
             parsed = json.loads(block.strip())
         except json.JSONDecodeError:
@@ -300,7 +310,7 @@ def _decode_embedded_review_json(text: str) -> dict[str, Any] | None:
         if text[start_idx] != "{":
             continue
         try:
-            parsed, _ = decoder.raw_decode(text[start_idx:])
+            parsed, _ = decoder.raw_decode(text, start_idx)
         except json.JSONDecodeError:
             continue
         if _is_review_payload_dict(parsed):
@@ -408,14 +418,22 @@ def parse_review_payload(raw_text: str) -> ReviewPayload:
     )
 
 
+def _clean_plain_markdown(segment: str) -> str:
+    segment = _DISALLOWED_HTML_RE.sub("", segment)
+    segment = _UNSAFE_LINK_SCHEME_RE.sub(r"\1blocked:", segment)
+    return _MENTION_RE.sub(r"`@\1`", segment)
+
+
 def sanitize_markdown(text: str) -> str:
     """Strips unsafe HTML/schemes and neutralizes `@mentions` outside code spans."""
-    parts = _CODE_SEGMENT_RE.split(text)
-    for idx in range(0, len(parts), 2):
-        segment = _DISALLOWED_HTML_RE.sub("", parts[idx])
-        segment = _UNSAFE_LINK_SCHEME_RE.sub(r"\1blocked:", segment)
-        parts[idx] = _MENTION_RE.sub(r"`@\1`", segment)
-    return "".join(parts).strip()
+    out: list[str] = []
+    pos = 0
+    for match in _CODE_SEGMENT_RE.finditer(text):
+        out.append(_clean_plain_markdown(text[pos : match.start()]))
+        out.append(match.group(0))
+        pos = match.end()
+    out.append(_clean_plain_markdown(text[pos:]))
+    return "".join(out).strip()
 
 
 def format_inline_comment_body(comment: ReviewComment) -> str:
@@ -524,13 +542,20 @@ def _format_review_footer(
 
 
 def _truncate_review_content(content: str, footer_len: int) -> str:
-    max_content_chars = MAX_REVIEW_BODY_CHARS - footer_len - 80
+    notice = "\n\n_(Review body truncated to fit GitHub's size limit.)_"
+    max_content_chars = max(0, MAX_REVIEW_BODY_CHARS - footer_len - 2)
     if len(content) <= max_content_chars:
         return content
-    truncated = content[:max_content_chars].rstrip()
-    if truncated.count("<details>") > truncated.count("</details>"):
-        truncated += "\n\n</details>"
-    return truncated + "\n\n_(Review body truncated to fit GitHub's size limit.)_"
+    budget = max(0, max_content_chars - len(notice))
+    truncated = content[:budget].rstrip()
+    for _ in range(3):
+        closing = "\n```" if truncated.count("```") % 2 == 1 else ""
+        unclosed = max(0, truncated.count("<details>") - truncated.count("</details>"))
+        closing += "\n\n</details>" * unclosed
+        if len(truncated) + len(closing) <= budget:
+            return truncated + closing + notice
+        truncated = truncated[: max(0, budget - len(closing))].rstrip()
+    return truncated + notice
 
 
 def format_review_body(
@@ -630,9 +655,13 @@ def submit_pr_review(
             "GitHub rejected inline review anchors with HTTP 422; "
             "retrying with all comments folded into the summary."
         )
+        fallback_comments = sorted(
+            payload.comments,
+            key=lambda item: SEVERITY_ORDER.get(item.severity, 99),
+        )
         fallback_body = format_review_body(
             payload,
-            list(payload.comments),
+            fallback_comments,
             state,
             had_guidance=had_guidance,
             usage_summary=usage_summary,

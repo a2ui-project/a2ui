@@ -30,6 +30,13 @@ def _best_effort_cancel(client: Any, interaction_id: Any) -> None:
         print(f"Best-effort cancel failed for {interaction_id}: {cancel_err}")
 
 
+def _is_permanent_poll_error(err: Exception) -> bool:
+    status_code = getattr(err, "code", None) or getattr(err, "status_code", None)
+    return (
+        isinstance(status_code, int) and 400 <= status_code < 500 and status_code != 429
+    )
+
+
 def poll_interaction(
     client: Any,
     interaction: Any,
@@ -55,7 +62,11 @@ def poll_interaction(
             interaction = client.interactions.get(id=interaction.id)
             consecutive_failures = 0
             print(f"[poll {attempts}/{max_attempts}] status={interaction.status}")
+        except (AttributeError, KeyError, TypeError, ValueError):
+            raise
         except Exception as err:
+            if _is_permanent_poll_error(err):
+                raise
             consecutive_failures += 1
             print(
                 "Transient error fetching interaction status "

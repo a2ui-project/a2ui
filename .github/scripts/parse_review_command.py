@@ -108,6 +108,8 @@ def _update_fence_state(
         return False, active_char, active_len
     marker = fence_match.group(1)
     if active_char is None:
+        if marker[0] == "`" and "`" in stripped[len(marker) :]:
+            return False, None, 0
         return True, marker[0], len(marker)
     is_closing = (
         marker[0] == active_char

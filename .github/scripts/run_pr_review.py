@@ -141,6 +141,11 @@ class GitHubClient:
         self._token = token
         self._api_base = api_base.rstrip("/")
 
+    def _build_url(self, path: str) -> str:
+        if not path.startswith("/"):
+            raise ValueError(f"GitHub API path must start with '/': {path!r}")
+        return f"{self._api_base}{path}"
+
     def _request_raw(
         self,
         method: str,
@@ -150,7 +155,7 @@ class GitHubClient:
         accept: str = "application/vnd.github+json",
         timeout: float = 30.0,
     ) -> bytes:
-        url = path if path.startswith("https://") else f"{self._api_base}{path}"
+        url = self._build_url(path)
         headers = {
             "Accept": accept,
             "Authorization": f"Bearer {self._token}",
@@ -327,8 +332,11 @@ def build_pr_context_files(
         "triggered_by": comment_author,
         "reviewer_guidance": command.guidance,
         "round_number": round_number,
+        "fresh_review": command.fresh,
         "previous_reviewed_sha": (
-            prior_state.head_sha if prior_state is not None else ""
+            prior_state.head_sha
+            if prior_state is not None and not command.fresh
+            else ""
         ),
         "files_summary": [
             {
@@ -388,7 +396,26 @@ def build_review_prompt(
         f"{base_sha} && git -C /workspace/repo checkout --detach {head_sha}"
     )
 
+    checkout_guard = (
+        "If checking out the pinned commit fails (for example after a force-push), "
+        "do not review `main` or another commit; stop immediately and write "
+        '`/workspace/review.json` with `recommendation: "needs_human_decision"`, '
+        "`comments: []`, and the checkout error in `summary`."
+    )
+
     if resumed_env and prior_state is not None:
+        if prior_state.head_sha and prior_state.head_sha != head_sha:
+            diff_step = (
+                "the incremental changes since the previous review "
+                f"(`git -C /workspace/repo diff {prior_state.head_sha}..{head_sha}`, "
+                f"or `git -C /workspace/repo diff {base_sha}...{head_sha}` if the "
+                "branch was force-pushed)"
+            )
+        else:
+            diff_step = (
+                "the full PR diff (`git -C /workspace/repo diff"
+                f" {base_sha}...{head_sha}`) since the head commit has not changed"
+            )
         return inspect.cleandoc(f"""
             Perform a follow-up code review (Round {prior_state.round_number + 1})
             of pull request #{pr_number} using the skill at
@@ -396,11 +423,8 @@ def build_review_prompt(
 
             1. Fetch and check out the exact pinned PR commit in `/workspace/repo`:
                `{fetch_cmd}`
-            2. Inspect the refreshed context files in `/workspace/pr_context/` and the
-               incremental changes since the previous review
-               (`git -C /workspace/repo diff {prior_state.head_sha}..{head_sha}`,
-               or `git -C /workspace/repo diff {base_sha}...{head_sha}` if the
-               branch was force-pushed).
+               {checkout_guard}
+            2. Inspect the refreshed context files in `/workspace/pr_context/` and {diff_step}.
             3. Verify whether prior findings were addressed and explore new or modified code.
             4. Focus on reading and analysis; do not re-run CI test suites. Optionally
                run a small temporary experiment (wrapped in `timeout 180`) only for
@@ -416,6 +440,7 @@ def build_review_prompt(
 
         1. Check out the exact pinned PR commit in `/workspace/repo`:
            `{fetch_cmd}`
+           {checkout_guard}
         2. Read `/workspace/pr_context/metadata.json`, `/workspace/pr_context/diff.patch`,
            `/workspace/pr_context/prior_reviews.json`, and `/workspace/pr_context/ci_checks.json`.
         3. Route through `.agents/skills/coding-principles/SKILL.md` for the languages
@@ -442,24 +467,35 @@ def _try_download_review_json(client: Any, environment_id: str) -> str | None:
             return text if text.strip() else None
         if isinstance(raw, str):
             return raw if raw.strip() else None
-    except Exception:
+    except Exception as err:
+        print(
+            "Could not download workspace/review.json "
+            f"(falling back to output_text): {err}"
+        )
         return None
     return None
 
 
-def _format_usage_summary(interaction: Any) -> str:
-    usage = getattr(interaction, "usage", None)
-    if usage is None:
-        return ""
-    total = getattr(usage, "total_tokens", None)
-    if total is None:
-        return ""
-    return f"Tokens: {int(total):,}"
+def _format_usage_summary(*interactions: Any) -> str:
+    seen_ids: set[int] = set()
+    total_tokens = 0
+    has_usage = False
+    for interaction in interactions:
+        if interaction is None or id(interaction) in seen_ids:
+            continue
+        seen_ids.add(id(interaction))
+        usage = getattr(interaction, "usage", None)
+        total = getattr(usage, "total_tokens", None) if usage is not None else None
+        if total is not None:
+            total_tokens += int(total)
+            has_usage = True
+    return f"Tokens: {total_tokens:,}" if has_usage else ""
 
 
 def _try_resume_environment(
     client: Any,
     prior_state: BotStateMarker,
+    skill_sources: list[dict[str, str]],
     context_files: Mapping[str, str],
 ) -> bool:
     if not prior_state.environment_id or not prior_state.interaction_id:
@@ -468,6 +504,14 @@ def _try_resume_environment(
         env = client.environments.get(id=prior_state.environment_id)
         if str(getattr(env, "status", "")).lower() == "deleted":
             return False
+        for source in skill_sources:
+            client.environments.files.upload(
+                environment=prior_state.environment_id,
+                path=source["target"],
+                file=io.BytesIO(source["content"].encode("utf-8")),
+                mime_type="text/plain",
+                overwrite=True,
+            )
         for target_path, content in context_files.items():
             client.environments.files.upload(
                 environment=prior_state.environment_id,
@@ -677,9 +721,10 @@ def _try_launch_resumed_interaction(
     pr_context: _PrContext,
     command: ReviewCommand,
     prior_state: BotStateMarker,
+    skill_sources: list[dict[str, str]],
     context_files: Mapping[str, str],
 ) -> Any | None:
-    if not _try_resume_environment(client, prior_state, context_files):
+    if not _try_resume_environment(client, prior_state, skill_sources, context_files):
         return None
     followup_prompt = build_review_prompt(
         pr_number=config.pr_number,
@@ -723,6 +768,8 @@ def _launch_or_resume_interaction(
     prior_state: BotStateMarker | None,
     context_files: Mapping[str, str],
 ) -> tuple[Any, bool]:
+    repo_root = Path(__file__).resolve().parents[2]
+    skill_sources = collect_trusted_skill_sources(repo_root)
     if _can_resume_prior_session(prior_state, command):
         assert prior_state is not None
         resumed = _try_launch_resumed_interaction(
@@ -731,13 +778,12 @@ def _launch_or_resume_interaction(
             pr_context=pr_context,
             command=command,
             prior_state=prior_state,
+            skill_sources=skill_sources,
             context_files=context_files,
         )
         if resumed is not None:
             return resumed, True
 
-    repo_root = Path(__file__).resolve().parents[2]
-    skill_sources = collect_trusted_skill_sources(repo_root)
     prompt = build_review_prompt(
         pr_number=config.pr_number,
         base_sha=pr_context.base_sha,
@@ -891,6 +937,7 @@ def run_pr_review() -> None:
             f"Review interaction ended with status: {interaction.status}"
         )
 
+    main_interaction = interaction
     interaction, payload = _collect_review_payload(
         client,
         interaction,
@@ -916,7 +963,7 @@ def run_pr_review() -> None:
         valid_diff_lines=pr_context.valid_diff_lines,
         state=new_state,
         had_guidance=bool(command.guidance),
-        usage_summary=_format_usage_summary(interaction),
+        usage_summary=_format_usage_summary(main_interaction, interaction),
         elapsed_seconds=elapsed,
         budget_truncated=budget_truncated,
     )
