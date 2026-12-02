@@ -62,6 +62,13 @@ Add the sandbox directory to the `assets` array in `angular.json`:
 
 Copy `node_modules/@a2ui/sandbox/sandbox` to `<web root>/a2ui-sandbox` on the same origin as your app.
 
+> **Note**
+  `@a2ui/sandbox` is a dependency of `@a2ui/catalog-mcp`. Under strict `node_modules` layouts that
+  do not hoist transitive dependencies to the root `node_modules/@a2ui/sandbox` directory, either
+  add `@a2ui/sandbox` as a direct dependency at a version compatible with `@a2ui/catalog-mcp` (so a
+  single copy is installed) or resolve `@a2ui/sandbox/sandbox/sandbox.html` from
+  `@a2ui/catalog-mcp`'s module context with `createRequire`.
+
 ### Add McpApp to a surface
 
 Place `McpApp` on an A2UI v1.0 surface with its HTML document (`htmlContent`), any surface data paths it shares (`data.paths`), and any MCP tools it is allowed to call (`allowedTools`):
