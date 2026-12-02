@@ -1733,7 +1733,14 @@ def seed_surface_catalogs(
     renderer_state: RendererState | None = None,
     surface_catalog_ids: Mapping[str, str | None] | None = None,
 ) -> dict[str, str | None]:
-    """Builds a pre-batch `surfaceId -> catalogId` map from state, hints, and bare updates."""
+    """Builds a pre-batch `surfaceId -> catalogId` map from state, hints, and bare updates.
+
+    Note that `renderer_state` stores post-expansion transport catalog IDs. When
+    expanding sidecar macro catalogs across multiple turns with `MacroExpander`,
+    pass `MacroExpander.surface_catalogs` (or omit `surface_catalogs` on
+    `transform_to_transport` to use instance tracking) for expansion, and use
+    `seed_surface_catalogs` for transport-side validation.
+    """
     known: dict[str, str | None] = {}
     if renderer_state is not None:
         for sid in renderer_state.surface_ids:
