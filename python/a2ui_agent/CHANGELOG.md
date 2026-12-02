@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Added the unified `a2ui.agent` public facade package
+  ([#4549](https://github.com/a2ui-project/a2ui/pull/4549)).
 - `ExpressPromptGenerator` now documents component property descriptions shared
   by a strict majority of a catalog's components once in a
   `Common Component Properties` section while keeping full positional component
