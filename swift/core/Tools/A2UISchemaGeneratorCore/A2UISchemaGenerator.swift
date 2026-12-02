@@ -16,27 +16,48 @@ import Foundation
 
 /// Build-time generator that emits Swift JSON Schema definitions from `specification/` and
 /// `catalogs/basic/`.
-@main
-enum A2UISchemaGenerator {
+package enum A2UISchemaGenerator {
   private static let v091BaseURI = "https://a2ui.org/schemas/v0_9_1/common.json"
   private static let v10BaseURI = "https://a2ui.org/specification/v1_0/common_types.json"
 
-  private enum GeneratorError: Error, CustomStringConvertible {
+  private static let swiftKeywords: Set<String> = [
+    "Any", "Self", "_", "as", "associatedtype", "break", "case", "catch", "class", "continue",
+    "default", "defer", "deinit", "do", "else", "enum", "extension", "fallthrough", "false",
+    "fileprivate", "for", "func", "guard", "if", "import", "in", "init", "inout", "internal", "is",
+    "let", "nil", "open", "operator", "precedencegroup", "private", "protocol", "public", "repeat",
+    "rethrows", "return", "self", "static", "struct", "subscript", "super", "switch", "throw",
+    "throws", "true", "try", "typealias", "var", "where", "while",
+  ]
+
+  package enum GeneratorError: Error, CustomStringConvertible, Equatable {
     case invalidArguments(String)
     case invalidJSON(String)
+    case invalidIdentifier(context: String, value: String)
+    case invalidSchemaURI(context: String, value: String)
+    case invalidDocComment(context: String, value: String)
+    case duplicatePropertyName(propertyName: String, componentName: String)
 
-    var description: String {
+    package var description: String {
       switch self {
       case .invalidArguments(let message):
         return "Invalid arguments: \(message)"
       case .invalidJSON(let path):
         return "Expected JSON object at \(path)"
+      case .invalidIdentifier(let context, let value):
+        return "Invalid Swift identifier for \(context): \(String(reflecting: value))"
+      case .invalidSchemaURI(let context, let value):
+        return "Invalid schema URI for \(context): \(String(reflecting: value))"
+      case .invalidDocComment(let context, let value):
+        return "Invalid doc comment for \(context): \(String(reflecting: value))"
+      case .duplicatePropertyName(let propertyName, let componentName):
+        return
+          "Duplicate generated property name \(String(reflecting: propertyName)) "
+          + "for component \(String(reflecting: componentName))"
       }
     }
   }
 
-  static func main() throws {
-    let args = Array(CommandLine.arguments.dropFirst())
+  package static func run(arguments args: [String]) throws {
     var target: String?
     var repoRootPath: String?
     var outputPath: String?
@@ -96,14 +117,168 @@ enum A2UISchemaGenerator {
     return dict
   }
 
-  private static func formatEmbeddedJSON(_ dict: [String: Any], indent: Int) throws -> String {
+  // MARK: - Validation & Escaping Helpers
+
+  private static func isASCIIIdentifierStart(_ scalar: Unicode.Scalar) -> Bool {
+    (0x41...0x5A).contains(scalar.value)
+      || (0x61...0x7A).contains(scalar.value)
+      || scalar.value == 0x5F
+  }
+
+  private static func isASCIIIdentifierContinue(_ scalar: Unicode.Scalar) -> Bool {
+    isASCIIIdentifierStart(scalar) || (0x30...0x39).contains(scalar.value)
+  }
+
+  private static func isDisallowedControlOrSeparator(_ scalar: Unicode.Scalar) -> Bool {
+    if scalar.value < 0x20 || scalar.value == 0x7F || (0x80...0x9F).contains(scalar.value) {
+      return true
+    }
+    switch scalar.properties.generalCategory {
+    case .control, .format, .lineSeparator, .paragraphSeparator:
+      return true
+    default:
+      return false
+    }
+  }
+
+  private static func escapeControlScalar(_ scalar: Unicode.Scalar) -> String? {
+    switch scalar.value {
+    case 0x00:
+      return "\\0"
+    case 0x09:
+      return "\\t"
+    case 0x0A:
+      return "\\n"
+    case 0x0D:
+      return "\\r"
+    default:
+      guard isDisallowedControlOrSeparator(scalar) else { return nil }
+      let hex = String(scalar.value, radix: 16, uppercase: true)
+      let padded = hex.count < 4 ? String(repeating: "0", count: 4 - hex.count) + hex : hex
+      return "\\u{\(padded)}"
+    }
+  }
+
+  package static func validateIdentifier(_ value: String, context: String) throws -> String {
+    let scalars = value.unicodeScalars
+    guard let first = scalars.first, isASCIIIdentifierStart(first) else {
+      throw GeneratorError.invalidIdentifier(context: context, value: value)
+    }
+    guard scalars.dropFirst().allSatisfy(isASCIIIdentifierContinue) else {
+      throw GeneratorError.invalidIdentifier(context: context, value: value)
+    }
+    guard !swiftKeywords.contains(value) else {
+      throw GeneratorError.invalidIdentifier(context: context, value: value)
+    }
+    return value
+  }
+
+  package static func validateSchemaURI(_ value: String, context: String) throws -> String {
+    guard value.hasPrefix("https://") else {
+      throw GeneratorError.invalidSchemaURI(context: context, value: value)
+    }
+    for scalar in value.unicodeScalars {
+      if scalar == "\"" || scalar == "\\"
+        || scalar.properties.isWhitespace
+        || isDisallowedControlOrSeparator(scalar)
+      {
+        throw GeneratorError.invalidSchemaURI(context: context, value: value)
+      }
+    }
+    guard
+      let components = URLComponents(string: value, encodingInvalidCharacters: false),
+      components.scheme == "https",
+      let host = components.host,
+      !host.isEmpty,
+      URL(string: value, encodingInvalidCharacters: false) != nil
+    else {
+      throw GeneratorError.invalidSchemaURI(context: context, value: value)
+    }
+    return value
+  }
+
+  package static func validateDocComment(_ value: String, context: String) throws -> String {
+    guard !value.unicodeScalars.contains(where: isDisallowedControlOrSeparator) else {
+      throw GeneratorError.invalidDocComment(context: context, value: value)
+    }
+    return value
+  }
+
+  private static func extractSchemaURI(
+    from schema: [String: Any],
+    fallback: String,
+    context: String
+  ) throws -> String {
+    if let rawID = schema["$id"] {
+      guard let idString = rawID as? String else {
+        throw GeneratorError.invalidSchemaURI(context: context, value: String(describing: rawID))
+      }
+      return try validateSchemaURI(idString, context: context)
+    }
+    return try validateSchemaURI(fallback, context: context)
+  }
+
+  package static func escapeSwiftStringLiteral(_ value: String) -> String {
+    var result = ""
+    result.reserveCapacity(value.count)
+    for scalar in value.unicodeScalars {
+      if scalar == "\\" {
+        result.append("\\\\")
+      } else if scalar == "\"" {
+        result.append("\\\"")
+      } else if let escaped = escapeControlScalar(scalar) {
+        result.append(escaped)
+      } else {
+        result.unicodeScalars.append(scalar)
+      }
+    }
+    return result
+  }
+
+  package static func escapeSwiftMultilineString(_ raw: String) -> String {
+    var result = ""
+    result.reserveCapacity(raw.count)
+    var quoteCount = 0
+
+    func flushQuotes() {
+      if quoteCount > 0 {
+        result.append(String(repeating: "\"", count: quoteCount))
+        quoteCount = 0
+      }
+    }
+
+    for scalar in raw.unicodeScalars {
+      if scalar == "\"" {
+        quoteCount += 1
+        if quoteCount == 3 {
+          result.append("\\\"\\\"\\\"")
+          quoteCount = 0
+        }
+        continue
+      }
+      flushQuotes()
+      if scalar == "\\" {
+        result.append("\\\\")
+      } else if scalar == "\n" {
+        result.unicodeScalars.append(scalar)
+      } else if let escaped = escapeControlScalar(scalar) {
+        result.append(escaped)
+      } else {
+        result.unicodeScalars.append(scalar)
+      }
+    }
+    flushQuotes()
+    return result
+  }
+
+  package static func formatEmbeddedJSON(_ dict: [String: Any], indent: Int) throws -> String {
     let data = try JSONSerialization.data(
       withJSONObject: dict,
       options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
     )
     let raw = String(decoding: data, as: UTF8.self)
-    let escaped = raw.replacingOccurrences(of: "\\", with: "\\\\")
-    let prefix = String(repeating: " ", count: indent)
+    let escaped = escapeSwiftMultilineString(raw)
+    let prefix = String(repeating: " ", count: max(0, indent))
     return
       escaped
       .split(separator: "\n", omittingEmptySubsequences: false)
@@ -180,7 +355,13 @@ enum A2UISchemaGenerator {
 
   // MARK: - A2UIJSON Generation
 
-  private static func generateA2UIJSONSchemas(repoRoot: URL) throws -> String {
+  package static func generateA2UIJSONSchemas(repoRoot: URL) throws -> String {
+    let escapedV091BaseURI = escapeSwiftStringLiteral(
+      try validateSchemaURI(v091BaseURI, context: "v091BaseURI")
+    )
+    let escapedV10BaseURI = escapeSwiftStringLiteral(
+      try validateSchemaURI(v10BaseURI, context: "v10BaseURI")
+    )
     let specV091Dir = repoRoot.appendingPathComponent("specification/v0_9_1/json")
     let specV10Dir = repoRoot.appendingPathComponent("specification/v1_0/json")
 
@@ -231,7 +412,7 @@ enum A2UISchemaGenerator {
       """
       /// A2UI v0.9 / v0.9.1 common types JSON Schema definitions.
       public enum V09CommonTypesSchema {
-        public static let baseURI = "\(v091BaseURI)"
+        public static let baseURI = "\(escapedV091BaseURI)"
 
         public static func uri(for name: String) -> String {
           "\\(baseURI)#/$defs/\\(name)"
@@ -288,8 +469,11 @@ enum A2UISchemaGenerator {
       try renderStandaloneSchemaEnum(
         typeName: "V09ServerToClientSchema",
         docComment: "A2UI v0.9 / v0.9.1 server-to-client message JSON Schema.",
-        schemaURI: (v09S2C["$id"] as? String)
-          ?? "https://a2ui.org/specification/v0_9/server_to_client.json",
+        schemaURI: try extractSchemaURI(
+          from: v09S2C,
+          fallback: "https://a2ui.org/specification/v0_9/server_to_client.json",
+          context: "v0_9_1/server_to_client.json $id"
+        ),
         schemaData: v09S2C
       )
     )
@@ -298,8 +482,11 @@ enum A2UISchemaGenerator {
       try renderStandaloneSchemaEnum(
         typeName: "V09ClientToServerSchema",
         docComment: "A2UI v0.9 / v0.9.1 client-to-server event JSON Schema.",
-        schemaURI: (v09C2S["$id"] as? String)
-          ?? "https://a2ui.org/specification/v0_9/client_to_server.json",
+        schemaURI: try extractSchemaURI(
+          from: v09C2S,
+          fallback: "https://a2ui.org/specification/v0_9/client_to_server.json",
+          context: "v0_9_1/client_to_server.json $id"
+        ),
         schemaData: v09C2S
       )
     )
@@ -308,8 +495,11 @@ enum A2UISchemaGenerator {
       try renderStandaloneSchemaEnum(
         typeName: "V09ClientCapabilitiesSchema",
         docComment: "A2UI v0.9 / v0.9.1 client capabilities JSON Schema.",
-        schemaURI: (v09Caps["$id"] as? String)
-          ?? "https://a2ui.org/specification/v0_9/client_capabilities.json",
+        schemaURI: try extractSchemaURI(
+          from: v09Caps,
+          fallback: "https://a2ui.org/specification/v0_9/client_capabilities.json",
+          context: "v0_9_1/client_capabilities.json $id"
+        ),
         schemaData: v09Caps
       )
     )
@@ -318,7 +508,7 @@ enum A2UISchemaGenerator {
       """
       /// A2UI v1.0 common types JSON Schema definitions.
       public enum V10CommonTypesSchema {
-        public static let baseURI = "\(v10BaseURI)"
+        public static let baseURI = "\(escapedV10BaseURI)"
 
         public static func uri(for name: String) -> String {
           "\\(baseURI)#/$defs/\\(name)"
@@ -358,7 +548,7 @@ enum A2UISchemaGenerator {
                   "args": {
                     "type": "object",
                     "additionalProperties": {
-                      "$ref": "\(v10BaseURI)#/$defs/DynamicValue"
+                      "$ref": "\(escapedV10BaseURI)#/$defs/DynamicValue"
                     }
                   }
                 },
@@ -382,8 +572,11 @@ enum A2UISchemaGenerator {
       try renderStandaloneSchemaEnum(
         typeName: "V10CatalogDefinitionSchema",
         docComment: "A2UI v1.0 catalog definition JSON Schema.",
-        schemaURI: (v10CatalogDef["$id"] as? String)
-          ?? "https://a2ui.org/specification/v1_0/catalog_definition.json",
+        schemaURI: try extractSchemaURI(
+          from: v10CatalogDef,
+          fallback: "https://a2ui.org/specification/v1_0/catalog_definition.json",
+          context: "v1_0/catalog_definition.json $id"
+        ),
         schemaData: v10CatalogDef
       )
     )
@@ -392,8 +585,11 @@ enum A2UISchemaGenerator {
       try renderStandaloneSchemaEnum(
         typeName: "V10AgentToRendererSchema",
         docComment: "A2UI v1.0 agent-to-renderer message JSON Schema.",
-        schemaURI: (v10A2R["$id"] as? String)
-          ?? "https://a2ui.org/specification/v1_0/agent_to_renderer.json",
+        schemaURI: try extractSchemaURI(
+          from: v10A2R,
+          fallback: "https://a2ui.org/specification/v1_0/agent_to_renderer.json",
+          context: "v1_0/agent_to_renderer.json $id"
+        ),
         schemaData: v10A2R
       )
     )
@@ -402,8 +598,11 @@ enum A2UISchemaGenerator {
       try renderStandaloneSchemaEnum(
         typeName: "V10RendererToAgentSchema",
         docComment: "A2UI v1.0 renderer-to-agent event JSON Schema.",
-        schemaURI: (v10R2A["$id"] as? String)
-          ?? "https://a2ui.org/specification/v1_0/renderer_to_agent.json",
+        schemaURI: try extractSchemaURI(
+          from: v10R2A,
+          fallback: "https://a2ui.org/specification/v1_0/renderer_to_agent.json",
+          context: "v1_0/renderer_to_agent.json $id"
+        ),
         schemaData: v10R2A
       )
     )
@@ -412,8 +611,11 @@ enum A2UISchemaGenerator {
       try renderStandaloneSchemaEnum(
         typeName: "V10RendererCapabilitiesSchema",
         docComment: "A2UI v1.0 renderer capabilities JSON Schema.",
-        schemaURI: (v10Caps["$id"] as? String)
-          ?? "https://a2ui.org/specification/v1_0/renderer_capabilities.json",
+        schemaURI: try extractSchemaURI(
+          from: v10Caps,
+          fallback: "https://a2ui.org/specification/v1_0/renderer_capabilities.json",
+          context: "v1_0/renderer_capabilities.json $id"
+        ),
         schemaData: v10Caps
       )
     )
@@ -478,17 +680,22 @@ enum A2UISchemaGenerator {
     return sections.joined(separator: "\n\n") + "\n"
   }
 
-  private static func renderStandaloneSchemaEnum(
+  package static func renderStandaloneSchemaEnum(
     typeName: String,
     docComment: String,
     schemaURI: String,
     schemaData: [String: Any]
   ) throws -> String {
+    let validTypeName = try validateIdentifier(typeName, context: "schema enum typeName")
+    let validDocComment = try validateDocComment(docComment, context: "\(validTypeName) docComment")
+    let validSchemaURI = try validateSchemaURI(schemaURI, context: "\(validTypeName) schemaURI")
+    let escapedTypeName = escapeSwiftStringLiteral(validTypeName)
+    let escapedSchemaURI = escapeSwiftStringLiteral(validSchemaURI)
     let jsonBody = try formatEmbeddedJSON(schemaData, indent: 4)
     return """
-      /// \(docComment)
-      public enum \(typeName) {
-        public static let schemaURI = "\(schemaURI)"
+      /// \(validDocComment)
+      public enum \(validTypeName) {
+        public static let schemaURI = "\(escapedSchemaURI)"
 
         public static let document: JSONValue = parseEmbedded(rawDocument)
 
@@ -496,7 +703,7 @@ enum A2UISchemaGenerator {
           do {
             return try JSONValue.parse(raw)
           } catch {
-            assertionFailure("Failed to parse embedded \(typeName) document: \\(error)")
+            assertionFailure("Failed to parse embedded \(escapedTypeName) document: \\(error)")
             return .object([:])
           }
         }
@@ -510,7 +717,7 @@ enum A2UISchemaGenerator {
 
   // MARK: - BasicCatalog Generation
 
-  private static func generateBasicCatalogComponents(repoRoot: URL) throws -> String {
+  package static func generateBasicCatalogComponents(repoRoot: URL) throws -> String {
     let v091CatalogURL = repoRoot.appendingPathComponent(
       "catalogs/basic/v0_9_1/catalog.json"
     )
@@ -541,6 +748,14 @@ enum A2UISchemaGenerator {
     ]
 
     for compName in v091Components.keys.sorted() {
+      _ = try validateIdentifier(compName, context: "v0.9.1 catalog component")
+    }
+    for compName in v10Components.keys.sorted() {
+      _ = try validateIdentifier(compName, context: "v1.0 catalog component")
+    }
+
+    var seenPropNames: Set<String> = []
+    for compName in v091Components.keys.sorted() {
       guard
         let v091Def = v091Components[compName],
         let v10Def = v10Components[compName]
@@ -551,7 +766,18 @@ enum A2UISchemaGenerator {
       let v09Schema = buildV09ComponentSchema(v091Def, localDefs: v091Defs)
       let v10Schema = buildV10ComponentSchema(v10Def, localDefs: v10Defs)
 
-      let propName = compName.prefix(1).lowercased() + compName.dropFirst()
+      let rawPropName = compName.prefix(1).lowercased() + compName.dropFirst()
+      let propName = try validateIdentifier(
+        rawPropName,
+        context: "component property name for '\(compName)'"
+      )
+      guard seenPropNames.insert(propName).inserted else {
+        throw GeneratorError.duplicatePropertyName(
+          propertyName: propName,
+          componentName: compName
+        )
+      }
+      let escapedCompName = escapeSwiftStringLiteral(compName)
       let v09Body = try formatEmbeddedJSON(v09Schema, indent: 8)
       let v10Body = try formatEmbeddedJSON(v10Schema, indent: 8)
       let formatValidatorsArg =
@@ -564,7 +790,7 @@ enum A2UISchemaGenerator {
         extension V09BasicCatalogComponents {
           // MARK: - \(compName) (v0.9)
           public static let \(propName) = AnyComponentAPI(
-            name: "\(compName)",
+            name: "\(escapedCompName)",
             schema: try! Schema(
               instance: \"\"\"
         \(v09Body)
@@ -577,7 +803,7 @@ enum A2UISchemaGenerator {
         extension V10BasicCatalogComponents {
           // MARK: - \(compName) (v1.0)
           public static let \(propName) = AnyComponentAPI(
-            name: "\(compName)",
+            name: "\(escapedCompName)",
             schema: try! Schema(
               instance: \"\"\"
         \(v10Body)
