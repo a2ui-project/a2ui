@@ -182,43 +182,48 @@ function canonicalJsonStringify(val: unknown): string {
  */
 function applyConditionalSchemaConstraint(
   baseZod: z.ZodTypeAny,
-  propSchema: Record<string, unknown>,
-  rootDoc?: Record<string, unknown>,
-  visitedPointers = new Set<string>(),
-  defCache = new Map<string, z.ZodTypeAny>(),
+  schema: Record<string, unknown>,
+  docRoot?: Record<string, unknown>,
+  activePointers = new Set<string>(),
+  cache = new Map<string, z.ZodTypeAny>(),
 ): z.ZodTypeAny {
-  if (!isPlainObject(propSchema.if)) {
+  if (typeof schema.if !== 'boolean' && !isPlainObject(schema.if)) {
     return baseZod;
   }
-  const hasThen = propSchema.then === false || isPlainObject(propSchema.then);
-  const hasElse = propSchema.else === false || isPlainObject(propSchema.else);
-  if (!hasThen && !hasElse) {
+  const hasThenBranch = schema.then === false || isPlainObject(schema.then);
+  const hasElseBranch = schema.else === false || isPlainObject(schema.else);
+  if (!hasThenBranch && !hasElseBranch) {
     return baseZod;
   }
 
-  const ifSchema = convertPropertyToZod(propSchema.if, rootDoc, new Set(visitedPointers), defCache);
-  const thenSchema =
-    propSchema.then === false
+  const conditionSchema =
+    typeof schema.if === 'boolean'
+      ? schema.if
+        ? z.any()
+        : z.never()
+      : convertPropertyToZod(schema.if, docRoot, new Set(activePointers), cache);
+  const thenBranchSchema =
+    schema.then === false
       ? z.never({message: 'Value matched conditional "if" schema with "then: false"'})
-      : isPlainObject(propSchema.then)
-        ? convertPropertyToZod(propSchema.then, rootDoc, new Set(visitedPointers), defCache)
+      : isPlainObject(schema.then)
+        ? convertPropertyToZod(schema.then, docRoot, new Set(activePointers), cache)
         : undefined;
-  const elseSchema =
-    propSchema.else === false
+  const elseBranchSchema =
+    schema.else === false
       ? z.never({message: 'Value failed conditional "if" schema with "else: false"'})
-      : isPlainObject(propSchema.else)
-        ? convertPropertyToZod(propSchema.else, rootDoc, new Set(visitedPointers), defCache)
+      : isPlainObject(schema.else)
+        ? convertPropertyToZod(schema.else, docRoot, new Set(activePointers), cache)
         : undefined;
 
   return z.preprocess((val, ctx) => {
-    const ifMatched = ifSchema.safeParse(val).success;
-    const branchSchema = ifMatched ? thenSchema : elseSchema;
-    if (!branchSchema) {
+    const matched = conditionSchema.safeParse(val).success;
+    const selectedBranch = matched ? thenBranchSchema : elseBranchSchema;
+    if (!selectedBranch) {
       return val;
     }
-    const res = branchSchema.safeParse(val);
-    if (!res.success) {
-      for (const issue of res.error.issues) {
+    const parsed = selectedBranch.safeParse(val);
+    if (!parsed.success) {
+      for (const issue of parsed.error.issues) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           message: issue.message,
@@ -310,10 +315,26 @@ function compileEvaluatedKeysNode(
     }
   }
 
-  if (isPlainObject(schema.if)) {
+  if (typeof schema.if === 'boolean' || isPlainObject(schema.if)) {
+    const emptyNode: EvaluatedKeysNode = {
+      staticKeys: [],
+      patternRegexes: [],
+      evaluatesAll: false,
+      allOf: [],
+      anyOf: [],
+      oneOf: [],
+      dependentSchemas: [],
+    };
     node.conditional = {
-      ifZod: convertPropertyToZod(schema.if, rootDoc, new Set(visitedPointers), defCache),
-      ifNode: compileEvaluatedKeysNode(schema.if, rootDoc, visitedPointers, defCache, nodeCache),
+      ifZod:
+        typeof schema.if === 'boolean'
+          ? schema.if
+            ? z.any()
+            : z.never()
+          : convertPropertyToZod(schema.if, rootDoc, new Set(visitedPointers), defCache),
+      ifNode: isPlainObject(schema.if)
+        ? compileEvaluatedKeysNode(schema.if, rootDoc, visitedPointers, defCache, nodeCache)
+        : emptyNode,
       thenNode: isPlainObject(schema.then)
         ? compileEvaluatedKeysNode(schema.then, rootDoc, visitedPointers, defCache, nodeCache)
         : undefined,
@@ -623,13 +644,16 @@ function finalizePropertyZod(
     visitedPointers,
     defCache,
   );
-  if (propSchema.not && typeof propSchema.not === 'object') {
-    const notSchema = convertPropertyToZod(
-      propSchema.not as Record<string, unknown>,
-      rootDoc,
-      new Set(visitedPointers),
-      defCache,
-    );
+  if (propSchema.not === true || isPlainObject(propSchema.not)) {
+    const notSchema =
+      propSchema.not === true
+        ? z.any()
+        : convertPropertyToZod(
+            propSchema.not as Record<string, unknown>,
+            rootDoc,
+            new Set(visitedPointers),
+            defCache,
+          );
     // Checks the value as written, before `baseZod` fills in the defaults of
     // its properties, which `not` must not see.
     result = z.preprocess((val, ctx) => {
@@ -2017,6 +2041,7 @@ function collectArgSubSchemas(
   const hasGeneralUnion =
     (Array.isArray(schema.anyOf) && !requiredDisjunction) || Array.isArray(schema.oneOf);
   const hasConditionalBranch =
+    typeof schema.if === 'boolean' ||
     isPlainObject(schema.if) ||
     isPlainObject(schema.then) ||
     isPlainObject(schema.else) ||
@@ -2037,8 +2062,10 @@ function collectArgSubSchemas(
     schema.maxProperties !== undefined ||
     schema.dependentRequired !== undefined ||
     isPlainObject(schema.dependentSchemas) ||
+    typeof schema.if === 'boolean' ||
     isPlainObject(schema.if) ||
-    (schema.not !== undefined && typeof schema.not === 'object' && schema.not !== null)
+    schema.not === true ||
+    isPlainObject(schema.not)
   ) {
     result.schemas.push(schema);
   }
@@ -2188,13 +2215,16 @@ export function convertFunctionArgsJsonSchemaToZod(
     ) {
       closed = applyLocalObjectConstraints(closed, s, rootDoc, undefined, defCache);
     }
-    if (s.not && typeof s.not === 'object') {
-      const notSchema = convertPropertyToZod(
-        s.not as Record<string, unknown>,
-        rootDoc,
-        new Set<string>(),
-        defCache,
-      );
+    if (s.not === true || isPlainObject(s.not)) {
+      const notSchema =
+        s.not === true
+          ? z.any()
+          : convertPropertyToZod(
+              s.not as Record<string, unknown>,
+              rootDoc,
+              new Set<string>(),
+              defCache,
+            );
       closed = z.preprocess((val, ctx) => {
         if (notSchema.safeParse(val).success) {
           ctx.addIssue({
@@ -2205,7 +2235,7 @@ export function convertFunctionArgsJsonSchemaToZod(
         return val;
       }, closed);
     }
-    if (isPlainObject(s.if)) {
+    if (typeof s.if === 'boolean' || isPlainObject(s.if)) {
       closed = applyConditionalSchemaConstraint(closed, s, rootDoc, new Set<string>(), defCache);
     }
     if (isPlainObject(s.dependentSchemas)) {

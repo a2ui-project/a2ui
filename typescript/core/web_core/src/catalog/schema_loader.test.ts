@@ -3132,5 +3132,94 @@ describe('Catalog.fromJson & schema_loader', () => {
       );
       assert.deepStrictEqual(schema.parse({}), {label: 'Hello'});
     });
+
+    it('enforces boolean schemas in conditional if: true / if: false and negation not: true / not: false', () => {
+      const schema = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        unevaluatedProperties: false,
+        properties: {
+          alwaysThen: {
+            type: 'object',
+            unevaluatedProperties: false,
+            if: true,
+            then: {
+              properties: {a: {type: 'string'}},
+              required: ['a'],
+            },
+            else: {
+              properties: {b: {type: 'string'}},
+              required: ['b'],
+            },
+          },
+          alwaysElse: {
+            type: 'object',
+            unevaluatedProperties: false,
+            if: false,
+            then: {
+              properties: {a: {type: 'string'}},
+              required: ['a'],
+            },
+            else: {
+              properties: {b: {type: 'string'}},
+              required: ['b'],
+            },
+          },
+          neverValid: {
+            not: true,
+          },
+          alwaysValid: {
+            not: false,
+          },
+        },
+        if: true,
+        then: {
+          properties: {
+            alwaysThen: {type: 'object'},
+            alwaysElse: {type: 'object'},
+            neverValid: {},
+            alwaysValid: {},
+          },
+        },
+      });
+
+      assert.strictEqual(
+        schema.safeParse({
+          alwaysThen: {a: 'ok'},
+          alwaysElse: {b: 'ok'},
+          alwaysValid: 'anything',
+        }).success,
+        true,
+      );
+      assert.strictEqual(
+        schema.safeParse({
+          alwaysThen: {b: 'wrong-branch'},
+          alwaysElse: {b: 'ok'},
+        }).success,
+        false,
+      );
+      assert.strictEqual(
+        schema.safeParse({
+          alwaysThen: {a: 'ok'},
+          alwaysElse: {a: 'wrong-branch'},
+        }).success,
+        false,
+      );
+      assert.strictEqual(
+        schema.safeParse({
+          alwaysThen: {a: 'ok'},
+          alwaysElse: {b: 'ok'},
+          neverValid: 'rejected',
+        }).success,
+        false,
+      );
+
+      const topLevelNotTrue = convertFunctionArgsJsonSchemaToZod({
+        type: 'object',
+        properties: {a: {type: 'string'}},
+        not: true,
+      });
+      assert.strictEqual(topLevelNotTrue.safeParse({}).success, false);
+      assert.strictEqual(topLevelNotTrue.safeParse({a: 'x'}).success, false);
+    });
   });
 });
