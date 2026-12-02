@@ -240,6 +240,18 @@
       - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
   expect_contains: ["Text(", "Button(", "Card(", "Column("]
 
+- name: test_express_snippet_teaches_raw_triple_quoted_strings_for_code
+  features: [F-AGT-04, F-AGT-21]
+  description: An Express snippet instructs the model to write code and long multi-line text as an inline raw triple-quoted string (`r"""..."""`), falling back to an escaped `"""..."""` string when the text contains `"""` or ends with `"`.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  expect_contains:
+    - 'For code or long multi-line text, write a raw triple-quoted string inline as the argument. Nothing inside it is escaped, and it must never contain `"""` or end with `"` (use a standard `"""..."""` string with `\"` and `\\` escapes instead):'
+    - 'snippet = ComponentA(r"""if (ok) {'
+
 - name: test_express_snippet_teaches_event_user_message_from_v1_0
   features: [F-AGT-04, F-AGT-21]
   description: From v1.0, Action.event carries an optional userMessage field, and the Express snippet teaches the userMessage= keyword argument on Event(...).

@@ -34,6 +34,14 @@
   was named `a2ui-catalogs` and is now `a2ui-vegachart`
   ([#4217](https://github.com/a2ui-project/a2ui/pull/4217)).
 - Package dependency updated to require `a2ui-core>=0.8.0,<0.9.0`.
+- The Express decompiler writes every multi-line string as a raw
+  triple-quoted string (`r"""..."""`), falling back to an escaped triple-quoted
+  string when a value contains `"""` or ends in `"`, and the Express prompt
+  tells the model to write code and long multi-line text the same way.
+  `ExpressParser` now recognizes `r`/`R` raw string prefixes (via an optional
+  `raw_string_prefixes` argument on `BlockLexer`) so a raw string ending in `\`
+  does not swallow the closing `</a2ui>` tag
+  ([#4480](https://github.com/a2ui-project/a2ui/pull/4480)).
 
 ## 0.12.1 (2026-11-23)
 

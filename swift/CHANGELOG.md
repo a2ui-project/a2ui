@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **BREAKING CHANGE**: `NodeResolver` now creates an independent `Node` (with its own
+  `Node.identity`) for each mounted position rather than sharing one instance across parents,
+  escapes delimiter characters (`~`, `#`, `[`, `]`, `>`, `@`) in `Node.id`, and suffixes repeated
+  sibling `Node.id` values with `#2`, `#3`, etc., so dropping one parent disposes only its own
+  child nodes. Recommended migration: do not rely on shared `Node.identity` across multiple parents
+  or match raw component IDs directly against `Node.id` when IDs contain delimiter characters or
+  when a parent mounts the same component more than once.
+  [#3842](https://github.com/a2ui-project/a2ui/issues/3842),
+  [#4468](https://github.com/a2ui-project/a2ui/pull/4468)
+- Add `SurfaceViewModel.dispatchAction(_:sourceComponentID:scope:index:metadata:userActivation:)`
+  in `A2UICore` to resolve and execute `event` or `functionCall` action payloads directly on a
+  surface, report `INVALID_ACTION` for malformed or nameless event payloads, and expose existing
+  `userActivation` gating (defaulting to `false`).
+  [#3842](https://github.com/a2ui-project/a2ui/issues/3842),
+  [#4467](https://github.com/a2ui-project/a2ui/pull/4467)
 - Add `Catalog.fromJSON(_:id:protocolVersion:functions:themeSchema:)`, `Catalog.toJSON()`, and
   `Catalog.validationSchema()` in `A2UICore`, along with catalog document metadata properties
   (`schemaDialect`, `schemaID`, `title`, `description`) and `FunctionAPI.description`. Built-in
