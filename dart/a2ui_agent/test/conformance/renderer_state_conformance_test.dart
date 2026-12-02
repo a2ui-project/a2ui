@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:convert';
+
 import 'package:a2ui_agent/a2ui_agent.dart';
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:test/test.dart';
@@ -26,6 +28,7 @@ const Map<String, Set<String>> _knownKeys = {
     ...caseMetadataKeys,
     'assumeUnknownSurfaces',
     'catalogs',
+    'surfaceCatalogIds',
     'turns',
   },
   'turn:renderer_state_turns': {
@@ -59,6 +62,12 @@ void main() {
               markTestSkipped('Case already targets protocol version $catVer.');
               return;
             }
+            if (jsonEncode(testCase).contains('"callRendererFunction"')) {
+              markTestSkipped(
+                'Protocol v0.9 has no callRendererFunction message.',
+              );
+              return;
+            }
           }
           _runCase(testCase, version);
         });
@@ -83,6 +92,10 @@ void _runCase(Map<String, Object?> testCase, SuiteVersion version) {
   final state = RendererState(
     catalogs,
     assumeUnknownSurfaces: testCase['assumeUnknownSurfaces'] == true,
+    surfaceCatalogIds:
+        (testCase['surfaceCatalogIds'] as Map<String, Object?>?)
+            ?.cast<String, String>() ??
+        const {},
   );
 
   final turns = testCase['turns']! as List<Object?>;

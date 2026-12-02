@@ -59,7 +59,7 @@ canvas.parseResponse(thirdReply);
 
 A response parsed whole is applied to the state all or nothing. To check one payload with no record of earlier ones, such as the argument of a tool call, use `validatePayload(catalogs, messages)`.
 
-A sub-agent that updates a surface another agent created can make its state with `new RendererState(catalogs, {assumeUnknownSurfaces: true})`. That state accepts updates to surfaces it never saw created, and still checks their components.
+A sub-agent that updates a surface another agent created can make its state with `new RendererState(catalogs, {assumeUnknownSurfaces: true})`. That state accepts updates to surfaces it never saw created, and still checks their components. If several catalogs are active, pass the catalog of each of those surfaces in `surfaceCatalogIds`. Otherwise the state picks the first catalog that fits and keeps it.
 
 ## Streaming
 

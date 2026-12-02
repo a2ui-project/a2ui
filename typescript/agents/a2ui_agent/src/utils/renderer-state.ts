@@ -83,10 +83,17 @@ export interface RendererStateOptions {
    * placeholder for the surface, on the first catalog that defines the components of the
    * payload's updates to it and accepts all of them. Those components are still checked, but
    * the surface's tree is not: references to components the state never saw and a missing
-   * root are accepted there. A surface that an earlier message of the payload deleted is not
-   * assumed again, nor is one that a later message creates. Defaults to false.
+   * root are accepted there. A surface that the state saw deleted is not assumed again until
+   * it is created, nor is one that a later message of the payload creates. Defaults to false.
    */
   assumeUnknownSurfaces?: boolean;
+  /**
+   * The catalog id of each surface that another agent created, keyed by surface id. Only
+   * read with `assumeUnknownSurfaces`. A surface without one uses the catalog that fits the
+   * first payload that updates it, for as long as the state lives, so pass the ids when
+   * several catalogs are active.
+   */
+  surfaceCatalogIds?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -173,6 +180,10 @@ export class RendererState {
   private readonly runsCalls: boolean;
   /** Whether the state was made with `assumeUnknownSurfaces`. */
   private readonly assumesUnknown: boolean;
+  /** The catalog ids of surfaces another agent created, keyed by surface id. */
+  private readonly surfaceCatalogIds: ReadonlyMap<string, string>;
+  /** The surfaces the state saw deleted and not created since, which it does not assume. */
+  private readonly deleted = new Set<string>();
 
   /**
    * Creates the empty state of a renderer that holds the catalogs.
@@ -201,6 +212,7 @@ export class RendererState {
     }
     this._catalogs = [...catalogs];
     this.assumesUnknown = options.assumeUnknownSurfaces ?? false;
+    this.surfaceCatalogIds = new Map(Object.entries(options.surfaceCatalogIds ?? {}));
     this.runsCalls = sharedProcessor !== undefined;
     this.processor = sharedProcessor ?? new MessageProcessor(this._catalogs as never);
   }
@@ -527,6 +539,17 @@ export class RendererState {
     } else {
       this.assumed.delete(surfaceId);
       this.record(() => this.assumed.add(surfaceId));
+    }
+  }
+
+  private setDeleted(surfaceId: string, deleted: boolean): void {
+    if (!this.assumesUnknownSurfaces || this.deleted.has(surfaceId) === deleted) return;
+    if (deleted) {
+      this.deleted.add(surfaceId);
+      this.record(() => this.deleted.delete(surfaceId));
+    } else {
+      this.deleted.delete(surfaceId);
+      this.record(() => this.deleted.add(surfaceId));
     }
   }
 
@@ -936,9 +959,11 @@ export class RendererState {
     }
     if (creates) {
       this.process(message);
+      this.setDeleted(surfaceId, false);
     } else if (deletes) {
       this.process(message);
       this.setAssumed(surfaceId, false);
+      this.setDeleted(surfaceId, true);
       this.forgetChanged(surfaceId);
     } else if (
       !this.processor.model.getSurface(surfaceId) &&
@@ -989,10 +1014,12 @@ export class RendererState {
           `Function call '${String(body.functionCallId)}' names surface '${surfaceId}', which does not exist.`,
         );
       }
+      const assumed = !surface || this.assumed.has(surfaceId);
       home = surfaceHome(
         this._catalogs,
         surfaceId,
-        this.assumed.has(surfaceId) ? undefined : surface,
+        assumed ? undefined : surface,
+        assumed ? this.givenCatalog(surfaceId) : undefined,
       );
     }
     checkFunctionCall(this._catalogs, body, home);
@@ -1001,13 +1028,13 @@ export class RendererState {
   /**
    * Whether an update to a surface the state lacks assumes the surface.
    *
-   * A payload state assumes a surface the payload never named before, but not one that an
-   * earlier message of the payload deleted, nor one that a later message creates before any
-   * message deletes it: a renderer rejects updates to either, since the surface does not
-   * exist yet when they arrive.
+   * A state that assumes unknown surfaces assumes a surface the payload never named before,
+   * but not one that it saw deleted, in this payload or an earlier one, nor one that a later
+   * message creates before any message deletes it: a renderer rejects updates to either,
+   * since the surface does not exist yet when they arrive.
    */
   private assumes(surfaceId: string, payload: Message[], index: number): boolean {
-    if (!this.assumesUnknownSurfaces) return false;
+    if (!this.assumesUnknownSurfaces || this.deleted.has(surfaceId)) return false;
     if (payload.slice(0, index).some(message => target(message)[0] === surfaceId)) {
       return false;
     }
@@ -1034,9 +1061,10 @@ export class RendererState {
     const message = payload[index];
     const updates = surfaceUpdates(surfaceId, payload, index);
     const types = componentTypes(updates);
-    let candidates = this._catalogs.filter(catalog =>
-      [...types].every(name => catalog.components.has(name)),
-    );
+    const given = this.givenCatalog(surfaceId);
+    let candidates = given
+      ? [given]
+      : this._catalogs.filter(catalog => [...types].every(name => catalog.components.has(name)));
     if (candidates.length === 0) candidates = [this._catalogs[0]];
 
     const errors: A2uiValidationError[] = [];
@@ -1061,6 +1089,19 @@ export class RendererState {
       return;
     }
     throw errors[0];
+  }
+
+  /** The catalog the caller gave for a surface, or undefined if it gave none. */
+  private givenCatalog(surfaceId: string): CatalogApi | undefined {
+    const catalogId = this.surfaceCatalogIds.get(surfaceId);
+    if (catalogId === undefined) return undefined;
+    const catalog = this._catalogs.find(c => c.id === catalogId);
+    if (!catalog) {
+      throw new A2uiValidationError(
+        `Surface '${surfaceId}' uses catalog '${catalogId}', which isn't one of the active catalogs.`,
+      );
+    }
+    return catalog;
   }
 
   /**
@@ -1141,13 +1182,15 @@ type NestedHome =
  * @param catalogs The active catalogs.
  * @param surfaceId The surface the `callRendererFunction` names.
  * @param surface The surface, or `undefined` if the state only assumes it.
+ * @param given The catalog the caller gave for an assumed surface, if any.
  */
 function surfaceHome(
   catalogs: CatalogApi[],
   surfaceId: string,
   surface: SurfaceModel<ComponentApi> | undefined,
+  given: CatalogApi | undefined,
 ): NestedHome {
-  if (!surface) return {kind: 'unknown'};
+  if (!surface) return given ? {kind: 'catalog', catalog: given} : {kind: 'unknown'};
   const defaultCatalog = surface.defaultCatalog;
   if (!defaultCatalog) return {kind: 'none', surfaceId};
   const catalog =

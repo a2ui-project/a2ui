@@ -442,7 +442,9 @@ if state is None or not processor.accepts_state(state):
 A sub-agent that updates a surface another agent created can make its state
 with `RendererState(catalogs, assume_unknown_surfaces=True)`. That state
 accepts updates to surfaces it never saw created, and still checks their
-components.
+components. If several catalogs are active, pass the catalog of each of those
+surfaces in `surface_catalog_ids`. Otherwise the state picks the first catalog
+that fits and keeps it.
 
 ## Use Cases
 

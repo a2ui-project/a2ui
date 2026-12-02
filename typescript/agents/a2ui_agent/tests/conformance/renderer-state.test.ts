@@ -41,6 +41,7 @@ const RENDERER_STATE_CASE_KEYS = new Set([
   ...CASE_METADATA_KEYS,
   'assumeUnknownSurfaces',
   'catalogs',
+  'surfaceCatalogIds',
   'turns',
 ]);
 const RENDERER_STATE_TURN_KEYS = new Set([
@@ -114,6 +115,7 @@ forEachSuiteVersion(
     );
     const state = new RendererState(catalogs, {
       assumeUnknownSurfaces: tc.assumeUnknownSurfaces === true,
+      surfaceCatalogIds: tc.surfaceCatalogIds as Record<string, string> | undefined,
     });
 
     const turns = tc.turns as Array<Record<string, unknown>>;

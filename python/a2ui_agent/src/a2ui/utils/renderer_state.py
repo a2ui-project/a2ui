@@ -173,6 +173,7 @@ class RendererState:
         catalogs: Sequence[CatalogApi],
         *,
         assume_unknown_surfaces: bool = False,
+        surface_catalog_ids: Mapping[str, str] | None = None,
     ) -> None:
         """Creates the empty state of a renderer that holds the catalogs.
 
@@ -188,9 +189,14 @@ class RendererState:
             of the payload's updates to it and accepts all of them. Those
             components are still checked, but the surface's tree is not:
             references to components the state never saw and a missing root
-            are accepted there. A surface that an earlier message of the
-            payload deleted is not assumed again, nor is one that a later
-            message creates.
+            are accepted there. A surface that the state saw deleted is not
+            assumed again until it is created, nor is one that a later message
+            of the payload creates.
+          surface_catalog_ids: The catalog id of each surface that another
+            agent created, keyed by surface id. Only read with
+            `assume_unknown_surfaces`. A surface without one uses the catalog
+            that fits the first payload that updates it, for as long as the
+            state lives, so pass the ids when several catalogs are active.
 
         Raises:
           A2uiCatalogError: If no catalogs are given, or if their messages
@@ -210,9 +216,10 @@ class RendererState:
         self._catalogs = list(catalogs)
         self._protocol_version = protocol_version
         self._assumes_unknown_surfaces = assume_unknown_surfaces
-        # The catalog ids that `validate_payload` was told earlier payloads
-        # created surfaces with, keyed by surface id.
-        self._surface_catalog_ids: dict[str, str] = {}
+        self._surface_catalog_ids = dict(surface_catalog_ids or {})
+        # The surfaces the state saw deleted and not created since, which it
+        # does not assume.
+        self._deleted: set[str] = set()
         self._processor = MessageProcessor(
             self._catalogs,
             options=MessageProcessorOptions(validation_config=_IN_PROGRESS_VALIDATION),
@@ -482,6 +489,18 @@ class RendererState:
         else:
             self._assumed.discard(surface_id)
             self._record(lambda: self._assumed.add(surface_id))
+
+    def _set_deleted(self, surface_id: str, deleted: bool) -> None:
+        if not self._assumes_unknown_surfaces:
+            return
+        if (surface_id in self._deleted) == deleted:
+            return
+        if deleted:
+            self._deleted.add(surface_id)
+            self._record(lambda: self._deleted.discard(surface_id))
+        else:
+            self._deleted.discard(surface_id)
+            self._record(lambda: self._deleted.add(surface_id))
 
     def _set_pending(
         self, surface_id: str, pending: list[dict[str, Any]] | None
@@ -789,9 +808,11 @@ class RendererState:
                 self._process([message, *pending])
             else:
                 self._process([message])
+            self._set_deleted(surface_id, False)
         elif "deleteSurface" in message:
             self._process([message])
             self._set_assumed(surface_id, False)
+            self._set_deleted(surface_id, True)
             self._set_pending(surface_id, None)
             self._forget_changed(surface_id)
         elif model.get_surface(surface_id) is None and self._assumes(
@@ -878,10 +899,9 @@ class RendererState:
     def _assumed_surface_home(self, surface_id: str) -> _NestedCallHome:
         """Where nested calls run on a surface that is only assumed to exist.
 
-        On a surface whose catalog `validate_payload` was told, they run in that
-        catalog. On any other, the catalog isn't known, so a nested call that
-        names no catalog is accepted if some active catalog lets the renderer
-        make it.
+        On a surface whose catalog the caller gave, they run in that catalog.
+        On any other, the catalog isn't known, so a nested call that names no
+        catalog is accepted if some active catalog lets the renderer make it.
         """
         catalog_id = self._surface_catalog_ids.get(surface_id)
         if catalog_id is None:
@@ -902,14 +922,14 @@ class RendererState:
         A v0.8 renderer buffers updates to a surface until its
         `beginRendering`, even after the surface is deleted. A state that
         assumes unknown surfaces assumes a surface the payload never named
-        before, but not one that an earlier message of the payload deleted,
-        nor one that a later message creates before any message deletes it:
-        a renderer rejects updates to either, since the surface does not
+        before, but not one that it saw deleted, in this payload or an earlier
+        one, nor one that a later message creates before any message deletes
+        it: a renderer rejects updates to either, since the surface does not
         exist yet when they arrive.
         """
         if self._protocol_version is ProtocolVersion.V0_8:
             return True
-        if not self._assumes_unknown_surfaces:
+        if not self._assumes_unknown_surfaces or surface_id in self._deleted:
             return False
         if any(_target(m)[0] == surface_id for m in payload[:index]):
             return False
@@ -962,8 +982,7 @@ class RendererState:
     ) -> list[CatalogApi]:
         """The catalogs to try a placeholder for an unknown surface on, in order.
 
-        A surface whose catalog `validate_payload` was told is made on that
-        catalog only.
+        A surface whose catalog the caller gave is made on that catalog only.
 
         Args:
           surface_id: The surface.
@@ -1065,8 +1084,11 @@ def validate_payload(
       A2uiCatalogError: If no catalogs are given, or if their messages state
         different versions, for example v0.9 and v1.0 catalogs.
     """
-    state = RendererState(catalogs, assume_unknown_surfaces=True)
-    state._surface_catalog_ids = dict(surface_catalog_ids or {})
+    state = RendererState(
+        catalogs,
+        assume_unknown_surfaces=True,
+        surface_catalog_ids=surface_catalog_ids,
+    )
     state.check_topology(state.apply(payload))
 
 

@@ -11,7 +11,8 @@
   closing `</a2ui>` tag ([#4480](https://github.com/a2ui-project/a2ui/pull/4480)).
 - `RendererState(catalogs, assumeUnknownSurfaces: true)` accepts an update to a
   surface it never saw created, such as one a sub-agent sends to a surface
-  another agent created
+  another agent created. `surfaceCatalogIds` gives the catalog of each of those
+  surfaces
   ([#3318](https://github.com/a2ui-project/a2ui/issues/3318),
   [#4331](https://github.com/a2ui-project/a2ui/pull/4331)).
 
