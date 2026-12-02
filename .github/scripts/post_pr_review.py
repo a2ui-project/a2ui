@@ -68,14 +68,16 @@ _UNSAFE_LINK_SCHEME_RE = re.compile(
     re.IGNORECASE,
 )
 _MENTION_RE = re.compile(
-    r"(?<![A-Za-z0-9_/.`])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?(?:/[A-Za-z0-9._-]+)?)(?![A-Za-z0-9_/-])"
+    r"(?<![A-Za-z0-9_/.])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?(?:/[A-Za-z0-9._-]+)?)(?![A-Za-z0-9_/-])"
 )
 _CODE_SEGMENT_RE = re.compile(
     r"^[ ]{0,3}(?:(`{3,})[^`\n]*\n(?:[\s\S]*?\n)?[ ]{0,3}\1`*[ \t]*(?=\n|$)"
     r"|(~{3,})[^\n]*\n(?:[\s\S]*?\n)?[ ]{0,3}\2~*[ \t]*(?=\n|$))"
-    r"|(?<![\\`])(`+)(?!`)[^`\n]+?(?<!`)\3(?!`)",
+    r"|\\[`\\]"
+    r"|(?<!`)(`+)(?!`)(?:[^`\r\n]|\r?\n(?![ \t]*\r?\n))+?(?<!`)\3(?!`)",
     re.MULTILINE,
 )
+_LEADING_FENCE_RE = re.compile(r"^[ ]{0,3}(?:`{3,}|~{3,})")
 
 
 class ReviewPosterClient(Protocol):
@@ -418,10 +420,24 @@ def parse_review_payload(raw_text: str) -> ReviewPayload:
     )
 
 
-def _clean_plain_markdown(segment: str) -> str:
-    segment = _DISALLOWED_HTML_RE.sub("", segment)
+def _clean_plain_markdown(
+    segment: str, *, prev_char: str = "", next_char: str = ""
+) -> str:
+    while True:
+        updated = _DISALLOWED_HTML_RE.sub("", segment)
+        if updated == segment:
+            break
+        segment = updated
     segment = _UNSAFE_LINK_SCHEME_RE.sub(r"\1blocked:", segment)
-    return _MENTION_RE.sub(r"`@\1`", segment)
+
+    def _wrap_mention(match: re.Match[str]) -> str:
+        before = segment[match.start() - 1] if match.start() > 0 else prev_char
+        after = segment[match.end()] if match.end() < len(segment) else next_char
+        pre = " " if before == "`" else ""
+        post = " " if after == "`" else ""
+        return f"{pre}`@{match.group(1)}`{post}"
+
+    return _MENTION_RE.sub(_wrap_mention, segment)
 
 
 def sanitize_markdown(text: str) -> str:
@@ -429,17 +445,27 @@ def sanitize_markdown(text: str) -> str:
     out: list[str] = []
     pos = 0
     for match in _CODE_SEGMENT_RE.finditer(text):
-        out.append(_clean_plain_markdown(text[pos : match.start()]))
+        prev_char = text[pos - 1] if pos > 0 else ""
+        next_char = text[match.start()] if match.start() < len(text) else ""
+        out.append(
+            _clean_plain_markdown(
+                text[pos : match.start()],
+                prev_char=prev_char,
+                next_char=next_char,
+            )
+        )
         out.append(match.group(0))
         pos = match.end()
-    out.append(_clean_plain_markdown(text[pos:]))
+    prev_char = text[pos - 1] if pos > 0 else ""
+    out.append(_clean_plain_markdown(text[pos:], prev_char=prev_char))
     return "".join(out).strip()
 
 
 def format_inline_comment_body(comment: ReviewComment) -> str:
     """Formats a single GitHub inline review comment body."""
     main = sanitize_markdown(comment.main_comment)
-    body = f"**[{comment.severity}]** {main}"
+    sep = "\n\n" if _LEADING_FENCE_RE.match(main) else " "
+    body = f"**[{comment.severity}]**{sep}{main}"
     if comment.additional_info:
         details = sanitize_markdown(comment.additional_info)
         body += (
@@ -491,10 +517,10 @@ def _format_checks_table(checks: Sequence[ReviewCheck]) -> str:
     ]
     for check in checks:
         cmd = " ".join(check.command.splitlines()).replace("|", "\\|").replace("`", "'")
-        status = " ".join(sanitize_markdown(check.status).splitlines()).replace(
+        status = sanitize_markdown(" ".join(check.status.splitlines())).replace(
             "|", "\\|"
         )
-        details = " ".join(sanitize_markdown(check.details).splitlines()).replace(
+        details = sanitize_markdown(" ".join(check.details.splitlines())).replace(
             "|", "\\|"
         )
         rows.append(f"| `{cmd}` | {status} | {details} |")
@@ -506,12 +532,15 @@ def _format_demoted_findings(demoted_comments: Sequence[ReviewComment]) -> str:
     for comment in demoted_comments:
         safe_path = " ".join(comment.path.splitlines()).replace("`", "'")
         loc = f"`{safe_path}:{comment.line}`" if comment.line > 0 else f"`{safe_path}`"
-        entry = (
-            f"- **[{comment.severity}]** {loc}: "
-            f"{sanitize_markdown(comment.main_comment)}"
-        )
+        main = sanitize_markdown(comment.main_comment)
+        main_sep = "\n\n" if _LEADING_FENCE_RE.match(main) else " "
+        entry = f"- **[{comment.severity}]** {loc}:{main_sep}{main}"
         if comment.additional_info:
-            entry += f"\n  - {sanitize_markdown(comment.additional_info)}"
+            extra = sanitize_markdown(comment.additional_info)
+            if _LEADING_FENCE_RE.match(extra):
+                entry += f"\n\n{extra}"
+            else:
+                entry += f"\n  - {extra}"
         notes.append(entry)
     return (
         "<details>\n"
@@ -592,7 +621,7 @@ def format_review_body(
 
     if payload.human_attention_areas:
         bullets = "\n".join(
-            f"- {sanitize_markdown(item)}" for item in payload.human_attention_areas
+            sanitize_markdown(f"- {item}") for item in payload.human_attention_areas
         )
         sections.append(f"#### Areas requiring human attention\n\n{bullets}")
 

@@ -41,27 +41,11 @@ jobs:
       triggered: ${{ steps.parse-command.outputs.triggered }}
 
     steps:
-      # Always run workflow scripts and skills from main so untrusted PR edits
-      # cannot alter authorization gates, skills, or posting behavior.
-      - name: Checkout trusted main
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: main
-          persist-credentials: false
-
-      - name: Parse /a2ui review command
-        id: parse-command
-        env:
-          COMMENT_BODY: ${{ github.event.comment.body }}
-          DEFAULT_REVIEW_MODEL: gemini-4-hydrogen
-        run: |
-          python3 .github/scripts/parse_review_command.py
-
-      # Authorize the commenter (not the PR author) so A2UI team members can
-      # trigger reviews on external contributor and fork PRs.
+      # Authorize the commenter first (not the PR author) so unauthorized PR
+      # comments never check out the repository or run Python on untrusted text,
+      # while A2UI maintainers can trigger reviews on external and fork PRs.
       - name: Verify commenter permissions
         id: auth
-        if: steps.parse-command.outputs.triggered == 'true' || steps.parse-command.outputs.error != ''
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
@@ -81,6 +65,24 @@ jobs:
               core.warning(`Permission lookup failed for ${commenter}; denying trigger: ${err}`);
               core.setOutput('authorized', 'false');
             }
+
+      # Always run workflow scripts and skills from main so untrusted PR edits
+      # cannot alter authorization gates, skills, or posting behavior.
+      - name: Checkout trusted main
+        if: steps.auth.outputs.authorized == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Parse /a2ui review command
+        id: parse-command
+        if: steps.auth.outputs.authorized == 'true'
+        env:
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          DEFAULT_REVIEW_MODEL: gemini-4-hydrogen
+        run: |
+          python3 .github/scripts/parse_review_command.py
 
       - name: Report invalid command options
         if: steps.auth.outputs.authorized == 'true' && steps.parse-command.outputs.error != ''
@@ -139,11 +141,10 @@ jobs:
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.11"
-          cache: "pip"
 
       - name: Install Google GenAI SDK
         run: |
-          pip install "google-genai>=2.32.0"
+          pip install "google-genai>=2.32.0,<4"
 
       - name: Execute Antigravity PR review
         env:

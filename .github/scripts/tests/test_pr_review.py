@@ -25,6 +25,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 import urllib.error
+import urllib.request
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -113,6 +114,20 @@ class TestParseReviewCommand(unittest.TestCase):
             prc.parse_review_command("/a2ui review --model=")
         with self.assertRaises(prc.InvalidReviewCommandError):
             prc.parse_review_command("/a2ui review --model")
+
+    def test_resolve_model_normalizes_case_and_whitespace(self) -> None:
+        self.assertEqual(prc.resolve_model("  CARBON  "), "gemini-4-carbon")
+        self.assertEqual(prc.resolve_model("GEMINI-4-ARGON"), "gemini-4-argon")
+        self.assertEqual(prc.resolve_model("Hydrogen"), "gemini-4-hydrogen")
+        with self.assertRaises(prc.InvalidReviewCommandError):
+            prc.resolve_model("unsupported")
+
+    def test_guidance_truncates_at_max_chars(self) -> None:
+        long_text = "x" * (prc.MAX_GUIDANCE_CHARS + 500)
+        cmd = prc.parse_review_command(f"/a2ui review {long_text}")
+        assert cmd is not None
+        self.assertTrue(cmd.guidance.endswith("..."))
+        self.assertEqual(len(cmd.guidance), prc.MAX_GUIDANCE_CHARS + 3)
 
     def test_cli_writes_github_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -288,16 +303,44 @@ class TestPostPrReview(unittest.TestCase):
             "a.py": {"LEFT": set(), "RIGHT": {5, 6}},
         }
         comments = [
-            ppr.ReviewComment("a.py", 5, "RIGHT", "P2", "Minor"),
-            ppr.ReviewComment("a.py", 6, "RIGHT", "P0", "Critical"),
+            ppr.ReviewComment(
+                "a.py", 5, "RIGHT", "P2", "Minor", "Check callers in b.py @dev"
+            ),
+            ppr.ReviewComment(
+                "a.py", 6, "RIGHT", "P0", "Critical", "Triggered by @team <img src=x>"
+            ),
             ppr.ReviewComment("a.py", 99, "RIGHT", "P1", "Off diff line"),
             ppr.ReviewComment("missing.py", 1, "RIGHT", "P1", "Other file"),
         ]
         inline, demoted = ppr.partition_comments(comments, valid_lines, max_inline=1)
         self.assertEqual(len(inline), 1)
         self.assertEqual(inline[0]["line"], 6)
-        self.assertIn("**[P0]**", inline[0]["body"])
+        self.assertIn("**[P0]** Critical", inline[0]["body"])
+        self.assertIn("<summary>Additional context</summary>", inline[0]["body"])
+        self.assertIn("`@team`", inline[0]["body"])
+        self.assertNotIn("<img", inline[0]["body"])
         self.assertEqual(len(demoted), 3)
+
+        state = ppr.BotStateMarker("abc1234", "int_1", "env_1", "gemini-4-hydrogen", 1)
+        payload = ppr.ReviewPayload("request_changes", "Summary", "", (), (), ())
+        body = ppr.format_review_body(payload, demoted, state)
+        self.assertIn("  - Check callers in b.py `@dev`", body)
+
+    def test_build_valid_diff_lines_handles_binary_and_empty_filenames(self) -> None:
+        valid = ppr.build_valid_diff_lines([
+            {"filename": "", "patch": "@@ -1,1 +1,1 @@\n+x\n"},
+            {"filename": "   ", "patch": "@@ -1,1 +1,1 @@\n+x\n"},
+            {"filename": "assets/logo.png"},
+            {"filename": "assets/empty.bin", "patch": None},
+            {"filename": "src/app.py", "patch": "@@ -1,1 +1,2 @@\n a\n+b\n"},
+        ])
+        self.assertEqual(
+            set(valid.keys()),
+            {"assets/logo.png", "assets/empty.bin", "src/app.py"},
+        )
+        self.assertEqual(valid["assets/logo.png"], {"LEFT": set(), "RIGHT": set()})
+        self.assertEqual(valid["assets/empty.bin"], {"LEFT": set(), "RIGHT": set()})
+        self.assertEqual(valid["src/app.py"], {"LEFT": {1}, "RIGHT": {1, 2}})
 
     def test_format_review_body_preserves_state_marker_when_truncated(
         self,
@@ -380,8 +423,26 @@ class TestPostPrReview(unittest.TestCase):
         sanitized_escaped = ppr.sanitize_markdown(
             r"Check \` @maintainer ` and \`@org/team`"
         )
-        self.assertIn("`@maintainer`", sanitized_escaped)
-        self.assertIn("`@org/team`", sanitized_escaped)
+        self.assertIn(r"\` `@maintainer` `", sanitized_escaped)
+        self.assertIn(r"\` `@org/team` `", sanitized_escaped)
+
+        sanitized_escaped_backslash = ppr.sanitize_markdown(
+            r"\\`code` @org/team `other`"
+        )
+        self.assertEqual(sanitized_escaped_backslash, r"\\`code` `@org/team` `other`")
+
+        sanitized_adjacent_code = ppr.sanitize_markdown("`code`@org/team and @dev`x`")
+        self.assertEqual(sanitized_adjacent_code, "`code` `@org/team` and `@dev` `x`")
+
+        sanitized_multiline_span = ppr.sanitize_markdown(
+            "`line1\nline2` @org/team <img src=x> `ok`"
+        )
+        self.assertIn("`line1\nline2`", sanitized_multiline_span)
+        self.assertIn("`@org/team`", sanitized_multiline_span)
+        self.assertNotIn("<img", sanitized_multiline_span)
+
+        sanitized_crlf_span = ppr.sanitize_markdown("`line1\r\nline2` @org/team `ok`")
+        self.assertIn("`@org/team`", sanitized_crlf_span)
 
         sanitized_mismatch = ppr.sanitize_markdown("`` @org/team <img src=x> `")
         self.assertIn("`@org/team`", sanitized_mismatch)
@@ -392,6 +453,67 @@ class TestPostPrReview(unittest.TestCase):
         )
         self.assertIn("`@org/team`", sanitized_midline)
         self.assertNotIn("<img", sanitized_midline)
+
+    def test_sanitize_markdown_strips_nested_split_html_and_comments(self) -> None:
+        raw = (
+            "<im<!-- -->g src=x onerror=1> "
+            "<scr<script>ipt>alert(1)</scr</script>ipt> "
+            "[click](java<!-- -->script:alert(1))"
+        )
+        sanitized = ppr.sanitize_markdown(raw)
+        self.assertNotIn("<img", sanitized.lower())
+        self.assertNotIn("<script", sanitized.lower())
+        self.assertNotIn("<!--", sanitized)
+        self.assertIn("(blocked:alert(1))", sanitized)
+
+    def test_formatters_prevent_leading_fence_and_table_fence_breakouts(
+        self,
+    ) -> None:
+        tilde_comment = ppr.ReviewComment(
+            path="a.py",
+            line=10,
+            side="RIGHT",
+            severity="P1",
+            main_comment="~~~\n@evil <img src=x>\n~~~",
+            additional_info="```\nfoo\n\n@evil <img src=x>\n```",
+        )
+        inline_body = ppr.format_inline_comment_body(tilde_comment)
+        self.assertTrue(inline_body.startswith("**[P1]**\n\n~~~\n"))
+
+        state = ppr.BotStateMarker("abc1234", "int_1", "env_1", "gemini-4-hydrogen", 1)
+        payload = ppr.ReviewPayload(
+            recommendation="request_changes",
+            summary="Summary",
+            guidance_response="",
+            human_attention_areas=("~~~\n@evil <img src=x>\n~~~",),
+            checks_run=(
+                ppr.ReviewCheck(
+                    command="check",
+                    status="passed",
+                    details="~~~\n@evil <img src=x>\n~~~",
+                ),
+                ppr.ReviewCheck(
+                    command="check2",
+                    status="passed",
+                    details="````\n@evil <img src=x>\n```",
+                ),
+            ),
+            comments=(tilde_comment,),
+        )
+        body = ppr.format_review_body(payload, (tilde_comment,), state)
+        self.assertIn("- **[P1]** `a.py:10`:\n\n~~~\n", body)
+        self.assertIn("\n\n```\nfoo\n\n@evil <img src=x>\n```", body)
+        # Table rows and attention bullets must neutralize flattened/prefixed fences.
+        table_section = body.split("#### Sandbox verification", 1)[1].split(
+            "<details>", 1
+        )[0]
+        self.assertIn("`@evil`", table_section)
+        self.assertNotIn("<img", table_section)
+        attention_section = body.split("#### Areas requiring human attention", 1)[
+            1
+        ].split("#### Sandbox verification", 1)[0]
+        self.assertIn("`@evil`", attention_section)
+        self.assertNotIn("<img", attention_section)
 
     def test_truncate_review_content_closes_nested_details_and_code_fence(
         self,
@@ -531,10 +653,7 @@ class TestPostPrReview(unittest.TestCase):
 class TestGitHubClient(unittest.TestCase):
 
     @patch("time.sleep", return_value=None)
-    @patch("urllib.request.urlopen")
-    def test_get_retries_on_5xx_and_recovers(
-        self, mock_urlopen: MagicMock, mock_sleep: MagicMock
-    ) -> None:
+    def test_get_retries_on_5xx_and_recovers(self, mock_sleep: MagicMock) -> None:
         err_502 = urllib.error.HTTPError(
             url="https://api.github.com/repos/o/r",
             code=502,
@@ -544,62 +663,119 @@ class TestGitHubClient(unittest.TestCase):
         )
         ok_resp = MagicMock()
         ok_resp.__enter__.return_value.read.return_value = b'{"ok": true}'
-        mock_urlopen.side_effect = [err_502, ok_resp]
 
         gh = rpr.GitHubClient("tok")
-        result = gh.request_json("GET", "/repos/o/r")
+        with patch.object(
+            gh._opener, "open", side_effect=[err_502, ok_resp]
+        ) as mock_open:
+            result = gh.request_json("GET", "/repos/o/r")
         self.assertEqual(result, {"ok": True})
-        self.assertEqual(mock_urlopen.call_count, 2)
+        self.assertEqual(mock_open.call_count, 2)
         mock_sleep.assert_called_once_with(1)
 
     @patch("time.sleep", return_value=None)
-    @patch("urllib.request.urlopen")
-    def test_post_does_not_retry_on_5xx_or_timeout(
-        self, mock_urlopen: MagicMock, mock_sleep: MagicMock
+    def test_get_retries_on_url_error_and_request_text_decodes(
+        self, mock_sleep: MagicMock
     ) -> None:
+        ok_resp = MagicMock()
+        ok_resp.__enter__.return_value.read.return_value = b"diff \xff ok"
+
         gh = rpr.GitHubClient("tok")
-        mock_urlopen.side_effect = TimeoutError("read timed out")
-        with self.assertRaises(TimeoutError):
-            gh.request_json("POST", "/repos/o/r/pulls/1/reviews", {"event": "COMMENT"})
-        self.assertEqual(mock_urlopen.call_count, 1)
+        with patch.object(
+            gh._opener,
+            "open",
+            side_effect=[urllib.error.URLError("dns failure"), ok_resp],
+        ) as mock_open:
+            text = gh.request_text(
+                "/repos/o/r/pulls/1", accept="application/vnd.github.v3.diff"
+            )
+        self.assertEqual(text, "diff \ufffd ok")
+        self.assertEqual(mock_open.call_count, 2)
+        req = mock_open.call_args_list[0].args[0]
+        self.assertEqual(req.get_header("Accept"), "application/vnd.github.v3.diff")
+        mock_sleep.assert_called_once_with(1)
+
+    @patch("time.sleep", return_value=None)
+    def test_post_does_not_retry_on_5xx_or_timeout(self, mock_sleep: MagicMock) -> None:
+        gh = rpr.GitHubClient("tok")
+        with patch.object(
+            gh._opener, "open", side_effect=TimeoutError("read timed out")
+        ) as mock_open:
+            with self.assertRaises(TimeoutError):
+                gh.request_json(
+                    "POST", "/repos/o/r/pulls/1/reviews", {"event": "COMMENT"}
+                )
+            self.assertEqual(mock_open.call_count, 1)
         mock_sleep.assert_not_called()
 
-        mock_urlopen.reset_mock()
-        mock_urlopen.side_effect = urllib.error.HTTPError(
+        err_502 = urllib.error.HTTPError(
             url="https://api.github.com/repos/o/r/pulls/1/reviews",
             code=502,
             msg="Bad Gateway",
             hdrs=None,  # type: ignore[arg-type]
             fp=io.BytesIO(b""),
         )
-        with self.assertRaises(urllib.error.HTTPError):
-            gh.request_json("POST", "/repos/o/r/pulls/1/reviews", {"event": "COMMENT"})
-        self.assertEqual(mock_urlopen.call_count, 1)
+        with patch.object(gh._opener, "open", side_effect=err_502) as mock_open:
+            with self.assertRaises(urllib.error.HTTPError):
+                gh.request_json(
+                    "POST", "/repos/o/r/pulls/1/reviews", {"event": "COMMENT"}
+                )
+            self.assertEqual(mock_open.call_count, 1)
         mock_sleep.assert_not_called()
 
     @patch("time.sleep", return_value=None)
-    @patch("urllib.request.urlopen")
     def test_get_does_not_retry_on_4xx_and_fails_after_timeout_retries(
-        self, mock_urlopen: MagicMock, mock_sleep: MagicMock
+        self, mock_sleep: MagicMock
     ) -> None:
         gh = rpr.GitHubClient("tok")
-        mock_urlopen.side_effect = urllib.error.HTTPError(
+        err_404 = urllib.error.HTTPError(
             url="https://api.github.com/repos/o/r",
             code=404,
             msg="Not Found",
             hdrs=None,  # type: ignore[arg-type]
             fp=io.BytesIO(b""),
         )
-        with self.assertRaises(urllib.error.HTTPError):
-            gh.request_json("GET", "/repos/o/r")
-        self.assertEqual(mock_urlopen.call_count, 1)
+        with patch.object(gh._opener, "open", side_effect=err_404) as mock_open:
+            with self.assertRaises(urllib.error.HTTPError):
+                gh.request_json("GET", "/repos/o/r")
+            self.assertEqual(mock_open.call_count, 1)
 
-        mock_urlopen.reset_mock()
-        mock_urlopen.side_effect = TimeoutError("timed out")
-        with self.assertRaises(TimeoutError):
-            gh.request_json("GET", "/repos/o/r")
-        self.assertEqual(mock_urlopen.call_count, 3)
+        with patch.object(
+            gh._opener, "open", side_effect=TimeoutError("timed out")
+        ) as mock_open:
+            with self.assertRaises(TimeoutError):
+                gh.request_json("GET", "/repos/o/r")
+            self.assertEqual(mock_open.call_count, 3)
         self.assertEqual(mock_sleep.call_count, 2)
+
+    def test_redirect_handler_strips_auth_cross_origin_and_blocks_http(
+        self,
+    ) -> None:
+        handler = rpr._SafeGitHubRedirectHandler("https://api.github.com")
+        orig_req = urllib.request.Request(
+            "https://api.github.com/repos/o/r",
+            headers={"Authorization": "Bearer secret-tok"},
+            method="GET",
+        )
+
+        same_origin_req = handler.redirect_request(
+            orig_req, None, 302, "Found", {}, "https://api.github.com/repositories/1"
+        )
+        assert same_origin_req is not None
+        self.assertEqual(
+            same_origin_req.get_header("Authorization"), "Bearer secret-tok"
+        )
+
+        cross_origin_req = handler.redirect_request(
+            orig_req, None, 302, "Found", {}, "https://evil.example/steal"
+        )
+        assert cross_origin_req is not None
+        self.assertIsNone(cross_origin_req.get_header("Authorization"))
+
+        with self.assertRaises(urllib.error.URLError):
+            handler.redirect_request(
+                orig_req, None, 302, "Found", {}, "http://api.github.com/downgrade"
+            )
 
     def test_list_paginated_stops_on_short_page_and_respects_max_pages(
         self,
@@ -618,6 +794,16 @@ class TestGitHubClient(unittest.TestCase):
         self.assertIn(
             "?sort=created&per_page=100&page=1", mock_req.call_args_list[0].args[1]
         )
+
+        full_page = [{"id": i} for i in range(100)]
+        with patch.object(
+            gh,
+            "request_json",
+            side_effect=[full_page, full_page, full_page],
+        ) as mock_req_cap:
+            capped = gh.list_paginated("/repos/o/r/pulls/1/files", max_pages=2)
+        self.assertEqual(len(capped), 200)
+        self.assertEqual(mock_req_cap.call_count, 2)
 
     def test_rejects_non_relative_api_paths(self) -> None:
         gh = rpr.GitHubClient("tok")
@@ -920,7 +1106,11 @@ class TestRunPrReview(unittest.TestCase):
                         "draft": False,
                         "user": {"login": "dev"},
                         "base": {"ref": "main", "sha": "base111"},
-                        "head": {"ref": "fix", "sha": "newsha222", "repo": {}},
+                        "head": {
+                            "ref": "fix",
+                            "sha": "newsha222",
+                            "repo": {"full_name": "a2ui-project/a2ui"},
+                        },
                         "changed_files": 0,
                         "additions": 0,
                         "deletions": 0,
@@ -1070,7 +1260,38 @@ class TestRunPrReview(unittest.TestCase):
         command = prc.ReviewCommand("gemini-4-carbon", False, "")
         client = MagicMock()
         client.interactions.create.return_value = MagicMock(id="int_fresh")
-        self.assertFalse(rpr._can_resume_prior_session(prior_state, command))
+        self.assertFalse(
+            rpr._can_resume_prior_session(
+                prior_state,
+                command,
+                head_repo_full_name="a2ui-project/a2ui",
+                base_repo_full_name="a2ui-project/a2ui",
+            )
+        )
+        self.assertFalse(
+            rpr._can_resume_prior_session(
+                prior_state,
+                prc.ReviewCommand("gemini-4-hydrogen", False, ""),
+                head_repo_full_name="external-fork/a2ui",
+                base_repo_full_name="a2ui-project/a2ui",
+            )
+        )
+        self.assertFalse(
+            rpr._can_resume_prior_session(
+                prior_state,
+                prc.ReviewCommand("gemini-4-hydrogen", False, ""),
+                head_repo_full_name="",
+                base_repo_full_name="a2ui-project/a2ui",
+            )
+        )
+        self.assertTrue(
+            rpr._can_resume_prior_session(
+                prior_state,
+                prc.ReviewCommand("gemini-4-hydrogen", False, ""),
+                head_repo_full_name="A2UI-Project/a2ui",
+                base_repo_full_name="a2ui-project/a2ui",
+            )
+        )
         interaction, resumed = rpr._launch_or_resume_interaction(
             client,
             config=config,
@@ -1179,6 +1400,142 @@ class TestRunPrReview(unittest.TestCase):
         truncated = rpr._format_diff_context(huge_diff, "base123", "head456")
         self.assertIn("exceeds", truncated)
         self.assertIn("git -C /workspace/repo diff base123...head456", truncated)
+
+    def test_load_review_config_validates_required_env_vars(self) -> None:
+        base_env = {
+            "GEMINI_API_KEY": "k",
+            "GITHUB_TOKEN": "t",
+            "GITHUB_REPOSITORY": "a2ui-project/a2ui",
+            "PR_NUMBER": "42",
+        }
+        with patch.dict(os.environ, base_env, clear=True):
+            cfg = rpr._load_review_config()
+            self.assertEqual(cfg.owner, "a2ui-project")
+            self.assertEqual(cfg.repo, "a2ui")
+            self.assertEqual(cfg.pr_number, 42)
+
+        for key, bad_val in (
+            ("GEMINI_API_KEY", ""),
+            ("GITHUB_TOKEN", "  "),
+            ("GITHUB_REPOSITORY", "missing-slash"),
+            ("PR_NUMBER", "0"),
+        ):
+            bad_env = {**base_env, key: bad_val}
+            with patch.dict(os.environ, bad_env, clear=True):
+                with self.assertRaises(ValueError):
+                    rpr._load_review_config()
+
+    def test_sandbox_hardening_allowlist_git_flags_and_inline_limits(self) -> None:
+        self.assertNotIn("storage.googleapis.com", rpr.SANDBOX_ALLOWED_DOMAINS)
+
+        prompt = rpr.build_review_prompt(
+            pr_number=5,
+            base_sha="base111",
+            head_sha="head222",
+            guidance="",
+            prior_state=None,
+            resumed_env=False,
+        )
+        self.assertEqual(
+            prompt.count("-c core.hooksPath=/dev/null -c core.fsmonitor=false"), 2
+        )
+
+        # build_pr_context_files preserves UTF-8 without \uXXXX expansion and caps body.
+        context_files = rpr.build_pr_context_files(
+            pr_data={
+                "number": 5,
+                "body": ("🚀" * 10) + ("b" * (rpr.MAX_PR_BODY_CHARS + 500)),
+                "base": {"ref": "main", "sha": "base111"},
+                "head": {"ref": "feat", "sha": "head222", "repo": {}},
+            },
+            pr_files=[],
+            diff_text="",
+            reviews=[],
+            review_comments=[],
+            check_runs=[],
+            command=prc.ReviewCommand("gemini-4-hydrogen", False, ""),
+            comment_author="dev",
+            prior_state=None,
+            round_number=1,
+        )
+        raw_meta = context_files["workspace/pr_context/metadata.json"]
+        self.assertIn("🚀", raw_meta)
+        self.assertEqual(
+            len(json.loads(raw_meta)["description"]), rpr.MAX_PR_BODY_CHARS
+        )
+
+        # Per-file MAX_INLINE_FILE_BYTES is enforced even when total fits.
+        client = MagicMock()
+        oversized = "a" * (rpr.MAX_INLINE_FILE_BYTES + 1)
+        rpr._create_fresh_interaction(
+            client,
+            repo_full_name="a2ui-project/a2ui",
+            skill_sources=[],
+            context_files={
+                "workspace/pr_context/metadata.json": "{}",
+                "workspace/pr_context/prior_reviews.json": oversized,
+            },
+            prompt="review",
+            model="gemini-4-hydrogen",
+            max_total_tokens=600_000,
+        )
+        targets = [
+            s["target"]
+            for s in client.interactions.create.call_args.kwargs["environment"][
+                "sources"
+            ]
+        ]
+        self.assertIn("/workspace/pr_context/metadata.json", targets)
+        self.assertNotIn("/workspace/pr_context/prior_reviews.json", targets)
+
+    def test_wrapup_poll_budget_clamped_to_remaining_time(self) -> None:
+        valid_json = json.dumps({"recommendation": "approve", "summary": "Done."})
+        client = MagicMock()
+        client.environments.files.download.side_effect = [
+            b"",
+            valid_json.encode("utf-8"),
+        ]
+        incomplete_main = MagicMock(id="int_main", status="incomplete", output_text="")
+        wrapup_done = MagicMock(id="int_wrap", status="completed", output_text="")
+        client.interactions.create.return_value = wrapup_done
+
+        with (
+            patch.object(
+                rpr, "poll_interaction", return_value=wrapup_done
+            ) as mock_poll,
+            patch("run_pr_review.time.monotonic", return_value=3000.0),
+        ):
+            rpr._collect_review_payload(
+                client,
+                incomplete_main,
+                env_id="env_1",
+                model="gemini-4-hydrogen",
+                budget_truncated=True,
+                start_time=0.0,
+            )
+        # 55m budget (3300s) - 3000s elapsed = 300s = 10 attempts (< 20 cap).
+        self.assertEqual(mock_poll.call_args.kwargs["max_attempts"], 10)
+
+        client.environments.files.download.side_effect = [
+            b"",
+            valid_json.encode("utf-8"),
+        ]
+        with (
+            patch.object(
+                rpr, "poll_interaction", return_value=wrapup_done
+            ) as mock_poll,
+            patch("run_pr_review.time.monotonic", return_value=3400.0),
+        ):
+            rpr._collect_review_payload(
+                client,
+                incomplete_main,
+                env_id="env_1",
+                model="gemini-4-hydrogen",
+                budget_truncated=True,
+                start_time=0.0,
+            )
+        # Even after 55m elapsed, wrap-up gets at least 1 attempt so it can cancel cleanly.
+        self.assertEqual(mock_poll.call_args.kwargs["max_attempts"], 1)
 
 
 if __name__ == "__main__":
