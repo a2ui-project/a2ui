@@ -14,6 +14,8 @@
 
 """Tests for .github/scripts/release_version.py."""
 
+from __future__ import annotations
+
 import contextlib
 import io
 import json
