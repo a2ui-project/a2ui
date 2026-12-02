@@ -484,7 +484,7 @@ def test_macro_dedup_and_transport_multiturn_and_qualified_shadowing() -> None:
         """Displays a product tile."""
         return Card(child=Column(children=[Text(text=title), Text(text=sku)]))
 
-    with pytest.raises(ValueError, match="non-empty strings"):
+    with pytest.raises(ValueError, match="valid component identifiers"):
 
         @macro(allowed_parents=("",))
         def _EmptyParent(title: str) -> list[dict[str, Any]]:
