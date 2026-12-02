@@ -83,7 +83,11 @@ enum A2UISchemaGenerator {
       throw GeneratorError.invalidArguments("Unsupported target '\(target)'")
     }
 
-    try generatedSource.write(to: outputURL, atomically: true, encoding: .utf8)
+    // Not atomic: an atomic write asks FileManager for an item-replacement directory, which does an
+    // XPC lookup of coreservicesd. Xcode runs build-tool plugins in a sandbox that denies that lookup,
+    // and on current macOS the call blocks forever instead of failing, so the build hangs. The plugin
+    // owns this output path exclusively, so a direct write loses nothing.
+    try generatedSource.write(to: outputURL, atomically: false, encoding: .utf8)
   }
 
   // MARK: - JSON Helpers
