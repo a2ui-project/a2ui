@@ -38,18 +38,18 @@ describe('@a2ui/sandbox package exports', () => {
         assert.equal(typeof root.ComponentContextFrameHost, 'function');
         assert.equal(typeof root.DataModelSync, 'function');
         assert.equal(typeof root.FrameSizing, 'function');
-        assert.equal(typeof root.buildProxyFramePolicy, 'function');
         assert.equal(typeof root.configureSandbox, 'function');
-        assert.equal(typeof root.createSandboxErrorMessages, 'function');
         assert.equal(typeof root.listenForSandboxError, 'function');
         assert.equal(typeof root.listenForSandboxProxyReady, 'function');
         assert.equal(typeof root.readSandboxError, 'function');
         assert.equal(typeof root.startSandboxProxy, 'function');
         assert.equal(typeof root.validateMessagePayload, 'function');
         assert.equal(root.A2uiSandboxMessageType.SandboxError, 'a2ui_sandbox_error');
+        assert.equal(root.ERROR_NOTIFICATION, 'ui/notifications/sandbox-error');
         assert.equal(root.SandboxErrorCode.InnerFrameNavigated, 'inner_frame_navigated');
-        assert.equal(root.LOGGING_MESSAGE_NOTIFICATION, 'notifications/message');
-        assert.equal(root.SANDBOX_PROXY_LOGGER, 'a2ui-sandbox-proxy');
+        assert.equal(root.SandboxErrorCode.PolicyReloadRequired, 'policy_reload_required');
+        assert.equal('buildProxyFramePolicy' in root, false);
+        assert.equal('createSandboxErrorMessages' in root, false);
         assert.equal('SandboxedFrameElement' in root, false);
         assert.equal('SANDBOX_ERROR_EVENT' in root, false);
       } finally {

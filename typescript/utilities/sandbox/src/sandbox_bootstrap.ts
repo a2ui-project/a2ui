@@ -25,10 +25,9 @@
 
 import {
   A2uiSandboxMessageType,
-  LOGGING_MESSAGE_NOTIFICATION,
+  ERROR_NOTIFICATION,
   PROXY_READY_NOTIFICATION,
   RESOURCE_READY_NOTIFICATION,
-  SANDBOX_PROXY_LOGGER,
   type SandboxCsp,
   type SandboxPermissions,
 } from './sandbox.js';
@@ -158,33 +157,23 @@ export interface SandboxError {
 }
 
 /**
- * Reads the error report of the given protocol: the `a2ui_sandbox_error` envelope, or an MCP
- * logging notification at level `error` from the proxy's logger. Returns null for any other
- * message. The proxy drops these reserved control framings when posted by the inner frame so only
- * the proxy itself can report them.
+ * Reads the error report of the given protocol: the `a2ui_sandbox_error` envelope, or the MCP
+ * JSON-RPC `ui/notifications/sandbox-error` notification. Returns null for any other message. The
+ * proxy drops these reserved control framings when posted by the inner frame so only the proxy
+ * itself can report them.
  */
 export function readSandboxError(data: unknown, protocol: SandboxProtocol): SandboxError | null {
   if (!isRecord(data)) {
     return null;
   }
-  let report: unknown;
-  if (protocol === 'mcp') {
-    const params = data['params'];
-    if (
-      data['method'] !== LOGGING_MESSAGE_NOTIFICATION ||
-      !isRecord(params) ||
-      params['level'] !== 'error' ||
-      params['logger'] !== SANDBOX_PROXY_LOGGER
-    ) {
-      return null;
-    }
-    report = params['data'];
-  } else {
-    if (data['type'] !== A2uiSandboxMessageType.SandboxError) {
-      return null;
-    }
-    report = data;
-  }
+  const report =
+    protocol === 'mcp'
+      ? data['method'] === ERROR_NOTIFICATION
+        ? data['params']
+        : null
+      : data['type'] === A2uiSandboxMessageType.SandboxError
+        ? data
+        : null;
   if (!isRecord(report) || typeof report['code'] !== 'string' || report['code'].trim() === '') {
     return null;
   }

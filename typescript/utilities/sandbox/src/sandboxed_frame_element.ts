@@ -17,6 +17,7 @@
 import {A2uiLitElement, type ComponentApi} from '@a2ui/web_core/v1_0';
 import {css, html, nothing, type PropertyValues, type TemplateResult} from 'lit';
 import {FrameSizing} from './frame_sizing.js';
+import {buildProxyFramePolicy} from './sandbox.js';
 import {
   listenForSandboxError,
   listenForSandboxProxyReady,
@@ -74,6 +75,12 @@ interface FrameSession {
   disconnectBridge: () => void;
   /** The resource the current bridge was connected for; a different one reconnects the bridge. */
   resource: SandboxResource | null;
+  /** The `frame-src` policy currently installed on the proxy page, if any. */
+  proxyFramePolicy: string | null;
+  /** Whether the proxy iframe must reload before accepting another resource. */
+  needsProxyReload: boolean;
+  /** Whether a host-initiated proxy reload is in flight; stale errors from the old page are ignored. */
+  reloadingProxy: boolean;
 }
 
 /**
@@ -254,7 +261,7 @@ export abstract class SandboxedFrameElement<
    */
   protected requestFrameSize(width?: number, height?: number): void {
     const frame = this.session?.frame;
-    if (!frame) {
+    if (!frame || this.sandboxError !== null) {
       return;
     }
     this.sizing ??= new FrameSizing({frame});
@@ -280,6 +287,9 @@ export abstract class SandboxedFrameElement<
         protocol: this.sandboxProtocol,
         onReady: () => {
           this.proxyReady = true;
+          if (this.session) {
+            this.session.reloadingProxy = false;
+          }
           if (this.sandboxError === null) {
             this.sendResource(this.resolveResource());
           }
@@ -295,6 +305,9 @@ export abstract class SandboxedFrameElement<
       }),
       disconnectBridge: this.connectFrame(frame, sandboxOrigin),
       resource: null,
+      proxyFramePolicy: null,
+      needsProxyReload: false,
+      reloadingProxy: false,
     };
     this.sendResource(this.resolveResource());
   }
@@ -312,10 +325,20 @@ export abstract class SandboxedFrameElement<
     this.sizing = null;
   }
 
+  private reloadProxy(session: FrameSession): void {
+    // Lit does not re-set an unchanged `src`; assigning it imperatively reloads the proxy from the
+    // host page, preserving `document.referrer` across cross-origin deployments.
+    this.proxyReady = false;
+    session.proxyFramePolicy = null;
+    session.needsProxyReload = false;
+    session.reloadingProxy = true;
+    session.frame.src = this.sandboxUrl?.href ?? 'about:blank';
+  }
+
   /**
    * Records the resource the bridge is connected for and posts it if the proxy is listening.
-   * Clearing a loaded resource reloads the proxy page, so the previous document is gone and the
-   * proxy announces itself again with an empty inner frame.
+   * Clearing a loaded resource, recovering from a proxy error, or changing `frameDomains` reloads
+   * the proxy page from the host so the next resource runs on a clean proxy document.
    */
   private sendResource(resource: SandboxResource | null): void {
     const session = this.session;
@@ -325,15 +348,24 @@ export abstract class SandboxedFrameElement<
     const hadResource = session.resource !== null;
     session.resource = resource;
     if (!resource) {
-      if (hadResource) {
-        // Lit does not re-set an unchanged `src`; assigning it imperatively reloads the proxy.
-        this.proxyReady = false;
-        session.frame.src = this.sandboxUrl?.href ?? 'about:blank';
+      if (hadResource || session.needsProxyReload || session.proxyFramePolicy !== null) {
+        this.reloadProxy(session);
       }
+      return;
+    }
+    const requiredPolicy = resource.html !== undefined ? buildProxyFramePolicy(resource.csp) : null;
+    if (
+      session.needsProxyReload ||
+      (session.proxyFramePolicy !== null && requiredPolicy !== session.proxyFramePolicy)
+    ) {
+      this.reloadProxy(session);
       return;
     }
     if (!this.proxyReady) {
       return;
+    }
+    if (requiredPolicy !== null && session.proxyFramePolicy === null) {
+      session.proxyFramePolicy = requiredPolicy;
     }
     sendSandboxResourceReady({
       frame: session.frame,
@@ -349,11 +381,18 @@ export abstract class SandboxedFrameElement<
    */
   private handleSandboxError(error: SandboxError): void {
     const session = this.session;
-    if (!session || this.sandboxError !== null) {
+    if (!session || session.reloadingProxy || this.sandboxError !== null) {
       return;
     }
     this.sizing?.dispose();
     this.sizing = null;
+    // Clear any app-requested inline sizing so a prior shrink cannot clip the error alert.
+    session.frame.style.removeProperty('width');
+    session.frame.style.removeProperty('height');
+    this.style.removeProperty('width');
+    this.style.removeProperty('aspect-ratio');
+    this.style.height = this.appliedHeight === undefined ? '' : `${this.appliedHeight}px`;
+    session.needsProxyReload = true;
     session.disconnectBridge();
     session.disconnectBridge = () => {};
     console.error(`[SandboxedFrame] ${error.message}`);

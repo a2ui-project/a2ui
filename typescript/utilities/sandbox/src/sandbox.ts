@@ -41,11 +41,15 @@
  * The injected CSP binds only the document the proxy loads, so the proxy also keeps the inner frame
  * on that document. Before it loads inline HTML, it adds a `frame-src` policy to its own page,
  * which the browser checks on every navigation of the inner frame, including the ones the content
- * starts itself: a navigation to another network, `data:` or `blob:` document is refused before
- * anything is requested. As a second line, the proxy treats any further `load` of the inner frame,
- * or a `frame-src` violation, as the frame leaving its content. It then replaces the frame, stops
- * relaying in both directions and reports {@link SandboxErrorCode.InnerFrameNavigated} to the
- * host, until the host sends a new resource.
+ * starts itself: a navigation to a network origin outside `frameDomains`, or to a `data:` or
+ * `blob:` URL, is refused before anything is requested. As a second line, the proxy treats any
+ * further `load` of the inner frame, or a `frame-src` violation, as the frame leaving its content.
+ * It then replaces the frame, stops relaying in both directions and reports
+ * {@link SandboxErrorCode.InnerFrameNavigated} to the host, until the host sends a new resource.
+ * Because `srcdoc` inherits the proxy's `frame-src`, origins listed in `frameDomains` are allowed
+ * both as nested frames and as navigation targets of the inner frame (caught only after `load`
+ * completes). A page's CSP cannot be widened once added, so switching to a resource with different
+ * `frameDomains` or to an external URL requires reloading the proxy iframe from the host.
  *
  * `sandbox_main.ts` is the bundle entry point; it calls {@link startSandboxProxy} with the real
  * `window` and `document`. Everything else in this file is side-effect free so tests can import it.
@@ -55,21 +59,15 @@
 export const PROXY_READY_NOTIFICATION = 'ui/notifications/sandbox-proxy-ready';
 export const RESOURCE_READY_NOTIFICATION = 'ui/notifications/sandbox-resource-ready';
 
+/** A2UI proxy-to-host notification method for sandbox errors in MCP JSON-RPC framing. */
+export const ERROR_NOTIFICATION = 'ui/notifications/sandbox-error';
+
 /** Wire constants of the A2UI web app frame sandbox handshake. */
 export const A2uiSandboxMessageType = {
   SandboxProxyReady: 'a2ui_sandbox_proxy_ready',
   SandboxResourceReady: 'a2ui_sandbox_resource_ready',
   SandboxError: 'a2ui_sandbox_error',
 } as const;
-
-/**
- * Method of the standard MCP logging notification. The proxy reports its errors to an MCP Apps host
- * with it, because every `AppBridge` surfaces it (`onloggingmessage`).
- */
-export const LOGGING_MESSAGE_NOTIFICATION = 'notifications/message';
-
-/** `logger` of the logging notifications the proxy sends, which tells them apart from the app's. */
-export const SANDBOX_PROXY_LOGGER = 'a2ui-sandbox-proxy';
 
 /** Errors the proxy reports to the host. */
 export const SandboxErrorCode = {
@@ -79,14 +77,21 @@ export const SandboxErrorCode = {
    * resource.
    */
   InnerFrameNavigated: 'inner_frame_navigated',
+  /**
+   * The host sent a resource whose `frame-src` policy differs from the one already installed on
+   * this proxy document (for example different `frameDomains` or switching from inline HTML to an
+   * external URL). The proxy stopped relaying; reload the outer proxy iframe from the host before
+   * sending the new resource.
+   */
+  PolicyReloadRequired: 'policy_reload_required',
 } as const;
 
 export type SandboxErrorCode = (typeof SandboxErrorCode)[keyof typeof SandboxErrorCode];
 
 /**
- * Builds the messages that report an error to the host: the flat A2UI envelope and an MCP logging
- * notification at level `error`, each with the same `code` and `message`. The proxy posts both, as
- * it does for proxy-ready; each host ignores the framing it does not use.
+ * Builds the messages that report an error to the host: the flat A2UI envelope and the MCP
+ * JSON-RPC `ui/notifications/sandbox-error` notification, each with the same `code` and `message`.
+ * The proxy posts both, as it does for proxy-ready; each host ignores the framing it does not use.
  */
 export function createSandboxErrorMessages(
   code: SandboxErrorCode,
@@ -96,8 +101,8 @@ export function createSandboxErrorMessages(
     {type: A2uiSandboxMessageType.SandboxError, code, message},
     {
       jsonrpc: '2.0',
-      method: LOGGING_MESSAGE_NOTIFICATION,
-      params: {level: 'error', logger: SANDBOX_PROXY_LOGGER, data: {code, message}},
+      method: ERROR_NOTIFICATION,
+      params: {code, message},
     },
   ];
 }
@@ -220,10 +225,21 @@ function sanitizeCspDomains(domains: readonly string[] | undefined): string[] {
     .filter(entry => entry.length > 0 && !/[;,"'\s]/.test(entry));
 }
 
-/** The `frame-src` source list for a resource: its `frameDomains`, or `'none'` without any. */
-function frameSourceList(csp: SandboxCsp | undefined): string {
-  const frameDomains = sanitizeCspDomains(csp?.frameDomains);
-  return frameDomains.length > 0 ? frameDomains.join(' ') : "'none'";
+/**
+ * Rejects bare wildcards (`*`, `https://*`) and scheme-only sources (`https:`, `data:`, `blob:`)
+ * in `frameDomains`: allowing them in `frame-src` would disable navigation blocking on the proxy.
+ */
+function isBroadFrameSource(entry: string): boolean {
+  return (
+    /^\*(?:[:/].*)?$/.test(entry) ||
+    /^[a-z][a-z0-9+.-]*:$/i.test(entry) ||
+    /^[a-z][a-z0-9+.-]*:\/\/\*(?:[:/].*)?$/i.test(entry)
+  );
+}
+
+/** The `frame-src` source list for a resource: its narrowed `frameDomains`, or `'none'`. */
+function frameSourceList(csp: SandboxCsp | undefined): string[] {
+  return sanitizeCspDomains(csp?.frameDomains).filter(entry => !isBroadFrameSource(entry));
 }
 
 /**
@@ -234,11 +250,12 @@ function frameSourceList(csp: SandboxCsp | undefined): string {
 export function buildInnerCspContent(csp?: SandboxCsp): string {
   const connectDomains = sanitizeCspDomains(csp?.connectDomains);
   const resourceDomains = sanitizeCspDomains(csp?.resourceDomains);
+  const frameDomains = frameSourceList(csp);
   const baseUriDomains = sanitizeCspDomains(csp?.baseUriDomains);
 
   const resourceSuffix = resourceDomains.length > 0 ? ` ${resourceDomains.join(' ')}` : '';
   const connectSrc = connectDomains.length > 0 ? connectDomains.join(' ') : "'none'";
-  const frameSrc = frameSourceList(csp);
+  const frameSrc = frameDomains.length > 0 ? frameDomains.join(' ') : "'none'";
   const baseUri = baseUriDomains.length > 0 ? `'self' ${baseUriDomains.join(' ')}` : "'self'";
 
   return (
@@ -258,15 +275,15 @@ export function buildInnerCspContent(csp?: SandboxCsp): string {
 }
 
 /**
- * Compiles the policy the proxy adds to its own page before it loads inline HTML. A page's
- * `frame-src` applies to every navigation of its child frames, including the ones a child starts
- * itself, so this policy keeps the inner frame on its `srcdoc` document (`about:srcdoc` is not
- * subject to `frame-src`). The `srcdoc` document inherits the policy, so it lists the same
- * `frameDomains` as the injected policy's `frame-src` and leaves the content's own nested frames
- * as they were.
+ * Compiles the canonical `frame-src` policy the proxy adds to its own page before loading inline
+ * HTML. A page's `frame-src` applies to every navigation of its child frames, including ones a
+ * child starts itself, while `about:srcdoc` is not subject to `frame-src`. The `srcdoc` document
+ * inherits the policy, so it lists the same narrowed `frameDomains` (deduplicated and sorted so
+ * ordering alone never looks like a policy change).
  */
 export function buildProxyFramePolicy(csp?: SandboxCsp): string {
-  return `frame-src ${frameSourceList(csp)};`;
+  const canonical = [...new Set(frameSourceList(csp))].sort();
+  return `frame-src ${canonical.length > 0 ? canonical.join(' ') : "'none'"};`;
 }
 
 /**
@@ -316,7 +333,7 @@ export interface SandboxProxyWindow {
   readonly self: unknown;
   readonly top: {readonly location: {readonly href: string}} | null;
   readonly parent: SandboxProxyMessageTarget | null;
-  readonly location: {readonly href: string; readonly search: string; reload(): void};
+  readonly location: {readonly href: string; readonly search: string};
   addEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
 }
 
@@ -457,17 +474,14 @@ function resolveAllowedInnerUrlOrigin(
 }
 
 function isAllowedInnerOrigin(eventOrigin: string, allowedInnerUrlOrigin: string | null): boolean {
-  if (eventOrigin === 'null') {
-    return true;
+  if (allowedInnerUrlOrigin !== null) {
+    return normalizeOrigin(eventOrigin) === normalizeOrigin(allowedInnerUrlOrigin);
   }
-  return (
-    allowedInnerUrlOrigin !== null &&
-    normalizeOrigin(eventOrigin) === normalizeOrigin(allowedInnerUrlOrigin)
-  );
+  return eventOrigin === 'null';
 }
 
 function logRejectedInnerOrigin(eventOrigin: string, allowedInnerUrlOrigin: string | null): void {
-  const expected = allowedInnerUrlOrigin ? `${allowedInnerUrlOrigin} or null` : 'null';
+  const expected = allowedInnerUrlOrigin ?? 'null';
   console.error(
     '[Sandbox] Rejecting message from inner iframe with unexpected origin:',
     eventOrigin,
@@ -485,17 +499,11 @@ function isReservedProxyMessage(data: unknown): boolean {
   if (!isRecord(data)) {
     return false;
   }
-  if (
+  return (
     data['type'] === A2uiSandboxMessageType.SandboxError ||
     data['type'] === A2uiSandboxMessageType.SandboxProxyReady ||
-    data['method'] === PROXY_READY_NOTIFICATION
-  ) {
-    return true;
-  }
-  return (
-    data['method'] === LOGGING_MESSAGE_NOTIFICATION &&
-    isRecord(data['params']) &&
-    data['params']['logger'] === SANDBOX_PROXY_LOGGER
+    data['method'] === PROXY_READY_NOTIFICATION ||
+    data['method'] === ERROR_NOTIFICATION
   );
 }
 
@@ -585,14 +593,15 @@ export function startSandboxProxy(env: SandboxProxyEnvironment): void {
   // session history the content could go back through.
   let inner = createInnerFrame(doc, DEFAULT_INNER_SANDBOX, buildPermissionsPolicy());
   doc.body.appendChild(inner);
+  // Whether a host-sent resource is currently loaded in `inner`.
+  let hasActiveResource = false;
   // Whether messages flow between the host and the inner frame. Turned off when the inner frame
-  // leaves the document the host sent, and on again when the host sends a new resource.
+  // leaves the document the host sent or on a policy mismatch, and on again on the next resource.
   let relaying = true;
   // The `frame-src` policy this page has added to itself, if any. A page can add policies but
-  // never remove one, so a resource that needs a different policy gets a fresh proxy page.
+  // never remove one, so changing `frameDomains` or switching to an external URL requires the host
+  // to reload the outer proxy iframe.
   let framePolicy: string | null = null;
-  // Set while `win.location.reload()` is in flight so nothing runs or relays on the dying page.
-  let reloading = false;
   // The origin accepted from an external `url` inner frame configured with `allow-same-origin`.
   let allowedInnerUrlOrigin: string | null = null;
 
@@ -603,35 +612,40 @@ export function startSandboxProxy(env: SandboxProxyEnvironment): void {
     doc.body.appendChild(next);
   };
 
-  const stopAfterNavigation = (frame: HTMLIFrameElement) => {
-    if (frame !== inner || !relaying) {
-      return;
-    }
+  const stopWithError = (code: SandboxErrorCode, message: string) => {
     relaying = false;
+    hasActiveResource = false;
     allowedInnerUrlOrigin = null;
-    // Removing the frame discards the document it navigated to and anything still running there.
+    // Removing the frame discards any document loaded in it and anything still running there.
     replaceInnerFrame(createInnerFrame(doc, DEFAULT_INNER_SANDBOX, buildPermissionsPolicy()));
-    const message =
-      'The sandboxed content navigated away from the document the host sent; the sandbox stopped relaying its messages.';
     console.error(`[Sandbox] ${message}`);
-    for (const report of createSandboxErrorMessages(
-      SandboxErrorCode.InnerFrameNavigated,
-      message,
-    )) {
+    for (const report of createSandboxErrorMessages(code, message)) {
       parent.postMessage(report, expectedHostOrigin);
     }
   };
 
+  const stopAfterNavigation = (frame: HTMLIFrameElement) => {
+    if (frame !== inner || !relaying) {
+      return;
+    }
+    stopWithError(
+      SandboxErrorCode.InnerFrameNavigated,
+      'The embedded content tried to navigate away and was stopped.',
+    );
+  };
+
   // The inner frame is this page's only child frame, so a `frame-src` violation here is the inner
-  // frame trying to navigate to a document the policy refuses.
+  // frame trying to navigate to a document the policy refuses. Browsers may target `document`
+  // rather than the `<iframe>`, so `hasActiveResource` prevents firing before load or after stop.
   doc.addEventListener('securitypolicyviolation', event => {
-    if (reloading) {
+    if (!hasActiveResource) {
       return;
     }
     if (event.target instanceof HTMLIFrameElement && event.target !== inner) {
       return;
     }
-    const directive = event.effectiveDirective || event.violatedDirective.split(/\s+/)[0];
+    const directive =
+      event.effectiveDirective || event.violatedDirective.trim().split(/\s+/)[0] || '';
     if (directive === 'frame-src') {
       stopAfterNavigation(inner);
     }
@@ -670,14 +684,12 @@ export function startSandboxProxy(env: SandboxProxyEnvironment): void {
     } else if (url !== undefined) {
       next.src = url;
     }
+    hasActiveResource = true;
     replaceInnerFrame(next);
     relaying = true;
   };
 
   win.addEventListener('message', event => {
-    if (reloading) {
-      return;
-    }
     if (event.source === parent) {
       if (normalizeOrigin(event.origin) !== normalizeOrigin(expectedHostOrigin)) {
         console.error(
@@ -705,14 +717,13 @@ export function startSandboxProxy(env: SandboxProxyEnvironment): void {
         const requiredPolicy =
           resource.html !== undefined ? buildProxyFramePolicy(resource.csp) : null;
         if (framePolicy !== null && requiredPolicy !== framePolicy) {
-          // The new resource would run under both policies. A fresh page starts without one, and
-          // the host sends the resource again when the page announces itself. Tear down the
-          // previous frame immediately so it stops running while the reload is in flight.
-          reloading = true;
-          relaying = false;
-          allowedInnerUrlOrigin = null;
-          replaceInnerFrame(createInnerFrame(doc, DEFAULT_INNER_SANDBOX, buildPermissionsPolicy()));
-          win.location.reload();
+          // A CSP meta tag cannot be removed once installed. Fail closed instead of calling
+          // `location.reload()` inside the iframe, which can overwrite `document.referrer` in
+          // cross-origin deployments; the host must reload the outer proxy iframe instead.
+          stopWithError(
+            SandboxErrorCode.PolicyReloadRequired,
+            'Reload the sandbox iframe before loading content with different frameDomains or switching to an external URL.',
+          );
           return;
         }
         if (requiredPolicy !== null && framePolicy === null) {
@@ -731,10 +742,10 @@ export function startSandboxProxy(env: SandboxProxyEnvironment): void {
       if (!relaying) {
         return;
       }
-      // Without 'allow-same-origin' the inner frame's origin serializes to the string "null", so
-      // that value must be accepted; when an external `url` frame opts into 'allow-same-origin',
-      // its configured origin is accepted as well. The identity check on `event.source` above is
-      // what authenticates the inner frame.
+      // Without 'allow-same-origin' the inner frame's origin serializes to the string "null".
+      // When an external `url` frame opts into 'allow-same-origin', only its configured origin is
+      // accepted (rejecting "null" from a `data:` navigation). The identity check on
+      // `event.source` above authenticates the inner frame.
       if (!isAllowedInnerOrigin(event.origin, allowedInnerUrlOrigin)) {
         logRejectedInnerOrigin(event.origin, allowedInnerUrlOrigin);
         return;

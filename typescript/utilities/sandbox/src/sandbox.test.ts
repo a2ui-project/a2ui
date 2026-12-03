@@ -23,15 +23,14 @@ import {
   createAllowedReferrerPattern,
   createSandboxErrorMessages,
   DEFAULT_INNER_SANDBOX,
+  ERROR_NOTIFICATION,
   HOST_ORIGINS_META_NAME,
   injectCspMeta,
-  LOGGING_MESSAGE_NOTIFICATION,
   normalizeOrigin,
   PROXY_READY_NOTIFICATION,
   readAllowedHostOrigins,
   resolveInnerSandbox,
   RESOURCE_READY_NOTIFICATION,
-  SANDBOX_PROXY_LOGGER,
   SandboxErrorCode,
   SENSITIVE_PERMISSIONS,
   startSandboxProxy,
@@ -258,31 +257,52 @@ describe('sandbox proxy helpers', () => {
       );
     });
 
-    it('drops malformed frameDomains entries', () => {
+    it('drops malformed, wildcard, and scheme-only frameDomains entries', () => {
+      const csp = {
+        frameDomains: [
+          'https://ok.example',
+          'https://*.sub.example',
+          'https://x.example; script-src *',
+          'https://y.example,default-src',
+          '*',
+          '*:443',
+          'https:',
+          'http:',
+          'data:',
+          'blob:',
+          'https://*',
+          'https://*/path',
+        ],
+      };
+      expect(buildProxyFramePolicy(csp)).toBe(
+        'frame-src https://*.sub.example https://ok.example;',
+      );
+      expect(buildInnerCspContent(csp)).toContain(
+        'frame-src https://ok.example https://*.sub.example;',
+      );
+    });
+
+    it('canonicalizes order and duplicates so reordering frameDomains keeps the same policy', () => {
       expect(
         buildProxyFramePolicy({
           frameDomains: [
-            'https://ok.example',
-            'https://x.example; script-src *',
-            'https://y.example,default-src',
+            'https://maps.example.com',
+            'https://embed.example.com',
+            'https://maps.example.com',
           ],
         }),
-      ).toBe('frame-src https://ok.example;');
+      ).toBe('frame-src https://embed.example.com https://maps.example.com;');
     });
   });
 
   describe('createSandboxErrorMessages', () => {
-    it('builds the A2UI envelope and an MCP logging notification with the same report', () => {
+    it('builds the A2UI envelope and the MCP sandbox-error notification with the same report', () => {
       expect(createSandboxErrorMessages(SandboxErrorCode.InnerFrameNavigated, 'gone')).toEqual([
         {type: A2uiSandboxMessageType.SandboxError, code: 'inner_frame_navigated', message: 'gone'},
         {
           jsonrpc: '2.0',
-          method: LOGGING_MESSAGE_NOTIFICATION,
-          params: {
-            level: 'error',
-            logger: SANDBOX_PROXY_LOGGER,
-            data: {code: 'inner_frame_navigated', message: 'gone'},
-          },
+          method: ERROR_NOTIFICATION,
+          params: {code: 'inner_frame_navigated', message: 'gone'},
         },
       ]);
     });
@@ -300,7 +320,6 @@ describe('startSandboxProxy', () => {
   let listeners: Array<(event: MessageEvent) => void>;
   let violationListeners: Array<(event: SecurityPolicyViolationEvent) => void>;
   let headNodes: Node[];
-  let reload: jasmine.Spy;
   let metaContent: string | null;
   let sameOriginInner: boolean;
 
@@ -314,7 +333,6 @@ describe('startSandboxProxy', () => {
     listeners = [];
     violationListeners = [];
     headNodes = [];
-    reload = jasmine.createSpy('reload');
     metaContent = null;
     sameOriginInner = false;
   });
@@ -339,7 +357,7 @@ describe('startSandboxProxy', () => {
   }
 
   function fakeLocation(href: string): SandboxProxyWindow['location'] {
-    return {href, search: new URL(href).search, reload};
+    return {href, search: new URL(href).search};
   }
 
   function fakeWindow(overrides: Partial<SandboxProxyWindow> = {}): SandboxProxyWindow {
@@ -794,34 +812,62 @@ describe('startSandboxProxy', () => {
       sendResource({html: '<p>first</p>'});
       sendResource({html: '<p>second</p>'});
       expect(pagePolicies()).toEqual(["frame-src 'none';"]);
-      expect(reload).not.toHaveBeenCalled();
       expect(innerFrame().srcdoc).toBe(injectCspMeta('<p>second</p>'));
     });
 
-    it('reloads itself and tears down the frame when a later inline resource needs another page policy', () => {
+    it('fails closed with policy_reload_required when a later inline resource needs another page policy', () => {
+      spyOn(console, 'error');
       sendResource({html: '<p>first</p>'});
       const first = innerFrame();
+      parentPost.calls.reset();
       sendResource({html: '<p>second</p>', csp: {frameDomains: ['https://embed.example.com']}});
-      expect(reload).toHaveBeenCalledTimes(1);
       expect(first.isConnected).toBeFalse();
       expect(innerFrame()).not.toBe(first);
       expect(innerFrame().hasAttribute('srcdoc')).toBeFalse();
       expect(pagePolicies()).toEqual(["frame-src 'none';"]);
-
-      // Further messages are ignored while the reload is in flight.
-      sendResource({html: '<p>ignored-during-reload</p>'});
-      expect(innerFrame().hasAttribute('srcdoc')).toBeFalse();
-      expect(reload).toHaveBeenCalledTimes(1);
+      expect(parentPost.calls.allArgs()).toEqual([
+        [
+          jasmine.objectContaining({
+            type: A2uiSandboxMessageType.SandboxError,
+            code: SandboxErrorCode.PolicyReloadRequired,
+          }),
+          HOST_ORIGIN,
+        ],
+        [
+          jasmine.objectContaining({
+            method: ERROR_NOTIFICATION,
+            params: jasmine.objectContaining({code: SandboxErrorCode.PolicyReloadRequired}),
+          }),
+          HOST_ORIGIN,
+        ],
+      ]);
     });
 
-    it('reloads itself and tears down the frame when switching from inline HTML to an external URL', () => {
+    it('fails closed with policy_reload_required when switching from inline HTML to an external URL', () => {
+      spyOn(console, 'error');
       sendResource({html: '<p>first</p>'});
       const first = innerFrame();
+      parentPost.calls.reset();
       sendResource({url: 'https://app.example/ui'});
-      expect(reload).toHaveBeenCalledTimes(1);
       expect(first.isConnected).toBeFalse();
       expect(innerFrame().hasAttribute('src')).toBeFalse();
       expect(pagePolicies()).toEqual(["frame-src 'none';"]);
+      expect(parentPost.calls.allArgs()).toEqual([
+        [
+          jasmine.objectContaining({
+            type: A2uiSandboxMessageType.SandboxError,
+            code: SandboxErrorCode.PolicyReloadRequired,
+          }),
+          HOST_ORIGIN,
+        ],
+        [
+          jasmine.objectContaining({
+            method: ERROR_NOTIFICATION,
+            params: jasmine.objectContaining({code: SandboxErrorCode.PolicyReloadRequired}),
+          }),
+          HOST_ORIGIN,
+        ],
+      ]);
     });
 
     it('loads inline HTML after an external URL in a frame without src', () => {
@@ -832,7 +878,6 @@ describe('startSandboxProxy', () => {
       const inner = innerFrame();
       expect(inner.hasAttribute('src')).toBeFalse();
       expect(inner.srcdoc).toBe(injectCspMeta('<p>inline</p>'));
-      expect(reload).not.toHaveBeenCalled();
     });
 
     it('ignores a resource-ready message without html or url', () => {
@@ -971,10 +1016,9 @@ describe('startSandboxProxy', () => {
         source: innerFrame().contentWindow,
       });
       expect(parentPost).toHaveBeenCalledOnceWith({type: 'loopback'}, HOST_ORIGIN);
-      expect(reload).not.toHaveBeenCalled();
     });
 
-    it('rejects other origins, downgraded schemes, and non-matching ports on allow-same-origin url frames', () => {
+    it('rejects other origins, null origin, downgraded schemes, and non-matching ports on allow-same-origin url frames', () => {
       const errorSpy = spyOn(console, 'error');
       dispatch({
         data: {
@@ -990,6 +1034,7 @@ describe('startSandboxProxy', () => {
 
       for (const badOrigin of [
         'https://evil.example',
+        'null',
         HOST_ORIGIN,
         'http://app.example',
         'https://app.example:8443',
@@ -998,7 +1043,7 @@ describe('startSandboxProxy', () => {
       }
 
       expect(parentPost).not.toHaveBeenCalled();
-      expect(errorSpy).toHaveBeenCalledTimes(4);
+      expect(errorSpy).toHaveBeenCalledTimes(5);
       expect(errorSpy.calls.first().args.join(' ')).toContain('https://app.example');
     });
 
@@ -1033,7 +1078,6 @@ describe('startSandboxProxy', () => {
         expect(parentPost).withContext(JSON.stringify(resource)).not.toHaveBeenCalled();
       }
 
-      expect(reload).not.toHaveBeenCalled();
       dispatch({data: {type: 'opaque'}, origin: 'null', source: innerFrame().contentWindow});
       expect(parentPost).toHaveBeenCalledOnceWith({type: 'opaque'}, HOST_ORIGIN);
     });
@@ -1132,7 +1176,6 @@ describe('startSandboxProxy', () => {
         source: innerFrame().contentWindow,
       });
       expect(parentPost).not.toHaveBeenCalled();
-      expect(reload).not.toHaveBeenCalled();
     });
 
     it('drops forged proxy control messages posted by the inner frame', () => {
@@ -1154,10 +1197,10 @@ describe('startSandboxProxy', () => {
       expect(parentPost).not.toHaveBeenCalled();
       expect(errorSpy).toHaveBeenCalledTimes(forgedMessages.length);
 
-      // Legitimate app logging notifications from another logger still pass through.
+      // Legitimate app logging notifications still pass through untouched.
       const appLog = {
         jsonrpc: '2.0',
-        method: LOGGING_MESSAGE_NOTIFICATION,
+        method: 'notifications/message',
         params: {level: 'error', logger: 'my-app', data: 'ok'},
       };
       dispatch({data: appLog, origin: 'null', source: innerWindow});
@@ -1175,7 +1218,7 @@ describe('startSandboxProxy', () => {
   describe('inner frame navigation', () => {
     const [A2UI_REPORT, MCP_REPORT] = createSandboxErrorMessages(
       SandboxErrorCode.InnerFrameNavigated,
-      'The sandboxed content navigated away from the document the host sent; the sandbox stopped relaying its messages.',
+      'The embedded content tried to navigate away and was stopped.',
     );
 
     let consoleError: jasmine.Spy;
@@ -1258,6 +1301,12 @@ describe('startSandboxProxy', () => {
       // The navigated document never gets `sandbox-init`.
       expect(innerPost).not.toHaveBeenCalled();
       expectStopped(inner, innerWindow);
+    });
+
+    it('ignores frame-src violations before any resource has been loaded', () => {
+      parentPost.calls.reset();
+      violationListeners[0](violation('frame-src'));
+      expect(parentPost).not.toHaveBeenCalled();
     });
 
     it('treats a frame-src violation of its page as a navigation', async () => {
@@ -1442,9 +1491,9 @@ describe('the real proxy page when the content navigates itself', () => {
     expect(receivedWith('type', A2uiSandboxMessageType.SandboxError)).toEqual([
       jasmine.objectContaining({code: SandboxErrorCode.InnerFrameNavigated}),
     ]);
-    expect(receivedWith('method', LOGGING_MESSAGE_NOTIFICATION)).toEqual([
+    expect(receivedWith('method', ERROR_NOTIFICATION)).toEqual([
       jasmine.objectContaining({
-        params: jasmine.objectContaining({level: 'error', logger: SANDBOX_PROXY_LOGGER}),
+        params: jasmine.objectContaining({code: SandboxErrorCode.InnerFrameNavigated}),
       }),
     ]);
 
@@ -1478,14 +1527,21 @@ describe('the real proxy page when the content navigates itself', () => {
       .toBeTrue();
   });
 
-  it('gives a navigated document nothing, even one that inherits the CSP', async () => {
+  it('refuses a data: navigation and stops relaying', async () => {
     await triggerNavigationAndExpectStop({
       navigate: `data:text/html,${encodeURIComponent(EVIL_DOCUMENT)}`,
     });
+    expect(violations.some(v => v.startsWith('frame-src')))
+      .withContext(violations.join(', '))
+      .toBeTrue();
   });
 
   it('refuses a blob: navigation and stops relaying', async () => {
     await triggerNavigationAndExpectStop({navigateBlob: EVIL_DOCUMENT});
+  });
+
+  it('stops relaying when the content navigates to about:blank', async () => {
+    await triggerNavigationAndExpectStop({navigate: 'about:blank'});
   });
 
   it('stops relaying when the content reloads its own frame', async () => {
@@ -1499,6 +1555,23 @@ describe('the real proxy page when the content navigates itself', () => {
     await new Promise(resolve => setTimeout(resolve, 200));
     postToProxy({ping: 1});
     await waitFor(() => receivedWith('app', 'pong').length > 0, 'the app answered');
+    expect(receivedWith('type', A2uiSandboxMessageType.SandboxError)).toEqual([]);
+  });
+
+  it('keeps running when a nested iframe inside srcdoc violates frame-src', async () => {
+    // A blocked nested iframe fires securitypolicyviolation on the inner document, not the proxy.
+    const nestedApp = `<iframe src="${window.location.origin}/a2ui-sandbox/escape-target.html"></iframe>
+      <script>
+        addEventListener('message', event => {
+          if (event.data && event.data.ping) parent.postMessage({nested: 'pong'}, '*');
+        });
+        parent.postMessage({nested: 'hello'}, '*');
+      </script>`;
+    postToProxy({type: A2uiSandboxMessageType.SandboxResourceReady, html: nestedApp});
+    await waitFor(() => receivedWith('nested', 'hello').length > 0, 'nested app loaded');
+    await new Promise(resolve => setTimeout(resolve, 200));
+    postToProxy({ping: 1});
+    await waitFor(() => receivedWith('nested', 'pong').length > 0, 'nested app still relays');
     expect(receivedWith('type', A2uiSandboxMessageType.SandboxError)).toEqual([]);
   });
 });

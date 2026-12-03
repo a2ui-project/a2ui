@@ -23,11 +23,11 @@
 import {ErrorCode} from '@modelcontextprotocol/sdk/types.js';
 
 import {
+  ERROR_NOTIFICATION,
   PROXY_READY_NOTIFICATION,
   RESOURCE_READY_NOTIFICATION,
   SandboxErrorCode,
   configureSandbox,
-  createSandboxErrorMessages,
   resetSandboxConfig,
   resolveSandboxUrl,
 } from '@a2ui/sandbox';
@@ -494,8 +494,8 @@ describe('McpApp', () => {
     });
   });
 
-  it('disconnects the bridge, shows an alert and dispatches a2ui-sandbox-error on proxy error notifications', async () => {
-    spyOn(console, 'error');
+  it('disconnects the bridge, shows an alert, dispatches a2ui-sandbox-error, and recovers on new htmlContent', async () => {
+    const errorSpy = spyOn(console, 'error');
     const {element, frame, inbox: messages} = await renderExample();
     await initializeApp(frame, messages);
 
@@ -504,11 +504,14 @@ describe('McpApp', () => {
       errors.push((event as CustomEvent).detail);
     });
 
-    const [, mcpError] = createSandboxErrorMessages(
-      SandboxErrorCode.InnerFrameNavigated,
-      'Inner frame navigated away.',
-    );
-    postFromFrame(frame, mcpError);
+    postFromFrame(frame, {
+      jsonrpc: '2.0',
+      method: ERROR_NOTIFICATION,
+      params: {
+        code: SandboxErrorCode.InnerFrameNavigated,
+        message: 'Inner frame navigated away.',
+      },
+    });
     await element.updateComplete;
 
     expect(errors).toEqual([
@@ -518,6 +521,7 @@ describe('McpApp', () => {
       'Inner frame navigated away.',
     );
     expect(frame.hidden).toBeTrue();
+    expect(errorSpy).toHaveBeenCalledTimes(1);
 
     // Bridge is disconnected: subsequent tool calls are ignored.
     postFromFrame(frame, {
@@ -528,5 +532,22 @@ describe('McpApp', () => {
     });
     await settle();
     expect(harness.actions.length).toBe(0);
+
+    // Providing new htmlContent clears the alert, reloads onto a fresh proxy document, and sends
+    // the recovered resource once the reloaded proxy announces ready.
+    const failedProxyDoc = frame.contentDocument;
+    harness.updateComponent({...exampleComponent(), htmlContent: '<p>recovered</p>'});
+    await element.updateComplete;
+    expect(element.querySelector('[role="alert"]')).toBeNull();
+    expect(frame.hidden).toBeFalse();
+    await waitFor(() => frame.contentDocument !== failedProxyDoc, 'proxy iframe reloaded');
+    const recoveredInbox = await openFrameInbox(frame, resolveSandboxUrl('html').href);
+    try {
+      notify(frame, PROXY_READY_NOTIFICATION, {});
+      const ready = await recoveredInbox.next(RESOURCE_READY_NOTIFICATION);
+      expect(ready.params!['htmlContent']).toBe('<p>recovered</p>');
+    } finally {
+      recoveredInbox.dispose();
+    }
   });
 });

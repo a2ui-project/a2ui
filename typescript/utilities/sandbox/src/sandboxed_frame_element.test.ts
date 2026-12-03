@@ -290,14 +290,14 @@ describe('SandboxedFrameElement', () => {
     );
   });
 
-  it('reloads the proxy page and resends the resource when csp.frameDomains changes', async () => {
+  it('reloads the proxy page from the host when csp.frameDomains changes and avoids reloading on order-only changes', async () => {
     const {element, frame} = await renderFrame({content: '<p>first</p>'});
     await waitFor(() => innerSrcdoc(frame).includes('<p>first</p>'), 'first content loaded');
     const firstProxyDoc = frame.contentDocument;
 
     componentProps({
       content: '<p>second</p>',
-      csp: {frameDomains: ['https://embed.example.com']},
+      csp: {frameDomains: ['https://embed.example.com', 'https://maps.example.com']},
     });
     await element.updateComplete;
 
@@ -305,14 +305,25 @@ describe('SandboxedFrameElement', () => {
       () =>
         frame.contentDocument !== firstProxyDoc &&
         innerSrcdoc(frame).includes('<p>second</p>') &&
-        innerSrcdoc(frame).includes('frame-src https://embed.example.com;'),
+        innerSrcdoc(frame).includes(
+          'frame-src https://embed.example.com https://maps.example.com;',
+        ),
       'proxy reloaded with updated frameDomains policy',
     );
+    const secondProxyDoc = frame.contentDocument;
     const proxyCsps = Array.from(
-      frame.contentDocument?.querySelectorAll('head meta[http-equiv="Content-Security-Policy"]') ??
-        [],
+      secondProxyDoc?.querySelectorAll('head meta[http-equiv="Content-Security-Policy"]') ?? [],
     ).map(meta => meta.getAttribute('content'));
-    expect(proxyCsps).toContain('frame-src https://embed.example.com;');
+    expect(proxyCsps).toContain('frame-src https://embed.example.com https://maps.example.com;');
+
+    // Reordering the same frameDomains keeps the existing proxy document without reloading.
+    componentProps({
+      content: '<p>third</p>',
+      csp: {frameDomains: ['https://maps.example.com', 'https://embed.example.com']},
+    });
+    await element.updateComplete;
+    await waitFor(() => innerSrcdoc(frame).includes('<p>third</p>'), 'reordered domains loaded');
+    expect(frame.contentDocument).toBe(secondProxyDoc);
   });
 
   it('reloads the proxy with an empty inner frame when the content is cleared', async () => {
@@ -442,7 +453,7 @@ describe('SandboxedFrameElement', () => {
     expect(element.connections.length).toBe(1);
     expect(element.connections[0].disconnected).toBeTrue();
     await element.updateComplete;
-    expect(element.querySelector('[role="alert"]')?.textContent).toContain('navigated away');
+    expect(element.querySelector('[role="alert"]')?.textContent).toContain('navigate away');
     expect(frame.hidden).toBeTrue();
 
     // Unrelated prop updates keep the error state intact.
@@ -465,16 +476,26 @@ describe('SandboxedFrameElement', () => {
     );
     expect(errors.length).toBe(1);
 
-    // A new resource clears the error in a single update and measures a visible frame.
-    componentProps({content: '<p id="app">again</p>'});
+    // A new resource (even with different frameDomains) clears the error in one update,
+    // measures a visible frame, and reloads onto a fresh proxy document.
+    const failedProxyDoc = frame.contentDocument;
+    componentProps({
+      content: '<p id="app">again</p>',
+      csp: {frameDomains: ['https://embed.example.com']},
+    });
     await element.updateComplete;
     expect(element.querySelector('[role="alert"]')).toBeNull();
     expect(frame.hidden).toBeFalse();
     expect(element.connections.length).toBe(2);
     expect(element.connections[1].disconnected).toBeFalse();
     expect(element.connections[1].frameVisibleAtConnect).toBeTrue();
-    expect(element.connections[1].measuredHeightAtConnect).toBeGreaterThan(0);
-    await waitFor(() => innerSrcdoc(frame).includes('<p id="app">again</p>'), 'new content loaded');
+    expect(element.connections[1].measuredHeightAtConnect).toBe(498);
+    await waitFor(
+      () =>
+        frame.contentDocument !== failedProxyDoc &&
+        innerSrcdoc(frame).includes('<p id="app">again</p>'),
+      'new content loaded on fresh proxy document',
+    );
   });
 
   it('clears a previous sandbox error when detached and re-attached', async () => {
@@ -501,19 +522,24 @@ describe('SandboxedFrameElement', () => {
     expect(frame.hidden).toBeFalse();
     expect(element.connections.length).toBe(2);
     expect(element.connections[1].frameVisibleAtConnect).toBeTrue();
-    expect(element.connections[1].measuredHeightAtConnect).toBeGreaterThan(0);
+    expect(element.connections[1].measuredHeightAtConnect).toBe(498);
     await waitFor(
       () => innerSrcdoc(frame).includes('<p id="ok">ok</p>'),
       'reattached content loaded',
     );
   });
 
-  it('clears the error alert when content is cleared and cancels pending resizes on error', async () => {
+  it('clears app-applied sizing, ignores resizes during error state, and clears the alert when content is cleared', async () => {
     spyOn(console, 'error');
     const {element, frame} = await renderFrame({content: '<p>ok</p>', height: 240});
     await waitFor(() => innerSrcdoc(frame).includes('<p>ok</p>'), 'content loaded');
 
-    // Queue a throttled resize and immediately trigger a sandbox error before the timer fires.
+    // First apply an app-requested shrink, then queue another resize right before the error.
+    element.requestSize(220, 110);
+    await waitFor(() => frame.style.height === '110px', 'app resize applied');
+    expect(element.style.width).toBe('220px');
+    expect(element.style.height).toBe('110px');
+
     element.requestSize(undefined, 420);
     window.dispatchEvent(
       new MessageEvent('message', {
@@ -525,9 +551,17 @@ describe('SandboxedFrameElement', () => {
     await element.updateComplete;
     expect(element.querySelector('[role="alert"]')?.textContent).toBe('stopped');
     expect(frame.hidden).toBeTrue();
+    // Prior app resize is cleared and host-configured height is restored so the alert is not clipped.
+    expect(element.style.width).toBe('');
+    expect(element.style.height).toBe('240px');
+    expect(frame.style.width).toBe('');
+    expect(frame.style.height).toBe('');
 
+    // Resize requests arriving while in error state are ignored.
+    element.requestSize(300, 150);
     await settle();
     expect(frame.style.height).toBe('');
+    expect(element.style.width).toBe('');
     expect(element.style.height).toBe('240px');
 
     // Clearing content removes the error alert.
@@ -535,5 +569,40 @@ describe('SandboxedFrameElement', () => {
     await element.updateComplete;
     expect(element.querySelector('[role="alert"]')).toBeNull();
     expect(frame.hidden).toBeFalse();
+  });
+
+  it('ignores stale sandbox errors arriving while a host-initiated proxy reload is in flight', async () => {
+    const errors: unknown[] = [];
+    container.addEventListener(SANDBOX_ERROR_EVENT, event => {
+      errors.push((event as CustomEvent).detail);
+    });
+    const {element, frame} = await renderFrame({content: '<p>first</p>'});
+    await waitFor(() => innerSrcdoc(frame).includes('<p>first</p>'), 'first content loaded');
+    const firstProxyDoc = frame.contentDocument;
+
+    // Trigger a host-side proxy reload by changing frameDomains.
+    componentProps({
+      content: '<p>second</p>',
+      csp: {frameDomains: ['https://embed.example.com']},
+    });
+    await element.updateComplete;
+
+    // Simulate a queued error from the outgoing proxy arriving before the new proxy announces ready.
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: {type: 'a2ui_sandbox_error', code: 'inner_frame_navigated', message: 'stale'},
+        origin: window.location.origin,
+        source: frame.contentWindow,
+      }),
+    );
+    await element.updateComplete;
+
+    expect(errors).toEqual([]);
+    expect(element.querySelector('[role="alert"]')).toBeNull();
+    expect(frame.hidden).toBeFalse();
+    await waitFor(
+      () => frame.contentDocument !== firstProxyDoc && innerSrcdoc(frame).includes('<p>second</p>'),
+      'incoming resource loaded despite stale error during reload',
+    );
   });
 });

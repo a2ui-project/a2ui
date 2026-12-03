@@ -195,7 +195,7 @@ describe('sandbox bootstrap', () => {
       expect(readSandboxError(mcpReport, 'a2ui')).toBeNull();
     });
 
-    it('ignores logging notifications from other loggers, non-error levels, or malformed shapes', () => {
+    it('ignores non-error methods and malformed MCP sandbox-error notifications', () => {
       for (const bad of [
         {
           jsonrpc: '2.0',
@@ -204,28 +204,23 @@ describe('sandbox bootstrap', () => {
         },
         {
           jsonrpc: '2.0',
-          method: 'notifications/message',
-          params: {level: 'warning', logger: 'a2ui-sandbox-proxy', data: {code: 'x', message: 'y'}},
+          method: 'ui/notifications/sandbox-proxy-ready',
+          params: {code: 'x', message: 'y'},
         },
         {
           jsonrpc: '2.0',
-          method: 'notifications/message',
-          params: {level: 'info', logger: 'a2ui-sandbox-proxy', data: {code: 'x', message: 'y'}},
-        },
-        {
-          jsonrpc: '2.0',
-          method: 'notifications/message',
+          method: 'ui/notifications/sandbox-error',
           params: 'not-a-record',
         },
         {
           jsonrpc: '2.0',
-          method: 'notifications/message',
-          params: {level: 'error', logger: 'a2ui-sandbox-proxy', data: 'not-a-record'},
+          method: 'ui/notifications/sandbox-error',
+          params: {message: 'no code'},
         },
         {
           jsonrpc: '2.0',
-          method: 'notifications/message',
-          params: {level: 'error', logger: 'a2ui-sandbox-proxy', data: {message: 'no code'}},
+          method: 'ui/notifications/sandbox-error',
+          params: {code: '   ', message: 'blank code'},
         },
       ]) {
         expect(readSandboxError(bad, 'mcp')).withContext(JSON.stringify(bad)).toBeNull();
@@ -234,6 +229,15 @@ describe('sandbox bootstrap', () => {
 
     it('falls back to the code without a message and rejects reports with missing or blank code', () => {
       expect(readSandboxError({type: 'a2ui_sandbox_error', code: 'oops'}, 'a2ui')).toEqual({
+        code: 'oops',
+        message: 'oops',
+      });
+      expect(
+        readSandboxError(
+          {jsonrpc: '2.0', method: 'ui/notifications/sandbox-error', params: {code: 'oops'}},
+          'mcp',
+        ),
+      ).toEqual({
         code: 'oops',
         message: 'oops',
       });
@@ -280,6 +284,22 @@ describe('sandbox bootstrap', () => {
       stop();
       target.dispatchEvent(frameMessage(mcpReport));
       expect(onError).toHaveBeenCalledTimes(1);
+
+      const onA2uiError = jasmine.createSpy('onA2uiError');
+      const stopA2ui = listenForSandboxError({
+        frame,
+        sandboxOrigin: SANDBOX_ORIGIN,
+        protocol: 'a2ui',
+        onError: onA2uiError,
+        target,
+      });
+      target.dispatchEvent(frameMessage(mcpReport));
+      target.dispatchEvent(frameMessage(a2uiReport));
+      stopA2ui();
+      expect(onA2uiError).toHaveBeenCalledOnceWith({
+        code: 'inner_frame_navigated',
+        message: 'gone',
+      });
     });
   });
 
