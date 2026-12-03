@@ -86,6 +86,11 @@ export interface BlockedPayloadUrl {
   readonly redactedUrl: string;
   /** The data model path the property is bound to, when the URL comes from the data model. */
   readonly dataPath?: string;
+  /**
+   * The function the URL is passed to, such as `'openUrl'` for a literal `openUrl` URL in an
+   * action.
+   */
+  readonly functionName?: string;
 }
 
 /** The result of `checkPayloadUrls`. */
@@ -117,6 +122,8 @@ interface DataWrite {
 
 /** A URL property of a live component that is bound to the data model. */
 interface BoundUrl {
+  /** Creation order, which is the order rechecks report in. */
+  readonly seq: number;
   readonly segments: readonly string[];
   readonly dataPath: string;
   readonly path: readonly (string | number)[];
@@ -140,6 +147,63 @@ interface SurfaceState {
   readonly writes: DataWrite[];
   /** The bound URL properties of each live component, by component ID. */
   readonly bindings: Map<string, BoundUrl[]>;
+  /** The same bindings, indexed by data model path. */
+  readonly bindingIndex: BindingNode;
+}
+
+/** A node of a trie of bindings keyed by data model path segments. */
+interface BindingNode {
+  readonly children: Map<string, BindingNode>;
+  readonly bound: Set<BoundUrl>;
+}
+
+function newBindingNode(): BindingNode {
+  return {children: new Map(), bound: new Set()};
+}
+
+function addBinding(root: BindingNode, bound: BoundUrl): void {
+  let node = root;
+  for (const segment of bound.segments) {
+    let child = node.children.get(segment);
+    if (child === undefined) {
+      child = newBindingNode();
+      node.children.set(segment, child);
+    }
+    node = child;
+  }
+  node.bound.add(bound);
+}
+
+function removeBinding(root: BindingNode, bound: BoundUrl): void {
+  let node: BindingNode | undefined = root;
+  for (const segment of bound.segments) {
+    node = node.children.get(segment);
+    if (node === undefined) return;
+  }
+  node.bound.delete(bound);
+}
+
+/**
+ * The bindings a write to `segments` can change: those at the path or above it, and those
+ * below it. Returned in creation order.
+ */
+function bindingsAffectedBy(root: BindingNode, segments: readonly string[]): BoundUrl[] {
+  const found: BoundUrl[] = [];
+  let node: BindingNode | undefined = root;
+  for (const segment of segments) {
+    found.push(...node.bound);
+    node = node.children.get(segment);
+    if (node === undefined) break;
+  }
+  if (node !== undefined) {
+    const stack = [node];
+    while (stack.length > 0) {
+      const next = stack.pop()!;
+      found.push(...next.bound);
+      stack.push(...next.children.values());
+    }
+  }
+  return found.sort((a, b) => a.seq - b.seq);
 }
 
 /** A value to replace in a message copy. */
@@ -162,9 +226,10 @@ type ObjectBehavior = Extract<BehaviorNode, {type: 'OBJECT'}>;
  * Which properties hold URLs comes from the catalogs: a property marked with
  * `x-a2ui-url-context` (written by `mediaUrl()` and its kin), the built-in list for the
  * basic catalogs' `Image`, `Video`, and `AudioPlayer`, and the policy's `urlProperties` map,
- * which wins over the catalog. The basic catalogs' `theme.iconUrl` is checked as `media`.
+ * which wins over the catalog. The basic catalogs' `theme.iconUrl` is checked as `media`, and
+ * the literal URL of an `openUrl` call (such as a button action) as `navigation`.
  *
- The messages are replayed in order, as the renderer applies them, and each value is checked
+ * The messages are replayed in order, as the renderer applies them, and each value is checked
  * as the renderer resolves it:
  *
  * - A literal string is checked when its component arrives.
@@ -194,12 +259,17 @@ type ObjectBehavior = Extract<BehaviorNode, {type: 'OBJECT'}>;
  *     that are not v0.9 or v1.0 surface messages are passed through unchecked.
  * @param options The policy and what to do with blocked URLs.
  * @return The messages to send and the blocked URLs.
+ * @throws {TypeError} If `options.onBlocked` is not `'report'` or `'strip'`.
  */
 export function checkPayloadUrls(
   catalogs: CatalogApi[],
   payload: unknown,
   options: PayloadUrlCheckOptions = {},
 ): PayloadUrlCheckResult {
+  const onBlocked = options.onBlocked ?? 'report';
+  if (onBlocked !== 'report' && onBlocked !== 'strip') {
+    throw new TypeError(`onBlocked must be 'report' or 'strip', not ${JSON.stringify(onBlocked)}.`);
+  }
   const policy = options.policy ?? new PermissiveUrlSecurityPolicy();
   const messages = toMessageList(payload);
   const templateChildren = collectTemplateChildren(messages, catalogs);
@@ -210,6 +280,7 @@ export function checkPayloadUrls(
   const blocked: BlockedPayloadUrl[] = [];
   const strip: StripTarget[] = [];
   const reported = new Set<string>();
+  let nextBindingSeq = 0;
 
   const checkString = (
     url: string,
@@ -223,6 +294,7 @@ export function checkPayloadUrls(
       componentType: found.componentType,
       componentId: found.componentId,
       propertyName: found.propertyName,
+      functionName: found.functionName,
     };
     if (applyUrlSecurityPolicy(policy, url, context, info) !== undefined) return;
     const key = JSON.stringify([
@@ -297,10 +369,80 @@ export function checkPayloadUrls(
         dataModel: new DataModel(),
         writes: [],
         bindings: new Map(),
+        bindingIndex: newBindingNode(),
       };
       surfaces.set(surfaceId, surface);
     }
     return surface;
+  };
+
+  /** Checks the URL properties a component's catalog, the built-in list, or the policy marks. */
+  const checkMarkedUrls = (
+    component: JsonObject,
+    componentId: string | undefined,
+    type: string,
+    catalogId: string,
+    catalog: CatalogApi | undefined,
+    where: {
+      surfaceId: string;
+      surface: SurfaceState;
+      messageIndex: number;
+      atLeastV10: boolean;
+      location: readonly (string | number)[];
+    },
+  ) => {
+    const {surfaceId, surface, messageIndex, atLeastV10} = where;
+    const cacheKey = JSON.stringify([catalogId, type]);
+    if (!behaviorCache.has(cacheKey)) {
+      behaviorCache.set(
+        cacheKey,
+        urlBehaviorOf(catalogId, catalog?.components.get(type), type, policy.urlProperties),
+      );
+    }
+    const behavior = behaviorCache.get(cacheKey);
+    if (!behavior) return;
+    const isTemplateChild =
+      componentId !== undefined && surface.templateIds?.has(componentId) === true;
+    const bindings: BoundUrl[] = [];
+    const visitValue = (
+      value: unknown,
+      context: UrlContext,
+      path: readonly (string | number)[],
+      canBind: boolean,
+      location: readonly (string | number)[],
+    ) => {
+      if (Array.isArray(value)) {
+        value.forEach((item, index) => {
+          visitValue(item, context, [...path, index], canBind, [...location, index]);
+        });
+        return;
+      }
+      const foundBase = {surfaceId, catalogId, componentId, componentType: type};
+      const bindingPath = canBind ? bindingPathOf(value, atLeastV10) : undefined;
+      if (bindingPath === undefined) {
+        checkLiteralUrls(value, context, path, {...foundBase, messageIndex}, location);
+        return;
+      }
+      if (!bindingPath.startsWith('/') && isTemplateChild) return;
+      const dataPath = bindingPath.startsWith('/') ? bindingPath : `/${bindingPath}`;
+      const bound: BoundUrl = {
+        seq: nextBindingSeq++,
+        segments: pathSegments(dataPath),
+        dataPath,
+        path,
+        context,
+        found: foundBase,
+      };
+      bindings.push(bound);
+      checkBound(surface, bound);
+    };
+    walkUrls(behavior, component, [], true, (value, context, path, canBind) => {
+      visitValue(value, context, path, canBind, [...where.location, ...path]);
+    });
+    if (componentId !== undefined && bindings.length > 0) {
+      surface.bindings.set(componentId, bindings);
+      for (const bound of bindings) addBinding(surface.bindingIndex, bound);
+    }
   };
 
   const checkComponents = (
@@ -315,7 +457,12 @@ export function checkPayloadUrls(
     list.forEach((component, listIndex) => {
       if (!isJsonObject(component)) return;
       const componentId = typeof component['id'] === 'string' ? component['id'] : undefined;
-      if (componentId !== undefined) surface.bindings.delete(componentId);
+      if (componentId !== undefined) {
+        for (const old of surface.bindings.get(componentId) ?? []) {
+          removeBinding(surface.bindingIndex, old);
+        }
+        surface.bindings.delete(componentId);
+      }
       const type = component['component'];
       if (typeof type !== 'string') return;
       const namedId = atLeastV10
@@ -323,64 +470,40 @@ export function checkPayloadUrls(
         : undefined;
       const effectiveId = namedId ?? surface.catalogId;
       const catalog = findCatalog(catalogs, effectiveId, type);
-      let catalogId: string;
+      let catalogId: string | undefined;
       if (catalog !== undefined) {
         catalogId = catalog.id;
       } else if (effectiveId !== undefined && !catalogs.some(c => c.id === effectiveId)) {
         // The component's catalog isn't one the agent holds. Its schema is unknown, so only the
         // properties the built-in list or the policy's `urlProperties` name for it are checked.
         catalogId = effectiveId;
-      } else {
-        return;
       }
-      const cacheKey = JSON.stringify([catalogId, type]);
-      if (!behaviorCache.has(cacheKey)) {
-        behaviorCache.set(
-          cacheKey,
-          urlBehaviorOf(catalogId, catalog?.components.get(type), type, policy.urlProperties),
+      if (catalogId !== undefined) {
+        checkMarkedUrls(component, componentId, type, catalogId, catalog, {
+          surfaceId,
+          surface,
+          messageIndex,
+          atLeastV10,
+          location: [...listPath, listIndex],
+        });
+      }
+      // The renderer checks the URL of an `openUrl` call, such as a button action, as
+      // `navigation` when the call runs.
+      for (const {url, path} of openUrlLiterals(component, atLeastV10)) {
+        checkString(
+          url,
+          'navigation',
+          {
+            messageIndex,
+            surfaceId,
+            catalogId,
+            componentId,
+            componentType: type,
+            propertyName: propertyNameOf(path),
+            functionName: 'openUrl',
+          },
+          [...listPath, listIndex, ...path],
         );
-      }
-      const behavior = behaviorCache.get(cacheKey);
-      if (!behavior) return;
-      const isTemplateChild =
-        componentId !== undefined && surface.templateIds?.has(componentId) === true;
-      const bindings: BoundUrl[] = [];
-      const visitValue = (
-        value: unknown,
-        context: UrlContext,
-        path: readonly (string | number)[],
-        canBind: boolean,
-        location: readonly (string | number)[],
-      ) => {
-        if (Array.isArray(value)) {
-          value.forEach((item, index) => {
-            visitValue(item, context, [...path, index], canBind, [...location, index]);
-          });
-          return;
-        }
-        const foundBase = {surfaceId, catalogId, componentId, componentType: type};
-        const bindingPath = canBind ? bindingPathOf(value, atLeastV10) : undefined;
-        if (bindingPath === undefined) {
-          checkLiteralUrls(value, context, path, {...foundBase, messageIndex}, location);
-          return;
-        }
-        if (!bindingPath.startsWith('/') && isTemplateChild) return;
-        const dataPath = bindingPath.startsWith('/') ? bindingPath : `/${bindingPath}`;
-        const bound: BoundUrl = {
-          segments: pathSegments(dataPath),
-          dataPath,
-          path,
-          context,
-          found: foundBase,
-        };
-        bindings.push(bound);
-        checkBound(surface, bound);
-      };
-      walkUrls(behavior, component, [], true, (value, context, path, canBind) => {
-        visitValue(value, context, path, canBind, [...listPath, listIndex, ...path]);
-      });
-      if (componentId !== undefined && bindings.length > 0) {
-        surface.bindings.set(componentId, bindings);
       }
     });
   };
@@ -409,6 +532,7 @@ export function checkPayloadUrls(
         dataModel: new DataModel(),
         writes: [],
         bindings: new Map(),
+        bindingIndex: newBindingNode(),
       };
       surfaces.set(surfaceId, surface);
       if (isJsonObject(create['dataModel'])) {
@@ -456,15 +580,8 @@ export function checkPayloadUrls(
       if (surface === undefined) return;
       const write = applyDataUpdate(surface, data['path'], data['value'], messageIndex);
       if (write === undefined) return;
-      for (const bindings of surface.bindings.values()) {
-        for (const bound of bindings) {
-          if (
-            isPrefix(write.segments, bound.segments) ||
-            isPrefix(bound.segments, write.segments)
-          ) {
-            checkBound(surface, bound);
-          }
-        }
+      for (const bound of bindingsAffectedBy(surface.bindingIndex, write.segments)) {
+        checkBound(surface, bound);
       }
       return;
     }
@@ -478,7 +595,7 @@ export function checkPayloadUrls(
     }
   });
 
-  if (options.onBlocked !== 'strip' || strip.length === 0) {
+  if (onBlocked !== 'strip' || strip.length === 0) {
     return {messages: messages as AgentToRendererMessage[], blocked};
   }
   const copies = new Map<number, JsonObject>();
@@ -823,6 +940,32 @@ function walkUrls(
     default:
       return;
   }
+}
+
+/**
+ * Finds the literal URLs of the `openUrl` calls in a component, with their paths in the
+ * component, such as `['action', 'functionCall', 'args', 'url']`.
+ */
+function openUrlLiterals(
+  component: JsonObject,
+  atLeastV10: boolean,
+): {url: string; path: (string | number)[]}[] {
+  const callKey = atLeastV10 ? '@call' : 'call';
+  const found: {url: string; path: (string | number)[]}[] = [];
+  const visit = (value: unknown, path: (string | number)[]) => {
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => visit(item, [...path, index]));
+      return;
+    }
+    if (!isJsonObject(value)) return;
+    const args = value['args'];
+    if (value[callKey] === 'openUrl' && isJsonObject(args) && typeof args['url'] === 'string') {
+      found.push({url: args['url'], path: [...path, 'args', 'url']});
+    }
+    for (const [key, child] of Object.entries(value)) visit(child, [...path, key]);
+  };
+  visit(component, []);
+  return found;
 }
 
 /** Writes a property path as `UrlCheckInfo.propertyName` does, such as `items[].imageUrl`. */

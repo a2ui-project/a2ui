@@ -820,13 +820,134 @@ describe('checkPayloadUrls', () => {
 
   it('passes unknown messages and components through unchecked', () => {
     const payload = [
-      {version: '1.0', deleteSurface: {surfaceId: 's'}},
       'not a message',
       updateV10({id: 'x', component: 'Unknown', url: 'javascript:alert(1)'}),
+      {version: '1.0', deleteSurface: {surfaceId: 's'}},
     ];
     const result = checkPayloadUrls([BASIC_V10], payload, {onBlocked: 'strip'});
     expect(result.blocked).toEqual([]);
     expect(result.messages).toEqual(payload);
+  });
+
+  it('checks literal openUrl URLs as navigation', () => {
+    const openUrl = (url: unknown) => ({functionCall: {'@call': 'openUrl', args: {url}}});
+    const payload = [
+      createV10(BASIC_CATALOG_IDS['1.0']),
+      updateV10(
+        {id: 'ok', component: 'Button', child: 't', action: openUrl('https://example.com/')},
+        {id: 'bad', component: 'Button', child: 't', action: openUrl('https://attacker.example/')},
+        {id: 'bound', component: 'Button', child: 't', action: openUrl({'@path': '/u'})},
+        {id: 'custom', component: 'Unknown', onTap: openUrl('javascript:alert(1)')},
+      ),
+    ];
+    const result = checkPayloadUrls([BASIC_V10], payload, {
+      policy: new AllowlistUrlSecurityPolicy({navigation: ['example.com']}),
+      onBlocked: 'strip',
+    });
+    expect(result.blocked).toEqual([
+      {
+        messageIndex: 1,
+        surfaceId: 's',
+        catalogId: BASIC_CATALOG_IDS['1.0'],
+        componentId: 'bad',
+        componentType: 'Button',
+        propertyName: 'action.functionCall.args.url',
+        functionName: 'openUrl',
+        context: 'navigation',
+        redactedUrl: 'https://attacker.example',
+      },
+      {
+        messageIndex: 1,
+        surfaceId: 's',
+        catalogId: undefined,
+        componentId: 'custom',
+        componentType: 'Unknown',
+        propertyName: 'onTap.functionCall.args.url',
+        functionName: 'openUrl',
+        context: 'navigation',
+        redactedUrl: 'javascript:',
+      },
+    ]);
+    const components = (result.messages[1] as {updateComponents: {components: Message[]}})
+      .updateComponents.components;
+    expect(components[0]['action']).toEqual(openUrl('https://example.com/'));
+    expect(components[2]['action']).toEqual(openUrl({'@path': '/u'}));
+    expect(components[1]['action']).toEqual(openUrl(''));
+    expect(components[3]['onTap']).toEqual(openUrl(''));
+  });
+
+  it('reports and strips each blocked item of a list property', () => {
+    const result = checkPayloadUrls(
+      [PRODUCT_CATALOG],
+      [
+        createV10(PRODUCT_CATALOG_ID),
+        updateV10({
+          id: 'card',
+          component: 'ProductCard',
+          gallery: [
+            {thumbnailUrl: 'https://attacker.example/1.png'},
+            {thumbnailUrl: 'https://cdn.example.com/2.png'},
+            {thumbnailUrl: 'https://attacker.example/3.png'},
+          ],
+        }),
+      ],
+      {policy: CDN_ONLY, onBlocked: 'strip'},
+    );
+    expect(result.blocked.map(b => b.propertyName)).toEqual([
+      'gallery[].thumbnailUrl',
+      'gallery[].thumbnailUrl',
+    ]);
+    const card = (result.messages[1] as {updateComponents: {components: Message[]}})
+      .updateComponents.components[0];
+    expect(card['gallery']).toEqual([
+      {thumbnailUrl: ''},
+      {thumbnailUrl: 'https://cdn.example.com/2.png'},
+      {thumbnailUrl: ''},
+    ]);
+  });
+
+  it('reports a bound URL again for each message that sets it', () => {
+    const data = (value: string) => v10({updateDataModel: {surfaceId: 's', path: '/u', value}});
+    const result = checkPayloadUrls(
+      [BASIC_V10],
+      [
+        createV10(BASIC_CATALOG_IDS['1.0']),
+        updateV10({id: 'root', component: 'Image', url: {'@path': '/u'}}),
+        data('https://attacker.example/a'),
+        data('https://attacker.example/b'),
+      ],
+      {policy: CDN_ONLY},
+    );
+    expect(result.blocked.map(b => b.messageIndex)).toEqual([2, 3]);
+  });
+
+  it('stops rechecking a binding once its component is replaced', () => {
+    const result = checkPayloadUrls(
+      [BASIC_V10],
+      [
+        createV10(BASIC_CATALOG_IDS['1.0']),
+        updateV10({id: 'root', component: 'Image', url: {'@path': '/u'}}),
+        updateV10({id: 'root', component: 'Image', url: 'https://cdn.example.com/a.png'}),
+        v10({updateDataModel: {surfaceId: 's', path: '/u', value: 'https://attacker.example/'}}),
+      ],
+      {policy: CDN_ONLY},
+    );
+    expect(result.blocked).toEqual([]);
+  });
+
+  it('checks theme.iconUrl for the basic catalogs only', () => {
+    const result = checkPayloadUrls(
+      [PRODUCT_CATALOG],
+      [createV10(PRODUCT_CATALOG_ID, {theme: {iconUrl: 'https://attacker.example/i.png'}})],
+      {policy: CDN_ONLY},
+    );
+    expect(result.blocked).toEqual([]);
+  });
+
+  it('rejects an unknown onBlocked value', () => {
+    expect(() =>
+      checkPayloadUrls([BASIC_V10], [], {onBlocked: 'drop' as unknown as 'strip'}),
+    ).toThrow(TypeError);
   });
 
   it('blocks a URL when the policy throws', () => {
