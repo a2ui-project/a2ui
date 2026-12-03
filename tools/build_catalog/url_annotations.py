@@ -59,6 +59,7 @@ _URL_LIKE_NAME = re.compile(
 _NON_STRING_TYPES = frozenset(
     {"object", "array", "number", "integer", "boolean", "null"}
 )
+_MAP_KEYWORDS = ("additionalProperties", "patternProperties", "unevaluatedProperties")
 
 
 def looks_like_url_property(name: str) -> bool:
@@ -87,6 +88,19 @@ def _may_hold_string(schema: Any) -> bool:
             not isinstance(t, str) or t not in _NON_STRING_TYPES for t in declared
         )
     return True
+
+
+def _contains_url_mark(schema: Any, depth: int = 0) -> bool:
+    """Returns whether a schema holds `x-a2ui-url-context` anywhere inside it."""
+    if depth > 64:
+        return False
+    if isinstance(schema, list):
+        return any(_contains_url_mark(item, depth + 1) for item in schema)
+    if not isinstance(schema, dict):
+        return False
+    return URL_CONTEXT_KEYWORD in schema or any(
+        _contains_url_mark(value, depth + 1) for value in schema.values()
+    )
 
 
 def _resolve_local_ref(root: dict[str, Any], ref: str) -> Any:
@@ -124,7 +138,9 @@ def find_url_annotation_problems(catalog: dict[str, Any]) -> list[str]:
     property is reported when its name looks like a URL, its schema may hold a
     string, and it has no `x-a2ui-url-context`, unless the built-in list for
     the catalog's ID covers it. A mark with a value other than `media`,
-    `navigation`, `iframe`, or `none` is reported wherever it appears.
+    `navigation`, `iframe`, or `none` is reported wherever it appears, and so
+    is any mark under `additionalProperties`, `patternProperties`, or
+    `unevaluatedProperties`, which catalog loaders reject.
 
     Args:
       catalog: The catalog document.
@@ -164,6 +180,17 @@ def find_url_annotation_problems(catalog: dict[str, Any]) -> list[str]:
         items = schema.get("items")
         if isinstance(items, dict):
             walk(items, component, f"{path}[]", seen)
+        for keyword in _MAP_KEYWORDS:
+            if _contains_url_mark(schema.get(keyword)):
+                label = (
+                    f"{component}.{path}.{keyword}"
+                    if path
+                    else f"{component}.{keyword}"
+                )
+                report(
+                    label,
+                    f"{label}: {URL_CONTEXT_KEYWORD} is not supported under {keyword}",
+                )
 
     reported: set[str] = set()
 
@@ -190,6 +217,31 @@ def find_url_annotation_problems(catalog: dict[str, Any]) -> list[str]:
 
     for component, schema in components.items():
         walk(schema, component, "", frozenset())
+
+    # Shared definitions may hold a map-valued mark that no component path reaches.
+    def scan_definitions(value: Any, label: str, depth: int) -> None:
+        if depth > 64:
+            return
+        if isinstance(value, list):
+            for i, item in enumerate(value):
+                scan_definitions(item, f"{label}[{i}]", depth + 1)
+            return
+        if not isinstance(value, dict):
+            return
+        for key, child in value.items():
+            if key in _MAP_KEYWORDS:
+                if _contains_url_mark(child):
+                    report(
+                        f"{label}.{key}",
+                        f"{label}.{key}: {URL_CONTEXT_KEYWORD} is not supported under"
+                        f" {key}",
+                    )
+            else:
+                scan_definitions(child, f"{label}.{key}", depth + 1)
+
+    for key in ("$defs", "definitions"):
+        if isinstance(catalog.get(key), dict):
+            scan_definitions(catalog[key], key, 0)
     return problems
 
 
