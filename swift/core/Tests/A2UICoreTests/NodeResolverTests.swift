@@ -246,6 +246,7 @@ struct NodeResolverTests {
     let placeholders = [single] + listed
     #expect(placeholders.allSatisfy { $0.state == .cyclic })
     #expect(Set(placeholders.map(\.identity)).count == 3)
+    #expect(placeholders.map(\.id) == ["root", "root#2", "root#3"])
   }
 
   @Test func cycleRemovedAndRestoredGetsFreshPlaceholder() throws {
@@ -1043,6 +1044,95 @@ struct NodeResolverTests {
     #expect(updated.explicitAccessibilityAttributes?.label == "iPhone 17 Pro")
   }
 
+  /// A v1.0 catalog whose `Table` declares `accessibility` and `checks` properties of its own.
+  private func makeTableCatalog() throws -> AnyCatalog {
+    let schema = try Schema(
+      instance: """
+        {
+          "type": "object",
+          "properties": {
+            "component": { "const": "Table" },
+            "accessibility": { "type": "string" },
+            "checks": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+        """,
+      remoteSchemas: A2UICommonSchema.allSchemas
+    )
+    return Catalog(
+      id: "tables",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Table", schema: schema)]
+    ).eraseToAnyCatalog()
+  }
+
+  @Test func prefixedAccessibilityMixinResolvesBesideCustomAccessibilityProperty() throws {
+    let catalog = try makeTableCatalog()
+    let dataModel = DataModel(initial: .object(["caption": .string("Revenue")]))
+    let resolver = NodeResolver(
+      surfaceID: "s1",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: SurfaceComponentsModel(components: [
+        "root": ComponentModel(
+          id: "root",
+          type: "Table",
+          properties: [
+            "accessibility": .string("compact"),
+            "@accessibility": .object([
+              "label": .object(["@path": .string("/caption")])
+            ]),
+          ]
+        )
+      ]),
+      dataModel: dataModel,
+      protocolVersion: .v10
+    )
+
+    let node = try #require(resolver.resolveTree())
+    #expect(node.explicitAccessibilityAttributes == AccessibilityAttributes(label: "Revenue"))
+    #expect(node.string(for: "accessibility") == "compact")
+
+    dataModel.set("/caption", value: .string("Quarterly revenue"))
+    let updated = try #require(resolver.resolveTree())
+    #expect(updated.explicitAccessibilityAttributes?.label == "Quarterly revenue")
+  }
+
+  @Test func prefixedChecksMixinResolvesBesideCustomChecksProperty() throws {
+    let catalog = try makeTableCatalog()
+    let dataModel = DataModel(initial: .object(["accepted": .boolean(false)]))
+    let resolver = NodeResolver(
+      surfaceID: "s1",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: SurfaceComponentsModel(components: [
+        "root": ComponentModel(
+          id: "root",
+          type: "Table",
+          properties: [
+            "checks": .array([.string("non_empty_rows")]),
+            "@checks": .array([
+              .object([
+                "condition": .object(["@path": .string("/accepted")]),
+                "message": .string("Accept the terms"),
+              ])
+            ]),
+          ]
+        )
+      ]),
+      dataModel: dataModel,
+      protocolVersion: .v10
+    )
+
+    let node = try #require(resolver.resolveTree())
+    #expect(node.checks.map(\.message) == ["Accept the terms"])
+    #expect(node.validationErrors == ["Accept the terms"])
+
+    dataModel.set("/accepted", value: .boolean(true))
+    let updated = try #require(resolver.resolveTree())
+    #expect(updated.validationErrors.isEmpty)
+  }
+
   @Test func incrementalScopedBindingWriteAndNoOpDataSet() throws {
     let catalog = try makeCatalog()
     let componentsModel = SurfaceComponentsModel(
@@ -1379,9 +1469,13 @@ struct NodeResolverTests {
     #expect(updatedB.id == "b")
     #expect(updatedC.id == "c")
     #expect(reparentedA.id == "a")
-    #expect(updatedB.box === initialB.box)
-    #expect(updatedC.box === initialC.box)
-    #expect(reparentedA.box === initialA.box)
+    #expect(reparentedA.state == .resolved)
+    #expect(updatedB.box !== initialB.box)
+    #expect(updatedC.box !== initialC.box)
+    #expect(reparentedA.box !== initialA.box)
+    #expect(initialA.box.disposeCount == 1)
+    #expect(initialB.box.disposeCount == 1)
+    #expect(initialC.box.disposeCount == 1)
   }
 
   @Test func siblingTemplateListsSharingComponentIDMaintainIsolatedNodes() throws {
@@ -1822,7 +1916,8 @@ struct NodeResolverTests {
     let pendingChildren = root.children(for: "children")
     #expect(pendingChildren.count == 3)
     #expect(pendingChildren.allSatisfy { $0.state == .pending })
-    #expect(pendingChildren[0].box === pendingChildren[2].box)
+    #expect(pendingChildren[0].box !== pendingChildren[2].box)
+    #expect(pendingChildren.map(\.id) == ["first", "second", "first#2"])
 
     let rootPropChanges = ObservationCounterBox()
     let rootMetaChanges = ObservationCounterBox()
@@ -1845,16 +1940,16 @@ struct NodeResolverTests {
     )
 
     _ = try #require(resolver.resolveTree())
-    #expect(resolver.lastResolvedNodeCount == 2)
+    #expect(resolver.lastResolvedNodeCount == 3)
     #expect(root.box.propsRevision == 1)
     #expect(rootPropChanges.count == 1)
     #expect(rootMetaChanges.count == 0)
 
     let resolvedChildren = root.children(for: "children")
     #expect(resolvedChildren.count == 3)
-    #expect(resolvedChildren.map(\.id) == ["first", "second", "first"])
+    #expect(resolvedChildren.map(\.id) == ["first", "second", "first#2"])
     #expect(resolvedChildren.allSatisfy { $0.state == .resolved })
-    #expect(resolvedChildren[0].box === resolvedChildren[2].box)
+    #expect(resolvedChildren[0].box !== resolvedChildren[2].box)
     #expect(resolvedChildren[0].string(for: "text") == "One")
     #expect(resolvedChildren[1].string(for: "text") == "Two")
   }
@@ -2028,7 +2123,7 @@ struct NodeResolverTests {
     let p2Shared = try #require(p2AfterArrival.children(for: "children").first)
     #expect(p1Shared.state == .resolved)
     #expect(p1Shared.string(for: "text") == "Shared")
-    #expect(p1Shared.box === p2Shared.box)
+    #expect(p1Shared.box !== p2Shared.box)
 
     let cyclicShared = ComponentModel(
       id: "shared",
@@ -2192,7 +2287,7 @@ struct NodeResolverTests {
     #expect(aChild.state == .resolved)
     #expect(wrapperChild.state == .resolved)
     #expect(wrapperChild.string(for: "text") == "Hello")
-    #expect(aChild.box === wrapperChild.box)
+    #expect(aChild.box !== wrapperChild.box)
   }
 
   @Test func incrementalFormerlySharedChildUsesLiveVisitedOnTypeAndPropertyChanges() throws {
@@ -2328,8 +2423,15 @@ struct NodeResolverTests {
 
     let initialRoot = try #require(resolver.resolveTree())
     let b1Initial = try #require(initialRoot.children(for: "children").first)
-    let closerInitial = try #require(b1Initial.children(for: "children").first)
-    #expect(closerInitial.children(for: "children").first?.state == .cyclic)
+    let b1Closer = try #require(b1Initial.children(for: "children").first)
+    let b1CloserA = try #require(b1Closer.children(for: "children").first)
+    let b1CloserMid = try #require(b1CloserA.children(for: "children").first)
+    #expect(b1CloserA.state == .resolved)
+    #expect(b1CloserMid.children(for: "children").first?.state == .cyclic)
+    let aInitial = try #require(initialRoot.children(for: "children").last)
+    let aMidInitial = try #require(aInitial.children(for: "children").first)
+    let aCloserInitial = try #require(aMidInitial.children(for: "children").first)
+    #expect(aCloserInitial.children(for: "children").first?.state == .cyclic)
 
     // Breaking the cycle at `mid` while two non-cyclic parents (`b1`, `b2`) still reference
     // `closer` must re-resolve `closer` from `.cyclic` to `.resolved`.
@@ -2532,6 +2634,575 @@ struct NodeResolverTests {
       dataModel: DataModel()
     )
     #expect(updatedRoot == fullResolver.resolveTree())
+  }
+
+  @Test func removingFirstOrSecondDuplicateSiblingDisposesRetiredBox() throws {
+    let catalog = try makeCatalog()
+
+    // Removing the first duplicate `[a, b, a]` -> `[b, a]` retires occurrence 1 (`a#2`).
+    let firstModel = SurfaceComponentsModel(components: [
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("a"), .string("b"), .string("a")])]
+      ),
+      "a": ComponentModel(id: "a", type: "Text", properties: ["text": .string("A")]),
+      "b": ComponentModel(id: "b", type: "Text", properties: ["text": .string("B")]),
+    ])
+    let firstResolver = NodeResolver(
+      surfaceID: "s1",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: firstModel,
+      dataModel: DataModel()
+    )
+    let initialRoot1 = try #require(firstResolver.resolveTree())
+    let initialChildren1 = initialRoot1.children(for: "children")
+    #expect(initialChildren1.map(\.id) == ["a", "b", "a#2"])
+    let firstA1 = initialChildren1[0]
+    let b1 = initialChildren1[1]
+    let secondA1 = initialChildren1[2]
+    #expect(firstA1.box !== secondA1.box)
+
+    firstModel.addComponent(
+      ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("b"), .string("a")])]
+      )
+    )
+    let afterRemoveFirst = try #require(firstResolver.resolveTree())
+    let updatedChildren1 = afterRemoveFirst.children(for: "children")
+    #expect(updatedChildren1.map(\.id) == ["b", "a"])
+    #expect(updatedChildren1[0].box === b1.box)
+    #expect(updatedChildren1[1].box === firstA1.box)
+    #expect(firstA1.box.disposeCount == 0)
+    #expect(b1.box.disposeCount == 0)
+    #expect(secondA1.box.disposeCount == 1)
+
+    // Removing the second duplicate `[a, b, a]` -> `[a, b]` also disposes occurrence 1 (`a#2`).
+    let secondModel = SurfaceComponentsModel(components: [
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("a"), .string("b"), .string("a")])]
+      ),
+      "a": ComponentModel(id: "a", type: "Text", properties: ["text": .string("A")]),
+      "b": ComponentModel(id: "b", type: "Text", properties: ["text": .string("B")]),
+    ])
+    let secondResolver = NodeResolver(
+      surfaceID: "s2",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: secondModel,
+      dataModel: DataModel()
+    )
+    let initialRoot2 = try #require(secondResolver.resolveTree())
+    let initialChildren2 = initialRoot2.children(for: "children")
+    let firstA2 = initialChildren2[0]
+    let b2 = initialChildren2[1]
+    let secondA2 = initialChildren2[2]
+
+    secondModel.addComponent(
+      ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("a"), .string("b")])]
+      )
+    )
+    let afterRemoveSecond = try #require(secondResolver.resolveTree())
+    let updatedChildren2 = afterRemoveSecond.children(for: "children")
+    #expect(updatedChildren2.map(\.id) == ["a", "b"])
+    #expect(updatedChildren2[0].box === firstA2.box)
+    #expect(updatedChildren2[1].box === b2.box)
+    #expect(firstA2.box.disposeCount == 0)
+    #expect(b2.box.disposeCount == 0)
+    #expect(secondA2.box.disposeCount == 1)
+  }
+
+  @Test func breakingCycleDisposesRetiredCyclicPlaceholderBoxes() throws {
+    let catalog = try makeCatalog()
+
+    // Case 1: closer node drops its cyclic reference in `registerNodeDependencies`.
+    let directModel = SurfaceComponentsModel(components: [
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("a")])]
+      ),
+      "a": ComponentModel(
+        id: "a",
+        type: "Container",
+        properties: ["children": .array([.string("root")])]
+      ),
+    ])
+    let directResolver = NodeResolver(
+      surfaceID: "s1",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: directModel,
+      dataModel: DataModel()
+    )
+    let root1 = try #require(directResolver.resolveTree())
+    let aNode1 = try #require(root1.children(for: "children").first)
+    let cyclic1 = try #require(aNode1.children(for: "children").first)
+    #expect(cyclic1.state == .cyclic)
+    #expect(cyclic1.box.disposeCount == 0)
+
+    directModel.addComponent(
+      ComponentModel(id: "a", type: "Container", properties: ["children": .array([])])
+    )
+    _ = try #require(directResolver.resolveTree())
+    #expect(cyclic1.box.disposeCount == 1)
+
+    // Case 2: ancestor subtree is pruned in `pruneSubtree`.
+    let pruneModel = SurfaceComponentsModel(components: [
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("a")])]
+      ),
+      "a": ComponentModel(
+        id: "a",
+        type: "Container",
+        properties: ["children": .array([.string("b")])]
+      ),
+      "b": ComponentModel(
+        id: "b",
+        type: "Container",
+        properties: ["children": .array([.string("a")])]
+      ),
+    ])
+    let pruneResolver = NodeResolver(
+      surfaceID: "s2",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: pruneModel,
+      dataModel: DataModel()
+    )
+    let root2 = try #require(pruneResolver.resolveTree())
+    let aNode2 = try #require(root2.children(for: "children").first)
+    let bNode2 = try #require(aNode2.children(for: "children").first)
+    let cyclic2 = try #require(bNode2.children(for: "children").first)
+    #expect(cyclic2.state == .cyclic)
+    #expect(cyclic2.box.disposeCount == 0)
+
+    pruneModel.addComponent(
+      ComponentModel(id: "root", type: "Container", properties: ["children": .array([])])
+    )
+    _ = try #require(pruneResolver.resolveTree())
+    #expect(cyclic2.box.disposeCount == 1)
+  }
+
+  @Test func selfCyclicNodeStaysStableOnUnrelatedUpdate() throws {
+    let catalog = try makeCatalog()
+
+    // Non-root self-cycle (`a -> a`) is not misclassified as a broken cycle closer.
+    let childSelfCycleModel = SurfaceComponentsModel(components: [
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("a"), .string("leaf")])]
+      ),
+      "a": ComponentModel(
+        id: "a",
+        type: "Container",
+        properties: ["child": .string("a")]
+      ),
+      "leaf": ComponentModel(
+        id: "leaf",
+        type: "Text",
+        properties: ["text": .object(["path": .string("/label")])]
+      ),
+    ])
+    let childData = DataModel(initial: .object(["label": .string("Before")]))
+    let childResolver = NodeResolver(
+      surfaceID: "s1",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: childSelfCycleModel,
+      dataModel: childData
+    )
+    let root1 = try #require(childResolver.resolveTree())
+    let aNode1 = try #require(root1.children(for: "children").first)
+    let selfRef1 = try #require(aNode1.child(for: "child"))
+    #expect(selfRef1.state == .cyclic)
+    #expect(selfRef1.id == "a")
+
+    childData.set("/label", value: .string("After"))
+    let updatedRoot1 = try #require(childResolver.resolveTree())
+    #expect(childResolver.lastResolvedNodeCount == 1)
+    #expect(updatedRoot1.children(for: "children").last?.string(for: "text") == "After")
+    #expect(aNode1.box.revision == 0)
+    #expect(selfRef1.box.disposeCount == 0)
+
+    // Root self-cycle (`root -> root`) is also stable on unrelated updates.
+    let rootSelfCycleModel = SurfaceComponentsModel(components: [
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("root"), .string("leaf")])]
+      ),
+      "leaf": ComponentModel(
+        id: "leaf",
+        type: "Text",
+        properties: ["text": .object(["path": .string("/label")])]
+      ),
+    ])
+    let rootData = DataModel(initial: .object(["label": .string("Before")]))
+    let rootResolver = NodeResolver(
+      surfaceID: "s2",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: rootSelfCycleModel,
+      dataModel: rootData
+    )
+    let root2 = try #require(rootResolver.resolveTree())
+    let selfRef2 = try #require(root2.children(for: "children").first)
+    #expect(selfRef2.state == .cyclic)
+    #expect(selfRef2.id == "root")
+
+    rootData.set("/label", value: .string("After"))
+    let updatedRoot2 = try #require(rootResolver.resolveTree())
+    #expect(rootResolver.lastResolvedNodeCount == 1)
+    #expect(updatedRoot2.children(for: "children").last?.string(for: "text") == "After")
+    #expect(root2.box.revision == 0)
+    #expect(selfRef2.box.disposeCount == 0)
+  }
+
+  @Test func crossPropertyDuplicateSiblingsReceiveDeterministicDistinctIDs() throws {
+    let modalSchema = try Schema(
+      instance: """
+        {
+          "allOf": [
+            { "$ref": "https://a2ui.org/schemas/v0_9_1/common.json#/$defs/ComponentCommon" },
+            {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "component": { "type": "string" },
+                "trigger": {
+                  "$ref": "https://a2ui.org/schemas/v0_9_1/common.json#/$defs/ComponentId"
+                },
+                "content": {
+                  "$ref": "https://a2ui.org/schemas/v0_9_1/common.json#/$defs/ComponentId"
+                }
+              }
+            }
+          ]
+        }
+        """,
+      remoteSchemas: A2UICommonSchema.allSchemas
+    )
+    let tabsSchema = try Schema(
+      instance: """
+        {
+          "allOf": [
+            { "$ref": "https://a2ui.org/schemas/v0_9_1/common.json#/$defs/ComponentCommon" },
+            {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "component": { "type": "string" },
+                "tabs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "title": {
+                        "$ref": "https://a2ui.org/schemas/v0_9_1/common.json#/$defs/DynamicString"
+                      },
+                      "child": {
+                        "$ref": "https://a2ui.org/schemas/v0_9_1/common.json#/$defs/ComponentId"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+        """,
+      remoteSchemas: A2UICommonSchema.allSchemas
+    )
+    let baseCatalog = try makeCatalog()
+    let catalog = Catalog(
+      id: "multi-slot",
+      components: Array(baseCatalog.components.values) + [
+        AnyComponentAPI(name: "Modal", schema: modalSchema),
+        AnyComponentAPI(name: "Tabs", schema: tabsSchema),
+      ]
+    )
+
+    let componentsModel = SurfaceComponentsModel(components: [
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("modal"), .string("tabs")])]
+      ),
+      "modal": ComponentModel(
+        id: "modal",
+        type: "Modal",
+        properties: ["trigger": .string("shared"), "content": .string("shared")]
+      ),
+      "tabs": ComponentModel(
+        id: "tabs",
+        type: "Tabs",
+        properties: [
+          "tabs": .array([
+            .object(["title": .string("Tab 1"), "child": .string("shared")]),
+            .object(["title": .string("Tab 2"), "child": .string("shared")]),
+          ])
+        ]
+      ),
+      "shared": ComponentModel(
+        id: "shared",
+        type: "Text",
+        properties: ["text": .string("Initial")]
+      ),
+    ])
+    let resolver = NodeResolver(
+      surfaceID: "s1",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: DataModel()
+    )
+
+    let root = try #require(resolver.resolveTree())
+    let modalNode = try #require(root.children(for: "children").first)
+    let initialContent = try #require(modalNode.child(for: "content"))
+    let initialTrigger = try #require(modalNode.child(for: "trigger"))
+    // Sorted property keys resolve `content` before `trigger` deterministically.
+    #expect(initialContent.id == "shared")
+    #expect(initialTrigger.id == "shared#2")
+    #expect(initialContent.box !== initialTrigger.box)
+
+    let tabsNode = try #require(root.children(for: "children").last)
+    let tabItems = try #require((tabsNode.properties["tabs"] as? ResolvedArray)?.elements)
+    let tab0Child = try #require((tabItems[0] as? ResolvedDictionary)?["child"] as? Node)
+    let tab1Child = try #require((tabItems[1] as? ResolvedDictionary)?["child"] as? Node)
+    #expect(tab0Child.id == "shared")
+    #expect(tab1Child.id == "shared#2")
+    #expect(tab0Child.box !== tab1Child.box)
+
+    // Re-resolving `modal` preserves deterministic `#2` assignment and node identities.
+    componentsModel.addComponent(
+      ComponentModel(
+        id: "modal",
+        type: "Modal",
+        properties: [
+          "trigger": .string("shared"),
+          "content": .string("shared"),
+          "extra": .string("changed"),
+        ]
+      )
+    )
+    let updatedRoot = try #require(resolver.resolveTree())
+    let updatedModal = try #require(updatedRoot.children(for: "children").first)
+    let updatedContent = try #require(updatedModal.child(for: "content"))
+    let updatedTrigger = try #require(updatedModal.child(for: "trigger"))
+    #expect(updatedContent.id == "shared")
+    #expect(updatedTrigger.id == "shared#2")
+    #expect(updatedContent.box === initialContent.box)
+    #expect(updatedTrigger.box === initialTrigger.box)
+  }
+
+  @Test func delimiterCharactersInComponentIDsAreEscapedBeforeOccurrenceSuffix() throws {
+    let catalog = try makeCatalog()
+    let componentsModel = SurfaceComponentsModel(components: [
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: [
+          "children": .array([
+            .string("a"),
+            .string("a#2"),
+            .string("a"),
+            .string("a~12"),
+            .string("x~#[]>@y"),
+            .string("x~#[]>@y"),
+            .string("cyc#1"),
+          ])
+        ]
+      ),
+      "a": ComponentModel(id: "a", type: "Text", properties: ["text": .string("A")]),
+      "a#2": ComponentModel(id: "a#2", type: "Text", properties: ["text": .string("LiteralHash")]),
+      "a~12": ComponentModel(
+        id: "a~12",
+        type: "Text",
+        properties: ["text": .string("LiteralTilde")]
+      ),
+      "x~#[]>@y": ComponentModel(
+        id: "x~#[]>@y",
+        type: "Text",
+        properties: ["text": .string("AllDelimiters")]
+      ),
+      "cyc#1": ComponentModel(
+        id: "cyc#1",
+        type: "Container",
+        properties: ["children": .array([.string("cyc#1"), .string("cyc#1")])]
+      ),
+    ])
+    let resolver = NodeResolver(
+      surfaceID: "s1",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: DataModel()
+    )
+
+    let root = try #require(resolver.resolveTree())
+    let children = root.children(for: "children")
+    #expect(
+      children.map(\.id) == [
+        "a",
+        "a~12",
+        "a#2",
+        "a~012",
+        "x~0~1~2~3~4~5y",
+        "x~0~1~2~3~4~5y#2",
+        "cyc~11",
+      ]
+    )
+    #expect(Set(children.map(\.id)).count == children.count)
+
+    let cyclicParent = try #require(children.last)
+    let cyclicChildren = cyclicParent.children(for: "children")
+    #expect(cyclicChildren.allSatisfy { $0.state == .cyclic })
+    #expect(cyclicChildren.map(\.id) == ["cyc~11", "cyc~11#2"])
+  }
+
+  @Test func duplicateUnknownComponentTypeEmitsOnceAndReemitsAfterFullRemoval() throws {
+    let catalog = try makeCatalog()
+    let handler = ExpressionErrorCaptureHandler()
+    let componentsModel = SurfaceComponentsModel(components: [
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("x"), .string("x")])]
+      ),
+      "x": ComponentModel(id: "x", type: "MissingWidget", properties: [:]),
+    ])
+    let resolver = NodeResolver(
+      surfaceID: "s1",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: DataModel(),
+      actionHandler: handler
+    )
+
+    let initialRoot = try #require(resolver.resolveTree())
+    let initialChildren = initialRoot.children(for: "children")
+    #expect(initialChildren.map(\.id) == ["x", "x#2"])
+    #expect(initialChildren.allSatisfy { $0.state == .unknownType })
+    #expect(genericErrors(handler).map(\.code) == ["UNKNOWN_COMPONENT_TYPE"])
+
+    // Removing one position keeps the remaining mounted position suppressed.
+    componentsModel.addComponent(
+      ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("x")])]
+      )
+    )
+    _ = try #require(resolver.resolveTree())
+    #expect(handler.capturedErrors.count == 1)
+
+    // Re-adding a second position while the first remained mounted does not re-emit.
+    componentsModel.addComponent(
+      ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("x"), .string("x")])]
+      )
+    )
+    _ = try #require(resolver.resolveTree())
+    #expect(handler.capturedErrors.count == 1)
+
+    // Removing all positions clears the shared deduplication count so re-adding emits again.
+    componentsModel.addComponent(
+      ComponentModel(id: "root", type: "Container", properties: ["children": .array([])])
+    )
+    _ = try #require(resolver.resolveTree())
+    #expect(handler.capturedErrors.count == 1)
+
+    componentsModel.addComponent(
+      ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("x")])]
+      )
+    )
+    _ = try #require(resolver.resolveTree())
+    #expect(handler.capturedErrors.count == 2)
+  }
+
+  @Test func distinctDefinitionIDPreventsCollisionBetweenStaticAndTemplateChildren() throws {
+    let catalog = try makeCatalog()
+    let componentsModel = SurfaceComponentsModel(components: [
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: [
+          "children": .object([
+            "componentId": .string("card"),
+            "path": .string("/items"),
+          ])
+        ]
+      ),
+      "card": ComponentModel(
+        id: "card",
+        type: "Container",
+        properties: ["children": .array([.string("foo_0")])]
+      ),
+      "foo_0": ComponentModel(
+        id: "foo_0",
+        type: "Text",
+        properties: ["text": .string("Static")]
+      ),
+      "foo": ComponentModel(
+        id: "foo",
+        type: "Text",
+        properties: ["text": .string("Templated")]
+      ),
+    ])
+    let dataModel = DataModel(initial: .object(["items": .array([.object([:])])]))
+    let resolver = NodeResolver(
+      surfaceID: "s1",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: dataModel
+    )
+
+    let initialRoot = try #require(resolver.resolveTree())
+    let cardNode = try #require(initialRoot.children(for: "children").first)
+    let staticNode = try #require(cardNode.children(for: "children").first)
+    #expect(staticNode.id == "foo_0_0")
+    #expect(staticNode.string(for: "text") == "Static")
+    #expect(staticNode.box.disposeCount == 0)
+
+    componentsModel.addComponent(
+      ComponentModel(
+        id: "card",
+        type: "Container",
+        properties: [
+          "children": .object([
+            "componentId": .string("foo"),
+            "path": .string("/items"),
+          ])
+        ]
+      )
+    )
+    let updatedRoot = try #require(resolver.resolveTree())
+    let updatedCard = try #require(updatedRoot.children(for: "children").first)
+    let templateNode = try #require(updatedCard.children(for: "children").first)
+    #expect(templateNode.id == "foo_0_0")
+    #expect(templateNode.string(for: "text") == "Templated")
+    #expect(templateNode.box !== staticNode.box)
+    #expect(staticNode.box.disposeCount == 1)
   }
 }
 

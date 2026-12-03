@@ -17,7 +17,11 @@
 import {z} from 'zod';
 import type {ProtocolVersion} from '../processing/adapters/base.js';
 import {DataContext} from '../resolution/data-context.js';
-import {allowsAgentRouting, withActiveCallCatalogId} from '../resolution/data-context-internal.js';
+import {
+  allowsAgentRouting,
+  isAgentCaller,
+  withActiveCallCatalogId,
+} from '../resolution/data-context-internal.js';
 import type {SurfaceModel} from '../state/surface-model.js';
 import {Signal} from '../reactivity/signals.js';
 import {A2uiCatalogError, A2uiExpressionError} from '../errors.js';
@@ -113,7 +117,7 @@ export interface FunctionImplementation extends FunctionApi {
    * @param args Validated input arguments for the function.
    * @param context Data context for expression and state resolution.
    * @param abortSignal Optional abort signal to cancel async execution.
-   * @returns The resolved function output value or reactive Signal.
+   * @return The resolved function output value or reactive Signal.
    */
   execute(
     args: Record<string, unknown>,
@@ -141,7 +145,7 @@ export type ResolvedFunctionArgs<Schema extends z.ZodTypeAny> = z.infer<Schema>;
  *
  * @param api The function API definition containing name, schema, and metadata.
  * @param execute The execution handler callback.
- * @returns A complete FunctionImplementation object.
+ * @return A complete FunctionImplementation object.
  */
 export function createFunctionImplementation<
   Schema extends z.ZodTypeAny = z.ZodTypeAny,
@@ -615,7 +619,7 @@ export class Catalog<
    * filters out on load), and for a built-in basic catalog, the published
    * document.
    *
-   * @returns A fresh document that the caller may modify.
+   * @return A fresh document that the caller may modify.
    */
   toJson(): Record<string, unknown> {
     if (!this.cachedDocument) {
@@ -634,9 +638,12 @@ export class Catalog<
    *
    * @param components The components of the new catalog.
    * @param functions The functions of the new catalog.
-   * @returns A new catalog.
+   * @return A new catalog.
    */
-  withEntries(components: T[], functions: F[]): Catalog<T, F> {
+  withEntries<U extends ComponentApi = T, G extends FunctionApi = F>(
+    components: U[],
+    functions: G[],
+  ): Catalog<U, G> {
     return this.rebuild(components, functions, {
       id: this.id,
       schemaId: this.schemaId,
@@ -656,15 +663,19 @@ export class Catalog<
    * the new `agentFunctions` are merged in.
    *
    * @param options Fields and entries to override on the copied catalog.
-   * @returns A new `Catalog` instance.
+   * @return A new `Catalog` instance.
    * @throws {A2uiCatalogError} If an agent function's JSON Schema has a local
    *   `$defs` entry that the catalog's `$defs`, or another agent function's,
    *   defines differently.
    */
-  copyWith(options: CopyWithCatalogOptions<T, F> = {}): Catalog<T, F> {
-    const nextComponents =
-      options.components !== undefined ? [...options.components] : [...this.components.values()];
-    let baseFunctions: F[];
+  copyWith<U extends ComponentApi = T, G extends FunctionApi = F>(
+    options: CopyWithCatalogOptions<U, G> = {},
+  ): Catalog<U, G> {
+    const nextComponents: U[] =
+      options.components !== undefined
+        ? [...options.components]
+        : ([...this.components.values()] as unknown as U[]);
+    let baseFunctions: G[];
     if (options.functions !== undefined) {
       baseFunctions = [...options.functions];
     } else if (options.agentFunctions !== undefined) {
@@ -672,14 +683,14 @@ export class Catalog<
       for (const fn of this.functions.values()) {
         if (isAgentFunction(fn)) {
           if (fn.declaration !== undefined) {
-            baseFunctions.push(fn.declaration as unknown as F);
+            baseFunctions.push(fn.declaration as unknown as G);
           }
         } else {
-          baseFunctions.push(fn);
+          baseFunctions.push(fn as unknown as G);
         }
       }
     } else {
-      baseFunctions = [...this.functions.values()];
+      baseFunctions = [...this.functions.values()] as unknown as G[];
     }
     const nextId = options.catalogId ?? this.id;
     const mergedFunctions = mergeAgentFunctions(nextId, baseFunctions, options.agentFunctions);
@@ -710,15 +721,17 @@ export class Catalog<
    * ID and its components in their examples, so they would teach a model to
    * write messages for the wrong catalog.
    *
-   * @returns A new catalog.
+   * @return A new catalog.
    * @throws {A2uiCatalogError} If a name is not an entry of this catalog.
    */
-  derive(options: DeriveCatalogOptions<T, F>): Catalog<T, F> {
-    const pick = <E extends {name: string}>(
+  derive<U extends ComponentApi = T, G extends FunctionApi = F>(
+    options: DeriveCatalogOptions<U, G>,
+  ): Catalog<T | U, F | G> {
+    const pick = <Own extends {name: string}, Extra extends {name: string}>(
       kind: string,
-      own: ReadonlyMap<string, E>,
-      wanted: readonly (string | E)[] | undefined,
-    ): E[] => {
+      own: ReadonlyMap<string, Own>,
+      wanted: readonly (string | Extra)[] | undefined,
+    ): (Own | Extra)[] => {
       if (wanted === undefined) return [...own.values()];
       return wanted.map(item => {
         if (typeof item !== 'string') return item;
@@ -742,9 +755,9 @@ export class Catalog<
    * Builds a catalog with this catalog's version, theme and layout, the given
    * entries and the given fields that describe the catalog.
    */
-  private rebuild(
-    components: T[],
-    functions: F[],
+  private rebuild<U extends ComponentApi, G extends FunctionApi>(
+    components: U[],
+    functions: G[],
     described: {
       id: string;
       protocolVersion?: ProtocolVersion | string;
@@ -754,13 +767,13 @@ export class Catalog<
       description?: string;
       instructions?: string;
     },
-  ): Catalog<T, F> {
+  ): Catalog<U, G> {
     const componentsChanged =
       components.length !== this.components.size ||
-      components.some(c => this.components.get(c.name) !== c);
+      components.some(c => (this.components.get(c.name) as unknown) !== c);
     const functionsChanged =
       functions.length !== this.functions.size ||
-      functions.some(f => this.functions.get(f.name) !== f);
+      functions.some(f => (this.functions.get(f.name) as unknown) !== f);
     let baseDefs = this.defs;
     if (baseDefs && (componentsChanged || functionsChanged)) {
       const copy = {...baseDefs};
@@ -774,7 +787,7 @@ export class Catalog<
           anyFunction: this.unions.anyFunction || functionsChanged,
         }
       : undefined;
-    return new Catalog<T, F>(
+    return new Catalog<U, G>(
       described.id,
       described.protocolVersion ?? this.protocolVersion,
       components,
@@ -1002,7 +1015,7 @@ export class Catalog<
    *   catalog. It becomes the catalog's `id`, and replaces the document's own
    *   `catalogId` in `toJson`; a document that declares none still has none
    *   in `toJson`.
-   * @returns A new Catalog populated with component and function schemas.
+   * @return A new Catalog populated with component and function schemas.
    * @throws {Error} If the catalog ID is missing or not a string.
    * @throws {A2uiCatalogError} If a v1.0 catalog has a `$ref` to a document
    *   other than itself or `common_types.json`, such as another catalog. Such
@@ -1030,7 +1043,7 @@ export class Catalog<
    * @param catalogSchema Raw catalog schema or client capabilities payload object.
    * @param protocolVersion Protocol version of the catalog, which takes
    *   precedence over the one the schema declares, as in `fromJson`.
-   * @returns A new Catalog populated with component and function schemas.
+   * @return A new Catalog populated with component and function schemas.
    * @throws {Error} If the catalog ID is missing or not a string.
    */
   static fromSchema(catalogSchema: Record<string, any>, protocolVersion?: string): CatalogApi {
@@ -1198,7 +1211,7 @@ function createCatalogInvoker<F extends FunctionApi>(
     if (!fn) {
       throw new A2uiExpressionError(`Function not found in catalog '${catalogId}': ${name}`, name);
     }
-    assertRendererCaller(fn);
+    assertCallerBoundary(fn, ctx);
     assertUserActivation(fn, ctx);
     if (typeof execute !== 'function') {
       throw new A2uiExpressionError(
@@ -1243,7 +1256,7 @@ function createCatalogInvoker<F extends FunctionApi>(
  * @param rawArgs The resolved arguments, which may hold pending values.
  * @param abortSignal Signal that marks the evaluation as stale.
  * @param run Validates and runs the call with the settled arguments.
- * @returns The result of `run`, a Promise of it, or the failed argument.
+ * @return The result of `run`, a Promise of it, or the failed argument.
  */
 function whenArgumentsSettle(
   rawArgs: unknown,
@@ -1280,7 +1293,7 @@ function routeToAgent(
   abortSignal: AbortSignal | undefined,
 ): unknown {
   if (fn) {
-    assertRendererCaller(fn);
+    assertCallerBoundary(fn, ctx);
     assertUserActivation(fn, ctx);
   }
   const bypassCache = Boolean(ctx.isActionExecution);
@@ -1303,12 +1316,35 @@ function routeToAgent(
 }
 
 /**
- * Refuses a function the catalog restricts to agent-initiated
- * `callRendererFunction` calls. The invoker runs the renderer's own calls
- * (bindings, checks and actions); `RpcHandler` runs agent calls without it.
+ * Package-internal helper that enforces `allowedCallers` and
+ * `requiresUserActivation` for a catalog function before argument validation
+ * or evaluation.
+ *
+ * @internal
  */
-function assertRendererCaller(fn: FunctionApi): void {
-  if (fn.allowedCallers === 'agentOnly') {
+export function assertFunctionPermissions(fn: FunctionApi, ctx: DataContext | undefined): void {
+  assertCallerBoundary(fn, ctx);
+  assertUserActivation(fn, ctx);
+}
+
+/**
+ * Enforces `allowedCallers` against the active caller (`agent` when `ctx` was
+ * initiated by `callRendererFunction`, `renderer` otherwise).
+ */
+function assertCallerBoundary(fn: FunctionApi, ctx: DataContext | undefined): void {
+  if (fn.name?.startsWith('@')) return;
+  const boundary = fn.allowedCallers ?? 'rendererOnly';
+  if (ctx instanceof DataContext && isAgentCaller(ctx)) {
+    if (boundary !== 'rendererOrAgent' && boundary !== 'agentOnly') {
+      throw new A2uiExpressionError(
+        `Function '${fn.name}' cannot be called by agent (allowedCallers is ${boundary}).`,
+        fn.name,
+        {invalidFunctionCall: true},
+      );
+    }
+    return;
+  }
+  if (boundary === 'agentOnly') {
     throw new A2uiExpressionError(
       `Function '${fn.name}' cannot be called by renderer (allowedCallers is agentOnly).`,
       fn.name,
@@ -1318,18 +1354,19 @@ function assertRendererCaller(fn: FunctionApi): void {
 
 function assertUserActivation(fn: FunctionApi, ctx: DataContext | undefined): void {
   if (!fn.requiresUserActivation) return;
-  const isPassive = Boolean(
-    (ctx as {isPassiveEvaluation?: boolean} | undefined)?.isPassiveEvaluation,
-  );
+  const isAgent = Boolean(ctx instanceof DataContext && isAgentCaller(ctx));
+  const isPassive =
+    !isAgent && Boolean((ctx as {isPassiveEvaluation?: boolean} | undefined)?.isPassiveEvaluation);
   const isActivated = Boolean((ctx as {isUserActivated?: boolean} | undefined)?.isUserActivated);
   const browserUnactivated =
     !isActivated &&
     typeof navigator !== 'undefined' &&
     !(navigator.userActivation?.isActive ?? true);
-  if (isPassive || browserUnactivated) {
+  if (isPassive || (isAgent && !isActivated) || browserUnactivated) {
     throw new A2uiExpressionError(
       `Function '${fn.name}' requires user activation and cannot be evaluated without an active user gesture.`,
       fn.name,
+      isAgent ? {invalidFunctionCall: true} : undefined,
     );
   }
 }

@@ -1,5 +1,107 @@
 ## Unreleased
 
+- **BREAKING CHANGE**: (v1_0) `RendererState.check_topology` and
+  `validate_payload` on created surfaces (and therefore `Parser.parse_response`
+  and `ResponseStream`) reject v1.0 `{"@call": "@index"}` function calls on
+  components reachable from the surface root without crossing a list template,
+  raising `A2uiValidationError`; string arguments evaluated at render time by
+  catalog functions such as `formatString` are not parsed. Recommended
+  migration: call `@index` only on components rendered inside a
+  `{componentId, path}` list template
+  ([#4357](https://github.com/a2ui-project/a2ui/issues/4357),
+  [#4358](https://github.com/a2ui-project/a2ui/pull/4358)).
+- Added `RendererState.commit(payload)` for atomic apply + topology validation
+  and `RendererState.surface_catalogs` for reading tracked surface default
+  catalogs, and updated `validate_payload` to preserve
+  `surface_catalog_ids={surface_id: None}` as defaultless v1.0 surfaces
+  ([#4471](https://github.com/a2ui-project/a2ui/pull/4471)).
+- Added the `@experimental` catalog inspection module `a2ui.utils.experimental`
+  (`CatalogSchemaInspector`, `PropertyInfo`, `PropertyKind`,
+  `PropertyValueType`, and `resolve_default_catalog_id`)
+  ([#4471](https://github.com/a2ui-project/a2ui/pull/4471)).
+- Added advisory v1.0 placement hints (`allowed_parents`, `allowed_children`)
+  to `@macro` and a read-only `MacroExpander.surface_catalogs` snapshot
+  ([#4471](https://github.com/a2ui-project/a2ui/pull/4471)).
+- The Express decompiler writes every multi-line string as a raw
+  triple-quoted string (`r"""..."""`), falling back to an escaped triple-quoted
+  string when a value contains `"""` or ends in `"`, and the Express prompt
+  tells the model to write code and long multi-line text the same way.
+  `ExpressParser` now recognizes `r`/`R` raw string prefixes (via an optional
+  `raw_string_prefixes` argument on `BlockLexer`) so a raw string ending in `\`
+  does not swallow the closing `</a2ui>` tag
+  ([#4480](https://github.com/a2ui-project/a2ui/pull/4480)).
+
+## 0.13.0 (2026-12-02)
+
+- `resolve_catalogs` reads the capabilities of v0.9 and v0.9.1 catalogs from
+  the `v0.9.1` entry, falling back to `v0.9` when `v0.9.1` is absent or
+  activates no catalog. When a renderer sends both entries, both are validated,
+  and each inline catalog targets the protocol version of its declaring entry.
+  `read_renderer_capabilities` returns each of the two entries present.
+  [#3135](https://github.com/a2ui-project/a2ui/pull/3135)
+- `DirectJsonFormat`, `DirectJsonParser` and `schema_to_prompt` accept v0.9 and
+  v0.9.1 catalogs together, as `RendererState` does.
+  [#3135](https://github.com/a2ui-project/a2ui/pull/3135)
+- **BREAKING CHANGE**: (v1_0) `validate_payload`, `RendererState.apply`, and inference format parsers check function calls nested in `callRendererFunction.callFunction.args` under the agent's caller boundary instead of the renderer's, rejecting `rendererOnly` functions while accepting `agentOnly` and `rendererOrAgent` functions. Recommended migration: set `allowedCallers` to `"rendererOrAgent"` or `"agentOnly"` on functions nested inside `callRendererFunction` arguments ([#3774](https://github.com/a2ui-project/a2ui/issues/3774), [#4336](https://github.com/a2ui-project/a2ui/pull/4336)).
+- **BREAKING CHANGE**: `resolve_catalogs` and `read_renderer_capabilities`
+  reject inline catalogs whose local `#...` `$ref` pointers do not resolve
+  against the inline catalog document or the protocol version's
+  `common_types.json`, raising `A2uiCatalogError` naming the inline `catalogId`
+  and `$ref` even when `accepts_inline_catalogs` is `False`. `resolve_catalogs`
+  also logs a warning when an accepted inline catalog is dropped because its
+  `catalogId` is already active. Recommended migration: point each local `$ref`
+  in an inline catalog to a definition declared in that inline catalog or in the
+  target protocol version's `common_types.json`
+  ([#3165](https://github.com/a2ui-project/a2ui/issues/3165),
+  [#4367](https://github.com/a2ui-project/a2ui/pull/4367)).
+- `ExpressPromptGenerator` now traverses `oneOf`, `anyOf`, `allOf`, and locally
+  flattened wire envelopes when extracting structured map-key instructions and
+  enum constraints, and `ExpressCompiler` now coerces literal string arrays into
+  `{label, value}` option objects on union properties that also admit data
+  bindings
+  ([#3400](https://github.com/a2ui-project/a2ui/issues/3400),
+  [#4184](https://github.com/a2ui-project/a2ui/pull/4184)).
+- `SkillGenerator` names a catalog skill after the last segment of the catalog
+  id even when that segment starts with `v`, such as `vegachart`, and skips
+  only a version segment such as `v1` or `v0_9`. The vegachart catalog's skill
+  was named `a2ui-catalogs` and is now `a2ui-vegachart`
+  ([#4217](https://github.com/a2ui-project/a2ui/pull/4217)).
+- Package dependency updated to require `a2ui-core>=0.8.0,<0.9.0`.
+
+## 0.12.1 (2026-11-23)
+
+- `DirectJsonParser` rejects a number out of the range of a double, such as
+  `1e400`, with `A2uiParseError`, as the Dart SDK does. It used to read it as
+  `inf`, which `json.dumps` writes as `Infinity`, a token JSON does not have
+  ([#3847](https://github.com/a2ui-project/a2ui/pull/3847)).
+
+## 0.12.0 (2026-11-17)
+
+- **BREAKING CHANGE**: (v1_0) Emit `@catalogId`, `@metadata`, `@accessibility`,
+  and `@checks` on v1.0 components across `ExpressCompiler`,
+  `AtomCompiler`, `ElementalCompiler`, `MacroExpander`, `RendererState`, and the
+  v1.0 Pydantic builder models (`a2ui.builder.v1_0`), while keeping Python
+  builder keyword arguments (`catalog_id=`, `accessibility=`, `extensions=`,
+  `checks=`) and v0.9 wire keys unchanged. `ExpressDecompiler`,
+  `AtomDecompiler`, and `ElementalDecompiler` read both `@`-prefixed and legacy
+  bare component envelope keys on v1.0 payloads when the component schema does
+  not declare a custom property with the same bare name
+  ([#1376](https://github.com/a2ui-project/a2ui/issues/1376),
+  [#3403](https://github.com/a2ui-project/a2ui/issues/3403),
+  [#3466](https://github.com/a2ui-project/a2ui/issues/3466),
+  [#3626](https://github.com/a2ui-project/a2ui/issues/3626),
+  [#4012](https://github.com/a2ui-project/a2ui/issues/4012),
+  [#4044](https://github.com/a2ui-project/a2ui/pull/4044)).
+- Add `read_renderer_capabilities(metadata, version)` in `a2ui.utils` to extract
+  and validate version-keyed renderer capability dictionaries from transport
+  metadata (`a2uiRendererCapabilities` in v1.0 and `a2uiClientCapabilities` in
+  v0.8, v0.9, and v0.9.1).
+  [#4013](https://github.com/a2ui-project/a2ui/pull/4013)
+- Package dependency updated to require `a2ui-core>=0.7.0,<0.8.0`.
+  [#4258](https://github.com/a2ui-project/a2ui/pull/4258)
+
+## 0.11.0 (2026-11-10)
+
 - **BREAKING CHANGE**: (v1_0) `validate_payload` and `RendererState.apply`
   check each `callRendererFunction` against the catalogs instead of running
   it, and reject one the renderer would refuse: a surface that doesn't exist
@@ -38,18 +140,6 @@
   `value=DataBinding(path="/form/email")`. The path does not have to exist yet
   ([#3830](https://github.com/a2ui-project/a2ui/issues/3830),
   [#3868](https://github.com/a2ui-project/a2ui/pull/3868)).
-- Add the experimental A2UI Vertical inference format (`VerticalFormat`,
-  `VerticalFormatFactory`, `VerticalParser`, and `VerticalResponseStream` in
-  `a2ui.inference_formats`, along with `VerticalParseError` and
-  `VerticalValidationError` in `a2ui.inference_formats.experimental.vertical`),
-  a flat constructor-based format that compiles each standalone component
-  statement into an independent surface across protocol versions v0.9, v0.9.1,
-  and v1.0 (including multi-catalog component and function resolution,
-  `@path`/`@call` wire keys, `Event(..., userMessage=...)`, `extensions=`,
-  `?check(...)` rules, standalone `callRendererFunction` messages, and
-  incremental streaming).
-  ([#2550](https://github.com/a2ui-project/a2ui/issues/2550),
-  [#2866](https://github.com/a2ui-project/a2ui/pull/2866))
 - (v1_0) Express compiles, decompiles and prompts the protocol's system
   functions, which no catalog defines: `@index()` and `@index(offset=1)`
   compile to `{"@call": "@index", ...}` without a `catalogId`, the decompiler

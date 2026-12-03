@@ -47,14 +47,13 @@ from a2ui.catalog_transformers import (
 from a2ui.core import CatalogApi
 from a2ui.core.common import to_protocol_version
 from a2ui.core.schema import AgentToRendererMessage
+from a2ui.experimental.vertical import VerticalFormat, VerticalParser
 from a2ui.inference_format import InferenceFormat
 from a2ui.inference_formats import (
     AtomFormat,
     DirectJsonFormat,
     ElementalFormat,
     ExpressFormat,
-    VerticalFormat,
-    VerticalParser,
     to_message_dicts,
     to_message_models,
 )

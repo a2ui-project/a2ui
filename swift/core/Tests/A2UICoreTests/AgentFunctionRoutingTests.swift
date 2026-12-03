@@ -105,7 +105,8 @@ struct AgentFunctionRoutingTests {
     let api = FunctionAPI(
       name: "silentFailure",
       returnType: .string,
-      schema: try! Schema(instance: "{\"type\": \"object\"}")
+      schema: try! Schema(instance: "{\"type\": \"object\"}"),
+      allowedCallers: .rendererOrAgent
     )
 
     func evaluate(arguments: [String: JSONValue], context: DataContext) throws -> JSONValue {
@@ -844,7 +845,8 @@ struct AgentFunctionRoutingTests {
     )
     await waitUntil { outbound.agentCalls.count == 1 }
     #expect(outbound.agentCalls.first?.callFunction.call == "isAvailable")
-    let checks = { surface.rootNode?.properties["checks"] as? [ResolvedCheck] }
+    // A v1.0 component keeps its checks under `@checks`.
+    let checks = { surface.rootNode?.properties["@checks"] as? [ResolvedCheck] }
     #expect(checks()?.first?.isPending == true)
     #expect(checks()?.first?.passed == false, "a pending check does not pass")
     #expect(checks()?.first?.isValid == true, "a pending check does not fail either")

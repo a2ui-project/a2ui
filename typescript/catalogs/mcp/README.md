@@ -109,7 +109,10 @@ const myCatalog = new Catalog(
   [ParseCsvImplementation],
 );
 
-const processor = new MessageProcessor([basicCatalog, mcpCatalog, myCatalog], onAction);
+const processor = new MessageProcessor([basicCatalog, mcpCatalog, myCatalog], undefined, {
+  outboundListener: send,
+  unifiedOutbound: true,
+});
 ```
 
 A payload calls it with that `catalogId`, and it composes with the MCP functions like any other call:
@@ -156,8 +159,9 @@ await client.connect(new SSEClientTransport(new URL('http://127.0.0.1:8000/sse')
 import {basicCatalog, MessageProcessor} from '@a2ui/web_core/v1_0';
 import {configureMcpCatalog, mcpCatalog} from '@a2ui/catalog-mcp';
 
-const processor = new MessageProcessor([basicCatalog, mcpCatalog], async action => {
-  console.log('A2UI action triggered:', action);
+const processor = new MessageProcessor([basicCatalog, mcpCatalog], undefined, {
+  outboundListener: send, // forward to your agent; feed its replies to processor.processMessages
+  unifiedOutbound: true,
 });
 
 configureMcpCatalog({
@@ -187,7 +191,8 @@ const processor = new MessageProcessor(
       [...basicCatalog.functions.values(), ...mcpCatalog.functions.values()],
     ),
   ],
-  onAction,
+  undefined,
+  {outboundListener: send, unifiedOutbound: true},
 );
 configureMcpCatalog({getMcpClientForTool: () => client, processor});
 ```
@@ -425,13 +430,13 @@ An app that asks for a size through `ui/notifications/size-changed` resizes the 
 
 Untrusted content never runs directly in the host page. The host embeds `sandbox.html`, an un-sandboxed proxy page served from the host's own origin, and the proxy creates a strictly sandboxed inner frame for the app: `sandbox="allow-scripts"` only, so no `allow-same-origin`, no forms, no modal dialogs, no top navigation, no popups, and every sensitive permission denied. This double iframe keeps the outer frame reachable for developer tools and browser extensions, which crash with `SecurityError` when they meet a sandboxed frame directly in the page, while the app runs in an opaque origin with no access to the host's cookies, storage or DOM. The proxy checks the embedding page's origin, relays messages between the host and the inner frame, and rejects everything else.
 
-The proxy is shipped in the `sandbox/` directory of the published package (`dist/sandbox/` in the repository):
+The proxy is shipped by the [`@a2ui/sandbox`](../../utilities/sandbox/README.md) dependency in its `sandbox/` directory (`dist/sandbox/` in the repository):
 
-| File               | Purpose                                                                                      |
-| :----------------- | :------------------------------------------------------------------------------------------- |
-| `sandbox.html`     | The page `McpApp` loads. Its CSP keeps the inner frame from loading external URLs.           |
-| `sandbox-url.html` | The same proxy for external URLs, used by `@a2ui/catalog-iframe`. `McpApp` does not load it. |
-| `sandbox.js`       | The proxy script, shared by both pages.                                                      |
+| File               | Purpose                                                                                  |
+| :----------------- | :--------------------------------------------------------------------------------------- |
+| `sandbox.html`     | The page `McpApp` loads. Its CSP keeps the inner frame from loading external URLs.       |
+| `sandbox-url.html` | The same proxy for external URLs, used by URL frame catalogs. `McpApp` does not load it. |
+| `sandbox.js`       | The proxy script, shared by both pages.                                                  |
 
 Copy that directory into your app's static assets so it is served at `/a2ui-sandbox/` on your origin:
 
@@ -440,16 +445,25 @@ Copy that directory into your app's static assets so it is served at `/a2ui-sand
   ```json
   {
     "glob": "**/*",
-    "input": "node_modules/@a2ui/catalog-mcp/sandbox",
+    "input": "node_modules/@a2ui/sandbox/sandbox",
     "output": "a2ui-sandbox"
   }
   ```
 
-- Vite: either copy the directory into `public/a2ui-sandbox/` (Vite serves `publicDir` as is), or use a static-copy plugin such as `vite-plugin-static-copy` with `{src: 'node_modules/@a2ui/catalog-mcp/sandbox/*', dest: 'a2ui-sandbox'}`.
+- Vite: either copy the directory into `public/a2ui-sandbox/` (Vite serves `publicDir` as is), or use a static-copy plugin such as `vite-plugin-static-copy` with `{src: 'node_modules/@a2ui/sandbox/sandbox/*', dest: 'a2ui-sandbox'}`. In an ESM `vite.config.ts` (including under strict `node_modules` layouts such as pnpm or Yarn PnP where transitive dependencies are not hoisted to root `node_modules`), resolve the directory through `@a2ui/catalog-mcp`'s module context:
 
-- Plain static server: copy `node_modules/@a2ui/catalog-mcp/sandbox` to `<web root>/a2ui-sandbox`.
+  ```ts
+  import {createRequire} from 'node:module';
+  import {dirname} from 'node:path';
 
-The proxy is the same one `@a2ui/catalog-iframe` ships, so an application that uses both packages serves either copy once.
+  const fromRoot = createRequire(import.meta.url);
+  const fromMcp = createRequire(fromRoot.resolve('@a2ui/catalog-mcp'));
+  const sandboxDir = dirname(fromMcp.resolve('@a2ui/sandbox/sandbox/sandbox.html'));
+  ```
+
+- Plain static server: copy `node_modules/@a2ui/sandbox/sandbox` to `<web root>/a2ui-sandbox`. If you use a strict package manager (such as pnpm) and add `@a2ui/sandbox` as a direct dependency to access `node_modules/@a2ui/sandbox/sandbox`, pin a version range compatible with `@a2ui/catalog-mcp`'s `@a2ui/sandbox` dependency so only one copy is installed and `configureSandbox` state stays shared.
+
+Any other catalog built on `@a2ui/sandbox` shares this same proxy, so an application that uses multiple sandboxed catalogs serves the directory once.
 
 The default proxy URL is `/a2ui-sandbox/sandbox.html`, resolved against the document base URL. To serve the directory somewhere else, set the base URL once at startup, in the same call that configures the MCP client:
 
@@ -473,23 +487,24 @@ The component owns its bridge: `McpAppBridge` (`src/components/mcp_app_bridge.ts
 
 ## Module layout
 
-| File                                   | Responsibility                                                                                                                                                                       |
-| :------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/catalog.json`                     | Copy of `catalogs/mcp/v1/catalog.json` made by the `copy-catalog` build step                                                                                                         |
-| `src/index.ts`                         | Package entry: `mcpCatalog`, `A2uiMcpApp`, `configureMcpCatalog` and the `*Api` and `*Implementation` of every function                                                              |
-| `src/catalog.ts`                       | `MCP_CATALOG_ID` and `mcpCatalog`: the `McpApp` component, `callMcpTool` and the data functions                                                                                      |
-| `src/mcp_catalog_config.ts`            | `configureMcpCatalog`: the host's MCP client resolver, message processor and sandbox location                                                                                        |
-| `src/functions/callMcpTool.ts`         | MCP tool execution, the tool data payload, UI resource discovery, caching, and message decoding                                                                                      |
-| `src/functions/transform_data.ts`      | `transformData`                                                                                                                                                                      |
-| `src/functions/update_data_model.ts`   | `updateDataModel`                                                                                                                                                                    |
-| `src/functions/split.ts`               | `split`                                                                                                                                                                              |
-| `src/functions/regex_capture.ts`       | `regexCapture`                                                                                                                                                                       |
-| `src/functions/regex_support.ts`       | `compileSafeRegex` (the cached Unicode compilation validated with `analyzeRegex` from `@a2ui/web_core`) and `mapTextValue`, the string-or-array mapping of the text functions        |
-| `src/dynamic-values.ts`                | Resolution of dynamic values nested in literal containers                                                                                                                            |
-| `src/components/mcp_app.ts`            | The `McpApp` universal component and its API                                                                                                                                         |
-| `src/components/mcp_app_bridge.ts`     | `McpAppBridge`: `AppBridge` setup, tool calls, function calls and data model sync                                                                                                    |
-| `src/components/payload_validation.ts` | JSON Schema validation of function call arguments against `allowedFunctions`                                                                                                         |
-| `src/shared/sandbox/`                  | Copy of `typescript/catalogs/shared/sandbox/` made by the `copy-shared` build step: the proxy, the base element, the host adapter and the helpers shared with `@a2ui/catalog-iframe` |
+| File                                   | Responsibility                                                                                                                                                                |
+| :------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/catalog.json`                     | Copy of `catalogs/mcp/v1/catalog.json` made by the `copy-catalog` build step                                                                                                  |
+| `src/index.ts`                         | Package entry: `mcpCatalog`, `A2uiMcpApp`, `configureMcpCatalog` and the `*Api` and `*Implementation` of every function                                                       |
+| `src/catalog.ts`                       | `MCP_CATALOG_ID` and `mcpCatalog`: the `McpApp` component, `callMcpTool` and the data functions                                                                               |
+| `src/mcp_catalog_config.ts`            | `configureMcpCatalog`: the host's MCP client resolver, message processor and sandbox location                                                                                 |
+| `src/functions/callMcpTool.ts`         | MCP tool execution, the tool data payload, UI resource discovery, caching, and message decoding                                                                               |
+| `src/functions/transform_data.ts`      | `transformData`                                                                                                                                                               |
+| `src/functions/update_data_model.ts`   | `updateDataModel`                                                                                                                                                             |
+| `src/functions/split.ts`               | `split`                                                                                                                                                                       |
+| `src/functions/regex_capture.ts`       | `regexCapture`                                                                                                                                                                |
+| `src/functions/regex_support.ts`       | `compileSafeRegex` (the cached Unicode compilation validated with `analyzeRegex` from `@a2ui/web_core`) and `mapTextValue`, the string-or-array mapping of the text functions |
+| `src/dynamic-values.ts`                | Resolution of dynamic values nested in literal containers                                                                                                                     |
+| `src/components/mcp_app.ts`            | The `McpApp` universal component and its API                                                                                                                                  |
+| `src/components/mcp_app_bridge.ts`     | `McpAppBridge`: `AppBridge` setup, tool calls, function calls and data model sync                                                                                             |
+| `src/components/payload_validation.ts` | JSON Schema validation of function call arguments against `allowedFunctions`                                                                                                  |
+
+The double-iframe sandbox proxy, base element, host adapter, and shared helpers live in [`@a2ui/sandbox`](../../utilities/sandbox/README.md).
 
 ## Building
 
@@ -497,16 +512,16 @@ The package is `@a2ui/catalog-mcp`. It compiles to `dist/`, and consumers
 import it by name rather than reaching into `src`:
 
 ```bash
-# Builds @a2ui/web_core first, then this package
+# Builds @a2ui/web_core and @a2ui/sandbox first, then this package
 yarn workspaces foreach -R --from @a2ui/catalog-mcp --topological-dev run build
 
-# Or, if @a2ui/web_core is already built
+# Or, if @a2ui/web_core and @a2ui/sandbox are already built
 yarn workspace @a2ui/catalog-mcp build
 ```
 
 ## Running tests
 
-The function tests run on Node's test runner with the `tsx` loader, directly against the TypeScript sources. The component, catalog and shared sandbox tests run with Karma in headless Chrome against the real sandbox proxy and a fixture app built on the MCP Apps App SDK. The `test` script runs both:
+The function tests run on Node's test runner with the `tsx` loader, directly against the TypeScript sources. The component and catalog tests run with Karma in headless Chrome against the real sandbox proxy from `@a2ui/sandbox` and a fixture app built on the MCP Apps App SDK. The `test` script runs both:
 
 ```bash
 # Every test in the MCP catalog workspace

@@ -424,13 +424,13 @@
         components:
           - id: "root"
             component: "Column"
-            catalogId: "conformance/simplified"
+            "@catalogId": "conformance/simplified"
             children:
               componentId: "itemRow"
               path: "/items"
           - id: "itemRow"
             component: "Text"
-            catalogId: "conformance/simplified"
+            "@catalogId": "conformance/simplified"
             text:
               "@call": "@index"
               args:
@@ -638,7 +638,7 @@
             label: "Email"
             value:
               "@path": "/email"
-            checks:
+            "@checks":
               - condition:
                   "@call": "required"
                   args:
@@ -664,7 +664,7 @@
             label: "Zip"
             value:
               "@path": "/zip"
-            checks:
+            "@checks":
               - condition:
                   "@call": "regex"
                   args:
@@ -1132,7 +1132,7 @@
 
 - name: test_compile_express_surface_targeting_names_a_catalog
   features: [F-AGT-51]
-  description: With multiple active catalogs, a component resolves against the catalog that defines it and carries its catalogId while createSurface omits catalogId.
+  description: With multiple active catalogs, a component resolves against the catalog that defines it and carries its `@catalogId` while createSurface omits catalogId.
   action: compile
   args:
     format: express
@@ -1149,7 +1149,7 @@
         components:
           - id: "root"
             component: "Gauge"
-            catalogId: "conformance/custom"
+            "@catalogId": "conformance/custom"
             value: 0.5
 
 - name: test_compile_express_delete_surface
@@ -1468,7 +1468,7 @@
             label: "Zip"
             value:
               "@path": "/zip"
-            checks:
+            "@checks":
               - condition:
                   "@call": "required"
                   args:
@@ -1501,14 +1501,14 @@
             label: "Email"
             value:
               "@path": "/email"
-            checks:
+            "@checks":
               - condition:
                   "@call": "required"
                   args:
                     value:
                       "@path": "/email"
   expect_present:
-    - "/0/createSurface/components/0/checks/0/message"
+    - "/0/createSurface/components/0/@checks/0/message"
 
 - name: test_compile_express_empty_block_is_a_parse_error
   description: A block with no statements is a parse error rather than an empty message list.
@@ -2433,7 +2433,7 @@
     category: "ValidationError"
 
 - name: test_compile_express_empty_extensions_preserved
-  description: Supplying an empty map literal to extensions={} on surface() or a component preserves metadata.extensions as an empty object.
+  description: Supplying an empty map literal to extensions={} on surface() or a component preserves createSurface.metadata.extensions and the component's `@metadata.extensions` as empty objects.
   action: compile
   args:
     format: express
@@ -2452,7 +2452,7 @@
           - id: "root"
             component: "Text"
             text: "Hello"
-            metadata:
+            "@metadata":
               extensions: {}
 
 - name: test_compile_express_extensions_top_level_call_is_validation_error
@@ -2562,10 +2562,106 @@
             label: "Name"
             value:
               "@path": "/name"
-            checks:
+            "@checks":
               - condition:
                   "@call": "required"
                   args:
                     value:
                       "@path": "/name"
                 message: "Name is required"
+
+- name: test_compile_express_option_object_coercion_with_one_of_databinding
+  features: [F-AGT-21]
+  description: Literal string options coerce to {label, value} objects when the property schema uses a oneOf union that also admits DataBinding.
+  action: compile
+  args:
+    format: express
+    catalog: "test_data/catalogs/union_express_catalog_v1_0.json"
+  input: 'root = ToggleGroup(["Day", "Week"])'
+  expect:
+    - version: "1.0"
+      createSurface:
+        surfaceId: "default_surface"
+        catalogId: "conformance/union_express"
+        components:
+          - id: "root"
+            component: "ToggleGroup"
+            options:
+              - label: "Day"
+                value: "Day"
+              - label: "Week"
+                value: "Week"
+
+- name: test_compile_express_one_of_option_property_allows_data_binding
+  features: [F-AGT-21]
+  description: A union option property admitting DataBinding still compiles a $/path reference as a data binding.
+  action: compile
+  args:
+    format: express
+    catalog: "test_data/catalogs/union_express_catalog_v1_0.json"
+  input: "root = ToggleGroup($/choices)"
+  expect:
+    - version: "1.0"
+      createSurface:
+        surfaceId: "default_surface"
+        catalogId: "conformance/union_express"
+        components:
+          - id: "root"
+            component: "ToggleGroup"
+            options:
+              "@path": "/choices"
+
+- name: test_compile_express_raw_triple_quoted_code_is_kept_byte_exact
+  features: [F-AGT-21]
+  description: A raw triple-quoted string compiles to exactly the characters between its quotes, including the line break after the opening quotes. Nothing inside it is unescaped, and backslashes, quotes, template literals, comment markers, sentinel tags and lines that look like Express statements are not read as Express.
+  action: compile
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  input: |-
+    code = Text(r"""
+    // comment -- not Express /* block */ # hash
+    const re = /^\d+\t\n$/, tag = "<a2ui></a2ui>";
+    surface("no")
+    root = Text("no")
+    const s = `v=${x} $/path`, q = 'it\'s "ok"';
+    """)
+    root = Card(code)
+  expect:
+    - version: "1.0"
+      createSurface:
+        surfaceId: "default_surface"
+        catalogId: "conformance/simplified"
+        components:
+          - id: "code"
+            component: "Text"
+            text: |
+
+              // comment -- not Express /* block */ # hash
+              const re = /^\d+\t\n$/, tag = "<a2ui></a2ui>";
+              surface("no")
+              root = Text("no")
+              const s = `v=${x} $/path`, q = 'it\'s "ok"';
+          - id: "root"
+            component: "Card"
+            child: "code"
+
+- name: test_compile_express_escaped_triple_quoted_string_with_quotes
+  features: [F-AGT-21]
+  description: An escaped triple-quoted string resolves `\"` and `\\`, so it can carry `"""` and end with a quote, which a raw triple-quoted string cannot.
+  action: compile
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  input: |-
+    root = Text("""say \"\"\"hi\"\"\"
+    to C:\\temp \"you\"""")
+  expect:
+    - version: "1.0"
+      createSurface:
+        surfaceId: "default_surface"
+        catalogId: "conformance/simplified"
+        components:
+          - id: "root"
+            component: "Text"
+            text: "say \"\"\"hi\"\"\"\nto C:\\temp \"you\""

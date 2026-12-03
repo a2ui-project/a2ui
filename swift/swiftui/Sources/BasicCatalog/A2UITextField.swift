@@ -15,7 +15,6 @@
 import A2UICore
 import A2UISwiftUI
 import BasicCatalog
-import OrderedJSON
 import SwiftUI
 
 // MARK: - Component Implementation
@@ -39,32 +38,9 @@ public struct A2UITextField: View {
     self.node = node
   }
 
-  private var labelText: String {
-    node.string(for: "label") ?? ""
-  }
-
   /// The optional hint text resolved from the v1.0 `placeholder` property.
   public var placeholderText: String? {
     node.string(for: "placeholder")
-  }
-
-  /// The prompt shown inside single-line fields; when `nil`, SwiftUI falls back to the label.
-  private var prompt: Text? {
-    placeholderText.map { Text($0) }
-  }
-
-  /// The top inset of the first line in `TextEditor`: the backing `UITextView` insets its text by
-  /// 8 points, while the `NSTextView` on macOS has no inset.
-  private var editorTextTopInset: CGFloat {
-    #if os(macOS)
-      0
-    #else
-      8
-    #endif
-  }
-
-  private var variant: String {
-    node.string(for: "variant") ?? "shortText"
   }
 
   /// Two-way binding for the text field's `value` property.
@@ -87,71 +63,33 @@ public struct A2UITextField: View {
     node.validationResults
   }
 
-  private var hasError: Bool {
-    !validationErrors.isEmpty
-  }
-
   public var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      if !labelText.isEmpty {
-        Text(labelText)
-          .font(.subheadline.weight(.medium))
-          .foregroundStyle(hasError ? Color.red : Color.secondary)
-          .accessibilityHidden(true)
-      }
-
-      inputFieldForVariant
-        .padding(10)
-        .background(Color.gray.opacity(0.12))
-        .cornerRadius(8)
-        .overlay(
-          RoundedRectangle(cornerRadius: 8)
-            .stroke(
-              hasError ? Color.red : Color.primary.opacity(0.1), lineWidth: hasError ? 1.5 : 1)
-        )
-        .accessibilityIdentifier("a2ui-\(node.id)")
-        .a2uiAccessibilityControl(for: node, defaultLabel: labelText)
-
-      A2UICheckMessage(node: node, identifierPrefix: "A2UITextField")
-    }
+    A2UITextFieldStyleHost(node: node)
   }
+}
 
-  @ViewBuilder
-  private var inputFieldForVariant: some View {
-    switch variant {
-    case "obscured":
-      SecureField(labelText, text: valueBinding, prompt: prompt)
-        .accessibilityIdentifier("a2ui-\(node.id)")
-    case "longText":
-      TextEditor(text: valueBinding)
-        .scrollContentBackground(.hidden)
-        .frame(minHeight: 80)
-        // TextEditor takes no title, so name it for VoiceOver explicitly.
-        .accessibilityLabel(labelText.isEmpty ? (placeholderText ?? "") : labelText)
-        .overlay(alignment: .topLeading) {
-          // TextEditor has no native prompt, so draw the placeholder while it is empty.
-          if let placeholderText, valueBinding.wrappedValue.isEmpty {
-            Text(placeholderText)
-              .foregroundStyle(Color.secondary)
-              .padding(.top, editorTextTopInset)
-              .padding(.leading, 5)
-              .allowsHitTesting(false)
-              .accessibilityHidden(true)
-          }
-        }
-        .accessibilityIdentifier("a2ui-\(node.id)")
-    case "number":
-      #if os(iOS)
-        TextField(labelText, text: valueBinding, prompt: prompt)
-          .keyboardType(.decimalPad)
-          .accessibilityIdentifier("a2ui-\(node.id)")
-      #else
-        TextField(labelText, text: valueBinding, prompt: prompt)
-          .accessibilityIdentifier("a2ui-\(node.id)")
-      #endif
-    default:
-      TextField(labelText, text: valueBinding, prompt: prompt)
-        .accessibilityIdentifier("a2ui-\(node.id)")
-    }
+/// Resolves the environment's ``A2UITextFieldStyle`` inside the view tree, so reading
+/// `A2UITextField.body` outside a hosted view doesn't read the environment.
+private struct A2UITextFieldStyleHost: View {
+  @Environment(\.a2uiTextFieldStyle) private var style
+  @Environment(\.isEnabled) private var isEnabled
+
+  let node: Node
+
+  var body: some View {
+    let labelText = node.string(for: "label") ?? ""
+    let variant =
+      A2UITextFieldStyleConfiguration.Variant(rawValue: node.string(for: "variant") ?? "")
+      ?? .shortText
+    let configuration = A2UITextFieldStyleConfiguration(
+      label: labelText.isEmpty ? nil : A2UITextFieldStyleConfiguration.Label(labelText),
+      field: A2UITextFieldStyleConfiguration.Field(node: node, variant: variant),
+      checkMessage: A2UITextFieldStyleConfiguration.CheckMessage(node: node),
+      variant: variant,
+      errorMessage: node.validationErrors.first,
+      isDisabled: !isEnabled,
+      node: node
+    )
+    style.resolve(configuration: configuration)
   }
 }

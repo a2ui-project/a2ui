@@ -15,12 +15,33 @@
  */
 
 import gts from 'gts';
+import jsdoc from 'eslint-plugin-jsdoc';
 
 /**
  * Shared ESLint preset across all A2UI monorepo packages.
  */
 export default [
   ...gts,
+  {
+    plugins: {jsdoc},
+    settings: {
+      jsdoc: {
+        // Align with Google TypeScript Style Guide (https://google.github.io/styleguide/tsguide.html#jsdoc)
+        tagNamePreference: {
+          returns: 'return',
+          fileoverview: 'fileoverview',
+        },
+      },
+    },
+    rules: {
+      'jsdoc/check-tag-names': [
+        'error',
+        {definedTags: ['nocollapse', 'element', 'externs', 'record', 'struct']},
+      ],
+      'jsdoc/check-alignment': 'error',
+      'jsdoc/check-param-names': ['error', {checkDestructured: false}],
+    },
+  },
   {
     rules: {
       // Decouple formatting from linting (rely strictly on Prettier for formatting)
@@ -46,6 +67,20 @@ export default [
         },
       ],
       '@typescript-eslint/ban-ts-comment': 'error',
+    },
+  },
+  {
+    files: ['**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts'],
+    ignores: ['**/v0_8/**', '**/0.8/**', '**/v0_9/schema/index.ts', '**/v1_0/schema/index.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'ExportAllDeclaration[exported=null]',
+          message:
+            'Avoid wildcard barrel exports (`export *`). Use explicit named exports (`export { ... }`) or namespace exports (`export * as ...`).',
+        },
+      ],
     },
   },
   {

@@ -497,8 +497,6 @@
     - python-agent
     - ts-agent
     - dart-agent
-  knownGaps:
-    dart-agent: a2ui_agent for Dart does not implement the skill generation API.
 - id: F-AGT-07
   title: Common Parser interface (has_a2ui_content, unwrap, wrap, parse_response,
     parse_chunk)
@@ -592,13 +590,11 @@
 - id: F-AGT-18
   title: read_renderer_capabilities metadata extractor for v1.0 and v0.9
   specAnchor: specification/v1_0/docs/a2ui_protocol.md#renderer-capabilities
-  blueprintAnchor: blueprints/modules/a2ui_agent.blueprint.md#read_renderer_capabilities
+  blueprintAnchor: blueprints/modules/a2ui_agent.blueprint.md#read_renderer_capabilities-a2uiutilsrenderer_capabilities
   claimedBy:
     - python-agent
     - ts-agent
     - dart-agent
-  uncovered: Covered by per-language read_renderer_capabilities unit tests pending
-    shared conformance action.
 - id: F-AGT-19
   title: DirectJsonFormat prompt generation, JSON fence stripping, and response parsing
   specAnchor: specification/v1_0/docs/a2ui_protocol.md#usage-pattern-the-prompt-generate-validate-loop
@@ -691,7 +687,7 @@
 - id: F-AGT-30
   title: A2A capability extraction from request message metadata
   specAnchor: specification/v1_0/extensions/a2a/docs/a2ui_extension_specification.md#a2uirenderercapabilities
-  blueprintAnchor: blueprints/modules/a2ui_agent.blueprint.md#read_renderer_capabilities
+  blueprintAnchor: blueprints/modules/a2ui_agent.blueprint.md#read_renderer_capabilities-a2uiutilsrenderer_capabilities
   claimedBy:
     - python-a2a
   uncovered: Covered by Python A2A unit tests in python/a2ui_a2a/tests/.
@@ -788,13 +784,6 @@
     - python-agent
     - ts-agent
     - dart-agent
-- id: F-AGT-43
-  title: Legacy Kotlin A2uiAgent multi-turn streaming loop with tool registry
-  specAnchor: specification/v0_9_1/docs/a2ui_protocol.md#protocol-overview-data-flow
-  blueprintAnchor: blueprints/modules/a2ui_agent.blueprint.md#1-unified-architecture-overview
-  claimedBy: []
-  uncovered: Legacy Kotlin demo agent excluded from active multi-language conformance
-    harnesses.
 - id: F-AGT-44
   title: Format-locked tag parsing (DirectJSON ignores <a2ui>, Express ignores <a2ui-json>)
   specAnchor: specification/v1_0/docs/sdks_spec.md#inference-sdk-a2ui_inference-a2uiinference

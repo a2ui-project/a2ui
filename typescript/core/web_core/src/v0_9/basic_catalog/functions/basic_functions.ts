@@ -66,7 +66,20 @@ import {
 } from '../../../common/basic_functions.js';
 
 export {isSafeRegex, type SafeRegexOptions} from './safe_regex.js';
-export * from './legacy_functions_api.js';
+export {
+  AddApi,
+  SubtractApi,
+  MultiplyApi,
+  DivideApi,
+  EqualsApi,
+  NotEqualsApi,
+  GreaterThanApi,
+  LessThanApi,
+  ContainsApi,
+  StartsWithApi,
+  EndsWithApi,
+  LEGACY_V09_FUNCTION_APIS,
+} from './legacy_functions_api.js';
 
 // Legacy arithmetic, comparison, and string functions. See
 // `legacy_functions_api.ts` for why they are kept.
@@ -266,7 +279,7 @@ export const OpenUrlImplementation = createOpenUrlImplementation(OpenUrlApi);
  * catalog document.
  *
  * @param options Configuration options containing optional locale.
- * @returns Array of function implementations.
+ * @return Array of function implementations.
  */
 export function createV09SpecFunctions(options?: {locale?: string}): FunctionImplementation[] {
   const locale = options?.locale;
@@ -303,7 +316,7 @@ export const V09_SPEC_FUNCTIONS: FunctionImplementation[] = createV09SpecFunctio
  * that should match the published document uses {@link createV09SpecFunctions}.
  *
  * @param options Configuration options containing optional locale.
- * @returns Array of function implementations.
+ * @return Array of function implementations.
  */
 export function createBasicCatalogFunctions(options?: {locale?: string}): FunctionImplementation[] {
   return [...LEGACY_V09_FUNCTIONS, ...createV09SpecFunctions(options)];

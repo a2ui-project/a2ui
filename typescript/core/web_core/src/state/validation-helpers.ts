@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import {componentPayloadState} from '../catalog/component_envelope.js';
 import {Catalog, ComponentApi} from '../catalog/types.js';
 import {A2uiValidationError} from '../errors.js';
 import {
@@ -76,7 +77,7 @@ const catalogRules = new WeakMap<Catalog<ComponentApi>, boolean>();
  * @param validationConfig Active validation configuration, if any.
  * @param resolveCatalog Callback resolving each component's catalog on the surface.
  * @param graphBounds Map holding the last recorded bound per surface components model.
- * @returns The bound of the surface with the batch applied, to record once
+ * @return The bound of the surface with the batch applied, to record once
  *     it is applied, or undefined when there is none to record.
  */
 export function validateComponentGraph<T extends ComponentApi>(
@@ -169,7 +170,7 @@ export function defersGraphChecks(validationConfig: ValidationConfig | undefined
  * Reads a batch of components as `validateCandidateTopology` reads it into
  * its candidate model: each component's type, catalog and child references.
  *
- * @returns The batch, or undefined when a component in it has no type or a
+ * @return The batch, or undefined when a component in it has no type or a
  *     catalog that declares no components, whose references the topology
  *     and composition checks read differently; such a batch is checked
  *     against the whole surface.
@@ -181,14 +182,18 @@ function batchGraph<T extends ComponentApi>(
 ): BatchGraph<T> | undefined {
   const batch: BatchGraph<T> = {children: new Map(), types: new Map(), catalogs: new Map()};
   for (const comp of newComponents) {
-    const {id, component, ...properties} = comp;
+    const {id, component} = comp;
     if (typeof id !== 'string' || !id) continue;
     const catalog = resolveCatalog(comp, surface);
-    delete properties.catalogId;
-    delete properties.metadata;
     const type =
       (typeof component === 'string' ? component : surface.componentsModel.get(id)?.type) || '';
     if (!type || catalog.components.size === 0) return undefined;
+    const {properties} = componentPayloadState(
+      comp,
+      surface.protocolVersion,
+      catalog.components.get(type)?.schema,
+      {defaultCatalogSchema: surface.defaultCatalog?.components.get(type)?.schema},
+    );
     const children = Array.from(
       getComponentReferences({...properties, id, component: type}, catalog.componentRefMap),
       ([childId]) => childId,
@@ -566,7 +571,7 @@ export function validateCompositionConstraints<T extends ComponentApi>(
  * @param resolveCatalog Callback resolving each component's catalog on the surface.
  * @param validationConfig Active validation configuration, if any.
  * @param collectGraph Whether to return the references of that surface.
- * @returns When `collectGraph` is set, each component of that surface with
+ * @return When `collectGraph` is set, each component of that surface with
  *     the ids it references; otherwise, or without a config, undefined.
  */
 export function validateCandidateTopology<T extends ComponentApi>(
@@ -586,16 +591,22 @@ export function validateCandidateTopology<T extends ComponentApi>(
   }
 
   for (const comp of newComponents) {
-    const {id, component, ...properties} = comp;
+    const {id, component} = comp;
     if (typeof id !== 'string' || !id) continue;
 
     const targetCatalog = resolveCatalog(comp, surface);
-    delete properties.catalogId;
-    delete properties.metadata;
-
     const existing = candidateModel.get(id);
     const componentType = (typeof component === 'string' ? component : existing?.type) || '';
     if (!componentType) continue;
+    // The properties the component would store: below v1.0 a `metadata` or
+    // `catalogId` is an ordinary property, and from v1.0 the envelope mixins
+    // are split from the component's own properties.
+    const {properties} = componentPayloadState(
+      comp,
+      surface.protocolVersion,
+      targetCatalog.components.get(componentType)?.schema,
+      {defaultCatalogSchema: surface.defaultCatalog?.components.get(componentType)?.schema},
+    );
 
     if (existing) {
       if (componentType !== existing.type || existing.catalog.id !== targetCatalog.id) {

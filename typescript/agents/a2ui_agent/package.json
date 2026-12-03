@@ -1,6 +1,6 @@
 {
   "name": "@a2ui/agent",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "A2UI Agent SDK for TypeScript and Node.js",
   "homepage": "https://a2ui.org/",
   "repository": {
@@ -34,13 +34,14 @@
     "src"
   ],
   "scripts": {
-    "prepublishOnly": "node -e \"if(!process.cwd().endsWith('dist')) { console.error('Error: This package must be published from the dist/ directory. Run `yarn build` then `cd dist && yarn npm publish`'); process.exit(1); }\"",
-    "publish:package": "yarn build && node ../../scripts/prepare-publish.mjs && cd dist && touch yarn.lock && yarn install && yarn npm publish --access public",
+    "prepublishOnly": "node ../../scripts/check-publish-dir.mjs",
+    "publish:package": "node ../../scripts/publish-package.mjs",
     "prepack": "yarn build",
     "prepare": "yarn build",
     "build": "wireit",
     "build:tsc": "wireit",
     "test": "wireit",
+    "test:unit": "vitest run tests/unit",
     "test:conformance": "vitest run tests/conformance",
     "test:timing": "wireit",
     "typecheck": "tsc -p tsconfig.check.json --noEmit",
@@ -122,7 +123,7 @@
     "antlr-ng": "1.0.10",
     "eslint": "^10.4.1",
     "js-yaml": "^4.3.0",
-    "typescript": "5.9.3",
+    "typescript": "6.0.3",
     "vitest": "^4.1.8",
     "wireit": "^0.15.0-pre.2"
   },
