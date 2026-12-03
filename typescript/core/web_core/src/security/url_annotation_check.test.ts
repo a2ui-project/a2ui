@@ -161,6 +161,22 @@ describe('findUrlAnnotationProblems', () => {
     );
   });
 
+  it('follows each shared definition once per component', () => {
+    // 40 levels of definitions that each reference the next one twice: following
+    // every path would visit 2^40 schemas.
+    const $defs: Record<string, unknown> = {};
+    for (let i = 0; i < 40; i++) {
+      $defs[`D${i}`] = {
+        properties: {a: {$ref: `#/$defs/D${i + 1}`}, b: {$ref: `#/$defs/D${i + 1}`}},
+      };
+    }
+    $defs['D40'] = {properties: {iconUrl: DYNAMIC_STRING}};
+    assert.deepStrictEqual(
+      findUrlAnnotationProblems(catalog({Card: {properties: {x: {$ref: '#/$defs/D0'}}}}, {$defs})),
+      [`Card.x${'.a'.repeat(40)}.iconUrl: no x-a2ui-url-context`],
+    );
+  });
+
   it('lets the built-in list cover the basic catalogs only', () => {
     const components = {
       Image: {properties: {url: DYNAMIC_STRING}},
