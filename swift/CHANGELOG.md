@@ -74,8 +74,8 @@
     `DataContext` or `SurfaceViewModel`. `FunctionHandler` gains `urlSecurityPolicy` and
     `sanitizeURL(_:context:info:)` requirements; their defaults apply
     `PermissiveURLSecurityPolicy`, so a handler written by the host gets the baseline only.
-  ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
-  [#4121](https://github.com/a2ui-project/a2ui/pull/4121)).
+    ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
+    [#4121](https://github.com/a2ui-project/a2ui/pull/4121)).
 - Deprecate `BasicCatalog.sanitizeMediaURL(_:)`. It still trims surrounding whitespace, then runs
   the URL security policy baseline for `media`, which also rejects `data:image/svg+xml`, `data:`
   URLs that aren't images, audio, or video, non-ASCII hosts, and numeric hosts other than
