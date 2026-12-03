@@ -897,12 +897,17 @@ export class SurfaceModel<
    * Components and functions usually call `sanitizeUrl` on their
    * `ComponentContext` or `DataContext`, which fill in `info`.
    *
+   * A value that isn't a string, such as a missing optional prop or a number
+   * from the data model, resolves to `undefined` without a warning, as it
+   * does for a marked prop.
+   *
    * @param url The URL to check.
    * @param context How the URL is used.
    * @param info Where the URL comes from. The surface ID is filled in.
    * @return The URL to use, possibly rewritten, or `undefined` when blocked.
    */
   sanitizeUrl(url: string, context: UrlContext, info?: UrlCheckInfo): string | undefined {
+    if (typeof url !== 'string') return undefined;
     const fullInfo: UrlCheckInfo = {...info, surfaceId: this.id};
     const result = applyUrlSecurityPolicy(this.urlSecurityPolicy, url, context, fullInfo);
     if (result === undefined) this.reportBlockedUrl(url, context, fullInfo);
