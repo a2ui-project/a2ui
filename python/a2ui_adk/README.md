@@ -29,9 +29,11 @@ Available with the base install:
   `A2uiProcessorProvider`) that return them per context. The processor holds
   everything else: the catalogs, the example turns, the inference format, and
   the `RendererState` bound to it for Canvas UIs. The toolset adds the
-  processor's prompt to the model's instructions, compiles each tool call with
-  the processor's parser, and validates the resulting A2UI JSON messages
-  before they are sent.
+  processor's prompt to the model's instructions, awaits
+  `processor.aparse_response()` on each tool call (running synchronous and
+  `async def` macros or other async message transformers in
+  `processor.pipeline`), and validates the resulting A2UI JSON messages before
+  they are sent.
 - `A2uiInstruction` is an ADK instruction provider for an agent that writes
   A2UI in its text response. Pass it as `LlmAgent.instruction` with the
   agent's own instruction and the same processor or callbacks as the toolset.
@@ -57,7 +59,11 @@ Available with the `a2a` extra:
   convert ADK events and GenAI parts into A2A parts with A2UI data, using the
   request's `A2uiRequestProcessor`. `A2uiEventConverter` gets the processor
   from its `a2ui_processor` argument, such as `A2uiProcessorStore.get`. Pass
-  it to ADK's `A2aAgentExecutor`.
+  it to ADK's `A2aAgentExecutor`. Because ADK's converter hooks are
+  synchronous, text-based A2UI conversion supports catalog-only pruning
+  pipelines synchronously, while agents using async message transformers (such
+  as `MacroExpander`) must deliver UI via `SendA2uiToClientToolset` (plain
+  conversational text continues to stream normally).
 - `a2ui_rpc_callback` (also in `a2ui.adk.a2a`) returns a
   `before_agent_callback` that answers the renderer's A2UI v1.0
   `callAgentFunction` messages without running the agent. When the request

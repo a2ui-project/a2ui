@@ -31,14 +31,20 @@ This installs `a2ui-agent-sdk` and `a2a-sdk` (0.3 or 1.x) as dependencies.
   prefer them, and `try_activate_a2ui_extension`, over reading `Part.root` or
   calling `RequestContext.add_activated_extension`. On 1.x,
   `get_a2ui_datapart` returns a read-only copy of the part's `data` and
-  `metadata`. `to_a2a_parts` converts
-  the parts that `A2uiRequestProcessor.parse_response()` returns, and
+  `metadata`. `to_a2a_parts` converts the parts that
+  `A2uiRequestProcessor.parse_response()` or `aparse_response()` returns, and
   `stream_response_to_parts` reads a streamed response through a
-  `ResponseStream`, such as one from `A2uiRequestProcessor.open_stream()`.
-  Both leave validation errors to the caller. `parse_content_to_parts`
-  parses a whole response with a `Parser`, such as
-  `A2uiRequestProcessor.parser`, and logs and drops one that fails. A canvas
-  agent passes it the `RendererState` it keeps with `state=`.
+  `ResponseStream` (from `A2uiRequestProcessor.open_stream()`) or an
+  `AsyncResponseStream` (from `A2uiRequestProcessor.aopen_stream()`, required
+  for async message transformers such as `MacroExpander`). Both leave
+  validation errors to the caller. `parse_content_to_parts` parses a whole
+  response synchronously with an `A2uiRequestProcessor` (supporting
+  catalog-only pruning pipelines, and raising `RuntimeError` if async message
+  transformers are configured) or a `Parser`, logging and dropping responses
+  that fail. `aparse_content_to_parts` is the async counterpart that awaits
+  `A2uiRequestProcessor.aparse_response()` so sync and `async def` macros and
+  other async message transformers run before transport validation. A canvas
+  agent passes either helper the `RendererState` it keeps with `state=`.
   `extract_a2ui_json_to_parts` extracts text and `<a2ui-json>` blocks into
   A2A parts without requiring a `Parser` or `Catalog`.
 - RPC helpers (v1.0): `get_a2ui_messages` returns the A2UI messages in an

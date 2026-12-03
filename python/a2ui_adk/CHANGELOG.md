@@ -1,5 +1,16 @@
 ## Unreleased
 
+- Route `SendA2uiToClientToolset` through `A2uiRequestProcessor.aparse_response`
+  (with `assume_unknown_surfaces` in stateless mode) so sync and `async def`
+  macros and transformer pipelines work end-to-end with tool-based ADK agents
+  (surfacing `on_error="raise"` failures to the model for self-correction).
+  Route `A2uiPartConverter` through `A2uiRequestProcessor` for catalog-only
+  pipelines, avoid opening a synchronous text stream in `A2uiEventConverter`
+  when async message transformers are configured so tool-based agents can still
+  stream conversational text, and update dependency constraints to
+  `a2ui-agent-sdk>0.13.0` and `a2ui-a2a>0.5.0` (for the `a2a` extra)
+  ([#4535](https://github.com/a2ui-project/a2ui/pull/4535)).
+
 ## 0.4.0 (2026-12-02)
 
 - `A2uiEventConverter`, `A2uiSubagentMap`, `a2ui_rpc_callback` and

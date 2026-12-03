@@ -53,12 +53,18 @@ class A2uiPartConverter:
     """A processor-aware GenAI to A2A part converter.
 
     This converter handles both tool-based A2UI (via `send_a2ui_json_to_client`)
-    and text-based A2UI (via the format's delimiter tags). The processor
-    supplies everything it needs: the parser for its inference format, the
-    catalogs that text-based A2UI is validated against, and the
+    and synchronous text-based A2UI (via the format's delimiter tags). The
+    processor supplies everything it needs: the parser for its inference format,
+    the catalogs that text-based A2UI is validated against, and the
     `RendererState` bound to it, if any, which text-based A2UI is checked
     against and applied to. Each part is labeled with its message's protocol
     version.
+
+    Because ADK's part converter hook is synchronous, text-based A2UI conversion
+    only supports processors without async message transformers (catalog-only
+    pruning pipelines work synchronously). When using async message transformers
+    such as `MacroExpander`, deliver UI via `SendA2uiToClientToolset` (which
+    awaits `processor.aparse_response()` before producing the tool response).
 
     Args:
         processor: The request processor for the client's catalogs.
@@ -79,6 +85,25 @@ class A2uiPartConverter:
         self._parser = processor.parser
         self._state = processor.state
 
+    def _parse_text_to_parts(self, content: str) -> list[a2a_types.Part]:
+        if (
+            self._processor.pipeline is not None
+            and self._processor.pipeline.has_message_transforms
+        ):
+            raise RuntimeError(
+                "A2uiPartConverter cannot run async message transformers"
+                " synchronously because ADK's part converter hook is"
+                " synchronous. Use SendA2uiToClientToolset to deliver A2UI"
+                " payloads when async transformers or MacroExpander are"
+                " configured."
+            )
+        return parse_content_to_parts(
+            content,
+            parser=self._processor,
+            fallback_text=self._fallback_text,
+            state=self._state,
+        )
+
     def convert(self, part: genai_types.Part) -> list[a2a_types.Part]:
         """Converts a GenAI part to A2A parts, with A2UI validation.
 
@@ -87,6 +112,12 @@ class A2uiPartConverter:
 
         Returns:
             A list of A2A parts.
+
+        Raises:
+            RuntimeError: If `part` contains text-based A2UI content and the
+                processor is configured with async message transformers (such
+                as `MacroExpander`), which cannot run inside ADK's synchronous
+                part converter hook.
         """
         # 1. Handle Tool Responses (FunctionResponse)
         if function_response := part.function_response:
@@ -122,12 +153,7 @@ class A2uiPartConverter:
             if function_response.response:
                 result = function_response.response.get("result")
                 if isinstance(result, str) and self._parser.has_format_content(result):
-                    return parse_content_to_parts(
-                        result,
-                        parser=self._parser,
-                        fallback_text=self._fallback_text,
-                        state=self._state,
-                    )
+                    return self._parse_text_to_parts(result)
 
         # 2. Handle Tool Calls (FunctionCall) - Skip sending to client
         if (
@@ -138,12 +164,7 @@ class A2uiPartConverter:
         # 3. Handle Text-based A2UI (TextPart)
         if (text := part.text) and not part.thought:
             if self._parser.has_format_content(text):
-                return parse_content_to_parts(
-                    text,
-                    parser=self._parser,
-                    fallback_text=self._fallback_text,
-                    state=self._state,
-                )
+                return self._parse_text_to_parts(text)
 
         # 4. Default conversion for other parts
         converted_part = part_converter.convert_genai_part_to_a2a_part(part)
