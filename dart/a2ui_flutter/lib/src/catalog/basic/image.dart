@@ -12,8 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import 'dart:typed_data';
-
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -83,36 +81,3 @@ Widget _atStart(Widget child) => Align(
   heightFactor: 1,
   child: child,
 );
-
-/// The image inline in a `data:` URL.
-///
-/// Two are equal when their URLs are, unlike [MemoryImage], so a rebuild with
-/// the same URL finds the decoded image in the image cache.
-class _DataUrlImage extends MemoryImage {
-  _DataUrlImage._(this._url, super.bytes);
-
-  /// The image in [url], or null when [url] is not a valid `data:` URL of an
-  /// `image/*` type.
-  static _DataUrlImage? tryParse(String url) {
-    final UriData? data = Uri.tryParse(url)?.data;
-    if (data == null || !data.mimeType.toLowerCase().startsWith('image/')) {
-      return null;
-    }
-    final Uint8List bytes;
-    try {
-      bytes = data.contentAsBytes();
-    } on FormatException {
-      return null;
-    }
-    return _DataUrlImage._(url, bytes);
-  }
-
-  final String _url;
-
-  @override
-  bool operator ==(Object other) =>
-      other is _DataUrlImage && other._url == _url && other.scale == scale;
-
-  @override
-  int get hashCode => Object.hash(_url, scale);
-}

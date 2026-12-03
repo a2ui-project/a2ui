@@ -15,9 +15,8 @@
 import 'dart:convert';
 
 import 'package:a2ui_flutter/basic_catalog.dart';
-// ignore: deprecated_member_use, see https://github.com/a2ui-project/a2ui/issues/3235
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../support/image_server.dart';
 
@@ -41,8 +40,11 @@ void main() {
     'data:image/png;base64,!!!!',
     'data:image/png;base64,a',
     'data:',
+    'data:text/plain;base64,aGVsbG8=',
+    'images/wide.png',
+    'ftp://images.test/wide.png',
   ]) {
-    testWidgets('builds the error widget for the malformed URL $url', (
+    testWidgets('builds the error widget for $url, which it does not load', (
       tester,
     ) async {
       await tester.pumpWidget(
@@ -58,14 +60,18 @@ void main() {
     });
   }
 
-  testWidgets('fetches any other URL', (tester) async {
-    await tester.pumpWidget(
-      const A2uiMediaImage(
-        'https://images.test/wide.png',
-        errorBuilder: _error,
-      ),
-    );
+  for (final url in [
+    'https://images.test/wide.png',
+    'HTTP://images.test/wide.png',
+  ]) {
+    testWidgets('fetches $url over the network', (tester) async {
+      await tester.pumpWidget(A2uiMediaImage(url, errorBuilder: _error));
 
-    expect(tester.widget<Image>(find.byType(Image)).image, isA<NetworkImage>());
-  });
+      final ImageProvider image = tester
+          .widget<Image>(find.byType(Image))
+          .image;
+      expect(image, isA<NetworkImage>());
+      expect((image as NetworkImage).url, url);
+    });
+  }
 }
