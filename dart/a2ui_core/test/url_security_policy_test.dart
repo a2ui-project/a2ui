@@ -257,6 +257,22 @@ void main() {
       );
     });
 
+    test('asks a subclass of the permissive policy', () {
+      final surface = SurfaceModel<ComponentApi>(
+        's',
+        urlSecurityPolicy: _NoMediaPolicy(),
+      );
+      addTearDown(surface.dispose);
+      expect(
+        surface.sanitizeUrl('https://a.example/a.png', UrlContext.media),
+        isNull,
+      );
+      expect(
+        surface.sanitizeUrl('https://a.example/', UrlContext.navigation),
+        'https://a.example/',
+      );
+    });
+
     test('blocks a URL when the policy throws', () {
       final surface = SurfaceModel<ComponentApi>(
         's',
@@ -1085,6 +1101,12 @@ class _BlockingPolicy extends UrlSecurityPolicy {
     calls.add(url);
     return null;
   }
+}
+
+class _NoMediaPolicy extends PermissiveUrlSecurityPolicy {
+  @override
+  String? sanitizeUrl(String url, UrlContext context, {UrlCheckInfo? info}) =>
+      context == UrlContext.media ? null : url;
 }
 
 class _ThrowingPolicy extends UrlSecurityPolicy {
