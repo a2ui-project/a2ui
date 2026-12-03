@@ -178,7 +178,9 @@ export {
   type AgentFunctionCall,
   type AgentFunctionCallOptions,
   type AgentFunctionCaller,
+  type OpenUrlHandler,
   SurfaceModel,
+  type SurfaceModelOptions,
   SurfaceGroupModel,
   SurfaceComponentsModel,
   ComponentModel,
@@ -232,6 +234,7 @@ export {
   A2uiCatalogError,
   A2uiIntegrityError,
   A2uiRecursionError,
+  A2uiUrlBlockedError,
 } from '../processing/index.js';
 export {
   PLACEHOLDER_TYPE,

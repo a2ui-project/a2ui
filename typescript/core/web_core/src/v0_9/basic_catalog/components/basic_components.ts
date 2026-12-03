@@ -20,6 +20,7 @@ import {z} from 'zod';
 
 import {spec, specDef} from '../../../catalog/spec_annotations.js';
 import {CatalogDocumentOptions, ComponentApi} from '../../../catalog/types.js';
+import {markUrlContext} from '../../../security/url_schema.js';
 import {
   AccessibilityAttributesSchema,
   ActionSchema,
@@ -106,11 +107,11 @@ export const ImageApi = {
         'accessibility': AccessibilityAttributesSchema.describe(
           'REF:#/$defs/AccessibilityAttributes',
         ).optional(),
-        'url': spec(
+        'url': markUrlContext(
           DynamicStringSchema.describe(
             'REF:#/$defs/DynamicString|The URL of the image to display.',
           ),
-          {keywords: {'x-a2ui-url-context': 'media'}},
+          'media',
         ),
         'description': DynamicStringSchema.describe(
           'REF:#/$defs/DynamicString|Accessibility text for the image.',
@@ -229,11 +230,11 @@ export const VideoApi = {
         'accessibility': AccessibilityAttributesSchema.describe(
           'REF:#/$defs/AccessibilityAttributes',
         ).optional(),
-        'url': spec(
+        'url': markUrlContext(
           DynamicStringSchema.describe(
             'REF:#/$defs/DynamicString|The URL of the video to display.',
           ),
-          {keywords: {'x-a2ui-url-context': 'media'}},
+          'media',
         ),
       })
       .strict(),
@@ -250,11 +251,11 @@ export const AudioPlayerApi = {
         'accessibility': AccessibilityAttributesSchema.describe(
           'REF:#/$defs/AccessibilityAttributes',
         ).optional(),
-        'url': spec(
+        'url': markUrlContext(
           DynamicStringSchema.describe(
             'REF:#/$defs/DynamicString|The URL of the audio to be played.',
           ),
-          {keywords: {'x-a2ui-url-context': 'media'}},
+          'media',
         ),
         'description': DynamicStringSchema.describe(
           'REF:#/$defs/DynamicString|A description of the audio, such as a title or summary.',

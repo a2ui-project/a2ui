@@ -224,7 +224,9 @@ export {
   type AgentFunctionCall,
   type AgentFunctionCallOptions,
   type AgentFunctionCaller,
+  type OpenUrlHandler,
   SurfaceModel,
+  type SurfaceModelOptions,
 } from '../state/surface-model.js';
 export {
   type A2uiErrorDetail,
@@ -237,6 +239,7 @@ export {
   A2uiCatalogError,
   A2uiIntegrityError,
   A2uiRecursionError,
+  A2uiUrlBlockedError,
 } from '../errors.js';
 export type {ResolvedChildRef} from '../resolution/index.js';
 export type {DataBindingType, FunctionCallType} from '../types/common-types.js';
