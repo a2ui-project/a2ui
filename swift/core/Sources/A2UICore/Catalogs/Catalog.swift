@@ -123,13 +123,16 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
       id: id,
       protocolVersion: protocolVersion,
       components: components.values.map {
-        AnyComponentAPI(
+        var component = AnyComponentAPI(
           name: $0.name,
           schema: $0.schema,
           allowedParents: $0.allowedParents,
           allowedChildren: $0.allowedChildren,
           metadata: $0.metadata
         )
+        component.validatesStaticStringChildren =
+          ($0 as? any StaticStringChildrenValidation)?.validatesStaticStringChildren ?? false
+        return component
       },
       functions: Array(functions.values),
       themeSchema: themeSchema,

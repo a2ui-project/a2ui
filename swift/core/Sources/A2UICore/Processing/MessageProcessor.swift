@@ -1663,8 +1663,13 @@ public final class MessageProcessor: ObservableObject {
     to stack: inout [(value: JSONValue, path: String)]
   ) {
     for (index, item) in items.enumerated().reversed() {
-      let itemPath = basePath.isEmpty ? "\(index)" : "\(basePath)/\(index)"
-      stack.append((item, itemPath))
+      switch item {
+      case .array, .object:
+        let itemPath = basePath.isEmpty ? "\(index)" : "\(basePath)/\(index)"
+        stack.append((item, itemPath))
+      default:
+        break
+      }
     }
   }
 
