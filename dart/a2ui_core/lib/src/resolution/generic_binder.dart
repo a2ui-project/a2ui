@@ -187,7 +187,7 @@ class GenericBinder {
     );
     _behaviorTree = _withUrlPropertyOverrides(
       _withEnvelopeMixins(
-        _scrapeSchemaBehavior(schema.value),
+        _scrapedBehaviorOf(catalog),
         isCheckable: catalog.isComponentCheckable(context.componentModel.type),
       ),
       catalog.id,
@@ -591,8 +591,16 @@ class GenericBinder {
   /// again, which keeps a rewritten URL (such as a proxy URL) from being
   /// checked against the allowlist a second time.
   ///
-  /// Returns the URL to use, or null when it is blocked or not a string.
+  /// Returns the URL to use, or null when it is blocked or not a string. A
+  /// list, such as a binding that resolves to several URLs, is checked item
+  /// by item.
   Object? _filterUrl(Object? value, List<String> path, UrlContext urlContext) {
+    if (value is List) {
+      return [
+        for (var i = 0; i < value.length; i++)
+          _filterUrl(value[i], [...path, '$i'], urlContext),
+      ];
+    }
     if (value is! String) return null;
     return context.sanitizeUrl(
       value,
@@ -648,6 +656,23 @@ class GenericBinder {
     }
 
     return result;
+  }
+
+  /// Behavior trees already scraped, by catalog, then protocol generation
+  /// (v1.0 and later or not), then component schema. A tree depends only on
+  /// those, so every binder of a component type shares one instead of
+  /// walking the schema again.
+  static final Expando<Map<bool, Expando<BehaviorNode>>> _scrapedBehaviors =
+      Expando('scraped behaviors');
+
+  /// The behavior tree of [schema] in [catalog], scraped once and cached.
+  BehaviorNode _scrapedBehaviorOf(
+    Catalog<ComponentApi, FunctionImplementation> catalog,
+  ) {
+    final Expando<BehaviorNode> bySchema =
+        (_scrapedBehaviors[catalog] ??= {})[context.dataContext.atLeastV10] ??=
+            Expando();
+    return bySchema[schema.value] ??= _scrapeSchemaBehavior(schema.value);
   }
 
   BehaviorNode _scrapeSchemaBehavior(

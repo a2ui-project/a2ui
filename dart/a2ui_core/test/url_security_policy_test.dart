@@ -709,6 +709,73 @@ void main() {
           {'src': null, 'label': bad, 'extra': null},
         );
       });
+
+      test('checks a binding that resolves to a list item by item', () async {
+        final catalog = Catalog<ComponentApi, FunctionImplementation>(
+          id: _productCatalogId,
+          protocolVersion: A2uiProtocolVersion.v1_0,
+          components: [
+            ComponentApi(
+              name: 'Gallery',
+              schema: Schema.fromMap({
+                'type': 'object',
+                'properties': {
+                  'component': {'const': 'Gallery'},
+                  'p': url,
+                },
+              }),
+            ),
+          ],
+        );
+        final surface = SurfaceModel<ComponentApi>(
+          's',
+          defaultCatalog: catalog,
+          protocolVersion: '1.0',
+          urlSecurityPolicy: AllowlistUrlSecurityPolicy(
+            media: ['cdn.example.com'],
+          ),
+        );
+        addTearDown(surface.dispose);
+        final warnings = <A2uiWarning>[];
+        surface.onWarning.subscribe(warnings.add);
+        surface.dataModel.set('/list', [bad, good, 3]);
+        surface.componentsModel.addComponent(
+          ComponentModel('g', 'Gallery', {
+            'p': {'@path': '/list'},
+          }),
+        );
+        expect(unwrap(_props(surface, 'g')['p']), [null, good, null]);
+        await _flush();
+        expect(warnings.single.details, containsPair('propertyName', 'p[]'));
+      });
+
+      test('surfaces sharing a catalog keep their own URL overrides', () {
+        final catalog = _productCatalog();
+        Object? tileUrlOn(UrlContext? tileContext) {
+          final surface = SurfaceModel<ComponentApi>(
+            's',
+            defaultCatalog: catalog,
+            protocolVersion: '1.0',
+            urlSecurityPolicy: AllowlistUrlSecurityPolicy(
+              media: ['cdn.example.com'],
+              urlProperties: {
+                _productCatalogId: {
+                  'ProductCard': {'tileUrl': tileContext},
+                },
+              },
+            ),
+          );
+          addTearDown(surface.dispose);
+          surface.componentsModel.addComponent(
+            ComponentModel('card', 'ProductCard', {'tileUrl': bad}),
+          );
+          return _props(surface, 'card')['tileUrl'];
+        }
+
+        expect(tileUrlOn(UrlContext.media), isNull);
+        expect(tileUrlOn(null), bad);
+        expect(tileUrlOn(UrlContext.media), isNull);
+      });
     });
   });
 
