@@ -77,8 +77,8 @@ class _MediaPlayerState extends State<MediaPlayer> {
 
   void _open() {
     final String url = widget.url ?? '';
-    // The resolver already checked the URL; the baseline check here keeps a
-    // player built by hand from loading what the policy would never allow.
+    // The resolver already checked the URL against the policy; the media
+    // views run the baseline again on what they load, as Image does.
     final String? checked = url.isEmpty
         ? null
         : const PermissiveUrlSecurityPolicy().sanitizeUrl(

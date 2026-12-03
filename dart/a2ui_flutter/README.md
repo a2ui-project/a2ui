@@ -227,7 +227,8 @@ A2uiMarkdown(
     onTapLink: (text, href, title) {
       final String? url =
           href == null ? null : sanitizeUrl(href, UrlContext.navigation);
-      if (url != null) launchUrl(Uri.parse(url)).ignore();
+      final Uri? uri = url == null ? null : Uri.tryParse(url);
+      if (uri != null) launchUrl(uri).ignore();
     },
     imageBuilder: (uri, title, alt) {
       final String? src = sanitizeUrl('$uri', UrlContext.media);
@@ -454,7 +455,8 @@ decides which URLs `Image`, `Video`, `AudioPlayer`, `openUrl` and Markdown
 links and images may use. By default it allows `http` and `https` URLs with a
 host, raster image, audio and video `data:` URLs as media, `mailto:` and
 `tel:` links, and relative URLs, and blocks everything else, including hosts
-a parser could read differently. So any `https` host can be fetched. Limit the hosts for agents you don't control:
+a parser could read differently. Limit the hosts for agents you don't
+control:
 
 ```dart
 final processor = MessageProcessor(

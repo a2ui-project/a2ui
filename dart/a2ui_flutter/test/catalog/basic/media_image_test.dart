@@ -47,6 +47,45 @@ void main() {
     expect(find.text('error'), findsNothing);
   });
 
+  testWidgets('decodes a data: URL again only when it changes', (tester) async {
+    final first = 'data:image/png;base64,${base64Encode(widePng)}';
+    late StateSetter setUrl;
+    var url = first;
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: StatefulBuilder(
+          builder: (context, setState) {
+            setUrl = setState;
+            return A2uiMediaImage(url, errorBuilder: _error);
+          },
+        ),
+      ),
+    );
+    final ImageProvider initial = tester
+        .widget<Image>(find.byType(Image))
+        .image;
+
+    setUrl(() => url = String.fromCharCodes(first.codeUnits));
+    await tester.pump();
+    expect(
+      identical(tester.widget<Image>(find.byType(Image)).image, initial),
+      isTrue,
+    );
+
+    setUrl(() => url = 'images/wide.png');
+    await tester.pump();
+    expect(find.text('error'), findsOneWidget);
+
+    setUrl(() => url = first);
+    await tester.pump();
+    expect(find.text('error'), findsNothing);
+    expect(
+      identical(tester.widget<Image>(find.byType(Image)).image, initial),
+      isFalse,
+    );
+  });
+
   for (final url in [
     'data:image/png;base64,!!!!',
     'data:image/png;base64,a',
