@@ -44,12 +44,23 @@ from a2ui.builder.v1_0 import (
     ComponentRef,
     ComponentTree,
     DataBinding,
+    DynamicBoolean,
     DynamicChildList,
+    DynamicNumber,
+    DynamicString,
+    DynamicStringList,
+    DynamicValue,
+    Extensions,
     FunctionCall,
     IdAllocator,
     OPEN_ENUM,
+    OPEN_ENUM_CONTEXT,
     flatten_component_tree,
+    set_surface_extensions,
 )
+
+
+CATALOG_ID = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
 
 
 # =============================================================================
@@ -113,20 +124,20 @@ ChoicePickerDisplayStyle = Annotated[Literal["checkbox", "chips"], OPEN_ENUM]
 class IconNameSvgPath(BuilderBaseModel):
     r"""IconNameSvgPath item model."""
 
-    svg_path: str | DataBinding | FunctionCall = Field(alias="svgPath")
+    svg_path: DynamicString = Field(alias="svgPath")
 
 
 class TabItem(BuilderBaseModel):
     r"""An array of objects, where each object defines a tab with a title and a child component."""
 
-    title: str | DataBinding | FunctionCall
+    title: DynamicString
     child: Child
 
 
 class ChoicePickerOption(BuilderBaseModel):
     r"""The list of available options to choose from."""
 
-    label: str | DataBinding | FunctionCall
+    label: DynamicString
     value: str
 
 
@@ -139,7 +150,7 @@ class Text(ComponentBuilderNode):
     r"""Text component."""
 
     component: Literal["Text"] = "Text"
-    text: str | DataBinding | FunctionCall
+    text: DynamicString
     variant: Optional[TextVariant] = "body"
     weight: Optional[float] = None
 
@@ -148,8 +159,8 @@ class Image(ComponentBuilderNode):
     r"""Image component."""
 
     component: Literal["Image"] = "Image"
-    url: str | DataBinding | FunctionCall
-    description: Optional[str | DataBinding | FunctionCall] = None
+    url: DynamicString
+    description: Optional[DynamicString] = None
     fit: Optional[ImageFit] = "fill"
     variant: Optional[ImageVariant] = "mediumFeature"
     weight: Optional[float] = None
@@ -159,7 +170,7 @@ class Icon(ComponentBuilderNode):
     r"""Icon component."""
 
     component: Literal["Icon"] = "Icon"
-    name: IconName | IconNameSvgPath | DataBinding | FunctionCall
+    name: IconName | IconNameSvgPath | DataBinding
     weight: Optional[float] = None
 
 
@@ -167,10 +178,8 @@ class Video(ComponentBuilderNode):
     r"""Video component."""
 
     component: Literal["Video"] = "Video"
-    url: str | DataBinding | FunctionCall
-    poster_url: Optional[str | DataBinding | FunctionCall] = Field(
-        default=None, alias="posterUrl"
-    )
+    url: DynamicString
+    poster_url: Optional[DynamicString] = Field(default=None, alias="posterUrl")
     weight: Optional[float] = None
 
 
@@ -178,8 +187,8 @@ class AudioPlayer(ComponentBuilderNode):
     r"""AudioPlayer component."""
 
     component: Literal["AudioPlayer"] = "AudioPlayer"
-    url: str | DataBinding | FunctionCall
-    description: Optional[str | DataBinding | FunctionCall] = None
+    url: DynamicString
+    description: Optional[DynamicString] = None
     weight: Optional[float] = None
 
 
@@ -225,7 +234,7 @@ class Tabs(ComponentBuilderNode):
     r"""Tabs component."""
 
     component: Literal["Tabs"] = "Tabs"
-    tabs: Sequence[TabItem]
+    tabs: Sequence[TabItem] = Field(min_length=1)
     weight: Optional[float] = None
 
 
@@ -265,9 +274,9 @@ class TextField(ComponentBuilderNode):
     r"""TextField component."""
 
     component: Literal["TextField"] = "TextField"
-    label: str | DataBinding | FunctionCall
-    value: str | DataBinding | FunctionCall
-    placeholder: Optional[str | DataBinding | FunctionCall] = None
+    label: DynamicString
+    value: DynamicString
+    placeholder: Optional[DynamicString] = None
     variant: Optional[TextFieldVariant] = "shortText"
     weight: Optional[float] = None
     checks: Optional[Sequence[CheckRule]] = Field(
@@ -281,8 +290,8 @@ class CheckBox(ComponentBuilderNode):
     r"""CheckBox component."""
 
     component: Literal["CheckBox"] = "CheckBox"
-    label: str | DataBinding | FunctionCall
-    value: bool | DataBinding | FunctionCall
+    label: DynamicString
+    value: DynamicBoolean
     weight: Optional[float] = None
     checks: Optional[Sequence[CheckRule]] = Field(
         default=None,
@@ -295,10 +304,10 @@ class ChoicePicker(ComponentBuilderNode):
     r"""A component that allows selecting one or more options from a list."""
 
     component: Literal["ChoicePicker"] = "ChoicePicker"
-    label: Optional[str | DataBinding | FunctionCall] = None
+    label: Optional[DynamicString] = None
     variant: Optional[ChoicePickerVariant] = "mutuallyExclusive"
     options: Sequence[ChoicePickerOption]
-    value: Sequence[str] | DataBinding | FunctionCall
+    value: DynamicStringList
     display_style: Optional[ChoicePickerDisplayStyle] = Field(
         default="checkbox", alias="displayStyle"
     )
@@ -315,11 +324,11 @@ class Slider(ComponentBuilderNode):
     r"""Slider component."""
 
     component: Literal["Slider"] = "Slider"
-    label: Optional[str | DataBinding | FunctionCall] = None
+    label: Optional[DynamicString] = None
     min: Optional[float] = 0
     max: float
-    value: float | DataBinding | FunctionCall
-    steps: Optional[float] = None
+    value: DynamicNumber
+    steps: Optional[int] = Field(default=None, ge=1)
     weight: Optional[float] = None
     checks: Optional[Sequence[CheckRule]] = Field(
         default=None,
@@ -332,12 +341,12 @@ class DateTimeInput(ComponentBuilderNode):
     r"""DateTimeInput component."""
 
     component: Literal["DateTimeInput"] = "DateTimeInput"
-    value: str | DataBinding | FunctionCall
+    value: DynamicString
     enable_date: Optional[bool] = Field(default=False, alias="enableDate")
     enable_time: Optional[bool] = Field(default=False, alias="enableTime")
-    min: Optional[Any] = None
-    max: Optional[Any] = None
-    label: Optional[str | DataBinding | FunctionCall] = None
+    min: Optional[DynamicString] = None
+    max: Optional[DynamicString] = None
+    label: Optional[DynamicString] = None
     weight: Optional[float] = None
     checks: Optional[Sequence[CheckRule]] = Field(
         default=None,
@@ -361,13 +370,7 @@ class Required(FunctionCall):
 class Regex(FunctionCall):
     r"""Checks that the value matches a regular expression string."""
 
-    def __init__(
-        self,
-        *,
-        value: str | DataBinding | FunctionCall,
-        pattern: str,
-        **kwargs: Any,
-    ):
+    def __init__(self, *, value: DynamicString, pattern: str, **kwargs: Any):
         super().__init__(
             call="regex",
             args={"value": value, "pattern": pattern},
@@ -381,9 +384,9 @@ class Length(FunctionCall):
     def __init__(
         self,
         *,
-        value: str | DataBinding | FunctionCall,
-        min: Optional[float] = None,
-        max: Optional[float] = None,
+        value: DynamicString,
+        min: Optional[int] = None,
+        max: Optional[int] = None,
         **kwargs: Any,
     ):
         args: dict[str, Any] = {"value": value}
@@ -400,7 +403,7 @@ class Numeric(FunctionCall):
     def __init__(
         self,
         *,
-        value: float | DataBinding | FunctionCall,
+        value: DynamicNumber,
         min: Optional[float] = None,
         max: Optional[float] = None,
         **kwargs: Any,
@@ -416,14 +419,14 @@ class Numeric(FunctionCall):
 class Email(FunctionCall):
     r"""Checks that the value is a valid email address."""
 
-    def __init__(self, *, value: str | DataBinding | FunctionCall, **kwargs: Any):
+    def __init__(self, *, value: DynamicString, **kwargs: Any):
         super().__init__(call="email", args={"value": value}, **kwargs)
 
 
 class FormatString(FunctionCall):
     """Performs string interpolation of data model values and other functions in the catalog functions list and returns the resulting string. The value string can contain interpolated expressions in the `${expression}` format. Supported expression types include: JSON Pointer paths to the data model (e.g., `${/absolute/path}` or `${relative/path}`), and renderer-side function calls (e.g., `${now()}`). Function arguments must be named (e.g., `${formatDate(value:${/currentDate}, format:'MM-dd')}`). To include a literal `${` sequence, escape it as `\\${`."""
 
-    def __init__(self, *, value: str | DataBinding | FunctionCall, **kwargs: Any):
+    def __init__(self, *, value: DynamicString, **kwargs: Any):
         super().__init__(call="formatString", args={"value": value}, **kwargs)
 
 
@@ -433,9 +436,9 @@ class FormatNumber(FunctionCall):
     def __init__(
         self,
         *,
-        value: float | DataBinding | FunctionCall,
-        decimals: Optional[float | DataBinding | FunctionCall] = None,
-        grouping: Optional[bool | DataBinding | FunctionCall] = None,
+        value: DynamicNumber,
+        decimals: Optional[DynamicNumber] = None,
+        grouping: Optional[DynamicBoolean] = None,
         **kwargs: Any,
     ):
         args: dict[str, Any] = {"value": value}
@@ -452,10 +455,10 @@ class FormatCurrency(FunctionCall):
     def __init__(
         self,
         *,
-        value: float | DataBinding | FunctionCall,
-        currency: str | DataBinding | FunctionCall,
-        decimals: Optional[float | DataBinding | FunctionCall] = None,
-        grouping: Optional[bool | DataBinding | FunctionCall] = None,
+        value: DynamicNumber,
+        currency: DynamicString,
+        decimals: Optional[DynamicNumber] = None,
+        grouping: Optional[DynamicBoolean] = None,
         **kwargs: Any,
     ):
         args: dict[str, Any] = {"value": value, "currency": currency}
@@ -469,13 +472,7 @@ class FormatCurrency(FunctionCall):
 class FormatDate(FunctionCall):
     r"""Formats a timestamp into a string using a pattern."""
 
-    def __init__(
-        self,
-        *,
-        value: Any | DataBinding | FunctionCall,
-        format: str | DataBinding | FunctionCall,
-        **kwargs: Any,
-    ):
+    def __init__(self, *, value: DynamicValue, format: DynamicString, **kwargs: Any):
         super().__init__(
             call="formatDate",
             args={"value": value, "format": format},
@@ -489,13 +486,13 @@ class Pluralize(FunctionCall):
     def __init__(
         self,
         *,
-        value: float | DataBinding | FunctionCall,
-        zero: Optional[str | DataBinding | FunctionCall] = None,
-        one: Optional[str | DataBinding | FunctionCall] = None,
-        two: Optional[str | DataBinding | FunctionCall] = None,
-        few: Optional[str | DataBinding | FunctionCall] = None,
-        many: Optional[str | DataBinding | FunctionCall] = None,
-        other: str | DataBinding | FunctionCall,
+        value: DynamicNumber,
+        zero: Optional[DynamicString] = None,
+        one: Optional[DynamicString] = None,
+        two: Optional[DynamicString] = None,
+        few: Optional[DynamicString] = None,
+        many: Optional[DynamicString] = None,
+        other: DynamicString,
         **kwargs: Any,
     ):
         args: dict[str, Any] = {"value": value, "other": other}
@@ -515,39 +512,55 @@ class Pluralize(FunctionCall):
 class OpenUrl(FunctionCall):
     r"""Opens the specified URL in a browser or handler (requires user activation). This function has no return value."""
 
-    def __init__(self, *, url: str | DataBinding | FunctionCall, **kwargs: Any):
+    def __init__(self, *, url: DynamicString, **kwargs: Any):
         super().__init__(call="openUrl", args={"url": url}, **kwargs)
 
 
 class And(FunctionCall):
     r"""Performs a logical AND operation on a list of boolean values."""
 
-    def __init__(
-        self,
-        *,
-        values: Sequence[bool | DataBinding | FunctionCall],
-        **kwargs: Any,
-    ):
+    def __init__(self, *, values: Sequence[DynamicBoolean], **kwargs: Any):
         super().__init__(call="and", args={"values": values}, **kwargs)
 
 
 class Or(FunctionCall):
     r"""Performs a logical OR operation on a list of boolean values."""
 
-    def __init__(
-        self,
-        *,
-        values: Sequence[bool | DataBinding | FunctionCall],
-        **kwargs: Any,
-    ):
+    def __init__(self, *, values: Sequence[DynamicBoolean], **kwargs: Any):
         super().__init__(call="or", args={"values": values}, **kwargs)
 
 
 class Not(FunctionCall):
     r"""Performs a logical NOT operation on a boolean value."""
 
-    def __init__(self, *, value: bool | DataBinding | FunctionCall, **kwargs: Any):
+    def __init__(self, *, value: DynamicBoolean, **kwargs: Any):
         super().__init__(call="not", args={"value": value}, **kwargs)
+
+
+# =============================================================================
+# Catalog Registry
+# =============================================================================
+
+CATALOG_COMPONENTS: dict[str, type[ComponentBuilderNode]] = {
+    "Text": Text,
+    "Image": Image,
+    "Icon": Icon,
+    "Video": Video,
+    "AudioPlayer": AudioPlayer,
+    "Row": Row,
+    "Column": Column,
+    "List": List,
+    "Card": Card,
+    "Tabs": Tabs,
+    "Modal": Modal,
+    "Divider": Divider,
+    "Button": Button,
+    "TextField": TextField,
+    "CheckBox": CheckBox,
+    "ChoicePicker": ChoicePicker,
+    "Slider": Slider,
+    "DateTimeInput": DateTimeInput,
+}
 
 
 # =============================================================================
@@ -555,6 +568,8 @@ class Not(FunctionCall):
 # =============================================================================
 
 __all__ = [
+    "CATALOG_ID",
+    "CATALOG_COMPONENTS",
     "TextVariant",
     "ImageFit",
     "ImageVariant",
@@ -614,8 +629,17 @@ __all__ = [
     "ComponentRef",
     "ComponentTree",
     "DataBinding",
+    "DynamicBoolean",
     "DynamicChildList",
+    "DynamicNumber",
+    "DynamicString",
+    "DynamicStringList",
+    "DynamicValue",
+    "Extensions",
     "FunctionCall",
     "IdAllocator",
+    "OPEN_ENUM",
+    "OPEN_ENUM_CONTEXT",
     "flatten_component_tree",
+    "set_surface_extensions",
 ]
