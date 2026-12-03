@@ -35,6 +35,10 @@ The following directories contain the base protocol logic, parsing, and schema o
   allowed components or functions (optionally scoped by `catalog_id`). Pass them
   to `CatalogConfig`, `A2uiGenerator(transformers=...)`, or
   `A2uiRequestProcessor(transformers=...)`.
+- **`simplifier.py`**: `DefaultCatalogSimplifier` is an optional stateless v1.0
+  `MessageTransformer` that strips redundant component `@catalogId` and nested
+  function `catalogId` annotations (and hoists a sole catalog URI onto
+  defaultless `createSurface.catalogId`).
 
 ### Builders (`src/a2ui/builder`)
 
