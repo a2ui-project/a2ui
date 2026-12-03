@@ -109,8 +109,10 @@ fractional and very large counts. They are not pinned to an ICU release and may 
 
 ## Opening links
 
-`openUrl` checks that the URL is `http`, `https`, `mailto` or `tel` and passes the resolved URL to
-the `OpenURLHandler` the catalog was built with. Without one, as in `makeCatalog(version:)` and
+`openUrl` checks the URL against the surface's URL security policy as a navigation URL and passes
+the allowed URL, possibly rewritten by the policy and resolved against the function's `baseURL`, to
+the `OpenURLHandler` the catalog was built with. A blocked URL never reaches the handler and is
+reported with the code `URL_BLOCKED`. Without a handler, as in `makeCatalog(version:)` and
 `allCatalogs`, it opens nothing. On iOS:
 
 ```swift
@@ -123,6 +125,20 @@ final class SystemURLOpener: OpenURLHandler {
 let urlOpener = SystemURLOpener()  // Keep this alive, e.g. in your view model.
 let catalog = BasicCatalog.makeCatalog(version: .v10, openURLHandler: urlOpener)
 ```
+
+The handler is the place for presentation, such as a confirmation, not for security decisions.
+To limit where links may go, pass a policy to the processor:
+
+```swift
+let policy = try AllowlistURLSecurityPolicy(
+  media: ["cdn.example.com"],
+  navigation: ["*.example.com"]
+)
+let processor = MessageProcessor(catalog: catalog, urlSecurityPolicy: policy)
+```
+
+The policy also applies to media URLs such as `Image.url`, and blocked URLs are published, redacted,
+on `MessageProcessor.urlBlockedPublisher`.
 
 The catalog holds the handler weakly, following the delegate pattern, so it never creates a retain
 cycle. Keep a strong reference to the handler outside the catalog, for example in the view or view
