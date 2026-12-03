@@ -34,12 +34,20 @@ export type UrlString = string & {readonly [URL_BRAND]?: 'url'};
 export type UrlValue<V> = V extends string ? UrlString : V;
 
 /**
+ * The output type of a schema marked as a URL. A base schema that infers
+ * `any` (the v1.0 `DynamicStringSchema`, through its `FunctionCall` branch)
+ * gets a branded string branch next to an object branch for bindings, so the
+ * resolved prop is still typed `string | undefined`.
+ */
+type UrlOutput<O> = 0 extends 1 & O ? UrlString | {readonly [key: string]: unknown} : UrlValue<O>;
+
+/**
  * The type of a schema marked as a URL: it validates as `T` does, and its
  * string branch is a {@link UrlString}, so the resolved prop is typed
  * `string | undefined`.
  */
 export type UrlSchema<T extends z.ZodTypeAny> = z.ZodType<
-  UrlValue<z.output<T>>,
+  UrlOutput<z.output<T>>,
   T['_def'],
   UrlValue<z.input<T>>
 >;

@@ -78,8 +78,7 @@ export class A2uiImageElement extends BasicCatalogA2uiLitElement<ImageSupportedA
     const variant = props.variant || 'default';
     const rawFit = props.fit || 'cover';
     const fit = FIT_MAP[rawFit] ?? rawFit;
-    // The resolver already passed `url` through the surface's URL security policy.
-    const safeUrl = props.url;
+    const safeUrl = this.checkedMediaUrl(props.url);
 
     const altText = props.accessibility?.label ?? props.description ?? '';
 

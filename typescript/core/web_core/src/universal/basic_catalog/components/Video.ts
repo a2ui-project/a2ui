@@ -47,9 +47,8 @@ export class A2uiVideoElement extends BasicCatalogA2uiLitElement<VideoSupportedA
     const props = this.controller.props;
     if (!props) return nothing;
 
-    // The resolver already passed `url` through the surface's URL security policy.
-    const safeUrl = props.url;
-    const safePosterUrl = 'posterUrl' in props ? props.posterUrl : undefined;
+    const safeUrl = this.checkedMediaUrl(props.url);
+    const safePosterUrl = 'posterUrl' in props ? this.checkedMediaUrl(props.posterUrl) : undefined;
 
     return html`
       <div class="a2ui-video-container">

@@ -16,6 +16,7 @@
 
 import {ComponentApi, type InferredComponentApiSchemaType} from '../../../catalog/types.js';
 import type {ResolveA2uiProps} from '../../../resolution/generic-binder.js';
+import {checkUrlBaseline} from '../../../security/url_security_policy.js';
 import {A2uiLitElement} from '../../index.js';
 import {computeColorVariant, injectBasicCatalogStyles} from '../styles/default.js';
 import {isValidCssColor} from '../theme.js';
@@ -48,6 +49,21 @@ export abstract class BasicCatalogA2uiLitElement<Api extends ComponentApi> exten
   Api,
   ResolveA2uiProps<InferredComponentApiSchemaType<Api>>
 > {
+  /**
+   * Runs the URL baseline on a media URL prop before the element loads it.
+   * The resolver already passed the prop through the surface's URL security
+   * policy when the schema marks it as a URL; this keeps the baseline in force
+   * for catalogs whose schema doesn't, such as a JSON catalog under another
+   * ID. It returns an allowed (or rewritten) URL unchanged.
+   *
+   * @param url The resolved prop value.
+   * @return The URL, or `undefined` if the baseline blocks it.
+   */
+  protected checkedMediaUrl(url: unknown): string | undefined {
+    const policy = this.context?.dataContext?.surface?.urlSecurityPolicy;
+    return checkUrlBaseline(url, 'media', Boolean(policy?.allowSvgDataUrls));
+  }
+
   /**
    * Lifecycle hook invoked when the element is connected to the DOM.
    * Injects global basic catalog CSS.

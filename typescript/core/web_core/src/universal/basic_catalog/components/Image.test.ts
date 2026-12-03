@@ -30,6 +30,7 @@ import {
   type WebComponentImplementation,
 } from '../../index.js';
 import {ImageApi} from '../../../v0_9/basic_catalog/components/basic_components.js';
+import {PermissiveUrlSecurityPolicy} from '../../../security/index.js';
 
 describe('Image Component', () => {
   let basicCatalog: Catalog<WebComponentImplementation>;
@@ -299,5 +300,41 @@ describe('Image Component', () => {
     assert.strictEqual(img?.getAttribute('alt'), '');
     assert.strictEqual(img?.hasAttribute('aria-label'), false);
     assert.strictEqual(img?.hasAttribute('aria-description'), false);
+  });
+  it('runs the URL baseline even when the resolver does not check url', async () => {
+    const svg = 'data:image/svg+xml,%3Csvg%20onload%3Dalert(1)%2F%3E';
+    for (const allowSvgDataUrls of [false, true]) {
+      // The host turns off the resolver check for Image.url, as for a catalog
+      // whose schema doesn't mark it.
+      const policy = new PermissiveUrlSecurityPolicy({
+        allowSvgDataUrls,
+        urlProperties: {[basicCatalog.id]: {Image: {url: 'none'}}},
+      });
+      const svgProcessor = new MessageProcessor([basicCatalog], undefined, {
+        urlSecurityPolicy: policy,
+      });
+      svgProcessor.processMessages([
+        {version: 'v0.9', createSurface: {surfaceId: 's', catalogId: basicCatalog.id}},
+        {
+          version: 'v0.9',
+          updateComponents: {
+            surfaceId: 's',
+            components: [{id: 'img', component: 'Image', url: svg}],
+          },
+        },
+      ]);
+      const el = document.createElement('a2ui-image') as A2uiWebComponentElement;
+      element = el;
+      document.body.appendChild(el);
+      await asyncUpdate(el, e => {
+        e.context = new ComponentContext(svgProcessor.model.getSurface('s')!, 'img');
+      });
+      assert.strictEqual(
+        el.querySelector('img')?.getAttribute('src') ?? null,
+        allowSvgDataUrls ? svg : null,
+      );
+      el.remove();
+      element = null;
+    }
   });
 });

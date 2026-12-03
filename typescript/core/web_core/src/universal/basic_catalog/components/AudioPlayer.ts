@@ -69,8 +69,7 @@ export class A2uiAudioPlayerElement extends BasicCatalogA2uiLitElement<AudioPlay
     const props = this.controller.props;
     if (!props) return nothing;
 
-    // The resolver already passed `url` through the surface's URL security policy.
-    const safeUrl = props.url;
+    const safeUrl = this.checkedMediaUrl(props.url);
     const descId = `${this.domId}-desc`;
     const hasVisibleDescription = hasAttributeValue(props.description);
     const a11yLabel = getAccessibilityLabel(props.accessibility);
