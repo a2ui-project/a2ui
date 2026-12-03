@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ui/src/model/triage_item.dart';
 import 'package:ui/src/model/triage_service.dart';
@@ -42,6 +44,24 @@ void main() {
       );
     },
   );
+
+  test('fetchQueue reads the further pages of the files of the pull requests '
+      'of a page at the same time', () async {
+    final github = FakeGitHub([
+      itemNode(20, pr: true, files: files),
+      itemNode(22, pr: true, files: files),
+    ])..holdFiles = Completer<void>();
+
+    final Future<List<TriageItem>> queue = github.service().fetchQueue();
+    await pumpEventQueue();
+    expect(github.filesRequestsOnHold, 2);
+
+    github.holdFiles!.complete();
+    expect(
+      {for (final i in await queue) i.number: i.changedFiles},
+      {20: files, 22: files},
+    );
+  });
 
   test('fetchItem reads the files of a pull request from every page', () async {
     expect((await service.fetchItem(a2ui(20)))!.changedFiles, files);

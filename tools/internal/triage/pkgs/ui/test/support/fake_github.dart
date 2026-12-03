@@ -201,6 +201,13 @@ class FakeGitHub {
   /// queue going.
   Completer<void>? holdSearch;
 
+  /// While set, the requests for a further page of the files of a pull
+  /// request wait for it to complete, and [filesRequestsOnHold] counts them.
+  Completer<void>? holdFiles;
+
+  /// How many requests [holdFiles] made wait.
+  int filesRequestsOnHold = 0;
+
   // Sorted by name, as GitHub returns them, so the priorities are not first.
   List<String> labels = [
     'area: docs',
@@ -246,6 +253,10 @@ class FakeGitHub {
       final json = body! as Map<String, Object?>;
       if ((json['query']! as String).contains('search(')) {
         await holdSearch?.future;
+      }
+      if ((json['query']! as String).contains('node(id') && holdFiles != null) {
+        filesRequestsOnHold++;
+        await holdFiles!.future;
       }
       return _graphql(
         json['query']! as String,

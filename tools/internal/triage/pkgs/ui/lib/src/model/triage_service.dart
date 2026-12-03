@@ -95,9 +95,12 @@ class TriageService {
           'cursor': cursor,
         }))['search'],
       );
-      for (final Map<String, Object?> node in nodesOf(search)) {
-        items.add(TriageItem.fromGraphQL(await _withAllFiles(node)));
-      }
+      // Several pull requests of a page can have further pages of files.
+      final List<Map<String, Object?>> nodes = await inBatches(
+        nodesOf(search),
+        _withAllFiles,
+      );
+      items.addAll(nodes.map(TriageItem.fromGraphQL));
       cursor = nextCursorOf(search);
     } while (cursor != null);
     return items;
@@ -107,12 +110,12 @@ class TriageService {
   /// pull request changes. GitHub returns 100 files a page, and the node
   /// has the first page.
   Future<Map<String, Object?>> _withAllFiles(Map<String, Object?> node) async {
-    final Object? firstPage = node['files'];
-    if (firstPage == null) return node;
-    final List<Map<String, Object?>> files = nodesOf(firstPage);
-    String? cursor = nextCursorOf(firstPage);
+    Object? page = node['files'];
+    if (page == null) return node;
+    final List<Map<String, Object?>> files = nodesOf(page);
+    String? cursor = nextCursorOf(page);
     while (cursor != null) {
-      final Object? page = asMap(
+      page = asMap(
         (await _client.graphql(pullRequestFilesQuery, {
           'id': node['id'],
           'cursor': cursor,
@@ -121,9 +124,10 @@ class TriageService {
       files.addAll(nodesOf(page));
       cursor = nextCursorOf(page);
     }
+    // The last page, which says that no page follows, with every file.
     return {
       ...node,
-      'files': {'nodes': files},
+      'files': {...asMap(page), 'nodes': files},
     };
   }
 
