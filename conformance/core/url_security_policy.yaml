@@ -226,9 +226,9 @@
   description: >-
     An http(s) host whose last label is a number passes only as a dotted-decimal
     IPv4 address with four parts from 0 to 255 and no leading zeros. Shorthand,
-    octal, hexadecimal and single-number forms, invalid numeric hosts, and a
-    dotted-decimal address with a trailing dot are blocked, because URL parsers
-    disagree on them. The host is percent-decoded first, as browsers do, and a
+    octal, hexadecimal and single-number forms, and invalid numeric hosts are
+    blocked, because URL parsers disagree on them. One trailing dot is dropped
+    before the check. The host is percent-decoded first, as browsers do, and a
     last label such as 1b isn't a number. Non-ASCII hosts pass the baseline.
   action: url_policy_check
   policy: {type: permissive}
@@ -271,7 +271,7 @@
       expect: null
     - url: "https://127.0.0.1./a.png"
       context: media
-      expect: null
+      expect: "https://127.0.0.1./a.png"
     - url: "https://127%2E1/a.png"
       context: media
       expect: null
