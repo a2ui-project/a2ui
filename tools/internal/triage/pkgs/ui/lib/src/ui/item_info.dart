@@ -20,6 +20,7 @@ import '../model/analysis_draft.dart';
 import '../model/triage_controller.dart';
 import '../model/triage_item.dart';
 import 'dates.dart';
+import 'item_list.dart';
 import 'label_colors.dart';
 import 'links.dart';
 import 'triage_scope.dart';
@@ -561,14 +562,10 @@ class _RelatedItem extends StatelessWidget {
     // GitHub redirects the issue URL of a PR to the PR.
     final String url = pr ?? false ? pullRequestUrl(ref) : issueUrl(ref);
     final dark = Theme.of(context).brightness == Brightness.dark;
-    Color shade(MaterialColor color) => dark ? color.shade300 : color.shade700;
-    final (String? state, Color? color) = switch (related) {
-      null => (null, null),
-      TriageItem(isOpen: true) => ('Open', shade(Colors.green)),
-      TriageItem(isMerged: true) => ('Merged', shade(Colors.purple)),
-      TriageItem(isPullRequest: true) => ('Closed', shade(Colors.red)),
-      TriageItem() => ('Closed', shade(Colors.purple)),
-    };
+    final (String? state, Color? color) = related == null
+        ? (null, null)
+        : closedStyle(context, related) ??
+              ('Open', dark ? Colors.green.shade300 : Colors.green.shade700);
     return Row(
       mainAxisSize: MainAxisSize.min,
       spacing: 2,
