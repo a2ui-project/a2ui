@@ -118,8 +118,8 @@ Each language SDK implements test harnesses that:
 
 Refer to the test harnesses across Core SDKs and UI framework renderers for worked examples of running conformance suites:
 
-- Python Core: `python/a2ui_core/tests/test_conformance.py` and `python/a2ui_core/tests/node_resolution_runner.py`
-- Python Agent: `python/a2ui_agent/tests/conformance/test_conformance.py`
+- Python Core: `python/a2ui_core/tests/conformance/`, one `test_*_conformance.py` module per suite family; `suite_registry.py` maps each `core/*.yaml` suite to its module, and `harness.py` holds the shared runner
+- Python Agent: `python/a2ui_agent/tests/conformance/`, for example `test_express_conformance.py` and `test_direct_json_conformance.py`, with shared helpers in `format_harness.py`
 - TypeScript Web Core: `typescript/core/web_core/tests/conformance/conformance_test.mjs`, `typescript/core/web_core/tests/conformance/node-resolution.ts`, and `typescript/core/web_core/tests/conformance/accessibility_conformance.test.ts`
 - Web Renderers (`@a2ui/lit`, `@a2ui/react`, `@a2ui/angular`): `typescript/renderers/lit/src/tests/adapter_conformance.test.ts`, `typescript/renderers/react/tests/adapter_conformance.test.tsx`, and `typescript/renderers/angular/src/adapter_conformance.spec.ts`
 - Dart Core and Flutter Renderer: `dart/a2ui_core/test/conformance/validator_conformance_test.dart`, `dart/a2ui_core/test/conformance/node_resolution_conformance_test.dart`, and `dart/a2ui_flutter/test/adapter_conformance_test.dart`
