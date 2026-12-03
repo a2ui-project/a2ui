@@ -150,6 +150,8 @@ jobs:
             --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
             --corpus agent \
             --harness python-agent \
+            --exclude "agent/direct_json/scaling.yaml=performance: runs in the python-performance job with -m performance" \
+            --exclude "agent/express/scaling.yaml=performance: runs in the python-performance job with -m performance" \
             --allowed-skips conformance/allowed_skips.yaml
           uv run --project conformance python conformance/scripts/check_executed_cases.py \
             --manifest-dir "${{ runner.temp }}/a2ui-manifest" \

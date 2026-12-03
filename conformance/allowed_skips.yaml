@@ -135,11 +135,26 @@ web_core:
 
 web_core_universal: []
 
-lit: []
+lit:
+  - suites:
+      - core/adapter_conformance.yaml
+    cases:
+      - validation_results_error_disables_warning_allows
+    why: The framework adapter specification says a control SHOULD be disabled by an error-severity validation result; the web basic catalog's TextField does not implement that optional rule.
 
-react: []
+react:
+  - suites:
+      - core/adapter_conformance.yaml
+    cases:
+      - validation_results_error_disables_warning_allows
+    why: The framework adapter specification says a control SHOULD be disabled by an error-severity validation result; the web basic catalog's TextField does not implement that optional rule.
 
-angular: []
+angular:
+  - suites:
+      - core/adapter_conformance.yaml
+    cases:
+      - validation_results_error_disables_warning_allows
+    why: The framework adapter specification says a control SHOULD be disabled by an error-severity validation result; the web basic catalog's TextField does not implement that optional rule.
 
 markdown-it: []
 
@@ -218,7 +233,13 @@ python-core:
       - test_v10_call_validation_config_*
     why: A per-call validationConfig on process_messages is an optional renderer-app feature the Python core SDK does not offer.
 
-python-agent: []
+python-agent:
+  - suites:
+      - agent/legacy/**
+    why: The legacy suites cover the pre-blueprint agent interface, which the current agent suites supersede.
+  - suites:
+      - agent/streamed_answer.yaml
+    why: StreamedAnswer is part of the optional agent_renderer_app feature (blueprints/features/agent_renderer_app.blueprint.md); the Python agent SDK has no renderer and does not implement it.
 
 python-a2a: []
 
