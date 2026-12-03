@@ -3,7 +3,7 @@
     "version": "1.0",
     "createSurface": {
       "surfaceId": "conformance",
-      "catalogId": "org.a2ui.basic"
+      "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
     }
   },
   {
@@ -14,23 +14,27 @@
         {
           "component": "Text",
           "id": "root__text_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "READY",
           "variant": "caption"
         },
         {
           "component": "Text",
           "id": "root__text_2",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "System",
           "variant": "body"
         },
         {
           "component": "Row",
           "id": "root__row_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "children": ["root__text_1", "root__text_2"]
         },
         {
           "component": "Card",
           "id": "root",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "root__row_1"
         }
       ]

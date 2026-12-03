@@ -14,12 +14,14 @@
         {
           "component": "Text",
           "id": "root__text_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "Staging",
           "variant": "body"
         },
         {
           "component": "Text",
           "id": "root__innerbadgescoped_1__text_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "Scoped Badge: Staging",
           "variant": "caption"
         },
@@ -32,11 +34,13 @@
         {
           "component": "Column",
           "id": "root__column_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "children": ["root__text_1", "root__innerbadgescoped_1"]
         },
         {
           "component": "Card",
           "id": "root",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "root__column_1"
         }
       ]
@@ -62,11 +66,13 @@
         {
           "component": "Chart",
           "id": "c_brand__chart_1",
+          "@catalogId": "https://example.com/charts.json",
           "series": "[Brand] revenue"
         },
         {
           "component": "ChartCard",
           "id": "c_brand",
+          "@catalogId": "https://example.com/charts.json",
           "child": "c_brand__chart_1"
         },
         {

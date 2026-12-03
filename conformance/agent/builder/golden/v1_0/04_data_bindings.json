@@ -7,6 +7,7 @@
         {
           "component": "Text",
           "id": "profile_card__user_greeting",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": {
             "@path": "user/displayName"
           },
@@ -15,6 +16,7 @@
         {
           "component": "Text",
           "id": "profile_card__user_balance",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": {
             "@path": "/account/balance"
           },
@@ -23,11 +25,13 @@
         {
           "component": "Column",
           "id": "profile_card__profile_col",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "children": ["profile_card__user_greeting", "profile_card__user_balance"]
         },
         {
           "component": "Card",
           "id": "profile_card",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "profile_card__profile_col"
         }
       ]

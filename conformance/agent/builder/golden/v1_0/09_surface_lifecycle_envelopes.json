@@ -14,11 +14,13 @@
         {
           "component": "Text",
           "id": "hero_card__hero_txt",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "A2UI"
         },
         {
           "component": "Card",
           "id": "hero_card",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "hero_card__hero_txt"
         }
       ]
