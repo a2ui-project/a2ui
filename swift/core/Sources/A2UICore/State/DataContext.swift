@@ -166,12 +166,20 @@ public final class DataContext {
   ///   - url: The URL to check.
   ///   - context: How the URL is used.
   ///   - info: Where the URL comes from, such as the function name.
+  ///   - reportsBlockedURL: Whether a blocked URL is reported as a ``URLBlockedWarning``. Pass
+  ///     `false` when the caller reports it another way, such as by throwing
+  ///     ``URLBlockedError``, so it isn't reported twice.
   /// - Returns: The URL to use, possibly rewritten, or `nil` when it is blocked.
   public func sanitizeURL(
     _ url: String,
     context: URLContext,
-    info: URLCheckInfo? = nil
+    info: URLCheckInfo? = nil,
+    reportsBlockedURL: Bool = true
   ) -> String? {
+    guard reportsBlockedURL else {
+      let policy = functionHandler?.urlSecurityPolicy ?? urlSecurityPolicy
+      return URLPolicyEvaluator.apply(policy, to: url, context: context, info: info)
+    }
     guard let functionHandler else {
       return URLPolicyEvaluator.apply(urlSecurityPolicy, to: url, context: context, info: info)
     }

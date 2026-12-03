@@ -93,7 +93,11 @@ public final class OpenURLFunction: FunctionImplementation, @unchecked Sendable 
     }
 
     let info = URLCheckInfo(functionName: api.name)
-    guard let allowed = context.sanitizeURL(urlString, context: .navigation, info: info) else {
+    // The thrown error reports a blocked URL (as `URL_BLOCKED`), so no warning is sent too.
+    guard
+      let allowed = context.sanitizeURL(
+        urlString, context: .navigation, info: info, reportsBlockedURL: false)
+    else {
       throw URLBlockedError(
         "The URL security policy blocked the URL passed to openUrl.",
         functionName: api.name
