@@ -128,6 +128,9 @@ TITLE_RE = re.compile(
     r"(?P<subject>.+?)(?:\s+\(#(?P<pr>\d+)\))?\s*$"
 )
 HEADING_RE = re.compile(r"^## (?P<version>\d+\.\d+\.\d+)(?:\s+\(.*\))?\s*$")
+SECTION_HEADING_RE = re.compile(
+    r"^## (?P<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\s+\(.*\))?\s*$"
+)
 UNRELEASED_HEADING = "## Unreleased"
 RANGE_COMMENT_RE = re.compile(
     r"^<!-- release-notes: (?P<id>\S+) (?P<version>\S+) range"
@@ -1464,7 +1467,7 @@ def read_unreleased(changelog: str) -> str:
 def read_section(changelog: str, version: str) -> str:
     """Returns the body of `## <version>` without HTML comments."""
     for heading, body in _sections(changelog):
-        match = HEADING_RE.match(heading)
+        match = SECTION_HEADING_RE.match(heading)
         if match and match.group("version") == version:
             kept = [line for line in body if not HTML_COMMENT_RE.match(line.strip())]
             text = "\n".join(kept).strip()
@@ -1566,8 +1569,44 @@ def tag_exists(spec: PackageSpec, version: str, git: Git) -> bool:
     return bool(git.run(["tag", "--list", spec.tag_for(version)]).strip())
 
 
+def _check_drafted_range(
+    spec: PackageSpec,
+    version: str,
+    changelog: str,
+    git: Git,
+    strict_range: bool,
+    errors: list[str],
+    warnings: list[str],
+) -> None:
+    parsed = _parsed_range(changelog, version)
+    if not parsed:
+        return
+    _, until = parsed
+    if not _is_ancestor(git, until):
+        errors.append(f"range end {until} is not an ancestor of HEAD")
+        return
+    later = git.run([
+        "log",
+        "--first-parent",
+        "--format=%h %s",
+        f"{until}..HEAD",
+        "--",
+        *pathspecs(spec),
+    ]).strip()
+    if later:
+        message = (
+            "commits after the drafted range roll into the next release:\n" + later
+        )
+        (errors if strict_range else warnings).append(message)
+
+
 def verify_release(
-    spec: PackageSpec, version: str, changelog: str, git: Git
+    spec: PackageSpec,
+    version: str,
+    changelog: str,
+    git: Git,
+    *,
+    strict_range: bool = False,
 ) -> tuple[list[str], list[str]]:
     """Returns (errors, warnings) for releasing `version` from this changelog."""
     errors: list[str] = []
@@ -1590,25 +1629,7 @@ def verify_release(
         errors.append("version headings are not in descending order")
     if tag_exists(spec, version, git):
         errors.append(f"tag {spec.tag_for(version)} already exists")
-    parsed = _parsed_range(changelog, version)
-    if parsed:
-        _, until = parsed
-        if not _is_ancestor(git, until):
-            errors.append(f"range end {until} is not an ancestor of HEAD")
-        else:
-            later = git.run([
-                "log",
-                "--first-parent",
-                "--format=%h %s",
-                f"{until}..HEAD",
-                "--",
-                *pathspecs(spec),
-            ]).strip()
-            if later:
-                warnings.append(
-                    "commits after the drafted range roll into the next release:\n"
-                    + later
-                )
+    _check_drafted_range(spec, version, changelog, git, strict_range, errors, warnings)
     return errors, warnings
 
 
@@ -2034,7 +2055,9 @@ def _cmd_read_section(
 def _cmd_verify(args: argparse.Namespace, specs: list[PackageSpec], root: str) -> int:
     spec = find_package(specs, args.package)
     changelog = _read(os.path.join(root, spec.changelog))
-    errors, warnings = verify_release(spec, args.version, changelog, Git(root))
+    errors, warnings = verify_release(
+        spec, args.version, changelog, Git(root), strict_range=args.strict_range
+    )
     for warning in warnings:
         print(f"warning: {warning}")
     for error in errors:
@@ -2149,6 +2172,13 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     verify.add_argument("--package", required=True)
     verify.add_argument("--version", required=True)
+    verify.add_argument(
+        "--strict-range",
+        action="store_true",
+        help=(
+            "fail instead of warning when package commits land after the drafted range"
+        ),
+    )
 
     tag = sub.add_parser("tag", help="tag a published version")
     tag.add_argument("--package", default=None)

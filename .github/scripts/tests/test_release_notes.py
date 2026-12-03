@@ -706,6 +706,10 @@ class ChangelogReadingAndWritingTest(unittest.TestCase):
             rn.read_section(self.CHANGELOG, "0.14.0")
         self.assertEqual(ctx.exception.code, rn.EXIT_NO_SECTION)
 
+    def test_read_section_accepts_prerelease_headings(self):
+        md = "# Changelog\n\n## 0.7.0-rc.1 (2026-01-01)\n\n- Release candidate.\n"
+        self.assertEqual(rn.read_section(md, "0.7.0-rc.1"), "- Release candidate.")
+
     def test_heading_version_skips_unreleased(self):
         self.assertEqual(rn.heading_version(self.CHANGELOG, "0.15.0"), "0.16.0")
         self.assertEqual(rn.heading_version(self.CHANGELOG, None), "0.16.0")
@@ -822,6 +826,14 @@ class VerifyReleaseTest(unittest.TestCase):
         errors, warnings = rn.verify_release(spec(), "0.16.0", self.GOOD, git)
         self.assertEqual(errors, [])
         self.assertIn("feat: later", warnings[0])
+
+    def test_later_commits_error_when_strict_range(self):
+        git = FakeGit(ancestors={"u"}, later="1234567 feat: later\n")
+        errors, warnings = rn.verify_release(
+            spec(), "0.16.0", self.GOOD, git, strict_range=True
+        )
+        self.assertEqual(warnings, [])
+        self.assertIn("feat: later", errors[0])
 
     def test_errors(self):
         bad = (

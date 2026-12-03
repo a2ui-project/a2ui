@@ -275,6 +275,34 @@ def _prior_version(changelog: str, target: str) -> str:
     return "0.0.0"
 
 
+def _pending_headings(changelog: str, released: str | None) -> list[str]:
+    """Returns all `## X.Y.Z` headings strictly newer than `released`, in order."""
+    released_tuple = parse_version(released) if released is not None else None
+    pending: list[str] = []
+    for line in changelog.splitlines():
+        match = release_notes.HEADING_RE.match(line.rstrip())
+        if not match:
+            continue
+        version = match.group("version")
+        if released_tuple is not None and parse_version(version) <= released_tuple:
+            break
+        pending.append(version)
+    return pending
+
+
+def _ensure_single_pending_heading(
+    package: Package, changelog: str, released: str | None
+) -> None:
+    pending = _pending_headings(changelog, released)
+    if len(pending) > 1:
+        anchor = released or "the first release"
+        raise ValueError(
+            f"{package.pypi_name} ({package.changelog_path}): multiple"
+            f" headings newer than {anchor} ({', '.join(pending)}); consolidate"
+            " into one release section above the latest tag"
+        )
+
+
 def target_version(
     package: Package, repo_root: str, bump: BumpLevel | None = None
 ) -> str:
@@ -286,7 +314,13 @@ def target_version(
     """
     changelog = _read_changelog(package, repo_root)
     released = released_version(package, repo_root)
-    version = release_notes.heading_version(changelog, released)
+    try:
+        version = release_notes.heading_version(changelog, released)
+    except release_notes.ReleaseNotesError as error:
+        raise ValueError(
+            f"{package.pypi_name} ({package.changelog_path}): {error}"
+        ) from error
+    _ensure_single_pending_heading(package, changelog, released)
     if bump is not None:
         base = released if released is not None else _prior_version(changelog, version)
         expected = bump_version(base, bump)
@@ -834,6 +868,29 @@ def _cmd_plan(args: argparse.Namespace, repo_root: str) -> int:
     return 0
 
 
+def _resolve_check_version(
+    pkg: Package,
+    explicit_version: str | None,
+    bump: BumpLevel | None,
+    repo_root: str,
+) -> tuple[str | None, list[str]]:
+    if explicit_version is None:
+        try:
+            return target_version(pkg, repo_root, bump=bump), []
+        except (ValueError, OSError, release_notes.ReleaseNotesError) as error:
+            msg = str(error)
+            return None, [
+                msg if pkg.changelog_path in msg else f"{pkg.changelog_path}: {msg}"
+            ]
+    if not explicit_version:
+        return None, ["version is empty or None"]
+    try:
+        parse_version(explicit_version)
+    except ValueError as error:
+        return None, [f"invalid version {explicit_version!r}: {error}"]
+    return explicit_version, []
+
+
 def _check_single_package(
     pkg: Package,
     explicit_version: str | None,
@@ -843,25 +900,25 @@ def _check_single_package(
     git: release_notes.Git,
 ) -> list[str]:
     """Validates one package's changelog, tags, and dependency pins."""
-    if explicit_version is not None:
-        ver = explicit_version
-        if not ver:
-            return ["version is empty or None"]
-        try:
-            parse_version(ver)
-        except ValueError as error:
-            return [f"invalid version {ver!r}: {error}"]
-    else:
-        try:
-            ver = target_version(pkg, repo_root, bump=bump)
-        except (ValueError, OSError, release_notes.ReleaseNotesError) as error:
-            return [f"{pkg.changelog_path}: {error}"]
+    ver, resolution_errors = _resolve_check_version(
+        pkg, explicit_version, bump, repo_root
+    )
+    if ver is None:
+        return resolution_errors
 
     problems: list[str] = []
     try:
         changelog = _read_changelog(pkg, repo_root)
     except OSError as error:
         return [f"{pkg.changelog_path}: {error}"]
+
+    if explicit_version is not None:
+        try:
+            _ensure_single_pending_heading(
+                pkg, changelog, released_version(pkg, repo_root)
+            )
+        except ValueError as error:
+            problems.append(str(error))
 
     errors, warnings = release_notes.verify_release(pkg.spec, ver, changelog, git)
     for warning in warnings:

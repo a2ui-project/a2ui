@@ -95,10 +95,13 @@ fails. They are skipped in GitHub Actions, where they do not apply.
 If a release pull request with the new `## X.Y.Z` changelog sections is already
 merged on `main`, skip directly to Step 3.
 
-Fetch first so local tags and `main` are current:
+Fetch first so local tags and `main` are current, then start a release branch
+from `${REMOTE}/main` before drafting context so `--until` resolves to a commit
+on `main`:
 
 ```bash
 git fetch "${REMOTE}" main --tags
+git checkout -B release-python-changelogs "${REMOTE}/main"
 ```
 
 Inspect pending changes for each candidate Python package (`a2ui-core`,
@@ -108,7 +111,7 @@ Inspect pending changes for each candidate Python package (`a2ui-core`,
 for package in a2ui-core a2ui-agent-sdk a2ui-a2a a2ui-adk; do
   echo "== ${package}"
   python3 .github/scripts/release_notes.py context \
-    --package "${package}" --carry-unreleased
+    --package "${package}" --until "${REMOTE}/main" --carry-unreleased
 done
 ```
 
@@ -126,8 +129,8 @@ For each package, inspect `current_version`, `diff_stat`, `commits`,
    publish packages with different bump levels (for example, a patch for
    `a2ui-core` and a minor for `a2ui-agent-sdk`).
 3. **Draft the release notes and write the section (interim release-PR step).**
-   Create a branch from `${REMOTE}/main`. For each selected package (in
-   dependency order: `a2ui-core`, `a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`),
+   On the release branch created from `${REMOTE}/main`, for each selected package
+   (in dependency order: `a2ui-core`, `a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`),
    write the curated consumer-facing bullets into a temporary Markdown file
    (for example `/tmp/${package}-bullets.md`) grounded in the `context` bundle,
    then insert the undated `## X.Y.Z` section using `write-section`:
@@ -244,11 +247,14 @@ python3 .github/scripts/release_notes.py verify-release \
   --package "${package}" --version "${VERSION}"
 ```
 
-Preflight rejects a missing or empty `## X.Y.Z` section, a leftover
-`## Unreleased` heading, a `--bump` mismatch, a version that already has a tag,
-a version outside a dependent's pin, and an unreleased dependency that is not in
-the same run. If any check fails, stop and fix it in a pull request to `main`
-before dispatching.
+Preflight rejects a missing or empty `## X.Y.Z` section, multiple headings newer
+than the latest tag, a leftover `## Unreleased` heading, a `--bump` mismatch, a
+version that already has a tag, a version outside a dependent's pin, and an
+unreleased dependency that is not in the same run. If a feature or bugfix PR
+merges after the release PR and adds `## Unreleased` or post-range commits,
+fold those entries into the pending `## X.Y.Z` section, update its
+`<!-- release-notes: ... -->` range `until` SHA to `${REMOTE}/main`, remove the
+`## Unreleased` heading, and merge that fix PR to `main` before dispatching.
 
 ---
 

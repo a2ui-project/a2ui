@@ -535,8 +535,10 @@ class PlanTest(unittest.TestCase):
 
     def test_missing_newer_heading_fails_cleanly(self):
         self._write_changelog("a2ui-core", "# Changelog\n\n## 0.2.0\n\n- Old.\n")
-        with self.assertRaises(release_notes.ReleaseNotesError):
+        with self.assertRaises(ValueError) as ctx:
             rv.build_plan("a2ui-core", self.repo_root)
+        self.assertIn("a2ui-core", str(ctx.exception))
+        self.assertIn("python/a2ui_core/CHANGELOG.md", str(ctx.exception))
 
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -544,8 +546,21 @@ class PlanTest(unittest.TestCase):
                 ["plan", "--package", "a2ui-core", "--repo-root", self.repo_root]
             )
         self.assertEqual(code, 1)
+        self.assertIn("a2ui-core", err.getvalue())
+        self.assertIn("python/a2ui_core/CHANGELOG.md", err.getvalue())
         self.assertIn("no '## X.Y.Z' heading newer than 0.2.0", err.getvalue())
         self.assertNotIn("Traceback", err.getvalue())
+
+    def test_multiple_headings_above_tag_fail_in_plan(self):
+        self._write_changelog(
+            "a2ui-core",
+            "# Changelog\n\n## 0.2.2\n\n- B.\n\n## 0.2.1\n\n- A.\n\n## 0.2.0\n\n"
+            "- Old.\n",
+        )
+        with self.assertRaises(ValueError) as ctx:
+            rv.build_plan("a2ui-core", self.repo_root)
+        self.assertIn("0.2.2, 0.2.1", str(ctx.exception))
+        self.assertIn("a2ui-core", str(ctx.exception))
 
     def test_empty_section_fails_via_read_section(self):
         self._write_changelog(
@@ -743,6 +758,16 @@ class CheckCommandTest(unittest.TestCase):
         code, _, err = self._run(["--package", "a2ui-core", "--version", "0.2.0"])
         self.assertEqual(code, 1)
         self.assertIn("already exists", err)
+
+    def test_check_rejects_intermediate_heading_even_with_explicit_version(self):
+        self._write(
+            _pkg("a2ui-core").changelog_path,
+            "# Changelog\n\n## 0.2.2\n\n- B.\n\n## 0.2.1\n\n- A.\n\n## 0.2.0\n\n"
+            "- Old.\n",
+        )
+        code, _, err = self._run(["--package", "a2ui-core", "--version", "0.2.2"])
+        self.assertEqual(code, 1)
+        self.assertIn("0.2.2, 0.2.1", err)
 
     def test_verify_release_warns_on_carried_marker(self):
         self._write(
