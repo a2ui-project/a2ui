@@ -265,7 +265,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@a2ui/embed@workspace:typescript/embed":
+"@a2ui/embed@workspace:*, @a2ui/embed@workspace:typescript/embed":
   version: 0.0.0-use.local
   resolution: "@a2ui/embed@workspace:typescript/embed"
   dependencies:
@@ -309,6 +309,31 @@ __metadata:
       optional: true
   bin:
     a2ui-embed: ./dist/builder/cli.js
+  languageName: unknown
+  linkType: soft
+
+"@a2ui/interactive-ui@workspace:tools/interactive-ui":
+  version: 0.0.0-use.local
+  resolution: "@a2ui/interactive-ui@workspace:tools/interactive-ui"
+  dependencies:
+    "@a2ui/agent": "workspace:*"
+    "@a2ui/embed": "workspace:*"
+    "@a2ui/lit": "workspace:*"
+    "@a2ui/web_core": "workspace:*"
+    "@modelcontextprotocol/ext-apps": "npm:^1.7.4"
+    "@modelcontextprotocol/sdk": "npm:^1.29.0"
+    "@types/node": "npm:^25.9.3"
+    esbuild: "npm:^0.28.1"
+    eslint: "npm:^10.4.1"
+    lit: "npm:^3.3.3"
+    playwright: "npm:1.58.1"
+    prettier: "npm:^3.8.4"
+    typescript: "npm:5.9.3"
+    vitest: "npm:^4.1.8"
+    wireit: "npm:^0.15.0-pre.2"
+    zod: "npm:^3.25.76"
+  bin:
+    a2ui-interactive-ui: ./dist/cli.js
   languageName: unknown
   linkType: soft
 

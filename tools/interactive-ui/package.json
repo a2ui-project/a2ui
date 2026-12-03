@@ -1,0 +1,94 @@
+{
+  "name": "@a2ui/interactive-ui",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Zero-egress MCP App server rendering interactive A2UI v1.0 cards inline using a private superset of the Basic Catalog (no server-side LLM).",
+  "type": "module",
+  "bin": {
+    "a2ui-interactive-ui": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "wireit",
+    "start": "node --preserve-symlinks dist/cli.js",
+    "test": "wireit",
+    "e2e": "node scripts/e2e.mjs",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "wireit",
+    "lint:fix": "eslint . --fix",
+    "clean": "wireit"
+  },
+  "wireit": {
+    "build": {
+      "command": "tsc -p tsconfig.json && a2ui-embed build && node -e \"import('node:fs').then(fs => fs.chmodSync('dist/cli.js', 0o755))\"",
+      "dependencies": [
+        "../../typescript/embed:build",
+        "../../typescript/agents/a2ui_agent:build",
+        "../../typescript/renderers/lit:build",
+        "../../typescript/core/web_core:build"
+      ],
+      "files": [
+        "a2ui-embed.config.ts",
+        "package.json",
+        "tsconfig.json",
+        "src/**/*.ts",
+        "!src/**/*.test.ts"
+      ],
+      "output": [
+        "dist/**"
+      ]
+    },
+    "test": {
+      "command": "vitest run",
+      "dependencies": [
+        "build"
+      ],
+      "files": [
+        "vitest.config.ts",
+        "src/**/*.test.ts"
+      ],
+      "output": []
+    },
+    "lint": {
+      "command": "eslint .",
+      "dependencies": [
+        "../../typescript/embed:build",
+        "../../typescript/agents/a2ui_agent:build",
+        "../../typescript/renderers/lit:build",
+        "../../typescript/core/web_core:build"
+      ],
+      "files": [
+        "eslint.config.mjs",
+        "tsconfig.json",
+        "a2ui-embed.config.ts",
+        "vitest.config.ts",
+        "src/**/*.ts",
+        "scripts/**/*.{js,mjs}"
+      ],
+      "output": []
+    },
+    "clean": {
+      "command": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', {recursive: true, force: true}))\""
+    }
+  },
+  "dependencies": {
+    "@a2ui/agent": "workspace:*",
+    "@a2ui/embed": "workspace:*",
+    "@a2ui/lit": "workspace:*",
+    "@a2ui/web_core": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "lit": "^3.3.3",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.7.4",
+    "@types/node": "^25.9.3",
+    "esbuild": "^0.28.1",
+    "eslint": "^10.4.1",
+    "playwright": "1.58.1",
+    "prettier": "^3.8.4",
+    "typescript": "5.9.3",
+    "vitest": "^4.1.8",
+    "wireit": "^0.15.0-pre.2"
+  }
+}
