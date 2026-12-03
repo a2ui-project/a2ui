@@ -45,8 +45,13 @@ _Path = tuple[str | int, ...]
 # A `~` that doesn't start `~0` or `~1`, which makes a data path invalid.
 _BAD_POINTER_ESCAPE = re.compile(r"~(?![01])")
 
-# How deep the search for list template children goes into a component.
-_MAX_TEMPLATE_SCAN_DEPTH = 64
+# The common types the core binder treats as child lists.
+_CHILD_LIST_REF_NAMES = frozenset(
+    {"Child", "ChildList", "ComponentId", "TemplateChildList"}
+)
+
+# How strict a URL context is, for a property marked with more than one.
+_CONTEXT_STRICTNESS: dict[str, int] = {"media": 0, "navigation": 1, "iframe": 2}
 
 
 @dataclass(frozen=True)
@@ -221,7 +226,7 @@ def check_payload_urls(
     active_policy: UrlSecurityPolicy = policy or PermissiveUrlSecurityPolicy()
     host_url_properties = getattr(active_policy, "url_properties", None)
     messages = _to_message_list(payload)
-    template_children = _template_children(messages)
+    template_children = _template_children(messages, catalogs)
     surfaces: dict[str, _PayloadSurface] = {}
     deleted: set[str] = set()
     blocked: list[BlockedPayloadUrl] = []
@@ -471,44 +476,139 @@ def _to_message_list(payload: Any) -> list[Any]:
     return [payload]
 
 
-def _template_children(messages: list[Any]) -> dict[str, set[str]]:
+def _template_children(
+    messages: list[Any], catalogs: Sequence[CatalogApi]
+) -> dict[str, set[str]]:
     """Returns, per surface, the IDs of the components used as list templates.
 
-    A template child is a component whose ID is the string `componentId` of
-    an object inside any component of its surface in the payload. Its relative
-    bindings resolve against the list item, which the payload can't tell.
+    A template child is a component whose ID is the `componentId` of a list
+    template in a position its parent's schema declares as a child list. Its
+    relative bindings resolve against the list item, which the payload can't
+    tell. Surfaces are followed through `createSurface` and `deleteSurface` as
+    in the check, so each component is read with its own catalog's schema; a
+    component whose schema is unknown contributes nothing.
     """
     found: dict[str, set[str]] = {}
-
-    def collect(node: Any, into: set[str], depth: int) -> None:
-        if depth > _MAX_TEMPLATE_SCAN_DEPTH:
-            return
-        if isinstance(node, dict):
-            if isinstance(node.get("componentId"), str):
-                into.add(node["componentId"])
-            for child in node.values():
-                collect(child, into, depth + 1)
-        elif isinstance(node, list):
-            for child in node:
-                collect(child, into, depth + 1)
-
+    surface_catalogs: dict[str, str | None] = {}
+    deleted: set[str] = set()
     for message in messages:
         if not isinstance(message, dict):
             continue
-        for kind in ("createSurface", "updateComponents"):
-            body = message.get(kind)
-            if not isinstance(body, dict) or not isinstance(body.get("surfaceId"), str):
+        at_least_v10 = is_at_least_version(message.get("version"), "v1.0")
+        create = message.get("createSurface")
+        update = message.get("updateComponents")
+        delete = message.get("deleteSurface")
+        if isinstance(create, dict) and isinstance(create.get("surfaceId"), str):
+            surface_id = create["surfaceId"]
+            if surface_id in surface_catalogs:
                 continue
-            components = body.get("components")
-            if not isinstance(components, list):
+            deleted.discard(surface_id)
+            catalog_id = create.get("catalogId")
+            surface_catalogs[surface_id] = (
+                catalog_id if isinstance(catalog_id, str) else None
+            )
+            body = create
+        elif isinstance(update, dict) and isinstance(update.get("surfaceId"), str):
+            surface_id = update["surfaceId"]
+            if surface_id in deleted:
                 continue
-            into = found.setdefault(body["surfaceId"], set())
-            for component in components:
-                if isinstance(component, dict):
-                    for key, child in component.items():
-                        if key != "id":
-                            collect(child, into, 0)
+            surface_catalogs.setdefault(surface_id, None)
+            body = update
+        else:
+            if isinstance(delete, dict) and isinstance(delete.get("surfaceId"), str):
+                surface_catalogs.pop(delete["surfaceId"], None)
+                deleted.add(delete["surfaceId"])
+            continue
+        components = body.get("components")
+        if not isinstance(components, list):
+            continue
+        into = found.setdefault(surface_id, set())
+        for component in components:
+            if not isinstance(component, dict):
+                continue
+            component_type = component.get("component")
+            if not isinstance(component_type, str):
+                continue
+            catalog = _find_catalog(
+                catalogs,
+                _component_catalog_id(
+                    component,
+                    at_least_v10,
+                    catalogs,
+                    surface_catalogs[surface_id],
+                    component_type,
+                ),
+                component_type,
+            )
+            if catalog is not None:
+                _collect_template_ids(
+                    catalog.resolved_component_schema(component_type),
+                    component,
+                    _validation_defs(catalog),
+                    frozenset(),
+                    into,
+                )
     return found
+
+
+def _collect_template_ids(
+    schema: Any,
+    value: Any,
+    defs: Mapping[str, Any],
+    seen: frozenset[str],
+    into: set[str],
+) -> None:
+    """Adds the `componentId` of each list template at a child list position.
+
+    As the core binder reads a child list, the template is the value itself
+    or its `template` key.
+    """
+    if not isinstance(schema, dict):
+        return
+    if _is_child_list(schema):
+        template = value.get("template", value) if isinstance(value, dict) else None
+        if isinstance(template, dict) and isinstance(template.get("componentId"), str):
+            into.add(template["componentId"])
+        return
+    target = _resolve(schema, defs, seen)
+    if target is not None:
+        _collect_template_ids(target, value, defs, seen | {schema["$ref"]}, into)
+    for keyword in ("allOf", "anyOf", "oneOf"):
+        branches = schema.get(keyword)
+        if isinstance(branches, list):
+            for branch in branches:
+                _collect_template_ids(branch, value, defs, seen, into)
+    properties = schema.get("properties")
+    declared = properties if isinstance(properties, dict) else {}
+    if isinstance(value, dict):
+        additional = schema.get("additionalProperties")
+        for name, child in value.items():
+            if name in declared:
+                _collect_template_ids(declared[name], child, defs, seen, into)
+            elif isinstance(additional, dict):
+                _collect_template_ids(additional, child, defs, seen, into)
+    items = schema.get("items")
+    if isinstance(items, dict) and isinstance(value, list):
+        for item in value:
+            _collect_template_ids(items, item, defs, seen, into)
+
+
+def _is_child_list(schema: dict[str, Any]) -> bool:
+    """Whether a schema node is a child list, as the core binder classifies it."""
+    ref = schema.get("$ref")
+    if isinstance(ref, str) and ref.rsplit("/", 1)[-1] in _CHILD_LIST_REF_NAMES:
+        return True
+    properties = schema.get("properties")
+    if not isinstance(properties, dict):
+        return False
+    return (
+        (
+            "componentId" in properties
+            and ("path" in properties or "dataBinding" in properties)
+        )
+        or "explicitList" in properties
+        or "template" in properties
+    )
 
 
 def _live_component(
@@ -661,13 +761,17 @@ def _walk_component(
 ) -> None:
     """Calls `visit` with each value of the component that holds a URL."""
     built_in, host = overrides
-    visited: set[_Path] = set()
+    found: dict[_Path, tuple[Any, UrlContext]] = {}
 
-    def visit_once(value: Any, context: UrlContext, path: _Path) -> None:
-        # A property can appear in more than one `allOf` or `oneOf` branch.
-        if path not in visited:
-            visited.add(path)
-            visit(value, context, path)
+    def keep_strictest(value: Any, context: UrlContext, path: _Path) -> None:
+        # A property can appear in more than one `allOf` or `oneOf` branch,
+        # with different marks: the strictest one applies.
+        previous = found.get(path)
+        if (
+            previous is None
+            or _CONTEXT_STRICTNESS[context] > _CONTEXT_STRICTNESS[previous[1]]
+        ):
+            found[path] = (value, context)
 
     top_level: dict[str, UrlContextAnnotation] = {}
     for name, context in built_in.items():
@@ -676,8 +780,10 @@ def _walk_component(
     top_level.update(host)
     for name, context in top_level.items():
         if name in component and context != "none":
-            visit_once(component[name], context, (name,))
-    _walk(schema, component, (), defs, set(top_level), visit_once, frozenset())
+            found[(name,)] = (component[name], context)
+    _walk(schema, component, (), defs, set(top_level), keep_strictest, frozenset())
+    for path, (value, context) in found.items():
+        visit(value, context, path)
 
 
 def _validation_defs(catalog: CatalogApi) -> Mapping[str, Any]:
@@ -770,23 +876,11 @@ def _walk_extra_keys(
     seen: frozenset[str],
     properties: Any,
 ) -> None:
-    """Walks the keys `properties` doesn't name with the schemas for them.
-
-    A key matching a `patternProperties` pattern is walked with that pattern's
-    schema; any other key with a schema-valued `additionalProperties`.
-    """
-    declared = properties if isinstance(properties, dict) else {}
-    patterns = schema.get("patternProperties")
-    pattern_schemas: list[tuple[re.Pattern[str], dict[str, Any]]] = []
-    if isinstance(patterns, dict):
-        for pattern, pattern_schema in patterns.items():
-            if not isinstance(pattern, str) or not isinstance(pattern_schema, dict):
-                continue
-            try:
-                pattern_schemas.append((re.compile(pattern), pattern_schema))
-            except re.error:
-                continue
+    """Walks the keys `properties` doesn't name with `additionalProperties`."""
     additional = schema.get("additionalProperties")
+    if not isinstance(additional, dict):
+        return
+    declared = properties if isinstance(properties, dict) else {}
     for name, item in value.items():
         if (
             not isinstance(name, str)
@@ -794,9 +888,7 @@ def _walk_extra_keys(
             or (not path and _is_envelope_key(name, skip_top_level))
         ):
             continue
-        matched = [s for p, s in pattern_schemas if p.search(name)]
-        for extra in matched or ([additional] if isinstance(additional, dict) else []):
-            _walk(extra, item, path + (name,), defs, skip_top_level, visit, seen)
+        _walk(additional, item, path + (name,), defs, skip_top_level, visit, seen)
 
 
 def _is_envelope_key(name: str, skip_top_level: set[str]) -> bool:
