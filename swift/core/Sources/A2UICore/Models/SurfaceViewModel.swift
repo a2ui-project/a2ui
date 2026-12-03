@@ -590,9 +590,42 @@ extension SurfaceViewModel: FunctionHandler {
     nodeResolver.sanitizeURL(url, context: context, info: info)
   }
 
-  /// Reports a URL that was already checked and blocked elsewhere, such as the theme's
-  /// `iconUrl`, without running the policy again.
-  func reportBlockedURL(_ url: String, context: URLContext, info: URLCheckInfo) {
+  /// Checks a URL like ``sanitizeURL(_:context:info:)``, and reports a blocked URL only when
+  /// `reportsBlockedURL` is `true`.
+  ///
+  /// Pass `false` when the caller reports the URL later or another way, for example a view that
+  /// checks a URL while SwiftUI evaluates its `body` and calls
+  /// ``reportBlockedURL(_:context:info:)`` once the view update is over.
+  ///
+  /// - Parameters:
+  ///   - url: The URL to check.
+  ///   - context: How the URL is used.
+  ///   - info: Where the URL comes from. The surface identifier is filled in.
+  ///   - reportsBlockedURL: Whether a blocked URL is published on ``urlBlockedPublisher``.
+  /// - Returns: The URL to use, possibly rewritten, or `nil` when it is blocked.
+  public func sanitizeURL(
+    _ url: String,
+    context: URLContext,
+    info: URLCheckInfo?,
+    reportsBlockedURL: Bool
+  ) -> String? {
+    guard !reportsBlockedURL else {
+      return nodeResolver.sanitizeURL(url, context: context, info: info)
+    }
+    var fullInfo = info ?? URLCheckInfo()
+    fullInfo.surfaceID = surfaceID
+    return URLPolicyEvaluator.apply(urlSecurityPolicy, to: url, context: context, info: fullInfo)
+  }
+
+  /// Publishes a ``URLBlockedWarning`` for a URL that was already checked and blocked, such as
+  /// the theme's `iconUrl`, without running the policy again. Like the other warnings of this
+  /// surface, it is published once per URL and place, redacted.
+  ///
+  /// - Parameters:
+  ///   - url: The blocked URL.
+  ///   - context: How the URL would have been used.
+  ///   - info: Where the URL comes from. The surface identifier is filled in.
+  public func reportBlockedURL(_ url: String, context: URLContext, info: URLCheckInfo) {
     var fullInfo = info
     fullInfo.surfaceID = surfaceID
     nodeResolver.reportBlockedURL(url, context: context, info: fullInfo)

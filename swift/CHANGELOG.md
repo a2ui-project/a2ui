@@ -75,7 +75,9 @@
     name the component by its ID in the agent's message, which the new `Node.componentID`
     exposes; inside a template it differs from `Node.id`.
   - Functions and components check URLs they build with `sanitizeURL(_:context:info:)` on
-    `DataContext` or `SurfaceViewModel`. `FunctionHandler` gains `urlSecurityPolicy` and
+    `DataContext` or `SurfaceViewModel`. A view that checks a URL while SwiftUI evaluates its
+    `body` can pass `reportsBlockedURL: false` and call `SurfaceViewModel.reportBlockedURL` once
+    the view update is over. `FunctionHandler` gains `urlSecurityPolicy` and
     `sanitizeURL(_:context:info:)` requirements; their defaults apply
     `PermissiveURLSecurityPolicy`, so a handler written by the host gets the baseline only.
     ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
