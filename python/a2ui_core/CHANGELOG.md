@@ -7,9 +7,9 @@
   when the policy blocks them, and the v0.9 theme `iconUrl` is dropped. The
   default `PermissiveUrlSecurityPolicy` blocks only what the shared baseline
   blocks, such as `javascript:`, `data:image/svg+xml`, URLs with spaces or
-  backslashes, `http(s)` URLs without `//` and a host, and `http(s)` hosts
-  ending in a number that aren't dotted-decimal IPv4 (`127.1`,
-  `0x7f.0.0.1`). `openUrl` checks
+  backslashes, `http(s)` URLs without `//` and a host, `http(s)` hosts ending
+  in a number that aren't dotted-decimal IPv4 (`127.1`, `0x7f.0.0.1`), and
+  `http(s)` hosts with non-ASCII characters (use punycode). `openUrl` checks
   its URL as `navigation` and fails a blocked one with the error code
   `URL_BLOCKED` (`A2uiUrlBlockedError`) instead of `EXPRESSION_ERROR`; it now
   rejects `https:evil.example`, and allows relative URLs. Recommended

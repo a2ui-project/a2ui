@@ -63,10 +63,9 @@ class AllowlistUrlSecurityPolicy:
     (`localhost:8080`) matches only that port; one without matches any port.
     An IPv6 entry (`[::1]`) matches the address written in any valid form.
 
-    Entries and URL hosts must be ASCII: list an internationalized name in
-    its punycode form (`xn--bcher-kva.example`). A URL whose host has
-    non-ASCII characters (`bücher.example`) never matches, because URL parsers
-    convert such hosts to punycode by different rules.
+    Entries must be ASCII: list an internationalized name in its punycode
+    form (`xn--bcher-kva.example`). The baseline blocks URLs whose host has
+    non-ASCII characters (`bücher.example`), so they never reach the lists.
 
     Once a context has a list, relative URLs are blocked for it unless the
     context is in `allow_relative`. URLs without a host (`data:` media,
@@ -211,7 +210,7 @@ def _normalize_host_entry(entry: object) -> tuple[str, bool] | None:
     if not hostname:
         return None
     host = normalize_hostname(hostname)
-    if host is None or not host.isascii() or host.startswith(".") or "*" in host:
+    if host is None or host.startswith(".") or "*" in host:
         # A leading dot or a `*` (even percent-encoded) would never match.
         return None
     # A port limits matches to that port, even the scheme's default one.
@@ -229,10 +228,6 @@ def _matches_host(matcher: _HostMatcher, url: str) -> bool:
     if authority is None:
         return False
     host, port = authority
-    if not host.isascii():
-        # Parsers convert non-ASCII hosts to punycode by different rules, so
-        # no entry can be known to name the host a browser would reach.
-        return False
     candidates = [host]
     if matcher.with_port:
         candidates.append(f"{host}:{port}")

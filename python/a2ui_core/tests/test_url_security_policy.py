@@ -377,14 +377,20 @@ def test_allowlist_normalizes_percent_encoded_hosts() -> None:
         "https://b%C3%BCcher.example/a",
         # Full-width letters, which browsers map to `fass.de`.
         "https://ＦＡＳＳ.de/a",
+        # Characters that browsers map to a numeric IPv4 host.
+        "https://１２７.１/a",
+        "https://127。1/a",
+        "https://127.1\u00ad/a",
     ],
 )
-def test_allowlist_never_matches_non_ascii_hosts(url: str) -> None:
+def test_non_ascii_hosts_are_blocked(url: str) -> None:
     policy = AllowlistUrlSecurityPolicy(
         media=["xn--bcher-kva.example", "bcher.example", "fass.de"]
     )
     assert apply_url_security_policy(policy, url, "media") is None
-    assert apply_url_security_policy(PermissiveUrlSecurityPolicy(), url, "media")
+    assert (
+        apply_url_security_policy(PermissiveUrlSecurityPolicy(), url, "media") is None
+    )
 
 
 @pytest.mark.parametrize(
