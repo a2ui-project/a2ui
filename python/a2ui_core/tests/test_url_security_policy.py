@@ -289,7 +289,7 @@ def test_data_bound_non_string_url_is_blocked() -> None:
         processor,
         V10_BASIC_ID,
         [{"id": "root", "component": "Image", "url": {"@path": "/img"}}],
-        dataModel={"img": ["https://cdn.example.com/a.png"]},
+        dataModel={"img": {"href": "https://cdn.example.com/a.png"}},
     )
     warnings = _record_warnings(surface)
     assert _props(surface, "root").get("url") is None
@@ -830,6 +830,49 @@ def test_a_mark_on_a_list_applies_to_its_items() -> None:
     )
     assert _props(surface, "list")["srcs"] == [None, "https://cdn.example.com/b.png"]
     assert _props(surface, "single")["srcs"] is None
+
+
+def test_a_data_bound_list_of_urls_is_filtered_item_by_item() -> None:
+    common_types = "https://a2ui.org/specification/v1_0/json/common_types.json"
+    catalog = Catalog.from_json({
+        "catalogId": "https://example.com/shapes.json",
+        "protocolVersion": "1.0",
+        "components": {
+            "Shape": {
+                "type": "object",
+                "properties": {
+                    "component": {"const": "Shape"},
+                    "srcs": {
+                        "$ref": f"{common_types}#/$defs/DynamicStringList",
+                        "x-a2ui-url-context": "media",
+                    },
+                },
+                "required": ["component"],
+            }
+        },
+    })
+    processor = _processor(
+        [catalog], AllowlistUrlSecurityPolicy(media=["cdn.example.com"])
+    )
+    surface = _create_surface(
+        processor,
+        catalog.catalog_id,
+        [{"id": "list", "component": "Shape", "srcs": {"@path": "/srcs"}}],
+        dataModel={"srcs": ["https://evil.example/a.png"]},
+    )
+    warnings = _record_warnings(surface)
+    binder = GenericBinder(ComponentContext.from_surface(surface, "list"))
+    assert binder.snapshot["srcs"] == [None]
+    processor.process_messages([{
+        "version": "1.0",
+        "updateDataModel": {
+            "surfaceId": "main",
+            "path": "/srcs",
+            "value": ["https://cdn.example.com/b.png", "https://evil.example/c.png"],
+        },
+    }])
+    assert binder.snapshot["srcs"] == ["https://cdn.example.com/b.png", None]
+    assert [w["propertyName"] for w in warnings] == ["srcs[]", "srcs[]"]
 
 
 def test_root_catchall_and_allof_keep_url_marks_and_skip_envelope_keys() -> None:

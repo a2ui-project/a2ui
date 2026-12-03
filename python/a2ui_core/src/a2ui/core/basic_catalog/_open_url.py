@@ -31,6 +31,9 @@ from ..security.url_security_policy import (
 
 logger = logging.getLogger(__name__)
 
+# Open-URL handler tasks that are still running.
+_background_tasks: set[asyncio.Future[Any]] = set()
+
 
 def execute_open_url(args: dict[str, Any], context: Any = None) -> None:
     """Opens a URL after the URL security policy allows it as `navigation`.
@@ -94,8 +97,12 @@ def _run_in_background(awaitable: Any) -> None:
             logger.exception("The open-URL handler failed.")
         return
     task = asyncio.ensure_future(awaitable)
+    # The loop holds only weak references to tasks, so one nobody else holds
+    # could be garbage collected before it finishes.
+    _background_tasks.add(task)
 
     def _log_failure(done: asyncio.Future[Any]) -> None:
+        _background_tasks.discard(done)
         if not done.cancelled() and done.exception() is not None:
             logger.error("The open-URL handler failed.", exc_info=done.exception())
 

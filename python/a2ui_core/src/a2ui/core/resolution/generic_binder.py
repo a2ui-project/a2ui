@@ -955,10 +955,16 @@ class GenericBinder:
             url_context: How the component uses the URL.
 
         Returns:
-            The URL to use, or None when it is blocked or not a string.
+            The URL to use, or None when it is blocked or not a string. A list
+            (such as a data-bound list of URLs) is filtered item by item.
         """
         if value is None:
             return None
+        if isinstance(value, list):
+            return [
+                self._filter_url(item, [*path, str(index)], url_context)
+                for index, item in enumerate(value)
+            ]
         if not isinstance(value, str):
             return None
         return self.context.sanitize_url(
