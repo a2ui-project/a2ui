@@ -453,8 +453,8 @@ def test_check_condition_accepts_any_dynamic_boolean():
     }
 
 
-def test_reused_core_models_stay_identical_to_core():
-    """Verifies shared builder models are re-exports of core's models and do not emit unset defaults."""
+def test_shared_builder_models_extend_core_models():
+    """Verifies shared builder models are core models (or typed subclasses of them) and do not emit unset defaults."""
     from a2ui.core.schema.v0_9 import (
         AccessibilityAttributes as CoreAccessibilityAttributes,
         ActionEvent as CoreActionEvent,
@@ -463,9 +463,9 @@ def test_reused_core_models_stay_identical_to_core():
         FunctionCall as CoreFunctionCall,
     )
 
-    assert AccessibilityAttributes is CoreAccessibilityAttributes
-    assert ActionEvent is CoreActionEvent
-    assert CheckRule is CoreCheckRule
+    assert issubclass(AccessibilityAttributes, CoreAccessibilityAttributes)
+    assert issubclass(ActionEvent, CoreActionEvent)
+    assert issubclass(CheckRule, CoreCheckRule)
     assert DataBinding is CoreDataBinding
     assert FunctionCall is CoreFunctionCall
 
@@ -771,7 +771,7 @@ def test_accessibility_attributes_match_the_v0_9_1_schema():
         AccessibilityAttributes as CoreAccessibilityAttributes,
     )
 
-    assert AccessibilityAttributes is CoreAccessibilityAttributes
+    assert issubclass(AccessibilityAttributes, CoreAccessibilityAttributes)
 
     repo_root = next(
         p
@@ -1018,3 +1018,185 @@ def test_required_nullable_serialization_and_v09_basic_catalog_parity():
     assert v0_9_basic.CATALOG_COMPONENTS["Text"] is Text
     assert "DynamicString" in builder_v0_9.__all__
     assert "OPEN_ENUM_CONTEXT" in v0_9_basic.__all__
+
+
+def test_v09_return_typed_function_calls_runtime_and_mypy():
+    """Verifies return-typed FunctionCall enforcement at runtime and under mypy --strict for v0.9."""
+    from a2ui.builder.v0_9 import (
+        AccessibilityAttributes,
+        ActionEvent,
+        And,
+        AnyFunctionCall,
+        ArrayFunctionCall,
+        BooleanFunctionCall,
+        CheckBox,
+        ChoicePicker,
+        ChoicePickerOption,
+        FormatDate,
+        FormatString,
+        NumberFunctionCall,
+        ObjectFunctionCall,
+        OpenUrl,
+        Required,
+        Slider,
+        StringFunctionCall,
+        VoidFunctionCall,
+    )
+    from a2ui.core.schema import v0_9 as schema_v0_9
+
+    assert issubclass(FormatString, StringFunctionCall)
+    assert issubclass(FormatString, FunctionCall)
+    assert issubclass(OpenUrl, VoidFunctionCall)
+    assert issubclass(OpenUrl, FunctionCall)
+    assert issubclass(Required, BooleanFunctionCall)
+    assert issubclass(And, BooleanFunctionCall)
+    assert not hasattr(
+        __import__("a2ui.builder.v0_9", fromlist=["__all__"]),
+        "ValidationResultFunctionCall",
+    )
+
+    # Valid placements (including AccessibilityAttributes, ActionEvent, ObjectFunctionCall, core coercion)
+    fmt_text = Text(text=FormatString(value="Hi"))
+    assert fmt_text.text == FormatString(value="Hi")
+    flat = flatten_component_tree(fmt_text)
+    assert flat[0]["text"] == {"call": "formatString", "args": {"value": "Hi"}}
+    assert "_declared_return_type" not in flat[0]["text"]
+    assert "returnType" not in flat[0]["text"]
+
+    assert Text(text=FunctionCall(call="customStr")).text is not None
+    assert Text(text=AnyFunctionCall(call="dyn")).text is not None
+    assert Action(function_call=OpenUrl(url="https://example.com")) is not None
+    assert CheckRule(condition=Required(value="x"), message="req") is not None
+    assert (
+        CheckRule(condition=And(values=[Required(value="x")]), message="req")
+        is not None
+    )
+    assert Slider(max=10, value=NumberFunctionCall(call="score")) is not None
+    assert (
+        ChoicePicker(
+            options=[ChoicePickerOption(label="A", value="a")],
+            value=ArrayFunctionCall(call="selected"),
+        )
+        is not None
+    )
+    assert AccessibilityAttributes(label=FormatString(value="Submit")) is not None
+    assert (
+        ActionEvent(
+            name="submit",
+            context={
+                "s": FormatString(value="ok"),
+                "o": ObjectFunctionCall(call="meta"),
+                "a": AnyFunctionCall(call="dyn"),
+            },
+        )
+        is not None
+    )
+    assert FormatDate(value=FormatString(value="2026-01-01"), format="yyyy") is not None
+    # Core schema instances coerce cleanly into builder models
+    assert (
+        Text(
+            text="hi", accessibility=schema_v0_9.AccessibilityAttributes(label="Title")
+        )
+        is not None
+    )
+    assert (
+        TextField(
+            label="Email",
+            checks=[schema_v0_9.CheckRule(condition=True, message="ok")],
+        )
+        is not None
+    )
+
+    # Invalid return-type placements rejected at runtime (components, CheckRule, A11y, ActionEvent, nested fn args)
+    with pytest.raises(ValidationError):
+        Text(text=OpenUrl(url="https://example.com"))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        Slider(max=10, value=FormatString(value="5"))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        Slider(max=10, value=And(values=[True]))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        CheckBox(label="ok", value=FormatString(value="true"))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        ChoicePicker(
+            options=[ChoicePickerOption(label="A", value="a")],
+            value=FormatString(value="a"),  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValidationError):
+        CheckRule(condition=OpenUrl(url="https://example.com"), message="bad")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        CheckRule(condition=FormatString(value="bad"), message="bad")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        AccessibilityAttributes(label=OpenUrl(url="https://example.com"))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        ActionEvent(
+            name="submit",
+            context={"bad": OpenUrl(url="https://example.com")},  # type: ignore[dict-item]
+        )
+    with pytest.raises(ValidationError):
+        FormatDate(value=OpenUrl(url="https://example.com"), format="yyyy")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        FormatString(value=OpenUrl(url="https://example.com"))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        And(values=[FormatString(value="hi")])  # type: ignore[list-item]
+    with pytest.raises(ValidationError):
+        Text(text=FunctionCall(call="itemCount", returnType="number"))
+    # Explicit returnType="any" violates v0.9 DynamicString JSON Schema const:"string"
+    with pytest.raises(ValidationError):
+        Text(text=FunctionCall(call="dyn", returnType="any"))
+    with pytest.raises(ValidationError):
+        Text.model_validate({
+            "component": "Text",
+            "text": {"call": "itemCount", "returnType": "number"},
+        })
+
+    # Static type-checker verification under --strict
+    try:
+        import mypy.api
+    except ImportError:
+        pytest.skip("mypy is not installed in the environment")
+
+    preamble = (
+        "from a2ui.builder.v0_9 import (\n"
+        "    AccessibilityAttributes, Action, ActionEvent, And, AnyFunctionCall,\n"
+        "    BooleanFunctionCall, CheckBox, CheckRule, ChoicePicker,\n"
+        "    ChoicePickerOption, FormatDate, FormatString, FunctionCall,\n"
+        "    ObjectFunctionCall, OpenUrl, Required, Slider, Text,\n"
+        ")\n"
+    )
+    valid_snippet = (
+        'fc = FunctionCall(call="custom")\n'
+        "def accept_any(fn: FunctionCall) -> None: ...\n"
+        "accept_any(fc)\n"
+        'Text(text=FormatString(value="Hi"))\n'
+        "Text(text=fc)\n"
+        'Text(text=AnyFunctionCall(call="dyn"))\n'
+        'Action(function_call=OpenUrl(url="https://example.com"))\n'
+        'CheckRule(condition=Required(value="x"), message="m")\n'
+        'CheckRule(condition=And(values=[Required(value="x")]), message="m")\n'
+        'AccessibilityAttributes(label=FormatString(value="Submit"))\n'
+        'ActionEvent(name="x", context={"o": ObjectFunctionCall(call="m")})\n'
+        'FormatDate(value=FormatString(value="2026-01-01"), format="yyyy")\n'
+    )
+    ok_report, _, ok_status = mypy.api.run(["--strict", "-c", preamble + valid_snippet])
+    assert ok_status == 0, ok_report
+
+    invalid_cases = [
+        'Text(text=OpenUrl(url="https://example.com"))',
+        'Slider(max=10, value=FormatString(value="5"))',
+        "Slider(max=10, value=And(values=[True]))",
+        'CheckBox(label="ok", value=FormatString(value="true"))',
+        (
+            'ChoicePicker(options=[ChoicePickerOption(label="A", value="a")],'
+            ' value=FormatString(value="a"))'
+        ),
+        'CheckRule(condition=OpenUrl(url="https://example.com"), message="m")',
+        'CheckRule(condition=FormatString(value="hi"), message="m")',
+        'AccessibilityAttributes(label=OpenUrl(url="https://example.com"))',
+        'ActionEvent(name="x", context={"k": OpenUrl(url="https://example.com")})',
+        'FormatDate(value=OpenUrl(url="https://example.com"), format="yyyy")',
+    ]
+    for code in invalid_cases:
+        report, _, status = mypy.api.run(["--strict", "-c", preamble + code])
+        assert status != 0 and (
+            "[arg-type]" in report or "[dict-item]" in report
+        ), f"Expected mypy [arg-type]/[dict-item] rejection for: {code}\n{report}"

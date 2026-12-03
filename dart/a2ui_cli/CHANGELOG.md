@@ -6,6 +6,13 @@
   and add `FunctionCallType` to `sealed class TypeDescriptor` (consumers with
   exhaustive `switch` expressions on `TypeDescriptor` must handle
   `FunctionCallType`).
+- Add `AnalysedFunctionApi.returnKind` (`A2uiReturnType`) and update
+  `PythonEmitter` to inherit generated catalog function classes from
+  return-typed `*FunctionCall` base classes (`StringFunctionCall`,
+  `NumberFunctionCall`, `BooleanFunctionCall`, `ArrayFunctionCall`,
+  `ObjectFunctionCall`, `VoidFunctionCall`, `AnyFunctionCall`, plus
+  `ValidationResultFunctionCall` for v1.0)
+  ([#3607](https://github.com/a2ui-project/a2ui/issues/3607)).
 - Align Python codegen (`CatalogAnalyzer`, `PythonEmitter`) with catalog JSON
   Schemas: support integer, numeric, boolean, and nullable enums, `minimum`/
   `maximum` (`ge`/`le`), `minItems`/`maxItems` (`min_length`/`max_length`),
