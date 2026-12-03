@@ -160,4 +160,41 @@ describe('BlockLexer', () => {
       'Block comment markers must be non-empty strings.',
     );
   });
+
+  const rawLexer = (prefixes: ReadonlySet<string> = new Set(['r', 'R'])) =>
+    new BlockLexer(
+      '<a2ui>',
+      '</a2ui>',
+      new Set(['"']),
+      new Set(['#']),
+      undefined,
+      false,
+      [],
+      prefixes,
+    );
+
+  it('raw strings do not let a trailing backslash escape the closing quote', () => {
+    const content = '<a2ui>\na = r"""line\nC:\\"""\nb = R"D:\\"\n</a2ui>\nAfter';
+    expect(rawLexer().tokenize(content)).toEqual([
+      {type: 'a2ui', a2uiRaw: 'a = r"""line\nC:\\"""\nb = R"D:\\"', isFinal: true},
+      {type: 'text', text: 'After', isFinal: true},
+    ]);
+  });
+
+  it('raw string prefix requires an identifier boundary', () => {
+    const content = '<a2ui>\nbar"escaped \\"</a2ui>\\""\n</a2ui>\nAfter';
+    expect(rawLexer().tokenize(content)).toEqual([
+      {type: 'a2ui', a2uiRaw: 'bar"escaped \\"</a2ui>\\""', isFinal: true},
+      {type: 'text', text: 'After', isFinal: true},
+    ]);
+  });
+
+  it('rejects empty or multi-character raw string prefixes', () => {
+    expect(() => rawLexer(new Set(['']))).toThrow(
+      'Raw string prefixes must be single-character strings.',
+    );
+    expect(() => rawLexer(new Set(['rb']))).toThrow(
+      'Raw string prefixes must be single-character strings.',
+    );
+  });
 });

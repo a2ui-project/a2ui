@@ -89,15 +89,15 @@ See [npm.md](npm.md).
 
 ### PyPI
 
-The Python packages are `a2ui-core`, `a2ui-agent-sdk`, and the agent framework integrations `a2ui-a2a` and `a2ui-adk`. Releasing one or more of them follows release-PR-first order: first merge a `release(python):` pull request that adds each released package's new `## X.Y.Z` section to `CHANGELOG.md` (and any required dependency pin updates), then dispatch the release workflow on `main`. You can drive the process by providing a prompt to an AI assistant within the `a2ui` project directory:
+The Python packages are `a2ui-core`, `a2ui-agent-sdk`, the agent framework integrations `a2ui-a2a` and `a2ui-adk`, and `a2ui-agent-experimental`. Releasing one or more of them follows release-PR-first order: first merge a `release(python):` pull request that adds each released package's new `## X.Y.Z` section to `CHANGELOG.md` (and any required dependency pin updates), then dispatch the release workflow on `main`. You can drive the process by providing a prompt to an AI assistant within the `a2ui` project directory:
 
 ```text
 Release <package names, or all>
 ```
 
-Name the packages to release, for example `a2ui-agent-sdk` or `a2ui-a2a and a2ui-adk`, or ask for `all` to release all four.
+Name the packages to release, for example `a2ui-agent-sdk` or `a2ui-a2a and a2ui-adk`, or ask for `all` to release all five.
 
-The assistant uses the [`a2ui-release-python`](../../../.agents/skills/a2ui-release-python/SKILL.md) skill to gather release context, write the `## X.Y.Z` changelog sections with `release_notes.py write-section`, open a `release(python):` pull request for review and merge, run local preflight checks, execute a dry run, confirm with you, and trigger publishing via the GitHub Actions workflow. Released packages appear on PyPI ([a2ui-core](https://pypi.org/project/a2ui-core/), [a2ui-agent-sdk](https://pypi.org/project/a2ui-agent-sdk/), [a2ui-a2a](https://pypi.org/project/a2ui-a2a/) and [a2ui-adk](https://pypi.org/project/a2ui-adk/)) as well as under corresponding [Git tags](https://github.com/a2ui-project/a2ui/tags) and [GitHub releases](https://github.com/a2ui-project/a2ui/releases) that link to them.
+The assistant uses the [`a2ui-release-python`](../../../.agents/skills/a2ui-release-python/SKILL.md) skill to gather release context, write the `## X.Y.Z` changelog sections with `release_notes.py write-section`, open a `release(python):` pull request for review and merge, run local preflight checks, execute a dry run, confirm with you, and trigger publishing via the GitHub Actions workflow. Released packages appear on PyPI ([a2ui-core](https://pypi.org/project/a2ui-core/), [a2ui-agent-sdk](https://pypi.org/project/a2ui-agent-sdk/), [a2ui-a2a](https://pypi.org/project/a2ui-a2a/), [a2ui-adk](https://pypi.org/project/a2ui-adk/) and [a2ui-agent-experimental](https://pypi.org/project/a2ui-agent-experimental/)) as well as under corresponding [Git tags](https://github.com/a2ui-project/a2ui/tags) and [GitHub releases](https://github.com/a2ui-project/a2ui/releases) that link to them.
 
 #### How it works behind the scenes
 
@@ -115,7 +115,12 @@ Tags therefore point directly at the commit on `main` (containing the merged rel
 
 #### Versions come from git tags
 
-Each package has its own tag series (`python/a2ui-core/v*`, `python/a2ui-agent-sdk/v*`, `python/a2ui-a2a/v*` and `python/a2ui-adk/v*`), and hatch-vcs derives the package version from it at build time. Do not hand-edit a version in package source code; the `version.py` in each package only reads the version back out of the installed distribution metadata.
+Each package has its own tag series (`python/a2ui-core/v*`,
+`python/a2ui-agent-sdk/v*`, `python/a2ui-a2a/v*`, `python/a2ui-adk/v*` and
+`python/a2ui-agent-experimental/v*`), and hatch-vcs derives the package version
+from it at build time. Do not hand-edit a version in package source code; the
+`version.py` in each package only reads the version back out of the installed
+distribution metadata.
 
 A checkout without tags falls back to the version pinned as `fallback-version` in `pyproject.toml`, which keeps shallow CI clones working. The release workflow reads the version back out of every built artifact and fails if it does not match the version it planned from `CHANGELOG.md`, so a release cannot go out on a fallback version. When widening a dependency pin for a minor or major release (e.g. `a2ui-core>=0.5.0`), also update the `fallback-version` in that dependency's `pyproject.toml` in the same release pull request so tagless checkouts can satisfy the new constraint during builds.
 
@@ -123,9 +128,21 @@ A checkout without tags falls back to the version pinned as `fallback-version` i
 
 The preflight checks in [release_version.py](../../../.github/scripts/release_version.py) and [release_notes.py](../../../.github/scripts/release_notes.py) (`verify-release`) fail the run when a package has no non-empty `## X.Y.Z` heading newer than its latest tag, when an `## Unreleased` heading is still present, when the optional `bump` input disagrees with the changelog heading, when the target version already has a tag, when a proposed version falls outside the range that another package pins it to, and when a package depends on another package of this repository that no released version satisfies.
 
-The pins form a chain: `a2ui-agent-sdk` pins `a2ui-core`, `a2ui-a2a` and `a2ui-adk` pin `a2ui-agent-sdk`, and `a2ui-adk` pins `a2ui-a2a` in its `a2a` extra. A minor `a2ui-core` bump, for example, needs the pin in [a2ui_agent/pyproject.toml](../../../python/a2ui_agent/pyproject.toml) widened in the release pull request merged to `main` before the release is dispatched. The workflow releases `main` as it is and cannot change the pin during the run.
+The pins form a chain: `a2ui-agent-sdk` pins `a2ui-core`, `a2ui-a2a`,
+`a2ui-adk` and `a2ui-agent-experimental` pin `a2ui-agent-sdk`,
+`a2ui-agent-experimental` also pins `a2ui-core`, and `a2ui-adk` pins
+`a2ui-a2a` in its `a2a` extra. A minor `a2ui-core` bump, for example, needs the pin in
+[a2ui_agent/pyproject.toml](../../../python/a2ui_agent/pyproject.toml)
+widened in the release pull request merged to `main` before the release is
+dispatched. The workflow releases `main` as it is and cannot change the pin
+during the run.
 
-A dependency can be released in the same run: a release of several packages publishes them in dependency order, `a2ui-core`, `a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`, so each package's new dependencies are on PyPI first. Releasing `a2ui-a2a` or `a2ui-adk` on its own requires a released version of each dependency that satisfies its pins.
+A dependency can be released in the same run: a release of several packages
+publishes them in dependency order, `a2ui-core`, `a2ui-agent-sdk`,
+`a2ui-a2a`, `a2ui-adk`, `a2ui-agent-experimental`, so each package's new
+dependencies are on PyPI first. Releasing `a2ui-a2a`, `a2ui-adk` or
+`a2ui-agent-experimental` on its own requires a released version of
+each dependency that satisfies its pins.
 
 #### Releasing a new package for the first time
 

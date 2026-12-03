@@ -475,6 +475,10 @@ class PlanTest(unittest.TestCase):
             "a2ui-adk",
             "# Changelog\n\n## 0.1.0\n\n- Initial release.\n",
         )
+        self._write_changelog(
+            "a2ui-agent-experimental",
+            "# Changelog\n\n## 0.1.0\n\n- Initial release.\n",
+        )
 
     def tearDown(self):
         self.temp_dir.cleanup()
@@ -496,9 +500,23 @@ class PlanTest(unittest.TestCase):
     def test_all_follows_dependency_order(self):
         plan = rv.build_plan("all", self.repo_root)
         self.assertEqual(
-            [e["pypi_name"] for e in plan],
-            [pkg.pypi_name for pkg in rv.RELEASE_ORDER],
+            [entry["pypi_name"] for entry in plan],
+            [
+                "a2ui-core",
+                "a2ui-agent-sdk",
+                "a2ui-a2a",
+                "a2ui-adk",
+                "a2ui-agent-experimental",
+            ],
         )
+
+    def test_agent_experimental_bootstrap_version_from_zero(self):
+        entry = rv.build_plan("a2ui-agent-experimental", self.repo_root, bump="minor")[
+            0
+        ]
+        self.assertEqual(entry["directory"], _pkg("a2ui-agent-experimental").directory)
+        self.assertEqual(entry["version"], "0.1.0")
+        self.assertEqual(entry["tag"], "python/a2ui-agent-experimental/v0.1.0")
 
     def test_notes_delegates_to_read_section_and_strips_html_comments(self):
         entry = rv.build_plan("a2ui-core", self.repo_root)[0]
@@ -617,6 +635,10 @@ class CheckCommandTest(unittest.TestCase):
                 "[project.optional-dependencies]\n"
                 'a2a = ["a2ui-a2a>=0.1.0", "google-adk[a2a]>=1.28.1"]\n'
             ),
+            "a2ui-agent-experimental": (
+                '[project]\nname = "a2ui-agent-experimental"\ndependencies = [\n'
+                '  "a2ui-core>=0.2.0",\n  "a2ui-agent-sdk>0.7.0",\n]\n'
+            ),
         }
         changelogs = {
             "a2ui-core": (
@@ -627,6 +649,9 @@ class CheckCommandTest(unittest.TestCase):
             ),
             "a2ui-a2a": "# Changelog\n\n## 0.1.0\n\n- Initial release.\n",
             "a2ui-adk": "# Changelog\n\n## 0.1.0\n\n- Initial release.\n",
+            "a2ui-agent-experimental": (
+                "# Changelog\n\n## 0.1.0\n\n- Initial release.\n"
+            ),
         }
         for name, content in pyprojects.items():
             pkg = _pkg(name)
@@ -805,8 +830,22 @@ class CheckCommandTest(unittest.TestCase):
             ("a2ui-agent-sdk", "0.7.1"),
             ("a2ui-a2a", "0.1.0"),
             ("a2ui-adk", "0.1.0"),
+            ("a2ui-agent-experimental", "0.1.0"),
         ):
             self.assertIn(f"Preflight checks passed for {name} {version}", out)
+
+    def test_experimental_needs_a_released_agent_sdk_inside_its_pin(self):
+        code, _, err = self._run(["--package", "a2ui-agent-experimental"])
+        self.assertEqual(code, 1)
+        self.assertIn("requires a2ui-agent-sdk>0.7.0", err)
+        self.assertIn("latest release of a2ui-agent-sdk is 0.7.0", err)
+
+        self._tag(_pkg("a2ui-agent-sdk").tag_for("0.8.0"))
+        code, out, err = self._run(
+            ["--package", "a2ui-agent-experimental", "--bump", "minor"]
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("Preflight checks passed for a2ui-agent-experimental 0.1.0", out)
 
     def test_first_integration_release_checks_pin(self):
         self._write(

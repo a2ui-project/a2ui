@@ -1,11 +1,11 @@
 ---
 name: a2ui-release-python
 description: >-
-  Releases the Python SDKs (a2ui-core, a2ui-agent-sdk, a2ui-a2a, a2ui-adk) to PyPI
-  by preparing and merging the release pull request first, running preflight
-  checks, dispatching the release workflow as a dry run, confirming with the
-  maintainer, and publishing. Use when asked to cut, publish, or release a
-  Python SDK version.
+  Releases the Python SDKs (a2ui-core, a2ui-agent-sdk, a2ui-a2a, a2ui-adk,
+  a2ui-agent-experimental) to PyPI by preparing and merging the release pull
+  request first, running preflight checks, dispatching the release workflow as a
+  dry run, confirming with the maintainer, and publishing. Use when asked to
+  cut, publish, or release a Python SDK version.
 metadata:
   internal: true
 ---
@@ -105,10 +105,11 @@ git checkout -B release-python-changelogs "${REMOTE}/main"
 ```
 
 Inspect pending changes for each candidate Python package (`a2ui-core`,
-`a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`, listed in dependency order):
+`a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`, `a2ui-agent-experimental`, listed in
+dependency order):
 
 ```bash
-for package in a2ui-core a2ui-agent-sdk a2ui-a2a a2ui-adk; do
+for package in a2ui-core a2ui-agent-sdk a2ui-a2a a2ui-adk a2ui-agent-experimental; do
   echo "== ${package}"
   python3 .github/scripts/release_notes.py context \
     --package "${package}" --until "${REMOTE}/main" --carry-unreleased
@@ -130,8 +131,9 @@ For each package, inspect `current_version`, `diff_stat`, `commits`,
    `a2ui-core` and a minor for `a2ui-agent-sdk`).
 3. **Draft the release notes and write the section (interim release-PR step).**
    On the release branch created from `${REMOTE}/main`, for each selected package
-   (in dependency order: `a2ui-core`, `a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`),
-   write the curated consumer-facing bullets into a temporary Markdown file
+   (in dependency order: `a2ui-core`, `a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`,
+   `a2ui-agent-experimental`), write the curated consumer-facing bullets into a
+   temporary Markdown file
    (for example `/tmp/${package}-bullets.md`) grounded in the `context` bundle,
    then insert the undated `## X.Y.Z` section using `write-section`:
 
@@ -157,7 +159,9 @@ For each package, inspect `current_version`, `diff_stat`, `commits`,
    package may fall outside a dependent's `pyproject.toml` pin:
    - `a2ui-agent-sdk` pins `a2ui-core` in
      [a2ui_agent/pyproject.toml](../../../python/a2ui_agent/pyproject.toml).
-   - `a2ui-a2a` and `a2ui-adk` pin `a2ui-agent-sdk` in their `pyproject.toml`.
+   - `a2ui-a2a`, `a2ui-adk`, and `a2ui-agent-experimental` pin `a2ui-agent-sdk`
+     in their `pyproject.toml`.
+   - `a2ui-agent-experimental` also pins `a2ui-core`.
    - `a2ui-adk` pins `a2ui-a2a` in its `a2a` extra.
 
    If a proposed version falls outside a dependent's pin, widen the pin in this
@@ -179,12 +183,13 @@ For each package, inspect `current_version`, `diff_stat`, `commits`,
    `main`.
 
 > [!IMPORTANT]
-> **A dependent needs its dependencies on PyPI.** Releasing `a2ui-a2a` or
-> `a2ui-adk` on its own requires the released `a2ui-agent-sdk` (and, for
-> `a2ui-adk`, `a2ui-a2a`) to satisfy its pins already. If it does not, release
-> the dependency first, or list it in the same run. Step 3 reports this as
-> "has not been released yet" or "requires ..., but the latest release ... is
-> ...".
+> **A dependent needs its dependencies on PyPI.** Releasing `a2ui-a2a`,
+> `a2ui-adk`, or `a2ui-agent-experimental` on its own requires the released
+> `a2ui-agent-sdk` (and, for `a2ui-adk`, `a2ui-a2a`; for
+> `a2ui-agent-experimental`, `a2ui-core`) to satisfy its pins already. If it does
+> not, release the dependency first, or list it in the same run. Step 3 reports
+> this as "has not been released yet" or "requires ..., but the latest release
+> ... is ...".
 >
 > **First release of a brand-new package.** A package with no tag yet starts
 > from `0.0.0`, so its first release PR adds `## 0.1.0` (matching a `minor`
@@ -212,8 +217,8 @@ git pull "${REMOTE}" main --tags
 
 Set `PACKAGE` to the comma-separated list of packages being released (for
 example `a2ui-core,a2ui-agent-sdk`, or `all`). The workflow publishes them in
-dependency order (`a2ui-core`, `a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`),
-whatever order they are listed in.
+dependency order (`a2ui-core`, `a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`,
+`a2ui-agent-experimental`), whatever order they are listed in.
 
 Preview the plan computed from the merged `## X.Y.Z` headings:
 

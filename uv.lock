@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.10"
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'win32'",
@@ -17,6 +17,7 @@ resolution-markers = [
 members = [
     "a2ui-a2a",
     "a2ui-adk",
+    "a2ui-agent-experimental",
     "a2ui-agent-sdk",
     "a2ui-catalog-mcp",
     "a2ui-conformance-validation",
@@ -103,6 +104,20 @@ requires-dist = [
     { name = "google-genai", specifier = ">=1.27.0" },
 ]
 provides-extras = ["a2a"]
+
+[[package]]
+name = "a2ui-agent-experimental"
+source = { editable = "python/a2ui_agent_experimental" }
+dependencies = [
+    { name = "a2ui-agent-sdk" },
+    { name = "a2ui-core" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "a2ui-agent-sdk", editable = "python/a2ui_agent" },
+    { name = "a2ui-core", editable = "python/a2ui_core" },
+]
 
 [[package]]
 name = "a2ui-agent-sdk"

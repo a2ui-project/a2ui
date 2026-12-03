@@ -253,17 +253,27 @@ def _manifest_entry(raw: dict) -> PackageSpec:
 
 
 def topological_order(specs: Sequence[PackageSpec]) -> list[PackageSpec]:
-    """Returns specs in dependency-first order; raises ManifestError on cycles."""
+    """Returns specs in dependency-first order, preserving manifest order on ties."""
     by_id = {spec.id: spec for spec in specs}
+    index = {spec.id: idx for idx, spec in enumerate(specs)}
     sorter: graphlib.TopologicalSorter[str] = graphlib.TopologicalSorter(
         {spec.id: spec.internal_deps for spec in specs}
     )
     try:
-        return [by_id[pkg_id] for pkg_id in sorter.static_order()]
+        sorter.prepare()
     except graphlib.CycleError as error:
         raise ManifestError(
             f"cycle detected in internal_deps: {error.args[1]}"
         ) from error
+    ordered: list[PackageSpec] = []
+    ready: list[str] = []
+    while sorter.is_active():
+        ready.extend(sorter.get_ready())
+        pkg_id = min(ready, key=index.__getitem__)
+        ready.remove(pkg_id)
+        ordered.append(by_id[pkg_id])
+        sorter.done(pkg_id)
+    return ordered
 
 
 def _validate_internal_deps(specs: Sequence[PackageSpec]) -> None:
