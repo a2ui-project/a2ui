@@ -1,5 +1,24 @@
 # [a2ui_cli](https://pub.dev/packages/a2ui_cli) Changelog
 
+## Unreleased
+
+- **Breaking:** Widen `EnumType.values` from `List<String>` to `List<Object>`
+  and add `FunctionCallType` to `sealed class TypeDescriptor` (consumers with
+  exhaustive `switch` expressions on `TypeDescriptor` must handle
+  `FunctionCallType`).
+- Align Python codegen (`CatalogAnalyzer`, `PythonEmitter`) with catalog JSON
+  Schemas: support integer, numeric, boolean, and nullable enums, `minimum`/
+  `maximum` (`ge`/`le`), `minItems`/`maxItems` (`min_length`/`max_length`),
+  `allOf` constraint merging, `oneOf`/`anyOf` nullability and `FunctionCall`
+  `$ref` resolution, emit `CATALOG_ID`, `CATALOG_COMPONENTS`, and complete
+  `__all__` exports, and keep `Icon.name` aligned with catalog schemas (no
+  spurious `FunctionCall` branch).
+- Emit Python `int` for JSON Schema `"type": "integer"` (previously `float`)
+  and strict `DynamicString`, `DynamicNumber`, `DynamicBoolean`,
+  `DynamicStringList`, and `DynamicValue` aliases for `Dynamic*` properties
+  (previously loose `str | DataBinding | FunctionCall` unions), which tightens
+  validation in generated builders.
+
 ## 0.6.0
 
 - **Breaking:** Requires `a2ui_core` `^0.10.0` (`a2ui_cli` exposes `a2ui_core`

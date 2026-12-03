@@ -301,13 +301,13 @@ The generator makes a few naming decisions worth knowing, because they determine
 - **Function classes** are the Pascal-case form of the catalog function name (`formatString` gives `FormatString`, `not` gives `Not`). A function is reached only through its class; the generator emits no lowercase alias beside it. Parameter names that collide with a Python keyword take a trailing underscore.
 - **Name clashes** are resolved rather than allowed to shadow. `Icon.name` is a `oneOf` of an icon enum and a custom SVG object, both of which want the name `IconName`; the object becomes `IconNameSvgPath` after the property that distinguishes it.
 
-Every branch of a `oneOf` is preserved. Narrowing a property to its most common branch would quietly reject payloads the catalog permits, so `Icon.name` is typed `IconName | IconNameSvgPath | DataBinding | FunctionCall` rather than just the enum.
+Every branch of a `oneOf` is preserved. Narrowing a property to its most common branch would quietly reject payloads the catalog permits, so `Icon.name` is typed `IconName | IconNameSvgPath | DataBinding` rather than just the enum.
 
 ## Design decisions
 
 ### Pydantic owns serialization
 
-No builder model defines a custom serializer or a `to_dict()`. Field shape, aliases, defaults and null handling are Pydantic's, and the wire output is a plain `model_dump`.
+No builder model defines a `to_dict()`. Field shape, aliases, defaults and null handling are Pydantic's, and the wire output is a plain `model_dump`; the only custom serializers keep required nullable fields (`None`) on the wire and shape v1.0 `extensions`.
 
 The one thing Pydantic cannot express as a field rule is the tree-to-flat-list transformation, because a child both becomes an ID reference in its parent and a new entry in the output list. That is attached to the `Child` type as a `PlainSerializer`, with the ID allocator and output list carried in the serialization context.
 

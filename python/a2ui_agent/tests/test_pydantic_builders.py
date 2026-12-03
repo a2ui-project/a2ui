@@ -39,6 +39,7 @@ from a2ui.builder.v0_9 import (
     DynamicNumber,
     DynamicString,
     FunctionCall,
+    IdAllocator,
     flatten_component_tree,
 )
 from a2ui.core.schema.v0_9 import (
@@ -721,10 +722,14 @@ def test_static_typechecker_compiler_rejections():
     except ImportError:
         pytest.skip("mypy is not installed in the environment")
 
-    preamble = (
-        "from a2ui.builder.v0_9 import Button, Text\n"
-        "from a2ui.builder.v0_9 import event\n"
+    preamble = "from a2ui.builder.v0_9 import Action, ActionEvent, Button, Text\n"
+
+    valid_code = (
+        'b = Button(child=Text(text="Hi"),'
+        ' action=Action(event=ActionEvent(name="click")))'
     )
+    ok_report, _, ok_status = mypy.api.run(["-c", preamble + valid_code])
+    assert ok_status == 0, f"{valid_code}\n{ok_report}"
 
     cases = [
         (
@@ -800,3 +805,216 @@ def test_accessibility_attributes_match_the_v0_9_1_schema():
         "call": "localizedLabel",
         "args": {"key": "save"},
     }
+
+
+def test_multi_root_flattening_and_collision_avoidance():
+    """Multi-root sequences with root_id=None get distinct scopes and avoid reserved, explicit, and ComponentRef IDs."""
+    from a2ui.core import A2uiValidationError
+
+    # 1. Anonymous roots get distinct root_0/root_1 scopes and deduplicate shared DAG children.
+    shared = Text(text="Shared")
+    multi = flatten_component_tree([Card(child=shared), Card(child=shared)])
+    ids = [c["id"] for c in multi]
+    assert len(ids) == len(set(ids)) == 3
+    assert "root_0" in ids and "root_1" in ids
+
+    # 2. Synthesized anonymous root IDs skip reserved_ids, explicit sibling IDs, and ComponentRef IDs.
+    with_reserved = flatten_component_tree(
+        [Text(text="A"), Text(text="B")],
+        reserved_ids={"root_0"},
+    )
+    assert [c["id"] for c in with_reserved] == ["root_1", "root_2"]
+
+    with_explicit_clash = flatten_component_tree(
+        [Text(id="root_1", text="A"), Text(text="B")]
+    )
+    assert [c["id"] for c in with_explicit_clash] == ["root_1", "root_2"]
+
+    with_ref_clash = flatten_component_tree([
+        Card(child=ComponentRef(id="root_1")),
+        Card(child=Text(text="B")),
+    ])
+    ref_ids = [c["id"] for c in with_ref_clash]
+    assert "root_1" not in ref_ids
+    assert len(ref_ids) == len(set(ref_ids)) == 3
+
+    # 2b. A nested ComponentRef (or child explicit ID) that matches a tentative
+    # root_<n> scope shifts that root before Pass 1, so auto-allocated and
+    # explicit siblings never collide under a stale scope.
+    shifted = flatten_component_tree([
+        Card(child=ComponentRef(id="root_1")),
+        Column(children=[Text(text="auto"), Text(id="text_1", text="explicit")]),
+    ])
+    shifted_ids = [c["id"] for c in shifted]
+    assert len(shifted_ids) == len(set(shifted_ids))
+    assert "root_1" not in shifted_ids
+    assert "root_2__text_1" in shifted_ids
+    assert "root_2__text_2" in shifted_ids
+
+    child_id_matches_scope = flatten_component_tree([
+        Card(child=Text(id="root_1", text="A")),
+        Column(children=[Text(text="auto"), Text(id="text_1", text="explicit")]),
+    ])
+    child_ids = [c["id"] for c in child_id_matches_scope]
+    assert child_ids == [
+        "root_0__root_1",
+        "root_0",
+        "root_1__text_2",
+        "root_1__text_1",
+        "root_1",
+    ]
+
+    # Reserved IDs are checked against the final (shifted) scope, not a stale one.
+    final_scope = flatten_component_tree(
+        [Card(child=ComponentRef(id="root_1")), Card(child=Text(id="x", text="B"))],
+        reserved_ids={"root_1__x"},
+    )
+    assert "root_2__x" in [c["id"] for c in final_scope]
+
+    # 3. Duplicate explicit IDs and collisions with reserved_ids/ComponentRef raise A2uiValidationError.
+    with pytest.raises(A2uiValidationError, match="Duplicate explicit component id"):
+        flatten_component_tree(
+            Column(children=[Text(id="dup", text="A"), Text(id="dup", text="B")])
+        )
+    with pytest.raises(A2uiValidationError, match="Duplicate explicit component id"):
+        flatten_component_tree([Text(id="dup", text="A"), Text(id="dup", text="B")])
+    with pytest.raises(A2uiValidationError, match="collides with a reserved"):
+        flatten_component_tree(Text(id="taken", text="A"), reserved_ids={"taken"})
+    with pytest.raises(A2uiValidationError, match="collides with a reserved"):
+        flatten_component_tree(
+            Column(
+                id="box",
+                children=[ComponentRef(id="box__x"), Text(id="x", text="A")],
+            )
+        )
+    with pytest.raises(A2uiValidationError, match="Duplicate explicit component id"):
+        flatten_component_tree(
+            Card(id="same", child=Text(id="same", text="A")),
+            preserve_ids=True,
+        )
+
+    # 3b. IdAllocator distinguishes external collisions from duplicate explicit IDs.
+    allocator = IdAllocator("s", external_ids={"s__ext"})
+    with pytest.raises(A2uiValidationError, match="collides with a reserved"):
+        allocator.allocate("Text", preferred_id="ext")
+    assert allocator.allocate("Text", preferred_id="mine") == "s__mine"
+    with pytest.raises(A2uiValidationError, match="Duplicate explicit component id"):
+        allocator.allocate("Text", preferred_id="mine")
+
+    # 4. ComponentRef and reserved_ids reserve IDs in Pass 1 so auto-allocated children avoid them.
+    comps_with_ref = flatten_component_tree(
+        Column(
+            id="box",
+            children=[ComponentRef(id="box__text_1"), Text(text="Fresh")],
+        )
+    )
+    emitted_ids = [c["id"] for c in comps_with_ref]
+    assert "box__text_1" not in emitted_ids
+    assert "box__text_2" in emitted_ids
+
+    comps_reserved = flatten_component_tree(
+        Card(id="m1", child=Text(text="Inner")),
+        reserved_ids={"m1__text_1"},
+    )
+    assert [c["id"] for c in comps_reserved] == ["m1__text_2", "m1"]
+
+    # 5. Root with explicit id matching auto-allocated stem does not spuriously burn _1.
+    no_burn = flatten_component_tree(
+        Card(id="text_1", child=Text(text="auto")), root_id="m1"
+    )
+    assert [c["id"] for c in no_burn] == ["m1__text_1", "m1"]
+
+
+def test_component_tree_roundtrip_and_dag_order_independence():
+    """ComponentTree preserves explicit IDs verbatim, handles empty trees, and deduplicates shared nodes in any order."""
+    from a2ui.builder.v0_9 import basic as v0_9_basic
+
+    shared_leaf = Text(id="leaf_shared", text="Shared")
+    tree = ComponentTree(
+        root=Card(id="root", child=Column(id="root__col", children=[shared_leaf])),
+        dangling_components=[
+            Card(id="orphan_card", child=shared_leaf),
+            Text(text="Anon orphan"),
+        ],
+        surface_id="s1",
+        catalog_id=v0_9_basic.CATALOG_ID,
+    )
+    assert tree.catalog_id == v0_9_basic.CATALOG_ID
+    tree_flat = tree.flatten()
+    tree_ids = [c["id"] for c in tree_flat]
+    assert "root__col" in tree_ids
+    assert "root__root__col" not in tree_ids
+    assert tree_ids.count("leaf_shared") == 1
+    assert "orphan_card" in tree_ids
+    assert len(tree_ids) == len(set(tree_ids)) == 5
+
+    # Shared DAG node appearing as both a child and a later root entry deduplicates cleanly in either order.
+    leaf = Text(id="leaf", text="Hi")
+    card_first = ComponentTree(
+        root=Card(id="r", child=leaf), dangling_components=[leaf]
+    ).flatten()
+    leaf_first = flatten_component_tree(
+        [leaf, Card(id="r", child=leaf)], preserve_ids=True
+    )
+    assert [c["id"] for c in card_first] == ["leaf", "r"]
+    assert [c["id"] for c in leaf_first] == ["leaf", "r"]
+
+    # Empty ComponentTree and dangling-only ComponentTree.
+    assert ComponentTree(root=None).flatten() == []
+    dangling_only = ComponentTree(
+        root=None,
+        dangling_components=[Text(id="a", text="A"), Text(id="b", text="B")],
+    )
+    assert [c["id"] for c in dangling_only.flatten()] == ["a", "b"]
+
+
+def test_required_nullable_serialization_and_v09_basic_catalog_parity():
+    """Required nullable None serializes as JSON null while respecting exclude/include/exclude_unset, and basic catalog matches schema."""
+    from typing import Literal, Optional
+
+    from pydantic import Field
+
+    import a2ui.builder.v0_9 as builder_v0_9
+    from a2ui.builder.v0_9 import (
+        CheckBox,
+        ComponentBuilderNode,
+        FormatString,
+        Icon,
+        Slider,
+        Tabs,
+        basic as v0_9_basic,
+    )
+
+    class NullableWidget(ComponentBuilderNode):
+        component: Literal["NullableWidget"] = "NullableWidget"
+        note: Optional[str]
+        secret: Optional[str] = Field(exclude=True)
+        optional_hint: Optional[str] = None
+
+    widget = NullableWidget(id="nw1", note=None, secret=None)
+    flat_nullable = flatten_component_tree(widget)
+    assert flat_nullable == [{"component": "NullableWidget", "id": "nw1", "note": None}]
+    assert "note" not in widget.model_dump(exclude_none=True, exclude={"note"})
+    assert widget.model_dump(exclude_none=True, include={"component"}) == {
+        "component": "NullableWidget"
+    }
+    unset_widget = NullableWidget.model_construct(
+        _fields_set={"component"}, component="NullableWidget", note=None
+    )
+    assert "note" not in unset_widget.model_dump(exclude_none=True, exclude_unset=True)
+
+    with pytest.raises(ValidationError):
+        Text(text=123)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        Slider(max=10, value=True)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        CheckBox(label="ok", value=1)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        Tabs(tabs=[])
+    with pytest.raises(ValidationError):
+        Icon(name=FormatString(value="star"))  # type: ignore[arg-type]
+
+    assert v0_9_basic.CATALOG_ID.endswith("catalog.json")
+    assert v0_9_basic.CATALOG_COMPONENTS["Text"] is Text
+    assert "DynamicString" in builder_v0_9.__all__
+    assert "OPEN_ENUM_CONTEXT" in v0_9_basic.__all__
