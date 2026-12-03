@@ -23,6 +23,7 @@ import {A2uiLitElement} from '@a2ui/web_core/v1_0';
 
 import type {VegaChartApi} from '../v0_9/index.js';
 import type {VegaChartV1Api} from '../v1/index.js';
+import {observeCssUrls} from './url_policy_dom_css.js';
 import {
   createUrlPolicyLoader,
   type VegaBaseLoader,
@@ -522,6 +523,7 @@ export class A2uiVegaChartElement extends A2uiLitElement<
   private hostWidthApplied = false;
   private embedResult?: VegaEmbedResult;
   private renderAbortController?: AbortController;
+  private cssUrlGuardCleanup?: () => void;
 
   private get resolvedSpec(): Record<string, unknown> | null {
     const controllerSpec = this.controller?.props?.spec;
@@ -655,6 +657,8 @@ export class A2uiVegaChartElement extends A2uiLitElement<
   private destroyChart() {
     this.renderAbortController?.abort();
     this.renderAbortController = undefined;
+    this.cssUrlGuardCleanup?.();
+    this.cssUrlGuardCleanup = undefined;
     this.embedResult?.finalize?.();
     this.embedResult?.view?.finalize?.();
     this.embedResult = undefined;
@@ -712,6 +716,9 @@ export class A2uiVegaChartElement extends A2uiLitElement<
       wrapper.style.height = '100%';
       container.appendChild(wrapper);
 
+      const cssUrlGuard = observeCssUrls(wrapper);
+      this.cssUrlGuardCleanup = cssUrlGuard.disconnect;
+
       const sanitizeUrl = (url: string, context: UrlContext) => this.sanitizeChartUrl(url, context);
       const loader = createUrlPolicyLoader(defaultVegaLoader(), sanitizeUrl);
       loadTooltipFormatter();
@@ -723,8 +730,10 @@ export class A2uiVegaChartElement extends A2uiLitElement<
         loader,
         tooltip: {formatTooltip},
       });
+      cssUrlGuard.flush();
 
       if (abortController.signal.aborted) {
+        cssUrlGuard.disconnect();
         result?.finalize?.();
         result?.view?.finalize?.();
         return;
