@@ -42,7 +42,9 @@
   blocked and fails with an `A2uiUrlBlockedError` (code `URL_BLOCKED`), which
   a binder reports with that code instead of `EXECUTION_ERROR`. A relative
   URL is no longer rejected: it reaches the open-URL handler as a relative
-  `Uri`. To migrate, send URLs without surrounding whitespace, and resolve or
+  `Uri`, unless removing its dot segments makes it name a host
+  (`/.//evil.example` becomes `//evil.example`), which is blocked. To
+  migrate, send URLs without surrounding whitespace, and resolve or
   refuse relative URLs in the handler if the host can't open them
   ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
   [#4114](https://github.com/a2ui-project/a2ui/pull/4114)).

@@ -1246,14 +1246,13 @@ class MessageProcessor<T extends ComponentApi> {
 
     model.addSurface(surface);
     if (blockedIconUrl != null) {
-      // Reports the blocked URL on the new surface's warning stream.
-      surface.sanitizeUrl(
+      // Reports the blocked URL on the new surface's warning stream, without
+      // asking the policy a second time.
+      reportBlockedUrl(
+        surface,
         blockedIconUrl,
         UrlContext.media,
-        info: UrlCheckInfo(
-          catalogId: catalog?.id,
-          propertyName: 'theme.iconUrl',
-        ),
+        UrlCheckInfo(catalogId: catalog?.id, propertyName: 'theme.iconUrl'),
       );
     }
     try {

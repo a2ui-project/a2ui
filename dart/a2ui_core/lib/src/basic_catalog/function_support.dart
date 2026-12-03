@@ -312,10 +312,25 @@ Future<void>? openUrl(
     UrlContext.navigation,
     info: const UrlCheckInfo(functionName: 'openUrl'),
   );
-  final Uri? uri = allowed == null ? null : Uri.tryParse(allowed);
-  if (uri == null) {
+  if (allowed == null) {
     throw A2uiUrlBlockedError(
       'The URL security policy blocked the URL passed to openUrl.',
+      expression: 'openUrl',
+    );
+  }
+  final Uri? uri = Uri.tryParse(allowed);
+  if (uri == null) {
+    throw A2uiExpressionError(
+      'openUrl was given a URL it cannot parse.',
+      expression: 'openUrl',
+    );
+  }
+  // `Uri` removes dot segments, so a relative `/.//evil.example` becomes
+  // `//evil.example`, which a handler that turns the Uri back into a string
+  // would open as another host.
+  if (!uri.hasScheme && uri.toString().startsWith('//')) {
+    throw A2uiUrlBlockedError(
+      'openUrl was given a relative URL that reads as another host.',
       expression: 'openUrl',
     );
   }

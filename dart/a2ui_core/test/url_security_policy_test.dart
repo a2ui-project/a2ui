@@ -90,6 +90,8 @@ void main() {
         'HTTPS://0X7F.0.0.1/a.png',
         'https://0x/a.png',
         'https://1.2.3.04/a.png',
+        'https://[v1.x]/a.png',
+        'https://cdn.example.com:99999999999999999999/a.png',
         'https://bad%ZZhost/a.png',
         'https://a%25b.example/a.png',
         'https://a%40b.example/a.png',
@@ -194,6 +196,11 @@ void main() {
         '.example.com',
         '*.[::1]',
         '*.1.2.3.4',
+        '[v1.x]',
+        'example.com:99999',
+        'example.com:99999999999999999999',
+        'a..b',
+        '[::1%25eth0]',
       ]) {
         expect(
           () => AllowlistUrlSecurityPolicy(media: [entry]),
@@ -666,7 +673,179 @@ void main() {
       expect(fromProcessor, [Uri.parse('https://example.com/')]);
       expect(fromCatalog, isEmpty);
     });
+
+    test('openUrl refuses a relative URL that reads as another host', () async {
+      final opened = <Uri>[];
+      final errors = <A2uiRendererError>[];
+      final processor = MessageProcessor<ComponentApi>(
+        catalogs: [BasicCatalog.v1_0()],
+        openUrlHandler: opened.add,
+        onError: errors.add,
+      );
+      addTearDown(processor.dispose);
+      processor.processMessages({
+        'version': '1.0',
+        'createSurface': {
+          'surfaceId': 'main',
+          'catalogId': BasicCatalog.v1_0Id,
+          'components': [
+            for (final id in ['dots', 'escaped', 'fine'])
+              {
+                'id': id,
+                'component': 'Button',
+                'child': 'label',
+                'action': {
+                  'functionCall': {
+                    '@call': 'openUrl',
+                    // Bound, since the payload schema wants an absolute URL
+                    // written in the message.
+                    'args': {
+                      'url': {'@path': '/urls/$id'},
+                    },
+                  },
+                },
+              },
+            {'id': 'label', 'component': 'Text', 'text': 'Open'},
+          ],
+          'dataModel': {
+            'urls': {
+              'dots': '/.//evil.example/p',
+              'escaped': '/%2E//evil.example/p',
+              'fine': '/help/./page',
+            },
+          },
+        },
+      });
+      final SurfaceModel<ComponentApi> surface = processor.model.getSurface(
+        'main',
+      )!;
+      for (final id in ['dots', 'escaped', 'fine']) {
+        final binder = GenericBinder(
+          ComponentContext(surface, surface.componentsModel.get(id)!),
+          surface.defaultCatalog!.components['Button']!.schema,
+        );
+        addTearDown(binder.dispose);
+        await (binder.resolvedProps.value['action'] as NodeAction)();
+      }
+      await _flush();
+
+      expect(opened, [Uri.parse('/help/page')]);
+      expect(errors.map((e) => e.code), ['URL_BLOCKED', 'URL_BLOCKED']);
+    });
+
+    test(
+      'checks a theme iconUrl once and survives an oversized port',
+      () async {
+        final calls = <String>[];
+        final processor = MessageProcessor<ComponentApi>(
+          catalogs: [BasicCatalog.v0_9()],
+          urlSecurityPolicy: _BlockingPolicy(calls),
+        );
+        addTearDown(processor.dispose);
+        final warnings = <A2uiWarning>[];
+        processor.model.onSurfaceCreated.subscribe(
+          (surface) => surface.onWarning.subscribe(warnings.add),
+        );
+        processor.processMessages(
+          createV09({'iconUrl': 'https://evil.example/i.png'}),
+        );
+        processor.processMessages({
+          'version': 'v0.9',
+          'createSurface': {
+            'surfaceId': 'port',
+            'catalogId': BasicCatalog.v0_9Id,
+            'theme': {
+              'iconUrl': 'https://cdn.example.com:99999999999999999999/',
+            },
+          },
+        });
+        await _flush();
+
+        expect(calls, ['https://evil.example/i.png']);
+        expect(warnings.map((w) => w.details?['redactedUrl']), [
+          'https://evil.example',
+          'https:',
+        ]);
+        expect(processor.model.getSurface('port')!.theme, isEmpty);
+      },
+    );
+
+    test('a call that targets no surface uses the processor policy', () async {
+      final processor = MessageProcessor<ComponentApi>(
+        catalogs: [BasicCatalog.v1_0()],
+        urlSecurityPolicy: AllowlistUrlSecurityPolicy(
+          navigation: ['example.com'],
+        ),
+      );
+      addTearDown(processor.dispose);
+      expect(
+        processor.rpc.urlSecurityPolicy.sanitizeUrl(
+          'https://evil.example/',
+          UrlContext.navigation,
+        ),
+        isNull,
+      );
+      expect(
+        identical(processor.rpc.urlSecurityPolicy, processor.urlSecurityPolicy),
+        isTrue,
+      );
+    });
   });
+
+  group('URL_BLOCKED memory', () {
+    test('reports a URL again once 256 newer ones pushed it out', () async {
+      final surface = SurfaceModel<ComponentApi>(
+        's',
+        urlSecurityPolicy: AllowlistUrlSecurityPolicy(media: []),
+      );
+      addTearDown(surface.dispose);
+      final warnings = <A2uiWarning>[];
+      surface.onWarning.subscribe(warnings.add);
+      void check(int i) =>
+          surface.sanitizeUrl('https://evil.example/$i', UrlContext.media);
+
+      check(0);
+      check(0);
+      for (var i = 1; i <= 256; i++) {
+        check(i);
+      }
+      check(0);
+      await _flush();
+
+      expect(warnings, hasLength(258));
+    });
+
+    test('tells long URLs apart by their length', () async {
+      final surface = SurfaceModel<ComponentApi>(
+        's',
+        urlSecurityPolicy: AllowlistUrlSecurityPolicy(media: []),
+      );
+      addTearDown(surface.dispose);
+      final warnings = <A2uiWarning>[];
+      surface.onWarning.subscribe(warnings.add);
+      final long = 'https://evil.example/${'a' * 5000}';
+
+      surface
+        ..sanitizeUrl(long, UrlContext.media)
+        ..sanitizeUrl(long, UrlContext.media)
+        ..sanitizeUrl('${long}b', UrlContext.media);
+      await _flush();
+
+      expect(warnings, hasLength(2));
+    });
+  });
+}
+
+class _BlockingPolicy extends UrlSecurityPolicy {
+  _BlockingPolicy(this.calls);
+
+  final List<String> calls;
+
+  @override
+  String? sanitizeUrl(String url, UrlContext context, {UrlCheckInfo? info}) {
+    calls.add(url);
+    return null;
+  }
 }
 
 class _ThrowingPolicy extends UrlSecurityPolicy {
