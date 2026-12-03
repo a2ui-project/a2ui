@@ -1,6 +1,6 @@
 ---
 name: a2ui-release-python
-description: Releases the Python SDKs (a2ui-core, a2ui-agent-sdk, a2ui-a2a, a2ui-adk) to PyPI by running preflight checks, dispatching the release workflow as a dry run, confirming with the maintainer, publishing, and following the changelog pull request through to merge. Use when asked to cut, publish, or release a Python SDK version.
+description: Releases the Python SDKs (a2ui-core, a2ui-agent-sdk, a2ui-a2a, a2ui-adk, a2ui-agent-experimental) to PyPI by running preflight checks, dispatching the release workflow as a dry run, confirming with the maintainer, publishing, and following the changelog pull request through to merge. Use when asked to cut, publish, or release a Python SDK version.
 metadata:
   internal: true
 ---
@@ -99,10 +99,12 @@ package names or as `all`:
 
 - One package: `a2ui-agent-sdk`
 - Several packages: `a2ui-a2a,a2ui-adk`
-- Every package: `all` (`a2ui-core`, `a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`)
+- Every package: `all` (`a2ui-core`, `a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`,
+  `a2ui-agent-experimental`)
 
 The workflow publishes the listed packages in dependency order (`a2ui-core`,
-`a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`), whatever order they are listed in.
+`a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`, `a2ui-agent-experimental`), whatever
+order they are listed in.
 Derive `PACKAGE` and `BUMP` from the changelogs. Never infer them from the
 phrasing of the request.
 
@@ -114,7 +116,7 @@ git fetch "${REMOTE}" main --tags
 ```
 
 ```bash
-for package in a2ui-core a2ui-agent-sdk a2ui-a2a a2ui-adk; do
+for package in a2ui-core a2ui-agent-sdk a2ui-a2a a2ui-adk a2ui-agent-experimental; do
   echo "== ${package}"
   python3 .github/scripts/release_version.py notes --package "${package}"
 done
@@ -164,7 +166,7 @@ python3 .github/scripts/release_version.py plan --package "${PACKAGE}" --bump "$
 > - **Run one release per bump level.** Correct versioning, but the changelog
 >   pull request from each run must be **merged before starting the next**, or
 >   the Step 3 guard will block it. Release in dependency order: `a2ui-core`,
->   `a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`.
+>   `a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`, `a2ui-agent-experimental`.
 
 > [!IMPORTANT]
 > **A minor or major `a2ui-core` bump may need a pin change first.**
@@ -178,15 +180,17 @@ python3 .github/scripts/release_version.py plan --package "${PACKAGE}" --bump "$
 > releases `main` as it is and cannot change package files during the run.
 > Step 3 rejects the release until this is done.
 >
-> The same applies down the chain: `a2ui-a2a` and `a2ui-adk` pin
-> `a2ui-agent-sdk` in their `pyproject.toml`, and `a2ui-adk` pins `a2ui-a2a`
-> in its `a2a` extra. A new version of a package must fall inside every pin on
+> The same applies down the chain: `a2ui-a2a`, `a2ui-adk` and
+> `a2ui-agent-experimental` pin `a2ui-agent-sdk` in their `pyproject.toml`,
+> `a2ui-agent-experimental` also pins `a2ui-core`, and `a2ui-adk` pins
+> `a2ui-a2a` in its `a2a` extra. A new version of a package must fall inside every pin on
 > it.
 
 > [!IMPORTANT]
-> **A dependent needs its dependencies on PyPI.** Releasing `a2ui-a2a` or
-> `a2ui-adk` on its own requires the released `a2ui-agent-sdk` (and, for
-> `a2ui-adk`, `a2ui-a2a`) to satisfy its pins already. If it does not, release
+> **A dependent needs its dependencies on PyPI.** Releasing `a2ui-a2a`,
+> `a2ui-adk` or `a2ui-agent-experimental` on its own requires the released
+> `a2ui-agent-sdk` (and, for `a2ui-adk`, `a2ui-a2a`; for
+> `a2ui-agent-experimental`, `a2ui-core`) to satisfy its pins already. If it does not, release
 > the dependency first, or list it in the same run. Step 3 reports
 > this as "has not been released yet" or "requires ..., but the latest release
 > ... is ...".
@@ -226,8 +230,9 @@ Step 1: Check environment prerequisites); this is what it looks for and why:
   merged (open the pull request if nobody has), then start over from Step 2,
   because the pending entries will have changed.
 - **The released packages match `${REMOTE}/main`.** The workflow builds from
-  `main`, so `python/a2ui_core`, `python/a2ui_agent`, `python/a2ui_a2a` and
-  `python/a2ui_adk` must be identical to it.
+  `main`, so `python/a2ui_core`, `python/a2ui_agent`, `python/a2ui_a2a`,
+  `python/a2ui_adk` and `python/a2ui_agent_experimental` must be identical to
+  it.
   Uncommitted edits, or a local commit that is not merged yet (a widened pin,
   say), would make the local preview describe a release that is not the one
   that will go out. Other paths in the checkout do not matter.

@@ -27,11 +27,6 @@ const Set<String> assigneeRequiredPriorities = {'P0'};
 /// does. Every entry is one of [priorityLabels].
 const Set<String> assigneeOrMilestonePriorities = {'P1'};
 
-/// Days of inactivity before an assigned pull request that a team member
-/// opened is stale (step 6). An assigned pull request from outside the team
-/// goes stale as [StaleCase.externalPrInactive] instead.
-const int prStaleDays = 7;
-
 /// What the flagger decides for an item.
 final class Decision {
   const Decision({required this.clearWaiting, required this.reason});
@@ -52,8 +47,8 @@ bool _isExternal(String association) => !isTeamMember(association);
 /// The latest human contribution to [item]: its newest comment or review
 /// that is not from a bot, or else the opening post.
 ///
-/// It measures staleness, and tells whether someone outside the team waits
-/// for an answer. The order of [contributions] does not matter.
+/// It tells whether someone outside the team waits for an answer. The order
+/// of [contributions] does not matter.
 Contribution lastHumanContribution(
   Item item,
   List<Contribution> contributions,
@@ -132,8 +127,9 @@ String? flagReason(
   final Contribution latest = lastHumanContribution(item, contributions);
 
   // Step 0: a draft PR is still in its author's hands, so it is nobody's
-  // triage work until the author marks it ready for review.
-  if (item.isPullRequest && item.isDraft) return null;
+  // triage work until the author marks it ready for review. A team member's
+  // PR is never triage work, whatever the steps below would say about it.
+  if (item.isPullRequest && (item.isDraft || !openedByExternal)) return null;
 
   // Step 1: a parked item is off the triage queue. The flagger removes its
   // label once someone outside the team responds, which puts it back.
@@ -179,17 +175,9 @@ String? flagReason(
 
   // Step 6: a PR needs triage until a team member takes it on by being
   // assigned; a team comment alone does not take it off the queue. Once
-  // assigned, a PR from outside the team is flagged by step 2 when it goes
-  // stale. A team member's PR gets here only while an out-of-team
-  // contribution is the latest, and is flagged when it goes quiet for more
-  // than [prStaleDays].
+  // assigned, it is flagged by step 2 when it goes stale.
   if (item.isPullRequest) {
-    if (item.assignees.isEmpty) return 'this PR has no assignee.';
-    if (_isExternal(item.authorAssociation)) return null;
-    return now.difference(latest.createdAt) > const Duration(days: prStaleDays)
-        ? 'this assigned PR has had no human activity for more than '
-              '$prStaleDays days.'
-        : null;
+    return item.assignees.isEmpty ? 'this PR has no assignee.' : null;
   }
 
   // Step 5: issues.
