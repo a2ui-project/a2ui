@@ -80,9 +80,60 @@ void main() {
         isNull,
       );
     });
+
+    test('reads numeric hosts after decoding and a trailing dot', () {
+      const policy = PermissiveUrlSecurityPolicy();
+      for (final url in [
+        'https://127.1./a.png',
+        'https://%31%32%37.1/a.png',
+        'https://127%2E1/a.png',
+        'HTTPS://0X7F.0.0.1/a.png',
+        'https://0x/a.png',
+        'https://1.2.3.04/a.png',
+      ]) {
+        expect(policy.sanitizeUrl(url, UrlContext.media), isNull, reason: url);
+      }
+      for (final url in [
+        'https://127.0.0.1./a.png',
+        'https://a.1b/a.png',
+        'https://[::1]/a.png',
+      ]) {
+        expect(policy.sanitizeUrl(url, UrlContext.media), url, reason: url);
+      }
+    });
   });
 
   group('AllowlistUrlSecurityPolicy', () {
+    test('compares IPv6 addresses with their ports', () {
+      final policy = AllowlistUrlSecurityPolicy(
+        media: ['[::1]:8080', '[FE80::1]', '[::ffff:7f00:1]'],
+      );
+      String? check(String url) => policy.sanitizeUrl(url, UrlContext.media);
+
+      expect(check('https://[0::1]:8080/a.png'), 'https://[0::1]:8080/a.png');
+      expect(check('https://[::1]/a.png'), isNull);
+      expect(check('https://[fe80:0::1]/a.png'), 'https://[fe80:0::1]/a.png');
+      expect(
+        check('https://[::ffff:127.0.0.1]/a.png'),
+        'https://[::ffff:127.0.0.1]/a.png',
+      );
+    });
+
+    test('never matches a non-ASCII host, however the entry is written', () {
+      final policy = AllowlistUrlSecurityPolicy(
+        media: ['fa\u00df.de', 'fa%c3%9f.de', 'xn--fa-hia.de'],
+      );
+
+      expect(
+        policy.sanitizeUrl('https://fa\u00df.de/', UrlContext.media),
+        isNull,
+      );
+      expect(
+        policy.sanitizeUrl('https://xn--fa-hia.de/', UrlContext.media),
+        'https://xn--fa-hia.de/',
+      );
+    });
+
     test('rejects host entries that are not hosts', () {
       for (final entry in ['https://cdn.example.com', 'a/b', '*', 'a@b', '']) {
         expect(

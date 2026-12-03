@@ -28,6 +28,10 @@ typedef UrlRewriteHook = String? Function(
 /// (`*.example.com`, which matches `a.example.com` and `a.b.example.com` but
 /// not `example.com`), compared case-insensitively. An entry with a port
 /// (`localhost:8080`) matches only that port; one without matches any port.
+/// Entries match ASCII hosts only: a host such as `faß.de` never matches,
+/// so list an internationalized name in its punycode form and expect only
+/// URLs written that way to pass. An IPv6 entry (`[::1]`) matches the same
+/// address in any valid form (`[0:0::1]`).
 ///
 /// A context left out (null) keeps the baseline checks only; an empty list
 /// blocks every `http(s)` URL in that context. Once a context has a list,
@@ -162,21 +166,42 @@ class _HostMatcher {
     if (entry.isEmpty || _invalidEntryCharacters.hasMatch(entry)) return null;
     final Uri? parsed = Uri.tryParse('https://$entry');
     if (parsed == null) return null;
-    final String host = _stripTrailingDot(parsed.host);
+    final String host = _canonicalHost(parsed.host);
     if (host.isEmpty) return null;
     final String? port = _explicitPort.firstMatch(entry)?.group(1);
     return port == null ? host : '$host:${int.parse(port)}';
   }
 
-  static String _stripTrailingDot(String host) =>
-      host.endsWith('.') ? host.substring(0, host.length - 1) : host;
+  /// [host] as `Uri` parsed it, in the form both sides of a comparison use:
+  /// lower case without a trailing dot, and an IPv6 address written out in
+  /// full (`0:0:0:0:0:0:0:1` for `::1` and `0:0::1`), so every valid form of
+  /// one address compares equal.
+  static String _canonicalHost(String host) {
+    final String lower = host.toLowerCase();
+    if (lower.contains(':')) {
+      try {
+        final List<int> bytes = Uri.parseIPv6Address(lower);
+        return [
+          for (var i = 0; i < bytes.length; i += 2)
+            ((bytes[i] << 8) | bytes[i + 1]).toRadixString(16),
+        ].join(':');
+      } on FormatException {
+        return lower;
+      }
+    }
+    return lower.endsWith('.') ? lower.substring(0, lower.length - 1) : lower;
+  }
 
   /// Whether the host of [url], an `http(s)` URL that passed the baseline,
   /// is on the list.
   bool matches(String url) {
     final Uri? parsed = parseUrlHost(url);
-    if (parsed == null) return false;
-    final String host = _stripTrailingDot(parsed.host.toLowerCase());
+    // `Uri` percent-encodes the non-ASCII characters of a host, such as
+    // `faß.de`. Browsers convert such a host to a punycode name by rules
+    // `Uri` doesn't follow, so it never matches, even if its punycode form
+    // is listed.
+    if (parsed == null || parsed.host.contains('%')) return false;
+    final String host = _canonicalHost(parsed.host);
     final candidates = [host, if (_withPort) '$host:${parsed.port}'];
     return candidates.any(
       (candidate) =>
