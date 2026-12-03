@@ -105,16 +105,16 @@ UNRUNNABLE_SUITES: dict[str, str] = {
 # recorded as `skipped` with their reason.
 UNSUPPORTED: dict[str, str] = {
     "core/message_processor_v1_0.yaml#test_v10_call_validation_config_relaxes_strict_processor": (
-        "Per-call validationConfig on process_messages is an optional"
-        " renderer-app feature not implemented by the Python core SDK."
+        "F-CORE-46: per-call validationConfig is not yet implemented by the"
+        " Python core SDK."
     ),
     "core/message_processor_v1_0.yaml#test_v10_call_validation_config_tightens_permissive_processor": (
-        "Per-call validationConfig on process_messages is an optional"
-        " renderer-app feature not implemented by the Python core SDK."
+        "F-CORE-46: per-call validationConfig is not yet implemented by the"
+        " Python core SDK."
     ),
     "core/message_processor_v1_0.yaml#test_v10_call_validation_config_leaves_out_rules_as_strict": (
-        "Per-call validationConfig on process_messages is an optional"
-        " renderer-app feature not implemented by the Python core SDK."
+        "F-CORE-46: per-call validationConfig is not yet implemented by the"
+        " Python core SDK."
     ),
     # The suite offers this case and
     # test_agent_routing_cancelled_call_is_sent_again_on_unrelated_change as
