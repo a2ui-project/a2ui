@@ -159,7 +159,9 @@ class Text(ComponentBuilderNode):
 
     component: Literal["Text"] = "Text"
     text: DynamicString
-    variant: Optional[TextVariant] = "body"
+    variant: Optional[TextVariant] = Field(
+        default=None, json_schema_extra={"default": "body"}
+    )
     weight: Optional[float] = None
 
 
@@ -169,8 +171,10 @@ class Image(ComponentBuilderNode):
     component: Literal["Image"] = "Image"
     url: DynamicString
     description: Optional[DynamicString] = None
-    fit: Optional[ImageFit] = "fill"
-    variant: Optional[ImageVariant] = "mediumFeature"
+    fit: Optional[ImageFit] = Field(default=None, json_schema_extra={"default": "fill"})
+    variant: Optional[ImageVariant] = Field(
+        default=None, json_schema_extra={"default": "mediumFeature"}
+    )
     weight: Optional[float] = None
 
 
@@ -205,8 +209,12 @@ class Row(ComponentBuilderNode):
 
     component: Literal["Row"] = "Row"
     children: ChildList
-    justify: Optional[FlexJustify] = "start"
-    align: Optional[FlexAlign] = "stretch"
+    justify: Optional[FlexJustify] = Field(
+        default=None, json_schema_extra={"default": "start"}
+    )
+    align: Optional[FlexAlign] = Field(
+        default=None, json_schema_extra={"default": "stretch"}
+    )
     weight: Optional[float] = None
 
 
@@ -215,8 +223,12 @@ class Column(ComponentBuilderNode):
 
     component: Literal["Column"] = "Column"
     children: ChildList
-    justify: Optional[FlexJustify] = "start"
-    align: Optional[FlexAlign] = "stretch"
+    justify: Optional[FlexJustify] = Field(
+        default=None, json_schema_extra={"default": "start"}
+    )
+    align: Optional[FlexAlign] = Field(
+        default=None, json_schema_extra={"default": "stretch"}
+    )
     weight: Optional[float] = None
 
 
@@ -225,8 +237,12 @@ class List(ComponentBuilderNode):
 
     component: Literal["List"] = "List"
     children: ChildList
-    direction: Optional[ListDirection] = "vertical"
-    align: Optional[ListAlign] = "stretch"
+    direction: Optional[ListDirection] = Field(
+        default=None, json_schema_extra={"default": "vertical"}
+    )
+    align: Optional[ListAlign] = Field(
+        default=None, json_schema_extra={"default": "stretch"}
+    )
     weight: Optional[float] = None
 
 
@@ -259,7 +275,9 @@ class Divider(ComponentBuilderNode):
     r"""Divider component."""
 
     component: Literal["Divider"] = "Divider"
-    axis: Optional[DividerAxis] = "horizontal"
+    axis: Optional[DividerAxis] = Field(
+        default=None, json_schema_extra={"default": "horizontal"}
+    )
     weight: Optional[float] = None
 
 
@@ -268,7 +286,9 @@ class Button(ComponentBuilderNode):
 
     component: Literal["Button"] = "Button"
     child: Child
-    variant: Optional[ButtonVariant] = "default"
+    variant: Optional[ButtonVariant] = Field(
+        default=None, json_schema_extra={"default": "default"}
+    )
     action: Action
     weight: Optional[float] = None
     checks: Optional[Sequence[CheckRule]] = Field(
@@ -285,7 +305,9 @@ class TextField(ComponentBuilderNode):
     label: DynamicString
     value: DynamicString
     placeholder: Optional[DynamicString] = None
-    variant: Optional[TextFieldVariant] = "shortText"
+    variant: Optional[TextFieldVariant] = Field(
+        default=None, json_schema_extra={"default": "shortText"}
+    )
     weight: Optional[float] = None
     checks: Optional[Sequence[CheckRule]] = Field(
         default=None,
@@ -313,13 +335,17 @@ class ChoicePicker(ComponentBuilderNode):
 
     component: Literal["ChoicePicker"] = "ChoicePicker"
     label: Optional[DynamicString] = None
-    variant: Optional[ChoicePickerVariant] = "mutuallyExclusive"
+    variant: Optional[ChoicePickerVariant] = Field(
+        default=None, json_schema_extra={"default": "mutuallyExclusive"}
+    )
     options: Sequence[ChoicePickerOption]
     value: DynamicStringList
     display_style: Optional[ChoicePickerDisplayStyle] = Field(
-        default="checkbox", alias="displayStyle"
+        default=None, alias="displayStyle", json_schema_extra={"default": "checkbox"}
     )
-    filterable: Optional[bool] = False
+    filterable: Optional[bool] = Field(
+        default=None, json_schema_extra={"default": False}
+    )
     weight: Optional[float] = None
     checks: Optional[Sequence[CheckRule]] = Field(
         default=None,
@@ -333,7 +359,7 @@ class Slider(ComponentBuilderNode):
 
     component: Literal["Slider"] = "Slider"
     label: Optional[DynamicString] = None
-    min: Optional[float] = 0
+    min: Optional[float] = Field(default=None, json_schema_extra={"default": 0})
     max: float
     value: DynamicNumber
     steps: Optional[int] = Field(default=None, ge=1)
@@ -350,8 +376,12 @@ class DateTimeInput(ComponentBuilderNode):
 
     component: Literal["DateTimeInput"] = "DateTimeInput"
     value: DynamicString
-    enable_date: Optional[bool] = Field(default=False, alias="enableDate")
-    enable_time: Optional[bool] = Field(default=False, alias="enableTime")
+    enable_date: Optional[bool] = Field(
+        default=None, alias="enableDate", json_schema_extra={"default": False}
+    )
+    enable_time: Optional[bool] = Field(
+        default=None, alias="enableTime", json_schema_extra={"default": False}
+    )
     min: Optional[DynamicString] = None
     max: Optional[DynamicString] = None
     label: Optional[DynamicString] = None

@@ -1,5 +1,14 @@
 ## Unreleased
 
+- **BREAKING CHANGE**: Generated catalog component builders in
+  `a2ui.builder.v0_9` and `a2ui.builder.v1_0` no longer materialize unauthored
+  JSON Schema defaults onto wire payloads; optional fields now default to `None`
+  with the schema default recorded in `json_schema_extra["default"]` (matching
+  `a2ui.core.basic_catalog`). Reading an unauthored optional attribute on a
+  builder instance (e.g. `Text(text="Hi").variant`, `Slider(max=10, value=5).min`)
+  now returns `None`. Recommended migration: pass optional properties explicitly
+  (e.g. `variant="body"`, `justify="start"`) when callers or tests expect those
+  keys in serialized payloads or attribute reads.
 - **BREAKING CHANGE**: Enforce stricter builder ID collision checks, schema
   types, and `ComponentTree` round-trip semantics: `flatten_component_tree`
   rejects duplicate explicit sibling IDs and collisions with `reserved_ids` /

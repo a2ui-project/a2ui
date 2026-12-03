@@ -26,9 +26,7 @@
         {
           "component": "Row",
           "id": "root__row_1",
-          "children": ["root__text_1", "root__text_2"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["root__text_1", "root__text_2"]
         },
         {
           "component": "Card",

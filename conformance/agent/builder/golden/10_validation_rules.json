@@ -7,6 +7,10 @@
         {
           "component": "TextField",
           "id": "zip_field",
+          "label": "ZIP code",
+          "value": {
+            "path": "/user/zip"
+          },
           "checks": [
             {
               "condition": {
@@ -20,12 +24,7 @@
               },
               "message": "ZIP code must be 5 digits"
             }
-          ],
-          "label": "ZIP code",
-          "value": {
-            "path": "/user/zip"
-          },
-          "variant": "shortText"
+          ]
         }
       ]
     }
