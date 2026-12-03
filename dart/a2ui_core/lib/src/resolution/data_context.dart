@@ -1138,40 +1138,37 @@ class DataContext {
   void _report(Object error, String name) {
     final ExpressionErrorReporter? onError = _onError;
     if (onError == null) return;
-    onError(
-      switch (error) {
-        // A blocked URL keeps its own code, so a host can tell it apart from
-        // a function that failed.
-        _ExecutionFailure(error: final A2uiUrlBlockedError cause) => cause,
-        _ExecutionFailure(error: final Object cause) => A2uiExpressionError(
-            "Function '$name' failed: "
-            '${cause is A2uiError ? cause.message : cause}',
-            expression: name,
-            code: 'EXECUTION_ERROR',
-            cause: cause,
-          ),
-        A2uiExpressionError() => error,
-        A2uiCatalogError() => A2uiExpressionError(
-            error.message,
-            expression: name,
-            code: error is A2uiCatalogResolutionError &&
-                    error.functionName != null
-                ? 'EXPRESSION_ERROR'
-                : 'CATALOG_ERROR',
-            cause: error,
-          ),
-        A2uiError() => A2uiExpressionError(
-            error.message,
-            expression: name,
-            cause: error,
-          ),
-        _ => A2uiExpressionError(
-            error.toString(),
-            expression: name,
-            cause: error,
-          ),
-      },
-    );
+    onError(switch (error) {
+      // A blocked URL keeps its own code, so a host can tell it apart from
+      // a function that failed.
+      _ExecutionFailure(error: final A2uiUrlBlockedError cause) => cause,
+      _ExecutionFailure(error: final Object cause) => A2uiExpressionError(
+        "Function '$name' failed: "
+        '${cause is A2uiError ? cause.message : cause}',
+        expression: name,
+        code: 'EXECUTION_ERROR',
+        cause: cause,
+      ),
+      A2uiExpressionError() => error,
+      A2uiCatalogError() => A2uiExpressionError(
+        error.message,
+        expression: name,
+        code: error is A2uiCatalogResolutionError && error.functionName != null
+            ? 'EXPRESSION_ERROR'
+            : 'CATALOG_ERROR',
+        cause: error,
+      ),
+      A2uiError() => A2uiExpressionError(
+        error.message,
+        expression: name,
+        cause: error,
+      ),
+      _ => A2uiExpressionError(
+        error.toString(),
+        expression: name,
+        cause: error,
+      ),
+    });
   }
 
   /// The agent call for [call] with [args], started now if no call with the

@@ -96,13 +96,13 @@ class UrlCheckInfo {
 
   /// The fields that are set, keyed by name.
   Map<String, Object?> toJson() => {
-        if (surfaceId != null) 'surfaceId': surfaceId,
-        if (catalogId != null) 'catalogId': catalogId,
-        if (componentType != null) 'componentType': componentType,
-        if (componentId != null) 'componentId': componentId,
-        if (propertyName != null) 'propertyName': propertyName,
-        if (functionName != null) 'functionName': functionName,
-      };
+    if (surfaceId != null) 'surfaceId': surfaceId,
+    if (catalogId != null) 'catalogId': catalogId,
+    if (componentType != null) 'componentType': componentType,
+    if (componentId != null) 'componentId': componentId,
+    if (propertyName != null) 'propertyName': propertyName,
+    if (functionName != null) 'functionName': functionName,
+  };
 
   @override
   String toString() => 'UrlCheckInfo(${toJson()})';
@@ -218,14 +218,18 @@ final RegExp _unsafeCharacters = RegExp(r'[\x00-\x20\x7f\\]');
 final RegExp _scheme = RegExp(r'^([a-zA-Z][a-zA-Z0-9+.-]*):');
 // `https://` followed by a host, not by another slash (which a WHATWG URL
 // parser would skip, turning `https:///evil.example` into a host).
-final RegExp _httpWithAuthority =
-    RegExp(r'^https?://[^/?#]', caseSensitive: false);
+final RegExp _httpWithAuthority = RegExp(
+  r'^https?://[^/?#]',
+  caseSensitive: false,
+);
 final RegExp _mediaDataUrl = RegExp(
   r'^data:(?:image|audio|video)/[a-z0-9!#$&^_.+-]+[;,]',
   caseSensitive: false,
 );
-final RegExp _svgDataUrl =
-    RegExp(r'^data:image/svg\+xml[;,]', caseSensitive: false);
+final RegExp _svgDataUrl = RegExp(
+  r'^data:image/svg\+xml[;,]',
+  caseSensitive: false,
+);
 final RegExp _dataMediaType = RegExp(
   r'^data:([a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+)',
   caseSensitive: false,
@@ -294,9 +298,9 @@ String? checkUrlBaseline(
   bool allowSvgDataUrls = false,
 }) =>
     classifyBaselineUrl(url, context, allowSvgDataUrls: allowSvgDataUrls) ==
-            null
-        ? null
-        : url! as String;
+        null
+    ? null
+    : url! as String;
 
 /// The parsed URL of an absolute `http(s)` [url] with a non-empty host, or
 /// null when it can't be parsed, has no host, or has a port above 65535

@@ -1189,10 +1189,8 @@ class MessageProcessor<T extends ComponentApi> {
         !operation.version.isAtLeast(A2uiProtocolVersion.v1_0)) {
       validatorFor(catalog).validateTheme(operation.theme);
     }
-    final (
-      Map<String, dynamic> theme,
-      String? blockedIconUrl,
-    ) = _sanitizeThemeIconUrl(operation.theme ?? {}, catalog, operation);
+    final (Map<String, dynamic> theme, String? blockedIconUrl) =
+        _sanitizeThemeIconUrl(operation.theme ?? {}, catalog, operation);
 
     late final SurfaceModel<T> surface;
     surface = SurfaceModel<T>(

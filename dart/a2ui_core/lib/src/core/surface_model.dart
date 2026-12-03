@@ -496,8 +496,9 @@ class SurfaceModel<T extends ComponentApi> {
   /// `ComponentContext` or `DataContext`, which fill in [info]. This surface
   /// fills in its own ID.
   String? sanitizeUrl(String url, UrlContext context, {UrlCheckInfo? info}) {
-    final UrlCheckInfo fullInfo =
-        (info ?? const UrlCheckInfo()).merge(UrlCheckInfo(surfaceId: id));
+    final UrlCheckInfo fullInfo = (info ?? const UrlCheckInfo()).merge(
+      UrlCheckInfo(surfaceId: id),
+    );
     final String? result = applyUrlSecurityPolicy(
       urlSecurityPolicy,
       url,
@@ -524,17 +525,18 @@ class SurfaceModel<T extends ComponentApi> {
     }
     final source = info.propertyName != null
         ? "property '${info.propertyName}'"
-            "${info.componentId != null ? " of '${info.componentId}'" : ''}"
+              "${info.componentId != null ? " of '${info.componentId}'" : ''}"
         : info.functionName != null
-            ? "function '${info.functionName}'"
-            : 'a component';
+        ? "function '${info.functionName}'"
+        : 'a component';
     // The full URL may carry the data being exfiltrated in its path or
     // query, so only a redacted form leaves the surface.
     final String redactedUrl = redactUrl(url);
     dispatchWarning(
       A2uiWarning(
         code: 'URL_BLOCKED',
-        message: 'The URL security policy blocked a ${context.jsonValue} URL '
+        message:
+            'The URL security policy blocked a ${context.jsonValue} URL '
             '($redactedUrl) in $source.',
         details: {
           ...info.toJson(),
