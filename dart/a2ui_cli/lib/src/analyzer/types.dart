@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'package:a2ui_core/a2ui_core.dart' show A2uiReturnType;
+
 enum PrimitiveKind { string, integer, float, boolean, any }
 
 sealed class TypeDescriptor {
@@ -141,6 +143,7 @@ class AnalysedFunctionApi {
   final Map<String, PropertyDescriptor> parameters;
   final List<String> requiredParameters;
   final TypeDescriptor? returnType;
+  final A2uiReturnType returnKind;
 
   const AnalysedFunctionApi({
     required this.name,
@@ -148,6 +151,7 @@ class AnalysedFunctionApi {
     required this.parameters,
     required this.requiredParameters,
     this.returnType,
+    this.returnKind = A2uiReturnType.any,
   });
 }
 

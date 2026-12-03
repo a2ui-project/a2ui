@@ -182,16 +182,17 @@ Key characteristics:
 
 ### Function builder classes
 
-Catalogs define client-evaluated functions (such as formatters, validators, and logical operators). The code generator emits one class per function, each a `FunctionCall` subclass with typed arguments:
+Catalogs define client-evaluated functions (such as formatters, validators, and logical operators). The code generator emits one return-typed `FunctionCall` subclass per function (`StringFunctionCall`, `NumberFunctionCall`, `BooleanFunctionCall`, `ArrayFunctionCall`, `ObjectFunctionCall`, `VoidFunctionCall`, `AnyFunctionCall`, plus `ValidationResultFunctionCall` in v1.0) so static type checkers and Pydantic runtime validation catch mismatched return types:
 
 ```python
 from typing import Any
-from a2ui.builder.v0_9 import DataBinding, FunctionCall
 
-class OpenUrl(FunctionCall):
+from a2ui.builder.v1_0 import DynamicString, VoidFunctionCall
+
+class OpenUrl(VoidFunctionCall):
     r"""Invokes catalog function openUrl."""
 
-    def __init__(self, *, url: str, **kwargs: Any):
+    def __init__(self, *, url: DynamicString, **kwargs: Any):
         super().__init__(call="openUrl", args={"url": url}, **kwargs)
 ```
 
