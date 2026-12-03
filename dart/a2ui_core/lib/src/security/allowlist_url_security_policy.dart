@@ -60,8 +60,10 @@ class AllowlistUrlSecurityPolicy extends UrlSecurityPolicy {
   /// SVG data URL opt-in, and URL properties of catalogs the host can't edit.
   ///
   /// Throws [ArgumentError] if a host entry is not a host, a host with a
-  /// port, or a `*.` subdomain wildcard, or if it has non-ASCII characters
-  /// (list the punycode form instead).
+  /// port, or a `*.` subdomain wildcard, if it has non-ASCII characters
+  /// (list the punycode form instead), or if it is a numeric host other than
+  /// a dotted-decimal IPv4 address (such as `127.1`), which the baseline
+  /// blocks.
   AllowlistUrlSecurityPolicy({
     List<String>? media,
     List<String>? navigation,
@@ -138,6 +140,19 @@ class _HostMatcher {
           'Hosts with non-ASCII characters never match. List an '
           'internationalized host in its punycode form, such as '
           "'xn--fa-hia.de'.",
+        );
+      }
+      // The baseline blocks such hosts, so the entry could never match.
+      final String? bareHost = host == null
+          ? null
+          : Uri.tryParse('https://${isWildcard ? entry.substring(2) : entry}')
+                ?.host;
+      if (bareHost != null && isAmbiguousNumericHost(bareHost)) {
+        throw ArgumentError.value(
+          entry,
+          context.jsonValue,
+          'Numeric hosts must be IPv4 addresses in dotted-decimal form, such '
+          "as '127.0.0.1'.",
         );
       }
       if (host == null) {

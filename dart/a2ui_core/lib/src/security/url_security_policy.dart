@@ -245,7 +245,7 @@ final RegExp _dataMediaType = RegExp(
 /// 2. `http:` and `https:` URLs need `//` and a host (`https:evil.example`
 ///    and protocol-relative `//evil.example` are rejected). A host whose
 ///    last label is a number must be a dotted-decimal IPv4 address; see
-///    [_isAmbiguousNumericHost].
+///    [isAmbiguousNumericHost].
 /// 3. `data:` URLs are allowed only as `media`, only with an `image/*`,
 ///    `audio/*`, or `video/*` type, and not as `data:image/svg+xml` unless
 ///    [allowSvgDataUrls] is set.
@@ -276,7 +276,7 @@ BaselineUrlKind? classifyBaselineUrl(
       final Uri? parsed = parseUrlHost(url);
       return parsed == null ||
               _hasInvalidHostEscape(parsed.host) ||
-              _isAmbiguousNumericHost(parsed.host)
+              isAmbiguousNumericHost(parsed.host)
           ? null
           : BaselineUrlKind.http;
     case 'data':
@@ -309,7 +309,9 @@ final RegExp _ipv4Part = RegExp(r'^(?:0|[1-9][0-9]{0,2})$');
 /// other hosts ending in a number (`256.0.0.1`, `1.2.3.4.5`, `foo.0x10`),
 /// while `Uri` keeps them all as names. One trailing dot is ignored, as
 /// browsers do, so `127.1.` is caught too. IPv6 addresses never match.
-bool _isAmbiguousNumericHost(String host) {
+///
+/// Package-internal.
+bool isAmbiguousNumericHost(String host) {
   if (host.contains(':')) return false;
   final List<String> labels = host.split('.');
   if (labels.length > 1 && labels.last.isEmpty) labels.removeLast();

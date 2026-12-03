@@ -150,6 +150,21 @@ void main() {
       );
     });
 
+    test('rejects numeric host entries the baseline blocks', () {
+      for (final entry in ['127.1', '0x7f.0.0.1', '256.0.0.1:8080', '*.0x10']) {
+        expect(
+          () => AllowlistUrlSecurityPolicy(media: [entry]),
+          throwsArgumentError,
+          reason: entry,
+        );
+      }
+      expect(
+        AllowlistUrlSecurityPolicy(media: ['127.0.0.1:8080', '[::1]'])
+            .sanitizeUrl('https://127.0.0.1:8080/', UrlContext.media),
+        'https://127.0.0.1:8080/',
+      );
+    });
+
     test('rejects non-ASCII host entries', () {
       for (final entry in ['fa\u00df.de', 'fa%c3%9f.de', '*.b\u00fccher.de']) {
         expect(
