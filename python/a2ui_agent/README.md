@@ -9,8 +9,8 @@ The following directories contain the base protocol logic, parsing, and schema o
 
 ### Processor & Catalog Configuration (`src/a2ui/processor`)
 
-- **`generator.py`**: Defines `A2uiGenerator`, the main entry point for configuring an agent's catalogs and default inference format factory.
-- **`processor.py`**: Defines `A2uiRequestProcessor`, which binds the active catalogs negotiated for a request to an inference format and exposes prompt generation and response parsing. An agent creates one for each request with `A2uiGenerator.create_processor`, from the capabilities that the client sent.
+- **`generator.py`**: Defines `A2uiGenerator` and `TransformerFactory`, the main entry point for configuring an agent's catalogs, default inference format factory, and optional stateless inference-layer transformers (`transformers` or `transformer_factory`).
+- **`processor.py`**: Defines `A2uiRequestProcessor`, which binds negotiated transport catalogs and optional `TransformerPipeline` stages to an inference format (`inference_catalogs`, `pipeline`) and exposes `prompt_snippet`, `parse_response`, `aparse_response`, `open_stream`, and `aopen_stream` (`AsyncResponseStream`). An agent creates one for each request with `A2uiGenerator.create_processor`, from the capabilities that the client sent.
 - **`catalog_config.py`**: Defines `CatalogConfig`, which binds a `Catalog` (or loads one from a path via `CatalogConfig.from_path`) with an optional sequence of `CatalogTransformer` instances into `transformed_catalog`.
 - **`catalog_providers.py`**: Defines `CatalogProvider`, `FileSystemCatalogProvider`, and `InMemoryCatalogProvider` for loading catalogs.
 
@@ -23,12 +23,18 @@ The following directories contain the base protocol logic, parsing, and schema o
   module has no dependencies, so callers that only need a constant can import
   `a2ui.constants` without loading the rest of the SDK.
 
-### Catalog transformers (`src/a2ui/catalog_transformers`)
+### Catalog & message transformers (`src/a2ui/catalog_transformers`)
 
+- **`base.py`** and **`pipeline.py`**: `CatalogTransformer`, async-first
+  `MessageTransformer`, `CatalogMessageTransformer`, `TransformerStage`, and
+  `TransformerPipeline` compose stateless catalog and message transformations in
+  a symmetric onion model (catalogs forward, `transform_to_transport` reverse,
+  `transform_to_inference` forward).
 - **`pruning.py`**: `ComponentPruningTransformer` and
   `FunctionPruningTransformer` return a copy of a catalog that keeps only the
-  allowed components or functions. Pass them to `CatalogConfig` as
-  `transformers`.
+  allowed components or functions (optionally scoped by `catalog_id`). Pass them
+  to `CatalogConfig`, `A2uiGenerator(transformers=...)`, or
+  `A2uiRequestProcessor(transformers=...)`.
 
 ### Builders (`src/a2ui/builder`)
 
