@@ -10,7 +10,9 @@
   "scripts": {
     "build": "wireit",
     "start": "node --preserve-symlinks dist/cli.js",
+    "pack:stores": "wireit",
     "test": "wireit",
+    "test:pack": "wireit",
     "e2e": "node scripts/e2e.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -35,13 +37,48 @@
         "!src/**/*.test.ts"
       ],
       "output": [
-        "dist/**"
+        "dist/**",
+        "!dist/packages/**"
       ]
+    },
+    "pack:stores": {
+      "command": "node scripts/pack.mjs",
+      "dependencies": [
+        "build"
+      ],
+      "files": [
+        "package.json",
+        "README.md",
+        "skills/**",
+        "packaging/**",
+        "scripts/pack.mjs",
+        "scripts/zip.mjs"
+      ],
+      "output": [
+        "dist/packages/**"
+      ]
+    },
+    "test:pack": {
+      "command": "node --test scripts/pack.test.mjs",
+      "dependencies": [
+        "build"
+      ],
+      "files": [
+        "package.json",
+        "README.md",
+        "skills/**",
+        "packaging/**",
+        "scripts/pack.mjs",
+        "scripts/pack.test.mjs",
+        "scripts/zip.mjs"
+      ],
+      "output": []
     },
     "test": {
       "command": "vitest run",
       "dependencies": [
-        "build"
+        "build",
+        "test:pack"
       ],
       "files": [
         "vitest.config.ts",
