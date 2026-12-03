@@ -955,29 +955,48 @@ _STANDARD_MIXIN_DEFS = frozenset({"ComponentCommon", "Checkable"})
 
 
 def _is_standard_mixin_property_schema(
-    prop_name: str, prop_schema: Any, *, has_inline_id: bool = False
+    prop_name: str,
+    prop_schema: Any,
+    *,
+    has_inline_id: bool = False,
+    is_required: bool = False,
 ) -> bool:
     """Returns whether `prop_schema` is the standard ComponentCommon/Checkable mixin schema for `prop_name`.
 
-    A `$ref` to `AccessibilityAttributes`, `Checkable`, `CheckRule`, or
-    `ComponentCommonMetadata` is always the standard mixin. A bare `catalogId`
-    or `metadata` declared inline is the standard mixin only where
-    `ComponentCommon` was inlined: when the same `properties` block also
-    declares `id` (`has_inline_id`), and the property has the standard shape
-    (a string `catalogId`, or an object `metadata` whose only property is
-    `extensions`). Otherwise it is a property the component declares itself.
+    `@`-prefixed keys match their standard mixin schema directly. Any required
+    bare envelope key (`accessibility`, `catalogId`, `metadata`, or `checks`) is
+    always treated as the component's own custom property because neither
+    `ComponentCommon` nor `Checkable` marks those keys as required. Otherwise,
+    a bare `accessibility`, `catalogId`, or `metadata` declared inline is the
+    standard `ComponentCommon` mixin only when the same `properties` block also
+    declares `id` (`has_inline_id`), and an optional bare `checks` array of
+    `CheckRule` is the standard `Checkable` mixin.
 
     Args:
         prop_name: The property's key.
         prop_schema: The property's schema.
         has_inline_id: Whether the `properties` block that declares the
             property also declares `id`.
+        is_required: Whether the property is required by this block or an
+            enclosing/sibling conjunctive (`allOf`) schema.
     """
     if not isinstance(prop_schema, Mapping):
         return False
+    if not prop_name.startswith("@") and is_required:
+        return False
     ref = prop_schema.get("$ref")
     if prop_name in ("accessibility", "@accessibility"):
-        return isinstance(ref, str) and ref.endswith("/AccessibilityAttributes")
+        if not (has_inline_id or prop_name == "@accessibility"):
+            return False
+        if isinstance(ref, str) and ref.endswith("/AccessibilityAttributes"):
+            return True
+        props = prop_schema.get("properties")
+        return (
+            prop_schema.get("type") == "object"
+            and isinstance(props, Mapping)
+            and {"label", "description"} <= set(props.keys())
+            and prop_schema.get("additionalProperties") is False
+        )
     if prop_name in ("checks", "@checks"):
         if isinstance(ref, str) and ref.endswith("/Checkable"):
             return True
@@ -988,12 +1007,13 @@ def _is_standard_mixin_property_schema(
             and items["$ref"].endswith("/CheckRule")
         )
     if prop_name in ("metadata", "@metadata"):
+        if not (has_inline_id or prop_name == "@metadata"):
+            return False
         if isinstance(ref, str) and ref.endswith("/ComponentCommonMetadata"):
             return True
         props = prop_schema.get("properties")
         return (
-            (has_inline_id or prop_name == "@metadata")
-            and prop_schema.get("type") == "object"
+            prop_schema.get("type") == "object"
             and isinstance(props, Mapping)
             and set(props.keys()) == {"extensions"}
         )
@@ -1255,29 +1275,30 @@ def get_custom_envelope_properties(
         catalog.defs if isinstance(getattr(catalog, "defs", None), Mapping) else {}
     )
     custom_props: set[str] = set()
-    for piece_props in _declared_property_blocks(raw_schema, local_defs, set()):
+    for piece_props, piece_reqs in _declared_property_blocks(raw_schema, local_defs):
         for key in _ENVELOPE_MIXIN_CANDIDATE_KEYS:
             if key in piece_props and not _is_standard_mixin_property_schema(
-                key, piece_props[key], has_inline_id="id" in piece_props
+                key,
+                piece_props[key],
+                has_inline_id="id" in piece_props,
+                is_required=key in piece_reqs,
             ):
                 custom_props.add(key)
     return frozenset(custom_props)
 
 
-def _declared_property_blocks(
-    schema: Any, local_defs: Mapping[str, Any], visited: set[str]
-) -> Iterator[Mapping[str, Any]]:
-    """Yields every `properties` block a component schema declares.
-
-    Follows local `$ref`s (other than the standard `ComponentCommon` and
-    `Checkable` mixins) and `allOf`, `anyOf`, and `oneOf` branches, so a
-    property declared in any branch of a combiner is found.
-    """
+def _collect_conjunctive_required(
+    schema: Any,
+    local_defs: Mapping[str, Any],
+    visited: frozenset[str] = frozenset(),
+) -> frozenset[str]:
+    """Collects `required` names from `schema` and its conjunctive `allOf`/local `$ref` sub-schemas."""
     if not isinstance(schema, Mapping):
-        return
-    props = schema.get("properties")
-    if isinstance(props, Mapping):
-        yield props
+        return frozenset()
+    reqs: set[str] = set()
+    raw_req = schema.get("required")
+    if isinstance(raw_req, list):
+        reqs.update(r for r in raw_req if isinstance(r, str))
     ref = schema.get("$ref")
     if isinstance(ref, str):
         def_name = _local_def_name(ref)
@@ -1289,43 +1310,89 @@ def _declared_property_blocks(
             and def_name in local_defs
             and def_name not in visited
         ):
-            visited.add(def_name)
+            reqs.update(
+                _collect_conjunctive_required(
+                    local_defs[def_name], local_defs, visited | {def_name}
+                )
+            )
+    all_of = schema.get("allOf")
+    if isinstance(all_of, list):
+        for sub in all_of:
+            reqs.update(_collect_conjunctive_required(sub, local_defs, visited))
+    return frozenset(reqs)
+
+
+def _declared_property_blocks(
+    schema: Any,
+    local_defs: Mapping[str, Any],
+    visited: frozenset[str] = frozenset(),
+    inherited_reqs: frozenset[str] = frozenset(),
+) -> Iterator[tuple[Mapping[str, Any], frozenset[str]]]:
+    """Yields every `(properties, required)` pair a component schema declares.
+
+    Follows local `$ref`s (other than the standard `ComponentCommon` and
+    `Checkable` mixins) and `allOf`, `anyOf`, and `oneOf` branches, propagating
+    conjunctive (`schema` + `allOf`) `required` keys into child branches.
+    """
+    if not isinstance(schema, Mapping):
+        return
+    reqs = inherited_reqs | _collect_conjunctive_required(schema, local_defs)
+    props = schema.get("properties")
+    if isinstance(props, Mapping):
+        yield props, reqs
+    ref = schema.get("$ref")
+    if isinstance(ref, str):
+        def_name = _local_def_name(ref)
+        if def_name is None and "#/$defs/" in ref:
+            def_name = ref.split("#/$defs/")[-1].split("/")[0]
+        if (
+            def_name is not None
+            and def_name not in _STANDARD_MIXIN_DEFS
+            and def_name in local_defs
+            and def_name not in visited
+        ):
             yield from _declared_property_blocks(
-                local_defs[def_name], local_defs, visited
+                local_defs[def_name], local_defs, visited | {def_name}, reqs
             )
     for combiner in ("allOf", "anyOf", "oneOf"):
         branches = schema.get(combiner)
         if isinstance(branches, list):
             for branch in branches:
-                yield from _declared_property_blocks(branch, local_defs, visited)
+                yield from _declared_property_blocks(branch, local_defs, visited, reqs)
 
 
 def _schema_references_checkable(
-    schema: Any, local_defs: Mapping[str, Any], visited: set[str]
+    schema: Any,
+    local_defs: Mapping[str, Any],
+    visited: frozenset[str] = frozenset(),
+    inherited_reqs: frozenset[str] = frozenset(),
 ) -> bool:
     if not isinstance(schema, Mapping):
         return False
+    reqs = inherited_reqs | _collect_conjunctive_required(schema, local_defs)
     ref = schema.get("$ref")
     if isinstance(ref, str):
         if ref.endswith("/Checkable") or ref == "common_types.json#/$defs/Checkable":
             return True
         def_name = _local_def_name(ref)
         if def_name and def_name in local_defs and def_name not in visited:
-            visited.add(def_name)
-            if _schema_references_checkable(local_defs[def_name], local_defs, visited):
+            if _schema_references_checkable(
+                local_defs[def_name], local_defs, visited | {def_name}, reqs
+            ):
                 return True
     props = schema.get("properties")
     if isinstance(props, Mapping):
         if "@checks" in props:
             return True
         if "checks" in props and _is_standard_mixin_property_schema(
-            "checks", props["checks"]
+            "checks", props["checks"], is_required="checks" in reqs
         ):
             return True
     all_of = schema.get("allOf")
     if isinstance(all_of, list):
         return any(
-            _schema_references_checkable(sub, local_defs, visited) for sub in all_of
+            _schema_references_checkable(sub, local_defs, visited, reqs)
+            for sub in all_of
         )
     return False
 
@@ -1370,7 +1437,7 @@ def is_component_checkable(catalog: Any, comp_type: str | None) -> bool:
     local_defs = (
         catalog.defs if isinstance(getattr(catalog, "defs", None), Mapping) else {}
     )
-    return _schema_references_checkable(raw_schema, local_defs, set())
+    return _schema_references_checkable(raw_schema, local_defs)
 
 
 def get_declared_component_properties(
@@ -2385,6 +2452,12 @@ class Catalog(Generic[TComponent, TFunction]):
             req_set: set[str] = set()
             comp_const = name
 
+            all_piece_reqs: set[str] = set()
+            for piece in pieces:
+                piece_req = piece.get("required")
+                if isinstance(piece_req, list):
+                    all_piece_reqs.update(r for r in piece_req if isinstance(r, str))
+
             for is_mixin, group in (
                 (True, mixins),
                 (False, local),
@@ -2414,6 +2487,7 @@ class Catalog(Generic[TComponent, TFunction]):
                                     prop_name,
                                     prop_schema,
                                     has_inline_id="id" in piece_props,
+                                    is_required=prop_name in all_piece_reqs,
                                 )
                             ):
                                 continue

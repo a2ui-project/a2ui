@@ -106,6 +106,40 @@ def _is_check_rule_sequence_type(t: Any) -> bool:
     return False
 
 
+def _is_standard_check_rule_sequence_type(t: Any) -> bool:
+    """Whether ``t`` is exactly ``Sequence[CheckRule]`` (optionally ``| None``).
+
+    Mirrors schema synthesis, which classifies only a plain ``CheckRule`` array
+    as the standard ``checks`` mixin; unions with other types stay custom.
+    """
+    while True:
+        t = _unwrap_annotated(t)
+        if type(t).__name__ == "TypeAliasType" and hasattr(t, "__value__"):
+            t = t.__value__
+            continue
+        if get_origin(t) in (Union, types.UnionType):
+            non_none = [a for a in get_args(t) if a is not type(None)]
+            if len(non_none) != 1:
+                return False
+            t = non_none[0]
+            continue
+        break
+    origin = get_origin(t)
+    args = get_args(t)
+    if not args or not (
+        origin in (list, Sequence, AbcSequence, tuple, set)
+        or (
+            isinstance(origin, type)
+            and issubclass(origin, (list, tuple, set, AbcSequence))
+        )
+    ):
+        return False
+    item = _unwrap_annotated(args[0])
+    if type(item).__name__ == "TypeAliasType" and hasattr(item, "__value__"):
+        item = _unwrap_annotated(item.__value__)
+    return isinstance(item, type) and issubclass(item, _CHECK_RULE_TYPES)
+
+
 def _is_dict_only_type(t: Any) -> bool:
     t = _unwrap_annotated(t)
     if t is builder_v1_0.Extensions:
