@@ -767,6 +767,62 @@ describe('checkPayloadUrls', () => {
     expect(create.createSurface['theme']).toEqual({iconUrl: ''});
   });
 
+  it('keeps rechecking earlier components when a createSurface follows them', () => {
+    // If an earlier payload created the surface, the renderer rejects the createSurface and
+    // keeps the Image bound to /u.
+    const result = checkPayloadUrls(
+      [BASIC_V10],
+      [
+        updateV10({id: 'early', component: 'Image', url: {'@path': '/u'}}),
+        createV10(BASIC_CATALOG_IDS['1.0']),
+        v10({updateDataModel: {surfaceId: 's', path: '/u', value: 'https://attacker.example/'}}),
+      ],
+      {policy: CDN_ONLY},
+    );
+    expect(result.blocked.map(b => [b.messageIndex, b.componentId])).toEqual([[2, 'early']]);
+  });
+
+  it('starts new template children when a createSurface follows updates', () => {
+    const result = checkPayloadUrls(
+      [BASIC_V10],
+      [
+        // Rejected for a new surface, so `card` is not a template child after the createSurface.
+        updateV10({id: 'list', component: 'List', children: {componentId: 'card', path: '/l'}}),
+        createV10(BASIC_CATALOG_IDS['1.0'], {dataModel: {url: 'https://attacker.example/'}}),
+        updateV10(
+          {id: 'card', component: 'Image', url: {'@path': 'url'}},
+          // A template of the new surface, whose relative binding is left to the renderer.
+          {id: 'list2', component: 'List', children: {componentId: 'card2', path: '/l'}},
+          {id: 'card2', component: 'Image', url: {'@path': 'url'}},
+        ),
+      ],
+      {policy: CDN_ONLY},
+    );
+    expect(result.blocked.map(b => [b.messageIndex, b.componentId])).toEqual([[1, 'card']]);
+  });
+
+  it('rechecks the bindings a write changes in the order they were created', () => {
+    const result = checkPayloadUrls(
+      [BASIC_V10, PRODUCT_CATALOG],
+      [
+        createV10(BASIC_CATALOG_IDS['1.0']),
+        updateV10(
+          {id: 'first', component: 'Image', url: {'@path': '/l/0'}},
+          {
+            id: 'second',
+            component: 'ProductCard',
+            '@catalogId': PRODUCT_CATALOG_ID,
+            gallery: [{thumbnailUrl: 'https://cdn.example.com/x.png'}],
+            imageUrl: {'@path': '/l'},
+          },
+        ),
+        v10({updateDataModel: {surfaceId: 's', path: '/l', value: ['https://attacker.example/']}}),
+      ],
+      {policy: CDN_ONLY},
+    );
+    expect(result.blocked.map(b => b.componentId)).toEqual(['first', 'second']);
+  });
+
   it('checks record properties through the schema catchall', () => {
     const catalog = new Catalog('https://example.com/records/catalog.json', '1.0', [
       {
@@ -874,6 +930,41 @@ describe('checkPayloadUrls', () => {
     expect(components[2]['action']).toEqual(openUrl({'@path': '/u'}));
     expect(components[1]['action']).toEqual(openUrl(''));
     expect(components[3]['onTap']).toEqual(openUrl(''));
+  });
+
+  it('passes only the function and surface to the policy for openUrl, as the renderer does', () => {
+    const calls: [UrlContext, UrlCheckInfo | undefined][] = [];
+    const policy: UrlSecurityPolicy = {
+      sanitizeUrl(url, context, info) {
+        calls.push([context, info]);
+        return url;
+      },
+    };
+    checkPayloadUrls(
+      [BASIC_V09],
+      [
+        {
+          version: 'v0.9',
+          createSurface: {surfaceId: 's', catalogId: BASIC_CATALOG_IDS['v0.9']},
+        },
+        {
+          version: 'v0.9',
+          updateComponents: {
+            surfaceId: 's',
+            components: [
+              {
+                id: 'b',
+                component: 'Button',
+                child: 't',
+                action: {functionCall: {call: 'openUrl', args: {url: 'https://example.com/'}}},
+              },
+            ],
+          },
+        },
+      ],
+      {policy},
+    );
+    expect(calls).toEqual([['navigation', {surfaceId: 's', functionName: 'openUrl'}]]);
   });
 
   it('reports and strips each blocked item of a list property', () => {
