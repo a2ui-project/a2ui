@@ -296,7 +296,7 @@ class SurfaceModel:
     ) -> str | None:
         """Checks a URL against the baseline and this surface's policy.
 
-        A blocked URL is reported once as a `URL_BLOCKED` warning on
+        A blocked string URL is reported once as a `URL_BLOCKED` warning on
         `on_warning`, carrying a redacted form of the URL (`redactedUrl`: scheme
         and host, the media type of a `data:` URL, or only the scheme), its
         `context`, and the fields of `info` (`componentId`, `propertyName`,
@@ -322,12 +322,14 @@ class SurfaceModel:
         result = apply_url_security_policy(
             self._url_security_policy, url, context, full_info
         )
-        if result is None:
+        # A missing or non-string URL, such as an unset optional property,
+        # resolves to None without a warning.
+        if result is None and isinstance(url, str):
             self.report_blocked_url(url, context, full_info)
         return result
 
     def report_blocked_url(
-        self, url: Any, context: UrlContext, info: UrlCheckInfo
+        self, url: str, context: UrlContext, info: UrlCheckInfo
     ) -> None:
         """Reports a URL the policy already blocked, without checking it again.
 
@@ -336,17 +338,10 @@ class SurfaceModel:
         """
         if self._disposed:
             return
-        # A non-string URL (blocked by the baseline) may be unhashable, such as
-        # a list from a data binding, so it is keyed by its type. A string is
-        # keyed by its length and first characters, so the memory of reported
-        # URLs stays small however long the URLs are.
-        url_key: tuple[int, str] | str = (
-            (len(url), url[:_REPORTED_URL_KEY_CHARS])
-            if isinstance(url, str)
-            else f"<{type(url).__name__}>"
-        )
+        # Keyed by the URL's length and first characters, so the memory of
+        # reported URLs stays small however long the URLs are.
         key = (
-            url_key,
+            (len(url), url[:_REPORTED_URL_KEY_CHARS]),
             context,
             info.component_id,
             info.property_name,
@@ -367,7 +362,7 @@ class SurfaceModel:
             source = "a component"
         # The full URL may carry the data being exfiltrated in its path or
         # query, so only a redacted form leaves the surface.
-        redacted = redact_url(url) if isinstance(url, str) else "invalid"
+        redacted = redact_url(url)
         warning: dict[str, Any] = {
             key_name: value
             for key_name, value in (
