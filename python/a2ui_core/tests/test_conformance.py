@@ -129,16 +129,7 @@ UNSUPPORTED: dict[str, str] = {
 
 # Individual `<suite>#<case>` entries that exercise a real behavioural gap in
 # the Python core SDK. Executed strictly and recorded as `xfailed`.
-EXPECTED_FAILURES: dict[str, str] = {
-    "core/validator_v0_8.yaml#test_v08_topology_plain_string_property_not_treated_as_child_ref": (
-        "Python core v0.8 topology checks read a string property as a child"
-        " reference when it names a component on the surface."
-    ),
-    "core/validator_v0_8.yaml#test_v08_topology_plain_string_property_does_not_close_cycle": (
-        "Python core v0.8 topology checks read a string property as a child"
-        " reference when it names a component on the surface."
-    ),
-}
+EXPECTED_FAILURES: dict[str, str] = {}
 
 _CASE_METADATA_KEYS: frozenset[str] = frozenset({
     "name",
@@ -1052,9 +1043,13 @@ def test_resolve_nodes_outside_its_suite_is_unsupported() -> None:
         )
 
 
-def test_expected_failure_does_not_swallow_unknown_keys() -> None:
-    expected_key = next(iter(EXPECTED_FAILURES))
-    rel_path, case_name = expected_key.split("#", 1)
+def test_expected_failure_does_not_swallow_unknown_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rel_path, case_name = "core/rpc_functions.yaml", "probe_expected_failure"
+    monkeypatch.setitem(
+        EXPECTED_FAILURES, f"{rel_path}#{case_name}", "probe: known gap"
+    )
     bad_case = {
         "name": case_name,
         "action": "handle_rpc",

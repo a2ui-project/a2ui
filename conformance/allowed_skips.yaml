@@ -33,7 +33,8 @@
 # the other. Behavior the SDK is meant to have and lacks is a gap to fix, not an
 # entry to add.
 #
-# CI passes this file for the Dart harnesses.
+# CI passes this file for every harness; a harness with no entries may skip
+# nothing.
 
 dart-core:
   - suites:
@@ -94,3 +95,183 @@ dart-agent:
     why: Elemental and Atom are experimental Python-only inference formats.
 
 flutter: []
+
+web_core:
+  - suites:
+      - core/adapter_conformance.yaml
+      - core/accessibility.yaml
+    why: These suites check a rendered UI, so the Lit, React and Angular harnesses run them, and web_core_universal runs core/accessibility.yaml.
+  - suites:
+      - core/agent_function_routing.yaml
+    cases:
+      - test_agent_routing_cancelled_call_is_sent_again_on_unrelated_change
+    why: The suite states the rule for re-sending a cancelled call in two cases, one for each way a core re-evaluates nested calls; web_core runs test_agent_routing_cancelled_call_is_sent_again_when_its_value_is_rewritten.
+  - suites:
+      - core/agent_to_renderer.yaml
+    why: The suite checks the agent-to-renderer schema an SDK generates from its own models; web_core does not generate one.
+  - suites:
+      - core/common_types.yaml
+    cases:
+      - test_v09_common_types_schema_matches_specification
+      - test_v091_common_types_schema_matches_specification
+      - test_v10_common_types_schema_matches_specification
+    why: The cases check the common types schema an SDK generates from its own models; web_core does not generate one.
+
+web_core_universal: []
+
+lit:
+  - suites:
+      - core/adapter_conformance.yaml
+    cases:
+      - validation_results_error_disables_warning_allows
+    why: The framework adapter specification says a control SHOULD be disabled by an error-severity validation result; the web basic catalog's TextField does not implement that optional rule.
+
+react:
+  - suites:
+      - core/adapter_conformance.yaml
+    cases:
+      - validation_results_error_disables_warning_allows
+    why: The framework adapter specification says a control SHOULD be disabled by an error-severity validation result; the web basic catalog's TextField does not implement that optional rule.
+
+angular:
+  - suites:
+      - core/adapter_conformance.yaml
+    cases:
+      - validation_results_error_disables_warning_allows
+    why: The framework adapter specification says a control SHOULD be disabled by an error-severity validation result; the web basic catalog's TextField does not implement that optional rule.
+
+markdown-it:
+  - suites:
+      - adapter/markdown_subset.yaml
+    cases:
+      - link_rendered_as_text_without_target
+      - image_syntax_not_rendered_as_image
+    why: The cases state how a basic Text shows a link or an image, as its text only. "@a2ui/markdown-it" renders full Markdown for web clients, so it renders them as anchor and img elements by design.
+
+ts-agent:
+  - suites:
+      - agent/direct_json/response_streaming.yaml
+    cases:
+      - "*_v08"
+    why: "@a2ui/agent implements protocols v0.9, v0.9.1 and v1.0, not v0.8, which these cases' catalogs declare."
+  - suites:
+      - agent/renderer_capabilities.yaml
+    cases:
+      - v0.8 accepts keyed entry under a2uiClientCapabilities
+      - v0.8 accepts bare entry under a2uiClientCapabilities
+    why: "@a2ui/agent implements protocols v0.9, v0.9.1 and v1.0, not v0.8, which these cases read capabilities for."
+  - suites:
+      - agent/legacy/streaming_parser.yaml
+    why: The legacy streaming suite is superseded by direct_json/response_streaming.yaml and express/response_streaming.yaml, which the harness runs.
+  - suites:
+      - agent/legacy/parser.yaml
+    cases:
+      - test_parse_empty_response
+      - test_parse_response_only_text_no_tags
+      - test_parse_response_empty_tags
+      - test_parse_response_invalid_json
+      - test_fix_payload_trailing_comma_list
+      - test_fix_payload_trailing_comma_object
+      - test_fix_payload_auto_wrap
+      - test_fix_payload_smart_quotes
+      - test_fix_payload_commas_in_strings
+      - test_fix_payload_trailing_comma_nested_object
+      - test_fix_payload_trailing_comma_nested_array
+      - test_fix_payload_unescaped_latex_backslashes_diagnostic_hint
+    why: These legacy parser cases are superseded by direct_json/response_parser.yaml and direct_json/compiler.yaml, which the harness runs; it runs the rest of the legacy parser suite (loader.ts SUPERSEDED).
+  - suites:
+      - agent/legacy/inference_format.yaml
+    cases:
+      - test_select_catalog_default
+      - test_select_catalog_no_match
+      - test_select_catalog_inline
+      - test_select_catalog_inline_not_accepted
+      - test_select_catalog_multiple_inline
+      - test_select_catalog_no_match_with_inline
+      - test_generate_system_prompt_minimal
+      - test_generate_system_prompt_custom_workflow
+      - test_generate_system_prompt_full
+      - test_generate_system_prompt_with_schema
+      - test_generate_system_prompt_with_examples
+      - test_generate_system_prompt_with_inline_catalog
+      - test_generate_system_prompt_v0_9_common_types
+      - test_generate_system_prompt_full_with_caps
+      - test_agent_v1_0_direct_json_envelope_parsing
+    why: These legacy inference-format cases are superseded by catalog_resolution.yaml, direct_json/prompt_generator.yaml and direct_json/response_streaming.yaml, which the harness runs; it runs the rest of the legacy suite (loader.ts SUPERSEDED).
+  - suites:
+      - agent/legacy/inference_format.yaml
+    cases:
+      - test_elemental_compile_html_template_and_actions
+      - test_atom_compile_s_expressions_and_data_model
+    why: Elemental and Atom are experimental Python-only inference formats.
+  - suites:
+      - agent/builder/builder.yaml
+      - agent/macros/macros.yaml
+    why: The fluent builder and macro APIs are Python-only helpers (F-AGT-26 and F-AGT-54 in features.yaml).
+  - suites:
+      - agent/elemental/**
+      - agent/atom/**
+    why: Elemental and Atom are experimental Python-only inference formats.
+
+swift-core:
+  - suites:
+      - core/validator_v0_8.yaml
+      - core/message_processor_v0_8.yaml
+    why: A2UICore implements protocols v0.9, v0.9.1 and v1.0, not v0.8, which these suites target.
+  - suites:
+      - core/catalog.yaml
+    protocolVersions: [v0.8]
+    why: A2UICore implements protocols v0.9, v0.9.1 and v1.0, not v0.8.
+  - suites:
+      - core/adapter_conformance.yaml
+    why: The suite checks a rendered UI, so the SwiftUI adapter harness runs it.
+  - suites:
+      - core/agent_to_renderer.yaml
+    why: The suite checks the agent-to-renderer schema an SDK generates from its own models; A2UICore does not generate one.
+  - suites:
+      - core/common_types.yaml
+    cases:
+      - test_v09_common_types_schema_matches_specification
+      - test_v091_common_types_schema_matches_specification
+      - test_v10_common_types_schema_matches_specification
+    why: The cases check the common types schema an SDK generates from its own models; A2UICore does not generate one.
+  - suites:
+      - core/message_processor_v1_0.yaml
+    cases:
+      - test_v10_call_validation_config_*
+    why: A per-call validationConfig is part of the optional agent_renderer_app feature, which the Swift SDK, having no agent, does not implement.
+  - suites:
+      - core/agent_function_routing.yaml
+    cases:
+      - test_agent_routing_cancelled_call_is_sent_again_when_its_value_is_rewritten
+    why: The suite states the rule for re-sending a cancelled call in two cases, one for each way a core re-evaluates nested calls; A2UICore's data model does not notify subscribers of an equal value, so it runs test_agent_routing_cancelled_call_is_sent_again_on_unrelated_change, as Python does.
+
+swiftui: []
+
+python-core:
+  - suites:
+      - core/adapter_conformance.yaml
+      - core/accessibility.yaml
+    why: These suites check a rendered UI, so the renderer harnesses run them.
+  - suites:
+      - core/agent_function_routing.yaml
+    cases:
+      - test_agent_routing_cancelled_call_is_sent_again_when_its_value_is_rewritten
+    why: The suite states the rule for re-sending a cancelled call in two cases, one for each way a core re-evaluates nested calls; the Python core's data model does not notify subscribers of an equal value, so it runs test_agent_routing_cancelled_call_is_sent_again_on_unrelated_change, as Swift does.
+  - suites:
+      - core/message_processor_v1_0.yaml
+    cases:
+      - test_v10_call_validation_config_*
+    why: A per-call validationConfig on process_messages is an optional renderer-app feature the Python core SDK does not offer.
+
+python-agent:
+  - suites:
+      - agent/legacy/**
+    why: The legacy suites cover the pre-blueprint agent interface, which the current agent suites supersede.
+  - suites:
+      - agent/streamed_answer.yaml
+    why: StreamedAnswer is part of the optional agent_renderer_app feature (blueprints/features/agent_renderer_app.blueprint.md); the Python agent SDK has no renderer and does not implement it.
+
+python-a2a: []
+
+python-adk: []

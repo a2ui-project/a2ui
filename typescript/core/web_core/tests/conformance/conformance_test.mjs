@@ -153,48 +153,6 @@ const KNOWN_DIVERGENCES = new Map([
       ],
     ]),
   ],
-  [
-    'core/common_types.yaml',
-    new Map([
-      [
-        'test_v10_index_system_function_requires_call',
-        'IndexSystemFunctionSchema.args in web_core is not strict and allows extra argument keys',
-      ],
-      [
-        'test_v10_dynamic_value_object_branches_are_exclusive',
-        'v1.0 DataBindingSchema and DynamicValueSchema literal object branch in web_core are not strict on extra/reserved keys',
-      ],
-      [
-        'test_v10_function_call_rejects_unknown_keys',
-        'v1.0 FunctionCallSchema in web_core allows extra keys on function call objects',
-      ],
-      [
-        'test_v09_function_call_rejects_unknown_keys',
-        "v0.9 FunctionCallSchema in web_core is not strict (allows extra keys) and defaults returnType to 'boolean' when omitted",
-      ],
-      [
-        'test_v09_dynamic_value_branches_are_exclusive',
-        "v0.9 FunctionCallSchema in web_core is not strict (an object with both call and path matches FunctionCallSchema) and defaults returnType to 'boolean' when omitted",
-      ],
-      [
-        'test_v091_function_call_rejects_unknown_keys',
-        "v0.9 FunctionCallSchema in web_core is not strict (allows extra keys) and defaults returnType to 'boolean' when omitted",
-      ],
-      [
-        'test_v091_dynamic_value_branches_are_exclusive',
-        "v0.9 FunctionCallSchema in web_core is not strict (an object with both call and path matches FunctionCallSchema) and defaults returnType to 'boolean' when omitted",
-      ],
-    ]),
-  ],
-  [
-    'core/message_processor_v1_0.yaml',
-    new Map([
-      [
-        'test_v10_custom_envelope_properties_declared_in_combiner_branches',
-        "TS Catalog.fromJson does not load oneOf/anyOf nested in a component's allOf",
-      ],
-    ]),
-  ],
 ]);
 
 /**
@@ -4328,16 +4286,7 @@ const VALIDATE_COMMON_TYPE_KNOWN_KEYS = {
  * not already skipped as a whole in `KNOWN_DIVERGENCES`. An entry whose step
  * round-trips cleanly fails the test so stale entries are caught.
  */
-const VALIDATE_COMMON_TYPE_ROUND_TRIP_DIVERGENCES = new Map([
-  [
-    'test_v09_action_is_event_or_function_call#1',
-    "v0.9 FunctionCallSchema in web_core defaults returnType to 'boolean' when omitted",
-  ],
-  [
-    'test_v091_action_is_event_or_function_call#1',
-    "v0.9 FunctionCallSchema in web_core defaults returnType to 'boolean' when omitted",
-  ],
-]);
+const VALIDATE_COMMON_TYPE_ROUND_TRIP_DIVERGENCES = new Map([]);
 
 function validateCommonTypeTestCase(testCase) {
   assertKnownKeys(testCase, VALIDATE_COMMON_TYPE_KNOWN_KEYS.case, 'validate_common_type');
