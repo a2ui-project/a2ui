@@ -92,6 +92,9 @@ void main() {
         'https://1.2.3.04/a.png',
         'https://[v1.x]/a.png',
         'https://cdn.example.com:99999999999999999999/a.png',
+        'https://cdn.example.com:8080\u00a0/a.png',
+        'https://cdn.example.com:80\ufeff/a.png',
+        'https://cdn.example.com:+80/a.png',
         'https://bad%ZZhost/a.png',
         'https://a%25b.example/a.png',
         'https://a%40b.example/a.png',
@@ -199,7 +202,8 @@ void main() {
         '[v1.x]',
         'example.com:99999',
         'example.com:99999999999999999999',
-        'a..b',
+        'example.com:+80',
+        'example.com:-1',
         '[::1%25eth0]',
         'a%41.example',
       ]) {
@@ -209,6 +213,15 @@ void main() {
           reason: entry,
         );
       }
+    });
+
+    test('matches an entry with an empty label, as browsers keep it', () {
+      final policy = AllowlistUrlSecurityPolicy(media: ['a..b']);
+      expect(
+        policy.sanitizeUrl('https://a..b/x.png', UrlContext.media),
+        'https://a..b/x.png',
+      );
+      expect(policy.sanitizeUrl('https://a.b/x.png', UrlContext.media), isNull);
     });
 
     test('checks what the rewrite hook returns with the baseline', () {
@@ -311,6 +324,31 @@ void main() {
         'redactedUrl': 'https://evil.example:8443',
         'context': 'media',
       });
+    });
+
+    test('redacts IPv6 hosts in brackets, as browsers write them', () async {
+      final surface = SurfaceModel<ComponentApi>(
+        's',
+        urlSecurityPolicy: AllowlistUrlSecurityPolicy(media: []),
+      );
+      addTearDown(surface.dispose);
+      final warnings = <A2uiWarning>[];
+      surface.onWarning.subscribe(warnings.add);
+      for (final url in [
+        'http://[::1]:8080/a?d=secret',
+        'http://[0:0::1]/a',
+        'http://[2001:DB8:0:0:1:0:0:1]/a',
+        'http://[::ffff:127.0.0.1]/a',
+      ]) {
+        surface.sanitizeUrl(url, UrlContext.media);
+      }
+      await _flush();
+      expect(warnings.map((w) => w.details?['redactedUrl']), [
+        'http://[::1]:8080',
+        'http://[::1]',
+        'http://[2001:db8::1:0:0:1]',
+        'http://[::ffff:7f00:1]',
+      ]);
     });
 
     test('redacts data, relative and host-less URLs', () async {
