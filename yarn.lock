@@ -211,6 +211,7 @@ __metadata:
     vega: "npm:^5.30.0"
     vega-embed: "npm:^6.26.0"
     vega-lite: "npm:^5.21.0"
+    vega-tooltip: "npm:^0.35.2"
     wireit: "npm:^0.15.0-pre.2"
     zod: "npm:^3.25.76"
   languageName: unknown

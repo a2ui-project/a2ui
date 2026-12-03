@@ -96,8 +96,15 @@ URLs (`//host/data.csv`) and `data:` URLs that aren't images, audio or video are
 blocked even without a policy. A standalone element with no component context
 applies only the baseline checks.
 
-The loader is passed to the embed function as `options.loader`. A custom embed
-function must pass it on to Vega for the policy to apply.
+Tooltip images (the `image` field of an object tooltip, which `vega-tooltip`
+renders as an `<img>` without going through the loader) are checked as `media`
+too: a blocked image is left out of the tooltip. The chart also removes
+`usermeta.embedOptions` from the spec, so a spec can't change the embed options,
+for example to turn on the actions menu.
+
+The loader and the tooltip options are passed to the embed function as
+`options.loader` and `options.tooltip`. A custom embed function must pass both
+on to `vega-embed` for the policy to apply.
 
 ### Custom embed function
 

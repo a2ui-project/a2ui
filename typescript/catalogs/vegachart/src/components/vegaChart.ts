@@ -28,6 +28,11 @@ import {
   type VegaBaseLoader,
   type VegaLoaderLike,
 } from './url_policy_loader.js';
+import {
+  createUrlPolicyTooltipFormatter,
+  type VegaTooltipFormatter,
+  type VegaTooltipOptions,
+} from './url_policy_tooltip.js';
 
 /** Default chart height in pixels when `height` is not specified. */
 export const DEFAULT_HEIGHT = 290;
@@ -97,6 +102,11 @@ export interface VegaEmbedOptions {
    * links) against the surface's URL security policy.
    */
   loader?: VegaLoaderLike;
+  /**
+   * Tooltip options whose formatter checks tooltip images against the
+   * surface's URL security policy.
+   */
+  tooltip?: VegaTooltipOptions;
   [key: string]: unknown;
 }
 
@@ -127,6 +137,25 @@ async function defaultVegaLoader(): Promise<VegaBaseLoader> {
   const vega = (await import('vega')) as unknown as {loader: () => VegaBaseLoader};
   return vega.loader();
 }
+
+let tooltipFormatter: VegaTooltipFormatter | undefined;
+
+/**
+ * Starts loading `vega-tooltip`'s formatter, which `vega-embed` loads too.
+ * Until it has loaded, tooltips render empty.
+ */
+function loadTooltipFormatter(): void {
+  if (tooltipFormatter) return;
+  void import('vega-tooltip').then(
+    module => {
+      tooltipFormatter = (module as unknown as {formatValue: VegaTooltipFormatter}).formatValue;
+    },
+    () => {},
+  );
+}
+
+const defaultTooltipFormatter: VegaTooltipFormatter = (...args) =>
+  tooltipFormatter ? tooltipFormatter(...args) : '';
 
 const DEFAULT_URL_POLICY = new PermissiveUrlSecurityPolicy();
 
@@ -375,6 +404,9 @@ function fixTemporalAxes(specObj: Record<string, unknown>) {
  * - Sets `width` and `height` from the container for standard charts, or
  *   per-subplot dimensions from `calculateFacetSize` for faceted charts.
  * - Applies `fixTemporalAxes`.
+ * - Removes `usermeta.embedOptions`, so the spec can't change the embed
+ *   options (for example turn on the actions menu, whose editor link opens a
+ *   URL the URL security policy never checks).
  *
  * @param vegaSpec The raw Vega-Lite specification.
  * @param containerHeight Target chart height in pixels.
@@ -408,6 +440,11 @@ export function transformSpec(
   transformedSpec['autosize'] = facetSize ? {type: 'pad'} : {type: 'fit', contains: 'padding'};
 
   fixTemporalAxes(transformedSpec);
+
+  const usermeta = transformedSpec['usermeta'];
+  if (isPlainObject(usermeta)) {
+    delete usermeta['embedOptions'];
+  }
 
   const effectiveHeight = Number(containerHeight) || DEFAULT_HEIGHT;
   if (facetSize) {
@@ -675,14 +712,16 @@ export class A2uiVegaChartElement extends A2uiLitElement<
       wrapper.style.height = '100%';
       container.appendChild(wrapper);
 
-      const loader = createUrlPolicyLoader(defaultVegaLoader(), (url, context) =>
-        this.sanitizeChartUrl(url, context),
-      );
+      const sanitizeUrl = (url: string, context: UrlContext) => this.sanitizeChartUrl(url, context);
+      const loader = createUrlPolicyLoader(defaultVegaLoader(), sanitizeUrl);
+      loadTooltipFormatter();
+      const formatTooltip = createUrlPolicyTooltipFormatter(defaultTooltipFormatter, sanitizeUrl);
       const embed = this.embedFn ?? A2uiVegaChartElement.defaultEmbedFn;
       const result = await embed(wrapper, transformedSpec, {
         actions: false,
         renderer: 'svg',
         loader,
+        tooltip: {formatTooltip},
       });
 
       if (abortController.signal.aborted) {
