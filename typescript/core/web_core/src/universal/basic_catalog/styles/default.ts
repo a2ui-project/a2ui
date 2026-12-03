@@ -113,7 +113,7 @@ const defaultStyleSheets = new WeakMap<Document, CSSStyleSheet>();
  * theme variables from the DEFAULT_CSS string.
  *
  * @param ownerDoc The document the stylesheet will be adopted into.
- * @returns The default CSSStyleSheet used by A2UI.
+ * @return The default CSSStyleSheet used by A2UI.
  */
 function getDefaultStyleSheet(ownerDoc: Document): CSSStyleSheet {
   let sheet = defaultStyleSheets.get(ownerDoc);
@@ -221,7 +221,7 @@ export interface ColorVariantHoverOptions {
  *
  * @param type The variant type ('light' | 'dark').
  * @param options Options containing base color variable and optional percentage.
- * @returns CSS `color-mix` formula string.
+ * @return CSS `color-mix` formula string.
  */
 export function computeColorVariant(
   type: 'light' | 'dark',
@@ -233,7 +233,7 @@ export function computeColorVariant(
  *
  * @param type The variant type ('hover').
  * @param options Options containing dark and light variant variable names.
- * @returns CSS `light-dark` formula string.
+ * @return CSS `light-dark` formula string.
  */
 export function computeColorVariant(type: 'hover', options: ColorVariantHoverOptions): string;
 
@@ -242,7 +242,7 @@ export function computeColorVariant(type: 'hover', options: ColorVariantHoverOpt
  *
  * @param type The variant type ('light', 'dark', 'hover').
  * @param options Options containing variable names, percentages, and optional mix color.
- * @returns The CSS formula string.
+ * @return The CSS formula string.
  */
 export function computeColorVariant(
   type: 'light' | 'dark' | 'hover',
