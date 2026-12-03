@@ -1,6 +1,7 @@
 ## Unreleased
 
 - **BREAKING CHANGE**: Extract the double-iframe sandbox proxy and host helpers into the standalone `@a2ui/sandbox` package and depend on it instead of bundling a copy in `@a2ui/catalog-mcp/sandbox/`; remove the `SandboxConfig` type re-export from `@a2ui/catalog-mcp`. Recommended migration: import `SandboxConfig` from `@a2ui/sandbox` if referenced directly, and update static-asset copy paths from `node_modules/@a2ui/catalog-mcp/sandbox` to `node_modules/@a2ui/sandbox/sandbox` (under strict `node_modules` layouts such as pnpm or Yarn PnP, resolve `@a2ui/sandbox/sandbox/sandbox.html` from `@a2ui/catalog-mcp`'s module context or add `@a2ui/sandbox` at a matching version). [#4503](https://github.com/a2ui-project/a2ui/pull/4503)
+- `transformData`, `split` and `regexCapture` refuse an expression, separator or pattern that is not a string with an `A2uiExpressionError` naming the function, instead of evaluating the text `String()` gives it. `@a2ui/web_core` now leaves an argument that settled to `undefined`, such as a binding to data that is not there yet, to the function, so such an argument reaches them. An unresolved `updates` is refused by `updateDataModel`'s own check instead of at validation. `transformData` evaluates an expression against unresolved data as `null`, and `split` and `regexCapture` read an unresolved value as `''`. [#4240](https://github.com/a2ui-project/a2ui/issues/4240), [#4241](https://github.com/a2ui-project/a2ui/pull/4241)
 
 ## 0.2.0
 
