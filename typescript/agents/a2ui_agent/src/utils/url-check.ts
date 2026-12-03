@@ -25,9 +25,11 @@ import {
   BehaviorNode,
   CatalogApi,
   ComponentApi,
-  MAX_ARRAY_INDEX,
+  DataModel,
+  isAtLeastVersion,
   PermissiveUrlSecurityPolicy,
   redactUrl,
+  RELAXED_PATH_PATTERN,
   scrapeSchemaBehavior,
   UrlCheckInfo,
   UrlContext,
@@ -109,12 +111,15 @@ interface PayloadComponent {
   readonly listIndex: number;
   /** Whether the list is `createSurface.components` rather than `updateComponents.components`. */
   readonly inCreateSurface: boolean;
+  /** Whether the message is v1.0 or later, where a component may name its own catalog. */
+  readonly atLeastV10: boolean;
 }
 
 /** What the payload says about one surface. */
 interface PayloadSurface {
   catalogId?: string;
-  dataModel?: unknown;
+  /** The data model as the renderer would hold it after the payload's messages. */
+  dataModel: DataModel;
 }
 
 /** A value to replace in a message copy. */
@@ -146,17 +151,22 @@ interface StripTarget {
  *   set, and a function call such as `formatString` can't be resolved without the
  *   renderer's state, so they are not checked here; the renderer checks them.
  *
- * Each component is checked against its surface's catalog, from the payload's
- * `createSurface`, or, for a surface the payload only updates, the first catalog that
- * defines the component's type. When `catalogs` doesn't hold the catalog `createSurface`
- * names, no other catalog's schema is used: only the properties that the built-in list or
- * the policy's `urlProperties` name for that catalog ID are checked.
+ * Each component is checked against the catalog the renderer uses for it: in v1.0, the
+ * catalog the component names in `@catalogId`; otherwise its surface's catalog, from the
+ * payload's `createSurface`, or, for a surface the payload only updates, the first catalog
+ * that defines the component's type. When `catalogs` doesn't hold the named catalog, no other
+ * catalog's schema is used: only the properties that the built-in list or the policy's
+ * `urlProperties` name for that catalog ID are checked.
+ *
+ * Data bindings are read from a replay of the payload's data on the renderer's `DataModel`,
+ * so an update the renderer rejects, such as one through `__proto__`, changes nothing here
+ * either.
  *
  * @param catalogs The active catalogs.
  * @param payload One message, or an iterable of messages, as parsed JSON objects. Messages
  *     that are not v0.9 or v1.0 surface messages are passed through unchecked.
  * @param options The policy and what to do with blocked URLs.
- * @returns The messages to send and the blocked URLs.
+ * @return The messages to send and the blocked URLs.
  */
 export function checkPayloadUrls(
   catalogs: CatalogApi[],
@@ -171,32 +181,46 @@ export function checkPayloadUrls(
 
   messages.forEach((message, messageIndex) => {
     if (!isJsonObject(message)) return;
+    const atLeastV10 = isV10OrLater(message['version']);
     const create = message['createSurface'];
     if (isJsonObject(create) && typeof create['surfaceId'] === 'string') {
       const surfaceId = create['surfaceId'];
-      const surface: PayloadSurface = {};
+      const surface: PayloadSurface = {dataModel: new DataModel()};
       if (typeof create['catalogId'] === 'string') surface.catalogId = create['catalogId'];
-      if ('dataModel' in create) surface.dataModel = create['dataModel'];
+      if (isJsonObject(create['dataModel']))
+        applyInitialData(surface.dataModel, create['dataModel']);
       surfaces.set(surfaceId, surface);
       if (isJsonObject(create['theme'])) {
         themes.push({messageIndex, surfaceId, theme: create['theme']});
       }
-      collectComponents(create['components'], messageIndex, surfaceId, true, components);
+      collectComponents(
+        create['components'],
+        messageIndex,
+        surfaceId,
+        true,
+        atLeastV10,
+        components,
+      );
     }
     const update = message['updateComponents'];
     if (isJsonObject(update) && typeof update['surfaceId'] === 'string') {
-      collectComponents(update['components'], messageIndex, update['surfaceId'], false, components);
+      collectComponents(
+        update['components'],
+        messageIndex,
+        update['surfaceId'],
+        false,
+        atLeastV10,
+        components,
+      );
     }
     const data = message['updateDataModel'];
     if (isJsonObject(data) && typeof data['surfaceId'] === 'string') {
-      const surface = surfaces.get(data['surfaceId']) ?? {};
-      surfaces.set(data['surfaceId'], surface);
-      surface.dataModel = applyDataUpdate(
-        surface.dataModel,
-        typeof data['path'] === 'string' ? data['path'] : '/',
-        'value' in data ? data['value'] : undefined,
-        'value' in data,
-      );
+      let surface = surfaces.get(data['surfaceId']);
+      if (surface === undefined) {
+        surface = {dataModel: new DataModel()};
+        surfaces.set(data['surfaceId'], surface);
+      }
+      applyDataUpdate(surface.dataModel, data['path'], data['value']);
     }
   });
 
@@ -237,17 +261,18 @@ export function checkPayloadUrls(
     const type = entry.component['component'];
     if (typeof type !== 'string') continue;
     const surface = surfaces.get(entry.surfaceId);
-    const catalog = findCatalog(catalogs, surface?.catalogId, type);
+    const namedId = entry.atLeastV10
+      ? componentCatalogId(entry.component, catalogs, surface?.catalogId, type)
+      : undefined;
+    const effectiveId = namedId ?? surface?.catalogId;
+    const catalog = findCatalog(catalogs, effectiveId, type);
     let catalogId: string;
     if (catalog !== undefined) {
       catalogId = catalog.id;
-    } else if (
-      surface?.catalogId !== undefined &&
-      !catalogs.some(c => c.id === surface.catalogId)
-    ) {
-      // The surface's catalog isn't one the agent holds. Its schema is unknown, so only the
+    } else if (effectiveId !== undefined && !catalogs.some(c => c.id === effectiveId)) {
+      // The component's catalog isn't one the agent holds. Its schema is unknown, so only the
       // properties the built-in list or the policy's `urlProperties` name for it are checked.
-      catalogId = surface.catalogId;
+      catalogId = effectiveId;
     } else {
       continue;
     }
@@ -281,7 +306,7 @@ export function checkPayloadUrls(
       if (dataPath === undefined) {
         check(url, context, found, [...base, ...path]);
       } else {
-        const resolved = readPointer(surface?.dataModel, dataPath);
+        const resolved = surface === undefined ? undefined : readData(surface.dataModel, dataPath);
         check(resolved, context, {...found, dataPath}, [...base, ...path]);
       }
     });
@@ -323,14 +348,47 @@ function collectComponents(
   messageIndex: number,
   surfaceId: string,
   inCreateSurface: boolean,
+  atLeastV10: boolean,
   into: PayloadComponent[],
 ): void {
   if (!Array.isArray(list)) return;
   list.forEach((component, listIndex) => {
     if (isJsonObject(component)) {
-      into.push({messageIndex, surfaceId, component, listIndex, inCreateSurface});
+      into.push({messageIndex, surfaceId, component, listIndex, inCreateSurface, atLeastV10});
     }
   });
+}
+
+function isV10OrLater(version: unknown): boolean {
+  if (typeof version !== 'string') return false;
+  try {
+    return isAtLeastVersion(version, '1.0');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Returns the catalog a v1.0 component names, as the renderer reads it: its `@catalogId`, or a
+ * legacy bare `catalogId` that the component's schema in the surface's catalog doesn't declare
+ * as its own property. Returns `undefined` when the component names no catalog.
+ */
+function componentCatalogId(
+  component: JsonObject,
+  catalogs: CatalogApi[],
+  surfaceCatalogId: string | undefined,
+  componentType: string,
+): string | undefined {
+  if (Object.hasOwn(component, '@catalogId')) {
+    const named = component['@catalogId'];
+    return typeof named === 'string' ? named : undefined;
+  }
+  const bare = component['catalogId'];
+  if (typeof bare !== 'string') return undefined;
+  const api = findCatalog(catalogs, surfaceCatalogId, componentType)?.components.get(componentType);
+  const tree = api ? scrapeSchemaBehavior(api.schema) : undefined;
+  const declared = tree?.type === 'OBJECT' && Object.hasOwn(tree.shape, 'catalogId');
+  return declared ? undefined : bare;
 }
 
 function isBasicCatalog(catalogId: string): boolean {
@@ -465,53 +523,49 @@ function absoluteBindingPath(value: unknown): string | undefined {
   return typeof path === 'string' && path.startsWith('/') ? path : undefined;
 }
 
-function pointerSegments(pointer: string): string[] {
-  if (pointer === '' || pointer === '/') return [];
-  return pointer
-    .replace(/^\//, '')
-    .split('/')
-    .map(s => s.replace(/~1/g, '/').replace(/~0/g, '~'));
-}
-
-function readPointer(root: unknown, pointer: string): unknown {
-  let current = root;
-  for (const segment of pointerSegments(pointer)) {
-    if (Array.isArray(current) && /^\d+$/.test(segment)) current = current[Number(segment)];
-    else if (isJsonObject(current) && Object.hasOwn(current, segment)) current = current[segment];
-    else return undefined;
+/**
+ * Sets a `createSurface.dataModel` key by key, as the renderer does, stopping at the first key
+ * the renderer would reject.
+ */
+function applyInitialData(model: DataModel, initial: JsonObject): void {
+  for (const [key, value] of Object.entries(initial)) {
+    try {
+      if (key === '') {
+        const root = {...(model.get('/') as JsonObject)};
+        if (value === undefined || value === null) delete root[''];
+        else root[''] = value;
+        model.set('/', root);
+      } else {
+        model.set(`/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`, value);
+      }
+    } catch {
+      return;
+    }
   }
-  return current;
 }
 
 /**
- * Applies an `updateDataModel` to a copy of the data model and returns the result. An update with
- * a list index above `MAX_ARRAY_INDEX` is ignored, as the renderer rejects it, which also keeps a
- * payload from growing a list to any size it names.
+ * Applies an `updateDataModel` the way the renderer does: through its `DataModel`, which ignores
+ * an update the renderer rejects, such as a path through `__proto__` or a primitive, a
+ * non-numeric segment on a list, or a list index above `MAX_ARRAY_INDEX`.
  */
-function applyDataUpdate(
-  root: unknown,
-  pointer: string,
-  value: unknown,
-  hasValue: boolean,
-): unknown {
-  const segments = pointerSegments(pointer);
-  if (segments.length === 0) return hasValue ? value : undefined;
-  if (segments.some(s => /^\d+$/.test(s) && Number(s) > MAX_ARRAY_INDEX)) return root;
-  const result: unknown = isJsonObject(root) || Array.isArray(root) ? structuredClone(root) : {};
-  let current = result as JsonObject | unknown[];
-  for (let i = 0; i < segments.length - 1; i++) {
-    const segment = segments[i];
-    const next = (current as JsonObject)[segment];
-    if (!isJsonObject(next) && !Array.isArray(next)) {
-      // A missing container is a list when the path indexes into it.
-      (current as JsonObject)[segment] = /^\d+$/.test(segments[i + 1]) ? [] : {};
-    }
-    current = (current as JsonObject)[segment] as JsonObject | unknown[];
+function applyDataUpdate(model: DataModel, path: unknown, value: unknown): void {
+  if (path !== undefined && typeof path !== 'string') return;
+  if (path && (!path.startsWith('/') || !RELAXED_PATH_PATTERN.test(path))) return;
+  try {
+    model.set(path || '/', value);
+  } catch {
+    // The renderer rejects the update and leaves its data model as it was.
   }
-  const last = segments[segments.length - 1];
-  if (hasValue) (current as JsonObject)[last] = value;
-  else delete (current as JsonObject)[last];
-  return result;
+}
+
+/** Reads a bound value as the renderer would, or `undefined` for a path it rejects. */
+function readData(model: DataModel, path: string): unknown {
+  try {
+    return model.get(path);
+  } catch {
+    return undefined;
+  }
 }
 
 function replaceAt(root: JsonObject, path: readonly (string | number)[], value: unknown): void {

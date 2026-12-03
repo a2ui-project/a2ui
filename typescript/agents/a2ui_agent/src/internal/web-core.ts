@@ -102,6 +102,7 @@ export {
   buildComponentRefMap,
   isValidUax31Identifier,
   V10_CHILD_REF_OPTIONS,
+  RELAXED_PATH_PATTERN,
 } from '@a2ui/web_core/validating';
 export type {ValidationConfig} from '@a2ui/web_core/validating';
 // Sourced from ./validating rather than ./catalog: catalog/index.ts re-exports only what

@@ -478,6 +478,73 @@ describe('checkPayloadUrls', () => {
     expect(result.blocked.map(b => b.componentId)).toEqual(['edge']);
   });
 
+  it('checks a v1.0 component against the catalog it names', () => {
+    const result = checkPayloadUrls(
+      [PRODUCT_CATALOG, BASIC_V10],
+      [
+        createV10(PRODUCT_CATALOG_ID),
+        updateV10(
+          {
+            id: 'at',
+            component: 'Image',
+            '@catalogId': BASIC_CATALOG_IDS['1.0'],
+            url: 'https://attacker.example/a.png',
+          },
+          {
+            id: 'bare',
+            component: 'Image',
+            catalogId: BASIC_CATALOG_IDS['1.0'],
+            url: 'https://attacker.example/b.png',
+          },
+          {
+            id: 'unknown',
+            component: 'Image',
+            '@catalogId': 'https://example.com/missing.json',
+            url: 'https://attacker.example/c.png',
+          },
+        ),
+      ],
+      {
+        policy: new AllowlistUrlSecurityPolicy({
+          media: ['cdn.example.com'],
+          urlProperties: {'https://example.com/missing.json': {Image: {url: 'media'}}},
+        }),
+      },
+    );
+    expect(result.blocked.map(b => [b.componentId, b.catalogId])).toEqual([
+      ['at', BASIC_CATALOG_IDS['1.0']],
+      ['bare', BASIC_CATALOG_IDS['1.0']],
+      ['unknown', 'https://example.com/missing.json'],
+    ]);
+  });
+
+  it('applies data updates exactly as the renderer data model does', () => {
+    const data = (path: string) =>
+      v10({updateDataModel: {surfaceId: 's', path, value: 'https://attacker.example/'}});
+    const result = checkPayloadUrls(
+      [BASIC_V10],
+      [
+        createV10(BASIC_CATALOG_IDS['1.0'], {dataModel: {name: 'text', list: []}}),
+        data('/__proto__/polluted'),
+        data('/name/url'),
+        data('/list/key'),
+        data('relative/url'),
+        data('/img//url'),
+        updateV10(
+          {id: 'proto', component: 'Image', url: {'@path': '/__proto__/polluted'}},
+          {id: 'primitive', component: 'Image', url: {'@path': '/name/url'}},
+          {id: 'listKey', component: 'Image', url: {'@path': '/list/key'}},
+          {id: 'relative', component: 'Image', url: {'@path': '/relative/url'}},
+          {id: 'emptySegment', component: 'Image', url: {'@path': '/img/url'}},
+        ),
+      ],
+      {policy: CDN_ONLY},
+    );
+    // The renderer rejects the first four updates, and skips the empty segment in the last.
+    expect(result.blocked.map(b => b.componentId)).toEqual(['emptySegment']);
+    expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
+  });
+
   it('passes unknown messages and components through unchecked', () => {
     const payload = [
       {version: '1.0', deleteSurface: {surfaceId: 's'}},
