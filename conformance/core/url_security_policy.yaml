@@ -292,6 +292,12 @@
     - url: "https://good.example@127.1:443/a.png"
       context: media
       expect: null
+    - url: "https://u@x:p@127.1/a.png"
+      context: media
+      expect: null
+    - url: "https://u@x:p@fa%C3%9F.de/a.png"
+      context: media
+      expect: null
     - url: "https://a.1b/a.png"
       context: media
       expect: "https://a.1b/a.png"
@@ -393,6 +399,9 @@
     - url: "https://CDN.Example.COM/a.png"
       context: media
       expect: "https://CDN.Example.COM/a.png"
+    - url: "https://cdn.example.com./a.png"
+      context: media
+      expect: "https://cdn.example.com./a.png"
     - url: "https://cdn.example.com:8443/a.png"
       context: media
       expect: "https://cdn.example.com:8443/a.png"
@@ -865,8 +874,9 @@
   features: [F-CORE-47]
   description: >-
     Props a custom catalog marks with x-a2ui-url-context go through the policy in
-    their context, including props nested in arrays of objects. Props marked none and
-    unmarked props are left alone.
+    their context, including props nested in arrays of objects and each item of a
+    marked list, also when the list is data-bound. Props marked none and unmarked
+    props are left alone.
   action: url_policy_resolution
   protocolVersion: "1.0"
   catalogs:
@@ -890,6 +900,11 @@
             urlLabel:
               $ref: "common_types.json#/$defs/DynamicString"
               x-a2ui-url-context: none
+            slides:
+              type: array
+              items:
+                $ref: "common_types.json#/$defs/DynamicString"
+              x-a2ui-url-context: media
             gallery:
               type: array
               items:
@@ -912,9 +927,11 @@
         catalogId: "https://example.com/catalogs/url_test/v1/catalog.json"
         dataModel:
           photo: "https://attacker.example/?d=secret"
+          slides: ["https://cdn.example.com/s1.png", "https://attacker.example/?d=secret"]
         components:
           - id: root
             component: ProductCard
+            slides: {"@path": /slides}
             title: "javascript:alert(1)"
             imageUrl: {"@path": /photo}
             productPageUrl: "https://shop.example.com/p/123"
@@ -930,6 +947,7 @@
         imageUrl: null
         productPageUrl: "https://shop.example.com/p/123"
         embedUrl: null
+        slides: ["https://cdn.example.com/s1.png", null]
         urlLabel: "javascript:alert(1)"
         gallery:
           - {imageUrl: "https://cdn.example.com/1.png", caption: First}
@@ -1005,6 +1023,41 @@
     - dispatchAction: {surfaceId: main, componentId: allowed, userActivation: true}
       expect:
         openedUrls: ["https://shop.example.com/p/123"]
+        errors: []
+
+- name: resolution_open_url_hands_the_rewritten_url_to_the_host_handler
+  features: [F-CORE-46]
+  description: >-
+    When the policy rewrites a navigation URL, openUrl hands the rewritten URL to
+    the host's open-URL handler, not the original.
+  action: url_policy_resolution
+  protocolVersion: "1.0"
+  catalogPaths: ["catalogs/basic/v1/catalog.json"]
+  policy:
+    type: allowlist
+    navigation: ["*.example.com"]
+    rewrite:
+      navigation: {prefix: "https://go.example.com/?u="}
+  messages:
+    - version: "1.0"
+      createSurface:
+        surfaceId: main
+        catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+        components:
+          - id: root
+            component: Button
+            child: label
+            action:
+              functionCall:
+                "@call": openUrl
+                args: {url: "https://shop.example.com/p/123"}
+          - {id: label, component: Text, text: Shop}
+  expect:
+    components: {}
+  steps:
+    - dispatchAction: {surfaceId: main, componentId: root, userActivation: true}
+      expect:
+        openedUrls: ["https://go.example.com/?u=https%3A%2F%2Fshop.example.com%2Fp%2F123"]
         errors: []
 
 - name: resolution_open_url_runs_the_baseline_under_the_default_policy
