@@ -1,0 +1,54 @@
+// Copyright 2024 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ui/src/model/triage_item.dart';
+import 'package:ui/src/model/triage_service.dart';
+
+import '../../support/fake_github.dart';
+
+void main() {
+  // GitHub returns the files of a pull request 100 a page.
+  final List<String> files = [for (var i = 0; i < 250; i++) 'lib/file_$i.dart'];
+  late TriageService service;
+
+  setUp(() {
+    service = FakeGitHub([
+      itemNode(20, pr: true, files: files),
+      itemNode(21, pr: true, files: files.sublist(0, 100)),
+      itemNode(10),
+    ]).service();
+  });
+
+  test(
+    'fetchQueue reads the files of a pull request from every page',
+    () async {
+      final List<TriageItem> queue = await service.fetchQueue();
+
+      expect(
+        {for (final i in queue) i.number: i.changedFiles},
+        {10: isEmpty, 20: files, 21: files.sublist(0, 100)},
+      );
+    },
+  );
+
+  test('fetchItem reads the files of a pull request from every page', () async {
+    expect((await service.fetchItem(a2ui(20)))!.changedFiles, files);
+    expect(
+      (await service.fetchItem(a2ui(21)))!.changedFiles,
+      files.sublist(0, 100),
+    );
+    expect((await service.fetchItem(a2ui(10)))!.changedFiles, isEmpty);
+  });
+}

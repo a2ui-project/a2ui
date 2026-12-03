@@ -95,13 +95,36 @@ class TriageService {
           'cursor': cursor,
         }))['search'],
       );
-      items.addAll(nodesOf(search).map(TriageItem.fromGraphQL));
-      final Map<String, Object?> page = asMap(search['pageInfo']);
-      cursor = page['hasNextPage'] == true
-          ? page['endCursor'] as String?
-          : null;
+      for (final Map<String, Object?> node in nodesOf(search)) {
+        items.add(TriageItem.fromGraphQL(await _withAllFiles(node)));
+      }
+      cursor = nextCursorOf(search);
     } while (cursor != null);
     return items;
+  }
+
+  /// [node], an item of [searchQuery] or [itemQuery], with every file that a
+  /// pull request changes. GitHub returns 100 files a page, and the node
+  /// has the first page.
+  Future<Map<String, Object?>> _withAllFiles(Map<String, Object?> node) async {
+    final Object? firstPage = node['files'];
+    if (firstPage == null) return node;
+    final List<Map<String, Object?>> files = nodesOf(firstPage);
+    String? cursor = nextCursorOf(firstPage);
+    while (cursor != null) {
+      final Object? page = asMap(
+        (await _client.graphql(pullRequestFilesQuery, {
+          'id': node['id'],
+          'cursor': cursor,
+        }))['node'],
+      )['files'];
+      files.addAll(nodesOf(page));
+      cursor = nextCursorOf(page);
+    }
+    return {
+      ...node,
+      'files': {'nodes': files},
+    };
   }
 
   /// The item that [item] refers to, or null if there is none.
@@ -111,7 +134,9 @@ class TriageService {
       'number': item.number,
     });
     final Object? node = asMap(data['repository'])['issueOrPullRequest'];
-    return node == null ? null : TriageItem.fromGraphQL(asMap(node));
+    return node == null
+        ? null
+        : TriageItem.fromGraphQL(await _withAllFiles(asMap(node)));
   }
 
   /// The labels, assignable people and open milestones of [name], such as
