@@ -86,15 +86,21 @@ that:
 
 ### URL security policy
 
-Every URL in a spec goes through a Vega loader that applies the surface's URL
+Resource URLs in a spec (`data.url`, image marks as `media`, and the `href`
+channel as `navigation`) go through a Vega loader that applies the surface's URL
 security policy (`urlSecurityPolicy` on the `MessageProcessor`) before Vega
-fetches or opens it: `data.url` and image marks are checked as `media`, and the
-`href` channel as `navigation`. A blocked URL is never requested or opened, and
-a URL the policy rewrites (for example through a media proxy) is used in place
-of the original. The built-in baseline checks always apply, so protocol-relative
-URLs (`//host/data.csv`) and `data:` URLs that aren't images, audio or video are
+fetches or opens them. A blocked URL is never requested or opened, and a URL
+the policy rewrites (for example through a media proxy) is used in place of the
+original. The built-in baseline checks always apply, so protocol-relative URLs
+(`//host/data.csv`) and `data:` URLs that aren't images, audio or video are
 blocked even without a policy. A standalone element with no component context
 applies only the baseline checks.
+
+CSS `url(...)` and `image-set(...)` references written outside the loader (such
+as `cursor` signals or SVG `fill`/`stroke` attributes) are scrubbed from the
+chart DOM, keeping only same-document `#id` paint references for Vega gradients
+and clip paths. Hosts should still include an `img-src` Content Security Policy
+as defense in depth.
 
 Tooltip images (the `image` field of an object tooltip, which `vega-tooltip`
 renders as an `<img>` without going through the loader) are checked as `media`

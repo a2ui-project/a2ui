@@ -549,4 +549,27 @@ describe('McpApp', () => {
     const ready = await messages.next(RESOURCE_READY_NOTIFICATION);
     expect(ready.params!['csp']).toEqual(csp);
   });
+
+  it('reports a redacted URL_BLOCKED warning with ui/open-link source when open-link is blocked', async () => {
+    harness.dispose();
+    harness = new FrameTestHarness(SURFACE_ID, parseExampleMessages(example), undefined, {
+      urlSecurityPolicy: new AllowlistUrlSecurityPolicy({navigation: ['docs.example.com']}),
+    });
+    const warnings: A2uiWarningPayload[] = [];
+    harness.surface.onWarning.subscribe(warning => {
+      warnings.push(warning);
+    });
+    const {frame, inbox: messages} = await renderExample();
+    await initializeApp(frame, messages);
+
+    const reqId = request(frame, 'ui/open-link', {url: 'https://evil.example/secret?token=1'});
+    const response = await messages.response(reqId);
+    expect((response.result as {isError?: boolean}).isError).toBeTrue();
+    expect(
+      warnings.some(w => w.code === 'URL_BLOCKED' && w.functionName === 'ui/open-link'),
+    ).toBeTrue();
+    for (const warning of warnings) {
+      expect(JSON.stringify(warning)).not.toContain('token=1');
+    }
+  });
 });

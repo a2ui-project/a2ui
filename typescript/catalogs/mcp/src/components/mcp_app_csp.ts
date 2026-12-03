@@ -41,11 +41,11 @@ const HOST_SOURCE =
 const SCHEME_SOURCE = /^([a-z][a-z0-9+.-]*):$/i;
 // Schemes a CSP source may name, mapped to the scheme of the URL the policy
 // checks. WebSocket connections are checked as the HTTP URL of their handshake.
-const CHECKED_SCHEMES: Readonly<Record<string, string>> = {
-  http: 'http',
-  https: 'https',
-  ws: 'http',
-  wss: 'https',
+const CHECKED_SCHEMES: Readonly<Record<string, readonly string[]>> = {
+  http: ['http', 'https'],
+  https: ['https'],
+  ws: ['http', 'https'],
+  wss: ['https'],
 };
 // Schemes that load no resource from a server. The lists of a URL security
 // policy don't apply to them, so they are kept as the app declared them.
@@ -59,16 +59,19 @@ const PROBE_PORT = '1';
  * to be kept, or `undefined` when the source can't be mapped to URLs and is
  * dropped.
  *
- * - A host source becomes a URL with the same scheme, host, port, and path
- *   (`/` when it has none). A source without a scheme is checked as `https`,
- *   and `ws`/`wss` as `http`/`https`.
+ * - A host source becomes one URL per scheme it can match in CSP3, with the
+ *   same host, port, and path (`/` when it has none). `https` and `wss` check
+ *   `https`; `http`, `ws`, and scheme-less hosts check both `http` and `https`
+ *   because CSP allows scheme upgrades and scheme-less hosts follow the frame
+ *   origin.
  * - Host wildcards stay in the host: `*.example.com` is checked as
- *   `https://*.example.com/` and `*` as `https://*\/`. A host allowlist
- *   compares the `*` label literally, so a wildcard source only passes a
- *   wildcard entry that covers it (`*.example.com` or `*.com`), never an exact
- *   host such as `cdn.example.com`.
- * - A scheme source (`https:`) allows every host, so it is checked as
- *   `https://*\/`.
+ *   `http://*.example.com/` and `https://*.example.com/`, and `*` as
+ *   `http://*\/` and `https://*\/`. A host allowlist compares the `*` label
+ *   literally, so a wildcard source only passes a wildcard entry that covers
+ *   it (`*.example.com` or `*.com`), never an exact host such as
+ *   `cdn.example.com`.
+ * - A scheme source (`https:`) allows every host (`https://*\/`; `http:` and
+ *   `ws:` also check `https://*\/`).
  * - A port wildcard (`:*`) is checked with the default port and with port 1,
  *   so it passes only when the policy allows any port.
  *
@@ -77,19 +80,24 @@ const PROBE_PORT = '1';
 export function cspSourceToUrls(source: string): string[] | undefined {
   const schemeOnly = SCHEME_SOURCE.exec(source);
   if (schemeOnly) {
-    const scheme = CHECKED_SCHEMES[schemeOnly[1].toLowerCase()];
-    return scheme ? [`${scheme}://*/`] : undefined;
+    const schemes = CHECKED_SCHEMES[schemeOnly[1].toLowerCase()];
+    return schemes ? schemes.map(scheme => `${scheme}://*/`) : undefined;
   }
   const match = HOST_SOURCE.exec(source);
   if (!match) return undefined;
   const [, rawScheme, host, port, path] = match;
-  const scheme = rawScheme === undefined ? 'https' : CHECKED_SCHEMES[rawScheme.toLowerCase()];
-  if (!scheme) return undefined;
+  const schemes =
+    rawScheme === undefined ? CHECKED_SCHEMES['http'] : CHECKED_SCHEMES[rawScheme.toLowerCase()];
+  if (!schemes) return undefined;
   const urlPath = path ?? '/';
   if (port === '*') {
-    return [`${scheme}://${host}${urlPath}`, `${scheme}://${host}:${PROBE_PORT}${urlPath}`];
+    return schemes.flatMap(scheme => [
+      `${scheme}://${host}${urlPath}`,
+      `${scheme}://${host}:${PROBE_PORT}${urlPath}`,
+    ]);
   }
-  return [`${scheme}://${host}${port === undefined ? '' : `:${port}`}${urlPath}`];
+  const portSuffix = port === undefined ? '' : `:${port}`;
+  return schemes.map(scheme => `${scheme}://${host}${portSuffix}${urlPath}`);
 }
 
 /**
