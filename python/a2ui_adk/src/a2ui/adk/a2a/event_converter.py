@@ -98,13 +98,18 @@ class A2uiEventConverter:
     state=...)`. When the provider returns None, events are converted with
     ADK's default part converter.
 
-    When the processor's format can stream and the agent streams partial
+    When the processor's format can stream, the processor has no transformer
+    pipeline (`processor.pipeline is None`), and the agent streams partial
     events, the converter opens one `ResponseStream` per response with
-    `processor.open_stream()`, feeds it each partial event, and closes it on the
-    final event. A response is the events of one invocation from one branch or
-    author, so the sub-agents of a `ParallelAgent` each get their own stream. A
-    stream that gets no event for `stream_idle_timeout` seconds, as when the
-    run was cancelled before its final event, is dropped.
+    `processor.open_stream()`, feeds it each partial event, and closes it on
+    the final event. When `processor.pipeline` is configured, synchronous text
+    streaming is skipped so tool-based agents (using `SendA2uiToClientToolset`)
+    can still stream conversational text normally. (For synchronous
+    catalog-only pruning, pass transformers on `CatalogConfig` instead.)
+    A response is the events of one invocation from one branch or author, so
+    the sub-agents of a `ParallelAgent` each get their own stream. A stream
+    that gets no event for `stream_idle_timeout` seconds, as when the run was
+    cancelled before its final event, is dropped.
     """
 
     def __init__(
@@ -212,6 +217,9 @@ class A2uiEventConverter:
             invocation_context.invocation_id,
             getattr(event, "branch", None) or getattr(event, "author", None) or "",
         )
+        can_stream_text = (
+            processor.format.supports_streaming and processor.pipeline is None
+        )
         convert_part: GenAIPartToA2APartConverter = (
             self._streaming_part_converter(
                 event=event,
@@ -219,7 +227,7 @@ class A2uiEventConverter:
                 processor=processor,
                 a2ui_part_converter=a2ui_part_converter,
             )
-            if processor.format.supports_streaming
+            if can_stream_text
             else a2ui_part_converter.convert
         )
         a2a_events = adk_event_converter.convert_event_to_a2a_events(
