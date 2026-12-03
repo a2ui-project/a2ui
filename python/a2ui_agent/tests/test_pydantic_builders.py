@@ -550,15 +550,60 @@ def test_locally_defined_models_still_serialize_as_core_models():
 
 
 def test_bare_model_dump_keeps_children_nested():
-    """Verifies a builder tree stays inspectable outside a flatten pass."""
+    """Verifies a builder tree stays inspectable outside a flatten pass and omits unset schema defaults."""
+    from a2ui.builder.v0_9 import (
+        ChoicePicker,
+        ChoicePickerOption,
+        DateTimeInput,
+        Slider,
+    )
+
     tree = Card(id="c", child=Text(id="t", text="Hi"))
     dumped = tree.model_dump(by_alias=True, exclude_none=True)
     assert dumped["child"] == {
         "component": "Text",
         "id": "t",
         "text": "Hi",
-        "variant": "body",
     }
+    assert Text(text="Hi").variant is None
+    assert Text.model_json_schema()["properties"]["variant"]["default"] == "body"
+    # Explicit value equal to schema default is preserved on the wire.
+    assert flatten_component_tree(Text(id="t", text="Hi", variant="body")) == [
+        {"component": "Text", "id": "t", "text": "Hi", "variant": "body"}
+    ]
+    # Falsy defaults stay None when unauthored, serialize when explicit, and persist in JSON schema.
+    slider = Slider(id="s", max=10, value=5)
+    assert slider.min is None
+    assert "min" not in flatten_component_tree(slider)[0]
+    assert flatten_component_tree(Slider(id="s", max=10, value=5, min=0))[0]["min"] == 0
+    assert Slider.model_json_schema()["properties"]["min"]["default"] == 0
+
+    picker = ChoicePicker(
+        id="p", options=[ChoicePickerOption(label="A", value="a")], value=["a"]
+    )
+    assert picker.filterable is None
+    assert "filterable" not in flatten_component_tree(picker)[0]
+    assert (
+        flatten_component_tree(
+            ChoicePicker(
+                id="p",
+                options=[ChoicePickerOption(label="A", value="a")],
+                value=["a"],
+                filterable=False,
+            )
+        )[0]["filterable"]
+        is False
+    )
+    assert (
+        ChoicePicker.model_json_schema()["properties"]["filterable"]["default"] is False
+    )
+    assert (
+        ChoicePicker.model_json_schema()["properties"]["displayStyle"]["default"]
+        == "checkbox"
+    )
+    dt_props = DateTimeInput.model_json_schema()["properties"]
+    assert dt_props["enableDate"]["default"] is False
+    assert dt_props["enableTime"]["default"] is False
 
 
 # =============================================================================

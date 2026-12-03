@@ -32,9 +32,7 @@
         {
           "component": "Column",
           "id": "root__column_1",
-          "children": ["root__text_1", "root__innerbadgescoped_1"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["root__text_1", "root__innerbadgescoped_1"]
         },
         {
           "component": "Card",

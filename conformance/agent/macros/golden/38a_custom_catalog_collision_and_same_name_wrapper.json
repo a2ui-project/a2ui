@@ -25,8 +25,7 @@
         {
           "component": "Text",
           "id": "p_cat_b__text_1",
-          "text": "Product: Widget",
-          "variant": "body"
+          "text": "Product: Widget"
         },
         {
           "component": "Card",
@@ -51,8 +50,7 @@
         {
           "component": "Text",
           "id": "root__text_1",
-          "text": "Wrapped",
-          "variant": "body"
+          "text": "Wrapped"
         },
         {
           "component": "BrandBox",
@@ -101,9 +99,7 @@
         {
           "component": "Column",
           "id": "root__column_1",
-          "children": ["root__text_1", "root__innerbadgeinherited_1"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["root__text_1", "root__innerbadgeinherited_1"]
         },
         {
           "component": "Card",

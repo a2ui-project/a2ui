@@ -491,17 +491,18 @@ class PythonEmitter {
         (isNumericPrimitive &&
             (prop.minimum != null || prop.maximum != null)) ||
         (isList && (prop.minItems != null || prop.maxItems != null));
+    final bool hasSchemaDefault = !prop.isRequired && defaultLiteral != null;
     final annotation = (!prop.isRequired || prop.isNullable)
         ? 'Optional[$pyType]'
         : pyType;
 
-    if (alias == null && !hasConstraints) {
+    if (alias == null && !hasConstraints && !hasSchemaDefault) {
       if (prop.isRequired) return '    $pyName: $annotation';
-      return '    $pyName: $annotation = ${defaultLiteral ?? 'None'}';
+      return '    $pyName: $annotation = None';
     }
 
     final args = <String>[
-      if (!prop.isRequired) 'default=${defaultLiteral ?? 'None'}',
+      if (!prop.isRequired) 'default=None',
       if (isAtChecks) ...[
         'serialization_alias="@checks"',
         if (pyName == 'checks' && !hasCustomChecks)
@@ -514,6 +515,7 @@ class PythonEmitter {
       if (isNumericPrimitive && prop.maximum != null) 'le=${prop.maximum}',
       if (isList && prop.minItems != null) 'min_length=${prop.minItems}',
       if (isList && prop.maxItems != null) 'max_length=${prop.maxItems}',
+      if (hasSchemaDefault) 'json_schema_extra={"default": $defaultLiteral}',
     ];
     final oneLine = '    $pyName: $annotation = Field(${args.join(', ')})';
     if (oneLine.length <= _lineWidth) return oneLine;

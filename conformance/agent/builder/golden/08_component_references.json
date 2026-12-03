@@ -7,15 +7,12 @@
         {
           "component": "Text",
           "id": "outer_card__intro_text",
-          "text": "Header",
-          "variant": "body"
+          "text": "Header"
         },
         {
           "component": "Column",
           "id": "outer_card__inner_col",
-          "children": ["outer_card__intro_text", "existing_surface_widget"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["outer_card__intro_text", "existing_surface_widget"]
         },
         {
           "component": "Card",
