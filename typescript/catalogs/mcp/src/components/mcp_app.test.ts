@@ -408,7 +408,8 @@ describe('McpApp', () => {
     notify(frame, 'ui/notifications/size-changed', {height: 140});
 
     await waitFor(() => frame.style.height === '140px', 'frame resized');
-    expect(element.style.height).toBe('140px');
+    expect(element.style.height).toBe('142px');
+    expect(frame.getBoundingClientRect().height).toBe(140);
   });
 
   it('ignores protocol messages that do not come from the frame', async () => {

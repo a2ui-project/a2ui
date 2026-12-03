@@ -229,7 +229,14 @@ class ManifestTest(unittest.TestCase):
     def test_python_entries_keep_dependency_order(self):
         python = [s.id for s in rn.load_manifest(MANIFEST) if s.ecosystem == "python"]
         self.assertEqual(
-            python, ["a2ui-core", "a2ui-agent-sdk", "a2ui-a2a", "a2ui-adk"]
+            python,
+            [
+                "a2ui-core",
+                "a2ui-agent-sdk",
+                "a2ui-a2a",
+                "a2ui-adk",
+                "a2ui-agent-experimental",
+            ],
         )
 
     def test_catalog_mcp_depends_on_sandbox(self):
