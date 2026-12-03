@@ -1126,6 +1126,93 @@ void main() {
 
       expect(warnings, hasLength(2));
     });
+
+    test('tells apart the context and where the URL comes from', () async {
+      final surface = SurfaceModel<ComponentApi>(
+        's',
+        urlSecurityPolicy: AllowlistUrlSecurityPolicy(media: [], iframe: []),
+      );
+      addTearDown(surface.dispose);
+      final warnings = <A2uiWarning>[];
+      surface.onWarning.subscribe(warnings.add);
+      const url = 'https://evil.example/a';
+
+      for (final info in const [
+        UrlCheckInfo(componentId: 'a', propertyName: 'url'),
+        UrlCheckInfo(componentId: 'a', propertyName: 'url'),
+        UrlCheckInfo(componentId: 'b', propertyName: 'url'),
+        UrlCheckInfo(componentId: 'a', propertyName: 'poster'),
+        UrlCheckInfo(functionName: 'share'),
+      ]) {
+        surface.sanitizeUrl(url, UrlContext.media, info: info);
+      }
+      surface.sanitizeUrl(
+        url,
+        UrlContext.iframe,
+        info: const UrlCheckInfo(componentId: 'a', propertyName: 'url'),
+      );
+      await _flush();
+
+      expect(warnings, hasLength(5));
+    });
+  });
+
+  test('openUrl opens the URL the policy rewrote', () async {
+    final opened = <Uri>[];
+    final processor = MessageProcessor<ComponentApi>(
+      catalogs: [BasicCatalog.v1_0()],
+      openUrlHandler: opened.add,
+      urlSecurityPolicy: AllowlistUrlSecurityPolicy(
+        rewrite: {
+          UrlContext.navigation: (url, _, _) =>
+              'https://go.example.com/?u=${Uri.encodeComponent(url)}',
+        },
+      ),
+    );
+    addTearDown(processor.dispose);
+    processor.processMessages({
+      'version': '1.0',
+      'createSurface': {
+        'surfaceId': 'main',
+        'catalogId': BasicCatalog.v1_0Id,
+        'components': [
+          {
+            'id': 'root',
+            'component': 'Button',
+            'child': 'label',
+            'action': {
+              'functionCall': {
+                '@call': 'openUrl',
+                'args': {'url': 'https://example.com/a'},
+              },
+            },
+          },
+          {'id': 'label', 'component': 'Text', 'text': 'Open'},
+        ],
+      },
+    });
+    final SurfaceModel<ComponentApi> surface = processor.model.getSurface(
+      'main',
+    )!;
+    final binder = GenericBinder(
+      ComponentContext(surface, surface.componentsModel.get('root')!),
+      surface.defaultCatalog!.components['Button']!.schema,
+    );
+    addTearDown(binder.dispose);
+    await (binder.resolvedProps.value['action'] as NodeAction)();
+    expect(opened, [
+      Uri.parse('https://go.example.com/?u=https%3A%2F%2Fexample.com%2Fa'),
+    ]);
+  });
+
+  test('reads the host after the last @ of the authority', () {
+    const policy = PermissiveUrlSecurityPolicy();
+    for (final url in [
+      'https://u@x:p@127.1/a.png',
+      'https://u@x:p@fa%C3%9F.de/a.png',
+    ]) {
+      expect(policy.sanitizeUrl(url, UrlContext.media), isNull, reason: url);
+    }
   });
 }
 
