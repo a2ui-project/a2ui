@@ -888,6 +888,32 @@ public enum ConformanceTestHelper {
     return false
   }
 
+  /// The codes an error matches for a top-level `expectError.code`, as the
+  /// TypeScript and Dart harnesses read it: the code of the renderer error the
+  /// processor emitted for it, else the code `MessageErrorMapper` gives it, and
+  /// the codes of its structured details.
+  public static func errorCodes(
+    of error: any Error,
+    emitted: RendererError?
+  ) -> [String] {
+    var codes: [String] = []
+    if let emitted {
+      codes.append(extractRendererErrorFields(emitted).code)
+    } else {
+      // The wire code of a validation failure depends on the protocol
+      // version: v1.0 reports the detail's code, earlier versions
+      // VALIDATION_FAILED. Without an emitted error, accept either.
+      for version in [A2UIProtocolVersion.v09, .v10] {
+        let mapped = MessageErrorMapper.map(error, version: version)
+        codes.append(extractRendererErrorFields(mapped).code)
+      }
+    }
+    if let a2uiError = error as? (any A2UIError) {
+      codes.append(contentsOf: a2uiError.details.map(\.code))
+    }
+    return codes
+  }
+
   private static func extractRendererErrorFields(
     _ error: RendererError
   ) -> (
