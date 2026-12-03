@@ -25,6 +25,13 @@ import {ActionDispatchOptions} from '../common/metadata.js';
 import {isAtLeastVersion} from '../common/semver.js';
 import {findFailedArgument, isThenable, settleDeep} from '../common/settle_deep.js';
 import {effect, getValue, peekValue} from '../reactivity/signals.js';
+import {BASIC_CATALOG_URL_PROPERTIES} from '../security/basic_catalog_url_properties.js';
+import {urlContextOf, type IsUrlProp} from '../security/url_schema.js';
+import type {
+  UrlContext,
+  UrlContextAnnotation,
+  UrlPropertyMap,
+} from '../security/url_security_policy.js';
 import {type ChildRefKind} from '../types/child-ref-helpers.js';
 import {
   AccessibilityAttributesSchema,
@@ -82,15 +89,25 @@ interface CheckRuleResult {
  * - STATIC: A primitive value that requires no reactive subscription or
  *   resolution.
  * - OBJECT / ARRAY: Recursive traversal nodes for complex nested schemas.
+ *
+ * A DYNAMIC, STATIC or ARRAY node may carry the `urlContext` its schema
+ * declares (see `mediaUrl()`), in which case the binder passes every resolved
+ * string value (for an ARRAY node, every item and a non-list value) through
+ * the surface's URL security policy.
  */
 export type BehaviorNode =
-  | {type: 'DYNAMIC'; isBoolean?: boolean}
+  | {type: 'DYNAMIC'; isBoolean?: boolean; urlContext?: UrlContextAnnotation}
   | {type: 'ACTION'}
   | {type: 'STRUCTURAL'}
   | {type: 'CHECKABLE'}
-  | {type: 'STATIC'}
+  | {type: 'STATIC'; urlContext?: UrlContextAnnotation}
   | {type: 'OBJECT'; shape: Record<string, BehaviorNode>; catchall?: BehaviorNode}
-  | {type: 'ARRAY'; element: BehaviorNode; templateFallback?: boolean};
+  | {
+      type: 'ARRAY';
+      element: BehaviorNode;
+      templateFallback?: boolean;
+      urlContext?: UrlContextAnnotation;
+    };
 
 type ObjectBehaviorNode = Extract<BehaviorNode, {type: 'OBJECT'}>;
 
@@ -104,14 +121,18 @@ const CHILD_REF_STATIC_NODE: BehaviorNode = Object.freeze({type: 'STATIC' as con
 function hasActiveBehavior(node: BehaviorNode): boolean {
   switch (node.type) {
     case 'STATIC':
-      return false;
+      return isUrlContext(node.urlContext);
     case 'DYNAMIC':
     case 'ACTION':
     case 'STRUCTURAL':
     case 'CHECKABLE':
       return true;
     case 'ARRAY':
-      return Boolean(node.templateFallback) || hasActiveBehavior(node.element);
+      return (
+        Boolean(node.templateFallback) ||
+        isUrlContext(node.urlContext) ||
+        hasActiveBehavior(node.element)
+      );
     case 'OBJECT':
       return (
         (node.catchall !== undefined && hasActiveBehavior(node.catchall)) ||
@@ -141,7 +162,7 @@ function makeObjectBehavior(
   shape: Record<string, BehaviorNode>,
   catchall?: BehaviorNode,
 ): ObjectBehaviorNode {
-  return catchall && catchall.type !== 'STATIC'
+  return catchall && hasActiveBehavior(catchall)
     ? {type: 'OBJECT', shape, catchall}
     : {type: 'OBJECT', shape};
 }
@@ -566,6 +587,16 @@ const BEHAVIOR_PRECEDENCE: Record<BehaviorNode['type'], number> = {
 };
 
 function mergeIntersectedBehaviors(left: BehaviorNode, right: BehaviorNode): BehaviorNode {
+  return withUrlContext(
+    mergeIntersectedBehaviorsIgnoringUrl(left, right),
+    strictestUrlContext(urlContextOfNode(left), urlContextOfNode(right)),
+  );
+}
+
+function mergeIntersectedBehaviorsIgnoringUrl(
+  left: BehaviorNode,
+  right: BehaviorNode,
+): BehaviorNode {
   if (left.type === 'STATIC' && right.type === 'STATIC') {
     return left === CHILD_REF_STATIC_NODE || right === CHILD_REF_STATIC_NODE
       ? CHILD_REF_STATIC_NODE
@@ -622,6 +653,16 @@ function mergeIntersectedBehaviors(left: BehaviorNode, right: BehaviorNode): Beh
 }
 
 function mergeUnionPropertyBehaviors(left: BehaviorNode, right: BehaviorNode): BehaviorNode {
+  return withUrlContext(
+    mergeUnionPropertyBehaviorsIgnoringUrl(left, right),
+    strictestUrlContext(urlContextOfNode(left), urlContextOfNode(right)),
+  );
+}
+
+function mergeUnionPropertyBehaviorsIgnoringUrl(
+  left: BehaviorNode,
+  right: BehaviorNode,
+): BehaviorNode {
   if (left.type === right.type) {
     if (left.type === 'OBJECT' && right.type === 'OBJECT') {
       return mergeUnionObjectBehaviors([left, right]);
@@ -906,6 +947,16 @@ function getFieldBehavior(
   options?: ChildRefAnalysisOptions,
   inArray = false,
 ): BehaviorNode {
+  const behavior = getFieldBehaviorIgnoringUrl(type, visited, options, inArray);
+  return withUrlContext(behavior, type ? declaredUrlContext(type) : undefined);
+}
+
+function getFieldBehaviorIgnoringUrl(
+  type: z.ZodTypeAny | undefined,
+  visited = new Set<z.ZodTypeAny>(),
+  options?: ChildRefAnalysisOptions,
+  inArray = false,
+): BehaviorNode {
   if (!type) {
     return {type: 'STATIC'};
   }
@@ -1131,11 +1182,17 @@ export interface ResolvedChildRef {
 /**
  * Maps raw Zod inferred types to their resolved runtime equivalents.
  *
+ * A property marked as a URL (see `mediaUrl()`) resolves to `string | undefined`,
+ * since the URL security policy may block its value.
+ *
  * For example, an `Action` object becomes a callable `() => Promise<void>` function. The
  * binder walks lists and objects, so an action, binding or child list inside them resolves
  * too, as at the top level.
  */
-export type ResolveA2uiProp<T> = 0 extends 1 & T
+export type ResolveA2uiProp<T> =
+  IsUrlProp<T> extends true ? string | undefined : ResolveNonUrlProp<T>;
+
+type ResolveNonUrlProp<T> = 0 extends 1 & T
   ? T
   : unknown extends T
     ? unknown
@@ -1313,7 +1370,11 @@ export class GenericBinder<T> {
           context.dataContext?.surface?.protocolVersion ??
           context.dataContext?.surface?.defaultCatalog?.protocolVersion,
       );
-    this.behaviorTree = scrapeComponentBehavior(schema, resolvedOptions);
+    const behaviorTree = scrapeComponentBehavior(schema, resolvedOptions);
+    this.behaviorTree =
+      behaviorTree.type === 'OBJECT'
+        ? withUrlPropertyOverrides(behaviorTree, context)
+        : behaviorTree;
     this.mirrorsAccessibility = !componentMixinLayout(schema).customKeys.has('accessibility');
     this.resolveInitialProps();
   }
@@ -1361,8 +1422,13 @@ export class GenericBinder<T> {
     path: string[],
     isSync: boolean,
     isBoolean?: boolean,
+    urlContext?: UrlContextAnnotation,
   ): unknown {
-    const coerce = isBoolean ? coerceDynamicBoolean : (v: unknown) => v;
+    const coerce = isBoolean
+      ? coerceDynamicBoolean
+      : isUrlContext(urlContext)
+        ? (v: unknown) => this.filterUrl(v, path, urlContext)
+        : (v: unknown) => v;
     const bound = this.context.dataContext.subscribeDynamicValue(value, newVal => {
       this.updateDeepValue(path, coerce(newVal));
       this.notify();
@@ -1374,6 +1440,26 @@ export class GenericBinder<T> {
       bound.unsubscribe();
     }
     return coerce(bound.value);
+  }
+
+  /**
+   * Passes a resolved value of a URL property through the surface's URL
+   * security policy. Components receive the result and don't check it again,
+   * which keeps a rewritten URL (such as a proxy URL) from being checked
+   * against the allowlist a second time.
+   *
+   * @param value The resolved value.
+   * @param path Path of the property within the component's props.
+   * @param urlContext How the component uses the URL.
+   * @return The URL to use, or `undefined` when it is blocked or not a string.
+   */
+  private filterUrl(value: unknown, path: string[], urlContext: UrlContext): unknown {
+    if (value === undefined || value === null) return value;
+    if (Array.isArray(value)) {
+      return value.map((item, index) => this.filterUrl(item, [...path, String(index)], urlContext));
+    }
+    if (typeof value !== 'string') return undefined;
+    return this.context.sanitizeUrl(value, urlContext, {propertyName: propertyNameOf(path)});
   }
 
   /**
@@ -1792,7 +1878,7 @@ export class GenericBinder<T> {
 
     switch (behavior.type) {
       case 'DYNAMIC':
-        return this.bindDynamicValue(value, path, isSync, behavior.isBoolean);
+        return this.bindDynamicValue(value, path, isSync, behavior.isBoolean, behavior.urlContext);
 
       case 'ACTION':
         if (typeof value !== 'object' || Array.isArray(value)) return value;
@@ -1806,10 +1892,15 @@ export class GenericBinder<T> {
         return this.bindCheckable(value, path, isSync, parentTarget);
 
       case 'STATIC':
-        return value;
+        return isUrlContext(behavior.urlContext)
+          ? this.filterUrl(value, path, behavior.urlContext)
+          : value;
 
       case 'ARRAY':
         if (!Array.isArray(value)) {
+          if (isUrlContext(behavior.urlContext)) {
+            return this.filterUrl(value, path, behavior.urlContext);
+          }
           return behavior.templateFallback
             ? this.bindStructuralTemplate(value, path, isSync)
             : value;
@@ -1906,6 +1997,157 @@ export class GenericBinder<T> {
   get snapshot() {
     return this.currentProps as T;
   }
+}
+
+/** Whether an annotation names a URL context, as opposed to `'none'` or nothing. */
+function isUrlContext(annotation: UrlContextAnnotation | undefined): annotation is UrlContext {
+  return annotation !== undefined && annotation !== 'none';
+}
+
+/** The URL context a behavior node carries, if any. */
+function urlContextOfNode(node: BehaviorNode): UrlContextAnnotation | undefined {
+  return node.type === 'DYNAMIC' || node.type === 'STATIC' || node.type === 'ARRAY'
+    ? node.urlContext
+    : undefined;
+}
+
+const URL_CONTEXT_STRICTNESS: Record<UrlContextAnnotation, number> = {
+  none: 0,
+  media: 1,
+  navigation: 2,
+  iframe: 3,
+};
+
+/**
+ * Combines the URL contexts of two schemas merged into one node, such as two
+ * union branches. A URL context wins over none, and of two different ones the
+ * stricter (`iframe`, then `navigation`, then `media`) is used, so a merge
+ * never drops a check.
+ */
+function strictestUrlContext(
+  left: UrlContextAnnotation | undefined,
+  right: UrlContextAnnotation | undefined,
+): UrlContextAnnotation | undefined {
+  if (left === undefined) return right;
+  if (right === undefined) return left;
+  return URL_CONTEXT_STRICTNESS[right] > URL_CONTEXT_STRICTNESS[left] ? right : left;
+}
+
+/**
+ * The URL context a schema declares: its own mark, or the strictest mark of
+ * its union branches (`mediaUrl().or(z.null())`, or a JSON `anyOf`).
+ */
+function declaredUrlContext(type: z.ZodTypeAny): UrlContextAnnotation | undefined {
+  const own = urlContextOf(type);
+  if (own !== undefined) return own;
+  const unionOptions = getUnionOptions(unwrapZodField(type).schema);
+  if (!unionOptions) return undefined;
+  let merged: UrlContextAnnotation | undefined;
+  for (const option of flattenUnionOptions(unionOptions)) {
+    merged = strictestUrlContext(merged, declaredUrlContext(option));
+  }
+  return merged;
+}
+
+/**
+ * Attaches a URL context to a behavior node: to a DYNAMIC or STATIC leaf, and
+ * to an ARRAY node and its items. Other nodes are returned unchanged.
+ *
+ * @param node The node.
+ * @param urlContext The context to attach, if any.
+ * @param replace Whether the context replaces one the node already has (a
+ *   host override) instead of combining with it.
+ */
+function withUrlContext(
+  node: BehaviorNode,
+  urlContext: UrlContextAnnotation | undefined,
+  replace = false,
+): BehaviorNode {
+  if (urlContext === undefined) return node;
+  const current = urlContextOfNode(node);
+  const next = replace ? urlContext : strictestUrlContext(current, urlContext);
+  switch (node.type) {
+    case 'DYNAMIC':
+    case 'STATIC':
+      return next === current ? node : {...node, urlContext: next};
+    case 'ARRAY':
+      return {
+        ...node,
+        urlContext: next,
+        element: withUrlContext(node.element, urlContext, replace),
+      };
+    default:
+      return node;
+  }
+}
+
+/**
+ * Writes a property path as `UrlCheckInfo.propertyName` does: dotted, with
+ * `[]` for list items, such as `items[].imageUrl`.
+ */
+function propertyNameOf(path: readonly string[]): string {
+  let name = '';
+  for (const segment of path) {
+    if (/^\d+$/.test(segment)) name += '[]';
+    else name += name ? `.${segment}` : segment;
+  }
+  return name;
+}
+
+/**
+ * Applies the URL properties listed for a component outside its schema: the
+ * built-in list for the basic catalogs, where the schema says nothing, and
+ * then the host's `UrlSecurityPolicy.urlProperties`, which wins over the
+ * schema. Only top-level properties resolved as values (DYNAMIC or STATIC)
+ * can be marked.
+ *
+ * @param tree The component's behavior tree.
+ * @param context The component's context.
+ * @return `tree` itself when nothing applies, or an updated copy.
+ */
+function withUrlPropertyOverrides(
+  tree: Extract<BehaviorNode, {type: 'OBJECT'}>,
+  context: ComponentContext,
+): Extract<BehaviorNode, {type: 'OBJECT'}> {
+  const catalogId = context.componentModel.catalog?.id;
+  if (catalogId === undefined) return tree;
+  const type = context.componentModel.type;
+  const builtIn = lookupUrlProperties(BASIC_CATALOG_URL_PROPERTIES, catalogId, type);
+  const host = lookupUrlProperties(
+    context.dataContext.surface?.urlSecurityPolicy?.urlProperties,
+    catalogId,
+    type,
+  );
+  if (!builtIn && !host) return tree;
+
+  let shape: Record<string, BehaviorNode> | undefined;
+  const apply = (property: string, urlContext: UrlContextAnnotation, overrideSchema: boolean) => {
+    const current = shape ?? tree.shape;
+    const node = Object.hasOwn(current, property)
+      ? current[property]
+      : (tree.catchall ?? {type: 'STATIC'});
+    if (node.type !== 'DYNAMIC' && node.type !== 'STATIC' && node.type !== 'ARRAY') return;
+    if (!overrideSchema && urlContextOfNode(node) !== undefined) return;
+    shape ??= {...tree.shape};
+    shape[property] = withUrlContext(node, urlContext, true);
+  };
+  for (const [property, urlContext] of Object.entries(builtIn ?? {})) {
+    apply(property, urlContext, false);
+  }
+  for (const [property, urlContext] of Object.entries(host ?? {})) {
+    apply(property, urlContext, true);
+  }
+  return shape ? {...tree, shape} : tree;
+}
+
+function lookupUrlProperties(
+  map: UrlPropertyMap | undefined,
+  catalogId: string,
+  componentType: string,
+): Readonly<Record<string, UrlContextAnnotation>> | undefined {
+  return map && Object.hasOwn(map, catalogId) && Object.hasOwn(map[catalogId], componentType)
+    ? map[catalogId][componentType]
+    : undefined;
 }
 
 /**

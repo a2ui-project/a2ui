@@ -224,7 +224,9 @@ export {
   type AgentFunctionCall,
   type AgentFunctionCallOptions,
   type AgentFunctionCaller,
+  type OpenUrlHandler,
   SurfaceModel,
+  type SurfaceModelOptions,
 } from '../state/surface-model.js';
 export {
   type A2uiErrorDetail,
@@ -237,6 +239,7 @@ export {
   A2uiCatalogError,
   A2uiIntegrityError,
   A2uiRecursionError,
+  A2uiUrlBlockedError,
 } from '../errors.js';
 export type {ResolvedChildRef} from '../resolution/index.js';
 export type {DataBindingType, FunctionCallType} from '../types/common-types.js';
@@ -370,6 +373,30 @@ export {
   type RegexNode,
   type RegexRejection,
 } from '../common/regex_subset.js';
+export {
+  AllowlistUrlSecurityPolicy,
+  type AllowlistUrlSecurityPolicyOptions,
+  applyUrlSecurityPolicy,
+  BASIC_CATALOG_URL_PROPERTIES,
+  iframeUrl,
+  mediaUrl,
+  navigationUrl,
+  PermissiveUrlSecurityPolicy,
+  redactUrl,
+  URL_CONTEXT_KEYWORD,
+  URL_CONTEXTS,
+  type UrlCheckInfo,
+  type UrlContext,
+  type UrlContextAnnotation,
+  urlContextOf,
+  type UrlPropertyMap,
+  type UrlRewriteHook,
+  type UrlSchema,
+  type UrlSecurityPolicy,
+  type UrlSecurityPolicyOptions,
+  type UrlString,
+  type UrlValue,
+} from '../security/index.js';
 export {
   getComponentReferences,
   validateRecursionAndPaths,

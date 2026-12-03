@@ -178,7 +178,9 @@ export {
   type AgentFunctionCall,
   type AgentFunctionCallOptions,
   type AgentFunctionCaller,
+  type OpenUrlHandler,
   SurfaceModel,
+  type SurfaceModelOptions,
   SurfaceGroupModel,
   SurfaceComponentsModel,
   ComponentModel,
@@ -232,6 +234,7 @@ export {
   A2uiCatalogError,
   A2uiIntegrityError,
   A2uiRecursionError,
+  A2uiUrlBlockedError,
 } from '../processing/index.js';
 export {
   PLACEHOLDER_TYPE,
@@ -422,6 +425,30 @@ export {
   type RegexNode,
   type RegexRejection,
 } from '../common/regex_subset.js';
+export {
+  AllowlistUrlSecurityPolicy,
+  type AllowlistUrlSecurityPolicyOptions,
+  applyUrlSecurityPolicy,
+  BASIC_CATALOG_URL_PROPERTIES,
+  iframeUrl,
+  mediaUrl,
+  navigationUrl,
+  PermissiveUrlSecurityPolicy,
+  redactUrl,
+  URL_CONTEXT_KEYWORD,
+  URL_CONTEXTS,
+  type UrlCheckInfo,
+  type UrlContext,
+  type UrlContextAnnotation,
+  urlContextOf,
+  type UrlPropertyMap,
+  type UrlRewriteHook,
+  type UrlSchema,
+  type UrlSecurityPolicy,
+  type UrlSecurityPolicyOptions,
+  type UrlString,
+  type UrlValue,
+} from '../security/index.js';
 export {
   type A2uiChildRef,
   A2uiLitElement,
