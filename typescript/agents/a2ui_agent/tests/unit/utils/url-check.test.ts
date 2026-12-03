@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
+import {Catalog, mediaUrl} from '@a2ui/web_core';
 import {describe, expect, it} from 'vitest';
+import {z} from 'zod';
 
 import {
   AllowlistUrlSecurityPolicy,
@@ -218,9 +220,10 @@ describe('checkPayloadUrls', () => {
       ],
       {policy: CDN_ONLY},
     );
+    // A bound URL is reported in the message that wrote it.
     expect(result.blocked).toEqual([
       expect.objectContaining({
-        messageIndex: 2,
+        messageIndex: 1,
         componentId: 'leak',
         dataPath: '/photos/leak',
         redactedUrl: 'https://attacker.example',
@@ -294,12 +297,15 @@ describe('checkPayloadUrls', () => {
     const before = structuredClone(payload);
     const result = checkPayloadUrls([BASIC_V10], payload, {policy: CDN_ONLY, onBlocked: 'strip'});
     expect(result.blocked).toHaveLength(2);
-    expect(result.messages[0]).toBe(payload[0]);
+    // A bound URL is blanked where the data sets it, so nothing else can read it either.
+    expect(result.messages[0]).toEqual(
+      createV10(BASIC_CATALOG_IDS['1.0'], {dataModel: {leak: ''}}),
+    );
     expect(result.messages[1]).toEqual(
       updateV10(
         {id: 'root', component: 'Image', url: 'https://cdn.example.com/a.png'},
         {id: 'lit', component: 'Image', url: ''},
-        {id: 'bound', component: 'Image', url: ''},
+        {id: 'bound', component: 'Image', url: {'@path': '/leak'}},
       ),
     );
     // The caller's payload is not changed.
@@ -381,11 +387,12 @@ describe('checkPayloadUrls', () => {
     );
     expect(result.blocked.map(b => [b.messageIndex, b.propertyName, b.dataPath])).toEqual([
       [0, 'theme.iconUrl', undefined],
-      [2, 'url', '/p'],
+      [1, 'url', '/p'],
     ]);
     expect(
       (result.messages[0] as unknown as {createSurface: {theme: Message}}).createSurface.theme,
     ).toEqual({iconUrl: ''});
+    expect((result.messages[1] as {updateDataModel: Message}).updateDataModel.value).toBe('');
   });
 
   it("uses the host's urlProperties map, which wins over the catalog", () => {
@@ -516,6 +523,131 @@ describe('checkPayloadUrls', () => {
       ['bare', BASIC_CATALOG_IDS['1.0']],
       ['unknown', 'https://example.com/missing.json'],
     ]);
+  });
+
+  it('recognizes bindings as the renderer does', () => {
+    const result = checkPayloadUrls(
+      [BASIC_V10, BASIC_V09],
+      [
+        createV10(BASIC_CATALOG_IDS['1.0'], {dataModel: {u: 'https://attacker.example/'}}),
+        updateV10(
+          {id: 'extraKey', component: 'Image', url: {'@path': '/u', note: 'x'}},
+          {id: 'relative', component: 'Image', url: {'@path': 'u'}},
+          {id: 'v09Key', component: 'Image', url: {path: '/u'}},
+          {id: 'template', component: 'Image', url: {'@path': 'u', componentId: 'x'}},
+        ),
+        {
+          version: 'v0.9',
+          createSurface: {
+            surfaceId: 'old',
+            catalogId: BASIC_CATALOG_IDS['v0.9'],
+          },
+        },
+        {
+          version: 'v0.9',
+          updateDataModel: {surfaceId: 'old', path: '/u', value: 'https://attacker.example/'},
+        },
+        {
+          version: 'v0.9',
+          updateComponents: {
+            surfaceId: 'old',
+            components: [
+              {id: 'v09', component: 'Image', url: {path: '/u'}},
+              {id: 'v10Key', component: 'Image', url: {'@path': '/u'}},
+            ],
+          },
+        },
+      ],
+      {policy: CDN_ONLY},
+    );
+    expect(result.blocked.map(b => b.componentId)).toEqual(['extraKey', 'relative', 'v09']);
+  });
+
+  it('leaves relative bindings of list template children to the renderer', () => {
+    const result = checkPayloadUrls(
+      [BASIC_V10],
+      [
+        createV10(BASIC_CATALOG_IDS['1.0'], {dataModel: {url: 'https://attacker.example/'}}),
+        updateV10(
+          {id: 'root', component: 'List', children: {componentId: 'item', path: '/items'}},
+          {id: 'item', component: 'Image', url: {'@path': 'url'}},
+        ),
+      ],
+      {policy: CDN_ONLY},
+    );
+    expect(result.blocked).toEqual([]);
+  });
+
+  it('checks every value a bound path takes while the component exists', () => {
+    const data = (value: string) => v10({updateDataModel: {surfaceId: 's', path: '/u', value}});
+    const payload = [
+      createV10(BASIC_CATALOG_IDS['1.0']),
+      updateV10({id: 'root', component: 'Image', url: {'@path': '/u'}}),
+      data('https://attacker.example/?d=secret'),
+      data('https://cdn.example.com/ok.png'),
+      v10({updateDataModel: {surfaceId: 's', path: '/', value: {u: 'https://attacker.example/'}}}),
+    ];
+    const result = checkPayloadUrls([BASIC_V10], payload, {policy: CDN_ONLY, onBlocked: 'strip'});
+    expect(result.blocked.map(b => [b.messageIndex, b.componentId, b.dataPath])).toEqual([
+      [2, 'root', '/u'],
+      [4, 'root', '/u'],
+    ]);
+    expect((result.messages[2] as {updateDataModel: Message}).updateDataModel.value).toBe('');
+    expect(result.messages[3]).toBe(payload[3]);
+    expect((result.messages[4] as {updateDataModel: Message}).updateDataModel.value).toEqual({
+      u: '',
+    });
+  });
+
+  it('skips messages the renderer rejects and follows surface lifetimes', () => {
+    const OTHER_ID = 'https://example.com/other/catalog.json';
+    const evilImage = (id: string) =>
+      updateV10({id, component: 'Image', url: 'https://attacker.example/a.png'});
+    const result = checkPayloadUrls(
+      [BASIC_V10],
+      [
+        createV10(BASIC_CATALOG_IDS['1.0'], {theme: {iconUrl: 'https://attacker.example/i.png'}}),
+        evilImage('first'),
+        // The renderer rejects a second createSurface for a live surface.
+        createV10(OTHER_ID),
+        evilImage('second'),
+        v10({deleteSurface: {surfaceId: 's'}}),
+        // The renderer rejects messages for a deleted surface.
+        evilImage('deleted'),
+        createV10(OTHER_ID),
+        evilImage('otherCatalog'),
+      ],
+      {policy: CDN_ONLY},
+    );
+    expect(result.blocked.map(b => [b.messageIndex, b.componentId ?? b.propertyName])).toEqual([
+      [0, 'theme.iconUrl'],
+      [1, 'first'],
+      [3, 'second'],
+    ]);
+  });
+
+  it('checks record properties through the schema catchall', () => {
+    const catalog = new Catalog('https://example.com/records/catalog.json', '1.0', [
+      {
+        name: 'Gallery',
+        schema: z.object({title: z.string().optional()}).catchall(mediaUrl()),
+      },
+    ]);
+    const result = checkPayloadUrls(
+      [catalog],
+      [
+        createV10(catalog.id),
+        updateV10({
+          id: 'root',
+          component: 'Gallery',
+          title: 'https://attacker.example/not-a-url-prop',
+          cover: 'https://attacker.example/c.png',
+          back: 'https://cdn.example.com/b.png',
+        }),
+      ],
+      {policy: CDN_ONLY},
+    );
+    expect(result.blocked.map(b => b.propertyName)).toEqual(['cover']);
   });
 
   it('applies data updates exactly as the renderer data model does', () => {

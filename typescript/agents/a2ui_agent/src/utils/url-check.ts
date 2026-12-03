@@ -48,17 +48,21 @@ export interface PayloadUrlCheckOptions {
   policy?: UrlSecurityPolicy;
   /**
    * What to do with a blocked URL. `'report'`, the default, lists it and leaves the messages
-   * as they are. `'strip'` also replaces the value holding it (the URL, or the binding to
-   * it) with an empty string in a copy of the messages. The renderer's baseline blocks an
-   * empty URL, so the property resolves to unset, as it would after the renderer blocked the
-   * URL itself, and the message still matches the catalog's schema.
+   * as they are. `'strip'` also replaces the URL with an empty string in a copy of the message
+   * holding it: the component's value, or, for a bound URL, the value where the payload sets
+   * it. The renderer's baseline blocks an empty URL, so the property resolves to unset, as it
+   * would after the renderer blocked the URL itself, and the message still matches the
+   * catalog's schema.
    */
   onBlocked?: 'report' | 'strip';
 }
 
 /** A URL that the policy blocked, as `checkPayloadUrls` reports it. */
 export interface BlockedPayloadUrl {
-  /** Index of the message holding the URL, or the binding to it, in the payload. */
+  /**
+   * Index of the message holding the URL in the payload: the component's message for a literal,
+   * or, for a URL bound from the data model, the message that set the value.
+   */
   readonly messageIndex: number;
   /** The surface the URL appears on. */
   readonly surfaceId: string;
@@ -102,32 +106,40 @@ function isJsonObject(value: unknown): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** A component in the payload, with where to find it. */
-interface PayloadComponent {
+/** A data model write the renderer accepted. */
+interface DataWrite {
   readonly messageIndex: number;
-  readonly surfaceId: string;
-  readonly component: JsonObject;
-  /** The component's position in its message's `components` list. */
-  readonly listIndex: number;
-  /** Whether the list is `createSurface.components` rather than `updateComponents.components`. */
-  readonly inCreateSurface: boolean;
-  /** Whether the message is v1.0 or later, where a component may name its own catalog. */
-  readonly atLeastV10: boolean;
+  /** The data model path the write replaced, as segments. */
+  readonly segments: readonly string[];
+  /** Path from the message object to the written value. */
+  readonly source: readonly (string | number)[];
 }
 
-/** What the payload says about one surface. */
-interface PayloadSurface {
-  catalogId?: string;
-  /** The data model as the renderer would hold it after the payload's messages. */
-  dataModel: DataModel;
+/** A URL property of a live component that is bound to the data model. */
+interface BoundUrl {
+  readonly segments: readonly string[];
+  readonly dataPath: string;
+  readonly context: UrlContext;
+  readonly found: Omit<BlockedPayloadUrl, 'context' | 'redactedUrl' | 'messageIndex'>;
+}
+
+/** What the payload has told the renderer about one surface so far. */
+interface SurfaceState {
+  readonly catalogId?: string;
+  readonly dataModel: DataModel;
+  readonly writes: DataWrite[];
+  /** The bound URL properties of each live component, by component ID. */
+  readonly bindings: Map<string, BoundUrl[]>;
 }
 
 /** A value to replace in a message copy. */
 interface StripTarget {
   readonly messageIndex: number;
-  /** Path from the message object to the property. */
+  /** Path from the message object to the value. */
   readonly path: readonly (string | number)[];
 }
+
+type ObjectBehavior = Extract<BehaviorNode, {type: 'OBJECT'}>;
 
 /**
  * Checks the URLs in a payload against a URL security policy, the way a renderer would,
@@ -142,14 +154,17 @@ interface StripTarget {
  * basic catalogs' `Image`, `Video`, and `AudioPlayer`, and the policy's `urlProperties` map,
  * which wins over the catalog. The basic catalogs' `theme.iconUrl` is checked as `media`.
  *
- * Each value is checked as the renderer resolves it:
+ The messages are replayed in order, as the renderer applies them, and each value is checked
+ * as the renderer resolves it:
  *
- * - A literal string is checked as is.
- * - A data binding with an absolute path is checked against the value the payload's
- *   `createSurface.dataModel` and `updateDataModel` messages leave at that path, if any.
- * - A relative binding (inside a list template), a binding to a value the payload doesn't
- *   set, and a function call such as `formatString` can't be resolved without the
- *   renderer's state, so they are not checked here; the renderer checks them.
+ * - A literal string is checked when its component arrives.
+ * - A data binding is checked against the data the payload's `createSurface.dataModel` and
+ *   `updateDataModel` messages have set at that point, and again after each later update
+ *   that changes the bound value. A relative binding resolves against the data model root,
+ *   except in a component that a list template of the payload uses.
+ * - A binding inside a list template, a binding to a value the payload doesn't set, and a
+ *   function call such as `formatString` can't be resolved without the renderer's state, so
+ *   they are not checked here; the renderer checks them.
  *
  * Each component is checked against the catalog the renderer uses for it: in v1.0, the
  * catalog the component names in `@catalogId`; otherwise its surface's catalog, from the
@@ -158,9 +173,10 @@ interface StripTarget {
  * catalog's schema is used: only the properties that the built-in list or the policy's
  * `urlProperties` name for that catalog ID are checked.
  *
- * Data bindings are read from a replay of the payload's data on the renderer's `DataModel`,
- * so an update the renderer rejects, such as one through `__proto__`, changes nothing here
- * either.
+ * The data is replayed on the renderer's `DataModel`, so an update the renderer rejects, such
+ * as one through `__proto__`, changes nothing here either. Messages the renderer rejects are
+ * skipped too: a `createSurface` for a surface that already exists, and messages for a
+ * surface after its `deleteSurface`.
  *
  * @param catalogs The active catalogs.
  * @param payload One message, or an iterable of messages, as parsed JSON objects. Messages
@@ -175,62 +191,19 @@ export function checkPayloadUrls(
 ): PayloadUrlCheckResult {
   const policy = options.policy ?? new PermissiveUrlSecurityPolicy();
   const messages = toMessageList(payload);
-  const surfaces = new Map<string, PayloadSurface>();
-  const components: PayloadComponent[] = [];
-  const themes: {messageIndex: number; surfaceId: string; theme: JsonObject}[] = [];
-
-  messages.forEach((message, messageIndex) => {
-    if (!isJsonObject(message)) return;
-    const atLeastV10 = isV10OrLater(message['version']);
-    const create = message['createSurface'];
-    if (isJsonObject(create) && typeof create['surfaceId'] === 'string') {
-      const surfaceId = create['surfaceId'];
-      const surface: PayloadSurface = {dataModel: new DataModel()};
-      if (typeof create['catalogId'] === 'string') surface.catalogId = create['catalogId'];
-      if (isJsonObject(create['dataModel']))
-        applyInitialData(surface.dataModel, create['dataModel']);
-      surfaces.set(surfaceId, surface);
-      if (isJsonObject(create['theme'])) {
-        themes.push({messageIndex, surfaceId, theme: create['theme']});
-      }
-      collectComponents(
-        create['components'],
-        messageIndex,
-        surfaceId,
-        true,
-        atLeastV10,
-        components,
-      );
-    }
-    const update = message['updateComponents'];
-    if (isJsonObject(update) && typeof update['surfaceId'] === 'string') {
-      collectComponents(
-        update['components'],
-        messageIndex,
-        update['surfaceId'],
-        false,
-        atLeastV10,
-        components,
-      );
-    }
-    const data = message['updateDataModel'];
-    if (isJsonObject(data) && typeof data['surfaceId'] === 'string') {
-      let surface = surfaces.get(data['surfaceId']);
-      if (surface === undefined) {
-        surface = {dataModel: new DataModel()};
-        surfaces.set(data['surfaceId'], surface);
-      }
-      applyDataUpdate(surface.dataModel, data['path'], data['value']);
-    }
-  });
-
+  const templateChildren = collectTemplateChildren(messages);
+  const surfaces = new Map<string, SurfaceState>();
+  const deleted = new Set<string>();
+  const behaviorCache = new Map<string, ObjectBehavior | null>();
   const blocked: BlockedPayloadUrl[] = [];
   const strip: StripTarget[] = [];
+  const reported = new Set<string>();
+
   const check = (
     url: unknown,
     context: UrlContext,
     found: Omit<BlockedPayloadUrl, 'context' | 'redactedUrl'>,
-    stripPath: readonly (string | number)[],
+    location: readonly (string | number)[],
   ) => {
     if (typeof url !== 'string') return;
     const info: UrlCheckInfo = {
@@ -241,76 +214,182 @@ export function checkPayloadUrls(
       propertyName: found.propertyName,
     };
     if (applyUrlSecurityPolicy(policy, url, context, info) !== undefined) return;
+    const key = JSON.stringify([
+      found.messageIndex,
+      location,
+      found.componentId ?? null,
+      found.propertyName,
+    ]);
+    if (reported.has(key)) return;
+    reported.add(key);
     blocked.push({...found, context, redactedUrl: redactUrl(url)});
-    strip.push({messageIndex: found.messageIndex, path: stripPath});
+    strip.push({messageIndex: found.messageIndex, path: location});
   };
 
-  for (const {messageIndex, surfaceId, theme} of themes) {
-    const catalogId = surfaces.get(surfaceId)?.catalogId;
-    if (catalogId === undefined || !isBasicCatalog(catalogId)) continue;
+  const checkBound = (surface: SurfaceState, bound: BoundUrl) => {
+    const value = readData(surface.dataModel, bound.dataPath);
+    if (typeof value !== 'string') return;
+    const write = lastWriteTo(surface.writes, bound.segments);
+    if (write === undefined) return;
     check(
-      theme['iconUrl'],
-      'media',
-      {messageIndex, surfaceId, catalogId, propertyName: 'theme.iconUrl'},
-      ['createSurface', 'theme', 'iconUrl'],
+      value,
+      bound.context,
+      {...bound.found, messageIndex: write.messageIndex, dataPath: bound.dataPath},
+      [...write.source, ...bound.segments.slice(write.segments.length)],
     );
-  }
+  };
 
-  const behaviorCache = new Map<string, Extract<BehaviorNode, {type: 'OBJECT'}> | null>();
-  for (const entry of components) {
-    const type = entry.component['component'];
-    if (typeof type !== 'string') continue;
-    const surface = surfaces.get(entry.surfaceId);
-    const namedId = entry.atLeastV10
-      ? componentCatalogId(entry.component, catalogs, surface?.catalogId, type)
-      : undefined;
-    const effectiveId = namedId ?? surface?.catalogId;
-    const catalog = findCatalog(catalogs, effectiveId, type);
-    let catalogId: string;
-    if (catalog !== undefined) {
-      catalogId = catalog.id;
-    } else if (effectiveId !== undefined && !catalogs.some(c => c.id === effectiveId)) {
-      // The component's catalog isn't one the agent holds. Its schema is unknown, so only the
-      // properties the built-in list or the policy's `urlProperties` name for it are checked.
-      catalogId = effectiveId;
-    } else {
-      continue;
+  const liveSurface = (surfaceId: string): SurfaceState | undefined => {
+    let surface = surfaces.get(surfaceId);
+    if (surface === undefined && !deleted.has(surfaceId)) {
+      // A surface an earlier payload created: its catalog and data are unknown here.
+      surface = {dataModel: new DataModel(), writes: [], bindings: new Map()};
+      surfaces.set(surfaceId, surface);
     }
-    const cacheKey = JSON.stringify([catalogId, type]);
-    if (!behaviorCache.has(cacheKey)) {
-      behaviorCache.set(
-        cacheKey,
-        urlBehaviorOf(catalogId, catalog?.components.get(type), type, policy.urlProperties),
-      );
-    }
-    const behavior = behaviorCache.get(cacheKey);
-    if (!behavior) continue;
-    const componentId =
-      typeof entry.component['id'] === 'string' ? entry.component['id'] : undefined;
-    const base = [
-      entry.inCreateSurface ? 'createSurface' : 'updateComponents',
-      'components',
-      entry.listIndex,
-    ];
-    walkUrls(behavior, entry.component, [], (url, context, path) => {
-      const propertyName = propertyNameOf(path);
-      const found = {
-        messageIndex: entry.messageIndex,
-        surfaceId: entry.surfaceId,
-        catalogId,
-        componentId,
-        componentType: type,
-        propertyName,
-      };
-      const dataPath = absoluteBindingPath(url);
-      if (dataPath === undefined) {
-        check(url, context, found, [...base, ...path]);
+    return surface;
+  };
+
+  const checkComponents = (
+    list: unknown,
+    surfaceId: string,
+    surface: SurfaceState,
+    messageIndex: number,
+    atLeastV10: boolean,
+    listPath: readonly (string | number)[],
+  ) => {
+    if (!Array.isArray(list)) return;
+    list.forEach((component, listIndex) => {
+      if (!isJsonObject(component)) return;
+      const componentId = typeof component['id'] === 'string' ? component['id'] : undefined;
+      if (componentId !== undefined) surface.bindings.delete(componentId);
+      const type = component['component'];
+      if (typeof type !== 'string') return;
+      const namedId = atLeastV10
+        ? componentCatalogId(component, catalogs, surface.catalogId, type)
+        : undefined;
+      const effectiveId = namedId ?? surface.catalogId;
+      const catalog = findCatalog(catalogs, effectiveId, type);
+      let catalogId: string;
+      if (catalog !== undefined) {
+        catalogId = catalog.id;
+      } else if (effectiveId !== undefined && !catalogs.some(c => c.id === effectiveId)) {
+        // The component's catalog isn't one the agent holds. Its schema is unknown, so only the
+        // properties the built-in list or the policy's `urlProperties` name for it are checked.
+        catalogId = effectiveId;
       } else {
-        const resolved = surface === undefined ? undefined : readData(surface.dataModel, dataPath);
-        check(resolved, context, {...found, dataPath}, [...base, ...path]);
+        return;
+      }
+      const cacheKey = JSON.stringify([catalogId, type]);
+      if (!behaviorCache.has(cacheKey)) {
+        behaviorCache.set(
+          cacheKey,
+          urlBehaviorOf(catalogId, catalog?.components.get(type), type, policy.urlProperties),
+        );
+      }
+      const behavior = behaviorCache.get(cacheKey);
+      if (!behavior) return;
+      const isTemplateChild =
+        componentId !== undefined && templateChildren.get(surfaceId)?.has(componentId) === true;
+      const bindings: BoundUrl[] = [];
+      walkUrls(behavior, component, [], true, (value, context, path) => {
+        const found = {
+          surfaceId,
+          catalogId,
+          componentId,
+          componentType: type,
+          propertyName: propertyNameOf(path),
+        };
+        const bindingPath = bindingPathOf(value, atLeastV10);
+        if (bindingPath === undefined) {
+          check(value, context, {...found, messageIndex}, [...listPath, listIndex, ...path]);
+          return;
+        }
+        if (!bindingPath.startsWith('/') && isTemplateChild) return;
+        const dataPath = bindingPath.startsWith('/') ? bindingPath : `/${bindingPath}`;
+        const bound: BoundUrl = {segments: pathSegments(dataPath), dataPath, context, found};
+        bindings.push(bound);
+        checkBound(surface, bound);
+      });
+      if (componentId !== undefined && bindings.length > 0) {
+        surface.bindings.set(componentId, bindings);
       }
     });
-  }
+  };
+
+  messages.forEach((message, messageIndex) => {
+    if (!isJsonObject(message)) return;
+    const atLeastV10 = isV10OrLater(message['version']);
+
+    const create = message['createSurface'];
+    if (isJsonObject(create) && typeof create['surfaceId'] === 'string') {
+      const surfaceId = create['surfaceId'];
+      if (surfaces.has(surfaceId)) return; // The renderer rejects a second createSurface.
+      deleted.delete(surfaceId);
+      const surface: SurfaceState = {
+        catalogId: typeof create['catalogId'] === 'string' ? create['catalogId'] : undefined,
+        dataModel: new DataModel(),
+        writes: [],
+        bindings: new Map(),
+      };
+      surfaces.set(surfaceId, surface);
+      if (isJsonObject(create['dataModel'])) {
+        applyInitialData(surface, create['dataModel'], messageIndex);
+      }
+      const theme = create['theme'];
+      if (
+        isJsonObject(theme) &&
+        surface.catalogId !== undefined &&
+        isBasicCatalog(surface.catalogId)
+      ) {
+        check(
+          theme['iconUrl'],
+          'media',
+          {messageIndex, surfaceId, catalogId: surface.catalogId, propertyName: 'theme.iconUrl'},
+          ['createSurface', 'theme', 'iconUrl'],
+        );
+      }
+      checkComponents(create['components'], surfaceId, surface, messageIndex, atLeastV10, [
+        'createSurface',
+        'components',
+      ]);
+      return;
+    }
+
+    const update = message['updateComponents'];
+    if (isJsonObject(update) && typeof update['surfaceId'] === 'string') {
+      const surface = liveSurface(update['surfaceId']);
+      if (surface === undefined) return;
+      checkComponents(
+        update['components'],
+        update['surfaceId'],
+        surface,
+        messageIndex,
+        atLeastV10,
+        ['updateComponents', 'components'],
+      );
+      return;
+    }
+
+    const data = message['updateDataModel'];
+    if (isJsonObject(data) && typeof data['surfaceId'] === 'string') {
+      const surface = liveSurface(data['surfaceId']);
+      if (surface === undefined) return;
+      const write = applyDataUpdate(surface, data['path'], data['value'], messageIndex);
+      if (write === undefined) return;
+      for (const bindings of surface.bindings.values()) {
+        for (const bound of bindings) {
+          if (isPrefix(write.segments, bound.segments)) checkBound(surface, bound);
+        }
+      }
+      return;
+    }
+
+    const remove = message['deleteSurface'];
+    if (isJsonObject(remove) && typeof remove['surfaceId'] === 'string') {
+      surfaces.delete(remove['surfaceId']);
+      deleted.add(remove['surfaceId']);
+    }
+  });
 
   if (options.onBlocked !== 'strip' || strip.length === 0) {
     return {messages: messages as AgentToRendererMessage[], blocked};
@@ -343,20 +422,43 @@ function toMessageList(payload: unknown): unknown[] {
   return [payload];
 }
 
-function collectComponents(
-  list: unknown,
-  messageIndex: number,
-  surfaceId: string,
-  inCreateSurface: boolean,
-  atLeastV10: boolean,
-  into: PayloadComponent[],
-): void {
-  if (!Array.isArray(list)) return;
-  list.forEach((component, listIndex) => {
-    if (isJsonObject(component)) {
-      into.push({messageIndex, surfaceId, component, listIndex, inCreateSurface, atLeastV10});
+/**
+ * Returns, for each surface, the IDs of the components that a list template in the payload
+ * uses: the `componentId` of any object inside a component.
+ */
+function collectTemplateChildren(messages: readonly unknown[]): Map<string, Set<string>> {
+  const result = new Map<string, Set<string>>();
+  const scan = (value: unknown, into: Set<string>, depth: number) => {
+    if (depth > 64) return;
+    if (Array.isArray(value)) {
+      for (const item of value) scan(item, into, depth + 1);
+    } else if (isJsonObject(value)) {
+      if (typeof value['componentId'] === 'string') into.add(value['componentId']);
+      for (const child of Object.values(value)) scan(child, into, depth + 1);
     }
-  });
+  };
+  for (const message of messages) {
+    if (!isJsonObject(message)) continue;
+    for (const key of ['createSurface', 'updateComponents']) {
+      const body = message[key];
+      if (!isJsonObject(body) || typeof body['surfaceId'] !== 'string') continue;
+      let ids = result.get(body['surfaceId']);
+      if (ids === undefined) {
+        ids = new Set();
+        result.set(body['surfaceId'], ids);
+      }
+      if (Array.isArray(body['components'])) {
+        for (const component of body['components']) {
+          if (isJsonObject(component)) {
+            for (const [prop, value] of Object.entries(component)) {
+              if (prop !== 'id') scan(value, ids, 0);
+            }
+          }
+        }
+      }
+    }
+  }
+  return result;
 }
 
 function isV10OrLater(version: unknown): boolean {
@@ -435,9 +537,10 @@ function urlBehaviorOf(
   api: ComponentApi | undefined,
   componentType: string,
   urlProperties: UrlPropertyMap | undefined,
-): Extract<BehaviorNode, {type: 'OBJECT'}> | null {
+): ObjectBehavior | null {
   const tree: BehaviorNode = api ? scrapeSchemaBehavior(api.schema) : {type: 'OBJECT', shape: {}};
   const shape: Record<string, BehaviorNode> = tree.type === 'OBJECT' ? {...tree.shape} : {};
+  const catchall = tree.type === 'OBJECT' ? tree.catchall : undefined;
   const apply = (property: string, urlContext: UrlContextAnnotation, overrideSchema: boolean) => {
     const node = shape[property] ?? {type: 'STATIC'};
     if (node.type !== 'DYNAMIC' && node.type !== 'STATIC') return;
@@ -452,7 +555,9 @@ function urlBehaviorOf(
   for (const [property, urlContext] of Object.entries(host ?? {})) {
     apply(property, urlContext, true);
   }
-  const result: Extract<BehaviorNode, {type: 'OBJECT'}> = {type: 'OBJECT', shape};
+  const result: ObjectBehavior = catchall
+    ? {type: 'OBJECT', shape, catchall}
+    : {type: 'OBJECT', shape};
   return hasUrlNode(result) ? result : null;
 }
 
@@ -464,7 +569,10 @@ function hasUrlNode(node: BehaviorNode, seen = new Set<BehaviorNode>()): boolean
     case 'STATIC':
       return node.urlContext !== undefined && node.urlContext !== 'none';
     case 'OBJECT':
-      return Object.values(node.shape).some(child => hasUrlNode(child, seen));
+      return (
+        Object.values(node.shape).some(child => hasUrlNode(child, seen)) ||
+        (node.catchall !== undefined && hasUrlNode(node.catchall, seen))
+      );
     case 'ARRAY':
       return hasUrlNode(node.element, seen);
     default:
@@ -472,11 +580,20 @@ function hasUrlNode(node: BehaviorNode, seen = new Set<BehaviorNode>()): boolean
   }
 }
 
-/** Calls `visit` with each value the behavior tree marks as a URL. */
+/** Whether a component key is part of the envelope rather than a property the binder resolves. */
+function isEnvelopeKey(key: string): boolean {
+  return key === 'id' || key === 'component' || key.startsWith('@');
+}
+
+/**
+ * Calls `visit` with each value the behavior tree marks as a URL. Keys an object's shape
+ * doesn't name are walked with its `catchall`, as the binder resolves them.
+ */
 function walkUrls(
   node: BehaviorNode,
   value: unknown,
   path: (string | number)[],
+  isComponent: boolean,
   visit: (value: unknown, context: UrlContext, path: (string | number)[]) => void,
 ): void {
   switch (node.type) {
@@ -488,13 +605,17 @@ function walkUrls(
       return;
     case 'OBJECT':
       if (!isJsonObject(value)) return;
-      for (const [key, child] of Object.entries(node.shape)) {
-        if (Object.hasOwn(value, key)) walkUrls(child, value[key], [...path, key], visit);
+      for (const [key, child] of Object.entries(value)) {
+        if (Object.hasOwn(node.shape, key)) {
+          walkUrls(node.shape[key], child, [...path, key], false, visit);
+        } else if (node.catchall !== undefined && !(isComponent && isEnvelopeKey(key))) {
+          walkUrls(node.catchall, child, [...path, key], false, visit);
+        }
       }
       return;
     case 'ARRAY':
       if (!Array.isArray(value)) return;
-      value.forEach((item, i) => walkUrls(node.element, item, [...path, i], visit));
+      value.forEach((item, i) => walkUrls(node.element, item, [...path, i], false, visit));
       return;
     default:
       return;
@@ -512,22 +633,45 @@ function propertyNameOf(path: readonly (string | number)[]): string {
 }
 
 /**
- * The absolute data model path of a data binding (`{"@path": ...}` in v1.0, `{"path": ...}`
- * in v0.9), or `undefined` for anything else, including a relative binding.
+ * The path of a data binding as the renderer recognizes one: an object with a string `@path`
+ * in v1.0, or `path` before v1.0, and no `componentId` (which makes it a list template).
+ * Other keys are ignored. Returns `undefined` for anything else.
  */
-function absoluteBindingPath(value: unknown): string | undefined {
-  if (!isJsonObject(value)) return undefined;
-  const keys = Object.keys(value);
-  if (keys.length !== 1) return undefined;
-  const path = value['@path'] ?? value['path'];
-  return typeof path === 'string' && path.startsWith('/') ? path : undefined;
+function bindingPathOf(value: unknown, atLeastV10: boolean): string | undefined {
+  if (!isJsonObject(value) || Object.hasOwn(value, 'componentId')) return undefined;
+  const path = atLeastV10 ? value['@path'] : value['path'];
+  return typeof path === 'string' ? path : undefined;
+}
+
+/** Splits a data model path into segments the way `DataModel` does. */
+function pathSegments(path: string): string[] {
+  return path
+    .split('/')
+    .filter(segment => segment.length > 0)
+    .map(segment => segment.replace(/~([01])/g, (_, g) => (g === '1' ? '/' : '~')));
+}
+
+function isPrefix(prefix: readonly string[], segments: readonly string[]): boolean {
+  return prefix.length <= segments.length && prefix.every((s, i) => s === segments[i]);
+}
+
+/** The latest accepted write that set the value at a path, if the payload set it. */
+function lastWriteTo(
+  writes: readonly DataWrite[],
+  segments: readonly string[],
+): DataWrite | undefined {
+  for (let i = writes.length - 1; i >= 0; i--) {
+    if (isPrefix(writes[i].segments, segments)) return writes[i];
+  }
+  return undefined;
 }
 
 /**
  * Sets a `createSurface.dataModel` key by key, as the renderer does, stopping at the first key
  * the renderer would reject.
  */
-function applyInitialData(model: DataModel, initial: JsonObject): void {
+function applyInitialData(surface: SurfaceState, initial: JsonObject, messageIndex: number): void {
+  const model = surface.dataModel;
   for (const [key, value] of Object.entries(initial)) {
     try {
       if (key === '') {
@@ -541,22 +685,42 @@ function applyInitialData(model: DataModel, initial: JsonObject): void {
     } catch {
       return;
     }
+    // A binding can't name the empty key, so its write never matches one.
+    surface.writes.push({
+      messageIndex,
+      segments: key === '' ? [''] : [key],
+      source: ['createSurface', 'dataModel', key],
+    });
   }
 }
 
 /**
  * Applies an `updateDataModel` the way the renderer does: through its `DataModel`, which ignores
  * an update the renderer rejects, such as a path through `__proto__` or a primitive, a
- * non-numeric segment on a list, or a list index above `MAX_ARRAY_INDEX`.
+ * non-numeric segment on a list, or a list index above `MAX_ARRAY_INDEX`. Returns the write, or
+ * `undefined` when the renderer would reject it.
  */
-function applyDataUpdate(model: DataModel, path: unknown, value: unknown): void {
-  if (path !== undefined && typeof path !== 'string') return;
-  if (path && (!path.startsWith('/') || !RELAXED_PATH_PATTERN.test(path))) return;
+function applyDataUpdate(
+  surface: SurfaceState,
+  path: unknown,
+  value: unknown,
+  messageIndex: number,
+): DataWrite | undefined {
+  if (path !== undefined && typeof path !== 'string') return undefined;
+  if (path && (!path.startsWith('/') || !RELAXED_PATH_PATTERN.test(path))) return undefined;
   try {
-    model.set(path || '/', value);
+    surface.dataModel.set(path || '/', value);
   } catch {
     // The renderer rejects the update and leaves its data model as it was.
+    return undefined;
   }
+  const write: DataWrite = {
+    messageIndex,
+    segments: pathSegments(path || '/'),
+    source: ['updateDataModel', 'value'],
+  };
+  surface.writes.push(write);
+  return write;
 }
 
 /** Reads a bound value as the renderer would, or `undefined` for a path it rejects. */
