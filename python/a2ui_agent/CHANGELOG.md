@@ -71,6 +71,21 @@
   `{componentId, path}` list template
   ([#4357](https://github.com/a2ui-project/a2ui/issues/4357),
   [#4358](https://github.com/a2ui-project/a2ui/pull/4358)).
+- Add stateless async-first `TransformerPipeline`, `TransformerStage`,
+  `MessageTransformer`, `CatalogMessageTransformer`, `AsyncResponseStream`, and
+  optional `catalog_id` scoping on `ComponentPruningTransformer` /
+  `FunctionPruningTransformer`. Integrate `transformers` / `transformer_factory`
+  (`TransformerFactory`) into `A2uiGenerator` and `A2uiRequestProcessor`
+  (`inference_catalogs`, `pipeline`, two-stage `aparse_response` and
+  `aopen_stream`, `assume_unknown_surfaces` for stateless updates, plus
+  synchronous `parse_response` / `open_stream` for catalog-only pruning
+  pipelines), making `MacroExpander` plug cleanly into multi-catalog agents
+  with stateless sharing, transactional multi-turn state, and macro-safe
+  Express/Direct JSON streaming. `CatalogConfig` now raises `TypeError` for
+  message transformers such as `MacroExpander` and for objects that are not a
+  `CatalogTransformer`
+  ([#2865](https://github.com/a2ui-project/a2ui/issues/2865),
+  [#4533](https://github.com/a2ui-project/a2ui/pull/4533)).
 - Fix `checks` and `accessibility` macro parameters across `ExpressFormat`,
   `DirectJsonFormat`, and `MacroExpander` so declared `accessibility` and
   required or optional `checks: Sequence[CheckRule]` parameters (including

@@ -1039,6 +1039,13 @@ class _PayloadState(RendererState):
         self._surface_catalog_ids: dict[str, str | None] = dict(
             surface_catalog_ids or {}
         )
+        self._checks_topology = True
+
+    def check_topology(self, surface_ids: Iterable[str]) -> None:
+        if self._checks_topology:
+            super().check_topology(surface_ids)
+        else:
+            self.mark_checked(surface_ids)
 
     def _placeholder_catalogs(
         self, surface_id: str, updates: list[dict[str, Any]]
@@ -1075,6 +1082,29 @@ class _PayloadState(RendererState):
             f"Surface '{surface_id}' uses catalog '{catalog_id}', which"
             " isn't one of the active catalogs."
         )
+
+
+def _create_stateless_state(
+    catalogs: Sequence[CatalogApi],
+    *,
+    surface_catalog_ids: Mapping[str, str | None] | None = None,
+    checks_topology: bool = True,
+) -> RendererState:
+    """Creates a state that, like `validate_payload`, assumes unknown surfaces exist.
+
+    Internal to the agent SDK (used by `A2uiRequestProcessor`).
+
+    Args:
+        catalogs: The catalogs the state holds.
+        surface_catalog_ids: The default catalog of each surface the caller
+            knows exists (`None` for a v1.0 surface with no default catalog).
+        checks_topology: Whether `check_topology` checks trees. An inference
+            state sets False, since a transformer may still reshape the tree;
+            the transport state checks it after lowering.
+    """
+    state = _PayloadState(catalogs, surface_catalog_ids=surface_catalog_ids)
+    state._checks_topology = checks_topology
+    return state
 
 
 def validate_payload(

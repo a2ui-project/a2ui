@@ -102,3 +102,29 @@ class ResponseStream(ABC, Generic[PartT]):
           A2uiValidationError: If the messages the response left behind are
             rejected and the stream ends at a rejected block.
         """
+
+
+class AsyncResponseStream(ABC, Generic[PartT]):
+    """Asynchronously reads one streamed model response, chunk by chunk.
+
+    Mirrors ``ResponseStream`` for pipelines containing ``async def`` message
+    transformers (such as async ``@macro`` functions).
+    """
+
+    @property
+    @abstractmethod
+    def state(self) -> RendererState:
+        """The transport state the stream's lowered messages are applied to."""
+
+    @property
+    @abstractmethod
+    def is_in_block(self) -> bool:
+        """Whether the response read so far ends inside an open A2UI block."""
+
+    @abstractmethod
+    async def afeed(self, chunk: str) -> list[PartT]:
+        """Asynchronously reads the next chunk and returns ready parts."""
+
+    @abstractmethod
+    async def aclose(self) -> list[PartT]:
+        """Asynchronously ends the response and returns any buffered parts."""

@@ -22,7 +22,7 @@ from .catalog_providers import (
     FileSystemCatalogProvider,
     InMemoryCatalogProvider,
 )
-from .generator import A2uiGenerator
+from .generator import A2uiGenerator, TransformerFactory
 from .processor import A2uiRequestProcessor
 
 __all__ = [
@@ -32,4 +32,5 @@ __all__ = [
     "CatalogProvider",
     "FileSystemCatalogProvider",
     "InMemoryCatalogProvider",
+    "TransformerFactory",
 ]
