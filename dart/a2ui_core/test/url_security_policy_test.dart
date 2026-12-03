@@ -408,6 +408,134 @@ void main() {
       );
       expect(_props(surface, 'card')['imageUrl'], isNull);
     });
+
+    group('marks in nested and union schemas', () {
+      const bad = 'https://evil.example/a.png?d=secret';
+      const good = 'https://cdn.example.com/a.png';
+      final Map<String, Object?> url = {
+        r'$ref': 'common_types.json#/\$defs/DynamicString',
+        urlContextKeyword: 'media',
+      };
+      final Map<String, Object?> staticUrl = {
+        'type': 'string',
+        urlContextKeyword: 'media',
+      };
+
+      Object? unwrap(Object? value) => switch (value) {
+        ResolvedBinding(:final Object? value) => unwrap(value),
+        Map() => {
+          for (final MapEntry<Object?, Object?> e in value.entries)
+            e.key: unwrap(e.value),
+        },
+        List() => value.map(unwrap).toList(),
+        _ => value,
+      };
+
+      Object? resolve(Map<String, Object?> schema, Object? value) {
+        final catalog = Catalog<ComponentApi, FunctionImplementation>(
+          id: _productCatalogId,
+          protocolVersion: A2uiProtocolVersion.v1_0,
+          components: [
+            ComponentApi(
+              name: 'Gallery',
+              schema: Schema.fromMap({
+                'type': 'object',
+                'properties': {
+                  'component': {'const': 'Gallery'},
+                  'p': schema,
+                },
+              }),
+            ),
+          ],
+        );
+        final surface = SurfaceModel<ComponentApi>(
+          's',
+          defaultCatalog: catalog,
+          protocolVersion: '1.0',
+          urlSecurityPolicy: AllowlistUrlSecurityPolicy(
+            media: ['cdn.example.com'],
+          ),
+        );
+        addTearDown(surface.dispose);
+        surface.dataModel.set('/good', good);
+        surface.componentsModel.addComponent(
+          ComponentModel('g', 'Gallery', {'p': value}),
+        );
+        return unwrap(_props(surface, 'g')['p']);
+      }
+
+      test('checks additionalProperties and patternProperties values', () {
+        final Map<String, Object?> additional = {
+          'type': 'object',
+          'additionalProperties': url,
+        };
+        expect(resolve(additional, {'a': bad}), {'a': null});
+        expect(
+          resolve(additional, {
+            'a': {'@path': '/good'},
+          }),
+          {'a': good},
+        );
+        expect(
+          resolve(
+            {
+              'type': 'object',
+              'patternProperties': {'^img': staticUrl},
+            },
+            {'img1': bad, 'other': bad},
+          ),
+          {'img1': null, 'other': bad},
+        );
+      });
+
+      test('checks every value of a union with a URL branch', () {
+        final Map<String, Object?> union = {
+          'oneOf': [
+            staticUrl,
+            {'type': 'array', 'items': staticUrl},
+          ],
+        };
+        expect(resolve(union, bad), isNull);
+        expect(resolve(union, [bad, good]), [null, good]);
+        expect(
+          resolve({
+            'anyOf': [
+              staticUrl,
+              {'type': 'null'},
+            ],
+          }, bad),
+          isNull,
+        );
+      });
+
+      test('a mark on a list or object applies to the values inside', () {
+        expect(
+          resolve(
+            {
+              'type': 'array',
+              'items': {'type': 'string'},
+              urlContextKeyword: 'media',
+            },
+            [bad, good],
+          ),
+          [null, good],
+        );
+        expect(
+          resolve(
+            {
+              'type': 'object',
+              'properties': {
+                'src': {'type': 'string'},
+                'label': {'type': 'string', urlContextKeyword: 'none'},
+              },
+              urlContextKeyword: 'media',
+            },
+            {'src': bad, 'label': bad, 'extra': bad},
+          ),
+          {'src': null, 'label': bad, 'extra': null},
+        );
+      });
+    });
   });
 
   group('MessageProcessor', () {
