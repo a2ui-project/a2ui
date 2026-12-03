@@ -1,6 +1,8 @@
 ## Unreleased
 
 - **BREAKING CHANGE**: Extract the double-iframe sandbox proxy and host helpers into the standalone `@a2ui/sandbox` package and depend on it instead of bundling a copy in `@a2ui/catalog-mcp/sandbox/`; remove the `SandboxConfig` type re-export from `@a2ui/catalog-mcp`. Recommended migration: import `SandboxConfig` from `@a2ui/sandbox` if referenced directly, and update static-asset copy paths from `node_modules/@a2ui/catalog-mcp/sandbox` to `node_modules/@a2ui/sandbox/sandbox` (under strict `node_modules` layouts such as pnpm or Yarn PnP, resolve `@a2ui/sandbox/sandbox/sandbox.html` from `@a2ui/catalog-mcp`'s module context or add `@a2ui/sandbox` at a matching version). [#4503](https://github.com/a2ui-project/a2ui/pull/4503)
+- `McpApp` caps the `_meta.ui.csp` lists by the surface's URL security policy: each source is checked through the component's `sanitizeUrl` (`connectDomains` and `resourceDomains` as `media`, `frameDomains` as `iframe`, `baseUriDomains` as `navigation`), and sources the policy doesn't allow are removed before the CSP is built. Sources with a scheme other than `http(s)`, `ws(s)`, `data` or `blob` are removed. [#4117](https://github.com/a2ui-project/a2ui/pull/4117)
+- `ui/open-link` URLs are checked as `navigation` against the surface's URL security policy; a blocked URL fails the request and a rewritten one is opened instead. [#4117](https://github.com/a2ui-project/a2ui/pull/4117)
 
 ## 0.2.0
 
