@@ -31,6 +31,13 @@ enum IPAddressHost {
   static func hasAllowedNumericForm(_ host: ArraySlice<UInt8>) -> Bool {
     let labels = host.split(separator: UInt8(ascii: "."), omittingEmptySubsequences: false)
     guard let last = labels.last, isNumber(last) else { return true }
+    return isDottedDecimalIPv4(host)
+  }
+
+  /// Whether a host is a dotted-decimal IPv4 address: four parts from 0 to 255 without leading
+  /// zeros.
+  static func isDottedDecimalIPv4(_ host: ArraySlice<UInt8>) -> Bool {
+    let labels = host.split(separator: UInt8(ascii: "."), omittingEmptySubsequences: false)
     return labels.count == 4 && labels.allSatisfy(isIPv4Octet)
   }
 

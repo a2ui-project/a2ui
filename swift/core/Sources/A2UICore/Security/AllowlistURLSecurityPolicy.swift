@@ -116,6 +116,10 @@ public struct AllowlistURLSecurityPolicy: URLSecurityPolicy {
       }
     }
     guard let hook = rewrite[context] else { return url }
-    return hook(url, context, info)
+    guard let rewritten = hook(url, context, info) else { return nil }
+    // The baseline checks the rewritten URL here too, for hosts that call the policy directly
+    // instead of through a surface.
+    return rewritten == url
+      ? url : URLBaseline.check(rewritten, context: context, allowSVGDataURLs: allowSVGDataURLs)
   }
 }
