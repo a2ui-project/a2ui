@@ -16,6 +16,7 @@ import A2UICore
 import BasicCatalog
 import Combine
 import Foundation
+import JSONSchema
 import OrderedJSON
 import Testing
 
