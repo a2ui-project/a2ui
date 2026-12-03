@@ -194,7 +194,7 @@ def is_url_context_annotation(value: object) -> bool:
     return isinstance(value, str) and value in _URL_CONTEXT_ANNOTATIONS
 
 
-def normalize_hostname(hostname: str) -> str | None:
+def normalize_hostname(hostname: str, *, bracketed: bool = False) -> str | None:
     """Normalizes a hostname for comparison and logging.
 
     Percent-decodes it, lowercases it, and drops a trailing dot. An IPv6
@@ -208,6 +208,11 @@ def normalize_hostname(hostname: str) -> str | None:
 
     Package-internal.
 
+    Args:
+        hostname: The hostname, without the brackets of an IP literal.
+        bracketed: Whether the URL wrote the host in brackets, which only an
+            IPv6 address may use (`[v1.x]` is not a valid host).
+
     Returns:
         The normalized hostname, or None if it is not a valid host.
     """
@@ -218,7 +223,9 @@ def normalize_hostname(hostname: str) -> str | None:
         return None
     if not host or not host.isascii() or _FORBIDDEN_HOST_CHARACTERS.search(host):
         return None
-    if ":" in host:
+    if bracketed != (":" in host):
+        return None
+    if bracketed:
         try:
             address = ipaddress.IPv6Address(host)
         except ValueError:
@@ -242,6 +249,11 @@ def normalize_hostname(hostname: str) -> str | None:
     return host
 
 
+def is_bracketed_host(netloc: str) -> bool:
+    """Whether an authority writes its host in brackets. Package-internal."""
+    return netloc.rpartition("@")[2].startswith("[")
+
+
 def parse_http_authority(url: str) -> tuple[str, int] | None:
     """Returns the normalized hostname and effective port of an http(s) URL.
 
@@ -259,7 +271,7 @@ def parse_http_authority(url: str) -> tuple[str, int] | None:
         return None
     if not hostname:
         return None
-    host = normalize_hostname(hostname)
+    host = normalize_hostname(hostname, bracketed=is_bracketed_host(parts.netloc))
     if host is None:
         return None
     return host, port if port is not None else _DEFAULT_PORTS[parts.scheme.lower()]

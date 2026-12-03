@@ -401,8 +401,10 @@ def test_non_ascii_hosts_are_blocked(url: str) -> None:
         "127.1",
         ".example.com",
         "%2a.example.com",
+        "ex%61mple.com",
         "*.127.0.0.1",
         "*.[::1]",
+        "[v1.x]",
     ],
 )
 def test_allowlist_rejects_entries_that_could_never_match(entry: str) -> None:
@@ -424,6 +426,10 @@ def test_allowlist_rejects_entries_that_could_never_match(entry: str) -> None:
         ("https://127.0.0.1./a", True),
         ("https://1.2.3.4../a", True),
         ("https://a.1b/a", True),
+        # Only an IPv6 address may be written in brackets.
+        ("https://[v1.x]/a", False),
+        ("https://[cdn.example.com]/a", False),
+        ("https://[::1]/a", True),
         # Escapes that don't decode as UTF-8 make the host invalid.
         ("https://b%FCcher.example/a", False),
     ],
@@ -496,6 +502,35 @@ def test_v09_theme_icon_url_goes_through_the_policy(
     assert len(warnings) == warning_count
 
 
+def test_blocked_theme_icon_url_runs_the_policy_once() -> None:
+    calls: list[str] = []
+
+    class CountingPolicy:
+
+        def sanitize_url(self, url: str, context: Any, info: Any = None) -> None:
+            calls.append(url)
+            return None
+
+    warnings: list[dict[str, Any]] = []
+    processor = MessageProcessor(
+        [v0_9.BasicCatalog()],
+        options=MessageProcessorOptions(url_security_policy=CountingPolicy()),
+    )
+    processor.model.on_surface_created.subscribe(
+        lambda surface: surface.on_warning.subscribe(warnings.append)
+    )
+    processor.process_messages([{
+        "version": "v0.9",
+        "createSurface": {
+            "surfaceId": "main",
+            "catalogId": V09_BASIC_ID,
+            "theme": {"iconUrl": "https://evil.example/i.png"},
+        },
+    }])
+    assert calls == ["https://evil.example/i.png"]
+    assert [w["code"] for w in warnings] == ["URL_BLOCKED"]
+
+
 def _open_url_surface(handler: Any) -> SurfaceModel:
     processor = _processor(
         [v1_0.BasicCatalog()],
@@ -549,3 +584,127 @@ def test_allowlist_checks_rewritten_urls_when_called_directly() -> None:
         rewrite={"media": lambda url, context, info: "javascript:alert(1)"},
     )
     assert policy.sanitize_url("https://cdn.example.com/a.png", "media") is None
+
+
+_MARKED = {
+    "$ref": "common_types.json#/$defs/DynamicString",
+    "x-a2ui-url-context": "media",
+}
+_MARKED_STATIC = {"type": "string", "x-a2ui-url-context": "media"}
+
+
+def _replace_evil(value: Any, evil: str) -> Any:
+    if value == "EVIL":
+        return evil
+    if isinstance(value, dict):
+        return {k: _replace_evil(v, evil) for k, v in value.items()}
+    return value
+
+
+@pytest.mark.parametrize(
+    ("schema", "value", "read"),
+    [
+        # A mark on a union branch next to `null`.
+        ({"anyOf": [_MARKED_STATIC, {"type": "null"}]}, "EVIL", lambda p: p),
+        # A mark on one `allOf` branch, another only adding a description.
+        (
+            {"allOf": [_MARKED, {"description": "Hero image"}]},
+            {"@path": "/evil"},
+            lambda p: p,
+        ),
+        # Object variants, each with a marked property.
+        (
+            {
+                "oneOf": [
+                    {
+                        "type": "object",
+                        "properties": {"kind": {"const": "a"}, "url": _MARKED},
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "kind": {"const": "b"},
+                            "url": _MARKED,
+                            "alt": {"type": "string"},
+                        },
+                    },
+                ]
+            },
+            {"kind": "b", "url": "EVIL", "alt": "x"},
+            lambda p: p["url"],
+        ),
+        # A map whose values are marked.
+        (
+            {"type": "object", "additionalProperties": _MARKED},
+            {"a": "EVIL", "b": {"@path": "/evil"}},
+            lambda p: p["a"] or p["b"],
+        ),
+        # Keys matching a marked pattern.
+        (
+            {"type": "object", "patternProperties": {"^img": _MARKED_STATIC}},
+            {"img1": "EVIL"},
+            lambda p: p["img1"],
+        ),
+    ],
+)
+def test_url_marks_survive_unions_intersections_and_maps(
+    schema: dict[str, Any], value: Any, read: Any
+) -> None:
+    catalog = Catalog.from_json({
+        "catalogId": "https://example.com/shapes.json",
+        "protocolVersion": "1.0",
+        "components": {
+            "Shape": {
+                "type": "object",
+                "properties": {"component": {"const": "Shape"}, "src": schema},
+                "required": ["component"],
+            }
+        },
+    })
+    evil = "https://evil.example/x.png?d=secret"
+    raw = _replace_evil(value, evil)
+    processor = _processor(
+        [catalog],
+        AllowlistUrlSecurityPolicy(media=["cdn.example.com"]),
+    )
+    surface = _create_surface(
+        processor,
+        catalog.catalog_id,
+        [{"id": "root", "component": "Shape", "src": raw}],
+        dataModel={"evil": evil},
+    )
+    assert read(_props(surface, "root")["src"]) is None
+
+
+def test_map_keys_outside_a_marked_pattern_are_not_filtered() -> None:
+    catalog = Catalog.from_json({
+        "catalogId": "https://example.com/shapes.json",
+        "protocolVersion": "1.0",
+        "components": {
+            "Shape": {
+                "type": "object",
+                "properties": {
+                    "component": {"const": "Shape"},
+                    "src": {
+                        "type": "object",
+                        "patternProperties": {"^img": _MARKED_STATIC},
+                        "additionalProperties": {"type": "string"},
+                    },
+                },
+                "required": ["component"],
+            }
+        },
+    })
+    processor = _processor(
+        [catalog], AllowlistUrlSecurityPolicy(media=["cdn.example.com"])
+    )
+    surface = _create_surface(
+        processor,
+        catalog.catalog_id,
+        [{
+            "id": "root",
+            "component": "Shape",
+            "src": {"img1": "https://evil.example/x.png", "label": "Hello"},
+        }],
+    )
+    assert _props(surface, "root")["src"] == {"img1": None, "label": "Hello"}
