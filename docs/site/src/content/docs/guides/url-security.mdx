@@ -146,7 +146,7 @@ When you write a standalone `catalog.json` (see [How to Define a Catalog](../def
 }
 ```
 
-The allowed values are `media`, `navigation`, `iframe`, and `none`. Use `none` on a property whose name looks like a URL but whose value isn't one, such as a `urlLabel` text, so tools that look for unmarked URL properties skip it.
+The allowed values are `media`, `navigation`, `iframe`, and `none`. Use `none` on a property whose name looks like a URL but whose value isn't one, such as a `urlLabel` text, so tools that look for unmarked URL properties skip it. Any other value, such as `"Media"`, makes loading the catalog fail, so a typo can't leave a property unchecked.
 
 The keyword belongs to the catalog, not to the messages an agent sends. Agents never send it, and their payloads don't change. JSON Schema validators ignore keywords that start with `x-`, so an SDK that doesn't support the policy still accepts the catalog; it just doesn't check that property.
 
@@ -224,7 +224,14 @@ Every policy runs a built-in baseline before the host's rules, and runs it again
 | `navigation` | `http(s)` URLs with a host; relative URLs; `mailto:`; `tel:`                                                                                    |
 | `iframe`     | `http(s)` URLs with a host                                                                                                                      |
 
-The baseline blocks everything else, including `javascript:`, `file:`, `blob:`, and `data:` URLs outside `media`. It also blocks URLs that hide their real target: any URL with a space, control character, or backslash anywhere in it, protocol-relative URLs (`//evil.example`), and `http(s)` URLs without `//` and a host (`https:evil.example`). An allowed URL is returned exactly as written, without trimming or normalization.
+The baseline blocks everything else, including `javascript:`, `file:`, `blob:`, and `data:` URLs outside `media`. It also blocks URLs that hide their real target:
+
+- Any URL with a space, control character, or backslash anywhere in it.
+- Protocol-relative URLs (`//evil.example`), and `http(s)` URLs without `//` and a host (`https:evil.example`).
+- `http(s)` URLs whose host ends in a number but isn't a dotted-decimal IPv4 address such as `127.0.0.1`. Browsers read `127.1`, `0x7f.0.0.1`, and `2130706433` as `127.0.0.1`, and SDK URL parsers disagree on these forms.
+- `http(s)` URLs whose host has a non-ASCII character, such as `faß.de` or `１２７.１`. Browsers convert these hosts with IDNA rules, and some of them turn into numeric addresses. Write the punycode form (`xn--fa-hia.de`) instead.
+
+The host checks run after percent-decoding the host, as browsers do, so `https://127%2E1/` is blocked too. An allowed URL is returned exactly as written, without trimming or normalization.
 
 SVG `data:` URLs are blocked by default because SVG can carry script and links. Set `allowSvgDataUrls: true` on either built-in policy to allow them as `media`.
 
@@ -233,10 +240,10 @@ SVG `data:` URLs are blocked by default because SVG can carry script and links. 
 `AllowlistUrlSecurityPolicy` applies these rules to each context:
 
 - A context you leave out keeps the baseline checks only. An empty list (`media: []`) blocks every `http(s)` URL in that context.
-- An entry is a host (`cdn.example.com`), a host with a port (`localhost:8080`), or a subdomain wildcard (`*.example.com`). Hosts compare without regard to case.
+- An entry is a host (`cdn.example.com`), a host with a port (`localhost:8080`), an IP address (`127.0.0.1`, `[::1]`), or a subdomain wildcard (`*.example.com`). Hosts compare without regard to case, after percent-decoding, and an IPv6 entry matches the same address in any valid form (`[0:0::1]`).
 - An entry without a port matches the host on any port. An entry with a port matches only that port.
 - `*.example.com` matches `a.example.com` and `a.b.example.com`, but not `example.com` itself. List both if you need both.
-- An entry that isn't a host or a `*.` wildcard (such as `https://cdn.example.com` or `cdn.example.com/images`) makes the constructor throw a `TypeError`.
+- An entry that could never match makes the constructor throw a `TypeError`: anything that isn't a host or a `*.` wildcard (such as `https://cdn.example.com` or `cdn.example.com/images`), a leading `.`, a `%`, an IP address after `*.`, a numeric host the baseline blocks (`127.1`), or a non-ASCII host. List an internationalized name in its punycode form.
 - Once a context has a list, relative URLs are blocked in it. List the context in `allowRelative` to keep allowing them, for example images served by your own app.
 - `data:`, `mailto:`, and `tel:` URLs have no host, so the lists don't apply to them. The baseline still limits them to their contexts.
 
@@ -299,6 +306,17 @@ new MessageProcessor([basicCatalog], onAction, {
 
 The handler receives only URLs the policy allowed, with relative URLs already resolved against the page location, so it isn't the place for security decisions. `openUrl` still requires a user action, whatever the policy allows. `confirmLeavingApp` stands for your app's own dialog.
 
+### Allow links and images in Markdown
+
+A `Text` component renders Markdown links as their text and images as their alt text by default. To render them, register a Markdown renderer that allows them. Every link is then checked as `navigation` and every image as `media` with the surface's policy, and a blocked one still renders as its text or alt text:
+
+```ts
+import {createMarkdownRenderer} from '@a2ui/markdown-it';
+import {setMarkdownRenderer} from '@a2ui/web_core';
+
+setMarkdownRenderer(createMarkdownRenderer({allowLinks: true, allowImages: true}));
+```
+
 ### Mark URL properties of catalogs you can't edit
 
 If you render a third-party catalog whose URL properties aren't marked, list them in the policy's `urlProperties` option instead, keyed by catalog ID, then component, then property. Both built-in policies accept it, and an entry wins over the catalog's own `x-a2ui-url-context`, so you can also use `none` to unmark a property:
@@ -328,7 +346,7 @@ for (const url of blocked) console.warn(`Blocked ${url.redactedUrl} in ${url.pro
 
 `catalogs` are the catalogs the agent uses, and `payload` is one message or a list of messages. Each entry in `blocked` names the message, surface, component, property (such as `items[].imageUrl` or `theme.iconUrl`), context, and redacted URL. With `onBlocked: 'strip'`, `messages` holds copies with each blocked value replaced by an empty string, which the renderer treats as unset. The default, `'report'`, returns the messages unchanged.
 
-The check covers literal values and data bindings to values the same payload sets. It can't resolve function calls such as `formatString`, relative bindings inside list templates, or values set by earlier payloads; the renderer still checks those.
+The check replays the messages in order, the way the renderer applies them, and reads each component with the catalog the renderer would use (in v1.0, the one a component names in `@catalogId`). It covers literal values and data bindings to values the same payload sets, including every value a bound path takes while its component exists. A blocked URL that comes from the data model is reported in the message that set it, and `'strip'` blanks it there, so no other component can read it either. The check can't resolve function calls such as `formatString`, bindings inside list templates, or values set by earlier payloads; the renderer still checks those.
 
 ### Find unmarked URL properties
 
