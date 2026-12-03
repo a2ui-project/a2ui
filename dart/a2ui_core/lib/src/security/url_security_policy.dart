@@ -211,10 +211,20 @@ const UrlSecurityPolicy defaultUrlSecurityPolicy =
 /// Package-internal.
 enum BaselineUrlKind { http, relative, data, mailto, tel }
 
-// Control characters, spaces, DEL, and backslashes. URL parsers strip or
-// ignore some of them and browsers treat backslashes as path separators,
-// either of which can hide a different host from a check.
-final RegExp _unsafeCharacters = RegExp(r'[\x00-\x20\x7f\\]');
+/// Whether [url] has a control character, space, DEL, or backslash. URL
+/// parsers strip or ignore some of them and browsers treat backslashes as
+/// path separators, either of which can hide a different host from a check.
+///
+/// A loop over the code units rather than a regular expression, which is
+/// several times slower on a `data:` URL megabytes long.
+bool _hasUnsafeCharacter(String url) {
+  for (var i = 0; i < url.length; i++) {
+    final int unit = url.codeUnitAt(i);
+    if (unit <= 0x20 || unit == 0x7f || unit == 0x5c) return true;
+  }
+  return false;
+}
+
 final RegExp _scheme = RegExp(r'^([a-zA-Z][a-zA-Z0-9+.-]*):');
 // `https://` followed by a host, not by another slash (which a WHATWG URL
 // parser would skip, turning `https:///evil.example` into a host).
@@ -261,7 +271,7 @@ BaselineUrlKind? classifyBaselineUrl(
   UrlContext context, {
   bool allowSvgDataUrls = false,
 }) {
-  if (url is! String || url.isEmpty || _unsafeCharacters.hasMatch(url)) {
+  if (url is! String || url.isEmpty || _hasUnsafeCharacter(url)) {
     return null;
   }
   final String? scheme = _scheme.firstMatch(url)?.group(1)?.toLowerCase();
@@ -385,6 +395,9 @@ String? applyUrlSecurityPolicy(
   if (checkUrlBaseline(url, context, allowSvgDataUrls: allowSvg) == null) {
     return null;
   }
+  // A permissive policy only repeats the baseline, which a long `data:` URL
+  // makes costly.
+  if (policy.runtimeType == PermissiveUrlSecurityPolicy) return url! as String;
   final String? result;
   try {
     result = policy.sanitizeUrl(url! as String, context, info: info);
@@ -415,7 +428,7 @@ String redactUrl(String url) {
   // having no host.
   if ((scheme == 'http' || scheme == 'https') &&
       _httpWithAuthority.hasMatch(url) &&
-      !_unsafeCharacters.hasMatch(url)) {
+      !_hasUnsafeCharacter(url)) {
     final Uri? parsed = parseUrlHost(url);
     if (parsed != null) {
       return parsed.hasPort
