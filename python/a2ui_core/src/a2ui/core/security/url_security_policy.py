@@ -216,6 +216,9 @@ def normalize_hostname(hostname: str, *, bracketed: bool = False) -> str | None:
     Returns:
         The normalized hostname, or None if it is not a valid host.
     """
+    if bracketed and "%" in hostname:
+        # Browsers forbid percent-encoding inside bracketed IPv6 hosts.
+        return None
     try:
         # Browsers reject a host whose escapes don't decode as UTF-8.
         host = unquote(hostname, errors="strict")

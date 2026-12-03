@@ -652,6 +652,8 @@ _MAP_VALUE_KEYWORDS: Final = frozenset({
     "patternProperties",
     "unevaluatedProperties",
 })
+# JSON Schema keywords that hold literal data, not subschemas.
+_DATA_SCHEMA_KEYWORDS: Final = frozenset({"const", "enum", "default", "examples"})
 
 
 def _check_url_context_marks(node: Any, path: str, in_map_value: bool = False) -> None:
@@ -665,16 +667,19 @@ def _check_url_context_marks(node: Any, path: str, in_map_value: bool = False) -
         A2uiCatalogError: Naming the keyword's location.
     """
     if isinstance(node, Mapping):
+        is_schema_map = not path.endswith(("/properties", "/patternProperties"))
         for key, value in node.items():
+            if is_schema_map and key in _DATA_SCHEMA_KEYWORDS:
+                continue
             child_path = f"{path}/{key}"
-            if key == URL_CONTEXT_KEYWORD and not path.endswith("/properties"):
+            if key == URL_CONTEXT_KEYWORD and is_schema_map:
                 if not is_url_context_annotation(value):
                     raise A2uiCatalogError(
                         f"Invalid {URL_CONTEXT_KEYWORD} value {value!r} at"
                         f" '{child_path}': use 'media', 'navigation', 'iframe',"
                         " or 'none'."
                     )
-                if in_map_value:
+                if in_map_value and value != "none":
                     raise A2uiCatalogError(
                         f"{URL_CONTEXT_KEYWORD} at '{child_path}' marks map"
                         " values, which can't be checked: declare each URL"
@@ -683,8 +688,7 @@ def _check_url_context_marks(node: Any, path: str, in_map_value: bool = False) -
             _check_url_context_marks(
                 value,
                 child_path,
-                in_map_value
-                or (key in _MAP_VALUE_KEYWORDS and not path.endswith("/properties")),
+                in_map_value or (is_schema_map and key in _MAP_VALUE_KEYWORDS),
             )
     elif isinstance(node, list):
         for index, item in enumerate(node):

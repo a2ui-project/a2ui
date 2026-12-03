@@ -220,7 +220,12 @@ def _merge_keeping_urls(old: BehaviorNode | None, new: BehaviorNode) -> Behavior
         shape = dict(old.shape or {})
         for key, child in (new.shape or {}).items():
             shape[key] = _merge_keeping_urls(shape.get(key), child)
-        return replace(new, shape=shape, catchall=new.catchall or old.catchall)
+        catchall = (
+            _merge_keeping_urls(old.catchall, new.catchall)
+            if new.catchall is not None and old.catchall is not None
+            else (new.catchall or old.catchall)
+        )
+        return replace(new, shape=shape, catchall=catchall)
     if new.type == BehaviorType.ARRAY and old.type == BehaviorType.ARRAY:
         element = (
             _merge_keeping_urls(old.element, new.element)
@@ -296,6 +301,7 @@ def _classify_all_of(
 ) -> BehaviorNode | None:
     """Classifies an allOf combiner into a merged OBJECT or special BehaviorNode."""
     merged_shape: dict[str, BehaviorNode] = {}
+    merged_catchall: BehaviorNode | None = None
     first_special: BehaviorNode | None = None
     found_object = False
     for branch in all_of:
@@ -306,6 +312,10 @@ def _classify_all_of(
                 for key, child in node.shape.items():
                     merged_shape[key] = _merge_keeping_urls(
                         merged_shape.get(key), child
+                    )
+                if node.catchall is not None:
+                    merged_catchall = _merge_keeping_urls(
+                        merged_catchall, node.catchall
                     )
             elif _extract_ref_name(branch.get("$ref")) == "Checkable":
                 merged_shape["checks"] = BehaviorNode(BehaviorType.CHECKABLE)
@@ -322,6 +332,10 @@ def _classify_all_of(
                 merged_shape[k] = _merge_keeping_urls(
                     merged_shape.get(k), classify_schema_behavior(v, defs)
                 )
+    own_catchall = _url_catchall(schema, defs)
+    if own_catchall is not None:
+        found_object = True
+        merged_catchall = _merge_keeping_urls(merged_catchall, own_catchall)
     if (
         "checks" in merged_shape
         and merged_shape["checks"].type == BehaviorType.CHECKABLE
@@ -330,7 +344,9 @@ def _classify_all_of(
     if first_special is not None and first_special.type != BehaviorType.CHECKABLE:
         return first_special
     if found_object or merged_shape:
-        return BehaviorNode(BehaviorType.OBJECT, shape=merged_shape)
+        return BehaviorNode(
+            BehaviorType.OBJECT, shape=merged_shape, catchall=merged_catchall
+        )
     return first_special
 
 
@@ -624,8 +640,8 @@ class GenericBinder:
         )
         if self.behavior_tree.type != BehaviorType.OBJECT:
             self.behavior_tree = BehaviorNode(BehaviorType.OBJECT, shape={})
-        self.behavior_tree = BehaviorNode(
-            BehaviorType.OBJECT,
+        self.behavior_tree = replace(
+            self.behavior_tree,
             shape=_with_envelope_mixin_behaviors(self.behavior_tree.shape or {}),
         )
         self.behavior_tree = _with_url_property_overrides(self.behavior_tree, context)
@@ -681,9 +697,15 @@ class GenericBinder:
             key=lambda kv: (0 if kv[0] in ("checks", "@checks") else 1),
         )
         for k, v in ordered_items:
+            catchall = (
+                catchall_of.catchall
+                if catchall_of is not None
+                and (path or (k not in ("id", "component") and not k.startswith("@")))
+                else None
+            )
             child_behavior = (
                 shape.get(k)
-                or (catchall_of.catchall if catchall_of is not None else None)
+                or catchall
                 or _classify_value_fallback(
                     k, v, at_least_v10=self.context.data_context.at_least_v10
                 )
@@ -1202,8 +1224,8 @@ def _with_url_property_overrides(
 
     First the built-in list for the basic catalogs, where the schema says
     nothing, then the host's `UrlSecurityPolicy.url_properties`, which wins
-    over the schema. Only top-level properties resolved as values (DYNAMIC or
-    STATIC) can be marked.
+    over the schema. Only top-level properties resolved as values (DYNAMIC,
+    STATIC, or ARRAY of those) can be marked.
 
     Returns:
         `tree` itself when nothing applies, or an updated copy.
@@ -1224,12 +1246,20 @@ def _with_url_property_overrides(
     shape = dict(tree.shape or {})
 
     def apply(prop: str, url_context: Any, override_schema: bool) -> None:
+        if not is_url_context_annotation(url_context):
+            return
         node = shape.get(prop) or tree.catchall or BehaviorNode(BehaviorType.STATIC)
+        if node.type == BehaviorType.ARRAY:
+            elem = node.element or BehaviorNode(BehaviorType.STATIC)
+            if elem.type not in _URL_BEHAVIORS:
+                return
+            if not override_schema and elem.url_context is not None:
+                return
+            shape[prop] = replace(node, element=replace(elem, url_context=url_context))
+            return
         if node.type not in _URL_BEHAVIORS:
             return
         if not override_schema and node.url_context is not None:
-            return
-        if not is_url_context_annotation(url_context):
             return
         shape[prop] = replace(node, url_context=url_context)
 
