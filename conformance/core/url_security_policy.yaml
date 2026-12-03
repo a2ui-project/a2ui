@@ -148,6 +148,9 @@
   action: url_policy_check
   policy: {type: permissive}
   steps:
+    - url: "https://example.com:8080\u00a0/a.png"
+      context: media
+      expect: null
     - url: " javascript:alert(1)"
       context: navigation
       expect: null
@@ -1034,3 +1037,93 @@
       expect:
         openedUrls: []
         errors: [{code: URL_BLOCKED, surfaceId: main}]
+
+# ==============================================================================
+# url_policy_entries: which allowlist host entries an SDK accepts
+# ==============================================================================
+
+- name: allowlist_entries_accept_hosts_and_reject_entries_that_cannot_match
+  features: [F-CORE-46]
+  description: >-
+    An allowlist accepts hostnames, host:port pairs, *. wildcards, dotted-decimal
+    IPv4 addresses and bracketed IPv6 addresses. It rejects, when it is created,
+    an entry that is a URL, has a path, userinfo, a percent-escape, non-ASCII
+    characters, a leading dot, a numeric host the baseline blocks, a wildcard over
+    an IP address, or a port that isn't a number from 0 to 65535 in ASCII digits.
+  action: url_policy_entries
+  steps:
+    - {entry: cdn.example.com, valid: true}
+    - {entry: CDN.Example.com, valid: true}
+    - {entry: "*.example.com", valid: true}
+    - {entry: "localhost:8080", valid: true}
+    - {entry: "example.com:443", valid: true}
+    - {entry: 127.0.0.1, valid: true}
+    - {entry: "[::1]", valid: true}
+    - {entry: "[::1]:8443", valid: true}
+    - {entry: "", valid: false}
+    - {entry: "https://cdn.example.com", valid: false}
+    - {entry: a/b, valid: false}
+    - {entry: "*", valid: false}
+    - {entry: a@b, valid: false}
+    - {entry: .example.com, valid: false}
+    - {entry: "*.[::1]", valid: false}
+    - {entry: "*.10.0.0.1", valid: false}
+    - {entry: "127.1", valid: false}
+    - {entry: "*.0x10", valid: false}
+    - {entry: "fa\u00df.de", valid: false}
+    - {entry: "fa%C3%9F.de", valid: false}
+    - {entry: "ex%61mple.com", valid: false}
+    - {entry: "example.com:65536", valid: false}
+    - {entry: "example.com:+80", valid: false}
+    - {entry: "example.com:-1", valid: false}
+    - {entry: "[v1.x]", valid: false}
+    - {entry: "[::%31]", valid: false}
+
+# ==============================================================================
+# url_redact: the redacted form URL_BLOCKED warnings carry
+# ==============================================================================
+
+- name: redaction_keeps_only_the_scheme_and_a_normalized_host
+  features: [F-CORE-46]
+  description: >-
+    An http(s) URL redacts to scheme://host[:port] when it has no unsafe
+    characters and its host passes the baseline host checks; the host is written
+    as the allowlist compares it (percent-decoded, lowercase, one trailing dot
+    dropped, IPv6 in compressed form) and a default port is left out. Any other
+    http(s) URL redacts to its scheme alone. data: URLs keep their media type,
+    other schemes keep only the scheme, and relative URLs redact to "relative".
+    Userinfo, path, query, fragment and data payloads never appear.
+  action: url_redact
+  steps:
+    - url: "https://cdn.example.com/a.png?token=SECRET#frag"
+      expect: "https://cdn.example.com"
+    - url: "https://user:SECRET@cdn.example.com:8443/x"
+      expect: "https://cdn.example.com:8443"
+    - url: "https://cdn.example.com:443/x"
+      expect: "https://cdn.example.com"
+    - url: "https://CDN.Example.COM/x"
+      expect: "https://cdn.example.com"
+    - url: "https://example.com./x"
+      expect: "https://example.com"
+    - url: "https://fass%2Ede/x"
+      expect: "https://fass.de"
+    - url: "http://[0:0::1]:8080/x"
+      expect: "http://[::1]:8080"
+    - url: "http://127.1/x"
+      expect: "http:"
+    - url: "https://fa\u00df.de/x"
+      expect: "https:"
+    - url: "https://exa\tmple.com/x"
+      expect: "https:"
+    - url: "https:evil.example/SECRET"
+      expect: "https:"
+    - url: "data:image/png;base64,SECRET"
+      expect: "data:image/png"
+    - url: "data:,SECRET"
+      expect: "data:"
+    - url: "javascript:alert('SECRET')"
+      expect: "javascript:"
+    - url: "mailto:SECRET@example.com"
+      expect: "mailto:"
+    - url: "/path?x=SECRET"
+      expect: "relative"
