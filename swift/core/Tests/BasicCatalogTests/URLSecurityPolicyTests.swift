@@ -281,6 +281,82 @@ struct URLSecurityPolicyTests {
     #expect(images["ok"] as? String == "https://cdn.example.com/i.png")
   }
 
+  @Test func basicMediaMarksFollowComponentsIntoDerivedCatalogs() throws {
+    let derived = try BasicCatalog.makeCatalog(version: .v10).derive(
+      id: "https://example.com/catalogs/chat.json",
+      components: ["Column", "Image", "Video"]
+    )
+    let processor = MessageProcessor(
+      catalogs: [derived],
+      urlSecurityPolicy: try AllowlistURLSecurityPolicy(media: ["cdn.example.com"])
+    )
+    try processor.processMessages(
+      try messages(
+        """
+        [{"version": "1.0", "createSurface": {"surfaceId": "main",
+          "catalogId": "https://example.com/catalogs/chat.json", "components": [
+            {"id": "root", "component": "Column", "children": ["image", "video"]},
+            {"id": "image", "component": "Image", "url": "https://evil.example/a.png"},
+            {"id": "video", "component": "Video", "url": "https://cdn.example.com/v.mp4",
+             "posterUrl": "https://evil.example/p.png"}]}}]
+        """
+      )
+    )
+
+    let root = try #require(processor.surfaceGroupModel["main"]?.rootNode)
+    let children = root.children(for: "children")
+    let image = try #require(children.first { $0.id == "image" })
+    let video = try #require(children.first { $0.id == "video" })
+    #expect(image.string(for: "url") == nil)
+    #expect(video.string(for: "url") == "https://cdn.example.com/v.mp4")
+    #expect(video.string(for: "posterUrl") == nil)
+  }
+
+  @Test func conflictingAndUnknownMarksUseTheStricterContext() throws {
+    let frameSchema = """
+      {
+        "type": "object",
+        "properties": {
+          "component": {"const": "Frame"},
+          "src": {
+            "anyOf": [
+              {"type": "string", "x-a2ui-url-context": "media"},
+              {"type": "string", "x-a2ui-url-context": "iframe"}
+            ]
+          },
+          "typo": {"type": "string", "x-a2ui-url-context": "Media"},
+          "label": {"anyOf": [{"type": "string", "x-a2ui-url-context": "none"}]}
+        }
+      }
+      """
+    let catalog = Catalog(
+      id: "custom",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Frame", schema: try Schema(instance: frameSchema))]
+    )
+    let processor = MessageProcessor(
+      catalogs: [catalog],
+      urlSecurityPolicy: try AllowlistURLSecurityPolicy(
+        media: ["cdn.example.com"], iframe: ["embed.example.com"])
+    )
+    try processor.processMessages(
+      try messages(
+        """
+        [{"version": "1.0", "createSurface": {"surfaceId": "main", "catalogId": "custom",
+          "components": [{"id": "root", "component": "Frame",
+            "src": "https://cdn.example.com/a", "typo": "https://cdn.example.com/b",
+            "label": "https://cdn.example.com/c"}]}}]
+        """
+      )
+    )
+
+    // Both are checked as iframe URLs, which the media list doesn't cover.
+    let root = try #require(processor.surfaceGroupModel["main"]?.rootNode)
+    #expect(root.string(for: "src") == nil)
+    #expect(root.string(for: "typo") == nil)
+    #expect(root.string(for: "label") == "https://cdn.example.com/c")
+  }
+
   @Test func blockedThemeIconIsRemovedAndReported() throws {
     let processor = MessageProcessor(
       catalogs: [BasicCatalog.makeCatalog(version: .v09)],

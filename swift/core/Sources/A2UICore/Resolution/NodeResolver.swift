@@ -219,10 +219,16 @@ public final class NodeResolver: Sendable {
   private var reportedBlockedURLOrder: [BlockedURLKey] = []
   /// The most blocked URLs remembered as reported. Past it, the oldest is forgotten.
   private static let maxReportedBlockedURLs = 256
+  /// How many leading characters of a blocked URL its dedupe key keeps.
+  private static let maxBlockedURLKeyPrefix = 2048
 
   /// Identifies a blocked URL by where it appears, to report it once.
+  ///
+  /// It keeps the URL's length and only its first ``maxBlockedURLKeyPrefix`` characters, so
+  /// remembering large `data:` or query URLs doesn't hold their full text.
   private struct BlockedURLKey: Hashable {
-    let url: String
+    let urlPrefix: String
+    let urlLength: Int
     let context: URLContext
     let componentID: String?
     let propertyName: String?
@@ -3525,7 +3531,8 @@ extension NodeResolver {
   func reportBlockedURL(_ url: String, context: URLContext, info: URLCheckInfo) {
     guard !isDisposed else { return }
     let key = BlockedURLKey(
-      url: url,
+      urlPrefix: String(url.prefix(Self.maxBlockedURLKeyPrefix)),
+      urlLength: url.utf8.count,
       context: context,
       componentID: info.componentID,
       propertyName: info.propertyName,
