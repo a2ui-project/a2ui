@@ -77,7 +77,6 @@ Widget buildText(
       : Text.rich(span, style: fontOf(style));
 }
 
-
 /// Checks the URLs in [node]'s markdown against the surface's URL security
 /// policy, naming the Text and its `text` property as their source.
 A2uiMarkdownUrlSanitizer _markdownUrlSanitizer(
@@ -103,4 +102,3 @@ A2uiMarkdownUrlSanitizer _markdownUrlSanitizer(
     ),
   );
 }
-
