@@ -21,6 +21,8 @@ from typing import Annotated, Any, Optional
 
 from pydantic import PlainSerializer, SerializationInfo
 
+from a2ui.core import A2uiValidationError
+
 from .base_node import ComponentBuilderNode, ComponentRef
 from .id_allocator import IdAllocator
 
@@ -34,9 +36,14 @@ class FlattenContext:
     prefix: str
     allocator: Optional[IdAllocator] = None
     reserved: set[str] = field(default_factory=set)
+    external_ids: set[str] = field(default_factory=set)
+    seen_explicit: set[str] = field(default_factory=set)
+    preserve_ids: bool = False
+    error: Optional[Exception] = None
     components: list[dict[str, Any]] = field(default_factory=list)
     assigned: dict[int, str] = field(default_factory=dict)
     visited: set[int] = field(default_factory=set)
+    root_node_id: Optional[int] = None
 
     @property
     def scanning(self) -> bool:
@@ -82,9 +89,15 @@ def emit_component(node: ComponentBuilderNode, context: FlattenContext) -> str:
     Children are emitted before their parent, so the flat list is in depth-first
     post-order and every reference points at a component already in the list.
     """
+    if context.error is not None:
+        return ""
+
     if isinstance(node, ComponentRef):
         # Slot boundary: the component already exists on the surface and keeps its
         # address. It is referenced, never redefined or namespaced.
+        if context.scanning and node.id:
+            context.reserved.add(node.id)
+            context.external_ids.add(node.id)
         return node.id or ""
 
     key = id(node)
@@ -93,11 +106,21 @@ def emit_component(node: ComponentBuilderNode, context: FlattenContext) -> str:
         if key in context.visited:
             return node.id or ""
         context.visited.add(key)
-        if node.id:
-            # Reserve both the bare and namespaced forms: an author-supplied ID
-            # must never be handed out again by the allocator.
-            context.reserved.add(node.id)
-            context.reserved.add(f"{context.prefix}__{node.id}")
+        if node.id and key != context.root_node_id:
+            # Reserve explicit IDs so auto-allocation can never collide with them,
+            # and record duplicate resolved IDs before Pass 2 runs (Pydantic union
+            # serializers catch exceptions raised inside PlainSerializer).
+            resolved_explicit = (
+                node.id if context.preserve_ids else f"{context.prefix}__{node.id}"
+            )
+            if resolved_explicit in context.seen_explicit:
+                context.error = A2uiValidationError(
+                    f"Duplicate explicit component id {node.id!r}"
+                    f" (resolved to {resolved_explicit!r})."
+                )
+                return ""
+            context.seen_explicit.add(resolved_explicit)
+            context.reserved.add(resolved_explicit)
         node.model_dump(
             by_alias=True,
             exclude_none=True,
@@ -111,7 +134,11 @@ def emit_component(node: ComponentBuilderNode, context: FlattenContext) -> str:
         return assigned
 
     assert context.allocator is not None
-    allocated = context.allocator.allocate(node.component, preferred_id=node.id)
+    try:
+        allocated = context.allocator.allocate(node.component, preferred_id=node.id)
+    except Exception as exc:
+        context.error = exc
+        return ""
     context.assigned[key] = allocated
     context.components.append(dump_component(node, allocated, context))
     return allocated

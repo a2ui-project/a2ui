@@ -173,6 +173,18 @@ class CatalogAnalyzer {
     required bool isRequired,
   }) {
     final dynamic defaultValue = schema['default'];
+    final num? minimum = schema['minimum'] is num
+        ? schema['minimum'] as num
+        : null;
+    final num? maximum = schema['maximum'] is num
+        ? schema['maximum'] as num
+        : null;
+    final int? minItems = schema['minItems'] is int
+        ? schema['minItems'] as int
+        : null;
+    final int? maxItems = schema['maxItems'] is int
+        ? schema['maxItems'] as int
+        : null;
     final rawDescription = schema['description'] as String?;
 
     // Check REF pointer in description
@@ -244,6 +256,15 @@ class CatalogAnalyzer {
           isRequired: isRequired,
         );
       }
+      if (defName == 'FunctionCall' || defName == 'functionCall') {
+        return PropertyDescriptor(
+          name: propName,
+          type: const FunctionCallType(),
+          description: cleanDescription,
+          defaultValue: defaultValue,
+          isRequired: isRequired,
+        );
+      }
       if (defName == 'DynamicStringList') {
         return PropertyDescriptor(
           name: propName,
@@ -293,51 +314,135 @@ class CatalogAnalyzer {
       }
     }
 
+    // Check allOf (e.g., DateTimeInput min/max wrapping DynamicString + if/then,
+    // or a type branch combined with sibling numeric/list constraint branches).
+    if (schema['allOf'] is List && (schema['allOf'] as List).isNotEmpty) {
+      TypeDescriptor? resolvedType;
+      var mergedDescription = cleanDescription;
+      var mergedDefault = defaultValue;
+      var mergedNullable = false;
+      var mergedMin = minimum;
+      var mergedMax = maximum;
+      var mergedMinItems = minItems;
+      var mergedMaxItems = maxItems;
+
+      for (final Object? branch in schema['allOf'] as List) {
+        if (branch is! Map) continue;
+        final branchMap = Map<String, dynamic>.from(branch);
+        if (branchMap.containsKey('if') &&
+            !branchMap.containsKey('type') &&
+            !branchMap.containsKey(r'$ref') &&
+            !branchMap.containsKey('enum') &&
+            !branchMap.containsKey('properties') &&
+            !branchMap.containsKey('oneOf') &&
+            !branchMap.containsKey('anyOf')) {
+          continue;
+        }
+        final PropertyDescriptor resolved = _analyzePropertySchema(
+          parentName,
+          propName,
+          branchMap,
+          isRequired: isRequired,
+        );
+        final bool isAny =
+            resolved.type is PrimitiveType &&
+            (resolved.type as PrimitiveType).primitive == PrimitiveKind.any;
+        if (!isAny && resolvedType == null) {
+          resolvedType = resolved.type;
+        }
+        mergedDescription ??= resolved.description;
+        mergedDefault ??= resolved.defaultValue;
+        mergedNullable = mergedNullable || resolved.isNullable;
+        // allOf is an intersection, so the tightest bound wins.
+        mergedMin = _tighterLower(mergedMin, resolved.minimum);
+        mergedMax = _tighterUpper(mergedMax, resolved.maximum);
+        mergedMinItems = _tighterLower(
+          mergedMinItems,
+          resolved.minItems,
+        )?.toInt();
+        mergedMaxItems = _tighterUpper(
+          mergedMaxItems,
+          resolved.maxItems,
+        )?.toInt();
+      }
+      if (resolvedType == null && schema.containsKey('type')) {
+        // The type sits on the outer schema and allOf only adds constraints.
+        final PropertyDescriptor outer = _analyzePropertySchema(
+          parentName,
+          propName,
+          Map<String, dynamic>.from(schema)..remove('allOf'),
+          isRequired: isRequired,
+        );
+        resolvedType = outer.type;
+        mergedNullable = mergedNullable || outer.isNullable;
+      }
+      if (resolvedType != null) {
+        return PropertyDescriptor(
+          name: propName,
+          type: resolvedType,
+          description: mergedDescription,
+          defaultValue: mergedDefault,
+          isRequired: isRequired,
+          isNullable: mergedNullable,
+          minimum: mergedMin,
+          maximum: mergedMax,
+          minItems: mergedMinItems,
+          maxItems: mergedMaxItems,
+        );
+      }
+    }
+
     // Check enum
     if (schema['enum'] is List) {
-      final List<String> values = (schema['enum'] as List)
-          .map((e) => e.toString())
-          .toList();
-      var preferred = '$parentName${capitalize(propName)}';
-      if ((parentName == 'Row' || parentName == 'Column') &&
-          (propName == 'justify' || propName == 'align')) {
-        preferred = 'Flex${capitalize(propName)}';
+      final rawValues = schema['enum'] as List;
+      final bool hasNull = rawValues.any((e) => e == null);
+      final List<Object> values = rawValues.whereType<Object>().toList();
+      if (values.isNotEmpty) {
+        var preferred = '$parentName${capitalize(propName)}';
+        if ((parentName == 'Row' || parentName == 'Column') &&
+            (propName == 'justify' || propName == 'align')) {
+          preferred = 'Flex${capitalize(propName)}';
+        }
+
+        // The same enum reached through two components (Row.justify and
+        // Column.justify) is one type; only a different value set earns a
+        // different name.
+        var enumName = preferred;
+        var suffix = 2;
+        while (_reservedNames.contains(enumName)) {
+          final EnumType? existing = _enums[enumName];
+          if (existing != null && _sameValues(existing.values, values)) break;
+          enumName = '$preferred$suffix';
+          suffix++;
+        }
+
+        final enumType = EnumType(
+          name: enumName,
+          values: values,
+          description: cleanDescription,
+        );
+        _enums[enumName] = enumType;
+        _reservedNames.add(enumName);
+
+        return PropertyDescriptor(
+          name: propName,
+          type: enumType,
+          description: cleanDescription,
+          defaultValue: defaultValue,
+          isRequired: isRequired,
+          isNullable: hasNull,
+        );
       }
-
-      // The same enum reached through two components (Row.justify and
-      // Column.justify) is one type; only a different value set earns a
-      // different name.
-      var enumName = preferred;
-      var suffix = 2;
-      while (_reservedNames.contains(enumName)) {
-        final EnumType? existing = _enums[enumName];
-        if (existing != null && _sameValues(existing.values, values)) break;
-        enumName = '$preferred$suffix';
-        suffix++;
-      }
-
-      final enumType = EnumType(
-        name: enumName,
-        values: values,
-        description: cleanDescription,
-      );
-      _enums[enumName] = enumType;
-      _reservedNames.add(enumName);
-
-      return PropertyDescriptor(
-        name: propName,
-        type: enumType,
-        description: cleanDescription,
-        defaultValue: defaultValue,
-        isRequired: isRequired,
-      );
     }
 
     // Check anyOf / oneOf
     final Object? unionList = schema['anyOf'] ?? schema['oneOf'];
     if (unionList is List && unionList.isNotEmpty) {
-      var hasDataBindingOrFn = false;
+      var hasDataBinding = false;
+      var hasFunctionCall = false;
+      var hasNull = false;
       final baseTypes = <TypeDescriptor>[];
+      final baseProps = <PropertyDescriptor>[];
 
       for (final Object? item in unionList) {
         if (item is Map) {
@@ -349,21 +454,28 @@ class CatalogAnalyzer {
           final String itemDef = itemRef.isNotEmpty
               ? itemRef.split('/').last
               : '';
-          if (itemDef == 'DataBinding' ||
-              itemDef == 'FunctionCall' ||
-              itemDef == 'functionCall') {
-            hasDataBindingOrFn = true;
+          if (itemDef == 'DataBinding') {
+            hasDataBinding = true;
+          } else if (itemDef == 'FunctionCall' || itemDef == 'functionCall') {
+            hasFunctionCall = true;
+          } else if (itemMap['type'] == 'null') {
+            hasNull = true;
           } else {
-            final TypeDescriptor t = _analyzePropertySchema(
+            final PropertyDescriptor branchProp = _analyzePropertySchema(
               parentName,
               propName,
               itemMap,
               isRequired: false,
-            ).type;
-            if (t is! DynamicType &&
-                t is! DataBindingType &&
-                t is! ActionType) {
+            );
+            if (branchProp.isNullable) hasNull = true;
+            final TypeDescriptor t = branchProp.type;
+            if (t is DataBindingType) {
+              hasDataBinding = true;
+            } else if (t is FunctionCallType) {
+              hasFunctionCall = true;
+            } else {
               baseTypes.add(t);
+              baseProps.add(branchProp);
             }
           }
         }
@@ -375,27 +487,70 @@ class CatalogAnalyzer {
         final TypeDescriptor base = baseTypes.length == 1
             ? baseTypes.first
             : UnionType(baseTypes);
+        final bool single =
+            baseProps.length == 1 && !hasDataBinding && !hasFunctionCall;
+        final TypeDescriptor combined;
+        if (hasDataBinding && hasFunctionCall) {
+          combined = DynamicType(base);
+        } else if (hasDataBinding || hasFunctionCall) {
+          combined = UnionType([
+            ...baseTypes,
+            if (hasDataBinding) const DataBindingType(),
+            if (hasFunctionCall) const FunctionCallType(),
+          ]);
+        } else {
+          combined = base;
+        }
         return PropertyDescriptor(
           name: propName,
-          type: hasDataBindingOrFn ? DynamicType(base) : base,
+          type: combined,
           description: cleanDescription,
           defaultValue: defaultValue,
           isRequired: isRequired,
+          isNullable: hasNull,
+          // A single non-null branch (e.g. a nullable bounded value) keeps its
+          // own bounds when the outer schema declares none.
+          minimum: minimum ?? (single ? baseProps.first.minimum : null),
+          maximum: maximum ?? (single ? baseProps.first.maximum : null),
+          minItems: minItems ?? (single ? baseProps.first.minItems : null),
+          maxItems: maxItems ?? (single ? baseProps.first.maxItems : null),
         );
       }
-      if (hasDataBindingOrFn) {
+      if (hasDataBinding && hasFunctionCall) {
         return PropertyDescriptor(
           name: propName,
           type: const DynamicType(PrimitiveType(PrimitiveKind.any)),
           description: cleanDescription,
           defaultValue: defaultValue,
           isRequired: isRequired,
+          isNullable: hasNull,
+        );
+      }
+      if (hasDataBinding) {
+        return PropertyDescriptor(
+          name: propName,
+          type: const DataBindingType(),
+          description: cleanDescription,
+          defaultValue: defaultValue,
+          isRequired: isRequired,
+          isNullable: hasNull,
+        );
+      }
+      if (hasFunctionCall) {
+        return PropertyDescriptor(
+          name: propName,
+          type: const FunctionCallType(),
+          description: cleanDescription,
+          defaultValue: defaultValue,
+          isRequired: isRequired,
+          isNullable: hasNull,
         );
       }
     }
 
     // Check type
     final Object? typeRaw = schema['type'];
+    final bool isNullable = typeRaw is List && typeRaw.contains('null');
     final typeStr = typeRaw is List
         ? typeRaw.firstWhere((t) => t != 'null', orElse: () => 'any') as String?
         : typeRaw as String?;
@@ -406,16 +561,33 @@ class CatalogAnalyzer {
         description: cleanDescription,
         defaultValue: defaultValue,
         isRequired: isRequired,
+        isNullable: isNullable,
       );
     }
 
-    if (typeStr == 'integer' || typeStr == 'number') {
+    if (typeStr == 'integer') {
+      return PropertyDescriptor(
+        name: propName,
+        type: const PrimitiveType(PrimitiveKind.integer),
+        description: cleanDescription,
+        defaultValue: defaultValue,
+        isRequired: isRequired,
+        isNullable: isNullable,
+        minimum: minimum,
+        maximum: maximum,
+      );
+    }
+
+    if (typeStr == 'number') {
       return PropertyDescriptor(
         name: propName,
         type: const PrimitiveType(PrimitiveKind.float),
         description: cleanDescription,
         defaultValue: defaultValue,
         isRequired: isRequired,
+        isNullable: isNullable,
+        minimum: minimum,
+        maximum: maximum,
       );
     }
 
@@ -426,6 +598,7 @@ class CatalogAnalyzer {
         description: cleanDescription,
         defaultValue: defaultValue,
         isRequired: isRequired,
+        isNullable: isNullable,
       );
     }
 
@@ -446,6 +619,7 @@ class CatalogAnalyzer {
           description: cleanDescription,
           defaultValue: defaultValue,
           isRequired: isRequired,
+          isNullable: isNullable,
         );
       }
 
@@ -461,6 +635,9 @@ class CatalogAnalyzer {
           description: cleanDescription,
           defaultValue: defaultValue,
           isRequired: isRequired,
+          isNullable: isNullable,
+          minItems: minItems,
+          maxItems: maxItems,
         );
       }
 
@@ -476,6 +653,9 @@ class CatalogAnalyzer {
         description: cleanDescription,
         defaultValue: defaultValue,
         isRequired: isRequired,
+        isNullable: isNullable,
+        minItems: minItems,
+        maxItems: maxItems,
       );
     }
 
@@ -490,6 +670,7 @@ class CatalogAnalyzer {
         description: cleanDescription,
         defaultValue: defaultValue,
         isRequired: isRequired,
+        isNullable: isNullable,
       );
     }
 
@@ -499,6 +680,11 @@ class CatalogAnalyzer {
       description: cleanDescription,
       defaultValue: defaultValue,
       isRequired: isRequired,
+      isNullable: isNullable,
+      minimum: minimum,
+      maximum: maximum,
+      minItems: minItems,
+      maxItems: maxItems,
     );
   }
 
@@ -592,9 +778,12 @@ class CatalogAnalyzer {
   ///
   /// `Row.justify` and `Column.justify` list the same values in a different
   /// order. They are the same type, and a `Literal` does not care about order.
-  static bool _sameValues(List<String> a, List<String> b) {
+  static bool _sameValues(List<Object> a, List<Object> b) {
     if (a.length != b.length) return false;
-    return a.toSet().containsAll(b);
+    return a.every(
+          (x) => b.any((y) => x.runtimeType == y.runtimeType && x == y),
+        ) &&
+        b.every((y) => a.any((x) => x.runtimeType == y.runtimeType && x == y));
   }
 
   static bool _sameType(TypeDescriptor a, TypeDescriptor b) {
@@ -606,10 +795,10 @@ class CatalogAnalyzer {
       ) =>
         pa == pb,
       (
-        EnumType(values: final List<String> va),
-        EnumType(values: final List<String> vb),
+        EnumType(values: final List<Object> va),
+        EnumType(values: final List<Object> vb),
       ) =>
-        va.length == vb.length && va.toSet().containsAll(vb),
+        _sameValues(va, vb),
       (
         ComponentRefType(allowedComponents: final List<String> ca),
         ComponentRefType(allowedComponents: final List<String> cb),
@@ -658,10 +847,30 @@ class CatalogAnalyzer {
     for (final String key in a.keys) {
       final PropertyDescriptor? other = b[key];
       if (other == null) return false;
-      if (a[key]!.isRequired != other.isRequired) return false;
-      if (!_sameType(a[key]!.type, other.type)) return false;
+      final PropertyDescriptor mine = a[key]!;
+      if (mine.isRequired != other.isRequired) return false;
+      if (mine.isNullable != other.isNullable) return false;
+      if (mine.minimum != other.minimum || mine.maximum != other.maximum) {
+        return false;
+      }
+      if (mine.minItems != other.minItems || mine.maxItems != other.maxItems) {
+        return false;
+      }
+      if (!_sameType(mine.type, other.type)) return false;
     }
     return true;
+  }
+
+  static num? _tighterLower(num? a, num? b) {
+    if (a == null) return b;
+    if (b == null) return a;
+    return a > b ? a : b;
+  }
+
+  static num? _tighterUpper(num? a, num? b) {
+    if (a == null) return b;
+    if (b == null) return a;
+    return a < b ? a : b;
   }
 
   TypeDescriptor _returnTypeToTypeDescriptor(A2uiReturnType ret) {
