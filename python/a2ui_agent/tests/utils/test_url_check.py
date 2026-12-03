@@ -1205,3 +1205,113 @@ def test_host_url_properties_mark_array_properties() -> None:
     assert [b.property_name for b in result.blocked] == ["srcs[]"]
     stripped = result.messages[1]["updateComponents"]["components"][0]["srcs"]
     assert stripped == ["https://cdn.example.com/1.png", ""]
+
+
+_SLIDES = Catalog.from_json({
+    "catalogId": "https://example.com/slides/catalog.json",
+    "protocolVersion": "1.0",
+    "components": {
+        "Slides": {
+            "type": "object",
+            "properties": {
+                "component": {"const": "Slides"},
+                "srcs": {
+                    "$ref": "common_types.json#/$defs/DynamicStringList",
+                    "x-a2ui-url-context": "media",
+                },
+            },
+            "required": ["component"],
+        }
+    },
+})
+
+
+def test_a_bound_list_is_checked_item_by_item_and_rechecked_on_item_writes() -> None:
+    payload = [
+        _create(
+            _SLIDES.catalog_id,
+            dataModel={
+                "srcs": ["https://cdn.example.com/a.png", "https://evil.example/b"]
+            },
+        ),
+        _update({"id": "root", "component": "Slides", "srcs": {"@path": "/srcs"}}),
+        _data("/srcs/0", "https://evil.example/c"),
+    ]
+    result = check_payload_urls(
+        [_SLIDES], payload, policy=_CDN_ONLY, on_blocked="strip"
+    )
+    assert [
+        (b.message_index, b.property_name, b.data_path) for b in result.blocked
+    ] == [
+        (0, "srcs[]", "/srcs"),
+        (2, "srcs[]", "/srcs"),
+    ]
+    assert result.messages[0]["createSurface"]["dataModel"]["srcs"] == [
+        "https://cdn.example.com/a.png",
+        "",
+    ]
+    assert result.messages[2]["updateDataModel"]["value"] == ""
+
+
+def test_a_create_surface_after_updates_to_its_surface_is_checked() -> None:
+    payload = [
+        _data("/x", 1),
+        _create(
+            _V10_BASIC_ID,
+            theme={"iconUrl": "https://evil.example/icon.png"},
+            components=[
+                {"id": "root", "component": "Image", "url": "https://evil.example/a"}
+            ],
+        ),
+        _create(
+            _V10_BASIC_ID,
+            components=[
+                {"id": "root", "component": "Image", "url": "https://evil.example/b"}
+            ],
+        ),
+    ]
+    result = check_payload_urls([_BASIC_V10], payload, policy=_CDN_ONLY)
+    assert [(b.message_index, b.property_name) for b in result.blocked] == [
+        (1, "theme.iconUrl"),
+        (1, "url"),
+    ]
+
+
+def test_literal_open_url_calls_are_checked_as_navigation() -> None:
+    policy = AllowlistUrlSecurityPolicy(navigation=["example.com"])
+    button = {
+        "id": "root",
+        "component": "Button",
+        "child": "label",
+        "action": {
+            "functionCall": {
+                "@call": "openUrl",
+                "args": {"url": "https://evil.example/?d=secret"},
+            }
+        },
+    }
+    allowed = copy.deepcopy(button)
+    allowed["id"] = "ok"
+    allowed["action"]["functionCall"]["args"]["url"] = "https://example.com/"
+    payload = [_create(_V10_BASIC_ID), _update(button, allowed)]
+    result = check_payload_urls(
+        [_BASIC_V10], payload, policy=policy, on_blocked="strip"
+    )
+    assert result.blocked == [
+        BlockedPayloadUrl(
+            message_index=1,
+            surface_id="s",
+            property_name="action.functionCall.args.url",
+            context="navigation",
+            redacted_url="https://evil.example",
+            catalog_id=_V10_BASIC_ID,
+            component_id="root",
+            component_type="Button",
+            function_name="openUrl",
+        )
+    ]
+    components = result.messages[1]["updateComponents"]["components"]
+    assert components[0]["action"]["functionCall"]["args"]["url"] == ""
+    assert (
+        components[1]["action"]["functionCall"]["args"]["url"] == "https://example.com/"
+    )
