@@ -602,6 +602,31 @@ struct URLSecurityPolicyTests {
     #expect(recorder.warnings.isEmpty)
   }
 
+  @Test func surfaceCanCheckNowAndReportLater() throws {
+    let surface = SurfaceViewModel(
+      surfaceID: "main",
+      catalogs: [String: AnyCatalog](),
+      urlSecurityPolicy: try AllowlistURLSecurityPolicy(navigation: ["app.example.com"])
+    )
+    let recorder = WarningRecorder(surface.urlBlockedPublisher)
+    let info = URLCheckInfo(componentID: "text", propertyName: "text")
+    let blocked = "https://evil.example/?d=s3cr3t"
+
+    let allowed = "https://app.example.com/a"
+    #expect(
+      surface.sanitizeURL(allowed, context: .navigation, info: info, reportsBlockedURL: false)
+        == allowed)
+    #expect(
+      surface.sanitizeURL(blocked, context: .navigation, info: info, reportsBlockedURL: false)
+        == nil)
+    #expect(recorder.warnings.isEmpty)
+
+    surface.reportBlockedURL(blocked, context: .navigation, info: info)
+    surface.reportBlockedURL(blocked, context: .navigation, info: info)
+    #expect(recorder.warnings.map(\.redactedURL) == ["https://evil.example"])
+    #expect(recorder.warnings.first?.info.surfaceID == "main")
+  }
+
   @Test func dataContextWithoutASurfaceRunsTheBaseline() {
     let context = DataContext(
       dataModel: DataModel(), path: "", functionHandler: EmptyFunctionHandler())
