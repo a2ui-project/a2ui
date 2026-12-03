@@ -32,17 +32,22 @@ TEST_FILES = [
 
 _REFLECTIVE_ATTR_FUNCS = frozenset({"getattr", "hasattr", "setattr", "delattr"})
 _ALLOWED_PUBLIC_FACADES = frozenset({
-    "a2ui.agent",
     "a2ui.builder.v0_9",
-    "a2ui.builder.v0_9_1",
     "a2ui.builder.v1_0",
+    "a2ui.catalog_transformers",
     "a2ui.core",
     "a2ui.core.basic_catalog",
+    "a2ui.core.basic_catalog.v1_0",
     "a2ui.core.schema",
+    "a2ui.core.schema.v0_8",
+    "a2ui.core.schema.v0_9",
+    "a2ui.core.schema.v1_0",
+    "a2ui.inference_formats",
     "a2ui.inference_formats.direct_json",
     "a2ui.inference_formats.express",
     "a2ui.parser",
     "a2ui.processor",
+    "a2ui.rpc",
     "a2ui.transformers",
     "a2ui.transformers.macros",
     "a2ui.utils",
@@ -50,7 +55,12 @@ _ALLOWED_PUBLIC_FACADES = frozenset({
 })
 _ALLOWED_TEST_FACADES = _ALLOWED_PUBLIC_FACADES | frozenset({
     "a2ui.experimental.decision",
+    "a2ui.experimental.decision.binder",
+    "a2ui.experimental.decision.cascade",
+    "a2ui.experimental.decision.gated",
     "a2ui.experimental.decision.payload",
+    "a2ui.experimental.decision.prose",
+    "a2ui.experimental.decision.rpc",
 })
 
 
@@ -376,3 +386,13 @@ def test_test_files_stay_on_public_facades(path: Path) -> None:
     assert not violations, "Public API boundary violations in tests:\n" + "\n".join(
         violations
     )
+
+
+def test_allowed_public_facades_are_importable_and_define_all() -> None:
+    import importlib
+
+    for module_name in sorted(_ALLOWED_PUBLIC_FACADES):
+        mod = importlib.import_module(module_name)
+        assert hasattr(
+            mod, "__all__"
+        ), f"Allowlisted facade {module_name!r} lacks __all__"

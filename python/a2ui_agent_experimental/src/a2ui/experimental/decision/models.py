@@ -19,13 +19,15 @@ from __future__ import annotations
 import base64
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+import json
 import math
 from typing import Any, Literal, TypeAlias
 
 from a2ui.core import A2uiError, A2uiValidationError
 from a2ui.utils.experimental import PropertyValueType
 
-from ._internal import _WireEnum
+from ._internal import _WireEnum, _validate_rfc6901_pointer
+from ._warnings import experimental
 
 
 class QuestionKind(_WireEnum):
@@ -93,6 +95,62 @@ class SemanticType(_WireEnum):
     # Composite objects
     MEDIA_OBJECT = "media_object"
     MONEY_OBJECT = "money_object"
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"Non-standard JSON constant {token!r} is not allowed.")
+
+
+def _coerce_decision_payload(payload: Any) -> Mapping[str, Any] | Sequence[Any]:
+    """Undecorated internal implementation of `coerce_decision_payload`."""
+    if isinstance(payload, (bytes, bytearray, memoryview)):
+        raise A2uiValidationError(
+            "Payload must be a JSON object (Mapping), array (Sequence), or JSON"
+            f" string, got {type(payload).__name__}."
+        )
+    if isinstance(payload, str):
+        try:
+            decoded = json.loads(payload, parse_constant=_reject_json_constant)
+        except (ValueError, RecursionError) as exc:
+            raise A2uiValidationError(
+                f"Payload string is not valid JSON: {exc}"
+            ) from exc
+        if isinstance(decoded, str):
+            raise A2uiValidationError(
+                "Payload must be a JSON object (Mapping) or array (Sequence), got"
+                " a JSON string."
+            )
+        return _coerce_decision_payload(decoded)
+    if isinstance(payload, Mapping):
+        return payload
+    if isinstance(payload, Sequence):
+        return payload
+    raise A2uiValidationError(
+        "Payload must be a JSON object (Mapping) or array (Sequence), got"
+        f" {type(payload).__name__}."
+    )
+
+
+@experimental
+def coerce_decision_payload(payload: Any) -> Mapping[str, Any] | Sequence[Any]:
+    """Coerces a mapping, sequence, or JSON string into a structured decision payload.
+
+    ADK tool callbacks sometimes pass a JSON string (or an already-parsed list)
+    than a parsed object. This helper decodes such strings so callers do not
+    have to.
+
+    Args:
+        payload: A mapping, a non-string sequence, or a JSON-encoded string
+            of either.
+
+    Returns:
+        The payload as a `Mapping` or a non-string `Sequence`.
+
+    Raises:
+        A2uiValidationError: If the payload is not valid JSON or (after
+            decoding) is neither a mapping nor a non-string sequence.
+    """
+    return _coerce_decision_payload(payload)
 
 
 ComponentKey: TypeAlias = tuple[str, str]
@@ -601,6 +659,101 @@ class DecisionBatch:
 DecisionModel: TypeAlias = Callable[
     [DecisionBatch], Awaitable[Sequence[DecisionAnswer]]
 ]
+
+
+@dataclass(frozen=True)
+class ActionSpec:
+    """One action button declared for a decision-bound surface.
+
+    Attributes:
+        id: Event name the agent receives when the action fires.
+        label: Button text; presentational only.
+        context: Event context, as non-blank names mapped to RFC 6901 JSON Pointers.
+    """
+
+    id: str
+    label: str
+    context: Mapping[str, str] = field(default_factory=dict, hash=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.id, str) or not self.id.strip():
+            raise A2uiValidationError("Action id must be a non-empty string.")
+        if not isinstance(self.label, str) or not self.label.strip():
+            raise A2uiValidationError(
+                f"Action {self.id!r}: label must be a non-empty string."
+            )
+        if not isinstance(self.context, Mapping):
+            raise A2uiValidationError(
+                f"Action {self.id!r}: context must be a mapping, got"
+                f" {type(self.context).__name__}."
+            )
+        cleaned_context: dict[str, str] = {}
+        for ctx_key, ctx_ptr in self.context.items():
+            if not isinstance(ctx_key, str) or not ctx_key.strip():
+                raise A2uiValidationError(
+                    f"Action {self.id!r}: context key must be a non-empty string,"
+                    f" got {ctx_key!r}."
+                )
+            cleaned_context[ctx_key] = _validate_rfc6901_pointer(
+                ctx_ptr, label=f"Action {self.id!r}: context pointer for {ctx_key!r}"
+            )
+        object.__setattr__(self, "context", dict(cleaned_context))
+
+
+@dataclass(frozen=True)
+class ExpressSurfaceSpec:
+    """One registered Express template surface shared by cascade routing and binding.
+
+    Attributes:
+        id: Stable unique identifier used as the decision candidate label.
+        description: Short natural-language description shown to the decision
+            model so it can match user intent or tool output to this template.
+        dsl: A2UI Express DSL source for this template.
+        catalog_id: Optional target catalog identifier used to compile `dsl`.
+        required_paths: RFC 6901 JSON Pointer paths required in the payload.
+    """
+
+    id: str
+    description: str
+    dsl: str
+    catalog_id: str | None = None
+    required_paths: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.id, str) or not self.id.strip():
+            raise A2uiValidationError(
+                "ExpressSurfaceSpec.id must be a non-empty string."
+            )
+        if not isinstance(self.description, str) or not self.description.strip():
+            raise A2uiValidationError(
+                f"ExpressSurfaceSpec {self.id!r}: description must be a non-empty"
+                " string."
+            )
+        if not isinstance(self.dsl, str) or not self.dsl.strip():
+            raise A2uiValidationError(
+                f"ExpressSurfaceSpec {self.id!r}: dsl must be a non-empty string."
+            )
+        if self.catalog_id is not None and (
+            not isinstance(self.catalog_id, str) or not self.catalog_id.strip()
+        ):
+            raise A2uiValidationError(
+                f"ExpressSurfaceSpec {self.id!r}: catalog_id must be a non-empty"
+                f" string or None, got {self.catalog_id!r}."
+            )
+        if not isinstance(self.required_paths, Sequence) or isinstance(
+            self.required_paths, (str, bytes, bytearray)
+        ):
+            raise A2uiValidationError(
+                "ExpressSurfaceSpec.required_paths must be a sequence of JSON"
+                f" Pointers, got {type(self.required_paths).__name__}."
+            )
+        validated_paths = [
+            _validate_rfc6901_pointer(
+                ptr, label=f"ExpressSurfaceSpec {self.id!r}: required_paths entry"
+            )
+            for ptr in self.required_paths
+        ]
+        object.__setattr__(self, "required_paths", tuple(validated_paths))
 
 
 DecisionErrorCode: TypeAlias = Literal[
