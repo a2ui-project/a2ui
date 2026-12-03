@@ -82,6 +82,7 @@ The allowlist policy adds a host list per context, and accepts `allowSvgDataUrls
    4. Hosts compare without regard to case.
    5. Entries match hosts written in ASCII only. A host with non-ASCII characters never matches an entry; the baseline already blocks it (item 7). Hosts that need an internationalized name list and use its punycode form. A policy rejects an entry with non-ASCII characters when it is created. Hosts are percent-decoded before matching.
    6. An IPv6 entry such as `[::1]` matches the same address written in any valid form, such as `[0:0::1]`.
+   7. A policy rejects, when it is created, an entry that can never match a URL the baseline allows: a URL or path instead of a host, userinfo, a percent-escape, a leading dot, a numeric host the baseline blocks (`127.1`), a wildcard over an IP address (`*.10.0.0.1`), or a port that isn't a number from 0 to 65535 written in ASCII digits.
 4. Once a context has a list, relative URLs are blocked in that context unless the host opts in for it.
 5. `data:`, `mailto:`, and `tel:` URLs have no host, so host lists don't apply to them. They still pass only in the contexts the baseline allows.
 6. An optional rewrite per context changes an allowed URL, for example to send media through a proxy. The rewrite runs after the host check, and the baseline then checks the rewritten URL again, so a rewrite can't produce a URL the baseline blocks.
@@ -96,6 +97,16 @@ The order for every URL is: baseline, then the policy (host check, then rewrite)
 4. A URL is checked once. A value the resolver already checked isn't checked again by component code, so a rewritten URL that points at a proxy doesn't need the proxy's host on the list.
 5. `openUrl` checks its URL in the `navigation` context first. A blocked URL fails with the error code `URL_BLOCKED` and never reaches the host's open-URL handler. The handler only sees allowed URLs and is for presentation, such as a confirmation dialog, not for security decisions. The existing rule that `openUrl` needs a user action still applies.
 6. Components and functions that build a URL themselves, such as a Markdown renderer or a chart that loads data, call the policy through the context object they already receive.
+
+## Reporting blocked URLs
+
+A blocked URL produces a `URL_BLOCKED` warning (or, for `openUrl`, a `URL_BLOCKED` error) that never carries the URL itself, only a redacted form:
+
+1. An `http(s)` URL with no unsafe characters whose host passes the baseline host checks redacts to `scheme://host[:port]`. The host is written as the allowlist compares it: percent-decoded, lowercase, with one trailing dot dropped, and IPv6 addresses in compressed form. A default port is left out.
+2. Any other `http(s)` URL redacts to its scheme alone, such as `https:`.
+3. A `data:` URL keeps its media type (`data:image/png`), or `data:` without one. Other schemes keep only the scheme (`javascript:`), and a relative URL redacts to `relative`.
+
+Userinfo, path, query, fragment, and `data:` payloads never appear in a report.
 
 ## Out of scope
 
