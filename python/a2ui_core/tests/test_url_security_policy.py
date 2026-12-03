@@ -407,6 +407,8 @@ def test_allowlist_rejects_non_ascii_and_numeric_shorthand_entries(entry: str) -
         ("https://127.0.0.1./a", True),
         ("https://1.2.3.4../a", True),
         ("https://a.1b/a", True),
+        # Escapes that don't decode as UTF-8 make the host invalid.
+        ("https://b%FCcher.example/a", False),
     ],
 )
 def test_numeric_host_edge_forms(url: str, allowed: bool) -> None:
