@@ -19,6 +19,8 @@ import '../core/catalog.dart';
 import '../core/validation_result.dart';
 import '../primitives/cancellation.dart';
 import '../resolution/data_context.dart';
+import '../security/url_schema.dart';
+import '../security/url_security_policy.dart';
 import 'function_support.dart';
 import 'locale_formatting.dart';
 import 'v0_9/catalog.g.dart';
@@ -26,7 +28,7 @@ import 'v0_9/functions.dart';
 import 'v1_0/catalog.g.dart';
 import 'v1_0/functions.dart';
 
-export 'function_support.dart' show OpenUrlCallback;
+export '../security/url_security_policy.dart' show OpenUrlCallback;
 
 /// The A2UI basic catalog, with evaluable functions, for each protocol
 /// version.
@@ -44,9 +46,11 @@ export 'function_support.dart' show OpenUrlCallback;
 /// `or` and `not`.
 ///
 /// Formatting follows the BCP 47 `locale` tag, `en-US` by default; an
-/// unknown tag falls back to `en-US`. `openUrl` passes validated URLs to
-/// the `openUrl` callback and fails without one, which a binder reports as
-/// an `EXECUTION_ERROR`.
+/// unknown tag falls back to `en-US`. `openUrl` checks its URL against the
+/// surface's URL security policy as `navigation`, and passes an allowed URL
+/// to the processor's `openUrlHandler` or, without one, to the `openUrl`
+/// callback. A blocked URL fails with `URL_BLOCKED`; a missing handler fails,
+/// which a binder reports as an `EXECUTION_ERROR`.
 abstract final class BasicCatalog {
   /// The id of the v0.9 basic catalog.
   static const String v0_9Id =
@@ -60,11 +64,13 @@ abstract final class BasicCatalog {
   static Catalog<ComponentApi, FunctionImplementation> v0_9({
     String locale = defaultBasicCatalogLocale,
     OpenUrlCallback? openUrl,
-  }) => basicCatalogV0_9(
-    _implement(
-      v0_9Id,
-      basicFunctionSignaturesV0_9(),
-      basicFunctionBodiesV0_9(locale: locale, openUrl: openUrl),
+  }) => _markUrls(
+    basicCatalogV0_9(
+      _implement(
+        v0_9Id,
+        basicFunctionSignaturesV0_9(),
+        basicFunctionBodiesV0_9(locale: locale, openUrl: openUrl),
+      ),
     ),
   );
 
@@ -73,13 +79,24 @@ abstract final class BasicCatalog {
   static Catalog<ComponentApi, FunctionImplementation> v1_0({
     String locale = defaultBasicCatalogLocale,
     OpenUrlCallback? openUrl,
-  }) => basicCatalogV1_0(
-    _implement(
-      v1_0Id,
-      basicFunctionSignaturesV1_0(),
-      basicFunctionBodiesV1_0(locale: locale, openUrl: openUrl),
+  }) => _markUrls(
+    basicCatalogV1_0(
+      _implement(
+        v1_0Id,
+        basicFunctionSignaturesV1_0(),
+        basicFunctionBodiesV1_0(locale: locale, openUrl: openUrl),
+      ),
     ),
   );
+
+  /// [catalog] with the URL properties of its components recorded, so they
+  /// stay checked in catalogs derived from it.
+  static Catalog<ComponentApi, FunctionImplementation> _markUrls(
+    Catalog<ComponentApi, FunctionImplementation> catalog,
+  ) {
+    markBasicComponentUrls(catalog.components.values);
+    return catalog;
+  }
 
   /// Each of [signatures] evaluated by its entry in [bodies].
   ///

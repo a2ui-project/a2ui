@@ -25,6 +25,8 @@ import '../primitives/reactivity.dart';
 import '../primitives/reference_schema.dart';
 import '../primitives/uax31.dart';
 import '../resolution/data_context.dart';
+import '../security/url_schema.dart';
+import '../security/url_security_policy.dart';
 import '../validation/schema_resolution.dart';
 import 'metadata.dart';
 import 'v09_inline_catalog.dart';
@@ -931,6 +933,93 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
     byName[name] = item;
   }
 
+  /// Keywords whose schema applies to keys a document doesn't name.
+  static const Set<String> _mapValueKeywords = {
+    'additionalProperties',
+    'unevaluatedProperties',
+    'patternProperties',
+  };
+
+  /// Throws [A2uiCatalogError] when a component or definition of [json]
+  /// marks a URL with an `x-a2ui-url-context` value other than `media`,
+  /// `navigation`, `iframe` or `none`, or marks one under
+  /// `additionalProperties`, `unevaluatedProperties` or `patternProperties`.
+  /// Renderers don't check the values of such maps, so the document would
+  /// promise checks that never run.
+  static void _checkUrlAnnotations(
+    Map<String, Object?> json,
+    String catalogId,
+  ) {
+    void visitSchema(Object? node, String path, bool underMapValues) {
+      if (node is List) {
+        for (var i = 0; i < node.length; i++) {
+          visitSchema(node[i], '$path/$i', underMapValues);
+        }
+        return;
+      }
+      if (node is! Map) return;
+      if (node.containsKey(urlContextKeyword)) {
+        final Object? value = node[urlContextKeyword];
+        if (value != 'none' && UrlContext.tryParse(value) == null) {
+          throw A2uiCatalogError(
+            "Unknown '$urlContextKeyword' value at $path: use media, "
+            'navigation, iframe or none.',
+            catalogId: catalogId,
+          );
+        }
+        if (underMapValues && value != 'none') {
+          throw A2uiCatalogError(
+            "'$urlContextKeyword' at $path marks the values of a map "
+            '(additionalProperties, unevaluatedProperties or '
+            'patternProperties), which renderers do not check. Declare the '
+            'URL properties by name.',
+            catalogId: catalogId,
+          );
+        }
+      }
+      for (final MapEntry<Object?, Object?> entry in node.entries) {
+        final Object? key = entry.key;
+        final childPath = '$path/$key';
+        if (_dataKeywords.contains(key)) continue;
+        final Object? value = entry.value;
+        if (key == 'properties' || key == r'$defs' || key == 'definitions') {
+          // Maps of names to schemas: the names are not keywords.
+          if (value is! Map) continue;
+          for (final MapEntry<Object?, Object?> named in value.entries) {
+            visitSchema(named.value, '$childPath/${named.key}', underMapValues);
+          }
+        } else if (key == 'patternProperties') {
+          if (value is! Map) continue;
+          for (final MapEntry<Object?, Object?> named in value.entries) {
+            visitSchema(named.value, '$childPath/${named.key}', true);
+          }
+        } else {
+          visitSchema(
+            value,
+            childPath,
+            underMapValues || _mapValueKeywords.contains(key),
+          );
+        }
+      }
+    }
+
+    for (final key in const ['components', r'$defs', 'definitions']) {
+      final Object? schemas = json[key];
+      if (schemas is! Map) continue;
+      for (final MapEntry<Object?, Object?> entry in schemas.entries) {
+        visitSchema(entry.value, '/$key/${entry.key}', false);
+      }
+    }
+  }
+
+  /// Keywords whose values are data, not schemas.
+  static const Set<String> _dataKeywords = {
+    'const',
+    'enum',
+    'default',
+    'examples',
+  };
+
   /// Parses a catalog document into a schema-only [Catalog].
   ///
   /// Each component and function keeps its schema as the document wrote it,
@@ -961,7 +1050,9 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
   /// this SDK does not implement, or holds a local `$ref` that names
   /// nothing. A v1.0 document also throws when it holds a `$ref` to a
   /// document other than itself and `common_types.json`, such as another
-  /// catalog; such a reference is never fetched.
+  /// catalog; such a reference is never fetched. It also throws for an
+  /// unknown `x-a2ui-url-context` value, or one under
+  /// `additionalProperties`, `unevaluatedProperties` or `patternProperties`.
   static CatalogApi fromJson(
     Map<String, Object?> json, {
     String? expectedCatalogId,
@@ -1003,6 +1094,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
     if (version?.isAtLeast(A2uiProtocolVersion.v1_0) ?? false) {
       _checkExternalRefs(json, rawId);
     }
+    _checkUrlAnnotations(json, rawId);
 
     // Expanding the local references checks that each names something, and
     // lets the identifier check see names reached through them. The
@@ -2939,6 +3031,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
     'readOnly',
     'writeOnly',
     'examples',
+    urlContextKeyword,
   };
 
   /// This catalog in the inline catalog shape of renderer capabilities below
