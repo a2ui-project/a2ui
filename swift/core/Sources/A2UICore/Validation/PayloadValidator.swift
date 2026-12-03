@@ -855,7 +855,8 @@ public final class PayloadValidator: Sendable {
     basePath: String,
     to stack: inout [(value: JSONValue, path: String)]
   ) {
-    for (index, item) in items.enumerated().reversed() {
+    for index in items.indices.reversed() {
+      let item = items[index]
       switch item {
       case .array, .object:
         let itemPath = basePath.isEmpty ? "\(index)" : "\(basePath)/\(index)"
