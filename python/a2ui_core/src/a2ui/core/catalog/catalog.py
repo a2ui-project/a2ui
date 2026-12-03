@@ -41,6 +41,8 @@ from ..common.uax31 import (
 from ..exceptions import A2uiCatalogError
 from ..schema import ProtocolVersion
 from ..schema._dynamic_types import clean_schema_node
+from ..security.url_schema import URL_CONTEXT_KEYWORD
+from ..security.url_security_policy import is_url_context_annotation
 from ..schema._json_schema import (
     CATALOG_DEF_MARKER,
     INLINE_DEF_MARKER,
@@ -642,6 +644,34 @@ def _reachable_defs(roots: Sequence[Any], defs: Mapping[str, Any]) -> set[str]:
             reachable.add(name)
             queue.extend(_local_def_refs(defs[name]))
     return reachable
+
+
+def _check_url_context_marks(node: Any, path: str) -> None:
+    """Rejects an `x-a2ui-url-context` keyword with an unknown value.
+
+    An unknown value (such as `"Media"`) would leave the property unchecked,
+    so loading fails instead.
+
+    Raises:
+        A2uiCatalogError: Naming the property and the allowed values.
+    """
+    if isinstance(node, Mapping):
+        for key, value in node.items():
+            child_path = f"{path}/{key}"
+            if (
+                key == URL_CONTEXT_KEYWORD
+                and not path.endswith("/properties")
+                and not is_url_context_annotation(value)
+            ):
+                raise A2uiCatalogError(
+                    f"Invalid {URL_CONTEXT_KEYWORD} value {value!r} at"
+                    f" '{child_path}': use 'media', 'navigation', 'iframe', or"
+                    " 'none'."
+                )
+            _check_url_context_marks(value, child_path)
+    elif isinstance(node, list):
+        for index, item in enumerate(node):
+            _check_url_context_marks(item, f"{path}/{index}")
 
 
 def _agent_function_name_taken(catalog_id: str, name: str) -> A2uiCatalogError:
@@ -3231,14 +3261,16 @@ class Catalog(Generic[TComponent, TFunction]):
 
         Raises:
             A2uiCatalogError: If the document has no catalog id or is
-                malformed, or if a v1.0 document has a `$ref` to a document
-                other than itself or `common_types.json`.
+                malformed, if a v1.0 document has a `$ref` to a document
+                other than itself or `common_types.json`, or if an
+                `x-a2ui-url-context` keyword has an unknown value.
         """
         catalog_id = catalog_id or catalog_schema.get("catalogId")
         if not catalog_id:
             raise A2uiCatalogError(
                 "catalog_id must be provided or exist in catalog schema."
             )
+        _check_url_context_marks(catalog_schema, "")
 
         document: dict[str, Any] = copy.deepcopy(dict(catalog_schema))
         raw_version = document.get("protocolVersion")

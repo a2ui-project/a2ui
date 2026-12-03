@@ -25,6 +25,7 @@ from pydantic import Field
 import pytest
 
 from a2ui.core import (
+    A2uiCatalogError,
     AllowlistUrlSecurityPolicy,
     BASIC_CATALOG_URL_PROPERTIES,
     Catalog,
@@ -240,6 +241,38 @@ def test_reported_blocked_urls_are_bounded() -> None:
     assert len(warnings) == 258
 
 
+def test_reported_blocked_urls_are_keyed_by_length_and_prefix() -> None:
+    surface = SurfaceModel("s", None, protocol_version="1.0")
+    warnings = _record_warnings(surface)
+    prefix = "javascript:" + "a" * 4096
+    surface.sanitize_url(prefix + "1", "navigation")
+    # Same length and first 2048 characters: the same report.
+    surface.sanitize_url(prefix + "2", "navigation")
+    # Another length: another report.
+    surface.sanitize_url(prefix + "22", "navigation")
+    assert len(warnings) == 2
+
+
+@pytest.mark.parametrize("value", ["Media", "", 1, None])
+def test_catalog_documents_with_unknown_url_contexts_fail_to_load(value: Any) -> None:
+    with pytest.raises(
+        A2uiCatalogError, match="'/components/Shape/properties/src/x-a2ui-url-context'"
+    ):
+        Catalog.from_json({
+            "catalogId": "https://example.com/shapes.json",
+            "protocolVersion": "1.0",
+            "components": {
+                "Shape": {
+                    "type": "object",
+                    "properties": {
+                        "component": {"const": "Shape"},
+                        "src": {"type": "string", "x-a2ui-url-context": value},
+                    },
+                }
+            },
+        })
+
+
 def test_non_string_urls_are_blocked_and_reported_once() -> None:
     surface = SurfaceModel("s", None, protocol_version="1.0")
     warnings = _record_warnings(surface)
@@ -430,6 +463,9 @@ def test_allowlist_rejects_entries_that_could_never_match(entry: str) -> None:
         ("https://[v1.x]/a", False),
         ("https://[cdn.example.com]/a", False),
         ("https://[::1]/a", True),
+        # A port out of range makes the URL invalid, without raising.
+        ("https://a.example:99999999999999999999/a", False),
+        ("https://a.example:65536/a", False),
         # Escapes that don't decode as UTF-8 make the host invalid.
         ("https://b%FCcher.example/a", False),
     ],
