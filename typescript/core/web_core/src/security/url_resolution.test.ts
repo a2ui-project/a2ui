@@ -866,6 +866,24 @@ describe('URL security follow-ups', () => {
     assert.strictEqual(warnings.length, 258);
   });
 
+  it('resolves a value that is not a string to undefined without a warning', async () => {
+    const {processor} = createProcessor(new PermissiveUrlSecurityPolicy());
+    const {surface, warnings} = createSurface(processor, [
+      {id: 'root', component: 'Text', text: 'hi'},
+    ]);
+    const context = new ComponentContext(surface, 'root');
+    for (const value of [undefined, null, 42, {href: 'https://cdn.example.com/a'}]) {
+      // A custom component may pass an optional prop or a data model value as is.
+      assert.strictEqual(context.sanitizeUrl(value as unknown as string, 'media'), undefined);
+      assert.strictEqual(
+        context.dataContext.sanitizeUrl(value as unknown as string, 'media'),
+        undefined,
+      );
+    }
+    await flush();
+    assert.deepStrictEqual(warnings, []);
+  });
+
   it('types URL props as string | undefined and other props as before', () => {
     type Equal<A, B> =
       (<V>() => V extends A ? 1 : 2) extends <V>() => V extends B ? 1 : 2 ? true : false;
