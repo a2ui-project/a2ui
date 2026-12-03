@@ -455,7 +455,7 @@ def test_semantic_types_price_min_and_bounded_number_range() -> None:
     assert sem_in is SemanticType.BOUNDED
 
 
-def _lower_and_commit(
+async def _lower_and_commit(
     expander: MacroExpander,
     messages: Sequence[AgentToRendererMessage],
     *,
@@ -463,7 +463,7 @@ def _lower_and_commit(
     renderer_state: RendererState | None = None,
 ) -> list[AgentToRendererMessage]:
     """Lowers macros in `messages`, then commits to `renderer_state` or validates."""
-    lowered = expander.transform_to_transport(messages)
+    lowered = await expander.transform_to_transport(messages)
     if renderer_state is not None:
         renderer_state.commit(lowered)
     else:
@@ -471,7 +471,8 @@ def _lower_and_commit(
     return list(lowered)
 
 
-def test_macro_dedup_and_transport_multiturn_and_qualified_shadowing() -> None:
+@pytest.mark.asyncio
+async def test_macro_dedup_and_transport_multiturn_and_qualified_shadowing() -> None:
     from a2ui.builder.v1_0 import Card, Column, DynamicString, Text
 
     @macro(
@@ -504,7 +505,7 @@ def test_macro_dedup_and_transport_multiturn_and_qualified_shadowing() -> None:
     parser = ExpressFormat(inf).create_parser()
     state = RendererState([basic])
 
-    turn1 = _lower_and_commit(
+    turn1 = await _lower_and_commit(
         expander,
         parser.compile('root = Column(children=[ProductTile(title="A", sku="1")])'),
         catalogs=[basic],
@@ -512,7 +513,7 @@ def test_macro_dedup_and_transport_multiturn_and_qualified_shadowing() -> None:
     )
     assert turn1
     # The update carries no `createSurface`; Express stamps `@catalogId` on the macro component.
-    turn2 = _lower_and_commit(
+    turn2 = await _lower_and_commit(
         expander,
         parser.compile(
             'surface("main", update=true)\n'
@@ -558,7 +559,7 @@ def test_macro_dedup_and_transport_multiturn_and_qualified_shadowing() -> None:
             },
         },
     ])
-    lowered = _lower_and_commit(
+    lowered = await _lower_and_commit(
         MacroExpander(
             [ProductTile],
             catalog_id="urn:test:macros",

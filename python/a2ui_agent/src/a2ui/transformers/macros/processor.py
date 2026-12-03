@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence as AbcSequence, Set as AbstractSet
 from enum import Enum
+import inspect
 import types
 from typing import (
     Any,
@@ -733,29 +734,22 @@ class _MacroProcessor:
         """Returns the registered macro metadata for ``macro_name``, or None."""
         return self._macros.get(macro_name)
 
-    def expand(
+    async def invoke(
         self,
         macro_name: str,
         args: dict[str, Any],
-        instance_id: str | None = None,
         *,
         protocol_version: str | None = None,
-        reserved_ids: AbstractSet[str] | None = None,
-    ) -> list[dict[str, Any]]:
-        """Executes a macro by name with provided arguments and returns flat component dicts.
+    ) -> tuple[ComponentBuilderNode, bool]:
+        """Coerces args, executes a sync/async macro, and validates its returned tree.
 
-        Args:
-            macro_name: The registered macro function name.
-            args: Keyword arguments for the macro invocation.
-            instance_id: The ID assigned to this macro component instance (becomes root component ID).
-            protocol_version: Optional envelope protocol version (e.g. ``"1.0"``).
-            reserved_ids: Optional set of sibling component IDs that auto-allocated
-                descendant IDs must avoid.
+        This phase performs all user code and async I/O without allocating
+        component IDs, allowing sibling macros to run concurrently before
+        deterministic sequential flattening.
 
         Returns:
-            List of standard A2UI component dictionaries ready for updateComponents.
+            ``(root_node, check_v1_0_names)`` ready for :meth:`flatten_result`.
         """
-        root_id = instance_id
         meta = self._macros.get(macro_name)
         if meta is None:
             raise KeyError(f"Macro '{macro_name}' is not registered.")
@@ -792,8 +786,10 @@ class _MacroProcessor:
             else:
                 coerced_args[p_name] = p_val
 
-        # Execute macro layout function
+        # Execute macro layout function (sync inline or awaitable)
         result = meta.func(**coerced_args)
+        if inspect.isawaitable(result):
+            result = await result
 
         if isinstance(result, (str, bytes)):
             raise TypeError(
@@ -838,11 +834,22 @@ class _MacroProcessor:
                 f" expected v{effective_family}."
             )
 
-        # Flatten into primitive components with ID namespacing and root stitching
+        return root_node, (use_v1_0 or "1.0" in node_versions)
+
+    def flatten_result(
+        self,
+        macro_name: str,
+        root_node: ComponentBuilderNode,
+        *,
+        check_v1_0_names: bool,
+        instance_id: str | None = None,
+        reserved_ids: AbstractSet[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Flattens a validated macro builder tree into flat component dicts."""
         flattened = flatten_component_tree(
-            root_node, root_id=root_id, reserved_ids=reserved_ids
+            root_node, root_id=instance_id, reserved_ids=reserved_ids
         )
-        if use_v1_0 or "1.0" in node_versions:
+        if check_v1_0_names:
             _validate_v1_0_macro_name(macro_name)
             for comp in flattened:
                 comp_name = comp.get("component") if isinstance(comp, dict) else None
@@ -855,6 +862,42 @@ class _MacroProcessor:
                         " 'Surface'."
                     )
         return flattened
+
+    async def expand(
+        self,
+        macro_name: str,
+        args: dict[str, Any],
+        instance_id: str | None = None,
+        *,
+        protocol_version: str | None = None,
+        reserved_ids: AbstractSet[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Executes a synchronous or async macro by name and returns flat component dicts.
+
+        Synchronous macros execute inline on the calling event loop without thread
+        offloading.
+
+        Args:
+            macro_name: The registered macro function name.
+            args: Keyword arguments for the macro invocation.
+            instance_id: The ID assigned to this macro component instance (becomes root component ID).
+            protocol_version: Optional envelope protocol version (e.g. ``"1.0"``).
+            reserved_ids: Optional set of sibling component IDs that auto-allocated
+                descendant IDs must avoid.
+
+        Returns:
+            List of standard A2UI component dictionaries ready for updateComponents.
+        """
+        root_node, check_v1_0_names = await self.invoke(
+            macro_name, args, protocol_version=protocol_version
+        )
+        return self.flatten_result(
+            macro_name,
+            root_node,
+            check_v1_0_names=check_v1_0_names,
+            instance_id=instance_id,
+            reserved_ids=reserved_ids,
+        )
 
 
 __all__: list[str] = []

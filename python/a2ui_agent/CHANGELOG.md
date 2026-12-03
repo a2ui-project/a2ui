@@ -1,5 +1,15 @@
 ## Unreleased
 
+- **BREAKING CHANGE**: Make `MacroExpander.transform_to_transport`,
+  `transform_to_inference`, and `expand_macro` asynchronous (`async def`) with
+  parallel sibling macro expansion, optional `max_concurrency` keyword-only
+  throttling on `transform_to_transport(..., max_concurrency=...)`, sibling
+  cancellation on failure, and support for `async def` macros, callable
+  objects (`__call__`, `__slots__`), bound methods, and `functools.partial`
+  wrappers. Recommended migration: `await` calls to
+  `expander.transform_to_transport(...)`, `expander.transform_to_inference(...)`,
+  and `expander.expand_macro(...)`
+  ([#4455](https://github.com/a2ui-project/a2ui/issues/4455)).
 - **BREAKING CHANGE**: `MacroExpander` now defaults `on_error` to `"raise"`
   (raising `A2uiValidationError` on runtime macro expansion failures) instead of
   `"passthrough"`, rejects duplicate macro names in `__init__`, and rejects bare
