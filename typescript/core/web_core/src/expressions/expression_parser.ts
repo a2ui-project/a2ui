@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 
-import {DynamicValue} from '../types/common-types.js';
+import {isValidUax31Identifier} from '../common/uax31.js';
 import {A2uiExpressionError} from '../errors.js';
+import {DynamicValue} from '../types/common-types.js';
 
 /**
  * The maximum allowed length for expression template strings to prevent resource exhaustion (CWE-400),
@@ -68,7 +69,7 @@ export class ExpressionParser {
    *
    * @param input Raw string to parse.
    * @param depth Current recursion depth.
-   * @returns An array of parsed dynamic values and literals.
+   * @return An array of parsed dynamic values and literals.
    */
   public parse(input: string, depth = 0): DynamicValue[] {
     if (depth > ExpressionParser.MAX_DEPTH) {
@@ -161,7 +162,7 @@ export class ExpressionParser {
    *
    * @param expr The expression string to parse.
    * @param depth The current recursion depth.
-   * @returns The resolved DynamicValue.
+   * @return The resolved DynamicValue.
    */
   public parseExpression(expr: string, depth = 0): DynamicValue {
     expr = expr.trim();
@@ -255,6 +256,9 @@ export class ExpressionParser {
     scanner: Scanner,
     depth: number,
   ): {call: string; args: Record<string, unknown>; returnType: 'any'} {
+    if (funcName && !funcName.startsWith('@') && !isValidUax31Identifier(funcName)) {
+      throw new A2uiExpressionError(`Invalid function name '${funcName}'`);
+    }
     scanner.match('(');
     scanner.skipWhitespace();
 
@@ -266,6 +270,11 @@ export class ExpressionParser {
       if (!scanner.match(':')) {
         throw new A2uiExpressionError(
           `Expected ':' after argument name '${argName}' in function '${funcName}'`,
+        );
+      }
+      if (!argName) {
+        throw new A2uiExpressionError(
+          `Expected argument name before ':' in function '${funcName}'`,
         );
       }
       scanner.skipWhitespace();
@@ -292,7 +301,11 @@ export class ExpressionParser {
   }
 
   private scanIdentifier(scanner: Scanner): string {
+    if (scanner.isAtEnd() || !isValidUax31Identifier(scanner.peek())) {
+      return '';
+    }
     const start = scanner.pos;
+    scanner.advance();
     while (!scanner.isAtEnd() && isIdContinue(scanner.peek())) {
       scanner.advance();
     }
