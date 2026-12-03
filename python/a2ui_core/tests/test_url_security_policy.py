@@ -33,6 +33,7 @@ from a2ui.core import (
     MessageProcessor,
     MessageProcessorOptions,
     PermissiveUrlSecurityPolicy,
+    RpcHandler,
     SurfaceModel,
     URL_CONTEXT_KEYWORD,
     UrlCheckInfo,
@@ -43,7 +44,7 @@ from a2ui.core import (
     url_property,
 )
 from a2ui.core.basic_catalog import v0_9, v1_0
-from a2ui.core.catalog import ModelComponentApi
+from a2ui.core.catalog import ComponentApi, ModelComponentApi
 from a2ui.core.resolution import ComponentContext, GenericBinder
 from a2ui.core.schema.v1_0.common_types import ComponentCommon, DynamicString
 
@@ -462,6 +463,7 @@ def test_allowlist_rejects_entries_that_could_never_match(entry: str) -> None:
         # Only an IPv6 address may be written in brackets.
         ("https://[v1.x]/a", False),
         ("https://[cdn.example.com]/a", False),
+        ("https://[::%31]/a", False),
         ("https://[::1]/a", True),
         # A port out of range makes the URL invalid, without raising.
         ("https://a.example:99999999999999999999/a", False),
@@ -828,3 +830,160 @@ def test_a_mark_on_a_list_applies_to_its_items() -> None:
     )
     assert _props(surface, "list")["srcs"] == [None, "https://cdn.example.com/b.png"]
     assert _props(surface, "single")["srcs"] is None
+
+
+def test_root_catchall_and_allof_keep_url_marks_and_skip_envelope_keys() -> None:
+    catalog = Catalog(
+        catalog_id="https://example.com/extras.json",
+        protocol_version="1.0",
+        components=[
+            ComponentApi(
+                "Extras",
+                {
+                    "type": "object",
+                    "properties": {"component": {"const": "Extras"}},
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-a2ui-url-context": "media",
+                    },
+                },
+            ),
+            ComponentApi(
+                "AllOfExtras",
+                {
+                    "allOf": [
+                        {
+                            "type": "object",
+                            "properties": {"component": {"const": "AllOfExtras"}},
+                        },
+                        {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string",
+                                "x-a2ui-url-context": "media",
+                            },
+                        },
+                    ]
+                },
+            ),
+            ComponentApi(
+                "Rec",
+                {
+                    "type": "object",
+                    "properties": {"component": {"const": "Rec"}},
+                    "additionalProperties": {
+                        "$ref": "common_types.json#/$defs/DynamicString"
+                    },
+                },
+            ),
+        ],
+    )
+    policy = AllowlistUrlSecurityPolicy(
+        media=["cdn.example.com"],
+        url_properties={catalog.catalog_id: {"Rec": {"src": "media"}}},
+    )
+    processor = _processor([catalog], policy)
+    surface = _create_surface(
+        processor,
+        catalog.catalog_id,
+        [
+            {
+                "id": "root",
+                "component": "Extras",
+                "logo": "https://evil.example/logo.png",
+                "ok": "https://cdn.example.com/ok.png",
+            },
+            {
+                "id": "allof",
+                "component": "AllOfExtras",
+                "logo": "https://evil.example/logo.png",
+            },
+            {
+                "id": "rec",
+                "component": "Rec",
+                "src": {"@path": "/bad"},
+                "other": {"@path": "/good"},
+            },
+        ],
+        dataModel={
+            "bad": "https://evil.example/bad.png",
+            "good": "https://cdn.example.com/good.png",
+        },
+    )
+    extras_props = _props(surface, "root")
+    assert extras_props["logo"] is None
+    assert extras_props["ok"] == "https://cdn.example.com/ok.png"
+    assert _props(surface, "allof")["logo"] is None
+    rec_props = _props(surface, "rec")
+    assert rec_props["src"] is None
+    assert rec_props["other"] == "https://cdn.example.com/good.png"
+
+
+def test_host_url_properties_mark_array_properties_and_catalog_allows_none_in_maps() -> (
+    None
+):
+    catalog = Catalog.from_json({
+        "catalogId": "https://example.com/slides-host.json",
+        "protocolVersion": "1.0",
+        "components": {
+            "Slides": {
+                "type": "object",
+                "properties": {
+                    "component": {"const": "Slides"},
+                    "srcs": {"type": "array", "items": {"type": "string"}},
+                    "extra": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-a2ui-url-context": "none",
+                        },
+                    },
+                },
+                "required": ["component"],
+            }
+        },
+    })
+    policy = AllowlistUrlSecurityPolicy(
+        media=["cdn.example.com"],
+        url_properties={catalog.catalog_id: {"Slides": {"srcs": "media"}}},
+    )
+    processor = _processor([catalog], policy)
+    surface = _create_surface(
+        processor,
+        catalog.catalog_id,
+        [{
+            "id": "root",
+            "component": "Slides",
+            "srcs": ["https://evil.example/a.png", "https://cdn.example.com/b.png"],
+        }],
+    )
+    assert _props(surface, "root")["srcs"] == [None, "https://cdn.example.com/b.png"]
+
+
+def test_rpc_fallback_and_added_catalog_surfaces_apply_the_policy() -> None:
+    opened: list[str] = []
+    policy = AllowlistUrlSecurityPolicy(navigation=["*.example.com"])
+    rpc = RpcHandler(
+        [v1_0.BasicCatalog()],
+        url_security_policy=policy,
+        open_url_handler=lambda url, _info: opened.append(url),
+    )
+    fallback_ctx = rpc._ensure_data_context(None, v1_0.BasicCatalog(), "c1")
+    assert fallback_ctx is not None
+    assert fallback_ctx.sanitize_url("https://evil.test/x", "navigation") is None
+    fallback_ctx.resolve_action({
+        "functionCall": {"call": "openUrl", "args": {"url": "https://a.example.com/p"}}
+    })
+    assert opened == ["https://a.example.com/p"]
+
+    processor = _processor(
+        [Catalog(catalog_id="https://example.com/other.json", protocol_version="1.0")],
+        AllowlistUrlSecurityPolicy(media=["cdn.example.com"]),
+    )
+    processor.add_catalog(v1_0.BasicCatalog())
+    surface = _create_surface(
+        processor,
+        V10_BASIC_ID,
+        [{"id": "root", "component": "Image", "url": "https://evil.example/a.png"}],
+    )
+    assert _props(surface, "root")["url"] is None
