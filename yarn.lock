@@ -216,6 +216,28 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@a2ui/decision-playground@workspace:samples/client/lit/decision_playground":
+  version: 0.0.0-use.local
+  resolution: "@a2ui/decision-playground@workspace:samples/client/lit/decision_playground"
+  dependencies:
+    "@a2a-js/sdk": "npm:^0.3.13"
+    "@a2ui/lit": "workspace:*"
+    "@a2ui/markdown-it": "workspace:*"
+    "@a2ui/web_core": "workspace:*"
+    "@lit-labs/signals": "npm:^0.3.0"
+    "@lit/context": "npm:^1.1.6"
+    "@types/node": "npm:^25.9.3"
+    eslint: "npm:^10.4.1"
+    gts: "npm:^7.0.0"
+    jsdom: "npm:^29.1.1"
+    lit: "npm:^3.3.3"
+    typescript: "npm:6.0.3"
+    vite: "npm:^8.0.16"
+    vitest: "npm:^4.1.8"
+    wireit: "npm:^0.15.0-pre.2"
+  languageName: unknown
+  linkType: soft
+
 "@a2ui/e2e-agent-ts@workspace:e2e/agents/typescript":
   version: 0.0.0-use.local
   resolution: "@a2ui/e2e-agent-ts@workspace:e2e/agents/typescript"
