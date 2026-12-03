@@ -139,7 +139,8 @@ def test_macro_expander_same_catalog_collision_raises() -> None:
         ).transform_catalogs([cat])
 
 
-def test_macro_transform_and_renderer_state_commit_and_rollback() -> None:
+@pytest.mark.asyncio
+async def test_macro_transform_and_renderer_state_commit_and_rollback() -> None:
     cat = _basic_v1_catalog()
     macro_cid = "https://example.com/macros"
     msgs = to_message_models([
@@ -168,12 +169,12 @@ def test_macro_transform_and_renderer_state_commit_and_rollback() -> None:
     )
 
     # Stateless transform + validate
-    transformed = expander.transform_to_transport(msgs)
+    transformed = await expander.transform_to_transport(msgs)
     validate_payload([cat], transformed)
 
     # Stateful atomic commit
     state = RendererState([cat])
-    transformed_stateful = expander.transform_to_transport(msgs)
+    transformed_stateful = await expander.transform_to_transport(msgs)
     touched = state.commit(transformed_stateful)
     assert touched == ["s1"]
     assert state.get_surface("s1") is not None
@@ -290,7 +291,8 @@ def test_validate_payload_preserves_defaultless_surface() -> None:
         )
 
 
-def test_two_turn_sidecar_macro_stateless_defaultless_surface_and_explicit_updates() -> (
+@pytest.mark.asyncio
+async def test_two_turn_sidecar_macro_stateless_defaultless_surface_and_explicit_updates() -> (
     None
 ):
     cat = _basic_v1_catalog()
@@ -321,7 +323,7 @@ def test_two_turn_sidecar_macro_stateless_defaultless_surface_and_explicit_updat
             },
         },
     ])
-    expanded_turn1 = expander.transform_to_transport(turn1)
+    expanded_turn1 = await expander.transform_to_transport(turn1)
     state.commit(expanded_turn1)
     assert state.surface_catalogs["s1"] is None
 
@@ -338,7 +340,7 @@ def test_two_turn_sidecar_macro_stateless_defaultless_surface_and_explicit_updat
             }],
         },
     }])
-    expanded_turn2 = expander.transform_to_transport(turn2)
+    expanded_turn2 = await expander.transform_to_transport(turn2)
     state.commit(expanded_turn2)
     dumped = to_message_dicts(expanded_turn2)
     comp_types = [c["component"] for c in dumped[0]["updateComponents"]["components"]]

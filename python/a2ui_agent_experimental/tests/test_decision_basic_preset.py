@@ -238,8 +238,9 @@ def test_preset_exports_and_catalog_metadata() -> None:
         )
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("macro_name", EXPECTED_BLOCK_NAMES)
-def test_every_block_macro_expands_and_validates(macro_name: str) -> None:
+async def test_every_block_macro_expands_and_validates(macro_name: str) -> None:
     basic_catalog = _load_basic_catalog()
     expander = MacroExpander(
         BASIC_BLOCK_MACROS,
@@ -269,7 +270,7 @@ def test_every_block_macro_expands_and_validates(macro_name: str) -> None:
                 },
             },
         ])
-        expanded = expander.transform_to_transport(messages)
+        expanded = await expander.transform_to_transport(messages)
         validate_payload([basic_catalog], expanded)
 
         dumped = to_message_dicts(expanded)
@@ -304,12 +305,13 @@ def test_macro_placement_hints_in_decision_graph() -> None:
         assert "Column" in spec.allowed_parents
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "template",
     BASIC_ARCHETYPE_TEMPLATES,
     ids=[t.id for t in BASIC_ARCHETYPE_TEMPLATES],
 )
-def test_archetype_templates_parse_prune_and_expand(template: Any) -> None:
+async def test_archetype_templates_parse_prune_and_expand(template: Any) -> None:
     basic_catalog = _load_basic_catalog()
     expander = MacroExpander(
         BASIC_BLOCK_MACROS,
@@ -368,5 +370,5 @@ def test_archetype_templates_parse_prune_and_expand(template: Any) -> None:
                 },
             },
         ])
-        expanded = expander.transform_to_transport(wire)
+        expanded = await expander.transform_to_transport(wire)
         validate_payload([basic_catalog], expanded)

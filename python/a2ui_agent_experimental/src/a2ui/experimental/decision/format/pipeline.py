@@ -663,9 +663,9 @@ class ComposedDecisionSynthesizer:
         if not isinstance(block, DecisionBlock):
             raise TypeError("synthesize() requires a DecisionBlock.")
         if block.delete:
-            return self._delete(block, renderer_state)
+            return await self._delete(block, renderer_state)
         ctx = self._prepare(block)
-        cached = self._try_cache(ctx, renderer_state)
+        cached = await self._try_cache(ctx, renderer_state)
         if cached is not None:
             return cached
         with self._plan_cache.transaction():
@@ -844,7 +844,7 @@ class ComposedDecisionSynthesizer:
                 )
         return restored
 
-    def _finalize(
+    async def _finalize(
         self,
         messages: Sequence[AgentToRendererMessage],
         renderer_state: RendererState | None,
@@ -856,7 +856,7 @@ class ComposedDecisionSynthesizer:
         lowered = list(messages)
         transport_create_cids = self._capture_transport_create_catalog_ids(lowered)
         for expander in self._expanders:
-            lowered = expander.transform_to_transport(lowered)
+            lowered = await expander.transform_to_transport(lowered)
         if transport_create_cids:
             lowered = self._restore_transport_create_catalog_ids(
                 lowered, transport_create_cids
@@ -867,7 +867,7 @@ class ComposedDecisionSynthesizer:
             validate_payload(self._catalogs, lowered)
         return lowered
 
-    def _delete(
+    async def _delete(
         self, block: DecisionBlock, renderer_state: RendererState | None
     ) -> SynthesisResult:
         """Emits `deleteSurface` and forgets the cached plan."""
@@ -880,10 +880,10 @@ class ComposedDecisionSynthesizer:
             renderer_state is not None
             and renderer_state.get_surface(block.surface_id) is not None
         )
-        lowered = self._finalize(messages, renderer_state if held else None)
+        lowered = await self._finalize(messages, renderer_state if held else None)
         return SynthesisResult(messages=tuple(lowered), tier=TIER_DELETE)
 
-    def _try_cache(
+    async def _try_cache(
         self, ctx: TurnContext, renderer_state: RendererState | None
     ) -> SynthesisResult | None:
         """Emits a data-only `updateDataModel` when the payload shape is unchanged."""
@@ -909,7 +909,7 @@ class ComposedDecisionSynthesizer:
                 "value": value,
             },
         }])
-        lowered = self._finalize(messages, renderer_state)
+        lowered = await self._finalize(messages, renderer_state)
         return SynthesisResult(
             messages=tuple(lowered),
             tier=TIER_CACHED,
@@ -984,7 +984,7 @@ class ComposedDecisionSynthesizer:
                 },
             },
         ])
-        lowered = self._finalize(
+        lowered = await self._finalize(
             _with_replacement_delete(messages, sid, renderer_state), renderer_state
         )
         if outcome.reactive and not degraded:
@@ -1186,7 +1186,7 @@ class ComposedDecisionSynthesizer:
                 self._catalogs, surface_id=block.surface_id
             ).create_parser()
             messages = to_message_models(list(parser.compile(block.fallback_dsl)))
-            return self._finish_fallback(
+            return await self._finish_fallback(
                 messages,
                 TIER_FALLBACK_DSL,
                 block,
@@ -1227,7 +1227,7 @@ class ComposedDecisionSynthesizer:
                     pruned = True
         redacted_block = replace(block, payload=MappingProxyType(ctx.data))
         produced = await active_fallback(redacted_block, active)
-        return self._finish_fallback(
+        return await self._finish_fallback(
             to_message_models(list(produced)),
             TIER_FALLBACK_PRUNED if pruned else TIER_FALLBACK_FULL,
             block,
@@ -1237,7 +1237,7 @@ class ComposedDecisionSynthesizer:
             sufficiency_probability=suff_prob,
         )
 
-    def _finish_fallback(
+    async def _finish_fallback(
         self,
         messages: list[AgentToRendererMessage],
         tier: str,
@@ -1248,7 +1248,7 @@ class ComposedDecisionSynthesizer:
         uncovered_capabilities: tuple[str, ...] = (),
         sufficiency_probability: float | None = None,
     ) -> SynthesisResult:
-        lowered = self._finalize(
+        lowered = await self._finalize(
             _with_replacement_delete(messages, block.surface_id, renderer_state),
             renderer_state,
         )

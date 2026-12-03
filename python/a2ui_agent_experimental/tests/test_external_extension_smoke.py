@@ -29,6 +29,8 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
+import pytest
+
 from a2ui.builder.v1_0 import Card, Column, DynamicString, Text
 from a2ui.core import CatalogApi
 from a2ui.core.basic_catalog import BasicCatalog
@@ -85,7 +87,7 @@ class _ToyExternalToolBinder:
         self._macro_name = macro_inspector.component_names()[0]
         self._default_cid = resolve_default_catalog_id(self._transport_catalogs)
 
-    def produce(
+    async def produce(
         self,
         tool_response: Any,
         *,
@@ -146,7 +148,7 @@ class _ToyExternalToolBinder:
                 },
             },
         ])
-        transformed = list(self._expander.transform_to_transport(raw_msgs))
+        transformed = list(await self._expander.transform_to_transport(raw_msgs))
         if renderer_state is not None:
             renderer_state.commit(transformed)
         else:
@@ -240,13 +242,14 @@ def test_smoke_file_uses_no_a2ui_decision_adk_or_private_imports() -> None:
                     ), f"Deep or disallowed A2UI import: {alias.name}"
 
 
-def test_third_party_tool_binder_and_prose_upgrader_end_to_end() -> None:
+@pytest.mark.asyncio
+async def test_third_party_tool_binder_and_prose_upgrader_end_to_end() -> None:
     basic = BasicCatalog(ProtocolVersion.V1_0)
     state = RendererState([basic])
 
     # 1. Third-party tool-to-UI binder using public macro and commit helpers.
     toy_binder = _ToyExternalToolBinder([basic], ToyMetricCard, "urn:thirdparty:macros")
-    tool_msgs = toy_binder.produce(
+    tool_msgs = await toy_binder.produce(
         {"label": "CPU Load", "value": "42%", "status": "ok"},
         surface_id="ext_tool_fc_1",
         renderer_state=state,
