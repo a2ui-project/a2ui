@@ -378,4 +378,14 @@ The policy doesn't apply to data sent back to the agent your app already talks t
 | Swift      | In progress ([#4121](https://github.com/a2ui-project/a2ui/pull/4121)) | Not available                                                         |
 | Kotlin     | Not available                                                         | Not available                                                         |
 
-Each core SDK that adds the policy follows the same rules and passes the same conformance suite, with names adapted to the language.
+Each core SDK that adds the policy follows the same rules and passes the same conformance suite, with names adapted to the language. The pull requests above use these names:
+
+| Concept             | TypeScript                                                  | Python                                                      | Dart                                                        | Swift                                                       |
+| :------------------ | :---------------------------------------------------------- | :---------------------------------------------------------- | :---------------------------------------------------------- | :---------------------------------------------------------- |
+| Policies            | `AllowlistUrlSecurityPolicy`, `PermissiveUrlSecurityPolicy` | `AllowlistUrlSecurityPolicy`, `PermissiveUrlSecurityPolicy` | `AllowlistUrlSecurityPolicy`, `PermissiveUrlSecurityPolicy` | `AllowlistURLSecurityPolicy`, `PermissiveURLSecurityPolicy` |
+| Processor option    | `urlSecurityPolicy`                                         | `url_security_policy`                                       | `urlSecurityPolicy`                                         | `urlSecurityPolicy`                                         |
+| Open handler        | `openUrlHandler` processor option                           | `open_url_handler` processor option                         | `openUrlHandler` processor option                           | `openURLHandler` argument of the basic catalog              |
+| Check a URL in code | `sanitizeUrl`                                               | `sanitize_url`                                              | `sanitizeUrl`                                               | `sanitizeURL`                                               |
+| Mark a property     | `mediaUrl()`, `navigationUrl()`, `iframeUrl()`              | `url_property('media')`                                     | `UrlSchema.media()`                                         | `URLSchema.dynamicString(.media)`                           |
+| Blocked URLs        | `SurfaceModel.onWarning`                                    | `SurfaceModel.on_warning`                                   | `SurfaceModel.onWarning` (URL fields in `details`)          | `urlBlockedPublisher`                                       |
+| Agent payload check | `checkPayloadUrls` in `@a2ui/agent`                         | `check_payload_urls` in `a2ui.utils`                        | Not available                                               | Not available                                               |
