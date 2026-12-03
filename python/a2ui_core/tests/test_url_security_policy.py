@@ -360,11 +360,64 @@ def test_allowlist_rejects_unknown_contexts() -> None:
         AllowlistUrlSecurityPolicy(rewrite={"script": lambda u, c, i: u})  # type: ignore[dict-item]
 
 
-def test_allowlist_normalizes_unicode_and_percent_encoded_hosts() -> None:
-    policy = AllowlistUrlSecurityPolicy(media=["bücher.example", "cdn.example.com"])
+def test_allowlist_normalizes_percent_encoded_hosts() -> None:
+    policy = AllowlistUrlSecurityPolicy(
+        media=["xn--bcher-kva.example", "cdn.example.com"]
+    )
     assert apply_url_security_policy(policy, "https://xn--bcher-kva.example/a", "media")
     assert apply_url_security_policy(policy, "https://cdn%2Eexample.com/a", "media")
     assert apply_url_security_policy(policy, "https://cdn.example.com./a", "media")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://bücher.example/a",
+        # Percent-encoded `ü`, which browsers decode before converting.
+        "https://b%C3%BCcher.example/a",
+        # Full-width letters, which browsers map to `fass.de`.
+        "https://ＦＡＳＳ.de/a",
+    ],
+)
+def test_allowlist_never_matches_non_ascii_hosts(url: str) -> None:
+    policy = AllowlistUrlSecurityPolicy(
+        media=["xn--bcher-kva.example", "bcher.example", "fass.de"]
+    )
+    assert apply_url_security_policy(policy, url, "media") is None
+    assert apply_url_security_policy(PermissiveUrlSecurityPolicy(), url, "media")
+
+
+@pytest.mark.parametrize("entry", ["bücher.example", "*.bücher.example", "127.1"])
+def test_allowlist_rejects_non_ascii_and_numeric_shorthand_entries(entry: str) -> None:
+    with pytest.raises(ValueError, match="Invalid media host entry"):
+        AllowlistUrlSecurityPolicy(media=[entry])
+
+
+@pytest.mark.parametrize(
+    ("url", "allowed"),
+    [
+        # Browsers percent-decode and drop one trailing dot before reading a
+        # host as an IPv4 number.
+        ("https://127.1./a", False),
+        ("https://127%2E1/a", False),
+        ("https://%31%32%37.1/a", False),
+        ("https://good.example@127.1:443/a", False),
+        ("https://0x/a", False),
+        ("https://1.2.3.04/a", False),
+        ("https://127.0.0.1./a", True),
+        ("https://1.2.3.4../a", True),
+        ("https://a.1b/a", True),
+    ],
+)
+def test_numeric_host_edge_forms(url: str, allowed: bool) -> None:
+    result = apply_url_security_policy(PermissiveUrlSecurityPolicy(), url, "media")
+    assert (result is not None) is allowed
+
+
+def test_allowlist_matches_ipv4_mapped_ipv6_addresses_in_any_form() -> None:
+    policy = AllowlistUrlSecurityPolicy(media=["[::ffff:7f00:1]"])
+    assert apply_url_security_policy(policy, "https://[::ffff:127.0.0.1]/a", "media")
+    assert apply_url_security_policy(policy, "https://[::FFFF:7F00:0001]/a", "media")
 
 
 def test_redact_url_forms() -> None:
