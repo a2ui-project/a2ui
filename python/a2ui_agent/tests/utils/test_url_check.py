@@ -1315,3 +1315,69 @@ def test_literal_open_url_calls_are_checked_as_navigation() -> None:
     assert (
         components[1]["action"]["functionCall"]["args"]["url"] == "https://example.com/"
     )
+
+
+def test_components_sent_before_create_surface_stay_bound() -> None:
+    # If an earlier payload created the surface, the renderer rejects the
+    # `createSurface` and keeps the Image bound to /u.
+    payload = [
+        _update({"id": "root", "component": "Image", "url": {"@path": "/u"}}),
+        _create(_V10_BASIC_ID),
+        _data("/u", "https://evil.example/a.png"),
+    ]
+    result = check_payload_urls([_BASIC_V10], payload, policy=_CDN_ONLY)
+    assert [(b.message_index, b.component_id) for b in result.blocked] == [(2, "root")]
+
+
+def test_v09_open_url_calls_are_checked_and_the_policy_gets_the_renderer_info() -> None:
+    seen: list[UrlCheckInfo | None] = []
+
+    class Recording:
+
+        def sanitize_url(
+            self, url: str, context: UrlContext, info: UrlCheckInfo | None = None
+        ) -> str | None:
+            seen.append(info)
+            return None if "evil" in url else url
+
+    payload = [
+        {
+            "version": "v0.9",
+            "createSurface": {"surfaceId": "s", "catalogId": _V09_BASIC_ID},
+        },
+        {
+            "version": "v0.9",
+            "updateComponents": {
+                "surfaceId": "s",
+                "components": [{
+                    "id": "root",
+                    "component": "Button",
+                    "child": "label",
+                    "action": {
+                        "functionCall": {
+                            "call": "openUrl",
+                            "args": {"url": "https://evil.example/"},
+                        }
+                    },
+                }],
+            },
+        },
+    ]
+    result = check_payload_urls([_BASIC_V09], payload, policy=Recording())
+    assert [(b.property_name, b.function_name) for b in result.blocked] == [
+        ("action.functionCall.args.url", "openUrl")
+    ]
+    assert seen == [UrlCheckInfo(surface_id="s", function_name="openUrl")]
+
+
+def test_data_update_rechecks_follow_the_order_components_arrived() -> None:
+    payload = [
+        _create(_SLIDES.catalog_id, dataModel={"l": ["https://cdn.example.com/a"]}),
+        _update(
+            {"id": "first", "component": "Slides", "srcs": {"@path": "/l/0"}},
+            {"id": "second", "component": "Slides", "srcs": {"@path": "/l"}},
+        ),
+        _data("/l", ["https://evil.example/b"]),
+    ]
+    result = check_payload_urls([_SLIDES], payload, policy=_CDN_ONLY)
+    assert [b.component_id for b in result.blocked] == ["first", "second"]

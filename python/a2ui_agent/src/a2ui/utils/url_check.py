@@ -301,13 +301,18 @@ def check_payload_urls(
         key = (found.message_index, path, found.component_id, found.property_name)
         if key in reported:
             return
-        info = UrlCheckInfo(
-            surface_id=found.surface_id,
-            catalog_id=found.catalog_id,
-            component_type=found.component_type,
-            component_id=found.component_id,
-            property_name=found.property_name,
-            function_name=found.function_name,
+        # The policy gets what the renderer passes it: a function such as
+        # `openUrl` is checked with only the surface and function name.
+        info = (
+            UrlCheckInfo(surface_id=found.surface_id, function_name=found.function_name)
+            if found.function_name is not None
+            else UrlCheckInfo(
+                surface_id=found.surface_id,
+                catalog_id=found.catalog_id,
+                component_type=found.component_type,
+                component_id=found.component_id,
+                property_name=found.property_name,
+            )
         )
         if apply_url_security_policy(active_policy, url, context, info) is not None:
             return
@@ -490,14 +495,19 @@ def check_payload_urls(
                 # The renderer rejects a second `createSurface` for a surface.
                 continue
             deleted.discard(surface_id)
+            surface = _PayloadSurface()
             if surface_id in implicit:
                 # The payload updated this surface before creating it. If the
                 # surface is new, the renderer rejected those updates and
                 # applies this message as a new surface, so it is checked as
-                # one.
+                # one. If an earlier payload created it, the renderer rejects
+                # this message and keeps the components the updates sent, so
+                # their bindings are still re-checked on later data updates.
                 implicit.discard(surface_id)
                 epochs[surface_id] = epochs.get(surface_id, 0) + 1
-            surface = _PayloadSurface()
+                for kept in surfaces[surface_id].components.values():
+                    surface.components[kept.component_id or ""] = kept
+                    surface.bindings.add(kept)
             if isinstance(create.get("catalogId"), str):
                 surface.catalog_id = create["catalogId"]
             surfaces[surface_id] = surface
