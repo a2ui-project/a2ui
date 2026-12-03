@@ -183,7 +183,7 @@ class TestFixLicenses(unittest.TestCase):
         )
 
     def test_process_files_check_mode_errors(self):
-        sample_copyright = "# Copyright " + "2026 Google LLC\n"
+        sample_copyright = "# Copyright " + "2023 Google LLC\n"
         sample_http_url = "# http:" + "//www.apache.org/licenses\n"
         file1 = os.path.join(self.repo_root, "file1.py")
         with open(file1, "w", encoding="utf-8") as f:
@@ -254,6 +254,35 @@ class TestFixLicenses(unittest.TestCase):
         with patch("fix_licenses.get_tracked_files", return_value=[file1, file2]):
             errors = fix_licenses.process_files(self.repo_root, check_mode=True)
             self.assertEqual(len(errors), 2)
+
+    def test_process_files_keeps_year_after_2024(self):
+        content = (
+            "# Copyright "
+            + "2026 Google LLC\n# Licensed under the Apache License, Version 2.0\n"
+        )
+        file1 = os.path.join(self.repo_root, "file1.py")
+        with open(file1, "w", encoding="utf-8") as f:
+            f.write(content)
+
+        with patch("fix_licenses.get_tracked_files", return_value=[file1]):
+            errors = fix_licenses.process_files(self.repo_root, check_mode=True)
+            self.assertEqual(len(errors), 0)
+            fix_licenses.process_files(self.repo_root, check_mode=False)
+
+        with open(file1, "r", encoding="utf-8") as f:
+            self.assertEqual(f.read(), content)
+
+    def test_process_files_fix_mode_resets_invalid_years(self):
+        apache_line = "# Licensed under the Apache License, Version 2.0\n"
+        file1 = os.path.join(self.repo_root, "file1.py")
+        with open(file1, "w", encoding="utf-8") as f:
+            f.write("# Copyright " + "2020-2026 Google LLC\n" + apache_line)
+
+        with patch("fix_licenses.get_tracked_files", return_value=[file1]):
+            fix_licenses.process_files(self.repo_root, check_mode=False)
+
+        with open(file1, "r", encoding="utf-8") as f:
+            self.assertEqual(f.read(), "# Copyright 2024 Google LLC\n" + apache_line)
 
     def test_process_files_skips_empty_and_generated(self):
         empty_file = os.path.join(self.repo_root, "empty.py")

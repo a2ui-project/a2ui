@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+ Copyright 2026 Google LLC
+
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+
+      https://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+-->
+
+<resources>
+    <!-- The brand entries. Brand words belong here, in Brand.kt and in the theme, and nowhere else:
+         the other strings take the assistant's name as an argument. -->
+    <string name="app_name">Big Bento</string>
+    <string name="brand_tagline">Dinner, on the dot.</string>
+    <string name="brand_assistant">Ben</string>
+    <string name="brand_greeting">Hi, I\'m Ben. Ask me about your order.</string>
+    <!-- The end of the brand entries. -->
+
+    <!-- The title of the screen: the app's Help tab. -->
+    <string name="help">Help</string>
+    <string name="clear_chat">Clear chat</string>
+    <string name="more_options">More options</string>
+    <string name="settings">Settings</string>
+
+    <!-- The demo aids of the overflow menu. -->
+    <string name="kitchen_on_its_way">Kitchen: on its way</string>
+    <string name="kitchen_arrived_early">Kitchen: arrived early</string>
+    <!-- A switch: while it is on, rendering errors wait. Turning it off sends them. -->
+    <string name="hold_errors">Hold errors</string>
+    <!-- Shows in the top bar while errors are held back. The argument is how many are held. -->
+    <string name="held_errors">Errors held: %1$d</string>
+    <string name="replay_last_reply_slowly">Replay last reply slowly</string>
+    <string name="replay_last_reply_step_by_step">Replay last reply step by step</string>
+    <string name="next_message">Next message</string>
+    <!-- The overlay of a step-by-step replay, before its first message, with their number. -->
+    <string name="step_replay_start">0 of %1$d · tap Next message</string>
+    <!-- The overlay of a step-by-step replay, such as "3 of 6 · updateComponents · 4 components". -->
+    <string name="step_replay_message">%1$d of %2$d · %3$s</string>
+    <string name="view_system_instruction">View system instruction</string>
+    <string name="reset_demo_order">Reset demo order</string>
+
+    <!-- What the demo aids say when the chat doesn't have the surface that they change. -->
+    <string name="no_order_surface">The order is on its way, but this chat has no order card to update.</string>
+    <string name="no_countdown_surface">The order is due now, but this chat has no countdown to update.</string>
+
+    <!-- The prompts that the empty chat suggests. -->
+    <string name="chip_where_is_my_order">Where\'s my order?</string>
+    <string name="chip_change_address">Change the delivery address</string>
+    <string name="chip_countdown">Show a live countdown until my order arrives. Use a Countdown component.</string>
+    <string name="chip_add_tip">Add a tip</string>
+    <string name="chip_pub_quiz">While I wait, run a London pub quiz!</string>
+
+    <!-- The argument is the assistant's name. -->
+    <string name="prompt_placeholder">Ask %1$s about your order</string>
+    <string name="send">Send</string>
+
+    <string name="show_a2ui_json">Show A2UI JSON</string>
+    <string name="hide_a2ui_json">Hide A2UI JSON</string>
+    <string name="copy_json">Copy JSON</string>
+    <!-- The label of the JSON that's copied to the clipboard. -->
+    <string name="a2ui_json">A2UI JSON</string>
+    <string name="ui_updated">Updated the UI above</string>
+    <string name="client_action">Action: %1$s</string>
+    <string name="client_error">Error: %1$s</string>
+    <!-- An error that the demo holds back: the agent hasn't got it yet. -->
+    <string name="client_error_held">Error: %1$s · held</string>
+    <!-- An A2UI message that a demo aid applied, such as
+         "Code: updateDataModel · /order/statusLabel". Plain code wrote it, and no model did. -->
+    <string name="app_message">Code: %1$s</string>
+
+    <string name="gemini_api_key">Gemini API key</string>
+    <!-- The argument is the assistant's name. -->
+    <string name="api_key_description">%1$s is powered by Gemini. Your API key is stored on this device only.</string>
+    <string name="api_key_link">Get an API key from Google AI Studio</string>
+    <string name="api_key_label">API key</string>
+    <string name="priority_tier">Priority tier</string>
+    <string name="priority_tier_description">Sends service_tier = priority to reduce high-demand errors.</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="close">Close</string>
+
+    <string name="system_instruction_title">System instruction</string>
+    <string name="system_instruction_stats">%1$s characters</string>
+    <string name="jump_to_catalog_schema">Jump to catalog schema</string>
+    <string name="search_instruction">Search</string>
+    <string name="previous_match">Previous match</string>
+    <string name="next_match">Next match</string>
+
+    <!-- What tapping a video in the agent's UI does, for accessibility services. -->
+    <string name="show_or_hide_controls">show or hide the controls</string>
+</resources>

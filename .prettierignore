@@ -45,3 +45,6 @@ eval/history
 
 # MkDocs Jinja2 template overrides (not compatible with Prettier's Angular HTML parser)
 docs/overrides/**
+
+# Prompt files and protocol schemas that the Big Bento sample sends to the model as they are
+samples/client/compose/big_bento/app/src/main/res/raw/**

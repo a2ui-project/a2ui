@@ -16,7 +16,7 @@
 """Fixes and validates copyright notices and Apache 2.0 license headers.
 
 This script ensures that all source files in the repository contain proper
-Apache 2.0 license headers, copyright year 2024 for Google LLC, and HTTPS
+Apache 2.0 license headers, a copyright year from 2024 on for Google LLC, and HTTPS
 links for Apache license URLs. It also ensures that all LICENSE files use HTTP
 links for Apache license URLs (required for SPDX and package registry tooling like
 pub.dev's pana). It handles edge cases such as generated files, empty files,
@@ -256,7 +256,7 @@ def process_files(repo_root: str, check_mode: bool) -> list[str]:
 
     addlicense only adds missing headers to un-headared files; it skips
     files with existing headers. This function inspects existing headers
-    to standardize Google LLC copyright years to 2024, strip non-compliant
+    to reset invalid Google LLC copyright years to 2024, strip non-compliant
     headers so addlicense can insert Apache headers, and convert HTTP Apache
     license links to HTTPS. Handles edge cases like empty files, generated files,
     multi-year ranges, and CRLF line endings.
@@ -271,9 +271,11 @@ def process_files(repo_root: str, check_mode: bool) -> list[str]:
     files = get_tracked_files(repo_root)
     errors = []
 
-    # Pattern matching any Google LLC copyright notice where the year(s) is not strictly 2024
+    # Pattern matching any Google LLC copyright notice where the year(s) is not a single
+    # year from 2024 on. A notice keeps the year in which its file was created.
     google_year_pattern = re.compile(
-        r"Copyright\s+(?!\b2024\s+Google LLC\b)(?:[\d\s,-]+)\s+Google LLC"
+        r"Copyright(?!\s+20(?:2[4-9]|[3-9]\d)\s+Google LLC\b)"
+        + r"\s+(?:[\d\s,-]+)\s+Google LLC"
     )
     # Pattern matching HTTP Apache license URLs
     http_apache_pattern = re.compile(r"http:" + r"//www.apache.org/licenses")
@@ -338,14 +340,12 @@ def process_files(repo_root: str, check_mode: bool) -> list[str]:
                         errors.append(f"Non-Apache license header found in: {rel_path}")
 
             if google_year_pattern.search(normalized_content):
-                errors.append(f"Non-2024 Google copyright year found in: {rel_path}")
+                errors.append(f"Invalid Google copyright year found in: {rel_path}")
             if http_apache_pattern.search(normalized_content):
                 errors.append(f"HTTP Apache license URL found in: {rel_path}")
         else:
-            new_content = re.sub(
-                r"Copyright\s+(?:[\d\s,-]+)\s+Google LLC",
-                "Copyright 2024 Google LLC",
-                normalized_content,
+            new_content = google_year_pattern.sub(
+                "Copyright 2024 Google LLC", normalized_content
             )
             new_content = http_apache_pattern.sub(
                 "https://www.apache.org/licenses", new_content
