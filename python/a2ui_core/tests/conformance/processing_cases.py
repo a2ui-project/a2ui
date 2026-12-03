@@ -26,7 +26,11 @@ from typing import Any
 
 from a2ui.core.common import is_at_least_version
 from a2ui.core.exceptions import A2uiValidationError
-from a2ui.core.processing import MessageProcessor, MessageProcessorOptions
+from a2ui.core.processing import (
+    ExecutionContext,
+    MessageProcessor,
+    MessageProcessorOptions,
+)
 from a2ui.core.resolution import ComponentContext, DataContext, GenericBinder
 from a2ui.core.schema import ProtocolVersion
 from a2ui.core.state import SurfaceModel
@@ -415,6 +419,7 @@ _PROCESS_MESSAGES_STEP_KEYS: frozenset[str] = frozenset({
     "message",
     "messages",
     "payload",
+    "validationConfig",
 })
 
 
@@ -439,12 +444,18 @@ def _run_process_messages_step(
     expected: dict[str, Any],
     captured_renderer_errors: list[dict[str, Any]],
     added_catalogs: list[Any] | None = None,
+    call_config: ValidationConfig | None = None,
 ) -> None:
     def run_step() -> None:
         for catalog in added_catalogs or []:
             processor.add_catalog(catalog)
         if messages:
-            processor.process_messages(messages)
+            context = (
+                ExecutionContext(validation_config=call_config)
+                if call_config is not None
+                else None
+            )
+            processor.process_messages(messages, context)
 
     if expect_error:
         captured_renderer_errors.clear()
@@ -495,6 +506,12 @@ def validate_process_messages_case(case: dict[str, Any]) -> None:
             expected,
             captured_renderer_errors,
             added_catalogs=load_step_catalogs(step),
+            # A step's validationConfig applies to that call only.
+            call_config=(
+                _case_validation_config(step["validationConfig"])
+                if "validationConfig" in step
+                else None
+            ),
         )
 
 
