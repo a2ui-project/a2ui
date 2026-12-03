@@ -32,29 +32,40 @@
 - **BREAKING CHANGE**: `OpenURLFunction` in `BasicCatalog` checks its URL against the surface's
   URL security policy as `navigation` and throws `URLBlockedError` (reported with the code
   `URL_BLOCKED`) instead of `FunctionError.securityConstraintViolation` when the URL is blocked.
-  The baseline rejects URLs the old scheme check let through, such as `https:host` and URLs with
-  spaces or control characters. Only allowed, possibly rewritten, URLs reach the `OpenURLHandler`,
-  and the user activation rule still applies. Recommended migration: catch `URLBlockedError` where
-  you caught `FunctionError` for blocked URLs
+  The baseline rejects URLs the old scheme check let through, such as `https:host`, URLs with
+  spaces or control characters, `http(s)` hosts with non-ASCII characters, and numeric hosts
+  other than dotted-decimal IPv4 (`https://127.1/`). Only allowed, possibly rewritten, URLs reach
+  the `OpenURLHandler`, and the user activation rule still applies. Recommended migration: catch
+  `URLBlockedError` where you caught `FunctionError` for blocked URLs
   ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
   [#4121](https://github.com/a2ui-project/a2ui/pull/4121)).
-- Add a URL security policy in `A2UICore`: `URLSecurityPolicy` with `sanitizeURL(_:context:info:)`,
-  the default `PermissiveURLSecurityPolicy`, `AllowlistURLSecurityPolicy` (per-context host lists
-  with `*.` subdomain wildcards and ports, `allowRelative`, rewrite hooks, `allowSVGDataURLs`, and a
-  `urlProperties` map for catalogs the host can't edit), `URLContext`, `URLContextAnnotation`,
-  `URLCheckInfo`, and `URLBaseline`. Pass a policy to `MessageProcessor(urlSecurityPolicy:)`; every
-  surface uses it. Properties marked with `x-a2ui-url-context` (see `URLSchema`) and the basic
-  catalog's `Image.url`, `Video.url`, `Video.posterUrl`, and `AudioPlayer.url` resolve to the URL
-  the policy returns, or to `null` when it blocks the URL, and the v0.9 theme's `iconUrl` is
-  removed or rewritten. Blocked URLs are published, redacted, as `URLBlockedWarning` on
-  `SurfaceViewModel.urlBlockedPublisher` and `MessageProcessor.urlBlockedPublisher`. Functions and
-  components check URLs they build with `sanitizeURL(_:context:info:)` on `DataContext` or
-  `SurfaceViewModel`
+- Add a URL security policy in `A2UICore`:
+  - `URLSecurityPolicy` with `sanitizeURL(_:context:info:)`, the default
+    `PermissiveURLSecurityPolicy`, `URLContext`, `URLContextAnnotation`, `URLCheckInfo`,
+    `URLPropertyMap`, and `URLBaseline`.
+  - `AllowlistURLSecurityPolicy`: per-context host lists with `*.` subdomain wildcards, ports, and
+    IPv6 addresses compared by value, `allowRelative`, `URLRewriteHook` rewrites, and
+    `allowSVGDataURLs`. Its initializer throws `A2UIValidationError` for an entry that could
+    never match, such as a non-ASCII host, `127.1`, or `*.[::1]`.
+  - `urlProperties` on a policy marks URL properties of catalogs the host can't edit.
+  - Pass a policy to `MessageProcessor(urlSecurityPolicy:)`; every surface uses it, and
+    `SurfaceViewModel`, `NodeResolver`, and `RPCHandler` take or hold it too. Properties marked
+    with `x-a2ui-url-context` (see `URLSchema`), at any depth and inside `allOf`, `anyOf`, or
+    `oneOf`, and the basic catalog's `Image.url`, `Video.url`, `Video.posterUrl`, and
+    `AudioPlayer.url` resolve to the URL the policy returns, or to `null` when it blocks the URL.
+    The v0.9 theme's `iconUrl` is removed or rewritten.
+  - Blocked URLs are published, redacted, as `URLBlockedWarning` on
+    `SurfaceViewModel.urlBlockedPublisher` and `MessageProcessor.urlBlockedPublisher`.
+  - Functions and components check URLs they build with `sanitizeURL(_:context:info:)` on
+    `DataContext` or `SurfaceViewModel`. `FunctionHandler` gains `urlSecurityPolicy` and
+    `sanitizeURL(_:context:info:)` requirements; their defaults apply
+    `PermissiveURLSecurityPolicy`, so a handler written by the host gets the baseline only.
   ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
   [#4121](https://github.com/a2ui-project/a2ui/pull/4121)).
-- Deprecate `BasicCatalog.sanitizeMediaURL(_:)`. It now runs the URL security policy baseline for
-  `media`, which also rejects `data:image/svg+xml` and `data:` URLs that aren't images, audio, or
-  video
+- Deprecate `BasicCatalog.sanitizeMediaURL(_:)`. It still trims surrounding whitespace, then runs
+  the URL security policy baseline for `media`, which also rejects `data:image/svg+xml`, `data:`
+  URLs that aren't images, audio, or video, non-ASCII hosts, and numeric hosts other than
+  dotted-decimal IPv4
   ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
   [#4121](https://github.com/a2ui-project/a2ui/pull/4121)).
 
