@@ -56,9 +56,13 @@
     The basic component schemas carry these marks, so they also apply in catalogs made with
     `derive`. When marks disagree, the stricter context applies (`iframe`, then `navigation`,
     then `media`), and an unknown value counts as `iframe`. A marked `additionalProperties`
-    schema checks every value of the map. The v0.9 theme's `iconUrl` is removed or rewritten.
+    schema checks every value of the map, and a marked property whose value is a list checks
+    every item, with `null` in place of a blocked one. The v0.9 theme's `iconUrl` is removed or
+    rewritten.
   - Blocked URLs are published, redacted, as `URLBlockedWarning` on
-    `SurfaceViewModel.urlBlockedPublisher` and `MessageProcessor.urlBlockedPublisher`.
+    `SurfaceViewModel.urlBlockedPublisher` and `MessageProcessor.urlBlockedPublisher`. Warnings
+    name the component by its ID in the agent's message, which the new `Node.componentID`
+    exposes; inside a template it differs from `Node.id`.
   - Functions and components check URLs they build with `sanitizeURL(_:context:info:)` on
     `DataContext` or `SurfaceViewModel`. `FunctionHandler` gains `urlSecurityPolicy` and
     `sanitizeURL(_:context:info:)` requirements; their defaults apply

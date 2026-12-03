@@ -1412,6 +1412,7 @@ public final class NodeResolver: Sendable {
       existing.state == nodeState
         && existing.type == type
         && existing.catalogID == effectiveCatalogID
+        && existing.componentID == definitionID
     {
       existing.updateProperties(resolvedProperties, metadata: component.metadata)
       return existing
@@ -1419,6 +1420,7 @@ public final class NodeResolver: Sendable {
 
     let node = Node(
       id: instanceID,
+      componentID: definitionID,
       type: type,
       catalogID: effectiveCatalogID,
       state: nodeState,
@@ -3502,7 +3504,7 @@ extension NodeResolver {
     case let binding as DataBinding<JSONValue>:
       guard let value = binding.value, value != .null else { return binding }
       if let items = value.arrayValue {
-        let filtered = filterURLList(items, sanitize: sanitize)
+        let filtered = filterURLList(items, context: context, info: info)
         return filtered == value ? binding : filtered
       }
       guard let string = value.stringValue, let allowed = sanitize(string) else {
@@ -3515,7 +3517,7 @@ extension NodeResolver {
     case let json as JSONValue:
       guard json != .null else { return json }
       if let items = json.arrayValue {
-        return filterURLList(items, sanitize: sanitize)
+        return filterURLList(items, context: context, info: info)
       }
       guard let string = json.stringValue, let allowed = sanitize(string) else {
         return JSONValue.null
@@ -3531,21 +3533,36 @@ extension NodeResolver {
       )
     case let binding as DataBinding<[String]>:
       guard let values = binding.value else { return binding }
-      let filtered = filterURLList(values.map(JSONValue.string), sanitize: sanitize)
-      guard filtered != .array(values.map(JSONValue.string)) else { return binding }
-      return filtered
+      let items = values.map(JSONValue.string)
+      let filtered = filterURLList(items, context: context, info: info)
+      return filtered == .array(items) ? binding : filtered
     default:
       return JSONValue.null
     }
   }
 
-  /// Checks each item of a list of URLs, keeping allowed (possibly rewritten) strings and
-  /// putting `null` in place of blocked items and items that aren't strings.
-  private func filterURLList(_ items: [JSONValue], sanitize: (String) -> String?) -> JSONValue {
-    .array(
+  /// Checks each item of a list of URLs, keeping allowed (possibly rewritten) strings, checking
+  /// nested lists item by item, and putting `null` in place of blocked items and items that
+  /// aren't strings or lists.
+  ///
+  /// Items are reported with `[]` added to the property name, such as `srcs[]`, as items of a
+  /// marked list property are.
+  private func filterURLList(
+    _ items: [JSONValue],
+    context: URLContext,
+    info: URLCheckInfo
+  ) -> JSONValue {
+    var itemInfo = info
+    itemInfo.propertyName = (info.propertyName ?? "") + "[]"
+    return .array(
       items.map { item in
-        guard item != .null else { return item }
-        return item.stringValue.flatMap(sanitize).map(JSONValue.string) ?? .null
+        if item == .null { return item }
+        if let nested = item.arrayValue {
+          return filterURLList(nested, context: context, info: itemInfo)
+        }
+        return item.stringValue
+          .flatMap { sanitizeURL($0, context: context, info: itemInfo) }
+          .map(JSONValue.string) ?? .null
       }
     )
   }
