@@ -56,6 +56,19 @@ private final class EmptyFunctionHandler: FunctionHandler {
   }
 }
 
+@MainActor
+private final class PolicyFunctionHandler: FunctionHandler {
+  let urlSecurityPolicy: any URLSecurityPolicy
+
+  init(policy: any URLSecurityPolicy) {
+    urlSecurityPolicy = policy
+  }
+
+  func function(named: String, catalogID: String?) -> (any FunctionImplementation)? {
+    nil
+  }
+}
+
 /// Covers the parts of the URL security policy that the shared conformance suite doesn't: host
 /// entry validation, warnings, the theme icon, the host's property map, and rewritten links.
 @MainActor
@@ -219,6 +232,55 @@ struct URLSecurityPolicyTests {
     #expect(image.string(for: "url") == "https://evil.example/b.png")
   }
 
+  @Test func urlMarksInBranchesAndMapValuesAreApplied() throws {
+    let heroSchema = """
+      {
+        "type": "object",
+        "allOf": [
+          {"properties": {"src": {"type": "string", "x-a2ui-url-context": "media"}}},
+          {"properties": {"src": {"description": "The hero image."}}}
+        ],
+        "properties": {
+          "component": {"const": "Hero"},
+          "poster": {
+            "oneOf": [{"type": "string", "x-a2ui-url-context": "media"}, {"type": "null"}]
+          },
+          "images": {
+            "type": "object",
+            "additionalProperties": {"type": "string", "x-a2ui-url-context": "media"}
+          }
+        }
+      }
+      """
+    let catalog = Catalog(
+      id: "custom",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Hero", schema: try Schema(instance: heroSchema))]
+    )
+    let processor = MessageProcessor(
+      catalogs: [catalog],
+      urlSecurityPolicy: try AllowlistURLSecurityPolicy(media: ["cdn.example.com"])
+    )
+    try processor.processMessages(
+      try messages(
+        """
+        [{"version": "1.0", "createSurface": {"surfaceId": "main", "catalogId": "custom",
+          "components": [{"id": "root", "component": "Hero", "src": "https://evil.example/a.png",
+            "poster": "https://evil.example/p.png",
+            "images": {"bad": "https://evil.example/i.png", "ok": "https://cdn.example.com/i.png"}
+          }]}}]
+        """
+      )
+    )
+
+    let root = try #require(processor.surfaceGroupModel["main"]?.rootNode)
+    #expect(root.string(for: "src") == nil)
+    #expect(root.string(for: "poster") == nil)
+    let images = try #require(root.dictionary(for: "images"))
+    #expect(images["bad"] as? JSONValue == .null)
+    #expect(images["ok"] as? String == "https://cdn.example.com/i.png")
+  }
+
   @Test func blockedThemeIconIsRemovedAndReported() throws {
     let processor = MessageProcessor(
       catalogs: [BasicCatalog.makeCatalog(version: .v09)],
@@ -338,5 +400,16 @@ struct URLSecurityPolicyTests {
     #expect(context.sanitizeURL("https://any.example.org/a", context: .navigation) != nil)
     #expect(context.sanitizeURL("javascript:alert(1)", context: .navigation) == nil)
     #expect(context.sanitizeURL("data:image/svg+xml;base64,PHN2Zz4=", context: .media) == nil)
+  }
+
+  @Test func dataContextKeepsThePolicyAfterItsHandlerIsGone() throws {
+    let policy = try AllowlistURLSecurityPolicy(navigation: ["app.example.com"])
+    let context = DataContext(
+      dataModel: DataModel(), path: "", functionHandler: PolicyFunctionHandler(policy: policy))
+
+    #expect(context.functionHandler == nil)
+    let allowed = "https://app.example.com/a"
+    #expect(context.sanitizeURL(allowed, context: .navigation) == allowed)
+    #expect(context.sanitizeURL("https://evil.example/a", context: .navigation) == nil)
   }
 }

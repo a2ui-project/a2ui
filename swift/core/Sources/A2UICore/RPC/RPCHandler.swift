@@ -625,6 +625,10 @@ private final class RPCArgumentFunctionHandler: FunctionHandler {
     return fallback.resolvedFunctionCatalogID(forCallCatalogID: catalogID)
   }
 
+  var urlSecurityPolicy: any URLSecurityPolicy {
+    delegate?.urlSecurityPolicy ?? fallback.urlSecurityPolicy
+  }
+
   func sanitizeURL(_ url: String, context: URLContext, info: URLCheckInfo?) -> String? {
     if let delegate {
       return delegate.sanitizeURL(url, context: context, info: info)
@@ -635,7 +639,7 @@ private final class RPCArgumentFunctionHandler: FunctionHandler {
 
 private final class DummyContextFunctionHandler: FunctionHandler {
   private let catalogs: [String: AnyCatalog]
-  private let urlSecurityPolicy: any URLSecurityPolicy
+  let urlSecurityPolicy: any URLSecurityPolicy
 
   init(catalogs: [String: AnyCatalog], urlSecurityPolicy: any URLSecurityPolicy) {
     self.catalogs = catalogs
