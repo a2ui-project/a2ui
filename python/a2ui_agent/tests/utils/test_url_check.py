@@ -1068,3 +1068,140 @@ def test_a_mark_on_a_list_applies_to_its_items() -> None:
     assert [b.property_name for b in result.blocked] == ["srcs[]"]
     stripped = result.messages[1]["updateComponents"]["components"][0]["srcs"]
     assert stripped == ["https://cdn.example.com/1.png", ""]
+
+
+def test_template_ids_do_not_leak_across_delete_surface() -> None:
+    result = check_payload_urls(
+        [_BASIC_V10],
+        [
+            _create(
+                _V10_BASIC_ID,
+                components=[{
+                    "id": "root",
+                    "component": "Column",
+                    "children": {"template": {"componentId": "item", "path": "/items"}},
+                }],
+            ),
+            _v10({"deleteSurface": {"surfaceId": "s"}}),
+            _create(
+                _V10_BASIC_ID,
+                dataModel={"u": "https://attacker.example/u.png"},
+                components=[
+                    {"id": "item", "component": "Image", "url": {"@path": "u"}}
+                ],
+            ),
+        ],
+        policy=_CDN_ONLY,
+    )
+    assert [(b.component_id, b.data_path) for b in result.blocked] == [("item", "/u")]
+
+
+def test_derived_basic_catalog_components_keep_their_url_checks() -> None:
+    derived_id = "https://example.com/derived/catalog.json"
+    derived = _BASIC_V10.derive(catalog_id=derived_id, components=["Image"])
+    result = check_payload_urls(
+        [derived],
+        [
+            _create(derived_id),
+            _update({
+                "id": "img",
+                "component": "Image",
+                "url": "https://attacker.example/a.png",
+            }),
+        ],
+        policy=_CDN_ONLY,
+    )
+    assert [(b.component_id, b.catalog_id) for b in result.blocked] == [
+        ("img", derived_id)
+    ]
+
+
+def test_allof_declared_properties_are_not_walked_by_additional_properties() -> None:
+    catalog_id = "https://example.com/allof-map/catalog.json"
+    catalog = Catalog(
+        catalog_id=catalog_id,
+        protocol_version="1.0",
+        components=[
+            ComponentApi(
+                "Box",
+                {
+                    "type": "object",
+                    "properties": {
+                        "component": {"const": "Box"},
+                        "imgs": {
+                            "allOf": [
+                                {
+                                    "type": "object",
+                                    "properties": {"caption": {"type": "string"}},
+                                },
+                                {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                        "type": "string",
+                                        "x-a2ui-url-context": "media",
+                                    },
+                                },
+                            ]
+                        },
+                    },
+                },
+            )
+        ],
+    )
+    result = check_payload_urls(
+        [catalog],
+        [
+            _create(catalog_id),
+            _update({
+                "id": "box",
+                "component": "Box",
+                "imgs": {
+                    "caption": "https://attacker.example/caption",
+                    "a": "https://attacker.example/a.png",
+                },
+            }),
+        ],
+        policy=_CDN_ONLY,
+    )
+    assert [b.property_name for b in result.blocked] == ["imgs.a"]
+
+
+def test_host_url_properties_mark_array_properties() -> None:
+    catalog_id = "https://example.com/slides-host/catalog.json"
+    catalog = Catalog.from_json({
+        "catalogId": catalog_id,
+        "protocolVersion": "1.0",
+        "components": {
+            "Slides": {
+                "type": "object",
+                "properties": {
+                    "component": {"const": "Slides"},
+                    "srcs": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["component"],
+            }
+        },
+    })
+    policy = AllowlistUrlSecurityPolicy(
+        media=["cdn.example.com"],
+        url_properties={catalog_id: {"Slides": {"srcs": "media"}}},
+    )
+    result = check_payload_urls(
+        [catalog],
+        [
+            _create(catalog_id),
+            _update({
+                "id": "root",
+                "component": "Slides",
+                "srcs": [
+                    "https://cdn.example.com/1.png",
+                    "https://attacker.example/2.png",
+                ],
+            }),
+        ],
+        policy=policy,
+        on_blocked="strip",
+    )
+    assert [b.property_name for b in result.blocked] == ["srcs[]"]
+    stripped = result.messages[1]["updateComponents"]["components"][0]["srcs"]
+    assert stripped == ["https://cdn.example.com/1.png", ""]

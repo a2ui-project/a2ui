@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 import copy
 from dataclasses import dataclass, field
+from functools import cache
 import re
 from typing import Any, Literal
 
@@ -37,6 +38,7 @@ from a2ui.core import (
     redact_url,
     url_context_of,
 )
+from a2ui.core.basic_catalog import v0_9, v1_0
 from a2ui.core.catalog import get_custom_envelope_properties
 from a2ui.core.common import is_at_least_version
 
@@ -229,6 +231,7 @@ def check_payload_urls(
     template_children = _template_children(messages, catalogs)
     surfaces: dict[str, _PayloadSurface] = {}
     deleted: set[str] = set()
+    epochs: dict[str, int] = {}
     blocked: list[BlockedPayloadUrl] = []
     strip: list[tuple[int, _Path]] = []
     reported: set[tuple[int, _Path, str | None, str]] = set()
@@ -335,7 +338,7 @@ def check_payload_urls(
                 message_index,
                 base + (list_index,),
                 at_least_v10,
-                template_children.get(surface_id, set()),
+                template_children.get((surface_id, epochs.get(surface_id, 0)), set()),
             )
             if live is None:
                 continue
@@ -428,8 +431,10 @@ def check_payload_urls(
             continue
         delete = message.get("deleteSurface")
         if isinstance(delete, dict) and isinstance(delete.get("surfaceId"), str):
-            surfaces.pop(delete["surfaceId"], None)
-            deleted.add(delete["surfaceId"])
+            surface_id = delete["surfaceId"]
+            surfaces.pop(surface_id, None)
+            deleted.add(surface_id)
+            epochs[surface_id] = epochs.get(surface_id, 0) + 1
 
     if on_blocked != "strip" or not strip:
         return PayloadUrlCheckResult(messages=messages, blocked=blocked)
@@ -478,31 +483,36 @@ def _to_message_list(payload: Any) -> list[Any]:
 
 def _template_children(
     messages: list[Any], catalogs: Sequence[CatalogApi]
-) -> dict[str, set[str]]:
-    """Returns, per surface, the IDs of the components used as list templates.
+) -> dict[tuple[str, int], set[str]]:
+    """Returns, per surface lifetime, the IDs of components used as list templates.
 
     A template child is a component whose ID is the `componentId` of a list
     template in a position its parent's schema declares as a child list. Its
     relative bindings resolve against the list item, which the payload can't
     tell. Surfaces are followed through `createSurface` and `deleteSurface` as
-    in the check, so each component is read with its own catalog's schema; a
+    in the check, so deleted surfaces are skipped, each lifetime stays
+    isolated, and each component is read with its own catalog's schema; a
     component whose schema is unknown contributes nothing.
     """
-    found: dict[str, set[str]] = {}
+    found: dict[tuple[str, int], set[str]] = {}
     surface_catalogs: dict[str, str | None] = {}
+    live: set[str] = set()
     deleted: set[str] = set()
+    epochs: dict[str, int] = {}
     for message in messages:
         if not isinstance(message, dict):
             continue
         at_least_v10 = is_at_least_version(message.get("version"), "v1.0")
         create = message.get("createSurface")
         update = message.get("updateComponents")
+        data = message.get("updateDataModel")
         delete = message.get("deleteSurface")
         if isinstance(create, dict) and isinstance(create.get("surfaceId"), str):
             surface_id = create["surfaceId"]
-            if surface_id in surface_catalogs:
+            if surface_id in live:
                 continue
             deleted.discard(surface_id)
+            live.add(surface_id)
             catalog_id = create.get("catalogId")
             surface_catalogs[surface_id] = (
                 catalog_id if isinstance(catalog_id, str) else None
@@ -512,17 +522,27 @@ def _template_children(
             surface_id = update["surfaceId"]
             if surface_id in deleted:
                 continue
+            live.add(surface_id)
             surface_catalogs.setdefault(surface_id, None)
             body = update
+        elif isinstance(data, dict) and isinstance(data.get("surfaceId"), str):
+            surface_id = data["surfaceId"]
+            if surface_id not in deleted:
+                live.add(surface_id)
+            continue
+        elif isinstance(delete, dict) and isinstance(delete.get("surfaceId"), str):
+            surface_id = delete["surfaceId"]
+            live.discard(surface_id)
+            surface_catalogs.pop(surface_id, None)
+            deleted.add(surface_id)
+            epochs[surface_id] = epochs.get(surface_id, 0) + 1
+            continue
         else:
-            if isinstance(delete, dict) and isinstance(delete.get("surfaceId"), str):
-                surface_catalogs.pop(delete["surfaceId"], None)
-                deleted.add(delete["surfaceId"])
             continue
         components = body.get("components")
         if not isinstance(components, list):
             continue
-        into = found.setdefault(surface_id, set())
+        into = found.setdefault((surface_id, epochs.get(surface_id, 0)), set())
         for component in components:
             if not isinstance(component, dict):
                 continue
@@ -655,7 +675,7 @@ def _live_component(
             schema,
             component,
             _url_property_overrides(
-                component_catalog_id, component_type, host_url_properties
+                catalog, component_catalog_id, component_type, host_url_properties
             ),
             lambda value, context, path: url_values.append(
                 _UrlValue(value, context, path)
@@ -736,18 +756,42 @@ def _lookup(
     return properties if isinstance(properties, Mapping) else {}
 
 
+_BASIC_COMPONENT_URL_PROPERTIES: Mapping[str, Mapping[str, UrlContextAnnotation]] = (
+    next(iter(BASIC_CATALOG_URL_PROPERTIES.values()))
+)
+
+
+@cache
+def _basic_component_models() -> Mapping[type, str]:
+    models: dict[type, str] = {}
+    for module in (v0_9, v1_0):
+        for component_type in _BASIC_COMPONENT_URL_PROPERTIES:
+            model = getattr(module, f"{component_type}Component", None)
+            if isinstance(model, type):
+                models[model] = component_type
+    return models
+
+
 def _url_property_overrides(
-    catalog_id: str, component_type: str, host: UrlPropertyMap | None
+    catalog: CatalogApi | None,
+    catalog_id: str,
+    component_type: str,
+    host: UrlPropertyMap | None,
 ) -> tuple[Mapping[str, UrlContextAnnotation], Mapping[str, UrlContextAnnotation]]:
     """Returns the built-in and host URL properties of a component.
 
     Like the renderer, these mark top-level properties only. The built-in
-    list applies where the schema has no mark; the host's map wins.
+    list applies where the schema has no mark, and follows basic component
+    models into catalogs with other IDs; the host's map wins.
     """
-    return (
-        _lookup(BASIC_CATALOG_URL_PROPERTIES, catalog_id, component_type),
-        _lookup(host, catalog_id, component_type),
-    )
+    built_in = _lookup(BASIC_CATALOG_URL_PROPERTIES, catalog_id, component_type)
+    if not built_in and catalog is not None:
+        comp_api = catalog.get_component(component_type)
+        model = getattr(comp_api, "model_class", None)
+        basic_type = _basic_component_models().get(model) if model is not None else None
+        if basic_type is not None:
+            built_in = _BASIC_COMPONENT_URL_PROPERTIES[basic_type]
+    return built_in, _lookup(host, catalog_id, component_type)
 
 
 def _walk_component(
@@ -779,8 +823,14 @@ def _walk_component(
             top_level[name] = context
     top_level.update(host)
     for name, context in top_level.items():
-        if name in component and context != "none":
-            found[(name,)] = (component[name], context)
+        if name not in component or context == "none":
+            continue
+        value = component[name]
+        if isinstance(value, list) and _is_array_property(schema, name, defs):
+            for i, item in enumerate(value):
+                found[(name, i)] = (item, context)
+        else:
+            found[(name,)] = (value, context)
     _walk(schema, component, (), defs, set(top_level), keep_strictest, frozenset())
     for path, (value, context) in found.items():
         visit(value, context, path)
@@ -826,6 +876,66 @@ def _declared_context(
     return found[0] if found else None
 
 
+def _is_array_property(schema: Any, name: str, defs: Mapping[str, Any]) -> bool:
+    """Whether a component's schema declares `name` as an array."""
+
+    def is_array_schema(prop: Any, seen: frozenset[str]) -> bool:
+        if not isinstance(prop, dict):
+            return False
+        if prop.get("type") == "array" or "items" in prop:
+            return True
+        target = _resolve(prop, defs, seen)
+        if target is not None and is_array_schema(target, seen | {prop["$ref"]}):
+            return True
+        for keyword in ("allOf", "anyOf", "oneOf"):
+            branches = prop.get(keyword)
+            if isinstance(branches, list) and any(
+                is_array_schema(branch, seen) for branch in branches
+            ):
+                return True
+        return False
+
+    def search(node: Any, seen: frozenset[str]) -> bool:
+        if not isinstance(node, dict):
+            return False
+        properties = node.get("properties")
+        if isinstance(properties, dict) and name in properties:
+            if is_array_schema(properties[name], seen):
+                return True
+        target = _resolve(node, defs, seen)
+        if target is not None and search(target, seen | {node["$ref"]}):
+            return True
+        for keyword in ("allOf", "anyOf", "oneOf"):
+            branches = node.get(keyword)
+            if isinstance(branches, list) and any(
+                search(branch, seen) for branch in branches
+            ):
+                return True
+        return False
+
+    return search(schema, frozenset())
+
+
+def _declared_properties(
+    schema: Any, defs: Mapping[str, Any], seen: frozenset[str]
+) -> set[str]:
+    """Returns property names declared on `schema`, its `$ref`, and `allOf`."""
+    if not isinstance(schema, dict):
+        return set()
+    names: set[str] = set()
+    properties = schema.get("properties")
+    if isinstance(properties, dict):
+        names.update(properties.keys())
+    target = _resolve(schema, defs, seen)
+    if target is not None:
+        names.update(_declared_properties(target, defs, seen | {schema["$ref"]}))
+    all_of = schema.get("allOf")
+    if isinstance(all_of, list):
+        for branch in all_of:
+            names.update(_declared_properties(branch, defs, seen))
+    return names
+
+
 def _walk(
     schema: Any,
     value: Any,
@@ -834,6 +944,7 @@ def _walk(
     skip_top_level: set[str],
     visit: Callable[[Any, UrlContext, _Path], None],
     seen: frozenset[str],
+    inherited_declared: frozenset[str] = frozenset(),
 ) -> None:
     if not isinstance(schema, dict):
         return
@@ -848,14 +959,37 @@ def _walk(
         else:
             visit(value, context, path)
         return
+    declared = inherited_declared | _declared_properties(schema, defs, seen)
     target = _resolve(schema, defs, seen)
     if target is not None:
-        _walk(target, value, path, defs, skip_top_level, visit, seen | {schema["$ref"]})
-    for keyword in ("allOf", "anyOf", "oneOf"):
+        _walk(
+            target,
+            value,
+            path,
+            defs,
+            skip_top_level,
+            visit,
+            seen | {schema["$ref"]},
+            declared,
+        )
+    all_of = schema.get("allOf")
+    if isinstance(all_of, list):
+        for branch in all_of:
+            _walk(branch, value, path, defs, skip_top_level, visit, seen, declared)
+    for keyword in ("anyOf", "oneOf"):
         branches = schema.get(keyword)
         if isinstance(branches, list):
             for branch in branches:
-                _walk(branch, value, path, defs, skip_top_level, visit, seen)
+                _walk(
+                    branch,
+                    value,
+                    path,
+                    defs,
+                    skip_top_level,
+                    visit,
+                    seen,
+                    inherited_declared,
+                )
     properties = schema.get("properties")
     if isinstance(properties, dict) and isinstance(value, dict):
         for name, prop in properties.items():
@@ -864,7 +998,7 @@ def _walk(
             _walk(prop, value[name], path + (name,), defs, skip_top_level, visit, seen)
     if isinstance(value, dict):
         _walk_extra_keys(
-            schema, value, path, defs, skip_top_level, visit, seen, properties
+            schema, value, path, defs, skip_top_level, visit, seen, declared
         )
     items = schema.get("items")
     if isinstance(items, dict) and isinstance(value, list):
@@ -880,13 +1014,12 @@ def _walk_extra_keys(
     skip_top_level: set[str],
     visit: Callable[[Any, UrlContext, _Path], None],
     seen: frozenset[str],
-    properties: Any,
+    declared: frozenset[str],
 ) -> None:
-    """Walks the keys `properties` doesn't name with `additionalProperties`."""
+    """Walks keys not declared in `properties` with `additionalProperties`."""
     additional = schema.get("additionalProperties")
     if not isinstance(additional, dict):
         return
-    declared = properties if isinstance(properties, dict) else {}
     for name, item in value.items():
         if (
             not isinstance(name, str)
