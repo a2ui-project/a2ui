@@ -12,8 +12,7 @@ metadata:
 
 # Generating A2UI release notes
 
-This skill prepares release pull requests for any of the 19 published packages
-registered in
+This skill prepares release pull requests for the packages registered in
 [.github/release_packages.json](../../../.github/release_packages.json). It
 replaces manual changelog edits with a grounded release-time pipeline:
 
@@ -21,22 +20,27 @@ replaces manual changelog edits with a grounded release-time pipeline:
    public API diff (`api_surface.py`).
 2. Run a Generator pass to produce risk-ordered bullets and a SemVer bump
    recommendation.
-3. Run the deterministic gate (`release_notes.py check-notes`) for Gates 1 and 3.
-4. Run a fresh-context Critic pass to audit semantic Gates 2, 4, and 5.
+3. Run the deterministic check (`release_notes.py check-notes`) to verify static
+   API diff completeness (Gate 1) and SemVer consistency (Gate 3).
+4. Run a fresh-context Critic pass to audit net-diff grounding (Gate 2),
+   migration actionability (Gate 4), and noise exclusion (Gate 5).
 5. Retry up to 2 times (3 attempts total). Then write the section with
    `release_notes.py write-section`, update version files where required, check
-   with `release_notes.py verify-release`, and open the release pull request.
-   Open it as a draft if attempt 3 still fails.
+   with `release_notes.py verify-release`, and open the release pull request
+   (or fall back to a draft PR after 3 attempts).
 
-Store intermediate JSON artifacts in a temporary directory outside the
-repository (for example via `mktemp -d`) so scratch files are never committed to
-the release branch.
+Store intermediate JSON artifacts outside the repository via `mktemp -d` so
+`git status` stays clean across worktrees and packages without modifying
+`.gitignore`. Remove the temporary directory after Step 9 creates the PR.
+
+The bash snippets in each step are templates that the assistant adapts and executes
+for the active branch and package using explicit variable assignments.
 
 ## Step 1: Check prerequisites and sync git state
 
-Run all commands from the repository root. You need Python 3.11+, `git`, `yarn`
-(for Prettier formatting and TypeScript builds), and the GitHub CLI (`gh`)
-authenticated against `a2ui-project/a2ui`.
+Run all commands from the repository root. You need Python 3.11+, `git`, `node`,
+`yarn` (for Prettier formatting and TypeScript builds), and the GitHub CLI
+(`gh`) authenticated against `a2ui-project/a2ui`.
 
 Fetch `main` and all tags before starting. Anchor resolution and
 `verify-release` read tags from the local checkout, so missing tags cause stale
@@ -47,42 +51,55 @@ REMOTE=$(git remote -v | awk '/a2ui-project\/a2ui(\.git)?\/? \(fetch\)/ {print $
 git fetch "${REMOTE}" main --tags
 ```
 
-Create a clean branch off `${REMOTE}/main` for the release pull request and a
-temporary directory for intermediate files:
+Create a clean branch off `${REMOTE}/main` for the release pull request (choosing
+a `<scope>` and `<date>` for this release) and a temporary directory for
+intermediate files:
 
 ```bash
-git checkout -b release/<scope>-<date> "${REMOTE}/main"
+git checkout -b "release/<scope>-<date>" "${REMOTE}/main"
 WORK_DIR=$(mktemp -d)
 ```
 
 ## Step 2: Select packages and sort in topological order
 
-Read [.github/release_packages.json](../../../.github/release_packages.json) to
-check each target package's `id`, `internal_deps`, `breaking_prefix`,
-`pre_1_0_feature_bump`, `changelog`, `ecosystem`, and `auto_tag`.
+Query [.github/scripts/release_notes.py](../../../.github/scripts/release_notes.py)
+and [.github/release_packages.json](../../../.github/release_packages.json)
+directly so the target list, `internal_deps` topological order, `pre_1_0_feature_bump`,
+and `breaking_prefix` never drift from the manifest:
 
-Order the selected packages in dependency-first (`internal_deps`) topological
-order:
+```bash
+python3 -c '
+import sys
+sys.path.insert(0, ".github/scripts")
+import release_notes as rn
+for s in rn.topological_order(rn.load_manifest(rn.MANIFEST_PATH)):
+    print(f"{s.ecosystem}\t{s.id}\tdeps={list(s.internal_deps)}\tbump={s.pre_1_0_feature_bump}\tchangelog={s.changelog}")
+'
+```
 
-| Package family     | Dependency-first order                                                                                           |
-| :----------------- | :--------------------------------------------------------------------------------------------------------------- |
-| Python (`python`)  | `a2ui-core` -> `a2ui-agent-sdk` -> `a2ui-a2a` -> `a2ui-adk`, `a2ui-agent-experimental`                           |
-| Dart (`pub`)       | `dart-a2ui_core` -> `dart-a2ui_agent`, `dart-a2ui_flutter`, `a2ui_cli`                                           |
-| TypeScript (`npm`) | `web_core` -> `sandbox`, `markdown-it`, `agent`, `catalog-vegachart` -> `catalog-mcp`, `lit`, `react`, `angular` |
-| Swift (`swiftpm`)  | `swift`                                                                                                          |
-
-When co-releasing an upstream dependency and downstream dependents in one pull
-request, finish Step 8 (`write-section`) for each upstream package first. Then
-run Step 3 for each dependent with `--dep-changelog <dep_id>=<path>`. That
-populates `internal_dep_notes` from the newly written upstream section before it
-is committed or tagged.
+Process the selected packages in that dependency-first order. When co-releasing
+an upstream dependency and downstream dependents in one pull request, finish
+Step 8 (`write-section`) for each upstream package first. Then run Step 3 for
+each dependent with `--dep-changelog <dep_id>=<path>`. That populates
+`internal_dep_notes` from the newly written upstream section before it is
+committed or tagged.
 
 ## Step 3: Build context and static API diff
 
-For each package in topological order, generate `context.json` from
+For each selected package, bind `PKG_ID` to its manifest `id` (for example
+`PKG_ID=a2ui-core`) and bind `CHANGELOG_PATH` to its `changelog` path, then
+generate `context.json` from
 [release_notes.py](../../../.github/scripts/release_notes.py):
 
 ```bash
+PKG_ID="<manifest-package-id>"
+CHANGELOG_PATH=$(python3 -c '
+import sys
+sys.path.insert(0, ".github/scripts")
+import release_notes as rn
+print(rn.find_package(rn.load_manifest(rn.MANIFEST_PATH), sys.argv[1]).changelog)
+' "${PKG_ID}")
+
 python3 .github/scripts/release_notes.py context \
   --package "${PKG_ID}" \
   --until HEAD \
@@ -139,8 +156,8 @@ Read these inputs for the current package:
 
 1. `${WORK_DIR}/${PKG_ID}.context.json`
 2. `${WORK_DIR}/${PKG_ID}.api_surface.json`
-3. The last 2 released sections of the package's `CHANGELOG.md` (for local
-   phrasing, symbol naming, and protocol tags such as `(v0_9)` or `(v1_0)`).
+3. The last 2 released sections of `${CHANGELOG_PATH}` (for local phrasing,
+   symbol naming, and protocol tags such as `(v0_9)` or `(v1_0)`).
 4. On retries (attempts 2 and 3), the previous `gen.json` along with all
    `hard_violations` and `quality_suggestions` from Step 5 or Step 6.
 
@@ -205,7 +222,7 @@ Follow these drafting rules:
     | :-------------- | :------------------------------------------------------------- | :---------------------------------------------------------------------- |
     | Any             | `bullets` is empty                                             | `NONE`                                                                  |
     | `< 1.0.0`       | Breaking change present                                        | `MINOR` (never `MAJOR`)                                                 |
-    | `< 1.0.0`       | Non-breaking addition (`api_surface.added` or addition bullet) | `pre_1_0_feature_bump` (`MINOR` for Python/npm, `PATCH` for Dart/Swift) |
+    | `< 1.0.0`       | Non-breaking addition (`api_surface.added` or addition bullet) | `pre_1_0_feature_bump` (`MINOR` for Python, `PATCH` for npm/Dart/Swift) |
     | `< 1.0.0`       | Fixes only                                                     | `PATCH`                                                                 |
     | `>= 1.0.0`      | Breaking change present                                        | `MAJOR`                                                                 |
     | `>= 1.0.0`      | Non-breaking addition or deprecation                           | `MINOR`                                                                 |
@@ -224,7 +241,7 @@ Follow these drafting rules:
 If `bullets` is empty and `recommended_bump` is `"NONE"`, still run Step 5
 (`check-notes`) to verify no static API changes or active breaking hints were
 missed. When `check-notes` passes with `recommended_bump: "NONE"`, mark the
-package as `NoRelease`, leave its `CHANGELOG.md` and version files untouched,
+package as `NoRelease`, leave `${CHANGELOG_PATH}` and version files untouched,
 and move to the next package.
 
 ## Step 5: Deterministic gate (`check-notes`)
@@ -244,9 +261,9 @@ Interpret the exit code:
 
 1. Exit `0` (`verdict: "PASS"`): proceed to Step 6 (Critic pass).
 2. Exit `7` (`verdict: "FAIL"`): read `hard_violations` from
-   `${WORK_DIR}/${PKG_ID}.check.json` and follow Step 7 (retry or attempt-3 draft
-   fallback). Do not invoke the Critic until `check-notes` passes (or attempt 3
-   exhausts retries).
+   `${WORK_DIR}/${PKG_ID}.check.json` and follow Step 7 (retry or fall back to
+   a draft PR after 3 attempts). Do not invoke the Critic until `check-notes`
+   passes (or attempt 3 exhausts retries).
 
 ## Step 6: Critic pass (fresh context)
 
@@ -317,27 +334,44 @@ Allow at most 2 retries per package (3 total attempts):
 
 ## Step 8: Write section, format, bump version, and verify
 
-Compute `${TARGET_VERSION}` from `context.json.current_version` and
+Compute `TARGET_VERSION` from `context.json.current_version` and
 `gen.json.recommended_bump` (a brand-new `0.0.0` package with a `MINOR` bump
-becomes `0.1.0`).
-
-Insert the section into `CHANGELOG.md` via `release_notes.py write-section`:
+becomes `0.1.0`):
 
 ```bash
+TARGET_VERSION="<computed-target-version>"
+```
+
+Check whether `${CHANGELOG_PATH}` still has a non-empty `## Unreleased` block
+(even if you already folded `carried_unreleased` into `gen.json.bullets`).
+`release_notes.py write-section` raises `EXIT_USAGE` whenever `## Unreleased` is
+non-empty and `--carry-unreleased` is omitted, so pass `--carry-unreleased` when
+needed:
+
+```bash
+CARRY_FLAG=""
+if python3 -c '
+import sys
+sys.path.insert(0, ".github/scripts")
+import release_notes as rn
+print("1" if rn.read_unreleased(open(sys.argv[1], encoding="utf-8").read()) else "")
+' "${CHANGELOG_PATH}" | grep -q 1; then
+  CARRY_FLAG="--carry-unreleased"
+fi
+
 python3 .github/scripts/release_notes.py write-section \
   --package "${PKG_ID}" \
   --version "${TARGET_VERSION}" \
   --since "${SINCE}" \
   --until "${UNTIL}" \
-  --bullets-file "${WORK_DIR}/${PKG_ID}.gen.json"
+  --bullets-file "${WORK_DIR}/${PKG_ID}.gen.json" \
+  ${CARRY_FLAG}
 ```
 
-If you already merged `carried_unreleased` into `gen.json.bullets`, omit
-`--carry-unreleased` on `write-section`; it still strips `## Unreleased` cleanly
-without duplicating entries. If you pass `--carry-unreleased` to `write-section`,
-merge those carried entries into the bullet list. Then delete the
+If `--carry-unreleased` carried an old block, review it and delete any
+duplicated items along with the
 `<!-- carried from the Unreleased section; review and merge -->` marker before
-checking the release.
+verifying the release.
 
 Format the updated changelog with Prettier:
 
@@ -358,7 +392,8 @@ Update version files where the package keeps checked-in versions:
 3. Python (`python`): versions come from git tags via `hatch-vcs`; do not edit
    version files by hand. Only widen dependency pins and `fallback-version` in
    `pyproject.toml` if a bump exceeds a downstream pin (see
-   [a2ui-release-python](../a2ui-release-python/SKILL.md)).
+   [a2ui-release-python](../a2ui-release-python/SKILL.md), which runs in
+   release-PR-first order).
 4. Swift (`swiftpm`): versions come from `v<X.Y.Z>+swift` git tags; no version
    file edit is needed (see
    [docs/contributing/release/release.md](../../../docs/contributing/release/release.md#swift-package-manager)).
@@ -378,25 +413,27 @@ and pass `--dep-changelog "${PKG_ID}=${CHANGELOG_PATH}"`.
 ## Step 9: Open the release pull request
 
 Review `git status` and `git diff` to check that only intended `CHANGELOG.md`
-and version-bump files changed, and remove `${WORK_DIR}` so no scratch JSON files
-remain on disk.
-
-Commit the release changes on the release branch and open the pull request using
-a conventional release title (`release(<scope>): <summary>`):
+and version-bump files changed, commit the release changes on the release
+branch, and write the PR description to `PR_BODY_FILE="${WORK_DIR}/pr_body.md"`
+using a conventional release title (`release(<scope>): <summary>`):
 
 ```bash
+PR_BODY_FILE="${WORK_DIR}/pr_body.md"
+
 # Ready PR (all packages passed check-notes and Critic):
 gh pr create --repo a2ui-project/a2ui --base main \
   --title "release(<scope>): <summary>" \
   --body-file "${PR_BODY_FILE}"
 
-# Draft PR (at least one package hit attempt-3 draft fallback):
+# Draft PR (fall back to a draft PR after 3 attempts if any package still fails):
 gh pr create --repo a2ui-project/a2ui --base main --draft \
   --title "release(<scope>): <summary>" \
   --body-file "${PR_BODY_FILE}"
+
+rm -rf "${WORK_DIR}"
 ```
 
-Include in the pull request description:
+Include in `${PR_BODY_FILE}`:
 
 1. A summary table listing each released package, its previous version, target
    version, bump level, and bump rationale (plus any packages skipped as

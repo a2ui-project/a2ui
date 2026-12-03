@@ -34,7 +34,8 @@ Ecosystem backends:
     (`reason: "ecosystem_not_supported"`) and lists changed
     `swift/*/Sources/**/*.swift` files in `public_files_changed_approx`.
 
-Runs on Python 3.11+ standard library only.
+Runs on Python 3.11+ standard library only (invoking `node` with the workspace
+`typescript` compiler for TypeScript `.d.ts` extraction).
 """
 
 from __future__ import annotations
@@ -67,12 +68,15 @@ import release_notes as rn  # noqa: E402
 DEFAULT_BUILD_TIMEOUT_SECONDS = 300
 NETWORK_TIMEOUT_SECONDS = 60
 WORKTREE_TIMEOUT_SECONDS = 60
+TS_EXTRACT_TIMEOUT_SECONDS = 60
 NPM_REGISTRY_PREFIX = "https://registry.npmjs.org/"
 NPM_VERSION_URL = "https://registry.npmjs.org/{name}/{version}"
 MAX_METADATA_BYTES = 10 * 1024 * 1024  # 10 MiB
 MAX_TARBALL_BYTES = 50 * 1024 * 1024  # 50 MiB
 MAX_DTS_TOTAL_BYTES = 50 * 1024 * 1024  # 50 MiB
-TS_VERSION_SEG_RE = re.compile(r"^(?:v\d+(?:_\d+)*|\d+\.\d+)$")
+TS_EXTRACTOR_SCRIPT = (
+    Path(__file__).resolve().parents[2] / "typescript" / "scripts" / "api_surface.mjs"
+)
 
 TS_PRIMITIVES = frozenset({
     "string",
@@ -96,48 +100,13 @@ PY_PRIMITIVES = frozenset({
 TOP_TYPES = frozenset({"any", "unknown", "Any", "object"})
 
 DART_EXPORT_RE = re.compile(r"""^\s*export\s+(['"])([^'"]+)\1""", re.MULTILINE)
-TS_FUNC_RE = re.compile(
-    r"^(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:async\s+)?function\s+"
-    r"(?P<name>[A-Za-z_$][\w$]*)\s*(?P<generics><[^>]*>)?\s*\("
-)
-TS_TYPE_RE = re.compile(
-    r"^(?:export\s+)?(?:declare\s+)?type\s+(?P<name>[A-Za-z_$][\w$]*)"
-    r"(?:\s*<[^>]*>)?\s*=\s*(?P<rhs>.+)$",
-    re.DOTALL,
-)
-TS_VAR_RE = re.compile(
-    r"^(?:export\s+)?(?:declare\s+)?(?P<kw>const|let|var)\s+"
-    r"(?P<name>[A-Za-z_$][\w$]*)\s*(?::\s*(?P<type>.+))?$",
-    re.DOTALL,
-)
-TS_BLOCK_RE = re.compile(
-    r"^(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:const\s+)?"
-    r"(?P<kind>class|interface|enum)\s+(?P<name>[A-Za-z_$][\w$]*)"
-    r"(?P<header>[^{]*)\{(?P<body>.*)\}\s*$",
-    re.DOTALL,
-)
-TS_EXPORT_LIST_RE = re.compile(
-    r"^export\s+(?:type\s+)?\{(?P<items>[^}]*)\}\s*(?:from\s+['\"][^'\"]+['\"])?\s*$",
-    re.DOTALL,
-)
-TS_MEMBER_PROP_RE = re.compile(
-    r"^(?P<mods>(?:(?:public|protected|static|readonly|abstract|override|declare)\s+)*)"
-    r"(?P<name>[A-Za-z_$][\w$]*)(?P<opt>\?)?\s*:\s*(?P<type>.+)$",
-    re.DOTALL,
-)
-TS_MEMBER_ACCESSOR_RE = re.compile(
-    r"^(?P<mods>(?:(?:public|protected|static|abstract|override|declare)\s+)*)"
-    r"(?P<acc>get|set)\s+(?P<name>[A-Za-z_$][\w$]*)\s*\((?P<params>[^)]*)\)"
-    r"(?:\s*:\s*(?P<ret>.+))?$",
-    re.DOTALL,
-)
-TS_MEMBER_METHOD_RE = re.compile(
-    r"^(?P<mods>(?:(?:public|protected|static|abstract|override|declare|async)\s+)*)"
-    r"(?P<name>[A-Za-z_$][\w$]*)(?P<opt>\?)?\s*(?P<generics><[^>]*>)?\s*\("
-)
 
 Fetch = Callable[[str], object]
 TsDtsFetcher = Callable[[rn.PackageSpec, str, str], dict[str, str] | None]
+
+
+class TsExtractorError(RuntimeError):
+    """Raised when the TypeScript compiler API extractor fails."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -164,6 +133,7 @@ class SymbolInfo:
     readonly: bool = False
     optional: bool = False
     has_default: bool = False
+    is_async: bool = False
     source_key: str = ""
 
 
@@ -475,6 +445,8 @@ def _compare_single_param(
 ) -> bool | str:
     if old.optional and not new.optional:
         return True
+    if old.kind != new.kind and new.kind in ("posonly", "kwonly"):
+        return True
     if check_name and old.kind == "positional" and old.name != new.name:
         return True
     if old.type_str != new.type_str:
@@ -531,6 +503,8 @@ def _compare_kwonly_params(
 def _classify_callable_change(
     before: SymbolInfo, after: SymbolInfo, *, check_param_names: bool
 ) -> bool | str:
+    if before.is_async != after.is_async or before.optional != after.optional:
+        return True
     if before.params is None or after.params is None:
         return "unknown"
     old_pos, old_kw, old_var, old_kwarg = _split_param_kinds(before.params)
@@ -589,6 +563,16 @@ def _parent_container(symbol_name: str) -> str | None:
     return f"{prefix}{sep}{parent_bare}"
 
 
+def _symbols_match(old_sym: SymbolInfo, new_sym: SymbolInfo) -> bool:
+    return (
+        old_sym.signature == new_sym.signature
+        and old_sym.kind == new_sym.kind
+        and old_sym.readonly == new_sym.readonly
+        and old_sym.optional == new_sym.optional
+        and old_sym.is_async == new_sym.is_async
+    )
+
+
 def _diff_symbol_maps(
     before: dict[str, SymbolInfo],
     after: dict[str, SymbolInfo],
@@ -611,7 +595,7 @@ def _diff_symbol_maps(
     for name in common_names:
         old_sym = before[name]
         new_sym = after[name]
-        if old_sym.signature == new_sym.signature and old_sym.kind == new_sym.kind:
+        if _symbols_match(old_sym, new_sym):
             continue
         breaking = _classify_symbol_change(
             old_sym, new_sym, check_param_names=check_param_names
@@ -829,11 +813,10 @@ def _build_py_func_symbol(
     *,
     drop_first: bool,
 ) -> SymbolInfo:
+    is_async = isinstance(node, ast.AsyncFunctionDef)
     params = _extract_py_params(node, drop_first=drop_first)
     ret = _py_ann(node.returns)
-    sig = _format_py_callable(
-        full_name, isinstance(node, ast.AsyncFunctionDef), params, ret
-    )
+    sig = _format_py_callable(full_name, is_async, params, ret)
     return SymbolInfo(
         name=full_name,
         kind=kind,
@@ -841,30 +824,85 @@ def _build_py_func_symbol(
         file=rel_path,
         params=params,
         return_type=ret,
+        is_async=is_async,
         source_key=f"{rel_path}:{full_name}",
     )
 
 
-def _py_class_member_from_func(
-    cls_name: str, stmt: ast.FunctionDef | ast.AsyncFunctionDef, rel_path: str
-) -> SymbolInfo | None:
+def _is_enum_class(class_node: ast.ClassDef) -> bool:
+    for base in class_node.bases:
+        base_name = _py_ann(base).rsplit(".", 1)[-1]
+        if base_name.endswith(("Enum", "Flag")):
+            return True
+    return False
+
+
+def _py_property_symbol(
+    full_name: str, val_type: str, rel_path: str, *, readonly: bool
+) -> SymbolInfo:
+    prefix = "readonly property" if readonly else "property"
+    sig = f"{prefix} {full_name}: {val_type}" if val_type else f"{prefix} {full_name}"
+    return SymbolInfo(
+        name=full_name,
+        kind="property",
+        signature=sig,
+        file=rel_path,
+        value_type=val_type,
+        readonly=readonly,
+        source_key=f"{rel_path}:{full_name}",
+    )
+
+
+def _py_class_member_from_assign(
+    cls_name: str, stmt: ast.Assign, rel_path: str, *, is_enum: bool
+) -> list[SymbolInfo]:
+    val_str = _normalize_ws(ast.unparse(stmt.value))
+    kind = "enum_member" if is_enum else "const"
+    value_type = None if is_enum else val_str
+    members: list[SymbolInfo] = []
+    for target in stmt.targets:
+        if not isinstance(target, ast.Name) or target.id.startswith("_"):
+            continue
+        full_name = f"{cls_name}.{target.id}"
+        members.append(
+            SymbolInfo(
+                name=full_name,
+                kind=kind,
+                signature=f"{full_name} = {val_str}",
+                file=rel_path,
+                value_type=value_type,
+                readonly=True,
+                source_key=f"{rel_path}:{full_name}",
+            )
+        )
+    return members
+
+
+def _apply_py_func_member(
+    cls_name: str,
+    stmt: ast.FunctionDef | ast.AsyncFunctionDef,
+    rel_path: str,
+    by_name: dict[str, SymbolInfo],
+) -> None:
     if stmt.name.startswith("_") and stmt.name != "__init__":
-        return None
+        return
     decs = _decorator_names(stmt)
     full_name = f"{cls_name}.{stmt.name}"
+    if "deleter" in decs:
+        return
+    if "setter" in decs:
+        existing = by_name.get(full_name)
+        if existing is not None and existing.kind == "property":
+            by_name[full_name] = _py_property_symbol(
+                full_name, existing.value_type or "", rel_path, readonly=False
+            )
+        return
     if "property" in decs:
-        ret = _py_ann(stmt.returns)
-        sig = f"property {full_name}: {ret}" if ret else f"property {full_name}"
-        return SymbolInfo(
-            name=full_name,
-            kind="property",
-            signature=sig,
-            file=rel_path,
-            value_type=ret,
-            readonly=True,
-            source_key=f"{rel_path}:{full_name}",
+        by_name[full_name] = _py_property_symbol(
+            full_name, _py_ann(stmt.returns), rel_path, readonly=True
         )
-    return _build_py_func_symbol(
+        return
+    by_name[full_name] = _build_py_func_symbol(
         stmt,
         full_name,
         "method",
@@ -896,16 +934,21 @@ def _py_class_member_from_ann(
 def _extract_py_class_members(
     class_node: ast.ClassDef, rel_path: str
 ) -> list[SymbolInfo]:
-    members: list[SymbolInfo] = []
+    is_enum = _is_enum_class(class_node)
+    by_name: dict[str, SymbolInfo] = {}
     for stmt in class_node.body:
-        member: SymbolInfo | None = None
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            member = _py_class_member_from_func(class_node.name, stmt, rel_path)
+            _apply_py_func_member(class_node.name, stmt, rel_path, by_name)
         elif isinstance(stmt, ast.AnnAssign):
             member = _py_class_member_from_ann(class_node.name, stmt, rel_path)
-        if member is not None:
-            members.append(member)
-    return members
+            if member is not None:
+                by_name[member.name] = member
+        elif isinstance(stmt, ast.Assign):
+            for member in _py_class_member_from_assign(
+                class_node.name, stmt, rel_path, is_enum=is_enum
+            ):
+                by_name[member.name] = member
+    return list(by_name.values())
 
 
 def _add_py_top_assign(
@@ -1161,10 +1204,10 @@ def _diff_python_surface(
     return _ok_result(spec, since, until, removed, changed, added)
 
 
-# --- TypeScript .d.ts parser -------------------------------------------------
+# --- TypeScript Compiler API extractor & comment helpers ---------------------
 
 
-def _strip_ts_comments(source: str) -> str:
+def _strip_c_comments(source: str) -> str:
     """Removes `//` and `/* ... */` comments while preserving quoted strings."""
     out: list[str] = []
     idx = 0
@@ -1189,385 +1232,87 @@ def _strip_ts_comments(source: str) -> str:
     return "".join(out)
 
 
-def _is_ts_stmt_end(text: str, idx: int, depths: list[int]) -> bool:
-    if any(depths[:3]):
-        return False
-    ch = text[idx]
-    if ch == ";":
-        return True
-    return ch == "}" and not _continues_after_brace(text, idx + 1)
-
-
-def _split_ts_statements(text: str) -> list[str]:
-    """Splits top-level or block-body TypeScript declarations cleanly."""
-    stmts: list[str] = []
-    start = 0
-    depths = [0, 0, 0, 0]
-    idx = 0
-    while idx < len(text):
-        ch = text[idx]
-        if ch in ("'", '"', "`"):
-            idx = _advance_quoted(text, idx) + 1
-            continue
-        _step_depths(text, idx, depths, track_angle=False)
-        if _is_ts_stmt_end(text, idx, depths):
-            end = idx if ch == ";" else idx + 1
-            stmt = text[start:end].strip()
-            if stmt:
-                stmts.append(stmt)
-            start = idx + 1
-        idx += 1
-    tail = text[start:].strip()
-    if tail:
-        stmts.append(tail)
-    return stmts
-
-
-def _continues_after_brace(text: str, pos: int) -> bool:
-    """True if a closing `}` is part of a type expression (e.g. `{} | null;`)."""
-    rest = text[pos:].lstrip()
-    return rest.startswith((";", "|", "&", "[", ")", ",", "?"))
-
-
-def _extract_balanced_parens(text: str, open_idx: int) -> tuple[str, str]:
-    """Returns `(inside_parens, trailing_after_close)` starting at `(`."""
-    depth = 0
-    idx = open_idx
-    while idx < len(text):
-        ch = text[idx]
-        if ch in ("'", '"', "`"):
-            idx = _advance_quoted(text, idx) + 1
-            continue
-        if ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-            if depth == 0:
-                return text[open_idx + 1 : idx], text[idx + 1 :]
-        idx += 1
-    return text[open_idx + 1 :], ""
-
-
-def _parse_ts_param(raw: str) -> ParamInfo:
-    text = _normalize_ws(raw)
-    is_rest = text.startswith("...")
-    if is_rest:
-        text = text[3:].strip()
-    parts = _split_top_level(text, ":")
-    raw_name = parts[0].strip() if parts else text
-    type_str = ":".join(parts[1:]).strip() if len(parts) > 1 else "any"
-    optional = is_rest or raw_name.endswith("?") or "=" in raw_name
-    clean_name = raw_name.split("=", 1)[0].rstrip("?").strip()
-    return ParamInfo(
-        name=clean_name,
-        type_str=_normalize_ws(type_str),
-        optional=optional,
-        kind="rest" if is_rest else "positional",
-    )
-
-
-def _parse_ts_params(param_text: str) -> tuple[ParamInfo, ...]:
-    if not param_text.strip():
-        return ()
-    return tuple(_parse_ts_param(part) for part in _split_top_level(param_text, ","))
-
-
-def _format_ts_params(params: Sequence[ParamInfo]) -> str:
-    parts: list[str] = []
-    for p in params:
-        prefix = "..." if p.kind == "rest" else ""
-        opt = "?" if p.optional and not prefix else ""
-        parts.append(f"{prefix}{p.name}{opt}: {p.type_str}")
-    return ", ".join(parts)
-
-
-def _parse_ts_callable_tail(after_paren: str) -> str:
-    tail = after_paren.strip()
-    if tail.startswith(":"):
-        return _normalize_ws(tail[1:])
-    return ""
-
-
-def _parse_ts_accessor(
-    container: str, match: re.Match[str], file_path: str
-) -> SymbolInfo:
-    name = f"{container}.{match.group('name')}"
-    is_get = match.group("acc") == "get"
-    raw_params = match.group("params").strip()
-    if is_get:
-        val_type = _normalize_ws(match.group("ret") or "any")
-    elif raw_params:
-        val_type = _parse_ts_params(raw_params)[0].type_str
-    else:
-        val_type = "any"
-    prefix = "readonly " if is_get else ""
+def _symbol_from_ts_json(raw: dict[str, object]) -> SymbolInfo:
+    raw_params = raw.get("params")
+    params: tuple[ParamInfo, ...] | None = None
+    if isinstance(raw_params, list):
+        params = tuple(
+            ParamInfo(
+                name=str(p.get("name", "")),
+                type_str=str(p.get("type_str", "any")),
+                optional=bool(p.get("optional", False)),
+                kind=str(p.get("kind", "positional")),
+            )
+            for p in raw_params
+            if isinstance(p, dict)
+        )
+    ret = raw.get("return_type")
+    val_type = raw.get("value_type")
     return SymbolInfo(
-        name=name,
-        kind="property",
-        signature=f"{prefix}{name}: {val_type}",
-        file=file_path,
-        value_type=val_type,
-        readonly=is_get,
-    )
-
-
-def _parse_ts_method(
-    container: str, cleaned: str, match: re.Match[str], file_path: str
-) -> SymbolInfo:
-    open_idx = match.end() - 1
-    param_text, tail = _extract_balanced_parens(cleaned, open_idx)
-    params = _parse_ts_params(param_text)
-    ret = _parse_ts_callable_tail(tail)
-    full_name = f"{container}.{match.group('name')}"
-    generics = _normalize_ws(match.group("generics") or "")
-    ret_str = f": {ret}" if ret else ""
-    sig = f"{full_name}{generics}({_format_ts_params(params)}){ret_str}"
-    return SymbolInfo(
-        name=full_name,
-        kind="method",
-        signature=sig,
-        file=file_path,
+        name=str(raw["name"]),
+        kind=str(raw["kind"]),
+        signature=str(raw["signature"]),
+        file=str(raw["file"]),
         params=params,
-        return_type=ret,
+        return_type=str(ret) if isinstance(ret, str) else None,
+        value_type=str(val_type) if isinstance(val_type, str) else None,
+        readonly=bool(raw.get("readonly", False)),
+        optional=bool(raw.get("optional", False)),
     )
 
 
-def _parse_ts_property(
-    container: str, match: re.Match[str], file_path: str
-) -> SymbolInfo:
-    mods = (match.group("mods") or "").split()
-    readonly = "readonly" in mods
-    optional = bool(match.group("opt"))
-    full_name = f"{container}.{match.group('name')}"
-    val_type = _normalize_ws(match.group("type"))
-    prefix = "readonly " if readonly else ""
-    opt_str = "?" if optional else ""
-    return SymbolInfo(
-        name=full_name,
-        kind="property",
-        signature=f"{prefix}{full_name}{opt_str}: {val_type}",
-        file=file_path,
-        value_type=val_type,
-        readonly=readonly,
-        optional=optional,
-    )
-
-
-def _parse_ts_member(container: str, stmt: str, file_path: str) -> SymbolInfo | None:
-    cleaned = stmt.strip().rstrip(";").strip()
-    if not cleaned or cleaned.startswith(("private ", "#")):
-        return None
-    acc_match = TS_MEMBER_ACCESSOR_RE.match(cleaned)
-    if acc_match:
-        return _parse_ts_accessor(container, acc_match, file_path)
-    method_match = TS_MEMBER_METHOD_RE.match(cleaned)
-    if method_match:
-        return _parse_ts_method(container, cleaned, method_match, file_path)
-    prop_match = TS_MEMBER_PROP_RE.match(cleaned)
-    if prop_match:
-        return _parse_ts_property(container, prop_match, file_path)
-    return None
-
-
-def _parse_ts_enum_members(
-    enum_name: str, body: str, file_path: str
-) -> list[SymbolInfo]:
-    members: list[SymbolInfo] = []
-    for raw in _split_top_level(body, ","):
-        entry = _normalize_ws(raw)
-        if not entry:
+def _write_dts_tree(root: Path, dts_files: dict[str, str]) -> None:
+    for rel_path, content in dts_files.items():
+        clean_rel = posixpath.normpath(rel_path.replace("\\", "/").lstrip("./"))
+        if clean_rel.startswith("..") or clean_rel.startswith("/"):
             continue
-        if "=" in entry:
-            key, val = entry.split("=", 1)
-            key = key.strip().strip("'\"")
-            val = val.strip()
-            sig = f"{enum_name}.{key} = {val}"
-        else:
-            key = entry.strip().strip("'\"")
-            sig = f"{enum_name}.{key}"
-        members.append(
-            SymbolInfo(
-                name=f"{enum_name}.{key}",
-                kind="enum_member",
-                signature=sig,
-                file=file_path,
+        target = root / clean_rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+
+def parse_dts_tree(
+    dts_files: dict[str, str], *, ts_root: Path | None = None
+) -> dict[str, SymbolInfo]:
+    """Parses `.d.ts` files (plus optional `package.json`) via `api_surface.mjs`."""
+    if not dts_files:
+        return {}
+    if not TS_EXTRACTOR_SCRIPT.is_file():
+        raise TsExtractorError(f"missing TypeScript extractor: {TS_EXTRACTOR_SCRIPT}")
+    with tempfile.TemporaryDirectory(prefix="a2ui-dts-parse-") as tmp_dir:
+        tmp_root = Path(tmp_dir)
+        _write_dts_tree(tmp_root, dts_files)
+        cmd = ["node", str(TS_EXTRACTOR_SCRIPT), "--dir", tmp_dir]
+        if ts_root is not None:
+            cmd.extend(["--ts-root", str(ts_root)])
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=TS_EXTRACT_TIMEOUT_SECONDS,
             )
-        )
-    return members
-
-
-def _parse_ts_block_decl(stmt: str, file_path: str) -> list[SymbolInfo]:
-    match = TS_BLOCK_RE.match(stmt)
-    if not match:
-        return []
-    kind = match.group("kind")
-    name = match.group("name")
-    header = _normalize_ws(match.group("header"))
-    body = match.group("body")
-    sig = f"{kind} {name} {header}".strip()
-    symbols = [SymbolInfo(name=name, kind=kind, signature=sig, file=file_path)]
-    if kind == "enum":
-        symbols.extend(_parse_ts_enum_members(name, body, file_path))
-        return symbols
-    for member_stmt in _split_ts_statements(body):
-        member = _parse_ts_member(name, member_stmt, file_path)
-        if member is not None:
-            symbols.append(member)
-    return symbols
-
-
-def _parse_ts_simple_decl(stmt: str, file_path: str) -> SymbolInfo | None:
-    func_match = TS_FUNC_RE.match(stmt)
-    if func_match:
-        open_idx = func_match.end() - 1
-        param_text, tail = _extract_balanced_parens(stmt, open_idx)
-        params = _parse_ts_params(param_text)
-        ret = _parse_ts_callable_tail(tail)
-        name = func_match.group("name")
-        generics = _normalize_ws(func_match.group("generics") or "")
-        ret_str = f": {ret}" if ret else ""
-        sig = f"function {name}{generics}({_format_ts_params(params)}){ret_str}"
-        return SymbolInfo(
-            name=name,
-            kind="function",
-            signature=sig,
-            file=file_path,
-            params=params,
-            return_type=ret,
-        )
-    type_match = TS_TYPE_RE.match(stmt)
-    if type_match:
-        name = type_match.group("name")
-        rhs = _normalize_ws(type_match.group("rhs"))
-        return SymbolInfo(
-            name=name,
-            kind="type",
-            signature=f"type {name} = {rhs}",
-            file=file_path,
-            value_type=rhs,
-        )
-    var_match = TS_VAR_RE.match(stmt)
-    if var_match:
-        name = var_match.group("name")
-        val_type = _normalize_ws(var_match.group("type") or "any")
-        return SymbolInfo(
-            name=name,
-            kind="const",
-            signature=f"{var_match.group('kw')} {name}: {val_type}",
-            file=file_path,
-            value_type=val_type,
-        )
-    return None
-
-
-def _merge_ts_symbol(target: dict[str, SymbolInfo], sym: SymbolInfo) -> None:
-    existing = target.get(sym.name)
-    if existing is None:
-        target[sym.name] = sym
-        return
-    if existing.signature == sym.signature:
-        return
-    # Merge overloaded callables declared in the same file.
-    if (
-        existing.file == sym.file
-        and existing.kind == sym.kind
-        and sym.kind in ("function", "method")
-    ):
-        sigs = sorted({existing.signature, sym.signature})
-        target[sym.name] = dataclasses.replace(
-            existing, signature=" ; ".join(sigs), params=None
-        )
-
-
-def _apply_ts_export_list(
-    stmt: str,
-    locals_by_name: dict[str, list[SymbolInfo]],
-    exported: dict[str, SymbolInfo],
-) -> None:
-    match = TS_EXPORT_LIST_RE.match(stmt)
-    if not match:
-        return
-    for raw_item in match.group("items").split(","):
-        item = _normalize_ws(raw_item).removeprefix("type ").strip()
-        if not item:
-            continue
-        if " as " in item:
-            orig, alias = [p.strip() for p in item.split(" as ", 1)]
-        else:
-            orig = alias = item
-        for sym in locals_by_name.get(orig, ()):
-            rebound = (
-                sym
-                if orig == alias
-                else _rebind_symbol(sym, sym.name.replace(orig, alias, 1))
-            )
-            _merge_ts_symbol(exported, rebound)
-
-
-def _process_dts_stmt(
-    stmt: str,
-    rel_path: str,
-    locals_by_name: dict[str, list[SymbolInfo]],
-    exported: dict[str, SymbolInfo],
-) -> None:
-    if stmt.startswith(("import ", "///")):
-        return
-    if TS_EXPORT_LIST_RE.match(stmt):
-        _apply_ts_export_list(stmt, locals_by_name, exported)
-        return
-    is_exported = bool(re.match(r"^export\s+", stmt))
-    block_syms = _parse_ts_block_decl(stmt, rel_path)
-    if block_syms:
-        locals_by_name.setdefault(block_syms[0].name, []).extend(block_syms)
-        if is_exported:
-            for sym in block_syms:
-                _merge_ts_symbol(exported, sym)
-        return
-    simple_sym = _parse_ts_simple_decl(stmt, rel_path)
-    if simple_sym is not None:
-        locals_by_name.setdefault(simple_sym.name, []).append(simple_sym)
-        if is_exported:
-            _merge_ts_symbol(exported, simple_sym)
-
-
-def parse_dts_content(source: str, rel_path: str) -> dict[str, SymbolInfo]:
-    """Parses exported declarations from a single `.d.ts` file."""
-    cleaned = _strip_ts_comments(source)
-    exported: dict[str, SymbolInfo] = {}
-    locals_by_name: dict[str, list[SymbolInfo]] = {}
-    for stmt in _split_ts_statements(cleaned):
-        _process_dts_stmt(stmt, rel_path, locals_by_name, exported)
-    return exported
-
-
-def _dts_entry_prefix(rel_path: str) -> str:
-    """Returns the versioned subpath prefix for a `.d.ts` file, or `""`."""
-    trimmed = rel_path.replace("\\", "/").lstrip("./")
-    for root_dir in ("src/", "lib/"):
-        if trimmed.startswith(root_dir):
-            trimmed = trimmed[len(root_dir) :]
-            break
-    dir_parts = trimmed.split("/")[:-1]
-    for idx, seg in enumerate(dir_parts):
-        if TS_VERSION_SEG_RE.match(seg):
-            return "/".join(dir_parts[: idx + 1])
-    return ""
-
-
-def _qualify_ts_symbol(sym: SymbolInfo, prefix: str) -> SymbolInfo:
-    if not prefix:
-        return sym
-    return dataclasses.replace(sym, name=f"{prefix}:{sym.name}")
-
-
-def parse_dts_tree(dts_files: dict[str, str]) -> dict[str, SymbolInfo]:
-    """Parses all `.d.ts` files in a map `{normalized_path: content}`."""
-    combined: dict[str, SymbolInfo] = {}
-    for rel_path in sorted(dts_files):
-        prefix = _dts_entry_prefix(rel_path)
-        for sym in parse_dts_content(dts_files[rel_path], rel_path).values():
-            _merge_ts_symbol(combined, _qualify_ts_symbol(sym, prefix))
-    return combined
+            records = json.loads(proc.stdout)
+        except (
+            subprocess.CalledProcessError,
+            subprocess.TimeoutExpired,
+            OSError,
+            json.JSONDecodeError,
+        ) as error:
+            detail = (
+                getattr(error, "stderr", "") or getattr(error, "stdout", "") or ""
+            ).strip() or str(error)
+            raise TsExtractorError(
+                f"TypeScript API extraction failed: {detail}"
+            ) from error
+    if not isinstance(records, list):
+        raise TsExtractorError("TypeScript API extractor did not return a list")
+    return {
+        str(rec["name"]): _symbol_from_ts_json(rec)
+        for rec in records
+        if isinstance(rec, dict) and "name" in rec
+    }
 
 
 # --- TypeScript baseline (npm tarball + worktree fallback) -------------------
@@ -1579,10 +1324,12 @@ def _normalize_dts_path(raw_path: str) -> str | None:
         norm = norm[len("package/") :]
     if norm.startswith("dist/"):
         norm = norm[len("dist/") :]
-    if not norm.endswith(".d.ts"):
+    if norm == "package.json":
+        return "package.json"
+    if not norm.endswith((".d.ts", ".d.cts", ".d.mts")):
         return None
     if (
-        norm.endswith((".test.d.ts", ".spec.d.ts"))
+        norm.endswith((".test.d.ts", ".spec.d.ts", ".test.d.cts", ".spec.d.cts"))
         or norm.startswith(("tests/", "test/"))
         or "/tests/" in norm
         or "/test/" in norm
@@ -1710,11 +1457,17 @@ def _collect_dist_dts(pkg_root: Path) -> dict[str, str]:
     if not dist_dir.is_dir():
         return {}
     dts_files: dict[str, str] = {}
-    for path in sorted(dist_dir.rglob("*.d.ts")):
+    for path in sorted(dist_dir.rglob("*.d.*ts")):
         rel = path.relative_to(dist_dir).as_posix()
         norm = _normalize_dts_path(rel)
         if norm:
             dts_files[norm] = path.read_text(encoding="utf-8", errors="replace")
+    for pkg_candidate in (dist_dir / "package.json", pkg_root / "package.json"):
+        if pkg_candidate.is_file():
+            dts_files["package.json"] = pkg_candidate.read_text(
+                encoding="utf-8", errors="replace"
+            )
+            break
     return dts_files
 
 
@@ -1888,8 +1641,12 @@ def _diff_typescript_surface(
     if before_dts is None or after_dts is None:
         return _unavailable_result(spec, since, until, "anchor_build_failed", approx)
 
-    before_syms = parse_dts_tree(before_dts)
-    after_syms = parse_dts_tree(after_dts)
+    try:
+        before_syms = parse_dts_tree(before_dts, ts_root=repo_root)
+        after_syms = parse_dts_tree(after_dts, ts_root=repo_root)
+    except TsExtractorError as error:
+        print(f"warning: {error}", file=sys.stderr)
+        return _unavailable_result(spec, since, until, "anchor_build_failed", approx)
     removed, changed, added = _diff_symbol_maps(
         before_syms, after_syms, check_param_names=False
     )
@@ -1900,7 +1657,7 @@ def _diff_typescript_surface(
 
 
 def _strip_dart_comments(source: str) -> str:
-    return _strip_ts_comments(source)
+    return _strip_c_comments(source)
 
 
 def resolve_dart_exports(source: str, lib_dir: str) -> set[str]:
@@ -1974,6 +1731,8 @@ def diff_package_surface(
     dts_provider: TsDtsFetcher | None = None,
 ) -> dict[str, object]:
     """Computes the static public API diff for `spec` between `since` and `until`."""
+    rn._validate_ref(since, "since")
+    rn._validate_ref(until, "until")
     git = rn.Git(str(repo_root))
     if spec.ecosystem == "python":
         return _diff_python_surface(spec, since, until, git)
@@ -2095,18 +1854,22 @@ def _run_pr_mode(
     args: argparse.Namespace, specs: list[rn.PackageSpec], root: Path
 ) -> int:
     git = rn.Git(str(root))
+    until = rn._validate_ref(args.until, "until")
+    if args.pr_base:
+        rn._validate_ref(args.pr_base, "pr-base")
+    if args.since:
+        rn._validate_ref(args.since, "since")
     raw_base = args.pr_base or args.since
     if not raw_base:
         raise rn.ReleaseNotesError(
             "PR mode requires --pr-base or --since", rn.EXIT_USAGE
         )
-    effective_base = (
-        _resolve_pr_merge_base(args.pr_base, args.until, git)
-        if args.pr_base
-        else raw_base
+    effective_base = rn._validate_ref(
+        _resolve_pr_merge_base(args.pr_base, until, git) if args.pr_base else raw_base,
+        "since",
     )
     changed_files = _read_changed_files(
-        args.changed_files, effective_base if args.pr_base else None, args.until, git
+        args.changed_files, effective_base if args.pr_base else None, until, git
     )
     touched = _filter_by_ecosystems(
         detect_changed_packages(changed_files, specs), args.ecosystems
@@ -2128,7 +1891,7 @@ def _run_pr_mode(
         diff_package_surface(
             spec,
             effective_base,
-            args.until,
+            until,
             root,
             specs=specs,
             build_timeout=args.build_timeout,
@@ -2138,7 +1901,7 @@ def _run_pr_mode(
     payload: dict[str, object] = {
         "schema_version": 1,
         "base": effective_base,
-        "head": args.until,
+        "head": until,
         "packages": reports,
     }
     text = (
@@ -2155,6 +1918,9 @@ def _run_package_mode(
 ) -> int:
     spec = rn.find_package(specs, args.package)
     git = rn.Git(str(root))
+    until = rn._validate_ref(args.until, "until")
+    if args.since:
+        rn._validate_ref(args.since, "since")
     changelog_path = root / spec.changelog
     changelog = (
         changelog_path.read_text(encoding="utf-8") if changelog_path.exists() else ""
@@ -2163,7 +1929,7 @@ def _run_package_mode(
     report = diff_package_surface(
         spec,
         since,
-        args.until,
+        until,
         root,
         specs=specs,
         build_timeout=args.build_timeout,

@@ -117,227 +117,79 @@ def _spec(**overrides) -> rn.PackageSpec:
     return rn.PackageSpec(**base)
 
 
-class TypeScriptDtsDiffTest(unittest.TestCase):
+class TypeScriptExtractorWiringTest(unittest.TestCase):
 
-    def test_removal_narrowing_optional_addition_and_unknown(self):
-        before_dts = {
-            "src/index.d.ts": textwrap.dedent("""\
-                // Line comment with fake export class Ignored {}
-                /* Block comment with export function nope(): void; */
-                export declare class Surface {
-                    readonly id: string;
-                    catalog: string;
-                    dispose(force?: boolean): void;
-                    render(node: string | number, mode?: string): string;
-                    process(input: Foo): Bar;
-                    private _secret: string;
-                }
-                export declare function parse(text: string): string;
-                export type Mode = "fast" | "safe";
-                export declare enum Status {
-                    Ok = "ok",
-                    Err = "err"
-                }
-                export declare class LegacyHelper {
-                    run(): void;
-                }
-                """),
-        }
-        after_dts = {
-            "src/index.d.ts": textwrap.dedent("""\
-                export declare class Surface {
-                    readonly id: string;
-                    defaultCatalog: string;
-                    dispose(force: boolean, reason: string): void;
-                    render(node: string, mode?: string): string;
-                    process(input: Baz): Bar;
-                }
-                export declare function parse(text: string, strict?: boolean): string;
-                export type Mode = "fast";
-                export declare enum Status {
-                    Ok = "ok",
-                    Err = "error"
-                }
-                export declare class NewWidget {
-                    mount(): void;
-                }
-                """),
-        }
+    def test_parse_dts_tree_invokes_node_helper_and_decodes_symbols(self):
+        helper_output = json.dumps([
+            {
+                "name": "linkCatalogs",
+                "kind": "function",
+                "signature": (
+                    "function linkCatalogs<C extends CatalogInterface<string>>(c: C): C"
+                ),
+                "file": "src/index.d.ts",
+                "params": [{
+                    "name": "c",
+                    "type_str": "C",
+                    "optional": False,
+                    "kind": "positional",
+                }],
+                "return_type": "C",
+                "value_type": None,
+                "readonly": False,
+                "optional": False,
+            },
+            {
+                "name": "Hooks.onStart",
+                "kind": "method",
+                "signature": "Hooks.onStart?(): void",
+                "file": "src/index.d.ts",
+                "params": [],
+                "return_type": "void",
+                "value_type": None,
+                "readonly": False,
+                "optional": True,
+            },
+        ])
+        proc = subprocess.CompletedProcess(["node"], 0, stdout=helper_output, stderr="")
+        with mock.patch.object(apis.subprocess, "run", return_value=proc) as run_mock:
+            parsed = apis.parse_dts_tree(
+                {"src/index.d.ts": "export {};\n", "package.json": "{}"},
+                ts_root=Path("/tmp/repo"),
+            )
 
-        before_syms = apis.parse_dts_tree(before_dts)
-        after_syms = apis.parse_dts_tree(after_dts)
-        removed, changed, added = apis._diff_symbol_maps(
-            before_syms, after_syms, check_param_names=False
-        )
+        cmd = run_mock.call_args.args[0]
+        self.assertEqual(cmd[0], "node")
+        self.assertTrue(cmd[1].endswith("typescript/scripts/api_surface.mjs"))
+        self.assertIn("--ts-root", cmd)
+        self.assertEqual(parsed["linkCatalogs"].kind, "function")
+        self.assertEqual(parsed["linkCatalogs"].params[0].name, "c")
+        self.assertTrue(parsed["Hooks.onStart"].optional)
 
-        # Private fields ignored; removed parent collapses its child methods.
-        removed_names = [item["symbol"] for item in removed]
-        self.assertEqual(removed_names, ["LegacyHelper", "Surface.catalog"])
+    def test_diff_typescript_surface_degrades_on_extractor_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _TempGitRepo(tmp)
+            repo.write("typescript/core/web_core/src/a.ts", "export const a = 1;\n")
+            base = repo.commit("base")
+            repo.write("typescript/core/web_core/src/a.ts", "export const a = 2;\n")
+            head = repo.commit("head")
 
-        # Newly added parent collapses its child methods; new member on existing
-        # class is reported.
-        added_names = [item["symbol"] for item in added]
-        self.assertEqual(added_names, ["NewWidget", "Surface.defaultCatalog"])
+            def ok_dts(_spec, _ref, _phase):
+                return {"index.d.ts": "export declare const a: number;\n"}
 
-        by_sym = {item["symbol"]: item for item in changed}
-        # Optional param made required + required param added -> breaking True.
-        self.assertIs(by_sym["Surface.dispose"]["breaking"], True)
-        # Parameter union narrowed (string | number -> string) -> breaking True.
-        self.assertIs(by_sym["Surface.render"]["breaking"], True)
-        # Opaque custom type Foo -> Baz -> breaking "unknown".
-        self.assertEqual(by_sym["Surface.process"]["breaking"], "unknown")
-        # Optional parameter added at end -> breaking False.
-        self.assertIs(by_sym["parse"]["breaking"], False)
-        # Type alias union narrowed ("fast" | "safe" -> "fast") -> breaking True.
-        self.assertIs(by_sym["Mode"]["breaking"], True)
-        # Enum member value changed -> breaking True.
-        self.assertIs(by_sym["Status.Err"]["breaking"], True)
+            with mock.patch.object(
+                apis, "parse_dts_tree", side_effect=apis.TsExtractorError("no ts")
+            ):
+                result = apis.diff_package_surface(
+                    _spec(), base, head, repo.root, dts_provider=ok_dts
+                )
 
-    def test_param_removed_and_export_list_aliasing(self):
-        before = apis.parse_dts_content(
-            textwrap.dedent("""\
-                declare function send(a: string, b: number): void;
-                declare const VERSION: string;
-                export { send as dispatch, VERSION };
-                """),
-            "src/index.d.ts",
-        )
-        after = apis.parse_dts_content(
-            textwrap.dedent("""\
-                declare function send(a: string): void;
-                declare const VERSION: number;
-                export { send as dispatch, VERSION };
-                """),
-            "src/index.d.ts",
-        )
-        removed, changed, added = apis._diff_symbol_maps(before, after)
-        self.assertEqual(removed, [])
-        self.assertEqual(added, [])
-        by_sym = {item["symbol"]: item for item in changed}
-        # Param removed -> breaking True.
-        self.assertIs(by_sym["dispatch"]["breaking"], True)
-        # Disjoint primitive string -> number -> breaking True.
-        self.assertIs(by_sym["VERSION"]["breaking"], True)
-
-    def test_ts_param_widening_and_return_widening(self):
-        before = apis.parse_dts_content(
-            textwrap.dedent("""\
-                export declare function widenParam(x: string): string;
-                export declare function widenReturn(x: string): string;
-                export declare function renameParam(oldName: string): void;
-                """),
-            "src/index.d.ts",
-        )
-        after = apis.parse_dts_content(
-            textwrap.dedent("""\
-                export declare function widenParam(x: string | number): string;
-                export declare function widenReturn(x: string): string | undefined;
-                export declare function renameParam(newName: string): void;
-                """),
-            "src/index.d.ts",
-        )
-        _, changed, _ = apis._diff_symbol_maps(before, after, check_param_names=False)
-        by_sym = {item["symbol"]: item for item in changed}
-        self.assertIs(by_sym["widenParam"]["breaking"], False)
-        self.assertIs(by_sym["widenReturn"]["breaking"], True)
-        self.assertIs(by_sym["renameParam"]["breaking"], False)
-
-    def test_ts_property_optionality_and_readonly_changes(self):
-        before = apis.parse_dts_content(
-            textwrap.dedent("""\
-                export interface Config {
-                    optToReq?: string;
-                    reqToOpt: string;
-                    mutToReadonly: string;
-                    readonly roToMut: string;
-                }
-                """),
-            "src/index.d.ts",
-        )
-        after = apis.parse_dts_content(
-            textwrap.dedent("""\
-                export interface Config {
-                    optToReq: string;
-                    reqToOpt?: string;
-                    readonly mutToReadonly: string;
-                    roToMut: string;
-                }
-                """),
-            "src/index.d.ts",
-        )
-        _, changed, _ = apis._diff_symbol_maps(before, after)
-        by_sym = {item["symbol"]: item for item in changed}
-        self.assertIs(by_sym["Config.optToReq"]["breaking"], True)
-        self.assertIs(by_sym["Config.reqToOpt"]["breaking"], True)
-        self.assertIs(by_sym["Config.mutToReadonly"]["breaking"], True)
-        self.assertIs(by_sym["Config.roToMut"]["breaking"], False)
-
-    def test_versioned_subpaths_detect_v1_0_modifications_and_removals(self):
-        shared_dts = textwrap.dedent("""\
-            export interface Action {
-                name: string;
-            }
-            export type Mode = "fast" | "safe";
-            """)
-        before_dts = {
-            "src/index.d.ts": "export declare const ROOT_FLAG: boolean;\n",
-            "src/v0_8/types/primitives.d.ts": shared_dts,
-            "src/v0_9/schema/common-types.d.ts": shared_dts,
-            "src/v1_0/schema/common-types.d.ts": shared_dts,
-            "src/0.8/surface.d.ts": (
-                "export declare class Surface { render(): void; }\n"
-            ),
-        }
-        after_modified_dts = {
-            "src/index.d.ts": "export declare const ROOT_FLAG: boolean;\n",
-            "src/v0_8/types/primitives.d.ts": shared_dts,
-            "src/v0_9/schema/common-types.d.ts": shared_dts,
-            "src/v1_0/schema/common-types.d.ts": textwrap.dedent("""\
-                export interface Action {
-                    name: number;
-                }
-                export type Mode = "fast";
-                """),
-            "src/0.8/surface.d.ts": (
-                "export declare class Surface { render(): void; }\n"
-            ),
-        }
-        before_syms = apis.parse_dts_tree(before_dts)
-        self.assertIn("ROOT_FLAG", before_syms)
-        self.assertIn("v0_8:Action", before_syms)
-        self.assertIn("v0_9:Action", before_syms)
-        self.assertIn("v1_0:Action", before_syms)
-        self.assertIn("0.8:Surface", before_syms)
-
-        removed, changed, added = apis._diff_symbol_maps(
-            before_syms, apis.parse_dts_tree(after_modified_dts)
-        )
-        self.assertEqual(removed, [])
-        self.assertEqual(added, [])
-        by_sym = {item["symbol"]: item for item in changed}
-        self.assertEqual(sorted(by_sym), ["v1_0:Action.name", "v1_0:Mode"])
-        self.assertIs(by_sym["v1_0:Action.name"]["breaking"], True)
-        self.assertIs(by_sym["v1_0:Mode"]["breaking"], True)
-
-        # Removing v1_0 Action (and deleting 0.8 Surface) while v0_8/v0_9 keep
-        # Action must report v1_0:Action and 0.8:Surface as removed and collapse
-        # their child members.
-        after_removed_dts = {
-            "src/index.d.ts": "export declare const ROOT_FLAG: boolean;\n",
-            "src/v0_8/types/primitives.d.ts": shared_dts,
-            "src/v0_9/schema/common-types.d.ts": shared_dts,
-            "src/v1_0/schema/common-types.d.ts": (
-                'export type Mode = "fast" | "safe";\n'
-            ),
-        }
-        removed_2, changed_2, added_2 = apis._diff_symbol_maps(
-            before_syms, apis.parse_dts_tree(after_removed_dts)
-        )
-        self.assertEqual(changed_2, [])
-        self.assertEqual(added_2, [])
-        self.assertEqual(
-            [item["symbol"] for item in removed_2], ["0.8:Surface", "v1_0:Action"]
-        )
+            self.assertEqual(result["status"], "unavailable")
+            self.assertEqual(result["reason"], "anchor_build_failed")
+            self.assertEqual(
+                result["public_files_changed_approx"],
+                ["typescript/core/web_core/src/a.ts"],
+            )
 
 
 class NpmTarballAndFallbackTest(unittest.TestCase):
@@ -369,7 +221,9 @@ class NpmTarballAndFallbackTest(unittest.TestCase):
 
         dts = apis.fetch_npm_tarball_dts(_spec(), "0.15.0", fetch=fake_fetch)
         self.assertIsNotNone(dts)
-        self.assertEqual(sorted(dts.keys()), ["extra.d.ts", "src/index.d.ts"])
+        self.assertEqual(
+            sorted(dts.keys()), ["extra.d.ts", "package.json", "src/index.d.ts"]
+        )
 
     def test_npm_tarball_used_for_published_tag_anchor(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -385,7 +239,6 @@ class NpmTarballAndFallbackTest(unittest.TestCase):
                 "typescript/core/web_core/src/index.ts",
                 "export const a = 1;\nexport const b = 2;\n",
             )
-            # Pre-populate HEAD dist/ so HEAD doesn't need yarn.
             repo.write(
                 "typescript/core/web_core/dist/src/index.d.ts",
                 "export declare const a: number;\nexport declare const b: number;\n",
@@ -409,7 +262,22 @@ class NpmTarballAndFallbackTest(unittest.TestCase):
                     return _BytesResponse(tgz)
                 raise urllib.error.HTTPError(url, 404, "nf", {}, None)
 
-            with mock.patch.object(apis, "_run_yarn_build", return_value=True):
+            def fake_parse(dts_files, **_kwargs):
+                syms = {
+                    "a": apis.SymbolInfo(
+                        "a", "const", "const a: number", "src/index.d.ts"
+                    )
+                }
+                if "const b" in dts_files.get("src/index.d.ts", ""):
+                    syms["b"] = apis.SymbolInfo(
+                        "b", "const", "const b: number", "src/index.d.ts"
+                    )
+                return syms
+
+            with (
+                mock.patch.object(apis, "_run_yarn_build", return_value=True),
+                mock.patch.object(apis, "parse_dts_tree", side_effect=fake_parse),
+            ):
                 result = apis.diff_package_surface(
                     _spec(),
                     "npm/web_core/v0.15.0",
@@ -483,11 +351,30 @@ class NpmTarballAndFallbackTest(unittest.TestCase):
                     "export declare function greet(name: string): string;\n"
                 )
             }
+
+            def fake_parse(dts_files, **_kwargs):
+                params = [apis.ParamInfo("name", "string", False)]
+                sig = "function greet(name: string): string"
+                if "loud" in dts_files.get("src/index.d.ts", ""):
+                    params.append(apis.ParamInfo("loud", "boolean", True))
+                    sig = "function greet(name: string, loud?: boolean): string"
+                return {
+                    "greet": apis.SymbolInfo(
+                        "greet",
+                        "function",
+                        sig,
+                        "src/index.d.ts",
+                        params=tuple(params),
+                        return_type="string",
+                    )
+                }
+
             with (
                 mock.patch.object(
                     apis, "_build_ts_in_worktree", return_value=baseline_dts
                 ) as wt_mock,
                 mock.patch.object(apis, "_run_yarn_build", return_value=True),
+                mock.patch.object(apis, "parse_dts_tree", side_effect=fake_parse),
             ):
                 result = apis.diff_package_surface(
                     _spec(), "npm/web_core/v0.15.0", head, repo.root, fetch=not_found
@@ -881,6 +768,90 @@ class PythonAstDiffTest(unittest.TestCase):
             "",
         )
 
+    def test_py_property_with_setter_stays_property(self):
+        src = (
+            "class C:\n"
+            "    @property\n"
+            "    def x(self) -> int:\n"
+            "        return 1\n"
+            "    @x.setter\n"
+            "    def x(self, v: int) -> None:\n"
+            "        pass\n"
+            "    @x.deleter\n"
+            "    def x(self) -> None:\n"
+            "        pass\n"
+        )
+        mod = apis._parse_py_module(
+            src, "python/a2ui_core/src/p.py", "python/a2ui_core"
+        )
+        surface: dict[str, apis.SymbolInfo] = {}
+        apis._record_py_export(surface, set(), {mod.module_name: mod}, mod, "C", "")
+        self.assertEqual(surface["C.x"].kind, "property")
+        self.assertFalse(surface["C.x"].readonly)
+
+        ro_src = "class C:\n    @property\n    def x(self) -> int:\n        return 1\n"
+        ro_mod = apis._parse_py_module(
+            ro_src, "python/a2ui_core/src/p.py", "python/a2ui_core"
+        )
+        ro_surface: dict[str, apis.SymbolInfo] = {}
+        apis._record_py_export(
+            ro_surface, set(), {ro_mod.module_name: ro_mod}, ro_mod, "C", ""
+        )
+        self.assertTrue(ro_surface["C.x"].readonly)
+        _, changed, _ = apis._diff_symbol_maps(
+            surface, ro_surface, check_param_names=True
+        )
+        self.assertEqual([c["symbol"] for c in changed], ["C.x"])
+        self.assertIs(changed[0]["breaking"], True)
+
+    def test_py_enum_member_removal_detected(self):
+        before = apis._parse_py_module(
+            "import enum\nclass S(str, enum.Enum):\n    OK = 'ok'\n    ERR = 'err'\n",
+            "p/src/s.py",
+            "p",
+        )
+        after = apis._parse_py_module(
+            "import enum\nclass S(str, enum.Enum):\n    OK = 'ok'\n",
+            "p/src/s.py",
+            "p",
+        )
+        s_before: dict[str, apis.SymbolInfo] = {}
+        s_after: dict[str, apis.SymbolInfo] = {}
+        apis._record_py_export(
+            s_before, set(), {before.module_name: before}, before, "S", ""
+        )
+        apis._record_py_export(
+            s_after, set(), {after.module_name: after}, after, "S", ""
+        )
+        self.assertIn("S.ERR", s_before)
+        self.assertEqual(s_before["S.ERR"].kind, "enum_member")
+        self.assertNotIn("S.ERR", s_after)
+        removed, _, _ = apis._diff_symbol_maps(
+            s_before, s_after, check_param_names=True
+        )
+        self.assertEqual([r["symbol"] for r in removed], ["S.ERR"])
+
+    def test_py_async_and_posonly_are_breaking(self):
+        b1 = apis._parse_py_module(
+            "def fetch(url: str) -> str: ...\n", "p/src/m.py", "p"
+        ).defs["fetch"]
+        a1 = apis._parse_py_module(
+            "async def fetch(url: str) -> str: ...\n", "p/src/m.py", "p"
+        ).defs["fetch"]
+        self.assertIs(
+            apis._classify_callable_change(b1, a1, check_param_names=True), True
+        )
+
+        b2 = apis._parse_py_module(
+            "def connect(host: str) -> None: ...\n", "p/src/m.py", "p"
+        ).defs["connect"]
+        a2 = apis._parse_py_module(
+            "def connect(host: str, /) -> None: ...\n", "p/src/m.py", "p"
+        ).defs["connect"]
+        self.assertIs(
+            apis._classify_callable_change(b2, a2, check_param_names=True), True
+        )
+
 
 class DartAndSwiftDegradedModeTest(unittest.TestCase):
 
@@ -1194,6 +1165,20 @@ class PrModeCliTest(unittest.TestCase):
             self.assertEqual(pkg["removed"], [])
             self.assertEqual(pkg["changed"], [])
             self.assertEqual([a["symbol"] for a in pkg["added"]], ["helper"])
+
+    def test_pr_mode_rejects_git_flag_injection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _TempGitRepo(tmp)
+            repo.write(".github/release_packages.json", json.dumps({"packages": []}))
+            repo.commit("init")
+            for bad_argv in (
+                [f"--pr-base=--output={repo.root / 'pwned_file'}", "--until=HEAD"],
+                ["--pr-base=HEAD", f"--until=--output={repo.root / 'pwned_until'}"],
+                ["--since=--output=pwned_since", "--changed-files=missing"],
+            ):
+                exit_code = apis.main(["--repo-root", str(repo.root), *bad_argv])
+                self.assertNotEqual(exit_code, 0)
+            self.assertEqual(list(repo.root.glob("pwned*")), [])
 
 
 if __name__ == "__main__":

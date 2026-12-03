@@ -224,7 +224,8 @@ class ManifestTest(unittest.TestCase):
         self.assertFalse(by_id["swift"].auto_tag)
         self.assertTrue(by_id["web_core"].auto_tag)
         self.assertEqual(by_id["dart-a2ui_core"].pre_1_0_feature_bump, "patch")
-        self.assertEqual(by_id["web_core"].pre_1_0_feature_bump, "minor")
+        self.assertEqual(by_id["web_core"].pre_1_0_feature_bump, "patch")
+        self.assertEqual(by_id["a2ui-core"].pre_1_0_feature_bump, "minor")
 
     def test_python_entries_keep_dependency_order(self):
         python = [s.id for s in rn.load_manifest(MANIFEST) if s.ecosystem == "python"]

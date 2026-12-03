@@ -30,14 +30,18 @@ on:
       - ".github/workflows/api_surface.yml"
       - ".github/workflows/api_surface_comment.yml"
       - ".github/release_packages.json"
+      - "scripts/api_surface_comment.mjs"
+      - "typescript/scripts/api_surface.mjs"
       - "typescript/core/web_core/**"
       - "typescript/renderers/**"
       - "typescript/agents/**"
       - "typescript/catalogs/**"
+      - "typescript/utilities/sandbox/**"
       - "python/a2ui_core/**"
       - "python/a2ui_agent/**"
       - "python/a2ui_a2a/**"
       - "python/a2ui_adk/**"
+      - "python/a2ui_agent_experimental/**"
       - "catalogs/mcp/**"
 
 concurrency:
