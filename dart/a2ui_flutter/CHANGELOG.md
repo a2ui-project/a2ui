@@ -18,6 +18,7 @@
 
 ## Unreleased
 
+- **Breaking:** Migrates from `package:flutter/material.dart` to the standalone `material_ui` package (`package:material_ui/material_ui.dart`, `^1.0.0`). Migrate your app to the standalone `material_ui` package following the [Flutter Material UI migration guide](https://docs.flutter.dev/release/breaking-changes/material-ui-and-cupertino-ui) (or wrap legacy `package:flutter/material.dart` subtrees with `MaterialUiCompatibilityBridge` during incremental migration) ([#3235](https://github.com/a2ui-project/a2ui/issues/3235), [#4280](https://github.com/a2ui-project/a2ui/pull/4280)).
 - `Image` renders a `data:` URL of an `image/*` type, such as an inline
   base64 PNG, as the web renderers do since
   [#3108](https://github.com/a2ui-project/a2ui/pull/3108). A `data:` URL of

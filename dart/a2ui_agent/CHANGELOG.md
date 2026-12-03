@@ -1,5 +1,24 @@
 # [a2ui_agent](https://pub.dev/packages/a2ui_agent) Changelog
 
+## Unreleased
+
+- **Breaking:** (v1_0) `RendererState.checkTopology` and `validatePayload` on
+  created surfaces (and therefore `Parser.parseResponse` and `ResponseStream`)
+  reject v1.0 `{"@call": "@index"}` function calls on components reachable from
+  the surface root without crossing a list template, throwing
+  `A2uiValidationError`; string arguments evaluated at render time by catalog
+  functions such as `formatString` are not parsed. Recommended migration: call
+  `@index` only on components rendered inside a `{componentId, path}` list
+  template ([#4357](https://github.com/a2ui-project/a2ui/issues/4357),
+  [#4358](https://github.com/a2ui-project/a2ui/pull/4358)).
+- The Express decompiler writes every multi-line string as a raw
+  triple-quoted string (`r"""..."""`), falling back to an escaped triple-quoted
+  string when a value contains `"""` or ends in `"`, and the Express prompt
+  tells the model to write code and long multi-line text the same way.
+  `ExpressResponseStream` now keeps the `r`/`R` raw prefix on unclosed raw
+  strings across chunk boundaries so a trailing `\` does not swallow the
+  closing `</a2ui>` tag ([#4480](https://github.com/a2ui-project/a2ui/pull/4480)).
+
 ## 0.6.0
 
 - **Breaking:** Requires `a2ui_core` `^0.10.0`, whose types this library

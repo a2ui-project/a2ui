@@ -18,11 +18,12 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
-from collections.abc import Callable, Mapping, Sequence
-import contextlib
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext
 import copy
 from dataclasses import dataclass
 import logging
+from types import MappingProxyType
 from typing import Any, Literal
 
 from a2ui.catalog_transformers import ComponentPruningTransformer
@@ -315,6 +316,33 @@ class MacroExpander:
         """Returns the catalog ID used for standalone sidecar macro schemas."""
         return self.catalog_id or _DEFAULT_MACRO_CATALOG_ID
 
+    @property
+    def surface_catalogs(self) -> Mapping[str, str | None]:
+        """Returns a read-only snapshot of inference-side `surfaceId -> catalogId` tracking.
+
+        Unlike `RendererState` (which stores post-expansion transport catalog IDs),
+        this mapping preserves sidecar macro catalog IDs declared on `createSurface`
+        so later unannotated macro turns can still be resolved.
+        """
+        return MappingProxyType(dict(self._surface_catalogs))
+
+    @contextmanager
+    def transaction(self) -> Iterator[MacroExpander]:
+        """Runs a block against tracked surface catalogs, rolling back on error.
+
+        If the block exits normally, any surface-tracking updates applied by
+        ``transform_to_transport`` remain in effect. If an exception is raised
+        (for example, when ``RendererState.commit`` rejects the lowered batch),
+        tracked surface catalogs are restored to their pre-block state and the
+        exception propagates. Transactions nest safely.
+        """
+        snapshot = OrderedDict(self._surface_catalogs)
+        try:
+            yield self
+        except BaseException:
+            self._surface_catalogs = snapshot
+            raise
+
     def _register_base_components(self, catalog: CatalogApi) -> None:
         """Records a transport catalog's primitive component names without mutating protocol version state."""
         if not catalog.catalog_id:
@@ -407,7 +435,8 @@ class MacroExpander:
             A new Catalog containing macro component schemas.
 
         Raises:
-            A2uiCatalogError: If a macro component collides with an existing component in the base catalog.
+            A2uiCatalogError: If a macro component collides with an existing
+                retained component in the base catalog.
             A2uiValidationError: If macro protocol versions or v1.0 component names are invalid.
         """
         base_family = (
@@ -1193,7 +1222,7 @@ class MacroExpander:
         changed = False
         expanded: list[dict[str, Any]] = []
         for comp in components:
-            if not isinstance(comp, dict):
+            if not isinstance(comp, dict) or not isinstance(comp.get("component"), str):
                 expanded.append(comp)
                 continue
 
@@ -1288,9 +1317,7 @@ class MacroExpander:
             try:
                 # Acquire semaphore strictly around macro execution (not across recursive
                 # nested expansion) so max_concurrency=1 cannot deadlock on nested macros.
-                async with (
-                    semaphore if semaphore is not None else contextlib.nullcontext()
-                ):
+                async with semaphore if semaphore is not None else nullcontext():
                     expanded_macro = await self.processor._aexpand(
                         inv.name,
                         inv.params,

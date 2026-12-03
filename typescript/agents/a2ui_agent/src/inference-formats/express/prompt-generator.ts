@@ -66,6 +66,10 @@ The host compiler will compile your A2UI Express output into the correct JSON en
 3. Primitives:
    - Strings: Quoted with \`"\` or \`"""\`. Support for \`\\n\`, \`\\t\`, \`\\\\\`, and \`\\"\` escapes.
      Raw Strings: Prefaced by \`r\` (e.g., \`r"..."\` or \`r"""..."""\`), with no escape processing.
+     For code or long multi-line text, write a raw triple-quoted string inline as the argument. Nothing inside it is escaped, and it must never contain \`"""\` or end with \`"\` (use a standard \`"""..."""\` string with \`\\"\` and \`\\\\\` escapes instead):
+     snippet = ComponentA(r"""if (ok) {
+       log("saved\\n");
+     }""")
    - Numbers: write as integers or decimals, e.g., 42
    - Booleans: write true or false
    - Null values: write null
@@ -118,7 +122,7 @@ const ROOT_EXAMPLE_LINE = 'root = ComponentA(...)';
  * can't use. It is the first component that holds a single child reference, as a container
  * such as a card does, or else the first component.
  *
- * @returns The component name, or undefined if the catalogs define no component.
+ * @return The component name, or undefined if the catalogs define no component.
  */
 function exampleRootComponent(catalogs: readonly CatalogApi[]): string | undefined {
   for (const catalog of catalogs) {
@@ -603,7 +607,7 @@ export class ExpressPromptGenerator extends PromptGenerator {
    * listed once, in the same signature format as catalog functions, and only for a
    * version that defines them.
    *
-   * @returns The section, or an empty string if the version defines none.
+   * @return The section, or an empty string if the version defines none.
    */
   private generateSystemFunctionSignatures(): string {
     const helper = this.catalogs.length > 0 ? this.getHelper(this.catalogs[0]) : undefined;

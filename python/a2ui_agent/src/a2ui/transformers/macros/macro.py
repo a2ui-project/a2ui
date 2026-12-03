@@ -769,6 +769,8 @@ class _MacroMetadata:
     parameters: dict[str, _MacroParameter]
     return_type: Any
     is_async: bool = False
+    allowed_parents: tuple[str, ...] = ()
+    allowed_children: tuple[str, ...] = ()
     target_version: MacroVersionFamily | None = field(init=False)
 
     def __post_init__(self) -> None:
@@ -819,17 +821,64 @@ class _MacroMetadata:
             schema["required"] = required
         if self.description:
             schema["description"] = self.description
+        if effective_v1_0 and self.allowed_parents:
+            schema["allowedParents"] = list(self.allowed_parents)
+        if effective_v1_0 and self.allowed_children:
+            schema["allowedChildren"] = list(self.allowed_children)
         return schema
+
+
+def _normalize_component_names(
+    values: Sequence[str] | None, param_name: str
+) -> tuple[str, ...]:
+    """Validates and deduplicates a sequence of component names."""
+    if values is None:
+        return ()
+    if isinstance(values, (str, bytes, bytearray)):
+        raise TypeError(
+            f"{param_name} must be a sequence of component names, not a string."
+        )
+    normalized: list[str] = []
+    for item in values:
+        if not isinstance(item, str):
+            raise TypeError(
+                f"{param_name} entries must be strings, got {type(item).__name__}."
+            )
+        if not is_valid_uax31_identifier(item):
+            raise ValueError(
+                f"{param_name} entries must be valid component identifiers, got"
+                f" {item!r}."
+            )
+        if param_name == "allowed_children" and item == "Surface":
+            raise ValueError(
+                "allowed_children cannot contain 'Surface'; 'Surface' is only"
+                " valid in allowed_parents."
+            )
+        normalized.append(item)
+    return tuple(dict.fromkeys(normalized))
 
 
 def macro(
     name: str | Callable[..., Any] | None = None,
     description: str | None = None,
+    *,
+    allowed_parents: Sequence[str] | None = (),
+    allowed_children: Sequence[str] | None = (),
 ) -> Any:
     """Decorator to define an A2UI macro.
 
     Can be used bare (@macro), with an explicit name (@macro("SalaryCard")),
     or with keyword arguments (@macro(name="SalaryCard", description="...")).
+
+    Args:
+        name: Optional explicit macro name or the decorated callable when used bare.
+        description: Optional macro description overriding the callable docstring.
+        allowed_parents: Advisory placement hint listing component names this
+            macro may be placed under; emitted as `allowedParents` in v1.0
+            macro schemas when non-empty (not enforced at expansion time).
+        allowed_children: Advisory placement hint listing component names this
+            macro may contain; emitted as `allowedChildren` in v1.0 macro
+            schemas when non-empty (not enforced at expansion time).
 
     Example:
         @macro
@@ -969,6 +1018,12 @@ def macro(
             parameters=params,
             return_type=ret_type,
             is_async=is_async,
+            allowed_parents=_normalize_component_names(
+                allowed_parents, "allowed_parents"
+            ),
+            allowed_children=_normalize_component_names(
+                allowed_children, "allowed_children"
+            ),
         )
         try:
             target_func.__a2ui_macro__ = meta  # type: ignore[attr-defined]

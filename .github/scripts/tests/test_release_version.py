@@ -449,8 +449,20 @@ class PlanTest(unittest.TestCase):
         plan = rv.build_plan("all", "minor", self.repo_root)
         self.assertEqual(
             [entry["pypi_name"] for entry in plan],
-            ["a2ui-core", "a2ui-agent-sdk", "a2ui-a2a", "a2ui-adk"],
+            [
+                "a2ui-core",
+                "a2ui-agent-sdk",
+                "a2ui-a2a",
+                "a2ui-adk",
+                "a2ui-agent-experimental",
+            ],
         )
+
+    def test_agent_experimental_bootstrap_version_from_zero(self):
+        entry = rv.build_plan("a2ui-agent-experimental", "minor", self.repo_root)[0]
+        self.assertEqual(entry["directory"], rv.AGENT_EXPERIMENTAL.directory)
+        self.assertEqual(entry["version"], "0.1.0")
+        self.assertEqual(entry["tag"], "python/a2ui-agent-experimental/v0.1.0")
 
     def test_a2a_is_put_before_adk(self):
         plan = rv.build_plan("a2ui-adk, a2ui-a2a", "minor", self.repo_root)
@@ -575,6 +587,10 @@ class CheckCommandTest(unittest.TestCase):
                 '  "a2ui-agent-sdk>0.7.0",\n]\n'
                 "[project.optional-dependencies]\n"
                 'a2a = ["a2ui-a2a>=0.1.0", "google-adk[a2a]>=1.28.1"]\n'
+            ),
+            rv.AGENT_EXPERIMENTAL: (
+                '[project]\nname = "a2ui-agent-experimental"\ndependencies = [\n'
+                '  "a2ui-core>=0.2.0",\n  "a2ui-agent-sdk>0.7.0",\n]\n'
             ),
         }
         for pkg, content in pyprojects.items():
@@ -701,8 +717,24 @@ class CheckCommandTest(unittest.TestCase):
             ("a2ui-agent-sdk", "0.7.1"),
             ("a2ui-a2a", "0.1.1"),
             ("a2ui-adk", "0.1.1"),
+            ("a2ui-agent-experimental", "0.0.1"),
         ):
             self.assertIn(f"Preflight checks passed for {name} {version}", out)
+
+    def test_experimental_needs_a_released_agent_sdk_inside_its_pin(self):
+        code, _, err = self._run(
+            ["--package", "a2ui-agent-experimental", "--bump", "minor"]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("requires a2ui-agent-sdk>0.7.0", err)
+        self.assertIn("latest release of a2ui-agent-sdk is 0.7.0", err)
+
+        self._tag("python/a2ui-agent-sdk/v0.8.0")
+        code, out, err = self._run(
+            ["--package", "a2ui-agent-experimental", "--bump", "minor"]
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("Preflight checks passed for a2ui-agent-experimental 0.1.0", out)
 
     def test_first_integration_release_needs_a_minor_bump(self):
         code, out, err = self._run(["--package", "all", "--bump", "patch"])
