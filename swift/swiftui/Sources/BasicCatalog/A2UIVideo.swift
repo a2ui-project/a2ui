@@ -50,7 +50,7 @@ public struct A2UIVideo: View {
   }
 
   private var resolvedURL: URL? {
-    MediaURL.url(from: urlString, allowSVGDataURLs: urlSanitizer.allowsSVGDataURLs)
+    MediaURL.url(from: urlString, allowSVGDataURLs: urlSanitizer.allowSVGDataURLs)
   }
 
   /// The optional poster image URL string resolved from the `posterUrl` property.
@@ -92,7 +92,7 @@ public struct A2UIVideo: View {
 
           if isShowingPoster,
             let posterURL = MediaURL.url(
-              from: posterURLString, allowSVGDataURLs: urlSanitizer.allowsSVGDataURLs)
+              from: posterURLString, allowSVGDataURLs: urlSanitizer.allowSVGDataURLs)
           {
             Button {
               isShowingPoster = false

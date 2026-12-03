@@ -57,7 +57,7 @@ public struct A2UIImage: View {
 
   public var body: some View {
     if let url = MediaURL.url(
-      from: urlString, allowSVGDataURLs: urlSanitizer.allowsSVGDataURLs)
+      from: urlString, allowSVGDataURLs: urlSanitizer.allowSVGDataURLs)
     {
       AsyncImage(url: url) { phase in
         switch phase {
