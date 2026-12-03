@@ -646,32 +646,49 @@ def _reachable_defs(roots: Sequence[Any], defs: Mapping[str, Any]) -> set[str]:
     return reachable
 
 
-def _check_url_context_marks(node: Any, path: str) -> None:
-    """Rejects an `x-a2ui-url-context` keyword with an unknown value.
+# Keywords whose subschemas describe map values, which can't carry a URL mark.
+_MAP_VALUE_KEYWORDS: Final = frozenset({
+    "additionalProperties",
+    "patternProperties",
+    "unevaluatedProperties",
+})
 
-    An unknown value (such as `"Media"`) would leave the property unchecked,
-    so loading fails instead.
+
+def _check_url_context_marks(node: Any, path: str, in_map_value: bool = False) -> None:
+    """Rejects `x-a2ui-url-context` keywords that would leave a URL unchecked.
+
+    That is an unknown value (such as `"Media"`), and a mark on map values
+    (under `additionalProperties`, `patternProperties`, or
+    `unevaluatedProperties`), which the renderer doesn't filter.
 
     Raises:
-        A2uiCatalogError: Naming the property and the allowed values.
+        A2uiCatalogError: Naming the keyword's location.
     """
     if isinstance(node, Mapping):
         for key, value in node.items():
             child_path = f"{path}/{key}"
-            if (
-                key == URL_CONTEXT_KEYWORD
-                and not path.endswith("/properties")
-                and not is_url_context_annotation(value)
-            ):
-                raise A2uiCatalogError(
-                    f"Invalid {URL_CONTEXT_KEYWORD} value {value!r} at"
-                    f" '{child_path}': use 'media', 'navigation', 'iframe', or"
-                    " 'none'."
-                )
-            _check_url_context_marks(value, child_path)
+            if key == URL_CONTEXT_KEYWORD and not path.endswith("/properties"):
+                if not is_url_context_annotation(value):
+                    raise A2uiCatalogError(
+                        f"Invalid {URL_CONTEXT_KEYWORD} value {value!r} at"
+                        f" '{child_path}': use 'media', 'navigation', 'iframe',"
+                        " or 'none'."
+                    )
+                if in_map_value:
+                    raise A2uiCatalogError(
+                        f"{URL_CONTEXT_KEYWORD} at '{child_path}' marks map"
+                        " values, which can't be checked: declare each URL"
+                        " property under `properties`."
+                    )
+            _check_url_context_marks(
+                value,
+                child_path,
+                in_map_value
+                or (key in _MAP_VALUE_KEYWORDS and not path.endswith("/properties")),
+            )
     elif isinstance(node, list):
         for index, item in enumerate(node):
-            _check_url_context_marks(item, f"{path}/{index}")
+            _check_url_context_marks(item, f"{path}/{index}", in_map_value)
 
 
 def _agent_function_name_taken(catalog_id: str, name: str) -> A2uiCatalogError:
