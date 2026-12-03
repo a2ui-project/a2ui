@@ -71,6 +71,15 @@
   `{componentId, path}` list template
   ([#4357](https://github.com/a2ui-project/a2ui/issues/4357),
   [#4358](https://github.com/a2ui-project/a2ui/pull/4358)).
+- Add `passthrough_functions` to `MacroExpander` (dropping empty base catalogs
+  from v1.0 `inference_catalogs`), compact Express grammar rules and all
+  prompt/skill generators to omit unused features and empty component/function
+  sections for 0-component or macro-only catalogs
+  ([#4414](https://github.com/a2ui-project/a2ui/issues/4414)), and add opt-in
+  `filter_examples_to_active_catalogs` on `A2uiGenerator` for eager validation
+  and per-session multi-catalog example filtering
+  ([#2895](https://github.com/a2ui-project/a2ui/issues/2895),
+  [#4534](https://github.com/a2ui-project/a2ui/pull/4534)).
 - Add optional `DefaultCatalogSimplifier` (`a2ui.catalog_transformers`)
   wire-compaction stage to hoist uniform single-catalog v1.0 `@catalogId` /
   `catalogId` annotations onto `createSurface.catalogId` and strip redundant
