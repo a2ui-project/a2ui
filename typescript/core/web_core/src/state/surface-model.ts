@@ -69,6 +69,8 @@ export interface SurfaceModelOptions {
 
 /** The most blocked URLs a surface remembers to report each only once. */
 const MAX_REPORTED_BLOCKED_URLS = 256;
+/** How many characters of a blocked URL its report memory entry keeps. */
+const MAX_REPORTED_URL_KEY_LENGTH = 2048;
 
 /**
  * Normalizes a protocol version to the canonical wire form (`'1.0'` for 1.0+,
@@ -142,6 +144,13 @@ export interface A2uiWarningPayload {
   message: string;
   /** Identifier of the surface where the warning occurred, if bound. */
   surfaceId?: string;
+  /**
+   * For `URL_BLOCKED`: the blocked URL without its path, query, fragment,
+   * user info, or `data:` payload (see `redactUrl`).
+   */
+  redactedUrl?: string;
+  /** For `URL_BLOCKED`: how the blocked URL would have been used. */
+  context?: UrlContext;
   [key: string]: unknown;
 }
 
@@ -186,6 +195,25 @@ export interface AgentFunctionCallOptions {
  * processor's `RpcHandler`.
  */
 export type AgentFunctionCaller = (call: AgentFunctionCall) => Promise<unknown>;
+
+/**
+ * Reports a URL the surface's policy already blocked, once, as a
+ * `URL_BLOCKED` warning, without asking the policy again. Package-internal:
+ * for URLs checked before the surface existed, such as a theme's `iconUrl`.
+ *
+ * @param surface The surface to report on.
+ * @param url The blocked URL.
+ * @param context How the URL would have been used.
+ * @param info Where the URL came from. The surface ID is filled in.
+ */
+export function reportBlockedSurfaceUrl(
+  surface: SurfaceModel<any>,
+  url: string,
+  context: UrlContext,
+  info: UrlCheckInfo,
+): void {
+  surface['reportBlockedUrl'](url, context, {...info, surfaceId: surface.id});
+}
 
 /**
  * State model for a single UI surface.
@@ -883,8 +911,12 @@ export class SurfaceModel<
 
   private reportBlockedUrl(url: string, context: UrlContext, info: UrlCheckInfo): void {
     if (this.isDisposed) return;
+    // Keys keep the URL's length and at most its first
+    // MAX_REPORTED_URL_KEY_LENGTH characters, so the report memory stays small
+    // for huge URLs.
     const key = JSON.stringify([
-      url,
+      url.length,
+      url.slice(0, MAX_REPORTED_URL_KEY_LENGTH),
       context,
       info.componentId,
       info.propertyName,

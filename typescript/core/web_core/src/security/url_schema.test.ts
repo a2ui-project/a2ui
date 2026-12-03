@@ -32,6 +32,7 @@ import {
 } from '../index.js';
 import {basicCatalog as v09BasicCatalog} from '../v0_9/basic_catalog/catalog.js';
 import {DynamicStringSchema as V09DynamicStringSchema} from '../v0_9/schema/common-types.js';
+import {BASIC_CATALOG_URL_PROPERTIES} from './basic_catalog_url_properties.js';
 import {urlContextOf} from './url_schema.js';
 
 const CATALOG_ID = 'https://example.com/product/catalog.json';
@@ -185,6 +186,27 @@ describe('x-a2ui-url-context in catalog documents', () => {
   it('is not written into the basic catalog documents', () => {
     for (const catalog of [v09BasicCatalog, v10BasicCatalog]) {
       assert.ok(!JSON.stringify(catalog.toJson()).includes(URL_CONTEXT_KEYWORD), catalog.id);
+    }
+  });
+});
+
+describe('basic catalog URL marks', () => {
+  it('match BASIC_CATALOG_URL_PROPERTIES in the generated v0.9 and v1.0 schemas', () => {
+    for (const catalog of [v09BasicCatalog, v10BasicCatalog]) {
+      const marked: Record<string, Record<string, string>> = {};
+      const listed: Record<string, Record<string, string>> = {};
+      for (const [type, api] of catalog.components) {
+        const shape = (api.schema as z.AnyZodObject).shape as Record<string, z.ZodTypeAny>;
+        for (const [property, schema] of Object.entries(shape ?? {})) {
+          const context = urlContextOf(schema);
+          if (context !== undefined) (marked[type] ??= {})[property] = context;
+          // The list is shared by the protocol versions, so it may name
+          // properties a version lacks, such as the v0.9 Video posterUrl.
+          const listedContext = BASIC_CATALOG_URL_PROPERTIES[catalog.id]?.[type]?.[property];
+          if (listedContext !== undefined) (listed[type] ??= {})[property] = listedContext;
+        }
+      }
+      assert.deepStrictEqual(marked, listed, catalog.id);
     }
   });
 });
