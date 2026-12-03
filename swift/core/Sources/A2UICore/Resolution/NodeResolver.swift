@@ -1839,11 +1839,16 @@ public final class NodeResolver: Sendable {
     if let ref = schemaJSON["$ref"]?.stringValue,
       let def = lookupCommonDef(ref: ref)
     {
-      result.merge(extractPropertiesSchema(from: def)) { _, new in new }
+      result.merge(extractPropertiesSchema(from: def)) { old, new in
+        URLSchema.mergingAnnotation(of: old, into: new)
+      }
     }
     for keyword in ["allOf", "oneOf", "anyOf"] {
       for subSchema in schemaJSON[keyword]?.arrayValue ?? [] {
-        result.merge(extractPropertiesSchema(from: subSchema)) { _, new in new }
+        // A URL mark in one branch survives a branch that lists the property without one.
+        result.merge(extractPropertiesSchema(from: subSchema)) { old, new in
+          URLSchema.mergingAnnotation(of: old, into: new)
+        }
       }
     }
     return result
@@ -2007,10 +2012,15 @@ public final class NodeResolver: Sendable {
     }
     if let object = value.objectValue {
       let objectProperties = extractPropertiesSchema(from: schema)
-      if !objectProperties.isEmpty {
+      // A map whose values are marked as URLs resolves key by key, so each value is checked.
+      let urlValueSchema = schema["additionalProperties"].flatMap { valueSchema in
+        URLSchema.effectiveAnnotation(of: valueSchema)?.urlContext == nil ? nil : valueSchema
+      }
+      if !objectProperties.isEmpty || urlValueSchema != nil {
         return resolveStandardObjectProperty(
           object: object,
           objectProperties: objectProperties,
+          additionalPropertiesSchema: urlValueSchema,
           basePath: basePath,
           index: index,
           instanceSuffix: instanceSuffix,
@@ -2065,7 +2075,7 @@ public final class NodeResolver: Sendable {
         data: data,
         checks: checks,
         recurseIntoChildren: recurseIntoChildren,
-        urlContext: URLSchema.annotation(of: itemsSchema)?.urlContext
+        urlContext: URLSchema.effectiveAnnotation(of: itemsSchema)?.urlContext
       ) {
         resolvedArray.append(resolved)
       } else if item == .null {
@@ -2078,6 +2088,7 @@ public final class NodeResolver: Sendable {
   private func resolveStandardObjectProperty(
     object: OrderedDictionary<String, JSONValue>,
     objectProperties: [String: JSONValue],
+    additionalPropertiesSchema: JSONValue? = nil,
     basePath: String?,
     index: Int?,
     instanceSuffix: String?,
@@ -2092,7 +2103,7 @@ public final class NodeResolver: Sendable {
     var resolvedObject: [String: any Resolved] = [:]
     let bindingKey = atLeastV10 ? "@path" : "path"
     for (key, propertyValue) in object {
-      let nestedPropSchema = objectProperties[key] ?? .boolean(true)
+      let nestedPropSchema = objectProperties[key] ?? additionalPropertiesSchema ?? .boolean(true)
       let classified = classifySchema(nestedPropSchema)
       let nestedPropType: PropertyType =
         (classified == .standard && propertyValue.objectValue?[bindingKey] != nil)
@@ -2111,7 +2122,7 @@ public final class NodeResolver: Sendable {
         data: data,
         checks: checks,
         recurseIntoChildren: recurseIntoChildren,
-        urlContext: URLSchema.annotation(of: nestedPropSchema)?.urlContext
+        urlContext: URLSchema.effectiveAnnotation(of: nestedPropSchema)?.urlContext
       ) {
         resolvedObject[key] = resolvedValue
       }
@@ -3446,7 +3457,7 @@ extension NodeResolver {
       return hostAnnotation.urlContext
     }
     let annotation =
-      URLSchema.annotation(of: schema)
+      URLSchema.effectiveAnnotation(of: schema)
       ?? BasicCatalogURLProperties.annotation(
         catalogID: catalogID, componentType: componentType, property: property)
     return annotation?.urlContext
@@ -3512,7 +3523,7 @@ extension NodeResolver {
 
   /// Publishes a warning for a blocked URL, unless the same URL in the same place was reported
   /// already.
-  private func reportBlockedURL(_ url: String, context: URLContext, info: URLCheckInfo) {
+  func reportBlockedURL(_ url: String, context: URLContext, info: URLCheckInfo) {
     guard !isDisposed else { return }
     let key = BlockedURLKey(
       url: url,

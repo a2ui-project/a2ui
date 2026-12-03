@@ -66,4 +66,44 @@ public enum URLSchema {
   public static func annotation(of schema: JSONValue) -> URLContextAnnotation? {
     schema.objectValue?[keyword]?.stringValue.flatMap(URLContextAnnotation.init(rawValue:))
   }
+
+  /// Returns the annotation of a property schema like ``annotation(of:)``, and otherwise the
+  /// first one found in its `allOf`, `anyOf`, or `oneOf` branches, at any depth.
+  ///
+  /// The resolver uses it so that a mark inside a union, such as a marked string or `null`,
+  /// still makes the property a URL.
+  static func effectiveAnnotation(of schema: JSONValue) -> URLContextAnnotation? {
+    effectiveAnnotation(of: schema, depth: 0)
+  }
+
+  /// How deep ``effectiveAnnotation(of:)`` looks into nested branches.
+  private static let maxBranchDepth = 16
+
+  private static func effectiveAnnotation(
+    of schema: JSONValue,
+    depth: Int
+  ) -> URLContextAnnotation? {
+    if let annotation = annotation(of: schema) {
+      return annotation
+    }
+    guard depth < maxBranchDepth, let object = schema.objectValue else { return nil }
+    for branchKeyword in ["allOf", "anyOf", "oneOf"] {
+      for branch in object[branchKeyword]?.arrayValue ?? [] {
+        if let annotation = effectiveAnnotation(of: branch, depth: depth + 1) {
+          return annotation
+        }
+      }
+    }
+    return nil
+  }
+
+  /// Merges two schemas of the same property, as when `allOf` branches each list it: returns
+  /// `newer`, carrying over the annotation of `older` when `newer` has none.
+  static func mergingAnnotation(of older: JSONValue, into newer: JSONValue) -> JSONValue {
+    guard annotation(of: newer) == nil, let annotation = effectiveAnnotation(of: older) else {
+      return newer
+    }
+    guard newer.objectValue != nil else { return older }
+    return marking(newer, annotation)
+  }
 }

@@ -590,6 +590,14 @@ extension SurfaceViewModel: FunctionHandler {
     nodeResolver.sanitizeURL(url, context: context, info: info)
   }
 
+  /// Reports a URL that was already checked and blocked elsewhere, such as the theme's
+  /// `iconUrl`, without running the policy again.
+  func reportBlockedURL(_ url: String, context: URLContext, info: URLCheckInfo) {
+    var fullInfo = info
+    fullInfo.surfaceID = surfaceID
+    nodeResolver.reportBlockedURL(url, context: context, info: fullInfo)
+  }
+
   /// Returns the agent's answer to `call` if the surface already has it, for a one-shot
   /// evaluation outside a node or an action, such as a ``DataContext`` built on the surface.
   ///

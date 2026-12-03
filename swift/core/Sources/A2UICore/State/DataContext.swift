@@ -36,6 +36,9 @@ public final class DataContext {
   /// A reference to the function handler to evaluate dynamic function calls.
   public weak var functionHandler: FunctionHandler?
 
+  /// The handler's URL security policy, kept for when the handler is gone.
+  private let urlSecurityPolicy: any URLSecurityPolicy
+
   /// The number of function calls evaluated that have no value: calls routed to the agent that
   /// are still awaiting its response or failed, and calls that failed with a reported error.
   ///
@@ -84,6 +87,7 @@ public final class DataContext {
     self.dataModel = dataModel
     self.path = path
     self.functionHandler = functionHandler
+    self.urlSecurityPolicy = functionHandler.urlSecurityPolicy
     self.protocolVersion = protocolVersion
     self.index = index
     self.isUserActivated = isUserActivated
@@ -143,8 +147,10 @@ public final class DataContext {
   /// surface's URL security policy.
   ///
   /// Function implementations call it on the `DataContext` they receive. A blocked URL is
-  /// reported once as a ``URLBlockedWarning`` on the surface. A context without a function
-  /// handler applies ``PermissiveURLSecurityPolicy``, which runs the baseline checks only.
+  /// reported once as a ``URLBlockedWarning`` on the surface. The context holds its
+  /// ``functionHandler`` weakly; once the handler is gone (for example, a function checks a URL
+  /// later, after its surface was deleted), the policy the handler had still applies, but blocked
+  /// URLs are no longer reported.
   ///
   /// ```swift
   /// func evaluate(arguments: [String: JSONValue], context: DataContext) throws -> JSONValue {
@@ -167,8 +173,7 @@ public final class DataContext {
     info: URLCheckInfo? = nil
   ) -> String? {
     guard let functionHandler else {
-      return URLPolicyEvaluator.apply(
-        PermissiveURLSecurityPolicy(), to: url, context: context, info: info)
+      return URLPolicyEvaluator.apply(urlSecurityPolicy, to: url, context: context, info: info)
     }
     return functionHandler.sanitizeURL(url, context: context, info: info)
   }

@@ -15,12 +15,14 @@
 /// The scheme, host, and port of an `http(s)` URL written as `scheme://authority`.
 ///
 /// The host is compared the way browsers compare it: percent-decoded (an invalid escape makes
-/// the URL invalid), ASCII letters in lower case and without a trailing dot, and IPv6 addresses in one written form (so `[0:0::1]` is `[::1]`). A host whose
-/// last label is a number must be a dotted-decimal IPv4 address such as `127.0.0.1`; forms such
-/// as `127.1`, `0x7f.0.0.1`, or `256.0.0.1` make the URL invalid (see ``IPAddressHost``). A host
-/// with a non-ASCII character makes the URL invalid too: browsers map such hosts with IDNA, which
-/// can turn `１２７.１` into `127.0.0.1`, and this parser doesn't. User info before the last `@` is dropped, as browsers drop it. In a URL, a
-/// port equal to the scheme's default port is treated as absent.
+/// the URL invalid), ASCII letters in lower case and without a trailing dot, and IPv6 addresses
+/// in one written form (so `[0:0::1]` is `[::1]`). A host whose last label is a number must be a
+/// dotted-decimal IPv4 address such as `127.0.0.1`; forms such as `127.1`, `0x7f.0.0.1`, or
+/// `256.0.0.1` make the URL invalid (see ``IPAddressHost``). A host with a non-ASCII character
+/// makes the URL invalid too: browsers map such hosts with IDNA, which can turn fullwidth digits
+/// (`１２７.１`) into `127.0.0.1`, and this parser doesn't. User info before the last `@` is
+/// dropped, as browsers drop it. In a URL, a port equal to the scheme's default port is treated
+/// as absent.
 struct HTTPAuthority: Equatable, Sendable {
   /// `http` or `https`.
   let scheme: String
