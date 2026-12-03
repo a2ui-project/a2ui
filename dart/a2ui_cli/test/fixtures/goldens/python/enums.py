@@ -43,12 +43,21 @@ from a2ui.builder.v0_9 import (
     ComponentRef,
     ComponentTree,
     DataBinding,
+    DynamicBoolean,
     DynamicChildList,
+    DynamicNumber,
+    DynamicString,
+    DynamicStringList,
+    DynamicValue,
     FunctionCall,
     IdAllocator,
     OPEN_ENUM,
+    OPEN_ENUM_CONTEXT,
     flatten_component_tree,
 )
+
+
+CATALOG_ID = "enums_catalog"
 
 
 # =============================================================================
@@ -76,10 +85,21 @@ class StatusBadge(ComponentBuilderNode):
 
 
 # =============================================================================
+# Catalog Registry
+# =============================================================================
+
+CATALOG_COMPONENTS: dict[str, type[ComponentBuilderNode]] = {
+    "StatusBadge": StatusBadge,
+}
+
+
+# =============================================================================
 # Exports
 # =============================================================================
 
 __all__ = [
+    "CATALOG_ID",
+    "CATALOG_COMPONENTS",
     "StatusBadgeStatus",
     "StatusBadge",
     "AccessibilityAttributes",
@@ -93,8 +113,15 @@ __all__ = [
     "ComponentRef",
     "ComponentTree",
     "DataBinding",
+    "DynamicBoolean",
     "DynamicChildList",
+    "DynamicNumber",
+    "DynamicString",
+    "DynamicStringList",
+    "DynamicValue",
     "FunctionCall",
     "IdAllocator",
+    "OPEN_ENUM",
+    "OPEN_ENUM_CONTEXT",
     "flatten_component_tree",
 ]

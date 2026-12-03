@@ -118,12 +118,22 @@ String typeToPython(TypeDescriptor desc) {
     case ObjectModelType(:final String name):
       return name;
     case DynamicType(:final TypeDescriptor inner):
-      final String innerPy = typeToPython(inner);
-      return '$innerPy | DataBinding | FunctionCall';
+      return switch (inner) {
+        PrimitiveType(primitive: PrimitiveKind.string) => 'DynamicString',
+        PrimitiveType(primitive: PrimitiveKind.float) ||
+        PrimitiveType(primitive: PrimitiveKind.integer) => 'DynamicNumber',
+        PrimitiveType(primitive: PrimitiveKind.boolean) => 'DynamicBoolean',
+        PrimitiveType(primitive: PrimitiveKind.any) => 'DynamicValue',
+        ListType(elementType: PrimitiveType(primitive: PrimitiveKind.string)) =>
+          'DynamicStringList',
+        _ => '${typeToPython(inner)} | DataBinding | FunctionCall',
+      };
     case ActionType():
       return 'Action';
     case DataBindingType():
       return 'DataBinding';
+    case FunctionCallType():
+      return 'FunctionCall';
     case CheckRuleType():
       return 'CheckRule';
     case ListType(:final TypeDescriptor elementType):

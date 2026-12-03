@@ -25,7 +25,7 @@ class PrimitiveType extends TypeDescriptor {
 
 class EnumType extends TypeDescriptor {
   final String name;
-  final List<String> values;
+  final List<Object> values;
   final String? description;
 
   const EnumType({required this.name, required this.values, this.description});
@@ -52,6 +52,10 @@ class ActionType extends TypeDescriptor {
 
 class DataBindingType extends TypeDescriptor {
   const DataBindingType();
+}
+
+class FunctionCallType extends TypeDescriptor {
+  const FunctionCallType();
 }
 
 class CheckRuleType extends TypeDescriptor {
@@ -95,6 +99,11 @@ class PropertyDescriptor {
   final String? description;
   final dynamic defaultValue;
   final bool isRequired;
+  final bool isNullable;
+  final num? minimum;
+  final num? maximum;
+  final int? minItems;
+  final int? maxItems;
 
   const PropertyDescriptor({
     required this.name,
@@ -102,6 +111,11 @@ class PropertyDescriptor {
     this.description,
     this.defaultValue,
     required this.isRequired,
+    this.isNullable = false,
+    this.minimum,
+    this.maximum,
+    this.minItems,
+    this.maxItems,
   });
 }
 

@@ -214,12 +214,21 @@ void main() {
           generated,
           contains('class ChoicePickerOption(BuilderBaseModel):'),
         );
-        expect(generated, contains('tabs: Sequence[TabItem]'));
+        expect(
+          generated,
+          contains('tabs: Sequence[TabItem] = Field(min_length=1)'),
+        );
         expect(generated, contains('options: Sequence[ChoicePickerOption]'));
         expect(
           generated,
-          contains(
-            'name: IconName | IconNameSvgPath | DataBinding | FunctionCall',
+          contains('name: IconName | IconNameSvgPath | DataBinding'),
+        );
+        expect(
+          generated,
+          isNot(
+            contains(
+              'name: IconName | IconNameSvgPath | DataBinding | FunctionCall',
+            ),
           ),
         );
         expect(generated, contains('alias="validationRegexp"'));
@@ -270,12 +279,26 @@ void main() {
       expect(generated, contains('class TextField(ComponentBuilderNode):'));
       expect(
         generated,
-        contains(
-          'placeholder: Optional[str | DataBinding | FunctionCall] = None',
-        ),
+        contains('placeholder: Optional[DynamicString] = None'),
       );
       expect(generated, contains('class Slider(ComponentBuilderNode):'));
-      expect(generated, contains('steps: Optional[float] = None'));
+      expect(
+        generated,
+        contains('steps: Optional[int] = Field(default=None, ge=1)'),
+      );
+      expect(generated, contains('class DateTimeInput(ComponentBuilderNode):'));
+      expect(generated, contains('min: Optional[DynamicString] = None'));
+      expect(generated, contains('max: Optional[DynamicString] = None'));
+      expect(
+        generated,
+        contains(
+          'CATALOG_ID = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"',
+        ),
+      );
+      expect(
+        generated,
+        contains('CATALOG_COMPONENTS: dict[str, type[ComponentBuilderNode]]'),
+      );
       expect(generated, contains('class Video(ComponentBuilderNode):'));
       expect(generated, contains('alias="posterUrl"'));
 
@@ -320,8 +343,8 @@ void main() {
       final AnalysedCatalog analysed = CatalogAnalyzer.analyzeCodegen(catalog);
       final emitter = PythonEmitter(analysed);
       final String code = emitter.generate();
-      expect(code, contains('page_size: float'));
-      expect(code, contains('max_results: Optional[float] = None'));
+      expect(code, contains('page_size: int'));
+      expect(code, contains('max_results: Optional[int] = None'));
       expect(code, contains('"pageSize": page_size'));
       expect(code, contains('args["maxResults"] = max_results'));
     });
@@ -561,7 +584,7 @@ void main() {
         expect(
           code,
           contains(
-            '    checks_2: Optional[float] = Field(default=None, '
+            '    checks_2: Optional[int] = Field(default=None, '
             'alias="checks")',
           ),
         );
@@ -576,5 +599,118 @@ void main() {
         );
       },
     );
+
+    test('preserves numeric/boolean/float/nullable enums, bounds, allOf, and FunctionCall refs', () {
+      final json = <String, dynamic>{
+        'catalogId': 'https://a2ui.org/catalogs/test/enums_and_nullable',
+        'protocolVersion': '1.0',
+        'components': {
+          'Rating': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'Rating'},
+              'stars': {
+                'type': 'integer',
+                'enum': [1, 2, 3, 4, 5],
+              },
+              'flag': {
+                'type': 'boolean',
+                'enum': [true, false],
+              },
+              'weight': {
+                'type': 'number',
+                'enum': [0.5, 1.0, 2.0],
+              },
+              'tier': {
+                'enum': ['low', 'high', null],
+              },
+              'note': {
+                'type': ['string', 'null'],
+              },
+              'score': {
+                'allOf': [
+                  {'type': 'integer'},
+                  {'minimum': 0, 'maximum': 100},
+                ],
+              },
+              'tags': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'minItems': 1,
+                'maxItems': 5,
+              },
+              'subtitle': {
+                'anyOf': [
+                  {r'$ref': r'common_types.json#/$defs/DynamicString'},
+                  {'type': 'null'},
+                ],
+              },
+              'callback': {r'$ref': r'common_types.json#/$defs/FunctionCall'},
+              'level': {
+                'anyOf': [
+                  {'type': 'integer', 'minimum': 1, 'maximum': 9},
+                  {'type': 'null'},
+                ],
+              },
+              'percent': {
+                'type': 'integer',
+                'allOf': [
+                  {'minimum': 0},
+                  {'minimum': 10, 'maximum': 90},
+                ],
+              },
+            },
+            'required': ['component', 'stars', 'note'],
+          },
+        },
+        'functions': {
+          'ping': {
+            'type': 'object',
+            'returnType': 'void',
+            'properties': {
+              '@call': {'const': 'ping'},
+              'args': {
+                'type': 'object',
+                'properties': {
+                  'reason': {
+                    'type': ['string', 'null'],
+                  },
+                },
+                'required': ['reason'],
+              },
+            },
+          },
+        },
+      };
+      final catalog = CodegenCatalog.fromJson(json);
+      final AnalysedCatalog analysed = CatalogAnalyzer.analyzeCodegen(catalog);
+      final emitter = PythonEmitter(analysed);
+      final String code = emitter.generate();
+
+      // CATALOG_ID is emitted after imports (PEP 8 E402).
+      expect(
+        code.indexOf('from a2ui.builder.v1_0 import ('),
+        lessThan(code.indexOf('CATALOG_ID =')),
+      );
+      expect(code, contains('RatingStars = Literal[1, 2, 3, 4, 5]'));
+      expect(code, contains('RatingFlag = Literal[True, False]'));
+      expect(code, contains('RatingWeight = float'));
+      expect(
+        code,
+        contains('RatingTier = Annotated[Literal["low", "high"], OPEN_ENUM]'),
+      );
+      expect(code, contains('    tier: Optional[RatingTier] = None\n'));
+      expect(code, contains('    note: Optional[str]\n'));
+      expect(code, contains('ge=0, le=100'));
+      expect(code, contains('min_length=1, max_length=5'));
+      expect(code, contains('    subtitle: Optional[DynamicString] = None\n'));
+      expect(code, contains('    callback: Optional[FunctionCall] = None\n'));
+      expect(code, contains('reason: Optional[str]'));
+      // Bounds survive a nullable anyOf branch and an outer-typed allOf, and
+      // allOf keeps the tightest bound.
+      expect(code, contains('ge=1, le=9'));
+      expect(code, contains('ge=10, le=90'));
+      expect(code, isNot(contains('ge=0, le=90')));
+    });
   });
 }
