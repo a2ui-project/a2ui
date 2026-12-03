@@ -1165,5 +1165,25 @@ describe('URL security edge cases', () => {
         ['s1'],
       );
     });
+
+    it("gives the policy the surface's own ID", () => {
+      const policy = new RecordingPolicy();
+      const {processor} = createProcessor(policy);
+      const {surface} = createSurface(processor, [{id: 'a', component: 'Text', text: 'a'}]);
+      surface.sanitizeUrl(GOOD, 'media', {surfaceId: 'other'});
+      assert.strictEqual(policy.calls.at(-1)?.info?.surfaceId, 's1');
+    });
+
+    it('reports the same URL again for another function', async () => {
+      const {surface, warnings} = reportingSurface();
+      const context = new DataContext(surface, '/');
+      context.sanitizeUrl(BAD, 'navigation', {functionName: 'a'});
+      context.sanitizeUrl(BAD, 'navigation', {functionName: 'b'});
+      await flush();
+      assert.deepStrictEqual(
+        warnings.map(w => w['functionName']),
+        ['a', 'b'],
+      );
+    });
   });
 });
