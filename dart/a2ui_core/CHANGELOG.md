@@ -66,7 +66,8 @@
     and `SurfaceModel.openUrlHandler`) and to `RpcHandler` for calls that
     target no surface. `openUrl` hands allowed URLs to `openUrlHandler` when
     it is set, and otherwise to the callback the basic catalog was built
-    with.
+    with. A URL `openUrl` blocks is reported as its `URL_BLOCKED` error, not
+    also as a warning.
   - Add `sanitizeUrl(url, context, info: ...)` to `SurfaceModel`,
     `DataContext`, and `ComponentContext` for URLs a component or function
     builds itself, and `urlSanitizer` and `openUrlHandler` to the
@@ -80,9 +81,16 @@
     annotation. `GenericBinder` (and so `NodeResolver`) passes every resolved
     value of a marked property, including data-bound, `formatString`, and
     nested values, through the policy, and a blocked value resolves to null.
+    A mark on a union branch, an `allOf` part, or a list or object (which
+    covers the values inside) counts too, and differing marks resolve to the
+    stricter context (`iframe`, then `navigation`, then `media`).
+    `Catalog.fromJson` rejects an unknown `"x-a2ui-url-context"` value, and
+    a mark under `additionalProperties`, `unevaluatedProperties`, or
+    `patternProperties`, with `A2uiCatalogError`.
     The basic catalogs' `Image.url`, `Video.url`, `Video.posterUrl`, and
-    `AudioPlayer.url`, and the v0.9 basic theme's `iconUrl`, are checked as
-    `media` without changing the published catalog documents. A blocked theme
+    `AudioPlayer.url` (also in catalogs that reuse those components, such as
+    one made with `Catalog.derive`), and the v0.9 basic theme's `iconUrl`, are
+    checked as `media` without changing the published catalog documents. A blocked theme
     `iconUrl` is removed from the theme, and a rewritten one replaces it.
 
 ## 0.10.0

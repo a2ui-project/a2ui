@@ -667,29 +667,30 @@ class GenericBinder {
     }.contains(behavior.type)) {
       return behavior;
     }
-    // The annotation sits next to the property's `$ref`, or on a schema the
-    // reference leads to.
+    // The annotation sits next to the property's `$ref`, on a schema the
+    // reference or an `allOf` leads to, or on a union branch: a union with a
+    // URL branch checks every value it takes, whichever branch it matches,
+    // since the branches resolve as one behavior. Marks that differ resolve
+    // to the stricter context, and `"none"` applies only when nothing marks
+    // the property as a URL.
+    var declared = false;
+    UrlContext? context;
     for (final Object? node in [
       schema,
       if (schema != null) ..._schemaReader.schemas(schema),
+      for (final Map<String, Object?> branch in _collectUnionBranches(schema))
+        if (!identical(branch, schema)) ...[
+          branch,
+          ..._schemaReader.schemas(branch),
+        ],
     ]) {
       final ({bool declared, UrlContext? context}) annotation = urlAnnotationOf(
         node,
       );
-      if (annotation.declared) {
-        return _withUrlContext(behavior, annotation.context);
-      }
+      declared = declared || annotation.declared;
+      context = stricterUrlContext(context, annotation.context);
     }
-    // A union with a URL branch checks every value it takes, whichever
-    // branch the value matches, since the branches resolve as one behavior.
-    for (final Map<String, Object?> branch in _collectUnionBranches(schema)) {
-      if (identical(branch, schema)) continue;
-      for (final Object? node in [branch, ..._schemaReader.schemas(branch)]) {
-        final UrlContext? context = urlAnnotationOf(node).context;
-        if (context != null) return _withUrlContext(behavior, context);
-      }
-    }
-    return behavior;
+    return declared ? _withUrlContext(behavior, context) : behavior;
   }
 
   BehaviorNode _scrapeSchemaBehaviorIgnoringUrl(

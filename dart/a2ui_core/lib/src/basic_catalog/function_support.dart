@@ -298,7 +298,10 @@ Future<void>? openUrl(
   OpenUrlCallback? onOpen,
 ) {
   if (url is! String || url.isEmpty) return null;
-  final String? allowed = context.sanitizeUrl(
+  // The block is reported once, as the URL_BLOCKED error thrown below,
+  // rather than also as a warning.
+  final String? allowed = checkUrlWithoutReport(
+    context,
     url,
     UrlContext.navigation,
     info: const UrlCheckInfo(functionName: 'openUrl'),

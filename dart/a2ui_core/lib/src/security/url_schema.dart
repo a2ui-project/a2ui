@@ -70,8 +70,9 @@ abstract final class UrlSchema {
       });
 }
 
-/// The URL annotation of a schema node: [UrlContext] for a URL, null with
-/// `declared` for `"none"`, and `declared` false when the node says nothing.
+/// The URL annotation of a schema node: [UrlContext] for a URL (`iframe` for
+/// an unknown value), null with `declared` for `"none"`, and `declared` false
+/// when the node says nothing.
 ///
 /// Package-internal.
 ({bool declared, UrlContext? context}) urlAnnotationOf(Object? node) {
@@ -79,9 +80,23 @@ abstract final class UrlSchema {
     return (declared: false, context: null);
   }
   final Object? value = node[urlContextKeyword];
-  final UrlContext? context = UrlContext.tryParse(value);
-  // An unknown value is ignored rather than guessed at.
-  return (declared: context != null || value == 'none', context: context);
+  if (value == 'none') return (declared: true, context: null);
+  // `Catalog.fromJson` rejects an unknown value; one in a schema written in
+  // code still gets checked, as the strictest context.
+  return (
+    declared: true,
+    context: UrlContext.tryParse(value) ?? UrlContext.iframe,
+  );
+}
+
+/// The stricter of two URL contexts: `iframe` over `navigation` over
+/// `media`, for a property marked differently in two places.
+///
+/// Package-internal.
+UrlContext? stricterUrlContext(UrlContext? a, UrlContext? b) {
+  if (a == null) return b;
+  if (b == null) return a;
+  return a.index > b.index ? a : b;
 }
 
 /// URL properties of the basic catalogs, whose published documents carry no
