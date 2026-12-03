@@ -21,6 +21,7 @@ import 'schema_helper.dart';
 final RegExp _xidContinueChar = RegExp(r'^\p{XID_Continue}$', unicode: true);
 final RegExp _pathText = RegExp(r'^[a-zA-Z0-9_/]*$');
 final RegExp _pathSegment = RegExp(r'^[a-zA-Z0-9_]+$');
+final RegExp _tripleQuoteEscape = RegExp(r'"(?="|$)');
 
 /// Words the lexer reads as something other than an identifier.
 const Set<String> _keywords = {'_', 'null', 'true', 'false'};
@@ -55,9 +56,15 @@ typedef _SurfaceCatalog = ({bool known, String? catalogId});
 /// its `returnType`, is written as the map literal that compiles to it. What
 /// no Express block can compile to is an error; see [decompile].
 class ExpressDecompiler {
-  /// The first of [catalogs] is the default for a surface that does not name
-  /// its catalog.
-  ExpressDecompiler(this.catalogs);
+  /// A lone catalog in [catalogs] is the catalog of every surface; with several
+  /// v1.0 catalogs, a surface has no catalog of its own.
+  ///
+  /// Throws [A2uiCatalogError] if two of [catalogs] share an id, if they
+  /// target different protocol versions, or if several target a version before
+  /// v1.0.
+  ExpressDecompiler(this.catalogs) {
+    checkMixedCatalogs(catalogs);
+  }
 
   final List<CatalogApi> catalogs;
 
@@ -82,9 +89,8 @@ class ExpressDecompiler {
   /// `callRendererFunction` is written as the function call it makes, as a
   /// statement of its own.
   ///
-  /// Throws [A2uiCatalogError] if there are no [catalogs] or they target
-  /// different versions, and [A2uiValidationError] if a message has no
-  /// Express notation:
+  /// Throws [A2uiCatalogError] if there are no [catalogs],
+  /// and [A2uiValidationError] if a message has no Express notation:
   ///
   /// - a `createSurface` with a theme, with `sendDataModel`, with metadata,
   ///   or without the components that give the surface its root;
@@ -369,6 +375,22 @@ class ExpressDecompiler {
     return (helper, !_v1 || catalogs.length == 1 || found ? null : catalogId);
   }
 
+  /// Whether [type] declares a custom `catalogId` property on [surface]'s
+  /// catalog, or on every active catalog declaring [type].
+  bool _hasCustomCatalogId(String type, _SurfaceCatalog surface) {
+    if (surface.catalogId case final String cid) {
+      if (_helpers[cid] case final CatalogSchemaHelper h
+          when h.isComponent(type)) {
+        return h.properties(type).contains('catalogId');
+      }
+    }
+    final Iterable<CatalogSchemaHelper> declaring = _helpers.values.where(
+      (h) => h.isComponent(type),
+    );
+    return declaring.isNotEmpty &&
+        declaring.every((h) => h.properties(type).contains('catalogId'));
+  }
+
   /// The `surface(...)` line, which names the surface's catalog before v1.0
   /// when it is not the default. From v1.0 a surface of a single catalog has
   /// that catalog, and one of several names none.
@@ -500,18 +522,38 @@ class _Component {
     if (type is! String) {
       throw A2uiValidationError("Component '$id' names no component type.");
     }
+    final String? catalogIdKey = !_v1
+        ? null
+        : json.containsKey('@catalogId')
+        ? '@catalogId'
+        : (json.containsKey('catalogId') &&
+              !decompiler._hasCustomCatalogId(type, surface))
+        ? 'catalogId'
+        : null;
     final (CatalogSchemaHelper helper, String? catalogId) = decompiler._resolve(
       type,
-      json['catalogId'],
+      catalogIdKey == null ? null : json[catalogIdKey],
       surface,
       component: true,
       subject: "Component '$id'",
     );
     _helper = helper;
     final List<String> properties = helper.properties(type);
+    final String? metadataKey = !_v1
+        ? null
+        : json.containsKey('@metadata')
+        ? '@metadata'
+        : (json.containsKey('metadata') && !properties.contains('metadata'))
+        ? 'metadata'
+        : null;
+    final String? checksKey = _v1 && json.containsKey('@checks')
+        ? '@checks'
+        : (json.containsKey('checks') && !properties.contains('checks'))
+        ? 'checks'
+        : null;
     Map<Object?, Object?>? compExtensions;
-    if (_v1 && json.containsKey('metadata')) {
-      final Object? rawMeta = json['metadata'];
+    if (metadataKey != null) {
+      final Object? rawMeta = json[metadataKey];
       if (rawMeta is Map &&
           rawMeta.length == 1 &&
           rawMeta['extensions'] is Map) {
@@ -521,8 +563,13 @@ class _Component {
       }
     }
     for (final String key in json.keys) {
-      if (key == 'id' || key == 'component' || key == 'checks') continue;
-      if (_v1 && (key == 'catalogId' || key == 'metadata')) continue;
+      if (key == 'id' ||
+          key == 'component' ||
+          key == checksKey ||
+          key == catalogIdKey ||
+          key == metadataKey) {
+        continue;
+      }
       if (!properties.contains(key)) {
         throw A2uiValidationError(
           "Property '$key' of component '$id' has no Express notation: an "
@@ -551,7 +598,9 @@ class _Component {
         ..add(_value(value, helper.propertySchema(type, property)));
       skipped = 0;
     }
-    if (json['checks'] case final Object checks) arguments.add(_checks(checks));
+    if (json[checksKey] case final Object checks) {
+      arguments.add(_checks(checks));
+    }
     if (catalogId != null) arguments.add('catalogId=${_string(catalogId)}');
     if (varName != id) arguments.add('id=${_string(id)}');
     if (compExtensions != null) {
@@ -568,10 +617,12 @@ class _Component {
         final Iterable<String> ids = value.cast<String>().map(_reference);
         return '[${ids.join(', ')}]';
       }
-      if (value case {
-        'componentId': final String componentId,
-        'path': final String path,
-      } when value.length == 2 && variables.containsKey(componentId)) {
+      if (value
+          case {
+            'componentId': final String componentId,
+            'path': final String path,
+          }
+          when value.length == 2 && variables.containsKey(componentId)) {
         if (_path(path) case final String written) {
           return '_template($written, ${variables[componentId]!})';
         }
@@ -745,20 +796,21 @@ class _Component {
   }
 
   String _check(Object? rule) {
-    if (rule case {
-      'condition': final Map<Object?, Object?> condition,
-      'message': final String message,
-    } when rule.length == 2) {
+    if (rule
+        case {
+          'condition': final Map<Object?, Object?> condition,
+          'message': final String message,
+        }
+        when rule.length == 2) {
       final Object? name = condition[_callKey];
       final Object? args = condition['args'];
       final bool written = condition.keys.every(
         (k) => k == _callKey || k == 'args' || (_v1 && k == 'catalogId'),
       );
       if (name is String && args is Map && written) {
-        if (_function(name, condition['catalogId']) case (
-          final CatalogSchemaHelper helper,
-          final String? catalogId,
-        ) when args.keys.every(helper.parameters(name).contains)) {
+        if (_function(name, condition['catalogId'])
+            case (final CatalogSchemaHelper helper, final String? catalogId)
+            when args.keys.every(helper.parameters(name).contains)) {
           return _checkCall(name, helper, args, message, catalogId);
         }
       }
@@ -854,24 +906,25 @@ String _double(double value) {
   return '$value';
 }
 
-/// A string literal: raw when that keeps backslashes single, and escaped
-/// otherwise.
+/// A string literal: raw triple-quoted across lines, raw on one line when that
+/// keeps backslashes single, and escaped otherwise.
 String _string(String value) {
-  final bool hasBackslash = value.contains(r'\');
-  if (hasBackslash && !value.contains(RegExp('["\n\r]'))) return 'r"$value"';
-  // Across lines a raw string is triple-quoted, and ends at the first `"""`.
-  if (hasBackslash &&
-      value.contains('\n') &&
-      !value.contains('\r') &&
-      !value.contains('"""') &&
-      !value.endsWith('"')) {
-    return 'r"""$value"""';
+  // A raw string ends at the first `"""`, so a multi-line value that contains
+  // one or ends in `"` is escaped instead: every `"` that starts a `""` pair
+  // or ends the value is written `\"`.
+  if (value.contains('\n') || value.contains('\r')) {
+    if (!value.contains('"""') && !value.endsWith('"')) {
+      return 'r"""$value"""';
+    }
+    final String escaped = value
+        .replaceAll(r'\', r'\\')
+        .replaceAll(_tripleQuoteEscape, r'\"');
+    return '"""$escaped"""';
   }
+  if (value.contains(r'\') && !value.contains('"')) return 'r"$value"';
   final String escaped = value
       .replaceAll(r'\', r'\\')
       .replaceAll('"', r'\"')
-      .replaceAll('\n', r'\n')
-      .replaceAll('\r', r'\r')
       .replaceAll('\t', r'\t');
   return '"$escaped"';
 }

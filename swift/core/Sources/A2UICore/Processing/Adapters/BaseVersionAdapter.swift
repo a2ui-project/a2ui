@@ -22,7 +22,6 @@ open class BaseVersionAdapter: VersionAdapter, @unchecked Sendable {
   private static let validPathRegex = try! NSRegularExpression(
     pattern: "^(?:(?:/(?:[^~/]|~[01])*)*|(?:[^~/]|~[01])+(?:/(?:[^~/]|~[01])*)*)$"
   )
-  private static let maxFunctionDepth = 5
   private static let maxGlobalDepth = 50
 
   public let version: A2UIProtocolVersion
@@ -48,23 +47,49 @@ open class BaseVersionAdapter: VersionAdapter, @unchecked Sendable {
   }
 
   open func extractOperations(from payload: JSONValue) throws -> [InternalOperation] {
+    try extractOperations(from: payload, allowUnknownElements: false)
+  }
+
+  /// Validates the payload as ``extractOperations(from:)`` does, passing `allowUnknownElements`
+  /// to ``preparePayloadForValidation(_:action:allowUnknownElements:)`` for each message.
+  open func extractOperations(
+    from payload: JSONValue,
+    allowUnknownElements: Bool
+  ) throws -> [InternalOperation] {
     switch payload {
     case .null:
       return []
     case .array(let items):
-      return try extractOperationsFromArray(items)
-    case .object(let dict):
-      if let messages = dict["messages"]?.arrayValue {
-        return try extractOperationsFromArray(messages)
+      return try extractOperationsFromArray(items, allowUnknownElements: allowUnknownElements)
+    case .object(let messageObject):
+      if let messages = messageObject["messages"]?.arrayValue {
+        return try extractOperationsFromArray(
+          messages,
+          allowUnknownElements: allowUnknownElements
+        )
       }
-      return try extractOperationsFromSingleMessageObject(dict)
+      return try extractOperationsFromSingleMessageObject(
+        messageObject,
+        allowUnknownElements: allowUnknownElements
+      )
     default:
       return []
     }
   }
 
+  /// Lets subclasses normalize a single message before validation, such as dropping properties
+  /// that relaxed renderers ignore. The default returns `message` unchanged.
+  open func preparePayloadForValidation(
+    _ message: OrderedDictionary<String, JSONValue>,
+    action: String,
+    allowUnknownElements: Bool
+  ) -> OrderedDictionary<String, JSONValue> {
+    message
+  }
+
   private func extractOperationsFromArray(
-    _ items: [JSONValue]
+    _ items: [JSONValue],
+    allowUnknownElements: Bool
   ) throws -> [InternalOperation] {
     guard !items.isEmpty else { return [] }
     for (index, item) in items.enumerated() {
@@ -88,7 +113,7 @@ open class BaseVersionAdapter: VersionAdapter, @unchecked Sendable {
     }
     return try items.enumerated().flatMap { index, item -> [InternalOperation] in
       do {
-        return try extractOperations(from: item)
+        return try extractOperations(from: item, allowUnknownElements: allowUnknownElements)
       } catch let error as A2UIValidationError {
         throw rewriteMessageIndex(in: error, to: index)
       }
@@ -96,9 +121,15 @@ open class BaseVersionAdapter: VersionAdapter, @unchecked Sendable {
   }
 
   private func extractOperationsFromSingleMessageObject(
-    _ dict: OrderedDictionary<String, JSONValue>
+    _ rawMessage: OrderedDictionary<String, JSONValue>,
+    allowUnknownElements: Bool
   ) throws -> [InternalOperation] {
-    let action = try extractSingleAction(from: dict)
+    let action = try extractSingleAction(from: rawMessage)
+    let dict = preparePayloadForValidation(
+      rawMessage,
+      action: action,
+      allowUnknownElements: allowUnknownElements
+    )
     guard let actionObj = dict[action]?.objectValue else {
       throw A2UIValidationError(
         "Payload for action '\(action)' must be an object",
@@ -118,11 +149,18 @@ open class BaseVersionAdapter: VersionAdapter, @unchecked Sendable {
   }
 
   open func adaptMessage(_ message: AgentToRendererMessage) throws -> [InternalOperation] {
+    try adaptMessage(message, allowUnknownElements: false)
+  }
+
+  open func adaptMessage(
+    _ message: AgentToRendererMessage,
+    allowUnknownElements: Bool
+  ) throws -> [InternalOperation] {
     let encoder = JSONEncoder()
     encoder.userInfo[.a2uiProtocolVersion] = message.version
     let data = try encoder.encode(message)
     let jsonValue = try JSONValue.parse(data)
-    let ops = try extractOperations(from: jsonValue)
+    let ops = try extractOperations(from: jsonValue, allowUnknownElements: allowUnknownElements)
     if case .updateDataModel(let msg) = message, msg.value == nil {
       return ops.map { op in
         if case .updateDataModel(let updateOp) = op {
@@ -393,7 +431,6 @@ open class BaseVersionAdapter: VersionAdapter, @unchecked Sendable {
   private struct PathRecursionState {
     let value: JSONValue
     let globalDepth: Int
-    let functionDepth: Int
     let validateExpressions: Bool
     let currentPath: String
   }
@@ -401,7 +438,6 @@ open class BaseVersionAdapter: VersionAdapter, @unchecked Sendable {
   internal func validatePathsAndRecursion(
     _ value: JSONValue,
     globalDepth: Int = 0,
-    functionDepth: Int = 0,
     validateExpressions: Bool = true,
     currentPath: String = "messages.0"
   ) throws {
@@ -409,23 +445,17 @@ open class BaseVersionAdapter: VersionAdapter, @unchecked Sendable {
       PathRecursionState(
         value: value,
         globalDepth: globalDepth,
-        functionDepth: functionDepth,
         validateExpressions: validateExpressions,
         currentPath: currentPath
       )
     ]
 
     while let current = stack.popLast() {
-      try checkRecursionDepths(current)
+      try checkRecursionDepth(current)
       switch current.value {
       case .object(let dictionary):
-        let nextFunctionDepth = try validateObjectExpressions(dictionary, state: current)
-        appendObjectChildren(
-          dictionary,
-          state: current,
-          nextFunctionDepth: nextFunctionDepth,
-          to: &stack
-        )
+        try validateObjectExpressions(dictionary, state: current)
+        appendObjectChildren(dictionary, state: current, to: &stack)
       case .array(let array):
         appendArrayChildren(array, state: current, to: &stack)
       default:
@@ -434,15 +464,10 @@ open class BaseVersionAdapter: VersionAdapter, @unchecked Sendable {
     }
   }
 
-  private func checkRecursionDepths(_ state: PathRecursionState) throws {
+  private func checkRecursionDepth(_ state: PathRecursionState) throws {
     guard state.globalDepth <= Self.maxGlobalDepth else {
       throw A2UIRecursionError(
         "Global recursion limit exceeded: Depth > \(Self.maxGlobalDepth)"
-      )
-    }
-    if state.validateExpressions, state.functionDepth > Self.maxFunctionDepth {
-      throw A2UIRecursionError(
-        "Recursion limit exceeded: functionCall depth > \(Self.maxFunctionDepth)"
       )
     }
   }
@@ -450,8 +475,8 @@ open class BaseVersionAdapter: VersionAdapter, @unchecked Sendable {
   private func validateObjectExpressions(
     _ dictionary: OrderedDictionary<String, JSONValue>,
     state: PathRecursionState
-  ) throws -> Int {
-    guard state.validateExpressions else { return state.functionDepth }
+  ) throws {
+    guard state.validateExpressions else { return }
     let pathKey = version.isAtLeastV10 ? "@path" : "path"
     if let path = dictionary[pathKey]?.stringValue ?? dictionary["path"]?.stringValue {
       try validateDynamicPathSyntax(path, at: state.currentPath)
@@ -463,10 +488,6 @@ open class BaseVersionAdapter: VersionAdapter, @unchecked Sendable {
     {
       try throwInvalidFunctionIdentifier(callName, at: state.currentPath)
     }
-
-    let isFunctionCall =
-      dictionary[callKey] != nil || dictionary["call"] != nil || dictionary["function"] != nil
-    return isFunctionCall ? state.functionDepth + 1 : state.functionDepth
   }
 
   private func validateDynamicPathSyntax(_ path: String, at currentPath: String) throws {
@@ -509,7 +530,6 @@ open class BaseVersionAdapter: VersionAdapter, @unchecked Sendable {
   private func appendObjectChildren(
     _ dictionary: OrderedDictionary<String, JSONValue>,
     state: PathRecursionState,
-    nextFunctionDepth: Int,
     to stack: inout [PathRecursionState]
   ) {
     for (key, propertyValue) in dictionary.reversed() {
@@ -521,7 +541,6 @@ open class BaseVersionAdapter: VersionAdapter, @unchecked Sendable {
         PathRecursionState(
           value: propertyValue,
           globalDepth: state.globalDepth + 1,
-          functionDepth: nextFunctionDepth,
           validateExpressions: state.validateExpressions && !isRawDataPayload,
           currentPath: childPath
         )
@@ -540,7 +559,6 @@ open class BaseVersionAdapter: VersionAdapter, @unchecked Sendable {
         PathRecursionState(
           value: item,
           globalDepth: state.globalDepth + 1,
-          functionDepth: state.functionDepth,
           validateExpressions: state.validateExpressions,
           currentPath: childPath
         )

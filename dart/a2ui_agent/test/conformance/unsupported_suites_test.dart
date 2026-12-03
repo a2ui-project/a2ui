@@ -37,9 +37,11 @@ const Set<String> activeAgentSuites = {
   'agent/express/response_parser.yaml',
   'agent/express/response_streaming.yaml',
   'agent/multi_catalog_formats.yaml',
+  'agent/renderer_capabilities.yaml',
   'agent/renderer_function_calls.yaml',
   'agent/renderer_state.yaml',
   'agent/request_processor.yaml',
+  'agent/skill.yaml',
   'agent/streamed_answer.yaml',
 };
 
@@ -72,8 +74,6 @@ const Map<String, String> unsupportedAgentSuites = {
   'agent/macros/macros.yaml':
       'The composite macro suite targets the Python macro API, which '
       'a2ui_agent for Dart does not implement.',
-  'agent/skill.yaml':
-      'a2ui_agent for Dart does not implement the skill generation API.',
   'agent/vertical/compiler.yaml':
       'Vertical format is experimental and implemented in Python only.',
   'agent/vertical/decompiler.yaml':

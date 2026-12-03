@@ -21,6 +21,7 @@ import {isAtLeastVersion} from '../common/semver.js';
 import {assertUax31Identifier} from '../common/uax31.js';
 import {A2uiCatalogError} from '../errors.js';
 import {CommonSchemas, ComponentCommonSchema} from '../types/common-types.js';
+import {markStandardMixinSchema} from './component_envelope.js';
 import {exclusiveUnion} from './exclusive_union.js';
 import {JsonComponentApi, JsonFunctionApi} from './json_entries.js';
 import {
@@ -59,7 +60,7 @@ export const DEFAULT_PROTOCOL_VERSION = '0.9';
  *
  * @param rootDoc Root JSON document to resolve within.
  * @param pointer RFC 6901 JSON pointer string.
- * @returns The resolved document subtree, or undefined if not found.
+ * @return The resolved document subtree, or undefined if not found.
  */
 function resolveJsonPointer(
   rootDoc: Record<string, unknown>,
@@ -86,7 +87,7 @@ function resolveJsonPointer(
  * Resolves a standard protocol `$ref` to its corresponding common type schema.
  *
  * @param ref JSON Schema reference string.
- * @returns The matching Zod schema, or undefined if not a known protocol definition.
+ * @return The matching Zod schema, or undefined if not a known protocol definition.
  */
 function resolveProtocolRef(ref: string): z.ZodTypeAny | undefined {
   const defName = ref.split(/#\/(?:\$defs|definitions)\//)[1];
@@ -99,7 +100,7 @@ function resolveProtocolRef(ref: string): z.ZodTypeAny | undefined {
  * Converts an array of JSON Schema enum values to a Zod schema.
  *
  * @param values Allowed enum values.
- * @returns Zod enum, literal, or union schema representing the allowed values.
+ * @return Zod enum, literal, or union schema representing the allowed values.
  */
 function convertEnumToZod(values: unknown[]): z.ZodTypeAny {
   if (values.length === 0) {
@@ -127,7 +128,7 @@ function convertEnumToZod(values: unknown[]): z.ZodTypeAny {
  * object property insertion order.
  *
  * @param val Value to serialize.
- * @returns Deterministic JSON string representation.
+ * @return Deterministic JSON string representation.
  */
 function canonicalJsonStringify(val: unknown): string {
   if (val === null || typeof val !== 'object') {
@@ -151,7 +152,7 @@ function canonicalJsonStringify(val: unknown): string {
  * @param rootDoc Optional root schema document for resolving nested references.
  * @param visitedPointers Set of JSON pointer references currently being resolved.
  * @param defCache Cache of previously converted definition schemas.
- * @returns The modified Zod schema.
+ * @return The modified Zod schema.
  */
 function finalizePropertyZod(
   baseZod: z.ZodTypeAny,
@@ -201,7 +202,7 @@ function finalizePropertyZod(
  * @param rootDoc Root schema document containing definition targets.
  * @param visitedPointers Set of reference pointers currently on the resolution stack.
  * @param defCache Cache mapping reference strings to resolved Zod schemas.
- * @returns Converted Zod schema, or undefined if the reference cannot be resolved.
+ * @return Converted Zod schema, or undefined if the reference cannot be resolved.
  */
 function convertRefToZod(
   ref: string,
@@ -268,7 +269,7 @@ function convertRefToZod(
  * @param rootDoc Root schema document for resolving nested references.
  * @param visitedPointers Set of reference pointers currently on the resolution stack.
  * @param defCache Cache mapping reference strings to resolved Zod schemas.
- * @returns Converted Zod union schema, or undefined if no valid branches exist.
+ * @return Converted Zod union schema, or undefined if no valid branches exist.
  */
 function convertUnionToZod(
   propSchema: Record<string, unknown>,
@@ -413,7 +414,7 @@ function convertAllOfPropertyToZod(
  * @param rootDoc Optional root schema document for resolving references.
  * @param visitedPointers Set of reference pointers currently being resolved.
  * @param defCache Cache of resolved definition schemas to handle recursion and avoid duplicate work.
- * @returns Runtime Zod schema enforcing the declared JSON Schema constraints.
+ * @return Runtime Zod schema enforcing the declared JSON Schema constraints.
  */
 function convertPropertyToZod(
   propSchema: Record<string, unknown>,
@@ -507,6 +508,15 @@ function convertPropertyToZod(
           // ignore regex compilation failure
         }
       }
+      if (propSchema.format === 'uri') {
+        return finalizePropertyZod(
+          s.refine(v => v.trim().length > 0 && !/\s/.test(v.trim()), 'Invalid URI'),
+          propSchema,
+          rootDoc,
+          visitedPointers,
+          defCache,
+        );
+      }
       return finalizePropertyZod(s, propSchema, rootDoc, visitedPointers, defCache);
     }
     case 'integer':
@@ -578,15 +588,50 @@ function convertPropertyToZod(
 
 /**
  * Whether a property name is one of the component envelope fields (`id`,
- * `component`, `catalogId`), which route a component rather than configure it.
+ * `component`, `@catalogId`), which route a component rather than configure it.
  * The validation schema leaves them out of a component for the same reason, and
  * `PayloadValidator` strips them before parsing a component.
  *
  * @param propName Property name to check.
- * @returns True if the property belongs to the envelope rather than the component.
+ * @return True if the property belongs to the envelope rather than the component.
  */
 function isEnvelopeField(propName: string): boolean {
-  return propName === 'id' || propName === 'component' || propName === 'catalogId';
+  // A bare `catalogId` a component declares is its own property: below v1.0
+  // the protocol has no per-component catalog, and from v1.0 the envelope
+  // field is `@catalogId`.
+  return propName === 'id' || propName === 'component' || propName === '@catalogId';
+}
+
+/**
+ * Whether a `properties` block declares `catalogId` or `metadata` as part of
+ * an inlined `ComponentCommon`, as flattened validation schemas do: beside
+ * `id`, and with the standard shape (a string `catalogId`, or a `metadata`
+ * object whose only property is `extensions`). Such a property is the
+ * standard mixin rather than a custom property of the same name.
+ *
+ * @param properties The `properties` block that declares the property.
+ * @param propName The property's name.
+ * @param propSchema The property's JSON Schema.
+ * @return Whether the property is the inlined standard mixin.
+ */
+function isInlineStandardMixinProperty(
+  properties: Record<string, unknown>,
+  propName: string,
+  propSchema: unknown,
+): boolean {
+  if (!Object.hasOwn(properties, 'id') || !isPlainObject(propSchema)) return false;
+  switch (propName) {
+    case 'catalogId':
+      return propSchema.type === 'string';
+    case 'metadata': {
+      const metadataProps = propSchema.properties;
+      if (propSchema.type !== 'object' || !isPlainObject(metadataProps)) return false;
+      const keys = Object.keys(metadataProps);
+      return keys.length === 1 && keys[0] === 'extensions';
+    }
+    default:
+      return false;
+  }
 }
 
 /**
@@ -596,11 +641,11 @@ function isEnvelopeField(propName: string): boolean {
  *
  * @param properties Property name to property schema mapping.
  * @param requiredSet Set of required property names.
- * @param omitEnvelopeFields Whether to omit component envelope fields (`id`, `component`, `catalogId`).
+ * @param omitEnvelopeFields Whether to omit component envelope fields (`id`, `component`, `@catalogId`).
  * @param rootDoc Optional root schema document for reference resolution.
  * @param visitedPointers Set of reference pointers currently on the resolution stack.
  * @param defCache Cache mapping reference strings to resolved Zod schemas.
- * @returns Map of property names to Zod schemas representing the shape.
+ * @return Map of property names to Zod schemas representing the shape.
  */
 function convertPropertiesToShape(
   properties: Record<string, unknown>,
@@ -644,6 +689,14 @@ function convertPropertiesToShape(
       shape[propName] = zodField;
     }
   }
+  for (const [propName, propSchema] of Object.entries(properties)) {
+    if (
+      Object.hasOwn(shape, propName) &&
+      isInlineStandardMixinProperty(properties, propName, propSchema)
+    ) {
+      markStandardMixinSchema(shape[propName]);
+    }
+  }
   return shape;
 }
 
@@ -662,7 +715,7 @@ function convertPropertiesToShape(
  * @param rootDoc Optional root schema document for reference resolution.
  * @param visitedPointers Set of reference pointers currently on the resolution stack.
  * @param defCache Cache mapping reference strings to resolved Zod schemas.
- * @returns The object schema, wrapped in a refinement when patterns apply.
+ * @return The object schema, wrapped in a refinement when patterns apply.
  */
 function closeObjectSchema(
   obj: z.AnyZodObject,
@@ -740,6 +793,29 @@ type ComponentSubSchema =
   | {kind: 'zod'; properties: Record<string, z.ZodTypeAny>};
 
 /**
+ * Returns the `ComponentCommon` properties a component schema that composes
+ * `common_types.json#/$defs/ComponentCommon` inherits, marked as standard
+ * mixin properties.
+ *
+ * The component's `id` and catalog are envelope fields rather than
+ * properties, and below v1.0 `metadata` is not part of the protocol.
+ *
+ * @param isAtLeastV10 Whether the catalog targets protocol v1.0 or higher.
+ * @return The inherited property schemas, keyed by their wire names.
+ */
+function componentCommonMixinProperties(isAtLeastV10: boolean): Record<string, z.ZodTypeAny> {
+  const properties: Record<string, z.ZodTypeAny> = {};
+  for (const [key, schema] of Object.entries(ComponentCommonSchema.shape)) {
+    if (!isAtLeastV10 && key.startsWith('@')) continue;
+    const bareKey = key.replace(/^@/, '');
+    if (bareKey === 'id' || bareKey === 'catalogId') continue;
+    if (bareKey === 'metadata' && !isAtLeastV10) continue;
+    properties[key] = markStandardMixinSchema(schema as z.ZodTypeAny);
+  }
+  return properties;
+}
+
+/**
  * Collects all property definitions and constraints from a component schema.
  *
  * Resolves local document `$defs` and canonical protocol references, including
@@ -756,7 +832,7 @@ type ComponentSubSchema =
  * @param rootDoc Root schema document containing definition targets.
  * @param visitedPointers Set of reference pointers currently being resolved to prevent cycles.
  * @param isAtLeastV10 Whether the catalog targets protocol v1.0 or higher.
- * @returns The pieces gathered from the schema and its `allOf` hierarchy, as JSON Schema
+ * @return The pieces gathered from the schema and its `allOf` hierarchy, as JSON Schema
  *     fragments or zod mirrors of canonical types, least specific first.
  */
 function collectComponentSubSchemas(
@@ -778,13 +854,9 @@ function collectComponentSubSchemas(
         const ref = sub.$ref;
         if (ref.includes('common_types.json') && ref.includes('ComponentCommon')) {
           // Protocol common properties: accessibility attributes, and from
-          // v1.0 also the component's metadata. `catalogId` is an envelope
-          // field, like `id`.
-          const {accessibility, metadata} = ComponentCommonSchema.shape;
-          mixins.push({
-            kind: 'zod',
-            properties: isAtLeastV10 ? {accessibility, metadata} : {accessibility},
-          });
+          // v1.0 also the component's metadata, under their bare or
+          // `@`-prefixed names. `catalogId` is an envelope field, like `id`.
+          mixins.push({kind: 'zod', properties: componentCommonMixinProperties(isAtLeastV10)});
         } else if (ref.startsWith('#/')) {
           if (!visitedPointers.has(ref)) {
             visitedPointers.add(ref);
@@ -802,7 +874,12 @@ function collectComponentSubSchemas(
           // how `checks` used to disappear from every Checkable component.
           const mirror = resolveProtocolRef(ref);
           if (mirror instanceof z.ZodObject) {
-            mixins.push({kind: 'zod', properties: {...mirror.shape}});
+            const properties: Record<string, z.ZodTypeAny> = {};
+            for (const [key, prop] of Object.entries(mirror.shape as z.ZodRawShape)) {
+              if (!isAtLeastV10 && key.startsWith('@')) continue;
+              properties[key] = markStandardMixinSchema(prop);
+            }
+            mixins.push({kind: 'zod', properties});
           }
         }
       } else {
@@ -826,10 +903,10 @@ function collectComponentSubSchemas(
  *
  * @param rawSchema Raw component schema definition.
  * @param rootDoc Root schema document for resolving references.
- * @param omitEnvelopeFields Whether to omit envelope fields (`id`, `component`, `catalogId`). Defaults to true.
+ * @param omitEnvelopeFields Whether to omit envelope fields (`id`, `component`, `@catalogId`). Defaults to true.
  * @param defCache Cache mapping reference strings to resolved Zod schemas.
  * @param isAtLeastV10 Whether the catalog targets protocol v1.0 or higher.
- * @returns Zod object schema validating component properties.
+ * @return Zod object schema validating component properties.
  */
 function convertComponentJsonSchemaToZod(
   rawSchema: Record<string, unknown>,
@@ -979,13 +1056,15 @@ function collectArgSubSchemas(
     }
   }
 
-  if (Array.isArray(schema.anyOf) || Array.isArray(schema.oneOf)) {
+  const requiredDisjunction = extractRequiredDisjunction(schema.anyOf);
+  if ((Array.isArray(schema.anyOf) && !requiredDisjunction) || Array.isArray(schema.oneOf)) {
     result.hasUnresolvable = true;
   }
 
   if (
     schema.properties ||
     schema.required ||
+    requiredDisjunction ||
     schema.patternProperties ||
     schema.additionalProperties !== undefined ||
     schema.unevaluatedProperties !== undefined
@@ -994,6 +1073,27 @@ function collectArgSubSchemas(
   }
 
   return result;
+}
+
+/**
+ * If `branches` is a non-empty array of pure `{required: string[]}` objects
+ * (such as `anyOf: [{required: ['min']}, {required: ['max']}]`), returns the
+ * list of required-key groups. Otherwise returns `undefined`.
+ */
+function extractRequiredDisjunction(branches: unknown): string[][] | undefined {
+  if (!Array.isArray(branches) || branches.length === 0) return undefined;
+  const groups: string[][] = [];
+  for (const branch of branches) {
+    if (!isPlainObject(branch)) return undefined;
+    const keys = Object.keys(branch);
+    if (keys.length !== 1 || keys[0] !== 'required' || !Array.isArray(branch.required)) {
+      return undefined;
+    }
+    const req = branch.required.filter((r): r is string => typeof r === 'string');
+    if (req.length === 0 || req.length !== branch.required.length) return undefined;
+    groups.push(req);
+  }
+  return groups;
 }
 
 /**
@@ -1006,7 +1106,7 @@ function collectArgSubSchemas(
  * @param rawSchema Raw function arguments schema.
  * @param rootDoc Optional root schema document for reference resolution.
  * @param defCache Cache mapping reference strings to resolved Zod schemas.
- * @returns Zod object schema validating function arguments, wrapped in a
+ * @return Zod object schema validating function arguments, wrapped in a
  *     refinement when `patternProperties` apply.
  */
 export function convertFunctionArgsJsonSchemaToZod(
@@ -1046,14 +1146,27 @@ export function convertFunctionArgsJsonSchemaToZod(
     collected.hasUnresolvable ||
     collected.schemas.some(isExplicitlyOpen) ||
     isExplicitlyOpen(rawSchema);
-  return closeObjectSchema(
+  const allSchemas = [rawSchema, ...collected.schemas.filter(s => s !== rawSchema)];
+  let closed: z.ZodTypeAny = closeObjectSchema(
     obj,
-    [rawSchema, ...collected.schemas.filter(s => s !== rawSchema)],
+    allSchemas,
     !allowExtra,
     rootDoc,
     undefined,
     defCache,
   );
+  for (const s of allSchemas) {
+    const groups = extractRequiredDisjunction(s.anyOf);
+    if (groups) {
+      const label = groups.map(g => g.map(k => `'${k}'`).join('+')).join(', ');
+      closed = closed.refine(
+        (args: unknown) =>
+          isPlainObject(args) && groups.some(group => group.every(key => args[key] !== undefined)),
+        {message: `At least one of ${label} must be provided.`},
+      );
+    }
+  }
+  return closed;
 }
 
 /**
@@ -1078,7 +1191,7 @@ export function isZodSchema(value: unknown): value is z.ZodTypeAny {
  * `ZodDiscriminatedUnion`, `ZodPipeline`, `ZodReadonly` and `ZodBranded`.
  *
  * @param schema Zod schema to inspect.
- * @returns The declared property names; empty when the schema declares none.
+ * @return The declared property names; empty when the schema declares none.
  */
 export function getDeclaredSchemaKeys(schema: z.ZodTypeAny): Set<string> {
   const keys = new Set<string>();
@@ -1200,7 +1313,7 @@ export function functionParameterNames(
  * @param rootDoc Optional root schema document for reference resolution.
  * @param permittedNames Optional set of allowed function names from `anyFunction.oneOf`.
  * @param atLeastV10 Whether the catalog targets protocol v1.0 or higher.
- * @returns Array of parsed FunctionApi objects.
+ * @return Array of parsed FunctionApi objects.
  * @throws {A2uiCatalogError} If a function or argument identifier fails UAX #31 validation in v1.0+.
  */
 function parseFunctionDefinitions(
@@ -1344,7 +1457,7 @@ function functionArgsSchema(
  *
  * @param oneOf Array of reference schema objects from `anyComponent` or `anyFunction`.
  * @param prefix Prefix to match and strip, such as `#/components/` or `#/functions/`.
- * @returns Set of unescaped allowed names, or undefined if `oneOf` is not an array.
+ * @return Set of unescaped allowed names, or undefined if `oneOf` is not an array.
  */
 function extractPermittedNames(oneOf: unknown, prefix: string): Set<string> | undefined {
   if (!Array.isArray(oneOf)) return undefined;
@@ -1372,7 +1485,7 @@ function extractPermittedNames(oneOf: unknown, prefix: string): Set<string> | un
  * @param catalogSchema Enclosing raw catalog schema for resolving local references.
  * @param atLeastV10 Whether the catalog targets protocol v1.0 or higher.
  * @param permittedNames Optional set of allowed component names from anyComponent.oneOf.
- * @returns Array of parsed ComponentApi objects with validation schemas and hierarchy constraints.
+ * @return Array of parsed ComponentApi objects with validation schemas and hierarchy constraints.
  * @throws {A2uiCatalogError} If a component or property identifier fails UAX #31 validation in v1.0+.
  */
 function parseCatalogComponents(
@@ -1431,7 +1544,7 @@ function parseCatalogComponents(
  *
  * @param catalogSchema Raw catalog schema or capabilities definition object.
  * @param defs Optional $defs mapping from the root schema.
- * @returns Compiled Zod object schema for theme tokens, or undefined if not declared.
+ * @return Compiled Zod object schema for theme tokens, or undefined if not declared.
  */
 function parseThemeSchema(
   catalogSchema: Record<string, unknown>,
@@ -1467,7 +1580,7 @@ function parseThemeSchema(
  * by a relative or absolute URI.
  *
  * @param ref The `$ref` value.
- * @returns Whether the reference is allowed.
+ * @return Whether the reference is allowed.
  */
 function isSupportedV10Ref(ref: string): boolean {
   if (ref.startsWith('#')) return true;
@@ -1530,7 +1643,7 @@ function assertSupportedV10Refs(node: unknown, pointer: string): void {
  *   applies.
  * @param catalogIdOverride Catalog ID to use instead of the one the schema
  *   declares. The schema itself is kept as written.
- * @returns Parsed catalog fields ready to construct a `Catalog` instance.
+ * @return Parsed catalog fields ready to construct a `Catalog` instance.
  * @throws {Error} If the catalog ID is missing or not a string.
  * @throws {A2uiCatalogError} If a v1.0+ catalog has a `$ref` to a document
  *   other than itself or `common_types.json`, such as another catalog.

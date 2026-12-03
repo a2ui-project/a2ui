@@ -153,6 +153,10 @@ const String _noSystemFunctions =
     'v0.9 defines no system functions, so a call to @index runs as written '
     'in v1.0 only.';
 
+const String _customEnvelopePropsTestName =
+    'test_decompile_express_custom_metadata_and_catalog_id_properties_'
+    'beside_mixins';
+
 /// Cases that state what v0.9 cannot, or that are already written against a
 /// v0.9 catalog, so they run in [SuiteVersion.v1_0] (as written) only, with
 /// the reason for each.
@@ -201,6 +205,16 @@ const Map<String, String> _v1OnlyCases = {
   'test_express_snippet_teaches_event_user_message_from_v1_0': _noUserMessage,
   'test_compile_express_surface_targeting_names_a_catalog':
       _oneCatalogPerSurface,
+  'test_compile_express_component_outside_pinned_surface_catalog_'
+          'is_a_validation_error':
+      _oneCatalogPerSurface,
+  'test_express_snippet_names_both_catalogs_and_their_ids':
+      _oneCatalogPerSurface,
+  'test_express_snippet_with_two_catalogs_and_pruning': _oneCatalogPerSurface,
+  'test_express_snippet_renders_multi_catalog_examples': _oneCatalogPerSurface,
+  'test_express_snippet_preserves_supplied_example_order':
+      _oneCatalogPerSurface,
+  'test_express_snippet_is_deterministic': _oneCatalogPerSurface,
   'test_decompile_express_two_surfaces_in_two_catalogs': _oneCatalogPerSurface,
   'test_decompile_express_event_action_with_nested_context':
       'A v0.9 DynamicValue holds no map, so a map in an event\'s context runs '
@@ -247,6 +261,13 @@ const Map<String, String> _v1OnlyCases = {
   'test_express_snippet_names_only_agent_callable_functions'
           '_for_standalone_calls':
       'Protocol v0.9 function schema does not support allowedCallers.',
+  'test_decompile_express_component_metadata_writes_extensions':
+      'Surface and component extensions require A2UI v1.0 or later.',
+  'test_decompile_express_legacy_bare_metadata_on_v1_0':
+      'Surface and component extensions require A2UI v1.0 or later.',
+  'test_decompile_express_legacy_bare_catalog_id_on_v1_0':
+      _oneCatalogPerSurface,
+  _customEnvelopePropsTestName: _oneCatalogPerSurface,
 };
 
 /// Why this SDK cannot run [testCase] in [version], or null if it can.

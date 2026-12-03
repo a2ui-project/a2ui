@@ -14,9 +14,8 @@
 
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:a2ui_flutter/v0_9/basic_catalog.dart';
-// ignore: deprecated_member_use, see https://github.com/a2ui-project/a2ui/issues/3235
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../support/basic_test_catalog.dart';
 import '../../support/surface_harness.dart';
@@ -129,9 +128,8 @@ void main() {
       {'id': 'h3', 'component': 'Text', 'text': '### Closed ###'},
     ], catalog: _catalog);
 
-    final TextTheme theme = Theme.of(
-      tester.element(find.text('Title')),
-    ).textTheme;
+    final TextTheme theme = Theme.of(tester.element(find.text('Title')))
+        .textTheme;
     expect(
       tester.widget<Text>(find.text('Title')).style?.fontSize,
       theme.headlineMedium!.fontSize,

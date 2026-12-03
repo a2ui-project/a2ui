@@ -20,12 +20,9 @@
  * host serves the sandbox proxy pages. Set once at startup with `configureMcpCatalog`.
  */
 
+import {configureSandbox, resetSandboxConfig, type SandboxConfig} from '@a2ui/sandbox';
+
 import type {CallMcpToolOptions} from './functions/callMcpTool.js';
-import {
-  configureSandbox,
-  resetSandboxConfig,
-  type SandboxConfig,
-} from './shared/sandbox/sandbox_config.js';
 
 /**
  * Host-provided configuration of the MCP catalog: the `callMcpTool` options (MCP client resolver,

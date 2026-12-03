@@ -142,9 +142,10 @@ final class HostedViewDriver {
     private var fallbackOpenModalIDs: Set<String> = []
   #endif
 
-  init(surface: Surface) {
+  /// Hosts `surface`, first passing it through `decorate`, for example to set a component style.
+  init(surface: Surface, decorate: (Surface) -> AnyView = { AnyView($0) }) {
     self.surface = surface
-    let rootView = AnyView(surface.frame(width: 800, height: 600))
+    let rootView = AnyView(decorate(surface).frame(width: 800, height: 600))
     #if canImport(AppKit)
       let frame = NSRect(x: 0, y: 0, width: 800, height: 600)
       let hosting = NSHostingView(rootView: rootView)
@@ -573,6 +574,16 @@ final class HostedViewDriver {
   }
 
   #if canImport(AppKit)
+    /// Whether the native accessibility tree has an element that shows `text` as its label or,
+    /// as a static text does, as its value. Elements hidden from assistive technologies are not
+    /// in the tree.
+    func exposesAccessibilityElement(withText text: String) -> Bool {
+      withAccessibilityTree {
+        firstAccessibilityElement(in: activeHostedRoots()) { Self.element($0, hasText: text) }
+          != nil
+      }
+    }
+
     /// Enables SwiftUI's accessibility hierarchy for the duration of `body`, restoring the prior
     /// process setting on exit so other tests in the runner observe no side effects.
     private func withAccessibilityTree<Result>(_ body: () throws -> Result) rethrows -> Result {

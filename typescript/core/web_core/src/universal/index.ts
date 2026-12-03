@@ -14,23 +14,28 @@
  * limitations under the License.
  */
 
+export {sanitizeMediaUrl} from '../common/sanitize_media_url.js';
+export {A2uiController} from './a2ui-controller.js';
 export {
   type A2uiChildRef,
   A2uiLitElement,
-  type CheckableResolvedProps,
-  type ResolvedAccessibilityAttributes,
   type ResolvedChildList,
   type ResolvedChildRef,
 } from './a2ui-lit-element.js';
-export {A2uiController} from './a2ui-controller.js';
-export type {A2uiWebComponentElement} from './a2ui_web_component_element.js';
-export {registerUniversalElement} from './register_universal_element.js';
-export {isWebComponentImplementation} from './is_web_component_implementation.js';
-export {renderA2uiNode} from './render-a2ui-node.js';
-export {sanitizeMediaUrl} from '../common/sanitize_media_url.js';
+export {markdown} from './basic_catalog/directives/directives.js';
 export {
-  bindHostAccessibility,
-  createAccessibilityTargets,
+  A2UI_ELEMENT_CONNECTED_EVENT,
+  type A2uiWebComponentElement,
   type AccessibilityTargets,
-} from './host_accessibility.js';
-export type {WebComponentImplementation} from './web_component_implementation.js';
+  bindHostAccessibility,
+  type CheckableResolvedProps,
+  createAccessibilityTargets,
+  dispatchA2uiElementConnected,
+  getMarkdownRenderer,
+  isWebComponentImplementation,
+  registerUniversalElement,
+  type ResolvedAccessibilityAttributes,
+  setMarkdownRenderer,
+  type WebComponentImplementation,
+} from './host.js';
+export {renderA2uiNode} from './render-a2ui-node.js';

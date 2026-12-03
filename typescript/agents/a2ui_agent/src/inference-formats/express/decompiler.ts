@@ -39,7 +39,7 @@ import {
 } from './catalogs.js';
 import {ExpressValidationError} from './errors.js';
 import {assignVariableNames, isExpressIdentifier} from './identifier.js';
-import {CatalogSchemaHelper, commonDefName} from './schema-helper.js';
+import {CatalogSchemaHelper, commonDefName, getEnvelopeValue} from './schema-helper.js';
 
 /**
  * Wrapper for numeric literals that must retain raw formatting (e.g. floats like 1500.0).
@@ -52,7 +52,7 @@ export class RawNumber {
  * Returns the value as a plain object, or undefined if it is not one.
  *
  * @param value The value to check.
- * @returns The value typed as a record, or undefined.
+ * @return The value typed as a record, or undefined.
  */
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -66,7 +66,7 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
  * @param value The field's value.
  * @param owner Describes the object holding the field, for the error message.
  * @param field The field's name, for the error message.
- * @returns The value as a record, or an empty record when it is absent or null.
+ * @return The value as a record, or an empty record when it is absent or null.
  * @throws {ExpressValidationError} If the value is present but not a plain object.
  */
 function optionalObjectField(
@@ -108,7 +108,7 @@ export function hasDataToWrite(value: unknown): boolean {
  * A non-object value yields a single entry at the root path `''`.
  *
  * @param dataDict The nested data object, or any other JSON value.
- * @returns Array of [path, value] tuples.
+ * @return Array of [path, value] tuples.
  */
 export function flattenDataModel(dataDict: unknown): Array<[string, unknown]> {
   const results: Array<[string, unknown]> = [];
@@ -142,13 +142,19 @@ export function flattenDataModel(dataDict: unknown): Array<[string, unknown]> {
  * Catalog-agnostic: uses exact def name matching via `commonDefName` (plan §5.1, §5.2 item 6).
  *
  * @param propSchema The property JSON schema to inspect.
- * @returns True if property references component ID.
+ * @return True if property references component ID.
  */
-export function isComponentReferenceProperty(propSchema: unknown): boolean {
-  if (!propSchema || typeof propSchema !== 'object') {
+export function isComponentReferenceProperty(
+  propSchema: unknown,
+  helper?: CatalogSchemaHelper,
+  visited: Set<unknown> = new Set(),
+): boolean {
+  if (!propSchema || typeof propSchema !== 'object' || visited.has(propSchema)) {
     return false;
   }
-  const schema = propSchema as Record<string, unknown>;
+  visited.add(propSchema);
+  const schema =
+    helper?.dereferenceLocalSchema(propSchema) ?? (propSchema as Record<string, unknown>);
   if (typeof schema.$ref === 'string') {
     const def = commonDefName(schema.$ref);
     if (def === 'ComponentId' || def === 'Child' || def === 'ChildList') {
@@ -159,14 +165,14 @@ export function isComponentReferenceProperty(propSchema: unknown): boolean {
     const subs = schema[key];
     if (Array.isArray(subs)) {
       for (const sub of subs) {
-        if (isComponentReferenceProperty(sub)) {
+        if (isComponentReferenceProperty(sub, helper, visited)) {
           return true;
         }
       }
     }
   }
   if (schema.type === 'array' && schema.items) {
-    return isComponentReferenceProperty(schema.items);
+    return isComponentReferenceProperty(schema.items, helper, visited);
   }
   return false;
 }
@@ -178,7 +184,7 @@ export function isComponentReferenceProperty(propSchema: unknown): boolean {
  * `1.5e+21`. Negative zero is written `-0.0`, since `String(-0)` is `"0"`.
  *
  * @param val The number to decompile.
- * @returns The Express number literal.
+ * @return The Express number literal.
  * @throws {A2uiValidationError} When `val` is `NaN` or infinite, which Express
  *   has no notation for.
  */
@@ -196,36 +202,28 @@ export function decompileNumber(val: number): string {
  * Formats a string literal using the cleanest/most readable representation.
  *
  * @param val The string value to decompile.
- * @returns The quoted Express string literal.
+ * @return The quoted Express string literal.
  */
 export function decompileString(val: string): string {
-  const hasNewline = val.includes('\n') || val.includes('\r');
-  const hasTab = val.includes('\t');
-  const hasBackslash = val.includes('\\');
-
-  // 1. Multi-line strings use triple-quotes
-  if (hasNewline && !val.endsWith('"') && !val.includes('"""')) {
-    // Use raw triple quotes if there are backslashes but no tabs
-    if (hasBackslash && !hasTab) {
+  // 1. Multi-line strings are raw triple-quoted, so code reads as written. A
+  // raw string ends at the first `"""`, so a value that contains one or ends
+  // in `"` is escaped instead: every `"` that starts a `""` pair or ends the
+  // value is written `\"`.
+  if (val.includes('\n') || val.includes('\r')) {
+    if (!val.includes('"""') && !val.endsWith('"')) {
       return `r"""${val}"""`;
     }
-    // Otherwise standard triple quotes
-    const escaped = val.replaceAll('\\', '\\\\').replaceAll('\t', '\\t');
+    const escaped = val.replaceAll('\\', '\\\\').replace(/"(?="|$)/g, '\\"');
     return `"""${escaped}"""`;
   }
 
-  // 2. Use single-line raw string if it has backslashes but no quotes/tabs/newlines
-  if (hasBackslash && !hasNewline && !hasTab && !val.includes('"')) {
+  // 2. Use single-line raw string if it has backslashes but no quotes or tabs
+  if (val.includes('\\') && !val.includes('\t') && !val.includes('"')) {
     return `r"${val}"`;
   }
 
   // 3. Fall back to standard double-quoted string with escapes
-  const escaped = val
-    .replaceAll('\\', '\\\\')
-    .replaceAll('"', '\\"')
-    .replaceAll('\n', '\\n')
-    .replaceAll('\r', '\\r')
-    .replaceAll('\t', '\\t');
+  const escaped = val.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\t', '\\t');
   return `"${escaped}"`;
 }
 
@@ -451,7 +449,7 @@ export class ExpressDecompiler {
    * Wraps raw response parts, adding format tags around A2UI payload sections.
    *
    * @param blocks A list of raw response parts.
-   * @returns The formatted response string.
+   * @return The formatted response string.
    */
   wrap(blocks: RawResponsePart[]): string {
     let result = '';
@@ -470,7 +468,7 @@ export class ExpressDecompiler {
    *
    * @param messages Standard A2UI wire JSON message envelopes.
    * @param useKeywordArgs Whether to format component arguments as keyword parameters (e.g. param=value).
-   * @returns The decompiled A2UI Express DSL string.
+   * @return The decompiled A2UI Express DSL string.
    */
   decompile(messages: AgentToRendererMessage[], useKeywordArgs = false): string {
     const coalesced = this.coalesceSurfaceMessages(messages);
@@ -751,7 +749,7 @@ export class ExpressDecompiler {
   ): string | undefined {
     if (propName in comp) {
       const pSchema = helper.getPropertySchema(compName, propName);
-      const isPropRef = isComponentReferenceProperty(pSchema);
+      const isPropRef = isComponentReferenceProperty(pSchema, helper);
       const valStr = this.decompileValue(
         comp[propName],
         varNames,
@@ -772,6 +770,47 @@ export class ExpressDecompiler {
   }
 
   /**
+   * Returns the catalog override of a component, or undefined when it names none.
+   *
+   * From v1.0 the override is `@catalogId`. A bare `catalogId`, which v1.0
+   * payloads used before the cutover, is read too, unless the component's
+   * surface catalog declares `catalogId` as a property of the component.
+   */
+  private getComponentCatalogId(
+    comp: Record<string, unknown>,
+    surfaceCatalogId: string | undefined,
+  ): unknown {
+    if (!this.isV1) {
+      return comp.catalogId;
+    }
+    if (Object.hasOwn(comp, '@catalogId')) {
+      return comp['@catalogId'];
+    }
+    const legacy = comp.catalogId;
+    if (legacy === undefined) {
+      return undefined;
+    }
+    const home = surfaceCatalogId ? this.helpers.get(surfaceCatalogId) : undefined;
+    const compName = comp.component;
+    if (typeof compName === 'string') {
+      if (home && home.components.has(compName)) {
+        if (home.getCustomEnvelopeProperties(compName).has('catalogId')) {
+          return undefined;
+        }
+      } else {
+        const declaring = [...this.helpers.values()].filter(h => h.components.has(compName));
+        if (
+          declaring.length > 0 &&
+          declaring.every(h => h.getCustomEnvelopeProperties(compName).has('catalogId'))
+        ) {
+          return undefined;
+        }
+      }
+    }
+    return legacy;
+  }
+
+  /**
    * Formats a single component definition into an Express assignment line.
    */
   private formatComponent(
@@ -787,40 +826,59 @@ export class ExpressDecompiler {
     const {helper, catalogId: emitCatalogId} = this.resolveSymbol(
       'component',
       compName,
-      comp.catalogId,
+      this.getComponentCatalogId(comp, surfaceCatalogId),
       surfaceCatalogId,
     );
 
     const properties = helper.getComponentProperties(compName);
+    const customEnvelope = helper.getCustomEnvelopeProperties(compName);
     const checkProp = helper.getCheckRuleProperty(compName);
     const argsReprs: string[] = [];
-    const metaRecord = this.isV1 ? asRecord(comp.metadata) : undefined;
+    const metaRecord = this.isV1
+      ? asRecord(getEnvelopeValue(comp, 'metadata', true, customEnvelope))
+      : undefined;
     const compExtensions = metaRecord ? asRecord(metaRecord.extensions) : undefined;
 
-    for (const propName of properties) {
-      if (propName === 'metadata' && compExtensions !== undefined) {
+    // The `catalogId=` keyword names the component's catalog, so a property the
+    // component declares as `catalogId` is written positionally, along with
+    // every property before it.
+    const positionalUntil =
+      useKeywordArgs && properties.includes('catalogId') && 'catalogId' in comp
+        ? properties.indexOf('catalogId')
+        : -1;
+
+    for (let propIdx = 0; propIdx < properties.length; propIdx++) {
+      const propName = properties[propIdx];
+      const keyword = useKeywordArgs && propIdx > positionalUntil;
+      if (
+        propName === 'metadata' &&
+        !customEnvelope.has('metadata') &&
+        compExtensions !== undefined
+      ) {
         continue;
       }
       const arg =
-        checkProp && propName === checkProp
+        checkProp && propName === checkProp && !customEnvelope.has(checkProp)
           ? this.formatCheckPropertyArg(
               propName,
-              comp[checkProp],
+              checkProp === 'checks'
+                ? getEnvelopeValue(comp, 'checks', this.isV1, customEnvelope)
+                : comp[checkProp],
               comp,
               varNames,
               surfaceCatalogId,
-              useKeywordArgs,
+              keyword,
             )
           : this.formatRegularPropertyArg(
               comp,
               compName,
               propName,
               properties,
-              checkProp,
+              checkProp && !customEnvelope.has(checkProp) ? checkProp : undefined,
               varNames,
               helper,
               surfaceCatalogId,
-              useKeywordArgs,
+              keyword,
             );
       if (arg !== undefined) {
         argsReprs.push(arg);
@@ -828,6 +886,20 @@ export class ExpressDecompiler {
     }
 
     this.trimTrailingPlaceholders(argsReprs);
+
+    if (checkProp === 'checks' && customEnvelope.has('checks')) {
+      const checkArg = this.formatCheckPropertyArg(
+        'checks',
+        getEnvelopeValue(comp, 'checks', this.isV1, customEnvelope),
+        comp,
+        varNames,
+        surfaceCatalogId,
+        false,
+      );
+      if (checkArg !== undefined && checkArg !== '_') {
+        argsReprs.push(checkArg);
+      }
+    }
 
     if (emitCatalogId !== undefined) {
       argsReprs.push(`catalogId=${decompileString(emitCatalogId)}`);
@@ -975,7 +1047,7 @@ export class ExpressDecompiler {
    * @param isRef Whether this value is a component reference.
    * @param helper The schema helper of the value's catalog. Defaults to the first catalog.
    * @param surfaceCatalogId The catalog of the enclosing surface, if any.
-   * @returns A plain-text representation of the value.
+   * @return A plain-text representation of the value.
    */
   decompileValue(
     val: unknown,

@@ -53,7 +53,7 @@ import {
   A2uiSlider,
   A2uiDateTimeInput,
 } from '@a2ui/web_core/catalogs/basic/v1';
-import {FunctionImplementation} from '@a2ui/web_core/v1_0';
+import {FunctionImplementation} from '@a2ui/web_core';
 import {z} from 'zod';
 
 /**
@@ -180,7 +180,7 @@ export class BasicCatalog extends BasicCatalogBase {
  * Provides the A2UI v1.0 renderer configuration, defaulting `useUniversalComponents` to `true`.
  *
  * @param configOrFactory The configuration or a factory function that returns the configuration.
- * @returns The providers for the A2UI renderer.
+ * @return The providers for the A2UI renderer.
  */
 export function provideA2UI(
   configOrFactory: RendererConfiguration | (() => RendererConfiguration),
