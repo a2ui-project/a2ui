@@ -310,6 +310,8 @@ const ChatMarkdown = ({markdown}: {markdown: string}) => <Markdown text={markdow
 
 The component renders inside each `Text`, as part of the app's React tree, so it reads the app's context. When both are given, the component is used. `Text` reads one Markdown renderer for the whole page, so give the component to every `A2uiSurface` on the page or to none.
 
+The component also receives `sanitizeUrl(url, context)`, which checks a URL against the `urlSecurityPolicy` of the surface that shows the `Text`. If the component renders links or images, pass each link URL with `'navigation'` and each image URL with `'media'`, render the URL it returns, and render the link as its text or the image as its alt text when it returns `undefined`.
+
 ## Styling and CSS Modules
 
 The basic catalog components are self-contained and styled using CSS variables exposed from `@a2ui/web_core`.
