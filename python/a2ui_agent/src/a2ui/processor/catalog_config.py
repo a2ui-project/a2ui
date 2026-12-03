@@ -37,7 +37,9 @@ class CatalogConfig:
     Attributes:
         catalog: Base Catalog instance loaded via a CatalogProvider.
         transformers: Optional sequence of CatalogTransformer rules to apply
-          sequentially. The config keeps its own copy as a list.
+          sequentially. The config keeps its own copy as a list. Message
+          transformers (such as `MacroExpander`) are rejected with `TypeError`;
+          pass them to `A2uiGenerator` or `A2uiRequestProcessor` instead.
     """
 
     catalog: CatalogApi
@@ -46,6 +48,22 @@ class CatalogConfig:
     def __post_init__(self) -> None:
         if self.transformers is not None:
             object.__setattr__(self, "transformers", list(self.transformers))
+            for transformer in self.transformers:
+                if not isinstance(transformer, CatalogTransformer):
+                    raise TypeError(
+                        f"{type(transformer).__name__} is not a"
+                        " CatalogTransformer and cannot be a CatalogConfig"
+                        " transformer."
+                    )
+                # A config only transforms the catalog, so message lowering (such
+                # as macro expansion) would silently never run.
+                if getattr(transformer, "has_message_transforms", False):
+                    raise TypeError(
+                        f"{type(transformer).__name__} transforms messages and"
+                        " cannot be a CatalogConfig transformer; pass it to"
+                        " A2uiGenerator(transformers=...) or"
+                        " A2uiRequestProcessor(transformers=...) instead."
+                    )
 
     @cached_property
     def transformed_catalog(self) -> CatalogApi:

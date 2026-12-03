@@ -139,13 +139,15 @@ class DirectJsonResponseStream(ResponseStream[PartT], Generic[PartT]):
         wrapped: bool,
         state: RendererState,
         after_rejected_block: Literal["end", "continue"] = "end",
+        force_buffer_components: bool = False,
     ) -> None:
         self._parser = parser
         self._wrapped = wrapped
         self._state = state
         self._continues = after_rejected_block == "continue"
         self._buffers_components = (
-            parser.buffer_incomplete_components
+            force_buffer_components
+            or parser.buffer_incomplete_components
             or is_at_least_version(
                 parser.catalogs[0].protocol_version, ProtocolVersion.V1_0
             )
@@ -153,6 +155,7 @@ class DirectJsonResponseStream(ResponseStream[PartT], Generic[PartT]):
         self._whole_item_keys = (
             frozenset({"components"}) if self._buffers_components else frozenset()
         )
+        self._block_close_indices: list[int] = []
         self._closed = False
         # Text outside blocks.
         self._held = ""
@@ -190,9 +193,16 @@ class DirectJsonResponseStream(ResponseStream[PartT], Generic[PartT]):
     def is_in_block(self) -> bool:
         return not self._closed and self._in_block
 
+    def _reject_open_block(self) -> None:
+        """Marks the currently open block rejected so remaining chunks in it are skipped."""
+        if self._in_block:
+            self._rejected = True
+            self._state.mark_checked(self._touched)
+
     def feed(self, chunk: str) -> list[PartT]:
         if self._closed:
             raise ValueError("The response stream is closed.")
+        self._block_close_indices = []
         parts: list[StreamPart] = []
         try:
             self._feed(chunk, parts)
@@ -207,6 +217,7 @@ class DirectJsonResponseStream(ResponseStream[PartT], Generic[PartT]):
         if self._closed:
             return []
         self._closed = True
+        self._block_close_indices = []
         parts: list[StreamPart] = []
         try:
             if not self._wrapped:
@@ -214,6 +225,7 @@ class DirectJsonResponseStream(ResponseStream[PartT], Generic[PartT]):
                     self._read_block(
                         parts, lambda: self._finish_block(parts, len(self._block))
                     )
+                    self._block_close_indices.append(len(parts))
                 return cast("list[PartT]", parts)
             if self._in_block:
                 if not self._rejected:
@@ -330,6 +342,7 @@ class DirectJsonResponseStream(ResponseStream[PartT], Generic[PartT]):
                 if not self._rejected:
                     end = close_start
                     self._read_block(parts, lambda: self._finish_block(parts, end))
+                self._block_close_indices.append(len(parts))
                 self._end_block()
                 continue
 
