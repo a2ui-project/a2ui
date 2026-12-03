@@ -135,6 +135,51 @@ describe('FrameSizing', () => {
     expect(frame.style.width).toBe('');
     expect(frame.style.height).toBe('');
   });
+
+  it('adds border and padding thickness for border-box parents and leaves content-box unchanged', () => {
+    frame.style.border = '0';
+    container.style.boxSizing = 'border-box';
+    container.style.border = '1px solid #ccc';
+    container.style.padding = '4px 6px';
+
+    sizing.requestSize(400, 320);
+    jasmine.clock().tick(100);
+    expect(frame.style.width).toBe('400px');
+    expect(frame.style.height).toBe('320px');
+    expect(container.style.width).toBe('414px');
+    expect(container.style.height).toBe('330px');
+
+    container.style.boxSizing = 'content-box';
+    sizing.requestSize(410, 330);
+    jasmine.clock().tick(100);
+    expect(frame.style.width).toBe('410px');
+    expect(frame.style.height).toBe('330px');
+    expect(container.style.width).toBe('410px');
+    expect(container.style.height).toBe('330px');
+  });
+
+  it('adds border and padding thickness for a border-box frame and composes with a border-box parent', () => {
+    frame.style.boxSizing = 'border-box';
+    frame.style.border = '2px solid #ccc';
+    frame.style.padding = '3px 1px';
+    container.style.boxSizing = 'border-box';
+    container.style.border = '1px solid #ccc';
+
+    sizing.requestSize(400, 320);
+    jasmine.clock().tick(100);
+    expect(frame.style.width).toBe('406px');
+    expect(frame.style.height).toBe('330px');
+    expect(container.style.width).toBe('408px');
+    expect(container.style.height).toBe('332px');
+
+    // Threshold comparisons stay based on the requested content size, not the border-box outer size.
+    sizing.requestSize(400.5, 320.5);
+    jasmine.clock().tick(100);
+    expect(frame.style.width).toBe('406px');
+    expect(frame.style.height).toBe('330px');
+    expect(container.style.width).toBe('408px');
+    expect(container.style.height).toBe('332px');
+  });
 });
 
 describe('host context', () => {
