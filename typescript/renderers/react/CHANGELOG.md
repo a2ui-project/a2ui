@@ -1,6 +1,7 @@
 ## Unreleased
 
 - Import Web Component host and Markdown registration helpers from `@a2ui/web_core/universal/host` so importing `@a2ui/react` or `@a2ui/react/v0_9` no longer loads Lit when the Basic Catalog is not imported ([#4488](https://github.com/a2ui-project/a2ui/issues/4488), [#4502](https://github.com/a2ui-project/a2ui/pull/4502)).
+- The `UNRESOLVED_CHILD_REFERENCE` report sets `componentId` to the referenced id, and `componentType` when a component with that id exists. The `message` text is unchanged ([#4018](https://github.com/a2ui-project/a2ui/issues/4018), [#4019](https://github.com/a2ui-project/a2ui/pull/4019)).
 
 ## 0.17.0
 
