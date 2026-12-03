@@ -205,6 +205,7 @@ export function validateLength(val: unknown, min?: number, max?: number): Valida
  */
 export function parseNumericValue(val: unknown): number {
   if (typeof val === 'number') return val;
+  if (typeof val === 'boolean') return val ? 1 : 0;
   if (typeof val === 'string') {
     const trimmed = val.trim();
     return trimmed === '' ? Number.NaN : Number(trimmed);

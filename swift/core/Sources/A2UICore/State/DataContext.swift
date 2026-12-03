@@ -539,6 +539,14 @@ public final class DataContext {
     return .object(members)
   }
 
+  private struct RelaxedSchemaKey: Hashable {
+    let schemaJSON: JSONValue
+    let allowStringValue: Bool
+    let allowNull: Bool
+  }
+
+  private static var relaxedSchemaCache: [RelaxedSchemaKey: Schema] = [:]
+
   /// Checks whether `arguments` match `schema`, leaving `null` argument values (such as a data
   /// binding whose path has no value yet) for the function to handle. When `acceptsStringValue`
   /// is `true`, a resolved string in `arguments["value"]` is also allowed against a numeric
@@ -553,6 +561,14 @@ public final class DataContext {
     let needsStringValue = acceptsStringValue && arguments["value"]?.stringValue != nil
     guard hasNull || needsStringValue else {
       return schema.validate(argumentObject).isValid
+    }
+    let cacheKey = RelaxedSchemaKey(
+      schemaJSON: schema.jsonValue,
+      allowStringValue: needsStringValue,
+      allowNull: hasNull
+    )
+    if let cached = relaxedSchemaCache[cacheKey] {
+      return cached.validate(argumentObject).isValid
     }
     var relaxedJSON = schema.jsonValue
     if needsStringValue {
@@ -569,6 +585,7 @@ public final class DataContext {
     else {
       return schema.validate(argumentObject).isValid
     }
+    relaxedSchemaCache[cacheKey] = relaxedSchema
     return relaxedSchema.validate(argumentObject).isValid
   }
 
