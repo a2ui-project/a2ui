@@ -313,7 +313,7 @@ A `Text` component renders Markdown links as their text and images as their alt 
 
 ```ts
 import {createMarkdownRenderer} from '@a2ui/markdown-it';
-import {setMarkdownRenderer} from '@a2ui/web_core';
+import {setMarkdownRenderer} from '@a2ui/web_core/universal';
 
 setMarkdownRenderer(createMarkdownRenderer({allowLinks: true, allowImages: true}));
 ```
