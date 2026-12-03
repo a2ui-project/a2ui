@@ -1,5 +1,17 @@
 ## Unreleased
 
+- **BREAKING CHANGE**: `MacroExpander` now defaults `on_error` to `"raise"`
+  (raising `A2uiValidationError` on runtime macro expansion failures) instead of
+  `"passthrough"`, rejects duplicate macro names in `__init__`, and rejects bare
+  `ComponentRef` macro root returns. `Enum` and `Literal[EnumMember, ...]`
+  macro parameters now arrive as `Enum` members (previously raw wire values),
+  and values outside the declared members raise. Model-facing union parameter
+  schemas are emitted as `anyOf` instead of `oneOf`. Recommended migration: pass
+  `on_error="passthrough"` explicitly if legacy fallback behavior is needed,
+  compare enum parameters against members (or use `.value` / `StrEnum`), give
+  every macro a unique name, and wrap `ComponentRef` returns in a concrete
+  component
+  ([#2748](https://github.com/a2ui-project/a2ui/issues/2748)).
 - **BREAKING CHANGE**: Generated v1.0 catalog builders (`a2ui.builder.v1_0`)
   now self-stamp their catalog URI by default (`@catalogId` on components and
   `catalogId` on non-system function calls via `catalog_id=CATALOG_ID`; pass
@@ -49,6 +61,15 @@
   `{componentId, path}` list template
   ([#4357](https://github.com/a2ui-project/a2ui/issues/4357),
   [#4358](https://github.com/a2ui-project/a2ui/pull/4358)).
+- Fix `MacroExpander` v1.0 runtime bugs: preserve explicitly set `None`
+  envelope fields (e.g. `CreateSurface(..., catalogId=None)` and `None`
+  sentinel fields) during message lowering via `to_message_dicts`, fix
+  `Literal[bool]` and `Enum`/`IntEnum` schema synthesis and runtime coercion,
+  give `Annotated` descriptions precedence over docstrings, deduplicate
+  non-`Dynamic*` union schemas (emitted as `anyOf`, so overlapping unions such
+  as `Tone | str` validate), coerce `Child | DataBinding` string IDs, and expose
+  public `macro_names`, `has_macro`, and `expand_macro` helpers on
+  `MacroExpander` ([#2748](https://github.com/a2ui-project/a2ui/issues/2748)).
 - Add return-typed `FunctionCall` subclasses (`StringFunctionCall`,
   `NumberFunctionCall`, `BooleanFunctionCall`, `ArrayFunctionCall`,
   `ObjectFunctionCall`, `VoidFunctionCall`, `AnyFunctionCall`, plus

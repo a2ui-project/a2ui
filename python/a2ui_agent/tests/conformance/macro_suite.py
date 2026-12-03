@@ -131,7 +131,7 @@ class Case:
     catalogs: Optional[list[str]] = None
     validation_catalogs: Optional[list[str]] = None
     messages: Optional[list[dict[str, Any]]] = None
-    on_error: Literal["passthrough", "raise"] = "passthrough"
+    on_error: Literal["passthrough", "raise"] = "raise"
 
     @property
     def golden_path(self) -> str:
@@ -183,7 +183,7 @@ def load_cases() -> list[Case]:
             catalogs=raw.get("catalogs"),
             validation_catalogs=raw.get("validation_catalogs"),
             messages=raw.get("messages"),
-            on_error=raw.get("on_error", "passthrough"),
+            on_error=raw.get("on_error", "raise"),
         )
         for raw in _RAW_SUITE["tests"]
     ]
