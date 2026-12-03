@@ -1381,3 +1381,71 @@ def test_data_update_rechecks_follow_the_order_components_arrived() -> None:
     ]
     result = check_payload_urls([_SLIDES], payload, policy=_CDN_ONLY)
     assert [b.component_id for b in result.blocked] == ["first", "second"]
+
+
+def test_data_sent_before_create_surface_is_kept() -> None:
+    # If an earlier payload created the surface, the renderer rejects the
+    # `createSurface` and keeps /u.
+    payload = [
+        _data("/u", "https://evil.example/a.png"),
+        _create(_V10_BASIC_ID),
+        _update({"id": "root", "component": "Image", "url": {"@path": "/u"}}),
+    ]
+    result = check_payload_urls([_BASIC_V10], payload, policy=_CDN_ONLY)
+    assert [(b.message_index, b.component_id, b.data_path) for b in result.blocked] == [
+        (0, "root", "/u")
+    ]
+
+
+def test_a_binding_to_the_root_is_rechecked_on_root_and_item_writes() -> None:
+    payload = [
+        _create(_SLIDES.catalog_id),
+        _update({"id": "root", "component": "Slides", "srcs": {"@path": "/"}}),
+        _data("/", ["https://evil.example/a"]),
+        _data("/0", "https://evil.example/b"),
+    ]
+    result = check_payload_urls([_SLIDES], payload, policy=_CDN_ONLY)
+    assert [(b.message_index, b.property_name) for b in result.blocked] == [
+        (2, "srcs[]"),
+        (3, "srcs[]"),
+    ]
+
+
+def test_a_create_surface_after_updates_starts_a_new_template_lifetime() -> None:
+    payload = [
+        _update({
+            "id": "list",
+            "component": "List",
+            "children": {"componentId": "card", "path": "/items"},
+        }),
+        _create(_V10_BASIC_ID, dataModel={"u": "https://evil.example/a.png"}),
+        _update({"id": "card", "component": "Image", "url": {"@path": "u"}}),
+    ]
+    result = check_payload_urls([_BASIC_V10], payload, policy=_CDN_ONLY)
+    assert [(b.message_index, b.component_id) for b in result.blocked] == [(1, "card")]
+
+
+def test_item_writes_under_a_bound_list_check_only_the_written_item() -> None:
+    count = 300
+    payload = [
+        _create(
+            _SLIDES.catalog_id,
+            dataModel={"srcs": ["https://cdn.example.com/a"] * count},
+        ),
+        _update({"id": "root", "component": "Slides", "srcs": {"@path": "/srcs"}}),
+        *(_data(f"/srcs/{i}", f"https://evil.example/{i}") for i in range(count)),
+    ]
+    seen: list[str] = []
+
+    class Counting:
+
+        def sanitize_url(
+            self, url: str, context: UrlContext, info: UrlCheckInfo | None = None
+        ) -> str | None:
+            seen.append(url)
+            return _CDN_ONLY.sanitize_url(url, context, info)
+
+    result = check_payload_urls([_SLIDES], payload, policy=Counting())
+    assert len(result.blocked) == count
+    # The initial check plus one per written item, not the whole list each time.
+    assert len(seen) == 2 * count
