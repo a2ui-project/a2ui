@@ -59,10 +59,17 @@ public protocol FunctionHandler: AnyObject, Sendable {
   ///   function call that takes the value as an argument then doesn't run.
   func agentFunctionValue(for call: AgentFunctionCall) -> JSONValue?
 
+  /// The URL security policy of the surface this handler belongs to.
+  ///
+  /// A ``DataContext`` keeps it when it is created, so the policy still applies after the handler,
+  /// which the context holds weakly, is gone. The default is ``PermissiveURLSecurityPolicy``,
+  /// which runs the built-in ``URLBaseline`` checks only.
+  var urlSecurityPolicy: any URLSecurityPolicy { get }
+
   /// Checks a URL against the URL security policy of the surface this handler belongs to.
   ///
   /// ``DataContext/sanitizeURL(_:context:info:)`` calls this. The default implementation applies
-  /// ``PermissiveURLSecurityPolicy``, which runs the built-in ``URLBaseline`` checks only.
+  /// ``urlSecurityPolicy`` without reporting blocked URLs.
   ///
   /// - Parameters:
   ///   - url: The URL to check.
@@ -89,7 +96,11 @@ extension FunctionHandler {
     nil
   }
 
+  public var urlSecurityPolicy: any URLSecurityPolicy {
+    PermissiveURLSecurityPolicy()
+  }
+
   public func sanitizeURL(_ url: String, context: URLContext, info: URLCheckInfo?) -> String? {
-    URLPolicyEvaluator.apply(PermissiveURLSecurityPolicy(), to: url, context: context, info: info)
+    URLPolicyEvaluator.apply(urlSecurityPolicy, to: url, context: context, info: info)
   }
 }

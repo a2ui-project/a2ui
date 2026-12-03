@@ -1079,8 +1079,9 @@ public final class MessageProcessor: ObservableObject {
       }
     surfaceGroupModel.addSurface(vm)
     if let blockedIconURL {
-      // Reports the blocked URL on the new surface's warning stream.
-      _ = vm.sanitizeURL(
+      // Reports the blocked URL on the new surface's warning stream without running the
+      // policy (and a rewrite hook) a second time.
+      vm.reportBlockedURL(
         blockedIconURL,
         context: .media,
         info: URLCheckInfo(catalogID: targetCatalog?.id, propertyName: "theme.iconUrl")
