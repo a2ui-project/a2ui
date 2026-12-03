@@ -77,7 +77,6 @@ from a2ui.core import A2uiParseError, A2uiValidationError
 from a2ui.inference_formats import to_message_dicts
 from a2ui.parser import A2uiPart, RawA2uiPart, RawResponsePart
 from a2ui.processor import A2uiRequestProcessor
-from a2ui.utils import validate_payload
 
 if TYPE_CHECKING:
     from a2ui.adk.a2a import A2uiPartConverter
@@ -384,24 +383,26 @@ class SendA2uiToClientToolset(base_toolset.BaseToolset):
                     len(to_append),
                 )
 
-        def _parse_payload(
+        async def _process_payload(
             self, processor: A2uiRequestProcessor, payload: str
         ) -> list[dict[str, Any]]:
-            """Compiles and validates the tool's argument into A2UI JSON messages.
+            """Compiles, lowers, and validates the tool's argument into A2UI JSON messages.
 
             The argument is one block in the processor's inference format. It
             may still be in the format's tags, which are then removed, even if
             the closing tag is missing: the argument is complete either way.
 
-            With a renderer state bound to the processor, the messages are
-            checked against it and applied to it, all or nothing. Without one,
-            the payload is checked on its own, as `validate_payload` does: a
-            surface that the payload only updates may have been created by an
-            earlier call.
+            Runs through ``processor.process_response`` so both synchronous and
+            ``async def`` message transformers / macros execute before
+            transport validation. With a renderer state bound to the processor,
+            the messages are checked against it and applied to it, all or
+            nothing. Without one, ``assume_unknown_surfaces=True`` checks the
+            payload statelessly so a surface that the payload only updates may
+            have been created by an earlier call.
 
             Raises:
-                A2uiError: If the block cannot be read or the messages are
-                  invalid.
+                A2uiError: If the block cannot be read, a macro fails under
+                  ``on_error="raise"``, or the lowered messages are invalid.
             """
             parser = processor.parser
             blocks = (
@@ -413,32 +414,52 @@ class SendA2uiToClientToolset(base_toolset.BaseToolset):
                 if parser.has_format_content(payload)
                 else [payload]
             )
-            if processor.state is not None:
-                # Rewrap the blocks with closing tags, so each one is read as
-                # complete and the surfaces they touch are checked.
+            if not blocks:
+                raise A2uiParseError("The payload holds no A2UI messages.")
+
+            assume_unknown = processor.state is None
+            if len(blocks) == 1:
+                parts = await processor.process_response(
+                    blocks[0],
+                    wrapped=False,
+                    assume_unknown_surfaces=assume_unknown,
+                )
+            else:
+                # Validate each block as a complete standalone unit before
+                # rewrapping so unterminated strings or block comments cannot
+                # swallow synthetic closing tags and bypass syntax/topology
+                # checks.
+                for block in blocks:
+                    parser.compile(block)
                 closed = parser.wrap([
                     RawResponsePart(part=RawA2uiPart(a2ui_raw=block), is_final=True)
                     for block in blocks
                 ])
-                parts = processor.parse_response(closed)
-                messages = [
-                    message
-                    for part in parts
-                    if isinstance(part, A2uiPart)
-                    for message in part.a2ui
+                rewrapped_blocks = [
+                    raw
+                    for raw in parser.unwrap(closed)
+                    if isinstance(raw.part, RawA2uiPart)
                 ]
-                if not messages:
-                    raise A2uiParseError("The payload holds no A2UI messages.")
-                return to_message_dicts(messages)
-
-            compiled: list[Any] = []
-            for block in blocks:
-                compiled.extend(parser.compile(block))
-            message_dicts = to_message_dicts(compiled)
-            if not message_dicts:
+                if len(rewrapped_blocks) != len(blocks) or not all(
+                    raw.is_final for raw in rewrapped_blocks
+                ):
+                    raise A2uiParseError(
+                        "One or more A2UI blocks in the tool payload are"
+                        " unterminated or malformed."
+                    )
+                parts = await processor.process_response(
+                    closed,
+                    assume_unknown_surfaces=assume_unknown,
+                )
+            messages = [
+                message
+                for part in parts
+                if isinstance(part, A2uiPart)
+                for message in part.a2ui
+            ]
+            if not messages:
                 raise A2uiParseError("The payload holds no A2UI messages.")
-            validate_payload(processor.active_catalogs, message_dicts)
-            return message_dicts
+            return to_message_dicts(messages)
 
         async def run_async(
             self, *, args: dict[str, Any], tool_context: tool_context.ToolContext
@@ -452,7 +473,7 @@ class SendA2uiToClientToolset(base_toolset.BaseToolset):
                     )
 
                 processor = await self._resolve_processor(tool_context)
-                messages = self._parse_payload(processor, payload)
+                messages = await self._process_payload(processor, payload)
 
                 logger.info(
                     f"Validated call to tool {self.TOOL_NAME} with"
