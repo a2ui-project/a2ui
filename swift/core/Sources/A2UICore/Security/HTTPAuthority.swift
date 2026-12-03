@@ -37,6 +37,11 @@ struct HTTPAuthority: Equatable, Sendable {
     host.utf8.allSatisfy { $0 < 0x80 }
   }
 
+  /// Whether the host is an IP address: a bracketed IPv6 address or a dotted-decimal IPv4 one.
+  var isIPAddress: Bool {
+    host.hasPrefix("[") || IPAddressHost.isDottedDecimalIPv4(Array(host.utf8)[...])
+  }
+
   /// The port the URL connects to.
   var effectivePort: Int {
     port ?? (scheme == "http" ? 80 : 443)
@@ -164,6 +169,16 @@ struct HTTPAuthority: Equatable, Sendable {
       }
       decoded.append(high << 4 | low)
       index += 3
+    }
+    // Browsers read a decoded host as UTF-8 and reject it when it isn't valid UTF-8.
+    var iterator = decoded.makeIterator()
+    var utf8 = Unicode.UTF8()
+    decoding: while true {
+      switch utf8.decode(&iterator) {
+      case .scalarValue: continue
+      case .emptyInput: break decoding
+      case .error: return nil
+      }
     }
     return decoded[...]
   }

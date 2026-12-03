@@ -80,11 +80,23 @@ struct URLSecurityPolicyTests {
     arguments: [
       "", "https://cdn.example.com", "cdn.example.com/a", "*.*.example.com",
       "user@cdn.example.com", "exa mple.com", "m\u{FC}nchen.example", "*.", "cdn.example.com:x",
+      ".example.com", "%2a.example.com", "*.[::1]", "*.10.0.0.1", "127.1", "0x7f.0.0.1",
     ])
   func allowlistRejectsInvalidHostEntries(entry: String) {
     #expect(throws: A2UIValidationError.self) {
       try AllowlistURLSecurityPolicy(media: [entry])
     }
+  }
+
+  @Test func allowlistChecksRewrittenURLsWhenCalledDirectly() throws {
+    let policy = try AllowlistURLSecurityPolicy(
+      media: ["cdn.example.com"],
+      rewrite: [.media: { url, _, _ in url.hasSuffix(".svg") ? "javascript:alert(1)" : url }]
+    )
+    let allowed = "https://cdn.example.com/a.png"
+    #expect(policy.sanitizeURL(allowed, context: .media, info: nil) == allowed)
+    #expect(
+      policy.sanitizeURL("https://cdn.example.com/a.svg", context: .media, info: nil) == nil)
   }
 
   @Test func allowlistPortIgnoresLeadingZeros() throws {
