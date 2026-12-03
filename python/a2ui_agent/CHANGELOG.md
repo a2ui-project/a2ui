@@ -23,6 +23,16 @@
   `{componentId, path}` list template
   ([#4357](https://github.com/a2ui-project/a2ui/issues/4357),
   [#4358](https://github.com/a2ui-project/a2ui/pull/4358)).
+- Add return-typed `FunctionCall` subclasses (`StringFunctionCall`,
+  `NumberFunctionCall`, `BooleanFunctionCall`, `ArrayFunctionCall`,
+  `ObjectFunctionCall`, `VoidFunctionCall`, `AnyFunctionCall`, plus
+  `ValidationResultFunctionCall` in v1.0) to `a2ui.builder.v0_9` and
+  `a2ui.builder.v1_0` and update generated catalog function classes,
+  `CheckRule`, `AccessibilityAttributes`, and `ActionEvent` so static type
+  checkers and Pydantic runtime validation reject incompatible return types
+  (including nested function arguments) while keeping untyped
+  `FunctionCall(...)` and `AnyFunctionCall` universally assignable
+  ([#3607](https://github.com/a2ui-project/a2ui/issues/3607)).
 - Fix builder ID collisions and CLI schema parity: scope multi-root sequences
   with `root_id=None` inside a shared flattening context avoiding reserved and
   referenced IDs (including `ComponentRef` IDs nested anywhere in the tree),

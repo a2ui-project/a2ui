@@ -1,0 +1,214 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Return-type sentinels and runtime validators for typed FunctionCall subclasses."""
+
+from __future__ import annotations
+
+import inspect
+import re
+from typing import Any, get_type_hints
+import weakref
+
+from pydantic import AfterValidator, BaseModel, TypeAdapter, ValidationError
+
+# Mirrors `toSnakeCase` in dart/a2ui_cli, which names the generated parameters.
+_CAMEL_BOUNDARY_RE = re.compile(r"([a-z0-9])([A-Z])")
+_ARG_ADAPTERS_CACHE: weakref.WeakKeyDictionary[
+    type[Any], dict[str, TypeAdapter[Any]]
+] = weakref.WeakKeyDictionary()
+
+
+class ValueReturn:
+    """Base sentinel for value-producing function return types."""
+
+
+class StringReturn(ValueReturn):
+    """Sentinel for functions returning a string."""
+
+
+class NumberReturn(ValueReturn):
+    """Sentinel for functions returning a number."""
+
+
+class BooleanReturn(ValueReturn):
+    """Sentinel for functions returning a boolean."""
+
+
+class ArrayReturn(ValueReturn):
+    """Sentinel for functions returning an array."""
+
+
+class ObjectReturn(ValueReturn):
+    """Sentinel for functions returning an object."""
+
+
+class VoidReturn:
+    """Sentinel for side-effect-only functions returning no value."""
+
+
+def validate_function_return_type(
+    allowed: frozenset[str],
+    *,
+    infer_return_type: str | None = None,
+) -> AfterValidator:
+    """Returns a Pydantic validator rejecting FunctionCall instances with incompatible return types.
+
+    Class-level ``_declared_return_type == "any"`` (e.g. ``AnyFunctionCall``)
+    is universally assignable because it omits ``returnType`` on the wire.
+    Explicit ``returnType`` fields must strictly match ``allowed`` so invalid
+    v0.9 wire payloads like ``{"call": "x", "returnType": "any"}`` are rejected
+    on typed ``DynamicString`` / ``DynamicNumber`` / ``DynamicBoolean`` slots.
+    When ``infer_return_type`` is given and an untyped v0.9 ``FunctionCall``
+    has no declared or explicit return type, sets ``return_type`` on a copy
+    without marking the field set (matching ``a2ui.core``'s ``ReturnType``
+    inference so it stays off the wire).
+    """
+    expected_desc = ", ".join(sorted(allowed))
+
+    def _validate(value: Any) -> Any:
+        declared = getattr(type(value), "_declared_return_type", None)
+        if declared is not None and declared != "any" and declared not in allowed:
+            call_name = getattr(value, "call", type(value).__name__)
+            raise ValueError(
+                f"FunctionCall {call_name!r} has return type {declared!r},"
+                f" expected one of: {expected_desc}."
+            )
+        model_fields_set = getattr(value, "model_fields_set", ())
+        if "return_type" in model_fields_set:
+            explicit = getattr(value, "return_type", None)
+            if explicit is not None and explicit not in allowed:
+                call_name = getattr(value, "call", type(value).__name__)
+                raise ValueError(
+                    f"FunctionCall {call_name!r} has returnType {explicit!r},"
+                    f" expected one of: {expected_desc}."
+                )
+        elif (
+            infer_return_type is not None
+            and declared is None
+            and hasattr(value, "return_type")
+            and getattr(value, "return_type", None) != infer_return_type
+        ):
+            value = value.model_copy()
+            object.__setattr__(value, "return_type", infer_return_type)
+        return value
+
+    return AfterValidator(_validate)
+
+
+def coerce_core_model(
+    cls: type[BaseModel], core_cls: type[BaseModel], data: Any
+) -> Any:
+    """Coerces a core schema model instance into a dict preserving typed field values."""
+    if isinstance(data, core_cls) and not isinstance(data, cls):
+        out: dict[str, Any] = {k: getattr(data, k) for k in data.model_fields_set}
+        if data.model_extra:
+            out.update(data.model_extra)
+        return out
+    return data
+
+
+def _compiled_arg_adapters(cls: type[Any]) -> dict[str, TypeAdapter[Any]]:
+    """Builds cached Pydantic ``TypeAdapter``s from a typed ``FunctionCall`` subclass's ``__init__``."""
+    cached = _ARG_ADAPTERS_CACHE.get(cls)
+    if cached is not None:
+        return cached
+    # A thin subclass of a generated function class inherits its ``__init__``.
+    init = next(
+        (
+            klass.__dict__["__init__"]
+            for klass in cls.__mro__
+            if "__init__" in klass.__dict__
+        ),
+        None,
+    )
+    if init is None or init is BaseModel.__init__:
+        _ARG_ADAPTERS_CACHE[cls] = {}
+        return {}
+    try:
+        hints = get_type_hints(init, include_extras=True)
+    except Exception:
+        _ARG_ADAPTERS_CACHE[cls] = {}
+        return {}
+    adapters: dict[str, TypeAdapter[Any]] = {}
+    sig = inspect.signature(init)
+    for param_name, param in sig.parameters.items():
+        if param_name == "self" or param.kind in (
+            inspect.Parameter.VAR_POSITIONAL,
+            inspect.Parameter.VAR_KEYWORD,
+        ):
+            continue
+        hint = hints.get(param_name)
+        if hint is None or hint is Any:
+            continue
+        try:
+            adapter: TypeAdapter[Any] = TypeAdapter(hint)
+        except Exception:
+            continue
+        adapters[param_name] = adapter
+        stripped = param_name.rstrip("_")
+        if stripped and stripped not in adapters:
+            adapters[stripped] = adapter
+    _ARG_ADAPTERS_CACHE[cls] = adapters
+    return adapters
+
+
+def _to_snake_case(name: str) -> str:
+    return _CAMEL_BOUNDARY_RE.sub(r"\1_\2", name.replace("-", "_")).lower()
+
+
+def validate_typed_function_args(
+    instance: Any, context: dict[str, Any] | None = None
+) -> Any:
+    """Validates ``instance.args`` against the ``__init__`` annotations of ``type(instance)``.
+
+    Also rejects an explicit ``returnType`` that contradicts the class's declared
+    return type, and stores coerced argument values back into ``args``.
+
+    Raises:
+        ValueError: If an argument or the explicit ``returnType`` is invalid.
+    """
+    declared = getattr(type(instance), "_declared_return_type", None)
+    if (
+        declared not in (None, "any")
+        and "return_type" in getattr(instance, "model_fields_set", ())
+        and getattr(instance, "return_type", None) not in (None, declared)
+    ):
+        raise ValueError(
+            f"{type(instance).__name__} returns {declared!r}, but returnType is"
+            f" {instance.return_type!r}."
+        )
+    args = getattr(instance, "args", None)
+    if not isinstance(args, dict) or not args:
+        return instance
+    adapters = _compiled_arg_adapters(type(instance))
+    if not adapters:
+        return instance
+    for key, val in list(args.items()):
+        adapter = adapters.get(key)
+        if adapter is None:
+            snake = _to_snake_case(key)
+            adapter = adapters.get(snake) or adapters.get(f"{snake}_")
+        if adapter is not None:
+            try:
+                validated = adapter.validate_python(val, context=context)
+            except ValidationError as exc:
+                raise ValueError(
+                    f"Invalid argument {key!r} for {type(instance).__name__}: {exc}"
+                ) from exc
+            # Keep the validated form (coerced primitives, models for nested
+            # dicts, inferred v0.9 return types) so the wire matches the check.
+            if validated is not val:
+                args[key] = validated
+    return instance
