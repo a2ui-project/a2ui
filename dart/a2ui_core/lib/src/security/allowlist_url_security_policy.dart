@@ -167,7 +167,7 @@ class _HostMatcher {
   }
 
   /// Throws [ArgumentError] for an entry that is a host but could never
-  /// match one: one with an empty label, a port above 65535, an address in
+  /// match one: one with a percent escape, a port above 65535, an address in
   /// brackets that isn't IPv6, a numeric host the baseline blocks, or a
   /// wildcard over an IP address.
   static void _rejectUnmatchable(
@@ -182,11 +182,10 @@ class _HostMatcher {
     final String? port = _explicitPort.firstMatch(bare)?.group(1);
     if (bareHost == null ||
         bareHost.contains('%') ||
-        bareHost.startsWith('[') ||
-        (!bareHost.contains(':') && _hasEmptyLabel(bareHost))) {
+        bareHost.startsWith('[')) {
       problem =
-          'The entry is not a host a URL can have: it has a percent escape, '
-          'an empty label, or an address in brackets that is not IPv6.';
+          'The entry is not a host a URL can have: it has a percent escape '
+          'or an address in brackets that is not IPv6.';
     } else if (port != null && (int.tryParse(port) ?? 65536) > 65535) {
       problem = 'A port must be at most 65535.';
     } else if (isAmbiguousNumericHost(bareHost)) {
@@ -208,14 +207,6 @@ class _HostMatcher {
     caseSensitive: false,
   );
 
-  /// Whether [host] has an empty label other than after one trailing dot.
-  static bool _hasEmptyLabel(String host) {
-    final String name = host.endsWith('.')
-        ? host.substring(0, host.length - 1)
-        : host;
-    return name.split('.').contains('');
-  }
-
   /// Exact hosts.
   final Set<String> _exact;
 
@@ -227,6 +218,7 @@ class _HostMatcher {
 
   static final RegExp _invalidEntryCharacters = RegExp(r'[/?#@*%\s\\]');
   static final RegExp _explicitPort = RegExp(r':(\d+)$');
+  static final RegExp _portDigits = RegExp(r'^[0-9]*$');
 
   /// Normalizes a host entry the way the URL parser normalizes hosts (lower
   /// case, no trailing dot), keeping a port written out even when it is the
@@ -236,6 +228,13 @@ class _HostMatcher {
     if (entry.isEmpty ||
         entry.startsWith('.') ||
         _invalidEntryCharacters.hasMatch(entry)) {
+      return null;
+    }
+    // `Uri` reads a port such as `+80` or `-1` as no port at all, which
+    // would let the entry match every port.
+    final int portStart = entry.lastIndexOf(':');
+    if (portStart > entry.lastIndexOf(']') &&
+        !_portDigits.hasMatch(entry.substring(portStart + 1))) {
       return null;
     }
     final Uri? parsed = Uri.tryParse('https://$entry');

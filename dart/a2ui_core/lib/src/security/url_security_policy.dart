@@ -232,6 +232,9 @@ final RegExp _httpWithAuthority = RegExp(
   r'^https?://[^/?#]',
   caseSensitive: false,
 );
+// The authority of a URL written with `//`, as written.
+final RegExp _rawAuthority = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*://([^/?#]*)');
+final RegExp _asciiDigits = RegExp(r'^[0-9]*$');
 final RegExp _mediaDataUrl = RegExp(
   r'^data:(?:image|audio|video)/[a-z0-9!#$&^_.+-]+[;,]',
   caseSensitive: false,
@@ -362,11 +365,19 @@ String? checkUrlBaseline(
     : url! as String;
 
 /// The parsed URL of an absolute `http(s)` [url] with a non-empty host, or
-/// null when it can't be parsed, has no host, or has a port above 65535
-/// (which `Uri` accepts but the other SDKs' URL parsers reject).
+/// null when it can't be parsed, has no host, or has a port above 65535 or
+/// with characters other than ASCII digits (both of which `Uri` accepts, as
+/// `:8080\u00a0`, but the other SDKs' URL parsers reject).
 ///
 /// Package-internal.
 Uri? parseUrlHost(String url) {
+  final String authority = _rawAuthority.firstMatch(url)?.group(1) ?? '';
+  final int portStart = authority.lastIndexOf(':');
+  if (portStart > authority.lastIndexOf(']') &&
+      portStart > authority.lastIndexOf('@') &&
+      !_asciiDigits.hasMatch(authority.substring(portStart + 1))) {
+    return null;
+  }
   final Uri? parsed = Uri.tryParse(url);
   if (parsed == null || parsed.host.isEmpty) return null;
   if (parsed.hasPort) {
@@ -431,10 +442,50 @@ String redactUrl(String url) {
       !_hasUnsafeCharacter(url)) {
     final Uri? parsed = parseUrlHost(url);
     if (parsed != null) {
+      final String host = parsed.host.contains(':')
+          ? '[${_compressIPv6(parsed.host)}]'
+          : parsed.host;
       return parsed.hasPort
-          ? '$scheme://${parsed.host}:${parsed.port}'
-          : '$scheme://${parsed.host}';
+          ? '$scheme://$host:${parsed.port}'
+          : '$scheme://$host';
     }
   }
   return '$scheme:';
+}
+
+/// The IPv6 address [host] (without brackets) in the form browsers write it
+/// (RFC 5952): lower-case hex groups without leading zeros, and the longest
+/// run of two or more zero groups written `::`.
+String _compressIPv6(String host) {
+  final List<int> bytes;
+  try {
+    bytes = Uri.parseIPv6Address(host);
+  } on FormatException {
+    return host.toLowerCase();
+  }
+  final List<int> groups = [
+    for (var i = 0; i < bytes.length; i += 2) (bytes[i] << 8) | bytes[i + 1],
+  ];
+  var bestStart = -1;
+  var bestLength = 1;
+  for (var i = 0; i < groups.length;) {
+    if (groups[i] != 0) {
+      i++;
+      continue;
+    }
+    var end = i;
+    while (end < groups.length && groups[end] == 0) {
+      end++;
+    }
+    if (end - i > bestLength) {
+      bestStart = i;
+      bestLength = end - i;
+    }
+    i = end;
+  }
+  String hex(Iterable<int> part) =>
+      part.map((group) => group.toRadixString(16)).join(':');
+  if (bestStart < 0) return hex(groups);
+  return '${hex(groups.take(bestStart))}::'
+      '${hex(groups.skip(bestStart + bestLength))}';
 }
