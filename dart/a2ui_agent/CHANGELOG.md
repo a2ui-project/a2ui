@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- **Breaking:** (v1_0) `RendererState.checkTopology` and `validatePayload` on
+  created surfaces (and therefore `Parser.parseResponse` and `ResponseStream`)
+  reject v1.0 `{"@call": "@index"}` function calls on components reachable from
+  the surface root without crossing a list template, throwing
+  `A2uiValidationError`; string arguments evaluated at render time by catalog
+  functions such as `formatString` are not parsed. Recommended migration: call
+  `@index` only on components rendered inside a `{componentId, path}` list
+  template ([#4357](https://github.com/a2ui-project/a2ui/issues/4357),
+  [#4358](https://github.com/a2ui-project/a2ui/pull/4358)).
+- The Express decompiler writes every multi-line string as a raw
+  triple-quoted string (`r"""..."""`), falling back to an escaped triple-quoted
+  string when a value contains `"""` or ends in `"`, and the Express prompt
+  tells the model to write code and long multi-line text the same way.
+  `ExpressResponseStream` now keeps the `r`/`R` raw prefix on unclosed raw
+  strings across chunk boundaries so a trailing `\` does not swallow the
+  closing `</a2ui>` tag ([#4480](https://github.com/a2ui-project/a2ui/pull/4480)).
+
+## 0.6.0
+
+- **Breaking:** Requires `a2ui_core` `^0.10.0`, whose types this library
+  re-exports.
+
 - **Breaking:** (v1_0) With the updated `a2ui_core`, `validatePayload`, `RendererState.apply`, and the inference format parsers check function calls nested in `callRendererFunction.callFunction.args` under the agent's caller boundary instead of the renderer's, rejecting `rendererOnly` functions while accepting `agentOnly` and `rendererOrAgent` functions. Set `allowedCallers` to `rendererOrAgent` or `agentOnly` on functions nested inside `callRendererFunction` arguments ([#3774](https://github.com/a2ui-project/a2ui/issues/3774), [#4336](https://github.com/a2ui-project/a2ui/pull/4336)).
 - **Breaking:** `resolveCatalogs` and `readRendererCapabilities` reject inline catalogs whose local `#...` `$ref` pointers do not resolve against the inline catalog document or the protocol version's `common_types.json`, throwing `A2uiCatalogError` naming the inline `catalogId` and `$ref` even when `acceptsInlineCatalogs` is `false`. `resolveCatalogs` also emits a `dart:developer` warning log when an accepted inline catalog is dropped because its `catalogId` is already active. Recommended migration: point each local `$ref` in an inline catalog to a definition declared in that inline catalog or in the target protocol version's `common_types.json` ([#3165](https://github.com/a2ui-project/a2ui/issues/3165), [#4367](https://github.com/a2ui-project/a2ui/pull/4367)).
 - **Breaking:** `PromptGenerator` declares `catalogs` and renders its snippet
@@ -30,6 +52,10 @@
   core skill with the format's rules, a skill per catalog, or a `SkillSet` of
   all of them that `exportToDirectory` writes to disk
   ([#4217](https://github.com/a2ui-project/a2ui/pull/4217)).
+- Express format rejects binding multiple catalogs targeting a protocol version
+  before v1.0 with an `A2uiCatalogError`, matching the v1.0 multi-catalog
+  specification ([#3341](https://github.com/a2ui-project/a2ui/issues/3341),
+  [#4277](https://github.com/a2ui-project/a2ui/pull/4277)).
 
 ## 0.5.0
 
@@ -37,10 +63,6 @@
   re-exports.
 
 - **Breaking:** Raises the minimum Dart SDK bound from `sdk: ">=3.10.0 <4.0.0"` to `sdk: ">=3.13.0 <4.0.0"`. Upgrade to Dart 3.13.0+ before updating to this release ([#4305](https://github.com/a2ui-project/a2ui/pull/4305)).
-- Express format rejects binding multiple catalogs targeting a protocol version
-  before v1.0 with an `A2uiCatalogError`, matching the v1.0 multi-catalog
-  specification ([#3341](https://github.com/a2ui-project/a2ui/issues/3341),
-  [#4277](https://github.com/a2ui-project/a2ui/pull/4277)).
 
 ## 0.4.0
 

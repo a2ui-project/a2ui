@@ -25,11 +25,29 @@ export const BOUNDARY_RESTRICTED = {
   ],
 };
 
+export const BOUNDARY_FORBIDDEN_PATHS = [
+  {
+    name: '@a2ui/web_core/universal',
+    message:
+      'Import from @a2ui/web_core/universal/host instead of @a2ui/web_core/universal in @a2ui/react runtime code so Lit is not loaded by the React entry points.',
+  },
+];
+
 export const BOUNDARY_FORBIDDEN_PATTERNS = [
   {
     group: ['@a2ui/web_core/v0_9', '@a2ui/web_core/v0_9/*'],
     message:
-      'Import from @a2ui/web_core or @a2ui/web_core/universal instead of @a2ui/web_core/v0_9 in @a2ui/react runtime code.',
+      'Import from @a2ui/web_core or @a2ui/web_core/universal/host instead of @a2ui/web_core/v0_9 in @a2ui/react runtime code.',
+  },
+  {
+    regex: '^(lit|lit-html|lit-element|@lit)(/.*)?$',
+    message:
+      'Do not import Lit in @a2ui/react runtime code; use @a2ui/web_core or @a2ui/web_core/universal/host.',
+  },
+  {
+    group: ['@a2ui/web_core/catalogs/*', '@a2ui/web_core/v1_0', '@a2ui/web_core/v1_0/*'],
+    message:
+      'Do not import Lit-backed @a2ui/web_core entry points in @a2ui/react runtime code; use @a2ui/web_core or @a2ui/web_core/universal/host.',
   },
 ];
 

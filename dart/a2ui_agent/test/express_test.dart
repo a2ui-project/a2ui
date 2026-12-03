@@ -2485,4 +2485,32 @@ surface("s1")
       );
     });
   });
+
+  group('raw string boundary streaming', () {
+    test(
+      'keeps non-BMP identifier ending in R from turning following quote raw '
+      'across chunk boundaries',
+      () {
+        final parser = ExpressParser([v1Basic]);
+
+        for (final chunks in [
+          ['<a2ui>\n\u{1D400}R', '"escaped \\"</a2ui>\\""\n', '</a2ui>\nAfter'],
+          ['<a2ui>\n\u{1D400}', 'R"escaped \\"</a2ui>\\""\n', '</a2ui>\nAfter'],
+        ]) {
+          final ExpressContinuingResponseStream stream = parser
+              .openContinuingStream();
+          expect(stream.feed(chunks[0]), isEmpty);
+          expect(stream.isInBlock, isTrue);
+          expect(stream.feed(chunks[1]), isEmpty);
+          expect(stream.isInBlock, isTrue);
+          final List<StreamPart> endParts = stream.feed(chunks[2]);
+          expect(stream.isInBlock, isFalse);
+          expect(endParts, hasLength(2));
+          expect(endParts[0], isA<ErrorPart>());
+          expect((endParts[1] as TextPart).text, 'After');
+          expect(stream.close(), isEmpty);
+        }
+      },
+    );
+  });
 }
