@@ -437,14 +437,14 @@ If an extension harness does not implement an action or a nested key path, list 
 Inspect these existing implementations for concrete code examples:
 
 1. Core SDK:
-   1. Python: [python/a2ui_core/tests/test_conformance.py](../python/a2ui_core/tests/test_conformance.py), [python/a2ui_core/tests/node_resolution_runner.py](../python/a2ui_core/tests/node_resolution_runner.py), and [python/a2ui_core/tests/timing_harness.py](../python/a2ui_core/tests/timing_harness.py)
+   1. Python: [python/a2ui_core/tests/conformance/suite_registry.py](../python/a2ui_core/tests/conformance/suite_registry.py), [python/a2ui_core/tests/conformance/harness.py](../python/a2ui_core/tests/conformance/harness.py), the per-suite `test_*_conformance.py` files beside them, [python/a2ui_core/tests/conformance/node_resolution_runner.py](../python/a2ui_core/tests/conformance/node_resolution_runner.py), and [python/a2ui_core/tests/timing_harness.py](../python/a2ui_core/tests/timing_harness.py)
    2. TypeScript: [typescript/core/web_core/tests/conformance/conformance_test.mjs](../typescript/core/web_core/tests/conformance/conformance_test.mjs), [typescript/core/web_core/tests/conformance/node-resolution.ts](../typescript/core/web_core/tests/conformance/node-resolution.ts), [typescript/core/web_core/tests/conformance/accessibility_conformance.test.ts](../typescript/core/web_core/tests/conformance/accessibility_conformance.test.ts), and [typescript/core/web_core/tests/timing/timing.mjs](../typescript/core/web_core/tests/timing/timing.mjs)
    3. Dart: [dart/a2ui_core/test/conformance/conformance_harness.dart](../dart/a2ui_core/test/conformance/conformance_harness.dart) and the per-suite `*_conformance_test.dart` files beside it
    4. Swift: [swift/core/Tests/A2UIConformanceTests/ConformanceTestHelper.swift](../swift/core/Tests/A2UIConformanceTests/ConformanceTestHelper.swift) and the per-suite `*ConformanceTests.swift` files beside it
 2. Inference SDK, Python (`pytest` parametrized suites, builder and macro AST interpreters):
    1. [python/a2ui_agent/tests/conformance/conformance_helpers.py](../python/a2ui_agent/tests/conformance/conformance_helpers.py)
-   2. [python/a2ui_agent/tests/conformance/test_conformance.py](../python/a2ui_agent/tests/conformance/test_conformance.py)
-   3. [python/a2ui_agent/tests/conformance/test_catalog_conformance.py](../python/a2ui_agent/tests/conformance/test_catalog_conformance.py)
+   2. [python/a2ui_agent/tests/conformance/format_harness.py](../python/a2ui_agent/tests/conformance/format_harness.py) and the per-suite `test_*_conformance.py` files beside it, such as [test_express_conformance.py](../python/a2ui_agent/tests/conformance/test_express_conformance.py)
+   3. [python/a2ui_agent/tests/conformance/catalog_harness.py](../python/a2ui_agent/tests/conformance/catalog_harness.py)
    4. [python/a2ui_agent/tests/conformance/test_skill_conformance.py](../python/a2ui_agent/tests/conformance/test_skill_conformance.py)
    5. [python/a2ui_agent/tests/conformance/test_scaling_conformance.py](../python/a2ui_agent/tests/conformance/test_scaling_conformance.py)
    6. [python/a2ui_agent/tests/conformance/test_agent_function_conformance.py](../python/a2ui_agent/tests/conformance/test_agent_function_conformance.py)
