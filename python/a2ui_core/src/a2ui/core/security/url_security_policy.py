@@ -210,7 +210,11 @@ def normalize_hostname(hostname: str) -> str | None:
     Returns:
         The normalized hostname, or None if it is not a valid host.
     """
-    host = unquote(hostname)
+    try:
+        # Browsers reject a host whose escapes don't decode as UTF-8.
+        host = unquote(hostname, errors="strict")
+    except UnicodeDecodeError:
+        return None
     if not host or _FORBIDDEN_HOST_CHARACTERS.search(host):
         return None
     if ":" in host:
