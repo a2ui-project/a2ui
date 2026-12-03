@@ -131,6 +131,22 @@ describe('url_policy_dom_css', () => {
     assert.strictEqual(input.getAttribute('type'), null);
   });
 
+  it('strips event handler attributes from form elements', () => {
+    const root = document.createElement('div');
+    const input = document.createElement('input');
+    input.setAttribute('type', 'text');
+    input.setAttribute('onfocus', 'steal()');
+    input.setAttribute('ONINPUT', 'steal()');
+    const select = document.createElement('select');
+    select.setAttribute('onchange', 'steal()');
+    root.append(input, select);
+
+    scrubCssUrls(root);
+
+    assert.deepStrictEqual(input.getAttributeNames(), ['type']);
+    assert.deepStrictEqual(select.getAttributeNames(), []);
+  });
+
   it('scrubs dynamic DOM and style mutations via MutationObserver', async () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
