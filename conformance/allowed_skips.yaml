@@ -180,6 +180,47 @@ ts-agent:
       - agent/legacy/streaming_parser.yaml
     why: The legacy streaming suite is superseded by direct_json/response_streaming.yaml and express/response_streaming.yaml, which the harness runs.
   - suites:
+      - agent/legacy/parser.yaml
+    cases:
+      - test_parse_empty_response
+      - test_parse_response_only_text_no_tags
+      - test_parse_response_empty_tags
+      - test_parse_response_invalid_json
+      - test_fix_payload_trailing_comma_list
+      - test_fix_payload_trailing_comma_object
+      - test_fix_payload_auto_wrap
+      - test_fix_payload_smart_quotes
+      - test_fix_payload_commas_in_strings
+      - test_fix_payload_trailing_comma_nested_object
+      - test_fix_payload_trailing_comma_nested_array
+      - test_fix_payload_unescaped_latex_backslashes_diagnostic_hint
+    why: These legacy parser cases are superseded by direct_json/response_parser.yaml and direct_json/compiler.yaml, which the harness runs; it runs the rest of the legacy parser suite (loader.ts SUPERSEDED).
+  - suites:
+      - agent/legacy/inference_format.yaml
+    cases:
+      - test_select_catalog_default
+      - test_select_catalog_no_match
+      - test_select_catalog_inline
+      - test_select_catalog_inline_not_accepted
+      - test_select_catalog_multiple_inline
+      - test_select_catalog_no_match_with_inline
+      - test_generate_system_prompt_minimal
+      - test_generate_system_prompt_custom_workflow
+      - test_generate_system_prompt_full
+      - test_generate_system_prompt_with_schema
+      - test_generate_system_prompt_with_examples
+      - test_generate_system_prompt_with_inline_catalog
+      - test_generate_system_prompt_v0_9_common_types
+      - test_generate_system_prompt_full_with_caps
+      - test_agent_v1_0_direct_json_envelope_parsing
+    why: These legacy inference-format cases are superseded by catalog_resolution.yaml, direct_json/prompt_generator.yaml and direct_json/response_streaming.yaml, which the harness runs; it runs the rest of the legacy suite (loader.ts SUPERSEDED).
+  - suites:
+      - agent/legacy/inference_format.yaml
+    cases:
+      - test_elemental_compile_html_template_and_actions
+      - test_atom_compile_s_expressions_and_data_model
+    why: Elemental and Atom are experimental Python-only inference formats.
+  - suites:
       - agent/builder/builder.yaml
       - agent/macros/macros.yaml
     why: The fluent builder and macro APIs are Python-only helpers (F-AGT-26 and F-AGT-54 in features.yaml).
