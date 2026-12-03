@@ -44,6 +44,9 @@ private final class URLPolicyOpenedURLRecorder: OpenURLHandler, @unchecked Senda
 struct URLSecurityPolicyConformanceTests {
   private static let checkCaseKeys: Set<String> = ["action", "policy", "steps"]
   private static let checkStepKeys: Set<String> = ["url", "context", "expect"]
+  private static let stepsCaseKeys: Set<String> = ["action", "steps"]
+  private static let entryStepKeys: Set<String> = ["entry", "valid"]
+  private static let redactStepKeys: Set<String> = ["url", "expect"]
   private static let policyKeys: Set<String> = [
     "type", "media", "navigation", "iframe", "allowRelative", "allowSvgDataUrls", "rewrite",
   ]
@@ -73,6 +76,10 @@ struct URLSecurityPolicyConformanceTests {
         try runCheckCase(testCase, name: conformanceCase.name)
       case "url_policy_resolution":
         try runResolutionCase(testCase, name: conformanceCase.name)
+      case "url_policy_entries":
+        try runEntriesCase(testCase, name: conformanceCase.name)
+      case "url_redact":
+        try runRedactCase(testCase, name: conformanceCase.name)
       default:
         throw UnknownConformanceKeyError(
           "[\(conformanceCase.name)] Unknown url_security_policy.yaml action '\(action)'"
@@ -105,6 +112,39 @@ struct URLSecurityPolicyConformanceTests {
         actual == expected,
         "[\(name)] step \(index): \(url.debugDescription) as \(contextName)"
       )
+    }
+  }
+
+  // MARK: - url_policy_entries
+
+  private func runEntriesCase(_ testCase: [String: Any], name: String) throws {
+    try ConformanceTestHelper.assertKnownKeys(testCase, Self.stepsCaseKeys, "case '\(name)'")
+    let steps = testCase["steps"] as? [[String: Any]] ?? []
+    #expect(!steps.isEmpty, "[\(name)] has no steps")
+    for (index, step) in steps.enumerated() {
+      try ConformanceTestHelper.assertKnownKeys(
+        step, Self.entryStepKeys, "step \(index) of '\(name)'", allowMetadata: false)
+      let entry = try #require(step["entry"] as? String, "[\(name)] step \(index) has no entry")
+      let valid = try #require(step["valid"] as? Bool, "[\(name)] step \(index) has no valid")
+      let accepted = (try? AllowlistURLSecurityPolicy(media: [entry])) != nil
+      #expect(accepted == valid, "[\(name)] step \(index): entry \(entry.debugDescription)")
+    }
+  }
+
+  // MARK: - url_redact
+
+  private func runRedactCase(_ testCase: [String: Any], name: String) throws {
+    try ConformanceTestHelper.assertKnownKeys(testCase, Self.stepsCaseKeys, "case '\(name)'")
+    let steps = testCase["steps"] as? [[String: Any]] ?? []
+    #expect(!steps.isEmpty, "[\(name)] has no steps")
+    for (index, step) in steps.enumerated() {
+      try ConformanceTestHelper.assertKnownKeys(
+        step, Self.redactStepKeys, "step \(index) of '\(name)'", allowMetadata: false)
+      let url = try #require(step["url"] as? String, "[\(name)] step \(index) has no url")
+      let expected = try #require(
+        step["expect"] as? String, "[\(name)] step \(index) has no expect")
+      #expect(
+        URLBaseline.redact(url) == expected, "[\(name)] step \(index): \(url.debugDescription)")
     }
   }
 
