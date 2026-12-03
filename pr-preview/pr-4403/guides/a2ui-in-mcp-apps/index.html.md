@@ -28,12 +28,11 @@ The guide below walks through each level in order of complexity, starting with a
 
 ## Level 1: Add interactive UI with no server code
 
-End users can add interactive UI generation to major desktop and IDE MCP Apps hosts without writing code or installing an npm package. Install the **Interactive UI** plugin with one click from your host's extension or plugin store:
+End users can add interactive UI generation to MCP Apps hosts without writing server code or installing an npm package. In v1, **Interactive UI** ships self-contained bundles for two primary targets plus standard stdio configuration for any other MCP Apps host:
 
-- **VS Code, Cursor, and Windsurf**: distributed as a self-contained `.vsix` extension on the VS Code Marketplace and Open VSX that bundles the MCP server and HTML app and registers the server through `mcpServerDefinitionProviders`.
-- **Claude Desktop, Goose, and registry-aware hosts**: distributed as a self-contained `.mcpb` Desktop Extension on GitHub Releases and listed in the Official MCP Registry.
 - **Antigravity**: distributed as a Marketplace plugin bundling the server, HTML app, companion skill, and trigger rule.
-- **OpenAI Codex Desktop**: distributed as an Agent Plugin (`plugin.json`) bundling the same local MCP server and HTML app.
+- **Claude Desktop, Goose, and registry-aware hosts**: distributed as a self-contained `.mcpb` Desktop Extension on GitHub Releases and listed in the Official MCP Registry.
+- **Other MCP Apps hosts (VS Code, Cursor, Windsurf, OpenAI Codex Desktop, etc.)**: connect the same standalone local stdio server through your host's `mcp.json` configuration.
 
 Inside the bundle, the server uses `@a2ui/embed/mcp/express` (`registerExpressTools` with `allowSubmit: true`) and ships a prebuilt private superset of the Basic Catalog (`ChoiceCards`, sortable `Table`, inline-SVG `Chart`, `KpiStrip`, `Stepper`, `ProgressBar`, `Badge`, and `Collapsible` alongside standard Basic components and functions). The host model transforms chat context or results from existing headless MCP servers into interactive comparison cards, tables, charts, and sliders, while user selections flow back into chat via `sendDataModel` and `submit`.
 
@@ -283,7 +282,7 @@ const server = createFlightsKitServer();
 await server.connect(new StdioServerTransport());
 ```
 
-Add `"build": "a2ui-embed build && tsc"` to `package.json`, run `npm run build`, and register the server locally in your MCP Apps host (or package it for end users as a self-contained `.vsix` IDE extension, `.mcpb` Desktop Extension, Antigravity plugin, or OpenAI Codex Agent Plugin):
+Add `"build": "a2ui-embed build && tsc"` to `package.json`, run `npm run build`, and register the server locally in your MCP Apps host (or package it for end users as a self-contained `.mcpb` Desktop Extension, Antigravity plugin, or host-specific bundle):
 
 ```json
 {
@@ -310,7 +309,7 @@ When your server owns backend APIs, databases, or authoritative records (such as
 
 - **Opaque `dataRef` handles (`resolveDataRef`)**: Return a compact text summary and an opaque `dataRef` handle from plain-text MCP data tools (`server.registerTool`). When the host passes `dataRef` to `render_flights_view`, `registerExpressTools` merges the authoritative server records directly into the surface [Data Model](/concepts/data-binding/), overriding non-editable keys so fares, flight numbers, and booking links cannot be hallucinated. List UI state fields (such as `selectedCabin`) in `editableKeys`, and optionally check component trees with `validateComponents`.
 - **In-place server actions (`app.action`)**: Handle interactive clicks routed through the app-only `a2ui_action` tool (`_meta.ui.visibility: ['app']`), validating `event.context` against `argsSchema` and returning targeted [`updateDataModel`](/specification/v1.0/schemas/#agent_to_renderer.json/$defs/UpdateDataModelMessage) updates without starting a new model turn.
-- **Templated follow-ups (`app.followUp`)**: Turn a button click into a user chat message via `ui/message`. Each `{placeholder}` token in `template` is sanitized, truncated (default: `80` characters, configurable with `maxValueLength`), and JSON-quoted so untrusted values cannot inject instructions.
+- **Templated follow-ups (`app.followUp`)**: Turn a button click into a user chat message via `ui/message`. Each `{placeholder}` token in `template` is sanitized, truncated (default: `80` characters, configurable with `maxValueLength`), and JSON-quoted so untrusted values cannot inject instructions. If a host does not advertise or declines `ui/message`, `@a2ui/embed` displays the formatted reply in an inline notice so the user can still copy or send it.
 
 Create `src/data_refs.ts` (`./flights_api.js` represents your application's own backend flight search client) and wire the data tool, `app.action`, `app.followUp`, and `resolveDataRef` into `src/server.ts` (omitting `allowSubmit` when domain actions replace generic submission):
 
