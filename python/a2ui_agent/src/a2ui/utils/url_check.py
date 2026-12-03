@@ -16,14 +16,16 @@
 
 from __future__ import annotations
 
-import copy
 from collections.abc import Callable, Iterable, Mapping, Sequence
+import copy
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from a2ui.core import (
     BASIC_CATALOG_URL_PROPERTIES,
+    A2uiError,
     CatalogApi,
+    DataModel,
     PermissiveUrlSecurityPolicy,
     UrlCheckInfo,
     UrlContext,
@@ -36,10 +38,6 @@ from a2ui.core import (
 )
 
 _Path = tuple[str | int, ...]
-
-# The renderer's data model rejects a list index above this (`MAX_ARRAY_INDEX`
-# in its data model), so an update that uses one never reaches the surface.
-_MAX_ARRAY_INDEX = 10_000
 
 
 @dataclass(frozen=True)
@@ -105,7 +103,7 @@ class _PayloadComponent:
 @dataclass
 class _PayloadSurface:
     catalog_id: str | None = None
-    data_model: Any = None
+    data_model: DataModel = field(default_factory=DataModel)
 
 
 def check_payload_urls(
@@ -186,7 +184,7 @@ def check_payload_urls(
             surface = _PayloadSurface()
             if isinstance(create.get("catalogId"), str):
                 surface.catalog_id = create["catalogId"]
-            surface.data_model = create.get("dataModel")
+            _apply_initial_data(surface.data_model, create.get("dataModel"))
             surfaces[surface_id] = surface
             if isinstance(create.get("theme"), dict):
                 themes.append((index, surface_id, create["theme"]))
@@ -209,13 +207,7 @@ def check_payload_urls(
         data = message.get("updateDataModel")
         if isinstance(data, dict) and isinstance(data.get("surfaceId"), str):
             surface = surfaces.setdefault(data["surfaceId"], _PayloadSurface())
-            path = data.get("path")
-            surface.data_model = _apply_data_update(
-                surface.data_model,
-                path if isinstance(path, str) else "/",
-                data.get("value"),
-                "value" in data,
-            )
+            _apply_data_update(surface.data_model, data.get("path"), data.get("value"))
 
     blocked: list[BlockedPayloadUrl] = []
     strip: list[tuple[int, _Path]] = []
@@ -312,7 +304,7 @@ def check_payload_urls(
             resolved = (
                 value
                 if data_path is None
-                else _read_pointer(surface.data_model, data_path)
+                else _read_data(surface.data_model, data_path)
             )
             check(resolved, context, found, entry.base_path + path)
 
@@ -563,82 +555,43 @@ def _absolute_binding_path(value: Any) -> str | None:
     return path if isinstance(path, str) and path.startswith("/") else None
 
 
-def _pointer_segments(pointer: str) -> list[str]:
-    if pointer in ("", "/"):
-        return []
-    return [
-        s.replace("~1", "/").replace("~0", "~")
-        for s in pointer.removeprefix("/").split("/")
-    ]
+def _apply_initial_data(data_model: DataModel, initial: Any) -> None:
+    """Sets a `createSurface.dataModel` key by key, as the renderer does."""
+    if not isinstance(initial, dict):
+        return
+    for key, value in initial.items():
+        if isinstance(key, str) and key:
+            _set_data(
+                data_model, "/" + key.replace("~", "~0").replace("/", "~1"), value
+            )
 
 
-def _is_index(segment: str) -> bool:
-    return segment.isascii() and segment.isdigit()
+def _apply_data_update(data_model: DataModel, path: Any, value: Any) -> None:
+    """Applies an `updateDataModel` as the renderer's `DataModel` does.
 
-
-def _read_pointer(root: Any, pointer: str) -> Any:
-    current = root
-    for segment in _pointer_segments(pointer):
-        if isinstance(current, list) and _is_index(segment):
-            index = int(segment)
-            current = current[index] if index < len(current) else None
-        elif isinstance(current, dict) and segment in current:
-            current = current[segment]
-        else:
-            return None
-    return current
-
-
-def _set_child(container: Any, segment: str, value: Any) -> None:
-    if isinstance(container, list):
-        index = int(segment)
-        container.extend([None] * (index + 1 - len(container)))
-        container[index] = value
-    else:
-        container[segment] = value
-
-
-def _get_child(container: Any, segment: str) -> Any:
-    if isinstance(container, list):
-        index = int(segment)
-        return container[index] if index < len(container) else None
-    return container.get(segment)
-
-
-def _apply_data_update(root: Any, pointer: str, value: Any, has_value: bool) -> Any:
-    """Applies an `updateDataModel` to a copy of the data model.
-
-    A missing container on the path is created as a list when the next
-    segment indexes into it, and as an object otherwise. An update with a
-    list index above `_MAX_ARRAY_INDEX` is ignored, as the renderer rejects
-    it, which also keeps a payload from growing a list to any size it names.
+    An update the renderer rejects (an invalid path, a forbidden key, a
+    non-numeric segment on a list, a list index above its maximum) is skipped,
+    so the values checked are the ones the renderer would hold.
     """
-    segments = _pointer_segments(pointer)
-    if not segments:
-        return value if has_value else None
-    if any(_is_index(s) and int(s) > _MAX_ARRAY_INDEX for s in segments):
-        return root
-    result = copy.deepcopy(root) if isinstance(root, (dict, list)) else {}
-    current = result
-    for i, segment in enumerate(segments[:-1]):
-        if isinstance(current, list) and not _is_index(segment):
-            return result
-        child = _get_child(current, segment)
-        if not isinstance(child, (dict, list)):
-            child = [] if _is_index(segments[i + 1]) else {}
-            _set_child(current, segment, child)
-        current = child
-    last = segments[-1]
-    if isinstance(current, list) and not _is_index(last):
-        return result
-    if has_value:
-        _set_child(current, last, value)
-    elif isinstance(current, list):
-        if int(last) < len(current):
-            current[int(last)] = None
-    else:
-        current.pop(last, None)
-    return result
+    if path is None or path == "":
+        path = "/"
+    if not isinstance(path, str) or not path.startswith("/"):
+        return
+    _set_data(data_model, path, value)
+
+
+def _set_data(data_model: DataModel, path: str, value: Any) -> None:
+    try:
+        data_model.set(path, value)
+    except A2uiError:
+        pass
+
+
+def _read_data(data_model: DataModel, path: str) -> Any:
+    try:
+        return data_model.get(path)
+    except A2uiError:
+        return None
 
 
 def _replace_at(root: Any, path: _Path, value: Any) -> None:

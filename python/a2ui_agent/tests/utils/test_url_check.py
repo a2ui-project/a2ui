@@ -505,6 +505,42 @@ def test_data_updates_past_the_maximum_list_index_are_ignored() -> None:
     assert [b.component_id for b in result.blocked] == ["edge"]
 
 
+def test_data_updates_follow_the_renderer_data_model() -> None:
+    result = check_payload_urls(
+        [_BASIC_V10],
+        [
+            _create(_V10_BASIC_ID, dataModel={"img": {}, "name": "text"}),
+            # The renderer skips empty segments, so this sets `/img/url`.
+            _data("/img//url", "https://attacker.example/empty-segment"),
+            # The renderer rejects these updates, so nothing is bound.
+            _data("/__proto__/url", "https://attacker.example/forbidden"),
+            _data("/name/url", "https://attacker.example/through-primitive"),
+            _data("relative/url", "https://attacker.example/no-slash"),
+            _update(
+                {"id": "empty", "component": "Image", "url": {"@path": "/img/url"}},
+                {
+                    "id": "forbidden",
+                    "component": "Image",
+                    "url": {"@path": "/__proto__/url"},
+                },
+                {
+                    "id": "primitive",
+                    "component": "Image",
+                    "url": {"@path": "/name/url"},
+                },
+                {
+                    "id": "relative",
+                    "component": "Image",
+                    "url": {"@path": "/relative/url"},
+                },
+            ),
+        ],
+        policy=_CDN_ONLY,
+    )
+    assert [b.component_id for b in result.blocked] == ["empty"]
+    assert result.blocked[0].data_path == "/img/url"
+
+
 def test_unknown_messages_and_components_pass_through() -> None:
     payload = [
         _v10({"deleteSurface": {"surfaceId": "s"}}),
