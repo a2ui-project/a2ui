@@ -12,7 +12,7 @@ metadata:
 
 # Generating A2UI release notes
 
-This skill prepares release pull requests for any of the 18 published packages
+This skill prepares release pull requests for any of the 19 published packages
 registered in
 [.github/release_packages.json](../../../.github/release_packages.json). It
 replaces manual changelog edits with a grounded release-time pipeline:
@@ -66,7 +66,7 @@ order:
 
 | Package family     | Dependency-first order                                                                                           |
 | :----------------- | :--------------------------------------------------------------------------------------------------------------- |
-| Python (`python`)  | `a2ui-core` -> `a2ui-agent-sdk` -> `a2ui-a2a` -> `a2ui-adk`                                                      |
+| Python (`python`)  | `a2ui-core` -> `a2ui-agent-sdk` -> `a2ui-a2a` -> `a2ui-adk`, `a2ui-agent-experimental`                           |
 | Dart (`pub`)       | `dart-a2ui_core` -> `dart-a2ui_agent`, `dart-a2ui_flutter`, `a2ui_cli`                                           |
 | TypeScript (`npm`) | `web_core` -> `sandbox`, `markdown-it`, `agent`, `catalog-vegachart` -> `catalog-mcp`, `lit`, `react`, `angular` |
 | Swift (`swiftpm`)  | `swift`                                                                                                          |
