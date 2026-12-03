@@ -599,6 +599,99 @@ describe('checkPayloadUrls', () => {
     expect(result.blocked.map(b => b.componentId)).toEqual(['img']);
   });
 
+  it('isolates template children across deleteSurface and recreate', () => {
+    const result = checkPayloadUrls(
+      [BASIC_V10],
+      [
+        createV10(BASIC_CATALOG_IDS['1.0'], {dataModel: {u: 'https://attacker.example/1.png'}}),
+        updateV10(
+          {id: 'root', component: 'List', children: {componentId: 'item', path: '/items'}},
+          {id: 'item', component: 'Image', url: {'@path': 'u'}},
+        ),
+        v10({deleteSurface: {surfaceId: 's'}}),
+        // Skipped after deleteSurface, so it cannot mark `top` as a template child either.
+        updateV10({id: 'root2', component: 'List', children: {componentId: 'top', path: '/items'}}),
+        createV10(BASIC_CATALOG_IDS['1.0'], {dataModel: {u: 'https://attacker.example/2.png'}}),
+        updateV10(
+          {id: 'item', component: 'Image', url: {'@path': 'u'}},
+          {id: 'top', component: 'Image', url: {'@path': 'u'}},
+        ),
+      ],
+      {policy: CDN_ONLY},
+    );
+    expect(result.blocked.map(b => [b.messageIndex, b.componentId])).toEqual([
+      [4, 'item'],
+      [4, 'top'],
+    ]);
+  });
+
+  it('checks marked arrays, bound arrays, and array or catchall host overrides', () => {
+    const catalog = new Catalog('https://example.com/arrays/catalog.json', '1.0', [
+      {
+        name: 'MediaGrid',
+        schema: z
+          .object({
+            imgs: mediaUrl('', z.array(z.string())),
+            tags: z.array(z.string()),
+            maybe: mediaUrl().or(z.null()),
+          })
+          .catchall(z.union([z.string(), z.object({'@path': z.string()})])),
+      },
+    ]);
+    const policy = new AllowlistUrlSecurityPolicy({
+      media: ['cdn.example.com'],
+      urlProperties: {[catalog.id]: {MediaGrid: {tags: 'media', extra: 'media'}}},
+    });
+    const payload = [
+      createV10(catalog.id, {
+        dataModel: {
+          urls: ['https://attacker.example/0.png', 'https://cdn.example.com/1.png'],
+          extra: 'https://attacker.example/extra.png',
+        },
+      }),
+      updateV10(
+        {
+          id: 'grid',
+          component: 'MediaGrid',
+          imgs: ['https://attacker.example/a.png', 'https://cdn.example.com/b.png'],
+          tags: ['https://attacker.example/tag.png'],
+          maybe: {'@path': '/urls'},
+          extra: {'@path': '/extra'},
+        },
+        {
+          id: 'scalar',
+          component: 'MediaGrid',
+          imgs: 'https://attacker.example/scalar.png',
+        },
+      ),
+      v10({
+        updateDataModel: {
+          surfaceId: 's',
+          path: '/urls/0',
+          value: 'https://attacker.example/updated.png',
+        },
+      }),
+    ];
+    const result = checkPayloadUrls([catalog], payload, {policy, onBlocked: 'strip'});
+    expect(
+      result.blocked.map(b => [b.messageIndex, b.componentId, b.propertyName, b.dataPath]),
+    ).toEqual([
+      [1, 'grid', 'imgs[]', undefined],
+      [1, 'grid', 'tags[]', undefined],
+      [0, 'grid', 'maybe[]', '/urls'],
+      [0, 'grid', 'extra', '/extra'],
+      [1, 'scalar', 'imgs', undefined],
+      [2, 'grid', 'maybe[]', '/urls'],
+    ]);
+    expect(
+      (result.messages[0] as {createSurface: {dataModel: {urls: string[]; extra: string}}})
+        .createSurface.dataModel,
+    ).toEqual({urls: ['', 'https://cdn.example.com/1.png'], extra: ''});
+    expect((result.messages[2] as {updateDataModel: {value: string}}).updateDataModel.value).toBe(
+      '',
+    );
+  });
+
   it('checks every value a bound path takes while the component exists', () => {
     const data = (value: string) => v10({updateDataModel: {surfaceId: 's', path: '/u', value}});
     const payload = [

@@ -29,6 +29,14 @@ import {isUrlContextAnnotation, URL_CONTEXT_KEYWORD} from './url_schema.js';
 const URL_LIKE_NAME = /^(?:url|uri|href|src)$|(?<=[A-Za-z0-9])(?:Url|URL|Uri|URI)$|_(?:url|uri)$/;
 const NON_STRING_TYPES = new Set(['object', 'array', 'number', 'integer', 'boolean', 'null']);
 const MAP_KEYWORDS = ['additionalProperties', 'patternProperties', 'unevaluatedProperties'];
+const SCHEMA_MAP_KEYWORDS = new Set([
+  'properties',
+  '$defs',
+  'definitions',
+  'dependentSchemas',
+  'patternProperties',
+]);
+const DATA_KEYWORDS = new Set(['const', 'enum', 'default', 'examples']);
 
 type JsonObject = Record<string, unknown>;
 
@@ -57,14 +65,22 @@ function mayHoldString(schema: unknown): boolean {
   return true;
 }
 
-/** Whether a schema holds `x-a2ui-url-context` anywhere inside it. */
-function containsUrlMark(schema: unknown, depth = 0): boolean {
+/** Whether a schema holds a non-`none` `x-a2ui-url-context` anywhere inside it. */
+function containsUrlMark(schema: unknown, depth = 0, isMap = false): boolean {
   if (depth > 64) return false;
   if (Array.isArray(schema)) return schema.some(item => containsUrlMark(item, depth + 1));
   if (!isJsonObject(schema)) return false;
-  return (
-    Object.hasOwn(schema, URL_CONTEXT_KEYWORD) ||
-    Object.values(schema).some(value => containsUrlMark(value, depth + 1))
+  if (
+    !isMap &&
+    Object.hasOwn(schema, URL_CONTEXT_KEYWORD) &&
+    schema[URL_CONTEXT_KEYWORD] !== 'none'
+  ) {
+    return true;
+  }
+  return Object.entries(schema).some(
+    ([keyword, value]) =>
+      !DATA_KEYWORDS.has(keyword) &&
+      containsUrlMark(value, depth + 1, !isMap && SCHEMA_MAP_KEYWORDS.has(keyword)),
   );
 }
 
@@ -152,7 +168,7 @@ export function findUrlAnnotationProblems(document: unknown, catalogId?: string)
     }
     if (isJsonObject(schema['items'])) walk(schema['items'], component, `${path}[]`, seen);
     for (const keyword of MAP_KEYWORDS) {
-      if (containsUrlMark(schema[keyword])) {
+      if (containsUrlMark(schema[keyword], 0, keyword === 'patternProperties')) {
         const label = `${component}${path ? `.${path}` : ''}.${keyword}`;
         report(label, `${label}: ${URL_CONTEXT_KEYWORD} is not supported under ${keyword}`);
       }
@@ -163,7 +179,7 @@ export function findUrlAnnotationProblems(document: unknown, catalogId?: string)
     walk(schema, component, '', new Set());
   }
   // Shared definitions may hold a map-valued mark that no component path reaches.
-  const scanDefinitions = (value: unknown, label: string, depth: number) => {
+  const scanDefinitions = (value: unknown, label: string, depth: number, isMap = false) => {
     if (depth > 64) return;
     if (Array.isArray(value)) {
       value.forEach((item, i) => scanDefinitions(item, `${label}[${i}]`, depth + 1));
@@ -171,20 +187,26 @@ export function findUrlAnnotationProblems(document: unknown, catalogId?: string)
     }
     if (!isJsonObject(value)) return;
     for (const [key, child] of Object.entries(value)) {
-      if (MAP_KEYWORDS.includes(key)) {
-        if (containsUrlMark(child)) {
+      if (!isMap && DATA_KEYWORDS.has(key)) continue;
+      if (!isMap && MAP_KEYWORDS.includes(key)) {
+        if (containsUrlMark(child, 0, key === 'patternProperties')) {
           report(
             `${label}.${key}`,
             `${label}.${key}: ${URL_CONTEXT_KEYWORD} is not supported under ${key}`,
           );
         }
       } else {
-        scanDefinitions(child, `${label}.${key}`, depth + 1);
+        scanDefinitions(
+          child,
+          `${label}.${key}`,
+          depth + 1,
+          !isMap && SCHEMA_MAP_KEYWORDS.has(key),
+        );
       }
     }
   };
   for (const key of ['$defs', 'definitions']) {
-    if (isJsonObject(document[key])) scanDefinitions(document[key], key, 0);
+    if (isJsonObject(document[key])) scanDefinitions(document[key], key, 0, true);
   }
   return problems;
 }

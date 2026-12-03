@@ -187,7 +187,15 @@ describe('findUrlAnnotationProblems', () => {
               extra: {unevaluatedProperties: marked},
               plain: {
                 type: 'object',
-                additionalProperties: {$ref: 'common_types.json#/$defs/DynamicString'},
+                additionalProperties: {
+                  $ref: 'common_types.json#/$defs/DynamicString',
+                  'x-a2ui-url-context': 'none',
+                  default: {'x-a2ui-url-context': 'media'},
+                },
+              },
+              patternMap: {
+                type: 'object',
+                patternProperties: {'x-a2ui-url-context': {type: 'string'}},
               },
             },
           },
