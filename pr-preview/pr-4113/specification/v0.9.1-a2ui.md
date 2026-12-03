@@ -5,7 +5,7 @@
 Canonical URL: https://a2ui.org/specification/v0.9.1-a2ui/
 
 > [!NOTE] Supersedes v0.9
-> **A2UI v0.9.1** supersedes `v0.9` with minor schema and patch refinements while retaining `v0.9` / `v0_9` in wire `"version"` examples and `$id` URIs for compatibility. See the [v0.9.1 Evolution Guide](/specification/v0.9.1-a2ui/v0.9.1-evolution-guide.md), [v0.9.1 JSON Schemas](/specification/v0.9.1-a2ui/v0.9.1-schemas.mdx), and [v1.0 Protocol Specification](/specification/v0.9.1-a2ui/v1.0-a2ui.md). New projects should target v1.0, the current version.
+> **A2UI v0.9.1** supersedes `v0.9` with minor schema and patch refinements while retaining `v0.9` / `v0_9` in wire `"version"` examples for compatibility. Each v0.9.1 schema declares its own `$id` under `https://a2ui.org/specification/v0_9_1/`, except `common_types.json`, which v0.9.1 shares unchanged with v0.9 and which keeps its `v0_9` `$id`. See the [v0.9.1 Evolution Guide](/specification/v0.9.1-a2ui/v0.9.1-evolution-guide.md), [v0.9.1 JSON Schemas](/specification/v0.9.1-a2ui/v0.9.1-schemas.mdx), and [v1.0 Protocol Specification](/specification/v0.9.1-a2ui/v1.0-a2ui.md). New projects should target v1.0, the current version.
 
 A Specification for a JSON-Based, Streaming UI Protocol.
 
@@ -844,8 +844,10 @@ The `a2uiClientCapabilities` object in the A2A `Message`'s `metadata` field foll
 
 **Properties:**
 
-- `supportedCatalogIds` (array of strings, required): String identifiers of supported catalogs.
-- `inlineCatalogs`: An array of inline catalog definitions provided directly by the client (useful for custom or ad-hoc components and functions).
+- `v0.9.1` (object, required): The capability structure for version 0.9.1 of the A2UI protocol.
+  - `supportedCatalogIds` (array of strings, required): String identifiers of supported catalogs.
+  - `inlineCatalogs` (array, optional): An array of inline catalog definitions provided directly by the client (useful for custom or ad-hoc components and functions).
+- `v0.9` (object, optional): The capability structure for version 0.9 of the A2UI protocol, which a client supporting both versions may include alongside `v0.9.1`, using the same `supportedCatalogIds` and `inlineCatalogs` properties.
 
 #### Client data model
 
@@ -859,7 +861,7 @@ When `sendDataModel` is enabled for a surface, the client includes the `a2uiClie
 
 This message is used to report a client-side error to the server.
 
-[`catalogs/basic/catalog.json`]: ../catalogs/basic/catalog.json
+[`catalogs/basic/catalog.json`]: ../../../catalogs/basic/v0_9_1/catalog.json
 [`common_types.json`]: ../json/common_types.json
 [`server_to_client.json`]: ../json/server_to_client.json
 [`client_to_server.json`]: ../json/client_to_server.json

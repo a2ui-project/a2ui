@@ -875,7 +875,7 @@ def prepare_negotiated_turn(
 <details>
 <summary>Wire format: inbound renderer capabilities metadata</summary>
 
-Client renderers attach their supported [capabilities](/concepts/glossary/#capabilities) in transport [metadata](/concepts/messages/#metadata) (`a2uiRendererCapabilities` under `"1.0"` in `v1.0`, or `a2uiClientCapabilities` under `"v0.9"` in `v0.9.1`):
+Client renderers attach their supported [capabilities](/concepts/glossary/#capabilities) in transport [metadata](/concepts/messages/#metadata) (`a2uiRendererCapabilities` under `"1.0"` in `v1.0`, or `a2uiClientCapabilities` under `"v0.9.1"` in `v0.9.1`; clients should also include a `"v0.9"` entry alongside `"v0.9.1"` when talking to agents that read only `"v0.9"`, such as `@a2ui/agent` and Dart `readRendererCapabilities`, or those agents will not find any capabilities):
 
 <SchemaChips
   items={[
@@ -914,6 +914,9 @@ Client renderers attach their supported [capabilities](/concepts/glossary/#capab
 {
   "metadata": {
     "a2uiClientCapabilities": {
+      "v0.9.1": {
+        "supportedCatalogIds": ["https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"]
+      },
       "v0.9": {
         "supportedCatalogIds": ["https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"]
       }
@@ -1411,6 +1414,30 @@ Future<List<AgentToRendererMessage>> generateValidatedTurn(
   return const [];
 }
 ```
+
+### Parse JSON-only model output
+
+By default, the parser looks for A2UI blocks between tags in the model's text. If the whole response is one block with no tags, pass `wrapped: false` (`wrapped=False` in Python) to `parseResponse` or `openStream`. This is the case when you use `DirectJsonFormatFactory` (see [Customize catalogs, examples, and inference formats](#customize-catalogs-examples-and-inference-formats)) and turn on the model's JSON-only output mode, such as `responseMimeType: "application/json"` in Gemini. The response is then a JSON list of A2UI messages:
+
+#### TypeScript
+
+```typescript
+const parts = processor.parseResponse(rawText, {wrapped: false});
+```
+
+#### Python
+
+```python
+parts = processor.parse_response(raw_text, wrapped=False)
+```
+
+#### Dart
+
+```dart
+final parts = processor.parseResponse(rawText, wrapped: false);
+```
+
+An unwrapped response has no surrounding text, so every part it returns is an A2UI part.
 
 ### Customize catalogs, examples, and inference formats
 
