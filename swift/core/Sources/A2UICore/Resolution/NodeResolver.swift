@@ -3626,14 +3626,15 @@ extension NodeResolver {
     // The full URL may carry the data being exfiltrated in its path or query, so only a
     // redacted form leaves the resolver.
     let redactedURL = URLBaseline.redact(url)
+    let article = context == .iframe ? "an" : "a"
     urlBlockedSubject.send(
       URLBlockedWarning(
         surfaceID: surfaceID,
         context: context,
         redactedURL: redactedURL,
         info: info,
-        message: "The URL security policy blocked a \(context.rawValue) URL (\(redactedURL)) "
-          + "in \(source)."
+        message: "The URL security policy blocked \(article) \(context.rawValue) URL "
+          + "(\(redactedURL)) in \(source)."
       )
     )
   }

@@ -1251,7 +1251,9 @@ extension ConformanceTestHelper {
     ],
     "core/url_security_policy.yaml": [
       "url_policy_check": "URLSecurityPolicyConformanceTests.swift",
+      "url_policy_entries": "URLSecurityPolicyConformanceTests.swift",
       "url_policy_resolution": "URLSecurityPolicyConformanceTests.swift",
+      "url_redact": "URLSecurityPolicyConformanceTests.swift",
     ],
     "core/validation_result.yaml": [
       "validate": "BasicCatalogConformanceTests.swift"
