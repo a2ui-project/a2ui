@@ -43,8 +43,8 @@
   catalogs' `x-a2ui-url-context` marks, the basic catalogs' built-in list,
   and the policy's `url_properties` map; replays the payload in message order
   as the renderer does, checking literal values, data bindings to values the
-  payload sets (each time the bound value changes), and the basic catalogs'
-  `theme.iconUrl`; and returns a `PayloadUrlCheckResult` with the messages to
+  payload sets (each time the bound value changes, item by item for a list),
+  the basic catalogs' `theme.iconUrl`, and literal `openUrl` URLs; and returns a `PayloadUrlCheckResult` with the messages to
   send and each `BlockedPayloadUrl` (with a redacted URL). With
   `on_blocked="strip"`, the messages are copies with each blocked value
   replaced by an empty string where the payload writes it, which the renderer
