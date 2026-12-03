@@ -226,9 +226,10 @@
   description: >-
     An http(s) host whose last label is a number passes only as a dotted-decimal
     IPv4 address with four parts from 0 to 255 and no leading zeros. Shorthand,
-    octal, hexadecimal and single-number forms, and invalid numeric hosts, are
-    blocked, because URL parsers disagree on them. Non-ASCII hosts pass the
-    baseline.
+    octal, hexadecimal and single-number forms, invalid numeric hosts, and a
+    dotted-decimal address with a trailing dot are blocked, because URL parsers
+    disagree on them. The host is percent-decoded first, as browsers do, and a
+    last label such as 1b isn't a number. Non-ASCII hosts pass the baseline.
   action: url_policy_check
   policy: {type: permissive}
   steps:
@@ -265,6 +266,30 @@
     - url: "https://example.123/page"
       context: navigation
       expect: null
+    - url: "https://127.1./a.png"
+      context: media
+      expect: null
+    - url: "https://127.0.0.1./a.png"
+      context: media
+      expect: null
+    - url: "https://127%2E1/a.png"
+      context: media
+      expect: null
+    - url: "https://%31%32%37.1/a.png"
+      context: media
+      expect: null
+    - url: "https://0x/a.png"
+      context: media
+      expect: null
+    - url: "https://1.2.3.04/a.png"
+      context: media
+      expect: null
+    - url: "https://good.example@127.1:443/a.png"
+      context: media
+      expect: null
+    - url: "https://a.1b/a.png"
+      context: media
+      expect: "https://a.1b/a.png"
     - url: "https://fa\u00df.de/a.png"
       context: media
       expect: "https://fa\u00df.de/a.png"
@@ -383,8 +408,9 @@
   features: [F-CORE-46]
   description: >-
     Host lists match ASCII hosts only. A non-ASCII host never matches, even when
-    its punycode form is listed, because parsers convert it differently. An IPv6
-    entry matches the same address in any valid form.
+    its punycode form is listed, because parsers convert it differently. Hosts
+    are percent-decoded before matching. An IPv6 entry matches the same address
+    in any valid form.
   action: url_policy_check
   policy:
     type: allowlist
@@ -402,6 +428,9 @@
     - url: "https://FA\u00df.de/a.png"
       context: media
       expect: null
+    - url: "https://fass%2Ede/a.png"
+      context: media
+      expect: "https://fass%2Ede/a.png"
     - url: "https://127.0.0.1/a.png"
       context: media
       expect: "https://127.0.0.1/a.png"
