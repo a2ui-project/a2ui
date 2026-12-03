@@ -25,7 +25,7 @@ const SVG_URL_ATTRIBUTES = [
   'marker-end',
 ] as const;
 
-const FORM_ELEMENT_TAGS = new Set(['input', 'button', 'form']);
+const FORM_ELEMENT_TAGS = new Set(['input', 'button', 'form', 'select']);
 const FORM_URL_ATTRIBUTES = ['src', 'formaction'] as const;
 
 const CSS_URL_FUNCTION_RE = /url\s*\(|image-set\s*\(|-webkit-image-set\s*\(/i;
@@ -128,6 +128,10 @@ function scrubElementCssUrls(el: Element): void {
   }
 
   if (FORM_ELEMENT_TAGS.has(el.tagName.toLowerCase())) {
+    // Event handler attributes would run script from the spec.
+    for (const name of el.getAttributeNames()) {
+      if (name.toLowerCase().startsWith('on')) el.removeAttribute(name);
+    }
     for (const attr of FORM_URL_ATTRIBUTES) {
       if (el.hasAttribute(attr)) {
         el.removeAttribute(attr);

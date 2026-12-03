@@ -154,6 +154,24 @@ describe('transformSpec', () => {
       ]);
     });
 
+    it('sanitizes bindings in config, deprecated selections, and nested views', () => {
+      const evil = {input: 'text', onfocus: 'steal()', autofocus: ''};
+      const out = transformSpec({
+        config: {params: [{name: 'c', value: 1, bind: evil}]},
+        selection: {s: {type: 'single', fields: ['a'], bind: evil}},
+        layer: [{mark: 'point', params: [{name: 'l', bind: evil}]}],
+        data: {values: [{params: [{bind: evil}]}]},
+      });
+      const safe = {input: 'text'};
+      const config = out['config'] as Spec;
+      assert.deepStrictEqual(((config['params'] as Spec[])[0] as Spec)['bind'], safe);
+      assert.deepStrictEqual(((out['selection'] as Spec)['s'] as Spec)['bind'], safe);
+      const layer = (out['layer'] as Spec[])[0] as Spec;
+      assert.deepStrictEqual(((layer['params'] as Spec[])[0] as Spec)['bind'], safe);
+      const datum = (((out['data'] as Spec)['values'] as Spec[])[0] as Spec)['params'] as Spec[];
+      assert.deepStrictEqual(datum[0], {bind: evil}, 'inline data is left alone');
+    });
+
     it('removes usermeta.embedOptions and keeps the rest of usermeta', () => {
       const spec = {
         mark: 'bar',
@@ -501,6 +519,29 @@ describe('A2uiVegaChartElement', () => {
 
     el.remove();
     assert.strictEqual(secondFinalized, true, 'disconnect finalizes the active view');
+  });
+
+  it('passes a patch that sanitizes the bindings of the compiled Vega spec', async () => {
+    const options: VegaEmbedOptions[] = [];
+    const {container} = await mount({mark: 'bar'}, async (_el, _spec, embedOptions) => {
+      options.push(embedOptions!);
+      return {};
+    });
+    mockRect(container, 500, 290);
+    latestResizeObserver()?.trigger(500, 290);
+    await settle();
+
+    const evil = {input: 'text', onfocus: 'steal()'};
+    const patched = options[0].patch!({
+      signals: [{name: 's', bind: evil}],
+      config: {signals: [{name: 'c', bind: {element: '#outside'}}]},
+      marks: [{type: 'group', signals: [{name: 'g', bind: evil}]}],
+    });
+    assert.deepStrictEqual(patched, {
+      signals: [{name: 's', bind: {input: 'text'}}],
+      config: {signals: [{name: 'c'}]},
+      marks: [{type: 'group', signals: [{name: 'g', bind: {input: 'text'}}]}],
+    });
   });
 
   for (const firstOutcome of ['reject', 'resolve'] as const) {

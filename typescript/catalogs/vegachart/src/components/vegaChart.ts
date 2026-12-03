@@ -109,6 +109,11 @@ export interface VegaEmbedOptions {
    * surface's URL security policy.
    */
   tooltip?: VegaTooltipOptions;
+  /**
+   * Removes unsafe parameter bindings from the compiled Vega spec, which
+   * holds every binding a Vega-Lite spec can declare.
+   */
+  patch?: (vegaSpec: Record<string, unknown>) => Record<string, unknown>;
   [key: string]: unknown;
 }
 
@@ -160,6 +165,12 @@ const defaultTooltipFormatter: VegaTooltipFormatter = (...args) =>
   tooltipFormatter ? tooltipFormatter(...args) : '';
 
 const DEFAULT_URL_POLICY = new PermissiveUrlSecurityPolicy();
+
+/** The `patch` embed option: sanitizes the bindings of the compiled Vega spec. */
+function patchVegaSpec(vegaSpec: Record<string, unknown>): Record<string, unknown> {
+  sanitizeSpecBindings(vegaSpec);
+  return vegaSpec;
+}
 
 /**
  * The keys an input binding keeps. Vega sets every key of a binding with a
@@ -229,32 +240,43 @@ function sanitizeBinding(bind: unknown): unknown {
   return Object.keys(fields).length > 0 ? fields : undefined;
 }
 
-function sanitizeSpecBindings(specObj: Record<string, unknown>): void {
-  for (const listKey of ['params', 'signals'] as const) {
-    const list = specObj[listKey];
-    if (!Array.isArray(list)) continue;
-    for (const item of list) {
-      if (isPlainObject(item) && 'bind' in item) {
-        const bind = sanitizeBinding(item['bind']);
-        if (bind === undefined) {
-          delete item['bind'];
-        } else {
-          item['bind'] = bind;
-        }
+/** Replaces `holder.bind` with its safe part, or removes it. */
+function sanitizeBindOf(holder: Record<string, unknown>): void {
+  if (!('bind' in holder)) return;
+  const bind = sanitizeBinding(holder['bind']);
+  if (bind === undefined) {
+    delete holder['bind'];
+  } else {
+    holder['bind'] = bind;
+  }
+}
+
+/** Keys whose values hold data rather than spec, so no bindings. */
+const DATA_SPEC_KEYS = new Set(['data', 'datasets', 'values']);
+
+/**
+ * Sanitizes every parameter binding in a Vega or Vega-Lite spec: the `bind`
+ * of each entry of a `params` or `signals` list and of each deprecated
+ * `selection`, at any depth (views, `config`, Vega group marks), skipping data.
+ */
+function sanitizeSpecBindings(node: unknown): void {
+  if (Array.isArray(node)) {
+    for (const item of node) sanitizeSpecBindings(item);
+    return;
+  }
+  if (!isPlainObject(node)) return;
+  for (const [key, value] of Object.entries(node)) {
+    if (DATA_SPEC_KEYS.has(key)) continue;
+    if ((key === 'params' || key === 'signals') && Array.isArray(value)) {
+      for (const item of value) {
+        if (isPlainObject(item)) sanitizeBindOf(item);
+      }
+    } else if (key === 'selection' && isPlainObject(value)) {
+      for (const selection of Object.values(value)) {
+        if (isPlainObject(selection)) sanitizeBindOf(selection);
       }
     }
-  }
-  if (isPlainObject(specObj['spec'])) {
-    sanitizeSpecBindings(specObj['spec']);
-  }
-  for (const arrayKey of ['layer', 'hconcat', 'vconcat', 'concat'] as const) {
-    const children = specObj[arrayKey];
-    if (!Array.isArray(children)) continue;
-    for (const child of children) {
-      if (isPlainObject(child)) {
-        sanitizeSpecBindings(child);
-      }
-    }
+    sanitizeSpecBindings(value);
   }
 }
 
@@ -850,6 +872,7 @@ export class A2uiVegaChartElement extends A2uiLitElement<
         renderer: 'svg',
         loader,
         tooltip: {formatTooltip},
+        patch: patchVegaSpec,
       });
       cssUrlGuard.flush();
 

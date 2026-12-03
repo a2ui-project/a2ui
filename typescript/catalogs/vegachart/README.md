@@ -107,8 +107,10 @@ bindings with a known `input` type (`checkbox`, `radio`, `select`, `range`,
 `options`, `labels`, `min`, `max`, `step`, `debounce`, `placeholder`, and
 `autocomplete`, since Vega copies other keys (such as `onfocus` or `src`) onto
 the generated `<input>` as attributes. Any other binding, including one with an
-external `element` target, is removed. Hosts should still include an `img-src`
-Content Security Policy as defense in depth.
+external `element` target, is removed. This applies to every binding in the spec
+(`params`, `signals`, `config`, and the deprecated `selection`) and again to the
+compiled Vega spec, through a `patch` embed option. Hosts should still include
+an `img-src` Content Security Policy as defense in depth.
 
 Tooltip images (the `image` field of an object tooltip, which `vega-tooltip`
 renders as an `<img>` without going through the loader) are checked as `media`
@@ -116,9 +118,9 @@ too: a blocked image is left out of the tooltip. The chart also removes
 `usermeta.embedOptions` from the spec, so a spec can't change the embed options,
 for example to turn on the actions menu.
 
-The loader and the tooltip options are passed to the embed function as
-`options.loader` and `options.tooltip`. A custom embed function must pass both
-on to `vega-embed` for the policy to apply.
+The loader, the tooltip options, and the binding patch are passed to the embed
+function as `options.loader`, `options.tooltip`, and `options.patch`. A custom
+embed function must pass all three on to `vega-embed` for the policy to apply.
 
 ### Custom embed function
 
