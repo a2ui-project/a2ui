@@ -274,13 +274,13 @@ def test_catalog_documents_with_unknown_url_contexts_fail_to_load(value: Any) ->
         })
 
 
-def test_non_string_urls_are_blocked_and_reported_once() -> None:
+def test_non_string_urls_are_blocked_without_a_warning() -> None:
     surface = SurfaceModel("s", None, protocol_version="1.0")
     warnings = _record_warnings(surface)
-    for _ in range(2):
-        assert surface.sanitize_url(["a"], "media") is None  # type: ignore[arg-type]
-        assert surface.sanitize_url({"u": 1}, "media") is None  # type: ignore[arg-type]
-    assert [w["redactedUrl"] for w in warnings] == ["invalid", "invalid"]
+    for url in (None, 42, ["a"], {"u": 1}):
+        assert surface.sanitize_url(url, "media") is None  # type: ignore[arg-type]
+        assert DataContext(surface).sanitize_url(url, "media") is None  # type: ignore[arg-type]
+    assert warnings == []
 
 
 def test_data_bound_non_string_url_is_blocked() -> None:
@@ -300,7 +300,7 @@ def test_data_bound_non_string_url_is_blocked() -> None:
         is None
     )
     assert DataContext(surface).sanitize_url({}, "media") is None  # type: ignore[arg-type]
-    assert all(w["redactedUrl"] == "invalid" for w in warnings)
+    assert warnings == []
 
 
 def test_component_context_fills_in_where_the_url_comes_from() -> None:
