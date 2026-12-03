@@ -29,6 +29,7 @@ from .url_security_policy import (
     check_url_context,
     check_url_baseline,
     classify_baseline_url,
+    is_bracketed_host,
     normalize_hostname,
     parse_http_authority,
 )
@@ -41,7 +42,7 @@ use, or None to block it.
 """
 
 # Characters that can't appear in a bare host entry.
-_INVALID_HOST_ENTRY: Final = re.compile(r"[/?#@*\s\\]")
+_INVALID_HOST_ENTRY: Final = re.compile(r"[/?#@*%\s\\]")
 
 
 @dataclass(frozen=True)
@@ -209,7 +210,7 @@ def _normalize_host_entry(entry: object) -> tuple[str, bool] | None:
         return None
     if not hostname:
         return None
-    host = normalize_hostname(hostname)
+    host = normalize_hostname(hostname, bracketed=is_bracketed_host(parts.netloc))
     if host is None or host.startswith(".") or "*" in host:
         # A leading dot or a `*` (even percent-encoded) would never match.
         return None
