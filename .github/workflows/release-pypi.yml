@@ -13,7 +13,8 @@
 # limitations under the License.
 
 # Releases the Python SDKs to PyPI through the OSS Exit Gate: a2ui-core,
-# a2ui-agent-sdk and the agent framework integrations a2ui-a2a and a2ui-adk.
+# a2ui-agent-sdk, the agent framework integrations a2ui-a2a and a2ui-adk, and
+# a2ui-agent-experimental.
 #
 # The path of this file is part of the Exit Gate's authorization config. It is
 # registered as a builder identity in the a2ui project:
@@ -58,7 +59,8 @@ on:
       package:
         description: >-
           Packages to release: all, or comma-separated names from a2ui-core,
-          a2ui-agent-sdk, a2ui-a2a, a2ui-adk (for example a2ui-a2a,a2ui-adk)
+          a2ui-agent-sdk, a2ui-a2a, a2ui-adk, a2ui-agent-experimental (for
+          example a2ui-a2a,a2ui-adk)
         required: true
         type: string
       bump:
@@ -132,8 +134,9 @@ jobs:
 
       - uses: ./.github/actions/setup-python
 
-      # Every Python package has release tags, so verifying each tag series
-      # confirms that the checkout includes the tags needed to derive versions.
+      # Every released Python package has release tags; newly added packages
+      # awaiting their initial bootstrap tag are logged rather than blocking
+      # core SDK releases.
       - name: Confirm release tags are visible
         run: |
           set -euo pipefail
@@ -142,6 +145,14 @@ jobs:
               echo "::error::No tag matching $glob is reachable. Versions would" \
                 "fall back instead of being derived from tags."
               exit 1
+            fi
+          done
+          for glob in 'python/a2ui-agent-experimental/v*'; do
+            if [ -n "$(git tag --list "$glob")" ] && ! git describe --tags --match "$glob" >/dev/null 2>&1; then
+              echo "::error::Tags matching $glob exist but none are reachable."
+              exit 1
+            elif [ -z "$(git tag --list "$glob")" ]; then
+              echo "::notice::No tag matching $glob exists yet; awaiting initial bootstrap release."
             fi
           done
 
@@ -298,7 +309,8 @@ jobs:
       - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2.2.1
 
       # Staging follows the plan, which is in dependency order (a2ui-core,
-      # a2ui-agent-sdk, a2ui-a2a, a2ui-adk), so each new version is in place
+      # a2ui-agent-sdk, a2ui-a2a, a2ui-adk, a2ui-agent-experimental), so each
+      # new version is in place
       # before the packages that require it.
       - name: Stage in the Exit Gate Artifact Registry
         run: |

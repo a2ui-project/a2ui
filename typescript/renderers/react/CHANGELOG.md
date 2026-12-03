@@ -1,6 +1,11 @@
 ## Unreleased
 
+- Import Web Component host and Markdown registration helpers from `@a2ui/web_core/universal/host` so importing `@a2ui/react` or `@a2ui/react/v0_9` no longer loads Lit when the Basic Catalog is not imported ([#4488](https://github.com/a2ui-project/a2ui/issues/4488), [#4502](https://github.com/a2ui-project/a2ui/pull/4502)).
 - Set `data-a2ui-id` to the component id on each element `A2uiSurface` renders, matching `renderA2uiNode` in `@a2ui/web_core`. [#2434](https://github.com/a2ui-project/a2ui/issues/2434), [#4445](https://github.com/a2ui-project/a2ui/pull/4445)
+
+## 0.17.0
+
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.17.0`.
 
 ## 0.16.1
 
