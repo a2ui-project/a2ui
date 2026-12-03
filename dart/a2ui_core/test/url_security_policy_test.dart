@@ -67,12 +67,16 @@ void main() {
       addTearDown(surface.dispose);
       expect(
         surface.sanitizeUrl(
-            'https://cdn.example.com:65535/a.png', UrlContext.media),
+          'https://cdn.example.com:65535/a.png',
+          UrlContext.media,
+        ),
         'https://cdn.example.com:65535/a.png',
       );
       expect(
         surface.sanitizeUrl(
-            'https://cdn.example.com:65536/a.png', UrlContext.media),
+          'https://cdn.example.com:65536/a.png',
+          UrlContext.media,
+        ),
         isNull,
       );
     });
@@ -100,8 +104,11 @@ void main() {
         },
       );
       const info = UrlCheckInfo(propertyName: 'url');
-      policy.sanitizeUrl('https://a.example/x.png', UrlContext.media,
-          info: info);
+      policy.sanitizeUrl(
+        'https://a.example/x.png',
+        UrlContext.media,
+        info: info,
+      );
       expect(seen, [(UrlContext.media, info)]);
     });
   });
@@ -116,7 +123,9 @@ void main() {
         'https://any.example/a.png',
       );
       expect(
-          surface.sanitizeUrl('javascript:x', UrlContext.navigation), isNull);
+        surface.sanitizeUrl('javascript:x', UrlContext.navigation),
+        isNull,
+      );
     });
 
     test('blocks a URL when the policy throws', () {
@@ -126,7 +135,9 @@ void main() {
       );
       addTearDown(surface.dispose);
       expect(
-          surface.sanitizeUrl('https://a.example/', UrlContext.media), isNull);
+        surface.sanitizeUrl('https://a.example/', UrlContext.media),
+        isNull,
+      );
     });
 
     test('reports a blocked URL once, redacted', () async {
@@ -161,8 +172,9 @@ void main() {
       final surface = SurfaceModel<ComponentApi>('s');
       addTearDown(surface.dispose);
       final redacted = <Object?>[];
-      surface.onWarning
-          .subscribe((w) => redacted.add(w.details!['redactedUrl']));
+      surface.onWarning.subscribe(
+        (w) => redacted.add(w.details!['redactedUrl']),
+      );
       surface.sanitizeUrl('data:text/html;base64,PHA+', UrlContext.media);
       surface.sanitizeUrl('/a?d=secret', UrlContext.iframe);
       surface.sanitizeUrl('https:evil.example/?d=secret', UrlContext.media);
@@ -174,7 +186,7 @@ void main() {
 
   group('contexts', () {
     test('a DataContext without a sanitizer applies the baseline', () {
-      final context = DataContext(DataModel(), (_, __, ___) => null, '/');
+      final context = DataContext(DataModel(), (_, _, _) => null, '/');
       expect(
         context.sanitizeUrl('https://a.example/', UrlContext.iframe),
         'https://a.example/',
@@ -211,17 +223,16 @@ void main() {
   group('URL properties', () {
     test('UrlSchema marks the property in the catalog document', () {
       final Map<String, Object?> document = _productCatalog().toJson();
-      final properties = ((document['components']! as Map)['ProductCard']!
-          as Map)['properties']! as Map;
+      final properties =
+          ((document['components']! as Map)['ProductCard']!
+                  as Map)['properties']!
+              as Map;
       expect(properties['imageUrl'], {
         r'$ref': r'common_types.json#/$defs/DynamicString',
         'description': 'Product photo.',
         urlContextKeyword: 'media',
       });
-      expect(
-        (properties['pageUrl']! as Map)[urlContextKeyword],
-        'navigation',
-      );
+      expect((properties['pageUrl']! as Map)[urlContextKeyword], 'navigation');
       final CatalogApi read = Catalog.fromJson(document);
       expect(
         read.components['ProductCard']!.schema.value['properties'],
@@ -280,13 +291,13 @@ void main() {
 
   group('MessageProcessor', () {
     Map<String, Object?> createV09(Map<String, Object?> theme) => {
-          'version': 'v0.9',
-          'createSurface': {
-            'surfaceId': 'main',
-            'catalogId': BasicCatalog.v0_9Id,
-            'theme': theme,
-          },
-        };
+      'version': 'v0.9',
+      'createSurface': {
+        'surfaceId': 'main',
+        'catalogId': BasicCatalog.v0_9Id,
+        'theme': theme,
+      },
+    };
 
     test('removes a blocked theme iconUrl and reports it', () async {
       final processor = MessageProcessor<ComponentApi>(
@@ -308,8 +319,10 @@ void main() {
       expect(processor.model.getSurface('main')!.theme, {
         'primaryColor': '#FF0000',
       });
-      expect(warnings.single.details,
-          containsPair('propertyName', 'theme.iconUrl'));
+      expect(
+        warnings.single.details,
+        containsPair('propertyName', 'theme.iconUrl'),
+      );
     });
 
     test('replaces a rewritten theme iconUrl', () {
@@ -317,7 +330,7 @@ void main() {
         catalogs: [BasicCatalog.v0_9()],
         urlSecurityPolicy: AllowlistUrlSecurityPolicy(
           rewrite: {
-            UrlContext.media: (url, _, __) =>
+            UrlContext.media: (url, _, _) =>
                 'https://proxy.example.com/?u=${Uri.encodeComponent(url)}',
           },
         ),
@@ -361,8 +374,9 @@ void main() {
           ],
         },
       });
-      final SurfaceModel<ComponentApi> surface =
-          processor.model.getSurface('main')!;
+      final SurfaceModel<ComponentApi> surface = processor.model.getSurface(
+        'main',
+      )!;
       final binder = GenericBinder(
         ComponentContext(surface, surface.componentsModel.get('root')!),
         surface.defaultCatalog!.components['Button']!.schema,

@@ -65,19 +65,19 @@ class AllowlistUrlSecurityPolicy extends UrlSecurityPolicy {
     Map<UrlContext, UrlRewriteHook> rewrite = const {},
     this.allowSvgDataUrls = false,
     this.urlProperties,
-  })  : _allowRelative = Set.unmodifiable(allowRelative),
-        _rewrite = Map.unmodifiable(rewrite),
-        _matchers = Map.unmodifiable({
-          if (media != null)
-            UrlContext.media: _HostMatcher.compile(media, UrlContext.media),
-          if (navigation != null)
-            UrlContext.navigation: _HostMatcher.compile(
-              navigation,
-              UrlContext.navigation,
-            ),
-          if (iframe != null)
-            UrlContext.iframe: _HostMatcher.compile(iframe, UrlContext.iframe),
-        });
+  }) : _allowRelative = Set.unmodifiable(allowRelative),
+       _rewrite = Map.unmodifiable(rewrite),
+       _matchers = Map.unmodifiable({
+         if (media != null)
+           UrlContext.media: _HostMatcher.compile(media, UrlContext.media),
+         if (navigation != null)
+           UrlContext.navigation: _HostMatcher.compile(
+             navigation,
+             UrlContext.navigation,
+           ),
+         if (iframe != null)
+           UrlContext.iframe: _HostMatcher.compile(iframe, UrlContext.iframe),
+       });
 
   @override
   final bool allowSvgDataUrls;

@@ -93,7 +93,7 @@ UrlSecurityPolicy _buildPolicy(Map<String, Object?> spec) {
     for (final MapEntry<String, Object?> entry
         in ((spec['rewrite'] as Map?)?.cast<String, Object?>() ?? const {})
             .entries)
-      _context(entry.key): (url, _, __) {
+      _context(entry.key): (url, _, _) {
         // Only absolute http(s) URLs are proxied; others pass unchanged.
         final prefix = (entry.value! as Map)['prefix'] as String;
         return RegExp('^https?://', caseSensitive: false).hasMatch(url)
@@ -126,8 +126,8 @@ void _runCheckCase(ConformanceTestCase testCase) {
   addTearDown(surface.dispose);
   final steps = testCase['steps']! as List<Object?>;
   for (var i = 0; i < steps.length; i++) {
-    final Map<String, Object?> step =
-        (steps[i]! as Map).cast<String, Object?>();
+    final Map<String, Object?> step = (steps[i]! as Map)
+        .cast<String, Object?>();
     assertKnownKeys(step, _knownKeys['checkStep']!, 'steps[$i]');
     final url = step['url']! as String;
     final UrlContext context = _context(step['context']);
@@ -161,14 +161,14 @@ List<Catalog<ComponentApi, FunctionImplementation>> _catalogs(
 /// Copies resolved props as JSON, unwrapping bindings and dropping
 /// closures.
 Object? _toJson(Object? value) => switch (value) {
-      ResolvedBinding(:final Object? value) => _toJson(value),
-      Map() => <String, Object?>{
-          for (final MapEntry<Object?, Object?> entry in value.entries)
-            if (entry.value is! Function) '${entry.key}': _toJson(entry.value),
-        },
-      List() => [for (final Object? item in value) _toJson(item)],
-      _ => value,
-    };
+  ResolvedBinding(:final Object? value) => _toJson(value),
+  Map() => <String, Object?>{
+    for (final MapEntry<Object?, Object?> entry in value.entries)
+      if (entry.value is! Function) '${entry.key}': _toJson(entry.value),
+  },
+  List() => [for (final Object? item in value) _toJson(item)],
+  _ => value,
+};
 
 /// Checks [actual] against [expected]: null matches an absent or null value
 /// at any depth, objects check only the keys [expected] names, and
@@ -228,20 +228,21 @@ Future<void> _runResolutionCase(ConformanceTestCase testCase) async {
     final GenericBinder binder = binders.putIfAbsent(componentId, () {
       final SurfaceModel<ComponentApi> surface = surfaceFor(componentId);
       final ComponentModel model = surface.componentsModel.get(componentId)!;
-      final ComponentApi api =
-          surface.resolveCatalog(model.catalog).components[model.type]!;
+      final ComponentApi api = surface
+          .resolveCatalog(model.catalog)
+          .components[model.type]!;
       return GenericBinder(ComponentContext(surface, model), api.schema);
     });
     return _toJson(binder.resolvedProps.value);
   }
 
   void check(Object? rawExpect, String where, {required bool afterAction}) {
-    final Map<String, Object?> expectBlock =
-        (rawExpect! as Map).cast<String, Object?>();
+    final Map<String, Object?> expectBlock = (rawExpect! as Map)
+        .cast<String, Object?>();
     assertKnownKeys(expectBlock, _knownKeys['expect']!, where);
     final Map<String, Object?> components =
         (expectBlock['components'] as Map?)?.cast<String, Object?>() ??
-            const {};
+        const {};
     for (final MapEntry<String, Object?> entry in components.entries) {
       _expectMatches(
         propsOf(entry.key),
@@ -254,7 +255,8 @@ Future<void> _runResolutionCase(ConformanceTestCase testCase) async {
         expectBlock.containsKey('openedUrls') ||
             expectBlock.containsKey('errors'),
         isFalse,
-        reason: '$where: openedUrls and errors are only checked after '
+        reason:
+            '$where: openedUrls and errors are only checked after '
             'dispatchAction',
       );
       return;
@@ -268,8 +270,8 @@ Future<void> _runResolutionCase(ConformanceTestCase testCase) async {
       reason: '$where.errors: ${errors.map((e) => e.code).toList()}',
     );
     for (var i = 0; i < expectedErrors.length; i++) {
-      final Map<String, Object?> expected =
-          (expectedErrors[i]! as Map).cast<String, Object?>();
+      final Map<String, Object?> expected = (expectedErrors[i]! as Map)
+          .cast<String, Object?>();
       assertKnownKeys(expected, _knownKeys['error']!, '$where.errors[$i]');
       if (expected['code'] case final String code) {
         expect(errors[i].code, code, reason: '$where.errors[$i].code');
@@ -293,8 +295,8 @@ Future<void> _runResolutionCase(ConformanceTestCase testCase) async {
   final List<Object?> steps = testCase['steps'] as List? ?? const [];
   for (var i = 0; i < steps.length; i++) {
     final where = '$name.steps[$i]';
-    final Map<String, Object?> step =
-        (steps[i]! as Map).cast<String, Object?>();
+    final Map<String, Object?> step = (steps[i]! as Map)
+        .cast<String, Object?>();
     assertKnownKeys(step, _knownKeys['resolutionStep']!, where);
     expect(
       step.containsKey('messages') != step.containsKey('dispatchAction'),
@@ -309,13 +311,14 @@ Future<void> _runResolutionCase(ConformanceTestCase testCase) async {
       check(step['expect'], '$where.expect', afterAction: false);
       continue;
     }
-    final Map<String, Object?> dispatch =
-        (step['dispatchAction']! as Map).cast<String, Object?>();
+    final Map<String, Object?> dispatch = (step['dispatchAction']! as Map)
+        .cast<String, Object?>();
     assertKnownKeys(dispatch, _knownKeys['dispatchAction']!, where);
     final surfaceId = dispatch['surfaceId']! as String;
     final componentId = dispatch['componentId']! as String;
-    final SurfaceModel<ComponentApi>? surface =
-        processor.model.getSurface(surfaceId);
+    final SurfaceModel<ComponentApi>? surface = processor.model.getSurface(
+      surfaceId,
+    );
     expect(surface, isNotNull, reason: "$where: no surface '$surfaceId'");
     final context = ComponentContext(
       surface!,

@@ -64,7 +64,7 @@ abstract final class UrlSchema {
   static Schema _mark(UrlContext context, String? description, Schema? base) =>
       Schema.fromMap(<String, Object?>{
         ...(base ?? CommonSchemasV1.dynamicString).value,
-        if (description != null) 'description': description,
+        'description': ?description,
         urlContextKeyword: context.jsonValue,
       });
 }

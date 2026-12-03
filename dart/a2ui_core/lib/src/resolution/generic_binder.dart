@@ -609,8 +609,9 @@ class GenericBinder {
       schema,
       if (schema != null) ..._schemaReader.schemas(schema),
     ]) {
-      final ({bool declared, UrlContext? context}) annotation =
-          urlAnnotationOf(node);
+      final ({bool declared, UrlContext? context}) annotation = urlAnnotationOf(
+        node,
+      );
       if (annotation.declared) {
         return _withUrlContext(behavior, annotation.context);
       }

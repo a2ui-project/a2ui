@@ -242,15 +242,14 @@ class A2uiUrlBlockedError extends A2uiExpressionError {
   A2uiUrlBlockedError withContext({
     String? surfaceId,
     String? functionCallId,
-  }) =>
-      A2uiUrlBlockedError(
-        message,
-        expression: expression,
-        details: details,
-        cause: cause,
-        surfaceId: this.surfaceId ?? surfaceId,
-        functionCallId: this.functionCallId ?? functionCallId,
-      );
+  }) => A2uiUrlBlockedError(
+    message,
+    expression: expression,
+    details: details,
+    cause: cause,
+    surfaceId: this.surfaceId ?? surfaceId,
+    functionCallId: this.functionCallId ?? functionCallId,
+  );
 }
 
 /// Thrown for structural issues in the UI tree (missing surfaces, duplicate
