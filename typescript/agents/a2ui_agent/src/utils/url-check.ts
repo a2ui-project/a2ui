@@ -288,14 +288,17 @@ export function checkPayloadUrls(
     found: Omit<BlockedPayloadUrl, 'context' | 'redactedUrl'>,
     location: readonly (string | number)[],
   ) => {
-    const info: UrlCheckInfo = {
-      surfaceId: found.surfaceId,
-      catalogId: found.catalogId,
-      componentType: found.componentType,
-      componentId: found.componentId,
-      propertyName: found.propertyName,
-      functionName: found.functionName,
-    };
+    // The renderer's `openUrl` tells the policy only the function and the surface.
+    const info: UrlCheckInfo =
+      found.functionName !== undefined
+        ? {surfaceId: found.surfaceId, functionName: found.functionName}
+        : {
+            surfaceId: found.surfaceId,
+            catalogId: found.catalogId,
+            componentType: found.componentType,
+            componentId: found.componentId,
+            propertyName: found.propertyName,
+          };
     if (applyUrlSecurityPolicy(policy, url, context, info) !== undefined) return;
     const key = JSON.stringify([
       found.messageIndex,
@@ -519,8 +522,9 @@ export function checkPayloadUrls(
       if (existing !== undefined && !existing.implicit) return; // The renderer rejects it.
       if (existing !== undefined) {
         // Messages for the surface came first. For a new surface the renderer rejected them and
-        // applies this message; for one an earlier payload created, it rejects this one. The
-        // check takes the first reading, which checks every URL this message holds.
+        // applies this message; for one an earlier payload created, it rejects this one and keeps
+        // the components those messages set. The check follows both readings: it checks this
+        // message as a new surface and keeps rechecking the earlier components' bindings.
         epochs.set(surfaceId, (epochs.get(surfaceId) ?? 0) + 1);
       }
       deleted.delete(surfaceId);
@@ -535,6 +539,10 @@ export function checkPayloadUrls(
         bindingIndex: newBindingNode(),
       };
       surfaces.set(surfaceId, surface);
+      for (const [componentId, bindings] of existing?.bindings ?? []) {
+        surface.bindings.set(componentId, bindings);
+        for (const bound of bindings) addBinding(surface.bindingIndex, bound);
+      }
       if (isJsonObject(create['dataModel'])) {
         applyInitialData(surface, create['dataModel'], messageIndex);
       }
