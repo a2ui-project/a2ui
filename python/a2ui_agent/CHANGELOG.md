@@ -33,7 +33,9 @@
 - `Skill.to_markdown()` writes every string value in the YAML frontmatter, and
   every key below the top level, in double quotes and on one line, so a string
   such as `1e3` or `0o17` reads back as a string under YAML 1.2 as well as
-  YAML 1.1. For any other value, the parsed frontmatter is unchanged.
+  YAML 1.1. For any other value, the parsed frontmatter is unchanged
+  ([#4559](https://github.com/a2ui-project/a2ui/issues/4559),
+  [#4560](https://github.com/a2ui-project/a2ui/pull/4560)).
 
 ## 0.13.0 (2026-12-02)
 
