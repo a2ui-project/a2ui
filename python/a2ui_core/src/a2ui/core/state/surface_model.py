@@ -322,12 +322,17 @@ class SurfaceModel:
             self._url_security_policy, url, context, full_info
         )
         if result is None:
-            self._report_blocked_url(url, context, full_info)
+            self.report_blocked_url(url, context, full_info)
         return result
 
-    def _report_blocked_url(
+    def report_blocked_url(
         self, url: Any, context: UrlContext, info: UrlCheckInfo
     ) -> None:
+        """Reports a URL the policy already blocked, without checking it again.
+
+        Package-internal: for callers that ran `apply_url_security_policy`
+        themselves, so a policy (and its rewrite hooks) runs once per URL.
+        """
         if self._disposed:
             return
         # A non-string URL (blocked by the baseline) may be unhashable, such as

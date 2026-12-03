@@ -888,10 +888,11 @@ class MessageProcessor:
         self.model.add_surface(new_surface)
         if blocked_icon_url is not None:
             # Reports the blocked URL on the new surface's warning stream.
-            new_surface.sanitize_url(
+            new_surface.report_blocked_url(
                 blocked_icon_url,
                 "media",
                 UrlCheckInfo(
+                    surface_id=surface_id,
                     catalog_id=getattr(surface_catalog, "catalog_id", None),
                     property_name="theme.iconUrl",
                 ),
