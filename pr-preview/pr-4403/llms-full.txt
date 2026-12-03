@@ -3821,17 +3821,16 @@ Canonical URL: https://a2ui.org/guides/a2ui-in-mcp-apps/
 
 The `@a2ui/embed` library packages an A2UI v1.0 [renderer](/concepts/glossary/#renderer) and your [catalogs](/concepts/glossary/#catalog) into a single-file **[MCP App](https://modelcontextprotocol.io/extensions/apps/overview)** (`ui://` HTML resource with MIME type `text/html;profile=mcp-app`), so external [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) Apps hosts such as Claude Desktop, VS Code, Cursor, Windsurf, Antigravity, Goose, or OpenAI Codex Desktop display interactive A2UI [surfaces](/concepts/glossary/#surface) without adding A2UI code to the host. If you own and control the host application, integrate an A2UI [Renderer SDK](/concepts/sdks/#renderer-sdk) natively instead of embedding an iframe.
 
-## Choose a level
+## Choose an authoring mode
 
-All three levels build on the same `@a2ui/embed` iframe runtime, `a2ui-embed build` CLI, and `structuredContent.a2ui` contract, adding complexity only when your workflow needs it. They differ in who authors the [A2UI Express](/concepts/inference-formats/) layout and who owns the component catalog:
+Both modes build on the same `@a2ui/embed` iframe runtime, `a2ui-embed build` CLI, and `structuredContent.a2ui` contract. They differ in whether the outer host model or a backend agent authors the [A2UI Express](/concepts/inference-formats/) layout:
 
-| Level                                                                                     | Install / packages                                                                  | Who authors A2UI  | Catalog                                                         | Server LLM needed | Best fit                                                                                                                                                                      |
-| :---------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------- | :---------------- | :-------------------------------------------------------------- | :---------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Level 1: Pass-through renderer](#level-1-add-interactive-ui-with-no-server-code)         | **Interactive UI** plugin (one-click install from IDE or desktop host plugin store) | Host model        | Prebuilt private superset of Basic Catalog (follows host theme) | No                | One-click install for adding interactive UI generation to an agent UI that already supports MCP Apps, with zero server code.                                                  |
-| [Level 2: Domain rendering kit (backend optional)](#level-2-build-a-domain-rendering-kit) | `@a2ui/embed` + `@a2ui/embed/mcp/express`                                           | Host model        | Your domain catalog, templates, and companion skill             | No                | Specialized rendering kits for one narrow domain over data the host already has (`sendDataModel` + `submit`), with optional `dataRef` handles and `app.action` backend hooks. |
-| [Level 3: Server-side agent](#level-3-compose-surfaces-with-a-server-side-agent)          | `@a2ui/embed/mcp/server` + `@a2ui/agent`                                            | Server-side agent | Your domain catalog                                             | Yes               | Hosted 1P or SaaS MCP servers that already run a backend agent, need single-turn latency, and keep A2UI invisible to the host model.                                          |
+| Mode                                                                                   | Packages                                  | Who authors A2UI  | Server LLM needed | Best fit                                                                                                                                                                      |
+| :------------------------------------------------------------------------------------- | :---------------------------------------- | :---------------- | :---------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Host-authored rendering kit (backend optional)](#build-a-host-authored-rendering-kit) | `@a2ui/embed` + `@a2ui/embed/mcp/express` | Host model        | No                | Specialized rendering kits for one narrow domain over data the host already has (`sendDataModel` + `submit`), with optional `dataRef` handles and `app.action` backend hooks. |
+| [Server-authored agent](#compose-surfaces-with-a-server-side-agent)                    | `@a2ui/embed/mcp/server` + `@a2ui/agent`  | Server-side agent | Yes               | Hosted 1P or SaaS MCP servers that already run a backend agent, need single-turn latency, and keep A2UI invisible to the host model.                                          |
 
-The guide below walks through each level in order of complexity, starting with a zero-code plugin install, then building a custom domain rendering kit with `@a2ui/embed`, and finally composing surfaces with a server-side agent.
+The guide below starts with a host-authored rendering kit (requiring no backend LLM or API key), then shows how to add optional backend data tools and server actions, and finally shows how to compose surfaces with a server-side agent.
 
 > **Note**
   See the [MCP Integration Overview](/guides/mcp-overview/) to compare all four MCP patterns. Use this
@@ -3841,23 +3840,7 @@ The guide below walks through each level in order of complexity, starting with a
   natively, see [Serve A2UI Layouts from an MCP Server](/guides/a2ui-over-mcp/) and [Call MCP Tools from
   A2UI](/guides/mcp-catalog/).
 
-## Level 1: Add interactive UI with no server code
-
-End users can add interactive UI generation to MCP Apps hosts without writing server code or installing an npm package. In v1, **Interactive UI** ships self-contained bundles for two primary targets plus standard stdio configuration for any other MCP Apps host:
-
-- **Antigravity**: distributed as a Marketplace plugin bundling the server, HTML app, companion skill, and trigger rule.
-- **Claude Desktop, Goose, and registry-aware hosts**: distributed as a self-contained `.mcpb` Desktop Extension on GitHub Releases and listed in the Official MCP Registry.
-- **Other MCP Apps hosts (VS Code, Cursor, Windsurf, OpenAI Codex Desktop, etc.)**: connect the same standalone local stdio server through your host's `mcp.json` configuration.
-
-Inside the bundle, the server uses `@a2ui/embed/mcp/express` (`registerExpressTools` with `allowSubmit: true`) and ships a prebuilt private superset of the Basic Catalog (`ChoiceCards`, sortable `Table`, inline-SVG `Chart`, `KpiStrip`, `Stepper`, `ProgressBar`, `Badge`, and `Collapsible` alongside standard Basic components and functions). The host model transforms chat context or results from existing headless MCP servers into interactive comparison cards, tables, charts, and sliders, while user selections flow back into chat via `sendDataModel` and `submit`.
-
-By design, **Interactive UI** runs locally with zero outbound network requests (`default-src 'none'` in the iframe and no remote URL fetching in the server). Fetching arbitrary LLM-authored image URLs on the user's machine would create a covert data-exfiltration channel via URL paths or query strings, defeating the MCP Apps sandbox. Visuals at Level 1 rely on inline SVG charts, icons, and structured components. When your use case needs external or authoritative photos, move to [Level 2](#level-2-build-a-domain-rendering-kit), where a domain server controls its own CDN (`csp.resourceDomains`), bundles static assets with `a2ui-embed build`, or hydrates only server-owned `dataRef` URLs.
-
-Visual styling adapts automatically to the host's light and dark theme variables. When you want to replace the general-purpose catalog with components tailored to a specific domain, build a custom rendering kit in [Level 2](#level-2-build-a-domain-rendering-kit).
-
----
-
-## Level 2: Build a domain rendering kit
+## Build a host-authored rendering kit
 
 A domain rendering kit pairs custom Web Components with `@a2ui/embed/mcp/express` so the host model can render specialized interactive views for one narrow field without running a backend LLM. A kit works standalone over data the host already gathered from local tools, web search, or other MCP servers, and can optionally connect to your own backend data tools and server actions.
 
@@ -3877,7 +3860,7 @@ npm install @a2ui/embed @a2ui/agent @a2ui/web_core @a2ui/lit lit @modelcontextpr
 - `@a2ui/embed/mcp/server`: serves the app resource, validates messages, and routes in-place actions and follow-ups.
 - `@a2ui/embed/mcp/express`: generates catalog guides and transforms host-authored A2UI Express format into A2UI v1.0 JSON format.
 - `@a2ui/embed/mcp`: runs the A2UI renderer inside the MCP App iframe.
-- `@a2ui/embed/contract`: defines the versioned `structuredContent.a2ui` wire schema and helper types.
+- `@a2ui/embed/contract`: defines the `structuredContent.a2ui` wire schema and helper types.
 
 `@a2ui/agent` generates catalog-aware Express guides and transforms host-authored Express format into A2UI v1.0 JSON messages.
 
@@ -4120,7 +4103,7 @@ Ask the host to compare nonstop flights from SFO to Tokyo. The host gathers the 
 
 ### Optional: Connect backend data tools and stateful actions
 
-When your server owns backend APIs, databases, or authoritative records (such as live fares and booking links) that the host model should not copy or mutate, extend the same Level 2 server with three optional pieces:
+When your server owns backend APIs, databases, or authoritative records (such as live fares and booking links) that the host model should not copy or mutate, extend the same server with three optional pieces:
 
 - **Opaque `dataRef` handles (`resolveDataRef`)**: Return a compact text summary and an opaque `dataRef` handle from plain-text MCP data tools (`server.registerTool`). When the host passes `dataRef` to `render_flights_view`, `registerExpressTools` merges the authoritative server records directly into the surface [Data Model](/concepts/data-binding/), overriding non-editable keys so fares, flight numbers, and booking links cannot be hallucinated. List UI state fields (such as `selectedCabin`) in `editableKeys`, and optionally check component trees with `validateComponents`.
 - **In-place server actions (`app.action`)**: Handle interactive clicks routed through the app-only `a2ui_action` tool (`_meta.ui.visibility: ['app']`), validating `event.context` against `argsSchema` and returning targeted [`updateDataModel`](/specification/v1.0/schemas/#agent_to_renderer.json/$defs/UpdateDataModelMessage) updates without starting a new model turn.
@@ -4221,7 +4204,7 @@ registerExpressTools(app, {
 
 ---
 
-## Level 3: Compose surfaces with a server-side agent
+## Compose surfaces with a server-side agent
 
 Hosted 1P or SaaS MCP servers that already run a backend agent, want single-turn latency, and prefer to keep A2UI invisible to the outer host model can compose surfaces on the server instead of calling `registerExpressTools`. Invoke `@a2ui/agent` (`A2uiGenerator` + `CatalogConfig`) inside `app.tool(...)`, append `app.describeActions()` to `catalog.instructions`, and append a server-owned `updateDataModel` message with your verified domain data:
 
@@ -4300,7 +4283,7 @@ Any MCP server in Python, Go, Rust, or Java can serve an HTML file built by `a2u
 2. Attach `_meta: {"ui": {"resourceUri": "ui://a2ui/app.html"}}` to model-facing UI tools, and return a text summary in `content` plus `{"a2ui": {"messages": [...]}}` in `structuredContent`.
 3. Register an app-only `a2ui_action` tool (`_meta: {"ui": {"visibility": ["app"]}}`) accepting `{name, surfaceId, sourceComponentId?, context}` to handle button clicks and follow-ups.
 
-In Python (`pip install "mcp>=1.20,<2" a2ui-agent-sdk`), transform Express format into A2UI v1.0 JSON from either the host model (Level 2) or a backend model (Level 3) with `A2uiGenerator` and wrap the resulting messages in `CallToolResult`:
+In Python (`pip install "mcp>=1.20,<2" a2ui-agent-sdk`), transform Express format into A2UI v1.0 JSON from either the host model or a backend model with `A2uiGenerator` and wrap the resulting messages in `CallToolResult`:
 
 ```python
 # Inside your MCP server's call_tool handler
@@ -4338,11 +4321,11 @@ return types.CallToolResult(
 
 ### Configure Content Security Policy, images, theming, and tool names
 
-MCP Apps iframes default to `default-src 'none'` with inline `<script>` and `<style>` tags plus `data:` and `blob:` media. Wildcard origins such as `https:` are dropped by compliant hosts, so choose one of three image strategies depending on where your images live:
+MCP Apps iframes default to `default-src 'none'` with inline `<script>` and `<style>` tags plus `data:` and `blob:` media. Wildcard origins such as `https:` are dropped by compliant hosts, and servers should never fetch arbitrary LLM-authored URLs on the user's behalf (doing so creates a covert data-exfiltration channel via URL paths or query strings, defeating the MCP Apps no-egress sandbox). Choose one of three image strategies depending on where your images live:
 
-- **Known domain CDN (`csp.resourceDomains`)**: For Level 2 or Level 3 servers backed by a predictable image host, allowlist those explicit origins on `createA2uiApp` (also used for external font stylesheets such as `https://fonts.googleapis.com` and `https://fonts.gstatic.com` if you use the Basic Catalog `Icon` font rather than inline SVG icons).
+- **Known domain CDN (`csp.resourceDomains`)**: For servers backed by a predictable image host, allowlist those explicit origins on `createA2uiApp` (also used for external font stylesheets such as `https://fonts.googleapis.com` and `https://fonts.gstatic.com` if you use the Basic Catalog `Icon` font rather than inline SVG icons).
 - **Bundled static assets**: Import `.webp`, `.png`, `.jpg`, or `.svg` assets inside your custom catalog components and let `a2ui-embed build` inline them as `data:` URIs in `dist/a2ui-app.html` with zero network requests and zero CSP changes.
-- **Server-side `data:` URI hydration (`transformMessages`)**: For Level 2 domain servers whose authoritative backend records (`dataRef`) reference partner image hosts across varying origins, pass a `transformMessages` hook to `registerExpressTools` that fetches and downscales **only server-owned URLs** (never arbitrary LLM-supplied URLs, which would bypass the iframe's no-egress guarantee and create a data-exfiltration channel) with SSRF checks and inlines `data:` URIs into **component props** rather than `dataModel` so `sendDataModel` context stays below its 16 KiB limit.
+- **Server-side `data:` URI hydration (`transformMessages`)**: For domain servers whose authoritative backend records (`dataRef`) reference partner image hosts across varying origins, pass a `transformMessages` hook to `registerExpressTools` that fetches and downscales **only server-owned URLs** with SSRF checks and inlines `data:` URIs into **component props** rather than `dataModel` so `sendDataModel` context stays below its 16 KiB limit.
 
 `createA2uiApp` also accepts optional `csp.connectDomains`, `resourceUri` (default: `'ui://a2ui/app.html'`), `resourceName` (default: `'A2UI app'`), and `prefersBorder` (default: host decides):
 
@@ -4417,7 +4400,7 @@ return toToolResult({
 ```
 
 <details>
-<summary>End-to-end MCP Apps sequence diagram (Level 2 flights rendering kit)</summary>
+<summary>End-to-end MCP Apps sequence diagram (flights rendering kit)</summary>
 
 ```mermaid
 sequenceDiagram
@@ -12798,7 +12781,7 @@ Use the table below to pick the guide that matches your host environment and MCP
 ## How the patterns fit together
 
 1. When you own the web application, `@a2ui/catalog-mcp` connects your Lit, React, or Angular renderer directly to MCP `Client` sessions. Surfaces can call tools with `callMcpTool` and write returned JSON into the surface [Data Model](/concepts/data-binding/) ([Call MCP Tools from A2UI](/guides/mcp-catalog/)), or mount third-party `ui://` HTML widgets inside a double-iframe sandbox with `McpApp` ([Embed MCP Apps in A2UI Surfaces](/guides/mcp-apps-in-a2ui/)).
-2. When an MCP server emits A2UI messages, it can publish declarative component layouts as `a2ui://` resources (`application/a2ui+json`) and return compact `updateDataModel` updates from `tools/call` ([Serve A2UI Layouts from an MCP Server](/guides/a2ui-over-mcp/)). If the outer client supports MCP Apps (`ui://` HTML iframes) rather than A2UI natively, `@a2ui/embed` packages an A2UI v1.0 web renderer and your catalogs into a single-file `ui://` HTML bundle so either the host model (via the **Interactive UI** plugin or a custom kit using `@a2ui/embed/mcp/express`) or a server-side agent can compose surfaces delivered in `structuredContent.a2ui` ([Render A2UI Inside an MCP App](/guides/a2ui-in-mcp-apps/)).
+2. When an MCP server emits A2UI messages, it can publish declarative component layouts as `a2ui://` resources (`application/a2ui+json`) and return compact `updateDataModel` updates from `tools/call` ([Serve A2UI Layouts from an MCP Server](/guides/a2ui-over-mcp/)). If the outer client supports MCP Apps (`ui://` HTML iframes) rather than A2UI natively, `@a2ui/embed` packages an A2UI v1.0 web renderer and your catalogs into a single-file `ui://` HTML bundle so either the host model (via `@a2ui/embed/mcp/express`) or a server-side agent can compose surfaces delivered in `structuredContent.a2ui` ([Render A2UI Inside an MCP App](/guides/a2ui-in-mcp-apps/)).
 
 ---
 
