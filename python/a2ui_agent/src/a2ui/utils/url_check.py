@@ -45,14 +45,18 @@ _Path = tuple[str | int, ...]
 # A `~` that doesn't start `~0` or `~1`, which makes a data path invalid.
 _BAD_POINTER_ESCAPE = re.compile(r"~(?![01])")
 
+# How deep the search for list template children goes into a component.
+_MAX_TEMPLATE_SCAN_DEPTH = 64
+
 
 @dataclass(frozen=True)
 class BlockedPayloadUrl:
     """A URL that the policy blocked, as `check_payload_urls` reports it.
 
     Attributes:
-        message_index: Index of the message holding the URL, or the binding
-            to it, in the payload.
+        message_index: Index of the message holding the URL in the payload:
+            the component's message for a literal, or, for a bound value, the
+            `createSurface` or `updateDataModel` message that wrote it.
         surface_id: The surface the URL appears on.
         property_name: The property holding the URL, as a path with `[]` for
             list items, such as `"url"`, `"items[].imageUrl"`, or
@@ -90,8 +94,8 @@ class PayloadUrlCheckResult:
             nothing is blocked, these are the payload's own message objects.
             With `on_blocked="strip"`, the messages that held a blocked URL
             are copies with each blocked value replaced by an empty string.
-        blocked: Every blocked URL, in payload order. Empty when every URL
-            passes.
+        blocked: Every blocked URL, in the order the replayed payload reaches
+            it, each reported once. Empty when every URL passes.
     """
 
     messages: list[Any]
@@ -99,18 +103,49 @@ class PayloadUrlCheckResult:
 
 
 @dataclass(frozen=True)
-class _PayloadComponent:
+class _UrlValue:
+    """A value of a component that holds a URL or a binding to one."""
+
+    value: Any
+    context: UrlContext
+    path: _Path
+
+
+@dataclass(frozen=True)
+class _LiveComponent:
+    """A component the simulated surface holds, with its URL values."""
+
     message_index: int
-    surface_id: str
-    component: dict[str, Any]
     base_path: _Path
+    component_id: str | None
+    component_type: str
+    catalog_id: str | None
     at_least_v10: bool
+    template_child: bool
+    url_values: tuple[_UrlValue, ...]
+
+
+@dataclass(frozen=True)
+class _DataWrite:
+    """An accepted write to a surface's data model.
+
+    Attributes:
+        segments: The data path written, as `DataModel` parses it.
+        message_index: The message that wrote it.
+        location: Where the written value sits in that message.
+    """
+
+    segments: tuple[str, ...]
+    message_index: int
+    location: _Path
 
 
 @dataclass
 class _PayloadSurface:
     catalog_id: str | None = None
     data_model: DataModel = field(default_factory=DataModel)
+    writes: list[_DataWrite] = field(default_factory=list)
+    components: dict[str, _LiveComponent] = field(default_factory=dict)
 
 
 def check_payload_urls(
@@ -133,13 +168,18 @@ def check_payload_urls(
     `url_properties` map, which wins over the catalog. The basic catalogs'
     `theme.iconUrl` is checked as `media`.
 
-    Each value is checked as the renderer resolves it:
+    The payload is replayed in message order, as the renderer applies it. A
+    `createSurface` for a surface that already exists is ignored, and the
+    messages for a deleted surface are skipped until it is created again. Each
+    value is checked as the renderer resolves it:
 
-    1. A literal string is checked as is.
-    2. A data binding with an absolute path is checked against the value the
-       payload's `createSurface.dataModel` and `updateDataModel` messages leave
-       at that path, if any.
-    3. A relative binding (inside a list template), a binding to a value the
+    1. A literal string is checked when its component arrives.
+    2. A data binding (`{"@path": ...}` in v1.0, `{"path": ...}` in v0.9) is
+       checked against the value the payload's `createSurface.dataModel` and
+       `updateDataModel` messages hold at that path when its component
+       arrives, and again after each later update that writes to the path. A
+       relative path resolves against the data model root.
+    3. A relative binding of a list template child, a binding to a value the
        payload doesn't set, and a function call such as `formatString` can't
        be resolved without the renderer's state, so they are not checked here;
        the renderer checks them.
@@ -162,12 +202,13 @@ def check_payload_urls(
             `PermissiveUrlSecurityPolicy`, which applies only the built-in
             baseline checks.
         on_blocked: What to do with a blocked URL. `"report"` lists it and
-            leaves the messages as they are. `"strip"` also replaces the value
-            holding it (the URL, or the binding to it) with an empty string in
-            a copy of the messages. The renderer's baseline blocks an empty
-            URL, so the property resolves to unset, as it would after the
-            renderer blocked the URL itself, and the message still matches the
-            catalog's schema.
+            leaves the messages as they are. `"strip"` also replaces the URL
+            with an empty string in a copy of the message that holds it: the
+            component's message for a literal, or the message that wrote a
+            bound value. The renderer's baseline blocks an empty URL, so the
+            property resolves to unset, as it would after the renderer blocked
+            the URL itself, and the message still matches the catalog's
+            schema.
 
     Returns:
         The messages to send and the blocked URLs.
@@ -178,55 +219,22 @@ def check_payload_urls(
     if on_blocked not in ("report", "strip"):
         raise ValueError(f"on_blocked must be 'report' or 'strip', not {on_blocked!r}.")
     active_policy: UrlSecurityPolicy = policy or PermissiveUrlSecurityPolicy()
+    host_url_properties = getattr(active_policy, "url_properties", None)
     messages = _to_message_list(payload)
+    template_children = _template_children(messages)
     surfaces: dict[str, _PayloadSurface] = {}
-    components: list[_PayloadComponent] = []
-    themes: list[tuple[int, str, dict[str, Any]]] = []
-
-    for index, message in enumerate(messages):
-        if not isinstance(message, dict):
-            continue
-        at_least_v10 = is_at_least_version(message.get("version"), "v1.0")
-        create = message.get("createSurface")
-        if isinstance(create, dict) and isinstance(create.get("surfaceId"), str):
-            surface_id = create["surfaceId"]
-            surface = _PayloadSurface()
-            if isinstance(create.get("catalogId"), str):
-                surface.catalog_id = create["catalogId"]
-            _apply_initial_data(surface.data_model, create.get("dataModel"))
-            surfaces[surface_id] = surface
-            if isinstance(create.get("theme"), dict):
-                themes.append((index, surface_id, create["theme"]))
-            _collect_components(
-                create.get("components"),
-                index,
-                surface_id,
-                ("createSurface", "components"),
-                at_least_v10,
-                components,
-            )
-        update = message.get("updateComponents")
-        if isinstance(update, dict) and isinstance(update.get("surfaceId"), str):
-            _collect_components(
-                update.get("components"),
-                index,
-                update["surfaceId"],
-                ("updateComponents", "components"),
-                at_least_v10,
-                components,
-            )
-        data = message.get("updateDataModel")
-        if isinstance(data, dict) and isinstance(data.get("surfaceId"), str):
-            surface = surfaces.setdefault(data["surfaceId"], _PayloadSurface())
-            _apply_data_update(surface.data_model, data.get("path"), data.get("value"))
-
+    deleted: set[str] = set()
     blocked: list[BlockedPayloadUrl] = []
     strip: list[tuple[int, _Path]] = []
+    reported: set[tuple[int, _Path, str | None, str]] = set()
 
     def check(
         url: Any, context: UrlContext, found: BlockedPayloadUrl, path: _Path
     ) -> None:
         if not isinstance(url, str):
+            return
+        key = (found.message_index, path, found.component_id, found.property_name)
+        if key in reported:
             return
         info = UrlCheckInfo(
             surface_id=found.surface_id,
@@ -237,6 +245,7 @@ def check_payload_urls(
         )
         if apply_url_security_policy(active_policy, url, context, info) is not None:
             return
+        reported.add(key)
         blocked.append(
             BlockedPayloadUrl(
                 message_index=found.message_index,
@@ -252,83 +261,170 @@ def check_payload_urls(
         )
         strip.append((found.message_index, path))
 
-    for index, surface_id, theme in themes:
-        catalog_id = surfaces[surface_id].catalog_id
-        if catalog_id is None or catalog_id not in BASIC_CATALOG_URL_PROPERTIES:
-            continue
+    def check_value(
+        surface_id: str,
+        surface: _PayloadSurface,
+        component: _LiveComponent,
+        url_value: _UrlValue,
+    ) -> None:
+        property_name = _property_name_of(url_value.path)
+        binding = _binding_path(url_value.value, component.at_least_v10)
+        if binding is None:
+            check(
+                url_value.value,
+                url_value.context,
+                _found(
+                    component.message_index,
+                    surface_id,
+                    property_name,
+                    catalog_id=component.catalog_id,
+                    component_type=component.component_type,
+                    component_id=component.component_id,
+                ),
+                component.base_path + url_value.path,
+            )
+            return
+        data_path = _resolved_binding_path(binding, component.template_child)
+        if data_path is None:
+            return
+        segments = _data_segments(data_path)
+        source = _last_write(surface.writes, segments)
+        if source is None:
+            return
         check(
-            theme.get("iconUrl"),
-            "media",
-            _found(index, surface_id, "theme.iconUrl", catalog_id=catalog_id),
-            ("createSurface", "theme", "iconUrl"),
-        )
-
-    for entry in components:
-        component_type = entry.component.get("component")
-        if not isinstance(component_type, str):
-            continue
-        surface = surfaces.get(entry.surface_id) or _PayloadSurface()
-        named_catalog_id = _component_catalog_id(
-            entry, catalogs, surface.catalog_id, component_type
-        )
-        catalog = _find_catalog(catalogs, named_catalog_id, component_type)
-        schema: Any
-        defs: Mapping[str, Any]
-        if catalog is not None:
-            component_catalog_id = catalog.id
-            schema = catalog.resolved_component_schema(component_type)
-            defs = _validation_defs(catalog)
-        elif named_catalog_id is not None and all(
-            c.id != named_catalog_id for c in catalogs
-        ):
-            # The component's catalog isn't one the agent holds. Its schema is
-            # unknown, so only the properties the built-in list or the
-            # policy's `url_properties` name for that catalog are checked.
-            component_catalog_id, schema, defs = named_catalog_id, None, {}
-        else:
-            continue
-        component_id = entry.component.get("id")
-        overrides = _url_property_overrides(
-            component_catalog_id,
-            component_type,
-            getattr(active_policy, "url_properties", None),
-        )
-
-        def visit(
-            value: Any,
-            context: UrlContext,
-            path: _Path,
-            *,
-            entry: _PayloadComponent = entry,
-            surface: _PayloadSurface = surface,
-            component_catalog_id: str = component_catalog_id,
-            component_type: str = component_type,
-            component_id: Any = component_id,
-        ) -> None:
-            data_path = _absolute_binding_path(value)
-            found = _found(
-                entry.message_index,
-                entry.surface_id,
-                _property_name_of(path),
-                catalog_id=component_catalog_id,
-                component_type=component_type,
-                component_id=component_id if isinstance(component_id, str) else None,
+            _read_data(surface.data_model, data_path),
+            url_value.context,
+            _found(
+                source.message_index,
+                surface_id,
+                property_name,
+                catalog_id=component.catalog_id,
+                component_type=component.component_type,
+                component_id=component.component_id,
                 data_path=data_path,
-            )
-            resolved = (
-                value
-                if data_path is None
-                else _read_data(surface.data_model, data_path)
-            )
-            check(resolved, context, found, entry.base_path + path)
-
-        _walk_component(
-            defs,
-            schema,
-            entry.component,
-            overrides,
-            visit,
+            ),
+            source.location + segments[len(source.segments) :],
         )
+
+    def add_components(
+        surface_id: str,
+        surface: _PayloadSurface,
+        components: Any,
+        message_index: int,
+        base: _Path,
+        at_least_v10: bool,
+    ) -> None:
+        if not isinstance(components, list):
+            return
+        for list_index, component in enumerate(components):
+            if not isinstance(component, dict):
+                continue
+            if isinstance(component.get("id"), str):
+                # An update replaces the component and the bindings it held.
+                surface.components.pop(component["id"], None)
+            live = _live_component(
+                catalogs,
+                host_url_properties,
+                surface.catalog_id,
+                component,
+                message_index,
+                base + (list_index,),
+                at_least_v10,
+                template_children.get(surface_id, set()),
+            )
+            if live is None:
+                continue
+            if live.component_id is not None and live.url_values:
+                surface.components[live.component_id] = live
+            for url_value in live.url_values:
+                check_value(surface_id, surface, live, url_value)
+
+    def recheck_bound_values(
+        surface_id: str, surface: _PayloadSurface, written: tuple[str, ...]
+    ) -> None:
+        for component in list(surface.components.values()):
+            for url_value in component.url_values:
+                binding = _binding_path(url_value.value, component.at_least_v10)
+                if binding is None:
+                    continue
+                data_path = _resolved_binding_path(binding, component.template_child)
+                if data_path is None:
+                    continue
+                if _data_segments(data_path)[: len(written)] == written:
+                    check_value(surface_id, surface, component, url_value)
+
+    def live_surface(surface_id: str) -> _PayloadSurface | None:
+        # A surface the payload never created was created by an earlier
+        # payload: its catalog and data are unknown here.
+        if surface_id in deleted:
+            return None
+        return surfaces.setdefault(surface_id, _PayloadSurface())
+
+    for index, message in enumerate(messages):
+        if not isinstance(message, dict):
+            continue
+        at_least_v10 = is_at_least_version(message.get("version"), "v1.0")
+        create = message.get("createSurface")
+        if isinstance(create, dict) and isinstance(create.get("surfaceId"), str):
+            surface_id = create["surfaceId"]
+            if surface_id in surfaces:
+                # The renderer rejects a second `createSurface` for a surface.
+                continue
+            deleted.discard(surface_id)
+            surface = _PayloadSurface()
+            if isinstance(create.get("catalogId"), str):
+                surface.catalog_id = create["catalogId"]
+            surfaces[surface_id] = surface
+            _apply_initial_data(surface, create.get("dataModel"), index)
+            theme = create.get("theme")
+            catalog_id = surface.catalog_id
+            if (
+                isinstance(theme, dict)
+                and catalog_id is not None
+                and catalog_id in BASIC_CATALOG_URL_PROPERTIES
+            ):
+                check(
+                    theme.get("iconUrl"),
+                    "media",
+                    _found(index, surface_id, "theme.iconUrl", catalog_id=catalog_id),
+                    ("createSurface", "theme", "iconUrl"),
+                )
+            add_components(
+                surface_id,
+                surface,
+                create.get("components"),
+                index,
+                ("createSurface", "components"),
+                at_least_v10,
+            )
+            continue
+        update = message.get("updateComponents")
+        if isinstance(update, dict) and isinstance(update.get("surfaceId"), str):
+            target = live_surface(update["surfaceId"])
+            if target is not None:
+                add_components(
+                    update["surfaceId"],
+                    target,
+                    update.get("components"),
+                    index,
+                    ("updateComponents", "components"),
+                    at_least_v10,
+                )
+            continue
+        data = message.get("updateDataModel")
+        if isinstance(data, dict) and isinstance(data.get("surfaceId"), str):
+            target = live_surface(data["surfaceId"])
+            if target is not None:
+                written = _apply_data_update(
+                    target, data.get("path"), data.get("value"), index
+                )
+                if written is not None:
+                    recheck_bound_values(data["surfaceId"], target, written)
+            continue
+        delete = message.get("deleteSurface")
+        if isinstance(delete, dict) and isinstance(delete.get("surfaceId"), str):
+            surfaces.pop(delete["surfaceId"], None)
+            deleted.add(delete["surfaceId"])
 
     if on_blocked != "strip" or not strip:
         return PayloadUrlCheckResult(messages=messages, blocked=blocked)
@@ -375,31 +471,111 @@ def _to_message_list(payload: Any) -> list[Any]:
     return [payload]
 
 
-def _collect_components(
-    components: Any,
+def _template_children(messages: list[Any]) -> dict[str, set[str]]:
+    """Returns, per surface, the IDs of the components used as list templates.
+
+    A template child is a component whose ID is the string `componentId` of
+    an object inside any component of its surface in the payload. Its relative
+    bindings resolve against the list item, which the payload can't tell.
+    """
+    found: dict[str, set[str]] = {}
+
+    def collect(node: Any, into: set[str], depth: int) -> None:
+        if depth > _MAX_TEMPLATE_SCAN_DEPTH:
+            return
+        if isinstance(node, dict):
+            if isinstance(node.get("componentId"), str):
+                into.add(node["componentId"])
+            for child in node.values():
+                collect(child, into, depth + 1)
+        elif isinstance(node, list):
+            for child in node:
+                collect(child, into, depth + 1)
+
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        for kind in ("createSurface", "updateComponents"):
+            body = message.get(kind)
+            if not isinstance(body, dict) or not isinstance(body.get("surfaceId"), str):
+                continue
+            components = body.get("components")
+            if not isinstance(components, list):
+                continue
+            into = found.setdefault(body["surfaceId"], set())
+            for component in components:
+                if isinstance(component, dict):
+                    for key, child in component.items():
+                        if key != "id":
+                            collect(child, into, 0)
+    return found
+
+
+def _live_component(
+    catalogs: Sequence[CatalogApi],
+    host_url_properties: UrlPropertyMap | None,
+    surface_catalog_id: str | None,
+    component: dict[str, Any],
     message_index: int,
-    surface_id: str,
-    base: _Path,
+    base_path: _Path,
     at_least_v10: bool,
-    into: list[_PayloadComponent],
-) -> None:
-    if not isinstance(components, list):
-        return
-    for list_index, component in enumerate(components):
-        if isinstance(component, dict):
-            into.append(
-                _PayloadComponent(
-                    message_index,
-                    surface_id,
-                    component,
-                    base + (list_index,),
-                    at_least_v10,
-                )
-            )
+    template_children: set[str],
+) -> _LiveComponent | None:
+    """Resolves a component's catalog and finds the values holding URLs."""
+    component_type = component.get("component")
+    if not isinstance(component_type, str):
+        return None
+    component_id = component.get("id")
+    if not isinstance(component_id, str):
+        component_id = None
+    named_catalog_id = _component_catalog_id(
+        component, at_least_v10, catalogs, surface_catalog_id, component_type
+    )
+    catalog = _find_catalog(catalogs, named_catalog_id, component_type)
+    schema: Any
+    defs: Mapping[str, Any]
+    component_catalog_id: str | None
+    if catalog is not None:
+        component_catalog_id = catalog.id
+        schema = catalog.resolved_component_schema(component_type)
+        defs = _validation_defs(catalog)
+    elif named_catalog_id is not None and all(
+        c.id != named_catalog_id for c in catalogs
+    ):
+        # The component's catalog isn't one the agent holds. Its schema is
+        # unknown, so only the properties the built-in list or the policy's
+        # `url_properties` name for that catalog are checked.
+        component_catalog_id, schema, defs = named_catalog_id, None, {}
+    else:
+        component_catalog_id = None
+    url_values: list[_UrlValue] = []
+    if component_catalog_id is not None:
+        _walk_component(
+            defs,
+            schema,
+            component,
+            _url_property_overrides(
+                component_catalog_id, component_type, host_url_properties
+            ),
+            lambda value, context, path: url_values.append(
+                _UrlValue(value, context, path)
+            ),
+        )
+    return _LiveComponent(
+        message_index=message_index,
+        base_path=base_path,
+        component_id=component_id,
+        component_type=component_type,
+        catalog_id=component_catalog_id,
+        at_least_v10=at_least_v10,
+        template_child=component_id is not None and component_id in template_children,
+        url_values=tuple(url_values),
+    )
 
 
 def _component_catalog_id(
-    entry: _PayloadComponent,
+    component: dict[str, Any],
+    at_least_v10: bool,
     catalogs: Sequence[CatalogApi],
     surface_catalog_id: str | None,
     component_type: str,
@@ -411,9 +587,8 @@ def _component_catalog_id(
     declares a `catalogId` property of its own. Otherwise, and before v1.0,
     it is the surface's catalog.
     """
-    if not entry.at_least_v10:
+    if not at_least_v10:
         return surface_catalog_id
-    component = entry.component
     if "@catalogId" in component:
         named = component["@catalogId"]
     elif "catalogId" in component:
@@ -575,10 +750,62 @@ def _walk(
             if name not in value or (not path and name in skip_top_level):
                 continue
             _walk(prop, value[name], path + (name,), defs, skip_top_level, visit, seen)
+    if isinstance(value, dict):
+        _walk_extra_keys(
+            schema, value, path, defs, skip_top_level, visit, seen, properties
+        )
     items = schema.get("items")
     if isinstance(items, dict) and isinstance(value, list):
         for i, item in enumerate(value):
             _walk(items, item, path + (i,), defs, skip_top_level, visit, seen)
+
+
+def _walk_extra_keys(
+    schema: dict[str, Any],
+    value: dict[Any, Any],
+    path: _Path,
+    defs: Mapping[str, Any],
+    skip_top_level: set[str],
+    visit: Callable[[Any, UrlContext, _Path], None],
+    seen: frozenset[str],
+    properties: Any,
+) -> None:
+    """Walks the keys `properties` doesn't name with the schemas for them.
+
+    A key matching a `patternProperties` pattern is walked with that pattern's
+    schema; any other key with a schema-valued `additionalProperties`.
+    """
+    declared = properties if isinstance(properties, dict) else {}
+    patterns = schema.get("patternProperties")
+    pattern_schemas: list[tuple[re.Pattern[str], dict[str, Any]]] = []
+    if isinstance(patterns, dict):
+        for pattern, pattern_schema in patterns.items():
+            if not isinstance(pattern, str) or not isinstance(pattern_schema, dict):
+                continue
+            try:
+                pattern_schemas.append((re.compile(pattern), pattern_schema))
+            except re.error:
+                continue
+    additional = schema.get("additionalProperties")
+    for name, item in value.items():
+        if (
+            not isinstance(name, str)
+            or name in declared
+            or (not path and _is_envelope_key(name, skip_top_level))
+        ):
+            continue
+        matched = [s for p, s in pattern_schemas if p.search(name)]
+        for extra in matched or ([additional] if isinstance(additional, dict) else []):
+            _walk(extra, item, path + (name,), defs, skip_top_level, visit, seen)
+
+
+def _is_envelope_key(name: str, skip_top_level: set[str]) -> bool:
+    """Whether a top-level component key is not walked with `additionalProperties`.
+
+    These are the envelope (`id`, `component`, and `@`-prefixed keys) and the
+    properties the built-in list or the host's map already checked.
+    """
+    return name in ("id", "component") or name.startswith("@") or name in skip_top_level
 
 
 def _property_name_of(path: _Path) -> str:
@@ -592,19 +819,48 @@ def _property_name_of(path: _Path) -> str:
     return name
 
 
-def _absolute_binding_path(value: Any) -> str | None:
-    """Returns the absolute path of a data binding, or None.
+def _binding_path(value: Any, at_least_v10: bool) -> str | None:
+    """Returns the path of a data binding, or None, by the renderer's rule.
 
-    A binding is `{"@path": ...}` in v1.0 and `{"path": ...}` in v0.9. A
-    relative path, inside a list template, returns None.
+    A binding is an object with a string `@path` in v1.0, or `path` in v0.9,
+    and no `componentId` (which makes it a list template). Other keys are
+    ignored.
     """
-    if not isinstance(value, dict) or len(value) != 1:
+    if not isinstance(value, dict) or "componentId" in value:
         return None
-    path = value.get("@path", value.get("path"))
-    return path if isinstance(path, str) and path.startswith("/") else None
+    path = value.get("@path" if at_least_v10 else "path")
+    return path if isinstance(path, str) else None
 
 
-def _apply_initial_data(data_model: DataModel, initial: Any) -> None:
+def _resolved_binding_path(binding: str, template_child: bool) -> str | None:
+    """Resolves a binding path against the data model root.
+
+    A list template child's relative path resolves against the list item,
+    which the payload can't tell, so it returns None.
+    """
+    if template_child and not binding.startswith("/"):
+        return None
+    return DataModel.resolve_path(binding)
+
+
+def _data_segments(path: str) -> tuple[str, ...]:
+    """Splits a data path into segments as `DataModel` does."""
+    return tuple(s.replace("~1", "/").replace("~0", "~") for s in path.split("/") if s)
+
+
+def _last_write(
+    writes: list[_DataWrite], segments: tuple[str, ...]
+) -> _DataWrite | None:
+    """Returns the last write that set the value at a data path, if any."""
+    for write in reversed(writes):
+        if segments[: len(write.segments)] == write.segments:
+            return write
+    return None
+
+
+def _apply_initial_data(
+    surface: _PayloadSurface, initial: Any, message_index: int
+) -> None:
     """Sets a `createSurface.dataModel` key by key, as the renderer does.
 
     The renderer stops at the first key its data model rejects.
@@ -615,16 +871,28 @@ def _apply_initial_data(data_model: DataModel, initial: Any) -> None:
         if not isinstance(key, str) or not key:
             continue
         pointer = "/" + key.replace("~", "~0").replace("/", "~1")
-        if not _set_data(data_model, pointer, value):
+        if not _set_data(surface.data_model, pointer, value):
             return
+        surface.writes.append(
+            _DataWrite(
+                _data_segments(pointer),
+                message_index,
+                ("createSurface", "dataModel", key),
+            )
+        )
 
 
-def _apply_data_update(data_model: DataModel, path: Any, value: Any) -> None:
+def _apply_data_update(
+    surface: _PayloadSurface, path: Any, value: Any, message_index: int
+) -> tuple[str, ...] | None:
     """Applies an `updateDataModel` as the renderer's `DataModel` does.
 
     An update the renderer rejects (an invalid path, a forbidden key, a
     non-numeric segment on a list, a list index above its maximum) is skipped,
     so the values checked are the ones the renderer would hold.
+
+    Returns:
+        The segments of the path written, or None if the update was skipped.
     """
     if path is None or path == "":
         path = "/"
@@ -633,8 +901,14 @@ def _apply_data_update(data_model: DataModel, path: Any, value: Any) -> None:
         or not path.startswith("/")
         or _BAD_POINTER_ESCAPE.search(path)
     ):
-        return
-    _set_data(data_model, path, value)
+        return None
+    if not _set_data(surface.data_model, path, value):
+        return None
+    segments = _data_segments(path)
+    surface.writes.append(
+        _DataWrite(segments, message_index, ("updateDataModel", "value"))
+    )
+    return segments
 
 
 def _set_data(data_model: DataModel, path: str, value: Any) -> bool:
@@ -654,13 +928,23 @@ def _read_data(data_model: DataModel, path: str) -> Any:
 
 
 def _replace_at(root: Any, path: _Path, value: Any) -> None:
+    """Replaces the value at a path, if it exists.
+
+    A data path's segments are strings, so a numeric one indexes a list.
+    """
     current = root
     for segment in path[:-1]:
         try:
-            current = current[segment]
-        except (KeyError, IndexError, TypeError):
+            current = current[_index_for(current, segment)]
+        except (KeyError, IndexError, TypeError, ValueError):
             return
     try:
-        current[path[-1]] = value
-    except (IndexError, TypeError):
+        current[_index_for(current, path[-1])] = value
+    except (IndexError, TypeError, ValueError):
         return
+
+
+def _index_for(container: Any, segment: str | int) -> str | int:
+    if isinstance(container, list) and isinstance(segment, str):
+        return int(segment)
+    return segment

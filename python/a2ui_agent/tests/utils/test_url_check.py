@@ -238,8 +238,9 @@ def test_absolute_bindings_use_the_data_the_payload_sets() -> None:
         ],
         policy=_CDN_ONLY,
     )
+    # A bound value is reported in the message that wrote it.
     assert [(b.message_index, b.component_id, b.data_path) for b in result.blocked] == [
-        (2, "leak", "/photos/leak")
+        (1, "leak", "/photos/leak")
     ]
     assert result.blocked[0].redacted_url == "https://attacker.example"
 
@@ -308,11 +309,12 @@ def test_strip_replaces_blocked_values_in_copies() -> None:
         [_BASIC_V10], payload, policy=_CDN_ONLY, on_blocked="strip"
     )
     assert len(result.blocked) == 2
-    assert result.messages[0] is payload[0]
+    # A bound value is stripped where the payload writes it; the binding stays.
+    assert result.messages[0] == _create(_V10_BASIC_ID, dataModel={"leak": ""})
     assert result.messages[1] == _update(
         {"id": "root", "component": "Image", "url": "https://cdn.example.com/a"},
         {"id": "lit", "component": "Image", "url": ""},
-        {"id": "bound", "component": "Image", "url": ""},
+        {"id": "bound", "component": "Image", "url": {"@path": "/leak"}},
     )
     assert payload == before
 
@@ -397,9 +399,10 @@ def test_v09_payload_and_theme_icon_url() -> None:
         (b.message_index, b.property_name, b.data_path) for b in result.blocked
     ] == [
         (0, "theme.iconUrl", None),
-        (2, "url", "/p"),
+        (1, "url", "/p"),
     ]
     assert result.messages[0]["createSurface"]["theme"] == {"iconUrl": ""}
+    assert result.messages[1]["updateDataModel"]["value"] == ""
 
 
 def test_host_url_properties_win_over_the_catalog() -> None:
@@ -663,3 +666,294 @@ def test_a_throwing_policy_blocks() -> None:
 def test_rejects_an_unknown_on_blocked_value() -> None:
     with pytest.raises(ValueError, match="on_blocked"):
         check_payload_urls([_BASIC_V10], [], on_blocked="drop")  # type: ignore[arg-type]
+
+
+def _image(component_id: str, url: Any) -> dict[str, Any]:
+    return {"id": component_id, "component": "Image", "url": url}
+
+
+def test_create_surface_for_a_live_surface_is_ignored() -> None:
+    # The renderer rejects the second `createSurface`, so the surface keeps
+    # the product catalog (which has no `Image`) and its data.
+    result = check_payload_urls(
+        [_PRODUCT, _BASIC_V10],
+        [
+            _create(_PRODUCT_ID, dataModel={"u": "https://cdn.example.com/a"}),
+            _create(
+                _V10_BASIC_ID,
+                dataModel={"u": "https://attacker.example/data"},
+                theme={"iconUrl": "https://attacker.example/icon"},
+                components=[_image("inline", "https://attacker.example/inline")],
+            ),
+            _update(_image("img", "https://attacker.example/a")),
+        ],
+        policy=_CDN_ONLY,
+    )
+    assert result.blocked == []
+
+
+def test_delete_surface_skips_later_messages_until_it_is_created_again() -> None:
+    result = check_payload_urls(
+        [_PRODUCT, _BASIC_V10],
+        [
+            _create(_PRODUCT_ID, dataModel={"u": "https://attacker.example/old"}),
+            _v10({"deleteSurface": {"surfaceId": "s"}}),
+            # Dropped by the renderer: the surface no longer exists.
+            _data("/v", "https://attacker.example/dropped"),
+            _update(
+                _image("dropped", "https://attacker.example/dropped"),
+                _image("bound", {"@path": "/v"}),
+            ),
+            _create(_V10_BASIC_ID),
+            # The new surface starts with empty data and the basic catalog.
+            _update(
+                _image("old", {"@path": "/u"}),
+                _image("lit", "https://attacker.example/x"),
+            ),
+        ],
+        policy=_CDN_ONLY,
+    )
+    assert [(b.message_index, b.component_id) for b in result.blocked] == [(5, "lit")]
+
+
+def test_updates_for_an_unseen_surface_use_an_implicit_surface() -> None:
+    result = check_payload_urls(
+        [_BASIC_V10],
+        [
+            _data("/u", "https://attacker.example/a"),
+            _update(_image("img", {"@path": "/u"})),
+        ],
+        policy=_CDN_ONLY,
+    )
+    assert [(b.message_index, b.catalog_id, b.data_path) for b in result.blocked] == [
+        (0, _V10_BASIC_ID, "/u")
+    ]
+
+
+def test_a_value_overwritten_after_the_component_arrives_is_reported() -> None:
+    result = check_payload_urls(
+        [_BASIC_V10],
+        [
+            _create(_V10_BASIC_ID),
+            _update(_image("img", {"@path": "/photo/url"})),
+            _data("/photo", {"url": "https://attacker.example/?d=secret"}),
+            _data("/photo/url", "https://cdn.example.com/safe.png"),
+            _data("/other", "https://attacker.example/unbound"),
+        ],
+        policy=_CDN_ONLY,
+        on_blocked="strip",
+    )
+    assert [(b.message_index, b.component_id, b.data_path) for b in result.blocked] == [
+        (2, "img", "/photo/url")
+    ]
+    assert result.messages[2]["updateDataModel"]["value"] == {"url": ""}
+
+
+def test_a_replaced_component_is_not_rechecked() -> None:
+    result = check_payload_urls(
+        [_BASIC_V10],
+        [
+            _create(_V10_BASIC_ID),
+            _update(_image("img", {"@path": "/u"}), _image("other", {"@path": "/v"})),
+            _update(_image("img", "https://cdn.example.com/a.png")),
+            # A replacement the catalog can't resolve still drops the binding.
+            _update({"id": "other"}),
+            _data("/u", "https://attacker.example/a"),
+            _data("/v", "https://attacker.example/v"),
+        ],
+        policy=_CDN_ONLY,
+    )
+    assert result.blocked == []
+
+
+def test_a_root_update_rechecks_every_bound_component() -> None:
+    result = check_payload_urls(
+        [_BASIC_V10],
+        [
+            _create(_V10_BASIC_ID),
+            _update(_image("a", {"@path": "/a"}), _image("b", {"@path": "/b/c"})),
+            _data(
+                "/",
+                {
+                    "a": "https://attacker.example/a",
+                    "b": {"c": "https://attacker.example/c"},
+                },
+            ),
+        ],
+        policy=_CDN_ONLY,
+        on_blocked="strip",
+    )
+    assert [(b.message_index, b.component_id) for b in result.blocked] == [
+        (2, "a"),
+        (2, "b"),
+    ]
+    assert result.messages[2]["updateDataModel"]["value"] == {"a": "", "b": {"c": ""}}
+
+
+def test_bindings_follow_the_renderer_rule() -> None:
+    url = "https://attacker.example/a"
+    result = check_payload_urls(
+        [_BASIC_V10],
+        [
+            _create(_V10_BASIC_ID, dataModel={"u": url}),
+            _update(
+                _image("extra", {"@path": "/u", "note": "x"}),
+                _image("relative", {"@path": "u"}),
+                # Not bindings in v1.0.
+                _image("template", {"@path": "/u", "componentId": "c"}),
+                _image("v09_key", {"path": "/u"}),
+            ),
+        ],
+        policy=_CDN_ONLY,
+    )
+    assert [(b.component_id, b.data_path) for b in result.blocked] == [
+        ("extra", "/u"),
+        ("relative", "/u"),
+    ]
+
+
+def test_v09_bindings_use_path_only() -> None:
+    def v09(body: dict[str, Any]) -> dict[str, Any]:
+        return {"version": "v0.9", **body}
+
+    result = check_payload_urls(
+        [_BASIC_V09],
+        [
+            v09({
+                "createSurface": {
+                    "surfaceId": "s",
+                    "catalogId": _V09_BASIC_ID,
+                    "dataModel": {"u": "https://attacker.example/a"},
+                }
+            }),
+            v09({
+                "updateComponents": {
+                    "surfaceId": "s",
+                    "components": [
+                        _image("path", {"path": "u", "note": "x"}),
+                        _image("at_path", {"@path": "/u"}),
+                    ],
+                }
+            }),
+        ],
+        policy=_CDN_ONLY,
+    )
+    assert [(b.component_id, b.data_path) for b in result.blocked] == [("path", "/u")]
+
+
+def test_relative_bindings_of_template_children_stay_unchecked() -> None:
+    result = check_payload_urls(
+        [_BASIC_V10],
+        [
+            _create(
+                _V10_BASIC_ID,
+                dataModel={
+                    "url": "https://attacker.example/root",
+                    "abs": "https://attacker.example/abs",
+                },
+            ),
+            _update(
+                {
+                    "id": "list",
+                    "component": "List",
+                    "children": {"componentId": "item", "@path": "/items"},
+                },
+                _image("item", {"@path": "url"}),
+            ),
+            _update(_image("item", {"@path": "/abs"})),
+        ],
+        policy=_CDN_ONLY,
+    )
+    assert [(b.component_id, b.data_path) for b in result.blocked] == [("item", "/abs")]
+
+
+def test_bound_values_are_reported_and_stripped_where_they_are_written() -> None:
+    payload = [
+        _create(
+            _V10_BASIC_ID,
+            dataModel={"photos": [{"url": "https://attacker.example/0"}]},
+        ),
+        _update(_image("img", {"@path": "/photos/0/url"})),
+        # The same component again, with nothing new written: reported once.
+        _update(_image("img", {"@path": "/photos/0/url"})),
+    ]
+    result = check_payload_urls(
+        [_BASIC_V10], payload, policy=_CDN_ONLY, on_blocked="strip"
+    )
+    assert [
+        (b.message_index, b.component_id, b.property_name, b.data_path)
+        for b in result.blocked
+    ] == [(0, "img", "url", "/photos/0/url")]
+    assert result.messages[0]["createSurface"]["dataModel"] == {"photos": [{"url": ""}]}
+    assert result.messages[1] is payload[1]
+    assert result.messages[2] is payload[2]
+
+
+_GALLERY_ID = "https://example.com/gallery/catalog.json"
+_GALLERY = Catalog.from_json({
+    "catalogId": _GALLERY_ID,
+    "protocolVersion": "1.0",
+    "components": {
+        "Gallery": {
+            "type": "object",
+            "properties": {
+                "component": {"const": "Gallery"},
+                "imgs": {
+                    "type": "object",
+                    "properties": {"caption": {"type": "string"}},
+                    "patternProperties": {"^alt_": {"type": "string"}},
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-a2ui-url-context": "media",
+                    },
+                },
+            },
+            "required": ["component"],
+        },
+        "Extras": {
+            "type": "object",
+            "properties": {"component": {"const": "Extras"}},
+            "patternProperties": {
+                "Icon$": {"type": "string", "x-a2ui-url-context": "media"}
+            },
+            "additionalProperties": {"type": "string", "x-a2ui-url-context": "media"},
+            "required": ["component"],
+        },
+    },
+})
+
+
+def test_schema_valued_additional_and_pattern_properties_are_walked() -> None:
+    result = check_payload_urls(
+        [_GALLERY],
+        [
+            _create(_GALLERY_ID),
+            _update({
+                "id": "g",
+                "component": "Gallery",
+                "imgs": {
+                    "caption": "https://attacker.example/caption",
+                    "a": "https://attacker.example/a",
+                    "b": "https://cdn.example.com/b",
+                    "alt_a": "https://attacker.example/alt",
+                },
+            }),
+            # The envelope keys aren't walked with a component's own
+            # `additionalProperties`.
+            _update({
+                "id": "x",
+                "component": "Extras",
+                "@note": "y",
+                "logo": "https://attacker.example/logo",
+                "appIcon": "https://attacker.example/icon",
+            }),
+        ],
+        policy=_CDN_ONLY,
+        on_blocked="strip",
+    )
+    assert [(b.component_id, b.property_name) for b in result.blocked] == [
+        ("g", "imgs.a"),
+        ("x", "logo"),
+        ("x", "appIcon"),
+    ]
+    assert result.messages[1]["updateComponents"]["components"][0]["imgs"]["a"] == ""
