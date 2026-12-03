@@ -26,6 +26,11 @@ import A2UICore
 /// Markdown links. Marked properties resolve already checked, and checking a rewritten URL
 /// again could block it.
 ///
+/// A blocked URL is reported synchronously, so a check made while SwiftUI evaluates a view's
+/// `body` publishes its ``URLBlockedWarning`` during the view update. Subscribers that change
+/// view state in response should receive warnings asynchronously, for example with
+/// `.receive(on: DispatchQueue.main)`.
+///
 /// ```swift
 /// @Environment(\.a2uiURLSanitizer) private var sanitizeURL
 ///
@@ -34,17 +39,27 @@ import A2UICore
 public struct A2UIURLSanitizer: Sendable {
   private let sanitize: @MainActor @Sendable (String, URLContext, URLCheckInfo?) -> String?
 
+  /// Whether the policy allows `data:image/svg+xml` URLs as media, which media views pass to
+  /// the baseline check they run on resolved URLs.
+  public let allowsSVGDataURLs: Bool
+
   /// Creates a sanitizer from a function that returns the URL to use, or `nil` to block it.
+  ///
+  /// - Parameters:
+  ///   - allowsSVGDataURLs: Whether the policy allows `data:image/svg+xml` URLs as media.
+  ///   - sanitize: Returns the URL to use, possibly rewritten, or `nil` to block it.
   public init(
+    allowsSVGDataURLs: Bool = false,
     _ sanitize: @escaping @MainActor @Sendable (String, URLContext, URLCheckInfo?) -> String?
   ) {
+    self.allowsSVGDataURLs = allowsSVGDataURLs
     self.sanitize = sanitize
   }
 
   /// Creates a sanitizer bound to a surface's URL security policy.
   @MainActor
   public init(surface: SurfaceViewModel) {
-    self.init { url, context, info in
+    self.init(allowsSVGDataURLs: surface.urlSecurityPolicy.allowSVGDataURLs) { url, context, info in
       surface.sanitizeURL(url, context: context, info: info)
     }
   }

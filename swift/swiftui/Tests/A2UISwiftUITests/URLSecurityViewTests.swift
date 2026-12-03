@@ -76,6 +76,17 @@ struct URLSecurityViewTests {
     #expect(sanitize("javascript:alert(1)", context: .navigation) == nil)
   }
 
+  @Test func surfaceSanitizerCarriesThePolicySVGOption() {
+    let surface = SurfaceViewModel(
+      surfaceID: "main",
+      catalogs: [],
+      urlSecurityPolicy: PermissiveURLSecurityPolicy(allowSVGDataURLs: true)
+    )
+
+    #expect(A2UIURLSanitizer(surface: surface).allowsSVGDataURLs)
+    #expect(!A2UIURLSanitizer.baseline.allowsSVGDataURLs)
+  }
+
   @Test func audioPlayerLoadsOnlyURLsThatPassTheBaseline() {
     let model = A2UIAudioPlayerModel()
 
@@ -83,6 +94,9 @@ struct URLSecurityViewTests {
     #expect(model.player == nil)
 
     model.load(urlString: " https://example.com/a.mp3")
+    #expect(model.player == nil)
+
+    model.load(urlString: "/var/mobile/a.mp3")
     #expect(model.player == nil)
 
     model.load(urlString: "https://example.com/a.mp3")
