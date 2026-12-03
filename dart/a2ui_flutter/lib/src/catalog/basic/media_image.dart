@@ -36,7 +36,7 @@ import 'package:material_ui/material_ui.dart';
 ///       : A2uiMediaImage(src, errorBuilder: (_, _, _) => Text(alt ?? ''));
 /// },
 /// ```
-class A2uiMediaImage extends StatelessWidget {
+class A2uiMediaImage extends StatefulWidget {
   /// Shows the image at [url], building [errorBuilder] when it can't.
   const A2uiMediaImage(
     this.url, {
@@ -64,37 +64,64 @@ class A2uiMediaImage extends StatelessWidget {
   final ImageErrorWidgetBuilder errorBuilder;
 
   @override
+  State<A2uiMediaImage> createState() => _A2uiMediaImageState();
+}
+
+class _A2uiMediaImageState extends State<A2uiMediaImage> {
+  /// The image to show, or null when [A2uiMediaImage.url] can't be loaded.
+  /// Worked out only when the URL changes, since checking and decoding a
+  /// large `data:` URL on every build would cost a frame each time.
+  ImageProvider? _provider;
+
+  @override
+  void initState() {
+    super.initState();
+    _provider = _providerFor(widget.url);
+  }
+
+  @override
+  void didUpdateWidget(A2uiMediaImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) _provider = _providerFor(widget.url);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final String lower = url.toLowerCase();
-    // The baseline check keeps an image built by hand from loading what the
-    // policy would never allow; the resolver already checked [url]. Parsing a
-    // data: URL runs during build, so a malformed one builds the error widget
-    // here instead of throwing before Image can report it.
-    final ImageProvider? provider =
-        const PermissiveUrlSecurityPolicy().sanitizeUrl(
-              url,
-              UrlContext.media,
-            ) ==
-            null
-        ? null
-        : lower.startsWith('http://') || lower.startsWith('https://')
-        ? NetworkImage(url)
-        : _DataUrlImage.tryParse(url);
+    final ImageProvider? provider = _provider;
     if (provider == null) {
-      return errorBuilder(
+      return widget.errorBuilder(
         context,
-        FormatException('Unsupported image URL', url),
+        FormatException('Unsupported image URL', widget.url),
         null,
       );
     }
     return Image(
       image: provider,
-      fit: fit,
-      semanticLabel: semanticLabel,
-      excludeFromSemantics: excludeFromSemantics,
-      errorBuilder: errorBuilder,
+      fit: widget.fit,
+      semanticLabel: widget.semanticLabel,
+      excludeFromSemantics: widget.excludeFromSemantics,
+      errorBuilder: widget.errorBuilder,
     );
   }
+}
+
+/// The image at [url], or null when it isn't one this widget loads.
+///
+/// The baseline check keeps an image built by hand from loading what the
+/// policy would never allow; the resolver already checked [url]. A malformed
+/// `data:` URL is parsed here, so it builds the error widget instead of
+/// throwing before `Image` can report it.
+ImageProvider? _providerFor(String url) {
+  if (const PermissiveUrlSecurityPolicy().sanitizeUrl(url, UrlContext.media) ==
+      null) {
+    return null;
+  }
+  // Only the scheme is lowercased, since a `data:` URL can be megabytes long.
+  final int colon = url.indexOf(':');
+  final String scheme = colon < 0 ? '' : url.substring(0, colon).toLowerCase();
+  return scheme == 'http' || scheme == 'https'
+      ? NetworkImage(url)
+      : _DataUrlImage.tryParse(url);
 }
 
 /// The image inline in a `data:` URL.

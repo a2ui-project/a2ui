@@ -38,20 +38,22 @@
 - **Breaking:** `Image`, `Video` and `AudioPlayer` load the URLs the surface's
   URL security policy resolved, in place of their own `http`/`https` check.
   A URL the policy blocks (by default `javascript:`, `file:`, SVG and
-  non-media `data:` URLs, and `http(s)` URLs without a host) renders nothing,
-  where it used to show a broken-image or failure icon, and a player shows a
-  failure for an allowed URL it can't stream, such as a `data:` or relative
-  URL. Set
-  `urlSecurityPolicy` on `MessageProcessor` to limit which hosts media loads
-  from
+  non-media `data:` URLs, and `http(s)` URLs without a host) resolves to no
+  URL: `Image` renders nothing, where it used to show a broken-image icon,
+  and `Video` and `AudioPlayer` show an idle player with playback disabled,
+  as for a missing URL, where they used to show a failure icon. A player
+  shows a failure for an allowed URL it can't stream, such as a `data:` or
+  relative URL. Set `urlSecurityPolicy` on `MessageProcessor` to limit which
+  hosts media loads from
   ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
   [#4120](https://github.com/a2ui-project/a2ui/pull/4120)).
 - Adds `A2uiMediaImage`, which shows an image from a URL the policy allowed:
   it fetches an `http` or `https` URL, decodes a `data:` URL of an `image/*`
   type in memory, and builds its error widget for any other URL, such as a
   relative one, a `data:` URL that doesn't decode, or a URL the URL baseline
-  blocks. `Image` and the `Video` poster use it. Use it in an `A2uiMarkdownBuilder` image builder so allowed
-  `data:` images in markdown show too
+  blocks. `Image` and the `Video` poster use it. Use it in an
+  `A2uiMarkdownBuilder` image builder so allowed `data:` images in markdown
+  show too
   ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
   [#4120](https://github.com/a2ui-project/a2ui/pull/4120)).
 - `Image` renders a `data:` URL of an `image/*` type, such as an inline
