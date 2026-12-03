@@ -99,6 +99,16 @@ def _parse_leading_flags(tail: str, default_model: str) -> tuple[str, bool, str]
     return model, fresh, remaining
 
 
+def _strip_commonmark_indent(line: str) -> str | None:
+    """Strips 0-3 leading spaces; returns None for indented code lines."""
+    if line.startswith("\t"):
+        return None
+    stripped = line.lstrip(" ")
+    if len(line) - len(stripped) > 3:
+        return None
+    return stripped
+
+
 def _update_fence_state(
     stripped: str, active_char: str | None, active_len: int
 ) -> tuple[bool, str | None, int]:
@@ -135,14 +145,39 @@ def _build_guidance(inline_guidance: str, trailing_lines: list[str]) -> str:
     return guidance
 
 
+def _extract_unquoted_line(
+    line: str,
+    active_fence_char: str | None,
+    active_fence_len: int,
+    in_quoted_paragraph: bool,
+) -> tuple[str | None, str | None, int, bool]:
+    """Advances fence/quote state and returns an unquoted trigger candidate, if any."""
+    unindented = _strip_commonmark_indent(line)
+    if active_fence_char is None and not line.strip():
+        return None, None, 0, False
+    if active_fence_char is None and unindented is None:
+        return None, None, 0, in_quoted_paragraph
+    stripped = unindented or ""
+    matched_fence, active_fence_char, active_fence_len = _update_fence_state(
+        stripped, active_fence_char, active_fence_len
+    )
+    if matched_fence or active_fence_char is not None:
+        return None, active_fence_char, active_fence_len, False
+    if stripped.startswith(">"):
+        return None, None, 0, True
+    if in_quoted_paragraph:
+        return None, None, 0, True
+    return stripped, None, 0, False
+
+
 def parse_review_command(
     comment_body: str, default_model: str = DEFAULT_MODEL
 ) -> ReviewCommand | None:
     """Extracts an unquoted `/a2ui review` command and trailing guidance.
 
-    Ignores fenced code blocks and markdown blockquotes while searching for the
-    trigger line. Any remaining text on the trigger line and all subsequent
-    lines in the comment are captured as `guidance`.
+    Ignores fenced code blocks, indented code blocks, and markdown blockquotes
+    while searching for the trigger line. Any remaining text on the trigger line
+    and all subsequent lines in the comment are captured as `guidance`.
     """
     if not comment_body:
         return None
@@ -153,23 +188,15 @@ def parse_review_command(
     active_fence_len = 0
 
     for idx, line in enumerate(lines):
-        stripped = line.lstrip()
-        matched_fence, active_fence_char, active_fence_len = _update_fence_state(
-            stripped, active_fence_char, active_fence_len
+        candidate, active_fence_char, active_fence_len, in_quoted_paragraph = (
+            _extract_unquoted_line(
+                line, active_fence_char, active_fence_len, in_quoted_paragraph
+            )
         )
-        if matched_fence or active_fence_char is not None:
+        if candidate is None:
             continue
 
-        if not stripped:
-            in_quoted_paragraph = False
-            continue
-        if stripped.startswith(">"):
-            in_quoted_paragraph = True
-            continue
-        if in_quoted_paragraph:
-            continue
-
-        trigger_match = _TRIGGER_RE.match(stripped)
+        trigger_match = _TRIGGER_RE.match(candidate)
         if not trigger_match:
             continue
 

@@ -391,6 +391,10 @@ def build_pr_context_files(
     }
 
     prior_reviews = _serialize_prior_reviews(reviews, review_comments)
+    prioritized_runs = sorted(
+        check_runs,
+        key=lambda run: run.get("conclusion") in ("success", "neutral", "skipped"),
+    )
     ci_checks = [
         {
             "name": run.get("name", ""),
@@ -398,7 +402,7 @@ def build_pr_context_files(
             "conclusion": run.get("conclusion", ""),
             "summary": str((run.get("output") or {}).get("summary") or "")[:1000],
         }
-        for run in check_runs[:60]
+        for run in prioritized_runs[:60]
     ]
     diff_content = _format_diff_context(diff_text, base_sha, head_sha)
 
@@ -447,9 +451,10 @@ def build_review_prompt(
 
     checkout_guard = (
         "If checking out the pinned commit fails (for example after a force-push), "
-        "do not review `main` or another commit; stop immediately and write "
+        "do not review `main` or another commit; stop immediately, write "
         '`/workspace/review.json` with `recommendation: "needs_human_decision"`, '
-        "`comments: []`, and the checkout error in `summary`."
+        "`comments: []`, and the checkout error in `summary`, and echo it in a "
+        "fenced ```json block."
     )
 
     if resumed_env and prior_state is not None:
@@ -728,6 +733,12 @@ def _fetch_pr_context(gh: GitHubClient, config: _ReviewConfig) -> _PrContext:
         raise RuntimeError(f"Could not determine base/head SHA for PR #{pr_number}.")
 
     pr_files = gh.list_paginated(f"/repos/{owner}/{repo}/pulls/{pr_number}/files")
+    total_changed_files = int(pr_data.get("changed_files") or len(pr_files))
+    if total_changed_files > len(pr_files):
+        print(
+            f"PR #{pr_number} has {total_changed_files} changed files; "
+            f"file metadata truncated to first {len(pr_files)} files."
+        )
     valid_diff_lines = build_valid_diff_lines(pr_files)
     diff_text = _fetch_pr_diff(gh, owner, repo, pr_number, base_sha, head_sha)
     reviews = gh.list_paginated(

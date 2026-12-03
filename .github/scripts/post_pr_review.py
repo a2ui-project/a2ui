@@ -60,11 +60,12 @@ _FENCED_BLOCK_RE = re.compile(
     re.DOTALL,
 )
 _DISALLOWED_HTML_RE = re.compile(
-    r"<!--[\s\S]*?(?:-->|$)|</?(?:script|iframe|object|embed|img|svg|style|form|input|meta|link|base)\b[^>]*>",
+    r"<!--[\s\S]*?(?:-->|$)|</?(?:script|iframe|object|embed|img|svg|style|form|input|meta|link|base|picture|source|video|audio|details|summary|pre|textarea)\b[^>]*(?:>|$)",
     re.IGNORECASE,
 )
+_MARKDOWN_IMAGE_RE = re.compile(r"!(\[[^\]]*\]\s*[\(\[])")
 _UNSAFE_LINK_SCHEME_RE = re.compile(
-    r"(\[[^\]]*\]\(\s*)(?:javascript|vbscript|data):",
+    r"(\[[^\]]*\]\(\s*<?)(?:javascript|vbscript|data):",
     re.IGNORECASE,
 )
 _MENTION_RE = re.compile(
@@ -425,6 +426,7 @@ def _clean_plain_markdown(
 ) -> str:
     while True:
         updated = _DISALLOWED_HTML_RE.sub("", segment)
+        updated = _MARKDOWN_IMAGE_RE.sub(r"\1", updated)
         if updated == segment:
             break
         segment = updated
@@ -570,6 +572,36 @@ def _format_review_footer(
     return f"<sub>{' · '.join(meta_parts)}</sub>\n\n{format_bot_state_marker(state)}"
 
 
+def _step_open_fence(
+    line: str, active_char: str | None, active_len: int
+) -> tuple[str | None, int]:
+    if line.startswith("\t"):
+        return active_char, active_len
+    stripped = line.lstrip(" ")
+    if len(line) - len(stripped) > 3:
+        return active_char, active_len
+    match = _LEADING_FENCE_RE.match(stripped)
+    if not match:
+        return active_char, active_len
+    marker = match.group(0)
+    rest = stripped[len(marker) :]
+    if active_char is None:
+        if marker[0] == "`" and "`" in rest:
+            return None, 0
+        return marker[0], len(marker)
+    if marker[0] == active_char and len(marker) >= active_len and not rest.strip():
+        return None, 0
+    return active_char, active_len
+
+
+def _open_fence_marker(text: str) -> str:
+    active_char: str | None = None
+    active_len = 0
+    for line in text.splitlines():
+        active_char, active_len = _step_open_fence(line, active_char, active_len)
+    return (active_char * active_len) if active_char is not None else ""
+
+
 def _truncate_review_content(content: str, footer_len: int) -> str:
     notice = "\n\n_(Review body truncated to fit GitHub's size limit.)_"
     max_content_chars = max(0, MAX_REVIEW_BODY_CHARS - footer_len - 2)
@@ -578,7 +610,8 @@ def _truncate_review_content(content: str, footer_len: int) -> str:
     budget = max(0, max_content_chars - len(notice))
     truncated = content[:budget].rstrip()
     for _ in range(3):
-        closing = "\n```" if truncated.count("```") % 2 == 1 else ""
+        fence = _open_fence_marker(truncated)
+        closing = f"\n{fence}" if fence else ""
         unclosed = max(0, truncated.count("<details>") - truncated.count("</details>"))
         closing += "\n\n</details>" * unclosed
         if len(truncated) + len(closing) <= budget:
@@ -680,9 +713,15 @@ def submit_pr_review(
     except urllib.error.HTTPError as err:
         if err.code != 422 or not inline_comments:
             raise
+        err_detail = ""
+        try:
+            err_detail = err.read().decode("utf-8", errors="replace").strip()[:500]
+        except Exception:
+            err_detail = ""
         print(
-            "GitHub rejected inline review anchors with HTTP 422; "
-            "retrying with all comments folded into the summary."
+            "GitHub rejected inline review anchors with HTTP 422"
+            f" ({err_detail or err}); retrying with all comments folded into the"
+            " summary."
         )
         fallback_comments = sorted(
             payload.comments,

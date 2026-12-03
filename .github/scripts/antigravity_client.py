@@ -33,8 +33,16 @@ def _best_effort_cancel(client: Any, interaction_id: Any) -> None:
 def _is_permanent_poll_error(err: Exception) -> bool:
     status_code = getattr(err, "code", None) or getattr(err, "status_code", None)
     return (
-        isinstance(status_code, int) and 400 <= status_code < 500 and status_code != 429
+        isinstance(status_code, int)
+        and 400 <= status_code < 500
+        and status_code not in (408, 429)
     )
+
+
+def _format_timeout_duration(total_seconds: int) -> str:
+    if total_seconds < 60:
+        return f"{total_seconds} seconds"
+    return f"{total_seconds // 60} minutes"
 
 
 def poll_interaction(
@@ -52,10 +60,8 @@ def poll_interaction(
     while interaction.status in ("in_progress", "queued"):
         if attempts >= max_attempts:
             _best_effort_cancel(client, interaction.id)
-            raise TimeoutError(
-                f"{label} {interaction.id} timed out after "
-                f"{(max_attempts * poll_interval) // 60} minutes."
-            )
+            duration = _format_timeout_duration(max_attempts * poll_interval)
+            raise TimeoutError(f"{label} {interaction.id} timed out after {duration}.")
         time.sleep(poll_interval)
         attempts += 1
         try:

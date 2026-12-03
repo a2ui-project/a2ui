@@ -101,6 +101,32 @@ class TestParseReviewCommand(unittest.TestCase):
         assert cmd is not None
         self.assertEqual(cmd.guidance, "Check inline fences")
 
+    def test_ignores_indented_code_and_resets_quote_after_fence(self) -> None:
+        indented_body = (
+            "    /a2ui review indented 4 spaces\n"
+            "\t/a2ui review indented with tab\n"
+            "    ```\n"
+            "not inside fence because 4-space fence is indented code\n"
+        )
+        self.assertIsNone(prc.parse_review_command(indented_body))
+
+        # 4-space indented closing fence inside a real fence must not close it.
+        nested_indented_close = "```\n    ```\n/a2ui review still inside fence\n```\n"
+        self.assertIsNone(prc.parse_review_command(nested_indented_close))
+
+        # A fenced block right after a blockquote resets quoted-paragraph state.
+        quote_then_fence = (
+            "> quoted line\n```\nexample\n```\n/a2ui review Check after quote and fence"
+        )
+        cmd = prc.parse_review_command(quote_then_fence)
+        assert cmd is not None
+        self.assertEqual(cmd.guidance, "Check after quote and fence")
+
+        # 3 leading spaces is still a valid CommonMark trigger.
+        cmd_3_spaces = prc.parse_review_command("   /a2ui review Three spaces")
+        assert cmd_3_spaces is not None
+        self.assertEqual(cmd_3_spaces.guidance, "Three spaces")
+
     def test_multiline_guidance_with_crlf_line_endings(self) -> None:
         body = "/a2ui review Focus on DX\r\nCheck edge cases too.\r\n"
         cmd = prc.parse_review_command(body)
@@ -395,17 +421,21 @@ class TestPostPrReview(unittest.TestCase):
             model="gemini-4-hydrogen",
             round_number=1,
         )
-        result = ppr.submit_pr_review(
-            client,
-            owner="o",
-            repo="r",
-            pr_number=1,
-            payload=payload,
-            valid_diff_lines={"foo.py": {"LEFT": set(), "RIGHT": {10, 12}}},
-            state=state,
-        )
+        with patch("builtins.print") as mock_print:
+            result = ppr.submit_pr_review(
+                client,
+                owner="o",
+                repo="r",
+                pr_number=1,
+                payload=payload,
+                valid_diff_lines={"foo.py": {"LEFT": set(), "RIGHT": {10, 12}}},
+                state=state,
+            )
         self.assertEqual(result, {"id": 42})
         self.assertEqual(client.request_json.call_count, 2)
+        self.assertTrue(
+            any("invalid line" in str(call) for call in mock_print.call_args_list)
+        )
         first_body = client.request_json.call_args_list[0].args[2]
         second_body = client.request_json.call_args_list[1].args[2]
         self.assertEqual(first_body["event"], "COMMENT")
@@ -465,6 +495,44 @@ class TestPostPrReview(unittest.TestCase):
         self.assertNotIn("<script", sanitized.lower())
         self.assertNotIn("<!--", sanitized)
         self.assertIn("(blocked:alert(1))", sanitized)
+
+    def test_sanitize_markdown_blocks_media_unclosed_details_and_angle_links(
+        self,
+    ) -> None:
+        self.assertEqual(
+            ppr.sanitize_markdown("![alt](https://evil.example/p)"),
+            "[alt](https://evil.example/p)",
+        )
+        self.assertEqual(
+            ppr.sanitize_markdown("!![alt](https://evil.example/p)"),
+            "[alt](https://evil.example/p)",
+        )
+        self.assertEqual(
+            ppr.sanitize_markdown("!<img src=x>[alt][ref]"),
+            "[alt][ref]",
+        )
+        self.assertEqual(
+            ppr.sanitize_markdown(
+                '<picture><source srcset="https://evil.example/p"></picture>'
+            ),
+            "",
+        )
+        self.assertEqual(
+            ppr.sanitize_markdown('<img src="https://evil.example/p"'),
+            "",
+        )
+        self.assertEqual(
+            ppr.sanitize_markdown("x\n</details>\n<details><summary>spoof</summary>"),
+            "x\n\nspoof",
+        )
+        self.assertEqual(
+            ppr.sanitize_markdown("[click](<javascript:alert(1)>)"),
+            "[click](<blocked:alert(1)>)",
+        )
+        # Generics like List<String> must remain intact.
+        self.assertEqual(
+            ppr.sanitize_markdown("Use List<String>."), "Use List<String>."
+        )
 
     def test_formatters_prevent_leading_fence_and_table_fence_breakouts(
         self,
@@ -533,6 +601,38 @@ class TestPostPrReview(unittest.TestCase):
         self.assertLess(
             truncated.rindex("</details>"),
             truncated.index("_(Review body truncated"),
+        )
+
+    def test_truncate_review_content_closes_tilde_and_four_backtick_fences(
+        self,
+    ) -> None:
+        tilde_content = (
+            "<details>\n<summary>S</summary>\n\n~~~\n"
+            + ("x\n" * 35000)
+            + "~~~\n</details>"
+        )
+        truncated_tilde = ppr._truncate_review_content(tilde_content, 200)
+        self.assertLessEqual(len(truncated_tilde) + 202, ppr.MAX_REVIEW_BODY_CHARS)
+        self.assertEqual(truncated_tilde.count("~~~"), 2)
+        self.assertEqual(
+            truncated_tilde.count("<details>"), truncated_tilde.count("</details>")
+        )
+        self.assertLess(
+            truncated_tilde.rindex("~~~"),
+            truncated_tilde.rindex("</details>"),
+        )
+
+        four_tick_content = (
+            "Inline ```span``` does not open a fence.\n\n````markdown\n"
+            + ("y\n" * 35000)
+            + "````\n"
+        )
+        truncated_four = ppr._truncate_review_content(four_tick_content, 200)
+        self.assertLessEqual(len(truncated_four) + 202, ppr.MAX_REVIEW_BODY_CHARS)
+        self.assertTrue(
+            truncated_four.endswith(
+                "\n````\n\n_(Review body truncated to fit GitHub's size limit.)_"
+            )
         )
 
     def test_sanitize_markdown_preserves_code_html_and_strips_comments(
@@ -834,9 +934,23 @@ class TestPollInteraction(unittest.TestCase):
 
         client_timeout = MagicMock()
         client_timeout.interactions.get.return_value = queued
-        with self.assertRaises(TimeoutError):
+        with self.assertRaisesRegex(TimeoutError, "30 seconds"):
             agc.poll_interaction(client_timeout, queued, max_attempts=1)
         client_timeout.interactions.cancel.assert_called_once_with(id="int_1")
+
+        client_cancel_err = MagicMock()
+        client_cancel_err.interactions.get.return_value = queued
+        client_cancel_err.interactions.cancel.side_effect = RuntimeError(
+            "cancel failed"
+        )
+        with (
+            patch("builtins.print") as mock_print,
+            self.assertRaisesRegex(TimeoutError, "30 seconds"),
+        ):
+            agc.poll_interaction(client_cancel_err, queued, max_attempts=1)
+        self.assertTrue(
+            any("cancel failed" in str(call) for call in mock_print.call_args_list)
+        )
 
     @patch("time.sleep", return_value=None)
     def test_poll_interaction_fails_fast_on_4xx_and_programming_errors_but_retries_429(
@@ -851,11 +965,23 @@ class TestPollInteraction(unittest.TestCase):
                 super().__init__(f"HTTP {code}")
                 self.code = code
 
+        class FakeStatusCodeError(Exception):
+
+            def __init__(self, status_code: int) -> None:
+                super().__init__(f"HTTP {status_code}")
+                self.status_code = status_code
+
         client_401 = MagicMock()
         client_401.interactions.get.side_effect = FakeApiError(401)
         with self.assertRaises(FakeApiError):
             agc.poll_interaction(client_401, queued, max_attempts=5)
         self.assertEqual(client_401.interactions.get.call_count, 1)
+
+        client_status_401 = MagicMock()
+        client_status_401.interactions.get.side_effect = FakeStatusCodeError(401)
+        with self.assertRaises(FakeStatusCodeError):
+            agc.poll_interaction(client_status_401, queued, max_attempts=5)
+        self.assertEqual(client_status_401.interactions.get.call_count, 1)
 
         client_type = MagicMock()
         client_type.interactions.get.side_effect = TypeError("bad signature")
@@ -868,6 +994,24 @@ class TestPollInteraction(unittest.TestCase):
         res = agc.poll_interaction(client_429, queued, max_attempts=5)
         self.assertEqual(res.status, "completed")
         self.assertEqual(client_429.interactions.get.call_count, 2)
+
+        client_status_429 = MagicMock()
+        client_status_429.interactions.get.side_effect = [
+            FakeStatusCodeError(429),
+            done,
+        ]
+        res_status_429 = agc.poll_interaction(client_status_429, queued, max_attempts=5)
+        self.assertEqual(res_status_429.status, "completed")
+        self.assertEqual(client_status_429.interactions.get.call_count, 2)
+
+        client_status_408 = MagicMock()
+        client_status_408.interactions.get.side_effect = [
+            FakeStatusCodeError(408),
+            done,
+        ]
+        res_status_408 = agc.poll_interaction(client_status_408, queued, max_attempts=5)
+        self.assertEqual(res_status_408.status, "completed")
+        self.assertEqual(client_status_408.interactions.get.call_count, 2)
 
 
 class TestRunPrReview(unittest.TestCase):
@@ -1314,6 +1458,7 @@ class TestRunPrReview(unittest.TestCase):
         gh.request_json.side_effect = [
             {
                 "number": 9,
+                "changed_files": 350,
                 "base": {"ref": "main", "sha": "b1"},
                 "head": {"ref": "feat", "sha": "h1", "repo": {}},
             },
@@ -1321,7 +1466,7 @@ class TestRunPrReview(unittest.TestCase):
         ]
         gh.request_text.return_value = ""
         gh.list_paginated.side_effect = [
-            [],
+            [{"filename": "a.py"}],
             [{"id": 1}],
             [{"id": 20}, {"id": 10}],
         ]
@@ -1337,13 +1482,59 @@ class TestRunPrReview(unittest.TestCase):
             default_model="gemini-4-hydrogen",
             max_total_tokens=600_000,
         )
-        ctx = rpr._fetch_pr_context(gh, config)
-        reviews_call = gh.list_paginated.call_args_list[1]
-        comments_call = gh.list_paginated.call_args_list[2]
+        with patch("builtins.print") as mock_print:
+            ctx = rpr._fetch_pr_context(gh, config)
+        calls_by_endpoint = {
+            call.args[0]: call for call in gh.list_paginated.call_args_list
+        }
+        reviews_call = calls_by_endpoint["/repos/o/r/pulls/9/reviews"]
+        comments_call = next(
+            call for path, call in calls_by_endpoint.items() if "/comments" in path
+        )
         self.assertEqual(reviews_call.kwargs["max_pages"], 10)
         self.assertIn("sort=created&direction=desc", comments_call.args[0])
         self.assertEqual(comments_call.kwargs["max_pages"], 1)
         self.assertEqual([c["id"] for c in ctx.review_comments], [10, 20])
+        self.assertTrue(
+            any(
+                "truncated to first 1 files" in str(c)
+                for c in mock_print.call_args_list
+            )
+        )
+
+    def test_build_pr_context_files_prioritizes_failing_and_pending_checks(
+        self,
+    ) -> None:
+        check_runs: list[dict[str, object]] = [
+            {"name": f"pass-{i}", "status": "completed", "conclusion": "success"}
+            for i in range(65)
+        ]
+        check_runs.extend([
+            {"name": "late-failure", "status": "completed", "conclusion": "failure"},
+            {"name": "late-pending", "status": "in_progress", "conclusion": None},
+        ])
+        context_files = rpr.build_pr_context_files(
+            pr_data={
+                "number": 9,
+                "base": {"ref": "main", "sha": "b1"},
+                "head": {"ref": "feat", "sha": "h1", "repo": {}},
+            },
+            pr_files=[],
+            diff_text="",
+            reviews=[],
+            review_comments=[],
+            check_runs=check_runs,
+            command=prc.ReviewCommand("gemini-4-hydrogen", False, ""),
+            comment_author="m",
+            prior_state=None,
+            round_number=1,
+        )
+        serialized_checks = json.loads(
+            context_files["workspace/pr_context/ci_checks.json"]
+        )
+        self.assertEqual(len(serialized_checks), 60)
+        names = [c["name"] for c in serialized_checks]
+        self.assertEqual(names[:2], ["late-failure", "late-pending"])
 
     @patch("time.sleep", return_value=None)
     def test_incomplete_wrapup_recovers_malformed_json_and_checks_status(
