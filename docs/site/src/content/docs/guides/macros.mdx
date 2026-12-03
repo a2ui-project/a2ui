@@ -261,7 +261,7 @@ from a2ui.transformers.macros import MacroExpander
 
 from flight_macros import FlightCard
 
-expander = MacroExpander([FlightCard], on_error="raise")
+expander = MacroExpander([FlightCard])
 inference_catalogs = expander.transform_catalogs([BasicCatalog("1.0")])
 
 processor = A2uiRequestProcessor(catalogs=inference_catalogs)
@@ -432,7 +432,7 @@ travel_catalog = Catalog.from_json(
 )
 basic_catalog = BasicCatalog("1.0")
 
-expander = MacroExpander([TripSummary], on_error="raise")
+expander = MacroExpander([TripSummary])
 inference_catalogs = expander.transform_catalogs([basic_catalog, travel_catalog])
 
 processor = A2uiRequestProcessor(catalogs=inference_catalogs)
@@ -461,17 +461,17 @@ Always treat macro arguments as untrusted model output, and validate identifiers
 
 The table below lists the most common parameter annotations (showing v1.0 schema definitions):
 
-| Python annotation                                                       | Schema exposed to the model                                                                               | Value passed to your macro                                                                                  |
-| :---------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------- |
-| `str`, `int`, `float`, `bool`                                           | `string`, `integer`, `number`, `boolean`                                                                  | Static literal value (data bindings rejected).                                                              |
-| `Literal[...]` or `Enum` (with `str` values)                            | `enum`                                                                                                    | Static literal value (`Enum` parameters arrive as raw `str`, not `Enum` members).                           |
-| `Sequence[V]`, `dict[str, V]`                                           | `array`, `object`                                                                                         | List or dict with elements converted to `V`.                                                                |
-| `DynamicString`, `DynamicNumber`, `DynamicBoolean`, `DynamicStringList` | [`DynamicString`](/specification/v1.0/schemas/#common_types.json/$defs/DynamicString) and related types   | Literal value, `DataBinding`, or `FunctionCall`.                                                            |
-| `Action`                                                                | [`Action`](/specification/v1.0/schemas/#common_types.json/$defs/Action)                                   | `Action` built from an event object or function call.                                                       |
-| `Child` or component class                                              | [`Child`](/specification/v1.0/schemas/#common_types.json/$defs/Child) (`ComponentId` in v0.9.1)           | `ComponentRef` pointing to another component ID.                                                            |
-| `ChildList` or `Sequence[Child]`                                        | [`ChildList`](/specification/v1.0/schemas/#common_types.json/$defs/ChildList)                             | List of `ComponentRef` items; `ChildList` (not `Sequence[Child]`) also accepts `DynamicChildList` bindings. |
-| `CheckRule` or `Sequence[CheckRule]`                                    | [`CheckRule`](/specification/v1.0/schemas/#common_types.json/$defs/CheckRule) (or `array` of `CheckRule`) | `CheckRule` instance(s) for input validation.                                                               |
-| `AccessibilityAttributes`                                               | [`AccessibilityAttributes`](/specification/v1.0/schemas/#common_types.json/$defs/AccessibilityAttributes) | `AccessibilityAttributes` model.                                                                            |
+| Python annotation                                                       | Schema exposed to the model                                                                               | Value passed to your macro                                                                                                               |
+| :---------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------- |
+| `str`, `int`, `float`, `bool`                                           | `string`, `integer`, `number`, `boolean`                                                                  | Static literal value (data bindings rejected).                                                                                           |
+| `Literal[...]` or `Enum` (`str`, `int`, `float`, or `bool` values)      | `enum` (with inferred JSON Schema type)                                                                   | Static literal value (`Enum` and `Literal[EnumMember, ...]` parameters are coerced into `Enum` members; invalid values fail validation). |
+| `Sequence[V]`, `dict[str, V]`                                           | `array`, `object`                                                                                         | List or dict with elements converted to `V`.                                                                                             |
+| `DynamicString`, `DynamicNumber`, `DynamicBoolean`, `DynamicStringList` | [`DynamicString`](/specification/v1.0/schemas/#common_types.json/$defs/DynamicString) and related types   | Literal value, `DataBinding`, or `FunctionCall`.                                                                                         |
+| `Action`                                                                | [`Action`](/specification/v1.0/schemas/#common_types.json/$defs/Action)                                   | `Action` built from an event object or function call.                                                                                    |
+| `Child` or component class                                              | [`Child`](/specification/v1.0/schemas/#common_types.json/$defs/Child) (`ComponentId` in v0.9.1)           | `ComponentRef` pointing to another component ID.                                                                                         |
+| `ChildList` or `Sequence[Child]`                                        | [`ChildList`](/specification/v1.0/schemas/#common_types.json/$defs/ChildList)                             | List of `ComponentRef` items; `ChildList` (not `Sequence[Child]`) also accepts `DynamicChildList` bindings.                              |
+| `CheckRule` or `Sequence[CheckRule]`                                    | [`CheckRule`](/specification/v1.0/schemas/#common_types.json/$defs/CheckRule) (or `array` of `CheckRule`) | `CheckRule` instance(s) for input validation.                                                                                            |
+| `AccessibilityAttributes`                                               | [`AccessibilityAttributes`](/specification/v1.0/schemas/#common_types.json/$defs/AccessibilityAttributes) | `AccessibilityAttributes` model.                                                                                                         |
 
 `@macro` reads parameter descriptions from Google-style (`Args:`) docstrings, Sphinx-style (`:param name:`) docstrings, or `typing.Annotated[T, Field(description="...")]`. For additional annotations, including `DynamicValue`, `Extensions`, catalog sub-models (`TabItem`, `ChoicePickerOption`), and union types, see the [parameter type mapping table in the macros README](https://github.com/a2ui-project/a2ui/blob/main/python/a2ui_agent/src/a2ui/transformers/macros/README.md#parameter-type-mapping).
 
@@ -487,7 +487,7 @@ Override the inferred PascalCase component name or docstring description by pass
 
 #### Error handling (`on_error`)
 
-With the default `on_error="passthrough"`, a macro that raises an argument or runtime exception during expansion is logged and left unexpanded so sibling components still expand (note that client renderers do not implement unexpanded macro components). Pass `on_error="raise"` to `MacroExpander` to raise `A2uiValidationError` on the server so an agent retry loop can send the error back to the model; structural errors (`A2uiRecursionError`, `A2uiCatalogError`, and protocol-version mismatches) always raise.
+With the default `on_error="raise"`, a macro that fails argument coercion or raises a runtime exception during expansion raises `A2uiValidationError` on the server so an agent retry loop can send the error back to the model. Pass `on_error="passthrough"` to `MacroExpander` to log the error and leave the component unexpanded so sibling components still expand (note that client renderers do not implement unexpanded macro components). Structural errors (`A2uiRecursionError`, `A2uiCatalogError`, and protocol-version mismatches) always raise regardless of `on_error`.
 
 #### Filtering base components (`passthrough_components`)
 

@@ -32,6 +32,7 @@ from a2ui.core import (
     CatalogApi,
 )
 from a2ui.core.schema import AgentToRendererMessage, ProtocolVersion
+from a2ui.parser import to_message_dicts
 from a2ui.transformers.macros.macro import (
     MacroVersionFamily,
     _MacroMetadata,
@@ -162,6 +163,8 @@ class _ExpansionContext:
     protocol_version: str | None
     is_v1_0: bool
     max_depth: int = 16
+    # Raise on nested macro failures regardless of ``on_error`` (``expand_macro``).
+    strict: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,7 +215,7 @@ class MacroExpander:
         passthrough_components: Sequence[str] | None = None,
         catalog_id: str | None = None,
         protocol_version: str | ProtocolVersion | None = None,
-        on_error: Literal["passthrough", "raise"] = "passthrough",
+        on_error: Literal["passthrough", "raise"] = "raise",
     ):
         """Initializes the stateless macro expander.
 
@@ -236,9 +239,9 @@ class MacroExpander:
                 ``"0.9.1"``) constraining this expander to a single A2UI
                 protocol family.
             on_error: Error handling policy when expanding a macro fails at
-                runtime: ``"passthrough"`` (default) logs the error and retains
-                the unexpanded component; ``"raise"`` raises
-                ``A2uiValidationError``.
+                runtime: ``"raise"`` (default) raises ``A2uiValidationError``;
+                ``"passthrough"`` logs the error and retains the unexpanded
+                component.
         """
         if on_error not in ("passthrough", "raise"):
             raise ValueError(
@@ -247,17 +250,30 @@ class MacroExpander:
             )
         self.on_error: Literal["passthrough", "raise"] = on_error
         self.macros: list[_MacroMetadata] = []
+        seen_names: set[str] = set()
         if macros:
             for m in macros:
                 if isinstance(m, _MacroMetadata):
-                    self.macros.append(m)
+                    meta = m
                 elif hasattr(m, "__a2ui_macro__"):
-                    self.macros.append(getattr(m, "__a2ui_macro__"))
+                    meta = getattr(m, "__a2ui_macro__")
                 elif callable(m):
                     m_name = getattr(m, "__name__", type(m).__name__)
                     raise ValueError(
                         f"Callable '{m_name}' is not decorated with @macro."
                     )
+                else:
+                    raise TypeError(
+                        "MacroExpander expected @macro-decorated callables,"
+                        f" got {type(m).__name__}."
+                    )
+                if meta.name in seen_names:
+                    raise A2uiValidationError(
+                        f"Duplicate macro name {meta.name!r} registered in"
+                        " MacroExpander."
+                    )
+                seen_names.add(meta.name)
+                self.macros.append(meta)
 
         explicit_version_str = (
             to_version_number(protocol_version)
@@ -297,6 +313,95 @@ class MacroExpander:
     def macro_catalog_id(self) -> str:
         """Returns the catalog ID used for standalone sidecar macro schemas."""
         return self.catalog_id or _DEFAULT_MACRO_CATALOG_ID
+
+    @property
+    def macro_names(self) -> tuple[str, ...]:
+        """Returns the registered macro names in registration order."""
+        return tuple(m.name for m in self.macros)
+
+    def has_macro(self, name: str) -> bool:
+        """Returns whether a macro with ``name`` is registered on this expander."""
+        return self.processor.has_macro(name)
+
+    def expand_macro(
+        self,
+        name: str,
+        args: Mapping[str, Any],
+        *,
+        instance_id: str | None = None,
+        protocol_version: str | ProtocolVersion | None = None,
+    ) -> list[dict[str, Any]]:
+        """Expands a registered macro (and any nested macros it emits) into flat component dicts.
+
+        Args:
+            name: Registered macro component name.
+            args: Mapping of macro parameter names to wire or Python values.
+            instance_id: Optional root component ID used to namespace emitted
+                children.
+            protocol_version: Optional protocol version (e.g. ``"1.0"`` or
+                ``"0.9.1"``). Must match this expander's target protocol family
+                when pinned.
+
+        Returns:
+            Flat list of lowered component dicts.
+
+        Raises:
+            A2uiValidationError: If ``name`` is not registered,
+                ``protocol_version`` conflicts with this expander's target
+                family, argument coercion fails, or macro execution raises.
+            A2uiRecursionError: If nested macro expansion exceeds maximum
+                recursion depth.
+        """
+        ver_str = (
+            to_version_number(protocol_version)
+            if protocol_version is not None
+            else self._explicit_protocol_version
+        )
+        ver_family: MacroVersionFamily | None
+        if ver_str is not None:
+            ver_family = _normalize_version_family(ver_str)
+            if self._target_family is not None and self._target_family != ver_family:
+                raise _MacroProtocolError(
+                    f"Cannot expand macro {name!r} for v{ver_str} with"
+                    f" v{self._target_family} MacroExpander."
+                )
+        else:
+            ver_family = self._target_family
+
+        if not self.has_macro(name):
+            raise A2uiValidationError(f"Unknown macro {name!r}.")
+
+        # An inferred v1.0 family still needs a version string, which nested
+        # expansion uses to read and write the `@`-prefixed envelope fields.
+        ctx = _ExpansionContext(
+            surface_id=None,
+            batch_surface_catalog_id=None,
+            surface_in_batch=False,
+            protocol_version=ver_str
+            or (
+                to_version_number(ProtocolVersion.V1_0) if ver_family == "1.0" else None
+            ),
+            is_v1_0=ver_family == "1.0",
+            strict=True,
+        )
+        try:
+            expanded = self.processor.expand(
+                name,
+                dict(args),
+                instance_id=instance_id,
+                protocol_version=ver_str,
+            )
+            return self._expand_component_list(expanded, ctx=ctx, depth=1)
+        except (A2uiRecursionError, A2uiCatalogError, A2uiValidationError):
+            raise
+        except RecursionError as exc:
+            raise A2uiRecursionError(
+                f"Macro expansion exceeded maximum recursion depth of {ctx.max_depth}."
+            ) from exc
+        except Exception as exc:
+            raise A2uiValidationError(
+                f"Failed to expand macro {name!r} (id={instance_id!r}): {exc}"
+            ) from exc
 
     def _resolve_catalog_family(
         self, catalogs: Sequence[CatalogApi]
@@ -573,8 +678,8 @@ class MacroExpander:
         batch_surfaces: dict[str, str | None],
     ) -> tuple[dict[str, Any], list[_PreparedMessageBody]] | None:
         """Validates message version, tracks in-batch surface defaults, and extracts bodies."""
-        msg_dict: dict[str, Any] = msg.model_dump(by_alias=True, exclude_none=True)
-        raw_version = msg_dict.get("version")
+        msg_dict: dict[str, Any] = to_message_dicts(msg)[0]
+        raw_version = getattr(msg, "version", None) or msg_dict.get("version")
         protocol_version = (
             to_version_number(raw_version) if isinstance(raw_version, str) else None
         )
@@ -776,6 +881,7 @@ class MacroExpander:
         inv: _ResolvedInvocation,
         max_depth: int,
         comp: dict[str, Any],
+        strict: bool = False,
     ) -> list[dict[str, Any]]:
         """Applies structural vs runtime error policy."""
         if isinstance(exc, A2uiRecursionError):
@@ -786,7 +892,7 @@ class MacroExpander:
             ) from exc
         if isinstance(exc, (_MacroProtocolError, A2uiCatalogError)):
             raise exc
-        if self.on_error == "raise":
+        if strict or self.on_error == "raise":
             if isinstance(exc, A2uiValidationError):
                 raise exc
             raise A2uiValidationError(
@@ -860,7 +966,11 @@ class MacroExpander:
             except Exception as exc:
                 expanded.extend(
                     self._handle_expansion_error(
-                        exc, inv=inv, max_depth=ctx.max_depth, comp=comp
+                        exc,
+                        inv=inv,
+                        max_depth=ctx.max_depth,
+                        comp=comp,
+                        strict=ctx.strict,
                     )
                 )
             else:
