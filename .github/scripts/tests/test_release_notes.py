@@ -713,6 +713,10 @@ class ChangelogReadingAndWritingTest(unittest.TestCase):
             rn.read_section(self.CHANGELOG, "0.14.0")
         self.assertEqual(ctx.exception.code, rn.EXIT_NO_SECTION)
 
+    def test_read_section_accepts_prerelease_headings(self):
+        md = "# Changelog\n\n## 0.7.0-rc.1 (2026-01-01)\n\n- Release candidate.\n"
+        self.assertEqual(rn.read_section(md, "0.7.0-rc.1"), "- Release candidate.")
+
     def test_heading_version_skips_unreleased(self):
         self.assertEqual(rn.heading_version(self.CHANGELOG, "0.15.0"), "0.16.0")
         self.assertEqual(rn.heading_version(self.CHANGELOG, None), "0.16.0")
@@ -829,6 +833,14 @@ class VerifyReleaseTest(unittest.TestCase):
         errors, warnings = rn.verify_release(spec(), "0.16.0", self.GOOD, git)
         self.assertEqual(errors, [])
         self.assertIn("feat: later", warnings[0])
+
+    def test_later_commits_error_when_strict_range(self):
+        git = FakeGit(ancestors={"u"}, later="1234567 feat: later\n")
+        errors, warnings = rn.verify_release(
+            spec(), "0.16.0", self.GOOD, git, strict_range=True
+        )
+        self.assertEqual(warnings, [])
+        self.assertIn("feat: later", errors[0])
 
     def test_errors(self):
         bad = (
@@ -1275,6 +1287,90 @@ class GoldenRepoTest(unittest.TestCase):
         )
         self.assertEqual(code, rn.EXIT_UNTAGGED)
         self.assertIn("'## 0.2.0'", err)
+
+    def test_strict_range_ignores_release_commit_manifest_edits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            py_spec = rn.PackageSpec(
+                id="pkg",
+                ecosystem="python",
+                name="pkg",
+                paths=("pkg/",),
+                exclude=("**/*.md",),
+                changelog="pkg/CHANGELOG.md",
+                tag="python/pkg/v{version}",
+                internal_deps=(),
+                pre_1_0_feature_bump="minor",
+                auto_tag=True,
+            )
+
+            def write_file(rel_path: str, content: str) -> None:
+                full = os.path.join(tmp, rel_path)
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                with open(full, "w", encoding="utf-8") as handle:
+                    handle.write(content)
+
+            def commit(msg: str, tag: str | None = None) -> str:
+                subprocess.run(["git", "add", "-A"], cwd=tmp, env=self.env, check=True)
+                subprocess.run(
+                    ["git", "commit", "-q", "-m", msg],
+                    cwd=tmp,
+                    env=self.env,
+                    check=True,
+                )
+                if tag:
+                    subprocess.run(
+                        ["git", "tag", tag], cwd=tmp, env=self.env, check=True
+                    )
+                return subprocess.run(
+                    ["git", "rev-parse", "HEAD"],
+                    cwd=tmp,
+                    env=self.env,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip()
+
+            subprocess.run(
+                ["git", "init", "-q", "-b", "main"],
+                cwd=tmp,
+                env=self.env,
+                check=True,
+            )
+            write_file(
+                "pkg/pyproject.toml",
+                '[project]\nname = "pkg"\ndependencies = ["core>=0.1.0"]\n',
+            )
+            write_file("pkg/CHANGELOG.md", "# Changelog\n\n## 0.1.0\n\n- Init.\n")
+            commit("chore: init", tag="python/pkg/v0.1.0")
+
+            write_file("pkg/src/b.py", "b = 2\n")
+            until = commit("feat(pkg): add b (#20)")
+
+            changelog = (
+                "# Changelog\n\n## 0.2.0\n\n<!-- release-notes: pkg 0.2.0 range"
+                f" python/pkg/v0.1.0..{until} -->\n\n- Add `b`"
+                " ([#20](https://github.com/a2ui-project/a2ui/pull/20)).\n\n##"
+                " 0.1.0\n\n- Init.\n"
+            )
+            write_file("pkg/CHANGELOG.md", changelog)
+            write_file(
+                "pkg/pyproject.toml",
+                '[project]\nname = "pkg"\ndependencies = ["core>=0.2.0"]\n',
+            )
+            commit("release(pkg): 0.2.0, widen core pin (#21)")
+
+            errors, warnings = rn.verify_release(
+                py_spec, "0.2.0", changelog, rn.Git(tmp), strict_range=True
+            )
+            self.assertEqual((errors, warnings), ([], []))
+
+            write_file("pkg/src/c.py", "c = 3\n")
+            commit("feat(pkg): add c (#22)")
+            errors, warnings = rn.verify_release(
+                py_spec, "0.2.0", changelog, rn.Git(tmp), strict_range=True
+            )
+            self.assertEqual(warnings, [])
+            self.assertIn("feat(pkg): add c", "\n".join(errors))
 
     def test_check_pr_cli(self):
         code, _, err = self.run_cli(

@@ -65,6 +65,15 @@ struct CatalogConformanceTests {
     "message",
   ]
 
+  /// The v1.0 wire keys of the component envelope mixins, which a component may declare as
+  /// properties.
+  private static let v10ComponentMixinKeys: Set<String> = [
+    "@accessibility",
+    "@catalogId",
+    "@checks",
+    "@metadata",
+  ]
+
   @Test(arguments: ConformanceTestHelper.cases("core/catalog.yaml", actions: Self.supportedActions))
   func catalogConformance(_ conformanceCase: ConformanceCase) throws {
     let testCase = conformanceCase.rawDictionary
@@ -281,10 +290,15 @@ struct CatalogConformanceTests {
       _ = try MetadataValidator.validate(rawMeta, pathPrefix: "components.\(name).metadata")
     }
     guard let props = definition["properties"]?.objectValue else { return }
-    for propName in props.keys where !UnicodeIdentifierValidator.isValidIdentifier(propName) {
-      throw A2UICatalogError(
-        "Invalid UAX #31 property identifier '\(propName)' in component '\(name)'"
-      )
+    for propName in props.keys {
+      // A flattened validation schema declares the envelope mixins as properties under their wire
+      // names, which are not UAX #31 identifiers.
+      if Self.v10ComponentMixinKeys.contains(propName) { continue }
+      guard UnicodeIdentifierValidator.isValidIdentifier(propName) else {
+        throw A2UICatalogError(
+          "Invalid UAX #31 property identifier '\(propName)' in component '\(name)'"
+        )
+      }
     }
   }
 

@@ -18,6 +18,10 @@
   `ExpressResponseStream` now keeps the `r`/`R` raw prefix on unclosed raw
   strings across chunk boundaries so a trailing `\` does not swallow the
   closing `</a2ui>` tag ([#4480](https://github.com/a2ui-project/a2ui/pull/4480)).
+- The Direct JSON prompt takes the message schema from `a2ui_core`'s
+  `AgentToRendererMessage.schemaFor`, so this package needs the next
+  `a2ui_core` release. The prompt text is unchanged
+  ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
 
 ## 0.6.0
 
@@ -34,6 +38,11 @@
   instead of overriding it. The Express prompt now introduces its examples
   with `### Examples:`, like the direct JSON prompt, instead of `## Examples`
   ([#4217](https://github.com/a2ui-project/a2ui/pull/4217)).
+- `ExpressPromptGenerator` (`promptSnippet`) now documents component property
+  descriptions shared by a strict majority of a catalog's components once in a
+  `Common Component Properties` section while keeping full positional component
+  signatures and preserving per-component description overrides
+  ([#3403](https://github.com/a2ui-project/a2ui/issues/3403), [#4421](https://github.com/a2ui-project/a2ui/pull/4421)).
 - `ExpressPromptGenerator` (`promptSnippet`) now traverses `oneOf`, `anyOf`,
   `allOf`, and locally flattened `DataBinding`, `FunctionCall`, `ChildList`, and
   `Action` wire envelopes when generating property map-key instructions and
