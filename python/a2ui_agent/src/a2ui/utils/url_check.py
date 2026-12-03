@@ -153,6 +153,39 @@ class _DataWrite:
     location: _Path
 
 
+class _WriteIndex:
+    """A surface's accepted data writes, indexed by data path.
+
+    Finds the last write that set the value at a path in time proportional
+    to the path's depth.
+    """
+
+    def __init__(self) -> None:
+        self._children: dict[str, _WriteIndex] = {}
+        # (order written, write) of the last write to exactly this path.
+        self._last: tuple[int, _DataWrite] | None = None
+        self._count = 0
+
+    def append(self, write: _DataWrite) -> None:
+        node = self
+        for segment in write.segments:
+            node = node._children.setdefault(segment, _WriteIndex())
+        node._last = (self._count, write)
+        self._count += 1
+
+    def last_write(self, segments: tuple[str, ...]) -> _DataWrite | None:
+        """Returns the last write at or above a data path, if any."""
+        newest = self._last
+        node: _WriteIndex | None = self
+        for segment in segments:
+            node = node._children.get(segment) if node is not None else None
+            if node is None:
+                break
+            if node._last is not None and (newest is None or node._last[0] > newest[0]):
+                newest = node._last
+        return newest[1] if newest is not None else None
+
+
 class _BindingIndex:
     """The bound URL values of a surface's components, indexed by data path.
 
@@ -200,7 +233,7 @@ class _BindingIndex:
 class _PayloadSurface:
     catalog_id: str | None = None
     data_model: DataModel = field(default_factory=DataModel)
-    writes: list[_DataWrite] = field(default_factory=list)
+    writes: _WriteIndex = field(default_factory=_WriteIndex)
     components: dict[str, _LiveComponent] = field(default_factory=dict)
     bindings: _BindingIndex = field(default_factory=_BindingIndex)
 
@@ -415,7 +448,7 @@ def check_payload_urls(
                     path + (index,),
                 )
             return
-        source = _last_write(surface.writes, segments)
+        source = surface.writes.last_write(segments)
         if source is None:
             return
         check(
@@ -1305,16 +1338,6 @@ def _resolved_binding_path(binding: str, template_child: bool) -> str | None:
 def _data_segments(path: str) -> tuple[str, ...]:
     """Splits a data path into segments as `DataModel` does."""
     return tuple(s.replace("~1", "/").replace("~0", "~") for s in path.split("/") if s)
-
-
-def _last_write(
-    writes: list[_DataWrite], segments: tuple[str, ...]
-) -> _DataWrite | None:
-    """Returns the last write that set the value at a data path, if any."""
-    for write in reversed(writes):
-        if segments[: len(write.segments)] == write.segments:
-            return write
-    return None
 
 
 def _apply_initial_data(
