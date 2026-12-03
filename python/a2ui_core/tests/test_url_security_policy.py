@@ -387,8 +387,19 @@ def test_allowlist_never_matches_non_ascii_hosts(url: str) -> None:
     assert apply_url_security_policy(PermissiveUrlSecurityPolicy(), url, "media")
 
 
-@pytest.mark.parametrize("entry", ["bücher.example", "*.bücher.example", "127.1"])
-def test_allowlist_rejects_non_ascii_and_numeric_shorthand_entries(entry: str) -> None:
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "bücher.example",
+        "*.bücher.example",
+        "127.1",
+        ".example.com",
+        "%2a.example.com",
+        "*.127.0.0.1",
+        "*.[::1]",
+    ],
+)
+def test_allowlist_rejects_entries_that_could_never_match(entry: str) -> None:
     with pytest.raises(ValueError, match="Invalid media host entry"):
         AllowlistUrlSecurityPolicy(media=[entry])
 
@@ -524,3 +535,11 @@ def test_open_url_runs_an_async_handler_on_the_running_loop() -> None:
 
     asyncio.run(main())
     assert opened == ["https://a.example.com/p"]
+
+
+def test_allowlist_checks_rewritten_urls_when_called_directly() -> None:
+    policy = AllowlistUrlSecurityPolicy(
+        media=["cdn.example.com"],
+        rewrite={"media": lambda url, context, info: "javascript:alert(1)"},
+    )
+    assert policy.sanitize_url("https://cdn.example.com/a.png", "media") is None
