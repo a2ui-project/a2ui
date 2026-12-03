@@ -27,10 +27,13 @@ struct AllowlistHostEntry: Equatable, Sendable {
   init?(_ entry: String) {
     let isWildcard = entry.hasPrefix("*.")
     let hostEntry = isWildcard ? String(entry.dropFirst(2)) : entry
-    guard !hostEntry.isEmpty,
+    // An entry that could never match is rejected rather than kept: one with a leading dot or a
+    // percent escape, or a wildcard over an IP address.
+    guard !hostEntry.isEmpty, !hostEntry.hasPrefix("."),
       hostEntry.utf8.allSatisfy({ $0 > 0x20 && $0 < 0x7F }),
-      !hostEntry.utf8.contains(where: { "/?#@*\\".utf8.contains($0) }),
-      let authority = HTTPAuthority(hostEntry: hostEntry)
+      !hostEntry.utf8.contains(where: { "/?#@*%\\".utf8.contains($0) }),
+      let authority = HTTPAuthority(hostEntry: hostEntry),
+      !(isWildcard && authority.isIPAddress)
     else {
       return nil
     }
