@@ -16,7 +16,7 @@ a renderer with `createMarkdownRenderer` and register it in place of
 
 ```ts
 import {createMarkdownRenderer} from '@a2ui/markdown-it';
-import {setMarkdownRenderer} from '@a2ui/web_core';
+import {setMarkdownRenderer} from '@a2ui/web_core/universal';
 
 setMarkdownRenderer(createMarkdownRenderer({allowLinks: true, allowImages: true}));
 ```

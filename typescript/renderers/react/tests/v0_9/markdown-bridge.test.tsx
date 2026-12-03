@@ -17,7 +17,13 @@
 import {describe, it, expect, afterEach, vi} from 'vitest';
 import {act, render, screen} from '@testing-library/react';
 import React, {createContext, useContext} from 'react';
-import {Catalog, ComponentModel, SurfaceModel} from '@a2ui/web_core';
+import {
+  AllowlistUrlSecurityPolicy,
+  Catalog,
+  ComponentModel,
+  SurfaceModel,
+  type UrlSecurityPolicy,
+} from '@a2ui/web_core';
 import {getMarkdownRenderer, setMarkdownRenderer} from '@a2ui/web_core/universal';
 import {basicCatalog} from '@a2ui/web_core/v0_9/basic_catalog';
 import {
@@ -31,8 +37,20 @@ import {
 const Text = basicCatalog.components.get('Text')!;
 const catalog = new Catalog<ReactCatalogComponent>('markdown-bridge', '0.9', [Text]);
 
-function surfaceWith(id: string, text: string) {
-  const surface = new SurfaceModel<ReactCatalogComponent>(id, catalog);
+function surfaceWith(id: string, text: string, urlSecurityPolicy?: UrlSecurityPolicy) {
+  const surface = new SurfaceModel<ReactCatalogComponent>(
+    id,
+    catalog,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {urlSecurityPolicy},
+  );
   surface.componentsModel.addComponent(new ComponentModel('root', 'Text', {text}, catalog));
   return surface;
 }
@@ -203,5 +221,29 @@ describe('A2uiSurface markdown component', () => {
     expect(
       await screen.findByText('still kept', {selector: '[data-testid="chat-markdown"]'}),
     ).toBeInTheDocument();
+  });
+
+  it("checks link and image URLs with the surface's URL security policy", async () => {
+    const checks: Array<MarkdownComponentProps['sanitizeUrl']> = [];
+    function LinkMarkdown({markdown, sanitizeUrl}: MarkdownComponentProps) {
+      checks.push(sanitizeUrl);
+      return <span data-testid="link-markdown">{markdown}</span>;
+    }
+    const policy = new AllowlistUrlSecurityPolicy({
+      navigation: ['docs.example'],
+      media: ['cdn.example'],
+    });
+    render(
+      <MarkdownComponentContext.Provider value={LinkMarkdown}>
+        <A2uiSurface surface={surfaceWith('mdc-12', '[docs](https://docs.example/a)', policy)} />
+      </MarkdownComponentContext.Provider>,
+    );
+    await screen.findByTestId('link-markdown');
+
+    const sanitizeUrl = checks.at(-1)!;
+    expect(sanitizeUrl('https://docs.example/a', 'navigation')).toBe('https://docs.example/a');
+    expect(sanitizeUrl('https://evil.example/a', 'navigation')).toBeUndefined();
+    expect(sanitizeUrl('https://docs.example/a.png', 'media')).toBeUndefined();
+    expect(sanitizeUrl('https://cdn.example/a.png', 'media')).toBe('https://cdn.example/a.png');
   });
 });

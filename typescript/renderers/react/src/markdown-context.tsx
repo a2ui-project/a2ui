@@ -15,7 +15,7 @@
  */
 
 import {createContext, useContext, type ComponentType} from 'react';
-import type {MarkdownRenderer} from '@a2ui/web_core';
+import type {MarkdownRenderer, UrlContext} from '@a2ui/web_core';
 
 export const MarkdownContext = createContext<MarkdownRenderer | undefined>(undefined);
 
@@ -25,6 +25,13 @@ export const useMarkdownRenderer = () => useContext(MarkdownContext);
 export interface MarkdownComponentProps {
   /** The Markdown to render. */
   markdown: string;
+  /**
+   * Checks a link (`navigation`) or image (`media`) URL against the URL security policy of the
+   * surface that shows the `Text`. Returns the URL to render, possibly rewritten, or `undefined`
+   * when the policy blocks it, in which case render the link as its text and the image as its alt
+   * text.
+   */
+  sanitizeUrl: (url: string, context: UrlContext) => string | undefined;
 }
 
 /**
