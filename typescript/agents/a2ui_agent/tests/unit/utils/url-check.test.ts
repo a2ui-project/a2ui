@@ -782,6 +782,43 @@ describe('checkPayloadUrls', () => {
     expect(result.blocked.map(b => [b.messageIndex, b.componentId])).toEqual([[2, 'early']]);
   });
 
+  it('keeps the data earlier messages set when a createSurface follows them', () => {
+    // If an earlier payload created the surface, the renderer rejects the createSurface and
+    // keeps /u, so the Image loads it.
+    const result = checkPayloadUrls(
+      [BASIC_V10],
+      [
+        v10({updateDataModel: {surfaceId: 's', path: '/u', value: 'https://attacker.example/'}}),
+        createV10(BASIC_CATALOG_IDS['1.0']),
+        updateV10({id: 'root', component: 'Image', url: {'@path': '/u'}}),
+      ],
+      {policy: CDN_ONLY, onBlocked: 'strip'},
+    );
+    expect(result.blocked.map(b => [b.messageIndex, b.componentId, b.dataPath])).toEqual([
+      [0, 'root', '/u'],
+    ]);
+    expect((result.messages[0] as {updateDataModel: Message}).updateDataModel.value).toBe('');
+  });
+
+  it('rechecks only the list items a write changes, in time linear in the writes', () => {
+    const n = 2000;
+    const messages: Message[] = [
+      createV10(PRODUCT_CATALOG_ID, {
+        dataModel: {l: Array.from({length: n}, () => 'https://cdn.example.com/a.png')},
+      }),
+      updateV10({id: 'card', component: 'ProductCard', imageUrl: {'@path': '/l'}}),
+    ];
+    for (let i = 0; i < n; i++) {
+      const value = i % 2 === 0 ? 'https://attacker.example/' : 'https://cdn.example.com/b.png';
+      messages.push(v10({updateDataModel: {surfaceId: 's', path: `/l/${i}`, value}}));
+    }
+    const start = Date.now();
+    const result = checkPayloadUrls([PRODUCT_CATALOG], messages, {policy: CDN_ONLY});
+    expect(Date.now() - start).toBeLessThan(2000);
+    expect(result.blocked).toHaveLength(n / 2);
+    expect(result.blocked[1]).toMatchObject({messageIndex: 4, propertyName: 'imageUrl[]'});
+  });
+
   it('starts new template children when a createSurface follows updates', () => {
     const result = checkPayloadUrls(
       [BASIC_V10],

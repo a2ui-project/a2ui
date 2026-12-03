@@ -144,7 +144,8 @@ interface SurfaceState {
   readonly catalogId?: string;
   readonly templateIds?: ReadonlySet<string>;
   readonly dataModel: DataModel;
-  readonly writes: DataWrite[];
+  /** The accepted writes, indexed by data model path. */
+  readonly writes: WriteIndex;
   /** The bound URL properties of each live component, by component ID. */
   readonly bindings: Map<string, BoundUrl[]>;
   /** The same bindings, indexed by data model path. */
@@ -360,6 +361,28 @@ export function checkPayloadUrls(
     checkBoundValue(surface, bound, readData(surface.dataModel, bound.dataPath), []);
   };
 
+  /**
+   * Rechecks a bound value after a write to `segments`. A write to list items below the binding
+   * changes only those items, so only they are read again; the rest were checked before.
+   */
+  const checkWrittenPart = (
+    surface: SurfaceState,
+    bound: BoundUrl,
+    segments: readonly string[],
+  ) => {
+    const below = segments.slice(bound.segments.length);
+    if (below.length === 0 || !below.every(segment => /^\d+$/.test(segment))) {
+      checkBound(surface, bound);
+      return;
+    }
+    let value = readData(surface.dataModel, bound.dataPath);
+    for (const segment of below) {
+      if (!Array.isArray(value)) return;
+      value = value[Number(segment)];
+    }
+    checkBoundValue(surface, bound, value, below.map(Number));
+  };
+
   const liveSurface = (surfaceId: string): SurfaceState | undefined => {
     let surface = surfaces.get(surfaceId);
     if (surface === undefined && !deleted.has(surfaceId)) {
@@ -370,7 +393,7 @@ export function checkPayloadUrls(
           surfaceLifetimeKey(surfaceId, epochs.get(surfaceId) ?? 0),
         ),
         dataModel: new DataModel(),
-        writes: [],
+        writes: newWriteIndex(),
         bindings: new Map(),
         bindingIndex: newBindingNode(),
       };
@@ -533,8 +556,9 @@ export function checkPayloadUrls(
         templateIds: templateChildren.get(
           surfaceLifetimeKey(surfaceId, epochs.get(surfaceId) ?? 0),
         ),
-        dataModel: new DataModel(),
-        writes: [],
+        // The data the earlier messages set stays, for the reading where they apply.
+        dataModel: existing?.dataModel ?? new DataModel(),
+        writes: existing?.writes ?? newWriteIndex(),
         bindings: new Map(),
         bindingIndex: newBindingNode(),
       };
@@ -589,7 +613,7 @@ export function checkPayloadUrls(
       const write = applyDataUpdate(surface, data['path'], data['value'], messageIndex);
       if (write === undefined) return;
       for (const bound of bindingsAffectedBy(surface.bindingIndex, write.segments)) {
-        checkBound(surface, bound);
+        checkWrittenPart(surface, bound, write.segments);
       }
       return;
     }
@@ -1005,19 +1029,50 @@ function pathSegments(path: string): string[] {
     .map(segment => segment.replace(/~([01])/g, (_, g) => (g === '1' ? '/' : '~')));
 }
 
-function isPrefix(prefix: readonly string[], segments: readonly string[]): boolean {
-  return prefix.length <= segments.length && prefix.every((s, i) => s === segments[i]);
+/** A node of a trie of accepted writes keyed by data model path segments. */
+interface WriteNode {
+  readonly children: Map<string, WriteNode>;
+  /** The latest write to exactly this path, with its position among all writes. */
+  last?: {readonly write: DataWrite; readonly order: number};
 }
 
-/** The latest accepted write that set the value at a path, if the payload set it. */
-function lastWriteTo(
-  writes: readonly DataWrite[],
-  segments: readonly string[],
-): DataWrite | undefined {
-  for (let i = writes.length - 1; i >= 0; i--) {
-    if (isPrefix(writes[i].segments, segments)) return writes[i];
+interface WriteIndex {
+  readonly root: WriteNode;
+  count: number;
+}
+
+function newWriteIndex(): WriteIndex {
+  return {root: {children: new Map()}, count: 0};
+}
+
+function recordWrite(index: WriteIndex, write: DataWrite): void {
+  let node = index.root;
+  for (const segment of write.segments) {
+    let child = node.children.get(segment);
+    if (child === undefined) {
+      child = {children: new Map()};
+      node.children.set(segment, child);
+    }
+    node = child;
   }
-  return undefined;
+  node.last = {write, order: index.count++};
+}
+
+/**
+ * The latest accepted write that set the value at a path, if the payload set it: the newest
+ * write to the path or to a path above it.
+ */
+function lastWriteTo(index: WriteIndex, segments: readonly string[]): DataWrite | undefined {
+  let node: WriteNode | undefined = index.root;
+  let latest = node.last;
+  for (const segment of segments) {
+    node = node.children.get(segment);
+    if (node === undefined) break;
+    if (node.last !== undefined && (latest === undefined || node.last.order > latest.order)) {
+      latest = node.last;
+    }
+  }
+  return latest?.write;
 }
 
 /**
@@ -1040,7 +1095,7 @@ function applyInitialData(surface: SurfaceState, initial: JsonObject, messageInd
       return;
     }
     // A binding can't name the empty key, so its write never matches one.
-    surface.writes.push({
+    recordWrite(surface.writes, {
       messageIndex,
       segments: key === '' ? [''] : [key],
       source: ['createSurface', 'dataModel', key],
@@ -1073,7 +1128,7 @@ function applyDataUpdate(
     segments: pathSegments(path || '/'),
     source: ['updateDataModel', 'value'],
   };
-  surface.writes.push(write);
+  recordWrite(surface.writes, write);
   return write;
 }
 
