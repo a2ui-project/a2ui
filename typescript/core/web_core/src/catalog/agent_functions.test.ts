@@ -1079,6 +1079,45 @@ describe('PayloadValidator with AgentFunction', () => {
     assert.throws(() => validateWith(anyValue, {p: ['b']}), isValidationError);
   });
 
+  it('counts minProperties and maxProperties on the payload as written, including 0', () => {
+    const zero = {type: 'object', properties: {a: {type: 'string'}}, maxProperties: 0};
+    assert.deepStrictEqual(validateWith(zero, {}), {});
+    assert.throws(() => validateWith(zero, {a: 'x'}), isValidationError);
+
+    // A default fills in `a` after the check, and the bound counts what the
+    // caller sent, not what the defaults add.
+    const withDefault = {
+      type: 'object',
+      properties: {a: {type: 'string', default: 'x'}},
+      maxProperties: 0,
+    };
+    assert.deepStrictEqual(validateWith(withDefault, {}), {a: 'x'});
+    const needsOne = {
+      type: 'object',
+      properties: {a: {type: 'string', default: 'x'}},
+      minProperties: 1,
+    };
+    assert.throws(() => validateWith(needsOne, {}), isValidationError);
+  });
+
+  it('checks the object keywords of a schema with no type, and accepts other values', () => {
+    const required = {type: 'object', properties: {p: {required: ['b']}}};
+    assert.deepStrictEqual(validateWith(required, {p: {b: 1}}), {p: {b: 1}});
+    assert.deepStrictEqual(validateWith(required, {p: 'text'}), {p: 'text'});
+    assert.deepStrictEqual(validateWith(required, {p: ['b']}), {p: ['b']});
+    assert.throws(() => validateWith(required, {p: {a: 1}}), isValidationError);
+
+    const bounded = {type: 'object', properties: {p: {minProperties: 1, maxProperties: 2}}};
+    assert.deepStrictEqual(validateWith(bounded, {p: {a: 1}}), {p: {a: 1}});
+    assert.deepStrictEqual(validateWith(bounded, {p: 5}), {p: 5});
+    assert.throws(() => validateWith(bounded, {p: {}}), isValidationError);
+    assert.throws(() => validateWith(bounded, {p: {a: 1, b: 2, c: 3}}), isValidationError);
+
+    const declared = {type: 'object', properties: {p: {properties: {k: {type: 'number'}}}}};
+    assert.deepStrictEqual(validateWith(declared, {p: {k: 1}}), {p: {k: 1}});
+    assert.throws(() => validateWith(declared, {p: {k: 'no'}}), isValidationError);
+  });
+
   it('accepts resolved argument values whose keys start with @', () => {
     const schema = {type: 'object', properties: {v: {type: 'object'}, w: {}}};
     const args = {v: {'@type': 'x'}, w: {'@path': '/a', '@call': 'g'}};
