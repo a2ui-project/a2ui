@@ -17,9 +17,9 @@
 /// The host is compared the way browsers compare it: percent-decoded (an invalid escape makes
 /// the URL invalid), ASCII letters in lower case and without a trailing dot, and IPv6 addresses in one written form (so `[0:0::1]` is `[::1]`). A host whose
 /// last label is a number must be a dotted-decimal IPv4 address such as `127.0.0.1`; forms such
-/// as `127.1`, `0x7f.0.0.1`, or `256.0.0.1` make the URL invalid (see ``IPAddressHost``). Hosts
-/// aren't mapped with IDNA: a host with non-ASCII characters keeps them (see
-/// ``isASCIIHost``). User info before the last `@` is dropped, as browsers drop it. In a URL, a
+/// as `127.1`, `0x7f.0.0.1`, or `256.0.0.1` make the URL invalid (see ``IPAddressHost``). A host
+/// with a non-ASCII character makes the URL invalid too: browsers map such hosts with IDNA, which
+/// can turn `１２７.１` into `127.0.0.1`, and this parser doesn't. User info before the last `@` is dropped, as browsers drop it. In a URL, a
 /// port equal to the scheme's default port is treated as absent.
 struct HTTPAuthority: Equatable, Sendable {
   /// `http` or `https`.
@@ -29,13 +29,6 @@ struct HTTPAuthority: Equatable, Sendable {
   /// The port written in the URL, or `nil` when absent (or, in a URL, equal to the default
   /// port).
   let port: Int?
-
-  /// Whether the host is written in ASCII only. Allowlist entries match ASCII hosts only,
-  /// because browsers convert other hosts to punycode names by rules that URL parsers don't all
-  /// follow.
-  var isASCIIHost: Bool {
-    host.utf8.allSatisfy { $0 < 0x80 }
-  }
 
   /// Whether the host is an IP address: a bracketed IPv6 address or a dotted-decimal IPv4 one.
   var isIPAddress: Bool {
@@ -90,7 +83,7 @@ struct HTTPAuthority: Equatable, Sendable {
   ]
 
   /// Bytes a decoded host can't contain, as in the WHATWG URL Standard's forbidden domain code
-  /// points (with control characters and DEL checked apart).
+  /// points (with control characters, DEL, and non-ASCII bytes checked apart).
   private static let forbiddenHostBytes: Set<UInt8> = Set(" #%/:<>?@[\\]^|".utf8)
 
   private static func parseHostAndPort(
@@ -125,7 +118,7 @@ struct HTTPAuthority: Equatable, Sendable {
         hostBytes = hostBytes.dropLast()
       }
       guard !hostBytes.isEmpty,
-        !hostBytes.contains(where: { $0 < 0x20 || $0 == 0x7F || forbiddenHostBytes.contains($0) }),
+        hostBytes.allSatisfy({ $0 > 0x20 && $0 < 0x7F && !forbiddenHostBytes.contains($0) }),
         IPAddressHost.hasAllowedNumericForm(hostBytes)
       else {
         return nil
@@ -169,16 +162,6 @@ struct HTTPAuthority: Equatable, Sendable {
       }
       decoded.append(high << 4 | low)
       index += 3
-    }
-    // Browsers read a decoded host as UTF-8 and reject it when it isn't valid UTF-8.
-    var iterator = decoded.makeIterator()
-    var utf8 = Unicode.UTF8()
-    decoding: while true {
-      switch utf8.decode(&iterator) {
-      case .scalarValue: continue
-      case .emptyInput: break decoding
-      case .error: return nil
-      }
     }
     return decoded[...]
   }

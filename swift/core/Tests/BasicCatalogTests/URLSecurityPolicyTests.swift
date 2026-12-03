@@ -121,12 +121,15 @@ struct URLSecurityPolicyTests {
       ("https://0x/", false), ("https://1.2.3.04/", false), ("https://1.2.3.4../", true),
       ("https://a.1b/", true), ("https://ex%zzample.com/", false), ("https://%25.example/", false),
       ("https://a%2F.example/", false), ("https://good.example@127.1:443/", false),
+      ("https://fa\u{DF}.de/", false), ("https://\u{FF11}\u{FF12}\u{FF17}.\u{FF11}/", false),
+      ("https://127.1\u{AD}/", false), ("https://b%C3%BCcher.example/", false),
+      ("https://user:p\u{E4}ss@example.com/", true),
     ])
   func baselineAcceptsOnlyDottedDecimalNumericHosts(url: String, isAllowed: Bool) {
     #expect((URLBaseline.check(url, context: .navigation) != nil) == isAllowed)
   }
 
-  @Test func allowlistComparesIPv6AddressesAndSkipsNonASCIIHosts() throws {
+  @Test func allowlistComparesIPv6AddressesByValue() throws {
     let policy = try AllowlistURLSecurityPolicy(
       media: ["[0:0:0:0:0:ffff:7f00:1]", "*.example.com", "[2001:db8::1]:8443"])
     let allowed = [

@@ -23,6 +23,9 @@
 /// 3. Uses `http:` or `https:` without `//` followed by a host, such as `https:evil.example` or
 ///    `https:///evil.example`.
 /// 4. Starts with `//` (a protocol-relative URL).
+/// 5. Uses `http:` or `https:` with a host that, once percent-decoded, has a non-ASCII character,
+///    or whose last label is a number while the host isn't a dotted-decimal IPv4 address such as
+///    `127.0.0.1`. URL parsers disagree on these hosts (see ``IPAddressHost``).
 ///
 /// What passes then depends on the context:
 ///
