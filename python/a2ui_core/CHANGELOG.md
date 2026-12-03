@@ -1,6 +1,11 @@
 ## Unreleased
 
 - **BREAKING CHANGE**: `ExpressionParser` now validates non-empty, non-`@`-prefixed function names and named-argument identifiers as UAX #31 identifiers (`XID_Start` or `_`, followed by `XID_Continue`), raising `A2uiExpressionError` for path characters (`/`, `.`, `-`), digits or non-`XID_Start` starts, and empty argument names before `:`. Recommended migration: rename custom expression function and argument names to start with `XID_Start` or `_` and drop `/`, `.`, and `-` from function names ([#2838](https://github.com/a2ui-project/a2ui/issues/2838), [#4448](https://github.com/a2ui-project/a2ui/pull/4448)).
+- (v1_0) Treat bare `accessibility` and `metadata` properties without an inlined
+  `id`, and any required bare envelope property (`accessibility`, `checks`,
+  `metadata`, `catalogId`, including across `allOf` blocks), as custom component
+  properties rather than standard `ComponentCommon`/`Checkable` mixins in
+  `get_custom_envelope_properties` and `is_component_checkable`.
 
 ## 0.8.0 (2026-12-02)
 

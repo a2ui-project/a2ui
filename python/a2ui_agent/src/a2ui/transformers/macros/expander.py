@@ -40,7 +40,10 @@ from a2ui.transformers.macros.macro import (
     _normalize_version_family,
     _validate_v1_0_macro_name,
 )
-from a2ui.transformers.macros.processor import _MacroProcessor
+from a2ui.transformers.macros.processor import (
+    _MacroProcessor,
+    _is_standard_check_rule_sequence_type,
+)
 from a2ui.utils import to_version_number
 from a2ui.utils.component_envelope import (
     ENVELOPE_MIXIN_NAMES,
@@ -86,13 +89,17 @@ def _apply_envelope_fields(
     expanded_macro: list[dict[str, Any]],
     instance_id: str | None,
     protocol_version: str | None = None,
+    checks_consumed_by_param: bool = False,
 ) -> None:
     """Propagates root envelope fields from a macro instance onto its expanded root.
 
     `accessibility` and `checks` propagate in every version and `metadata` from
     v1.0. In v1.0 they are written as `@accessibility`, `@checks` and
     `@metadata`. The instance's `catalogId` names the macro catalog, so it is
-    never copied; v1.0 builder nodes carry their own explicit `@catalogId`.
+    never copied; v1.0 builder nodes carry their own explicit `@catalogId`. When
+    `checks_consumed_by_param` is True, `@checks` was already bound to an
+    optional `checks: Sequence[CheckRule]` macro parameter and is not duplicated
+    onto the expanded root.
     """
     if not expanded_macro:
         return
@@ -120,7 +127,7 @@ def _apply_envelope_fields(
         else:
             root_comp[a11y_key] = a11y_copy
 
-    checks = read("checks")
+    checks = None if checks_consumed_by_param else read("checks")
     if checks is not None:
         checks_key = envelope_key("checks", is_v1_0)
         checks_copy = copy.deepcopy(checks)
@@ -175,6 +182,7 @@ class _ResolvedInvocation:
     name: str
     instance_id: str | None
     params: dict[str, Any]
+    checks_consumed_by_param: bool = False
 
 
 @dataclass
@@ -867,11 +875,24 @@ class MacroExpander:
                     custom_properties=meta.parameters,
                 )
             }
+        checks_consumed_by_param = False
+        checks_param = meta.parameters.get("checks")
+        if (
+            ctx.is_v1_0
+            and checks_param is not None
+            and not checks_param.required
+            and "checks" not in params
+            and comp.get("@checks") is not None
+            and _is_standard_check_rule_sequence_type(checks_param.type_hint)
+        ):
+            params["checks"] = comp["@checks"]
+            checks_consumed_by_param = True
         return _ResolvedInvocation(
             meta=meta,
             name=c_name,
             instance_id=c_id if isinstance(c_id, str) else None,
             params=params,
+            checks_consumed_by_param=checks_consumed_by_param,
         )
 
     def _handle_expansion_error(
@@ -956,6 +977,7 @@ class MacroExpander:
                     expanded_macro=expanded_macro,
                     instance_id=inv.instance_id,
                     protocol_version=ctx.protocol_version,
+                    checks_consumed_by_param=inv.checks_consumed_by_param,
                 )
                 expanded_sub = self._expand_component_list(
                     expanded_macro,

@@ -61,6 +61,11 @@
   `{componentId, path}` list template
   ([#4357](https://github.com/a2ui-project/a2ui/issues/4357),
   [#4358](https://github.com/a2ui-project/a2ui/pull/4358)).
+- Fix `checks` and `accessibility` macro parameters across `ExpressFormat`,
+  `DirectJsonFormat`, and `MacroExpander` so declared `accessibility` and
+  required or optional `checks: Sequence[CheckRule]` parameters (including
+  Express `?check(...)` and v1.0 `@checks`) bind cleanly instead of colliding
+  with v1.0 envelope mixins.
 - Fix `MacroExpander` v1.0 runtime bugs: preserve explicitly set `None`
   envelope fields (e.g. `CreateSurface(..., catalogId=None)` and `None`
   sentinel fields) during message lowering via `to_message_dicts`, fix
