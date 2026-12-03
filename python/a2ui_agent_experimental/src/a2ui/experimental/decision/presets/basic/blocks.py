@@ -37,6 +37,7 @@ from a2ui.builder.v1_0 import (
     DynamicNumber,
     DynamicString,
     DynamicStringList,
+    FormatNumber,
     Icon,
     IconName,
     Image,
@@ -358,6 +359,8 @@ def form(
             else str(raw_num)
             if isinstance(raw_num, (int, float))
             else raw_num
+            if isinstance(raw_num, DataBinding)
+            else FormatNumber(value=raw_num)
         )
         children.append(TextField(label=n_lbl, value=num_val, variant="number"))
     if toggle is not None:
