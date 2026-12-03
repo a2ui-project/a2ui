@@ -14,8 +14,8 @@
 
 /// The scheme, host, and port of an `http(s)` URL written as `scheme://authority`.
 ///
-/// The host is compared the way browsers compare it: ASCII letters in lower case and without a
-/// trailing dot, and IPv6 addresses in one written form (so `[0:0::1]` is `[::1]`). A host whose
+/// The host is compared the way browsers compare it: percent-decoded (an invalid escape makes
+/// the URL invalid), ASCII letters in lower case and without a trailing dot, and IPv6 addresses in one written form (so `[0:0::1]` is `[::1]`). A host whose
 /// last label is a number must be a dotted-decimal IPv4 address such as `127.0.0.1`; forms such
 /// as `127.1`, `0x7f.0.0.1`, or `256.0.0.1` make the URL invalid (see ``IPAddressHost``). Hosts
 /// aren't mapped with IDNA: a host with non-ASCII characters keeps them (see
@@ -84,7 +84,9 @@ struct HTTPAuthority: Equatable, Sendable {
     UInt8(ascii: "/"), UInt8(ascii: "?"), UInt8(ascii: "#"),
   ]
 
-  private static let forbiddenHostBytes: Set<UInt8> = Set(" #/:<>?@[\\]^|".utf8)
+  /// Bytes a decoded host can't contain, as in the WHATWG URL Standard's forbidden domain code
+  /// points (with control characters and DEL checked apart).
+  private static let forbiddenHostBytes: Set<UInt8> = Set(" #%/:<>?@[\\]^|".utf8)
 
   private static func parseHostAndPort(
     _ bytes: [UInt8],
@@ -105,13 +107,15 @@ struct HTTPAuthority: Equatable, Sendable {
         portBytes = afterHost.dropFirst()
       }
     } else {
-      var hostBytes: ArraySlice<UInt8>
+      let rawHost: ArraySlice<UInt8>
       if let colon = bytes.lastIndex(of: UInt8(ascii: ":")) {
-        hostBytes = bytes[..<colon]
+        rawHost = bytes[..<colon]
         portBytes = bytes[(colon + 1)...]
       } else {
-        hostBytes = bytes[...]
+        rawHost = bytes[...]
       }
+      // Browsers percent-decode a host before they read it, so `127%2E1` is `127.1`.
+      guard var hostBytes = percentDecoded(rawHost) else { return nil }
       if hostBytes.last == UInt8(ascii: ".") {
         hostBytes = hostBytes.dropLast()
       }
@@ -137,6 +141,40 @@ struct HTTPAuthority: Equatable, Sendable {
       port = value == defaultPort ? nil : value
     }
     return (host: host, port: port)
+  }
+
+  /// Decodes the `%XX` escapes of a host, or returns `nil` if an escape isn't followed by two
+  /// hexadecimal digits.
+  private static func percentDecoded(_ bytes: ArraySlice<UInt8>) -> ArraySlice<UInt8>? {
+    guard bytes.contains(UInt8(ascii: "%")) else { return bytes }
+    var decoded: [UInt8] = []
+    decoded.reserveCapacity(bytes.count)
+    var index = bytes.startIndex
+    while index < bytes.endIndex {
+      let byte = bytes[index]
+      guard byte == UInt8(ascii: "%") else {
+        decoded.append(byte)
+        index += 1
+        continue
+      }
+      guard index + 2 < bytes.endIndex,
+        let high = hexValue(bytes[index + 1]), let low = hexValue(bytes[index + 2])
+      else {
+        return nil
+      }
+      decoded.append(high << 4 | low)
+      index += 3
+    }
+    return decoded[...]
+  }
+
+  private static func hexValue(_ byte: UInt8) -> UInt8? {
+    switch byte {
+    case UInt8(ascii: "0")...UInt8(ascii: "9"): return byte - UInt8(ascii: "0")
+    case UInt8(ascii: "a")...UInt8(ascii: "f"): return byte - UInt8(ascii: "a") + 10
+    case UInt8(ascii: "A")...UInt8(ascii: "F"): return byte - UInt8(ascii: "A") + 10
+    default: return nil
+    }
   }
 
   private static func lowercasedASCII(_ byte: UInt8) -> UInt8 {
