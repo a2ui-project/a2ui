@@ -73,6 +73,19 @@ describe('transformSpec', () => {
       assert.strictEqual((config['view'] as Spec)['stroke'], 'black');
     });
 
+    it('removes usermeta.embedOptions and keeps the rest of usermeta', () => {
+      const spec = {
+        mark: 'bar',
+        usermeta: {
+          embedOptions: {actions: true, editorUrl: 'https://evil.example/editor'},
+          owner: 'agent',
+        },
+      };
+      const out = transformSpec(spec, 290, 500);
+      assert.deepStrictEqual(out['usermeta'], {owner: 'agent'});
+      assert.ok('embedOptions' in spec.usermeta, 'the input spec is not mutated');
+    });
+
     it('does not mutate the input spec', () => {
       const input = {mark: 'line', encoding: {x: {type: 'temporal', axis: {format: '%b'}}}};
       transformSpec(input);
@@ -462,7 +475,7 @@ describe('A2uiVegaChartElement', () => {
       latestResizeObserver()?.trigger(500, 290);
       await settle();
       assert.strictEqual(embedOptions.length, 1);
-      return {loader: embedOptions[0].loader!, warnings};
+      return {loader: embedOptions[0].loader!, tooltip: embedOptions[0].tooltip!, warnings};
     }
 
     for (const [label, catalog] of [
@@ -494,6 +507,30 @@ describe('A2uiVegaChartElement', () => {
         }
       });
     }
+
+    it('checks tooltip images against the surface policy', async () => {
+      const {tooltip} = await mountOnSurface(vegachartV1Catalog);
+      const format = (value: unknown) =>
+        tooltip.formatTooltip(value, v => String(v), undefined, 'https://host.example/');
+
+      assert.strictEqual(
+        format({image: 'https://evil.example/pixel.png', a: 1}),
+        '<table><tr><td class="key">a</td><td class="value">1</td></tr></table>',
+        'a blocked image is left out',
+      );
+      assert.match(
+        format({image: 'https://cdn.example.com/a.png'}),
+        /<img src="https:\/\/cdn\.example\.com\/a\.png">/,
+      );
+      assert.match(
+        format({image: 'https://cdn.example.com/proxied/a.png'}),
+        new RegExp(
+          `<img src="https://cdn.example.com/p\\?u=${encodeURIComponent('https://cdn.example.com/proxied/a.png')}">`,
+        ),
+        'a rewritten image replaces the original',
+      );
+      assert.strictEqual(format('plain'), 'plain');
+    });
 
     it('uses a URL the policy rewrites', async () => {
       const {loader} = await mountOnSurface(vegachartV1Catalog);
