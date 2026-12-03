@@ -55,6 +55,8 @@ internal object WikipediaPhotos {
      * `Tower Bridge`), or [url] itself if it's another URL.
      *
      * @throws IOException if the article has no photo, or if the lookup fails
+     * @throws IllegalArgumentException if [url] has a stray percent sign, or if the answer to the
+     *   lookup isn't JSON
      */
     suspend fun find(url: String): String {
         val lookupUrl = lookupUrl(url) ?: return url
@@ -102,8 +104,7 @@ internal object WikipediaPhotos {
             ?.source
 
     private fun fetch(url: String): String {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        connection.setRequestProperty("User-Agent", UserAgent)
+        val connection = openConnection(url)
         return try {
             connection.inputStream.bufferedReader().use { it.readText() }
         } finally {
@@ -111,11 +112,23 @@ internal object WikipediaPhotos {
         }
     }
 
+    /** Opens the connection for a request to [url], which gives up after [TimeoutMillis]. */
+    internal fun openConnection(url: String): HttpURLConnection {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.connectTimeout = TimeoutMillis
+        connection.readTimeout = TimeoutMillis
+        connection.setRequestProperty("User-Agent", UserAgent)
+        return connection
+    }
+
     /** Matches the host and the title in a Wikipedia article URL. */
     private val ArticleUrl = Regex("""^https://([a-z-]+\.wikipedia\.org)/wiki/([^#?]+)""")
 
     /** The width of the photos, in pixels, which fills a surface on a phone screen. */
     private const val PhotoWidth = 960
+
+    /** How long a lookup waits for the connection, and for the answer, in milliseconds. */
+    private const val TimeoutMillis = 15_000
 }
 
 /**

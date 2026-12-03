@@ -110,6 +110,10 @@ internal object CoilA2uiImageRenderer : A2uiImageRenderer {
                         } catch (e: IOException) {
                             onError(e)
                             null
+                        } catch (e: IllegalArgumentException) {
+                            // The agent's link has a stray percent sign, or the answer isn't JSON.
+                            onError(e)
+                            null
                         }
                 }
                 .value

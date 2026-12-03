@@ -16,8 +16,10 @@
 
 package com.example.delivery.a2ui.catalog
 
+import kotlin.test.assertFailsWith
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WikipediaPhotosTest {
@@ -68,6 +70,13 @@ class WikipediaPhotosTest {
     }
 
     @Test
+    fun lookupUrl_strayPercentSign_throwsIllegalArgumentException() {
+        assertFailsWith<IllegalArgumentException> {
+            WikipediaPhotos.lookupUrl("https://en.wikipedia.org/wiki/100%")
+        }
+    }
+
+    @Test
     fun parsePhotoUrl_withThumbnail_returnsItsSource() {
         val response =
             """
@@ -93,5 +102,21 @@ class WikipediaPhotosTest {
         val response =
             """{"batchcomplete":true,"query":{"pages":[{"ns":0,"title":"Nope","missing":true}]}}"""
         assertNull(WikipediaPhotos.parsePhotoUrl(response))
+    }
+
+    @Test
+    fun parsePhotoUrl_answerThatIsNotJson_throwsIllegalArgumentException() {
+        assertFailsWith<IllegalArgumentException> {
+            WikipediaPhotos.parsePhotoUrl("<html>Sign in to the network</html>")
+        }
+    }
+
+    @Test
+    fun openConnection_hasConnectAndReadTimeouts() {
+        val connection =
+            WikipediaPhotos.openConnection("https://en.wikipedia.org/w/api.php?action=query")
+
+        assertTrue(connection.connectTimeout > 0)
+        assertTrue(connection.readTimeout > 0)
     }
 }

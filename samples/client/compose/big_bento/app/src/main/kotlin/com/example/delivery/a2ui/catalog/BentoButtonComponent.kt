@@ -37,6 +37,7 @@ object BentoButtonComponent : A2uiBasicCatalogV1.Button {
         BentoButton(
             onClick = { dispatchAction(action) },
             enabled = checks.all { it.condition },
+            isPrimary = variant == A2uiBasicCatalogV1.Button.Variant.Primary,
             modifier = modifier
         ) {
             val childState = observeA2uiComponentState(childId)
