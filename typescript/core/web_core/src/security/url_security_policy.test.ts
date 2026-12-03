@@ -33,6 +33,11 @@ describe('URL baseline', () => {
     ['HTTPS://EXAMPLE.COM/a.png', 'media'],
     ['https://user@example.com:8443/a?b#c', 'navigation'],
     ['https://[::1]/a', 'iframe'],
+    ['https://127.0.0.1/a.png', 'media'],
+    ['https://user:secret@10.0.0.255:8080/page', 'navigation'],
+    ['https://example.com./a.png', 'media'],
+    ['https://v2.example.com3a/a.png', 'media'],
+    ['https://faß.de/a.png', 'media'],
     ['/assets/logo.png', 'media'],
     ['assets/logo.png', 'media'],
     ['../logo.png', 'navigation'],
@@ -80,6 +85,20 @@ describe('URL baseline', () => {
     ['mailto:someone@example.com', 'media'],
     ['tel:+15551234567', 'iframe'],
     ['/relative/page.html', 'iframe'],
+    ['https://127.1/a.png', 'media'],
+    ['https://0x7f.0.0.1/a.png', 'media'],
+    ['https://0X7F.0.0.1/a.png', 'media'],
+    ['https://0177.0.0.1/a.png', 'media'],
+    ['https://08.0.0.1/a.png', 'media'],
+    ['https://2130706433/a.png', 'media'],
+    ['https://256.0.0.1/a.png', 'media'],
+    ['https://1.2.3.4.5/a.png', 'media'],
+    ['https://127.0.0.1./a.png', 'media'],
+    ['https://foo.0x10/a.png', 'media'],
+    ['https://foo.0x/a.png', 'media'],
+    ['https://example.123./page', 'navigation'],
+    ['https://127%2E1/a.png', 'media'],
+    ['https://good.example@127.1:443/a.png', 'media'],
   ];
   for (const [url, context] of blocked) {
     it(`blocks ${JSON.stringify(url)} as ${context}`, () => {
@@ -206,10 +225,31 @@ describe('AllowlistUrlSecurityPolicy', () => {
   });
 
   it('normalizes host entries the way the URL parser normalizes hosts', () => {
-    const idn = new AllowlistUrlSecurityPolicy({media: ['BÜCHER.example.', '*.Example.ORG']});
-    assert.ok(idn.sanitizeUrl('https://xn--bcher-kva.example/a.png', 'media'));
-    assert.ok(idn.sanitizeUrl('https://bücher.example./a.png', 'media'));
-    assert.ok(idn.sanitizeUrl('https://a.example.org/a.png', 'media'));
+    const policy = new AllowlistUrlSecurityPolicy({
+      media: ['XN--BCHER-KVA.example.', '*.Example.ORG', '[0:0::1]'],
+    });
+    assert.ok(policy.sanitizeUrl('https://xn--bcher-kva.example/a.png', 'media'));
+    assert.ok(policy.sanitizeUrl('https://a.example.org/a.png', 'media'));
+    assert.ok(policy.sanitizeUrl('https://[::1]/a.png', 'media'));
+    assert.ok(policy.sanitizeUrl('https://[0::0:1]:8443/a.png', 'media'));
+  });
+
+  it('never matches a host written with non-ASCII characters', () => {
+    const policy = new AllowlistUrlSecurityPolicy({
+      media: ['xn--bcher-kva.example', '*.example.org', 'fass.de'],
+    });
+    assert.strictEqual(policy.sanitizeUrl('https://bücher.example/a.png', 'media'), undefined);
+    assert.strictEqual(policy.sanitizeUrl('https://b%C3%BCcher.example/a.png', 'media'), undefined);
+    assert.strictEqual(policy.sanitizeUrl('https://ä.example.org/a.png', 'media'), undefined);
+    assert.strictEqual(policy.sanitizeUrl('https://faß.de/a.png', 'media'), undefined);
+    // A percent-escaped ASCII host decodes to the listed host, as in browsers.
+    assert.ok(policy.sanitizeUrl('https://fass%2Ede/a.png', 'media'));
+  });
+
+  it('rejects host entries written with non-ASCII characters', () => {
+    for (const entry of ['bücher.example', '*.bücher.example', 'faß.de']) {
+      assert.throws(() => new AllowlistUrlSecurityPolicy({media: [entry]}), TypeError, entry);
+    }
   });
 
   it('rejects malformed host entries', () => {

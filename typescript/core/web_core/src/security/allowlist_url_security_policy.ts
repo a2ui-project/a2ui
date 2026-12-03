@@ -16,6 +16,7 @@
 
 import {
   classifyBaselineUrl,
+  rawHttpHost,
   URL_CONTEXTS,
   type UrlCheckInfo,
   type UrlContext,
@@ -72,6 +73,10 @@ interface HostMatcher {
  * (`*.example.com`, which matches `a.example.com` and `a.b.example.com` but
  * not `example.com`), compared case-insensitively. An entry with a port
  * (`localhost:8080`) matches only that port; one without matches any port.
+ * Entries and hosts are ASCII: list an internationalized name in its punycode
+ * form (`xn--bcher-kva.example`); a URL that writes its host with non-ASCII
+ * characters never matches. An IPv6 entry (`[::1]`) matches any form of the
+ * address.
  *
  * Once a context has a list, relative URLs are blocked for it unless the
  * context is in `allowRelative`. URLs without a host (`data:` media,
@@ -101,7 +106,7 @@ export class AllowlistUrlSecurityPolicy implements UrlSecurityPolicy {
    *
    * @param options Host lists per context, plus relative URL, rewrite, SVG,
    *   and URL property options.
-   * @throws {TypeError} If a host entry is not a host or a `*.` wildcard.
+   * @throws {TypeError} If a host entry is not an ASCII host or a `*.` wildcard.
    */
   constructor(options: AllowlistUrlSecurityPolicyOptions = {}) {
     this.allowSvgDataUrls = options.allowSvgDataUrls ?? false;
@@ -121,7 +126,7 @@ export class AllowlistUrlSecurityPolicy implements UrlSecurityPolicy {
     const matcher = this.matchers[context];
     if (matcher) {
       if (kind === 'relative' && !this.allowRelative.has(context)) return undefined;
-      if (kind === 'http' && !matchesHost(matcher, new URL(url))) return undefined;
+      if (kind === 'http' && !matchesHost(matcher, url)) return undefined;
     }
     const rewrite = this.rewrite[context];
     return rewrite ? rewrite(url, context, info) : url;
@@ -138,7 +143,8 @@ function compileHosts(hosts: readonly string[], context: UrlContext): HostMatche
     if (host === undefined) {
       throw new TypeError(
         `Invalid ${context} host entry '${String(entry)}': use a host such as ` +
-          "'cdn.example.com', a host with a port, or a subdomain wildcard such as '*.example.com'.",
+          "'cdn.example.com', a host with a port, or a subdomain wildcard such as '*.example.com'. " +
+          'List internationalized names in their punycode form.',
       );
     }
     if (host.includes(':') && !host.endsWith(']')) withPort = true;
@@ -150,11 +156,14 @@ function compileHosts(hosts: readonly string[], context: UrlContext): HostMatche
 
 /**
  * Normalizes a host entry the way the URL parser normalizes hosts (lower
- * case, punycode, no trailing dot), or returns `undefined` if the entry is
- * not a bare host with an optional port.
+ * case, no trailing dot, IPv6 addresses in canonical form), or returns
+ * `undefined` if the entry is not a bare ASCII host with an optional port.
+ * Internationalized names are listed in their punycode form.
  */
 function normalizeHostEntry(entry: unknown): string | undefined {
-  if (typeof entry !== 'string' || !entry || /[/?#@*\s\\]/.test(entry)) return undefined;
+  if (typeof entry !== 'string' || !/^[\x21-\x7e]+$/.test(entry) || /[/?#@*\\]/.test(entry)) {
+    return undefined;
+  }
   let parsed: URL;
   try {
     parsed = new URL(`https://${entry}`);
@@ -173,7 +182,15 @@ function stripTrailingDot(host: string): string {
   return host.endsWith('.') ? host.slice(0, -1) : host;
 }
 
-function matchesHost(matcher: HostMatcher, url: URL): boolean {
+/**
+ * Whether an `http(s)` URL's host is on the list. A host written with
+ * non-ASCII characters never matches: the URL parser converts it to punycode
+ * by rules that other SDKs' parsers don't all follow, so hosts list the
+ * punycode form and URLs must use it too.
+ */
+function matchesHost(matcher: HostMatcher, rawUrl: string): boolean {
+  if (!/^[\x21-\x7e]*$/.test(rawHttpHost(rawUrl) ?? '\u0080')) return false;
+  const url = new URL(rawUrl);
   const hostname = stripTrailingDot(url.hostname);
   const candidates = [hostname];
   if (matcher.withPort) {
