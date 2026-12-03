@@ -151,6 +151,16 @@ This analysis does not change after taking the later submitted comments into acc
 
 A later update replaces the line, and lists everything since the analysis was posted. The edit makes the analysis current.
 
+## Balanced assignments for triage
+
+When an item needs an expert to finish its triage, the analysis suggests assigning one with `status: assigned-for-triage`. Someone who commits to many areas would be the first expert for most items, so the triage bot spreads these suggestions between the team members who know the affected area:
+
+1. The candidates are the team members who wrote at least 2 of the last 20 commits to the affected area. If the area has fewer than two, the triage bot also counts the commits to the folders above it, up to the package.
+2. The triage bot suggests the candidate whom the analyses of the triage queue suggest for the fewest items, and among such candidates, the one with the most commits. [suggested_assignments.dart](../../../pkgs/shared/bin/suggested_assignments.dart) lists these items for each person: the open items with `status: needs-triage` whose latest analysis adds `status: assigned-for-triage` and has the person among the assignees.
+3. When a candidate with more commits has more such items, the `suggestion` says so, so that the triager can choose them anyway.
+
+Two rules come before the balance: a team member who started reviewing a PR is suggested for that PR, and related items get the same person.
+
 ## The `TriageAnalysis` component
 
 The component is defined in [triage_analysis.dart](../../../pkgs/shared/lib/src/triage_bot/triage_analysis.dart). Its properties:

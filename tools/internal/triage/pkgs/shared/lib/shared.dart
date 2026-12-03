@@ -27,4 +27,5 @@ export 'src/shared/staleness.dart';
 export 'src/shared/triage_bot_comment.dart';
 export 'src/triage_bot/analysis.dart';
 export 'src/triage_bot/analysis_comment.dart';
+export 'src/triage_bot/suggested_assignments.dart';
 export 'src/triage_bot/triage_analysis.dart';

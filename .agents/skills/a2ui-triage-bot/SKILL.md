@@ -156,6 +156,14 @@ Otherwise the analysis is outdated. A request to the triage bot is a comment, so
 
    Skip bots and people who stopped committing a long time ago. Check that the person can be assigned to the item: `gh api repos/a2ui-project/a2ui/issues/<number>/assignees/<login> --silent` succeeds only for logins that can be assigned. It works for PRs too. Besides team members, GitHub accepts out-of-team contributors who opened the item or commented on it.
 
+6. To find an expert to assign for triage, do not take the person with the most commits: someone who commits to many areas would get most of the items. Get the people whom the analyses of the triage queue already suggest for triage:
+
+   ```bash
+   dart run tools/internal/triage/pkgs/shared/bin/suggested_assignments.dart
+   ```
+
+   It prints a JSON array with one `{"login", "items"}` entry per person. The `items` are the URLs of the open items with `status: needs-triage` whose latest analysis suggests assigning the person and adding `status: assigned-for-triage`. A person without such items has no entry. The script reads the posted analyses, so run it again before each choice. [Who to assign for triage](references/triage_criteria.md#who-to-assign-for-triage) says how to choose the expert from the commit authors and this output.
+
 ### Requests to the triage bot
 
 Team members can ask the triage bot for something in a comment on the item, usually in a comment that starts with `**Requires team input. Note for the discussion:**`. For example, on #3061 the triager [asked](https://github.com/a2ui-project/a2ui/issues/3061#issuecomment-6809478783): "Triage bot, can you suggest an expert?"
