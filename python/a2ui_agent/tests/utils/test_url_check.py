@@ -1449,3 +1449,17 @@ def test_item_writes_under_a_bound_list_check_only_the_written_item() -> None:
     assert len(result.blocked) == count
     # The initial check plus one per written item, not the whole list each time.
     assert len(seen) == 2 * count
+
+
+def test_a_newer_write_above_a_bound_path_is_the_one_reported() -> None:
+    payload = [
+        _create(_V10_BASIC_ID),
+        _update({"id": "root", "component": "Image", "url": {"@path": "/p/q"}}),
+        _data("/p/q", "https://evil.example/a.png"),
+        _data("/p", {"q": "https://evil.example/b.png"}),
+    ]
+    result = check_payload_urls(
+        [_BASIC_V10], payload, policy=_CDN_ONLY, on_blocked="strip"
+    )
+    assert [b.message_index for b in result.blocked] == [2, 3]
+    assert result.messages[3]["updateDataModel"]["value"] == {"q": ""}
