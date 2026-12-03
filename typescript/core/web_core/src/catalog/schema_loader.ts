@@ -21,7 +21,7 @@ import {isAtLeastVersion} from '../common/semver.js';
 import {assertUax31Identifier} from '../common/uax31.js';
 import {A2uiCatalogError} from '../errors.js';
 import {CommonSchemas, ComponentCommonSchema} from '../types/common-types.js';
-import {markStandardMixinSchema} from './component_envelope.js';
+import {AT_COMPONENT_MIXIN_KEYS, markStandardMixinSchema} from './component_envelope.js';
 import {exclusiveUnion} from './exclusive_union.js';
 import {JsonComponentApi, JsonFunctionApi} from './json_entries.js';
 import {
@@ -1486,7 +1486,8 @@ function extractPermittedNames(oneOf: unknown, prefix: string): Set<string> | un
  * @param atLeastV10 Whether the catalog targets protocol v1.0 or higher.
  * @param permittedNames Optional set of allowed component names from anyComponent.oneOf.
  * @return Array of parsed ComponentApi objects with validation schemas and hierarchy constraints.
- * @throws {A2uiCatalogError} If a component or property identifier fails UAX #31 validation in v1.0+.
+ * @throws {A2uiCatalogError} If a component or property identifier fails UAX #31 validation in
+ *     v1.0+. The `@`-prefixed envelope mixin keys are exempt.
  */
 function parseCatalogComponents(
   componentsMap: Record<string, unknown>,
@@ -1504,6 +1505,10 @@ function parseCatalogComponents(
       const props = rawComp.properties;
       if (props && typeof props === 'object') {
         for (const propName of Object.keys(props as Record<string, unknown>)) {
+          // A flattened validation schema declares the envelope mixins as
+          // properties under their wire names, which are not UAX #31
+          // identifiers.
+          if (AT_COMPONENT_MIXIN_KEYS.has(propName)) continue;
           assertUax31Identifier(
             propName,
             `property identifier: '${propName}' in component '${name}'`,
