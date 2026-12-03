@@ -839,7 +839,13 @@ def _walk(
         return
     context = url_context_of(schema)
     if context is not None:
-        if context != "none":
+        if context == "none":
+            return
+        if isinstance(value, list):
+            # Like the renderer, a mark on a list applies to its items.
+            for i, item in enumerate(value):
+                visit(item, context, path + (i,))
+        else:
             visit(value, context, path)
         return
     target = _resolve(schema, defs, seen)

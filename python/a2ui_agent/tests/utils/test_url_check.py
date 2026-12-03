@@ -26,6 +26,7 @@ from a2ui.core import (
     UrlContext,
 )
 from a2ui.core.basic_catalog import BasicCatalog
+from a2ui.core.catalog import ComponentApi
 from a2ui.utils import BlockedPayloadUrl, check_payload_urls
 
 _V10_BASIC_ID = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
@@ -890,33 +891,43 @@ def test_bound_values_are_reported_and_stripped_where_they_are_written() -> None
 
 
 _GALLERY_ID = "https://example.com/gallery/catalog.json"
-_GALLERY = Catalog.from_json({
-    "catalogId": _GALLERY_ID,
-    "protocolVersion": "1.0",
-    "components": {
-        "Gallery": {
-            "type": "object",
-            "properties": {
-                "component": {"const": "Gallery"},
-                "imgs": {
-                    "type": "object",
-                    "properties": {"caption": {"type": "string"}},
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-a2ui-url-context": "media",
+# A code-defined catalog: catalog documents can't mark map values.
+_GALLERY = Catalog(
+    catalog_id=_GALLERY_ID,
+    protocol_version="1.0",
+    components=[
+        ComponentApi(
+            "Gallery",
+            {
+                "type": "object",
+                "properties": {
+                    "component": {"const": "Gallery"},
+                    "imgs": {
+                        "type": "object",
+                        "properties": {"caption": {"type": "string"}},
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-a2ui-url-context": "media",
+                        },
                     },
                 },
+                "required": ["component"],
             },
-            "required": ["component"],
-        },
-        "Extras": {
-            "type": "object",
-            "properties": {"component": {"const": "Extras"}},
-            "additionalProperties": {"type": "string", "x-a2ui-url-context": "media"},
-            "required": ["component"],
-        },
-    },
-})
+        ),
+        ComponentApi(
+            "Extras",
+            {
+                "type": "object",
+                "properties": {"component": {"const": "Extras"}},
+                "additionalProperties": {
+                    "type": "string",
+                    "x-a2ui-url-context": "media",
+                },
+                "required": ["component"],
+            },
+        ),
+    ],
+)
 
 
 def test_schema_valued_additional_properties_are_walked() -> None:
@@ -1017,3 +1028,43 @@ def test_the_strictest_of_conflicting_marks_applies() -> None:
         ),
     )
     assert [(b.property_name, b.context) for b in result.blocked] == [("src", "iframe")]
+
+
+def test_a_mark_on_a_list_applies_to_its_items() -> None:
+    catalog = Catalog.from_json({
+        "catalogId": "https://example.com/slides/catalog.json",
+        "protocolVersion": "1.0",
+        "components": {
+            "Slides": {
+                "type": "object",
+                "properties": {
+                    "component": {"const": "Slides"},
+                    "srcs": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "x-a2ui-url-context": "media",
+                    },
+                },
+                "required": ["component"],
+            }
+        },
+    })
+    result = check_payload_urls(
+        [catalog],
+        [
+            _create("https://example.com/slides/catalog.json"),
+            _update({
+                "id": "root",
+                "component": "Slides",
+                "srcs": [
+                    "https://cdn.example.com/1.png",
+                    "https://attacker.example/2.png",
+                ],
+            }),
+        ],
+        policy=_CDN_ONLY,
+        on_blocked="strip",
+    )
+    assert [b.property_name for b in result.blocked] == ["srcs[]"]
+    stripped = result.messages[1]["updateComponents"]["components"][0]["srcs"]
+    assert stripped == ["https://cdn.example.com/1.png", ""]
