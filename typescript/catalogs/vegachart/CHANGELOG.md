@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **BREAKING CHANGE**: `VegaChart` checks every URL in a spec against the surface's URL security policy through a Vega loader passed to the embed function as `options.loader`: `data.url` and image marks as `media`, the `href` channel as `navigation`. Blocked URLs are never fetched or opened, and the built-in baseline now blocks protocol-relative URLs and `data:` URLs that aren't images, audio or video even without a policy. Recommended migration: put chart data inline with `data.values`, and forward `options.loader` to Vega in a custom `VegaEmbedFn`. [#4117](https://github.com/a2ui-project/a2ui/pull/4117)
+- **BREAKING CHANGE**: `VegaChart` checks tooltip images against the URL security policy through tooltip options passed to the embed function as `options.tooltip` (a blocked image is left out of the tooltip), and removes `usermeta.embedOptions` from the spec, so a spec can no longer change the embed options. Recommended migration: forward `options.tooltip` to `vega-embed` in a custom `VegaEmbedFn`, and set embed options in the host instead of the spec. [#4117](https://github.com/a2ui-project/a2ui/pull/4117)
 
 ## 0.1.0
 
