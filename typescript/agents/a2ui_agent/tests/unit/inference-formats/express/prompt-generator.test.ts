@@ -17,7 +17,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import {fileURLToPath} from 'url';
-import {describe, it, expect} from 'vitest';
+import {describe, it, expect, vi} from 'vitest';
 import {AgentToRendererMessage} from '../../../../src/internal/web-core.js';
 import {loadBasicCatalog} from '../../../helpers/basic-catalogs.js';
 import {
@@ -28,6 +28,7 @@ import {
 import {compileSurfaces, surface, text} from '../../../helpers/express.js';
 import {A2uiCatalogError} from '../../../../src/errors.js';
 import {ExpressPromptGenerator} from '../../../../src/inference-formats/express/prompt-generator.js';
+import {CatalogSchemaHelper} from '../../../../src/inference-formats/express/schema-helper.js';
 
 const basicCatalogV10 = loadBasicCatalog('1.0');
 const basicCatalogV09 = loadBasicCatalog('v0.9');
@@ -1172,6 +1173,99 @@ describe('ExpressPromptGenerator', () => {
       const instructions = new ExpressPromptGenerator([cat]).generateCatalogInstructions(cat);
       expect(instructions).toContain('• InlineAllOfWireWidget(label?)');
       expect(instructions).not.toContain('Map with keys:');
+    });
+
+    it.each(['oneOf', 'anyOf', 'allOf'] as const)(
+      'resolves %s chains of shared local $defs in linear work',
+      keyword => {
+        // Each definition references the next one twice, so the number of paths to the last
+        // definition doubles at every level while the number of definitions grows by one.
+        // A union stops at its first branch with properties, so only a last definition
+        // without any makes it try every path. An `allOf` merges every branch either way.
+        const leaf =
+          keyword === 'allOf'
+            ? {type: 'object', properties: {leaf: {type: 'string', description: 'Leaf key'}}}
+            : {type: 'string'};
+        const expected =
+          keyword === 'allOf'
+            ? '  - node: Map with keys:\n    * leaf - Leaf key'
+            : '\u2022 ChainWidget(node? (static))';
+        const chainCatalog = (depth: number) => {
+          const defs: Record<string, unknown> = {[`D${depth}`]: leaf};
+          for (let i = 0; i < depth; i++) {
+            defs[`D${i}`] = {
+              [keyword]: [{$ref: `#/$defs/D${i + 1}`}, {$ref: `#/$defs/D${i + 1}`}],
+            };
+          }
+          return catalogFromTestDocument({
+            catalogId: `test/shared_defs_${keyword}_${depth}`,
+            protocolVersion: '1.0',
+            components: {
+              ChainWidget: {
+                type: 'object',
+                properties: {
+                  component: {const: 'ChainWidget'},
+                  node: {$ref: '#/$defs/D0'},
+                },
+                required: ['component'],
+              },
+            },
+            $defs: defs,
+          });
+        };
+
+        const dereference = vi.spyOn(CatalogSchemaHelper.prototype, 'dereferenceLocalSchema');
+        try {
+          const callsAt = (depth: number): number => {
+            const cat = chainCatalog(depth);
+            const generator = new ExpressPromptGenerator([cat]);
+            dereference.mockClear();
+            const instructions = generator.generateCatalogInstructions(cat);
+            expect(instructions).toContain(expected);
+            return dereference.mock.calls.length;
+          };
+          const shallow = callsAt(6);
+          const deep = callsAt(12);
+          // Doubling the depth doubles the definitions. Resolving a definition once per path
+          // instead of once per call multiplies the work by 58 or more.
+          expect(shallow).toBeGreaterThan(0);
+          expect(deep).toBeLessThanOrEqual(3 * shallow);
+        } finally {
+          dereference.mockRestore();
+        }
+      },
+    );
+
+    it('keeps the properties of a local $def that two branches share', () => {
+      const cat = catalogFromTestDocument({
+        catalogId: 'test/shared_def_two_branches',
+        protocolVersion: '1.0',
+        components: {
+          SharedWidget: {
+            type: 'object',
+            properties: {
+              component: {const: 'SharedWidget'},
+              settings: {allOf: [{$ref: '#/$defs/A'}, {$ref: '#/$defs/B'}]},
+            },
+            required: ['component'],
+          },
+        },
+        $defs: {
+          A: {
+            allOf: [{$ref: '#/$defs/Shared'}, {type: 'object', properties: {a: {type: 'string'}}}],
+          },
+          B: {
+            oneOf: [{$ref: '#/$defs/Shared'}, {type: 'object', properties: {z: {type: 'string'}}}],
+          },
+          Shared: {
+            oneOf: [{type: 'object', properties: {shared: {type: 'string'}}}],
+          },
+        },
+      });
+      const instructions = new ExpressPromptGenerator([cat]).generateCatalogInstructions(cat);
+      // `B` resolves to its first branch, `Shared`, although `A` already resolved it.
+      expect(instructions).toContain('  - settings: Map with keys:\n    * shared\n    * a');
+      expect(instructions).not.toContain('* z');
     });
   });
 
