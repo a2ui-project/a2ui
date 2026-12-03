@@ -99,11 +99,10 @@ UrlContext? stricterUrlContext(UrlContext? a, UrlContext? b) {
   return a.index > b.index ? a : b;
 }
 
-/// URL properties of the basic catalogs, whose published documents carry no
-/// `x-a2ui-url-context` annotations.
-///
-/// Package-internal.
-const Map<String, Map<String, UrlContext>> basicComponentUrlProperties = {
+/// URL properties of the basic catalogs' components, by component type, then
+/// property name. The published catalog documents carry no
+/// `x-a2ui-url-context` annotations, so the resolver applies these instead.
+const Map<String, Map<String, UrlContext>> basicCatalogUrlProperties = {
   'Image': {'url': UrlContext.media},
   'Video': {'url': UrlContext.media, 'posterUrl': UrlContext.media},
   'AudioPlayer': {'url': UrlContext.media},
@@ -113,7 +112,7 @@ const Map<String, Map<String, UrlContext>> basicComponentUrlProperties = {
 // schema map, which every catalog built from those components shares.
 final Expando<Map<String, UrlContext>> _basicComponentUrls = Expando();
 
-/// Records [basicComponentUrlProperties] for the basic catalog [components],
+/// Records [basicCatalogUrlProperties] for the basic catalog [components],
 /// so their URL properties are checked in any catalog that reuses them, such
 /// as one made with `Catalog.derive` or a renderer's own catalog.
 ///
@@ -121,7 +120,7 @@ final Expando<Map<String, UrlContext>> _basicComponentUrls = Expando();
 void markBasicComponentUrls(Iterable<ComponentApi> components) {
   for (final component in components) {
     final Map<String, UrlContext>? urls =
-        basicComponentUrlProperties[component.name];
+        basicCatalogUrlProperties[component.name];
     if (urls != null) _basicComponentUrls[component.schema.value] = urls;
   }
 }

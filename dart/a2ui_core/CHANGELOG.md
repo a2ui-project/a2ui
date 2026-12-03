@@ -59,8 +59,8 @@
     subdomain wildcards, relative URL opt-in, rewrite hooks, and a
     `urlProperties` map for catalogs the host can't edit). An IPv6 entry
     matches its address in any form, and an entry that could never match
-    (non-ASCII, numeric shorthand, a wildcard over an IP address) throws
-    `ArgumentError`. Every policy runs behind a built-in baseline that blocks
+    (non-ASCII, numeric shorthand, a wildcard over an IP address) or whose
+    port isn't written in ASCII digits throws `ArgumentError`. Every policy runs behind a built-in baseline that blocks
     script and other unlisted schemes, `data:` URLs other than raster image,
     audio and video media, URLs a parser could read as a different host,
     hosts ending in a number other than dotted-decimal IPv4 addresses (such
@@ -79,7 +79,9 @@
     `DataContext` constructor. A blocked URL is reported once as a
     `URL_BLOCKED` warning on `SurfaceModel.onWarning`, whose new
     `A2uiWarning.details` carry a redacted form of the URL (`redactedUrl`)
-    and never the full URL.
+    and never the full URL. `redactUrl` returns that form, and
+    `applyUrlSecurityPolicy` checks a URL against a policy without reporting
+    it, for code outside a surface such as an agent checking a payload.
   - Add `UrlSchema.media()`, `UrlSchema.navigation()`, and
     `UrlSchema.iframe()`, which mark a catalog property with
     `"x-a2ui-url-context"` (`urlContextKeyword`); `Catalog.toJson()` keeps the
@@ -94,8 +96,9 @@
     a mark under `additionalProperties`, `unevaluatedProperties`, or
     `patternProperties`, with `A2uiCatalogError`.
     The basic catalogs' `Image.url`, `Video.url`, `Video.posterUrl`, and
-    `AudioPlayer.url` (also in catalogs that reuse those components, such as
-    one made with `Catalog.derive`), and the v0.9 basic theme's `iconUrl`, are
+    `AudioPlayer.url` (listed in `basicCatalogUrlProperties`, and checked
+    also in catalogs that reuse those components, such as one made with
+    `Catalog.derive`), and the v0.9 basic theme's `iconUrl`, are
     checked as `media` without changing the published catalog documents. A
     blocked theme `iconUrl` is removed from the theme, and a rewritten one
     replaces it.

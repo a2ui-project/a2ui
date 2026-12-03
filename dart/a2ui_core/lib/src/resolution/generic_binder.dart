@@ -1001,7 +1001,7 @@ class GenericBinder {
     if (root.type != Behavior.object || shape == null) return root;
     final String type = context.componentModel.type;
     final Map<String, UrlContext>? builtIn = basicCatalogIds.contains(catalogId)
-        ? basicComponentUrlProperties[type]
+        ? basicCatalogUrlProperties[type]
         : basicComponentUrlsOf(
             context.surface
                 .resolveCatalog(context.componentModel.catalog)

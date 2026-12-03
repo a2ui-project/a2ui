@@ -285,16 +285,7 @@ BaselineUrlKind? classifyBaselineUrl(
   switch (scheme) {
     case 'http':
     case 'https':
-      if (!_httpWithAuthority.hasMatch(url)) return null;
-      final Uri? parsed = parseUrlHost(url);
-      // `Uri` keeps an IPvFuture literal such as `[v1.x]` in brackets as the
-      // host; browsers reject it.
-      return parsed == null ||
-              parsed.host.startsWith('[') ||
-              _hasEscapedHostCharacter(parsed.host) ||
-              isAmbiguousNumericHost(parsed.host)
-          ? null
-          : BaselineUrlKind.http;
+      return _baselineHttpUrl(url) == null ? null : BaselineUrlKind.http;
     case 'data':
       if (context != UrlContext.media || !_mediaDataUrl.hasMatch(url)) {
         return null;
@@ -392,10 +383,13 @@ Uri? parseUrlHost(String url) {
 }
 
 /// Checks [url] with the baseline, then [policy], then the baseline again
-/// on what the policy returned. A policy that throws blocks the URL.
+/// on what the policy returned, and returns the URL to use or null when it
+/// is blocked. A policy that throws blocks the URL.
 ///
-/// Package-internal; components and functions call `sanitizeUrl` on the
-/// context they receive instead.
+/// It reports nothing, so it suits code outside a surface, such as an agent
+/// checking a payload before sending it. Components and functions call
+/// `sanitizeUrl` on the context they receive instead, which also reports a
+/// blocked URL.
 String? applyUrlSecurityPolicy(
   UrlSecurityPolicy policy,
   Object? url,
@@ -421,13 +415,35 @@ String? applyUrlSecurityPolicy(
       : checkUrlBaseline(result, context, allowSvgDataUrls: allowSvg);
 }
 
-/// Returns a form of [url] that is safe to log: `scheme://host[:port]` for a
-/// URL with a host, `data:<media type>` for a `data:` URL, `relative` for a
-/// relative URL, and `<scheme>:` otherwise. The path, query, fragment, user
-/// info, and `data:` payload, any of which may carry exfiltrated data, are
-/// dropped.
+/// The parsed form of the `http(s)` [url] when its host passes the baseline
+/// checks of [classifyBaselineUrl], or null.
+Uri? _baselineHttpUrl(String url) {
+  // Without `//` (as in `https:evil.example`) a URL has no host.
+  if (!_httpWithAuthority.hasMatch(url)) return null;
+  final Uri? parsed = parseUrlHost(url);
+  // `Uri` keeps an IPvFuture literal such as `[v1.x]` in brackets as the
+  // host; browsers reject it.
+  return parsed == null ||
+          parsed.host.startsWith('[') ||
+          _hasEscapedHostCharacter(parsed.host) ||
+          isAmbiguousNumericHost(parsed.host)
+      ? null
+      : parsed;
+}
+
+/// Returns a form of [url] that is safe to log, as `URL_BLOCKED` warnings
+/// carry it in `redactedUrl`.
 ///
-/// Package-internal.
+/// 1. An `http(s)` URL without unsafe characters whose host passes the
+///    baseline host checks gives `scheme://host[:port]`, with the host
+///    written as the allowlist compares it (percent-decoded, lower case, one
+///    trailing dot dropped, an IPv6 address in brackets in compressed form)
+///    and a default port left out. Any other `http(s)` URL gives `scheme:`.
+/// 2. A `data:` URL gives `data:<type>/<subtype>`, or `data:` without one.
+/// 3. Any other scheme gives `scheme:`, and a relative URL gives `relative`.
+///
+/// The user info, path, query, fragment, and `data:` payload, any of which
+/// may carry exfiltrated data, never appear.
 String redactUrl(String url) {
   final String? scheme = _scheme.firstMatch(url)?.group(1)?.toLowerCase();
   if (scheme == null) return 'relative';
@@ -435,22 +451,20 @@ String redactUrl(String url) {
     final String? mediaType = _dataMediaType.firstMatch(url)?.group(1);
     return mediaType == null ? 'data:' : 'data:${mediaType.toLowerCase()}';
   }
-  // Without `//` (as in `https:evil.example`) the baseline treats a URL as
-  // having no host.
-  if ((scheme == 'http' || scheme == 'https') &&
-      _httpWithAuthority.hasMatch(url) &&
-      !_hasUnsafeCharacter(url)) {
-    final Uri? parsed = parseUrlHost(url);
-    if (parsed != null) {
-      final String host = parsed.host.contains(':')
-          ? '[${_compressIPv6(parsed.host)}]'
-          : parsed.host;
-      return parsed.hasPort
-          ? '$scheme://$host:${parsed.port}'
-          : '$scheme://$host';
-    }
-  }
-  return '$scheme:';
+  final Uri? parsed =
+      (scheme == 'http' || scheme == 'https') && !_hasUnsafeCharacter(url)
+      ? _baselineHttpUrl(url)
+      : null;
+  if (parsed == null) return '$scheme:';
+  final String lower = parsed.host.toLowerCase();
+  final String host = lower.contains(':')
+      ? '[${_compressIPv6(lower)}]'
+      : lower.endsWith('.')
+      ? lower.substring(0, lower.length - 1)
+      : lower;
+  return parsed.hasPort && parsed.port != (scheme == 'http' ? 80 : 443)
+      ? '$scheme://$host:${parsed.port}'
+      : '$scheme://$host';
 }
 
 /// The IPv6 address [host] (without brackets) in the form browsers write it
