@@ -627,6 +627,29 @@ struct URLSecurityPolicyTests {
     #expect(recorder.warnings.first?.info.surfaceID == "main")
   }
 
+  @Test func eachPartOfTheDedupeKeyReportsSeparately() throws {
+    let resolver = NodeResolver(
+      surfaceID: "main",
+      catalogs: [:],
+      urlSecurityPolicy: try AllowlistURLSecurityPolicy(
+        media: ["cdn.example.com"], navigation: ["cdn.example.com"])
+    )
+    let recorder = WarningRecorder(resolver.urlBlockedPublisher)
+    let base = "https://evil.example/" + String(repeating: "a", count: 2100)
+    let image = URLCheckInfo(componentID: "image", propertyName: "url")
+
+    _ = resolver.sanitizeURL(base, context: .media, info: image)
+    _ = resolver.sanitizeURL(base, context: .media, info: image)
+    #expect(recorder.warnings.count == 1)
+    // A different context, component, function, or length past the 2048-character prefix.
+    _ = resolver.sanitizeURL(base, context: .navigation, info: image)
+    _ = resolver.sanitizeURL(
+      base, context: .media, info: URLCheckInfo(componentID: "other", propertyName: "url"))
+    _ = resolver.sanitizeURL(base, context: .media, info: URLCheckInfo(functionName: "openUrl"))
+    _ = resolver.sanitizeURL(base + "b", context: .media, info: image)
+    #expect(recorder.warnings.count == 5)
+  }
+
   @Test func dataContextWithoutASurfaceRunsTheBaseline() {
     let context = DataContext(
       dataModel: DataModel(), path: "", functionHandler: EmptyFunctionHandler())
