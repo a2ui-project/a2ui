@@ -46,8 +46,9 @@
   `theme.iconUrl`; and returns a `PayloadUrlCheckResult` with the messages to
   send and each `BlockedPayloadUrl` (with a redacted URL). With
   `on_blocked="strip"`, the messages are copies with each blocked value
-  replaced by an empty string, which the renderer resolves to unset.
-  [#4045](https://github.com/a2ui-project/a2ui/issues/4045)
+  replaced by an empty string, which the renderer resolves to unset
+  ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
+  [#4122](https://github.com/a2ui-project/a2ui/pull/4122)).
 
 ## 0.13.0 (2026-12-02)
 
