@@ -1,5 +1,22 @@
 ## Unreleased
 
+- Added the unified `a2ui.agent` public facade package
+  ([#4549](https://github.com/a2ui-project/a2ui/pull/4549)).
+- `ExpressPromptGenerator` now documents component property descriptions shared
+  by a strict majority of a catalog's components once in a
+  `Common Component Properties` section while keeping full positional component
+  signatures and preserving per-component description overrides
+  ([#3403](https://github.com/a2ui-project/a2ui/issues/3403), [#4421](https://github.com/a2ui-project/a2ui/pull/4421)).
+- **BREAKING CHANGE**: (v1_0) `RendererState.check_topology` and
+  `validate_payload` on created surfaces (and therefore `Parser.parse_response`
+  and `ResponseStream`) reject v1.0 `{"@call": "@index"}` function calls on
+  components reachable from the surface root without crossing a list template,
+  raising `A2uiValidationError`; string arguments evaluated at render time by
+  catalog functions such as `formatString` are not parsed. Recommended
+  migration: call `@index` only on components rendered inside a
+  `{componentId, path}` list template
+  ([#4357](https://github.com/a2ui-project/a2ui/issues/4357),
+  [#4358](https://github.com/a2ui-project/a2ui/pull/4358)).
 - Added `RendererState.commit(payload)` for atomic apply + topology validation
   and `RendererState.surface_catalogs` for reading tracked surface default
   catalogs, and updated `validate_payload` to preserve

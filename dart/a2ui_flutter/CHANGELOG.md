@@ -18,6 +18,13 @@
 
 ## Unreleased
 
+- **Breaking:** A Text that no `A2uiMarkdown` renders now renders simple
+  Markdown instead of only removing its markers: emphasis in italics, strong
+  text in bold, strikethrough with a line through it, and code spans in a
+  monospace font. A body Text also styles every heading line by its level and
+  starts list items with a bullet, which screen readers skip. Wrap the surface
+  in an `A2uiMarkdown` to render Markdown with a package of your choice
+  ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
 - **Breaking:** Migrates from `package:flutter/material.dart` to the standalone `material_ui` package (`package:material_ui/material_ui.dart`, `^1.0.0`). Migrate your app to the standalone `material_ui` package following the [Flutter Material UI migration guide](https://docs.flutter.dev/release/breaking-changes/material-ui-and-cupertino-ui) (or wrap legacy `package:flutter/material.dart` subtrees with `MaterialUiCompatibilityBridge` during incremental migration) ([#3235](https://github.com/a2ui-project/a2ui/issues/3235), [#4280](https://github.com/a2ui-project/a2ui/pull/4280)).
 - `Image` renders a `data:` URL of an `image/*` type, such as an inline
   base64 PNG, as the web renderers do since

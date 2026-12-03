@@ -72,7 +72,7 @@ export class FrameSizing {
     this.maxWidth = options.maxWidth ?? 3000;
     this.minHeight = options.minHeight ?? 100;
     this.maxHeight = options.maxHeight ?? 2000;
-    this.threshold = options.threshold ?? 5;
+    this.threshold = options.threshold ?? 1;
     this.throttleMs = options.throttleMs ?? 100;
   }
 
@@ -112,17 +112,19 @@ export class FrameSizing {
     const parent = this.frame.parentElement;
 
     if (targetWidth !== undefined && this.exceedsThreshold(targetWidth, this.lastWidth)) {
-      this.frame.style.width = `${targetWidth}px`;
+      const frameWidth = targetWidth + borderBoxInset(this.frame, 'width');
+      this.frame.style.width = `${frameWidth}px`;
       if (parent) {
-        parent.style.width = `${targetWidth}px`;
+        parent.style.width = `${frameWidth + borderBoxInset(parent, 'width')}px`;
       }
       this.lastWidth = targetWidth;
     }
 
     if (targetHeight !== undefined && this.exceedsThreshold(targetHeight, this.lastHeight)) {
-      this.frame.style.height = `${targetHeight}px`;
+      const frameHeight = targetHeight + borderBoxInset(this.frame, 'height');
+      this.frame.style.height = `${frameHeight}px`;
       if (parent) {
-        parent.style.height = `${targetHeight}px`;
+        parent.style.height = `${frameHeight + borderBoxInset(parent, 'height')}px`;
         parent.style.aspectRatio = 'auto';
       }
       this.lastHeight = targetHeight;
@@ -132,6 +134,42 @@ export class FrameSizing {
   private exceedsThreshold(target: number, last: number | undefined): boolean {
     return last === undefined || Math.abs(target - last) >= this.threshold;
   }
+}
+
+function parsePx(value: string): number {
+  const parsed = Number.parseFloat(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/**
+ * Extra pixels an element with `box-sizing: border-box` needs along `axis` so its content box
+ * matches the requested size. Without this compensation, a `border-box` parent (or frame) with a
+ * border or padding leaves the iframe smaller than requested and can trigger a shrink feedback
+ * loop when {@link observeHostContext} reports the smaller content dimensions back to the app.
+ */
+function borderBoxInset(element: Element, axis: 'width' | 'height'): number {
+  const view = element.ownerDocument?.defaultView;
+  if (!view || typeof view.getComputedStyle !== 'function') {
+    return 0;
+  }
+  const style = view.getComputedStyle(element);
+  if (style.boxSizing !== 'border-box') {
+    return 0;
+  }
+  if (axis === 'width') {
+    return (
+      parsePx(style.borderLeftWidth) +
+      parsePx(style.borderRightWidth) +
+      parsePx(style.paddingLeft) +
+      parsePx(style.paddingRight)
+    );
+  }
+  return (
+    parsePx(style.borderTopWidth) +
+    parsePx(style.borderBottomWidth) +
+    parsePx(style.paddingTop) +
+    parsePx(style.paddingBottom)
+  );
 }
 
 /** Reads the frame's current dimensions as the host context sent during initialization. */
