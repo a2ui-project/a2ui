@@ -49,6 +49,7 @@ Parallel Markdown editions of documentation pages are available by appending `.m
 - [How to Integrate A2UI into an Agent](https://a2ui.org/guides/agent-integration/) ([Markdown](https://a2ui.org/guides/agent-integration.md))
 - [How to Define a Catalog](https://a2ui.org/guides/defining-a-catalog/) ([Markdown](https://a2ui.org/guides/defining-a-catalog.md))
 - [Using Macros](https://a2ui.org/guides/macros/) ([Markdown](https://a2ui.org/guides/macros.md))
+- [How to Extend the A2UI Agent SDK](https://a2ui.org/guides/extending-the-agent-sdk/) ([Markdown](https://a2ui.org/guides/extending-the-agent-sdk.md))
 - [MCP Overview](https://a2ui.org/guides/mcp-overview/) ([Markdown](https://a2ui.org/guides/mcp-overview.md))
 - [Call MCP Tools from A2UI](https://a2ui.org/guides/mcp-catalog/) ([Markdown](https://a2ui.org/guides/mcp-catalog.md))
 - [Serve A2UI Layouts from an MCP Server](https://a2ui.org/guides/a2ui-over-mcp/) ([Markdown](https://a2ui.org/guides/a2ui-over-mcp.md))
@@ -2927,7 +2928,7 @@ void illustrateFormats(
 }
 ```
 
-Express covers v0.9, v0.9.1, and v1.0 generation with lower token cost, while Direct JSON remains useful when serving legacy v0.8 payloads in Python, debugging raw wire payloads, or calling a model fine-tuned directly on A2UI JSON schemas. Teams experimenting with alternative grammars (such as HTML-inspired or S-expression notations; see [`python/a2ui_agent/src/a2ui/inference_formats/experimental/`](https://github.com/a2ui-project/a2ui/tree/main/python/a2ui_agent/src/a2ui/inference_formats/experimental)) implement the same `InferenceFormatFactory`, `PromptGenerator`, and `Parser` interfaces.
+Express covers v0.9, v0.9.1, and v1.0 generation with lower token cost, while Direct JSON remains useful when serving legacy v0.8 payloads in Python, debugging raw wire payloads, or calling a model fine-tuned directly on A2UI JSON schemas. Teams experimenting with alternative grammars implement the same `InferenceFormatFactory`, `PromptGenerator`, and `Parser` interfaces (see [How to Extend the A2UI Agent SDK](/guides/extending-the-agent-sdk/) and [`python/a2ui_agent/src/a2ui/inference_formats/experimental/`](https://github.com/a2ui-project/a2ui/tree/main/python/a2ui_agent/src/a2ui/inference_formats/experimental)).
 
 ## Token and latency benchmarks
 
@@ -4075,7 +4076,6 @@ root = Card(Column([heading, summary, submit_btn]))
   ],
   "structuredContent": {
     "a2ui": {
-      "contractVersion": "1.0",
       "messages": []
     }
   }
@@ -4298,7 +4298,7 @@ Whenever the user edits a bound input or triggers an action whose response mutat
 Any MCP server in Python, Go, Rust, or Java can serve an HTML file built by `a2ui-embed build` by following the [server and app contract](#server-and-app-contract-reference). Run `npx a2ui-embed build` during your build step to produce `dist/a2ui-app.html` and `dist/a2ui-app.catalog.json`, pair it with the matching [Agent SDK](/concepts/sdks/#agent-sdk) (`a2ui-agent-sdk` in Python), and implement three MCP wire rules:
 
 1. Register `ui://a2ui/app.html` as an MCP resource with MIME type `text/html;profile=mcp-app`, returning the contents of `dist/a2ui-app.html`.
-2. Attach `_meta: {"ui": {"resourceUri": "ui://a2ui/app.html"}}` to model-facing UI tools, and return a text summary in `content` plus `{"a2ui": {"contractVersion": "1.0", "messages": [...]}}` in `structuredContent`.
+2. Attach `_meta: {"ui": {"resourceUri": "ui://a2ui/app.html"}}` to model-facing UI tools, and return a text summary in `content` plus `{"a2ui": {"messages": [...]}}` in `structuredContent`.
 3. Register an app-only `a2ui_action` tool (`_meta: {"ui": {"visibility": ["app"]}}`) accepting `{name, surfaceId, sourceComponentId?, context}` to handle button clicks and follow-ups.
 
 In Python (`pip install "mcp>=1.20,<2" a2ui-agent-sdk`), transform Express format into A2UI v1.0 JSON from either the host model (Level 2) or a backend model (Level 3) with `A2uiGenerator` and wrap the resulting messages in `CallToolResult`:
@@ -4333,7 +4333,7 @@ messages.append({
 
 return types.CallToolResult(
     content=[types.TextContent(type="text", text=f"Found {len(itineraries)} flights.")],
-    structuredContent={"a2ui": {"contractVersion": "1.0", "messages": messages}},
+    structuredContent={"a2ui": {"messages": messages}},
 )
 ```
 
@@ -4396,25 +4396,24 @@ Any rule targeting `.a2ui-embed` overrides these defaults as well as the contain
 
 ## Server and app contract reference
 
-`@a2ui/embed/contract` defines the versioned interface between an MCP server and the embedded app iframe. Minor contract revisions (`major.minor`) only add optional fields; if a server sends a payload with a different major version, the app renders an error card instead of partially applying incompatible messages.
+`@a2ui/embed/contract` defines the wire contract between an MCP server and the embedded app iframe. Because MCP Apps hosts may prefetch and cache `ui://` HTML resources keyed by `_meta.ui.resourceUri` (and MCP `resources/read` has no cache TTL header), use a new `resourceUri` (for example `ui://a2ui/v2/app.html`) whenever you ship breaking wire or catalog changes so hosts fetch the matching bundle automatically instead of serving stale HTML.
 
-| Contract element    | Value and shape                                                                                                                                                                                                                                  |
-| :------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Contract version    | `CONTRACT_VERSION` (`'1.0'`). Checked via `checkContractVersion(version)`.                                                                                                                                                                       |
-| App resource        | Default URI `ui://a2ui/app.html` (`DEFAULT_RESOURCE_URI`), MIME type `text/html;profile=mcp-app`. Tools reference it in `_meta.ui.resourceUri`.                                                                                                  |
-| Tool result         | `content: [{type: 'text', text}]` carries the model summary; `structuredContent.a2ui` (`A2UI_STRUCTURED_KEY`) carries `EmbedPayload`, kept out of model context by MCP Apps hosts.                                                               |
-| `EmbedPayload`      | `{contractVersion: string; messages: AgentToRendererMessage[]; followUp?: {text: string}}` (`EmbedPayloadSchema`). Only `createSurface`, `updateComponents`, `updateDataModel`, and `deleteSurface` are delivered.                               |
-| Action tool         | `a2ui_action` (`ACTION_TOOL_NAME`) with `_meta.ui.visibility: ['app']`. Called with `ActionCall` (`{name: string; surfaceId: string; sourceComponentId?: string; context: Record<string, unknown>}`).                                            |
-| Catalog schema file | `{contractVersion: string; catalogs: Record<string, Record<string, unknown>>}` (`CatalogSchemaFileSchema`), emitted next to the HTML bundle as `*.catalog.json` with each catalog's JSON Schema, `protocolVersion`, and optional `instructions`. |
+| Contract element    | Value and shape                                                                                                                                                                                                         |
+| :------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App resource        | Default URI `ui://a2ui/app.html` (`DEFAULT_RESOURCE_URI`), MIME type `text/html;profile=mcp-app`. Tools reference it in `_meta.ui.resourceUri`. Bump the URI on breaking changes to bypass host HTML caches.            |
+| Tool result         | `content: [{type: 'text', text}]` carries the model summary; `structuredContent.a2ui` (`A2UI_STRUCTURED_KEY`) carries `EmbedPayload`, kept out of model context by MCP Apps hosts.                                      |
+| `EmbedPayload`      | `{messages: AgentToRendererMessage[]; followUp?: {text: string}}` (`EmbedPayloadSchema`). Only `createSurface`, `updateComponents`, `updateDataModel`, and `deleteSurface` are delivered.                               |
+| Action tool         | `a2ui_action` (`ACTION_TOOL_NAME`) with `_meta.ui.visibility: ['app']`. Called with `ActionCall` (`{name: string; surfaceId: string; sourceComponentId?: string; context: Record<string, unknown>}`).                   |
+| Catalog schema file | `{catalogs: Record<string, Record<string, unknown>>}` (`CatalogSchemaFileSchema`), emitted next to the HTML bundle as `*.catalog.json` with each catalog's JSON Schema, `protocolVersion`, and optional `instructions`. |
 
-TypeScript servers that assemble raw MCP `CallToolResult` objects directly (without `createA2uiApp`) can use `toToolResult`, `readEmbedPayload`, and `checkContractVersion` from `@a2ui/embed/contract`:
+TypeScript servers that assemble raw MCP `CallToolResult` objects directly (without `createA2uiApp`) can use `toToolResult` and `readEmbedPayload` from `@a2ui/embed/contract`:
 
 ```typescript
-import {CONTRACT_VERSION, toToolResult} from '@a2ui/embed/contract';
+import {toToolResult} from '@a2ui/embed/contract';
 
 return toToolResult({
   text: 'SFO to HND: NH 7 nonstop for $840 (11h 15m).',
-  payload: {contractVersion: CONTRACT_VERSION, messages},
+  payload: {messages},
 });
 ```
 
@@ -7062,7 +7061,7 @@ final prunedGenerator = A2uiGenerator(
 
 ## Connect to agent frameworks and transports
 
-Plug the A2UI generator and message processors into standard agent frameworks and protocols instead of writing custom transport plumbing.
+Plug the A2UI generator and message processors into standard agent frameworks and protocols instead of writing custom transport plumbing. To add custom inference formats, catalog transformers, catalog providers, or standalone extension packages, see [How to Extend the A2UI Agent SDK](/guides/extending-the-agent-sdk/).
 
 ### Google ADK
 
@@ -11088,6 +11087,375 @@ class StatusCatalogParityTest {
         }
     }
 }
+```
+
+---
+
+# How to Extend the A2UI Agent SDK
+
+> Extend the A2UI Agent SDK with custom inference formats, catalog transformers, catalog providers, macros, RPC handlers, and standalone extension packages.
+
+Canonical URL: https://a2ui.org/guides/extending-the-agent-sdk/
+
+Extend the A2UI [Agent SDK](/concepts/sdks/#agent-sdk) through public, framework-agnostic interfaces to add new [inference formats](/concepts/inference-formats/), transform catalogs, load catalogs from custom backends, or publish standalone extension packages without importing private SDK internals.
+
+## Extension points at a glance
+
+| Goal                                                   | Public interface                                                                                    | Scope                                                       |
+| :----------------------------------------------------- | :-------------------------------------------------------------------------------------------------- | :---------------------------------------------------------- |
+| Add a new LLM syntax or wire notation                  | `InferenceFormatFactory`, `InferenceFormat`, `PromptGenerator`, `Parser`, `ResponseStream`          | TypeScript, Python, Dart                                    |
+| Prune or rewrite a catalog before prompting/validation | `CatalogTransformer` on `CatalogConfig`                                                             | TypeScript, Python, Dart                                    |
+| Load catalogs from a database, service, or registry    | `CatalogProvider`                                                                                   | TypeScript, Python, Dart                                    |
+| Define server-side composite components                | `@macro`, `MacroExpander`                                                                           | Python                                                      |
+| Validate and commit messages from a custom loop        | `RendererState.commit`, `validate_payload`                                                          | Python (`RendererState` + `validatePayload` in TS and Dart) |
+| Inspect component properties dynamically               | `a2ui.utils.experimental.CatalogSchemaInspector` (`@experimental`, transitioning to `CatalogModel`) | Python                                                      |
+| Handle renderer-to-agent RPC and client actions        | `RendererToAgentMessageProcessor`, `RendererFunctionCalls`                                          | TypeScript, Python, Dart                                    |
+
+## Import from the single SDK entry point
+
+Each Agent SDK exposes its core extension contracts from one public entry point so third-party packages avoid deep submodule imports.
+
+#### TypeScript
+
+```ts
+import {
+  A2uiGenerator,
+  A2uiRequestProcessor,
+  type CatalogProvider,
+  type CatalogTransformer,
+  type InferenceFormat,
+  type InferenceFormatFactory,
+  Parser,
+  PromptGenerator,
+  RendererState,
+} from '@a2ui/agent';
+```
+
+#### Python
+
+```python
+from a2ui.agent import (
+    A2uiGenerator,
+    A2uiRequestProcessor,
+    CatalogProvider,
+    CatalogTransformer,
+    InferenceFormat,
+    InferenceFormatFactory,
+    MacroExpander,
+    Parser,
+    PromptGenerator,
+    RendererState,
+    ResponseStream,
+    macro,
+)
+```
+
+#### Dart
+
+```dart
+import 'package:a2ui_agent/a2ui_agent.dart';
+```
+
+## Implement a custom inference format
+
+To teach an LLM a new syntax (for example, a domain-specific shorthand or structured DSL), implement `PromptGenerator`, `Parser`, `InferenceFormat`, and `InferenceFormatFactory`. Pass your factory to `A2uiGenerator` or `A2uiRequestProcessor`, or pass the `InferenceFormat` your factory creates to `SkillGenerator` so generated skills reuse the same prompt hooks.
+
+#### TypeScript
+
+```ts
+import {
+  A2uiRequestProcessor,
+  type AgentToRendererMessage,
+  type CatalogApi,
+  type InferenceFormat,
+  type InferenceFormatFactory,
+  Parser,
+  PromptGenerator,
+} from '@a2ui/agent';
+
+// Implement Parser (compile, decompile, wrap, unwrap, etc.) for your syntax.
+declare function createCustomParser(catalogs: CatalogApi[]): Parser;
+declare const catalogs: CatalogApi[];
+
+class CustomPromptGenerator extends PromptGenerator {
+  constructor(catalogs: CatalogApi[]) {
+    super(catalogs);
+  }
+  generateBaseRules(): string {
+    return 'Wrap UI payloads inside <my-ui>...</my-ui>.';
+  }
+  protected renderCatalogInstructions(catalog: CatalogApi): string {
+    return `Catalog: ${catalog.id}`;
+  }
+  protected renderExamples(_catalog: CatalogApi): string {
+    return '';
+  }
+}
+
+class CustomFormatFactory implements InferenceFormatFactory {
+  createFormat(
+    catalogs: CatalogApi[],
+    _examples?: Record<string, AgentToRendererMessage[] | string>,
+  ): InferenceFormat {
+    return {
+      promptGenerator: new CustomPromptGenerator(catalogs),
+      createParser: () => createCustomParser(catalogs),
+    };
+  }
+}
+
+const processor = new A2uiRequestProcessor(catalogs, undefined, new CustomFormatFactory());
+```
+
+#### Python
+
+```python
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from a2ui.agent import (
+    A2uiRequestProcessor,
+    InferenceFormat,
+    InferenceFormatFactory,
+    Parser,
+    PromptGenerator,
+    RawResponsePart,
+)
+from a2ui.core import CatalogApi
+from a2ui.core.basic_catalog import BasicCatalog
+from a2ui.core.schema import AgentToRendererMessage, ProtocolVersion
+
+class CustomParser(Parser):
+    """Subclass Parser and implement its six abstract members."""
+
+    def __init__(self, catalogs: Sequence[CatalogApi]) -> None:
+        self._catalogs = list(catalogs)
+
+    @property
+    def catalogs(self) -> list[CatalogApi]:
+        return list(self._catalogs)
+
+    def has_format_content(self, content: str, complete: bool = False) -> bool:
+        raise NotImplementedError()
+
+    def wrap(self, blocks: Sequence[RawResponsePart]) -> str:
+        raise NotImplementedError()
+
+    def unwrap(self, content: str) -> list[RawResponsePart]:
+        raise NotImplementedError()
+
+    def compile(
+        self, format_content: str, *, is_final: bool = True
+    ) -> Sequence[AgentToRendererMessage | Mapping[str, Any]]:
+        raise NotImplementedError()
+
+    def decompile(self, a2ui_payload: Sequence[AgentToRendererMessage]) -> str:
+        raise NotImplementedError()
+
+class CustomPromptGenerator(PromptGenerator):
+    def __init__(self, catalogs: Sequence[CatalogApi]) -> None:
+        self._catalogs = list(catalogs)
+
+    @property
+    def catalogs(self) -> list[CatalogApi]:
+        return list(self._catalogs)
+
+    def generate_base_rules(self) -> str:
+        return "Wrap UI payloads inside <my-ui>...</my-ui>."
+
+    def generate_catalog_instructions(
+        self,
+        include_schema: bool = True,
+        catalog: CatalogApi | None = None,
+    ) -> str:
+        del include_schema
+        targets = [catalog] if catalog is not None else self._catalogs
+        return "\n".join(f"Catalog: {c.catalog_id}" for c in targets)
+
+    def generate_examples(
+        self,
+        catalog: CatalogApi | None = None,
+        validate: bool = False,
+    ) -> str:
+        del catalog, validate
+        return ""
+
+class CustomFormat(InferenceFormat):
+    def __init__(self, catalogs: Sequence[CatalogApi]) -> None:
+        self._catalogs = list(catalogs)
+        self._prompt = CustomPromptGenerator(self._catalogs)
+
+    @property
+    def prompt_generator(self) -> PromptGenerator:
+        return self._prompt
+
+    def create_parser(self) -> Parser:
+        return CustomParser(self._catalogs)
+
+class CustomFormatFactory(InferenceFormatFactory):
+    def create_format(
+        self,
+        catalogs: Sequence[CatalogApi],
+        examples: Sequence[Sequence[AgentToRendererMessage]] | None = None,
+    ) -> InferenceFormat:
+        del examples
+        return CustomFormat(catalogs)
+
+catalogs: list[CatalogApi] = [BasicCatalog(ProtocolVersion.V1_0)]
+processor = A2uiRequestProcessor(catalogs, format_factory=CustomFormatFactory())
+```
+
+#### Dart
+
+```dart
+import 'package:a2ui_agent/a2ui_agent.dart';
+import 'package:a2ui_core/a2ui_core.dart';
+
+class CustomPromptGenerator extends PromptGenerator {
+  CustomPromptGenerator(this.catalogs);
+
+  @override
+  final List<CatalogApi> catalogs;
+
+  @override
+  String generateBaseRules() => 'Wrap UI payloads inside <my-ui>...</my-ui>.';
+
+  @override
+  String generateCatalogInstructions({CatalogApi? catalog}) {
+    final targets = catalog != null ? [catalog] : catalogs;
+    return targets.map((c) => 'Catalog: ${c.id}').join('\n');
+  }
+
+  @override
+  String generateExamples({CatalogApi? catalog}) => '';
+}
+
+class CustomFormat implements InferenceFormat {
+  CustomFormat(this.catalogs)
+    : promptGenerator = CustomPromptGenerator(catalogs);
+
+  final List<CatalogApi> catalogs;
+
+  @override
+  final PromptGenerator promptGenerator;
+
+  @override
+  Parser createParser() => throw UnimplementedError('Return your Parser');
+}
+
+class CustomFormatFactory implements InferenceFormatFactory {
+  const CustomFormatFactory();
+
+  @override
+  InferenceFormat createFormat(
+    List<CatalogApi> catalogs, {
+    List<List<AgentToRendererMessage>> examples = const [],
+  }) => CustomFormat(catalogs);
+}
+
+// Wire the factory into A2uiRequestProcessor:
+// final processor = A2uiRequestProcessor(
+//   activeCatalogs: catalogs,
+//   formatFactory: const CustomFormatFactory(),
+// );
+```
+
+> **Note**
+  `SkillGenerator` calls the per-section prompt hooks directly, so overriding `generate()` diverges from generated skills:
+
+- **TypeScript**: `generate()` is concrete; override `generateBaseRules()`, `renderCatalogInstructions(catalog)`, and `renderExamples(catalog)`.
+- **Python**: `generate()` is `@final`; override `generate_base_rules()`, `generate_catalog_instructions()`, and `generate_examples()`.
+- **Dart**: `generate()` is `@nonVirtual`; override `generateBaseRules()`, `generateCatalogInstructions()`, and `generateExamples()`.
+
+## Transform catalogs and define macros
+
+Use `CatalogTransformer` on `CatalogConfig` when you need to rewrite or prune a catalog at runtime before prompting and validation (such as `ComponentPruningTransformer` or `FunctionPruningTransformer`). The transformed catalog is computed once per `CatalogConfig` and reused across requests.
+
+For server-side composite components authored with `@macro` and expanded with `MacroExpander`, see [Using Macros](/guides/macros/).
+
+## Model providers and agent frameworks
+
+The A2UI Agent SDK stays intentionally agnostic to LLM client libraries, network transports, and credentials:
+
+- **Standard LLM providers** (Gemini, OpenAI, Anthropic, local models, or framework runtimes such as ADK and LangGraph) integrate outside `a2ui-agent-sdk` by feeding `processor.prompt_snippet` into your model call and feeding streamed text chunks into the `ResponseStream` returned by `processor.open_stream()` (or passing a complete response to `processor.parse_response()`). The snake_case names below follow the Python SDK; TypeScript and Dart expose camelCase equivalents. See [How to Integrate A2UI into an Agent](/guides/agent-integration/).
+- **Specialized model extensions** (such as custom planner or decision-model packages) define narrow async callable protocols in their own extension packages and validate emitted `AgentToRendererMessage` payloads through `RendererState.commit` or `validate_payload` (`validatePayload` in TypeScript and Dart).
+
+## Validate and commit messages from a custom loop
+
+If your extension synthesizes A2UI messages directly instead of parsing LLM text, use `RendererState.commit` to validate and commit batches atomically to a `RendererState`, or `validate_payload` for stateless validation:
+
+```python
+from a2ui.agent import (
+    RendererState,
+    to_message_dicts,
+    to_message_models,
+)
+from a2ui.core.basic_catalog import BasicCatalog
+from a2ui.core.schema import ProtocolVersion
+
+catalogs = [BasicCatalog(ProtocolVersion.V1_0)]
+state = RendererState(catalogs)
+
+candidate_messages = to_message_models([
+    {
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "status_1",
+            "catalogId": catalogs[0].catalog_id,
+        },
+    },
+    {
+        "version": "1.0",
+        "updateComponents": {
+            "surfaceId": "status_1",
+            "components": [
+                {"id": "root", "component": "Text", "text": "Ready"},
+            ],
+        },
+    },
+])
+
+state.commit(candidate_messages)
+wire_payload = to_message_dicts(candidate_messages)
+```
+
+For stateless validation without mutating a session's `RendererState`, call `validate_payload(catalogs, candidate_messages)`.
+
+## Inspect catalog schemas dynamically
+
+Extensions that generate UI generically across arbitrary catalogs can inspect components, child slots, actions, and bindable properties with `CatalogSchemaInspector` (`@experimental` in `a2ui.utils.experimental`, scheduled to be superseded by canonical `CatalogModel` in `a2ui-core`):
+
+```python
+from a2ui.core.basic_catalog import BasicCatalog
+from a2ui.core.schema import ProtocolVersion
+from a2ui.utils.experimental import CatalogSchemaInspector, resolve_default_catalog_id
+
+catalogs = [BasicCatalog(ProtocolVersion.V1_0)]
+inspectors = CatalogSchemaInspector.for_catalogs(catalogs)
+default_cid = resolve_default_catalog_id(catalogs)
+assert default_cid is not None
+
+inspector = inspectors[default_cid]
+for prop in inspector.component_property_infos("Button"):
+    print(f"Button.{prop.name}: kind={prop.kind}, required={prop.required}")
+```
+
+## Package a standalone Python extension
+
+To ship a reusable third-party extension package:
+
+1. Depend only on `a2ui-core` and `a2ui-agent-sdk` in `pyproject.toml`, keeping core logic free of agent framework, transport, and LLM client dependencies.
+2. Import only from top-level public facade modules (`a2ui.agent`, `a2ui.constants`, `a2ui.core`, `a2ui.core.basic_catalog`, `a2ui.core.schema`, `a2ui.builder.v1_0`, and `a2ui.utils.experimental` for opt-in experimental schema inspection). Never deep-import internal submodules, even those without a leading underscore.
+3. Enforce the boundary in CI with Ruff's `[tool.ruff.lint.flake8-tidy-imports.banned-api]` (banning internal `a2ui.*` submodules and any agent framework or transport imports in your core package).
+
+```toml
+[project]
+name = "acme-a2ui-charts"
+version = "0.1.0"
+dependencies = [
+    "a2ui-core>=0.8.0,<0.9.0",
+    "a2ui-agent-sdk>=0.14.0,<0.15.0",
+]
 ```
 
 ---

@@ -261,7 +261,6 @@ root = Card(Column([heading, summary, submit_btn]))
   ],
   "structuredContent": {
     "a2ui": {
-      "contractVersion": "1.0",
       "messages": []
     }
   }
@@ -484,7 +483,7 @@ Whenever the user edits a bound input or triggers an action whose response mutat
 Any MCP server in Python, Go, Rust, or Java can serve an HTML file built by `a2ui-embed build` by following the [server and app contract](#server-and-app-contract-reference). Run `npx a2ui-embed build` during your build step to produce `dist/a2ui-app.html` and `dist/a2ui-app.catalog.json`, pair it with the matching [Agent SDK](/concepts/sdks/#agent-sdk) (`a2ui-agent-sdk` in Python), and implement three MCP wire rules:
 
 1. Register `ui://a2ui/app.html` as an MCP resource with MIME type `text/html;profile=mcp-app`, returning the contents of `dist/a2ui-app.html`.
-2. Attach `_meta: {"ui": {"resourceUri": "ui://a2ui/app.html"}}` to model-facing UI tools, and return a text summary in `content` plus `{"a2ui": {"contractVersion": "1.0", "messages": [...]}}` in `structuredContent`.
+2. Attach `_meta: {"ui": {"resourceUri": "ui://a2ui/app.html"}}` to model-facing UI tools, and return a text summary in `content` plus `{"a2ui": {"messages": [...]}}` in `structuredContent`.
 3. Register an app-only `a2ui_action` tool (`_meta: {"ui": {"visibility": ["app"]}}`) accepting `{name, surfaceId, sourceComponentId?, context}` to handle button clicks and follow-ups.
 
 In Python (`pip install "mcp>=1.20,<2" a2ui-agent-sdk`), transform Express format into A2UI v1.0 JSON from either the host model (Level 2) or a backend model (Level 3) with `A2uiGenerator` and wrap the resulting messages in `CallToolResult`:
@@ -519,7 +518,7 @@ messages.append({
 
 return types.CallToolResult(
     content=[types.TextContent(type="text", text=f"Found {len(itineraries)} flights.")],
-    structuredContent={"a2ui": {"contractVersion": "1.0", "messages": messages}},
+    structuredContent={"a2ui": {"messages": messages}},
 )
 ```
 
@@ -582,25 +581,24 @@ Any rule targeting `.a2ui-embed` overrides these defaults as well as the contain
 
 ## Server and app contract reference
 
-`@a2ui/embed/contract` defines the versioned interface between an MCP server and the embedded app iframe. Minor contract revisions (`major.minor`) only add optional fields; if a server sends a payload with a different major version, the app renders an error card instead of partially applying incompatible messages.
+`@a2ui/embed/contract` defines the wire contract between an MCP server and the embedded app iframe. Because MCP Apps hosts may prefetch and cache `ui://` HTML resources keyed by `_meta.ui.resourceUri` (and MCP `resources/read` has no cache TTL header), use a new `resourceUri` (for example `ui://a2ui/v2/app.html`) whenever you ship breaking wire or catalog changes so hosts fetch the matching bundle automatically instead of serving stale HTML.
 
-| Contract element    | Value and shape                                                                                                                                                                                                                                  |
-| :------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Contract version    | `CONTRACT_VERSION` (`'1.0'`). Checked via `checkContractVersion(version)`.                                                                                                                                                                       |
-| App resource        | Default URI `ui://a2ui/app.html` (`DEFAULT_RESOURCE_URI`), MIME type `text/html;profile=mcp-app`. Tools reference it in `_meta.ui.resourceUri`.                                                                                                  |
-| Tool result         | `content: [{type: 'text', text}]` carries the model summary; `structuredContent.a2ui` (`A2UI_STRUCTURED_KEY`) carries `EmbedPayload`, kept out of model context by MCP Apps hosts.                                                               |
-| `EmbedPayload`      | `{contractVersion: string; messages: AgentToRendererMessage[]; followUp?: {text: string}}` (`EmbedPayloadSchema`). Only `createSurface`, `updateComponents`, `updateDataModel`, and `deleteSurface` are delivered.                               |
-| Action tool         | `a2ui_action` (`ACTION_TOOL_NAME`) with `_meta.ui.visibility: ['app']`. Called with `ActionCall` (`{name: string; surfaceId: string; sourceComponentId?: string; context: Record<string, unknown>}`).                                            |
-| Catalog schema file | `{contractVersion: string; catalogs: Record<string, Record<string, unknown>>}` (`CatalogSchemaFileSchema`), emitted next to the HTML bundle as `*.catalog.json` with each catalog's JSON Schema, `protocolVersion`, and optional `instructions`. |
+| Contract element    | Value and shape                                                                                                                                                                                                         |
+| :------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App resource        | Default URI `ui://a2ui/app.html` (`DEFAULT_RESOURCE_URI`), MIME type `text/html;profile=mcp-app`. Tools reference it in `_meta.ui.resourceUri`. Bump the URI on breaking changes to bypass host HTML caches.            |
+| Tool result         | `content: [{type: 'text', text}]` carries the model summary; `structuredContent.a2ui` (`A2UI_STRUCTURED_KEY`) carries `EmbedPayload`, kept out of model context by MCP Apps hosts.                                      |
+| `EmbedPayload`      | `{messages: AgentToRendererMessage[]; followUp?: {text: string}}` (`EmbedPayloadSchema`). Only `createSurface`, `updateComponents`, `updateDataModel`, and `deleteSurface` are delivered.                               |
+| Action tool         | `a2ui_action` (`ACTION_TOOL_NAME`) with `_meta.ui.visibility: ['app']`. Called with `ActionCall` (`{name: string; surfaceId: string; sourceComponentId?: string; context: Record<string, unknown>}`).                   |
+| Catalog schema file | `{catalogs: Record<string, Record<string, unknown>>}` (`CatalogSchemaFileSchema`), emitted next to the HTML bundle as `*.catalog.json` with each catalog's JSON Schema, `protocolVersion`, and optional `instructions`. |
 
-TypeScript servers that assemble raw MCP `CallToolResult` objects directly (without `createA2uiApp`) can use `toToolResult`, `readEmbedPayload`, and `checkContractVersion` from `@a2ui/embed/contract`:
+TypeScript servers that assemble raw MCP `CallToolResult` objects directly (without `createA2uiApp`) can use `toToolResult` and `readEmbedPayload` from `@a2ui/embed/contract`:
 
 ```typescript
-import {CONTRACT_VERSION, toToolResult} from '@a2ui/embed/contract';
+import {toToolResult} from '@a2ui/embed/contract';
 
 return toToolResult({
   text: 'SFO to HND: NH 7 nonstop for $840 (11h 15m).',
-  payload: {contractVersion: CONTRACT_VERSION, messages},
+  payload: {messages},
 });
 ```
 
