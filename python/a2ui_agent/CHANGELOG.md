@@ -1,5 +1,19 @@
 ## Unreleased
 
+- **BREAKING CHANGE**: Generated v1.0 catalog builders (`a2ui.builder.v1_0`)
+  now self-stamp their catalog URI by default (`@catalogId` on components and
+  `catalogId` on non-system function calls via `catalog_id=CATALOG_ID`; pass
+  `catalog_id=None` to opt out), and `MacroExpander` is now pure and stateless.
+  Removed `base_catalogs`, `register_catalog()`, internal surface tracking, and
+  the `surface_catalogs` parameter on `transform_to_transport()`. In v1.0,
+  `MacroExpander` matches components with `@catalogId == macro_catalog_id`,
+  strips `createSurface.catalogId` when it equals `macro_catalog_id` (producing
+  a defaultless v1.0 surface), and rejects transport catalogs that collide with
+  `macro_catalog_id` in `transform_catalogs()`. Recommended migration: remove
+  `base_catalogs`, `register_catalog()`, and `surface_catalogs` arguments,
+  ensure custom v1.0 builder classes bind `catalog_id=...`, use
+  `transform_catalogs([...])` for v1.0, and give v1.0 `MacroExpander` instances
+  a distinct `catalog_id` from transport catalogs.
 - **BREAKING CHANGE**: Generated catalog component builders in
   `a2ui.builder.v0_9` and `a2ui.builder.v1_0` no longer materialize unauthored
   JSON Schema defaults onto wire payloads; optional fields now default to `None`
@@ -61,8 +75,7 @@
   `PropertyValueType`, and `resolve_default_catalog_id`)
   ([#4471](https://github.com/a2ui-project/a2ui/pull/4471)).
 - Added advisory v1.0 placement hints (`allowed_parents`, `allowed_children`)
-  to `@macro` and a read-only `MacroExpander.surface_catalogs` snapshot
-  ([#4471](https://github.com/a2ui-project/a2ui/pull/4471)).
+  to `@macro` ([#4471](https://github.com/a2ui-project/a2ui/pull/4471)).
 - The Express decompiler writes every multi-line string as a raw
   triple-quoted string (`r"""..."""`), falling back to an escaped triple-quoted
   string when a value contains `"""` or ends in `"`, and the Express prompt

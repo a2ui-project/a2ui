@@ -19,23 +19,27 @@
         {
           "component": "Text",
           "id": "ann_badge__text_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "OK",
           "variant": "caption"
         },
         {
           "component": "Text",
           "id": "ann_badge__text_2",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "Primary",
           "variant": "body"
         },
         {
           "component": "Row",
           "id": "ann_badge__row_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "children": ["ann_badge__text_1", "ann_badge__text_2"]
         },
         {
           "component": "Card",
           "id": "ann_badge",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "@accessibility": {
             "description": "Default badge description",
             "label": "Server status badge"
@@ -55,11 +59,13 @@
         {
           "component": "Text",
           "id": "decl_a11y__text_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "Explicit Param"
         },
         {
           "component": "Card",
           "id": "decl_a11y",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "@accessibility": {
             "label": "Custom: Passed as param"
           },
@@ -68,11 +74,13 @@
         {
           "component": "Text",
           "id": "weighted_card__text_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "Weighted"
         },
         {
           "component": "Card",
           "id": "weighted_card",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "weighted_card__text_1",
           "weight": 2.0
         }

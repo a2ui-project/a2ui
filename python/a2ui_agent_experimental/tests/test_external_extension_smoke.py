@@ -75,7 +75,6 @@ class _ToyExternalToolBinder:
         self._expander = MacroExpander(
             [macro_fn],
             catalog_id=macro_catalog_id,
-            base_catalogs=self._transport_catalogs,
             on_error="raise",
         )
         self._inference_catalogs = self._expander.transform_catalogs(
@@ -147,14 +146,7 @@ class _ToyExternalToolBinder:
                 },
             },
         ])
-        surface_catalogs = (
-            renderer_state.surface_catalogs if renderer_state is not None else {}
-        )
-        transformed = list(
-            self._expander.transform_to_transport(
-                raw_msgs, surface_catalogs=surface_catalogs
-            )
-        )
+        transformed = list(self._expander.transform_to_transport(raw_msgs))
         if renderer_state is not None:
             renderer_state.commit(transformed)
         else:

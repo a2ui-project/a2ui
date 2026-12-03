@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Breaking:** `PythonEmitter` now self-stamps `catalog_id=CATALOG_ID` on all
+  generated v1.0 Python component classes and non-system function classes so
+  serialized v1.0 payloads carry `@catalogId` / `catalogId` by default (pass
+  `catalog_id=None` to opt out). Migration: update tests expecting unannotated
+  v1.0 wire components/functions, or pass `catalog_id=None` explicitly.
 - **Breaking:** `PythonEmitter` now emits optional fields with JSON Schema
   defaults as `Field(default=None, ..., json_schema_extra={"default": ...})`
   instead of materializing unauthored schema defaults onto wire payloads.
