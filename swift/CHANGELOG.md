@@ -53,7 +53,10 @@
     with `x-a2ui-url-context` (see `URLSchema`), at any depth and inside `allOf`, `anyOf`, or
     `oneOf`, and the basic catalog's `Image.url`, `Video.url`, `Video.posterUrl`, and
     `AudioPlayer.url` resolve to the URL the policy returns, or to `null` when it blocks the URL.
-    The v0.9 theme's `iconUrl` is removed or rewritten.
+    The basic component schemas carry these marks, so they also apply in catalogs made with
+    `derive`. When marks disagree, the stricter context applies (`iframe`, then `navigation`,
+    then `media`), and an unknown value counts as `iframe`. A marked `additionalProperties`
+    schema checks every value of the map. The v0.9 theme's `iconUrl` is removed or rewritten.
   - Blocked URLs are published, redacted, as `URLBlockedWarning` on
     `SurfaceViewModel.urlBlockedPublisher` and `MessageProcessor.urlBlockedPublisher`.
   - Functions and components check URLs they build with `sanitizeURL(_:context:info:)` on
