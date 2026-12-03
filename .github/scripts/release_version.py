@@ -114,9 +114,16 @@ ADK = Package(
     bootstrap_version="0.0.0",
 )
 
+AGENT_EXPERIMENTAL = Package(
+    pypi_name="a2ui-agent-experimental",
+    directory="python/a2ui_agent_experimental",
+    tag_prefix="python/a2ui-agent-experimental/v",
+    bootstrap_version="0.0.0",
+)
+
 # Dependency order: every package depends only on packages that come before it,
 # so releasing in this order puts each dependency on PyPI before its dependents.
-RELEASE_ORDER = (CORE, AGENT, A2A, ADK)
+RELEASE_ORDER = (CORE, AGENT, A2A, ADK, AGENT_EXPERIMENTAL)
 
 PACKAGES = {p.pypi_name: p for p in RELEASE_ORDER}
 
