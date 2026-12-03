@@ -104,6 +104,9 @@ describe('URL baseline', () => {
     ['https://example.123./page', 'navigation'],
     ['https://127%2E1/a.png', 'media'],
     ['https://good.example@127.1:443/a.png', 'media'],
+    // The host follows the last `@`, as the URL parser reads it.
+    ['https://u@x:p@127.1/a.png', 'media'],
+    ['https://u@x:p@fa%C3%9F.de/a.png', 'media'],
     // Non-ASCII hosts, including characters the URL parser maps to digits
     // and dots, or drops.
     ['https://faß.de/a.png', 'media'],
@@ -174,6 +177,11 @@ describe('AllowlistUrlSecurityPolicy', () => {
       policy.sanitizeUrl('https://evilimages.example.com/x.png', 'media'),
       undefined,
     );
+  });
+
+  it('matches a host written with one trailing dot', () => {
+    assert.ok(policy.sanitizeUrl('https://cdn.example.com./a.png', 'media'));
+    assert.ok(policy.sanitizeUrl('https://a.images.example.com./x.png', 'media'));
   });
 
   it('compares entries with a port against host and port', () => {

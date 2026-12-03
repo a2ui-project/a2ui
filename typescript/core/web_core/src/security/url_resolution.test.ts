@@ -30,6 +30,7 @@ import {
   DataContext,
   DataModel,
   GenericBinder,
+  iframeUrl,
   mediaUrl,
   MessageProcessor,
   PermissiveUrlSecurityPolicy,
@@ -47,7 +48,7 @@ import {ImageApi as v1ImageApi} from '../catalogs/basic/v1/components/basic_comp
 import {ImageApi as v09ImageApi} from '../v0_9/basic_catalog/components/basic_components.js';
 import {basicCatalog as v09BasicCatalog} from '../v0_9/basic_catalog/catalog.js';
 import {executeOpenUrl} from '../common/basic_functions.js';
-import {DynamicStringSchema} from '../v1_0/schema/common-types.js';
+import {DynamicStringListSchema, DynamicStringSchema} from '../v1_0/schema/common-types.js';
 
 const BASIC_ID = 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
 const CUSTOM_ID = 'https://example.com/custom/catalog.json';
@@ -903,5 +904,266 @@ describe('URL security follow-ups', () => {
     // Payloads still take plain strings.
     const payload: z.input<typeof ProductCardApi.schema> = {imageUrl: 'https://cdn.example.com/a'};
     assert.ok([url, title, required, imageUrl, payload]);
+  });
+});
+
+describe('URL security edge cases', () => {
+  const BAD = 'https://evil.example/x.png?d=secret';
+  const GOOD = 'https://cdn.example.com/a.png';
+  const allowlist = () => new AllowlistUrlSecurityPolicy({media: ['cdn.example.com']});
+
+  function resolveCustom(
+    schema: z.ZodTypeAny,
+    props: Record<string, unknown>,
+    policy: UrlSecurityPolicy = allowlist(),
+    dataModel?: Record<string, unknown>,
+  ) {
+    const catalog = new Catalog(CUSTOM_ID, '1.0', [{name: 'Probe', schema}]);
+    const processor = new MessageProcessor<ComponentApi>([catalog], undefined, {
+      urlSecurityPolicy: policy,
+    });
+    const created = createSurface(processor, [{id: 'root', component: 'Probe', ...props}], {
+      catalogId: CUSTOM_ID,
+      dataModel,
+    });
+    return {...created, snapshot: bind(created.surface, 'root').snapshot};
+  }
+
+  it('checks each item of a bound list for a marked list prop', async () => {
+    const {snapshot, warnings} = resolveCustom(
+      z.object({srcs: mediaUrl('', DynamicStringListSchema)}),
+      {srcs: {'@path': '/srcs'}},
+      allowlist(),
+      {srcs: [GOOD, BAD]},
+    );
+    assert.deepStrictEqual(snapshot.srcs, [GOOD, undefined]);
+    await flush();
+    assert.deepStrictEqual(
+      warnings.map(w => [w.code, w['propertyName']]),
+      [['URL_BLOCKED', 'srcs[]']],
+    );
+  });
+
+  it('resolves a bound value that is not a string to undefined', () => {
+    const {processor} = createProcessor(new PermissiveUrlSecurityPolicy());
+    const {surface} = createSurface(
+      processor,
+      [{id: 'root', component: 'Image', url: {'@path': '/u'}}],
+      {dataModel: {u: {href: GOOD}}},
+    );
+    assert.strictEqual(bind(surface, 'root').snapshot.url, undefined);
+  });
+
+  it('uses the strictest context of union branches', () => {
+    const permissive = new PermissiveUrlSecurityPolicy();
+    const either = z.object({src: mediaUrl('', z.string()).or(iframeUrl('', z.string()))});
+    // Both are fine as media, but an iframe takes neither.
+    for (const url of ['data:image/png;base64,AA', '/a.png']) {
+      assert.strictEqual(
+        resolveCustom(either, {src: url}, permissive).snapshot.src,
+        undefined,
+        url,
+      );
+    }
+
+    const catalog = Catalog.fromJson(
+      {
+        catalogId: CUSTOM_ID,
+        components: {
+          Probe: {
+            type: 'object',
+            properties: {
+              src: {
+                anyOf: [
+                  {type: 'number', 'x-a2ui-url-context': 'none'},
+                  {type: 'string', 'x-a2ui-url-context': 'media'},
+                ],
+              },
+            },
+          },
+        },
+      },
+      '1.0',
+    );
+    const processor = new MessageProcessor<ComponentApi>([catalog], undefined, {
+      urlSecurityPolicy: permissive,
+    });
+    const {surface} = createSurface(
+      processor,
+      [{id: 'root', component: 'Probe', src: 'javascript:alert(1)'}],
+      {catalogId: CUSTOM_ID},
+    );
+    assert.strictEqual(bind(surface, 'root').snapshot.src, undefined);
+  });
+
+  it('keeps a schema mark over the built-in basic list', () => {
+    const catalog = Catalog.fromJson(
+      {
+        catalogId: BASIC_ID,
+        components: {
+          Image: {
+            type: 'object',
+            properties: {url: {type: 'string', 'x-a2ui-url-context': 'iframe'}},
+          },
+        },
+      },
+      '1.0',
+    );
+    const processor = new MessageProcessor<ComponentApi>([catalog], undefined, {
+      urlSecurityPolicy: new PermissiveUrlSecurityPolicy(),
+    });
+    const {surface} = createSurface(processor, [{id: 'root', component: 'Image', url: '/a.png'}]);
+    // As media, the built-in list would allow a relative URL.
+    assert.strictEqual(bind(surface, 'root').snapshot.url, undefined);
+  });
+
+  it('applies a host urlProperties entry to a prop the schema does not declare', () => {
+    const policy = new AllowlistUrlSecurityPolicy({
+      media: ['cdn.example.com'],
+      urlProperties: {[CUSTOM_ID]: {Probe: {extraUrl: 'media'}}},
+    });
+    const {snapshot} = resolveCustom(
+      z.object({title: z.string().optional()}).passthrough(),
+      {extraUrl: BAD},
+      policy,
+    );
+    assert.strictEqual(snapshot.extraUrl, undefined);
+  });
+
+  it('rejects URL marks nested under unnamed properties or in definitions', () => {
+    const mark = {type: 'string', 'x-a2ui-url-context': 'media'};
+    const documents = [
+      {
+        catalogId: CUSTOM_ID,
+        components: {
+          Probe: {
+            type: 'object',
+            properties: {
+              src: {type: 'object', additionalProperties: {type: 'object', properties: {u: mark}}},
+            },
+          },
+        },
+      },
+      ...['$defs', 'definitions'].map(keyword => ({
+        catalogId: CUSTOM_ID,
+        [keyword]: {M: {type: 'object', additionalProperties: mark}},
+        components: {
+          Probe: {type: 'object', properties: {m: {$ref: `#/${keyword}/M`}}},
+        },
+      })),
+    ];
+    for (const document of documents) {
+      assert.throws(
+        () => Catalog.fromJson(document),
+        /x-a2ui-url-context/,
+        JSON.stringify(document),
+      );
+    }
+  });
+
+  describe('openUrl with a rewrite', () => {
+    const rewriting = () =>
+      new AllowlistUrlSecurityPolicy({
+        navigation: ['*.example.com'],
+        rewrite: {navigation: url => `https://go.example.com/?u=${encodeURIComponent(url)}`},
+      });
+    const target = 'https://shop.example.com/p/1';
+    const proxied = `https://go.example.com/?u=${encodeURIComponent(target)}`;
+
+    it('hands the rewritten URL to the open-URL handler', () => {
+      const handled: string[] = [];
+      const surface = surfaceWithPolicy(basicCatalog, rewriting(), url => {
+        handled.push(url);
+      });
+      executeOpenUrl(target, new DataContext(surface, '/'));
+      assert.deepStrictEqual(handled, [proxied]);
+    });
+
+    it('opens the rewritten URL with window.open', () => {
+      const original = (globalThis as {window?: unknown}).window;
+      const opened: string[] = [];
+      (globalThis as {window?: unknown}).window = {
+        location: {href: 'https://host.example/page'},
+        open: (url: string) => {
+          opened.push(url);
+        },
+      };
+      try {
+        executeOpenUrl(target, new DataContext(surfaceWithPolicy(basicCatalog, rewriting()), '/'));
+      } finally {
+        (globalThis as {window?: unknown}).window = original;
+      }
+      assert.deepStrictEqual(opened, [proxied]);
+    });
+
+    it('ignores a rejected promise from the handler', async () => {
+      const rejections: unknown[] = [];
+      const onRejection = (reason: unknown) => {
+        rejections.push(reason);
+      };
+      process.on('unhandledRejection', onRejection);
+      try {
+        const surface = surfaceWithPolicy(basicCatalog, rewriting(), () =>
+          Promise.reject(new Error('dialog closed')),
+        );
+        executeOpenUrl(target, new DataContext(surface, '/'));
+        await new Promise(resolve => setTimeout(resolve, 10));
+      } finally {
+        process.off('unhandledRejection', onRejection);
+      }
+      assert.deepStrictEqual(rejections, []);
+    });
+  });
+
+  describe('blocked URL reports', () => {
+    function reportingSurface() {
+      const {processor} = createProcessor(
+        new AllowlistUrlSecurityPolicy({media: [], navigation: []}),
+      );
+      return createSurface(processor, [
+        {id: 'a', component: 'Text', text: 'a'},
+        {id: 'b', component: 'Text', text: 'b'},
+      ]);
+    }
+
+    it('reports the same URL again for another context, component, or source', async () => {
+      const {surface, warnings} = reportingSurface();
+      const a = new ComponentContext(surface, 'a');
+      const b = new ComponentContext(surface, 'b');
+      a.sanitizeUrl(BAD, 'media', {propertyName: 'src'});
+      a.sanitizeUrl(BAD, 'navigation', {propertyName: 'src'});
+      b.sanitizeUrl(BAD, 'media', {propertyName: 'src'});
+      a.sanitizeUrl(BAD, 'media', {functionName: 'share'});
+      await flush();
+      assert.deepStrictEqual(
+        warnings.map(w => [w['context'], w['componentId'], w['propertyName'], w['functionName']]),
+        [
+          ['media', 'a', 'src', undefined],
+          ['navigation', 'a', 'src', undefined],
+          ['media', 'b', 'src', undefined],
+          ['media', 'a', undefined, 'share'],
+        ],
+      );
+    });
+
+    it('tells apart long URLs that share their first 2048 characters', async () => {
+      const {surface, warnings} = reportingSurface();
+      const long = `https://evil.example/${'a'.repeat(3000)}`;
+      surface.sanitizeUrl(long, 'media');
+      surface.sanitizeUrl(`${long}b`, 'media');
+      surface.sanitizeUrl(long, 'media');
+      await flush();
+      assert.strictEqual(warnings.length, 2);
+    });
+
+    it("always reports the surface's own ID", async () => {
+      const {surface, warnings} = reportingSurface();
+      surface.sanitizeUrl(BAD, 'media', {surfaceId: 'other'});
+      await flush();
+      assert.deepStrictEqual(
+        warnings.map(w => w.surfaceId),
+        ['s1'],
+      );
+    });
   });
 });
