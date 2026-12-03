@@ -175,6 +175,49 @@ describe('findUrlAnnotationProblems', () => {
     ]);
   });
 
+  it('reports marks under map keywords', () => {
+    const marked = {$ref: 'common_types.json#/$defs/DynamicString', 'x-a2ui-url-context': 'media'};
+    assert.deepStrictEqual(
+      findUrlAnnotationProblems(
+        catalog({
+          Gallery: {
+            additionalProperties: marked,
+            properties: {
+              links: {type: 'object', patternProperties: {'^x': {properties: {src: marked}}}},
+              extra: {unevaluatedProperties: marked},
+              plain: {
+                type: 'object',
+                additionalProperties: {$ref: 'common_types.json#/$defs/DynamicString'},
+              },
+            },
+          },
+        }),
+      ),
+      [
+        'Gallery.links.patternProperties: x-a2ui-url-context is not supported under patternProperties',
+        'Gallery.extra.unevaluatedProperties: x-a2ui-url-context is not supported under unevaluatedProperties',
+        'Gallery.additionalProperties: x-a2ui-url-context is not supported under additionalProperties',
+      ],
+    );
+  });
+
+  it('reports marks under map keywords in shared definitions', () => {
+    assert.deepStrictEqual(
+      findUrlAnnotationProblems({
+        ...catalog({}),
+        $defs: {
+          Links: {
+            type: 'object',
+            properties: {byName: {additionalProperties: {'x-a2ui-url-context': 'media'}}},
+          },
+        },
+      }),
+      [
+        '$defs.Links.properties.byName.additionalProperties: x-a2ui-url-context is not supported under additionalProperties',
+      ],
+    );
+  });
+
   it('ignores functions', () => {
     assert.deepStrictEqual(
       findUrlAnnotationProblems(

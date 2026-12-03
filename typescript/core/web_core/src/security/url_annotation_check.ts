@@ -28,6 +28,7 @@ import {isUrlContextAnnotation, URL_CONTEXT_KEYWORD} from './url_schema.js';
 
 const URL_LIKE_NAME = /^(?:url|uri|href|src)$|(?<=[A-Za-z0-9])(?:Url|URL|Uri|URI)$|_(?:url|uri)$/;
 const NON_STRING_TYPES = new Set(['object', 'array', 'number', 'integer', 'boolean', 'null']);
+const MAP_KEYWORDS = ['additionalProperties', 'patternProperties', 'unevaluatedProperties'];
 
 type JsonObject = Record<string, unknown>;
 
@@ -56,6 +57,17 @@ function mayHoldString(schema: unknown): boolean {
   return true;
 }
 
+/** Whether a schema holds `x-a2ui-url-context` anywhere inside it. */
+function containsUrlMark(schema: unknown, depth = 0): boolean {
+  if (depth > 64) return false;
+  if (Array.isArray(schema)) return schema.some(item => containsUrlMark(item, depth + 1));
+  if (!isJsonObject(schema)) return false;
+  return (
+    Object.hasOwn(schema, URL_CONTEXT_KEYWORD) ||
+    Object.values(schema).some(value => containsUrlMark(value, depth + 1))
+  );
+}
+
 function resolveLocalRef(root: JsonObject, ref: string): unknown {
   if (!ref.startsWith('#/')) return undefined;
   let current: unknown = root;
@@ -77,7 +89,9 @@ function resolveLocalRef(root: JsonObject, ref: string): unknown {
  * is reported when its name looks like a URL, its schema may hold a string,
  * and it has no `x-a2ui-url-context`, unless the built-in list of a basic
  * catalog covers it. A mark other than `media`, `navigation`, `iframe`, or
- * `none` is reported wherever it appears. Functions are not walked: function
+ * `none` is reported wherever it appears, and so is any mark under
+ * `additionalProperties`, `patternProperties`, or `unevaluatedProperties`,
+ * which catalog loaders reject. Functions are not walked: function
  * implementations check their URLs through `DataContext.sanitizeUrl`.
  *
  * @param document The catalog document.
@@ -137,10 +151,40 @@ export function findUrlAnnotationProblems(document: unknown, catalogId?: string)
       }
     }
     if (isJsonObject(schema['items'])) walk(schema['items'], component, `${path}[]`, seen);
+    for (const keyword of MAP_KEYWORDS) {
+      if (containsUrlMark(schema[keyword])) {
+        const label = `${component}${path ? `.${path}` : ''}.${keyword}`;
+        report(label, `${label}: ${URL_CONTEXT_KEYWORD} is not supported under ${keyword}`);
+      }
+    }
   };
 
   for (const [component, schema] of Object.entries(document['components'])) {
     walk(schema, component, '', new Set());
+  }
+  // Shared definitions may hold a map-valued mark that no component path reaches.
+  const scanDefinitions = (value: unknown, label: string, depth: number) => {
+    if (depth > 64) return;
+    if (Array.isArray(value)) {
+      value.forEach((item, i) => scanDefinitions(item, `${label}[${i}]`, depth + 1));
+      return;
+    }
+    if (!isJsonObject(value)) return;
+    for (const [key, child] of Object.entries(value)) {
+      if (MAP_KEYWORDS.includes(key)) {
+        if (containsUrlMark(child)) {
+          report(
+            `${label}.${key}`,
+            `${label}.${key}: ${URL_CONTEXT_KEYWORD} is not supported under ${key}`,
+          );
+        }
+      } else {
+        scanDefinitions(child, `${label}.${key}`, depth + 1);
+      }
+    }
+  };
+  for (const key of ['$defs', 'definitions']) {
+    if (isJsonObject(document[key])) scanDefinitions(document[key], key, 0);
   }
   return problems;
 }
