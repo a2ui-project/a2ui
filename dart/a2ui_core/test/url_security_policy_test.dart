@@ -81,7 +81,7 @@ void main() {
       );
     });
 
-    test('reads numeric hosts after decoding and a trailing dot', () {
+    test('reads hosts after decoding them and dropping a trailing dot', () {
       const policy = PermissiveUrlSecurityPolicy();
       for (final url in [
         'https://127.1./a.png',
@@ -90,6 +90,12 @@ void main() {
         'HTTPS://0X7F.0.0.1/a.png',
         'https://0x/a.png',
         'https://1.2.3.04/a.png',
+        'https://bad%ZZhost/a.png',
+        'https://a%25b.example/a.png',
+        'https://a%40b.example/a.png',
+        'https://a%00b.example/a.png',
+        'https://a%C3.example/a.png',
+        'https://[fe80::1%25eth0]/a.png',
       ]) {
         expect(policy.sanitizeUrl(url, UrlContext.media), isNull, reason: url);
       }
@@ -97,6 +103,8 @@ void main() {
         'https://127.0.0.1./a.png',
         'https://a.1b/a.png',
         'https://[::1]/a.png',
+        'https://fa%C3%9F.de/a.png',
+        'https://fass%2Ede/a.png',
       ]) {
         expect(policy.sanitizeUrl(url, UrlContext.media), url, reason: url);
       }
@@ -119,9 +127,9 @@ void main() {
       );
     });
 
-    test('never matches a non-ASCII host, however the entry is written', () {
+    test('never matches a non-ASCII host', () {
       final policy = AllowlistUrlSecurityPolicy(
-        media: ['fa\u00df.de', 'fa%c3%9f.de', 'xn--fa-hia.de'],
+        media: ['xn--fa-hia.de', 'fass.de'],
       );
 
       expect(
@@ -129,9 +137,33 @@ void main() {
         isNull,
       );
       expect(
+        policy.sanitizeUrl('https://b%C3%BCcher.example/', UrlContext.media),
+        isNull,
+      );
+      expect(
         policy.sanitizeUrl('https://xn--fa-hia.de/', UrlContext.media),
         'https://xn--fa-hia.de/',
       );
+      expect(
+        policy.sanitizeUrl('https://fass%2Ede/', UrlContext.media),
+        'https://fass%2Ede/',
+      );
+    });
+
+    test('rejects non-ASCII host entries', () {
+      for (final entry in ['fa\u00df.de', 'fa%c3%9f.de', '*.b\u00fccher.de']) {
+        expect(
+          () => AllowlistUrlSecurityPolicy(media: [entry]),
+          throwsA(
+            isA<ArgumentError>().having(
+              (e) => e.message,
+              'message',
+              contains('punycode'),
+            ),
+          ),
+          reason: entry,
+        );
+      }
     });
 
     test('rejects host entries that are not hosts', () {
