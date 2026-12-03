@@ -14,6 +14,7 @@
 
 import 'package:json_schema_builder/json_schema_builder.dart';
 
+import '../core/catalog.dart';
 import '../core/common_schemas.dart';
 import 'url_security_policy.dart';
 
@@ -92,6 +93,30 @@ const Map<String, Map<String, UrlContext>> basicComponentUrlProperties = {
   'Video': {'url': UrlContext.media, 'posterUrl': UrlContext.media},
   'AudioPlayer': {'url': UrlContext.media},
 };
+
+// The URL properties of the basic catalogs' component schemas, keyed by the
+// schema map, which every catalog built from those components shares.
+final Expando<Map<String, UrlContext>> _basicComponentUrls = Expando();
+
+/// Records [basicComponentUrlProperties] for the basic catalog [components],
+/// so their URL properties are checked in any catalog that reuses them, such
+/// as one made with `Catalog.derive` or a renderer's own catalog.
+///
+/// Package-internal.
+void markBasicComponentUrls(Iterable<ComponentApi> components) {
+  for (final component in components) {
+    final Map<String, UrlContext>? urls =
+        basicComponentUrlProperties[component.name];
+    if (urls != null) _basicComponentUrls[component.schema.value] = urls;
+  }
+}
+
+/// The URL properties [component] has as a basic catalog component, whatever
+/// catalog it is in, or null.
+///
+/// Package-internal.
+Map<String, UrlContext>? basicComponentUrlsOf(ComponentApi? component) =>
+    component == null ? null : _basicComponentUrls[component.schema.value];
 
 /// Identifiers of the basic catalogs, which share the theme's `iconUrl`.
 ///

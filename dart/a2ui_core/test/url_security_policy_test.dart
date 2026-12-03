@@ -409,6 +409,37 @@ void main() {
       expect(_props(surface, 'card')['imageUrl'], isNull);
     });
 
+    test('basic components keep their URL props in a derived catalog', () {
+      final Catalog<ComponentApi, FunctionImplementation> derived =
+          BasicCatalog.v1_0().derive(
+            catalogId: _productCatalogId,
+            components: ['Image', 'Video'],
+          );
+      final surface = SurfaceModel<ComponentApi>(
+        's',
+        defaultCatalog: derived,
+        protocolVersion: '1.0',
+        urlSecurityPolicy: AllowlistUrlSecurityPolicy(
+          media: ['cdn.example.com'],
+        ),
+      );
+      addTearDown(surface.dispose);
+      surface.componentsModel
+        ..addComponent(
+          ComponentModel('i', 'Image', {'url': 'https://evil.example/a.png'}),
+        )
+        ..addComponent(
+          ComponentModel('v', 'Video', {
+            'url': 'https://cdn.example.com/a.mp4',
+            'posterUrl': 'https://evil.example/p.png',
+          }),
+        );
+
+      expect(_props(surface, 'i')['url'], isNull);
+      expect(_props(surface, 'v')['url'], 'https://cdn.example.com/a.mp4');
+      expect(_props(surface, 'v')['posterUrl'], isNull);
+    });
+
     group('marks in nested and union schemas', () {
       const bad = 'https://evil.example/a.png?d=secret';
       const good = 'https://cdn.example.com/a.png';

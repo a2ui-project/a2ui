@@ -19,6 +19,7 @@ import '../core/catalog.dart';
 import '../core/validation_result.dart';
 import '../primitives/cancellation.dart';
 import '../resolution/data_context.dart';
+import '../security/url_schema.dart';
 import '../security/url_security_policy.dart';
 import 'function_support.dart';
 import 'locale_formatting.dart';
@@ -63,11 +64,13 @@ abstract final class BasicCatalog {
   static Catalog<ComponentApi, FunctionImplementation> v0_9({
     String locale = defaultBasicCatalogLocale,
     OpenUrlCallback? openUrl,
-  }) => basicCatalogV0_9(
-    _implement(
-      v0_9Id,
-      basicFunctionSignaturesV0_9(),
-      basicFunctionBodiesV0_9(locale: locale, openUrl: openUrl),
+  }) => _markUrls(
+    basicCatalogV0_9(
+      _implement(
+        v0_9Id,
+        basicFunctionSignaturesV0_9(),
+        basicFunctionBodiesV0_9(locale: locale, openUrl: openUrl),
+      ),
     ),
   );
 
@@ -76,11 +79,13 @@ abstract final class BasicCatalog {
   static Catalog<ComponentApi, FunctionImplementation> v1_0({
     String locale = defaultBasicCatalogLocale,
     OpenUrlCallback? openUrl,
-  }) => basicCatalogV1_0(
-    _implement(
-      v1_0Id,
-      basicFunctionSignaturesV1_0(),
-      basicFunctionBodiesV1_0(locale: locale, openUrl: openUrl),
+  }) => _markUrls(
+    basicCatalogV1_0(
+      _implement(
+        v1_0Id,
+        basicFunctionSignaturesV1_0(),
+        basicFunctionBodiesV1_0(locale: locale, openUrl: openUrl),
+      ),
     ),
   );
 
@@ -93,6 +98,15 @@ abstract final class BasicCatalog {
     'formatCurrency',
     'pluralize',
   };
+
+  /// [catalog] with the URL properties of its components recorded, so they
+  /// stay checked in catalogs derived from it.
+  static Catalog<ComponentApi, FunctionImplementation> _markUrls(
+    Catalog<ComponentApi, FunctionImplementation> catalog,
+  ) {
+    markBasicComponentUrls(catalog.components.values);
+    return catalog;
+  }
 
   /// Each of [signatures] evaluated by its entry in [bodies].
   ///
