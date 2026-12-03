@@ -33,7 +33,8 @@
 # the other. Behavior the SDK is meant to have and lacks is a gap to fix, not an
 # entry to add.
 #
-# CI passes this file for the Dart harnesses.
+# CI passes this file for every harness; a harness with no entries may skip
+# nothing.
 
 dart-core:
   - suites:
@@ -94,3 +95,29 @@ dart-agent:
     why: Elemental and Atom are experimental Python-only inference formats.
 
 flutter: []
+
+web_core: []
+
+web_core_universal: []
+
+lit: []
+
+react: []
+
+angular: []
+
+markdown-it: []
+
+ts-agent: []
+
+swift-core: []
+
+swiftui: []
+
+python-core: []
+
+python-agent: []
+
+python-a2a: []
+
+python-adk: []
