@@ -25,7 +25,7 @@ import {
   type SandboxResource,
 } from '@a2ui/sandbox';
 import {frameTitleFromProps, SandboxedFrameElement} from '@a2ui/sandbox/lit';
-import {PermissiveUrlSecurityPolicy, type UrlContext} from '@a2ui/web_core';
+import {PermissiveUrlSecurityPolicy, type UrlCheckInfo, type UrlContext} from '@a2ui/web_core';
 import {
   AccessibilityAttributesSchema,
   DynamicStringSchema,
@@ -173,7 +173,11 @@ class McpAppElement extends SandboxedFrameElement<typeof McpAppApi> {
       html,
       sandbox: MCP_APP_INNER_SANDBOX,
       ...(csp !== undefined
-        ? {csp: capCspByUrlPolicy(csp, (url, context) => this.sanitizeUrl(url, context, 'csp'))}
+        ? {
+            csp: capCspByUrlPolicy(csp, (url, context) =>
+              this.sanitizeUrl(url, context, {propertyName: 'csp'}),
+            ),
+          }
         : {}),
       ...(sandboxPermissions !== undefined ? {permissions: sandboxPermissions} : {}),
     };
@@ -183,10 +187,10 @@ class McpAppElement extends SandboxedFrameElement<typeof McpAppApi> {
    * Checks a URL against the surface's URL security policy. An element without a component
    * context falls back to the default policy.
    */
-  private sanitizeUrl(url: string, context: UrlContext, propertyName?: string): string | undefined {
+  private sanitizeUrl(url: string, context: UrlContext, info?: UrlCheckInfo): string | undefined {
     return this.context
-      ? this.context.sanitizeUrl(url, context, propertyName ? {propertyName} : undefined)
-      : DEFAULT_URL_POLICY.sanitizeUrl(url, context);
+      ? this.context.sanitizeUrl(url, context, info)
+      : DEFAULT_URL_POLICY.sanitizeUrl(url, context, info);
   }
 
   /** The component has no `height` property; the element keeps its default height until the app asks for one. */
@@ -242,7 +246,7 @@ class McpAppElement extends SandboxedFrameElement<typeof McpAppApi> {
         };
       },
       callTool: this.resolveCallTool(),
-      sanitizeUrl: (url, context) => this.sanitizeUrl(url, context),
+      sanitizeUrl: (url, context) => this.sanitizeUrl(url, context, {functionName: 'ui/open-link'}),
       onSizeChange: (width, height) => {
         this.requestFrameSize(width, height);
       },

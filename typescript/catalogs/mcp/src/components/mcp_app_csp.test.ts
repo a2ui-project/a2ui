@@ -28,10 +28,16 @@ function checkWith(policy: UrlSecurityPolicy) {
 }
 
 describe('cspSourceToUrls', () => {
-  it('maps host sources to the URL the policy checks', () => {
+  it('maps host sources to every URL scheme they can match in CSP', () => {
     expect(cspSourceToUrls('https://cdn.example.com')).toEqual(['https://cdn.example.com/']);
-    expect(cspSourceToUrls('cdn.example.com')).toEqual(['https://cdn.example.com/']);
-    expect(cspSourceToUrls('http://localhost:8080')).toEqual(['http://localhost:8080/']);
+    expect(cspSourceToUrls('cdn.example.com')).toEqual([
+      'http://cdn.example.com/',
+      'https://cdn.example.com/',
+    ]);
+    expect(cspSourceToUrls('http://localhost:8080')).toEqual([
+      'http://localhost:8080/',
+      'https://localhost:8080/',
+    ]);
     expect(cspSourceToUrls('https://cdn.example.com/assets/')).toEqual([
       'https://cdn.example.com/assets/',
     ]);
@@ -40,13 +46,21 @@ describe('cspSourceToUrls', () => {
 
   it('checks WebSocket sources as the HTTP URL of their handshake', () => {
     expect(cspSourceToUrls('wss://live.example.com')).toEqual(['https://live.example.com/']);
-    expect(cspSourceToUrls('ws://live.example.com')).toEqual(['http://live.example.com/']);
+    expect(cspSourceToUrls('ws://live.example.com')).toEqual([
+      'http://live.example.com/',
+      'https://live.example.com/',
+    ]);
   });
 
   it('keeps host wildcards in the host', () => {
     expect(cspSourceToUrls('https://*.example.com')).toEqual(['https://*.example.com/']);
-    expect(cspSourceToUrls('*.example.com')).toEqual(['https://*.example.com/']);
-    expect(cspSourceToUrls('*')).toEqual(['https://*/']);
+    expect(cspSourceToUrls('*.example.com')).toEqual([
+      'http://*.example.com/',
+      'https://*.example.com/',
+    ]);
+    expect(cspSourceToUrls('*')).toEqual(['http://*/', 'https://*/']);
+    expect(cspSourceToUrls('http:')).toEqual(['http://*/', 'https://*/']);
+    expect(cspSourceToUrls('ws:')).toEqual(['http://*/', 'https://*/']);
     expect(cspSourceToUrls('https:')).toEqual(['https://*/']);
     expect(cspSourceToUrls('wss:')).toEqual(['https://*/']);
   });
@@ -87,6 +101,20 @@ describe('isCspSourceAllowed', () => {
     expect(isCspSourceAllowed('wss://cdn.example.com', 'media', allowlist)).toBeTrue();
     expect(isCspSourceAllowed('https://a.assets.example.com', 'media', allowlist)).toBeTrue();
     expect(isCspSourceAllowed('http://localhost:8080', 'media', allowlist)).toBeTrue();
+  });
+
+  it('requires every matched scheme and upgraded port to pass the policy', () => {
+    const httpsOnly = (url: string) => (url.startsWith('https:') ? url : undefined);
+    expect(isCspSourceAllowed('*', 'media', httpsOnly)).toBeFalse();
+    expect(isCspSourceAllowed('http:', 'media', httpsOnly)).toBeFalse();
+    expect(isCspSourceAllowed('http://cdn.example.com', 'media', httpsOnly)).toBeFalse();
+    expect(isCspSourceAllowed('cdn.example.com', 'media', httpsOnly)).toBeFalse();
+    expect(isCspSourceAllowed('https:', 'media', httpsOnly)).toBeTrue();
+    expect(isCspSourceAllowed('https://cdn.example.com', 'media', httpsOnly)).toBeTrue();
+
+    const port80Only = checkWith(new AllowlistUrlSecurityPolicy({media: ['api.example.com:80']}));
+    expect(isCspSourceAllowed('http://api.example.com', 'media', port80Only)).toBeFalse();
+    expect(isCspSourceAllowed('http://api.example.com:80', 'media', port80Only)).toBeTrue();
   });
 
   it('blocks sources whose host is not on the allowlist', () => {

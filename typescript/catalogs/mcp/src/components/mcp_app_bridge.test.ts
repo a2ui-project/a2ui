@@ -548,6 +548,11 @@ describe('McpAppBridge', () => {
       expect(await app.openLink({url: 'https://proxied.example.com/b'})).toEqual({});
       expect(await app.openLink({url: 'https://evil.example/c'})).toEqual({isError: true});
 
+      expect(await app.openLink({url: 'javascript:alert(1)'})).toEqual({isError: true});
+      warn.calls.reset();
+      expect(await app.openLink({url: ':not-a-url?secret=1'})).toEqual({isError: true});
+      expect(warn.calls.allArgs().flat().join(' ')).not.toContain('secret=1');
+
       expect(checks).toEqual([
         ['https://docs.example.com/a', 'navigation'],
         ['https://proxied.example.com/b', 'navigation'],

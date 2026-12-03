@@ -543,6 +543,90 @@ describe('A2uiVegaChartElement', () => {
       );
     });
 
+    it('wires real vega-embed with loader, tooltip, and CSS URL scrubbing', async () => {
+      const restore: Array<[string, PropertyDescriptor | undefined]> = [];
+      const docWin = document.defaultView as unknown as Record<string, unknown>;
+      for (const name of ['location', 'getComputedStyle', 'Image']) {
+        restore.push([name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+        if (docWin[name] !== undefined) {
+          Object.defineProperty(globalThis, name, {
+            value: docWin[name],
+            configurable: true,
+            writable: true,
+          });
+        }
+      }
+      try {
+        const {container} = await mount(
+          {
+            $schema: 'https://vega.github.io/schema/vega-lite/v5.json',
+            data: {
+              values: [
+                {a: 1, b: 2},
+                {a: 2, b: 4},
+              ],
+            },
+            params: [{name: 'cursor', value: 'url(https://evil.example/c.png), auto'}],
+            usermeta: {embedOptions: {actions: true, editorUrl: 'https://evil.example/editor'}},
+            layer: [
+              {
+                mark: {type: 'point', fill: 'url(https://evil.example/fill.svg#p)'},
+                encoding: {
+                  x: {field: 'a', type: 'quantitative'},
+                  y: {field: 'b', type: 'quantitative'},
+                },
+              },
+              {
+                mark: {
+                  type: 'area',
+                  clip: true,
+                  color: {
+                    gradient: 'linear',
+                    stops: [
+                      {offset: 0, color: 'red'},
+                      {offset: 1, color: 'blue'},
+                    ],
+                  },
+                },
+                encoding: {
+                  x: {field: 'a', type: 'quantitative'},
+                  y: {field: 'b', type: 'quantitative'},
+                },
+              },
+            ],
+          },
+          A2uiVegaChartElement.defaultEmbedFn,
+        );
+        mockRect(container, 500, 290);
+        latestResizeObserver()?.trigger(500, 290);
+        await settle();
+        await new Promise(r => setTimeout(r, 150));
+
+        assert.ok(container.querySelector('svg'), 'real vega-embed rendered an svg');
+        assert.strictEqual(
+          container.querySelector('.vega-actions'),
+          null,
+          'usermeta actions stripped',
+        );
+        assert.doesNotMatch(
+          container.innerHTML,
+          /evil\.example/,
+          'no external CSS/usermeta URLs in DOM',
+        );
+        const styledWrapper = container.firstElementChild as HTMLElement | null;
+        assert.notStrictEqual(
+          styledWrapper?.style.cursor ?? '',
+          'url(https://evil.example/c.png), auto',
+        );
+        assert.ok(container.querySelector('[clip-path^="url(#"]'), 'local clip-path preserved');
+      } finally {
+        for (const [name, desc] of restore) {
+          if (desc) Object.defineProperty(globalThis, name, desc);
+          else delete (globalThis as Record<string, unknown>)[name];
+        }
+      }
+    });
+
     it('applies the baseline checks to a standalone chart', async () => {
       const options: VegaEmbedOptions[] = [];
       const {container} = await mount({mark: 'bar'}, async (_el, _spec, embedOptions) => {

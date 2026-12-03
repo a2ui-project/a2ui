@@ -492,7 +492,7 @@ export class McpAppBridge {
     try {
       parsed = new URL(url);
     } catch {
-      console.warn(`${LOG_PREFIX} Invalid URL in ui/open-link:`, url);
+      console.warn(`${LOG_PREFIX} Invalid URL in ui/open-link`);
       return {isError: true};
     }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
