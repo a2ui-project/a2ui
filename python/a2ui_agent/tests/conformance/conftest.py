@@ -94,7 +94,10 @@ def _append_manifest_record(
     if not manifest_dir:
         return
     os.makedirs(manifest_dir, exist_ok=True)
-    manifest_path = Path(manifest_dir) / f"python-agent-{os.getpid()}.jsonl"
+    # One file per process: pytest-xdist workers each write their own, and
+    # check_executed_cases.py combines records for a case across files.
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
+    manifest_path = Path(manifest_dir) / f"python-agent-{worker}-{os.getpid()}.jsonl"
     case_outcomes = _MANIFEST_RECORDS.setdefault((suite, case_name), {})
     case_outcomes[version_key] = (status, reason)
     lines: list[str] = []
