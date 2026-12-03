@@ -1220,6 +1220,12 @@ extension ConformanceTestHelper {
     "core/rpc_functions.yaml": [
       "handle_rpc": "RPCConformanceTests.swift"
     ],
+    "core/url_security_policy.yaml": [
+      "url_policy_check": "URLSecurityPolicyConformanceTests.swift",
+      "url_policy_entries": "URLSecurityPolicyConformanceTests.swift",
+      "url_policy_resolution": "URLSecurityPolicyConformanceTests.swift",
+      "url_redact": "URLSecurityPolicyConformanceTests.swift",
+    ],
     "core/validation_result.yaml": [
       "validate": "BasicCatalogConformanceTests.swift"
     ],
@@ -1239,8 +1245,6 @@ extension ConformanceTestHelper {
       "agent_to_renderer_schema is not implemented in the Swift core harness",
     "core/message_processor_v0_8.yaml":
       "protocol version v0.8 is not supported by A2UICore",
-    "core/url_security_policy.yaml":
-      "URL security policy not implemented yet (#4045)",
     "core/validator_v0_8.yaml":
       "protocol version v0.8 is not supported by A2UICore",
   ]

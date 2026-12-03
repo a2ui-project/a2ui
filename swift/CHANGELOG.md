@@ -29,6 +29,55 @@
   JavaScript's `String(number)` does, as the web renderers do: `0.00001` instead of `1e-05`, `1e-7`
   instead of `1e-07`, `100000000000000000000` instead of `1e+20`, and `9223372036854776000` instead
   of `9.223372036854776e+18`. [#4362](https://github.com/a2ui-project/a2ui/pull/4362)
+- **BREAKING CHANGE**: `OpenURLFunction` in `BasicCatalog` checks its URL against the surface's
+  URL security policy as `navigation` and throws `URLBlockedError` (reported with the code
+  `URL_BLOCKED`) instead of `FunctionError.securityConstraintViolation` when the URL is blocked.
+  The baseline rejects URLs the old scheme check let through, such as `https:host`, URLs with
+  spaces or control characters, `http(s)` hosts with non-ASCII characters, and numeric hosts
+  other than dotted-decimal IPv4 (`https://127.1/`). Only allowed, possibly rewritten, URLs reach
+  the `OpenURLHandler`, and the user activation rule still applies. Recommended migration: catch
+  `URLBlockedError` where you caught `FunctionError` for blocked URLs
+  ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
+  [#4121](https://github.com/a2ui-project/a2ui/pull/4121)).
+- Add a URL security policy in `A2UICore`:
+  - `URLSecurityPolicy` with `sanitizeURL(_:context:info:)`, the default
+    `PermissiveURLSecurityPolicy`, `URLContext`, `URLContextAnnotation`, `URLCheckInfo`,
+    `URLPropertyMap`, and `URLBaseline` with `check(_:context:allowSVGDataURLs:)` and
+    `redact(_:)`, which returns the form of a URL that warnings carry.
+  - `AllowlistURLSecurityPolicy`: per-context host lists with `*.` subdomain wildcards, ports, and
+    IPv6 addresses compared by value, `allowRelative`, `URLRewriteHook` rewrites, and
+    `allowSVGDataURLs`. Its initializer throws `A2UIValidationError` for an entry that could
+    never match, such as a non-ASCII host, `127.1`, or `*.[::1]`.
+  - `urlProperties` on a policy marks URL properties of catalogs the host can't edit.
+  - Pass a policy to `MessageProcessor(urlSecurityPolicy:)`; every surface uses it, and
+    `SurfaceViewModel`, `NodeResolver`, and `RPCHandler` take or hold it too. Properties marked
+    with `x-a2ui-url-context` (see `URLSchema`), at any depth and inside `allOf`, `anyOf`, or
+    `oneOf`, and the basic catalog's `Image.url`, `Video.url`, `Video.posterUrl`, and
+    `AudioPlayer.url` resolve to the URL the policy returns, or to `null` when it blocks the URL.
+    The basic component schemas carry these marks, so they also apply in catalogs made with
+    `derive`. When marks disagree, the stricter context applies (`iframe`, then `navigation`,
+    then `media`), and an unknown value counts as `iframe`. A marked `additionalProperties`
+    schema checks every value of the map, and a marked property whose value is a list checks
+    every item, with `null` in place of a blocked one. The v0.9 theme's `iconUrl` is removed or
+    rewritten.
+  - Blocked URLs are published, redacted, as `URLBlockedWarning` on
+    `SurfaceViewModel.urlBlockedPublisher` and `MessageProcessor.urlBlockedPublisher`. Warnings
+    name the component by its ID in the agent's message, which the new `Node.componentID`
+    exposes; inside a template it differs from `Node.id`.
+  - Functions and components check URLs they build with `sanitizeURL(_:context:info:)` on
+    `DataContext` or `SurfaceViewModel`. A view that checks a URL while SwiftUI evaluates its
+    `body` can pass `reportsBlockedURL: false` and call `SurfaceViewModel.reportBlockedURL` once
+    the view update is over. `FunctionHandler` gains `urlSecurityPolicy` and
+    `sanitizeURL(_:context:info:)` requirements; their defaults apply
+    `PermissiveURLSecurityPolicy`, so a handler written by the host gets the baseline only.
+    ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
+    [#4121](https://github.com/a2ui-project/a2ui/pull/4121)).
+- Deprecate `BasicCatalog.sanitizeMediaURL(_:)`. It still trims surrounding whitespace, then runs
+  the URL security policy baseline for `media`, which also rejects `data:image/svg+xml`, `data:`
+  URLs that aren't images, audio, or video, non-ASCII hosts, and numeric hosts other than
+  dotted-decimal IPv4
+  ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
+  [#4121](https://github.com/a2ui-project/a2ui/pull/4121)).
 
 ## 0.13.0
 
