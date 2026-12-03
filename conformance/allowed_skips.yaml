@@ -66,10 +66,6 @@ dart-core:
       - test_agent_routing_cancelled_call_is_sent_again_on_unrelated_change
     why: The suite states the rule for re-sending a cancelled call in two cases, one for each way a core re-evaluates nested calls; a2ui_core runs test_agent_routing_cancelled_call_is_sent_again_when_its_value_is_rewritten, as TypeScript does.
 
-  - suites:
-      - core/url_security_policy.yaml
-    why: URL security policy not implemented yet (#4045; removed by the Dart core PR).
-
 dart-agent:
   - suites:
       - agent/direct_json/response_streaming.yaml
