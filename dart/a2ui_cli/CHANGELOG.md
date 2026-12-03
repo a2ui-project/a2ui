@@ -5,7 +5,8 @@
 - `a2ui lint` accepts the `@catalogId`, `@metadata`, `@accessibility` and
   `@checks` mixin keys as component property names in a v1.0 catalog, as
   `Catalog.fromJson` does, instead of reporting `invalid_identifier`
-  ([#4555](https://github.com/a2ui-project/a2ui/issues/4555)).
+  ([#4555](https://github.com/a2ui-project/a2ui/issues/4555),
+  [#4558](https://github.com/a2ui-project/a2ui/pull/4558)).
 
 ## 0.6.0
 

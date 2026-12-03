@@ -2,7 +2,7 @@
 
 - **BREAKING CHANGE**: `ExpressionParser` now validates non-empty, non-`@`-prefixed function names and named-argument identifiers as UAX #31 identifiers (`XID_Start` or `_`, followed by `XID_Continue`), throwing `A2uiExpressionError` for path characters (`/`, `.`, `-`), digits or non-`XID_Start` starts, and empty argument names before `:`. Recommended migration: rename custom expression function and argument names to start with `XID_Start` or `_` and drop `/`, `.`, and `-` from function names ([#2838](https://github.com/a2ui-project/a2ui/issues/2838), [#4448](https://github.com/a2ui-project/a2ui/pull/4448)).
 - Add Lit-free `@a2ui/web_core/universal/host` entry point exporting Web Component registration, element-connected event, host accessibility, and Markdown renderer registration APIs while keeping `@a2ui/web_core/universal` intact ([#4488](https://github.com/a2ui-project/a2ui/issues/4488), [#4502](https://github.com/a2ui-project/a2ui/pull/4502)).
-- (v1_0) `Catalog.fromJson()` accepts the `@catalogId`, `@metadata`, `@accessibility`, and `@checks` mixin keys under a component's `properties`, so a v1.0 `Catalog.validationSchema` loads instead of throwing `A2uiCatalogError` ([#4555](https://github.com/a2ui-project/a2ui/issues/4555)).
+- (v1_0) `Catalog.fromJson()` accepts the `@catalogId`, `@metadata`, `@accessibility`, and `@checks` mixin keys under a component's `properties`, so a v1.0 `Catalog.validationSchema` loads instead of throwing `A2uiCatalogError` ([#4555](https://github.com/a2ui-project/a2ui/issues/4555), [#4558](https://github.com/a2ui-project/a2ui/pull/4558)).
 
 ## 0.17.0
 
