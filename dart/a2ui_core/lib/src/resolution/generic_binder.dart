@@ -964,7 +964,8 @@ class GenericBinder {
   }
 
   /// Applies the URL properties listed for the component outside its
-  /// schema: the built-in list for the basic catalogs, where the schema says
+  /// schema: the built-in list for the basic catalogs' components (in their
+  /// own catalogs and in any catalog reusing them), where the schema says
   /// nothing, and then the host's [UrlSecurityPolicy.urlProperties], which
   /// wins over the schema. Only top-level properties resolved as values
   /// (dynamic or static) can be marked.
@@ -974,7 +975,11 @@ class GenericBinder {
     final String type = context.componentModel.type;
     final Map<String, UrlContext>? builtIn = basicCatalogIds.contains(catalogId)
         ? basicComponentUrlProperties[type]
-        : null;
+        : basicComponentUrlsOf(
+            context.surface
+                .resolveCatalog(context.componentModel.catalog)
+                .components[type],
+          );
     final Map<String, UrlContext?>? host =
         context.surface.urlSecurityPolicy.urlProperties?[catalogId]?[type];
     if (builtIn == null && host == null) return root;
