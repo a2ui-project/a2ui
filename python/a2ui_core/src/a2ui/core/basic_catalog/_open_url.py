@@ -23,7 +23,11 @@ from typing import Any
 
 from ..common.event_loop import running_loop
 from ..exceptions import A2uiUrlBlockedError
-from ..security.url_security_policy import UrlCheckInfo, check_url_baseline
+from ..security.url_security_policy import (
+    UrlCheckInfo,
+    apply_url_security_policy,
+    check_url_baseline,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,15 +52,20 @@ def execute_open_url(args: dict[str, Any], context: Any = None) -> None:
     if not isinstance(url, str) or not url:
         return None
 
-    info = UrlCheckInfo(function_name="openUrl")
-    sanitize = getattr(context, "sanitize_url", None)
-    allowed = (
-        sanitize(url, "navigation", info)
-        if callable(sanitize)
-        else check_url_baseline(url, "navigation")
-    )
     surface = getattr(context, "surface", None)
     surface_id = getattr(surface, "id", None)
+    policy = getattr(surface, "url_security_policy", None)
+    # Checked without a URL_BLOCKED warning: the error below reports it.
+    allowed = (
+        apply_url_security_policy(
+            policy,
+            url,
+            "navigation",
+            UrlCheckInfo(function_name="openUrl", surface_id=surface_id),
+        )
+        if policy is not None
+        else check_url_baseline(url, "navigation")
+    )
     if allowed is None:
         raise A2uiUrlBlockedError(
             "The URL security policy blocked the URL passed to openUrl.",
