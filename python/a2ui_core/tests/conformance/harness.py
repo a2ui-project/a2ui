@@ -15,10 +15,10 @@
 """Shared runner for the core conformance suites in `conformance/core/`.
 
 Resolves paths and protocol versions, loads suites, assigns their cases to
-test modules through `suite_registry.CORE_SUITES`, and runs one case with
-the handler a module registers for its action. Skips, expected failures and
-unknown keys are handled by the `CaseRunner` all Python harnesses share (see
-`../conformance_case_runner.py`).
+test modules by suite and action through `suite_registry.CORE_SUITE_ACTIONS`,
+and runs one case with the handler a module registers for its action. Skips,
+expected failures and unknown keys are handled by the `CaseRunner` all Python
+harnesses share (see `../conformance_case_runner.py`).
 """
 
 from __future__ import annotations
@@ -56,7 +56,7 @@ from .suite_registry import (
     EXPECTED_FAILURES,
     UNRUNNABLE_SUITES,
     UNSUPPORTED,
-    suites_for_module,
+    routes_for_module,
 )
 
 
@@ -90,8 +90,8 @@ RUNNER = CaseRunner(
     expected_failures=EXPECTED_FAILURES,
     harness="core Python",
     missing_handler_hint=(
-        "Add one to the module CORE_SUITES assigns the suite to, or add the"
-        " suite to UNRUNNABLE_SUITES with a reason."
+        "Route the action to a module in CORE_SUITE_ACTIONS and add a handler"
+        " there, or add the suite to UNRUNNABLE_SUITES with a reason."
     ),
 )
 """Runs core cases, skipping or expecting failure as `suite_registry` says."""
@@ -222,11 +222,21 @@ def discover_core_suites() -> list[str]:
     ]
 
 
+def module_actions(module_file: str) -> set[str]:
+    """The actions `CORE_SUITE_ACTIONS` routes to a test module, from any suite."""
+    return {action for _, action in routes_for_module(os.path.basename(module_file))}
+
+
 def module_cases(module_file: str) -> list[ConformanceCase]:
-    """The cases of every suite that `CORE_SUITES` assigns to a test module."""
+    """The cases whose suite and action `CORE_SUITE_ACTIONS` routes to a test module."""
+    routes = routes_for_module(os.path.basename(module_file))
     cases: list[ConformanceCase] = []
-    for suite in suites_for_module(os.path.basename(module_file)):
-        cases.extend(load_suite(suite)[0])
+    for suite in sorted({suite for suite, _ in routes}):
+        cases.extend(
+            loaded
+            for loaded in load_suite(suite)[0]
+            if (suite, str(loaded[2].get("action"))) in routes
+        )
     return cases
 
 
@@ -236,17 +246,17 @@ def case_ids(cases: list[ConformanceCase]) -> list[str]:
 
 
 def assert_handlers_cover(module_file: str, handlers: Mapping[str, Handler]) -> None:
-    """Checks that a module has a handler for each action its suites use.
+    """Checks that a module's handlers are exactly the actions routed to it.
 
-    A handler no case uses fails too, so the table stays an exact record of
-    what the module runs.
+    A handler for an action no suite routes to the module fails too, so the
+    table stays an exact record of what the module runs.
     """
-    actions = {str(case.get("action")) for _, _, case in module_cases(module_file)}
+    actions = module_actions(module_file)
     module = os.path.basename(module_file)
     missing = sorted(actions - set(handlers))
     assert not missing, f"{module} has no handler for actions {missing}"
     unused = sorted(set(handlers) - actions)
-    assert not unused, f"{module} has handlers no case uses: {unused}"
+    assert not unused, f"{module} has handlers for actions not routed to it: {unused}"
 
 
 def run_conformance_case(

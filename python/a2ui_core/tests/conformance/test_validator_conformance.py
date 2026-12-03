@@ -12,11 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Runs the payload validator suites.
-
-`core/validator_v0_8.yaml`, `core/validator_v0_9.yaml`,
-`core/validator_v1_0.yaml`, `core/validation_result.yaml` and
-`core/error_responses.yaml`.
+"""Runs every `validate` case: the payload validator suites
+(`core/validator_v0_8.yaml`, `core/validator_v0_9.yaml`,
+`core/validator_v1_0.yaml`, `core/validation_result.yaml`,
+`core/error_responses.yaml`) and the `validate` cases of the other suites
+that `suite_registry.CORE_SUITE_ACTIONS` routes here.
 """
 
 from __future__ import annotations

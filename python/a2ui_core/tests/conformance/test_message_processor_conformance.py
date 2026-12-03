@@ -12,11 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Runs the message processor suites.
+"""Runs the message processor cases.
 
+The `process_messages`, `get_renderer_capabilities`,
+`get_renderer_data_model` and `resolve_path` cases of
 `core/message_processor_v0_8.yaml`, `core/message_processor_v0_9.yaml`,
 `core/message_processor_v1_0.yaml`, `core/add_catalog.yaml`,
-`core/composition_constraints.yaml` and `core/reserved_keys.yaml`.
+`core/composition_constraints.yaml` and `core/reserved_keys.yaml`. Their
+`validate` cases run in `test_validator_conformance.py`.
 """
 
 from __future__ import annotations
@@ -42,7 +45,6 @@ from .harness import (
 )
 from .processing_cases import (
     validate_process_messages_case,
-    validate_pure_validation_case,
     validate_resolve_path_case,
 )
 
@@ -155,7 +157,6 @@ HANDLERS: dict[str, Handler] = {
     "get_renderer_data_model": validate_get_renderer_data_model_case,
     "process_messages": validate_process_messages_case,
     "resolve_path": validate_resolve_path_case,
-    "validate": validate_pure_validation_case,
 }
 CASES = module_cases(__file__)
 

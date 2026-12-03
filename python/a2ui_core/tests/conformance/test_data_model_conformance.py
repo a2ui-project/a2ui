@@ -12,9 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Runs the data model suites: `core/data_model.yaml`,
-`core/data_model_pointers.yaml`, `core/data_deletion.yaml` and
-`core/data_context.yaml`.
+"""Runs the data model cases: `core/data_model.yaml` and the `resolve_path`
+cases of `core/data_context.yaml`.
+
+The `validate` cases of `core/data_model_pointers.yaml` and
+`core/data_deletion.yaml` run in `test_validator_conformance.py`.
 """
 
 from __future__ import annotations
@@ -37,7 +39,7 @@ from .harness import (
     module_cases,
     run_conformance_case,
 )
-from .processing_cases import validate_pure_validation_case, validate_resolve_path_case
+from .processing_cases import validate_resolve_path_case
 
 
 _DATA_MODEL_CASE_KEYS: frozenset[str] = CASE_METADATA_KEYS | frozenset({
@@ -247,7 +249,6 @@ def _apply_data_model_op(
 HANDLERS: dict[str, Handler] = {
     "data_model": validate_data_model_case,
     "resolve_path": validate_resolve_path_case,
-    "validate": validate_pure_validation_case,
 }
 CASES = module_cases(__file__)
 

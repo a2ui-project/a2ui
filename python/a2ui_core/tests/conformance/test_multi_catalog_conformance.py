@@ -12,7 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Runs `core/multi_catalog.yaml`: selecting a catalog on a surface with several."""
+"""Runs the `select_catalog` cases of `core/multi_catalog.yaml`: selecting a
+catalog on a surface with several.
+
+Its `validate` cases run in `test_validator_conformance.py`.
+"""
 
 from __future__ import annotations
 
@@ -36,7 +40,6 @@ from .harness import (
     module_cases,
     run_conformance_case,
 )
-from .processing_cases import validate_pure_validation_case
 
 
 _SELECT_CATALOG_CASE_KEYS: frozenset[str] = CASE_METADATA_KEYS | frozenset({
@@ -229,7 +232,6 @@ def validate_select_catalog_case(case: dict[str, Any]) -> None:
 
 HANDLERS: dict[str, Handler] = {
     "select_catalog": validate_select_catalog_case,
-    "validate": validate_pure_validation_case,
 }
 CASES = module_cases(__file__)
 

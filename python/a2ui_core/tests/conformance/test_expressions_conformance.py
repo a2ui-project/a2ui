@@ -12,7 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Runs `core/expressions.yaml`: parsing and evaluating expression templates."""
+"""Runs the `parse_expression_template` cases of `core/expressions.yaml`.
+
+Its `validate` cases run in `test_validator_conformance.py`.
+"""
 
 from __future__ import annotations
 
@@ -34,7 +37,6 @@ from .harness import (
     module_cases,
     run_conformance_case,
 )
-from .processing_cases import validate_pure_validation_case
 
 
 _PARSE_EXPRESSION_TEMPLATE_CASE_KEYS: frozenset[str] = CASE_METADATA_KEYS | frozenset({
@@ -87,7 +89,6 @@ def validate_parse_expression_template_case(case: dict[str, Any]) -> None:
 
 HANDLERS: dict[str, Handler] = {
     "parse_expression_template": validate_parse_expression_template_case,
-    "validate": validate_pure_validation_case,
 }
 CASES = module_cases(__file__)
 

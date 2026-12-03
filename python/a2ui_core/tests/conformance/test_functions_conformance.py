@@ -12,8 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Runs `core/functions.yaml` and `core/index_function.yaml`: the basic
-catalog functions and the `@index` system function.
+"""Runs the `evaluate_function` cases of `core/functions.yaml`: the basic
+catalog functions.
+
+The `validate` cases of `core/functions.yaml` and `core/index_function.yaml`
+run in `test_validator_conformance.py`.
 """
 
 from __future__ import annotations
@@ -43,7 +46,6 @@ from .harness import (
     module_cases,
     run_conformance_case,
 )
-from .processing_cases import validate_pure_validation_case
 
 
 class _RaisingSurfaceModel(SurfaceModel):
@@ -164,7 +166,6 @@ def validate_evaluate_function_case(case: dict[str, Any]) -> None:
 
 HANDLERS: dict[str, Handler] = {
     "evaluate_function": validate_evaluate_function_case,
-    "validate": validate_pure_validation_case,
 }
 CASES = module_cases(__file__)
 

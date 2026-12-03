@@ -37,7 +37,7 @@ from .harness import (
     run_conformance_case,
 )
 from .suite_registry import (
-    CORE_SUITES,
+    CORE_SUITE_ACTIONS,
     EXPECTED_FAILURES,
     UNRUNNABLE_SUITES,
 )
@@ -58,27 +58,40 @@ def test_all_suites_load() -> None:
 
 
 def test_every_suite_has_a_runner() -> None:
-    """Every `core/*.yaml` suite is in CORE_SUITES or UNRUNNABLE_SUITES, not both."""
+    """Each `core/*.yaml` suite is in CORE_SUITE_ACTIONS or UNRUNNABLE_SUITES."""
     on_disk = set(discover_core_suites())
-    registered = set(CORE_SUITES)
+    registered = set(CORE_SUITE_ACTIONS)
     unrunnable = set(UNRUNNABLE_SUITES)
     assert not registered & unrunnable, sorted(registered & unrunnable)
     unregistered = sorted(on_disk - registered - unrunnable)
     assert not unregistered, (
-        f"Suites with no runner: {unregistered}. Add each to CORE_SUITES in"
+        f"Suites with no runner: {unregistered}. Add each to CORE_SUITE_ACTIONS in"
         " suite_registry.py, or to UNRUNNABLE_SUITES with a reason."
     )
     stale = sorted((registered | unrunnable) - on_disk)
     assert not stale, f"Registered suites that do not exist: {stale}"
 
 
+def test_registered_actions_match_suite_actions() -> None:
+    """Each suite routes exactly the actions its cases use to a module."""
+    problems = []
+    for suite, routes in sorted(CORE_SUITE_ACTIONS.items()):
+        used = {str(case.get("action")) for _, _, case in load_suite(suite)[0]}
+        unrouted = sorted(used - set(routes))
+        if unrouted:
+            problems.append(f"{suite}: actions with no module: {unrouted}")
+        unused = sorted(set(routes) - used)
+        if unused:
+            problems.append(f"{suite}: routed actions no case uses: {unused}")
+    assert not problems, "\n".join(problems)
+
+
 def test_every_runner_module_exists() -> None:
-    """Every module CORE_SUITES names is a test module in this directory."""
+    """Every module CORE_SUITE_ACTIONS names is a test module in this directory."""
     here = os.path.dirname(__file__)
-    missing = sorted(
-        {m for m in CORE_SUITES.values() if not os.path.isfile(os.path.join(here, m))}
-    )
-    assert not missing, f"CORE_SUITES names missing modules: {missing}"
+    named = {m for routes in CORE_SUITE_ACTIONS.values() for m in routes.values()}
+    missing = sorted(m for m in named if not os.path.isfile(os.path.join(here, m)))
+    assert not missing, f"CORE_SUITE_ACTIONS names missing modules: {missing}"
 
 
 def test_unsupported_and_expected_failures_are_used() -> None:
