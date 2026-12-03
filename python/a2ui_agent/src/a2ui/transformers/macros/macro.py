@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping, Sequence as AbcSequence
 from dataclasses import dataclass, field
 from enum import Enum
 import inspect
+import json
 import logging
 import types
 from typing import (
@@ -432,6 +433,30 @@ def _parse_docstring(
 DEFAULT_COMMON_REF_PREFIX: str = "common_types.json#/$defs/"
 
 
+def _enum_values_to_schema(
+    values: list[Any], *, param_desc: str | None = None
+) -> dict[str, Any]:
+    """Builds a JSON Schema ``enum`` definition from literal or ``Enum`` member values."""
+    if not values:
+        raise A2uiValidationError(
+            "Macro Enum/Literal parameters must declare at least one value."
+        )
+    schema: dict[str, Any]
+    if all(isinstance(v, bool) for v in values):
+        schema = {"type": "boolean", "enum": values}
+    elif all(isinstance(v, str) for v in values):
+        schema = {"type": "string", "enum": values}
+    elif all(isinstance(v, int) and not isinstance(v, bool) for v in values):
+        schema = {"type": "integer", "enum": values}
+    elif all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in values):
+        schema = {"type": "number", "enum": values}
+    else:
+        schema = {"enum": values}
+    if param_desc:
+        schema["description"] = param_desc
+    return schema
+
+
 def _map_type_hint_to_schema(
     t: Any,
     param_desc: str | None = None,
@@ -490,7 +515,9 @@ def _map_type_hint_to_schema(
         val_args = [a for a in non_none_args if not _is_expr_type(a)]
         val_set = set(val_args)
 
-        if expr_args and val_args:
+        has_db = any(_is_type_from(a, _DATA_BINDING_TYPES) for a in expr_args)
+        has_fc = any(_is_type_from(a, _FUNCTION_CALL_TYPES) for a in expr_args)
+        if has_db and has_fc and val_args:
             if val_set == {str}:
                 schema = {"$ref": f"{ref_prefix}DynamicString"}
                 if param_desc:
@@ -511,14 +538,6 @@ def _map_type_hint_to_schema(
                 if param_desc:
                     schema["description"] = param_desc
                 return schema
-            if all(
-                _is_child_list_slot_type(a) or _is_single_child_slot_type(a)
-                for a in val_args
-            ) and any(_is_child_list_slot_type(a) for a in val_args):
-                schema = {"$ref": f"{ref_prefix}ChildList"}
-                if param_desc:
-                    schema["description"] = param_desc
-                return schema
             if len(val_args) == 1 and get_origin(val_args[0]) in (
                 list,
                 Sequence,
@@ -532,11 +551,6 @@ def _map_type_hint_to_schema(
                     if param_desc:
                         schema["description"] = param_desc
                     return schema
-            if all(_is_single_child_slot_type(a) for a in val_args):
-                schema = {"$ref": f"{ref_prefix}{child_ref_name}"}
-                if param_desc:
-                    schema["description"] = param_desc
-                return schema
 
         if all(
             _is_child_list_slot_type(a) or _is_single_child_slot_type(a)
@@ -562,33 +576,34 @@ def _map_type_hint_to_schema(
             )
             for branch in non_none_args
         ]
-        schema = {"oneOf": branch_schemas}
+        has_number_branch = any(s == {"type": "number"} for s in branch_schemas)
+        deduped_schemas: list[dict[str, Any]] = []
+        seen_schema_keys: set[str] = set()
+        for branch_schema in branch_schemas:
+            if has_number_branch and branch_schema == {"type": "integer"}:
+                continue
+            key = json.dumps(branch_schema, sort_keys=True)
+            if key not in seen_schema_keys:
+                seen_schema_keys.add(key)
+                deduped_schemas.append(branch_schema)
+        if len(deduped_schemas) == 1:
+            schema = dict(deduped_schemas[0])
+        else:
+            # Python unions may overlap (``Tone | str``), so a value may match
+            # several branches; ``oneOf`` would reject it.
+            schema = {"anyOf": deduped_schemas}
         if param_desc:
             schema["description"] = param_desc
         return schema
 
-    # Literal strings or numbers
+    # Literal strings, booleans, numbers, or Enum members
     if origin is Literal:
-        literal_vals = list(args)
-        if all(isinstance(v, str) for v in literal_vals):
-            schema = {"type": "string", "enum": literal_vals}
-        elif all(isinstance(v, (int, float)) for v in literal_vals):
-            schema = {"type": "number", "enum": literal_vals}
-        else:
-            schema = {"enum": literal_vals}
-        if param_desc:
-            schema["description"] = param_desc
-        return schema
+        literal_vals = [v.value if isinstance(v, Enum) else v for v in args]
+        return _enum_values_to_schema(literal_vals, param_desc=param_desc)
 
     # Enum subclasses
     if isinstance(t, type) and issubclass(t, Enum):
-        enum_schema: dict[str, Any] = {
-            "type": "string",
-            "enum": [e.value for e in t],
-        }
-        if param_desc:
-            enum_schema["description"] = param_desc
-        return enum_schema
+        return _enum_values_to_schema([e.value for e in t], param_desc=param_desc)
 
     # Direct Protocol References
     if t in _DATA_BINDING_TYPES or (
@@ -973,9 +988,9 @@ def macro(
             type_hint = hints.get(p_name, Any)
             is_req = param.default is inspect.Parameter.empty
             param_desc = (
-                param_docs.get(p_name)
+                _extract_annotated_description(type_hint)
+                or param_docs.get(p_name)
                 or param_docs.get(p_name.lower())
-                or _extract_annotated_description(type_hint)
             )
             params[p_name] = _MacroParameter(
                 name=p_name,
