@@ -14,6 +14,7 @@
 
 import 'dart:typed_data';
 
+import 'package:a2ui_core/a2ui_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Shows the image at [url], a media URL the URL security policy already
@@ -36,6 +37,7 @@ import 'package:material_ui/material_ui.dart';
 /// },
 /// ```
 class A2uiMediaImage extends StatelessWidget {
+  /// Shows the image at [url], building [errorBuilder] when it can't.
   const A2uiMediaImage(
     this.url, {
     super.key,
@@ -64,10 +66,18 @@ class A2uiMediaImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final String lower = url.toLowerCase();
-    // Parsing a data: URL runs during build, so a malformed one builds the
-    // error widget here instead of throwing before Image can report it.
+    // The baseline check keeps an image built by hand from loading what the
+    // policy would never allow; the resolver already checked [url]. Parsing a
+    // data: URL runs during build, so a malformed one builds the error widget
+    // here instead of throwing before Image can report it.
     final ImageProvider? provider =
-        lower.startsWith('http://') || lower.startsWith('https://')
+        const PermissiveUrlSecurityPolicy().sanitizeUrl(
+              url,
+              UrlContext.media,
+            ) ==
+            null
+        ? null
+        : lower.startsWith('http://') || lower.startsWith('https://')
         ? NetworkImage(url)
         : _DataUrlImage.tryParse(url);
     if (provider == null) {
@@ -100,7 +110,7 @@ class _DataUrlImage extends MemoryImage {
     final UriData? data;
     final Uint8List bytes;
     try {
-      data = Uri.tryParse(url)?.data;
+      data = Uri.tryParse(_lowerCaseBase64Marker(url))?.data;
       if (data == null || !data.mimeType.toLowerCase().startsWith('image/')) {
         return null;
       }
@@ -109,6 +119,17 @@ class _DataUrlImage extends MemoryImage {
       return null;
     }
     return _DataUrlImage._(url, bytes);
+  }
+
+  /// [url] with a `;BASE64` marker in another case written `;base64`, which
+  /// is the only spelling `UriData` reads, while browsers read any.
+  static String _lowerCaseBase64Marker(String url) {
+    final int comma = url.indexOf(',');
+    if (comma < 7) return url;
+    final String marker = url.substring(comma - 7, comma);
+    return marker.toLowerCase() == ';base64' && marker != ';base64'
+        ? '${url.substring(0, comma - 7)};base64${url.substring(comma)}'
+        : url;
   }
 
   final String _url;

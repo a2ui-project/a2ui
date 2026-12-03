@@ -14,6 +14,7 @@
 
 import 'dart:async';
 
+import 'package:a2ui_core/a2ui_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
@@ -23,8 +24,9 @@ import 'media_image.dart';
 /// video frame when [showVideo] is true.
 class MediaPlayer extends StatefulWidget {
   /// Creates a player for [url], a URL the surface's URL security policy
-  /// already allowed. A null or empty one loads nothing, and one that can't
-  /// be parsed or streamed over HTTP, such as a `data:` URL, shows a failure.
+  /// already allowed. A null or empty one loads nothing, and one that isn't
+  /// an `http` or `https` URL, such as a `data:` or relative URL, shows a
+  /// failure.
   const MediaPlayer({
     super.key,
     required this.url,
@@ -75,14 +77,20 @@ class _MediaPlayerState extends State<MediaPlayer> {
 
   void _open() {
     final String url = widget.url ?? '';
-    final Uri? parsed = url.isEmpty ? null : Uri.tryParse(url);
+    // The resolver already checked the URL; the baseline check here keeps a
+    // player built by hand from loading what the policy would never allow.
+    final String? checked = url.isEmpty
+        ? null
+        : const PermissiveUrlSecurityPolicy().sanitizeUrl(
+            url,
+            UrlContext.media,
+          );
+    final Uri? parsed = checked == null ? null : Uri.tryParse(checked);
     // The player streams over HTTP, so a `data:` URL the policy allows still
-    // can't be played. A relative URL is left to the platform to resolve.
+    // can't be played. Nor can a relative URL: with no page to resolve it
+    // against, Android's player would read it as a local file path.
     final Uri? uri =
-        parsed != null &&
-            (!parsed.hasScheme ||
-                parsed.isScheme('http') ||
-                parsed.isScheme('https'))
+        parsed != null && (parsed.isScheme('http') || parsed.isScheme('https'))
         ? parsed
         : null;
     _failed = url.isNotEmpty && uri == null;
