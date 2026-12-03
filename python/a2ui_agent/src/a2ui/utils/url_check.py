@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 import copy
 from dataclasses import dataclass, field
+import re
 from typing import Any, Literal
 
 from a2ui.core import (
@@ -36,8 +37,13 @@ from a2ui.core import (
     redact_url,
     url_context_of,
 )
+from a2ui.core.catalog import get_custom_envelope_properties
+from a2ui.core.common import is_at_least_version
 
 _Path = tuple[str | int, ...]
+
+# A `~` that doesn't start `~0` or `~1`, which makes a data path invalid.
+_BAD_POINTER_ESCAPE = re.compile(r"~(?![01])")
 
 
 @dataclass(frozen=True)
@@ -98,6 +104,7 @@ class _PayloadComponent:
     surface_id: str
     component: dict[str, Any]
     base_path: _Path
+    at_least_v10: bool
 
 
 @dataclass
@@ -137,12 +144,13 @@ def check_payload_urls(
        be resolved without the renderer's state, so they are not checked here;
        the renderer checks them.
 
-    Each component is checked against its surface's catalog, from the
+    Each component is checked against its catalog: in v1.0, the one its
+    `@catalogId` names, if any; otherwise its surface's catalog from the
     payload's `createSurface`, or, for a surface the payload only updates, the
     first catalog that defines the component's type. When `catalogs` doesn't
-    hold the catalog `createSurface` names, no other catalog's schema is used:
-    only the properties that the built-in list or the policy's
-    `url_properties` name for that catalog ID are checked.
+    hold the catalog named, no other catalog's schema is used: only the
+    properties that the built-in list or the policy's `url_properties` name
+    for that catalog ID are checked.
 
     Args:
         catalogs: The active catalogs.
@@ -178,6 +186,7 @@ def check_payload_urls(
     for index, message in enumerate(messages):
         if not isinstance(message, dict):
             continue
+        at_least_v10 = is_at_least_version(message.get("version"), "v1.0")
         create = message.get("createSurface")
         if isinstance(create, dict) and isinstance(create.get("surfaceId"), str):
             surface_id = create["surfaceId"]
@@ -193,6 +202,7 @@ def check_payload_urls(
                 index,
                 surface_id,
                 ("createSurface", "components"),
+                at_least_v10,
                 components,
             )
         update = message.get("updateComponents")
@@ -202,6 +212,7 @@ def check_payload_urls(
                 index,
                 update["surfaceId"],
                 ("updateComponents", "components"),
+                at_least_v10,
                 components,
             )
         data = message.get("updateDataModel")
@@ -257,20 +268,23 @@ def check_payload_urls(
         if not isinstance(component_type, str):
             continue
         surface = surfaces.get(entry.surface_id) or _PayloadSurface()
-        catalog = _find_catalog(catalogs, surface.catalog_id, component_type)
+        named_catalog_id = _component_catalog_id(
+            entry, catalogs, surface.catalog_id, component_type
+        )
+        catalog = _find_catalog(catalogs, named_catalog_id, component_type)
         schema: Any
         defs: Mapping[str, Any]
         if catalog is not None:
             component_catalog_id = catalog.id
             schema = catalog.resolved_component_schema(component_type)
             defs = _validation_defs(catalog)
-        elif surface.catalog_id is not None and all(
-            c.id != surface.catalog_id for c in catalogs
+        elif named_catalog_id is not None and all(
+            c.id != named_catalog_id for c in catalogs
         ):
-            # The surface's catalog isn't one the agent holds. Its schema is
+            # The component's catalog isn't one the agent holds. Its schema is
             # unknown, so only the properties the built-in list or the
             # policy's `url_properties` name for that catalog are checked.
-            component_catalog_id, schema, defs = surface.catalog_id, None, {}
+            component_catalog_id, schema, defs = named_catalog_id, None, {}
         else:
             continue
         component_id = entry.component.get("id")
@@ -366,6 +380,7 @@ def _collect_components(
     message_index: int,
     surface_id: str,
     base: _Path,
+    at_least_v10: bool,
     into: list[_PayloadComponent],
 ) -> None:
     if not isinstance(components, list):
@@ -374,9 +389,43 @@ def _collect_components(
         if isinstance(component, dict):
             into.append(
                 _PayloadComponent(
-                    message_index, surface_id, component, base + (list_index,)
+                    message_index,
+                    surface_id,
+                    component,
+                    base + (list_index,),
+                    at_least_v10,
                 )
             )
+
+
+def _component_catalog_id(
+    entry: _PayloadComponent,
+    catalogs: Sequence[CatalogApi],
+    surface_catalog_id: str | None,
+    component_type: str,
+) -> str | None:
+    """Returns the ID of the catalog the renderer resolves a component in.
+
+    From v1.0 a component may name its own catalog with `@catalogId`, or with
+    the legacy bare `catalogId` unless its schema in the surface's catalog
+    declares a `catalogId` property of its own. Otherwise, and before v1.0,
+    it is the surface's catalog.
+    """
+    if not entry.at_least_v10:
+        return surface_catalog_id
+    component = entry.component
+    if "@catalogId" in component:
+        named = component["@catalogId"]
+    elif "catalogId" in component:
+        surface_catalog = _find_catalog(catalogs, surface_catalog_id, component_type)
+        if "catalogId" in get_custom_envelope_properties(
+            surface_catalog, component_type
+        ):
+            return surface_catalog_id
+        named = component["catalogId"]
+    else:
+        return surface_catalog_id
+    return named if isinstance(named, str) else surface_catalog_id
 
 
 def _find_catalog(
@@ -556,14 +605,18 @@ def _absolute_binding_path(value: Any) -> str | None:
 
 
 def _apply_initial_data(data_model: DataModel, initial: Any) -> None:
-    """Sets a `createSurface.dataModel` key by key, as the renderer does."""
+    """Sets a `createSurface.dataModel` key by key, as the renderer does.
+
+    The renderer stops at the first key its data model rejects.
+    """
     if not isinstance(initial, dict):
         return
     for key, value in initial.items():
-        if isinstance(key, str) and key:
-            _set_data(
-                data_model, "/" + key.replace("~", "~0").replace("/", "~1"), value
-            )
+        if not isinstance(key, str) or not key:
+            continue
+        pointer = "/" + key.replace("~", "~0").replace("/", "~1")
+        if not _set_data(data_model, pointer, value):
+            return
 
 
 def _apply_data_update(data_model: DataModel, path: Any, value: Any) -> None:
@@ -575,16 +628,22 @@ def _apply_data_update(data_model: DataModel, path: Any, value: Any) -> None:
     """
     if path is None or path == "":
         path = "/"
-    if not isinstance(path, str) or not path.startswith("/"):
+    if (
+        not isinstance(path, str)
+        or not path.startswith("/")
+        or _BAD_POINTER_ESCAPE.search(path)
+    ):
         return
     _set_data(data_model, path, value)
 
 
-def _set_data(data_model: DataModel, path: str, value: Any) -> None:
+def _set_data(data_model: DataModel, path: str, value: Any) -> bool:
+    """Sets a value, returning whether the data model accepted it."""
     try:
         data_model.set(path, value)
     except A2uiError:
-        pass
+        return False
+    return True
 
 
 def _read_data(data_model: DataModel, path: str) -> Any:
