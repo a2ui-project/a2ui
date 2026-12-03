@@ -60,6 +60,10 @@ _NON_STRING_TYPES = frozenset(
     {"object", "array", "number", "integer", "boolean", "null"}
 )
 _MAP_KEYWORDS = ("additionalProperties", "patternProperties", "unevaluatedProperties")
+_SCHEMA_MAP_KEYWORDS = frozenset(
+    {"properties", "$defs", "definitions", "dependentSchemas", "patternProperties"}
+)
+_DATA_KEYWORDS = frozenset({"const", "enum", "default", "examples"})
 
 
 def looks_like_url_property(name: str) -> bool:
@@ -90,16 +94,26 @@ def _may_hold_string(schema: Any) -> bool:
     return True
 
 
-def _contains_url_mark(schema: Any, depth: int = 0) -> bool:
-    """Returns whether a schema holds `x-a2ui-url-context` anywhere inside it."""
+def _contains_url_mark(schema: Any, depth: int = 0, is_map: bool = False) -> bool:
+    """Returns whether a schema holds a non-`none` `x-a2ui-url-context` anywhere inside it."""
     if depth > 64:
         return False
     if isinstance(schema, list):
         return any(_contains_url_mark(item, depth + 1) for item in schema)
     if not isinstance(schema, dict):
         return False
-    return URL_CONTEXT_KEYWORD in schema or any(
-        _contains_url_mark(value, depth + 1) for value in schema.values()
+    if (
+        not is_map
+        and URL_CONTEXT_KEYWORD in schema
+        and schema[URL_CONTEXT_KEYWORD] != "none"
+    ):
+        return True
+    return any(
+        keyword not in _DATA_KEYWORDS
+        and _contains_url_mark(
+            value, depth + 1, not is_map and keyword in _SCHEMA_MAP_KEYWORDS
+        )
+        for keyword, value in schema.items()
     )
 
 
@@ -181,7 +195,9 @@ def find_url_annotation_problems(catalog: dict[str, Any]) -> list[str]:
         if isinstance(items, dict):
             walk(items, component, f"{path}[]", seen)
         for keyword in _MAP_KEYWORDS:
-            if _contains_url_mark(schema.get(keyword)):
+            if _contains_url_mark(
+                schema.get(keyword), 0, keyword == "patternProperties"
+            ):
                 label = (
                     f"{component}.{path}.{keyword}"
                     if path
@@ -219,7 +235,9 @@ def find_url_annotation_problems(catalog: dict[str, Any]) -> list[str]:
         walk(schema, component, "", frozenset())
 
     # Shared definitions may hold a map-valued mark that no component path reaches.
-    def scan_definitions(value: Any, label: str, depth: int) -> None:
+    def scan_definitions(
+        value: Any, label: str, depth: int, is_map: bool = False
+    ) -> None:
         if depth > 64:
             return
         if isinstance(value, list):
@@ -229,19 +247,26 @@ def find_url_annotation_problems(catalog: dict[str, Any]) -> list[str]:
         if not isinstance(value, dict):
             return
         for key, child in value.items():
-            if key in _MAP_KEYWORDS:
-                if _contains_url_mark(child):
+            if not is_map and key in _DATA_KEYWORDS:
+                continue
+            if not is_map and key in _MAP_KEYWORDS:
+                if _contains_url_mark(child, 0, key == "patternProperties"):
                     report(
                         f"{label}.{key}",
                         f"{label}.{key}: {URL_CONTEXT_KEYWORD} is not supported under"
                         f" {key}",
                     )
             else:
-                scan_definitions(child, f"{label}.{key}", depth + 1)
+                scan_definitions(
+                    child,
+                    f"{label}.{key}",
+                    depth + 1,
+                    not is_map and key in _SCHEMA_MAP_KEYWORDS,
+                )
 
     for key in ("$defs", "definitions"):
         if isinstance(catalog.get(key), dict):
-            scan_definitions(catalog[key], key, 0)
+            scan_definitions(catalog[key], key, 0, True)
     return problems
 
 

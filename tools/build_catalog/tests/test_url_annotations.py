@@ -250,7 +250,17 @@ class FindUrlAnnotationProblemsTest(unittest.TestCase):
                         "extra": {"unevaluatedProperties": marked},
                         "plain": {
                             "type": "object",
-                            "additionalProperties": DYNAMIC_STRING,
+                            "additionalProperties": {
+                                **DYNAMIC_STRING,
+                                "x-a2ui-url-context": "none",
+                                "default": {"x-a2ui-url-context": "media"},
+                            },
+                        },
+                        "patternMap": {
+                            "type": "object",
+                            "patternProperties": {
+                                "x-a2ui-url-context": {"type": "string"}
+                            },
                         },
                     },
                 }
