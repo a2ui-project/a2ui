@@ -244,17 +244,23 @@ transport_messages = [
    - At `depth == 0`, an unannotated component expands if a `createSurface` in the same batch set `catalogId == expander.macro_catalog_id` (which `MacroExpander` strips to produce a defaultless v1.0 surface), or if no `createSurface` for that surface appears in the batch and `expander.catalog_id is None` (unscoped expander).
 2. In v0.9, builders and components do not carry `@catalogId`, so macros must use names distinct from the base primitives they emit. An unscoped `MacroExpander` expands all registered macro names; a scoped `MacroExpander(catalog_id=...)` expands at `depth == 0` only when a `createSurface` in the same batch sets `catalogId == expander.catalog_id` (and expands nested macro outputs at `depth > 0`).
 
-### Filtering base primitives (`passthrough_components`)
+### Filtering base primitives and functions (`passthrough_components`, `passthrough_functions`)
 
-When transforming catalogs via `transform_catalogs` or `transform_to_inference_catalog`, all base catalog components remain available by default. Pass `passthrough_components` to restrict which base primitives stay in the inference catalogs alongside your macros:
+When transforming catalogs via `transform_catalogs` or `transform_to_inference_catalog`, all base catalog components and functions remain available by default. Pass `passthrough_components` and/or `passthrough_functions` to restrict which base primitives and functions stay in the inference catalogs alongside your macros:
 
 ```python
-# Expose macros plus Button only:
+# Expose macros plus Button only (keeping base catalog functions):
 expander = MacroExpander([ProductCard], passthrough_components=["Button"])
 
-# Expose only the macros with zero base primitives:
-expander = MacroExpander([ProductCard], passthrough_components=[])
+# Expose only the macros with zero base primitives and zero base functions:
+expander = MacroExpander(
+    [ProductCard],
+    passthrough_components=[],
+    passthrough_functions=[],
+)
 ```
+
+In v1.0, any base catalog pruned down to zero components and zero functions is dropped from the inference catalog list returned by `transform_catalogs`, keeping prompts and skills focused solely on the macro catalog.
 
 ### Error handling (`on_error`)
 
