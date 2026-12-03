@@ -107,7 +107,7 @@ The **[A2A Extension](../extensions/a2a/docs/a2ui_extension_specification.md)** 
 
 #### MCP (Model Context Protocol) binding
 
-**[MCP](https://modelcontextprotocol.io/docs/getting-started/intro)** is a standard protocol for exposing data and tools to LLMs. A2UI can be carried over MCP tool calls, tool outputs, or resource subscriptions, allowing agents to dynamically render rich user interfaces for renderer-side applications.
+The **[MCP Extension](../extensions/mcp/docs/a2ui_extension_specification.md)** maps A2UI over the **[Model Context Protocol](https://modelcontextprotocol.io/specification/2026-07-28)**. It standardizes `a2ui://` layout template resources, `_meta.ui` tool-to-resource linkage, per-call `updateDataModel` tool results, capability negotiation, and bidirectional action/error forwarding.
 
 #### Other transports
 
