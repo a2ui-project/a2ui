@@ -7,8 +7,7 @@
         {
           "component": "Text",
           "id": "action_col__txt_checkout",
-          "text": "Checkout",
-          "variant": "body"
+          "text": "Checkout"
         },
         {
           "component": "Button",
@@ -31,14 +30,12 @@
         {
           "component": "Text",
           "id": "action_col__txt_help",
-          "text": "Help Center",
-          "variant": "body"
+          "text": "Help Center"
         },
         {
           "component": "Button",
           "id": "action_col__btn_help",
           "child": "action_col__txt_help",
-          "variant": "default",
           "action": {
             "functionCall": {
               "@call": "openUrl",
@@ -51,9 +48,7 @@
         {
           "component": "Column",
           "id": "action_col",
-          "children": ["action_col__btn_checkout", "action_col__btn_help"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["action_col__btn_checkout", "action_col__btn_help"]
         }
       ]
     }

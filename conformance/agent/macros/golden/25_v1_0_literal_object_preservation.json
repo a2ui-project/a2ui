@@ -14,8 +14,7 @@
         {
           "component": "Text",
           "id": "root__text_1",
-          "text": "Run Command",
-          "variant": "body"
+          "text": "Run Command"
         },
         {
           "component": "Button",

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Breaking:** `PythonEmitter` now emits optional fields with JSON Schema
+  defaults as `Field(default=None, ..., json_schema_extra={"default": ...})`
+  instead of materializing unauthored schema defaults onto wire payloads.
+  Migration: pass optional properties explicitly when generated builders or
+  tests expect default keys in serialized payloads.
 - **Breaking:** Widen `EnumType.values` from `List<String>` to `List<Object>`
   and add `FunctionCallType` to `sealed class TypeDescriptor` (consumers with
   exhaustive `switch` expressions on `TypeDescriptor` must handle

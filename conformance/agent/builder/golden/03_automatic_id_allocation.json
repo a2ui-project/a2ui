@@ -7,21 +7,17 @@
         {
           "component": "Text",
           "id": "panel__text_1",
-          "text": "First Item",
-          "variant": "body"
+          "text": "First Item"
         },
         {
           "component": "Text",
           "id": "panel__text_2",
-          "text": "Second Item",
-          "variant": "body"
+          "text": "Second Item"
         },
         {
           "component": "Column",
           "id": "panel__column_1",
-          "children": ["panel__text_1", "panel__text_2"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["panel__text_1", "panel__text_2"]
         },
         {
           "component": "Card",
