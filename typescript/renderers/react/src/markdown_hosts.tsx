@@ -25,12 +25,18 @@
  * element registers under the nearest element React rendered above it (see
  * `HostOwner`), and the `ChildElement` that rendered that element portals the
  * component into it, so the component renders in the app's React tree and
- * reads the app's context.
+ * reads the app's context. The `Text`'s URL check can't go in an attribute, so
+ * it waits in `pendingUrlCheckers` under an ID the element carries until the
+ * element connects.
  */
 
 import React, {type ComponentType, useCallback, useContext} from 'react';
 import {createPortal} from 'react-dom';
-import type {MarkdownRenderer} from '@a2ui/web_core';
+import {
+  PermissiveUrlSecurityPolicy,
+  type MarkdownRenderer,
+  type MarkdownRendererOptions,
+} from '@a2ui/web_core';
 import {getMarkdownRenderer, setMarkdownRenderer} from '@a2ui/web_core/universal/host';
 import {type HostOwner, ownerAbove} from './host_registry';
 import {MarkdownComponentContext, type MarkdownComponentProps} from './markdown-context';
@@ -38,11 +44,49 @@ import {useSyncExternalStore} from './use_sync_external_store';
 
 const TAG = 'a2ui-react-markdown';
 const ATTRIBUTE = 'data-markdown';
+const URL_CHECK_ATTRIBUTE = 'data-url-check';
+
+type UrlChecker = MarkdownComponentProps['sanitizeUrl'];
+
+/** The most URL checks kept for hosts that haven't connected yet. */
+const MAX_PENDING_URL_CHECKERS = 1024;
+
+/**
+ * URL checks of rendered hosts that haven't connected yet, by the ID in their
+ * `data-url-check` attribute, oldest first. A host whose HTML is never
+ * inserted leaves its entry until newer ones push it out.
+ */
+const pendingUrlCheckers = new Map<string, UrlChecker>();
+let nextUrlCheckId = 0;
+
+const baselinePolicy = new PermissiveUrlSecurityPolicy();
+/** For hosts rendered without a URL check: the built-in baseline checks. */
+const baselineUrlChecker: UrlChecker = (url, context) => baselinePolicy.sanitizeUrl(url, context);
+/** For hosts whose URL check is gone: every URL is blocked. */
+const blockAllUrls: UrlChecker = () => undefined;
+
+/** URL checks of hosts that have connected, kept while they are moved. */
+const hostUrlCheckers = new WeakMap<Element, UrlChecker>();
+
+/** The URL check a host was rendered with. */
+function urlCheckerOf(host: Element): UrlChecker {
+  let checker = hostUrlCheckers.get(host);
+  if (!checker) {
+    const id = host.getAttribute(URL_CHECK_ATTRIBUTE);
+    if (id === null) return baselineUrlChecker;
+    checker = pendingUrlCheckers.get(id) ?? blockAllUrls;
+    pendingUrlCheckers.delete(id);
+    hostUrlCheckers.set(host, checker);
+  }
+  return checker;
+}
 
 /** A connected Markdown host and the Markdown it holds. */
 interface MarkdownHostEntry {
   readonly host: Element;
   readonly markdown: string;
+  /** Checks the URLs of links and images in the Markdown. */
+  readonly sanitizeUrl: UrlChecker;
   /** Tells the portals apart, since a host's Markdown never changes. */
   readonly key: string;
 }
@@ -58,7 +102,8 @@ class MarkdownHosts {
     const current = this.hosts.get(host);
     if (current?.owner === owner) return;
     const key = current?.entry.key ?? String(this.nextKey++);
-    this.hosts.set(host, {entry: {host, markdown, key}, owner});
+    const sanitizeUrl = urlCheckerOf(host);
+    this.hosts.set(host, {entry: {host, markdown, sanitizeUrl, key}, owner});
     if (current) this.publish(current.owner);
     this.publish(owner);
   }
@@ -151,9 +196,21 @@ function escapeAttribute(text: string): string {
 }
 
 /** The Markdown renderer `A2uiSurface` registers with web_core for `MarkdownComponentContext`. */
-export const renderMarkdownHost: MarkdownRenderer = async markdown => {
+export const renderMarkdownHost: MarkdownRenderer = async (
+  markdown: string,
+  options?: MarkdownRendererOptions,
+) => {
   defineMarkdownHost();
-  return `<${TAG} ${ATTRIBUTE}="${escapeAttribute(markdown)}"></${TAG}>`;
+  let urlCheck = '';
+  if (options?.sanitizeUrl) {
+    const id = String(nextUrlCheckId++);
+    pendingUrlCheckers.set(id, options.sanitizeUrl);
+    if (pendingUrlCheckers.size > MAX_PENDING_URL_CHECKERS) {
+      pendingUrlCheckers.delete(pendingUrlCheckers.keys().next().value!);
+    }
+    urlCheck = ` ${URL_CHECK_ATTRIBUTE}="${id}"`;
+  }
+  return `<${TAG} ${ATTRIBUTE}="${escapeAttribute(markdown)}"${urlCheck}></${TAG}>`;
 };
 
 /** How many mounted surfaces have registered `renderMarkdownHost`. */
@@ -200,8 +257,8 @@ const MarkdownPortals: React.FC<{
   const hosts = useSyncExternalStore(subscribe, getSnapshot);
   return (
     <>
-      {hosts.map(({host, markdown, key}) =>
-        createPortal(<Component markdown={markdown} />, host, key),
+      {hosts.map(({host, markdown, sanitizeUrl, key}) =>
+        createPortal(<Component markdown={markdown} sanitizeUrl={sanitizeUrl} />, host, key),
       )}
     </>
   );
