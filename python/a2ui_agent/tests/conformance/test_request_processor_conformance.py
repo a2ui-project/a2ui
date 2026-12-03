@@ -20,14 +20,15 @@ import pytest
 
 from .format_harness import get_marked_conformance_cases
 from .format_harness import run_format_case
-from .lowering import SUITE_VERSIONS
+from .lowering import suite_version_params
 
 cases_request_processor = get_marked_conformance_cases(
     "agent/request_processor.yaml",
 )
 
 
-@pytest.mark.parametrize("version", SUITE_VERSIONS)
-@pytest.mark.parametrize("suite, test_case", cases_request_processor)
+@pytest.mark.parametrize(
+    "suite, test_case, version", suite_version_params(cases_request_processor)
+)
 def test_request_processor_conformance(suite, test_case, version, tmp_path):
     run_format_case(test_case, tmp_path, suite=suite, version=version)
