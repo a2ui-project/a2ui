@@ -221,7 +221,9 @@ def assert_raises(expect_error):
         yield excinfo
 
     if message:
-        assert re.search(_align_error_match(message), str(excinfo.value))
+        assert re.search(
+            message, str(excinfo.value)
+        ), f"Expected error matching {message!r}, got {excinfo.value}"
 
     if expected_details is not None:
         actual_details = getattr(excinfo.value, "details", [])
@@ -246,20 +248,6 @@ def assert_raises(expect_error):
                 f" '{exp_code}' not found in:"
                 f" {[getattr(d, 'to_dict', lambda: d)() for d in actual_details]}"
             )
-
-
-def _align_error_match(expect_error: str) -> str:
-    if not expect_error:
-        return expect_error
-    if "required property" in expect_error:
-        return f"({expect_error}|Field required)"
-    if "'v0.9' was expected" in expect_error:
-        return f"({expect_error}|Input should be 'v0.9')"
-    if "is not of type" in expect_error:
-        return f"({expect_error}|Input should be a valid)"
-    if "Validation failed" in expect_error:
-        return f"({expect_error}|Field required|Extra inputs are not permitted)"
-    return expect_error
 
 
 def category_of(error: BaseException) -> str:
