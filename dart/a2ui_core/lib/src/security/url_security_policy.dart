@@ -242,7 +242,9 @@ final RegExp _dataMediaType = RegExp(
 /// 1. Control characters, spaces, and backslashes are rejected anywhere in
 ///    the URL, including at its ends.
 /// 2. `http:` and `https:` URLs need `//` and a host (`https:evil.example`
-///    and protocol-relative `//evil.example` are rejected).
+///    and protocol-relative `//evil.example` are rejected). A host whose
+///    last label is a number must be a dotted-decimal IPv4 address; see
+///    [_isAmbiguousNumericHost].
 /// 3. `data:` URLs are allowed only as `media`, only with an `image/*`,
 ///    `audio/*`, or `video/*` type, and not as `data:image/svg+xml` unless
 ///    [allowSvgDataUrls] is set.
@@ -269,9 +271,11 @@ BaselineUrlKind? classifyBaselineUrl(
   switch (scheme) {
     case 'http':
     case 'https':
-      return _httpWithAuthority.hasMatch(url) && parseUrlHost(url) != null
-          ? BaselineUrlKind.http
-          : null;
+      if (!_httpWithAuthority.hasMatch(url)) return null;
+      final Uri? parsed = parseUrlHost(url);
+      return parsed == null || _isAmbiguousNumericHost(parsed.host)
+          ? null
+          : BaselineUrlKind.http;
     case 'data':
       if (context != UrlContext.media || !_mediaDataUrl.hasMatch(url)) {
         return null;
@@ -286,6 +290,31 @@ BaselineUrlKind? classifyBaselineUrl(
     default:
       return null;
   }
+}
+
+// A decimal number, or a `0x` hexadecimal one (which may have no digits), as
+// the WHATWG URL parser reads the last label of a host.
+final RegExp _numericLabel = RegExp(r'^(?:[0-9]+|0x[0-9a-f]*)$');
+final RegExp _ipv4Part = RegExp(r'^(?:0|[1-9][0-9]{0,2})$');
+
+/// Whether [host], as `Uri` parsed it (lower case), ends in a number without
+/// being a dotted-decimal IPv4 address: four parts from 0 to 255 without
+/// leading zeros.
+///
+/// Browsers read shorthand, octal, and hexadecimal forms such as `127.1`,
+/// `0177.0.0.1`, `0x7f.0.0.1`, and `2130706433` as `127.0.0.1`, and reject
+/// other hosts ending in a number (`256.0.0.1`, `1.2.3.4.5`, `foo.0x10`),
+/// while `Uri` keeps them all as names. One trailing dot is ignored, as
+/// browsers do, so `127.1.` is caught too. IPv6 addresses never match.
+bool _isAmbiguousNumericHost(String host) {
+  if (host.contains(':')) return false;
+  final List<String> labels = host.split('.');
+  if (labels.length > 1 && labels.last.isEmpty) labels.removeLast();
+  if (!_numericLabel.hasMatch(labels.last)) return false;
+  return labels.length != 4 ||
+      !labels.every(
+        (label) => _ipv4Part.hasMatch(label) && int.parse(label) <= 255,
+      );
 }
 
 /// Returns [url] if it passes the baseline checks of [classifyBaselineUrl],
