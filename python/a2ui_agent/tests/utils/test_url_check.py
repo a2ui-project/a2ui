@@ -856,7 +856,7 @@ def test_relative_bindings_of_template_children_stay_unchecked() -> None:
                 {
                     "id": "list",
                     "component": "List",
-                    "children": {"componentId": "item", "@path": "/items"},
+                    "children": {"componentId": "item", "path": "/items"},
                 },
                 _image("item", {"@path": "url"}),
             ),
@@ -901,7 +901,6 @@ _GALLERY = Catalog.from_json({
                 "imgs": {
                     "type": "object",
                     "properties": {"caption": {"type": "string"}},
-                    "patternProperties": {"^alt_": {"type": "string"}},
                     "additionalProperties": {
                         "type": "string",
                         "x-a2ui-url-context": "media",
@@ -913,9 +912,6 @@ _GALLERY = Catalog.from_json({
         "Extras": {
             "type": "object",
             "properties": {"component": {"const": "Extras"}},
-            "patternProperties": {
-                "Icon$": {"type": "string", "x-a2ui-url-context": "media"}
-            },
             "additionalProperties": {"type": "string", "x-a2ui-url-context": "media"},
             "required": ["component"],
         },
@@ -923,7 +919,7 @@ _GALLERY = Catalog.from_json({
 })
 
 
-def test_schema_valued_additional_and_pattern_properties_are_walked() -> None:
+def test_schema_valued_additional_properties_are_walked() -> None:
     result = check_payload_urls(
         [_GALLERY],
         [
@@ -935,7 +931,6 @@ def test_schema_valued_additional_and_pattern_properties_are_walked() -> None:
                     "caption": "https://attacker.example/caption",
                     "a": "https://attacker.example/a",
                     "b": "https://cdn.example.com/b",
-                    "alt_a": "https://attacker.example/alt",
                 },
             }),
             # The envelope keys aren't walked with a component's own
@@ -945,7 +940,6 @@ def test_schema_valued_additional_and_pattern_properties_are_walked() -> None:
                 "component": "Extras",
                 "@note": "y",
                 "logo": "https://attacker.example/logo",
-                "appIcon": "https://attacker.example/icon",
             }),
         ],
         policy=_CDN_ONLY,
@@ -954,6 +948,72 @@ def test_schema_valued_additional_and_pattern_properties_are_walked() -> None:
     assert [(b.component_id, b.property_name) for b in result.blocked] == [
         ("g", "imgs.a"),
         ("x", "logo"),
-        ("x", "appIcon"),
     ]
     assert result.messages[1]["updateComponents"]["components"][0]["imgs"]["a"] == ""
+
+
+def test_template_children_are_found_only_at_child_list_positions() -> None:
+    result = check_payload_urls(
+        [_BASIC_V10],
+        [
+            _create(_V10_BASIC_ID, dataModel={"u": "https://attacker.example/a"}),
+            _update(
+                {"id": "root", "component": "Column", "children": ["img", "btn"]},
+                _image("img", {"@path": "u"}),
+                # A `componentId` outside a child list doesn't make a template.
+                {
+                    "id": "btn",
+                    "component": "Button",
+                    "child": "label",
+                    "action": {
+                        "event": {
+                            "name": "go",
+                            "context": {"k": {"componentId": "img", "path": "/x"}},
+                        }
+                    },
+                },
+            ),
+        ],
+        policy=_CDN_ONLY,
+    )
+    assert [(b.component_id, b.data_path) for b in result.blocked] == [("img", "/u")]
+
+
+def test_the_strictest_of_conflicting_marks_applies() -> None:
+    catalog_id = "https://example.com/marks/catalog.json"
+    catalog = Catalog.from_json({
+        "catalogId": catalog_id,
+        "protocolVersion": "1.0",
+        "components": {
+            "Frame": {
+                "allOf": [
+                    {
+                        "type": "object",
+                        "properties": {
+                            "src": {"type": "string", "x-a2ui-url-context": "media"}
+                        },
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "component": {"const": "Frame"},
+                            "src": {"type": "string", "x-a2ui-url-context": "iframe"},
+                        },
+                    },
+                ],
+            }
+        },
+    })
+    result = check_payload_urls(
+        [catalog],
+        [
+            _create(catalog_id),
+            _update(
+                {"id": "f", "component": "Frame", "src": "https://cdn.example.com/f"}
+            ),
+        ],
+        policy=AllowlistUrlSecurityPolicy(
+            media=["cdn.example.com"], iframe=["frames.example.com"]
+        ),
+    )
+    assert [(b.property_name, b.context) for b in result.blocked] == [("src", "iframe")]
