@@ -50,6 +50,18 @@
       "auto_tag": true
     },
     {
+      "id": "a2ui-agent-experimental",
+      "ecosystem": "python",
+      "name": "a2ui-agent-experimental",
+      "paths": ["python/a2ui_agent_experimental/"],
+      "exclude": ["python/a2ui_agent_experimental/tests/", "**/*.md"],
+      "changelog": "python/a2ui_agent_experimental/CHANGELOG.md",
+      "tag": "python/a2ui-agent-experimental/v{version}",
+      "internal_deps": ["a2ui-core", "a2ui-agent-sdk"],
+      "pre_1_0_feature_bump": "minor",
+      "auto_tag": true
+    },
+    {
       "id": "dart-a2ui_core",
       "ecosystem": "pub",
       "name": "a2ui_core",

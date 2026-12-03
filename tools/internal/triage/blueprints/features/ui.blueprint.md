@@ -69,6 +69,8 @@ Issues are green and PRs are orange, in every group. Each type of item has its o
 - PRs with issues
 - PRs without issues: a broken link, for the missing issue.
 
+The icon of a closed item has the color that GitHub gives its state instead, in the list and on the item's tab: purple for a closed issue or a merged PR, and red for a PR closed without merging. The icon's tooltip in the list names the state too, as in "PR with issues, merged". The tool sees that an item is closed when it loads the item again, as the **Refresh** of its tab does, or after **Apply** closes it.
+
 ### Details
 
 Tabs at the top: one for the selected item, and one for each open PR or issue that GitHub links to it, in any repository, whether or not it needs triage. An issue can have several linked PRs, and a PR several linked issues. A tab shows the item's icon and number, with the repository's name before the number for an item outside `a2ui-project/a2ui`, as in "genui #12", and a blue dot when the triager edited its analysis. A linked item's tab says how it is linked, as in "Linked PR · genui #1086". A closed issue that a PR closes gets no tab, only a link under the related items.

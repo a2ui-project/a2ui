@@ -5,7 +5,7 @@ module_blueprint_commit: 24d1bf9c830071f74c9c908433e73cc6cbe0aa33
 implemented_features:
   agent_functions: 87b945802660c507bc84f7f47a25199b4939efbe
   agent_renderer_app: 5f2245c530f72fbdd25002b0fe3f252595b1c4c3
-  skill_generator: e4e8ee409b5dc32f97e3f452bafc07897fa6a05b
+  skill_generator: 6330c2171384c33561b871286da7f5204a8a29f4
 local_development:
   test_command: 'dart test'
   lint_command: 'dart analyze --fatal-infos'
