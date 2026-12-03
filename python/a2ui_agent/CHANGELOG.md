@@ -71,6 +71,10 @@
   `{componentId, path}` list template
   ([#4357](https://github.com/a2ui-project/a2ui/issues/4357),
   [#4358](https://github.com/a2ui-project/a2ui/pull/4358)).
+- Add optional `DefaultCatalogSimplifier` (`a2ui.catalog_transformers`)
+  wire-compaction stage to hoist uniform single-catalog v1.0 `@catalogId` /
+  `catalogId` annotations onto `createSurface.catalogId` and strip redundant
+  annotations ([#4551](https://github.com/a2ui-project/a2ui/pull/4551)).
 - Add stateless async-first `TransformerPipeline`, `TransformerStage`,
   `MessageTransformer`, `CatalogMessageTransformer`, `AsyncResponseStream`, and
   optional `catalog_id` scoping on `ComponentPruningTransformer` /
