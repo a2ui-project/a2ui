@@ -249,7 +249,8 @@ struct URLSecurityPolicyTests {
           "images": {
             "type": "object",
             "additionalProperties": {"type": "string", "x-a2ui-url-context": "media"}
-          }
+          },
+          "gallery": {"type": "array", "items": {"type": "string"}, "x-a2ui-url-context": "media"}
         }
       }
       """
@@ -268,7 +269,8 @@ struct URLSecurityPolicyTests {
         [{"version": "1.0", "createSurface": {"surfaceId": "main", "catalogId": "custom",
           "components": [{"id": "root", "component": "Hero", "src": "https://evil.example/a.png",
             "poster": "https://evil.example/p.png",
-            "images": {"bad": "https://evil.example/i.png", "ok": "https://cdn.example.com/i.png"}
+            "images": {"bad": "https://evil.example/i.png", "ok": "https://cdn.example.com/i.png"},
+            "gallery": ["https://evil.example/g.png", "https://cdn.example.com/g.png"]
           }]}}]
         """
       )
@@ -280,6 +282,10 @@ struct URLSecurityPolicyTests {
     let images = try #require(root.dictionary(for: "images"))
     #expect(images["bad"] as? JSONValue == .null)
     #expect(images["ok"] as? String == "https://cdn.example.com/i.png")
+    let gallery = try #require(root.properties["gallery"] as? ResolvedArray)
+    #expect(gallery.elements.count == 2)
+    #expect(gallery.elements.first as? JSONValue == .null)
+    #expect(gallery.elements.last as? String == "https://cdn.example.com/g.png")
   }
 
   @Test func basicMediaMarksFollowComponentsIntoDerivedCatalogs() throws {
@@ -467,7 +473,8 @@ struct URLSecurityPolicyTests {
     #expect(error.code == "URL_BLOCKED")
     #expect(error.surfaceID == "main")
     #expect(!error.message.contains("s3cr3t"))
-    #expect(recorder.warnings.map(\.info.functionName) == ["openUrl"])
+    // The error reports the blocked URL, so there is no warning as well.
+    #expect(recorder.warnings.isEmpty)
   }
 
   @Test func dataContextWithoutASurfaceRunsTheBaseline() {

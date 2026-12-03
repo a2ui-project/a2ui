@@ -1955,6 +1955,13 @@ public final class NodeResolver: Sendable {
       )
     }
     guard let urlContext else { return resolved }
+    // Items with a mark of their own were checked as they resolved; checking them again could
+    // block a rewritten URL.
+    if resolved is ResolvedArray,
+      URLSchema.effectiveAnnotation(of: schema["items"] ?? .null)?.urlContext != nil
+    {
+      return resolved
+    }
     return filterURL(resolved, context: urlContext, propertyPath: propertyKey)
   }
 
@@ -3494,6 +3501,10 @@ extension NodeResolver {
       return allowed
     case let binding as DataBinding<JSONValue>:
       guard let value = binding.value, value != .null else { return binding }
+      if let items = value.arrayValue {
+        let filtered = filterURLList(items, sanitize: sanitize)
+        return filtered == value ? binding : filtered
+      }
       guard let string = value.stringValue, let allowed = sanitize(string) else {
         return JSONValue.null
       }
@@ -3503,13 +3514,40 @@ extension NodeResolver {
       }
     case let json as JSONValue:
       guard json != .null else { return json }
+      if let items = json.arrayValue {
+        return filterURLList(items, sanitize: sanitize)
+      }
       guard let string = json.stringValue, let allowed = sanitize(string) else {
         return JSONValue.null
       }
       return JSONValue.string(allowed)
+    case let array as ResolvedArray:
+      // A mark on a list applies to each item; a blocked item becomes null in place.
+      return ResolvedArray(
+        array.elements.enumerated().map { index, element in
+          filterURL(element, context: context, propertyPath: "\(propertyPath)/\(index)")
+            ?? JSONValue.null
+        }
+      )
+    case let binding as DataBinding<[String]>:
+      guard let values = binding.value else { return binding }
+      let filtered = filterURLList(values.map(JSONValue.string), sanitize: sanitize)
+      guard filtered != .array(values.map(JSONValue.string)) else { return binding }
+      return filtered
     default:
       return JSONValue.null
     }
+  }
+
+  /// Checks each item of a list of URLs, keeping allowed (possibly rewritten) strings and
+  /// putting `null` in place of blocked items and items that aren't strings.
+  private func filterURLList(_ items: [JSONValue], sanitize: (String) -> String?) -> JSONValue {
+    .array(
+      items.map { item in
+        guard item != .null else { return item }
+        return item.stringValue.flatMap(sanitize).map(JSONValue.string) ?? .null
+      }
+    )
   }
 
   /// Writes a resolver property path as ``URLCheckInfo/propertyName`` does: dotted, with `[]`
