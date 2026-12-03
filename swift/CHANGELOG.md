@@ -39,6 +39,15 @@
   `URLBlockedError` where you caught `FunctionError` for blocked URLs
   ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
   [#4121](https://github.com/a2ui-project/a2ui/pull/4121)).
+- **BREAKING CHANGE**: `A2UIImage`, `A2UIVideo`, and `A2UIAudioPlayer` in `BasicCatalogSwiftUI`
+  load the URL the resolver returns after the surface's URL security policy, possibly rewritten,
+  and only run the baseline on it, so a rewritten proxy URL isn't checked against the allowlist
+  again (`A2UIImage` and `A2UIVideo` pass the policy's `allowSVGDataURLs`). They no longer trim
+  whitespace around a URL, load relative URLs, or call the deprecated `sanitizeMediaURL(_:)`.
+  Recommended migration: send absolute `http(s)` or `data:` media URLs without surrounding
+  whitespace
+  ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
+  [#4123](https://github.com/a2ui-project/a2ui/pull/4123)).
 - Add a URL security policy in `A2UICore`:
   - `URLSecurityPolicy` with `sanitizeURL(_:context:info:)`, the default
     `PermissiveURLSecurityPolicy`, `URLContext`, `URLContextAnnotation`, `URLCheckInfo`,
@@ -78,6 +87,19 @@
   dotted-decimal IPv4
   ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
   [#4121](https://github.com/a2ui-project/a2ui/pull/4121)).
+- `A2UIText` in `BasicCatalogSwiftUI` can render Markdown links whose targets the surface's policy
+  allows as navigation: set `.environment(\.a2uiMarkdownURLOptions, .links)` or pass
+  `markdownURLOptions: .links`. Link syntax still renders as plain text by default, and image
+  syntax always does. Links without a scheme render as plain text, and links open through
+  SwiftUI's `openURL` environment action, not the catalog's `OpenURLHandler`
+  ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
+  [#4123](https://github.com/a2ui-project/a2ui/pull/4123)).
+- `Surface` in `A2UISwiftUI` sets `\.a2uiURLSanitizer` (`A2UIURLSanitizer`), which views use to
+  check URLs they build themselves against the surface's policy. The check returns at once, and the
+  surface reports a blocked URL after the current view update. `A2UIURLSanitizer.allowSVGDataURLs`
+  carries the policy's SVG option
+  ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
+  [#4123](https://github.com/a2ui-project/a2ui/pull/4123)).
 
 ## 0.13.0
 

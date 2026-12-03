@@ -32,6 +32,7 @@ extension BasicCatalogImplementation {
 /// SwiftUI component view for the A2UI Basic Catalog `Image` component.
 public struct A2UIImage: View {
   public let node: Node
+  @Environment(\.a2uiURLSanitizer) private var urlSanitizer
 
   public init(node: Node) {
     self.node = node
@@ -55,7 +56,9 @@ public struct A2UIImage: View {
   }
 
   public var body: some View {
-    if let url = BasicCatalog.sanitizeMediaURL(urlString) {
+    if let url = MediaURL.url(
+      from: urlString, allowSVGDataURLs: urlSanitizer.allowSVGDataURLs)
+    {
       AsyncImage(url: url) { phase in
         switch phase {
         case .empty:

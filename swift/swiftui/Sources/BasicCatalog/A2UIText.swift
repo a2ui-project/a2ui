@@ -31,6 +31,12 @@ extension BasicCatalogImplementation {
 // MARK: - View
 
 /// SwiftUI component view for the A2UI Basic Catalog `Text` component.
+///
+/// Markdown link and image syntax renders as plain text by default. Set
+/// ``A2UIMarkdownURLOptions/links`` (with `.environment(\.a2uiMarkdownURLOptions, .links)` or the
+/// initializer) to render links whose targets the surface's URL security policy allows as
+/// navigation; a blocked target stays plain text. Image syntax always renders as plain text,
+/// since SwiftUI `Text` doesn't display Markdown images.
 public struct A2UIText: View {
   /// Summary of the visible text and semantic formatting constructs rendered by ``A2UIText``.
   @_spi(Testing)
@@ -45,9 +51,49 @@ public struct A2UIText: View {
   }
 
   public let node: Node
+  private let markdownURLOptions: A2UIMarkdownURLOptions?
+  private let urlSanitizerOverride: A2UIURLSanitizer?
+  @Environment(\.a2uiMarkdownURLOptions) private var environmentMarkdownURLOptions
+  @Environment(\.a2uiURLSanitizer) private var urlSanitizer
 
-  public init(node: Node) {
+  /// Creates the view.
+  ///
+  /// - Parameters:
+  ///   - node: The resolved `Text` node.
+  ///   - markdownURLOptions: The Markdown URL constructs to render, or `nil` to use the
+  ///     environment's ``A2UIMarkdownURLOptions``.
+  public init(node: Node, markdownURLOptions: A2UIMarkdownURLOptions? = nil) {
     self.node = node
+    self.markdownURLOptions = markdownURLOptions
+    self.urlSanitizerOverride = nil
+  }
+
+  /// Creates the view with a sanitizer in place of the environment's, for tests.
+  @_spi(Testing)
+  public init(
+    node: Node,
+    markdownURLOptions: A2UIMarkdownURLOptions?,
+    urlSanitizer: A2UIURLSanitizer
+  ) {
+    self.node = node
+    self.markdownURLOptions = markdownURLOptions
+    self.urlSanitizerOverride = urlSanitizer
+  }
+
+  /// How Markdown link targets in this view are treated.
+  private var linkPolicy: MarkdownLinkPolicy {
+    guard (markdownURLOptions ?? environmentMarkdownURLOptions).contains(.links) else {
+      return .stripped
+    }
+    return MarkdownLinkPolicy(
+      sanitizer: urlSanitizerOverride ?? urlSanitizer,
+      info: URLCheckInfo(
+        catalogID: node.catalogID,
+        componentType: node.type,
+        componentID: node.componentID,
+        propertyName: "text"
+      )
+    )
   }
 
   private var textContent: String {
@@ -65,12 +111,18 @@ public struct A2UIText: View {
       .a2uiAccessibilityElement(for: node, children: .combine)
   }
 
+  /// The targets of the inline Markdown links this view keeps, in order.
+  @_spi(Testing)
+  public var renderedLinkTargets: [URL] {
+    attributedMarkdown(textContent, links: linkPolicy).runs.compactMap { $0.link }
+  }
+
   /// Evaluates the rendered visible text and semantic formatting constructs for this `Text` node.
   @_spi(Testing)
   public var renderedMarkdown: RenderedMarkdown {
     switch variant {
     case "h1", "h2", "h3", "h4", "h5":
-      let attributed = attributedMarkdown(textContent)
+      let attributed = attributedMarkdown(textContent, links: linkPolicy)
       var semantics = inlineMarkdownSemantics(in: attributed)
       semantics.insert("heading")
       Self.collectRenderedViewSemantics(in: body, into: &semantics)
@@ -79,7 +131,7 @@ public struct A2UIText: View {
         presentSemantics: semantics
       )
     case "caption":
-      let attributed = attributedMarkdown(textContent)
+      let attributed = attributedMarkdown(textContent, links: linkPolicy)
       var semantics = inlineMarkdownSemantics(in: attributed)
       semantics.insert("emphasis")
       Self.collectRenderedViewSemantics(in: body, into: &semantics)
@@ -88,7 +140,7 @@ public struct A2UIText: View {
         presentSemantics: semantics
       )
     default:
-      let summary = MarkdownBlockView(text: textContent).renderedMarkdown()
+      let summary = MarkdownBlockView(text: textContent, links: linkPolicy).renderedMarkdown()
       var semantics = summary.presentSemantics
       Self.collectRenderedViewSemantics(in: body, into: &semantics)
       return RenderedMarkdown(visibleText: summary.visibleText, presentSemantics: semantics)
@@ -116,16 +168,16 @@ public struct A2UIText: View {
     switch variant {
     case "h1", "h2", "h3", "h4", "h5":
       let level = Int(variant.dropFirst()) ?? 1
-      Text(attributedMarkdown(text))
+      Text(attributedMarkdown(text, links: linkPolicy))
         .font(Self.headingFont(level: level))
         .a2uiHeading(level: level)
     case "caption":
-      Text(attributedMarkdown(text))
+      Text(attributedMarkdown(text, links: linkPolicy))
         .font(.caption)
         .italic()
         .foregroundStyle(.secondary)
     default:
-      MarkdownBlockView(text: text)
+      MarkdownBlockView(text: text, links: linkPolicy)
     }
   }
 
@@ -176,9 +228,64 @@ extension View {
   }
 }
 
+/// How ``A2UIText`` treats the targets of Markdown links.
+struct MarkdownLinkPolicy {
+  /// Strips every link target, so link syntax renders as plain text.
+  static let stripped = MarkdownLinkPolicy(sanitizer: nil, info: nil)
+
+  /// Checks link targets as navigation, or `nil` to strip them.
+  let sanitizer: A2UIURLSanitizer?
+  /// Where the links come from, for the policy and its warnings.
+  let info: URLCheckInfo?
+
+  /// Returns the target to keep for a link, or `nil` to render the link as plain text.
+  ///
+  /// A link without a scheme, such as `/docs`, has no base URL to resolve against here, so it
+  /// renders as plain text without asking the policy.
+  @MainActor
+  func allowedTarget(for url: URL) -> URL? {
+    guard let sanitizer, url.scheme != nil,
+      let allowed = sanitizer(url.absoluteString, context: .navigation, info: info),
+      let target = URL(string: allowed), target.scheme != nil
+    else {
+      return nil
+    }
+    return target
+  }
+}
+
 /// Parses inline Markdown into an `AttributedString`, stripping link and image URL attributes
 /// because Basic Catalog `Text` renders link and image syntax as plain text without targets.
 func attributedMarkdown(_ text: String) -> AttributedString {
+  var attributed = parsedInlineMarkdown(text)
+  // Collect the ranges first, then edit, so the edits never touch the runs being read.
+  let linkRanges = attributed.runs.compactMap { run in run.link == nil ? nil : run.range }
+  for range in linkRanges {
+    attributed[range].link = nil
+  }
+  return attributed
+}
+
+/// Parses inline Markdown into an `AttributedString`. Image URL attributes are always stripped,
+/// and link targets are kept only when `links` allows them, so Basic Catalog `Text` renders the
+/// rest of that syntax as plain text without targets.
+@MainActor
+func attributedMarkdown(_ text: String, links: MarkdownLinkPolicy) -> AttributedString {
+  var attributed = parsedInlineMarkdown(text)
+  // Collect the runs first, then edit, so the edits never touch the runs being read.
+  let linkRuns = attributed.runs.compactMap { run -> (Range<AttributedString.Index>, URL)? in
+    guard let link = run.link else { return nil }
+    return (run.range, link)
+  }
+  for (range, linkURL) in linkRuns {
+    attributed[range].link = links.allowedTarget(for: linkURL)
+  }
+  return attributed
+}
+
+/// Parses inline Markdown into an `AttributedString` without image URL attributes, since
+/// SwiftUI `Text` doesn't display Markdown images.
+private func parsedInlineMarkdown(_ text: String) -> AttributedString {
   guard
     var attributed = try? AttributedString(
       markdown: text,
@@ -189,15 +296,9 @@ func attributedMarkdown(_ text: String) -> AttributedString {
   else {
     return AttributedString(text)
   }
-  for run in attributed.runs {
-    let linkURL: URL? = run.link
-    if linkURL != nil {
-      attributed[run.range].link = nil
-    }
-    let imageURL: URL? = run.imageURL
-    if imageURL != nil {
-      attributed[run.range].imageURL = nil
-    }
+  let imageRanges = attributed.runs.compactMap { run in run.imageURL == nil ? nil : run.range }
+  for range in imageRanges {
+    attributed[range].imageURL = nil
   }
   return attributed
 }
