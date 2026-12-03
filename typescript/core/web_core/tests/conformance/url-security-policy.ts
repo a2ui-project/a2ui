@@ -15,8 +15,8 @@
  */
 
 /**
- * Runs the `url_policy_check` and `url_policy_resolution` cases of
- * `conformance/core/url_security_policy.yaml`.
+ * Runs the `url_policy_check`, `url_policy_resolution`, `url_policy_entries`,
+ * and `url_redact` cases of `conformance/core/url_security_policy.yaml`.
  */
 
 import assert from 'node:assert/strict';
@@ -32,6 +32,7 @@ import {AllowlistUrlSecurityPolicy} from '../../src/security/allowlist_url_secur
 import {
   applyUrlSecurityPolicy,
   PermissiveUrlSecurityPolicy,
+  redactUrl,
   type UrlContext,
   type UrlSecurityPolicy,
 } from '../../src/security/url_security_policy.js';
@@ -61,6 +62,16 @@ interface ResolutionExpect {
   errors?: Array<{code?: string; surfaceId?: string; message?: string}>;
 }
 
+interface EntriesCase {
+  name: string;
+  steps: Array<{entry: string; valid: boolean}>;
+}
+
+interface RedactCase {
+  name: string;
+  steps: Array<{url: string; expect: string}>;
+}
+
 interface ResolutionCase {
   name: string;
   protocolVersion?: string;
@@ -79,6 +90,10 @@ interface ResolutionCase {
 const KNOWN_KEYS = {
   check: new Set(['name', 'description', 'features', 'action', 'policy', 'steps']),
   checkStep: new Set(['url', 'context', 'expect']),
+  entries: new Set(['name', 'description', 'features', 'action', 'steps']),
+  entriesStep: new Set(['entry', 'valid']),
+  redact: new Set(['name', 'description', 'features', 'action', 'steps']),
+  redactStep: new Set(['url', 'expect']),
   policy: new Set([
     'type',
     'media',
@@ -149,6 +164,36 @@ export function runUrlPolicyCheckCase(testCase: CheckCase): void {
       step.expect,
       `${testCase.name}.steps[${i}]: ${JSON.stringify(step.url)} as ${step.context}`,
     );
+  });
+}
+
+/** Runs one `url_policy_entries` case. */
+export function runUrlPolicyEntriesCase(testCase: EntriesCase): void {
+  assertKnownKeys(testCase, KNOWN_KEYS.entries, testCase.name);
+  testCase.steps.forEach((step, i) => {
+    const where = `${testCase.name}.steps[${i}]: ${JSON.stringify(step.entry)}`;
+    assertKnownKeys(step, KNOWN_KEYS.entriesStep, where);
+    let error: unknown;
+    try {
+      new AllowlistUrlSecurityPolicy({media: [step.entry]});
+    } catch (e) {
+      error = e;
+    }
+    if (step.valid) {
+      assert.equal(error, undefined, `${where} should be accepted`);
+    } else {
+      assert.ok(error instanceof TypeError, `${where} should be rejected with a TypeError`);
+    }
+  });
+}
+
+/** Runs one `url_redact` case. */
+export function runUrlRedactCase(testCase: RedactCase): void {
+  assertKnownKeys(testCase, KNOWN_KEYS.redact, testCase.name);
+  testCase.steps.forEach((step, i) => {
+    const where = `${testCase.name}.steps[${i}]: ${JSON.stringify(step.url)}`;
+    assertKnownKeys(step, KNOWN_KEYS.redactStep, where);
+    assert.equal(redactUrl(step.url), step.expect, where);
   });
 }
 

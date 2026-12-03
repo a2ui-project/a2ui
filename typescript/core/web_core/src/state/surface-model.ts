@@ -945,7 +945,7 @@ export class SurfaceModel<
     void this.dispatchWarning({
       ...info,
       code: 'URL_BLOCKED',
-      message: `The URL security policy blocked a ${context} URL (${redactedUrl}) in ${source}.`,
+      message: `The URL security policy blocked ${context === 'iframe' ? 'an' : 'a'} ${context} URL (${redactedUrl}) in ${source}.`,
       redactedUrl,
       context,
     });

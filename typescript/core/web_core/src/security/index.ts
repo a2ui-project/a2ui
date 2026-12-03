@@ -24,6 +24,7 @@ export {
   applyUrlSecurityPolicy,
   PermissiveUrlSecurityPolicy,
   redactUrl,
+  URL_CONTEXTS,
   type UrlCheckInfo,
   type UrlContext,
   type UrlContextAnnotation,
