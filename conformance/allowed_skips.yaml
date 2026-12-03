@@ -116,22 +116,6 @@ web_core:
       - test_v091_common_types_schema_matches_specification
       - test_v10_common_types_schema_matches_specification
     why: The cases check the common types schema an SDK generates from its own models; web_core does not generate one.
-  - suites:
-      - core/common_types.yaml
-    cases:
-      - test_v09_dynamic_value_branches_are_exclusive
-      - test_v091_dynamic_value_branches_are_exclusive
-      - test_v09_function_call_rejects_unknown_keys
-      - test_v091_function_call_rejects_unknown_keys
-      - test_v10_dynamic_value_object_branches_are_exclusive
-      - test_v10_function_call_rejects_unknown_keys
-      - test_v10_index_system_function_requires_call
-    why: "Gap, tracked in #4576: web_core's FunctionCall, DataBinding, DynamicValue and IndexSystemFunction schemas accept extra and reserved keys, and the v0.9 FunctionCall schema defaults returnType when it is omitted, so these cases fail until the schemas are made strict. Remove the entry with the fix."
-  - suites:
-      - core/message_processor_v1_0.yaml
-    cases:
-      - test_v10_custom_envelope_properties_declared_in_combiner_branches
-    why: "Gap, tracked in #4576: web_core's Catalog.fromJson drops oneOf and anyOf nested in a component's allOf, so the properties those branches declare are rejected as unknown. Remove the entry with the fix."
 
 web_core_universal: []
 

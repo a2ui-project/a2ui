@@ -70,8 +70,9 @@ export const FunctionCallSchema: z.ZodType<FunctionCall> = z
     'returnType': z
       .enum(['string', 'number', 'boolean', 'array', 'object', 'any', 'void'])
       .describe('The expected return type of the function call.')
-      .default('boolean'),
+      .optional(),
   })
+  .strict()
   .describe('REF:#/$defs/FunctionCall|Invokes a named function on the client.');
 
 export const DynamicStringSchema = z

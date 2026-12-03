@@ -195,7 +195,7 @@ describe('Catalog invoker DynamicBoolean coercion', () => {
       },
       args => {
         seen.push(args);
-        return args.on;
+        return args.on as boolean;
       },
     );
     return {catalog: new Catalog('test', protocolVersion, [], [flag]), seen};

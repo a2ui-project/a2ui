@@ -82,6 +82,7 @@ function generateCommonTypes() {
     '@path': z.string().describe('A JSON Pointer path to a value in the data model.').optional(),
     'path': z.string().describe('A JSON Pointer path to a value in the data model.').optional(),
   })
+  .strict()
   .refine(data => data['@path'] !== undefined || data.path !== undefined, {
     message: "Either '@path' or 'path' must be provided.",
   })
@@ -104,13 +105,39 @@ export type DataBinding = z.infer<typeof DataBindingSchema>;`;
     "REF:#/$defs/FunctionCommon|Baseline envelope properties common to all function calls. Function-specific argument schemas ('args') are defined individually by each function in the active catalog.",
   );
 export type FunctionCommon = z.infer<typeof FunctionCommonSchema>;`;
+    } else if (name === 'FunctionCall') {
+      // The specification closes FunctionCall with unevaluatedProperties over
+      // FunctionCommon and the catalog's function branch, which the generated
+      // schema omits, so the generic call is the envelope plus args, closed.
+      code = `export const FunctionCallSchema = z
+  .object({
+    '@call': z.string().describe('The name of the function to call.').optional(),
+    'call': z.string().describe('The name of the function to call.').optional(),
+    'catalogId': z
+      .string()
+      .describe('The catalog ID for this function, overriding any surface-level default catalogId.')
+      .optional(),
+    'args': z
+      .record(z.string(), z.unknown())
+      .describe('Arguments passed to the function, as the catalog function definition declares them.')
+      .optional(),
+  })
+  .strict()
+  .refine(data => data['@call'] !== undefined || data.call !== undefined, {
+    message: "Either '@call' or 'call' must be provided.",
+  })
+  .describe(
+    'REF:#/$defs/FunctionCall|Invokes a named function, combining common function properties with the catalog function definition.',
+  );
+export type FunctionCall = z.infer<typeof FunctionCallSchema>;`;
     } else if (name === 'IndexSystemFunction') {
       code = `export const IndexSystemFunctionSchema = z
   .object({
     '@call': z.literal('@index').optional(),
     'call': z.literal('@index').optional(),
-    'args': z.object({'offset': DynamicNumberSchema.optional()}).optional(),
+    'args': z.object({'offset': DynamicNumberSchema.optional()}).strict().optional(),
   })
+  .strict()
   .refine(data => data['@call'] !== undefined || data.call !== undefined, {
     message: "Either '@call' or 'call' must be '@index'.",
   })
@@ -147,9 +174,12 @@ export type IndexSystemFunction = z.infer<typeof IndexSystemFunctionSchema>;`;
     }
 
     if (name === 'DynamicValue') {
+      // The literal object branch: json-schema-to-zod drops the specification's
+      // `propertyNames` rule, which keeps a single-@ key (a binding, a call or
+      // an unknown directive; `@@` escapes a literal @) out of a literal object.
       code = code.replace(
         'z.record(z.string(), z.any())',
-        "z.record(z.string(), z.unknown()).refine((obj) => !obj || (!('@path' in obj) && !('path' in obj) && !('@call' in obj) && !('call' in obj)))",
+        "z.record(z.string(), z.unknown()).refine(obj => Object.keys(obj).every(key => !/^@([^@]|$)/.test(key)), {message: 'A literal object has no key starting with a single @.'})",
       );
     }
 

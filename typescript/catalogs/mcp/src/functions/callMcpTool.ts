@@ -128,14 +128,13 @@
 // `@path`/`@call` directives and the v0.9 `path`/`call` ones, so a v1.0 payload binding a tool
 // argument validates when the surface is processed. The message types stay the v0.9 ones, which
 // describe every payload a tool result may carry.
-import type {A2uiMessage, CreateSurfaceMessage} from '@a2ui/web_core/v0_9';
+import type {A2uiMessage, CreateSurfaceMessage, FunctionCall} from '@a2ui/web_core/v0_9';
 import {
   A2uiExpressionError,
   DynamicStringSchema,
   DynamicValueSchema,
   createFunctionImplementation,
   type DataContext,
-  type FunctionCall,
   type FunctionImplementation,
   type MessageProcessor,
 } from '@a2ui/web_core/v1_0';

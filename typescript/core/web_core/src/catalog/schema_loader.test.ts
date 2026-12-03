@@ -793,6 +793,46 @@ describe('Catalog.fromJson & schema_loader', () => {
     assert.ok(!('catalogId' in toggle.properties));
   });
 
+  it('keeps the properties a oneOf or anyOf branch nested in allOf declares', () => {
+    const catalog = Catalog.fromJson({
+      catalogId: 'https://example.com/combiners.json',
+      protocolVersion: '1.0',
+      components: {
+        Pager: {
+          type: 'object',
+          properties: {text: {type: 'string'}},
+          allOf: [
+            {
+              oneOf: [
+                {properties: {metadata: {type: 'string'}}, required: ['metadata']},
+                {properties: {mode: {const: 'none'}}, required: ['mode']},
+              ],
+              anyOf: [{properties: {catalogId: {type: 'string'}}}],
+            },
+          ],
+          required: ['component'],
+        },
+      },
+    });
+    const schema = catalog.components.get('Pager')!.schema as z.ZodObject<z.ZodRawShape>;
+    assert.deepStrictEqual(Object.keys(schema.shape), ['metadata', 'mode', 'catalogId', 'text']);
+    assert.ok(
+      schema.safeParse({text: 'Hi', metadata: 'page-2', catalogId: 'page-catalog'}).success,
+    );
+    assert.ok(schema.safeParse({text: 'Hi'}).success, 'a branch requirement is not global');
+    assert.ok(!schema.safeParse({text: 'Hi', mode: 'all'}).success);
+    assert.ok(!schema.safeParse({text: 'Hi', extra: 1}).success);
+    const validator = new PayloadValidator(catalog, STRICT_VALIDATION);
+    validator.validateComponent({
+      id: 'root',
+      component: 'Pager',
+      text: 'Hi',
+      metadata: 'page-2',
+      catalogId: 'page-catalog',
+      '@metadata': {extensions: {com_example_trace: 't1'}},
+    });
+  });
+
   it('treats catalogId as a component envelope field', () => {
     const catalog = Catalog.fromJson(precedenceCatalog);
     const schema = catalog.components.get('Toggle')!.schema as z.ZodObject<z.ZodRawShape>;

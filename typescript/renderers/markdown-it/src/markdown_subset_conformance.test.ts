@@ -50,8 +50,7 @@ interface ManifestRecord {
 // link or image. This package renders full Markdown for web clients, so it
 // renders them as anchor and img elements by design and does not run these.
 const BY_DESIGN: Record<string, string> = {
-  link_rendered_as_text_without_target:
-    'markdown-it renders links as anchor elements by design',
+  link_rendered_as_text_without_target: 'markdown-it renders links as anchor elements by design',
   image_syntax_not_rendered_as_image:
     'markdown-it renders image syntax as an img element by design',
 };

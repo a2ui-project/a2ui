@@ -819,12 +819,14 @@ function componentCommonMixinProperties(isAtLeastV10: boolean): Record<string, z
  * Collects all property definitions and constraints from a component schema.
  *
  * Resolves local document `$defs` and canonical protocol references, including
- * external `common_types.json` mixins such as `Checkable`.
+ * external `common_types.json` mixins such as `Checkable`, and the `oneOf` and
+ * `anyOf` branches of the schema and its `allOf` members.
  *
  * The pieces are ordered from the most generic to the most specific, so that a
  * later piece overrides a property an earlier one declares: the standard
  * mixins first, then the local definitions the schema references, then its
- * inline `allOf` members, and the schema's own `properties` last. A component
+ * inline `allOf` members and combiner branches, and the schema's own
+ * `properties` last. A component
  * that narrows a property it inherits keeps its narrowed schema, and the mixin
  * properties stay first in key order.
  *
@@ -884,6 +886,28 @@ function collectComponentSubSchemas(
         }
       } else {
         inline.push(...collectComponentSubSchemas(sub, rootDoc, visitedPointers, isAtLeastV10));
+      }
+    }
+  }
+
+  // A property declared in a `oneOf` or `anyOf` branch is a property of the
+  // component, as it is for the other SDKs, so it is kept rather than rejected
+  // as unknown. The branches are flattened: a property is required only in
+  // its branch, so a branch's `required` does not apply to the component.
+  for (const combinator of ['oneOf', 'anyOf'] as const) {
+    const branches = schema[combinator];
+    if (!Array.isArray(branches)) continue;
+    for (const branch of branches) {
+      if (!branch || typeof branch !== 'object') continue;
+      for (const piece of collectComponentSubSchemas(
+        branch as Record<string, unknown>,
+        rootDoc,
+        visitedPointers,
+        isAtLeastV10,
+      )) {
+        inline.push(
+          piece.kind === 'json' ? {kind: 'json', schema: {...piece.schema, required: []}} : piece,
+        );
       }
     }
   }

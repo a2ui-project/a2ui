@@ -1146,11 +1146,14 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
         callRendererFunction: {
           ...(op.surfaceId !== undefined ? {surfaceId: op.surfaceId} : {}),
           functionCallId: op.functionCallId,
+          // The message schema requires catalogId; an internal operation may
+          // leave it out to mean the surface catalog, which the RPC handler
+          // resolves.
           callFunction: {
             '@call': op.call,
             catalogId: op.catalogId,
             args: op.args,
-          },
+          } as CallRendererFunctionMessage['callRendererFunction']['callFunction'],
         },
       };
       void this.rpc.handleCallRendererFunction(callMsg, dataContext, isUserActivated).catch(err => {
@@ -1174,11 +1177,14 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
         callRendererFunction: {
           ...(op.surfaceId !== undefined ? {surfaceId: op.surfaceId} : {}),
           functionCallId: op.functionCallId,
+          // The message schema requires catalogId; an internal operation may
+          // leave it out to mean the surface catalog, which the RPC handler
+          // resolves.
           callFunction: {
             '@call': op.call,
             catalogId: op.catalogId,
             args: op.args,
-          },
+          } as CallRendererFunctionMessage['callRendererFunction']['callFunction'],
         },
       };
       return await this.rpc.handleCallRendererFunction(callMsg, dataContext, isUserActivated);
