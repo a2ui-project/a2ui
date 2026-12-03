@@ -325,10 +325,10 @@ class SurfaceModel:
         # A missing or non-string URL, such as an unset optional property,
         # resolves to None without a warning.
         if result is None and isinstance(url, str):
-            self.report_blocked_url(url, context, full_info)
+            self._report_blocked_url(url, context, full_info)
         return result
 
-    def report_blocked_url(
+    def _report_blocked_url(
         self, url: str, context: UrlContext, info: UrlCheckInfo
     ) -> None:
         """Reports a URL the policy already blocked, without checking it again.

@@ -888,7 +888,7 @@ class MessageProcessor:
         self.model.add_surface(new_surface)
         if blocked_icon_url is not None:
             # Reports the blocked URL on the new surface's warning stream.
-            new_surface.report_blocked_url(
+            new_surface._report_blocked_url(  # pylint: disable=protected-access
                 blocked_icon_url,
                 "media",
                 UrlCheckInfo(
