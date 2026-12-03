@@ -1641,6 +1641,44 @@ def test_get_custom_envelope_properties_reads_local_def_in_one_of_branch():
     assert get_custom_envelope_properties(cat, "Widget") == frozenset({"metadata"})
 
 
+def test_get_custom_envelope_properties_scopes_visited_defs_per_branch():
+    """A local def reached from two branches is classified with each branch's `required`."""
+    from a2ui.core.catalog import get_custom_envelope_properties
+
+    cat = Catalog.from_json(
+        {
+            "catalogId": "envelope-test-cat",
+            "$defs": {
+                "Shared": {
+                    "properties": {
+                        "checks": {
+                            "type": "array",
+                            "items": {"$ref": "common_types.json#/$defs/CheckRule"},
+                        }
+                    }
+                },
+            },
+            "components": {
+                "Widget": {
+                    "type": "object",
+                    "allOf": [{
+                        "oneOf": [
+                            {"$ref": "#/$defs/Shared"},
+                            {
+                                "allOf": [{"$ref": "#/$defs/Shared"}],
+                                "required": ["checks"],
+                            },
+                        ]
+                    }],
+                },
+            },
+        },
+        protocol_version="1.0",
+    )
+    # The second branch requires `checks`, which makes it a custom property.
+    assert "checks" in get_custom_envelope_properties(cat, "Widget")
+
+
 _EXTENSIONS_ONLY_METADATA = {
     "type": "object",
     "properties": {"extensions": {"type": "object"}},
@@ -1726,4 +1764,123 @@ def test_payload_validator_keeps_custom_property_declared_in_one_of_beside_any_o
         "metadata": "page-2",
         "catalogId": "page-catalog",
         "@metadata": {"extensions": {"trace": "t1"}},
+    })
+
+
+def test_custom_accessibility_and_required_checks_without_inline_id():
+    from a2ui.core.catalog import (
+        get_custom_envelope_properties,
+        is_component_checkable,
+    )
+
+    cat = _v10_single_component_catalog({
+        "type": "object",
+        "properties": {
+            "component": {"const": "Widget"},
+            "accessibility": {
+                "$ref": "common_types.json#/$defs/AccessibilityAttributes"
+            },
+            "checks": {
+                "type": "array",
+                "items": {"$ref": "common_types.json#/$defs/CheckRule"},
+            },
+        },
+        "required": ["component", "accessibility", "checks"],
+    })
+    assert get_custom_envelope_properties(cat, "Widget") == frozenset(
+        {"accessibility", "checks"}
+    )
+    assert not is_component_checkable(cat, "Widget")
+    PayloadValidator(cat, config=ValidationConfig()).validate_component({
+        "id": "root",
+        "component": "Widget",
+        "accessibility": {"label": "Email field"},
+        "checks": [{"condition": {"@path": "/valid"}, "message": "Invalid"}],
+    })
+
+    # When `id` is inlined alongside bare accessibility and checks is optional,
+    # both remain standard mixins.
+    inlined_cat = _v10_single_component_catalog({
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"},
+            "accessibility": {
+                "$ref": "common_types.json#/$defs/AccessibilityAttributes"
+            },
+            "checks": {
+                "type": "array",
+                "items": {"$ref": "common_types.json#/$defs/CheckRule"},
+            },
+        },
+        "required": ["id"],
+    })
+    assert get_custom_envelope_properties(inlined_cat, "Widget") == frozenset()
+    assert is_component_checkable(inlined_cat, "Widget")
+
+    # Isolated optional bare accessibility (and bare metadata ref) without inline id
+    # are custom; optional bare checks without id remains the Checkable mixin.
+    opt_cat = _v10_single_component_catalog({
+        "type": "object",
+        "properties": {
+            "component": {"const": "Widget"},
+            "accessibility": {
+                "$ref": "common_types.json#/$defs/AccessibilityAttributes"
+            },
+            "metadata": {"$ref": "common_types.json#/$defs/ComponentCommonMetadata"},
+            "checks": {
+                "type": "array",
+                "items": {"$ref": "common_types.json#/$defs/CheckRule"},
+            },
+        },
+        "required": ["component"],
+    })
+    assert get_custom_envelope_properties(opt_cat, "Widget") == frozenset(
+        {"accessibility", "metadata"}
+    )
+    assert is_component_checkable(opt_cat, "Widget")
+    PayloadValidator(opt_cat, config=ValidationConfig()).validate_component({
+        "id": "root",
+        "component": "Widget",
+        "accessibility": {"label": "Custom a11y"},
+        "@accessibility": {"label": "Envelope a11y"},
+    })
+
+    # Required bare envelope properties remain custom even when `id` is inlined,
+    # and `required` split across parent/sibling `allOf` blocks is respected.
+    allof_req_cat = _v10_single_component_catalog({
+        "type": "object",
+        "allOf": [{
+            "properties": {
+                "id": {"type": "string"},
+                "component": {"const": "Widget"},
+                "accessibility": {
+                    "$ref": "common_types.json#/$defs/AccessibilityAttributes"
+                },
+                "metadata": _EXTENSIONS_ONLY_METADATA,
+                "catalogId": {"type": "string"},
+                "checks": {
+                    "type": "array",
+                    "items": {"$ref": "common_types.json#/$defs/CheckRule"},
+                },
+            }
+        }],
+        "required": [
+            "component",
+            "accessibility",
+            "metadata",
+            "catalogId",
+            "checks",
+        ],
+    })
+    assert get_custom_envelope_properties(allof_req_cat, "Widget") == frozenset(
+        {"accessibility", "metadata", "catalogId", "checks"}
+    )
+    assert not is_component_checkable(allof_req_cat, "Widget")
+    PayloadValidator(allof_req_cat, config=ValidationConfig()).validate_component({
+        "id": "root",
+        "component": "Widget",
+        "accessibility": {"label": "Req"},
+        "metadata": {"extensions": {"k": 1}},
+        "catalogId": "my-cat",
+        "checks": [{"condition": {"@path": "/ok"}, "message": "Req"}],
     })

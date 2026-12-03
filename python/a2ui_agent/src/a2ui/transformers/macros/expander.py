@@ -42,7 +42,10 @@ from a2ui.transformers.macros.macro import (
     _normalize_version_family,
     _validate_v1_0_macro_name,
 )
-from a2ui.transformers.macros.processor import _MacroProcessor
+from a2ui.transformers.macros.processor import (
+    _MacroProcessor,
+    _is_standard_check_rule_sequence_type,
+)
 from a2ui.utils import to_version_number
 from a2ui.utils.component_envelope import (
     ENVELOPE_MIXIN_NAMES,
@@ -89,6 +92,7 @@ def _apply_envelope_fields(
     expanded_macro: list[dict[str, Any]],
     instance_id: str | None,
     protocol_version: str | None = None,
+    checks_consumed_by_param: bool = False,
 ) -> None:
     """Propagates root envelope fields from a macro instance onto its expanded root.
 
@@ -123,7 +127,7 @@ def _apply_envelope_fields(
         else:
             root_comp[a11y_key] = a11y_copy
 
-    checks = read("checks")
+    checks = None if checks_consumed_by_param else read("checks")
     if checks is not None:
         checks_key = envelope_key("checks", is_v1_0)
         checks_copy = copy.deepcopy(checks)
@@ -999,6 +1003,18 @@ class MacroExpander:
     ) -> list[dict[str, Any]]:
         """Expands one resolved macro component and stamps top-level primitives."""
         params = self._extract_macro_params(comp, meta, is_v1_0=is_v1_0)
+        checks_consumed_by_param = False
+        checks_param = meta.parameters.get("checks")
+        if (
+            is_v1_0
+            and checks_param is not None
+            and not checks_param.required
+            and "checks" not in params
+            and comp.get("@checks") is not None
+            and _is_standard_check_rule_sequence_type(checks_param.type_hint)
+        ):
+            params["checks"] = comp["@checks"]
+            checks_consumed_by_param = True
         try:
             expanded_macro = self.processor.expand(
                 c_name,
@@ -1012,6 +1028,7 @@ class MacroExpander:
                 expanded_macro=expanded_macro,
                 instance_id=c_id,
                 protocol_version=protocol_version,
+                checks_consumed_by_param=checks_consumed_by_param,
             )
             expanded_sub = self._expand_component_list(
                 expanded_macro,

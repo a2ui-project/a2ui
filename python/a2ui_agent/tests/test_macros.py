@@ -21,6 +21,7 @@ scoping, and error semantics are covered by ``conformance/agent/macros/macros.ya
 from collections.abc import Mapping
 import copy
 from enum import Enum
+import json
 import logging
 from typing import Annotated, Any, Literal, Optional, Sequence
 
@@ -40,6 +41,7 @@ from a2ui.builder.v0_9 import (
 from a2ui.catalog_transformers import ComponentPruningTransformer
 from a2ui.core import (
     A2uiCatalogError,
+    A2uiError,
     A2uiRecursionError,
     A2uiValidationError,
     Catalog,
@@ -56,7 +58,9 @@ from a2ui.core.schema.v1_0 import (
     UpdateComponents as UpdateComponentsV10,
     UpdateComponentsMessage as UpdateComponentsMessageV10,
 )
+from a2ui.inference_formats.direct_json import DirectJsonFormat
 from a2ui.inference_formats.express import ExpressFormat
+from a2ui.parser import to_message_dicts
 from a2ui.transformers.macros import MacroExpander, macro
 
 
@@ -2117,3 +2121,289 @@ def test_stamp_lowered_primitives_respects_custom_catalog_id_property():
     )
     assert prims[0]["@catalogId"] == "https://example.com/custom_badge_cat.json"
     assert prims[0]["catalogId"] == "custom-prop-val"
+
+
+def test_v10_macros_declaring_checks_and_accessibility_work_in_express_and_direct_json():
+    """Macros declaring required/optional checks and accessibility params work end-to-end across Express, Direct JSON, and MessageProcessor."""
+    basic = BasicCatalog("1.0")
+
+    @macro
+    def FormCard(
+        label: str, checks: Sequence[builder_v1_0.CheckRule]
+    ) -> builder_v1_0.Card:
+        return builder_v1_0.Card(
+            child=builder_v1_0.TextField(
+                label=label,
+                value=builder_v1_0.DataBinding(path="/input"),
+                checks=list(checks),
+            )
+        )
+
+    @macro
+    def OptionalFormCard(
+        label: str, checks: Sequence[builder_v1_0.CheckRule] = ()
+    ) -> builder_v1_0.Card:
+        return builder_v1_0.Card(
+            child=builder_v1_0.TextField(
+                label=label,
+                value=builder_v1_0.DataBinding(path="/opt"),
+                checks=list(checks) if checks else None,
+            )
+        )
+
+    @macro
+    def CheckableOptionalCard(
+        label: str, checks: Sequence[builder_v1_0.CheckRule] = ()
+    ) -> builder_v1_0.TextField:
+        return builder_v1_0.TextField(
+            label=label,
+            value=builder_v1_0.DataBinding(path="/coexist"),
+            checks=list(checks) if checks else None,
+        )
+
+    @macro
+    def IntChecksField(label: str, checks: int) -> builder_v1_0.TextField:
+        return builder_v1_0.TextField(
+            label=f"{label}:{checks}",
+            value=builder_v1_0.DataBinding(path="/int"),
+        )
+
+    @macro
+    def A11yCard(
+        title: str, accessibility: builder_v1_0.AccessibilityAttributes
+    ) -> builder_v1_0.Card:
+        return builder_v1_0.Card(
+            child=builder_v1_0.Text(text=title),
+            accessibility=accessibility,
+        )
+
+    exp = MacroExpander(
+        [FormCard, OptionalFormCard, CheckableOptionalCard, IntChecksField, A11yCard]
+    )
+    inf_catalogs = exp.transform_catalogs([basic])
+
+    # 1. Express end-to-end: required checks (both map literal and ?required syntax),
+    # optional checks (?required syntax and omitted), and accessibility param.
+    express_fmt = ExpressFormat(catalogs=inf_catalogs, surface_id="main")
+    prompt = express_fmt.prompt_generator.generate()
+    assert "A11yCard(title (static), accessibility (static))" in prompt
+
+    express_parts = express_fmt.create_parser().parse_response(
+        '<a2ui>\nsurface("main")\nf1 = FormCard(label="Email", checks=[{condition:'
+        ' $/ok, message: "Required"}])\nf1q = FormCard("EmailQ", ?required($/ok,'
+        ' "ReqQ"))\nf1kw = FormCard(label="EmailKW", checks=[?required($/ok,'
+        ' "ReqKW")])\nf2 = OptionalFormCard("Nick", ?required($/ok, "OptQ"))\nf2_empty'
+        ' = OptionalFormCard("Bare")\na1 = A11yCard(title="Status",'
+        ' accessibility={label: "Status card"})\nroot = Column([f1, f1q, f1kw, f2,'
+        " f2_empty, a1])\n</a2ui>"
+    )
+    assert express_parts[0].a2ui is not None
+    lowered_express = exp.transform_to_transport(express_parts[0].a2ui)
+    mp = MessageProcessor(
+        [basic],
+        options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
+    )
+    mp.process_messages(to_message_dicts(lowered_express))
+
+    by_id = {c["id"]: c for c in lowered_express[0].create_surface.components}
+    for fid, expected_msg in (
+        ("f1", "Required"),
+        ("f1q", "ReqQ"),
+        ("f1kw", "ReqKW"),
+        ("f2", "OptQ"),
+    ):
+        assert by_id[fid]["component"] == "Card"
+        assert "@checks" not in by_id[fid]
+        tf = by_id[by_id[fid]["child"]]
+        assert tf["component"] == "TextField"
+        assert len(tf["@checks"]) == 1
+        assert tf["@checks"][0]["message"] == expected_msg
+
+    assert "@checks" not in by_id[by_id["f2_empty"]["child"]]
+    assert by_id["a1"]["component"] == "Card"
+    assert by_id["a1"]["@accessibility"] == {"label": "Status card"}
+
+    # 2. Direct JSON end-to-end: required checks, OptionalFormCard with @checks /
+    # bare checks / omitted checks, coexistence of bare checks + @checks,
+    # explicit "@checks": None preserving default (), and non-CheckRule checks: int.
+    dj_fmt = DirectJsonFormat(catalogs=inf_catalogs)
+    dj_payload = json.dumps([{
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "dj",
+            "components": [
+                {
+                    "id": "root",
+                    "component": "Column",
+                    "@catalogId": basic.catalog_id,
+                    "children": ["f1", "o_at", "o_none", "a1"],
+                },
+                {
+                    "id": "f1",
+                    "component": "FormCard",
+                    "@catalogId": exp.macro_catalog_id,
+                    "label": "Email",
+                    "checks": [{"condition": {"@path": "/ok"}, "message": "Required"}],
+                },
+                {
+                    "id": "o_at",
+                    "component": "OptionalFormCard",
+                    "@catalogId": exp.macro_catalog_id,
+                    "label": "WithAtChecks",
+                    "@checks": [
+                        {"condition": {"@path": "/ok"}, "message": "FromAtChecks"}
+                    ],
+                },
+                {
+                    "id": "o_none",
+                    "component": "OptionalFormCard",
+                    "@catalogId": exp.macro_catalog_id,
+                    "label": "NoChecks",
+                },
+                {
+                    "id": "a1",
+                    "component": "A11yCard",
+                    "@catalogId": exp.macro_catalog_id,
+                    "title": "Status",
+                    "accessibility": {"label": "Status card"},
+                },
+            ],
+        },
+    }])
+    dj_parts = dj_fmt.create_parser().parse_response(
+        f"<a2ui-json>\n{dj_payload}\n</a2ui-json>"
+    )
+    assert dj_parts[0].a2ui is not None
+    lowered_dj = exp.transform_to_transport(dj_parts[0].a2ui)
+    mp_dj = MessageProcessor(
+        [basic],
+        options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
+    )
+    mp_dj.process_messages(to_message_dicts(lowered_dj))
+
+    dj_by_id = {c["id"]: c for c in lowered_dj[0].create_surface.components}
+    assert dj_by_id[dj_by_id["f1"]["child"]]["@checks"] == [
+        {"condition": {"@path": "/ok"}, "message": "Required"}
+    ]
+    assert "@checks" not in dj_by_id["o_at"]
+    assert dj_by_id[dj_by_id["o_at"]["child"]]["@checks"] == [
+        {"condition": {"@path": "/ok"}, "message": "FromAtChecks"}
+    ]
+    assert "@checks" not in dj_by_id[dj_by_id["o_none"]["child"]]
+    assert dj_by_id["a1"]["@accessibility"] == {"label": "Status card"}
+
+    # 3. Direct MacroExpander edge cases for @checks consumption:
+    # (a) "@checks": None preserves default () on OptionalFormCard;
+    # (b) bare "checks" + "@checks" coexistence binds param AND propagates @checks;
+    # (c) non-CheckRule checks: int + "@checks" propagates @checks to root.
+    edge_msg = UpdateComponentsMessageV10(
+        version="1.0",
+        updateComponents=UpdateComponentsV10(
+            surfaceId="dj",
+            components=[
+                {
+                    "id": "null_at",
+                    "component": "OptionalFormCard",
+                    "@catalogId": exp.macro_catalog_id,
+                    "label": "NullAt",
+                    "@checks": None,
+                },
+                {
+                    "id": "coexist",
+                    "component": "CheckableOptionalCard",
+                    "@catalogId": exp.macro_catalog_id,
+                    "label": "Both",
+                    "checks": [{"condition": {"@path": "/a"}, "message": "Param"}],
+                    "@checks": [{"condition": {"@path": "/b"}, "message": "Envelope"}],
+                },
+                {
+                    "id": "int_checks",
+                    "component": "IntChecksField",
+                    "@catalogId": exp.macro_catalog_id,
+                    "label": "Count",
+                    "checks": 3,
+                    "@checks": [{"condition": {"@path": "/c"}, "message": "EnvOnly"}],
+                },
+            ],
+        ),
+    )
+    edge_lowered = exp.transform_to_transport([edge_msg])
+    edge_by_id = {c["id"]: c for c in edge_lowered[0].update_components.components}
+    assert "@checks" not in edge_by_id[edge_by_id["null_at"]["child"]]
+    assert [c["message"] for c in edge_by_id["coexist"]["@checks"]] == [
+        "Param",
+        "Envelope",
+    ]
+    assert edge_by_id["int_checks"]["label"] == "Count:3"
+    assert [c["message"] for c in edge_by_id["int_checks"]["@checks"]] == ["EnvOnly"]
+
+    # 4. Express edge cases: a parameter after required custom `checks`, `_` in the
+    # checks slot, and error paths.
+    @macro
+    def HintedForm(
+        label: str,
+        checks: Sequence[builder_v1_0.CheckRule],
+        hint: str = "",
+    ) -> builder_v1_0.TextField:
+        return builder_v1_0.TextField(
+            label=f"{label}|{hint}",
+            value=builder_v1_0.DataBinding(path="/h"),
+            checks=list(checks),
+        )
+
+    @macro
+    def DefaultRuleCard(
+        label: str,
+        checks: Sequence[builder_v1_0.CheckRule] = (
+            builder_v1_0.CheckRule(
+                condition=builder_v1_0.DataBinding(path="/d"), message="Default"
+            ),
+        ),
+    ) -> builder_v1_0.TextField:
+        return builder_v1_0.TextField(
+            label=label,
+            value=builder_v1_0.DataBinding(path="/d"),
+            checks=list(checks),
+        )
+
+    exp2 = MacroExpander(
+        [HintedForm, DefaultRuleCard, FormCard, OptionalFormCard, IntChecksField]
+    )
+    fmt2 = ExpressFormat(catalogs=exp2.transform_catalogs([basic]), surface_id="e")
+    parser2 = fmt2.create_parser()
+    ok = parser2.parse_response(
+        '<a2ui>\nsurface("e")\nh1 = HintedForm("Email", ?required($/ok, "Req"),'
+        ' "you@x")\nh2 = HintedForm("Email", "you@y", ?required($/ok, "Req2"))\nh3'
+        ' = FormCard(label="Skip", checks=_, ?required($/ok, "Req3"))\nroot ='
+        " Column([h1, h2, h3])\n</a2ui>"
+    )
+    comps = {c["id"]: c for c in ok[0].a2ui[0].create_surface.components}
+    assert comps["h1"]["hint"] == "you@x"
+    assert comps["h2"]["hint"] == "you@y"
+    assert comps["h2"]["checks"][0]["message"] == "Req2"
+    assert comps["h3"]["checks"][0]["message"] == "Req3"
+
+    with pytest.raises(A2uiError, match="CheckRule"):
+        parser2.parse_response(
+            '<a2ui>\nsurface("e")\nroot = IntChecksField("C", 3,'
+            ' ?required($/ok, "R"))\n</a2ui>'
+        )
+    with pytest.raises(A2uiError, match="checks"):
+        parser2.parse_response(
+            '<a2ui>\nsurface("e")\nroot = FormCard("E", checks=[{condition: $/ok,'
+            ' message: "M"}], ?required($/ok, "R"))\n</a2ui>'
+        )
+    with pytest.raises(A2uiError, match="checks"):
+        parser2.parse_response(
+            '<a2ui>\nsurface("e")\nroot = OptionalFormCard("E", checks=[{condition:'
+            ' $/ok, message: "M"}], ?required($/ok, "R"))\n</a2ui>'
+        )
+
+    # Omitted optional checks keep a non-empty default (not None).
+    default_lowered = exp2.transform_to_transport(
+        parser2.parse_response(
+            '<a2ui>\nsurface("e")\nroot = DefaultRuleCard("D")\n</a2ui>'
+        )[0].a2ui
+    )
+    root = default_lowered[0].create_surface.components[0]
+    assert [c["message"] for c in root["@checks"]] == ["Default"]
