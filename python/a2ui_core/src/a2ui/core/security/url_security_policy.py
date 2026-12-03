@@ -437,9 +437,10 @@ def apply_url_security_policy(
 def redact_url(url: str) -> str:
     """Returns a form of a URL that is safe to log.
 
-    That is `scheme://host[:port]` for a URL with a host, `data:<media type>`
-    for a `data:` URL, `relative` for a relative URL, and `<scheme>:`
-    otherwise. The path, query, fragment, user info, and `data:` payload, any
+    That is `scheme://host[:port]` for an `http(s)` URL whose host passes the
+    baseline checks (the host written as allowlists compare it, without a
+    default port), `data:<media type>` for a `data:` URL, `relative` for a
+    relative URL, and `<scheme>:` otherwise. The path, query, fragment, user info, and `data:` payload, any
     of which may carry exfiltrated data, are dropped.
     """
     match = _SCHEME.match(url)
@@ -450,8 +451,14 @@ def redact_url(url: str) -> str:
         media_type = _DATA_MEDIA_TYPE.match(url)
         return f"data:{media_type.group(1).lower()}" if media_type else "data:"
     # Without `//` (as in `https:evil.example`) a parser could still find a
-    # host, but the baseline treats such a URL as having none.
-    if scheme in ("http", "https") and _HTTP_WITH_AUTHORITY.match(url):
+    # host, but the baseline treats such a URL as having none. A URL with
+    # characters the baseline rejects keeps only its scheme, since parsers
+    # disagree on its host.
+    if (
+        scheme in ("http", "https")
+        and _HTTP_WITH_AUTHORITY.match(url)
+        and not _UNSAFE_CHARACTERS.search(url)
+    ):
         authority = parse_http_authority(url)
         if authority is not None:
             host, port = authority
