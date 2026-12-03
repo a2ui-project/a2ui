@@ -335,7 +335,7 @@ def test_express_surface_template_can_target_macro_catalog_id() -> None:
         id="macro_view",
         description="Uses InfoBox macro",
         dsl="root = InfoBox($/title)",
-        catalog_id="https://a2ui.org/catalogs/macros",
+        catalog_id="macros",
     )
     tmpl = ExpressSurfaceTemplate(
         spec,
@@ -1055,7 +1055,7 @@ async def test_r4_binder_accepts_macro_catalog_express_template_and_quotes_optio
     def InfoBox(title: DynamicString) -> BuilderText:
         return BuilderText(text=title)
 
-    macro_cid = "https://a2ui.org/catalogs/macros"
+    macro_cid = "macros"
     spec = ExpressSurfaceSpec(
         id="macro_view",
         description="Macro view",

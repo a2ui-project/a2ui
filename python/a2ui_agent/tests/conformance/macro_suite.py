@@ -44,6 +44,7 @@ from a2ui.builder.v0_9 import (
     Row,
     Text,
 )
+from a2ui.catalog_transformers import ComponentPruningTransformer
 from a2ui.core import (
     A2uiValidationError,
     Catalog,
@@ -123,7 +124,7 @@ class Case:
     colliding_macro: Optional[str] = None
     expect: Optional[dict[str, Any]] = None
     envelope_version: Optional[str] = None
-    passthrough_components: Optional[list[str]] = None
+    prune_components: Optional[list[str]] = None
     macro_catalog_id: str | None = None
     expander_scoped: bool = True
     expander_catalog_id: str | None = None
@@ -175,7 +176,7 @@ def load_cases() -> list[Case]:
             expect=raw.get("expect"),
             envelope_version=raw.get("envelope_version")
             or ("1.0" if to_canonical_version(raw.get("version")) == "1.0" else None),
-            passthrough_components=raw.get("passthrough_components"),
+            prune_components=raw.get("prune_components"),
             macro_catalog_id=raw.get("macro_catalog_id"),
             expander_scoped=raw.get("expander_scoped", True),
             expander_catalog_id=raw.get("expander_catalog_id"),
@@ -911,7 +912,6 @@ def _build_expander(case: Case) -> MacroExpander:
     )
     return MacroExpander(
         macros_list,
-        passthrough_components=case.passthrough_components,
         catalog_id=exp_cid,
         protocol_version=case.expander_protocol_version,
         on_error=case.on_error,
@@ -928,6 +928,9 @@ def run_case(case: Case) -> Any:
         expander = _build_expander(case)
         default_ver = _case_catalog_version(case)
         cats = [resolve_catalog(cid, default_ver) for cid in case.catalogs or []]
+        if case.prune_components is not None:
+            pruner = ComponentPruningTransformer(case.prune_components)
+            cats = pruner.transform_catalogs(cats)
         return expander.transform_catalogs(cats)
 
     if case.action == "transform_catalog":
@@ -939,9 +942,12 @@ def run_case(case: Case) -> Any:
 
     if case.action == "transform_to_inference_catalog":
         expander = _build_expander(case)
-        return expander.transform_to_inference_catalog(
-            basic_catalog_schema(_case_catalog_version(case))
-        )
+        base_cat = basic_catalog_schema(_case_catalog_version(case))
+        if case.prune_components is not None:
+            base_cat = ComponentPruningTransformer(case.prune_components).transform(
+                base_cat
+            )
+        return expander.transform_to_inference_catalog(base_cat)
 
     if case.action == "transform_to_inference":
         raw_components = case.input if isinstance(case.input, list) else [case.input]

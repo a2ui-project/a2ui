@@ -21,6 +21,7 @@ instruction blocks.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 import json
 import re
 from typing import Any, Literal
@@ -618,13 +619,165 @@ def _renumber_rules(text: str) -> str:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _ExpressCatalogFeatures:
+    """Grammar features actually referenced by the active inference catalogs."""
+
+    has_data_bindings: bool
+    has_checks: bool
+    has_actions: bool
+    has_functions: bool
+    has_templates: bool
+
+
+_DATA_BINDING_COMMON_DEFS = frozenset({
+    "AccessibilityAttributes",
+    "Action",
+    "CheckRule",
+    "Checkable",
+    "ChildList",
+    "DataBinding",
+    "DynamicChildList",
+    "FunctionCall",
+    "LogicExpression",
+})
+
+
+def _scan_property_schema_features(
+    schema: Any,
+    *,
+    path_key: str,
+    call_key: str,
+    visited: set[int],
+    found: dict[str, bool],
+) -> None:
+    """Recursively detects Express grammar features used within a property schema."""
+    if not isinstance(schema, dict):
+        return
+    obj_id = id(schema)
+    if obj_id in visited:
+        return
+    visited.add(obj_id)
+
+    def_name = common_def_name(schema.get("$ref"))
+    if def_name is not None:
+        if def_name in _DATA_BINDING_COMMON_DEFS or def_name.startswith("Dynamic"):
+            found["data_bindings"] = True
+        if def_name in ("ChildList", "DynamicChildList"):
+            found["templates"] = True
+        if def_name == "Action":
+            found["actions"] = True
+        if def_name in ("CheckRule", "Checkable"):
+            found["checks"] = True
+
+    props = schema.get("properties")
+    reqs = schema.get("required")
+    if isinstance(props, dict) and isinstance(reqs, list):
+        keys = set(props)
+        req_set = set(reqs)
+        if keys == {path_key} and path_key in req_set:
+            found["data_bindings"] = True
+        if keys == {"componentId", "path"} and {"componentId", "path"} <= req_set:
+            found["data_bindings"] = True
+            found["templates"] = True
+        if keys in ({"event"}, {"functionCall"}):
+            key = next(iter(keys))
+            if key in req_set and _is_object_or_ref_schema(props[key]):
+                found["actions"] = True
+                found["data_bindings"] = True
+        if {"condition", "message"} <= keys and {"condition", "message"} <= req_set:
+            found["checks"] = True
+            found["data_bindings"] = True
+        if call_key in req_set and keys <= {
+            call_key,
+            "args",
+            "catalogId",
+            "returnType",
+        }:
+            found["data_bindings"] = True
+
+    for sub in combinator_subschemas(schema):
+        _scan_property_schema_features(
+            sub, path_key=path_key, call_key=call_key, visited=visited, found=found
+        )
+    if isinstance(props, dict):
+        for sub in props.values():
+            _scan_property_schema_features(
+                sub, path_key=path_key, call_key=call_key, visited=visited, found=found
+            )
+    items = schema.get("items")
+    if isinstance(items, dict):
+        _scan_property_schema_features(
+            items, path_key=path_key, call_key=call_key, visited=visited, found=found
+        )
+    elif isinstance(items, list):
+        for sub in items:
+            _scan_property_schema_features(
+                sub, path_key=path_key, call_key=call_key, visited=visited, found=found
+            )
+    addl = schema.get("additionalProperties")
+    if isinstance(addl, dict):
+        _scan_property_schema_features(
+            addl, path_key=path_key, call_key=call_key, visited=visited, found=found
+        )
+
+
+def _detect_catalog_features(
+    helpers: Mapping[str, CatalogSchemaHelper],
+) -> _ExpressCatalogFeatures:
+    """Derives which optional Express grammar rules the active catalogs can actually use."""
+    found = {
+        "data_bindings": False,
+        "checks": False,
+        "actions": False,
+        "functions": False,
+        "templates": False,
+    }
+    for helper in helpers.values():
+        if helper.functions:
+            found["functions"] = True
+            for func_schema in helper.functions.values():
+                if isinstance(func_schema, dict):
+                    args_schema = func_schema.get("properties", {}).get("args")
+                    if isinstance(args_schema, dict):
+                        _scan_property_schema_features(
+                            args_schema,
+                            path_key=helper.path_key,
+                            call_key=helper.call_key,
+                            visited=set(),
+                            found=found,
+                        )
+        for comp_name in helper.component_properties:
+            if helper.is_checkable(comp_name):
+                found["checks"] = True
+                found["data_bindings"] = True
+            for prop_name in helper.get_component_properties(comp_name):
+                p_schema = helper.get_property_schema(comp_name, prop_name)
+                _scan_property_schema_features(
+                    p_schema,
+                    path_key=helper.path_key,
+                    call_key=helper.call_key,
+                    visited=set(),
+                    found=found,
+                )
+    return _ExpressCatalogFeatures(
+        has_data_bindings=found["data_bindings"],
+        has_checks=found["checks"],
+        has_actions=found["actions"],
+        has_functions=found["functions"],
+        has_templates=found["templates"],
+    )
+
+
 def _filter_express_rules(
     allowed_messages: Sequence[str] | None,
     callable_fns: Sequence[str] = (),
     *,
     rules_source: str = EXPRESS_RULES,
+    features: _ExpressCatalogFeatures | None = None,
+    has_system_functions: bool = False,
 ) -> str:
-    """Filters Express rules to only the rules for the allowed message types."""
+    """Filters Express rules to only the rules for allowed message types and active catalog features."""
     rules_source = rules_source.replace("\r\n", "\n")
     if allowed_messages is None:
         creates = components = data = delete = call_renderer = True
@@ -643,30 +796,50 @@ def _filter_express_rules(
             or "CallRendererFunctionMessage" in allowed
         )
 
+    include_bindings = features is None or features.has_data_bindings
+    include_checks = features is None or features.has_checks
+    include_actions = features is None or features.has_actions
+    include_templates = features is None or features.has_templates
+    include_functions = (
+        features is None
+        or features.has_functions
+        or (features.has_templates and has_system_functions)
+    )
+
     contract, _, rules_block = rules_source.partition("## Grammar Rules\n\n")
     raw_rules = re.split(r"\n\n(?=\d+\. )", rules_block.strip())
     rule_bodies = [_strip_rule_prefix(r) for r in raw_rules]
     # rule_bodies indices (0-based, matching rules 1..15):
-    # 0: components, 1: root, 2..5: values, 6..8: calls, 9: dataModel,
-    # 10: template, 11: deleteSurface, 12..13: arguments, 14: surface
+    # 0: components, 1: root, 2..4: primitives/lists/maps, 5: data bindings,
+    # 6: checks, 7: actions/Event, 8: nested functions, 9: dataModel,
+    # 10: template, 11: deleteSurface, 12: static props, 13: required actions,
+    # 14: surface
     selected: list[str] = []
     if components:
         selected.append(rule_bodies[0])
     if creates:
         selected.append(rule_bodies[1])
-    selected.extend(rule_bodies[2:6])
-    if components:
-        selected.extend(rule_bodies[6:9])
+    selected.extend(rule_bodies[2:5])
+    if include_bindings:
+        selected.append(rule_bodies[5])
+    if components and include_checks:
+        selected.append(rule_bodies[6])
+    if components and include_actions:
+        selected.append(rule_bodies[7])
+    if components and include_functions:
+        selected.append(rule_bodies[8])
     if data:
         selected.append(rule_bodies[9])
-    if components:
+    if components and include_templates:
         selected.append(rule_bodies[10])
     if delete:
         selected.append(rule_bodies[11])
     if call_renderer and callable_fns:
         selected.append(_renderer_call_rule(callable_fns))
     if components:
-        selected.extend(rule_bodies[12:14])
+        selected.append(rule_bodies[12])
+        if include_actions:
+            selected.append(rule_bodies[13])
     if components or data:
         surface_rule = rule_bodies[14]
         if not creates:
@@ -737,11 +910,26 @@ class ExpressPromptGenerator(PromptGenerator):
             if is_at_least_version(self._version, ProtocolVersion.V1_0)
             else _EXPRESS_RULES_PRE_V1_0
         ).replace("\r\n", "\n")
+        features = _detect_catalog_features(self.helpers)
+        has_system_functions = any(
+            bool(h.system_functions) for h in self.helpers.values()
+        )
+        all_features_active = (
+            features.has_data_bindings
+            and features.has_checks
+            and features.has_actions
+            and features.has_functions
+            and features.has_templates
+        )
         base = (
             source_rules
-            if effective_allowed is None and not callable_fns
+            if effective_allowed is None and not callable_fns and all_features_active
             else _filter_express_rules(
-                effective_allowed, callable_fns, rules_source=source_rules
+                effective_allowed,
+                callable_fns,
+                rules_source=source_rules,
+                features=features,
+                has_system_functions=has_system_functions,
             )
         )
         root_component = _example_root_component(self.catalogs)
@@ -760,10 +948,17 @@ class ExpressPromptGenerator(PromptGenerator):
         )
         data_messages = ("updateDataModel", "UpdateDataModelMessage")
         prompt = base
-        if len(self.catalogs) > 1 and allows(*component_messages, *data_messages):
-            prompt = _renumber_rules(f"{base}\n\n{_multi_catalog_rules(self.helpers)}")
+        non_empty_helpers = {
+            cid: h
+            for cid, h in self.helpers.items()
+            if h.component_properties or h.function_properties
+        }
+        if len(non_empty_helpers) > 1 and allows(*component_messages, *data_messages):
+            prompt = _renumber_rules(
+                f"{base}\n\n{_multi_catalog_rules(non_empty_helpers)}"
+            )
         sections = [prompt]
-        if allows(*component_messages):
+        if allows(*component_messages) and features.has_templates:
             system_functions = self._generate_system_function_signatures()
             if system_functions:
                 sections.append(system_functions)
@@ -806,7 +1001,8 @@ class ExpressPromptGenerator(PromptGenerator):
         sections = []
         for cat in active_catalogs:
             desc = self._catalog_description(include_schema=True, catalog=cat)
-            sections.append(f"# Catalog `{cat.catalog_id}`\n\n{desc}")
+            if desc:
+                sections.append(f"# Catalog `{cat.catalog_id}`\n\n{desc}")
         return "\n\n".join(sections)
 
     def generate_examples(
@@ -973,7 +1169,7 @@ class ExpressPromptGenerator(PromptGenerator):
 
         # Translate json examples in catalog instructions into A2UI Express DSL.
         # An example in a catalog's instructions belongs to that catalog.
-        if catalog_instructions and h:
+        if catalog_instructions and comp_sigs and h:
             instructions_catalog_id = h.catalog_model.catalog_id
             pattern = r"```json\s*\n(.*?)\n```"
             catalog_instructions = re.sub(
@@ -985,30 +1181,29 @@ class ExpressPromptGenerator(PromptGenerator):
                 flags=re.DOTALL,
             )
 
-        # Format catalog instructions block if it exists
-        catalog_instructions_block = ""
-        if catalog_instructions:
-            catalog_instructions_block = (
-                f"\n\n## Catalog Instructions\n\n{catalog_instructions}"
-            )
-
-        common_props_block = ""
+        sections: list[str] = []
         if common_prop_lines:
             common_lines_str = "\n".join(common_prop_lines)
-            common_props_block = (
+            sections.append(
                 "## Common Component Properties\n\n"
                 f"{_COMMON_PROPERTIES_INTRO}\n"
-                f"{common_lines_str}\n\n"
+                f"{common_lines_str}"
             )
-
-        desc = (
-            f"{common_props_block}## Positional Component Signatures\n\nUse these exact"
-            " positional signatures to instantiate components. Do not output property"
-            f" keys:\n{comp_sigs}\n\n## Positional Function Signatures\n\nUse these"
-            " exact positional signatures to instantiate check rules or logic"
-            f" functions:\n{func_sigs}{catalog_instructions_block}"
-        )
-        return desc
+        if comp_sigs:
+            sections.append(
+                "## Positional Component Signatures\n\nUse these exact positional"
+                " signatures to instantiate components. Do not output property"
+                f" keys:\n{comp_sigs}"
+            )
+        if func_sigs:
+            sections.append(
+                "## Positional Function Signatures\n\nUse these exact positional"
+                " signatures to instantiate check rules or logic"
+                f" functions:\n{func_sigs}"
+            )
+        if catalog_instructions and comp_sigs:
+            sections.append(f"## Catalog Instructions\n\n{catalog_instructions}")
+        return "\n\n".join(sections)
 
     def decompile(self, a2ui_payload: Sequence[AgentToRendererMessage]) -> str:
         """Decompiles structured A2UI payload messages into Express DSL."""
