@@ -28,6 +28,7 @@ const LEADING_FENCE_RE = /^```[a-zA-Z0-9_-]*\s*/i;
 const TRAILING_FENCE_RE = /\s*```[a-zA-Z0-9_-]*$/i;
 const OPEN_FENCE_RE = /^[ \t]*```[a-zA-Z0-9_-]*[ \t]*\r?\n?/gm;
 const CLOSING_FENCE_END_RE = /\r?\n?[ \t]*```[ \t]*\r?\n?$/;
+const TRAILING_IDENT_CHAR_RE = /\p{XID_Continue}$/u;
 
 export const EXPRESS_PAYLOAD_START_RE =
   /^[ \t]*(?:surface\s*\(|deleteSurface\s*\(|\$[a-zA-Z0-9_/]*\s*=(?!=)|[a-zA-Z_][a-zA-Z0-9_]*\s*=(?!=))/m;
@@ -49,6 +50,7 @@ export class BlockLexer {
   private readonly payloadStartPattern: RegExp;
   private readonly stripEdgeBackticks: boolean;
   private readonly blockComments: ReadonlyArray<readonly [string, string]>;
+  private readonly rawStringPrefixes: ReadonlySet<string>;
 
   /**
    * Initializes the block lexer with tag patterns, string delimiters, and comments.
@@ -60,6 +62,8 @@ export class BlockLexer {
    * @param payloadStartPattern Line-anchored regex matching the start of an unfenced payload.
    * @param stripEdgeBackticks Whether to strip inline-code backticks adjacent to tags.
    * @param blockComments Pairs of open and close markers for block comments.
+   * @param rawStringPrefixes Single-character prefixes (such as `'r'`, `'R'`) that open raw
+   *   strings in which backslashes do not escape the following character.
    */
   constructor(
     openTag: string | RegExp = '<a2ui>',
@@ -69,6 +73,7 @@ export class BlockLexer {
     payloadStartPattern: RegExp = EXPRESS_PAYLOAD_START_RE,
     stripEdgeBackticks: boolean = false,
     blockComments: ReadonlyArray<readonly [string, string]> = [],
+    rawStringPrefixes: ReadonlySet<string> = new Set(),
   ) {
     this.openTagPattern = this.toStickyRegExp(openTag, false);
     this.openTagSearchPattern = this.toSearchRegExp(openTag, false);
@@ -82,6 +87,10 @@ export class BlockLexer {
     if (blockComments.some(([open, close]) => !open || !close)) {
       // An empty marker matches everywhere and would stop the scan advancing.
       throw new Error('Block comment markers must be non-empty strings.');
+    }
+    this.rawStringPrefixes = rawStringPrefixes;
+    if ([...rawStringPrefixes].some(p => p.length !== 1)) {
+      throw new Error('Raw string prefixes must be single-character strings.');
     }
   }
 
@@ -163,6 +172,7 @@ export class BlockLexer {
     let state = LexerState.IN_A2UI;
     let stringDelim: string | null = null;
     let tripleQuote = false;
+    let rawString = false;
     let blockClose = '';
 
     while (i < end) {
@@ -173,7 +183,16 @@ export class BlockLexer {
           return [i, this.closeTagPattern.lastIndex];
         }
 
-        const ch = content[i];
+        let ch = content[i];
+        rawString =
+          this.rawStringPrefixes.has(ch) &&
+          i + 1 < end &&
+          this.stringDelimiters.has(content[i + 1]) &&
+          (i === start || !TRAILING_IDENT_CHAR_RE.test(content.slice(Math.max(start, i - 2), i)));
+        if (rawString) {
+          i += 1;
+          ch = content[i];
+        }
         if (this.stringDelimiters.has(ch)) {
           if (i + 2 < end && content.startsWith(ch.repeat(3), i)) {
             stringDelim = ch.repeat(3);
@@ -214,7 +233,7 @@ export class BlockLexer {
       }
 
       if (state === LexerState.IN_STRING) {
-        if (content[i] === '\\') {
+        if (!rawString && content[i] === '\\') {
           i += 2;
           continue;
         }
@@ -336,7 +355,7 @@ export class BlockLexer {
    * Scans response content to extract format blocks.
    *
    * @param content The raw text response string to scan.
-   * @returns A list of tokenized response parts.
+   * @return A list of tokenized response parts.
    */
   tokenize(content: string): RawResponsePart[] {
     const parts: RawResponsePart[] = [];

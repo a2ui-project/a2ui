@@ -1,5 +1,8 @@
 ## Unreleased
 
+- **BREAKING CHANGE**: (v1_0) `RendererState.checkTopology` and `validatePayload` on created surfaces (and therefore `Parser.parseResponse` and `ResponseStream`) reject v1.0 `{"@call": "@index"}` function calls on components reachable from the surface root without crossing a list template, throwing `A2uiValidationError`; string arguments evaluated at render time by catalog functions such as `formatString` are not parsed. Recommended migration: call `@index` only on components rendered inside a `{componentId, path}` list template ([#4357](https://github.com/a2ui-project/a2ui/issues/4357), [#4358](https://github.com/a2ui-project/a2ui/pull/4358)).
+- The Express decompiler writes every multi-line string as a raw triple-quoted string (`r"""..."""`), falling back to an escaped triple-quoted string when a value contains `"""` or ends in `"`, and the Express prompt tells the model to write code and long multi-line text the same way. `ExpressParser` now recognizes `r`/`R` raw string prefixes so a raw string ending in `\` does not swallow the closing `</a2ui>` tag ([#4480](https://github.com/a2ui-project/a2ui/pull/4480)).
+
 ## 0.3.0
 
 - **BREAKING CHANGE**: (v1_0) `validatePayload`, `RendererState.apply`, and inference format parsers check function calls nested in `callRendererFunction.callFunction.args` under the agent's caller boundary instead of the renderer's, rejecting `rendererOnly` functions while accepting `agentOnly` and `rendererOrAgent` functions. Recommended migration: set `allowedCallers` to `'rendererOrAgent'` or `'agentOnly'` on functions nested inside `callRendererFunction` arguments ([#3774](https://github.com/a2ui-project/a2ui/issues/3774), [#4336](https://github.com/a2ui-project/a2ui/pull/4336)).

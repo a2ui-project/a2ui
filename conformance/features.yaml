@@ -784,13 +784,6 @@
     - python-agent
     - ts-agent
     - dart-agent
-- id: F-AGT-43
-  title: Legacy Kotlin A2uiAgent multi-turn streaming loop with tool registry
-  specAnchor: specification/v0_9_1/docs/a2ui_protocol.md#protocol-overview-data-flow
-  blueprintAnchor: blueprints/modules/a2ui_agent.blueprint.md#1-unified-architecture-overview
-  claimedBy: []
-  uncovered: Legacy Kotlin demo agent excluded from active multi-language conformance
-    harnesses.
 - id: F-AGT-44
   title: Format-locked tag parsing (DirectJSON ignores <a2ui>, Express ignores <a2ui-json>)
   specAnchor: specification/v1_0/docs/sdks_spec.md#inference-sdk-a2ui_inference-a2uiinference
