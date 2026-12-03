@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 from dataclasses import dataclass, field
 import json
@@ -953,7 +954,7 @@ def run_case(case: Case) -> Any:
         }
         typed_msg = _message_adapter.validate_python(msg)
         expander = _build_expander(case)
-        lowered = expander.transform_to_inference([typed_msg])
+        lowered = asyncio.run(expander.transform_to_inference([typed_msg]))
         return [m.model_dump(by_alias=True, exclude_none=True) for m in lowered]
 
     if case.messages is not None:
@@ -994,7 +995,7 @@ def run_case(case: Case) -> Any:
         raise A2uiValidationError(f"Invalid message envelope: {e}") from e
 
     expander = _build_expander(case)
-    expanded_msgs = expander.transform_to_transport(typed_raw_msgs)
+    expanded_msgs = asyncio.run(expander.transform_to_transport(typed_raw_msgs))
     return [m.model_dump(by_alias=True, exclude_none=True) for m in expanded_msgs]
 
 

@@ -74,15 +74,17 @@ class MacroAgentRuntime:
             return f"{role_description}\n\n{snippet}"
         return snippet
 
-    def compile_dsl(self, dsl: str, surface_id: str = "main") -> List[Dict[str, Any]]:
+    async def compile_dsl(
+        self, dsl: str, surface_id: str = "main"
+    ) -> List[Dict[str, Any]]:
         """Compiles Express DSL containing macros and lowers output messages to transport."""
         self.format.surface_id = surface_id
         raw_messages = self.format.create_parser().compile(dsl)
         typed_msgs = [self.message_adapter.validate_python(m) for m in raw_messages]
-        lowered_models = self.expander.transform_to_transport(typed_msgs)
+        lowered_models = await self.expander.transform_to_transport(typed_msgs)
         return [m.model_dump(by_alias=True, exclude_none=True) for m in lowered_models]
 
-    def parse_response(
+    async def parse_response(
         self, raw_text: str, surface_id: str = "main"
     ) -> Tuple[str, List[Dict[str, Any]]]:
         """Parses LLM response, returning conversational text and lowered transport messages."""
@@ -98,23 +100,23 @@ class MacroAgentRuntime:
                 raw_messages.extend(part.a2ui)
 
         typed_msgs = [self.message_adapter.validate_python(m) for m in raw_messages]
-        lowered_models = self.expander.transform_to_transport(typed_msgs)
+        lowered_models = await self.expander.transform_to_transport(typed_msgs)
         messages = [
             m.model_dump(by_alias=True, exclude_none=True) for m in lowered_models
         ]
         return "\n".join(text_parts).strip(), messages
 
-    def expand(
+    async def expand(
         self,
         macro_name: str,
         params: Dict[str, Any],
         instance_id: str = "root",
     ) -> List[Dict[str, Any]]:
         """Expands a single macro by name with provided parameters into primitive AST nodes."""
-        return self.expander.processor.expand(
+        return await self.expander.expand_macro(
             macro_name, params, instance_id=instance_id
         )
 
     def has_macro(self, macro_name: str) -> bool:
         """Checks if a macro is registered."""
-        return self.expander.processor.has_macro(macro_name)
+        return self.expander.has_macro(macro_name)
