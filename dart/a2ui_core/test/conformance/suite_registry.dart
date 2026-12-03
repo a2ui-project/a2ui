@@ -87,6 +87,8 @@ const Map<String, Map<String, String>> coreSuiteActions = {
   'core/url_security_policy.yaml': {
     'url_policy_check': 'url_security_policy_conformance_test.dart',
     'url_policy_resolution': 'url_security_policy_conformance_test.dart',
+    'url_policy_entries': 'url_security_policy_conformance_test.dart',
+    'url_redact': 'url_security_policy_conformance_test.dart',
   },
   'core/validation_result.yaml': {
     'validate': 'validator_conformance_test.dart',

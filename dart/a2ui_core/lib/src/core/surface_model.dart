@@ -536,12 +536,13 @@ class SurfaceModel<T extends ComponentApi> {
     // The full URL may carry the data being exfiltrated in its path or
     // query, so only a redacted form leaves the surface.
     final String redactedUrl = redactUrl(url);
+    final article = context == UrlContext.iframe ? 'an' : 'a';
     dispatchWarning(
       A2uiWarning(
         code: 'URL_BLOCKED',
         message:
-            'The URL security policy blocked a ${context.jsonValue} URL '
-            '($redactedUrl) in $source.',
+            'The URL security policy blocked $article ${context.jsonValue} '
+            'URL ($redactedUrl) in $source.',
         details: {
           ...info.toJson(),
           'redactedUrl': redactedUrl,

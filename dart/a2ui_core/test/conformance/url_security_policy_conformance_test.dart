@@ -44,6 +44,10 @@ const Map<String, Set<String>> _knownKeys = {
     'expect',
     'steps',
   },
+  'case:url_policy_entries': {...caseMetadataKeys, 'steps'},
+  'entryStep': {'entry', 'valid'},
+  'case:url_redact': {...caseMetadataKeys, 'steps'},
+  'redactStep': {'url', 'expect'},
   'resolutionStep': {'messages', 'dispatchAction', 'expect'},
   'dispatchAction': {'surfaceId', 'componentId', 'userActivation'},
   'expect': {'components', 'openedUrls', 'errors'},
@@ -70,6 +74,10 @@ Future<void> _runCase(ConformanceTestCase testCase) async {
       _runCheckCase(testCase);
     case 'url_policy_resolution':
       await _runResolutionCase(testCase);
+    case 'url_policy_entries':
+      _runEntriesCase(testCase);
+    case 'url_redact':
+      _runRedactCase(testCase);
     default:
       throw StateError('Unsupported action: $action');
   }
@@ -112,6 +120,34 @@ UrlSecurityPolicy _buildPolicy(Map<String, Object?> spec) {
     rewrite: rewrite,
     allowSvgDataUrls: allowSvg,
   );
+}
+
+/// Runs a `url_policy_entries` case: an allowlist whose media list is each
+/// step's entry is created, or throws [ArgumentError] for an invalid entry.
+void _runEntriesCase(ConformanceTestCase testCase) {
+  for (final Object? rawStep in testCase['steps']! as List) {
+    final Map<String, Object?> step = (rawStep! as Map).cast<String, Object?>();
+    assertKnownKeys(step, _knownKeys['entryStep']!, 'entryStep');
+    final entry = step['entry']! as String;
+    AllowlistUrlSecurityPolicy create() =>
+        AllowlistUrlSecurityPolicy(media: [entry]);
+    if (step['valid']! as bool) {
+      expect(create, returnsNormally, reason: entry);
+    } else {
+      expect(create, throwsArgumentError, reason: entry);
+    }
+  }
+}
+
+/// Runs a `url_redact` case through [redactUrl], which the `URL_BLOCKED`
+/// warnings use.
+void _runRedactCase(ConformanceTestCase testCase) {
+  for (final Object? rawStep in testCase['steps']! as List) {
+    final Map<String, Object?> step = (rawStep! as Map).cast<String, Object?>();
+    assertKnownKeys(step, _knownKeys['redactStep']!, 'redactStep');
+    final url = step['url']! as String;
+    expect(redactUrl(url), step['expect'], reason: url);
+  }
 }
 
 /// Runs a `url_policy_check` case through a surface without a catalog, which

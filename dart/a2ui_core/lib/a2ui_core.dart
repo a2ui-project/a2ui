@@ -95,7 +95,8 @@ export 'src/resolution/node_resolver.dart';
 export 'src/resolution/resolved_binding.dart';
 export 'src/rpc/rpc_handler.dart';
 export 'src/security/allowlist_url_security_policy.dart';
-export 'src/security/url_schema.dart' show UrlSchema, urlContextKeyword;
+export 'src/security/url_schema.dart'
+    show UrlSchema, basicCatalogUrlProperties, urlContextKeyword;
 export 'src/security/url_security_policy.dart'
     show
         OpenUrlCallback,
@@ -104,7 +105,9 @@ export 'src/security/url_security_policy.dart'
         UrlContext,
         UrlPropertyMap,
         UrlSanitizer,
-        UrlSecurityPolicy;
+        UrlSecurityPolicy,
+        applyUrlSecurityPolicy,
+        redactUrl;
 // Payload validation.
 export 'src/validation/component_graph.dart'
     show checkDuplicateComponentIds, checkPathsAndRecursion;
