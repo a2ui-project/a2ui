@@ -323,14 +323,12 @@ public final class PayloadValidator: Sendable {
 
     let instance: JSONValue = .object(OrderedDictionary(uniqueKeysWithValues: schemaTargetDict))
     var validationResult = componentAPI.schema.validate(instance)
-    var validatedLegacyAccessibility = false
-    if let accessibility = unresolvedLegacyAccessibility, !validationResult.isValid {
+    if unresolvedLegacyAccessibility != nil, !validationResult.isValid {
       let classification = Self.classifyAccessibilityErrors(in: validationResult.errors ?? [])
-      if classification.rejectedAsUnknown && !classification.hasConstraintError
-        && !Self.schemaEvaluatedProperty("accessibility", in: validationResult)
+      if classification.rejectedAsUnknown,
+        !classification.hasOtherError,
+        !Self.schemaEvaluatedProperty("accessibility", in: validationResult)
       {
-        try validateAccessibility(accessibility)
-        validatedLegacyAccessibility = true
         schemaTargetDict.removeValue(forKey: "accessibility")
         let fallbackInstance: JSONValue = .object(
           OrderedDictionary(uniqueKeysWithValues: schemaTargetDict)
@@ -347,7 +345,6 @@ public final class PayloadValidator: Sendable {
       config.allowUnknownElements && !(validationResult.errors ?? []).isEmpty && leafErrors.isEmpty
     if validationResult.isValid || onlyUnknownProperties {
       if let accessibility = unresolvedLegacyAccessibility,
-        !validatedLegacyAccessibility,
         !Self.schemaEvaluatedProperty("accessibility", in: validationResult)
       {
         try validateAccessibility(accessibility)
@@ -1151,17 +1148,18 @@ public final class PayloadValidator: Sendable {
     }
   }
 
-  /// Classifies schema validation errors touching `accessibility`.
-  ///
-  /// - `rejectedAsUnknown`: a root `additionalProperties: false` or `unevaluatedProperties: false`
-  ///   keyword rejected `/accessibility` as an undeclared property.
-  /// - `hasConstraintError`: any schema constraint failed on `/accessibility` or a nested field
-  ///   under `/accessibility/...`.
+  private struct AccessibilityErrorClassification {
+    var rejectedAsUnknown = false
+    var hasOtherError = false
+    var hasAccessibilityConstraint = false
+  }
+
+  /// Classifies schema validation errors to decide whether `accessibility` failed solely as an
+  /// unknown property under `additionalProperties: false` or `unevaluatedProperties: false`.
   private static func classifyAccessibilityErrors(
     in errors: [JSONSchema.ValidationError]
-  ) -> (rejectedAsUnknown: Bool, hasConstraintError: Bool) {
-    var rejectedAsUnknown = false
-    var hasConstraintError = false
+  ) -> AccessibilityErrorClassification {
+    var result = AccessibilityErrorClassification()
     for error in errors {
       if error.keyword == "additionalProperties" || error.keyword == "unevaluatedProperties",
         error.instanceLocation.jsonPointerString.isEmpty,
@@ -1169,22 +1167,54 @@ public final class PayloadValidator: Sendable {
         nested.allSatisfy({ $0.keyword == "boolean" })
       {
         if nested.contains(where: { $0.instanceLocation.jsonPointerString == "/accessibility" }) {
-          rejectedAsUnknown = true
+          result.rejectedAsUnknown = true
+        }
+        continue
+      }
+      if error.keyword == "anyOf" || error.keyword == "oneOf",
+        let nested = error.errors, !nested.isEmpty
+      {
+        let prefix = error.keywordLocation.jsonPointerString + "/"
+        var errorsByBranch: [Substring: [JSONSchema.ValidationError]] = [:]
+        for childError in nested {
+          let location = childError.keywordLocation.jsonPointerString
+          let branchKey =
+            location.hasPrefix(prefix)
+            ? location.dropFirst(prefix.count).prefix { $0 != "/" }
+            : Substring()
+          errorsByBranch[branchKey, default: []].append(childError)
+        }
+        let branchResults = errorsByBranch.values.map { classifyAccessibilityErrors(in: $0) }
+        let hasConstraint = branchResults.contains(where: \.hasAccessibilityConstraint)
+        let anyRejectedOnlyAsUnknown = branchResults.contains {
+          $0.rejectedAsUnknown && !$0.hasOtherError
+        }
+        if hasConstraint {
+          result.hasAccessibilityConstraint = true
+        }
+        if anyRejectedOnlyAsUnknown {
+          result.rejectedAsUnknown = true
+        }
+        if hasConstraint || !anyRejectedOnlyAsUnknown {
+          result.hasOtherError = true
         }
         continue
       }
       if let nested = error.errors, !nested.isEmpty {
         let child = classifyAccessibilityErrors(in: nested)
-        rejectedAsUnknown = rejectedAsUnknown || child.rejectedAsUnknown
-        hasConstraintError = hasConstraintError || child.hasConstraintError
+        result.rejectedAsUnknown = result.rejectedAsUnknown || child.rejectedAsUnknown
+        result.hasOtherError = result.hasOtherError || child.hasOtherError
+        result.hasAccessibilityConstraint =
+          result.hasAccessibilityConstraint || child.hasAccessibilityConstraint
       } else {
+        result.hasOtherError = true
         let path = error.instanceLocation.jsonPointerString
         if path == "/accessibility" || path.hasPrefix("/accessibility/") {
-          hasConstraintError = true
+          result.hasAccessibilityConstraint = true
         }
       }
     }
-    return (rejectedAsUnknown, hasConstraintError)
+    return result
   }
 
   /// Resolves a local `$ref` such as `#/$defs/Common` against the schema's root document.
