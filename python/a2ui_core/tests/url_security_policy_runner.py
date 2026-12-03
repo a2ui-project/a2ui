@@ -35,6 +35,7 @@ from a2ui.core import (
     UrlContext,
     UrlSecurityPolicy,
     apply_url_security_policy,
+    redact_url,
 )
 from a2ui.core.basic_catalog import v0_9, v1_0
 from a2ui.core.resolution import ComponentContext, GenericBinder
@@ -43,6 +44,10 @@ _CHECK_KEYS = frozenset(
     {"name", "description", "features", "action", "policy", "steps"}
 )
 _CHECK_STEP_KEYS = frozenset({"url", "context", "expect"})
+_ENTRIES_KEYS = frozenset({"name", "description", "features", "action", "steps"})
+_ENTRIES_STEP_KEYS = frozenset({"entry", "valid"})
+_REDACT_KEYS = _ENTRIES_KEYS
+_REDACT_STEP_KEYS = frozenset({"url", "expect"})
 _POLICY_KEYS = frozenset({
     "type",
     "media",
@@ -131,6 +136,34 @@ def run_url_policy_check_case(case: dict[str, Any]) -> None:
         assert (
             actual == step["expect"]
         ), f"{where}: {step['url']!r} as {step['context']}: got {actual!r}"
+
+
+def run_url_policy_entries_case(case: dict[str, Any]) -> None:
+    """Runs one `url_policy_entries` case."""
+    name = case.get("name", "")
+    _assert_known_keys(case, _ENTRIES_KEYS, name)
+    for i, step in enumerate(case["steps"]):
+        where = f"{name}.steps[{i}]"
+        _assert_known_keys(step, _ENTRIES_STEP_KEYS, where)
+        try:
+            AllowlistUrlSecurityPolicy(media=[step["entry"]])
+            accepted = True
+        except ValueError:
+            accepted = False
+        assert (
+            accepted == step["valid"]
+        ), f"{where}: entry {step['entry']!r}: accepted={accepted}"
+
+
+def run_url_redact_case(case: dict[str, Any]) -> None:
+    """Runs one `url_redact` case."""
+    name = case.get("name", "")
+    _assert_known_keys(case, _REDACT_KEYS, name)
+    for i, step in enumerate(case["steps"]):
+        where = f"{name}.steps[{i}]"
+        _assert_known_keys(step, _REDACT_STEP_KEYS, where)
+        actual = redact_url(step["url"])
+        assert actual == step["expect"], f"{where}: {step['url']!r}: got {actual!r}"
 
 
 def _sdk_catalogs() -> dict[str, CatalogApi]:

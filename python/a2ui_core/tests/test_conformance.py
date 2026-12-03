@@ -80,7 +80,9 @@ except ImportError:
 try:
     from .url_security_policy_runner import (
         run_url_policy_check_case,
+        run_url_policy_entries_case,
         run_url_policy_resolution_case,
+        run_url_redact_case,
     )
 except ImportError:
     import importlib.util as _importlib_util
@@ -94,6 +96,8 @@ except ImportError:
     _usp_spec.loader.exec_module(_usp_mod)
     run_url_policy_check_case = _usp_mod.run_url_policy_check_case
     run_url_policy_resolution_case = _usp_mod.run_url_policy_resolution_case
+    run_url_policy_entries_case = _usp_mod.run_url_policy_entries_case
+    run_url_redact_case = _usp_mod.run_url_redact_case
 
 CATEGORY_TO_EXCEPTION = {
     "ParseError": (A2uiParseError, A2uiExpressionError),
@@ -4119,6 +4123,8 @@ _ACTION_HANDLERS: dict[str, Callable[[dict[str, Any]], None]] = {
     "select_catalog": validate_select_catalog_case,
     "to_json": validate_to_json_case,
     "url_policy_check": run_url_policy_check_case,
+    "url_policy_entries": run_url_policy_entries_case,
+    "url_redact": run_url_redact_case,
     "url_policy_resolution": _validate_url_policy_resolution_case,
     "validate": validate_pure_validation_case,
     "validate_common_type": validate_common_type_case,
