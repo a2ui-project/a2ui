@@ -968,8 +968,9 @@ class GenericBinder {
   /// schema: the built-in list for the basic catalogs' components (in their
   /// own catalogs and in any catalog reusing them), where the schema says
   /// nothing, and then the host's [UrlSecurityPolicy.urlProperties], which
-  /// wins over the schema. Only top-level properties resolved as values
-  /// (dynamic or static) can be marked.
+  /// wins over the schema. Top-level properties resolved as values, lists or
+  /// objects can be marked; a mark on a list or object covers the values
+  /// inside.
   BehaviorNode _withUrlPropertyOverrides(BehaviorNode root, String catalogId) {
     final Map<String, BehaviorNode>? shape = root.shape;
     if (root.type != Behavior.object || shape == null) return root;
@@ -988,7 +989,14 @@ class GenericBinder {
     final next = Map<String, BehaviorNode>.of(shape);
     void apply(String property, UrlContext? urlContext, bool overrideSchema) {
       final BehaviorNode node = root.childBehavior(property);
-      if (node.type != Behavior.dynamic && node.type != Behavior.static) return;
+      if (!const {
+        Behavior.dynamic,
+        Behavior.static,
+        Behavior.array,
+        Behavior.object,
+      }.contains(node.type)) {
+        return;
+      }
       if (!overrideSchema && node.declaresUrlContext) return;
       next[property] = _withUrlContext(node, urlContext);
     }

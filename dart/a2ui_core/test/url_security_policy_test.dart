@@ -201,6 +201,7 @@ void main() {
         'example.com:99999999999999999999',
         'a..b',
         '[::1%25eth0]',
+        'a%41.example',
       ]) {
         expect(
           () => AllowlistUrlSecurityPolicy(media: [entry]),
@@ -442,7 +443,26 @@ void main() {
           reason: '$prop',
         );
       }
-      expect(Catalog.fromJson(document(mark)).components, contains('Gallery'));
+      for (final prop in <Map<String, Object?>>[
+        mark,
+        // A property named like a keyword, data values and "none" under a
+        // map keyword are fine.
+        {
+          'type': 'object',
+          'properties': {'additionalProperties': mark},
+        },
+        {
+          'type': 'object',
+          'default': {urlContextKeyword: 'Media'},
+          'additionalProperties': {'type': 'string', urlContextKeyword: 'none'},
+        },
+      ]) {
+        expect(
+          Catalog.fromJson(document(prop)).components,
+          contains('Gallery'),
+          reason: '$prop',
+        );
+      }
     });
 
     test('a non-string value of a URL prop resolves to null', () {
@@ -616,6 +636,50 @@ void main() {
           resolve({'type': 'string', urlContextKeyword: 'Media'}, '/a.png'),
           isNull,
         );
+      });
+
+      test('a host override marks a list property', () {
+        final catalog = Catalog<ComponentApi, FunctionImplementation>(
+          id: _productCatalogId,
+          protocolVersion: A2uiProtocolVersion.v1_0,
+          components: [
+            ComponentApi(
+              name: 'Gallery',
+              schema: Schema.fromMap({
+                'type': 'object',
+                'properties': {
+                  'component': {'const': 'Gallery'},
+                  'urls': {
+                    'type': 'array',
+                    'items': {
+                      r'$ref': 'common_types.json#/\$defs/DynamicString',
+                    },
+                  },
+                },
+              }),
+            ),
+          ],
+        );
+        final surface = SurfaceModel<ComponentApi>(
+          's',
+          defaultCatalog: catalog,
+          protocolVersion: '1.0',
+          urlSecurityPolicy: AllowlistUrlSecurityPolicy(
+            media: ['cdn.example.com'],
+            urlProperties: {
+              _productCatalogId: {
+                'Gallery': {'urls': UrlContext.media},
+              },
+            },
+          ),
+        );
+        addTearDown(surface.dispose);
+        surface.componentsModel.addComponent(
+          ComponentModel('g', 'Gallery', {
+            'urls': [bad, good],
+          }),
+        );
+        expect(unwrap(_props(surface, 'g')['urls']), [null, good]);
       });
 
       test('a mark on a list or object applies to the values inside', () {

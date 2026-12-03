@@ -136,6 +136,16 @@ class _HostMatcher {
     for (final entry in hosts) {
       final bool isWildcard = entry.startsWith('*.');
       final String bare = isWildcard ? entry.substring(2) : entry;
+      if (bare.runes.any((rune) => rune > 0x7f) ||
+          _escapedNonAscii.hasMatch(bare)) {
+        throw ArgumentError.value(
+          entry,
+          context.jsonValue,
+          'Hosts with non-ASCII characters never match. List an '
+          'internationalized host in its punycode form, such as '
+          "'xn--fa-hia.de'.",
+        );
+      }
       final String? host = _normalizeHostEntry(bare);
       if (host == null) {
         throw ArgumentError.value(
@@ -157,8 +167,8 @@ class _HostMatcher {
   }
 
   /// Throws [ArgumentError] for an entry that is a host but could never
-  /// match one: a host with non-ASCII characters (`Uri` percent-encodes them,
-  /// and such hosts never match), a numeric host the baseline blocks, or a
+  /// match one: one with an empty label, a port above 65535, an address in
+  /// brackets that isn't IPv6, a numeric host the baseline blocks, or a
   /// wildcard over an IP address.
   static void _rejectUnmatchable(
     String entry,
@@ -170,13 +180,7 @@ class _HostMatcher {
     String? problem;
     final String? bareHost = Uri.tryParse('https://$bare')?.host;
     final String? port = _explicitPort.firstMatch(bare)?.group(1);
-    if (bare.runes.any((rune) => rune > 0x7f) ||
-        _escapedNonAscii.hasMatch(bare)) {
-      problem =
-          'Hosts with non-ASCII characters never match. List an '
-          'internationalized host in its punycode form, such as '
-          "'xn--fa-hia.de'.";
-    } else if (bareHost == null ||
+    if (bareHost == null ||
         bareHost.contains('%') ||
         bareHost.startsWith('[') ||
         (!bareHost.contains(':') && _hasEmptyLabel(bareHost))) {
@@ -221,7 +225,7 @@ class _HostMatcher {
   /// Whether an entry has a port, so the comparison also tries `host:port`.
   final bool _withPort;
 
-  static final RegExp _invalidEntryCharacters = RegExp(r'[/?#@*\s\\]');
+  static final RegExp _invalidEntryCharacters = RegExp(r'[/?#@*%\s\\]');
   static final RegExp _explicitPort = RegExp(r':(\d+)$');
 
   /// Normalizes a host entry the way the URL parser normalizes hosts (lower
