@@ -56,6 +56,7 @@ from .surface_components_model import SurfaceComponentsModel
 
 _MAX_AGENT_CALL_CACHE_ENTRIES = 256
 # The most blocked URLs a surface remembers, to report each only once.
+_REPORTED_URL_KEY_CHARS = 2048
 _MAX_REPORTED_BLOCKED_URLS = 256
 
 
@@ -336,8 +337,14 @@ class SurfaceModel:
         if self._disposed:
             return
         # A non-string URL (blocked by the baseline) may be unhashable, such as
-        # a list from a data binding, so it is keyed by its type.
-        url_key = url if isinstance(url, str) else f"<{type(url).__name__}>"
+        # a list from a data binding, so it is keyed by its type. A string is
+        # keyed by its length and first characters, so the memory of reported
+        # URLs stays small however long the URLs are.
+        url_key: tuple[int, str] | str = (
+            (len(url), url[:_REPORTED_URL_KEY_CHARS])
+            if isinstance(url, str)
+            else f"<{type(url).__name__}>"
+        )
         key = (
             url_key,
             context,
