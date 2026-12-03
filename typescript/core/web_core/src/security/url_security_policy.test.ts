@@ -37,7 +37,6 @@ describe('URL baseline', () => {
     ['https://user:secret@10.0.0.255:8080/page', 'navigation'],
     ['https://example.com./a.png', 'media'],
     ['https://v2.example.com3a/a.png', 'media'],
-    ['https://faß.de/a.png', 'media'],
     ['https://127.0.0.1./a.png', 'media'],
     ['https://1.2.3.4../a.png', 'media'],
     ['https://a.1b/a.png', 'media'],
@@ -105,6 +104,16 @@ describe('URL baseline', () => {
     ['https://example.123./page', 'navigation'],
     ['https://127%2E1/a.png', 'media'],
     ['https://good.example@127.1:443/a.png', 'media'],
+    // Non-ASCII hosts, including characters the URL parser maps to digits
+    // and dots, or drops.
+    ['https://faß.de/a.png', 'media'],
+    ['https://b%C3%BCcher.example/a.png', 'media'],
+    ['https://\uff11\uff12\uff17.\uff11/a.png', 'media'],
+    ['https://127\uff0e1/a.png', 'media'],
+    ['https://127\u30021/a.png', 'media'],
+    ['https://127.1\u00ad/a.png', 'media'],
+    ['https://2130706433\u00ad/a.png', 'media'],
+    ['https://127.0.0.\uff11/a.png', 'media'],
   ];
   for (const [url, context] of blocked) {
     it(`blocks ${JSON.stringify(url)} as ${context}`, () => {
@@ -252,8 +261,8 @@ describe('AllowlistUrlSecurityPolicy', () => {
     assert.ok(policy.sanitizeUrl('https://fass%2Ede/a.png', 'media'));
   });
 
-  it('rejects host entries written with non-ASCII characters', () => {
-    for (const entry of ['bücher.example', '*.bücher.example', 'faß.de']) {
+  it('rejects non-ASCII host entries and numeric hosts the baseline blocks', () => {
+    for (const entry of ['bücher.example', '*.bücher.example', 'faß.de', '127.1', '*.0x10']) {
       assert.throws(() => new AllowlistUrlSecurityPolicy({media: [entry]}), TypeError, entry);
     }
   });
@@ -266,9 +275,34 @@ describe('AllowlistUrlSecurityPolicy', () => {
       'a.*.com',
       'cdn.example.com/x',
       '',
+      '.example.com',
+      '%2a.example.com',
+      'cdn%2Eexample.com',
+      '*.[::1]',
+      '*.10.0.0.1',
     ]) {
       assert.throws(() => new AllowlistUrlSecurityPolicy({media: [entry]}), TypeError, entry);
     }
+  });
+
+  it('checks what a rewrite hook returns when called directly', () => {
+    for (const result of [null, 42, '', 'javascript:alert(1)', '//evil.example/x', ' https://a/']) {
+      const policy = new AllowlistUrlSecurityPolicy({
+        rewrite: {navigation: () => result as string | undefined},
+      });
+      assert.strictEqual(
+        policy.sanitizeUrl('https://example.com/', 'navigation'),
+        undefined,
+        String(result),
+      );
+    }
+    const proxy = new AllowlistUrlSecurityPolicy({
+      rewrite: {media: url => `https://proxy.example.com/?u=${encodeURIComponent(url)}`},
+    });
+    assert.strictEqual(
+      proxy.sanitizeUrl('https://example.com/a.png', 'media'),
+      'https://proxy.example.com/?u=https%3A%2F%2Fexample.com%2Fa.png',
+    );
   });
 
   it('rewrites allowed URLs with the context hook', () => {

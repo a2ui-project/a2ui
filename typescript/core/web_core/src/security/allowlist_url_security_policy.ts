@@ -15,8 +15,8 @@
  */
 
 import {
+  checkUrlBaseline,
   classifyBaselineUrl,
-  rawHttpHost,
   URL_CONTEXTS,
   type UrlCheckInfo,
   type UrlContext,
@@ -74,8 +74,8 @@ interface HostMatcher {
  * not `example.com`), compared case-insensitively. An entry with a port
  * (`localhost:8080`) matches only that port; one without matches any port.
  * Entries and hosts are ASCII: list an internationalized name in its punycode
- * form (`xn--bcher-kva.example`); a URL that writes its host with non-ASCII
- * characters never matches. An IPv6 entry (`[::1]`) matches any form of the
+ * form (`xn--bcher-kva.example`), since the baseline blocks URLs that write
+ * their host with non-ASCII characters. An IPv6 entry (`[::1]`) matches any form of the
  * address.
  *
  * Once a context has a list, relative URLs are blocked for it unless the
@@ -129,7 +129,11 @@ export class AllowlistUrlSecurityPolicy implements UrlSecurityPolicy {
       if (kind === 'http' && !matchesHost(matcher, url)) return undefined;
     }
     const rewrite = this.rewrite[context];
-    return rewrite ? rewrite(url, context, info) : url;
+    if (!rewrite) return url;
+    // Check the rewritten URL here too, for hosts that call the policy
+    // directly instead of through a surface.
+    const rewritten: unknown = rewrite(url, context, info);
+    return rewritten === url ? url : checkUrlBaseline(rewritten, context, this.allowSvgDataUrls);
   }
 }
 
@@ -140,7 +144,7 @@ function compileHosts(hosts: readonly string[], context: UrlContext): HostMatche
   for (const entry of hosts) {
     const isWildcard = typeof entry === 'string' && entry.startsWith('*.');
     const host = normalizeHostEntry(isWildcard ? entry.slice(2) : entry);
-    if (host === undefined) {
+    if (host === undefined || (isWildcard && isIpAddress(host))) {
       throw new TypeError(
         `Invalid ${context} host entry '${String(entry)}': use a host such as ` +
           "'cdn.example.com', a host with a port, or a subdomain wildcard such as '*.example.com'. " +
@@ -157,13 +161,23 @@ function compileHosts(hosts: readonly string[], context: UrlContext): HostMatche
 /**
  * Normalizes a host entry the way the URL parser normalizes hosts (lower
  * case, no trailing dot, IPv6 addresses in canonical form), or returns
- * `undefined` if the entry is not a bare ASCII host with an optional port.
+ * `undefined` if the entry is not a bare ASCII host with an optional port, or
+ * is a host the baseline blocks (such as the IPv4 shorthand `127.1`). Percent
+ * escapes and a leading dot are rejected, since such entries never match.
  * Internationalized names are listed in their punycode form.
  */
 function normalizeHostEntry(entry: unknown): string | undefined {
-  if (typeof entry !== 'string' || !/^[\x21-\x7e]+$/.test(entry) || /[/?#@*\\]/.test(entry)) {
+  if (
+    typeof entry !== 'string' ||
+    !/^[\x21-\x7e]+$/.test(entry) ||
+    /[/?#@*%\\]/.test(entry) ||
+    entry.startsWith('.')
+  ) {
     return undefined;
   }
+  // An entry the baseline would block as a URL host, such as the IPv4
+  // shorthand `127.1`, could never match anything.
+  if (classifyBaselineUrl(`https://${entry}/`, 'navigation') !== 'http') return undefined;
   let parsed: URL;
   try {
     parsed = new URL(`https://${entry}`);
@@ -178,18 +192,21 @@ function normalizeHostEntry(entry: unknown): string | undefined {
   return port ? `${hostname}:${port}` : hostname;
 }
 
+/** Whether a normalized host entry is an IP address, which has no subdomains. */
+function isIpAddress(host: string): boolean {
+  return host.startsWith('[') || /^[\d.]+(?::\d+)?$/.test(host);
+}
+
 function stripTrailingDot(host: string): string {
   return host.endsWith('.') ? host.slice(0, -1) : host;
 }
 
 /**
- * Whether an `http(s)` URL's host is on the list. A host written with
- * non-ASCII characters never matches: the URL parser converts it to punycode
- * by rules that other SDKs' parsers don't all follow, so hosts list the
- * punycode form and URLs must use it too.
+ * Whether an `http(s)` URL that passed the baseline has a host on the list.
+ * The baseline already blocked hosts with non-ASCII characters, which the URL
+ * parser would convert to punycode.
  */
 function matchesHost(matcher: HostMatcher, rawUrl: string): boolean {
-  if (!/^[\x21-\x7e]*$/.test(rawHttpHost(rawUrl) ?? '\u0080')) return false;
   const url = new URL(rawUrl);
   const hostname = stripTrailingDot(url.hostname);
   const candidates = [hostname];
