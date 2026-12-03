@@ -153,12 +153,56 @@ class _DataWrite:
     location: _Path
 
 
+class _BindingIndex:
+    """The bound URL values of a surface's components, indexed by data path.
+
+    Lets a data update find the bindings it can change without walking every
+    component. Entries of replaced components stay in the index; callers skip
+    them.
+    """
+
+    def __init__(self) -> None:
+        self._children: dict[str, _BindingIndex] = {}
+        # (order added, component, index of the URL value)
+        self._entries: list[tuple[int, _LiveComponent, int]] = []
+        self._added = 0
+
+    def add(self, component: _LiveComponent) -> None:
+        for value_index, segments in enumerate(component.bound_segments):
+            if segments is None:
+                continue
+            node = self
+            for segment in segments:
+                node = node._children.setdefault(segment, _BindingIndex())
+            node._entries.append((self._added, component, value_index))
+            self._added += 1
+
+    def affected_by(self, written: tuple[str, ...]) -> list[tuple[_LiveComponent, int]]:
+        """Returns the values bound at, above, or below a path, in order added."""
+        found = list(self._entries)
+        node: _BindingIndex | None = self
+        for segment in written:
+            node = node._children.get(segment) if node is not None else None
+            if node is None:
+                break
+            found.extend(node._entries)
+        if node is not None:
+            pending = list(node._children.values())
+            while pending:
+                child = pending.pop()
+                found.extend(child._entries)
+                pending.extend(child._children.values())
+        found.sort(key=lambda entry: entry[0])
+        return [(component, value_index) for _, component, value_index in found]
+
+
 @dataclass
 class _PayloadSurface:
     catalog_id: str | None = None
     data_model: DataModel = field(default_factory=DataModel)
     writes: list[_DataWrite] = field(default_factory=list)
     components: dict[str, _LiveComponent] = field(default_factory=dict)
+    bindings: _BindingIndex = field(default_factory=_BindingIndex)
 
 
 def check_payload_urls(
@@ -393,6 +437,7 @@ def check_payload_urls(
                 continue
             if live.component_id is not None and live.url_values:
                 surface.components[live.component_id] = live
+                surface.bindings.add(live)
             for url_value in live.url_values:
                 check_value(surface_id, surface, live, url_value)
             for url, path in _open_url_literals(component, at_least_v10):
@@ -416,17 +461,13 @@ def check_payload_urls(
     def recheck_bound_values(
         surface_id: str, surface: _PayloadSurface, written: tuple[str, ...]
     ) -> None:
-        for component in list(surface.components.values()):
-            for url_value, segments in zip(
-                component.url_values, component.bound_segments
-            ):
-                if segments is None:
-                    continue
-                # A write at, above, or below the bound path can change the
-                # bound value, such as `/srcs/0` for a binding to `/srcs`.
-                shared = min(len(segments), len(written))
-                if segments[:shared] == written[:shared]:
-                    check_value(surface_id, surface, component, url_value)
+        # A write at, above, or below a bound path can change the bound
+        # value, such as `/srcs/0` for a binding to `/srcs`.
+        for component, value_index in surface.bindings.affected_by(written):
+            if surface.components.get(component.component_id or "") is component:
+                check_value(
+                    surface_id, surface, component, component.url_values[value_index]
+                )
 
     def live_surface(surface_id: str) -> _PayloadSurface | None:
         # A surface the payload never created was created by an earlier
