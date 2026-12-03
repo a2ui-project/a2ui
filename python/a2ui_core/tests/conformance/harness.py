@@ -16,12 +16,14 @@
 
 Resolves paths and protocol versions, loads suites, assigns their cases to
 test modules through `suite_registry.CORE_SUITES`, and runs one case with
-the handler a module registers for its action.
+the handler a module registers for its action. Skips, expected failures and
+unknown keys are handled by the `CaseRunner` all Python harnesses share (see
+`../conformance_case_runner.py`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 import functools
 import os
 from typing import Any
@@ -40,7 +42,16 @@ from a2ui.core.exceptions import (
     A2uiValidationError,
 )
 
-from .node_resolution_runner import UnknownConformanceKeyError
+# Loaded by path and registered under this name by ../conftest.py.
+from a2ui_core_tests_conformance_case_runner import (  # noqa: F401 (re-exported)
+    CASE_METADATA_KEYS,
+    CaseRunner,
+    Handler,
+    UnknownConformanceKeyError,
+    assert_known_keys,
+    current_case_key,
+    set_current_case_key,
+)
 from .suite_registry import (
     EXPECTED_FAILURES,
     UNRUNNABLE_SUITES,
@@ -73,26 +84,17 @@ SUPPORTED_PROTOCOL_VERSIONS = {
 }
 
 
-CASE_METADATA_KEYS: frozenset[str] = frozenset({
-    "name",
-    "description",
-    "features",
-})
-
-
-_CURRENT_CASE_KEY: str = ""
-
-
-def assert_known_keys(
-    obj: Mapping[str, Any],
-    allowed: frozenset[str],
-    where: str,
-    case_key: str | None = None,
-) -> None:
-    target = case_key or _CURRENT_CASE_KEY or str(obj.get("name", "<unknown>"))
-    for key in obj:
-        if key not in allowed:
-            raise UnknownConformanceKeyError(f"Unknown {where} '{key}' in {target}")
+RUNNER = CaseRunner(
+    unrunnable_suites=UNRUNNABLE_SUITES,
+    unsupported=UNSUPPORTED,
+    expected_failures=EXPECTED_FAILURES,
+    harness="core Python",
+    missing_handler_hint=(
+        "Add one to the module CORE_SUITES assigns the suite to, or add the"
+        " suite to UNRUNNABLE_SUITES with a reason."
+    ),
+)
+"""Runs core cases, skipping or expecting failure as `suite_registry` says."""
 
 
 # Actions that time an operation rather than check what it returns. Their cases
@@ -176,20 +178,6 @@ def resolve_catalog_id(case: dict[str, Any]) -> str | None:
     )
 
 
-def current_case_key() -> str:
-    """The `<suite>#<case>` key of the case running now, for error messages."""
-    return _CURRENT_CASE_KEY
-
-
-def set_current_case_key(case_key: str) -> None:
-    """Records the `<suite>#<case>` key of the case about to run."""
-    global _CURRENT_CASE_KEY
-    _CURRENT_CASE_KEY = case_key
-
-
-Handler = Callable[[dict[str, Any]], None]
-"""Runs one case of an action and raises if the SDK disagrees with it."""
-
 ConformanceCase = tuple[str, str, dict[str, Any]]
 """A loaded case: its pytest id (`<suite>::<name>`), its suite, and the case."""
 
@@ -269,44 +257,15 @@ def run_conformance_case(
 ) -> None:
     """Runs one case with the handler for its action.
 
-    A case in `UNRUNNABLE_SUITES` or `UNSUPPORTED` is skipped with its reason.
-    A case in `EXPECTED_FAILURES` must fail, and is recorded as xfailed; one
-    that passes fails the test. An unknown key fails a case either way.
+    Fails a case that names a protocol version Python does not know, then
+    hands it to `RUNNER`: a case in `UNRUNNABLE_SUITES` or `UNSUPPORTED` is
+    skipped with its reason; a case in `EXPECTED_FAILURES` must fail, and is
+    recorded as xfailed; an unknown key fails a case either way.
     """
-    case_key = f"{rel_path}#{case.get('name', '')}"
-    set_current_case_key(case_key)
-
+    set_current_case_key(f"{rel_path}#{case.get('name', '')}")
     ver = resolve_protocol_version(case)
     if ver and ver not in SUPPORTED_PROTOCOL_VERSIONS:
         pytest.fail(
             f"Test case '{test_id}' specifies unsupported protocol version '{ver}'."
         )
-
-    if rel_path in UNRUNNABLE_SUITES:
-        pytest.skip(UNRUNNABLE_SUITES[rel_path])
-
-    if case_key in UNSUPPORTED:
-        pytest.skip(UNSUPPORTED[case_key])
-
-    action = case.get("action")
-    if not action or not isinstance(action, str):
-        pytest.fail(f"Test case '{test_id}' missing required 'action' field.")
-
-    handler = handlers.get(action)
-    if handler is None:
-        raise UnknownConformanceKeyError(
-            f"Action '{action}' has no handler for {rel_path} in the core Python"
-            " harness. Add one to the module CORE_SUITES assigns the suite to, or"
-            " add the suite to UNRUNNABLE_SUITES with a reason."
-        )
-
-    if case_key in EXPECTED_FAILURES:
-        try:
-            handler(case)
-        except UnknownConformanceKeyError:
-            raise
-        except (Exception, pytest.fail.Exception):
-            pytest.xfail(EXPECTED_FAILURES[case_key])
-        pytest.fail(f"Expected failure '{case_key}' passed unexpectedly.")
-    else:
-        handler(case)
+    RUNNER.run(test_id, rel_path, case, handlers)

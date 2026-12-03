@@ -28,18 +28,18 @@ import pytest
 from .harness import (
     CASE_METADATA_KEYS,
     CORE_DIR,
+    RUNNER,
+    UnknownConformanceKeyError,
     assert_known_keys,
     case_ids,
     discover_core_suites,
     load_suite,
     run_conformance_case,
 )
-from .node_resolution_runner import UnknownConformanceKeyError
 from .suite_registry import (
     CORE_SUITES,
     EXPECTED_FAILURES,
     UNRUNNABLE_SUITES,
-    UNSUPPORTED,
 )
 
 
@@ -83,17 +83,13 @@ def test_every_runner_module_exists() -> None:
 
 def test_unsupported_and_expected_failures_are_used() -> None:
     """Every UNRUNNABLE_SUITES, UNSUPPORTED, and EXPECTED_FAILURES entry matches a case."""
-    loaded = [c for suite in discover_core_suites() for c in load_suite(suite)[0]]
-    loaded_suites = {rel_path for _, rel_path, _ in loaded}
-    loaded_keys = {f"{rel_path}#{case.get('name')}" for _, rel_path, case in loaded}
-    unused_suites = sorted(set(UNRUNNABLE_SUITES) - loaded_suites)
-    assert not unused_suites, f"Unused UNRUNNABLE_SUITES entries: {unused_suites}"
-    unused_unsupported = sorted(set(UNSUPPORTED) - loaded_keys)
-    assert not unused_unsupported, f"Unused UNSUPPORTED entries: {unused_unsupported}"
-    unused_xfails = sorted(set(EXPECTED_FAILURES) - loaded_keys)
-    assert not unused_xfails, f"Unused EXPECTED_FAILURES entries: {unused_xfails}"
-    overlap = sorted(set(UNSUPPORTED) & set(EXPECTED_FAILURES))
-    assert not overlap, f"Cases both UNSUPPORTED and EXPECTED_FAILURES: {overlap}"
+    loaded = [
+        (rel_path, case)
+        for suite in discover_core_suites()
+        for _, rel_path, case in load_suite(suite)[0]
+    ]
+    problems = RUNNER.unused_entries(loaded)
+    assert not problems, "\n".join(problems)
 
 
 def test_action_without_handler_fails() -> None:

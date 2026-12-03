@@ -12,17 +12,55 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Pytest configuration for the a2ui_a2a tests."""
+"""Pytest configuration for the a2ui_a2a tests.
+
+Loads a2ui_core's `conformance_case_runner.py`, which the conformance harness
+imports by name. That module is a test helper rather than part of a package,
+and tests run with `--import-mode=importlib`, so it is loaded by path.
+"""
 
 from __future__ import annotations
 
 from collections.abc import Generator
+import importlib.util
 import json
 import os
 from pathlib import Path
+import sys
 from typing import Any
 
 import pytest
+
+# The name python/a2ui_core/tests/conftest.py registers the runner under in
+# `sys.modules`, so that a run of several suites loads it once.
+_CASE_RUNNER_MODULE = "a2ui_core_tests_conformance_case_runner"
+_CASE_RUNNER_PATH = (
+    Path(__file__).parents[2] / "a2ui_core" / "tests" / "conformance_case_runner.py"
+)
+
+
+def _load_case_runner() -> None:
+    """Registers a2ui_core's `conformance_case_runner.py` in `sys.modules`."""
+    if _CASE_RUNNER_MODULE in sys.modules:
+        return
+    spec = importlib.util.spec_from_file_location(
+        _CASE_RUNNER_MODULE, _CASE_RUNNER_PATH
+    )
+    if spec is None or spec.loader is None or not _CASE_RUNNER_PATH.is_file():
+        raise FileNotFoundError(
+            "The conformance tests need a2ui_core's case runner at"
+            f" {_CASE_RUNNER_PATH}."
+        )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[_CASE_RUNNER_MODULE] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        del sys.modules[_CASE_RUNNER_MODULE]
+        raise
+
+
+_load_case_runner()
 
 _CONFORMANCE_TEST_NAME = "test_a2a_integration_conformance"
 _SUITE_NAME = "extensions/a2a/a2a_integration.yaml"
