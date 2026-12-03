@@ -29,6 +29,7 @@ from typing import Any
 
 from a2ui.core.basic_catalog import v0_8, v0_9, v1_0
 from a2ui.core.catalog import Catalog, CatalogApi
+from a2ui.core.common import to_canonical_version
 
 from .harness import CONFORMANCE_ROOT, resolve_catalog_id, resolve_protocol_version
 
@@ -148,11 +149,10 @@ def _load_catalogs_list_spec(
 
 
 def _basic_catalog_for_version(p_ver: str) -> Any:
-    if "1.0" in p_ver:
-        return v10_catalog
-    if "0.8" in p_ver:
-        return v08_catalog
-    return v09_catalog
+    """The SDK basic catalog for a protocol version; v0.9 serves v0.9.1."""
+    return {"0.8": v08_catalog, "1.0": v10_catalog}.get(
+        to_canonical_version(p_ver), v09_catalog
+    )
 
 
 def _load_catalog_paths_spec(
@@ -252,7 +252,7 @@ def _base_catalogs_map(version: str) -> dict[str, Any]:
     catalogs_map["v0.8:basic"] = v08_catalog
     catalogs_map["v0.9:basic"] = v09_catalog
     catalogs_map["v1.0:basic"] = v10_catalog
-    if version in ("1.0", "v1.0"):
+    if to_canonical_version(version) == "1.0":
         catalogs_map["basic"] = Catalog(
             catalog_id="basic",
             protocol_version="1.0",
@@ -314,11 +314,6 @@ def get_catalogs_for_test_case(case: dict[str, Any]) -> list[Any]:
     return specified_catalogs + [cur_basic] + extra
 
 
-def normalize_version(version: Any) -> str:
-    text = str(getattr(version, "value", version) or "")
-    return text[1:] if text.startswith("v") else text
-
-
 def load_catalog_path(path: str) -> CatalogApi:
     """Loads a catalogPaths entry as the catalog built for its own protocol version.
 
@@ -333,8 +328,15 @@ def load_catalog_path(path: str) -> CatalogApi:
     for sdk_cat in (v08_catalog, v09_catalog, v10_catalog):
         if c_id == sdk_cat.catalog_id:
             return sdk_cat
+    protocol_version = c_json.get("protocolVersion")
+    canonical_version = to_canonical_version(protocol_version)
+    if not canonical_version:
+        raise ValueError(
+            "Valid protocolVersion is required in catalog JSON, got"
+            f" {protocol_version!r}"
+        )
     return Catalog.from_json(
         c_json,
         catalog_id=c_id,
-        protocol_version=f"v{normalize_version(c_json.get('protocolVersion'))}",
+        protocol_version=canonical_version,
     )

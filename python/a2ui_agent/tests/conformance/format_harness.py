@@ -38,7 +38,7 @@ from a2ui.core import A2uiIntegrityError
 from a2ui.core import A2uiParseError
 from a2ui.core import A2uiRecursionError
 from a2ui.core import A2uiValidationError
-from a2ui.core.common import to_protocol_version
+from a2ui.core.common import to_canonical_version, to_protocol_version
 from a2ui.inference_formats import DirectJsonFormat
 from a2ui.inference_formats import to_message_dicts
 from a2ui.inference_formats import to_message_models
@@ -79,8 +79,9 @@ CATEGORY_TO_EXCEPTION = {
     "CompilationError": A2uiCompilationError,
 }
 
-# Set of A2UI specification versions supported by this Python Agent SDK conformance harness.
-SUPPORTED_PROTOCOL_VERSIONS = {"v0.8", "v0.9", "1.0"}
+# The canonical form (`to_canonical_version`) of each protocol version this
+# harness runs.
+SUPPORTED_PROTOCOL_VERSIONS = frozenset({"0.8", "0.9", "0.9.1", "1.0"})
 
 # Transition skip list of case names to skip during active feature
 # transitions, mapped to the reason each is skipped.
@@ -286,22 +287,18 @@ def assert_parts_match(actual_parts, expected_parts):
 
 
 def _case_protocol_version(case: Mapping[str, Any]) -> str:
+    """The protocol version a case declares, v0.9 by default, as written."""
     catalog = case.get("catalog", {}) if isinstance(case.get("catalog"), dict) else {}
     catalogs = (
         case.get("catalogs", []) if isinstance(case.get("catalogs"), list) else []
     )
     first_catalog = catalogs[0] if catalogs and isinstance(catalogs[0], dict) else {}
-    version = str(
+    return str(
         case.get("protocolVersion")
         or catalog.get("protocolVersion")
         or first_catalog.get("protocolVersion")
         or "v0.9"
     )
-    if version.startswith("0."):
-        return f"v{version}"
-    if version == "v1.0":
-        return "1.0"
-    return version
 
 
 CONFORMANCE_SURFACE_ID = "default_surface"
@@ -538,7 +535,7 @@ def get_marked_conformance_cases(*filenames):
         for case in cases:
             name = str(case.get("name"))
             version = _case_protocol_version(case)
-            if version not in SUPPORTED_PROTOCOL_VERSIONS:
+            if to_canonical_version(version) not in SUPPORTED_PROTOCOL_VERSIONS:
                 skip[name] = f"Unsupported protocol version: {version}"
             elif name in SKIP_TEST_NAMES:
                 skip[name] = (

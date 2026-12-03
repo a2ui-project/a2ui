@@ -28,7 +28,9 @@ from typing import Any
 from pydantic import TypeAdapter
 import pytest
 
+from a2ui.core.common import is_at_least_version
 from a2ui.core.exceptions import A2uiError
+from a2ui.core.schema import ProtocolVersion
 from a2ui.core.schema.v0_9 import ClientToServerMessage
 from a2ui.core.schema.v1_0 import RendererToAgentMessage
 
@@ -147,7 +149,11 @@ def _assert_renderer_error(
     ), f"Expected rendererError {exp_re!r} to be emitted, but none was captured."
     msg = captured_renderer_errors[-1]
     ver = str(msg.get("version") or "v0.9")
-    schema_cls = RendererToAgentMessage if "1.0" in ver else ClientToServerMessage
+    schema_cls = (
+        RendererToAgentMessage
+        if is_at_least_version(ver, ProtocolVersion.V1_0)
+        else ClientToServerMessage
+    )
     TypeAdapter(schema_cls).validate_python(msg)
     if "version" in exp_re:
         assert msg.get("version") == exp_re["version"], (
