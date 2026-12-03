@@ -307,7 +307,7 @@ const ANNOTATION_KEYS = new Set(['$comment', 'deprecated', 'description', 'examp
  *
  * @param {unknown} node Prepared schema node.
  * @param {Set<object>} [found] The schemas collected so far.
- * @returns {Set<object>} The schemas.
+ * @return {Set<object>} The schemas.
  */
 function requiredAnyValueSchemas(node, found = new Set()) {
   if (!node || typeof node !== 'object') return found;
