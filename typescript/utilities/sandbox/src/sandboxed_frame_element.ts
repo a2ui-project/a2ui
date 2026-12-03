@@ -15,11 +15,13 @@
  */
 
 import {A2uiLitElement, type ComponentApi} from '@a2ui/web_core/v1_0';
-import {css, html, type PropertyValues, type TemplateResult} from 'lit';
+import {css, html, nothing, type PropertyValues, type TemplateResult} from 'lit';
 import {FrameSizing} from './frame_sizing.js';
 import {
+  listenForSandboxError,
   listenForSandboxProxyReady,
   sendSandboxResourceReady,
+  type SandboxError,
   type SandboxProtocol,
   type SandboxResource,
 } from './sandbox_bootstrap.js';
@@ -39,6 +41,12 @@ export function frameTitleFromProps(accessibility: unknown, fallback: string): s
   const label = isRecord(accessibility) ? accessibility['label'] : undefined;
   return typeof label === 'string' && label.trim() !== '' ? label : fallback;
 }
+
+/**
+ * DOM event a {@link SandboxedFrameElement} dispatches when the proxy reports an error; `detail` is
+ * the {@link SandboxError}. It bubbles and crosses shadow roots.
+ */
+export const SANDBOX_ERROR_EVENT = 'a2ui-sandbox-error';
 
 /** Whether two resources would load the same content under the same restrictions. */
 function sameResource(a: SandboxResource | null, b: SandboxResource | null): boolean {
@@ -62,6 +70,7 @@ interface FrameSession {
   readonly frame: HTMLIFrameElement;
   readonly sandboxOrigin: string;
   readonly stopProxyReadyListener: () => void;
+  readonly stopErrorListener: () => void;
   disconnectBridge: () => void;
   /** The resource the current bridge was connected for; a different one reconnects the bridge. */
   resource: SandboxResource | null;
@@ -85,6 +94,10 @@ interface FrameSession {
  * announces itself again). The `height` property sets the element's height; an app that asks for
  * a size through its protocol resizes the frame and the element through {@link FrameSizing}.
  *
+ * When the proxy reports an error, for example because the content navigated away from the
+ * document it was given, the element disconnects the bridge, hides the frame behind an alert with
+ * the error message and dispatches {@link SANDBOX_ERROR_EVENT}. A new resource clears the error.
+ *
  * The element can be styled through these CSS custom properties:
  *
  * - `--a2ui-sandboxed-frame-height`: height used when the `height` property is absent. Defaults
@@ -94,6 +107,10 @@ interface FrameSession {
  * - `--a2ui-sandboxed-frame-border-radius`: corner radius. Defaults to `--a2ui-border-radius`.
  * - `--a2ui-sandboxed-frame-background`: background behind transparent content. Defaults to
  *   white, so content written for a light page stays readable.
+ * - `--a2ui-sandboxed-frame-error-padding`: padding around the error alert shown when the proxy
+ *   reports an error. Defaults to `--a2ui-spacing-m` (`12px`).
+ * - `--a2ui-sandboxed-frame-error-color`: text color of the error alert. Defaults to
+ *   `--a2ui-color-error` (`#b3261e`).
  */
 export abstract class SandboxedFrameElement<
   Api extends ComponentApi = ComponentApi,
@@ -121,6 +138,15 @@ export abstract class SandboxedFrameElement<
       min-height: 0;
       border: none;
       background-color: transparent;
+    }
+
+    iframe[hidden] {
+      display: none;
+    }
+
+    .a2ui-sandbox-error {
+      padding: var(--a2ui-sandboxed-frame-error-padding, var(--a2ui-spacing-m, 12px));
+      color: var(--a2ui-sandboxed-frame-error-color, var(--a2ui-color-error, #b3261e));
     }
   `;
 
@@ -150,10 +176,17 @@ export abstract class SandboxedFrameElement<
   private proxyReady = false;
   private appliedHeight: number | undefined = undefined;
   private sizing: FrameSizing | null = null;
+  private sandboxError: SandboxError | null = null;
 
   override connectedCallback() {
     super.connectedCallback();
     this.sandboxUrl ??= resolveSandboxUrl(this.sandboxMode);
+    if (this.sandboxError !== null) {
+      // Clear any error from a previous mount and let the next render unhide the frame before
+      // `updated()` starts the new session and measures frame dimensions.
+      this.sandboxError = null;
+      this.requestUpdate();
+    }
     // An element that comes back after a removal already has its frame; the browser reloads it.
     // A pending update takes care of the session itself.
     const frame = this.frameElement;
@@ -169,11 +202,31 @@ export abstract class SandboxedFrameElement<
     this.proxyReady = false;
   }
 
+  override willUpdate(changed: PropertyValues) {
+    super.willUpdate(changed);
+    if (
+      this.sandboxError !== null &&
+      this.context &&
+      this.controller &&
+      (!this.session ||
+        changed.has('context') ||
+        !sameResource(this.resolveResource(), this.session.resource))
+    ) {
+      // Clear before `render()` so the iframe is visible before `updated()` connects the bridge
+      // and measures its container dimensions.
+      this.sandboxError = null;
+    }
+  }
+
   override render(): TemplateResult {
-    return html`<iframe
-      src=${this.sandboxUrl?.href ?? 'about:blank'}
-      title=${this.resolveTitle()}
-    ></iframe>`;
+    const error = this.sandboxError;
+    return html`${error
+        ? html`<div class="a2ui-sandbox-error" role="alert">${error.message}</div>`
+        : nothing}<iframe
+        src=${this.sandboxUrl?.href ?? 'about:blank'}
+        title=${this.resolveTitle()}
+        ?hidden=${error !== null}
+      ></iframe>`;
   }
 
   protected override updated(changed: PropertyValues) {
@@ -227,7 +280,17 @@ export abstract class SandboxedFrameElement<
         protocol: this.sandboxProtocol,
         onReady: () => {
           this.proxyReady = true;
-          this.sendResource(this.resolveResource());
+          if (this.sandboxError === null) {
+            this.sendResource(this.resolveResource());
+          }
+        },
+      }),
+      stopErrorListener: listenForSandboxError({
+        frame,
+        sandboxOrigin,
+        protocol: this.sandboxProtocol,
+        onError: error => {
+          this.handleSandboxError(error);
         },
       }),
       disconnectBridge: this.connectFrame(frame, sandboxOrigin),
@@ -243,6 +306,7 @@ export abstract class SandboxedFrameElement<
     }
     this.session = null;
     session.stopProxyReadyListener();
+    session.stopErrorListener();
     session.disconnectBridge();
     this.sizing?.dispose();
     this.sizing = null;
@@ -277,6 +341,31 @@ export abstract class SandboxedFrameElement<
       protocol: this.sandboxProtocol,
       resource,
     });
+  }
+
+  /**
+   * Stops the session's traffic after the proxy reports an error: the proxy relays nothing more,
+   * so the bridge would only wait for an app that is gone.
+   */
+  private handleSandboxError(error: SandboxError): void {
+    const session = this.session;
+    if (!session || this.sandboxError !== null) {
+      return;
+    }
+    this.sizing?.dispose();
+    this.sizing = null;
+    session.disconnectBridge();
+    session.disconnectBridge = () => {};
+    console.error(`[SandboxedFrame] ${error.message}`);
+    this.sandboxError = error;
+    this.requestUpdate();
+    this.dispatchEvent(
+      new CustomEvent<SandboxError>(SANDBOX_ERROR_EVENT, {
+        detail: error,
+        bubbles: true,
+        composed: true,
+      }),
+    );
   }
 
   private applyHeight(frame: HTMLIFrameElement): void {

@@ -25,10 +25,13 @@ import {ErrorCode} from '@modelcontextprotocol/sdk/types.js';
 import {
   PROXY_READY_NOTIFICATION,
   RESOURCE_READY_NOTIFICATION,
+  SandboxErrorCode,
   configureSandbox,
+  createSandboxErrorMessages,
   resetSandboxConfig,
   resolveSandboxUrl,
 } from '@a2ui/sandbox';
+import {SANDBOX_ERROR_EVENT} from '@a2ui/sandbox/lit';
 
 import {
   catalogPropertyNames,
@@ -489,5 +492,41 @@ describe('McpApp', () => {
       clipboardWrite: {},
       camera: {},
     });
+  });
+
+  it('disconnects the bridge, shows an alert and dispatches a2ui-sandbox-error on proxy error notifications', async () => {
+    spyOn(console, 'error');
+    const {element, frame, inbox: messages} = await renderExample();
+    await initializeApp(frame, messages);
+
+    const errors: unknown[] = [];
+    element.addEventListener(SANDBOX_ERROR_EVENT, event => {
+      errors.push((event as CustomEvent).detail);
+    });
+
+    const [, mcpError] = createSandboxErrorMessages(
+      SandboxErrorCode.InnerFrameNavigated,
+      'Inner frame navigated away.',
+    );
+    postFromFrame(frame, mcpError);
+    await element.updateComplete;
+
+    expect(errors).toEqual([
+      {code: SandboxErrorCode.InnerFrameNavigated, message: 'Inner frame navigated away.'},
+    ]);
+    expect(element.querySelector('[role="alert"]')?.textContent).toBe(
+      'Inner frame navigated away.',
+    );
+    expect(frame.hidden).toBeTrue();
+
+    // Bridge is disconnected: subsequent tool calls are ignored.
+    postFromFrame(frame, {
+      jsonrpc: '2.0',
+      id: 77,
+      method: 'tools/call',
+      params: {name: 'save_score', arguments: {}},
+    });
+    await settle();
+    expect(harness.actions.length).toBe(0);
   });
 });

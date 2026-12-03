@@ -423,12 +423,16 @@ The component has no `height` property; it is 500px tall until the app asks for 
 | `--a2ui-sandboxed-frame-border`        | `var(--a2ui-border-width, 1px) solid var(--a2ui-color-border, #ccc)` | Border around the frame.               |
 | `--a2ui-sandboxed-frame-border-radius` | `var(--a2ui-border-radius, 8px)`                                     | Corner radius.                         |
 | `--a2ui-sandboxed-frame-background`    | `#fff`                                                               | Background behind transparent content. |
+| `--a2ui-sandboxed-frame-error-padding` | `var(--a2ui-spacing-m, 12px)`                                        | Padding around the error alert.        |
+| `--a2ui-sandboxed-frame-error-color`   | `var(--a2ui-color-error, #b3261e)`                                   | Text color of the error alert.         |
 
 An app that asks for a size through `ui/notifications/size-changed` resizes the frame and the element within the limits of the bridge (100px to 2000px high, 200px to 3000px wide).
 
 ### Sandbox asset
 
 Untrusted content never runs directly in the host page. The host embeds `sandbox.html`, an un-sandboxed proxy page served from the host's own origin, and the proxy creates a strictly sandboxed inner frame for the app: `sandbox="allow-scripts"` only, so no `allow-same-origin`, no forms, no modal dialogs, no top navigation, no popups, and every sensitive permission denied. This double iframe keeps the outer frame reachable for developer tools and browser extensions, which crash with `SecurityError` when they meet a sandboxed frame directly in the page, while the app runs in an opaque origin with no access to the host's cookies, storage or DOM. The proxy checks the embedding page's origin, relays messages between the host and the inner frame, and rejects everything else.
+
+The proxy also keeps the inner frame on the app document. Before it loads the app, it adds a `frame-src` policy to its own page (`'none'`, or the app's `frameDomains`), so the browser refuses any navigation of the inner frame outside `frameDomains`, such as `location.href = …`, before it requests the new document. If the inner frame loads a second time or the policy is violated, the proxy removes the frame and stops relaying in both directions. It then reports `inner_frame_navigated` to the host as an MCP `notifications/message` at level `error`. `McpApp` then disconnects the bridge, shows the error in place of the app and dispatches an `a2ui-sandbox-error` event (`detail: {code, message}`). New content starts a new session.
 
 The proxy is shipped by the [`@a2ui/sandbox`](../../utilities/sandbox/README.md) dependency in its `sandbox/` directory (`dist/sandbox/` in the repository):
 

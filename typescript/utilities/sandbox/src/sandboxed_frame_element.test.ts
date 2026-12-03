@@ -37,6 +37,7 @@ import {resetSandboxConfig, resolveSandboxUrl, type SandboxMode} from './sandbox
 import {
   frameHeightFromProp,
   frameTitleFromProps,
+  SANDBOX_ERROR_EVENT,
   SandboxedFrameElement,
 } from './sandboxed_frame_element.js';
 
@@ -53,6 +54,7 @@ const TestFrameApi = {
     'csp': z
       .object({
         'connectDomains': z.array(z.string()).optional(),
+        'frameDomains': z.array(z.string()).optional(),
       })
       .optional(),
   }),
@@ -62,6 +64,8 @@ const TestFrameApi = {
 interface Connection {
   readonly frame: HTMLIFrameElement;
   readonly sandboxOrigin: string;
+  readonly frameVisibleAtConnect: boolean;
+  readonly measuredHeightAtConnect: number;
   disconnected: boolean;
 }
 
@@ -86,7 +90,13 @@ class TestFrameElement extends SandboxedFrameElement<typeof TestFrameApi> {
   }
 
   protected connectFrame(frame: HTMLIFrameElement, sandboxOrigin: string): () => void {
-    const connection: Connection = {frame, sandboxOrigin, disconnected: false};
+    const connection: Connection = {
+      frame,
+      sandboxOrigin,
+      frameVisibleAtConnect: !frame.hidden,
+      measuredHeightAtConnect: frame.getBoundingClientRect().height,
+      disconnected: false,
+    };
     this.connections.push(connection);
     return () => {
       connection.disconnected = true;
@@ -280,6 +290,31 @@ describe('SandboxedFrameElement', () => {
     );
   });
 
+  it('reloads the proxy page and resends the resource when csp.frameDomains changes', async () => {
+    const {element, frame} = await renderFrame({content: '<p>first</p>'});
+    await waitFor(() => innerSrcdoc(frame).includes('<p>first</p>'), 'first content loaded');
+    const firstProxyDoc = frame.contentDocument;
+
+    componentProps({
+      content: '<p>second</p>',
+      csp: {frameDomains: ['https://embed.example.com']},
+    });
+    await element.updateComplete;
+
+    await waitFor(
+      () =>
+        frame.contentDocument !== firstProxyDoc &&
+        innerSrcdoc(frame).includes('<p>second</p>') &&
+        innerSrcdoc(frame).includes('frame-src https://embed.example.com;'),
+      'proxy reloaded with updated frameDomains policy',
+    );
+    const proxyCsps = Array.from(
+      frame.contentDocument?.querySelectorAll('head meta[http-equiv="Content-Security-Policy"]') ??
+        [],
+    ).map(meta => meta.getAttribute('content'));
+    expect(proxyCsps).toContain('frame-src https://embed.example.com;');
+  });
+
   it('reloads the proxy with an empty inner frame when the content is cleared', async () => {
     const {element, frame} = await renderFrame({content: '<p>loaded</p>'});
     await waitFor(() => innerSrcdoc(frame).includes('<p>loaded</p>'), 'content loaded');
@@ -390,5 +425,115 @@ describe('SandboxedFrameElement', () => {
     expect(element.connections.length).toBe(2);
     expect(element.connections[1].disconnected).toBeFalse();
     await waitFor(() => innerSrcdoc(frame).includes('<p>hello</p>'), 'second session ready');
+  });
+
+  it('disconnects the bridge and shows the error when the content navigates itself', async () => {
+    spyOn(console, 'error');
+    const errors: unknown[] = [];
+    container.addEventListener(SANDBOX_ERROR_EVENT, event => {
+      errors.push((event as CustomEvent).detail);
+    });
+    const {element, frame} = await renderFrame({
+      content: `<script>location.href = 'data:text/html,escaped';</script>`,
+    });
+
+    await waitFor(() => errors.length > 0, 'the element reported the error');
+    expect(errors).toEqual([jasmine.objectContaining({code: 'inner_frame_navigated'})]);
+    expect(element.connections.length).toBe(1);
+    expect(element.connections[0].disconnected).toBeTrue();
+    await element.updateComplete;
+    expect(element.querySelector('[role="alert"]')?.textContent).toContain('navigated away');
+    expect(frame.hidden).toBeTrue();
+
+    // Unrelated prop updates keep the error state intact.
+    componentProps({
+      content: `<script>location.href = 'data:text/html,escaped';</script>`,
+      height: 360,
+    });
+    await element.updateComplete;
+    expect(element.querySelector('[role="alert"]')).not.toBeNull();
+    expect(frame.hidden).toBeTrue();
+    expect(element.connections.length).toBe(1);
+
+    // Duplicate proxy errors are ignored while already in an error state.
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: {type: 'a2ui_sandbox_error', code: 'inner_frame_navigated', message: 'duplicate'},
+        origin: window.location.origin,
+        source: frame.contentWindow,
+      }),
+    );
+    expect(errors.length).toBe(1);
+
+    // A new resource clears the error in a single update and measures a visible frame.
+    componentProps({content: '<p id="app">again</p>'});
+    await element.updateComplete;
+    expect(element.querySelector('[role="alert"]')).toBeNull();
+    expect(frame.hidden).toBeFalse();
+    expect(element.connections.length).toBe(2);
+    expect(element.connections[1].disconnected).toBeFalse();
+    expect(element.connections[1].frameVisibleAtConnect).toBeTrue();
+    expect(element.connections[1].measuredHeightAtConnect).toBeGreaterThan(0);
+    await waitFor(() => innerSrcdoc(frame).includes('<p id="app">again</p>'), 'new content loaded');
+  });
+
+  it('clears a previous sandbox error when detached and re-attached', async () => {
+    spyOn(console, 'error');
+    const {element, frame} = await renderFrame({content: '<p id="ok">ok</p>'});
+    await waitFor(() => innerSrcdoc(frame).includes('<p id="ok">ok</p>'), 'initial content loaded');
+
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: {type: 'a2ui_sandbox_error', code: 'inner_frame_navigated', message: 'stopped'},
+        origin: window.location.origin,
+        source: frame.contentWindow,
+      }),
+    );
+    await element.updateComplete;
+    expect(element.querySelector('[role="alert"]')).not.toBeNull();
+    expect(frame.hidden).toBeTrue();
+
+    element.remove();
+    container.appendChild(element);
+    await element.updateComplete;
+
+    expect(element.querySelector('[role="alert"]')).toBeNull();
+    expect(frame.hidden).toBeFalse();
+    expect(element.connections.length).toBe(2);
+    expect(element.connections[1].frameVisibleAtConnect).toBeTrue();
+    expect(element.connections[1].measuredHeightAtConnect).toBeGreaterThan(0);
+    await waitFor(
+      () => innerSrcdoc(frame).includes('<p id="ok">ok</p>'),
+      'reattached content loaded',
+    );
+  });
+
+  it('clears the error alert when content is cleared and cancels pending resizes on error', async () => {
+    spyOn(console, 'error');
+    const {element, frame} = await renderFrame({content: '<p>ok</p>', height: 240});
+    await waitFor(() => innerSrcdoc(frame).includes('<p>ok</p>'), 'content loaded');
+
+    // Queue a throttled resize and immediately trigger a sandbox error before the timer fires.
+    element.requestSize(undefined, 420);
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: {type: 'a2ui_sandbox_error', code: 'inner_frame_navigated', message: 'stopped'},
+        origin: window.location.origin,
+        source: frame.contentWindow,
+      }),
+    );
+    await element.updateComplete;
+    expect(element.querySelector('[role="alert"]')?.textContent).toBe('stopped');
+    expect(frame.hidden).toBeTrue();
+
+    await settle();
+    expect(frame.style.height).toBe('');
+    expect(element.style.height).toBe('240px');
+
+    // Clearing content removes the error alert.
+    componentProps({content: ''});
+    await element.updateComplete;
+    expect(element.querySelector('[role="alert"]')).toBeNull();
+    expect(frame.hidden).toBeFalse();
   });
 });
