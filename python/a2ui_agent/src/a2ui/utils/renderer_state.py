@@ -232,9 +232,45 @@ class RendererState:
         """The ids of the surfaces the renderer holds, in no particular order."""
         return list(self._processor.model.surfaces)
 
+    @property
+    def surface_catalogs(self) -> dict[str, str | None]:
+        """Returns a snapshot mapping each tracked surface id to its default catalog id (or `None`)."""
+        result: dict[str, str | None] = {}
+        for sid in self.surface_ids:
+            surf = self.get_surface(sid)
+            result[sid] = (
+                surf.default_catalog.catalog_id
+                if surf is not None and surf.default_catalog is not None
+                else None
+            )
+        return result
+
     def get_surface(self, surface_id: str) -> SurfaceModel | None:
         """Returns the surface with the id, or None. Callers must not modify it."""
         return self._processor.model.get_surface(surface_id)
+
+    def commit(self, payload: _MessagePayload) -> list[str]:
+        """Applies and topology-checks `payload` atomically, rolling back on error.
+
+        Equivalent to running `apply(payload)` and `check_topology(touched)`
+        inside `with self.transaction():`.
+
+        Args:
+          payload: One message or an iterable of messages, as parsed JSON
+            mappings or typed schema models, which may be mixed.
+
+        Returns:
+          The ids of the surfaces the messages create, update, or delete, in
+          the order the messages first name them.
+
+        Raises:
+          A2uiValidationError: If any message or resulting surface topology is
+            invalid; the state is rolled back unchanged.
+        """
+        with self.transaction():
+            touched = self.apply(payload)
+            self.check_topology(touched)
+        return touched
 
     def apply(self, payload: _MessagePayload) -> list[str]:
         """Checks the messages against the state and applies them.
@@ -942,7 +978,7 @@ class RendererState:
 
     def _placeholder_catalogs(
         self, surface_id: str, updates: list[dict[str, Any]]
-    ) -> list[CatalogApi]:
+    ) -> list[CatalogApi | None]:
         """The catalogs to try a placeholder for an unknown surface on, in order.
 
         Args:
@@ -957,23 +993,23 @@ class RendererState:
         ] or [self._catalogs[0]]
 
     def _placeholder(
-        self, surface_id: str, catalog: CatalogApi, message: Mapping[str, Any]
+        self, surface_id: str, catalog: CatalogApi | None, message: Mapping[str, Any]
     ) -> dict[str, Any]:
         """The message that creates an empty placeholder surface on a catalog."""
         if self._protocol_version is ProtocolVersion.V0_8:
-            return {
-                "beginRendering": {
-                    "surfaceId": surface_id,
-                    "root": STRICT_VALIDATION.root_id,
-                    "catalogId": catalog.catalog_id,
-                }
+            begin_body: dict[str, Any] = {
+                "surfaceId": surface_id,
+                "root": STRICT_VALIDATION.root_id,
             }
+            if catalog is not None:
+                begin_body["catalogId"] = catalog.catalog_id
+            return {"beginRendering": begin_body}
+        create_body: dict[str, Any] = {"surfaceId": surface_id}
+        if catalog is not None:
+            create_body["catalogId"] = catalog.catalog_id
         return {
             "version": message["version"],
-            "createSurface": {
-                "surfaceId": surface_id,
-                "catalogId": catalog.catalog_id,
-            },
+            "createSurface": create_body,
         }
 
 
@@ -988,7 +1024,8 @@ class _PayloadState(RendererState):
     component is still checked against that catalog, but the surface's tree
     is not: references to components outside the payload, a missing root and
     unreachable components are accepted there.
-    A surface whose catalog the caller knows is created on that catalog only.
+    A surface whose catalog the caller knows is created on that catalog only,
+    or with no default catalog in v1.0 when mapped to `None`.
     """
 
     _assumes_unknown_surfaces = True
@@ -996,18 +1033,26 @@ class _PayloadState(RendererState):
     def __init__(
         self,
         catalogs: Sequence[CatalogApi],
-        surface_catalog_ids: Mapping[str, str] | None = None,
+        surface_catalog_ids: Mapping[str, str | None] | None = None,
     ) -> None:
         super().__init__(catalogs)
-        self._surface_catalog_ids = dict(surface_catalog_ids or {})
+        self._surface_catalog_ids: dict[str, str | None] = dict(
+            surface_catalog_ids or {}
+        )
 
     def _placeholder_catalogs(
         self, surface_id: str, updates: list[dict[str, Any]]
-    ) -> list[CatalogApi]:
-        catalog_id = self._surface_catalog_ids.get(surface_id)
-        if catalog_id is None:
+    ) -> list[CatalogApi | None]:
+        if surface_id not in self._surface_catalog_ids:
             return super()._placeholder_catalogs(surface_id, updates)
-        candidates = [c for c in self.catalogs if c.catalog_id == catalog_id]
+        catalog_id = self._surface_catalog_ids[surface_id]
+        if catalog_id is None:
+            if is_at_least_version(self._protocol_version, ProtocolVersion.V1_0):
+                return [None]
+            return super()._placeholder_catalogs(surface_id, updates)
+        candidates: list[CatalogApi | None] = [
+            c for c in self.catalogs if c.catalog_id == catalog_id
+        ]
         if not candidates:
             raise A2uiValidationError(
                 f"Surface '{surface_id}' uses catalog '{catalog_id}', which"
@@ -1016,8 +1061,12 @@ class _PayloadState(RendererState):
         return candidates
 
     def _assumed_surface_home(self, surface_id: str) -> _NestedCallHome:
-        catalog_id = self._surface_catalog_ids.get(surface_id)
+        if surface_id not in self._surface_catalog_ids:
+            return super()._assumed_surface_home(surface_id)
+        catalog_id = self._surface_catalog_ids[surface_id]
         if catalog_id is None:
+            if is_at_least_version(self._protocol_version, ProtocolVersion.V1_0):
+                return _NestedCallHome(None, surface_id)
             return super()._assumed_surface_home(surface_id)
         for catalog in self.catalogs:
             if catalog.catalog_id == catalog_id:
@@ -1032,7 +1081,7 @@ def validate_payload(
     catalogs: Sequence[CatalogApi],
     payload: _MessagePayload,
     *,
-    surface_catalog_ids: Mapping[str, str] | None = None,
+    surface_catalog_ids: Mapping[str, str | None] | None = None,
 ) -> None:
     """Checks a payload the way a renderer holding the catalogs would.
 
@@ -1081,8 +1130,9 @@ def validate_payload(
       payload: One message or an iterable of messages, as parsed JSON mappings
         or typed schema models.
       surface_catalog_ids: The catalog ids that earlier payloads created
-        surfaces with, keyed by surface id. A surface that the payload creates
-        uses the catalog that the payload names instead.
+        surfaces with, keyed by surface id. Map a surface id to `None` to
+        record a v1.0 surface created with no default catalog. A surface that
+        the payload creates uses the catalog that the payload names instead.
 
     Raises:
       A2uiValidationError: If a renderer holding the catalogs would reject the
