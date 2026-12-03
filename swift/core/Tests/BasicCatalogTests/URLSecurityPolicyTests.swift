@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import A2UICore
+import A2UIJSON
 import BasicCatalog
 import Combine
 import Foundation
@@ -286,6 +287,130 @@ struct URLSecurityPolicyTests {
     #expect(gallery.elements.count == 2)
     #expect(gallery.elements.first as? JSONValue == .null)
     #expect(gallery.elements.last as? String == "https://cdn.example.com/g.png")
+  }
+
+  @Test func dataBoundListOfURLsIsCheckedItemByItem() throws {
+    let gallerySchema = """
+      {
+        "type": "object",
+        "properties": {
+          "component": {"const": "Gallery"},
+          "srcs": {
+            "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicValue",
+            "x-a2ui-url-context": "media"
+          }
+        }
+      }
+      """
+    let schema = try Schema(instance: gallerySchema, remoteSchemas: A2UICommonSchema.allSchemas)
+    let catalog = Catalog(
+      id: "custom",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Gallery", schema: schema)]
+    )
+    let processor = MessageProcessor(
+      catalogs: [catalog],
+      urlSecurityPolicy: try AllowlistURLSecurityPolicy(media: ["cdn.example.com"])
+    )
+    let recorder = WarningRecorder(processor.urlBlockedPublisher)
+    try processor.processMessages(
+      try messages(
+        """
+        [{"version": "1.0", "createSurface": {"surfaceId": "main", "catalogId": "custom",
+          "dataModel": {"l": ["https://evil.example/a.png", "https://cdn.example.com/b.png",
+            ["https://evil.example/c.png", "https://cdn.example.com/d.png"], 7]},
+          "components": [{"id": "root", "component": "Gallery", "srcs": {"@path": "/l"}}]}}]
+        """
+      )
+    )
+
+    let root = try #require(processor.surfaceGroupModel["main"]?.rootNode)
+    let srcs = try #require(root.properties["srcs"] as? JSONValue)
+    #expect(
+      srcs
+        == .array([
+          .null, .string("https://cdn.example.com/b.png"),
+          .array([.null, .string("https://cdn.example.com/d.png")]), .null,
+        ])
+    )
+    #expect(recorder.warnings.map(\.info.propertyName) == ["srcs[]", "srcs[][]"])
+  }
+
+  @Test func dataChangesBetweenBlockedAndAllowedURLsReResolve() throws {
+    let policy = try AllowlistURLSecurityPolicy(
+      media: ["cdn.example.com"],
+      rewrite: [.media: { url, _, _ in "https://proxy.example.com/?u=\(url.count)" }]
+    )
+    let processor = MessageProcessor(
+      catalogs: [BasicCatalog.makeCatalog(version: .v10)],
+      urlSecurityPolicy: policy
+    )
+    let recorder = WarningRecorder(processor.urlBlockedPublisher)
+    try processor.processMessages(
+      try createV10Surface(
+        components: """
+          [{"id": "root", "component": "Image", "url": {"@path": "/img"}}]
+          """
+      )
+    )
+    let surface = try #require(processor.surfaceGroupModel["main"])
+    func setImage(_ url: String) throws {
+      try processor.processMessages(
+        try messages(
+          """
+          [{"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/img",
+            "value": "\(url)"}}]
+          """
+        )
+      )
+    }
+
+    let allowed = "https://cdn.example.com/a.png"
+    let blocked = "https://evil.example/a.png"
+    try setImage(allowed)
+    #expect(surface.rootNode?.string(for: "url") == "https://proxy.example.com/?u=29")
+    try setImage(blocked)
+    #expect(surface.rootNode?.string(for: "url") == nil)
+    try setImage(allowed)
+    #expect(surface.rootNode?.string(for: "url") == "https://proxy.example.com/?u=29")
+    try setImage(blocked)
+    #expect(surface.rootNode?.string(for: "url") == nil)
+    // The same URL in the same place is reported once; another blocked URL is reported again.
+    #expect(recorder.warnings.count == 1)
+    try setImage("https://evil.example/b.png")
+    #expect(surface.rootNode?.string(for: "url") == nil)
+    #expect(recorder.warnings.count == 2)
+  }
+
+  @Test func templateInstancesReportTheirComponentID() throws {
+    let processor = MessageProcessor(
+      catalogs: [BasicCatalog.makeCatalog(version: .v10)],
+      urlSecurityPolicy: try AllowlistURLSecurityPolicy(media: ["cdn.example.com"])
+    )
+    let recorder = WarningRecorder(processor.urlBlockedPublisher)
+    try processor.processMessages(
+      try messages(
+        """
+        [{"version": "1.0", "createSurface": {"surfaceId": "main",
+          "catalogId": "\(Self.v10CatalogID)",
+          "dataModel": {"items": [{"u": "https://evil.example/a.png"},
+            {"u": "https://evil.example/a.png"}]},
+          "components": [
+            {"id": "root", "component": "Column",
+             "children": {"componentId": "item", "path": "/items"}},
+            {"id": "item", "component": "Image", "url": {"@path": "u"}}]}}]
+        """
+      )
+    )
+
+    let root = try #require(processor.surfaceGroupModel["main"]?.rootNode)
+    let items = root.children(for: "children")
+    #expect(items.count == 2)
+    #expect(items.map(\.componentID) == ["item", "item"])
+    #expect(Set(items.map(\.id)).count == 2)
+    #expect(items.allSatisfy { $0.string(for: "url") == nil })
+    // Both instances render the same component with the same URL, so it is reported once.
+    #expect(recorder.warnings.map(\.info.componentID) == ["item"])
   }
 
   @Test func basicMediaMarksFollowComponentsIntoDerivedCatalogs() throws {
