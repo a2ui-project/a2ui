@@ -740,6 +740,33 @@ describe('checkPayloadUrls', () => {
     ]);
   });
 
+  it('checks a createSurface that follows updates to the same surface', () => {
+    // A renderer that gets the messages one at a time rejects the updates to the unknown
+    // surface and then applies the createSurface, so its URLs render.
+    const result = checkPayloadUrls(
+      [BASIC_V10],
+      [
+        v10({updateDataModel: {surfaceId: 's', path: '/x', value: 1}}),
+        updateV10({id: 'early', component: 'Image', url: 'https://attacker.example/e.png'}),
+        createV10(BASIC_CATALOG_IDS['1.0'], {
+          theme: {iconUrl: 'https://attacker.example/i.png'},
+          components: [{id: 'root', component: 'Image', url: 'https://attacker.example/a.png'}],
+        }),
+        createV10(BASIC_CATALOG_IDS['1.0'], {
+          components: [{id: 'again', component: 'Image', url: 'https://attacker.example/b.png'}],
+        }),
+      ],
+      {policy: CDN_ONLY, onBlocked: 'strip'},
+    );
+    expect(result.blocked.map(b => [b.messageIndex, b.componentId ?? b.propertyName])).toEqual([
+      [1, 'early'],
+      [2, 'theme.iconUrl'],
+      [2, 'root'],
+    ]);
+    const create = result.messages[2] as {createSurface: Message};
+    expect(create.createSurface['theme']).toEqual({iconUrl: ''});
+  });
+
   it('checks record properties through the schema catchall', () => {
     const catalog = new Catalog('https://example.com/records/catalog.json', '1.0', [
       {

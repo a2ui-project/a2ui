@@ -129,6 +129,11 @@ interface BoundUrl {
 
 /** What the payload has told the renderer about one surface so far. */
 interface SurfaceState {
+  /**
+   * Whether the payload only updates the surface: it was created by an earlier payload, or the
+   * payload creates it later, in which case the renderer rejects the updates before it.
+   */
+  readonly implicit?: boolean;
   readonly catalogId?: string;
   readonly templateIds?: ReadonlySet<string>;
   readonly dataModel: DataModel;
@@ -180,8 +185,9 @@ type ObjectBehavior = Extract<BehaviorNode, {type: 'OBJECT'}>;
  *
  * The data is replayed on the renderer's `DataModel`, so an update the renderer rejects, such
  * as one through `__proto__`, changes nothing here either. Messages the renderer rejects are
- * skipped too: a `createSurface` for a surface that already exists, and messages for a
- * surface after its `deleteSurface`.
+ * skipped too: a second `createSurface` for a surface, and messages for a surface after its
+ * `deleteSurface`. A `createSurface` that follows other messages for its surface is checked:
+ * when the surface is new, the renderer rejects those messages and applies it.
  *
  * @param catalogs The active catalogs.
  * @param payload One message, or an iterable of messages, as parsed JSON objects. Messages
@@ -284,6 +290,7 @@ export function checkPayloadUrls(
     if (surface === undefined && !deleted.has(surfaceId)) {
       // A surface an earlier payload created: its catalog and data are unknown here.
       surface = {
+        implicit: true,
         templateIds: templateChildren.get(
           surfaceLifetimeKey(surfaceId, epochs.get(surfaceId) ?? 0),
         ),
@@ -385,7 +392,14 @@ export function checkPayloadUrls(
     const create = message['createSurface'];
     if (isJsonObject(create) && typeof create['surfaceId'] === 'string') {
       const surfaceId = create['surfaceId'];
-      if (surfaces.has(surfaceId)) return; // The renderer rejects a second createSurface.
+      const existing = surfaces.get(surfaceId);
+      if (existing !== undefined && !existing.implicit) return; // The renderer rejects it.
+      if (existing !== undefined) {
+        // Messages for the surface came first. For a new surface the renderer rejected them and
+        // applies this message; for one an earlier payload created, it rejects this one. The
+        // check takes the first reading, which checks every URL this message holds.
+        epochs.set(surfaceId, (epochs.get(surfaceId) ?? 0) + 1);
+      }
       deleted.delete(surfaceId);
       const surface: SurfaceState = {
         catalogId: typeof create['catalogId'] === 'string' ? create['catalogId'] : undefined,
@@ -513,6 +527,7 @@ function collectTemplateChildren(
   const result = new Map<string, Set<string>>();
   const surfaceCatalogs = new Map<string, string | undefined>();
   const live = new Set<string>();
+  const created = new Set<string>();
   const deleted = new Set<string>();
   const epochs = new Map<string, number>();
   const trees = new Map<string, BehaviorNode | undefined>();
@@ -526,9 +541,12 @@ function collectTemplateChildren(
     let body: JsonObject;
     if (isJsonObject(create) && typeof create['surfaceId'] === 'string') {
       const surfaceId = create['surfaceId'];
-      if (live.has(surfaceId)) continue;
+      if (created.has(surfaceId)) continue;
+      // Earlier messages for the surface start a lifetime this message replaces, as in the check.
+      if (live.has(surfaceId)) epochs.set(surfaceId, (epochs.get(surfaceId) ?? 0) + 1);
       deleted.delete(surfaceId);
       live.add(surfaceId);
+      created.add(surfaceId);
       surfaceCatalogs.set(
         surfaceId,
         typeof create['catalogId'] === 'string' ? create['catalogId'] : undefined,
@@ -546,6 +564,7 @@ function collectTemplateChildren(
     } else if (isJsonObject(remove) && typeof remove['surfaceId'] === 'string') {
       const surfaceId = remove['surfaceId'];
       live.delete(surfaceId);
+      created.delete(surfaceId);
       surfaceCatalogs.delete(surfaceId);
       deleted.add(surfaceId);
       epochs.set(surfaceId, (epochs.get(surfaceId) ?? 0) + 1);
