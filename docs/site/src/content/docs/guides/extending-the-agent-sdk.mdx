@@ -89,7 +89,7 @@ import {
 } from '@a2ui/agent';
 
 // Implement Parser (compile, decompile, wrap, unwrap, etc.) for your syntax.
-declare class CustomParser extends Parser {}
+declare function createCustomParser(catalogs: CatalogApi[]): Parser;
 declare const catalogs: CatalogApi[];
 
 class CustomPromptGenerator extends PromptGenerator {
@@ -114,7 +114,7 @@ class CustomFormatFactory implements InferenceFormatFactory {
   ): InferenceFormat {
     return {
       promptGenerator: new CustomPromptGenerator(catalogs),
-      createParser: () => new CustomParser(catalogs),
+      createParser: () => createCustomParser(catalogs),
     };
   }
 }
@@ -126,7 +126,8 @@ const processor = new A2uiRequestProcessor(catalogs, undefined, new CustomFormat
   <TabItem label="Python">
 
 ```python
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from a2ui.agent import (
     A2uiRequestProcessor,
@@ -134,6 +135,7 @@ from a2ui.agent import (
     InferenceFormatFactory,
     Parser,
     PromptGenerator,
+    RawResponsePart,
 )
 from a2ui.core import CatalogApi
 from a2ui.core.basic_catalog import BasicCatalog
@@ -150,19 +152,21 @@ class CustomParser(Parser):
     def catalogs(self) -> list[CatalogApi]:
         return list(self._catalogs)
 
-    def has_format_content(self, response: str) -> bool:
+    def has_format_content(self, content: str, complete: bool = False) -> bool:
         raise NotImplementedError()
 
-    def wrap(self, content: str) -> str:
+    def wrap(self, blocks: Sequence[RawResponsePart]) -> str:
         raise NotImplementedError()
 
-    def unwrap(self, response: str) -> str:
+    def unwrap(self, content: str) -> list[RawResponsePart]:
         raise NotImplementedError()
 
-    def compile(self, block: str) -> list[AgentToRendererMessage]:
+    def compile(
+        self, format_content: str, *, is_final: bool = True
+    ) -> Sequence[AgentToRendererMessage | Mapping[str, Any]]:
         raise NotImplementedError()
 
-    def decompile(self, messages: Sequence[AgentToRendererMessage]) -> str:
+    def decompile(self, a2ui_payload: Sequence[AgentToRendererMessage]) -> str:
         raise NotImplementedError()
 
 
@@ -186,7 +190,12 @@ class CustomPromptGenerator(PromptGenerator):
         targets = [catalog] if catalog is not None else self._catalogs
         return "\n".join(f"Catalog: {c.catalog_id}" for c in targets)
 
-    def generate_examples(self) -> str:
+    def generate_examples(
+        self,
+        catalog: CatalogApi | None = None,
+        validate: bool = False,
+    ) -> str:
+        del catalog, validate
         return ""
 
 
@@ -240,7 +249,7 @@ class CustomPromptGenerator extends PromptGenerator {
   }
 
   @override
-  String generateExamples() => '';
+  String generateExamples({CatalogApi? catalog}) => '';
 }
 
 class CustomFormat implements InferenceFormat {
@@ -268,7 +277,7 @@ class CustomFormatFactory implements InferenceFormatFactory {
 
 // Wire the factory into A2uiRequestProcessor:
 // final processor = A2uiRequestProcessor(
-//   catalogs,
+//   activeCatalogs: catalogs,
 //   formatFactory: const CustomFormatFactory(),
 // );
 ```
@@ -295,8 +304,8 @@ For server-side composite components authored with `@macro` and expanded with `M
 
 The A2UI Agent SDK stays intentionally agnostic to LLM client libraries, network transports, and credentials:
 
-- **Standard LLM providers** (Gemini, OpenAI, Anthropic, local models, or framework runtimes such as ADK and LangGraph) integrate outside `a2ui-agent-sdk` by feeding `processor.prompt_snippet` into your model call and passing streamed text chunks into `processor.open_stream()` or `processor.parse_response()`. See [How to Integrate A2UI into an Agent](../agent-integration/).
-- **Specialized model extensions** (such as custom planner or decision-model packages) define narrow async callable protocols in their own extension packages and validate emitted `AgentToRendererMessage` payloads through `RendererState.commit` or `validate_payload`.
+- **Standard LLM providers** (Gemini, OpenAI, Anthropic, local models, or framework runtimes such as ADK and LangGraph) integrate outside `a2ui-agent-sdk` by feeding `processor.prompt_snippet` into your model call and feeding streamed text chunks into the `ResponseStream` returned by `processor.open_stream()` (or passing a complete response to `processor.parse_response()`). The snake_case names below follow the Python SDK; TypeScript and Dart expose camelCase equivalents. See [How to Integrate A2UI into an Agent](../agent-integration/).
+- **Specialized model extensions** (such as custom planner or decision-model packages) define narrow async callable protocols in their own extension packages and validate emitted `AgentToRendererMessage` payloads through `RendererState.commit` or `validate_payload` (`validatePayload` in TypeScript and Dart).
 
 ## Validate and commit messages from a custom loop
 
@@ -307,7 +316,6 @@ from a2ui.agent import (
     RendererState,
     to_message_dicts,
     to_message_models,
-    validate_payload,
 )
 from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.core.schema import ProtocolVersion
@@ -315,26 +323,24 @@ from a2ui.core.schema import ProtocolVersion
 catalogs = [BasicCatalog(ProtocolVersion.V1_0)]
 state = RendererState(catalogs)
 
-candidate_messages = list(
-    to_message_models([
-        {
-            "version": "1.0",
-            "createSurface": {
-                "surfaceId": "status_1",
-                "catalogId": catalogs[0].catalog_id,
-            },
+candidate_messages = to_message_models([
+    {
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "status_1",
+            "catalogId": catalogs[0].catalog_id,
         },
-        {
-            "version": "1.0",
-            "updateComponents": {
-                "surfaceId": "status_1",
-                "components": [
-                    {"id": "root", "component": "Text", "text": "Ready"},
-                ],
-            },
+    },
+    {
+        "version": "1.0",
+        "updateComponents": {
+            "surfaceId": "status_1",
+            "components": [
+                {"id": "root", "component": "Text", "text": "Ready"},
+            ],
         },
-    ])
-)
+    },
+])
 
 state.commit(candidate_messages)
 wire_payload = to_message_dicts(candidate_messages)

@@ -41,7 +41,10 @@ from a2ui.inference_formats.direct_json import (
     DirectJsonDecompiler,
     DirectJsonResponseStream,
 )
-from a2ui.inference_formats.express import ExpressDecompiler
+from a2ui.inference_formats.express import (
+    DEFAULT_EXPRESS_PROGRESSIVE_KEYS,
+    ExpressDecompiler,
+)
 from a2ui.parser import (
     A2uiCompilationError,
     A2uiCompilationParseError,
@@ -68,9 +71,14 @@ from a2ui.processor import (
 )
 from a2ui.prompt import PromptGenerator, assemble_instructions
 from a2ui.rpc import (
+    ActionCallback,
     DEFAULT_RENDERER_CALL_TIMEOUT,
+    ErrorCallback,
     ProcessResult,
     RendererFunctionCalls,
+    RendererFunctionResponseCallback,
+    RendererFunctionResponseInput,
+    RendererToAgentMessageInput,
     RendererToAgentMessageProcessor,
 )
 from a2ui.skill import Skill, SkillGenerator, SkillSet
@@ -90,16 +98,19 @@ __all__ = [
     "A2uiGenerator",
     "A2uiPart",
     "A2uiRequestProcessor",
+    "ActionCallback",
     "CatalogConfig",
     "CatalogProvider",
     "CatalogTransformer",
     "ComponentPruningTransformer",
+    "DEFAULT_EXPRESS_PROGRESSIVE_KEYS",
     "DEFAULT_RENDERER_CALL_TIMEOUT",
     "DirectJsonDecompiler",
     "DirectJsonFormat",
     "DirectJsonFormatFactory",
     "DirectJsonParser",
     "DirectJsonResponseStream",
+    "ErrorCallback",
     "ErrorPart",
     "ExpressDecompiler",
     "ExpressFormat",
@@ -118,7 +129,10 @@ __all__ = [
     "RawA2uiPart",
     "RawResponsePart",
     "RendererFunctionCalls",
+    "RendererFunctionResponseCallback",
+    "RendererFunctionResponseInput",
     "RendererState",
+    "RendererToAgentMessageInput",
     "RendererToAgentMessageProcessor",
     "ResponsePart",
     "ResponseStream",

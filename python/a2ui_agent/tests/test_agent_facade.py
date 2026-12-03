@@ -25,6 +25,7 @@ from a2ui.inference_formats.direct_json import (
     DirectJsonResponseStream,
 )
 from a2ui.inference_formats.express import (
+    DEFAULT_EXPRESS_PROGRESSIVE_KEYS,
     ExpressDecompiler,
     ExpressFormatFactory,
     ExpressResponseStream,
@@ -45,7 +46,15 @@ from a2ui.processor import (
     CatalogProvider,
 )
 from a2ui.prompt import PromptGenerator
-from a2ui.rpc import RendererFunctionCalls, RendererToAgentMessageProcessor
+from a2ui.rpc import (
+    ActionCallback,
+    ErrorCallback,
+    RendererFunctionCalls,
+    RendererFunctionResponseCallback,
+    RendererFunctionResponseInput,
+    RendererToAgentMessageInput,
+    RendererToAgentMessageProcessor,
+)
 from a2ui.skill import SkillGenerator
 from a2ui.transformers import MacroExpander, macro
 from a2ui.utils import RendererState, validate_payload
@@ -70,12 +79,15 @@ def test_agent_facade_exports_core_contracts_by_identity() -> None:
         "A2uiCompilationValidationError": A2uiCompilationValidationError,
         "A2uiGenerator": A2uiGenerator,
         "A2uiRequestProcessor": A2uiRequestProcessor,
+        "ActionCallback": ActionCallback,
         "CatalogConfig": CatalogConfig,
         "CatalogProvider": CatalogProvider,
         "CatalogTransformer": CatalogTransformer,
+        "DEFAULT_EXPRESS_PROGRESSIVE_KEYS": DEFAULT_EXPRESS_PROGRESSIVE_KEYS,
         "DirectJsonDecompiler": DirectJsonDecompiler,
         "DirectJsonFormatFactory": DirectJsonFormatFactory,
         "DirectJsonResponseStream": DirectJsonResponseStream,
+        "ErrorCallback": ErrorCallback,
         "ExpressDecompiler": ExpressDecompiler,
         "ExpressFormatFactory": ExpressFormatFactory,
         "ExpressResponseStream": ExpressResponseStream,
@@ -85,7 +97,10 @@ def test_agent_facade_exports_core_contracts_by_identity() -> None:
         "Parser": Parser,
         "PromptGenerator": PromptGenerator,
         "RendererFunctionCalls": RendererFunctionCalls,
+        "RendererFunctionResponseCallback": RendererFunctionResponseCallback,
+        "RendererFunctionResponseInput": RendererFunctionResponseInput,
         "RendererState": RendererState,
+        "RendererToAgentMessageInput": RendererToAgentMessageInput,
         "RendererToAgentMessageProcessor": RendererToAgentMessageProcessor,
         "ResponseStream": ResponseStream,
         "SkillGenerator": SkillGenerator,
