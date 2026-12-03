@@ -32,7 +32,7 @@ export 'src/core/messages.dart';
 export 'src/core/metadata.dart' hide mergeActionMetadata, sameJsonValue;
 export 'src/core/renderer_capabilities.dart';
 export 'src/core/surface_group_model.dart';
-export 'src/core/surface_model.dart';
+export 'src/core/surface_model.dart' hide reportBlockedUrl;
 export 'src/core/validation_result.dart';
 export 'src/expressions/expression_parser.dart';
 export 'src/primitives/cancellation.dart';

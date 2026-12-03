@@ -511,8 +511,12 @@ class SurfaceModel<T extends ComponentApi> {
 
   void _reportBlockedUrl(String url, UrlContext context, UrlCheckInfo info) {
     if (_disposed) return;
+    // A URL can be very long; the length plus a capped prefix keeps the
+    // memory of reported URLs small while telling URLs apart in practice.
     final String key = jsonEncode([
-      url,
+      url.length > _maxRememberedUrlLength
+          ? '${url.substring(0, _maxRememberedUrlLength)}…${url.length}'
+          : url,
       context.jsonValue,
       info.componentId,
       info.propertyName,
@@ -550,6 +554,9 @@ class SurfaceModel<T extends ComponentApi> {
   /// The most blocked URLs a surface remembers, to report each only once.
   static const int _maxReportedBlockedUrls = 256;
 
+  /// How much of a blocked URL a surface keeps to recognize it again.
+  static const int _maxRememberedUrlLength = 2048;
+
   /// Disposes of the surface and its resources.
   void dispose() {
     _disposed = true;
@@ -581,3 +588,18 @@ Object? _detach(Object? value) => switch (value) {
   List() => <Object?>[for (final Object? item in value) _detach(item)],
   _ => value,
 };
+
+/// Reports [url], which a check outside [surface] already blocked, as
+/// [SurfaceModel.sanitizeUrl] would, without running the policy again.
+///
+/// Package-internal.
+void reportBlockedUrl(
+  SurfaceModel surface,
+  String url,
+  UrlContext context,
+  UrlCheckInfo info,
+) => surface._reportBlockedUrl(
+  url,
+  context,
+  info.merge(UrlCheckInfo(surfaceId: surface.id)),
+);

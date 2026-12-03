@@ -274,7 +274,10 @@ BaselineUrlKind? classifyBaselineUrl(
     case 'https':
       if (!_httpWithAuthority.hasMatch(url)) return null;
       final Uri? parsed = parseUrlHost(url);
+      // `Uri` keeps an IPvFuture literal such as `[v1.x]` in brackets as the
+      // host; browsers reject it.
       return parsed == null ||
+              parsed.host.startsWith('[') ||
               _hasEscapedHostCharacter(parsed.host) ||
               isAmbiguousNumericHost(parsed.host)
           ? null
@@ -356,7 +359,14 @@ String? checkUrlBaseline(
 Uri? parseUrlHost(String url) {
   final Uri? parsed = Uri.tryParse(url);
   if (parsed == null || parsed.host.isEmpty) return null;
-  if (parsed.hasPort && parsed.port > 65535) return null;
+  if (parsed.hasPort) {
+    // `Uri.port` parses the port on read and throws when it doesn't fit in
+    // an int, such as `:99999999999999999999`.
+    final int? port = int.tryParse(
+      RegExp(r':(\d*)$').firstMatch(parsed.authority)?.group(1) ?? '',
+    );
+    if (port == null || port > 65535) return null;
+  }
   return parsed;
 }
 

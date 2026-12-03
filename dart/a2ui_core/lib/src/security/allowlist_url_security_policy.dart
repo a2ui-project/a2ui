@@ -169,17 +169,27 @@ class _HostMatcher {
   ) {
     String? problem;
     final String? bareHost = Uri.tryParse('https://$bare')?.host;
-    if (host.contains('%')) {
+    final String? port = _explicitPort.firstMatch(bare)?.group(1);
+    if (bare.runes.any((rune) => rune > 0x7f) ||
+        _escapedNonAscii.hasMatch(bare)) {
       problem =
           'Hosts with non-ASCII characters never match. List an '
           'internationalized host in its punycode form, such as '
           "'xn--fa-hia.de'.";
-    } else if (bareHost != null && isAmbiguousNumericHost(bareHost)) {
+    } else if (bareHost == null ||
+        bareHost.contains('%') ||
+        bareHost.startsWith('[') ||
+        (!bareHost.contains(':') && _hasEmptyLabel(bareHost))) {
+      problem =
+          'The entry is not a host a URL can have: it has a percent escape, '
+          'an empty label, or an address in brackets that is not IPv6.';
+    } else if (port != null && (int.tryParse(port) ?? 65536) > 65535) {
+      problem = 'A port must be at most 65535.';
+    } else if (isAmbiguousNumericHost(bareHost)) {
       problem =
           'Numeric hosts must be IPv4 addresses in dotted-decimal form, such '
           "as '127.0.0.1'.";
     } else if (isWildcard &&
-        bareHost != null &&
         (bareHost.contains(':') || _dottedDecimal.hasMatch(bareHost))) {
       problem = 'A subdomain wildcard needs a domain name, not an IP address.';
     }
@@ -189,6 +199,18 @@ class _HostMatcher {
   }
 
   static final RegExp _dottedDecimal = RegExp(r'^[0-9.]+$');
+  static final RegExp _escapedNonAscii = RegExp(
+    '%[89a-f][0-9a-f]',
+    caseSensitive: false,
+  );
+
+  /// Whether [host] has an empty label other than after one trailing dot.
+  static bool _hasEmptyLabel(String host) {
+    final String name = host.endsWith('.')
+        ? host.substring(0, host.length - 1)
+        : host;
+    return name.split('.').contains('');
+  }
 
   /// Exact hosts.
   final Set<String> _exact;
@@ -217,7 +239,9 @@ class _HostMatcher {
     final String host = _canonicalHost(parsed.host);
     if (host.isEmpty) return null;
     final String? port = _explicitPort.firstMatch(entry)?.group(1);
-    return port == null ? host : '$host:${int.parse(port)}';
+    if (port == null) return host;
+    final int? number = int.tryParse(port);
+    return number == null ? null : '$host:$number';
   }
 
   /// [host] as `Uri` parsed it, in the form both sides of a comparison use:
