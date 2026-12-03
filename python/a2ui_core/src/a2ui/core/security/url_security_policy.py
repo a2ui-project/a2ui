@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, fields, replace
+import ipaddress
 import re
 from typing import Final, Literal, Protocol, runtime_checkable
 from urllib.parse import unquote, urlsplit
@@ -161,6 +162,10 @@ _DATA_MEDIA_TYPE: Final = re.compile(
 # Code points a host may not contain once percent-decoded, besides controls.
 _FORBIDDEN_HOST_CHARACTERS: Final = re.compile(r"[\x00-\x20\x7f #%/<>?@\[\\\]^|]")
 _DEFAULT_PORTS: Final[dict[str, int]] = {"http": 80, "https": 443}
+# A last host label that makes URL parsers read the host as an IPv4 number.
+_NUMERIC_LABEL: Final = re.compile(r"^(?:[0-9]+|0[xX][0-9a-fA-F]*)$")
+# One part of a dotted-decimal IPv4 address: 0 to 255 without leading zeros.
+_IPV4_PART: Final = re.compile(r"^(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$")
 
 BaselineUrlKind = Literal["http", "relative", "data", "mailto", "tel"]
 """The scheme-level kind of a URL that passed the baseline checks."""
@@ -190,10 +195,15 @@ def is_url_context_annotation(value: object) -> bool:
 
 
 def normalize_hostname(hostname: str) -> str | None:
-    """Normalizes a hostname the way a browser's URL parser does.
+    """Normalizes a hostname for comparison and logging.
 
-    Percent-decodes it, lowercases it, converts it to punycode, and drops a
-    trailing dot. IPv6 addresses are wrapped in brackets.
+    Percent-decodes it, lowercases it, and drops a trailing dot. An IPv6
+    address is written in its compressed form inside brackets, so every valid
+    form of an address compares equal. A host whose last label is a number
+    is valid only as a dotted-decimal IPv4 address (`127.0.0.1`): URL parsers
+    disagree on shorthand, octal, and hexadecimal forms such as `127.1` or
+    `0x7f.0.0.1`. Non-ASCII hosts are kept as they are, not converted to
+    punycode; host lists never match them.
 
     Package-internal.
 
@@ -204,16 +214,27 @@ def normalize_hostname(hostname: str) -> str | None:
     if not host or _FORBIDDEN_HOST_CHARACTERS.search(host):
         return None
     if ":" in host:
-        return f"[{host.lower()}]"
-    if not host.isascii():
         try:
-            host = host.encode("idna").decode("ascii")
-        except UnicodeError:
+            address = ipaddress.IPv6Address(host)
+        except ValueError:
             return None
+        mapped = address.ipv4_mapped
+        if mapped is not None:
+            # Written in hex, as browsers do; newer Pythons use dotted decimal.
+            n = int(mapped)
+            return f"[::ffff:{n >> 16:x}:{n & 0xFFFF:x}]"
+        return f"[{address.compressed}]"
     host = host.lower()
     if host.endswith("."):
         host = host[:-1]
-    return host or None
+    if not host:
+        return None
+    labels = host.split(".")
+    if _NUMERIC_LABEL.match(labels[-1]) and not (
+        len(labels) == 4 and all(_IPV4_PART.match(label) for label in labels)
+    ):
+        return None
+    return host
 
 
 def parse_http_authority(url: str) -> tuple[str, int] | None:

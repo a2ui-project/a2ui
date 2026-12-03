@@ -15,7 +15,9 @@
   when the policy blocks them, and the v0.9 theme `iconUrl` is dropped. The
   default `PermissiveUrlSecurityPolicy` blocks only what the shared baseline
   blocks, such as `javascript:`, `data:image/svg+xml`, URLs with spaces or
-  backslashes, and `http(s)` URLs without `//` and a host. `openUrl` checks
+  backslashes, `http(s)` URLs without `//` and a host, and `http(s)` hosts
+  ending in a number that aren't dotted-decimal IPv4 (`127.1`,
+  `0x7f.0.0.1`). `openUrl` checks
   its URL as `navigation` and fails a blocked one with the error code
   `URL_BLOCKED` (`A2uiUrlBlockedError`) instead of `EXPRESSION_ERROR`; it now
   rejects `https:evil.example`, and allows relative URLs. Recommended
@@ -24,7 +26,8 @@
   images ([#4045](https://github.com/a2ui-project/a2ui/issues/4045), [#4119](https://github.com/a2ui-project/a2ui/pull/4119)).
 - Add the URL security policy API: `UrlSecurityPolicy`,
   `PermissiveUrlSecurityPolicy`, `AllowlistUrlSecurityPolicy` (per-context host
-  lists with `*.` wildcards, `allow_relative`, `rewrite` hooks, and
+  lists with `*.` wildcards that match ASCII hosts and any form of an IPv6
+  address, `allow_relative`, `rewrite` hooks, and
   `url_properties` for catalogs the host can't annotate), `UrlContext`,
   `UrlCheckInfo`, `OpenUrlHandler`, `url_property()` for marking catalog
   properties, `url_context_of`, `apply_url_security_policy`, `redact_url`, and
