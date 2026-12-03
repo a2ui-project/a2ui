@@ -54,6 +54,16 @@ class BehaviorNode {
   /// `"none"`, which leaves [urlContext] null.
   final bool declaresUrlContext;
 
+  /// For a [Behavior.object], the behavior of keys [shape] doesn't list,
+  /// from a schema-valued `additionalProperties`. Kept only when it carries a
+  /// URL context, so unlisted keys otherwise stay static.
+  final BehaviorNode? catchall;
+
+  /// For a [Behavior.object], the behaviors of keys matching a
+  /// `patternProperties` pattern, tried in order before [catchall]. Kept only
+  /// when one carries a URL context.
+  final List<(RegExp, BehaviorNode)>? patterns;
+
   BehaviorNode(
     this.type, {
     this.shape,
@@ -61,7 +71,46 @@ class BehaviorNode {
     this.isBoolean = false,
     this.urlContext,
     this.declaresUrlContext = false,
+    this.catchall,
+    this.patterns,
   });
+
+  /// This node with the given fields replaced.
+  BehaviorNode copyWith({
+    Map<String, BehaviorNode>? shape,
+    BehaviorNode? element,
+    UrlContext? urlContext,
+    bool? declaresUrlContext,
+    BehaviorNode? catchall,
+    List<(RegExp, BehaviorNode)>? patterns,
+  }) => BehaviorNode(
+    type,
+    shape: shape ?? this.shape,
+    element: element ?? this.element,
+    isBoolean: isBoolean,
+    urlContext: urlContext ?? this.urlContext,
+    declaresUrlContext: declaresUrlContext ?? this.declaresUrlContext,
+    catchall: catchall ?? this.catchall,
+    patterns: patterns ?? this.patterns,
+  );
+
+  /// The behavior of the key [key] of a [Behavior.object] value.
+  BehaviorNode childBehavior(String key) {
+    final BehaviorNode? listed = shape?[key];
+    if (listed != null) return listed;
+    for (final (RegExp pattern, BehaviorNode node) in patterns ?? const []) {
+      if (pattern.hasMatch(key)) return node;
+    }
+    return catchall ?? BehaviorNode(Behavior.static);
+  }
+
+  /// Whether this node or one below it has a URL context.
+  bool get carriesUrl =>
+      urlContext != null ||
+      (shape?.values.any((node) => node.carriesUrl) ?? false) ||
+      (element?.carriesUrl ?? false) ||
+      (catchall?.carriesUrl ?? false) ||
+      (patterns?.any((entry) => entry.$2.carriesUrl) ?? false);
 }
 
 /// An unresolved child reference and the data scope it would render against.
@@ -472,7 +521,14 @@ class GenericBinder {
         return value;
 
       case Behavior.object:
-        if (value is! Map) return value;
+        if (value is! Map) {
+          // A URL schema that also allows an object (a union) still checks a
+          // value that isn't one.
+          final UrlContext? urlContext = behavior.urlContext;
+          return urlContext == null
+              ? value
+              : _filterUrl(value, path, urlContext);
+        }
         final result = <String, dynamic>{};
         final Map<String, BehaviorNode> shape = behavior.shape ?? {};
 
@@ -480,8 +536,7 @@ class GenericBinder {
           final Object? rawKey = entry.key;
           if (rawKey is! String) continue;
           final String key = rawKey;
-          final BehaviorNode childBehavior =
-              shape[key] ?? BehaviorNode(Behavior.static);
+          final BehaviorNode childBehavior = behavior.childBehavior(key);
           final Object? resolvedChild = _resolveAndBind(
             entry.value,
             childBehavior,
@@ -506,7 +561,12 @@ class GenericBinder {
         return result;
 
       case Behavior.array:
-        if (value is! List) return value;
+        if (value is! List) {
+          final UrlContext? urlContext = behavior.urlContext;
+          return urlContext == null
+              ? value
+              : _filterUrl(value, path, urlContext);
+        }
         final BehaviorNode elementBehavior =
             behavior.element ?? BehaviorNode(Behavior.static);
         return value
@@ -600,7 +660,11 @@ class GenericBinder {
       propertyName,
       ancestors,
     );
-    if (behavior.type != Behavior.dynamic && behavior.type != Behavior.static) {
+    if (const {
+      Behavior.action,
+      Behavior.checkable,
+      Behavior.structural,
+    }.contains(behavior.type)) {
       return behavior;
     }
     // The annotation sits next to the property's `$ref`, or on a schema the
@@ -614,6 +678,15 @@ class GenericBinder {
       );
       if (annotation.declared) {
         return _withUrlContext(behavior, annotation.context);
+      }
+    }
+    // A union with a URL branch checks every value it takes, whichever
+    // branch the value matches, since the branches resolve as one behavior.
+    for (final Map<String, Object?> branch in _collectUnionBranches(schema)) {
+      if (identical(branch, schema)) continue;
+      for (final Object? node in [branch, ..._schemaReader.schemas(branch)]) {
+        final UrlContext? context = urlAnnotationOf(node).context;
+        if (context != null) return _withUrlContext(behavior, context);
       }
     }
     return behavior;
@@ -700,7 +773,41 @@ class GenericBinder {
           visiting,
         );
       }
-      return BehaviorNode(Behavior.object, shape: shape);
+      BehaviorNode? catchall;
+      final patterns = <(RegExp, BehaviorNode)>[];
+      for (final node in schemasToInspect) {
+        final Object? additional = node['additionalProperties'];
+        if (additional is Map && catchall == null) {
+          catchall = _scrapeSchemaBehavior(additional, null, visiting);
+        }
+        final Object? patternProperties = node['patternProperties'];
+        if (patternProperties is! Map) continue;
+        for (final MapEntry<Object?, Object?> entry
+            in patternProperties.entries) {
+          final BehaviorNode child = _scrapeSchemaBehavior(
+            entry.value,
+            null,
+            visiting,
+          );
+          RegExp pattern;
+          try {
+            pattern = RegExp('${entry.key}', unicode: true);
+          } on FormatException {
+            // A pattern Dart can't read applies to every key, so a URL
+            // behind it is still checked.
+            pattern = RegExp('');
+          }
+          patterns.add((pattern, child));
+        }
+      }
+      return BehaviorNode(
+        Behavior.object,
+        shape: shape,
+        catchall: (catchall?.carriesUrl ?? false) ? catchall : null,
+        patterns: patterns.any((entry) => entry.$2.carriesUrl)
+            ? patterns
+            : null,
+      );
     }
 
     final Object? items = _schemaReader.items(schemasToInspect);
@@ -812,8 +919,7 @@ class GenericBinder {
         isCheckable ||
         shape['checks']?.type == Behavior.checkable ||
         shape['@checks']?.type == Behavior.checkable;
-    return BehaviorNode(
-      Behavior.object,
+    return root.copyWith(
       shape: {
         ...shape,
         '@accessibility': accessibilityNode,
@@ -828,15 +934,34 @@ class GenericBinder {
 
   static const String _accessibilityProperty = 'accessibility';
 
-  static BehaviorNode _withUrlContext(BehaviorNode node, UrlContext? context) =>
-      BehaviorNode(
-        node.type,
-        shape: node.shape,
-        element: node.element,
-        isBoolean: node.isBoolean,
-        urlContext: context,
-        declaresUrlContext: true,
-      );
+  /// [node] marked with the URL [context] (null for `"none"`). A mark on an
+  /// object or list applies to every value below it that doesn't declare its
+  /// own, and to the value itself when it isn't an object or list.
+  static BehaviorNode _withUrlContext(BehaviorNode node, UrlContext? context) {
+    BehaviorNode inherit(BehaviorNode child) =>
+        child.declaresUrlContext ? child : _withUrlContext(child, context);
+    final bool isValue =
+        node.type == Behavior.dynamic || node.type == Behavior.static;
+    if (!isValue &&
+        node.type != Behavior.object &&
+        node.type != Behavior.array) {
+      return node;
+    }
+    return BehaviorNode(
+      node.type,
+      shape: node.shape?.map((key, child) => MapEntry(key, inherit(child))),
+      element: node.element == null ? null : inherit(node.element!),
+      isBoolean: node.isBoolean,
+      urlContext: context,
+      declaresUrlContext: true,
+      catchall: node.type == Behavior.object
+          ? inherit(node.catchall ?? BehaviorNode(Behavior.static))
+          : null,
+      patterns: node.patterns
+          ?.map((entry) => (entry.$1, inherit(entry.$2)))
+          .toList(),
+    );
+  }
 
   /// Applies the URL properties listed for the component outside its
   /// schema: the built-in list for the basic catalogs, where the schema says
@@ -856,7 +981,7 @@ class GenericBinder {
 
     final next = Map<String, BehaviorNode>.of(shape);
     void apply(String property, UrlContext? urlContext, bool overrideSchema) {
-      final BehaviorNode node = next[property] ?? BehaviorNode(Behavior.static);
+      final BehaviorNode node = root.childBehavior(property);
       if (node.type != Behavior.dynamic && node.type != Behavior.static) return;
       if (!overrideSchema && node.declaresUrlContext) return;
       next[property] = _withUrlContext(node, urlContext);
@@ -868,7 +993,7 @@ class GenericBinder {
     host?.forEach((property, urlContext) {
       apply(property, urlContext, true);
     });
-    return BehaviorNode(Behavior.object, shape: next);
+    return root.copyWith(shape: next);
   }
 
   /// Runs a function action against the component's data context, within a
