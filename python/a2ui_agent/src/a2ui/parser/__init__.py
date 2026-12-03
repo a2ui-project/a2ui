@@ -47,7 +47,7 @@ from .response_part import (
     StreamPart,
     TextPart,
 )
-from .response_stream import ResponseStream
+from .response_stream import AsyncResponseStream, ResponseStream
 from .text_run import TextRun
 
 __all__ = [
@@ -55,6 +55,7 @@ __all__ = [
     "A2uiCompilationParseError",
     "A2uiCompilationValidationError",
     "A2uiPart",
+    "AsyncResponseStream",
     "BlockLexer",
     "ErrorPart",
     "DEFAULT_ROOT_ID",
