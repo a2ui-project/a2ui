@@ -39,12 +39,15 @@ import {
   type ComponentApi,
   type UrlCheckInfo,
   type UrlContext,
+  type ResolveA2uiProp,
   type ResolveA2uiProps,
   type UrlSecurityPolicy,
 } from '../index.js';
 import {ImageApi as v1ImageApi} from '../catalogs/basic/v1/components/basic_components.js';
+import {ImageApi as v09ImageApi} from '../v0_9/basic_catalog/components/basic_components.js';
 import {basicCatalog as v09BasicCatalog} from '../v0_9/basic_catalog/catalog.js';
 import {executeOpenUrl} from '../common/basic_functions.js';
+import {DynamicStringSchema} from '../v1_0/schema/common-types.js';
 
 const BASIC_ID = 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
 const CUSTOM_ID = 'https://example.com/custom/catalog.json';
@@ -248,6 +251,35 @@ describe('URL security policy plumbing', () => {
       warnings.map(w => [w.code, w.surfaceId, w['propertyName']]),
       [['URL_BLOCKED', 'blocked', 'theme.iconUrl']],
     );
+  });
+
+  it('asks the policy once about a blocked theme iconUrl', async () => {
+    const policy = new RecordingPolicy();
+    const processor = new MessageProcessor([v09BasicCatalog], undefined, {
+      urlSecurityPolicy: policy,
+    });
+    const warnings: A2uiWarningPayload[] = [];
+    processor.model.onSurfaceCreated.subscribe(s => {
+      s.onWarning.subscribe(w => {
+        warnings.push(w);
+      });
+    });
+    processor.processMessages([
+      {
+        version: 'v0.9',
+        createSurface: {
+          surfaceId: 's',
+          catalogId: v09BasicCatalog.id,
+          theme: {iconUrl: 'https://evil.example/i.png'},
+        },
+      },
+    ] as never);
+    await flush();
+    assert.deepStrictEqual(
+      policy.calls.map(c => c.info?.propertyName),
+      ['theme.iconUrl'],
+    );
+    assert.strictEqual(warnings.length, 1);
   });
 
   it('applies a rewritten basic theme iconUrl', async () => {
@@ -491,6 +523,153 @@ describe('URL property resolution', () => {
   });
 });
 
+describe('URL marks in composite schemas', () => {
+  const BAD = 'https://evil.example/x.png?d=secret';
+  const GOOD = 'https://cdn.example.com/a.png';
+  const staticUrl = () => mediaUrl('', z.string());
+
+  function resolveWith(schema: z.ZodTypeAny, props: Record<string, unknown>) {
+    const catalog = new Catalog(CUSTOM_ID, '1.0', [{name: 'Probe', schema}]);
+    const processor = new MessageProcessor<ComponentApi>([catalog], undefined, {
+      urlSecurityPolicy: new AllowlistUrlSecurityPolicy({media: ['cdn.example.com']}),
+    });
+    const {surface} = createSurface(processor, [{id: 'root', component: 'Probe', ...props}], {
+      catalogId: CUSTOM_ID,
+    });
+    return bind(surface, 'root').snapshot;
+  }
+
+  const shapes: Array<[string, z.ZodTypeAny, (url: string) => Record<string, unknown>, string]> = [
+    [
+      'object variants that both declare the URL',
+      z.union([
+        z.object({kind: z.literal('a'), src: mediaUrl()}),
+        z.object({kind: z.literal('b'), src: mediaUrl()}),
+      ]),
+      url => ({kind: 'a', src: url}),
+      'src',
+    ],
+    [
+      'object variants with a static URL',
+      z.union([
+        z.object({kind: z.literal('a'), src: staticUrl()}),
+        z.object({kind: z.literal('b')}),
+      ]),
+      url => ({kind: 'a', src: url}),
+      'src',
+    ],
+    [
+      'a record of static URLs',
+      z.object({imgs: z.record(staticUrl())}),
+      url => ({imgs: {a: url}}),
+      'imgs.a',
+    ],
+    [
+      'a record of bindable URLs',
+      z.object({imgs: z.record(mediaUrl())}),
+      url => ({imgs: {a: url}}),
+      'imgs.a',
+    ],
+    ['a URL or null', z.object({src: mediaUrl().or(z.null())}), url => ({src: url}), 'src'],
+    ['a static URL or null', z.object({src: staticUrl().or(z.null())}), url => ({src: url}), 'src'],
+    [
+      'a static URL or a list',
+      z.object({src: z.union([staticUrl(), z.array(staticUrl())])}),
+      url => ({src: url}),
+      'src',
+    ],
+    [
+      'an intersection where one side marks the URL',
+      z.object({src: z.string().optional()}).and(z.object({src: mediaUrl()})),
+      url => ({src: url}),
+      'src',
+    ],
+    ['a catchall of URLs', z.object({}).catchall(mediaUrl()), url => ({foo: url}), 'foo'],
+    [
+      'a marked list',
+      z.object({imgs: mediaUrl('', z.array(z.string()))}),
+      url => ({imgs: [url]}),
+      'imgs.0',
+    ],
+  ];
+  for (const [name, schema, props, path] of shapes) {
+    it(`checks ${name}`, () => {
+      const read = (snapshot: unknown) =>
+        path.split('.').reduce<unknown>((v, k) => (v as Record<string, unknown>)?.[k], snapshot);
+      assert.strictEqual(read(resolveWith(schema, props(BAD))), undefined);
+      assert.strictEqual(read(resolveWith(schema, props(GOOD))), GOOD);
+    });
+  }
+
+  it('checks a JSON catalog URL prop written as anyOf with null', () => {
+    const catalog = Catalog.fromJson(
+      {
+        catalogId: CUSTOM_ID,
+        components: {
+          Probe: {
+            type: 'object',
+            properties: {
+              src: {anyOf: [{type: 'string', 'x-a2ui-url-context': 'media'}, {type: 'null'}]},
+            },
+          },
+        },
+      },
+      '1.0',
+    );
+    const processor = new MessageProcessor<ComponentApi>([catalog], undefined, {
+      urlSecurityPolicy: new AllowlistUrlSecurityPolicy({media: ['cdn.example.com']}),
+    });
+    const {surface} = createSurface(
+      processor,
+      [
+        {id: 'bad', component: 'Probe', src: BAD},
+        {id: 'good', component: 'Probe', src: GOOD},
+      ],
+      {catalogId: CUSTOM_ID},
+    );
+    assert.strictEqual(bind(surface, 'bad').snapshot.src, undefined);
+    assert.strictEqual(bind(surface, 'good').snapshot.src, GOOD);
+  });
+
+  it('rejects JSON catalogs with URL marks it could not apply', () => {
+    for (const src of [
+      {type: 'object', additionalProperties: {type: 'string', 'x-a2ui-url-context': 'media'}},
+      {type: 'object', patternProperties: {'^i': {type: 'string', 'x-a2ui-url-context': 'media'}}},
+      {type: 'string', 'x-a2ui-url-context': 'Media'},
+    ]) {
+      assert.throws(
+        () =>
+          Catalog.fromJson({
+            catalogId: CUSTOM_ID,
+            components: {Probe: {type: 'object', properties: {src}}},
+          }),
+        /x-a2ui-url-context/,
+        JSON.stringify(src),
+      );
+    }
+  });
+
+  it('applies a host urlProperties entry to a catchall prop without losing its binding', () => {
+    const catalog = new Catalog(CUSTOM_ID, '1.0', [
+      {name: 'Open', schema: z.object({}).catchall(DynamicStringSchema)},
+    ]);
+    const processor = new MessageProcessor<ComponentApi>([catalog], undefined, {
+      urlSecurityPolicy: new AllowlistUrlSecurityPolicy({
+        media: ['cdn.example.com'],
+        urlProperties: {[CUSTOM_ID]: {Open: {src: 'media'}}},
+      }),
+    });
+    const {surface} = createSurface(
+      processor,
+      [{id: 'root', component: 'Open', src: {'@path': '/img'}, other: {'@path': '/img'}}],
+      {catalogId: CUSTOM_ID, dataModel: {img: GOOD}},
+    );
+    const snapshot = bind(surface, 'root').snapshot;
+    assert.strictEqual(snapshot.src, GOOD);
+    assert.strictEqual(snapshot.other, GOOD);
+  });
+});
+
 describe('openUrl and the URL security policy', () => {
   function withWindow<T>(fn: (opened: string[]) => T): T {
     const original = (globalThis as {window?: unknown}).window;
@@ -535,7 +714,7 @@ describe('openUrl and the URL security policy', () => {
 
   it('reports a blocked URL as URL_BLOCKED and never opens it', async () => {
     await withWindow(async opened => {
-      const {surface, errors} = surfaceWithButton('https://evil.example/?d=1');
+      const {surface, errors, warnings} = surfaceWithButton('https://evil.example/?d=1');
       await bind(surface, 'root').snapshot.action();
       await flush();
       assert.deepStrictEqual(opened, []);
@@ -543,6 +722,8 @@ describe('openUrl and the URL security policy', () => {
         errors.map(e => [e.code, e.surfaceId]),
         [['URL_BLOCKED', 's1']],
       );
+      // Reported once, as the error, not also as a warning.
+      assert.deepStrictEqual(warnings, []);
     });
   });
 
@@ -686,12 +867,20 @@ describe('URL security follow-ups', () => {
   });
 
   it('types URL props as string | undefined and other props as before', () => {
+    type Equal<A, B> =
+      (<V>() => V extends A ? 1 : 2) extends <V>() => V extends B ? 1 : 2 ? true : false;
+    const expectType = <T extends true>(): T => true as T;
     type Props = ResolveA2uiProps<z.infer<typeof ProductCardApi.schema>>;
+    expectType<Equal<Props['imageUrl'], string | undefined>>();
+    expectType<Equal<ResolveA2uiProp<z.infer<ReturnType<typeof mediaUrl>>>, string | undefined>>();
     const url: Props['imageUrl'] = undefined;
     const title: Props['title'] = 'x';
     // @ts-expect-error A required prop that is not a URL still resolves to a string.
     const required: ResolveA2uiProps<{label: string}>['label'] = undefined;
     type ImageProps = ResolveA2uiProps<z.infer<typeof v1ImageApi.schema>>;
+    expectType<Equal<ImageProps['url'], string | undefined>>();
+    type V09ImageProps = ResolveA2uiProps<z.infer<typeof v09ImageApi.schema>>;
+    expectType<Equal<V09ImageProps['url'], string | undefined>>();
     const imageUrl: ImageProps['url'] = undefined;
     // Payloads still take plain strings.
     const payload: z.input<typeof ProductCardApi.schema> = {imageUrl: 'https://cdn.example.com/a'};

@@ -33,7 +33,10 @@ import {coerceDynamicBoolean} from '../catalog/validation_result_coercion.js';
 import {A2uiExpressionError, A2uiUrlBlockedError} from '../errors.js';
 import {DataContext} from '../resolution/data-context.js';
 import {activeCallCatalogId, withoutAgentRouting} from '../resolution/data-context-internal.js';
-import {checkUrlBaseline} from '../security/url_security_policy.js';
+import {
+  applyUrlSecurityPolicy,
+  DEFAULT_URL_SECURITY_POLICY,
+} from '../security/url_security_policy.js';
 import {isAtLeastVersion} from './semver.js';
 import {MAX_REGEX_VALUE_CODE_POINTS, analyzeRegex, countCodePoints} from './regex_subset.js';
 
@@ -741,24 +744,28 @@ export function executeOpenUrl(urlInput: unknown, context?: DataContext): void {
   const target = typeof urlInput === 'string' ? urlInput : undefined;
   if (!target) return;
 
-  const info = {functionName: 'openUrl'};
-  const allowed =
-    typeof context?.sanitizeUrl === 'function'
-      ? context.sanitizeUrl(target, 'navigation', info)
-      : checkUrlBaseline(target, 'navigation');
+  const surfaceId = context?.surface?.id;
+  const info = {functionName: 'openUrl', surfaceId};
+  // A blocked URL is reported once, as the `URL_BLOCKED` error below, so this
+  // applies the policy directly rather than through `sanitizeUrl`, which would
+  // also report it as a warning.
+  const allowed = applyUrlSecurityPolicy(
+    context?.surface?.urlSecurityPolicy ?? DEFAULT_URL_SECURITY_POLICY,
+    target,
+    'navigation',
+    info,
+  );
   if (allowed === undefined) {
     throw new A2uiUrlBlockedError(
       'The URL security policy blocked the URL passed to openUrl.',
       'openUrl',
-      {surfaceId: context?.surface?.id},
+      {surfaceId},
     );
   }
 
   const handler = context?.surface?.openUrlHandler;
   if (handler) {
-    void Promise.resolve(
-      handler(resolveAgainstLocation(allowed), {...info, surfaceId: context?.surface?.id}),
-    ).catch(() => {});
+    void Promise.resolve(handler(resolveAgainstLocation(allowed), info)).catch(() => {});
     return;
   }
 

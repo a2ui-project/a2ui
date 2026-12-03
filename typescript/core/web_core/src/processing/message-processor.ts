@@ -16,6 +16,7 @@
 
 import {zodToJsonSchema} from 'zod-to-json-schema';
 import {
+  reportBlockedSurfaceUrl,
   SurfaceModel,
   ActionListener,
   type ActionPayload,
@@ -1374,8 +1375,9 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     }
     this.model.addSurface(surface);
     if (blockedIconUrl !== undefined) {
-      // Reports the blocked URL on the new surface's warning stream.
-      surface.sanitizeUrl(blockedIconUrl, 'media', {
+      // Reports the blocked URL on the new surface's warning stream without
+      // asking the policy again.
+      reportBlockedSurfaceUrl(surface, blockedIconUrl, 'media', {
         catalogId: catalog?.id,
         propertyName: 'theme.iconUrl',
       });

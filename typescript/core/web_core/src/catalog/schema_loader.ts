@@ -437,6 +437,68 @@ function convertPropertyToZod(
     : result;
 }
 
+/** Keywords whose value is a map from names or patterns to schemas. */
+const SCHEMA_MAP_KEYWORDS = new Set(['properties', '$defs', 'definitions', 'dependentSchemas']);
+/** Keywords whose schemas apply to keys the binder doesn't know by name. */
+const UNNAMED_PROPERTY_KEYWORDS = new Set([
+  'additionalProperties',
+  'unevaluatedProperties',
+  'patternProperties',
+]);
+/** Keywords whose value is data, not a schema. */
+const DATA_KEYWORDS = new Set(['const', 'enum', 'default', 'examples']);
+
+/**
+ * Checks every `x-a2ui-url-context` annotation in a catalog schema: its value
+ * must be a known context, and it must not sit under `additionalProperties`,
+ * `unevaluatedProperties` or `patternProperties`, whose values the binder
+ * can't find by name and so couldn't check. Failing here keeps such a URL
+ * from reaching components unchecked.
+ *
+ * @param node The JSON Schema to check.
+ * @param where Where the schema is, for the error message.
+ * @param unnamed Whether the schema applies to unnamed properties.
+ * @throws {A2uiCatalogError} If an annotation has an unknown value or can't
+ *   be applied.
+ */
+function assertUrlMarksSupported(node: unknown, where: string, unnamed = false): void {
+  if (Array.isArray(node)) {
+    for (const item of node) assertUrlMarksSupported(item, where, unnamed);
+    return;
+  }
+  if (!node || typeof node !== 'object') return;
+  const schema = node as Record<string, unknown>;
+  if (Object.hasOwn(schema, URL_CONTEXT_KEYWORD)) {
+    const value = schema[URL_CONTEXT_KEYWORD];
+    if (!isUrlContextAnnotation(value)) {
+      throw new A2uiCatalogError(
+        `In ${where}, '${URL_CONTEXT_KEYWORD}' must be 'media', 'navigation', 'iframe' or ` +
+          `'none', not ${JSON.stringify(value)}.`,
+      );
+    }
+    if (unnamed && value !== 'none') {
+      throw new A2uiCatalogError(
+        `In ${where}, '${URL_CONTEXT_KEYWORD}' can't be used under additionalProperties, ` +
+          'unevaluatedProperties or patternProperties. Declare the URL properties by name.',
+      );
+    }
+  }
+  for (const [keyword, child] of Object.entries(schema)) {
+    if (DATA_KEYWORDS.has(keyword)) continue;
+    const childUnnamed = unnamed || UNNAMED_PROPERTY_KEYWORDS.has(keyword);
+    if (
+      (SCHEMA_MAP_KEYWORDS.has(keyword) || keyword === 'patternProperties') &&
+      child &&
+      typeof child === 'object' &&
+      !Array.isArray(child)
+    ) {
+      for (const value of Object.values(child)) assertUrlMarksSupported(value, where, childUnnamed);
+    } else {
+      assertUrlMarksSupported(child, where, childUnnamed);
+    }
+  }
+}
+
 /**
  * Converts a JSON Schema property definition into a runtime Zod schema,
  * ignoring its `x-a2ui-url-context` annotation. See {@link convertPropertyToZod}.
@@ -1523,8 +1585,11 @@ function parseCatalogComponents(
   const components: ComponentApi[] = [];
   const defCache = new Map<string, z.ZodTypeAny>();
 
+  assertUrlMarksSupported(catalogSchema['$defs'], 'catalog $defs');
+  assertUrlMarksSupported(catalogSchema['definitions'], 'catalog definitions');
   for (const [name, rawCompSchema] of Object.entries(componentsMap)) {
     const rawComp = (rawCompSchema as Record<string, unknown>) || {};
+    assertUrlMarksSupported(rawComp, `component '${name}'`);
     if (atLeastV10) {
       assertUax31Identifier(name, `component identifier: '${name}'`);
       const props = rawComp.properties;
