@@ -42,7 +42,8 @@
 - Add a URL security policy in `A2UICore`:
   - `URLSecurityPolicy` with `sanitizeURL(_:context:info:)`, the default
     `PermissiveURLSecurityPolicy`, `URLContext`, `URLContextAnnotation`, `URLCheckInfo`,
-    `URLPropertyMap`, and `URLBaseline`.
+    `URLPropertyMap`, and `URLBaseline` with `check(_:context:allowSVGDataURLs:)` and
+    `redact(_:)`, which returns the form of a URL that warnings carry.
   - `AllowlistURLSecurityPolicy`: per-context host lists with `*.` subdomain wildcards, ports, and
     IPv6 addresses compared by value, `allowRelative`, `URLRewriteHook` rewrites, and
     `allowSVGDataURLs`. Its initializer throws `A2UIValidationError` for an entry that could

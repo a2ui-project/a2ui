@@ -92,13 +92,24 @@ public enum URLBaseline {
     }
   }
 
-  /// Returns a form of `url` that is safe to log: `scheme://host[:port]` for a URL with a host,
-  /// `data:<media type>` for a `data:` URL, `relative` for a relative URL, and `<scheme>:`
-  /// otherwise.
+  /// Returns a form of `url` that is safe to log, as ``URLBlockedWarning/redactedURL`` carries
+  /// it.
+  ///
+  /// - An `http(s)` URL without unsafe characters whose host passes the baseline host checks
+  ///   becomes `scheme://host[:port]`, with the host written as an allowlist compares it
+  ///   (percent-decoded, lowercase, without one trailing dot, IPv6 in compressed form) and
+  ///   without a default port. Any other `http(s)` URL becomes `scheme:`.
+  /// - A `data:` URL becomes `data:<type>/<subtype>`, or `data:` without a media type.
+  /// - A relative URL becomes `relative`, and any other URL `<scheme>:`.
   ///
   /// The path, query, fragment, user info, and `data:` payload, any of which may carry
   /// exfiltrated data, are dropped.
-  static func redact(_ url: String) -> String {
+  ///
+  /// ```swift
+  /// // "https://cdn.example.com"
+  /// URLBaseline.redact("https://user:pw@CDN.example.com:443/a.png?t=1")
+  /// ```
+  public static func redact(_ url: String) -> String {
     guard let scheme = scheme(of: url) else { return "relative" }
     if scheme == "data" {
       guard let mediaType = dataMediaType(of: url) else { return "data:" }
