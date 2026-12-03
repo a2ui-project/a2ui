@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 import copy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cache
 import re
 from typing import Any, Literal
@@ -79,6 +79,8 @@ class BlockedPayloadUrl:
             `"Image"`.
         data_path: The data model path the property is bound to, when the URL
             comes from the data model.
+        function_name: The function the URL is passed to, such as `"openUrl"`
+            for a literal `openUrl` URL in an action.
     """
 
     message_index: int
@@ -90,6 +92,7 @@ class BlockedPayloadUrl:
     component_id: str | None = None
     component_type: str | None = None
     data_path: str | None = None
+    function_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -130,6 +133,9 @@ class _LiveComponent:
     at_least_v10: bool
     template_child: bool
     url_values: tuple[_UrlValue, ...]
+    # The data path segments each URL value is bound to, or None for a value
+    # that isn't a binding the check can resolve.
+    bound_segments: tuple[tuple[str, ...] | None, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -173,19 +179,23 @@ def check_payload_urls(
     `x-a2ui-url-context` (written by `url_property`), the built-in list for the
     basic catalogs' `Image`, `Video`, and `AudioPlayer`, and the policy's
     `url_properties` map, which wins over the catalog. The basic catalogs'
-    `theme.iconUrl` is checked as `media`.
+    `theme.iconUrl` is checked as `media`, and the literal URL of an `openUrl`
+    call (such as a button action) as `navigation`.
 
     The payload is replayed in message order, as the renderer applies it. A
-    `createSurface` for a surface that already exists is ignored, and the
-    messages for a deleted surface are skipped until it is created again. Each
-    value is checked as the renderer resolves it:
+    `createSurface` for a surface the payload already created is ignored; one
+    that follows updates to its surface is checked as a new surface, since the
+    renderer applies it if the surface didn't exist. The messages for a
+    deleted surface are skipped until it is created again. Each value is
+    checked as the renderer resolves it:
 
     1. A literal string is checked when its component arrives.
     2. A data binding (`{"@path": ...}` in v1.0, `{"path": ...}` in v0.9) is
        checked against the value the payload's `createSurface.dataModel` and
        `updateDataModel` messages hold at that path when its component
-       arrives, and again after each later update that writes to the path. A
-       relative path resolves against the data model root.
+       arrives, and again after each later update that writes to the path or
+       inside it. A bound list is checked item by item. A relative path
+       resolves against the data model root.
     3. A relative binding of a list template child, a binding to a value the
        payload doesn't set, and a function call such as `formatString` can't
        be resolved without the renderer's state, so they are not checked here;
@@ -228,9 +238,12 @@ def check_payload_urls(
     active_policy: UrlSecurityPolicy = policy or PermissiveUrlSecurityPolicy()
     host_url_properties = getattr(active_policy, "url_properties", None)
     messages = _to_message_list(payload)
-    template_children = _template_children(messages, catalogs)
+    schemas = _CatalogSchemas()
+    template_children = _template_children(messages, catalogs, schemas)
     surfaces: dict[str, _PayloadSurface] = {}
     deleted: set[str] = set()
+    # Surfaces the payload updates before (or without) creating them.
+    implicit: set[str] = set()
     epochs: dict[str, int] = {}
     blocked: list[BlockedPayloadUrl] = []
     strip: list[tuple[int, _Path]] = []
@@ -250,6 +263,7 @@ def check_payload_urls(
             component_type=found.component_type,
             component_id=found.component_id,
             property_name=found.property_name,
+            function_name=found.function_name,
         )
         if apply_url_security_policy(active_policy, url, context, info) is not None:
             return
@@ -265,6 +279,7 @@ def check_payload_urls(
                 component_id=found.component_id,
                 component_type=found.component_type,
                 data_path=found.data_path,
+                function_name=found.function_name,
             )
         )
         strip.append((found.message_index, path))
@@ -295,21 +310,54 @@ def check_payload_urls(
         data_path = _resolved_binding_path(binding, component.template_child)
         if data_path is None:
             return
-        segments = _data_segments(data_path)
+        found_base = _found(
+            0,
+            surface_id,
+            property_name,
+            catalog_id=component.catalog_id,
+            component_type=component.component_type,
+            component_id=component.component_id,
+            data_path=data_path,
+        )
+        check_bound_value(
+            surface,
+            _read_data(surface.data_model, data_path),
+            url_value.context,
+            found_base,
+            _data_segments(data_path),
+            url_value.path,
+        )
+
+    def check_bound_value(
+        surface: _PayloadSurface,
+        value: Any,
+        context: UrlContext,
+        found_base: BlockedPayloadUrl,
+        segments: tuple[str, ...],
+        path: _Path,
+    ) -> None:
+        if isinstance(value, list):
+            # Like the renderer, a bound list of URLs is checked item by item.
+            for index, item in enumerate(value):
+                check_bound_value(
+                    surface,
+                    item,
+                    context,
+                    found_base,
+                    segments + (str(index),),
+                    path + (index,),
+                )
+            return
         source = _last_write(surface.writes, segments)
         if source is None:
             return
         check(
-            _read_data(surface.data_model, data_path),
-            url_value.context,
-            _found(
-                source.message_index,
-                surface_id,
-                property_name,
-                catalog_id=component.catalog_id,
-                component_type=component.component_type,
-                component_id=component.component_id,
-                data_path=data_path,
+            value,
+            context,
+            replace(
+                found_base,
+                message_index=source.message_index,
+                property_name=_property_name_of(path),
             ),
             source.location + segments[len(source.segments) :],
         )
@@ -332,6 +380,7 @@ def check_payload_urls(
                 surface.components.pop(component["id"], None)
             live = _live_component(
                 catalogs,
+                schemas,
                 host_url_properties,
                 surface.catalog_id,
                 component,
@@ -346,19 +395,37 @@ def check_payload_urls(
                 surface.components[live.component_id] = live
             for url_value in live.url_values:
                 check_value(surface_id, surface, live, url_value)
+            for url, path in _open_url_literals(component, at_least_v10):
+                check(
+                    url,
+                    "navigation",
+                    replace(
+                        _found(
+                            message_index,
+                            surface_id,
+                            _property_name_of(path),
+                            catalog_id=live.catalog_id,
+                            component_type=live.component_type,
+                            component_id=live.component_id,
+                        ),
+                        function_name="openUrl",
+                    ),
+                    base + (list_index,) + path,
+                )
 
     def recheck_bound_values(
         surface_id: str, surface: _PayloadSurface, written: tuple[str, ...]
     ) -> None:
         for component in list(surface.components.values()):
-            for url_value in component.url_values:
-                binding = _binding_path(url_value.value, component.at_least_v10)
-                if binding is None:
+            for url_value, segments in zip(
+                component.url_values, component.bound_segments
+            ):
+                if segments is None:
                     continue
-                data_path = _resolved_binding_path(binding, component.template_child)
-                if data_path is None:
-                    continue
-                if _data_segments(data_path)[: len(written)] == written:
+                # A write at, above, or below the bound path can change the
+                # bound value, such as `/srcs/0` for a binding to `/srcs`.
+                shared = min(len(segments), len(written))
+                if segments[:shared] == written[:shared]:
                     check_value(surface_id, surface, component, url_value)
 
     def live_surface(surface_id: str) -> _PayloadSurface | None:
@@ -366,7 +433,10 @@ def check_payload_urls(
         # payload: its catalog and data are unknown here.
         if surface_id in deleted:
             return None
-        return surfaces.setdefault(surface_id, _PayloadSurface())
+        if surface_id not in surfaces:
+            surfaces[surface_id] = _PayloadSurface()
+            implicit.add(surface_id)
+        return surfaces[surface_id]
 
     for index, message in enumerate(messages):
         if not isinstance(message, dict):
@@ -375,10 +445,17 @@ def check_payload_urls(
         create = message.get("createSurface")
         if isinstance(create, dict) and isinstance(create.get("surfaceId"), str):
             surface_id = create["surfaceId"]
-            if surface_id in surfaces:
+            if surface_id in surfaces and surface_id not in implicit:
                 # The renderer rejects a second `createSurface` for a surface.
                 continue
             deleted.discard(surface_id)
+            if surface_id in implicit:
+                # The payload updated this surface before creating it. If the
+                # surface is new, the renderer rejected those updates and
+                # applies this message as a new surface, so it is checked as
+                # one.
+                implicit.discard(surface_id)
+                epochs[surface_id] = epochs.get(surface_id, 0) + 1
             surface = _PayloadSurface()
             if isinstance(create.get("catalogId"), str):
                 surface.catalog_id = create["catalogId"]
@@ -433,6 +510,7 @@ def check_payload_urls(
         if isinstance(delete, dict) and isinstance(delete.get("surfaceId"), str):
             surface_id = delete["surfaceId"]
             surfaces.pop(surface_id, None)
+            implicit.discard(surface_id)
             deleted.add(surface_id)
             epochs[surface_id] = epochs.get(surface_id, 0) + 1
 
@@ -473,6 +551,35 @@ def _found(
     )
 
 
+def _open_url_literals(
+    component: dict[str, Any], at_least_v10: bool
+) -> list[tuple[str, _Path]]:
+    """Finds the literal URLs of the `openUrl` calls in a component.
+
+    Returns:
+        Each URL with its path in the component, such as
+        `("action", "functionCall", "args", "url")`.
+    """
+    call_key = "@call" if at_least_v10 else "call"
+    found: list[tuple[str, _Path]] = []
+
+    def visit(value: Any, path: _Path) -> None:
+        if isinstance(value, dict):
+            args = value.get("args")
+            if value.get(call_key) == "openUrl" and isinstance(args, dict):
+                url = args.get("url")
+                if isinstance(url, str):
+                    found.append((url, path + ("args", "url")))
+            for key, child in value.items():
+                visit(child, path + (key,))
+        elif isinstance(value, list):
+            for index, item in enumerate(value):
+                visit(item, path + (index,))
+
+    visit(component, ())
+    return found
+
+
 def _to_message_list(payload: Any) -> list[Any]:
     if isinstance(payload, list):
         return payload
@@ -482,7 +589,7 @@ def _to_message_list(payload: Any) -> list[Any]:
 
 
 def _template_children(
-    messages: list[Any], catalogs: Sequence[CatalogApi]
+    messages: list[Any], catalogs: Sequence[CatalogApi], schemas: _CatalogSchemas
 ) -> dict[tuple[str, int], set[str]]:
     """Returns, per surface lifetime, the IDs of components used as list templates.
 
@@ -497,6 +604,7 @@ def _template_children(
     found: dict[tuple[str, int], set[str]] = {}
     surface_catalogs: dict[str, str | None] = {}
     live: set[str] = set()
+    implicit: set[str] = set()
     deleted: set[str] = set()
     epochs: dict[str, int] = {}
     for message in messages:
@@ -509,9 +617,13 @@ def _template_children(
         delete = message.get("deleteSurface")
         if isinstance(create, dict) and isinstance(create.get("surfaceId"), str):
             surface_id = create["surfaceId"]
-            if surface_id in live:
+            if surface_id in live and surface_id not in implicit:
                 continue
             deleted.discard(surface_id)
+            if surface_id in implicit:
+                # Checked as a new surface lifetime, as in `check_payload_urls`.
+                implicit.discard(surface_id)
+                epochs[surface_id] = epochs.get(surface_id, 0) + 1
             live.add(surface_id)
             catalog_id = create.get("catalogId")
             surface_catalogs[surface_id] = (
@@ -522,17 +634,21 @@ def _template_children(
             surface_id = update["surfaceId"]
             if surface_id in deleted:
                 continue
-            live.add(surface_id)
+            if surface_id not in live:
+                live.add(surface_id)
+                implicit.add(surface_id)
             surface_catalogs.setdefault(surface_id, None)
             body = update
         elif isinstance(data, dict) and isinstance(data.get("surfaceId"), str):
             surface_id = data["surfaceId"]
-            if surface_id not in deleted:
+            if surface_id not in deleted and surface_id not in live:
                 live.add(surface_id)
+                implicit.add(surface_id)
             continue
         elif isinstance(delete, dict) and isinstance(delete.get("surfaceId"), str):
             surface_id = delete["surfaceId"]
             live.discard(surface_id)
+            implicit.discard(surface_id)
             surface_catalogs.pop(surface_id, None)
             deleted.add(surface_id)
             epochs[surface_id] = epochs.get(surface_id, 0) + 1
@@ -562,9 +678,9 @@ def _template_children(
             )
             if catalog is not None:
                 _collect_template_ids(
-                    catalog.resolved_component_schema(component_type),
+                    schemas.component(catalog, component_type),
                     component,
-                    _validation_defs(catalog),
+                    schemas.defs(catalog),
                     frozenset(),
                     into,
                 )
@@ -633,6 +749,7 @@ def _is_child_list(schema: dict[str, Any]) -> bool:
 
 def _live_component(
     catalogs: Sequence[CatalogApi],
+    schemas: _CatalogSchemas,
     host_url_properties: UrlPropertyMap | None,
     surface_catalog_id: str | None,
     component: dict[str, Any],
@@ -657,8 +774,8 @@ def _live_component(
     component_catalog_id: str | None
     if catalog is not None:
         component_catalog_id = catalog.id
-        schema = catalog.resolved_component_schema(component_type)
-        defs = _validation_defs(catalog)
+        schema = schemas.component(catalog, component_type)
+        defs = schemas.defs(catalog)
     elif named_catalog_id is not None and all(
         c.id != named_catalog_id for c in catalogs
     ):
@@ -681,6 +798,18 @@ def _live_component(
                 _UrlValue(value, context, path)
             ),
         )
+    template_child = component_id is not None and component_id in template_children
+    bound_segments: list[tuple[str, ...] | None] = []
+    for url_value in url_values:
+        binding = _binding_path(url_value.value, at_least_v10)
+        data_path = (
+            _resolved_binding_path(binding, template_child)
+            if binding is not None
+            else None
+        )
+        bound_segments.append(
+            _data_segments(data_path) if data_path is not None else None
+        )
     return _LiveComponent(
         message_index=message_index,
         base_path=base_path,
@@ -688,8 +817,9 @@ def _live_component(
         component_type=component_type,
         catalog_id=component_catalog_id,
         at_least_v10=at_least_v10,
-        template_child=component_id is not None and component_id in template_children,
+        template_child=template_child,
         url_values=tuple(url_values),
+        bound_segments=tuple(bound_segments),
     )
 
 
@@ -836,9 +966,29 @@ def _walk_component(
         visit(value, context, path)
 
 
-def _validation_defs(catalog: CatalogApi) -> Mapping[str, Any]:
-    defs = catalog.validation_schema.get("$defs")
-    return defs if isinstance(defs, Mapping) else {}
+class _CatalogSchemas:
+    """Caches component schemas and `$defs` per catalog for one check.
+
+    `CatalogApi.validation_schema` builds a deep copy on every read, which
+    would otherwise run once per component.
+    """
+
+    def __init__(self) -> None:
+        self._defs: dict[int, Mapping[str, Any]] = {}
+        self._components: dict[tuple[int, str], Any] = {}
+
+    def defs(self, catalog: CatalogApi) -> Mapping[str, Any]:
+        key = id(catalog)
+        if key not in self._defs:
+            defs = catalog.validation_schema.get("$defs")
+            self._defs[key] = defs if isinstance(defs, Mapping) else {}
+        return self._defs[key]
+
+    def component(self, catalog: CatalogApi, component_type: str) -> Any:
+        key = (id(catalog), component_type)
+        if key not in self._components:
+            self._components[key] = catalog.resolved_component_schema(component_type)
+        return self._components[key]
 
 
 def _resolve(schema: Any, defs: Mapping[str, Any], seen: frozenset[str]) -> Any:
