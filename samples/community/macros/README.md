@@ -8,7 +8,7 @@ This sample demonstrates server-side programmatic macro expansion in the A2UI Py
 
 - **Programmatic Macros**: High-level layout functions (`UserProfile`, `TeamCard`, `TeamRoster`, `TeamGoalList`, `TeamFeedbackBoard`, `PayrollSummary`, `EmployeeSalaryCard`) written in Python using `@macro` and typesafe catalog builders (`Card`, `Column`, `Row`, `Text`, `Divider`, `Icon`, `Button`).
 - **Dynamic server resolvers**: Programmatic macros (such as `EmployeeSalaryCard`) that run Python resolver callbacks to query internal databases. The model only receives and passes identifiers, while sensitive numbers are injected server-side.
-- **Express DSL & synchronous expansion**: The language model outputs concise Express DSL. The backend parser expands macros synchronously without requiring custom client components.
+- **Express DSL & server-side expansion**: The language model outputs concise Express DSL. The backend expands macros (asynchronously, in parallel) without requiring custom client components.
 - **Interactive studio & library**: The React client includes an Interactive Chat with suggested prompt chips and latency/token metrics, alongside a 3-Stage Dynamic Macro Studio showing input arguments, underlying layout structure, and live rendered output.
 
 ---

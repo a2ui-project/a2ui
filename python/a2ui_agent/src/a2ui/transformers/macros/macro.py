@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence as AbcSequence
 from dataclasses import dataclass, field
 from enum import Enum
+import functools
 import inspect
 import json
 import logging
@@ -891,6 +892,34 @@ def _normalize_component_names(
     return tuple(dict.fromkeys(normalized))
 
 
+def _get_callable_object_doc(obj: Any) -> str | None:
+    """Returns the docstring on a callable object's custom ``__call__``, or its class docstring.
+
+    Avoids ``inspect.getdoc(obj.__call__)`` walking up to ``object`` / ``type.__call__``
+    and returning Python's generic ``"Call self as a function."``.
+    """
+    for cls in type(obj).__mro__:
+        if cls is object:
+            continue
+        call_attr = cls.__dict__.get("__call__")
+        if call_attr is not None:
+            # Read the wrapped function's docstring, not the stdlib docstring of
+            # the ``staticmethod`` / ``partialmethod`` / ``partial`` wrapper.
+            while True:
+                if isinstance(call_attr, (staticmethod, classmethod)):
+                    call_attr = call_attr.__func__
+                elif isinstance(
+                    call_attr, (functools.partial, functools.partialmethod)
+                ):
+                    call_attr = call_attr.func
+                else:
+                    break
+            raw_doc = getattr(call_attr, "__doc__", None)
+            if isinstance(raw_doc, str) and raw_doc.strip():
+                return inspect.cleandoc(raw_doc)
+    return inspect.getdoc(obj)
+
+
 def macro(
     name: str | Callable[..., Any] | None = None,
     description: str | None = None,
@@ -928,27 +957,56 @@ def macro(
     def _decorate(
         func: Callable[..., Any], explicit_name: str | None = None
     ) -> Callable[..., Any]:
-        macro_name = explicit_name or _to_pascal_case(func.__name__)
-        raw_doc = inspect.getdoc(func)
+        unwrapped: Any = func
+        bound_keywords: set[str] = set()
+        while isinstance(unwrapped, functools.partial):
+            if unwrapped.keywords:
+                bound_keywords.update(unwrapped.keywords)
+            unwrapped = unwrapped.func
+        raw_name = getattr(unwrapped, "__name__", None)
+        fallback_name = (
+            raw_name
+            if isinstance(raw_name, str) and raw_name
+            else type(unwrapped).__name__
+        )
+        hint_target: Any
+        if inspect.isroutine(unwrapped):
+            hint_target = unwrapped
+            raw_doc = inspect.getdoc(unwrapped)
+        else:
+            call_fn = getattr(type(unwrapped), "__call__", None)
+            has_custom_call = call_fn is not None and call_fn is not type.__call__
+            hint_target = unwrapped.__call__ if has_custom_call else unwrapped
+            # ``__call__ = functools.partialmethod(...)`` binds keywords on the
+            # server; they must not reach the schema or be overridable.
+            while isinstance(hint_target, functools.partial):
+                if hint_target.keywords:
+                    bound_keywords.update(hint_target.keywords)
+                hint_target = hint_target.func
+            raw_doc = (
+                _get_callable_object_doc(unwrapped)
+                if has_custom_call
+                else inspect.getdoc(unwrapped)
+            )
+        macro_name = explicit_name or _to_pascal_case(fallback_name)
         parsed_main_desc, param_docs = _parse_docstring(raw_doc)
         doc = description or parsed_main_desc
 
         sig = inspect.signature(func)
         try:
-            hints = get_type_hints(func, include_extras=True)
+            hints = get_type_hints(hint_target, include_extras=True)
         except Exception:
             frame = inspect.currentframe()
             f = frame.f_back if frame is not None else None
             try:
                 localns: dict[str, Any] = {}
                 scope_dicts: list[dict[str, Any]] = []
-                qualname = getattr(func, "__qualname__", "")
+                qualname = getattr(hint_target, "__qualname__", "")
                 enclosing_names = {
                     seg for seg in qualname.split(".")[:-1] if seg != "<locals>"
                 }
-                func_filename = getattr(
-                    getattr(func, "__code__", None), "co_filename", None
-                )
+                func_code = getattr(hint_target, "__code__", None)
+                func_filename = getattr(func_code, "co_filename", None)
                 while f is not None and enclosing_names:
                     if (
                         f.f_code.co_filename == func_filename
@@ -958,15 +1016,16 @@ def macro(
                     f = f.f_back
                 for scope_dict in reversed(scope_dicts):
                     localns.update(scope_dict)
-                if func.__closure__ and func.__code__.co_freevars:
-                    for var_name, cell in zip(
-                        func.__code__.co_freevars, func.__closure__
-                    ):
+                closure = getattr(hint_target, "__closure__", None)
+                if closure and func_code is not None and func_code.co_freevars:
+                    for var_name, cell in zip(func_code.co_freevars, closure):
                         try:
                             localns[var_name] = cell.cell_contents
                         except ValueError:
                             pass
-                hints = get_type_hints(func, localns=localns, include_extras=True)
+                hints = get_type_hints(
+                    hint_target, localns=localns, include_extras=True
+                )
             except Exception as err:
                 logger.warning(
                     "Could not resolve type annotations for macro %r: %s",
@@ -980,9 +1039,13 @@ def macro(
 
         params: dict[str, _MacroParameter] = {}
         for p_name, param in sig.parameters.items():
-            if param.kind in (
-                inspect.Parameter.VAR_POSITIONAL,
-                inspect.Parameter.VAR_KEYWORD,
+            if (
+                param.kind
+                in (
+                    inspect.Parameter.VAR_POSITIONAL,
+                    inspect.Parameter.VAR_KEYWORD,
+                )
+                or p_name in bound_keywords
             ):
                 continue
             type_hint = hints.get(p_name, Any)
@@ -1001,11 +1064,58 @@ def macro(
             )
 
         ret_type = hints.get("return", sig.return_annotation)
+        is_coro = inspect.iscoroutinefunction(hint_target)
+        filtered_sig = sig.replace(
+            parameters=[p for n, p in sig.parameters.items() if n not in bound_keywords]
+        )
+        filtered_annotations = {
+            k: v for k, v in hints.items() if k not in bound_keywords
+        }
 
+        def _wrap_target() -> Callable[..., Any]:
+            wrapper: Callable[..., Any]
+            if is_coro:
+
+                async def _async_wrapper(*args: Any, **kwargs: Any) -> Any:
+                    for k in kwargs:
+                        if k in bound_keywords:
+                            raise TypeError(
+                                f"{macro_name}() got an unexpected keyword argument"
+                                f" {k!r}"
+                            )
+                    return await func(*args, **kwargs)
+
+                wrapper = _async_wrapper
+            else:
+
+                def _sync_wrapper(*args: Any, **kwargs: Any) -> Any:
+                    for k in kwargs:
+                        if k in bound_keywords:
+                            raise TypeError(
+                                f"{macro_name}() got an unexpected keyword argument"
+                                f" {k!r}"
+                            )
+                    return func(*args, **kwargs)
+
+                wrapper = _sync_wrapper
+
+            wrapper.__name__ = fallback_name
+            wrapper.__qualname__ = getattr(unwrapped, "__qualname__", fallback_name)
+            wrapper.__doc__ = raw_doc
+            wrapper.__module__ = getattr(unwrapped, "__module__", wrapper.__module__)
+            setattr(wrapper, "__signature__", filtered_sig)
+            wrapper.__annotations__ = filtered_annotations
+            return wrapper
+
+        target_func = (
+            _wrap_target()
+            if bound_keywords or hasattr(func, "__a2ui_macro__")
+            else func
+        )
         meta = _MacroMetadata(
             name=macro_name,
             description=doc,
-            func=func,
+            func=target_func,
             parameters=params,
             return_type=ret_type,
             allowed_parents=_normalize_component_names(
@@ -1015,8 +1125,13 @@ def macro(
                 allowed_children, "allowed_children"
             ),
         )
-        func.__a2ui_macro__ = meta  # type: ignore[attr-defined]
-        return func
+        try:
+            target_func.__a2ui_macro__ = meta  # type: ignore[attr-defined]
+        except (AttributeError, TypeError):
+            target_func = _wrap_target()
+            meta.func = target_func
+            target_func.__a2ui_macro__ = meta  # type: ignore[attr-defined]
+        return target_func
 
     if callable(name):
         return _decorate(name)
@@ -1025,3 +1140,6 @@ def macro(
         return _decorate(func, explicit_name=name)
 
     return decorator
+
+
+__all__ = ["macro"]
