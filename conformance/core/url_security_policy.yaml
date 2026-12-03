@@ -221,6 +221,54 @@
       context: navigation
       expect: null
 
+- name: baseline_numeric_hosts_must_be_dotted_decimal_ipv4
+  features: [F-CORE-46]
+  description: >-
+    An http(s) host whose last label is a number passes only as a dotted-decimal
+    IPv4 address with four parts from 0 to 255 and no leading zeros. Shorthand,
+    octal, hexadecimal and single-number forms, and invalid numeric hosts, are
+    blocked, because URL parsers disagree on them. Non-ASCII hosts pass the
+    baseline.
+  action: url_policy_check
+  policy: {type: permissive}
+  steps:
+    - url: "https://127.0.0.1/a.png"
+      context: media
+      expect: "https://127.0.0.1/a.png"
+    - url: "https://10.0.0.255:8080/page"
+      context: navigation
+      expect: "https://10.0.0.255:8080/page"
+    - url: "https://127.1/a.png"
+      context: media
+      expect: null
+    - url: "https://0x7f.0.0.1/a.png"
+      context: media
+      expect: null
+    - url: "https://0177.0.0.1/a.png"
+      context: media
+      expect: null
+    - url: "https://08.0.0.1/a.png"
+      context: media
+      expect: null
+    - url: "https://2130706433/a.png"
+      context: media
+      expect: null
+    - url: "https://256.0.0.1/a.png"
+      context: media
+      expect: null
+    - url: "https://1.2.3.4.5/a.png"
+      context: media
+      expect: null
+    - url: "https://foo.0x10/a.png"
+      context: media
+      expect: null
+    - url: "https://example.123/page"
+      context: navigation
+      expect: null
+    - url: "https://fa\u00df.de/a.png"
+      context: media
+      expect: "https://fa\u00df.de/a.png"
+
 - name: baseline_navigation_schemes
   features: [F-CORE-46]
   description: >-
@@ -330,6 +378,42 @@
     - url: "https://any.example.org/app"
       context: iframe
       expect: "https://any.example.org/app"
+
+- name: allowlist_matches_ascii_hosts_and_ipv6_addresses
+  features: [F-CORE-46]
+  description: >-
+    Host lists match ASCII hosts only. A non-ASCII host never matches, even when
+    its punycode form is listed, because parsers convert it differently. An IPv6
+    entry matches the same address in any valid form.
+  action: url_policy_check
+  policy:
+    type: allowlist
+    media: [fass.de, xn--fa-hia.de, "[::1]", 127.0.0.1]
+  steps:
+    - url: "https://fass.de/a.png"
+      context: media
+      expect: "https://fass.de/a.png"
+    - url: "https://xn--fa-hia.de/a.png"
+      context: media
+      expect: "https://xn--fa-hia.de/a.png"
+    - url: "https://fa\u00df.de/a.png"
+      context: media
+      expect: null
+    - url: "https://FA\u00df.de/a.png"
+      context: media
+      expect: null
+    - url: "https://127.0.0.1/a.png"
+      context: media
+      expect: "https://127.0.0.1/a.png"
+    - url: "https://[::1]/a.png"
+      context: media
+      expect: "https://[::1]/a.png"
+    - url: "https://[0:0::1]/a.png"
+      context: media
+      expect: "https://[0:0::1]/a.png"
+    - url: "https://[::2]/a.png"
+      context: media
+      expect: null
 
 - name: allowlist_wildcard_matches_subdomains_only
   features: [F-CORE-46]

@@ -50,6 +50,7 @@ The baseline blocks a URL that:
 3. Contains a backslash anywhere. Browsers read `\` as `/`, so `/\evil.example` reaches another host.
 4. Uses `http:` or `https:` without `//` followed by a non-empty host, such as `https:evil.example` or `https:///evil.example`.
 5. Starts with `//` (a protocol-relative URL, which reaches another host).
+6. Uses `http:` or `https:` with a host whose last label is a number (decimal, or hexadecimal with `0x`), unless the host is an IPv4 address in dotted-decimal form: four parts from 0 to 255 without leading zeros, such as `127.0.0.1`. Browsers read shorthand, octal, and hexadecimal forms such as `127.1`, `0177.0.0.1`, `0x7f.0.0.1`, and `2130706433` as `127.0.0.1`, and treat other hosts ending in a number (`256.0.0.1`, `1.2.3.4.5`, `foo.0x10`) as invalid. SDK URL parsers disagree on these, so the baseline blocks them all.
 
 Scheme names compare without regard to case. A URL without a scheme (a scheme is letters, digits, `+`, `-`, or `.`, starting with a letter and followed by `:`) is relative. What passes depends on the context:
 
@@ -78,6 +79,8 @@ The allowlist policy adds a host list per context, and accepts `allowSvgDataUrls
    2. A `host:port` entry matches only that host and port, even when the port is the scheme's default: `example.com:443` matches `https://example.com/` but not `http://example.com/`.
    3. `*.example.com` matches subdomains at any depth (`a.example.com`, `a.b.example.com`) but not `example.com` itself, and not hosts such as `evil-example.com` or `example.com.evil.com`.
    4. Hosts compare without regard to case.
+   5. Entries match hosts written in ASCII only. A host with non-ASCII characters, such as `faß.de`, never matches an entry, because browsers convert it to a punycode name (`xn--fa-hia.de`) by rules that SDK URL parsers don't all follow. Hosts that need an internationalized name list and use its punycode form.
+   6. An IPv6 entry such as `[::1]` matches the same address written in any valid form, such as `[0:0::1]`.
 4. Once a context has a list, relative URLs are blocked in that context unless the host opts in for it.
 5. `data:`, `mailto:`, and `tel:` URLs have no host, so host lists don't apply to them. They still pass only in the contexts the baseline allows.
 6. An optional rewrite per context changes an allowed URL, for example to send media through a proxy. The rewrite runs after the host check, and the baseline then checks the rewritten URL again, so a rewrite can't produce a URL the baseline blocks.
