@@ -436,6 +436,7 @@ export {
   PermissiveUrlSecurityPolicy,
   redactUrl,
   URL_CONTEXT_KEYWORD,
+  URL_CONTEXTS,
   type UrlCheckInfo,
   type UrlContext,
   type UrlContextAnnotation,

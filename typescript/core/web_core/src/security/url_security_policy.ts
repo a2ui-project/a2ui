@@ -327,11 +327,17 @@ export function applyUrlSecurityPolicy(
 }
 
 /**
- * Returns a form of a URL that is safe to log: `scheme://host[:port]` for a
- * URL with a host, `data:<media type>` for a `data:` URL, `relative` for a
- * relative URL, and `<scheme>:` otherwise. The path, query, fragment, user
- * info, and `data:` payload, any of which may carry exfiltrated data, are
- * dropped.
+ * Returns a form of a URL that is safe to log. The path, query, fragment,
+ * user info, and `data:` payload, any of which may carry exfiltrated data,
+ * are dropped.
+ *
+ * - An `http(s)` URL whose host passes the baseline checks (and that has no
+ *   unsafe characters) becomes `scheme://host[:port]`, with the host written
+ *   as allowlists compare it: percent-decoded, lowercase, without one
+ *   trailing dot, and IPv6 in compressed form. A default port is left out.
+ * - Any other `http(s)` URL becomes its scheme alone, such as `https:`.
+ * - A `data:` URL becomes `data:<media type>`, or `data:` without one.
+ * - A relative URL becomes `relative`, and any other URL `<scheme>:`.
  *
  * @param url The URL to redact.
  */
@@ -342,12 +348,14 @@ export function redactUrl(url: string): string {
     const mediaType = /^data:([a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+)/i.exec(url)?.[1];
     return mediaType ? `data:${mediaType.toLowerCase()}` : 'data:';
   }
-  // Without `//` (as in `https:evil.example`) the parser would still find a
-  // host, but the baseline treats such a URL as having none.
-  if ((scheme === 'http' || scheme === 'https') && HTTP_WITH_AUTHORITY.test(url)) {
+  // The baseline's host checks keep out hosts that URL parsers read
+  // differently (`127.1`, `faß.de`), which would otherwise redact to a host
+  // the URL never named.
+  if ((scheme === 'http' || scheme === 'https') && classifyBaselineUrl(url, 'navigation')) {
     try {
       const parsed = new URL(url);
-      if (parsed.host) return `${parsed.protocol}//${parsed.host}`;
+      const host = parsed.hostname.endsWith('.') ? parsed.hostname.slice(0, -1) : parsed.hostname;
+      if (host) return `${scheme}://${host}${parsed.port ? `:${parsed.port}` : ''}`;
     } catch {
       // Falls through to the scheme alone.
     }
