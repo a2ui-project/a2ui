@@ -46,7 +46,7 @@ function isJsonObject(value: unknown): value is JsonObject {
 
 /**
  * Whether a property name looks like it holds a URL: `url`, `uri`, `href`,
- * `src`, or a name ending in `Url`, `Uri`, `_url`, or `_uri`.
+ * `src`, or a name ending in `Url`, `URL`, `Uri`, `URI`, `_url`, or `_uri`.
  *
  * @param name The property name.
  */
@@ -146,11 +146,15 @@ export function findUrlAnnotationProblems(document: unknown, catalogId?: string)
     report(label, `${label}: no ${URL_CONTEXT_KEYWORD}`);
   };
 
-  const walk = (schema: unknown, component: string, path: string, seen: ReadonlySet<string>) => {
+  // Each `$ref` is followed once per component, under the first path that
+  // reaches it. Following it again on every path would repeat its problems and
+  // take time exponential in the depth of shared definitions.
+  const walk = (schema: unknown, component: string, path: string, seen: Set<string>) => {
     if (!isJsonObject(schema)) return;
     const ref = schema['$ref'];
     if (typeof ref === 'string' && !seen.has(ref)) {
-      walk(resolveLocalRef(document, ref), component, path, new Set([...seen, ref]));
+      seen.add(ref);
+      walk(resolveLocalRef(document, ref), component, path, seen);
     }
     for (const keyword of ['allOf', 'anyOf', 'oneOf']) {
       const branches = schema[keyword];

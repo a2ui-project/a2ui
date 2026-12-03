@@ -18,7 +18,8 @@ Renderers check a component property against the URL security policy only
 when the catalog marks it with `x-a2ui-url-context` (`media`, `navigation`, or
 `iframe`). A property whose name looks like a URL but holds something else is
 marked `"none"`. This module finds component properties whose names look like
-URLs (`url`, `uri`, `href`, `src`, `*Url`, `*Uri`) and carry no mark.
+URLs (`url`, `uri`, `href`, `src`, `*Url`, `*URL`, `*Uri`, `*URI`, `*_url`,
+`*_uri`) and carry no mark.
 
 Run it as a script to check catalog files; it exits with status 1 when any
 property is unmarked or a mark has an unknown value:
@@ -174,12 +175,16 @@ def find_url_annotation_problems(catalog: dict[str, Any]) -> list[str]:
     )
     problems: list[str] = []
 
-    def walk(schema: Any, component: str, path: str, seen: frozenset[str]) -> None:
+    # Each `$ref` is followed once per component, under the first path that
+    # reaches it. Following it again on every path would repeat its problems
+    # and take time exponential in the depth of shared definitions.
+    def walk(schema: Any, component: str, path: str, seen: set[str]) -> None:
         if not isinstance(schema, dict):
             return
         ref = schema.get("$ref")
         if isinstance(ref, str) and ref not in seen:
-            walk(_resolve_local_ref(catalog, ref), component, path, seen | {ref})
+            seen.add(ref)
+            walk(_resolve_local_ref(catalog, ref), component, path, seen)
         for keyword in ("allOf", "anyOf", "oneOf"):
             branches = schema.get(keyword)
             if isinstance(branches, list):
@@ -232,7 +237,7 @@ def find_url_annotation_problems(catalog: dict[str, Any]) -> list[str]:
         report(label, f"{label}: no {URL_CONTEXT_KEYWORD}")
 
     for component, schema in components.items():
-        walk(schema, component, "", frozenset())
+        walk(schema, component, "", set())
 
     # Shared definitions may hold a map-valued mark that no component path reaches.
     def scan_definitions(
