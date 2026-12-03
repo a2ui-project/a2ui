@@ -32,6 +32,7 @@ import {
 } from '@a2ui/web_core/v1_0';
 import {render} from 'lit';
 import {z} from 'zod';
+import {observeHostContext} from './frame_sizing.js';
 import type {SandboxProtocol, SandboxResource} from './sandbox_bootstrap.js';
 import {resetSandboxConfig, resolveSandboxUrl, type SandboxMode} from './sandbox_config.js';
 import {
@@ -145,6 +146,7 @@ describe('SandboxedFrameElement', () => {
   let surface: SurfaceModel;
   let addedListeners: EventListenerOrEventListenerObject[];
   let removedListeners: EventListenerOrEventListenerObject[];
+  let cleanups: Array<() => void>;
 
   function componentProps(props: Record<string, unknown>) {
     processor.processMessages([
@@ -176,6 +178,7 @@ describe('SandboxedFrameElement', () => {
   beforeEach(() => {
     addedListeners = [];
     removedListeners = [];
+    cleanups = [];
     spyOn(window, 'addEventListener')
       .and.callThrough()
       .and.callFake((type: string, listener: EventListenerOrEventListenerObject | null) => {
@@ -206,6 +209,9 @@ describe('SandboxedFrameElement', () => {
   });
 
   afterEach(() => {
+    for (const cleanup of cleanups) {
+      cleanup();
+    }
     render(null, container);
     container.remove();
     surface.dispose();
@@ -401,12 +407,50 @@ describe('SandboxedFrameElement', () => {
 
     element.requestSize(undefined, 320);
     await waitFor(() => frame.style.height === '320px', 'app resize applied');
-    expect(element.style.height).toBe('320px');
+    // Host has `box-sizing: border-box` and a default 1px border (2px vertical), so it adds 2px
+    // to keep the inner frame at the exact requested height.
+    expect(element.style.height).toBe('322px');
+    expect(frame.getBoundingClientRect().height).toBe(320);
+
+    element.requestSize(undefined, 321);
+    await waitFor(() => frame.style.height === '321px', '1px app resize applied');
+    expect(element.style.height).toBe('323px');
+    expect(frame.getBoundingClientRect().height).toBe(321);
 
     componentProps({content: '<p>hello</p>', height: 200});
     await element.updateComplete;
     expect(element.style.height).toBe('200px');
     expect(frame.style.height).toBe('');
+  });
+
+  it('does not trigger a shrink loop when an app re-emits observed container dimensions', async () => {
+    const {element, frame} = await renderFrame({content: '<p>hello</p>'});
+    const observedHeights: number[] = [];
+    let echoEnabled = false;
+    cleanups.push(
+      observeHostContext(frame, ({containerDimensions}) => {
+        observedHeights.push(containerDimensions.height);
+        if (echoEnabled) {
+          element.requestSize(undefined, containerDimensions.height);
+        }
+      }),
+    );
+
+    await waitFor(() => observedHeights.length > 0, 'initial host context observed');
+    echoEnabled = true;
+
+    element.requestSize(undefined, 320);
+    await waitFor(() => frame.style.height === '320px', 'app resize applied');
+    await waitFor(
+      () => observedHeights[observedHeights.length - 1] === 320,
+      'observed frame height matches requested size',
+    );
+
+    // Wait across multiple 100ms throttle windows to confirm no 2px shrink feedback loop occurs.
+    await new Promise(resolve => setTimeout(resolve, 350));
+    expect(frame.style.height).toBe('320px');
+    expect(element.style.height).toBe('322px');
+    expect(frame.getBoundingClientRect().height).toBe(320);
   });
 
   it('leaves the height to the stylesheet without a height property', async () => {

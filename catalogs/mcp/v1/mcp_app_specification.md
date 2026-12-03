@@ -435,7 +435,7 @@ To prevent layout instability, the host enforces the following rules on `ui/noti
 
 1. **Clamping:** Height must be clamped between 100px and 2000px; width must be clamped between 200px and 3000px.
 2. **Throttling:** Consecutive size changes must be throttled to a maximum of one redraw per 100 milliseconds.
-3. **Threshold Gate:** Size changes of less than 5 pixels are ignored.
+3. **Threshold Gate:** Size changes of less than 1 pixel are ignored.
 
 ### JSON payload protection over the bridge
 
