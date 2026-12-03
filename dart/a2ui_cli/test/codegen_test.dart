@@ -496,7 +496,10 @@ void main() {
                 'type': 'object',
                 'default': {'theme': 'dark', 'count': 42},
               },
+              'maxRows': {'type': 'integer', 'minimum': 1, 'default': 10},
+              'title': {'type': 'string', 'default': 'Untitled'},
             },
+            'required': ['title'],
           },
         },
       };
@@ -505,14 +508,56 @@ void main() {
       final emitter = PythonEmitter(analysed);
       final String code = emitter.generate();
 
+      expect(code, contains('from pydantic import Field'));
       expect(
         code,
-        contains('sizes: Optional[Sequence[str]] = ["s", "m", "l"]'),
+        contains(
+          'sizes: Optional[Sequence[str]] = Field(\n'
+          '        default=None, json_schema_extra={"default": ["s", "m", "l"]}\n'
+          '    )',
+        ),
       );
       expect(
         code,
         contains(
-          'config: Optional[Mapping[str, Any]] = {"theme": "dark", "count": 42}',
+          'config: Optional[Mapping[str, Any]] = Field(\n'
+          '        default=None, json_schema_extra={"default": {"theme": "dark", "count": 42}}\n'
+          '    )',
+        ),
+      );
+      expect(
+        code,
+        contains(
+          'max_rows: Optional[int] = Field(\n'
+          '        default=None, alias="maxRows", ge=1, json_schema_extra={"default": 10}\n'
+          '    )',
+        ),
+      );
+      // Required field with a schema default does not receive default=None.
+      expect(code, contains('    title: str\n'));
+
+      // Default alone (no alias or bounds) still triggers `from pydantic import Field`.
+      final String defaultOnlyCode = PythonEmitter(
+        CatalogAnalyzer.analyzeCodegen(
+          CodegenCatalog.fromJson({
+            'catalogId': 'https://a2ui.org/catalogs/test/default_only',
+            'components': {
+              'Tag': {
+                'type': 'object',
+                'properties': {
+                  'tone': {'type': 'string', 'default': 'neutral'},
+                },
+              },
+            },
+          }),
+        ),
+      ).generate();
+      expect(defaultOnlyCode, contains('from pydantic import Field'));
+      expect(
+        defaultOnlyCode,
+        contains(
+          'tone: Optional[str] = Field('
+          'default=None, json_schema_extra={"default": "neutral"})',
         ),
       );
     });

@@ -21,7 +21,6 @@
           "placeholder": {
             "@path": "/form/emailPlaceholder"
           },
-          "variant": "shortText",
           "@checks": [
             {
               "condition": {
@@ -42,15 +41,12 @@
           "children": {
             "path": "/form/items",
             "componentId": "item_tmpl"
-          },
-          "direction": "vertical",
-          "align": "stretch"
+          }
         },
         {
           "component": "Text",
           "id": "root__text_1",
-          "text": "Submit",
-          "variant": "body"
+          "text": "Submit"
         },
         {
           "component": "Button",
@@ -72,9 +68,7 @@
         {
           "component": "Column",
           "id": "root__column_1",
-          "children": ["root__textfield_1", "root__list_1", "root__button_1"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["root__textfield_1", "root__list_1", "root__button_1"]
         },
         {
           "component": "Card",
