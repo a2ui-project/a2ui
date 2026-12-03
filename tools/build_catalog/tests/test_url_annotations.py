@@ -61,6 +61,7 @@ class LooksLikeUrlPropertyTest(unittest.TestCase):
             "hrefs",
             "Url",
             "uriScheme",
+            "url\n",
         ]:
             with self.subTest(name=name):
                 self.assertFalse(looks_like_url_property(name))
@@ -104,6 +105,8 @@ class FindUrlAnnotationProblemsTest(unittest.TestCase):
                     "properties": {
                         "imageUrl": {"type": "string", "x-a2ui-url-context": "image"},
                         "title": {"type": "string", "x-a2ui-url-context": True},
+                        "src": {"type": "string", "x-a2ui-url-context": None},
+                        "href": {"type": "string", "x-a2ui-url-context": ["media"]},
                     }
                 }
             })
@@ -113,6 +116,8 @@ class FindUrlAnnotationProblemsTest(unittest.TestCase):
             [
                 'Card.imageUrl: unknown x-a2ui-url-context value "image"',
                 "Card.title: unknown x-a2ui-url-context value true",
+                "Card.src: unknown x-a2ui-url-context value null",
+                'Card.href: unknown x-a2ui-url-context value ["media"]',
             ],
         )
 

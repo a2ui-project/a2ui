@@ -54,7 +54,7 @@ BUILT_IN_URL_PROPERTIES: dict[str, dict[str, dict[str, str]]] = {
 }
 
 _URL_LIKE_NAME = re.compile(
-    r"^(?:url|uri|href|src)$|(?<=[A-Za-z0-9])(?:Url|URL|Uri|URI)$|_(?:url|uri)$"
+    r"^(?:url|uri|href|src)\Z|(?<=[A-Za-z0-9])(?:Url|URL|Uri|URI)\Z|_(?:url|uri)\Z"
 )
 _NON_STRING_TYPES = frozenset(
     {"object", "array", "number", "integer", "boolean", "null"}
@@ -83,7 +83,9 @@ def _may_hold_string(schema: Any) -> bool:
     if isinstance(declared, str):
         return declared not in _NON_STRING_TYPES
     if isinstance(declared, list) and declared:
-        return any(t not in _NON_STRING_TYPES for t in declared)
+        return any(
+            not isinstance(t, str) or t not in _NON_STRING_TYPES for t in declared
+        )
     return True
 
 
@@ -108,6 +110,12 @@ def _resolve_local_ref(root: dict[str, Any], ref: str) -> Any:
     return current
 
 
+def _catalog_id(catalog: dict[str, Any]) -> Any:
+    """Returns the ID a catalog declares: `catalogId`, else `$id`."""
+    catalog_id = catalog.get("catalogId")
+    return catalog.get("$id") if catalog_id is None else catalog_id
+
+
 def find_url_annotation_problems(catalog: dict[str, Any]) -> list[str]:
     """Lists the component properties of a catalog with a missing or bad mark.
 
@@ -128,7 +136,7 @@ def find_url_annotation_problems(catalog: dict[str, Any]) -> list[str]:
     components = catalog.get("components")
     if not isinstance(components, dict):
         return []
-    catalog_id = catalog.get("catalogId") or catalog.get("$id")
+    catalog_id = _catalog_id(catalog)
     built_in = (
         BUILT_IN_URL_PROPERTIES.get(catalog_id, {})
         if isinstance(catalog_id, str)
@@ -166,9 +174,9 @@ def find_url_annotation_problems(catalog: dict[str, Any]) -> list[str]:
 
     def check(prop: Any, component: str, path: str, name: str) -> None:
         label = f"{component}.{path}"
-        mark = prop.get(URL_CONTEXT_KEYWORD) if isinstance(prop, dict) else None
-        if mark is not None:
-            if mark not in URL_CONTEXT_VALUES:
+        if isinstance(prop, dict) and URL_CONTEXT_KEYWORD in prop:
+            mark = prop[URL_CONTEXT_KEYWORD]
+            if not isinstance(mark, str) or mark not in URL_CONTEXT_VALUES:
                 report(
                     label,
                     f"{label}: unknown {URL_CONTEXT_KEYWORD} value {json.dumps(mark)}",
@@ -196,7 +204,7 @@ def add_built_in_url_marks(catalog: Any) -> None:
     """
     if not isinstance(catalog, dict):
         return
-    catalog_id = catalog.get("catalogId") or catalog.get("$id")
+    catalog_id = _catalog_id(catalog)
     built_in = (
         BUILT_IN_URL_PROPERTIES.get(catalog_id) if isinstance(catalog_id, str) else None
     )
