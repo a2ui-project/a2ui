@@ -210,6 +210,29 @@ class FindUrlAnnotationProblemsTest(unittest.TestCase):
         )
         self.assertEqual(problems, ["Tree.iconUrl: no x-a2ui-url-context"])
 
+    def test_follows_each_shared_definition_once_per_component(self):
+        # 40 levels of definitions that each reference the next one twice:
+        # following every path would visit 2**40 schemas.
+        defs = {
+            f"D{i}": {
+                "properties": {
+                    "a": {"$ref": f"#/$defs/D{i + 1}"},
+                    "b": {"$ref": f"#/$defs/D{i + 1}"},
+                }
+            }
+            for i in range(40)
+        }
+        defs["D40"] = {"properties": {"iconUrl": DYNAMIC_STRING}}
+        problems = find_url_annotation_problems(
+            catalog(
+                {"Card": {"properties": {"x": {"$ref": "#/$defs/D0"}}}},
+                **{"$defs": defs},
+            )
+        )
+        self.assertEqual(
+            problems, [f"Card.x{'.a' * 40}.iconUrl: no x-a2ui-url-context"]
+        )
+
     def test_built_in_list_covers_basic_catalog_ids_only(self):
         components = {
             "Image": {"properties": {"url": DYNAMIC_STRING}},
