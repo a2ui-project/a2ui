@@ -2,14 +2,14 @@
 
 ## Overview
 
-This specification defines the **A2UI MCP Extension**, a transport binding for carrying A2UI v1.0 messages, reusable layout templates, capability advertisements, data models, and renderer events over the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/specification/2026-07-28).
+This specification defines the **A2UI MCP Extension**, a transport binding for carrying [A2UI v1.0](../../../docs/a2ui_protocol.md) surface layouts, per-call data updates, capability advertisements, synchronized data models, and renderer events over the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/specification/2026-07-28).
 
-Delivering A2UI over MCP separates static presentation layouts from per-call dynamic data:
+Delivering A2UI over MCP separates reusable static component layouts from dynamic per-call data:
 
-- **Layout templates (`a2ui://` resources):** MCP servers publish static component trees (`createSurface` and `updateComponents`) as MCP resources with MIME type `application/a2ui+json`. Component properties bind to JSON Pointer paths (such as `{"@path": "/title"}`) rather than hardcoded values, allowing clients to fetch and cache each template once.
+- **Layout templates (`a2ui://` resources):** MCP servers publish declarative component trees ([`createSurface`](../../../json/agent_to_renderer.json#/$defs/CreateSurfaceMessage) and [`updateComponents`](../../../json/agent_to_renderer.json#/$defs/UpdateComponentsMessage)) as MCP resources with media type `application/a2ui+json`. Component properties bind to JSON Pointer paths (such as `{"@path": "/title"}`) rather than hardcoded literals, allowing clients to fetch and cache each template once.
 - **Tool-to-resource linkage (`_meta.ui`):** Tools reference their layout template via `_meta.ui.resourceUri` on the tool descriptor (`tools/list`), on the tool result (`CallToolResult`), or on both.
-- **Per-call data updates (`tools/call`):** Tool executions return lightweight `updateDataModel` messages inside an `EmbeddedResource` (`mimeType: "application/a2ui+json"`), paired with a plain `TextContent` fallback for hosts without an A2UI renderer.
-- **Bidirectional interaction:** Surfaces can invoke domain MCP tools directly (for example, via `callMcpTool` in the MCP Catalog) or forward generic A2UI `action` and `error` events to dedicated `a2ui_action` and `a2ui_error` tools.
+- **Per-call data updates (`tools/call`):** Tool executions return [`updateDataModel`](../../../json/agent_to_renderer.json#/$defs/UpdateDataModelMessage) (or other A2UI v1.0) messages inside an MCP `EmbeddedResource` (`mimeType: "application/a2ui+json"`), paired with a plain `TextContent` fallback for hosts without an A2UI renderer.
+- **Bidirectional interaction:** Surfaces invoke domain MCP tools directly via [`callMcpTool`](../../../../../catalogs/mcp/v1/catalog.json#/functions/callMcpTool) in the [A2UI MCP Catalog](../../../../../catalogs/mcp/v1/catalog.json), or forward generic A2UI [`action`](../../../json/renderer_to_agent.json#/properties/action), [`error`](../../../json/renderer_to_agent.json#/properties/error), and function RPC envelopes to dedicated server tools.
 
 ```mermaid
 sequenceDiagram
@@ -17,83 +17,177 @@ sequenceDiagram
   participant Server as MCP Server
 
   Client->>Server: tools/call (get_recipe_a2ui)
-  Server-->>Client: CallToolResult (updateDataModel + _meta.ui.resourceUri)
-  opt Template not in local cache
+  Server-->>Client: CallToolResult (EmbeddedResource[updateDataModel] + _meta.ui.resourceUri)
+  opt Template not in local cache (or expired / invalidated)
     Client->>Server: resources/read (a2ui://recipe-card)
-    Server-->>Client: TextResourceContents (createSurface + updateComponents)
+    Server-->>Client: ReadResourceResult (TextResourceContents[createSurface, updateComponents])
   end
-  Note over Client: Apply cached template (if surface is new) and updateDataModel
+  Note over Client: Initialize surface from template (if not already active)<br/>and apply inline updateDataModel sequentially
 ```
-
-### Scope and Non-Scope
-
-This document specifies native A2UI v1.0 transport over MCP using `application/a2ui+json`. It does not replace [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) (`ui://`, `text/html;profile=mcp-app`), which embeds sandboxed HTML iframes; an MCP host MAY support both extensions simultaneously.
 
 ### Normative Language
 
-The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHOULD**, **SHOULD NOT**, and **MAY** in this document are to be interpreted as described in RFC 2119.
+The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHALL NOT**, **SHOULD**, **SHOULD NOT**, **RECOMMENDED**, **MAY**, and **OPTIONAL** in this document are to be interpreted as described in [RFC 2119](https://datatracker.ietf.org/doc/html/rfc2119) and [RFC 8174](https://datatracker.ietf.org/doc/html/rfc8174).
 
-## Extension Identifier and Media Type
+## Architecture and Scope
 
-The A2UI MCP Extension uses the following identifiers:
+### Protocol Roles
 
-| Identifier               | Value                   | Purpose                                                                                                                  |
-| :----------------------- | :---------------------- | :----------------------------------------------------------------------------------------------------------------------- |
-| **Extension identifier** | `org.a2ui/a2ui`         | Identifies the A2UI extension in MCP `extensions` capability maps (following MCP `2026-07-28` reverse-DNS naming rules). |
-| **MIME type**            | `application/a2ui+json` | Identifies A2UI v1.0 JSON message list payloads in MCP resources and embedded tool results.                              |
-| **URI scheme**           | `a2ui://`               | Identifies A2UI layout template resources and inline A2UI data resources.                                                |
+An A2UI-over-MCP deployment involves three logical roles:
 
-Explicit extension activation is optional. Hosts and servers MAY negotiate A2UI support via capability advertisements, or hosts MAY detect `application/a2ui+json` resources and `_meta.ui` pointers directly.
+- **MCP Server (Agent / UI Producer):** Exposes `a2ui://` layout resources and MCP tools that emit A2UI v1.0 message lists (`application/a2ui+json`).
+- **MCP Host / Client:** Manages JSON-RPC connections to one or more MCP servers, enforces per-server resource and data-model isolation, coordinates any language model context, and bridges payloads to and from the A2UI Renderer.
+- **A2UI Renderer:** Validates inbound A2UI v1.0 envelopes against negotiated catalogs, maintains surface component trees and local data models, renders native UI components, and dispatches user actions, function calls, and validation or runtime errors.
+
+### Relationship to Adjacent Specifications
+
+A2UI over MCP complements—and can coexist on the same host with—other MCP and A2UI specifications:
+
+| Specification                                                            | Identifier / Media Type                                              | Scope                                                                                                                                                     |
+| :----------------------------------------------------------------------- | :------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **A2UI MCP Extension** _(this document)_                                 | `org.a2ui/a2ui` · `a2ui://` · `application/a2ui+json`                | Carries declarative A2UI v1.0 JSON message lists over MCP resources and tool calls for native rendering by the host's A2UI renderer (no iframe required). |
+| **[A2UI MCP Catalog](../../../../../catalogs/mcp/v1/catalog.json)**      | `https://a2ui.org/specification/v1_0/catalogs/mcp/catalog.json`      | Defines renderer-side functions (`callMcpTool`, `transformData`, `updateDataModel`, `split`, `regexCapture`) and the `McpApp` component.                  |
+| **[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)** | `io.modelcontextprotocol/ui` · `ui://` · `text/html;profile=mcp-app` | Delivers self-contained HTML documents rendered inside a double-iframe sandbox communicating over `postMessage` JSON-RPC.                                 |
+| **[A2UI A2A Extension](../../a2a/docs/a2ui_extension_specification.md)** | `https://a2ui.org/a2a-extension/a2ui/v1.0` · `application/a2ui+json` | Carries A2UI v1.0 message lists inside Agent-to-Agent (`DataPart`) envelopes and message metadata.                                                        |
+
+An MCP host MAY support both `org.a2ui/a2ui` and `io.modelcontextprotocol/ui` simultaneously, routing `a2ui://` (`application/a2ui+json`) resources to its native A2UI renderer and `ui://` (`text/html;profile=mcp-app`) resources to its MCP Apps iframe sandbox.
+
+## Identifiers, URI Scheme, and Media Type
+
+The A2UI MCP Extension reserves the following protocol identifiers:
+
+| Artifact                 | Value                   | Purpose                                                                                                                                                                                       |
+| :----------------------- | :---------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Extension identifier** | `org.a2ui/a2ui`         | Identifies this extension in MCP `extensions` capability maps, following [MCP `2026-07-28` `_meta` prefix rules](https://modelcontextprotocol.io/specification/2026-07-28/basic/index#_meta). |
+| **Media type**           | `application/a2ui+json` | Identifies UTF-8 JSON-serialized A2UI message payloads in MCP resources, resource links, and embedded tool results.                                                                           |
+| **URI scheme**           | `a2ui://`               | Identifies logical A2UI layout resources, resource templates, and inline data resources.                                                                                                      |
+
+### URI Syntax and Resolution
+
+- Every A2UI resource URI MUST conform to [RFC 3986](https://datatracker.ietf.org/doc/html/rfc3986) and use the `a2ui://` scheme (for example, `a2ui://recipe-card` or `a2ui://billing/invoice-summary`).
+- Per MCP custom URI scheme rules, `a2ui://` URIs are server-scoped logical identifiers, not network-resolvable endpoints. Clients MUST resolve external `a2ui://` URIs exclusively via `resources/read` on the MCP server that declared them.
+
+### Media Type Matching
+
+Producers MUST emit the exact string `"application/a2ui+json"`. Receivers MUST compare the media type essence (`type/subtype`) case-insensitively and SHOULD ignore optional parameters such as `; charset=utf-8`.
+
+### Optional Activation
+
+Explicit capability negotiation is OPTIONAL. Clients and servers MAY negotiate catalog support using [Capability Negotiation](#capability-negotiation), or clients MAY detect `_meta.ui` pointers and `application/a2ui+json` resources directly when invoking tools.
 
 ## A2UI Layout Resources (`a2ui://`)
 
-MCP servers expose reusable A2UI surface templates using standard MCP resources.
+MCP servers expose reusable A2UI surface layouts through the standard MCP [Resources](https://modelcontextprotocol.io/specification/2026-07-28/server/resources) feature. Servers that serve `a2ui://` resources via `resources/read` MUST declare `capabilities.resources` in their server capabilities.
 
-### Resource Declaration
+### Resource Discovery (`resources/list` and `resources/templates/list`)
 
-When listed in `resources/list`, an A2UI layout resource MUST use the following fields:
+When advertising a static layout in `resources/list`, an A2UI resource entry MUST include:
 
-- `uri` (string, required): Unique resource identifier. MUST use the `a2ui://` URI scheme (for example, `"a2ui://recipe-card"`).
-- `name` (string, required): Human-readable display name for the layout resource.
-- `description` (string, optional): Description of the surface layout and its purpose.
-- `mimeType` (string, required): MUST be `"application/a2ui+json"`.
+- `uri` (`string`, REQUIRED): Unique `a2ui://` URI identifying the layout resource.
+- `name` (`string`, REQUIRED): Programmatic or display name of the resource.
+- `mimeType` (`string`, REQUIRED): MUST be `"application/a2ui+json"`.
+- `title` (`string`, OPTIONAL): Human-readable display title.
+- `description` (`string`, OPTIONAL): Summary of the surface layout and bound data paths.
+- `annotations` (`Annotations`, OPTIONAL): Standard MCP resource annotations (`audience`, `priority`, `lastModified`).
 
-Servers SHOULD list A2UI layout resources in `resources/list` to support host inspection and auditing. Because layout resources are primarily discovered through tool metadata (`_meta.ui.resourceUri`), servers MAY omit tool-private layout resources from `resources/list` and `notifications/resources/list_changed`.
+Servers MAY also advertise parameterized layout families via `resources/templates/list` using [RFC 6570](https://datatracker.ietf.org/doc/html/rfc6570) URI templates (for example, `"uriTemplate": "a2ui://dashboards/{layoutId}"`, `"mimeType": "application/a2ui+json"`).
+
+Servers SHOULD include standalone layout resources in `resources/list` to aid inspection and preloading. Because tool-bound layouts are discovered through `_meta.ui.resourceUri`, servers MAY omit tool-private `a2ui://` resources from `resources/list` and `notifications/resources/list_changed`.
 
 Example `resources/list` entry:
 
 ```json
 {
   "uri": "a2ui://recipe-card",
-  "name": "Recipe Card",
-  "description": "Static A2UI recipe card layout template.",
+  "name": "recipe_card",
+  "title": "Recipe Card",
+  "description": "Static A2UI v1.0 recipe card layout template bound to /title and /cookTime.",
   "mimeType": "application/a2ui+json"
 }
 ```
 
-### Resource Content
+### Reading Layout Templates (`resources/read`)
 
-When a client invokes `resources/read` for an `a2ui://` URI, the server MUST return a `contents` array containing a `TextResourceContents` object with:
+When a client calls `resources/read` for an `a2ui://` URI:
 
-- `uri` (string, required): The requested `a2ui://` URI.
-- `mimeType` (string, required): MUST be `"application/a2ui+json"`.
-- `text` (string, required): A UTF-8 JSON-serialized array of A2UI messages that MUST validate against the [Agent-to-Renderer Message List Schema](../../../json/agent_to_renderer_list.json).
+- If the URI exists, the server MUST return a `ReadResourceResult` with a non-empty `contents` array. Each A2UI item MUST set `uri` to the resolved `a2ui://` URI, `mimeType` to `"application/a2ui+json"`, and `text` to a UTF-8 JSON-serialized array validating against the [Agent-to-Renderer Message List Schema](../../../json/agent_to_renderer_list.json).
+- Servers MUST provide A2UI JSON via `text` (`TextResourceContents`). Clients MAY decode base64 `blob` (`BlobResourceContents`) as UTF-8 if encountered.
+- If the requested `a2ui://` URI does not exist, the server MUST NOT return an empty `contents: []` array; it MUST return JSON-RPC error `-32602` (`Invalid params`, or `-32002` on legacy servers, which clients SHOULD also accept).
+- In MCP `2026-07-28` and later, servers MAY include `ttlMs` and `cacheScope` (`"public"` or `"private"`) on `ReadResourceResult` to control client template cache lifetime.
 
-Layout templates SHOULD contain `createSurface` and `updateComponents` messages whose component properties use data bindings (`{"@path": "..."}`) rather than literal values so the template can be cached and populated across multiple tool calls.
+Layout templates SHOULD consist of `createSurface` and `updateComponents` messages that bind dynamic properties to JSON Pointers (`{"@path": "..."}`) rather than literal values so clients can reuse the cached layout across tool calls.
 
-Example `resources/read` response:
+Example decoded A2UI v1.0 layout template array (carried as serialized JSON inside `contents[0].text`):
+
+```json
+[
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "recipe-card",
+      "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+    }
+  },
+  {
+    "version": "1.0",
+    "updateComponents": {
+      "surfaceId": "recipe-card",
+      "components": [
+        {
+          "id": "root",
+          "component": "Card",
+          "child": "main_column"
+        },
+        {
+          "id": "main_column",
+          "component": "Column",
+          "children": ["recipe_title", "cook_time"]
+        },
+        {
+          "id": "recipe_title",
+          "component": "Text",
+          "text": {"@path": "/title"}
+        },
+        {
+          "id": "cook_time",
+          "component": "Text",
+          "text": {"@path": "/cookTime"},
+          "variant": "caption"
+        }
+      ]
+    }
+  }
+]
+```
+
+Example MCP `2026-07-28` `resources/read` JSON-RPC response carrying that template:
 
 ```json
 {
-  "contents": [
-    {
-      "uri": "a2ui://recipe-card",
-      "mimeType": "application/a2ui+json",
-      "text": "[{\"version\":\"1.0\",\"createSurface\":{\"surfaceId\":\"recipe-card\",\"catalogId\":\"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json\"}},{\"version\":\"1.0\",\"updateComponents\":{\"surfaceId\":\"recipe-card\",\"components\":[{\"id\":\"root\",\"component\":\"Card\",\"child\":\"main_column\"},{\"id\":\"main_column\",\"component\":\"Column\",\"children\":[\"recipe_title\",\"cook_time\"]},{\"id\":\"recipe_title\",\"component\":\"Text\",\"text\":{\"@path\":\"/title\"}},{\"id\":\"cook_time\",\"component\":\"Text\",\"text\":{\"@path\":\"/cookTime\"},\"variant\":\"caption\"}]}}]"
-    }
-  ]
+  "jsonrpc": "2.0",
+  "id": "read-1",
+  "result": {
+    "resultType": "complete",
+    "contents": [
+      {
+        "uri": "a2ui://recipe-card",
+        "mimeType": "application/a2ui+json",
+        "text": "[{\"version\":\"1.0\",\"createSurface\":{\"surfaceId\":\"recipe-card\",\"catalogId\":\"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json\"}},{\"version\":\"1.0\",\"updateComponents\":{\"surfaceId\":\"recipe-card\",\"components\":[{\"id\":\"root\",\"component\":\"Card\",\"child\":\"main_column\"},{\"id\":\"main_column\",\"component\":\"Column\",\"children\":[\"recipe_title\",\"cook_time\"]},{\"id\":\"recipe_title\",\"component\":\"Text\",\"text\":{\"@path\":\"/title\"}},{\"id\":\"cook_time\",\"component\":\"Text\",\"text\":{\"@path\":\"/cookTime\"},\"variant\":\"caption\"}]}}]"
+      }
+    ],
+    "ttlMs": 300000,
+    "cacheScope": "public"
+  }
 }
 ```
+
+### Live Updates via Resource Subscriptions
+
+Servers that declare `capabilities.resources.subscribe: true` MAY push asynchronous UI or data updates over MCP resource subscriptions:
+
+1. The client subscribes to one or more `a2ui://` URIs via `subscriptions/listen` with `resourceSubscriptions` in MCP `2026-07-28` (or `resources/subscribe` in MCP `2025-11-25`).
+2. When the server emits `notifications/resources/updated` for a watched `a2ui://` URI, the client MUST evict any cached entry for that URI and issue a fresh `resources/read` request.
+3. When applying the refreshed message list, if the target `surfaceId` is already active in the renderer with the same `catalogId`, the client MUST skip any duplicate `createSurface` envelope for that `surfaceId` (unless preceded by `deleteSurface` in the same list) and apply subsequent `updateComponents`, `updateDataModel`, or `deleteSurface` envelopes in order.
 
 ## Tool-to-Resource Linkage (`_meta.ui`)
 
@@ -102,34 +196,50 @@ Tools associate themselves with A2UI layout templates through the `_meta.ui` obj
 ```typescript
 interface A2uiToolMeta {
   /**
-   * URI (or ordered list of URIs) of the `a2ui://` template resource(s)
-   * used to render results of this tool.
+   * Single `a2ui://` URI or ordered list of `a2ui://` URIs of layout
+   * template resources used to render results of this tool.
    */
   resourceUri?: string | string[];
 
   /**
-   * MIME type of the referenced UI resource.
+   * Media type of the referenced UI resource(s).
    * SHOULD be "application/a2ui+json" for A2UI templates.
    */
-  mimeType?: string;
+  mimeType?: 'application/a2ui+json' | string;
+
+  /**
+   * Controls which callers may discover and invoke the tool.
+   * Defaults to ["model", "app"] when omitted.
+   * - "model": Visible to and callable by the language model / agent.
+   * - "app": Callable by A2UI surfaces connected to this server.
+   */
+  visibility?: Array<'model' | 'app'>;
 }
 ```
 
-### Linkage Rules
+### Linkage and Precedence Rules
 
-- **Tool descriptor (`tools/list`):** Declaring `_meta.ui.resourceUri` on a tool descriptor allows hosts to discover, audit, and optionally prefetch the layout template before the tool is invoked.
-- **Tool result (`CallToolResult`):** Declaring `_meta.ui.resourceUri` on a `CallToolResult` allows a tool to select a layout dynamically at runtime.
-- **Override precedence:** When `CallToolResult._meta.ui.resourceUri` is present, its URI(s) MUST replace any default `resourceUri` declared on the tool descriptor in `tools/list`, rather than appending to them.
-- **Disambiguation:** Servers SHOULD set `_meta.ui.mimeType` to `"application/a2ui+json"` so hosts that support multiple UI extensions (such as MCP Apps with `text/html;profile=mcp-app`) can route the resource without inspecting its contents first.
-- **Resource availability:** Every URI referenced in `_meta.ui.resourceUri` MUST be readable via `resources/read` on the same MCP server connection.
+- **Static declaration (`tools/list`):** Setting `_meta.ui.resourceUri` on a tool descriptor lets hosts audit and optionally prefetch layout templates before the tool runs.
+- **Dynamic selection (`CallToolResult`):** Setting `_meta.ui.resourceUri` on a `CallToolResult` lets a tool choose or switch layout templates at runtime based on its arguments or result data.
+- **Override precedence:** When `CallToolResult._meta.ui.resourceUri` yields one or more non-empty URI strings, that list MUST replace any `resourceUri` declared on the `tools/list` descriptor for that call rather than appending to it. Empty strings and duplicate URIs MUST be ignored while preserving first-seen order.
+- **Media-type disambiguation:** Servers SHOULD set `_meta.ui.mimeType` to `"application/a2ui+json"` whenever `resourceUri` targets an A2UI resource so dual-capable hosts can distinguish A2UI templates from MCP Apps (`text/html;profile=mcp-app`) before calling `resources/read`.
+- **Same-server availability:** Every URI in `_meta.ui.resourceUri` MUST be readable via `resources/read` on the same MCP server.
 
-Example `tools/list` entry:
+### Tool Visibility (`_meta.ui.visibility`)
+
+Aligned with MCP Apps tool visibility semantics, `_meta.ui.visibility` scopes who may discover and invoke a tool:
+
+- If `visibility` is omitted, it defaults to `["model", "app"]`.
+- **Model filtering (`tools/list`):** Hosts MUST omit tools whose `visibility` excludes `"model"` (for example, `visibility: ["app"]`) from the tool list exposed to language models. UI-only helper tools—such as pagination callbacks, filter handlers, `a2ui_action`, and `a2ui_error`—SHOULD set `visibility: ["app"]`.
+- **Surface invocation (`tools/call`):** Hosts MUST reject surface-originated `tools/call` invocations (such as `callMcpTool`) targeting tools whose `visibility` excludes `"app"` (for example, `visibility: ["model"]`), and MUST NOT route `visibility: ["app"]` calls across different MCP servers.
+
+Example `tools/list` descriptor:
 
 ```json
 {
   "name": "get_recipe_a2ui",
   "title": "Get Recipe A2UI",
-  "description": "Returns recipe data and links to the recipe-card template.",
+  "description": "Returns recipe data and links to the recipe-card layout template.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -140,7 +250,8 @@ Example `tools/list` entry:
   "_meta": {
     "ui": {
       "resourceUri": "a2ui://recipe-card",
-      "mimeType": "application/a2ui+json"
+      "mimeType": "application/a2ui+json",
+      "visibility": ["model", "app"]
     }
   }
 }
@@ -148,58 +259,91 @@ Example `tools/list` entry:
 
 ## Tool Result Encoding (`tools/call`)
 
-When a tool executes, it returns per-call A2UI messages inside `CallToolResult.content` as an MCP `EmbeddedResource` (`type: "resource"`).
+When an MCP tool executes, it returns per-call A2UI envelopes inside `CallToolResult.content`.
 
-### Inline A2UI Resource Format
+### Inline `EmbeddedResource` Payloads
 
-An inline A2UI content item MUST have:
+Servers encode per-call A2UI messages as an MCP `EmbeddedResource` item (`type: "resource"`) in `CallToolResult.content`:
 
-- `type`: `"resource"`
-- `resource.uri`: An `a2ui://` URI identifying the payload (for example, `"a2ui://recipe-card/data"`).
-- `resource.mimeType`: `"application/a2ui+json"`.
-- `resource.text`: A UTF-8 JSON-serialized array of A2UI messages that MUST validate against the [Agent-to-Renderer Message List Schema](../../../json/agent_to_renderer_list.json).
+- `type` (`string`, REQUIRED): MUST be `"resource"`.
+- `resource.uri` (`string`, REQUIRED): An `a2ui://` URI identifying the inline payload (for example, `"a2ui://recipe-card/data"`).
+- `resource.mimeType` (`string`, REQUIRED): MUST be `"application/a2ui+json"`.
+- `resource.text` (`string`, REQUIRED): A UTF-8 JSON-serialized array of A2UI v1.0 messages validating against the [Agent-to-Renderer Message List Schema](../../../json/agent_to_renderer_list.json).
+- `annotations` (`Annotations`, OPTIONAL): Standard MCP content annotations (see [LLM Context Visibility](#llm-context-visibility-annotationsaudience)).
 
-When paired with a layout template via `_meta.ui.resourceUri`, the inline array typically contains one or more `updateDataModel` messages targeting the template's `surfaceId`. A tool MAY also return self-contained `createSurface`, `updateComponents`, and `updateDataModel` messages inline without referencing an external template resource.
+When paired with a layout template via `_meta.ui.resourceUri`, the inline array typically carries [`updateDataModel`](../../../json/agent_to_renderer.json#/$defs/UpdateDataModelMessage) messages targeting the template's `surfaceId`, and MAY also carry [`updateComponents`](../../../json/agent_to_renderer.json#/$defs/UpdateComponentsMessage), [`deleteSurface`](../../../json/agent_to_renderer.json#/$defs/DeleteSurfaceMessage), [`callRendererFunction`](../../../json/agent_to_renderer.json#/$defs/CallRendererFunctionMessage), or [`agentFunctionResponse`](../../../json/agent_to_renderer.json#/$defs/AgentFunctionResponseMessage). A tool MAY also omit `_meta.ui.resourceUri` and return a self-contained message list beginning with `createSurface` directly inside the inline `EmbeddedResource`.
 
-### Graceful Degradation
+Example decoded `updateDataModel` array (serialized inside `resource.text`):
 
-Servers SHOULD include at least one `TextContent` item (`type: "text"`) in `CallToolResult.content` alongside any A2UI `EmbeddedResource`. Hosts that do not support A2UI ignore the `application/a2ui+json` resource and present the text summary instead.
+```json
+[
+  {
+    "version": "1.0",
+    "updateDataModel": {
+      "surfaceId": "recipe-card",
+      "path": "/",
+      "value": {
+        "title": "Herb-Crusted Baked Salmon",
+        "cookTime": "18 mins"
+      }
+    }
+  }
+]
+```
+
+### `ResourceLink` Items
+
+Tools MAY include MCP `ResourceLink` items (`type: "resource_link"`, `mimeType: "application/a2ui+json"`, `uri: "a2ui://..."`) in `CallToolResult.content` to reference additional `a2ui://` resources on the same server. Clients that support `ResourceLink` items resolve them via `resources/read` using the same per-server cache as `_meta.ui.resourceUri`. Servers SHOULD prefer `_meta.ui.resourceUri` for primary layout templates because `_meta.ui` can also be declared statically on `tools/list`.
+
+### Graceful Degradation and `structuredContent`
+
+- **Text fallback:** Servers SHOULD include at least one `TextContent` item (`type: "text"`) in `CallToolResult.content` summarizing the outcome. MCP hosts without an A2UI renderer ignore `application/a2ui+json` resources and display or forward the text summary.
+- **Structured data:** Tools MAY additionally populate `CallToolResult.structuredContent` (conforming to `outputSchema`, when declared) so callers such as [`callMcpTool`](../../../../../catalogs/mcp/v1/catalog.json#/functions/callMcpTool) can bind structured tool outputs directly to a `targetDataPath` in a calling surface's data model.
+
+### Tool Execution Errors (`isError: true`)
+
+If a tool returns `isError: true` on `CallToolResult`—or fails with a JSON-RPC protocol error—the client MUST treat the invocation as failed, MUST NOT hydrate `_meta.ui.resourceUri` templates or apply `application/a2ui+json` resources from that response, and MUST leave any `targetDataPath` on the calling surface unmodified.
 
 ### LLM Context Visibility (`annotations.audience`)
 
-When an LLM host orchestrates MCP tool calls, servers MAY attach standard MCP resource `annotations.audience` to an A2UI `EmbeddedResource` to control whether the raw A2UI JSON enters the model's conversation context:
+When an LLM host orchestrates MCP tool calls, servers MAY attach `annotations.audience` to an A2UI `EmbeddedResource` to control whether raw A2UI JSON enters the language model's context window:
 
-| `annotations.audience` | Host behavior                                                                                                                                                    |
-| :--------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| _(omitted)_            | Visible to both the user's A2UI renderer and the LLM.                                                                                                            |
-| `["user"]`             | Rendered for the user and excluded from the LLM context window. RECOMMENDED for presentation-only payloads when a `TextContent` summary is provided for the LLM. |
-| `["assistant"]`        | Passed to the LLM for follow-up reasoning without rendering on the client.                                                                                       |
+| `annotations.audience`                 | Normative Host and Renderer Behavior                                                                                                                                                        |
+| :------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| _(omitted)_ or `["user", "assistant"]` | Processed by the A2UI renderer for the user and eligible for inclusion in LLM context.                                                                                                      |
+| `["user"]`                             | Processed by the A2UI renderer for the user and excluded from the LLM context window. **RECOMMENDED** when a `TextContent` or `structuredContent` summary is already present for the model. |
+| `["assistant"]`                        | Included in LLM context only. The A2UI renderer MUST NOT apply `EmbeddedResource` blocks whose `annotations.audience` array is present and excludes `"user"`.                               |
 
-Example `CallToolResult`:
+Example MCP `2026-07-28` `tools/call` response:
 
 ```json
 {
-  "content": [
-    {
-      "type": "text",
-      "text": "Generated recipe: Herb-Crusted Baked Salmon (18 mins)"
-    },
-    {
-      "type": "resource",
-      "resource": {
-        "uri": "a2ui://recipe-card/data",
-        "mimeType": "application/a2ui+json",
-        "text": "[{\"version\":\"1.0\",\"updateDataModel\":{\"surfaceId\":\"recipe-card\",\"path\":\"/\",\"value\":{\"title\":\"Herb-Crusted Baked Salmon\",\"cookTime\":\"18 mins\"}}}]"
+  "jsonrpc": "2.0",
+  "id": "call-1",
+  "result": {
+    "resultType": "complete",
+    "content": [
+      {
+        "type": "text",
+        "text": "Generated recipe: Herb-Crusted Baked Salmon (18 mins)"
       },
-      "annotations": {
-        "audience": ["user"]
+      {
+        "type": "resource",
+        "resource": {
+          "uri": "a2ui://recipe-card/data",
+          "mimeType": "application/a2ui+json",
+          "text": "[{\"version\":\"1.0\",\"updateDataModel\":{\"surfaceId\":\"recipe-card\",\"path\":\"/\",\"value\":{\"title\":\"Herb-Crusted Baked Salmon\",\"cookTime\":\"18 mins\"}}}]"
+        },
+        "annotations": {
+          "audience": ["user"]
+        }
       }
-    }
-  ],
-  "_meta": {
-    "ui": {
-      "resourceUri": "a2ui://recipe-card",
-      "mimeType": "application/a2ui+json"
+    ],
+    "_meta": {
+      "ui": {
+        "resourceUri": "a2ui://recipe-card",
+        "mimeType": "application/a2ui+json"
+      }
     }
   }
 }
@@ -207,47 +351,50 @@ Example `CallToolResult`:
 
 ## Client Hydration, Caching, and Processing Rules
 
-When an A2UI-capable MCP client receives a `CallToolResult`, it MUST follow these hydration and processing rules:
+### Hydration Sequence
 
-1. **Resolve template URIs:** Determine the effective `_meta.ui.resourceUri` list, using `CallToolResult._meta.ui` if present and otherwise falling back to the tool's `tools/list` descriptor.
-2. **Fetch and cache templates:** For each referenced URI, look up the decoded A2UI messages in the client's local cache. On a cache miss, fetch the resource from the same MCP server via `resources/read`, decode all `application/a2ui+json` content items, and cache them by URI. Clients MAY prefetch declared templates after `tools/list`.
-3. **Avoid recreating live surfaces:** Before applying a cached template's messages, check whether its `createSurface.surfaceId` is already active in the renderer. If the surface is already live, the client MUST skip reapplying the template's initialization messages rather than recreating the surface.
-4. **Apply inline messages:** Extract and decode every `EmbeddedResource` item in `CallToolResult.content` with `mimeType: "application/a2ui+json"` (and `annotations.audience` not excluding `"user"`) and apply those messages in order after any template initialization.
+Upon receiving a non-error `CallToolResult` (`isError` absent or `false`), an A2UI-capable MCP client MUST execute the following steps in order:
 
-### Sequential Processing and Error Handling
+1. **Resolve template URIs:** Compute the ordered, deduplicated list of template URIs from `CallToolResult._meta.ui.resourceUri` if non-empty, otherwise from the tool's `tools/list` `_meta.ui.resourceUri` descriptor, followed by any `resource_link` items in `CallToolResult.content` with `mimeType: "application/a2ui+json"`.
+2. **Fetch and cache templates per server:** For each template URI, look up the decoded message list in the cache scoped to that MCP server connection. On a cache miss (or expired `ttlMs`), call `resources/read` on that server, parse all `application/a2ui+json` content items, and cache the decoded messages. Clients MAY bound cache size (for example, via LRU eviction) and MAY prefetch tool-declared templates after `tools/list`.
+3. **Deduplicate live surfaces:** For each resolved template, inspect its decoded messages before applying them. If any message in the template is a `createSurface` whose `surfaceId` already exists as an active surface in the renderer (and is not preceded by `deleteSurface`), the client MUST skip re-applying that template's initialization messages so the live surface is preserved without raising a duplicate-surface state error. If that surface was previously removed via `deleteSurface`, the template MUST be applied again to recreate it.
+4. **Apply inline tool-result messages:** Extract every `EmbeddedResource` in `CallToolResult.content` whose `resource.mimeType` matches `application/a2ui+json` and whose `annotations.audience` (if present) includes `"user"`, decode its JSON payload, and process the resulting messages in order.
 
-- **Non-transactional lists:** Each A2UI message array (whether from `resources/read` or an inline `EmbeddedResource`) is NOT a transactional unit. Receivers MUST process messages in the array sequentially.
-- **Individual message failures:** If a single message in a valid JSON array fails schema validation or application (for example, an invalid component reference), the receiver SHOULD log or report the error (via `a2ui_error` when configured) and MUST continue processing the remaining messages in the array.
-- **Malformed JSON payloads:** If a resource declares `mimeType: "application/a2ui+json"` but its `text` field is not valid JSON or not a JSON array, the client MUST treat the resource as failed and MUST NOT apply partial state.
-- **Batched repainting:** To prevent intermediate states from flickering, renderers SHOULD defer repainting the UI until all messages in the list have been processed.
+### Envelope Normalization and Sequential Processing
+
+- **Array format and interoperability:** Compliant v1.0 servers MUST serialize a JSON array of messages, each carrying `"version": "1.0"`, conforming to [`agent_to_renderer_list.json`](../../../json/agent_to_renderer_list.json). For backward compatibility with pre-v1.0 MCP servers, clients MAY accept a single bare A2UI message object (treating it as a single-element array) and MAY populate a missing `"version"` field with a configured default version.
+- **Non-transactional sequential execution:** A message list is NOT a transactional unit; atomicity applies per individual message. Receivers MUST process envelopes sequentially in array order so synchronous surface mutations (`createSurface`, `updateComponents`, `updateDataModel`, `deleteSurface`) take effect before subsequent envelopes in the list.
+- **Per-message error isolation:** If an individual message in a syntactically valid JSON list fails schema or topology validation, the renderer SHOULD report or log the failure (forwarding it to `a2ui_error` when configured) and MUST continue processing the remaining messages in the list.
+- **Malformed JSON rejection:** If a resource or `EmbeddedResource` declares `application/a2ui+json` but its payload is not valid JSON, the client MUST fail that resource read or tool hydration without applying partial text from the malformed block.
+- **Batched repainting:** Renderers SHOULD defer repainting the UI until all messages in a batch (template plus inline `EmbeddedResource` items for the turn) have been processed to avoid visual flicker.
 
 ## Capability Negotiation
 
-When an MCP server supports multiple A2UI catalogs or protocol versions, clients and servers exchange capabilities using the standard A2UI v1.0 schemas:
+When an MCP server supports multiple A2UI catalogs, protocol versions, or inline catalog definitions, clients and servers exchange capabilities validated against the core A2UI v1.0 schemas:
 
-- **Renderer capabilities:** MUST validate against the [Renderer Capabilities Schema](../../../json/renderer_capabilities.json).
-- **Agent (server) capabilities:** MUST validate against the [Agent Capabilities Schema](../../../json/agent_capabilities.json).
+- **Renderer capabilities:** MUST validate against [`renderer_capabilities.json`](../../../json/renderer_capabilities.json).
+- **Agent (server) capabilities:** MUST validate against [`agent_capabilities.json`](../../../json/agent_capabilities.json).
 
-### Capability Scoping
+### Modern MCP (`2026-07-28` and Later)
 
-- **Per-request capabilities** (carried in `params._meta`) are scoped to that request's turn. On a stateless server, omitting renderer capabilities for a version means the client offers no A2UI support for that turn.
-- **Session-level capabilities** (carried in the legacy `initialize` handshake) are scoped to the lifetime of the MCP session.
+MCP `2026-07-28` is stateless at the protocol layer: every request carries required `io.modelcontextprotocol/*` metadata in `params._meta`, and servers advertise capabilities via `server/discover`.
 
-### Modern MCP (`2026-07-28` and later)
-
-In MCP `2026-07-28` and later, protocol capabilities are exchanged via `server/discover` and per-request `_meta` metadata using the `extensions` capability map.
-
-**Client-to-server (`params._meta`):** Clients advertise A2UI renderer capabilities under `io.modelcontextprotocol/clientCapabilities.extensions["org.a2ui/a2ui"]`:
+- **Client-to-server (`params._meta`):** Clients advertise renderer capabilities inside `params._meta["io.modelcontextprotocol/clientCapabilities"].extensions["org.a2ui/a2ui"].rendererCapabilities`:
 
 ```json
 {
   "jsonrpc": "2.0",
-  "method": "tools/call",
   "id": "call-123",
+  "method": "tools/call",
   "params": {
     "name": "generate_report",
     "arguments": {"date": "2026-07-28"},
     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+        "name": "a2ui-enabled-host",
+        "version": "1.0.0"
+      },
       "io.modelcontextprotocol/clientCapabilities": {
         "extensions": {
           "org.a2ui/a2ui": {
@@ -267,44 +414,56 @@ In MCP `2026-07-28` and later, protocol capabilities are exchanged via `server/d
 }
 ```
 
-**Server-to-client (`server/discover`):** Servers MAY advertise their A2UI capabilities in the `server/discover` result under `capabilities.extensions["org.a2ui/a2ui"]`:
+- **Server-to-client (`server/discover`):** Servers MAY advertise their A2UI capabilities in `DiscoverResult.capabilities.extensions["org.a2ui/a2ui"].agentCapabilities`:
 
 ```json
 {
-  "capabilities": {
-    "tools": {},
-    "resources": {},
-    "extensions": {
-      "org.a2ui/a2ui": {
-        "agentCapabilities": {
-          "1.0": {
-            "supportedCatalogIds": [
-              "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
-            ],
-            "acceptsInlineCatalogs": false
+  "jsonrpc": "2.0",
+  "id": "discover-1",
+  "result": {
+    "resultType": "complete",
+    "supportedVersions": ["2026-07-28"],
+    "capabilities": {
+      "tools": {},
+      "resources": {},
+      "extensions": {
+        "org.a2ui/a2ui": {
+          "agentCapabilities": {
+            "1.0": {
+              "supportedCatalogIds": [
+                "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+              ],
+              "acceptsInlineCatalogs": false
+            }
           }
         }
+      }
+    },
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": {
+        "name": "recipe-server",
+        "version": "1.0.0"
       }
     }
   }
 }
 ```
 
-### Legacy Handshake and Stateless Per-Call Metadata (`2025-11-25` and earlier)
+### Legacy MCP (`2025-11-25` and Earlier)
 
-For MCP `2025-11-25` and earlier—or dual-era implementations—clients advertise renderer capabilities using the `a2ui` namespace:
+On MCP `2025-11-25` and earlier, implementations establish session capabilities during `initialize` or pass per-call `_meta` to stateless HTTP servers:
 
-- **Stateful sessions (`initialize`):** Declare `params.capabilities.a2ui.rendererCapabilities` once during the `initialize` handshake. The server stores these capabilities for the session lifetime.
+- **Session handshake (`initialize`):** Clients declare `params.capabilities.extensions["org.a2ui/a2ui"].rendererCapabilities` (per SEP-1724) or `params.capabilities.a2ui.rendererCapabilities`, which stateful servers retain for the session lifetime:
 
 ```json
 {
   "jsonrpc": "2.0",
-  "method": "initialize",
   "id": "init-123",
+  "method": "initialize",
   "params": {
     "protocolVersion": "2025-11-25",
     "clientInfo": {
-      "name": "a2ui-enabled-client",
+      "name": "a2ui-enabled-host",
       "version": "1.0.0"
     },
     "capabilities": {
@@ -323,13 +482,13 @@ For MCP `2025-11-25` and earlier—or dual-era implementations—clients adverti
 }
 ```
 
-- **Stateless servers (`tools/call`):** When an HTTP MCP server does not retain session state, pass the same `rendererCapabilities` object in `params._meta.a2ui.rendererCapabilities` on individual `tools/call` requests:
+- **Stateless per-call metadata (`tools/call`):** On `2025-11-25` stateless HTTP servers, clients attach `params._meta.a2ui.rendererCapabilities` on individual `tools/call` requests:
 
 ```json
 {
   "jsonrpc": "2.0",
-  "method": "tools/call",
   "id": "call-123",
+  "method": "tools/call",
   "params": {
     "name": "generate_report",
     "arguments": {"date": "2026-03-01"},
@@ -348,19 +507,44 @@ For MCP `2025-11-25` and earlier—or dual-era implementations—clients adverti
 }
 ```
 
+### Server Capability Resolution Order and Fallback
+
+To interoperate cleanly across modern, legacy, and dual-era MCP clients, servers inspecting renderer capabilities for a request MUST check the following locations in order and use the first match:
+
+1. `params._meta["io.modelcontextprotocol/clientCapabilities"].extensions["org.a2ui/a2ui"].rendererCapabilities`
+2. `params._meta["org.a2ui/rendererCapabilities"]`
+3. `params._meta.a2ui.rendererCapabilities`
+4. Session capabilities captured at `initialize` (`capabilities.extensions["org.a2ui/a2ui"].rendererCapabilities`, then `capabilities.a2ui.rendererCapabilities`) on legacy `2025-11-25` stateful connections.
+
+**Capability scoping and fallback:**
+
+- Capabilities carried in `params._meta` apply only to that request.
+- Unlike conversational A2A streams, MCP tools are often invoked explicitly by client surfaces (such as `callMcpTool`) without per-call capability headers when targeting fixed-catalog templates. When no `rendererCapabilities` are present:
+  - Tools bound to a fixed static template (`_meta.ui.resourceUri`) MAY still return their `EmbeddedResource` alongside a `TextContent` summary so A2UI clients can hydrate the template while text-only hosts degrade gracefully.
+  - Tools that dynamically generate A2UI surfaces only when negotiated MUST omit `application/a2ui+json` output (or fall back to `TextContent`) when `rendererCapabilities` offers no mutually supported v1.0 catalog.
+
 ## Data Model Synchronization (`rendererDataModel`)
 
-When a surface enables Data Model Sync (`sendDataModel: true` on `createSurface`), the client MUST attach the current renderer data model to subsequent `tools/call` requests sent to that server under `params._meta.a2ui.rendererDataModel`.
+When an active surface created by an MCP server sets `sendDataModel: true` on [`createSurface`](../../../json/agent_to_renderer.json#/$defs/CreateSurfaceMessage), the client MUST attach the synchronized data model to subsequent `tools/call` requests sent to that same server.
 
-The value of `params._meta.a2ui.rendererDataModel` MUST validate against the [Renderer Data Model Schema](../../../json/renderer_data_model.json).
+### Wire Placement and Server Extraction
 
-Example `tools/call` with synchronized data model:
+The synchronized payload MUST validate against [`renderer_data_model.json`](../../../json/renderer_data_model.json):
+
+- **Modern MCP (`2026-07-28` and later):** Clients SHOULD write the object to the vendor-prefixed key `params._meta["org.a2ui/rendererDataModel"]` (conforming to MCP `2026-07-28` third-party `_meta` prefix rules).
+- **Legacy MCP (`2025-11-25` and earlier):** Clients write the object to `params._meta.a2ui.rendererDataModel`. Dual-era clients MAY populate either or both keys.
+- **Server extraction order:** Servers reading synchronized data models MUST check the following paths in order and use the first object present:
+  1. `params._meta["org.a2ui/rendererDataModel"]`
+  2. `params._meta.a2ui.rendererDataModel`
+  3. `params._meta.a2uiRendererDataModel` _(for cross-transport A2A/MCP adapters)_
+
+Example MCP `2026-07-28` `tools/call` request carrying `rendererDataModel`:
 
 ```json
 {
   "jsonrpc": "2.0",
-  "method": "tools/call",
   "id": "call-456",
+  "method": "tools/call",
   "params": {
     "name": "a2ui_action",
     "arguments": {
@@ -373,14 +557,14 @@ Example `tools/call` with synchronized data model:
       }
     },
     "_meta": {
-      "a2ui": {
-        "rendererDataModel": {
-          "version": "1.0",
-          "surfaces": {
-            "contact_form_1": {
-              "user_id": "12345",
-              "email": "user@example.com"
-            }
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities": {},
+      "org.a2ui/rendererDataModel": {
+        "version": "1.0",
+        "surfaces": {
+          "contact_form_1": {
+            "user_id": "12345",
+            "email": "user@example.com"
           }
         }
       }
@@ -391,48 +575,89 @@ Example `tools/call` with synchronized data model:
 
 ## Renderer-to-Server Interaction
 
-A2UI surfaces rendered over MCP support two interaction patterns, which MAY be used independently or together.
+A2UI surfaces rendered over MCP communicate user interactions, function calls, and client errors back to the server using two complementary patterns.
 
-### Direct Domain Tool Calls
+### Pattern 1: Direct Domain Tool Calls (`callMcpTool`)
 
-Components can invoke server-exposed domain tools directly via `functionCall` using the MCP Catalog (`https://a2ui.org/specification/v1_0/catalogs/mcp/catalog.json`), where `@call: "callMcpTool"` dispatches a `tools/call` request with resolved data-bound arguments and feeds any returned A2UI resources back into the renderer.
-
-### Generic Event and Error Forwarding Tools
-
-When MCP serves as the sole bidirectional A2UI transport (without a separate A2A or AG-UI channel), servers MAY expose dedicated `a2ui_action` and `a2ui_error` tools to receive renderer-to-agent messages defined in [`renderer_to_agent.json`](../../../json/renderer_to_agent.json).
-
-#### `a2ui_action`
-
-When a component emits an A2UI `action` event, the client resolves all data bindings in `action.event.context` and invokes the server's `a2ui_action` tool with the fields of the [`action`](../../../json/renderer_to_agent.json) object as `arguments`:
-
-- `name` (string, required): The action name from `action.event.name`.
-- `surfaceId` (string, required): The originating surface ID.
-- `sourceComponentId` (string, required): The component ID that triggered the action.
-- `timestamp` (string, required): ISO 8601 timestamp of when the event occurred.
-- `context` (object, required): Resolved key-value map from `action.event.context`.
-- `userMessage` (string, optional): Resolved human-readable description from `action.event.userMessage`.
-- `metadata` (object, optional): Optional renderer metadata (such as `extensions`).
-
-Servers implementing `a2ui_action` MUST declare at least the five required parameters (`name`, `surfaceId`, `sourceComponentId`, `timestamp`, `context`) in the tool's `inputSchema` so schema-validating MCP SDKs do not strip fields. The tool's `CallToolResult` MAY return updated A2UI messages (via `EmbeddedResource` and optional `_meta.ui`) and/or `TextContent`.
-
-Example `a2ui_action` request:
+Components MAY invoke domain MCP tools directly via `functionCall` using [`callMcpTool`](../../../../../catalogs/mcp/v1/catalog.json#/functions/callMcpTool) from the [A2UI MCP Catalog](../../../../../catalogs/mcp/v1/catalog.json):
 
 ```json
 {
-  "jsonrpc": "2.0",
-  "method": "tools/call",
-  "id": "call-456",
-  "params": {
-    "name": "a2ui_action",
-    "arguments": {
-      "name": "confirm_booking",
-      "surfaceId": "booking-surface",
-      "sourceComponentId": "confirm_button",
-      "timestamp": "2026-07-28T12:00:00Z",
-      "context": {
-        "start": "2026-08-01",
-        "end": "2026-08-05"
+  "version": "1.0",
+  "updateComponents": {
+    "surfaceId": "recipe-form",
+    "components": [
+      {
+        "id": "submit_button",
+        "component": "Button",
+        "child": "submit_button_text",
+        "variant": "primary",
+        "action": {
+          "functionCall": {
+            "@call": "callMcpTool",
+            "catalogId": "https://a2ui.org/specification/v1_0/catalogs/mcp/catalog.json",
+            "args": {
+              "name": "get_recipe_a2ui",
+              "arguments": {
+                "cookingStyle": {"@path": "/cookingStyle"},
+                "protein": {"@path": "/protein"}
+              },
+              "targetDataPath": "/lastRecipeResult"
+            }
+          }
+        }
       }
+    ]
+  }
+}
+```
+
+When `callMcpTool` executes:
+
+1. The renderer resolves dynamic bindings in `name`, `arguments`, and optional `targetDataPath` against the invoking component's data context, then sends `tools/call` to the MCP server owning that tool.
+2. Any `_meta.ui` templates and inline `application/a2ui+json` `EmbeddedResource` items in the response are hydrated according to [Client Hydration, Caching, and Processing Rules](#client-hydration-caching-and-processing-rules).
+3. If `targetDataPath` is set and the call succeeds, the extracted result payload (`toolName`, `toolInput`, `toolResult`, `structuredContent`, `text`, `json`) replaces the value at `targetDataPath`. If multiple overlapping calls target the same resolved path on the same data model, stale responses arriving after a newer call has started MUST NOT overwrite `targetDataPath` (latest-call-wins).
+
+### Pattern 2: Generic Renderer-to-Agent Tools
+
+When MCP acts as the sole bidirectional A2UI transport (without a separate A2A or AG-UI channel), servers MAY expose reserved `visibility: ["app"]` tools to receive all four renderer-to-agent message types defined in [`renderer_to_agent.json`](../../../json/renderer_to_agent.json):
+
+| Renderer-to-Agent Envelope                                                                              | MCP Tool Name            | Recommended `_meta.ui.visibility` |
+| :------------------------------------------------------------------------------------------------------ | :----------------------- | :-------------------------------- |
+| [`action`](../../../json/renderer_to_agent.json#/properties/action)                                     | `a2ui_action`            | `["app"]`                         |
+| [`error`](../../../json/renderer_to_agent.json#/properties/error)                                       | `a2ui_error`             | `["app"]`                         |
+| [`callAgentFunction`](../../../json/renderer_to_agent.json#/properties/callAgentFunction)               | `a2ui_call_function`     | `["app"]`                         |
+| [`rendererFunctionResponse`](../../../json/renderer_to_agent.json#/properties/rendererFunctionResponse) | `a2ui_function_response` | `["app"]`                         |
+
+Each of these tools MAY return follow-up A2UI v1.0 messages (`updateDataModel`, `updateComponents`, `deleteSurface`, `callRendererFunction`, `agentFunctionResponse`) in `CallToolResult.content` using the standard `EmbeddedResource` encoding.
+
+#### `a2ui_action`
+
+When a component triggers an `action.event`, the renderer resolves all dynamic bindings in `context` and `userMessage` and invokes `a2ui_action` with the properties of [`action`](../../../json/renderer_to_agent.json#/properties/action) as `arguments`:
+
+- `name` (`string`, REQUIRED): Action identifier from `action.event.name`.
+- `surfaceId` (`string`, REQUIRED): Originating surface ID.
+- `sourceComponentId` (`string`, REQUIRED): Component ID that triggered the event.
+- `timestamp` (`string`, REQUIRED): ISO 8601 (`date-time`) event timestamp.
+- `context` (`object`, REQUIRED): Resolved key-value map from `action.event.context`.
+- `userMessage` (`string`, OPTIONAL): Resolved human-readable description from `action.event.userMessage`.
+- `metadata` (`object`, OPTIONAL): Optional renderer metadata (such as `extensions`).
+
+Servers implementing `a2ui_action` MUST declare at least the five required fields (`name`, `surfaceId`, `sourceComponentId`, `timestamp`, `context`) in `inputSchema` so schema-validating MCP SDKs do not strip properties before handler execution.
+
+Example `a2ui_action` `tools/call` `params`:
+
+```json
+{
+  "name": "a2ui_action",
+  "arguments": {
+    "name": "confirm_booking",
+    "surfaceId": "booking-surface",
+    "sourceComponentId": "confirm_button",
+    "timestamp": "2026-07-28T12:00:00Z",
+    "context": {
+      "start": "2026-08-01",
+      "end": "2026-08-05"
     }
   }
 }
@@ -440,36 +665,36 @@ Example `a2ui_action` request:
 
 #### `a2ui_error`
 
-When a renderer encounters an inbound validation error or runtime expression error, the client MAY forward the fields of the [`error`](../../../json/renderer_to_agent.json) object to the server's `a2ui_error` tool so the server can log the failure or return a corrective A2UI payload:
+When a renderer encounters a schema validation failure or runtime evaluation error, the client MAY invoke `a2ui_error` with the properties of [`error`](../../../json/renderer_to_agent.json#/properties/error) so the server can log diagnostics or return a corrective A2UI update:
 
-- `code` (string, required): Machine-readable error code (for example, `"VALIDATION_FAILED"`, `"UNALLOWED_PARENT"`, `"UNALLOWED_CHILD"`, or a generic error code).
-- `message` (string, required): Short human-readable error description.
-- `surfaceId` (string, conditional): Originating surface ID (required for validation errors and surface-scoped generic errors).
-- `path` (string, conditional): JSON Pointer to the invalid field (required for validation errors).
-- `functionCallId` (string, conditional): Invocation ID for function-scoped generic errors.
+- **Validation errors** (`code` in `"VALIDATION_FAILED"`, `"UNALLOWED_PARENT"`, `"UNALLOWED_CHILD"`): MUST include `code`, `surfaceId`, `path` (JSON Pointer to the offending field), and `message`.
+- **Generic errors** (any other `code`): MUST include `code`, `message`, and exactly one of `surfaceId` or `functionCallId`.
 
-Example `a2ui_error` request:
+Example `a2ui_error` `tools/call` `params`:
 
 ```json
 {
-  "jsonrpc": "2.0",
-  "method": "tools/call",
-  "id": "call-789",
-  "params": {
-    "name": "a2ui_error",
-    "arguments": {
-      "code": "VALIDATION_FAILED",
-      "surfaceId": "booking-surface",
-      "path": "/components/0/text",
-      "message": "Expected string or DynamicString for Text.text."
-    }
+  "name": "a2ui_error",
+  "arguments": {
+    "code": "VALIDATION_FAILED",
+    "surfaceId": "booking-surface",
+    "path": "/components/0/text",
+    "message": "Expected string or DynamicString for Text.text."
   }
 }
 ```
 
+#### Remote Function Calls (`a2ui_call_function` and `a2ui_function_response`)
+
+In MCP integrations, server-executed operations SHOULD normally be modeled as standard MCP tools invoked via `callMcpTool`. When a cross-transport A2UI catalog instead uses [`callAgentFunction`](../../../json/renderer_to_agent.json#/properties/callAgentFunction) or [`callRendererFunction`](../../../json/agent_to_renderer.json#/$defs/CallRendererFunctionMessage):
+
+- **Renderer → Server (`callAgentFunction`):** The client invokes `a2ui_call_function` with `arguments` matching `callAgentFunction` (`surfaceId`, `functionCallId`, `callFunction`). The server returns the correlated [`agentFunctionResponse`](../../../json/agent_to_renderer.json#/$defs/AgentFunctionResponseMessage) (`functionCallId` and `value` or `error`) inside an `application/a2ui+json` `EmbeddedResource` in `CallToolResult.content`.
+- **Server → Renderer (`callRendererFunction`):** When a tool result delivers a `callRendererFunction` envelope, the renderer validates `catalogId`, `allowedCallers` (`"agentOnly"` or `"rendererOrAgent"`), and `requiresUserActivation` per the [core protocol specification](../../../docs/a2ui_protocol.md#callrendererfunction), executes the function, and sends the resulting [`rendererFunctionResponse`](../../../json/renderer_to_agent.json#/properties/rendererFunctionResponse) (`functionCallId` and `value` or `error`) to `a2ui_function_response` on the originating MCP server.
+
 ## Security Considerations
 
-- **Declarative-only UI:** A2UI payloads contain only declarative JSON references to components and functions in negotiated catalogs, not executable JavaScript or arbitrary HTML. Renderers MUST validate inbound payloads against their supported catalogs and reject unrecognized components or unauthorized function calls.
-- **Same-server resource isolation:** Clients MUST fetch `_meta.ui.resourceUri` templates only from the MCP server connection that returned the tool descriptor or tool result. Cross-server URI resolution MUST NOT be performed implicitly.
-- **Scoped data model exposure:** Clients MUST include `params._meta.a2ui.rendererDataModel` only for surfaces that explicitly enabled `sendDataModel: true`, and MUST scope the `surfaces` map to surfaces owned by the target MCP server so state from one server is not leaked to another.
-- **Payload validation:** Servers SHOULD validate static templates and generated tool payloads against the target A2UI catalog schema before serving them to clients.
+1. **Declarative-only UI and catalog enforcement:** `application/a2ui+json` payloads carry declarative component and function references, never executable JavaScript or raw HTML (unless a surface explicitly mounts a sandboxed `McpApp` component under its own double-iframe CSP rules). Renderers MUST validate all inbound envelopes against negotiated catalogs and MUST enforce `allowedCallers` and `requiresUserActivation` boundaries on every function call.
+2. **Same-server resource and tool isolation:** Clients MUST resolve `_meta.ui.resourceUri` and `resource_link` URIs exclusively against the MCP server connection that produced the tool descriptor or result, and MUST block cross-server calls to `visibility: ["app"]` tools.
+3. **Scoped data model exposure:** Clients MUST include `rendererDataModel` metadata only for surfaces that explicitly set `sendDataModel: true`, and MUST filter `rendererDataModel.surfaces` to surfaces created by the target MCP server so user inputs on one server's surface are never leaked to another server.
+4. **Human-in-the-loop and untrusted metadata:** Following MCP `2026-07-28` security guidance, hosts MUST treat tool descriptions, annotations, and UI templates from untrusted servers as untrusted input. Hosts SHOULD enforce tool allowlists or prompt for user confirmation before surface-initiated `tools/call` requests perform state-changing or sensitive operations.
+5. **Schema `$ref` and resource exhaustion bounds:** Implementations MUST NOT automatically dereference remote network `$ref` URIs when validating inline catalogs or tool schemas, and SHOULD enforce bounds on resource payload size, expression evaluation depth, and per-server template cache entries.

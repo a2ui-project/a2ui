@@ -13,7 +13,8 @@ Instead of repeating the component tree on every tool invocation, the server sen
   configure `@a2ui/catalog-mcp` and invoke MCP tools from Lit, React, or Angular surfaces, see [Call
   MCP Tools from A2UI](/guides/mcp-catalog/). If your MCP server ships a sandboxed HTML widget (`ui://`,
   `text/html;profile=mcp-app`) rather than A2UI JSON messages, see [Embed MCP Apps in A2UI
-  Surfaces](/guides/mcp-apps-in-a2ui/).
+  Surfaces](/guides/mcp-apps-in-a2ui/). For the normative v1.0 wire specification, see the [MCP Extension
+  Specification](/specification/v1.0-mcp-extension-specification/).
 
 <video
   width="100%"
