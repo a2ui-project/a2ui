@@ -137,7 +137,9 @@ export type BaselineUrlKind = 'http' | 'relative' | 'data' | 'mailto' | 'tel';
  * - Control characters, spaces, and backslashes are rejected anywhere in the
  *   URL, including at its ends.
  * - `http:` and `https:` URLs need `//` and a host (`https:evil.example` and
- *   protocol-relative `//evil.example` are rejected).
+ *   protocol-relative `//evil.example` are rejected). A host ending in a
+ *   number must be a dotted-decimal IPv4 address (`127.1`, `0x7f.0.0.1`,
+ *   and `256.0.0.1` are rejected).
  * - `data:` URLs are allowed only as `media`, only with an `image/*`,
  *   `audio/*`, or `video/*` type, and not as `data:image/svg+xml` unless
  *   `allowSvgDataUrls` is set.
@@ -165,7 +167,9 @@ export function classifyBaselineUrl(
   switch (scheme) {
     case 'http':
     case 'https':
-      return HTTP_WITH_AUTHORITY.test(url) && parseHostname(url) ? 'http' : undefined;
+      return HTTP_WITH_AUTHORITY.test(url) && parseHostname(url) && hasUnambiguousHost(url)
+        ? 'http'
+        : undefined;
     case 'data':
       if (context !== 'media' || !MEDIA_DATA_URL.test(url)) return undefined;
       return SVG_DATA_URL.test(url) && !allowSvgDataUrls ? undefined : 'data';
@@ -193,6 +197,52 @@ export function checkUrlBaseline(
   return classifyBaselineUrl(url, context, allowSvgDataUrls) === undefined
     ? undefined
     : (url as string);
+}
+
+/**
+ * Returns the host of an `http(s)` URL as written, without user info and
+ * port, with percent-escapes decoded as the URL parser decodes them. Unlike
+ * `URL.hostname`, it keeps non-ASCII characters and numeric IPv4 forms such
+ * as `127.1` as they are, so callers can see what the parser would rewrite.
+ *
+ * @param url A URL that starts with `http://` or `https://`.
+ * @return The host, or `undefined` if it has an invalid percent-escape.
+ */
+export function rawHttpHost(url: string): string | undefined {
+  const start = url.indexOf('//') + 2;
+  const end = url.slice(start).search(/[/?#]/);
+  const authority = end === -1 ? url.slice(start) : url.slice(start, start + end);
+  const hostAndPort = authority.slice(authority.lastIndexOf('@') + 1);
+  const host = hostAndPort.startsWith('[')
+    ? hostAndPort.slice(0, hostAndPort.indexOf(']') + 1)
+    : hostAndPort.split(':', 1)[0];
+  try {
+    return decodeURIComponent(host);
+  } catch {
+    return undefined;
+  }
+}
+
+const DOTTED_DECIMAL_IPV4 =
+  /^(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+const NUMERIC_LABEL = /^(?:\d+|0x[0-9a-f]*)$/i;
+
+/**
+ * Whether the host of an `http(s)` URL reads the same to every URL parser.
+ * A host whose last label is a decimal or `0x` hexadecimal number must be a
+ * dotted-decimal IPv4 address (four parts from 0 to 255, no leading zeros).
+ * Browsers read shorthand, octal, and hexadecimal forms such as `127.1` as
+ * other addresses and reject other hosts ending in a number, while other
+ * parsers keep them as they are.
+ */
+function hasUnambiguousHost(url: string): boolean {
+  const host = rawHttpHost(url);
+  if (host === undefined) return false;
+  if (host.startsWith('[')) return true;
+  const labels = host.split('.');
+  if (labels.length > 1 && labels[labels.length - 1] === '') labels.pop();
+  if (!NUMERIC_LABEL.test(labels[labels.length - 1])) return true;
+  return DOTTED_DECIMAL_IPV4.test(host);
 }
 
 function parseHostname(url: string): string | undefined {
