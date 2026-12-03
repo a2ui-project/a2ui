@@ -424,8 +424,8 @@ The `csp` lists come from the MCP server. When the host sets a URL security poli
 
 Each CSP source is checked as a URL:
 
-1. A host source is checked with its scheme, host, port and path (`/` when it has none). A source without a scheme is checked as `https`, and `ws:`/`wss:` as `http:`/`https:`.
-2. A wildcard stays in the host: `https://*.example.com` is checked as `https://*.example.com/`. An `AllowlistUrlSecurityPolicy` only allows it when a wildcard entry covers it (`*.example.com`), not for an exact host such as `cdn.example.com`. `*` and scheme sources such as `https:` are checked as `https://*/`, which only a policy that allows every host passes.
+1. A host source is checked with every URL scheme it can match in CSP: `https:` and `wss:` check `https`, while `http:`, `ws:`, and scheme-less hosts check both `http` and `https` (because CSP allows scheme upgrades and scheme-less hosts follow the frame origin), with the source's host, port and path (`/` when it has none).
+2. A wildcard stays in the host: `https://*.example.com` is checked as `https://*.example.com/` (and `*.example.com` as both `http://*.example.com/` and `https://*.example.com/`). An `AllowlistUrlSecurityPolicy` only allows it when a wildcard entry covers it (`*.example.com`), not for an exact host such as `cdn.example.com`. `*`, `http:`, and `ws:` are checked as `http://*/` and `https://*/` (`https:` and `wss:` as `https://*/`), which only a policy that allows every host passes.
 3. A port wildcard (`:*`) passes only when the policy allows both the default port and another port.
 4. `data:` and `blob:` load nothing from a server and are kept as declared.
 5. A source the policy rewrites to another scheme or host, for example to route it through a proxy, is removed, because the app would still connect to the original host.

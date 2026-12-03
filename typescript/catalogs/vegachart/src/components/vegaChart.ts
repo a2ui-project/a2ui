@@ -90,6 +90,7 @@ const DEFAULT_CHART_CONFIG = {
 export interface VegaEmbedResult {
   view?: {
     finalize?: () => void;
+    globalCursor?: (flag?: boolean) => boolean;
   };
   finalize?: () => void;
 }
@@ -159,6 +160,50 @@ const defaultTooltipFormatter: VegaTooltipFormatter = (...args) =>
   tooltipFormatter ? tooltipFormatter(...args) : '';
 
 const DEFAULT_URL_POLICY = new PermissiveUrlSecurityPolicy();
+
+const FORBIDDEN_BIND_KEYS = new Set(['element', 'src', 'formaction', 'style']);
+
+function sanitizeBindEntry(bind: Record<string, unknown>): void {
+  for (const key of Object.keys(bind)) {
+    const lower = key.toLowerCase();
+    if (FORBIDDEN_BIND_KEYS.has(lower)) {
+      delete bind[key];
+      continue;
+    }
+    const val = bind[key];
+    if (lower === 'input' && typeof val === 'string' && val.trim().toLowerCase() === 'image') {
+      delete bind[key];
+      continue;
+    }
+    if (isPlainObject(val)) {
+      sanitizeBindEntry(val);
+    }
+  }
+}
+
+function sanitizeSpecBindings(specObj: Record<string, unknown>): void {
+  for (const listKey of ['params', 'signals'] as const) {
+    const list = specObj[listKey];
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (isPlainObject(item) && isPlainObject(item['bind'])) {
+        sanitizeBindEntry(item['bind']);
+      }
+    }
+  }
+  if (isPlainObject(specObj['spec'])) {
+    sanitizeSpecBindings(specObj['spec']);
+  }
+  for (const arrayKey of ['layer', 'hconcat', 'vconcat', 'concat'] as const) {
+    const children = specObj[arrayKey];
+    if (!Array.isArray(children)) continue;
+    for (const child of children) {
+      if (isPlainObject(child)) {
+        sanitizeSpecBindings(child);
+      }
+    }
+  }
+}
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null && !Array.isArray(val);
@@ -405,9 +450,9 @@ function fixTemporalAxes(specObj: Record<string, unknown>) {
  * - Sets `width` and `height` from the container for standard charts, or
  *   per-subplot dimensions from `calculateFacetSize` for faceted charts.
  * - Applies `fixTemporalAxes`.
- * - Removes `usermeta.embedOptions`, so the spec can't change the embed
- *   options (for example turn on the actions menu, whose editor link opens a
- *   URL the URL security policy never checks).
+ * - Removes `usermeta.embedOptions`, disables `globalCursor`, and confines
+ *   parameter bindings to the chart container without `element`, `src`,
+ *   `formaction`, `style`, or `input: 'image'`.
  *
  * @param vegaSpec The raw Vega-Lite specification.
  * @param containerHeight Target chart height in pixels.
@@ -430,17 +475,30 @@ export function transformSpec(
   const existingConfig = isPlainObject(transformedSpec['config']) ? transformedSpec['config'] : {};
   const existingAxis = isPlainObject(existingConfig['axis']) ? existingConfig['axis'] : {};
   const existingView = isPlainObject(existingConfig['view']) ? existingConfig['view'] : {};
+  const existingEvents = isPlainObject(existingConfig['events']) ? existingConfig['events'] : {};
 
   transformedSpec['config'] = {
     ...DEFAULT_CHART_CONFIG,
     ...existingConfig,
     axis: {...DEFAULT_CHART_CONFIG.axis, ...existingAxis},
     view: {...DEFAULT_CHART_CONFIG.view, ...existingView},
+    events: {
+      ...existingEvents,
+      globalCursor: false,
+      bind: existingEvents['bind'] === 'none' ? 'none' : 'container',
+    },
   };
+
+  if (isPlainObject(transformedSpec['eventConfig'])) {
+    const ec = transformedSpec['eventConfig'];
+    ec['globalCursor'] = false;
+    ec['bind'] = ec['bind'] === 'none' ? 'none' : 'container';
+  }
 
   transformedSpec['autosize'] = facetSize ? {type: 'pad'} : {type: 'fit', contains: 'padding'};
 
   fixTemporalAxes(transformedSpec);
+  sanitizeSpecBindings(transformedSpec);
 
   const usermeta = transformedSpec['usermeta'];
   if (isPlainObject(usermeta)) {
@@ -734,10 +792,12 @@ export class A2uiVegaChartElement extends A2uiLitElement<
 
       if (abortController.signal.aborted) {
         cssUrlGuard.disconnect();
+        this.cssUrlGuardCleanup = undefined;
         result?.finalize?.();
         result?.view?.finalize?.();
         return;
       }
+      result?.view?.globalCursor?.(false);
       this.embedResult = result;
 
       // Sandboxed embedders render into an iframe; size and label it.
@@ -750,6 +810,8 @@ export class A2uiVegaChartElement extends A2uiLitElement<
         if (!iframe.getAttribute('aria-label')) iframe.setAttribute('aria-label', label);
       }
     } catch (e) {
+      this.cssUrlGuardCleanup?.();
+      this.cssUrlGuardCleanup = undefined;
       if (!abortController.signal.aborted) {
         console.error('A2uiVegaChart Error:', e);
       }

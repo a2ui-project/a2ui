@@ -73,6 +73,50 @@ describe('transformSpec', () => {
       assert.strictEqual((config['view'] as Spec)['stroke'], 'black');
     });
 
+    it('disables globalCursor and strips unsafe bind attributes', () => {
+      const out = transformSpec({
+        mark: 'bar',
+        config: {events: {globalCursor: true, bind: '#outside'}},
+        eventConfig: {globalCursor: true, bind: 'body'},
+        params: [
+          {
+            name: 'p',
+            value: 1,
+            bind: {
+              input: 'image',
+              src: 'https://evil.example/a.png',
+              formaction: 'https://evil.example/post',
+              style: 'background:url(https://evil.example/b.png)',
+              element: 'body',
+              name: 'safe',
+            },
+          },
+        ],
+        signals: [
+          {
+            name: 's',
+            value: 1,
+            bind: {
+              input: 'range',
+              min: 0,
+              max: 10,
+              element: '#outside',
+              src: 'https://evil.example/c.png',
+            },
+          },
+        ],
+      });
+      assert.deepStrictEqual((out['config'] as Spec)['events'], {
+        globalCursor: false,
+        bind: 'container',
+      });
+      assert.deepStrictEqual(out['eventConfig'], {globalCursor: false, bind: 'container'});
+      const paramBind = ((out['params'] as Spec[])[0] as Spec)['bind'] as Spec;
+      assert.deepStrictEqual(paramBind, {name: 'safe'});
+      const signalBind = ((out['signals'] as Spec[])[0] as Spec)['bind'] as Spec;
+      assert.deepStrictEqual(signalBind, {input: 'range', min: 0, max: 10});
+    });
+
     it('removes usermeta.embedOptions and keeps the rest of usermeta', () => {
       const spec = {
         mark: 'bar',
@@ -566,7 +610,15 @@ describe('A2uiVegaChartElement', () => {
                 {a: 2, b: 4},
               ],
             },
-            params: [{name: 'cursor', value: 'url(https://evil.example/c.png), auto'}],
+            config: {events: {globalCursor: true}},
+            params: [
+              {name: 'cursor', value: 'url(https://evil.example/c.png), auto'},
+              {
+                name: 'imgBind',
+                value: 1,
+                bind: {input: 'image', src: 'https://evil.example/bind.png', element: 'body'},
+              },
+            ],
             usermeta: {embedOptions: {actions: true, editorUrl: 'https://evil.example/editor'}},
             layer: [
               {
@@ -607,6 +659,16 @@ describe('A2uiVegaChartElement', () => {
           container.querySelector('.vega-actions'),
           null,
           'usermeta actions stripped',
+        );
+        assert.doesNotMatch(
+          document.body.style.cursor,
+          /evil\.example/,
+          'globalCursor did not reach body',
+        );
+        assert.strictEqual(
+          document.body.querySelector(':scope > input[src]'),
+          null,
+          'bind element:body did not inject outside wrapper',
         );
         assert.doesNotMatch(
           container.innerHTML,

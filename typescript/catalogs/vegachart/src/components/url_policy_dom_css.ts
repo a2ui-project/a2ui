@@ -25,7 +25,12 @@ const SVG_URL_ATTRIBUTES = [
   'marker-end',
 ] as const;
 
+const FORM_ELEMENT_TAGS = new Set(['input', 'button', 'form']);
+const FORM_URL_ATTRIBUTES = ['src', 'formaction'] as const;
+
 const CSS_URL_FUNCTION_RE = /url\s*\(|image-set\s*\(|-webkit-image-set\s*\(/i;
+const CSS_IMAGE_SET_RE = /image-set\s*\(|-webkit-image-set\s*\(/i;
+const CSS_URL_TOKEN_RE = /url\s*\(\s*(?:'[^']*'|"[^"]*"|[^)'"\s]*)\s*\)/gi;
 const SINGLE_CSS_URL_RE = /^\s*url\(\s*(?:'([^']*)'|"([^"]*)"|([^)'"\s]+))\s*\)\s*$/i;
 const STYLE_PROPERTIES_WITH_URLS = [
   'cursor',
@@ -70,15 +75,36 @@ function hasUnsafeCssUrl(value: string | null): boolean {
   return value !== null && (CSS_URL_FUNCTION_RE.test(value) || value.includes('\\'));
 }
 
-/** Removes CSS `url(...)` and `image-set(...)` references from `el` except same-document SVG `#id` refs. */
+/**
+ * Returns whether a raw `style` attribute text contains any `image-set()`, backslash escape,
+ * or `url(...)` other than an allowed same-document `#id` reference.
+ */
+function hasDisallowedCssUrlInText(rawStyle: string | null): boolean {
+  if (rawStyle === null) return false;
+  if (rawStyle.includes('\\') || CSS_IMAGE_SET_RE.test(rawStyle)) return true;
+  const remainder = rawStyle.replace(CSS_URL_TOKEN_RE, token =>
+    isAllowedSameDocumentCssUrl(token) ? '' : token,
+  );
+  return CSS_URL_FUNCTION_RE.test(remainder);
+}
+
+function scrubStyleCursor(el: Element): void {
+  const style = (el as HTMLElement).style;
+  if (style && hasUnsafeCssUrl(style.cursor)) {
+    style.cursor = 'default';
+  }
+}
+
+/**
+ * Removes CSS `url(...)` and `image-set(...)` references from `el` except
+ * same-document SVG `#id` refs, and strips image/form URLs on Vega bindings.
+ */
 function scrubElementCssUrls(el: Element): void {
   const style = (el as HTMLElement).style;
   if (style) {
-    if (hasUnsafeCssUrl(style.cursor)) {
-      style.cursor = 'default';
-    }
+    scrubStyleCursor(el);
     const rawStyle = el.getAttribute('style');
-    if (hasUnsafeCssUrl(rawStyle)) {
+    if (hasDisallowedCssUrlInText(rawStyle)) {
       for (const prop of STYLE_PROPERTIES_WITH_URLS) {
         const propValue = style.getPropertyValue(prop);
         if (!hasUnsafeCssUrl(propValue)) continue;
@@ -88,7 +114,7 @@ function scrubElementCssUrls(el: Element): void {
           style.removeProperty(prop);
         }
       }
-      if (hasUnsafeCssUrl(el.getAttribute('style'))) {
+      if (hasDisallowedCssUrlInText(el.getAttribute('style'))) {
         el.removeAttribute('style');
       }
     }
@@ -98,6 +124,20 @@ function scrubElementCssUrls(el: Element): void {
     const value = el.getAttribute(attr);
     if (value !== null && hasUnsafeCssUrl(value) && !isAllowedSameDocumentCssUrl(value)) {
       el.removeAttribute(attr);
+    }
+  }
+
+  if (FORM_ELEMENT_TAGS.has(el.tagName.toLowerCase())) {
+    for (const attr of FORM_URL_ATTRIBUTES) {
+      if (el.hasAttribute(attr)) {
+        el.removeAttribute(attr);
+      }
+    }
+    if (
+      el.tagName.toLowerCase() === 'input' &&
+      el.getAttribute('type')?.toLowerCase() === 'image'
+    ) {
+      el.removeAttribute('type');
     }
   }
 }
@@ -111,10 +151,10 @@ export function scrubCssUrls(root: Element): void {
 }
 
 /**
- * Watches `root` for Vega writing CSS `url(...)` / `image-set(...)` values
- * outside the loader (for example `style.cursor` from a `cursor` signal or
- * SVG `fill`/`stroke` attributes from a mark). Same-document `#id` paint
- * references (used for Vega gradients and clip paths) are preserved.
+ * Watches `root` (and `document.body.style.cursor`) for Vega writing CSS
+ * `url(...)` / `image-set(...)` values or form image inputs outside the loader.
+ * Same-document `#id` paint references (used for Vega gradients and clip
+ * paths) are preserved.
  *
  * The observer runs in the microtask queue before style recalculation so the
  * browser never fetches a blocked URL. Call `disconnect()` on cleanup to stop
@@ -124,15 +164,22 @@ export function scrubCssUrls(root: Element): void {
  * @return A handle with `flush()` (runs a synchronous pass) and `disconnect()`.
  */
 export function observeCssUrls(root: Element): {flush: () => void; disconnect: () => void} {
-  scrubCssUrls(root);
+  const body = root.ownerDocument?.body ?? null;
+  const scrubAll = () => {
+    scrubCssUrls(root);
+    if (body) scrubStyleCursor(body);
+  };
+  scrubAll();
+
   const Observer =
     typeof MutationObserver !== 'undefined'
       ? MutationObserver
       : root.ownerDocument?.defaultView?.MutationObserver;
   if (!Observer) {
-    return {flush: () => scrubCssUrls(root), disconnect: () => {}};
+    return {flush: scrubAll, disconnect: () => {}};
   }
-  const observer = new Observer(records => {
+
+  const rootObserver = new Observer(records => {
     for (const record of records) {
       if (record.type === 'attributes' && isElementNode(record.target)) {
         scrubElementCssUrls(record.target);
@@ -145,14 +192,24 @@ export function observeCssUrls(root: Element): {flush: () => void; disconnect: (
       }
     }
   });
-  observer.observe(root, {
+  rootObserver.observe(root, {
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: ['style', ...SVG_URL_ATTRIBUTES],
+    attributeFilter: ['style', 'type', ...FORM_URL_ATTRIBUTES, ...SVG_URL_ATTRIBUTES],
   });
+
+  let bodyObserver: MutationObserver | undefined;
+  if (body && body !== root) {
+    bodyObserver = new Observer(() => scrubStyleCursor(body));
+    bodyObserver.observe(body, {attributes: true, attributeFilter: ['style']});
+  }
+
   return {
-    flush: () => scrubCssUrls(root),
-    disconnect: () => observer.disconnect(),
+    flush: scrubAll,
+    disconnect: () => {
+      rootObserver.disconnect();
+      bodyObserver?.disconnect();
+    },
   };
 }

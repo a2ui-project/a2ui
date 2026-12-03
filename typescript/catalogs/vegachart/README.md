@@ -99,8 +99,10 @@ applies only the baseline checks.
 CSS `url(...)` and `image-set(...)` references written outside the loader (such
 as `cursor` signals or SVG `fill`/`stroke` attributes) are scrubbed from the
 chart DOM, keeping only same-document `#id` paint references for Vega gradients
-and clip paths. Hosts should still include an `img-src` Content Security Policy
-as defense in depth.
+and clip paths. Global cursor updates on `document.body`, external parameter
+binding targets, and image-input bindings (`input: 'image'`, `src`,
+`formaction`) are also disabled. Hosts should still include an `img-src` Content
+Security Policy as defense in depth.
 
 Tooltip images (the `image` field of an object tooltip, which `vega-tooltip`
 renders as an `<img>` without going through the loader) are checked as `media`

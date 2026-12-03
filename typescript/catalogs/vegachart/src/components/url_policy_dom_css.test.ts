@@ -109,6 +109,28 @@ describe('url_policy_dom_css', () => {
     }
   });
 
+  it('keeps style attributes whose only url() is an allowed same-document ref', () => {
+    const el = document.createElement('div');
+    el.setAttribute('style', 'fill: url(#grad1); color: red');
+    scrubCssUrls(el);
+    assert.strictEqual(el.getAttribute('style'), 'fill: url(#grad1); color: red');
+  });
+
+  it('strips src, formaction, and type=image from form elements', () => {
+    const root = document.createElement('div');
+    const input = document.createElement('input');
+    input.setAttribute('type', 'image');
+    input.setAttribute('src', EVIL_URL);
+    input.setAttribute('formaction', EVIL_URL);
+    root.appendChild(input);
+
+    scrubCssUrls(root);
+
+    assert.strictEqual(input.hasAttribute('src'), false);
+    assert.strictEqual(input.hasAttribute('formaction'), false);
+    assert.strictEqual(input.getAttribute('type'), null);
+  });
+
   it('scrubs dynamic DOM and style mutations via MutationObserver', async () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
@@ -124,5 +146,10 @@ describe('url_policy_dom_css', () => {
 
     assert.strictEqual(root.style.cursor, 'default');
     assert.strictEqual(rect.hasAttribute('fill'), false);
+
+    document.body.style.cursor = `url(${EVIL_URL}), auto`;
+    await Promise.resolve();
+    assert.strictEqual(document.body.style.cursor, 'default');
+    document.body.style.cursor = '';
   });
 });
