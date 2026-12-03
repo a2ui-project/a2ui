@@ -15,6 +15,7 @@
 import 'dart:async';
 
 import 'package:a2ui_flutter/a2ui_flutter.dart';
+import 'package:a2ui_flutter/basic_catalog.dart' as v1_0;
 import 'package:a2ui_flutter/v0_9/basic_catalog.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -212,8 +213,11 @@ void main() {
         ('http://[::1', false),
         ('file:///tmp/trailer.mp4', false),
         ('rtsp://example.com/live', false),
-        // The policy allows a data: URL, which can't be streamed.
+        // The policy allows a data: URL, which can't be streamed, and a
+        // relative URL, which the player would read as a local file.
         ('data:video/mp4;base64,AAAAIGZ0eXA=', true),
+        ('videos/trailer.mp4', true),
+        ('/data/user/0/app/files/secret.mp4', true),
       ]) {
         await pumpComponents(tester, [_video(url)], catalog: _catalog);
 
@@ -292,6 +296,59 @@ void main() {
 
       expect(find.byIcon(Icons.videocam_off), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('poster', () {
+    setUp(() => FakeVideoPlayerPlatform().install());
+
+    // Only v1.0 has posterUrl.
+    Future<SurfaceHarness> pumpPoster(WidgetTester tester, String posterUrl) {
+      final CatalogImplementation catalog = v1_0.basicCatalog();
+      return pumpSurface(tester, [
+        {
+          'version': '1.0',
+          'createSurface': {
+            'surfaceId': testSurfaceId,
+            'catalogId': catalog.id,
+            'components': [
+              {
+                'id': 'root',
+                'component': 'Video',
+                'url': _url,
+                'posterUrl': posterUrl,
+              },
+            ],
+          },
+        },
+      ], catalog: catalog);
+    }
+
+    testWidgets('shows a data: poster until playback starts', (tester) async {
+      await pumpPoster(
+        tester,
+        'data:image/png;base64,'
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/'
+        'iZk9HQAAAABJRU5ErkJggg==',
+      );
+
+      expect(find.byType(A2uiMediaImage), findsOneWidget);
+      expect(
+        tester.widget<Image>(find.byType(Image)).image,
+        isA<MemoryImage>(),
+      );
+    });
+
+    testWidgets('shows no poster when the policy blocks it', (tester) async {
+      final SurfaceHarness harness = await pumpPoster(
+        tester,
+        'javascript:alert(1)',
+      );
+
+      expect(find.byType(A2uiMediaImage), findsNothing);
+      expect(harness.warnings.map((w) => w.details?['propertyName']), [
+        'posterUrl',
+      ]);
     });
   });
 

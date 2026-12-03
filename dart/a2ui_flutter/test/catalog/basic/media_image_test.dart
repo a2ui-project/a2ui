@@ -24,6 +24,17 @@ Widget _error(BuildContext context, Object error, StackTrace? stackTrace) =>
     const Text('error');
 
 void main() {
+  testWidgets('reads a ;BASE64 marker in any case', (tester) async {
+    await tester.pumpWidget(
+      A2uiMediaImage(
+        'data:image/png;BASE64,${base64Encode(widePng)}',
+        errorBuilder: _error,
+      ),
+    );
+
+    expect(tester.widget<Image>(find.byType(Image)).image, isA<MemoryImage>());
+  });
+
   testWidgets('decodes a data: URL in memory', (tester) async {
     await tester.pumpWidget(
       A2uiMediaImage(
@@ -43,6 +54,9 @@ void main() {
     'data:text/plain;base64,aGVsbG8=',
     'images/wide.png',
     'ftp://images.test/wide.png',
+    'javascript:alert(1)',
+    'data:image/svg+xml;base64,PHN2Zz4=',
+    'https://fa\u00df.de/wide.png',
   ]) {
     testWidgets('builds the error widget for $url, which it does not load', (
       tester,

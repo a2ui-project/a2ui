@@ -229,10 +229,21 @@ A2uiMarkdown(
           href == null ? null : sanitizeUrl(href, UrlContext.navigation);
       if (url != null) launchUrl(Uri.parse(url)).ignore();
     },
+    imageBuilder: (uri, title, alt) {
+      final String? src = sanitizeUrl('$uri', UrlContext.media);
+      final Widget altText = Text(alt ?? '');
+      return src == null
+          ? altText
+          : A2uiMediaImage(src, errorBuilder: (_, _, _) => altText);
+    },
   ),
   child: A2uiSurface(surface: surface),
 );
 ```
+
+Pass link targets and image sources through `sanitizeUrl` as shown. Without
+an `imageBuilder`, `flutter_markdown_plus` loads every image itself, from any
+host and even from local files, without asking the URL security policy.
 
 A Text that no `A2uiMarkdown` renders, which includes every heading and
 caption Text, renders simple Markdown itself: emphasis, strong text,
@@ -440,9 +451,10 @@ you trust.
 
 The URL security policy set with `MessageProcessor`'s `urlSecurityPolicy`
 decides which URLs `Image`, `Video`, `AudioPlayer`, `openUrl` and Markdown
-links and images may use. By default it blocks only script schemes, unlisted
-`data:` URLs and URLs a parser could read as a different host, so any `https`
-host can be fetched. Limit the hosts for agents you don't control:
+links and images may use. By default it allows `http` and `https` URLs with a
+host, raster image, audio and video `data:` URLs as media, `mailto:` and
+`tel:` links, and relative URLs, and blocks everything else, including hosts
+a parser could read differently. So any `https` host can be fetched. Limit the hosts for agents you don't control:
 
 ```dart
 final processor = MessageProcessor(
