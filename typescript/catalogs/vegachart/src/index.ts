@@ -37,6 +37,7 @@ export type {
   VegaSanitizedUrl,
   VegaSanitizeOptions,
 } from './components/url_policy_loader.js';
+export type {VegaTooltipFormatter, VegaTooltipOptions} from './components/url_policy_tooltip.js';
 export {A2uiVegaChart, VEGACHART_CATALOG_ID, VegaChartApi, vegachartCatalog} from './v0_9/index.js';
 export {
   A2uiVegaChartV1,

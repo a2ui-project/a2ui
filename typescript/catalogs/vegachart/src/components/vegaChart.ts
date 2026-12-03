@@ -161,24 +161,72 @@ const defaultTooltipFormatter: VegaTooltipFormatter = (...args) =>
 
 const DEFAULT_URL_POLICY = new PermissiveUrlSecurityPolicy();
 
-const FORBIDDEN_BIND_KEYS = new Set(['element', 'src', 'formaction', 'style']);
+/**
+ * The keys an input binding keeps. Vega sets every key of a binding with a
+ * free-form `input` type as an attribute of the generated `<input>`, so any
+ * other key (an `on*` handler, `src`, `formaction`, `style`) or an `element`
+ * target outside the chart is dropped.
+ */
+const INPUT_BIND_KEYS = [
+  'input',
+  'name',
+  'options',
+  'labels',
+  'min',
+  'max',
+  'step',
+  'debounce',
+  'placeholder',
+  'autocomplete',
+] as const;
 
-function sanitizeBindEntry(bind: Record<string, unknown>): void {
-  for (const key of Object.keys(bind)) {
-    const lower = key.toLowerCase();
-    if (FORBIDDEN_BIND_KEYS.has(lower)) {
-      delete bind[key];
-      continue;
-    }
-    const val = bind[key];
-    if (lower === 'input' && typeof val === 'string' && val.trim().toLowerCase() === 'image') {
-      delete bind[key];
-      continue;
-    }
-    if (isPlainObject(val)) {
-      sanitizeBindEntry(val);
-    }
+/** The `input` types a binding may use. Others, such as `image`, drop the binding. */
+const INPUT_BIND_TYPES = new Set([
+  'checkbox',
+  'radio',
+  'select',
+  'range',
+  'text',
+  'number',
+  'color',
+  'date',
+  'time',
+  'datetime-local',
+  'month',
+  'week',
+  'search',
+  'email',
+  'url',
+  'tel',
+]);
+
+/** Returns the safe part of an input binding, or `undefined` to drop it. */
+function sanitizeInputBinding(bind: Record<string, unknown>): Record<string, unknown> | undefined {
+  const input = bind['input'];
+  if (typeof input !== 'string' || !INPUT_BIND_TYPES.has(input)) return undefined;
+  const safe: Record<string, unknown> = {};
+  for (const key of INPUT_BIND_KEYS) {
+    if (key in bind) safe[key] = bind[key];
   }
+  return safe;
+}
+
+/**
+ * Returns the safe part of a parameter's `bind`, or `undefined` to drop it.
+ * Keeps `'scales'` and `'legend'`, legend bindings, input bindings, and
+ * Vega-Lite's per-field maps of input bindings.
+ */
+function sanitizeBinding(bind: unknown): unknown {
+  if (bind === 'scales' || bind === 'legend') return bind;
+  if (!isPlainObject(bind)) return undefined;
+  if ('input' in bind) return sanitizeInputBinding(bind);
+  if ('legend' in bind) return {legend: bind['legend']};
+  const fields: Record<string, unknown> = {};
+  for (const [field, value] of Object.entries(bind)) {
+    const safe = isPlainObject(value) ? sanitizeInputBinding(value) : undefined;
+    if (safe) fields[field] = safe;
+  }
+  return Object.keys(fields).length > 0 ? fields : undefined;
 }
 
 function sanitizeSpecBindings(specObj: Record<string, unknown>): void {
@@ -186,8 +234,13 @@ function sanitizeSpecBindings(specObj: Record<string, unknown>): void {
     const list = specObj[listKey];
     if (!Array.isArray(list)) continue;
     for (const item of list) {
-      if (isPlainObject(item) && isPlainObject(item['bind'])) {
-        sanitizeBindEntry(item['bind']);
+      if (isPlainObject(item) && 'bind' in item) {
+        const bind = sanitizeBinding(item['bind']);
+        if (bind === undefined) {
+          delete item['bind'];
+        } else {
+          item['bind'] = bind;
+        }
       }
     }
   }
@@ -742,6 +795,16 @@ export class A2uiVegaChartElement extends A2uiLitElement<
 
     const abortController = new AbortController();
     this.renderAbortController = abortController;
+    // The CSS guard of this render. A newer render replaces
+    // `cssUrlGuardCleanup`, so this render only clears it while it's still its own.
+    let cssUrlGuard: ReturnType<typeof observeCssUrls> | undefined;
+    const releaseCssUrlGuard = () => {
+      if (!cssUrlGuard) return;
+      cssUrlGuard.disconnect();
+      if (this.cssUrlGuardCleanup === cssUrlGuard.disconnect) {
+        this.cssUrlGuardCleanup = undefined;
+      }
+    };
 
     try {
       const effectiveWidth =
@@ -774,7 +837,7 @@ export class A2uiVegaChartElement extends A2uiLitElement<
       wrapper.style.height = '100%';
       container.appendChild(wrapper);
 
-      const cssUrlGuard = observeCssUrls(wrapper);
+      cssUrlGuard = observeCssUrls(wrapper);
       this.cssUrlGuardCleanup = cssUrlGuard.disconnect;
 
       const sanitizeUrl = (url: string, context: UrlContext) => this.sanitizeChartUrl(url, context);
@@ -791,8 +854,7 @@ export class A2uiVegaChartElement extends A2uiLitElement<
       cssUrlGuard.flush();
 
       if (abortController.signal.aborted) {
-        cssUrlGuard.disconnect();
-        this.cssUrlGuardCleanup = undefined;
+        releaseCssUrlGuard();
         result?.finalize?.();
         result?.view?.finalize?.();
         return;
@@ -810,8 +872,7 @@ export class A2uiVegaChartElement extends A2uiLitElement<
         if (!iframe.getAttribute('aria-label')) iframe.setAttribute('aria-label', label);
       }
     } catch (e) {
-      this.cssUrlGuardCleanup?.();
-      this.cssUrlGuardCleanup = undefined;
+      releaseCssUrlGuard();
       if (!abortController.signal.aborted) {
         console.error('A2uiVegaChart Error:', e);
       }
