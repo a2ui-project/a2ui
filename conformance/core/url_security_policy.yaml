@@ -229,7 +229,9 @@
     octal, hexadecimal and single-number forms, and invalid numeric hosts are
     blocked, because URL parsers disagree on them. One trailing dot is dropped
     before the check. The host is percent-decoded first, as browsers do, and a
-    last label such as 1b isn't a number. Non-ASCII hosts pass the baseline.
+    last label such as 1b isn't a number. Hosts with non-ASCII characters are
+    blocked too, since browsers map some of them (fullwidth digits and dots, soft
+    hyphens) to numeric IPv4 forms.
   action: url_policy_check
   policy: {type: permissive}
   steps:
@@ -292,7 +294,22 @@
       expect: "https://a.1b/a.png"
     - url: "https://fa\u00df.de/a.png"
       context: media
-      expect: "https://fa\u00df.de/a.png"
+      expect: null
+    - url: "https://b%C3%BCcher.example/page"
+      context: navigation
+      expect: null
+    - url: "https://\uff11\uff12\uff17.\uff11/a.png"
+      context: media
+      expect: null
+    - url: "https://127\uff0e1/a.png"
+      context: media
+      expect: null
+    - url: "https://127\u30021/a.png"
+      context: media
+      expect: null
+    - url: "https://127.1\u00ad/a.png"
+      context: media
+      expect: null
 
 - name: baseline_navigation_schemes
   features: [F-CORE-46]
@@ -408,7 +425,7 @@
   features: [F-CORE-46]
   description: >-
     Host lists match ASCII hosts only. A non-ASCII host never matches, even when
-    its punycode form is listed, because parsers convert it differently. Hosts
+    its punycode form is listed (the baseline blocks it first). Hosts
     are percent-decoded before matching. An IPv6 entry matches the same address
     in any valid form.
   action: url_policy_check
