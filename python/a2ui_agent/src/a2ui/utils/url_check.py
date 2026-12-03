@@ -338,7 +338,13 @@ def check_payload_urls(
         surface: _PayloadSurface,
         component: _LiveComponent,
         url_value: _UrlValue,
+        below: tuple[str, ...] = (),
     ) -> None:
+        """Checks a URL value, or for a binding, the part of it under `below`.
+
+        `below` is the data path, relative to the binding, that an update
+        wrote; only the items of a bound list under it can have changed.
+        """
         property_name = _property_name_of(url_value.path)
         binding = _binding_path(url_value.value, component.at_least_v10)
         if binding is None:
@@ -368,13 +374,25 @@ def check_payload_urls(
             component_id=component.component_id,
             data_path=data_path,
         )
+        value = _read_data(surface.data_model, data_path)
+        path = url_value.path
+        for segment in below:
+            # Only list items of a bound value are URLs.
+            if (
+                not isinstance(value, list)
+                or not (segment.isascii() and segment.isdigit())
+                or int(segment) >= len(value)
+            ):
+                return
+            value = value[int(segment)]
+            path += (int(segment),)
         check_bound_value(
             surface,
-            _read_data(surface.data_model, data_path),
+            value,
             url_value.context,
             found_base,
-            _data_segments(data_path),
-            url_value.path,
+            _data_segments(data_path) + below,
+            path,
         )
 
     def check_bound_value(
@@ -469,10 +487,16 @@ def check_payload_urls(
         # A write at, above, or below a bound path can change the bound
         # value, such as `/srcs/0` for a binding to `/srcs`.
         for component, value_index in surface.bindings.affected_by(written):
-            if surface.components.get(component.component_id or "") is component:
-                check_value(
-                    surface_id, surface, component, component.url_values[value_index]
-                )
+            if surface.components.get(component.component_id or "") is not component:
+                continue
+            bound = component.bound_segments[value_index] or ()
+            check_value(
+                surface_id,
+                surface,
+                component,
+                component.url_values[value_index],
+                written[len(bound) :],
+            )
 
     def live_surface(surface_id: str) -> _PayloadSurface | None:
         # A surface the payload never created was created by an earlier
@@ -501,11 +525,14 @@ def check_payload_urls(
                 # surface is new, the renderer rejected those updates and
                 # applies this message as a new surface, so it is checked as
                 # one. If an earlier payload created it, the renderer rejects
-                # this message and keeps the components the updates sent, so
-                # their bindings are still re-checked on later data updates.
+                # this message and keeps the data and components the updates
+                # sent, so they are kept here too, under this message's.
                 implicit.discard(surface_id)
                 epochs[surface_id] = epochs.get(surface_id, 0) + 1
-                for kept in surfaces[surface_id].components.values():
+                earlier = surfaces[surface_id]
+                surface.data_model = earlier.data_model
+                surface.writes = earlier.writes
+                for kept in earlier.components.values():
                     surface.components[kept.component_id or ""] = kept
                     surface.bindings.add(kept)
             if isinstance(create.get("catalogId"), str):
