@@ -155,7 +155,7 @@ Try a different keyword, or press <kbd class="astro-wtntqkmy">Esc</kbd> to close
 <li><strong>Metadata support</strong>: The transport must provide a mechanism to associate metadata with messages. This is critical for:
 <ul>
 <li><strong>Data model synchronization</strong>: The <code dir="auto">sendDataModel</code> feature requires the renderer to send the current data model state as metadata alongside user actions.</li>
-<li><strong>Capabilities exchange</strong>: Renderer capabilities (supported catalogs, custom components) and Agent capabilities are exchanged via metadata or transport-specific handshakes (like Agent Cards in A2A or initialization in MCP).</li>
+<li><strong>Capabilities exchange</strong>: Renderer capabilities (supported catalogs, custom components) and Agent capabilities are exchanged via metadata or transport-specific mechanisms (like Agent Cards in A2A, or <code dir="auto">server/discover</code>, per-request <code dir="auto">_meta</code>, and session initialization in MCP).</li>
 </ul>
 </li>
 <li><strong>Bidirectional capability (optional)</strong>: While the rendering stream is unidirectional (Agent -> Renderer), interactive applications require a return channel for <code dir="auto">action</code> messages (Renderer -> Agent).</li>
@@ -167,7 +167,7 @@ Try a different keyword, or press <kbd class="astro-wtntqkmy">Esc</kbd> to close
 <h4 id="a2a-agent-to-agent-binding">A2A (Agent-to-Agent) binding</h4>
 <p>The <strong><a href="/pr-preview/pr-4574/specification/v1.0-a2ui-extension-specification/">A2A Extension</a></strong> maps A2UI over the <strong><a href="https://a2a-protocol.org">A2A Protocol</a></strong>. It standardizes metadata placement, renderer-to-agent capability negotiation, and bidirectional data model synchronization for agent-to-agent interactions.</p>
 <h4 id="mcp-model-context-protocol-binding">MCP (Model Context Protocol) binding</h4>
-<p>The <strong><a href="/pr-preview/pr-4574/specification/v1.0-mcp-extension-specification/">MCP Extension</a></strong> maps A2UI over the <strong><a href="https://modelcontextprotocol.io/specification/2026-07-28">Model Context Protocol</a></strong>. It standardizes <code dir="auto">a2ui://</code> layout template resources, <code dir="auto">_meta.ui</code> tool-to-resource linkage, per-call <code dir="auto">updateDataModel</code> tool results, capability negotiation, and bidirectional action/error forwarding.</p>
+<p>The <strong><a href="/pr-preview/pr-4574/specification/v1.0-mcp-extension-specification/">MCP Extension</a></strong> maps A2UI over the <strong><a href="https://modelcontextprotocol.io/specification/2026-07-28">Model Context Protocol</a></strong>. It standardizes <code dir="auto">a2ui://</code> layout template resources, <code dir="auto">_meta["org.a2ui/ui"]</code> (and legacy <code dir="auto">_meta.ui</code>) tool-to-resource linkage, per-call <code dir="auto">updateDataModel</code> tool results, capability negotiation, and bidirectional action, function, and error forwarding.</p>
 <h4 id="other-transports">Other transports</h4>
 <p>A2UI can also be carried over:</p>
 <ul>
@@ -1185,7 +1185,7 @@ This enables route-dispatch matching via the <code dir="auto">discriminator</cod
 </ul>
 <h3 id="renderer-capabilities">Renderer capabilities</h3>
 <p>The <code dir="auto">a2uiRendererCapabilities</code> object in transport metadata follows the <a href="/pr-preview/pr-4574/specification/v1.0/schemas/#renderer_capabilities.json"><code dir="auto">renderer_capabilities.json</code></a> schema to describe the renderer's capabilities.</p>
-<p>Capabilities carried per message are scoped to that message's turn, and omitting them withdraws A2UI for that turn; capabilities carried at session setup are scoped to the session. Each transport binding states which applies (see <a href="/pr-preview/pr-4574/specification/v1.0-a2ui-extension-specification/#capability-scoping">Capability scoping</a> for the A2A rule).</p>
+<p>Capabilities carried per message are scoped to that message's turn, and omitting them withdraws dynamically negotiated A2UI for that turn unless the transport binding defines a fixed-template fallback; capabilities carried at session setup are scoped to the session. Each transport binding states which applies (see <a href="/pr-preview/pr-4574/specification/v1.0-a2ui-extension-specification/#capability-scoping">A2A capability scoping</a> and <a href="/pr-preview/pr-4574/specification/v1.0-mcp-extension-specification/#server-capability-resolution-order-and-fallback">MCP capability resolution and fallback</a>).</p>
 <p><strong>Properties:</strong></p>
 <ul>
 <li><code dir="auto">1.0</code> (object, required): The capability structure for version 1.0 of the A2UI protocol.
