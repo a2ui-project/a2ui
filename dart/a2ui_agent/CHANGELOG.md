@@ -18,6 +18,10 @@
   `ExpressResponseStream` now keeps the `r`/`R` raw prefix on unclosed raw
   strings across chunk boundaries so a trailing `\` does not swallow the
   closing `</a2ui>` tag ([#4480](https://github.com/a2ui-project/a2ui/pull/4480)).
+- The Direct JSON prompt takes the message schema from `a2ui_core`'s
+  `AgentToRendererMessage.schemaFor`, so this package needs the next
+  `a2ui_core` release. The prompt text is unchanged
+  ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
 
 ## 0.6.0
 
