@@ -47,6 +47,10 @@ public final class NodeResolver: Sendable {
     let propertiesSchema: [String: JSONValue]
     let classifiedTypes: [String: PropertyType]
     let hasMultipleChildBearingProperties: Bool
+    /// The URL context of each top-level property that is a URL (see
+    /// ``urlContext(ofProperty:schema:componentType:catalogID:)``), worked out once per
+    /// component type instead of on every resolution.
+    let urlContexts: [String: URLContext]
   }
 
   private struct ComponentIdentity: Equatable {
@@ -1153,10 +1157,33 @@ public final class NodeResolver: Sendable {
         if childBearingCount > 1 { break }
       }
     }
+    let urlCatalogID = catalog?.id ?? catalogID
+    var urlPropertyNames = Set(propertiesSchema.keys)
+    // A host or built-in entry can name a property the schema doesn't list.
+    if let urlCatalogID {
+      if let hostProperties = urlSecurityPolicy.urlProperties?[urlCatalogID]?[type] {
+        urlPropertyNames.formUnion(hostProperties.keys)
+      }
+      if BasicCatalogURLProperties.catalogIDs.contains(urlCatalogID),
+        let builtInProperties = BasicCatalogURLProperties.components[type]
+      {
+        urlPropertyNames.formUnion(builtInProperties.keys)
+      }
+    }
+    var urlContexts: [String: URLContext] = [:]
+    for property in urlPropertyNames {
+      urlContexts[property] = urlContext(
+        ofProperty: property,
+        schema: propertiesSchema[property] ?? .boolean(true),
+        componentType: type,
+        catalogID: urlCatalogID
+      )
+    }
     let entry = CachedComponentSchema(
       propertiesSchema: propertiesSchema,
       classifiedTypes: classifiedTypes,
-      hasMultipleChildBearingProperties: childBearingCount > 1
+      hasMultipleChildBearingProperties: childBearingCount > 1,
+      urlContexts: urlContexts
     )
     schemaCache[cacheKey] = entry
     return entry
@@ -1356,9 +1383,7 @@ public final class NodeResolver: Sendable {
               components: components,
               data: data,
               checks: componentChecks,
-              recurseIntoChildren: recurseIntoChildren,
-              componentType: type,
-              catalogID: targetCatalog?.id ?? effectiveCatalogID
+              recurseIntoChildren: recurseIntoChildren
             )
           {
             resolvedProperties[key] = resolvedVal
@@ -1378,9 +1403,7 @@ public final class NodeResolver: Sendable {
             components: components,
             data: data,
             checks: componentChecks,
-            recurseIntoChildren: recurseIntoChildren,
-            componentType: type,
-            catalogID: targetCatalog?.id ?? effectiveCatalogID
+            recurseIntoChildren: recurseIntoChildren
           ) {
             resolvedProperties[key] = resolvedVal
           }
@@ -1446,9 +1469,7 @@ public final class NodeResolver: Sendable {
     components: [String: ComponentModel],
     data: JSONValue,
     checks: [ResolvedCheck],
-    recurseIntoChildren: Bool,
-    componentType: String,
-    catalogID: String?
+    recurseIntoChildren: Bool
   ) -> (any Resolved)? {
     if let preResolved = preResolvedChecksByKey[key] {
       return preResolved
@@ -1469,12 +1490,7 @@ public final class NodeResolver: Sendable {
       data: data,
       checks: checks,
       recurseIntoChildren: recurseIntoChildren,
-      urlContext: urlContext(
-        ofProperty: key,
-        schema: propSchema,
-        componentType: componentType,
-        catalogID: catalogID
-      )
+      urlContext: cached.urlContexts[key]
     )
   }
 
@@ -2071,6 +2087,7 @@ public final class NodeResolver: Sendable {
     if itemType == .checks {
       return resolveChecks(rawValue, basePath: basePath, index: index, data: data)
     }
+    let itemURLContext = URLSchema.effectiveAnnotation(of: itemsSchema)?.urlContext
     var resolvedArray: [any Resolved] = []
     resolvedArray.reserveCapacity(array.count)
     for (itemIndex, item) in array.enumerated() {
@@ -2089,7 +2106,7 @@ public final class NodeResolver: Sendable {
         data: data,
         checks: checks,
         recurseIntoChildren: recurseIntoChildren,
-        urlContext: URLSchema.effectiveAnnotation(of: itemsSchema)?.urlContext
+        urlContext: itemURLContext
       ) {
         resolvedArray.append(resolved)
       } else if item == .null {
