@@ -33,9 +33,7 @@
         {
           "component": "Column",
           "id": "metric_path__column_1",
-          "children": ["metric_path__text_1", "metric_path__text_2"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["metric_path__text_1", "metric_path__text_2"]
         },
         {
           "component": "Card",
@@ -62,9 +60,7 @@
         {
           "component": "Column",
           "id": "metric_call__column_1",
-          "children": ["metric_call__text_1", "metric_call__text_2"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["metric_call__text_1", "metric_call__text_2"]
         },
         {
           "component": "Card",

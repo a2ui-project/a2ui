@@ -557,8 +557,81 @@ def test_bare_model_dump_keeps_children_nested():
         "component": "Text",
         "id": "t",
         "text": "Hi",
-        "variant": "body",
     }
+
+
+def test_v09_generated_builders_omit_unauthored_defaults_and_preserve_schema_metadata():
+    """v0.9 builders omit unauthored defaults (including falsy/aliased ones), emit explicit values, and retain JSON Schema defaults."""
+    from a2ui.builder.v0_9 import (
+        ChoicePicker,
+        ChoicePickerOption,
+        DateTimeInput,
+        Slider,
+    )
+
+    assert Text(text="Hi").variant is None
+    assert "variant" not in flatten_component_tree(Text(id="t", text="Hi"))[0]
+    assert Text.model_json_schema()["properties"]["variant"]["default"] == "body"
+    # Explicit value equal to schema default is preserved on the wire.
+    assert flatten_component_tree(Text(id="t", text="Hi", variant="body")) == [
+        {"component": "Text", "id": "t", "text": "Hi", "variant": "body"}
+    ]
+    # Explicit falsy empty string is preserved on the wire.
+    assert flatten_component_tree(Text(id="empty", text=""))[0]["text"] == ""
+
+    # Falsy defaults stay None when unauthored, serialize when explicit, and persist in JSON schema.
+    slider = Slider(id="s", max=10, value=5)
+    assert slider.min is None
+    assert "min" not in flatten_component_tree(slider)[0]
+    assert flatten_component_tree(Slider(id="s", max=10, value=5, min=0))[0]["min"] == 0
+    assert Slider.model_json_schema()["properties"]["min"]["default"] == 0
+
+    picker = ChoicePicker(
+        id="p", options=[ChoicePickerOption(label="A", value="a")], value=["a"]
+    )
+    assert picker.filterable is None
+    assert picker.display_style is None
+    picker_flat = flatten_component_tree(picker)[0]
+    assert "filterable" not in picker_flat
+    assert "displayStyle" not in picker_flat
+    explicit_picker_flat = flatten_component_tree(
+        ChoicePicker(
+            id="p",
+            options=[ChoicePickerOption(label="A", value="a")],
+            value=[],
+            filterable=False,
+            display_style="checkbox",
+        )
+    )[0]
+    assert explicit_picker_flat["value"] == []
+    assert explicit_picker_flat["filterable"] is False
+    assert explicit_picker_flat["displayStyle"] == "checkbox"
+    picker_props = ChoicePicker.model_json_schema()["properties"]
+    assert picker_props["filterable"]["default"] is False
+    assert picker_props["displayStyle"]["default"] == "checkbox"
+
+    dt = DateTimeInput(id="dt", value="2026-01-01")
+    assert dt.enable_date is None and dt.enable_time is None
+    dt_unset_flat = flatten_component_tree(dt)[0]
+    assert "enableDate" not in dt_unset_flat
+    assert "enableTime" not in dt_unset_flat
+    dt_explicit_flat = flatten_component_tree(
+        DateTimeInput(id="dt", value="2026-01-01", enable_date=False, enable_time=False)
+    )[0]
+    assert dt_explicit_flat["enableDate"] is False
+    assert dt_explicit_flat["enableTime"] is False
+    dt_props = DateTimeInput.model_json_schema()["properties"]
+    assert dt_props["enableDate"]["default"] is False
+    assert dt_props["enableTime"]["default"] is False
+
+    # Core envelope fields with documented defaults omit unset values and emit explicit False.
+    cs_unset = CreateSurface(surface_id="s1", catalog_id="c1")
+    assert cs_unset.send_data_model is None
+    assert "sendDataModel" not in cs_unset.model_dump(by_alias=True, exclude_none=True)
+    cs_false = CreateSurface(surface_id="s1", catalog_id="c1", send_data_model=False)
+    assert cs_false.model_dump(by_alias=True, exclude_none=True)["sendDataModel"] is (
+        False
+    )
 
 
 # =============================================================================
