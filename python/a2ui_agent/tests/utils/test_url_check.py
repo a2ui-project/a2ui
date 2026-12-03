@@ -541,6 +541,92 @@ def test_data_updates_follow_the_renderer_data_model() -> None:
     assert result.blocked[0].data_path == "/img/url"
 
 
+def test_initial_data_stops_at_the_first_key_the_renderer_rejects() -> None:
+    result = check_payload_urls(
+        [_BASIC_V10],
+        [
+            _create(
+                _V10_BASIC_ID,
+                dataModel={
+                    "a": "https://attacker.example/a",
+                    "__proto__": {},
+                    "b": "https://attacker.example/b",
+                },
+            ),
+            _update(
+                {"id": "a", "component": "Image", "url": {"@path": "/a"}},
+                {"id": "b", "component": "Image", "url": {"@path": "/b"}},
+            ),
+        ],
+        policy=_CDN_ONLY,
+    )
+    assert [b.component_id for b in result.blocked] == ["a"]
+
+
+def test_v10_components_use_the_catalog_they_name() -> None:
+    url = "https://attacker.example/a.png"
+    result = check_payload_urls(
+        [_PRODUCT, _BASIC_V10],
+        [
+            _create(_PRODUCT_ID),
+            _update(
+                {
+                    "id": "at",
+                    "component": "Image",
+                    "@catalogId": _V10_BASIC_ID,
+                    "url": url,
+                },
+                {
+                    "id": "bare",
+                    "component": "Image",
+                    "catalogId": _V10_BASIC_ID,
+                    "url": url,
+                },
+                # A catalog the agent doesn't hold: only the built-in list and
+                # the policy's `url_properties` apply.
+                {
+                    "id": "unknown",
+                    "component": "Image",
+                    "@catalogId": _V09_BASIC_ID,
+                    "url": url,
+                },
+                # Not a string: the renderer rejects it; the surface catalog,
+                # which has no `Image`, is used here.
+                {"id": "bad", "component": "Image", "@catalogId": 7, "url": url},
+            ),
+        ],
+        policy=_CDN_ONLY,
+    )
+    assert [(b.component_id, b.catalog_id) for b in result.blocked] == [
+        ("at", _V10_BASIC_ID),
+        ("bare", _V10_BASIC_ID),
+        ("unknown", _V09_BASIC_ID),
+    ]
+
+
+def test_catalog_ids_on_components_are_ignored_before_v10() -> None:
+    message = {
+        "version": "v0.9",
+        "updateComponents": {
+            "surfaceId": "s",
+            "components": [{
+                "id": "img",
+                "component": "Image",
+                "@catalogId": _V09_BASIC_ID,
+                "url": "https://attacker.example/a.png",
+            }],
+        },
+    }
+    created = {
+        "version": "v0.9",
+        "createSurface": {"surfaceId": "s", "catalogId": _PRODUCT_ID},
+    }
+    result = check_payload_urls(
+        [_PRODUCT, _BASIC_V09], [created, message], policy=_CDN_ONLY
+    )
+    assert result.blocked == []
+
+
 def test_unknown_messages_and_components_pass_through() -> None:
     payload = [
         _v10({"deleteSurface": {"surfaceId": "s"}}),
