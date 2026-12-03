@@ -400,6 +400,51 @@ void main() {
       expect(props['tileUrl'], isNull);
     });
 
+    test('Catalog.fromJson rejects marks renderers would not apply', () {
+      Map<String, Object?> document(Map<String, Object?> prop) => {
+        'catalogId': _productCatalogId,
+        'components': {
+          'Gallery': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'Gallery'},
+              'p': prop,
+            },
+          },
+        },
+      };
+      final Map<String, Object?> mark = {
+        'type': 'string',
+        urlContextKeyword: 'media',
+      };
+      for (final prop in <Map<String, Object?>>[
+        {'type': 'string', urlContextKeyword: 'Media'},
+        {'type': 'object', 'additionalProperties': mark},
+        {'type': 'object', 'unevaluatedProperties': mark},
+        {
+          'type': 'object',
+          'patternProperties': {'^img': mark},
+        },
+        {
+          'type': 'array',
+          'items': {
+            'type': 'object',
+            'additionalProperties': {
+              'type': 'object',
+              'properties': {'src': mark},
+            },
+          },
+        },
+      ]) {
+        expect(
+          () => Catalog.fromJson(document(prop)),
+          throwsA(isA<A2uiCatalogError>()),
+          reason: '$prop',
+        );
+      }
+      expect(Catalog.fromJson(document(mark)).components, contains('Gallery'));
+    });
+
     test('a non-string value of a URL prop resolves to null', () {
       final surface = SurfaceModel<ComponentApi>(
         's',
@@ -542,6 +587,33 @@ void main() {
               {'type': 'null'},
             ],
           }, bad),
+          isNull,
+        );
+      });
+
+      test('differing marks resolve to the stricter context', () {
+        // A relative URL passes as media but not as an iframe.
+        expect(
+          resolve({
+            'anyOf': [
+              staticUrl,
+              {'type': 'string', urlContextKeyword: 'iframe'},
+            ],
+          }, '/a.html'),
+          isNull,
+        );
+        expect(
+          resolve({
+            'allOf': [
+              staticUrl,
+              {urlContextKeyword: 'none'},
+            ],
+          }, bad),
+          isNull,
+        );
+        // An unknown value in a schema written in code counts as iframe.
+        expect(
+          resolve({'type': 'string', urlContextKeyword: 'Media'}, '/a.png'),
           isNull,
         );
       });
@@ -719,6 +791,8 @@ void main() {
       final SurfaceModel<ComponentApi> surface = processor.model.getSurface(
         'main',
       )!;
+      final warnings = <A2uiWarning>[];
+      surface.onWarning.subscribe(warnings.add);
       for (final id in ['dots', 'escaped', 'fine']) {
         final binder = GenericBinder(
           ComponentContext(surface, surface.componentsModel.get(id)!),
@@ -730,7 +804,9 @@ void main() {
       await _flush();
 
       expect(opened, [Uri.parse('/help/page')]);
+      // Reported once each, as the error, not also as a warning.
       expect(errors.map((e) => e.code), ['URL_BLOCKED', 'URL_BLOCKED']);
+      expect(warnings, isEmpty);
     });
 
     test(

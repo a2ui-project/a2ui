@@ -82,6 +82,7 @@ export 'src/resolution/component_node.dart'
     hide MutableComponentNode, sameValue;
 export 'src/resolution/data_context.dart'
     hide
+        checkUrlWithoutReport,
         createSurfaceDataContext,
         dataContextForAgentCall,
         dataContextWithCallCatalog,
