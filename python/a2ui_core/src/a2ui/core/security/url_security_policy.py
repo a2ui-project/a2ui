@@ -440,8 +440,9 @@ def redact_url(url: str) -> str:
     That is `scheme://host[:port]` for an `http(s)` URL whose host passes the
     baseline checks (the host written as allowlists compare it, without a
     default port), `data:<media type>` for a `data:` URL, `relative` for a
-    relative URL, and `<scheme>:` otherwise. The path, query, fragment, user info, and `data:` payload, any
-    of which may carry exfiltrated data, are dropped.
+    relative URL, and `<scheme>:` otherwise. The path, query, fragment, user
+    info, and `data:` payload, any of which may carry exfiltrated data, are
+    dropped.
     """
     match = _SCHEME.match(url)
     if match is None:
