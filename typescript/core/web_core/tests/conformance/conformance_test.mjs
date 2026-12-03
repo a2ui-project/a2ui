@@ -325,6 +325,8 @@ const UNIMPLEMENTED_ACTIONS = new Map([
   ['measure_overhead', 'web_core has no streaming inference parser'],
   ['url_policy_check', 'URL security policy not implemented yet (#4045)'],
   ['url_policy_resolution', 'URL security policy not implemented yet (#4045)'],
+  ['url_policy_entries', 'URL security policy not implemented yet (#4045)'],
+  ['url_redact', 'URL security policy not implemented yet (#4045)'],
 ]);
 
 const UNSUPPORTED = UNIMPLEMENTED_ACTIONS;
