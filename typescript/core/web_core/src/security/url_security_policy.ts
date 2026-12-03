@@ -239,10 +239,11 @@ function hasUnambiguousHost(url: string): boolean {
   const host = rawHttpHost(url);
   if (host === undefined) return false;
   if (host.startsWith('[')) return true;
-  const labels = host.split('.');
-  if (labels.length > 1 && labels[labels.length - 1] === '') labels.pop();
+  // Like the URL parser, ignore one trailing dot (`127.0.0.1.`).
+  const name = host.length > 1 && host.endsWith('.') ? host.slice(0, -1) : host;
+  const labels = name.split('.');
   if (!NUMERIC_LABEL.test(labels[labels.length - 1])) return true;
-  return DOTTED_DECIMAL_IPV4.test(host);
+  return DOTTED_DECIMAL_IPV4.test(name);
 }
 
 function parseHostname(url: string): string | undefined {
