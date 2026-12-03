@@ -82,13 +82,11 @@ bool isTruthyOrValid(Object? value) => coerceDynamicBoolean(value);
 
 /// Reads [value] as a number, or `NaN` when it is not one.
 ///
-/// Numbers pass through, booleans read as 1 and 0, and strings are parsed
-/// after trimming, with a blank string reading as 0. `null`, lists and maps
-/// are not numbers.
+/// Numbers pass through, booleans read as 1 and 0, and non-empty strings are
+/// parsed after trimming. Blank strings, `null`, lists and maps read as `NaN`.
 num toNumber(Object? value) => switch (value) {
   final num n => n,
   final bool b => b ? 1 : 0,
-  final String s when s.trim().isEmpty => 0,
   final String s => double.tryParse(s.trim()) ?? double.nan,
   _ => double.nan,
 };
@@ -184,10 +182,10 @@ ValidationResult validateLength(Object? value, Object? min, Object? max) {
   return _valid;
 }
 
-/// Checks that [value] reads as a number within [min] and [max].
+/// Checks that [value] reads as a finite number within [min] and [max].
 ValidationResult validateNumeric(Object? value, Object? min, Object? max) {
   final num number = toNumber(value);
-  if (number.isNaN) return _invalid('Value must be a valid number.');
+  if (!number.isFinite) return _invalid('Value must be a valid number.');
   final num lower = toNumber(min);
   final num upper = toNumber(max);
   if (min != null && !lower.isNaN && number < lower) {

@@ -298,6 +298,34 @@ describe('v1.0 BASIC_FUNCTIONS', () => {
       // calling the implementation directly.
       assert.strictEqual(FormatNumberImplementation.execute({value: Number.NaN}, context), '');
     });
+
+    it('accepts numeric strings on value while keeping decimals and numeric strict', () => {
+      assert.strictEqual(invoke('formatNumber', {value: '1234.5', decimals: 2}), '1,234.50');
+      assert.strictEqual(invoke('formatNumber', {value: 'Infinity', decimals: 2}), '');
+      assert.strictEqual(
+        invoke('formatCurrency', {value: '1234.5', currency: 'USD', decimals: 2}),
+        '$1,234.50',
+      );
+      assert.strictEqual(invoke('pluralize', {value: '1', one: 'item', other: 'items'}), 'item');
+      assert.deepStrictEqual(invoke('numeric', {value: '3', min: 1, max: 10}), {valid: true});
+      assert.strictEqual(
+        (invoke('numeric', {value: 'Infinity', min: 0}) as {valid: boolean}).valid,
+        false,
+      );
+      // decimals stays strictly DynamicNumber; unknown keys and missing min/max still fail.
+      assert.throws(() => invoke('formatNumber', {value: '1234.5', decimals: '2'}), {
+        name: 'A2uiExpressionError',
+      });
+      assert.throws(() => invoke('numeric', {value: '3'}), {name: 'A2uiExpressionError'});
+      assert.throws(() => invoke('numeric', {value: '3', min: 1, extra: 1}), {
+        name: 'A2uiExpressionError',
+      });
+      // Static fn.schema remains strict (rejects string value on the wire).
+      assert.strictEqual(
+        FormatNumberImplementation.schema.safeParse({value: '1234.5'}).success,
+        false,
+      );
+    });
   });
 
   describe('formatCurrency', () => {

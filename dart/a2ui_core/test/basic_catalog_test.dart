@@ -651,8 +651,98 @@ void main() {
         _call(v10, 'numeric', {'value': -5, 'min': 0}),
         const ValidationResult(valid: false, message: 'Minimum value is 0.'),
       );
+      expect(
+        _call(v10, 'numeric', {'value': '', 'min': 0, 'max': 10}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(
+        _call(v10, 'numeric', {'value': '   ', 'min': 0, 'max': 10}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(
+        _call(v10, 'numeric', {'value': 'Infinity', 'min': 0}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(_call(v10, 'formatNumber', {'value': 'Infinity'}), '');
+      expect(
+        _call(v10, 'formatCurrency', {'value': '-Infinity', 'currency': 'USD'}),
+        '',
+      );
       expect(_call(v09, 'numeric', {'value': '42.5', 'max': 100}), isTrue);
+      expect(
+        _call(v09, 'numeric', {'value': '', 'min': 0, 'max': 10}),
+        isFalse,
+      );
     });
+
+    test(
+      'invoke accepts numeric strings on value without widening decimals',
+      () {
+        final ctx10 = DataContext(
+          DataModel(),
+          v10.invoke,
+          '/',
+          protocolVersion: A2uiProtocolVersion.v1_0,
+        );
+        final ctx09 = DataContext(
+          DataModel(),
+          v09.invoke,
+          '/',
+          protocolVersion: A2uiProtocolVersion.v0_9,
+        );
+        expect(
+          v10.invoke('numeric', {'value': '3', 'min': 1, 'max': 10}, ctx10),
+          const ValidationResult(valid: true),
+        );
+        expect(
+          v10.invoke('numeric', {'value': '', 'min': 0, 'max': 10}, ctx10),
+          const ValidationResult(
+            valid: false,
+            message: 'Value must be a valid number.',
+          ),
+        );
+        expect(
+          v10.invoke('pluralize', {
+            'value': '1',
+            'one': 'item',
+            'other': 'items',
+          }, ctx10),
+          'item',
+        );
+        expect(
+          v10.invoke('formatNumber', {'value': '1234.5', 'decimals': 2}, ctx10),
+          '1,234.50',
+        );
+        expect(
+          v10.invoke('formatCurrency', {
+            'value': '1234.5',
+            'currency': 'USD',
+            'decimals': 2,
+          }, ctx10),
+          r'$1,234.50',
+        );
+        expect(
+          v09.invoke('numeric', {'value': '3', 'min': 1, 'max': 10}, ctx09),
+          isTrue,
+        );
+        expect(
+          () => v10.invoke('formatNumber', {
+            'value': '1234.5',
+            'decimals': '2',
+          }, ctx10),
+          throwsA(isA<A2uiExpressionError>()),
+        );
+      },
+    );
 
     test('email validates address syntax', () {
       expect(_call(v09, 'email', {'value': 'user@example.com'}), isTrue);

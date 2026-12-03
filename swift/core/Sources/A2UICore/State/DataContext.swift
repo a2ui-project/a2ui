@@ -274,7 +274,13 @@ public final class DataContext {
     }
     // A v1.0 call whose arguments don't match the function's schema is refused, not run.
     if atLeastV10 {
-      guard Self.areLocalArgumentsValid(resolvedArguments, schema: function.api.schema) else {
+      guard
+        Self.areLocalArgumentsValid(
+          resolvedArguments,
+          schema: function.api.schema,
+          acceptsStringValue: function is any StringNumericValueAcceptingFunction
+        )
+      else {
         functionHandler?.handleFunctionError(
           A2UIValidationError(
             "Validation failed for function '\(callName)': the arguments do not match its schema."
@@ -534,24 +540,59 @@ public final class DataContext {
   }
 
   /// Checks whether `arguments` match `schema`, leaving `null` argument values (such as a data
-  /// binding whose path has no value yet) for the function to handle.
+  /// binding whose path has no value yet) for the function to handle. When `acceptsStringValue`
+  /// is `true`, a resolved string in `arguments["value"]` is also allowed against a numeric
+  /// `value` property without widening the function's static wire schema.
   private static func areLocalArgumentsValid(
     _ arguments: [String: JSONValue],
-    schema: Schema
+    schema: Schema,
+    acceptsStringValue: Bool = false
   ) -> Bool {
     let argumentObject = JSONValue.object(OrderedDictionary(uniqueKeysWithValues: arguments))
-    guard containsNull(argumentObject) else {
+    let hasNull = containsNull(argumentObject)
+    let needsStringValue = acceptsStringValue && arguments["value"]?.stringValue != nil
+    guard hasNull || needsStringValue else {
       return schema.validate(argumentObject).isValid
+    }
+    var relaxedJSON = schema.jsonValue
+    if needsStringValue {
+      relaxedJSON = allowingStringValueProperty(in: relaxedJSON)
+    }
+    if hasNull {
+      relaxedJSON = allowingNullValues(in: relaxedJSON)
     }
     guard
       let relaxedSchema = try? Schema(
-        rawSchema: allowingNullValues(in: schema.jsonValue),
+        rawSchema: relaxedJSON,
         context: A2UISchemaRegistry.makeContext()
       )
     else {
       return schema.validate(argumentObject).isValid
     }
     return relaxedSchema.validate(argumentObject).isValid
+  }
+
+  /// Returns an object schema like `schema` whose top-level `properties["value"]` also accepts
+  /// `"string"` when it declares `"type": "number"`.
+  private static func allowingStringValueProperty(in schema: JSONValue) -> JSONValue {
+    guard case .object(var members) = schema,
+      case .object(var properties) = members["properties"],
+      case .object(var valueProp) = properties["value"]
+    else {
+      return schema
+    }
+    switch valueProp["type"] {
+    case .string("number"):
+      valueProp["type"] = .array([.string("number"), .string("string")])
+    case .array(var types) where !types.contains(.string("string")):
+      types.append(.string("string"))
+      valueProp["type"] = .array(types)
+    default:
+      return schema
+    }
+    properties["value"] = .object(valueProp)
+    members["properties"] = .object(properties)
+    return .object(members)
   }
 
   /// Whether `value` is `null` or holds `null` in an array or object.

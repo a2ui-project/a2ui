@@ -138,6 +138,8 @@ def _numeric_execute(
         val = _to_float(args["value"])
     except (ValueError, TypeError):
         return {"valid": False}
+    if not math.isfinite(val):
+        return {"valid": False}
     min_val = args.get("min")
     if min_val is not None:
         try:
@@ -285,7 +287,12 @@ def create_format_number_implementation(
         context: DataContext,
         abort_signal: AbortSignal | None = None,
     ) -> str:
-        val = _to_float(args.get("value", 0))
+        try:
+            val = _to_float(args.get("value", 0))
+        except (ValueError, TypeError):
+            return ""
+        if not math.isfinite(val):
+            return ""
         decimals = int(args["decimals"]) if args.get("decimals") is not None else None
         grouping = True if args.get("grouping") is None else bool(args["grouping"])
         return _format_numeric_locale(val, decimals, grouping, locale)
@@ -304,7 +311,12 @@ def create_format_currency_implementation(
         context: DataContext,
         abort_signal: AbortSignal | None = None,
     ) -> str:
-        val = _to_float(args.get("value", 0))
+        try:
+            val = _to_float(args.get("value", 0))
+        except (ValueError, TypeError):
+            return ""
+        if not math.isfinite(val):
+            return ""
         currency = str(args.get("currency", "USD")).upper()
         decimals = int(args["decimals"]) if args.get("decimals") is not None else 2
         grouping = True if args.get("grouping") is None else bool(args["grouping"])
@@ -423,7 +435,10 @@ def create_pluralize_implementation(
         context: DataContext,
         abort_signal: AbortSignal | None = None,
     ) -> str:
-        val = _to_float(args.get("value", 0))
+        try:
+            val = _to_float(args.get("value", 0))
+        except (ValueError, TypeError):
+            val = math.nan
         loc = get_locale(locale)
 
         category = "other"
@@ -433,6 +448,8 @@ def create_pluralize_implementation(
             category = "one"
         elif val == 2 and "two" in args:
             category = "two"
+        elif not math.isfinite(val):
+            category = "other"
         else:
             category = loc.plural_form(val)
 

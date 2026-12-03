@@ -16,7 +16,9 @@ import A2UICore
 import Foundation
 import JSONSchema
 
-public final class FormatNumberFunction: FunctionImplementation, Sendable {
+public final class FormatNumberFunction: FunctionImplementation,
+  StringNumericValueAcceptingFunction, Sendable
+{
   public let api = FunctionAPI(
     name: "formatNumber",
     returnType: .string,
@@ -48,9 +50,12 @@ public final class FormatNumberFunction: FunctionImplementation, Sendable {
 
   public func evaluate(arguments: [String: JSONValue], context: DataContext) throws -> JSONValue {
     let numberValue: Double
-    if let val = arguments["value"]?.doubleValue {
+    if let val = arguments["value"]?.doubleValue, val.isFinite {
       numberValue = val
-    } else if let valStr = arguments["value"]?.stringValue, let parsed = Double(valStr) {
+    } else if let valStr = arguments["value"]?.stringValue,
+      let parsed = Double(valStr.trimmingCharacters(in: .whitespacesAndNewlines)),
+      parsed.isFinite
+    {
       numberValue = parsed
     } else {
       return .string("")

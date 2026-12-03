@@ -13,6 +13,11 @@
   creates the surface as if it had none, instead of rejecting the message.
   Strict validation still rejects it
   ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
+- Allow the basic catalog's `numeric`, `pluralize`, `formatNumber`, and
+  `formatCurrency` functions to accept resolved `String` values (such as values
+  written by `TextField(variant: "number")`) at runtime without altering
+  `Catalog.toJson()`, and treat blank strings as invalid numbers instead of `0`
+  ([#4460](https://github.com/a2ui-project/a2ui/issues/4460)).
 - Add `AgentToRendererMessage.schemaFor`, which returns the agent-to-renderer
   message schema the specification publishes for a protocol version:
   `server_to_client.json` for v0.9 and v0.9.1, and `agent_to_renderer.json` for

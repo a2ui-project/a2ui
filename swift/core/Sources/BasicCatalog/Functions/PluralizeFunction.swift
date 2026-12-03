@@ -88,9 +88,12 @@ public final class PluralizeFunction: FunctionImplementation, @unchecked Sendabl
     }
 
     let numberValue: Double
-    if let val = arguments["value"]?.doubleValue {
+    if let val = arguments["value"]?.doubleValue, val.isFinite {
       numberValue = val
-    } else if let valStr = arguments["value"]?.stringValue, let parsed = Double(valStr) {
+    } else if let valStr = arguments["value"]?.stringValue,
+      let parsed = Double(valStr.trimmingCharacters(in: .whitespacesAndNewlines)),
+      parsed.isFinite
+    {
       numberValue = parsed
     } else {
       return .string(other)
