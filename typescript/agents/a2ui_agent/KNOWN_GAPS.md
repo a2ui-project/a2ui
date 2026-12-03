@@ -43,10 +43,24 @@ Most of these are deliberate scope boundaries rather than defects. However, a fe
 
 ### Some blueprint conformance suites are not run
 
-- **What it is:** Merging `main` into `v1_0` reorganized `conformance/agent/`. The parser and inference format suites this harness runs moved unchanged to `agent/legacy/`, and the harness still reads `legacy/parser.yaml` and `legacy/inference_format.yaml` there, skipping the cases the newer suites replaced. The blueprint suites `agent/catalog_provider.yaml`, `agent/catalog_resolution.yaml`, `agent/catalog_transformer.yaml`, `agent/multi_catalog_formats.yaml`, `agent/request_processor.yaml`, `agent/skill.yaml`, every `agent/direct_json/*.yaml` file and every `agent/express/*.yaml` file run. The timing suites among them, `agent/direct_json/scaling.yaml` and `agent/express/scaling.yaml`, run with `yarn test:timing` rather than `yarn test`. `agent/builder/` and `agent/macros/` do not run.
+- **What it is:** Merging `main` into `v1_0` reorganized `conformance/agent/`. The parser and inference format suites this harness runs moved unchanged to `agent/legacy/`, and the harness still reads `legacy/parser.yaml` and `legacy/inference_format.yaml` there, skipping the cases the newer suites replaced. The blueprint suites `agent/catalog_provider.yaml`, `agent/catalog_resolution.yaml`, `agent/catalog_transformer.yaml`, `agent/multi_catalog_formats.yaml`, `agent/request_processor.yaml`, `agent/skill.yaml`, every `agent/direct_json/*.yaml` file, every `agent/express/*.yaml` file and `agent/macros/macros.yaml` run. The timing suites among them, `agent/direct_json/scaling.yaml` and `agent/express/scaling.yaml`, run with `yarn test:timing` rather than `yarn test`. `agent/builder/` does not run.
 - **Why it exists:** Those suites exercise blueprint APIs this package does not implement yet.
 - **What it risks:** Behaviour they pin can drift in this package without a failing test.
 - **Done looks like:** The harness runs every blueprint suite and stops reading `agent/legacy/`, which the conformance README keeps for the earlier agent interface.
+
+### Macros support v1.0 only
+
+- **What it is:** The `Macros` API targets v1.0, and `MacroExpander` rejects catalogs and messages of other versions. The cases of `conformance/agent/macros/macros.yaml` that need v0.9 macros are skipped: the v0.9 cases other than `13` and `16`, which don't depend on the version of the macros, and `40a`, `40b` and `40d`, which combine v0.9 macros with v1.0. Python's macros support v0.9 too.
+- **Why it exists:** A scope decision for the first port, which follows v1.0.
+- **What it blocks:** Agents on v0.9 can't use macros.
+- **Done looks like:** A v0.9 mode with `ComponentId` schemas, bare envelope keys and `path`/`call` bindings in argument coercion, and the skipped cases running.
+
+### No typed component builder
+
+- **What it is:** `ComponentBuilderNode` takes any properties and writes only the ones its author set. Python's builder classes, generated from the catalogs, check property names and types and fill in catalog defaults, such as `Text.variant: "body"` and `Column.justify: "start"`. `conformance/agent/builder/builder.yaml` doesn't run, since its goldens hold those defaults.
+- **Why it exists:** The first port covers the component tree that macros need. Generating builder classes is separate work.
+- **What it risks:** A macro that leaves out a property with a default lowers to different messages than its Python twin, and a misspelled property shows up only when the messages are validated against the catalog.
+- **Done looks like:** Builder classes that extend `ComponentBuilderNode`, generated from the catalogs by a TypeScript emitter in `dart/a2ui_cli`, and `builder.yaml` running.
 
 ### `no-explicit-any` lint warnings
 
@@ -91,7 +105,7 @@ Most of these are deliberate scope boundaries rather than defects. However, a fe
 
 ### Behaviours TypeScript enforces that no conformance case pins
 
-- **What it is:** TypeScript's Express throws in several places where no conformance case says what should happen: an inline component id that collides with a declared variable (`ExpressIdCollisionError`); decompiling messages for a catalog the decompiler was not given (`A2uiCatalogError`); and catalogs, or a requested version, from different release lines such as v0.9 and v1.0 (`A2uiCatalogError`).
+- **What it is:** TypeScript's Express throws in several places where no conformance case says what should happen: an inline component id that collides with a declared variable (`ExpressIdCollisionError`); decompiling messages for a catalog the decompiler was not given (`A2uiCatalogError`); and catalogs, or a requested version, from different release lines such as v0.9 and v1.0 (`A2uiCatalogError`). `MacroExpander` checks that a primitive, enum or accessibility argument matches its parameter's type and values, where Python passes a primitive or enum to the macro unchecked. It treats an argument set to `null` as left out, so a required parameter rejects it, where Python passes `None` to the macro. It also rejects two macros with the same name, where Python keeps the last one. `flattenComponentTree` rejects two components with the same `id` in one tree or in the trees of an array, where Python emits both under that ID. Each of these rejections throws `A2uiValidationError`. Flattening an array of roots without a `rootId` gives a root without an `id` the ID `root_<index>`, where Python flattens all of those roots under the prefix `root`, so their IDs collide.
 - **Why it exists:** Each was decided while making TypeScript follow the suite: throwing is preferred to silently producing wrong output.
 - **What it risks:** Python may choose differently, and nothing would catch the drift.
 - **Done looks like:** Conformance cases pin each behaviour, so both SDKs are held to it.
