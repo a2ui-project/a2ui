@@ -20,10 +20,9 @@ from collections.abc import Mapping, Sequence, Set as AbstractSet
 import re
 from typing import Any, Literal, overload
 
-from a2ui.constants import A2UI_INFERENCE_CLOSE_TAG, A2UI_INFERENCE_OPEN_TAG
 from a2ui.core import A2uiError, CatalogApi
 from a2ui.core.schema import AgentToRendererMessage
-from a2ui.inference_formats._shared import check_mixed_catalogs, to_message_models
+from a2ui.inference_formats import to_message_models
 from a2ui.parser import (
     A2uiCompilationError,
     A2uiPart,
@@ -36,8 +35,13 @@ from a2ui.parser import (
     TextPart,
 )
 from a2ui.utils import RendererState
-from a2ui.utils._experimental import experimental
 
+from ._catalog_bridge import (
+    A2UI_INFERENCE_CLOSE_TAG,
+    A2UI_INFERENCE_OPEN_TAG,
+    validate_catalogs,
+)
+from ._warnings import experimental
 from .compiler import VerticalCompiler, normalize_wire_version
 from .decompiler import VerticalDecompiler
 from .streaming import VerticalResponseStream
@@ -66,7 +70,7 @@ class VerticalParser(Parser):
         surface_id: str = "main",
         version: str | None = None,
     ):
-        self._catalogs = check_mixed_catalogs(catalogs)
+        self._catalogs = validate_catalogs(catalogs)
         self.surface_id = surface_id
         self.version = normalize_wire_version(version) if version is not None else None
         self._compiler = VerticalCompiler(

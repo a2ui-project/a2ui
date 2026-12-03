@@ -24,21 +24,22 @@ from collections.abc import Mapping, Sequence
 import math
 from typing import Any, Literal
 
-from a2ui.constants import A2UI_INFERENCE_CLOSE_TAG, A2UI_INFERENCE_OPEN_TAG
 from a2ui.core import CatalogApi, is_valid_uax31_identifier
-from a2ui.core.common import is_at_least_version
-from a2ui.core.schema import AgentToRendererMessage, ProtocolVersion
-from a2ui.inference_formats._shared import (
-    CatalogSchemaHelper,
-    build_catalog_helpers,
+from a2ui.core.schema import AgentToRendererMessage
+
+from ._catalog_bridge import (
+    A2UI_INFERENCE_CLOSE_TAG,
+    A2UI_INFERENCE_OPEN_TAG,
+    VerticalCatalogView,
+    build_catalog_views,
     catalogs_defining,
     catalogs_protocol_version,
-    check_mixed_catalogs,
     coalesce_surface_messages,
-    is_action_slot,
-    surface_catalog_id,
+    default_surface_catalog_id,
+    is_action_schema,
+    is_at_least_v1_0,
+    validate_catalogs,
 )
-
 from .compiler import (
     VerticalValidationError,
     is_child_slot,
@@ -85,16 +86,16 @@ class VerticalDecompiler:
         catalogs: Sequence[CatalogApi],
         version: str | None = None,
     ):
-        self._catalogs = check_mixed_catalogs(catalogs)
+        self._catalogs = validate_catalogs(catalogs)
         target_version = (
             normalize_wire_version(version)
             if version is not None
             else catalogs_protocol_version(self._catalogs)
         )
         self.version = target_version
-        self.helpers = build_catalog_helpers(self._catalogs, target_version)
-        self._sole_catalog_id = surface_catalog_id(self._catalogs)
-        self._v1 = is_at_least_version(target_version, ProtocolVersion.V1_0)
+        self.helpers = build_catalog_views(self._catalogs)
+        self._sole_catalog_id = default_surface_catalog_id(self._catalogs)
+        self._v1 = is_at_least_v1_0(target_version)
         self._path_key = "@path" if self._v1 else "path"
         self._call_key = "@call" if self._v1 else "call"
 
@@ -121,7 +122,7 @@ class VerticalDecompiler:
         name: str,
         explicit_cat_id: str | None,
         surface_cat_id: str | None,
-    ) -> tuple[CatalogSchemaHelper | None, str | None]:
+    ) -> tuple[VerticalCatalogView | None, str | None]:
         """Returns `(helper_or_none, disambiguating_catalog_id_or_none)`."""
         actual = explicit_cat_id or surface_cat_id or self._sole_catalog_id
         if actual is not None and actual in self.helpers:
@@ -302,7 +303,7 @@ class VerticalDecompiler:
         self,
         val: Any,
         schema: dict[str, Any] | None,
-        helper: CatalogSchemaHelper | None,
+        helper: VerticalCatalogView | None,
         surface_cat_id: str | None,
         *,
         in_action_slot: bool = False,
@@ -323,14 +324,14 @@ class VerticalDecompiler:
                 return f"${p}" if p.startswith("/") else f"$/{p}"
 
             if (
-                (in_action_slot or is_action_slot(schema))
+                (in_action_slot or is_action_schema(schema))
                 and set(val.keys()) == {"event"}
                 and isinstance(val.get("event"), Mapping)
             ):
                 return self._format_event(val["event"], surface_cat_id)
 
             if (
-                (in_action_slot or is_action_slot(schema))
+                (in_action_slot or is_action_schema(schema))
                 and set(val.keys()) == {"functionCall"}
                 and isinstance(val.get("functionCall"), Mapping)
                 and self._is_function_call(val["functionCall"])
@@ -342,7 +343,7 @@ class VerticalDecompiler:
 
             inner = ", ".join(
                 f"{_format_key(str(k))}:"
-                f" {self._format_value(v, helper.resolve_property_schema(schema, str(k)) if helper is not None and schema is not None else None, helper, surface_cat_id, in_action_slot=is_action_slot(helper.resolve_property_schema(schema, str(k))) if helper is not None and schema is not None else False)}"
+                f" {self._format_value(v, helper.resolve_property_schema(schema, str(k)) if helper is not None and schema is not None else None, helper, surface_cat_id, in_action_slot=is_action_schema(helper.resolve_property_schema(schema, str(k))) if helper is not None and schema is not None else False)}"
                 for k, v in val.items()
             )
             return f"{{{inner}}}"
@@ -359,7 +360,7 @@ class VerticalDecompiler:
                     item_schema,
                     helper,
                     surface_cat_id,
-                    in_action_slot=is_action_slot(item_schema),
+                    in_action_slot=is_action_schema(item_schema),
                 )
                 for item in val
             )

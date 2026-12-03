@@ -25,9 +25,8 @@ from collections.abc import Callable
 import re
 from typing import Generic, Literal, TYPE_CHECKING, TypeVar, cast
 
-from a2ui.constants import A2UI_INFERENCE_CLOSE_TAG, A2UI_INFERENCE_OPEN_TAG
 from a2ui.core import A2uiError, A2uiParseError
-from a2ui.inference_formats._shared import to_message_models
+from a2ui.inference_formats import to_message_models
 from a2ui.parser import (
     A2uiCompilationError,
     A2uiCompilationParseError,
@@ -40,6 +39,7 @@ from a2ui.parser import (
 )
 from a2ui.utils import RendererState
 
+from ._catalog_bridge import A2UI_INFERENCE_CLOSE_TAG, A2UI_INFERENCE_OPEN_TAG
 from .compiler import (
     VerticalCompiler,
     is_line_comment_start,

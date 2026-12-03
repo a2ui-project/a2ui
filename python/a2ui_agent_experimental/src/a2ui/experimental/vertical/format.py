@@ -21,12 +21,9 @@ from collections.abc import Sequence
 from a2ui.core import CatalogApi
 from a2ui.core.schema import AgentToRendererMessage
 from a2ui.inference_format import InferenceFormat, InferenceFormatFactory
-from a2ui.inference_formats._shared import (
-    catalogs_protocol_version,
-    check_mixed_catalogs,
-)
-from a2ui.utils._experimental import experimental
 
+from ._catalog_bridge import catalogs_protocol_version, validate_catalogs
+from ._warnings import experimental
 from .compiler import normalize_wire_version
 from .parser import VerticalParser
 from .prompt_generator import VerticalPromptGenerator
@@ -52,7 +49,7 @@ class VerticalFormat(InferenceFormat):
         surface_id: str = "main",
         version: str | None = None,
     ):
-        self._catalogs = check_mixed_catalogs(catalogs)
+        self._catalogs = validate_catalogs(catalogs)
         self._examples = (
             [list(turn) for turn in examples] if examples is not None else None
         )

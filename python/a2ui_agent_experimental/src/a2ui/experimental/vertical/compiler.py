@@ -36,22 +36,21 @@ from a2ui.core import (
     A2uiParseError,
     A2uiValidationError,
     CatalogApi,
-)
-from a2ui.core.common import (
-    is_at_least_version,
     is_valid_uax31_identifier,
     to_protocol_version,
 )
-from a2ui.core.schema import AgentToRendererMessage, ProtocolVersion
-from a2ui.inference_formats._shared import (
-    CatalogSchemaHelper,
-    build_catalog_helpers,
+from a2ui.core.schema import AgentToRendererMessage
+from a2ui.inference_formats import to_message_models
+
+from ._catalog_bridge import (
+    VerticalCatalogView,
+    build_catalog_views,
     catalogs_defining,
     catalogs_protocol_version,
-    check_mixed_catalogs,
-    is_action_slot,
-    surface_catalog_id,
-    to_message_models,
+    default_surface_catalog_id,
+    is_action_schema,
+    is_at_least_v1_0,
+    validate_catalogs,
 )
 
 SUPPORTED_WIRE_VERSIONS = frozenset({"v0.9", "v0.9.1", "1.0"})
@@ -878,48 +877,42 @@ def _has_child_ref(schema: Any) -> bool:
 
 
 def is_child_slot(
-    helper: CatalogSchemaHelper | None, comp_name: str, prop_name: str
+    helper: VerticalCatalogView | None, comp_name: str, prop_name: str
 ) -> bool:
     """Returns True if `prop_name` on `comp_name` is a child component ID slot."""
     if helper is None or comp_name not in helper.components:
         return prop_name in ("child", "children")
-    p_type = helper.get_property_type(comp_name, prop_name)
-    if p_type in ("Child", "ChildList"):
+    info = helper.get_property_info(comp_name, prop_name)
+    if info is not None and info.kind in ("child", "child_list", "named_child_array"):
         return True
     p_schema = helper.get_property_schema(comp_name, prop_name)
     if _has_child_ref(p_schema):
         return True
-    if not helper.common_types_loaded and prop_name in ("child", "children"):
-        if isinstance(p_schema, Mapping) and p_schema.get("type") in (
-            "integer",
-            "number",
-            "boolean",
-            "object",
-        ):
+    if prop_name in ("child", "children") and isinstance(p_schema, Mapping):
+        if p_schema.get("type") in ("integer", "number", "boolean", "object"):
             return False
-        return True
+        if p_schema.get("type") == "string":
+            return True
+        if (
+            p_schema.get("type") == "array"
+            and isinstance(p_schema.get("items"), Mapping)
+            and p_schema["items"].get("type") == "string"
+        ):
+            return True
     return False
 
 
 def is_prop_action_slot(
-    helper: CatalogSchemaHelper | None, comp_name: str, prop_name: str
+    helper: VerticalCatalogView | None, comp_name: str, prop_name: str
 ) -> bool:
     """Returns True if `prop_name` on `comp_name` is an `Action` slot."""
     if helper is None or comp_name not in helper.components:
         return False
-    if helper.get_property_type(comp_name, prop_name) == "Action":
+    info = helper.get_property_info(comp_name, prop_name)
+    if info is not None and info.kind == "action":
         return True
     p_schema = helper.get_property_schema(comp_name, prop_name)
-    if is_action_slot(p_schema):
-        return True
-    if (
-        not helper.common_types_loaded
-        and prop_name == "action"
-        and isinstance(p_schema, Mapping)
-        and p_schema.get("type") in (None, "Action")
-    ):
-        return True
-    return False
+    return is_action_schema(p_schema)
 
 
 def _contains_raw_path(node: Any) -> bool:
@@ -953,7 +946,7 @@ def _contains_raw_call(node: Any) -> str | None:
 
 
 def ordered_component_properties(
-    helper: CatalogSchemaHelper, comp_name: str
+    helper: VerticalCatalogView, comp_name: str
 ) -> list[str]:
     """Returns non-structural, non-child component properties ordered by `positionalIndex` then schema order."""
     raw_props = [
@@ -986,7 +979,7 @@ class VerticalCompiler:
         surface_id: str = "main",
         version: str | None = None,
     ):
-        self._catalogs = check_mixed_catalogs(catalogs)
+        self._catalogs = validate_catalogs(catalogs)
         self.surface_id = surface_id
         raw_ver = (
             version
@@ -994,7 +987,7 @@ class VerticalCompiler:
             else catalogs_protocol_version(self._catalogs)
         )
         self.version = normalize_wire_version(raw_ver)
-        self.helpers = build_catalog_helpers(self._catalogs, self.version)
+        self.helpers = build_catalog_views(self._catalogs)
 
     @property
     def catalogs(self) -> list[CatalogApi]:
@@ -1005,7 +998,7 @@ class VerticalCompiler:
     def _is_multi_catalog(self) -> bool:
         return len(self._catalogs) > 1
 
-    def _helper_for(self, catalog_id: str) -> CatalogSchemaHelper:
+    def _helper_for(self, catalog_id: str) -> VerticalCatalogView:
         helper = self.helpers.get(catalog_id)
         if helper is None:
             raise VerticalValidationError(
@@ -1036,7 +1029,7 @@ class VerticalCompiler:
         *,
         at_least_v10: bool,
         target_version: str,
-    ) -> tuple[str, CatalogSchemaHelper, str | None]:
+    ) -> tuple[str, VerticalCatalogView, str | None]:
         """Resolves a component or function name across active catalogs.
 
         Returns `(canonical_name, helper, write_catalog_id)`.
@@ -1486,7 +1479,7 @@ class VerticalCompiler:
         val: Any,
         *,
         schema: dict[str, Any] | None,
-        helper: CatalogSchemaHelper | None,
+        helper: VerticalCatalogView | None,
         at_least_v10: bool,
         target_version: str,
         in_action_slot: bool = False,
@@ -1514,7 +1507,7 @@ class VerticalCompiler:
             call_obj = self._compile_function_call(
                 val, at_least_v10=at_least_v10, target_version=target_version
             )
-            if in_action_slot or is_action_slot(schema):
+            if in_action_slot or is_action_schema(schema):
                 return {"functionCall": call_obj}
             return call_obj
 
@@ -1531,7 +1524,7 @@ class VerticalCompiler:
                     helper=helper,
                     at_least_v10=at_least_v10,
                     target_version=target_version,
-                    in_action_slot=is_action_slot(item_schema),
+                    in_action_slot=is_action_schema(item_schema),
                 )
                 for item in val
             ]
@@ -1550,11 +1543,11 @@ class VerticalCompiler:
                     helper=helper,
                     at_least_v10=at_least_v10,
                     target_version=target_version,
-                    in_action_slot=is_action_slot(sub_schema),
+                    in_action_slot=is_action_schema(sub_schema),
                 )
             return out
 
-        if (in_action_slot or is_action_slot(schema)) and isinstance(val, str):
+        if (in_action_slot or is_action_schema(schema)) and isinstance(val, str):
             return {"event": {"name": val}}
 
         return self._coerce_primitive(val, schema)
@@ -1925,7 +1918,7 @@ class VerticalCompiler:
         catalog_id_override: str = "",
     ) -> list[dict[str, Any]]:
         """Wraps a compiled root component into protocol surface message(s)."""
-        sole_cat = catalog_id_override or surface_catalog_id(self._catalogs)
+        sole_cat = catalog_id_override or default_surface_catalog_id(self._catalogs)
         create_body: dict[str, Any] = {"surfaceId": surf_id}
         if sole_cat is not None:
             create_body["catalogId"] = sole_cat
@@ -1961,7 +1954,7 @@ class VerticalCompiler:
         target_version = (
             normalize_wire_version(version) if version is not None else self.version
         )
-        at_least_v10 = is_at_least_version(target_version, ProtocolVersion.V1_0)
+        at_least_v10 = is_at_least_v1_0(target_version)
         if self._is_multi_catalog and not at_least_v10:
             raise A2uiCatalogError(
                 "Several catalogs need A2UI v1.0 or later, but the target version is"

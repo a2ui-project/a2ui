@@ -54,11 +54,6 @@ ACTIVE_SUITES: frozenset[str] = frozenset({
     "agent/renderer_state.yaml",
     "agent/request_processor.yaml",
     "agent/skill.yaml",
-    "agent/vertical/compiler.yaml",
-    "agent/vertical/decompiler.yaml",
-    "agent/vertical/prompt_generator.yaml",
-    "agent/vertical/response_parser.yaml",
-    "agent/vertical/response_streaming.yaml",
 })
 
 UNSUPPORTED_SUITES: dict[str, str] = {
@@ -77,6 +72,26 @@ UNSUPPORTED_SUITES: dict[str, str] = {
         "Pre-blueprint legacy suite superseded by"
         " agent/direct_json/response_streaming.yaml and"
         " agent/express/response_streaming.yaml."
+    ),
+    "agent/vertical/compiler.yaml": (
+        "Vertical format lives in a2ui-agent-experimental and is tested in"
+        " python/a2ui_agent_experimental/tests."
+    ),
+    "agent/vertical/decompiler.yaml": (
+        "Vertical format lives in a2ui-agent-experimental and is tested in"
+        " python/a2ui_agent_experimental/tests."
+    ),
+    "agent/vertical/prompt_generator.yaml": (
+        "Vertical format lives in a2ui-agent-experimental and is tested in"
+        " python/a2ui_agent_experimental/tests."
+    ),
+    "agent/vertical/response_parser.yaml": (
+        "Vertical format lives in a2ui-agent-experimental and is tested in"
+        " python/a2ui_agent_experimental/tests."
+    ),
+    "agent/vertical/response_streaming.yaml": (
+        "Vertical format lives in a2ui-agent-experimental and is tested in"
+        " python/a2ui_agent_experimental/tests."
     ),
 }
 

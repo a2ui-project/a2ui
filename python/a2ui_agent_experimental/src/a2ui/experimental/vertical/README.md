@@ -40,7 +40,7 @@ UserProfileCard(
 
 ```python
 from a2ui.core import Catalog
-from a2ui.inference_formats import VerticalFormat
+from a2ui.experimental.vertical import VerticalFormat
 
 # 1. Initialize format with one or more catalogs (targets catalog's protocol version by default)
 catalog = Catalog.from_json(catalog_dict, protocol_version="1.0")
@@ -66,8 +66,8 @@ final_parts = stream.close()
 
 ## Specifications & Conformance
 
-- **Technical Specification**: [`specification/inference_formats/vertical/a2ui_vertical.md`](../../../../../../../specification/inference_formats/vertical/a2ui_vertical.md)
-- **Grammar & DSL Examples**: [`specification/inference_formats/vertical/vertical_examples.md`](../../../../../../../specification/inference_formats/vertical/vertical_examples.md)
-- **ANTLR4 Grammar**: [`specification/inference_formats/vertical/Vertical.g4`](../../../../../../../specification/inference_formats/vertical/Vertical.g4)
-- **Feature Blueprint**: [`blueprints/features/vertical_format.blueprint.md`](../../../../../../../blueprints/features/vertical_format.blueprint.md)
-- **Conformance Test Suites**: [`conformance/agent/vertical/`](../../../../../../../conformance/agent/vertical/)
+- **Technical Specification**: [`specification/inference_formats/vertical/a2ui_vertical.md`](../../../../../../specification/inference_formats/vertical/a2ui_vertical.md)
+- **Grammar & DSL Examples**: [`specification/inference_formats/vertical/vertical_examples.md`](../../../../../../specification/inference_formats/vertical/vertical_examples.md)
+- **ANTLR4 Grammar**: [`specification/inference_formats/vertical/Vertical.g4`](../../../../../../specification/inference_formats/vertical/Vertical.g4)
+- **Feature Blueprint**: [`blueprints/features/vertical_format.blueprint.md`](../../../../../../blueprints/features/vertical_format.blueprint.md)
+- **Conformance Test Suites**: [`conformance/agent/vertical/`](../../../../../../conformance/agent/vertical/)

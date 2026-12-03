@@ -26,14 +26,13 @@ from a2ui.core import (
     Catalog,
 )
 from a2ui.core.basic_catalog import BasicCatalog
-from a2ui.inference_formats import (
+from a2ui.experimental.vertical import (
     VerticalFormat,
     VerticalFormatFactory,
     VerticalParser,
     VerticalResponseStream,
-    to_message_dicts,
-    to_message_models,
 )
+from a2ui.inference_formats import to_message_dicts, to_message_models
 from a2ui.parser import A2uiPart, ErrorPart, TextPart
 from a2ui.processor import A2uiGenerator, CatalogConfig
 from a2ui.skill import SkillGenerator

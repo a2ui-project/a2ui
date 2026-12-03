@@ -27,23 +27,25 @@ import logging
 import re
 from typing import Any, Literal
 
-from a2ui.constants import A2UI_INFERENCE_CLOSE_TAG, A2UI_INFERENCE_OPEN_TAG
 from a2ui.core import A2uiError, CatalogApi
-from a2ui.core.common import is_at_least_version
-from a2ui.core.schema import AgentToRendererMessage, ProtocolVersion
-from a2ui.inference_formats._shared import (
-    CatalogSchemaHelper,
-    build_catalog_helpers,
-    catalogs_defining,
-    catalogs_protocol_version,
-    check_mixed_catalogs,
-    normalize_prompt_example_messages,
-    surface_catalog_id,
-    to_message_dicts,
-)
+from a2ui.core.schema import AgentToRendererMessage
+from a2ui.inference_formats import to_message_dicts
+from a2ui.parser import normalize_prompt_example_messages
 from a2ui.prompt import PromptGenerator
 from a2ui.utils import agent_callable_functions, validate_payload
+from a2ui.utils.experimental import CatalogSchemaInspector
 
+from ._catalog_bridge import (
+    A2UI_INFERENCE_CLOSE_TAG,
+    A2UI_INFERENCE_OPEN_TAG,
+    VerticalCatalogView,
+    build_catalog_views,
+    catalogs_defining,
+    catalogs_protocol_version,
+    default_surface_catalog_id,
+    is_at_least_v1_0,
+    validate_catalogs,
+)
 from .compiler import (
     is_child_slot,
     normalize_wire_version,
@@ -122,7 +124,7 @@ def _get_schema_enum(prop_schema: Any) -> list[str] | None:
     return None
 
 
-def _multi_catalog_rules(helpers: Mapping[str, CatalogSchemaHelper]) -> str:
+def _multi_catalog_rules(helpers: Mapping[str, VerticalCatalogView]) -> str:
     catalog_ids = list(helpers)
     example_id = catalog_ids[-1]
     listing = "\n".join(f"- `{cat_id}`" for cat_id in catalog_ids)
@@ -177,7 +179,7 @@ class VerticalPromptGenerator(PromptGenerator):
         surface_id: str = "main",
         version: str | None = None,
     ):
-        self._catalogs = check_mixed_catalogs(catalogs)
+        self._catalogs = validate_catalogs(catalogs)
         self._examples = (
             [list(turn) for turn in examples] if examples is not None else None
         )
@@ -191,8 +193,8 @@ class VerticalPromptGenerator(PromptGenerator):
             else catalogs_protocol_version(self._catalogs)
         )
         self.version = target_version
-        self._v1 = is_at_least_version(target_version, ProtocolVersion.V1_0)
-        self.helpers = build_catalog_helpers(self._catalogs, target_version)
+        self._v1 = is_at_least_v1_0(target_version)
+        self.helpers = build_catalog_views(self._catalogs)
 
     @property
     def catalogs(self) -> list[CatalogApi]:
@@ -200,7 +202,7 @@ class VerticalPromptGenerator(PromptGenerator):
         return list(self._catalogs)
 
     def component_requires_children(
-        self, comp_name: str, helper: CatalogSchemaHelper | None = None
+        self, comp_name: str, helper: VerticalCatalogView | None = None
     ) -> bool:
         """Returns True if `comp_name` requires children or cannot be a surface root."""
         target_helper = helper or next(iter(self.helpers.values()))
@@ -221,7 +223,7 @@ class VerticalPromptGenerator(PromptGenerator):
         return False
 
     def _rewrite_catalog_instructions(
-        self, raw_instructions: str, helper: CatalogSchemaHelper
+        self, raw_instructions: str, helper: VerticalCatalogView
     ) -> str:
         """Rewrites standalone JSON examples in catalog instructions to Vertical, omitting nested examples."""
         decompiler = VerticalDecompiler(self._catalogs, version=self.version)
@@ -286,7 +288,7 @@ class VerticalPromptGenerator(PromptGenerator):
         self,
         allowed_components: Sequence[str] | None = None,
         *,
-        helper: CatalogSchemaHelper | None = None,
+        helper: VerticalCatalogView | None = None,
     ) -> str:
         """Compiles non-container component definitions into concise signatures."""
         target_helper = helper or next(iter(self.helpers.values()))
@@ -349,7 +351,7 @@ class VerticalPromptGenerator(PromptGenerator):
         return "\n".join(signatures)
 
     def generate_function_signatures(
-        self, *, helper: CatalogSchemaHelper | None = None
+        self, *, helper: VerticalCatalogView | None = None
     ) -> str:
         """Compiles catalog function definitions into concise signatures."""
         target_helper = helper or next(iter(self.helpers.values()))
@@ -386,7 +388,7 @@ class VerticalPromptGenerator(PromptGenerator):
         return "\n".join(signatures)
 
     def _catalog_block(
-        self, helper: CatalogSchemaHelper, *, include_heading: bool
+        self, helper: VerticalCatalogView, *, include_heading: bool
     ) -> str:
         comp_sigs = self.generate_component_signatures(helper=helper)
         func_sigs = self.generate_function_signatures(helper=helper)
@@ -474,8 +476,8 @@ class VerticalPromptGenerator(PromptGenerator):
         if not include_schema:
             return ""
         if catalog is not None:
-            helper = self.helpers.get(catalog.catalog_id) or CatalogSchemaHelper(
-                catalog, self.version
+            helper = self.helpers.get(catalog.catalog_id) or VerticalCatalogView(
+                catalog, CatalogSchemaInspector(catalog)
             )
             return self._catalog_block(helper, include_heading=False)
 
@@ -495,7 +497,7 @@ class VerticalPromptGenerator(PromptGenerator):
         if not self._examples:
             return ""
 
-        default_cat_id = surface_catalog_id(self._catalogs)
+        default_cat_id = default_surface_catalog_id(self._catalogs)
         decompiler = VerticalDecompiler(self._catalogs, version=self.version)
         rendered: list[str] = []
 
