@@ -901,9 +901,7 @@
               $ref: "common_types.json#/$defs/DynamicString"
               x-a2ui-url-context: none
             slides:
-              type: array
-              items:
-                $ref: "common_types.json#/$defs/DynamicString"
+              $ref: "common_types.json#/$defs/DynamicStringList"
               x-a2ui-url-context: media
             gallery:
               type: array
