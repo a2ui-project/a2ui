@@ -44,8 +44,11 @@ public enum MetadataValidator {
         ]
       )
     }
-    let dict = Dictionary(uniqueKeysWithValues: metaObj.map { ($0.key, $0.value) })
-    return try validate(dict, pathPrefix: pathPrefix)
+    return try validateMetadataEntries(
+      keys: metaObj.keys,
+      rawExtensions: metaObj["extensions"],
+      pathPrefix: pathPrefix
+    )
   }
 
   /// Validates a metadata dictionary and returns a normalized copy (or `nil` if empty).
@@ -64,7 +67,19 @@ public enum MetadataValidator {
     guard let metadata else {
       return nil
     }
-    for key in metadata.keys where key != "extensions" {
+    return try validateMetadataEntries(
+      keys: metadata.keys,
+      rawExtensions: metadata["extensions"],
+      pathPrefix: pathPrefix
+    )
+  }
+
+  private static func validateMetadataEntries<Keys: Collection>(
+    keys: Keys,
+    rawExtensions: JSONValue?,
+    pathPrefix: String
+  ) throws -> [String: JSONValue]? where Keys.Element == String {
+    for key in keys where key != "extensions" {
       throw A2UIValidationError(
         "Invalid v1.0 message: unrecognized property '\(key)' in metadata",
         details: [
@@ -76,7 +91,7 @@ public enum MetadataValidator {
         ]
       )
     }
-    guard let rawExtensions = metadata["extensions"] else {
+    guard let rawExtensions else {
       return nil
     }
     guard let extObj = rawExtensions.objectValue else {
@@ -130,10 +145,18 @@ public enum MetadataValidator {
   ) throws -> [String: JSONValue]? {
     let validatedBase = try validate(base, pathPrefix: "action.metadata")
     let validatedOverride = try validate(override, pathPrefix: "action.metadata")
-    guard let validatedOverride else { return validatedBase }
-    guard let validatedBase else { return validatedOverride }
-    var mergedExtensions = extensionsObject(from: validatedBase) ?? [:]
-    if let overrideExtensions = extensionsObject(from: validatedOverride) {
+    return mergeValidatedActionMetadata(base: validatedBase, override: validatedOverride)
+  }
+
+  /// Merges already-validated `base` and `override` metadata dictionaries without re-validating.
+  static func mergeValidatedActionMetadata(
+    base: [String: JSONValue]?,
+    override: [String: JSONValue]?
+  ) -> [String: JSONValue]? {
+    guard let override else { return base }
+    guard let base else { return override }
+    var mergedExtensions = extensionsObject(from: base) ?? [:]
+    if let overrideExtensions = extensionsObject(from: override) {
       for (key, val) in overrideExtensions {
         mergedExtensions[key] = val
       }
