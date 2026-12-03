@@ -1030,3 +1030,62 @@ def test_rpc_fallback_and_added_catalog_surfaces_apply_the_policy() -> None:
         [{"id": "root", "component": "Image", "url": "https://evil.example/a.png"}],
     )
     assert _props(surface, "root")["url"] is None
+
+
+@pytest.mark.parametrize("url", ["https://u@x:p@127.1/", "https://u@x:p@fa%C3%9F.de/"])
+def test_hosts_after_several_at_signs_get_the_host_checks(url: str) -> None:
+    assert (
+        apply_url_security_policy(PermissiveUrlSecurityPolicy(), url, "media") is None
+    )
+
+
+def test_open_url_hands_the_rewritten_url_to_the_handler() -> None:
+    calls: list[str] = []
+    processor = _processor(
+        [v1_0.BasicCatalog()],
+        AllowlistUrlSecurityPolicy(
+            navigation=["*.example.com"],
+            rewrite={
+                "navigation": lambda url, context, info: (
+                    f"https://go.example.com/?u={len(url)}"
+                )
+            },
+        ),
+        open_url_handler=lambda url, info: calls.append(url),
+    )
+    surface = _create_surface(
+        processor, V10_BASIC_ID, [{"id": "root", "component": "Text", "text": "hi"}]
+    )
+    DataContext(surface).resolve_action({
+        "functionCall": {"call": "openUrl", "args": {"url": "https://a.example.com/p"}}
+    })
+    assert calls == ["https://go.example.com/?u=23"]
+
+
+def test_blocked_url_reports_keep_the_surface_id_and_stop_after_dispose() -> None:
+    surface = SurfaceModel("s", None, protocol_version="1.0")
+    warnings = _record_warnings(surface)
+    surface.sanitize_url("javascript:x", "navigation", UrlCheckInfo(surface_id="other"))
+    assert [w["surfaceId"] for w in warnings] == ["s"]
+    surface.dispose()
+    surface.sanitize_url("javascript:y", "navigation")
+    assert len(warnings) == 1
+
+
+def test_blocked_url_reports_are_keyed_by_context_and_location() -> None:
+    surface = SurfaceModel("s", None, protocol_version="1.0")
+    warnings = _record_warnings(surface)
+    url = "javascript:x"
+    surface.sanitize_url(url, "media")
+    surface.sanitize_url(url, "navigation")
+    surface.sanitize_url(
+        url, "media", UrlCheckInfo(component_id="a", property_name="u")
+    )
+    surface.sanitize_url(
+        url, "media", UrlCheckInfo(component_id="b", property_name="u")
+    )
+    surface.sanitize_url(url, "media", UrlCheckInfo(function_name="openUrl"))
+    surface.sanitize_url(
+        url, "media", UrlCheckInfo(component_id="a", property_name="u")
+    )
+    assert len(warnings) == 5
