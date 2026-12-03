@@ -750,7 +750,8 @@ void main() {
       });
 
       test('surfaces sharing a catalog keep their own URL overrides', () {
-        final catalog = _productCatalog();
+        final Catalog<ComponentApi, FunctionImplementation> catalog =
+            _productCatalog();
         Object? tileUrlOn(UrlContext? tileContext) {
           final surface = SurfaceModel<ComponentApi>(
             's',
@@ -977,25 +978,56 @@ void main() {
       },
     );
 
-    test('a call that targets no surface uses the processor policy', () async {
+    test('an agent call checks URLs with the policy of its target', () async {
+      final checked = <String?>[];
+      final catalog = Catalog<ComponentApi, FunctionImplementation>(
+        id: 'https://example.com/catalogs/share.json',
+        protocolVersion: A2uiProtocolVersion.v1_0,
+        components: const [],
+        functions: [_ShareFunction(checked.add)],
+      );
       final processor = MessageProcessor<ComponentApi>(
-        catalogs: [BasicCatalog.v1_0()],
+        catalogs: [catalog],
         urlSecurityPolicy: AllowlistUrlSecurityPolicy(
           navigation: ['example.com'],
         ),
       );
       addTearDown(processor.dispose);
-      expect(
-        processor.rpc.urlSecurityPolicy.sanitizeUrl(
-          'https://evil.example/',
-          UrlContext.navigation,
-        ),
-        isNull,
-      );
-      expect(
-        identical(processor.rpc.urlSecurityPolicy, processor.urlSecurityPolicy),
-        isTrue,
-      );
+      processor.processMessages({
+        'version': '1.0',
+        'createSurface': {'surfaceId': 'main', 'catalogId': catalog.id},
+      });
+      final SurfaceModel<ComponentApi> surface = processor.model.getSurface(
+        'main',
+      )!;
+      final warnings = <A2uiWarning>[];
+      surface.onWarning.subscribe(warnings.add);
+      for (final String? surfaceId in [null, 'main']) {
+        for (final url in ['https://example.com/a', 'https://evil.example/b']) {
+          await processor.rpc.handleCallRendererFunction(
+            CallRendererFunctionMessage(
+              version: '1.0',
+              surfaceId: surfaceId,
+              functionCallId: 'f',
+              callFunction: {
+                '@call': 'share',
+                'catalogId': catalog.id,
+                'args': {'url': url},
+              },
+            ),
+            surface: surfaceId == null ? null : surface,
+          );
+        }
+      }
+      await _flush();
+      expect(checked, [
+        'https://example.com/a',
+        null,
+        'https://example.com/a',
+        null,
+      ]);
+      // Only the call on the surface has a surface to report on.
+      expect(warnings.single.details, containsPair('functionName', 'share'));
     });
   });
 
@@ -1070,5 +1102,34 @@ class _RecordingPolicy extends UrlSecurityPolicy {
   String? sanitizeUrl(String url, UrlContext context, {UrlCheckInfo? info}) {
     infos.add(info);
     return url;
+  }
+}
+
+/// An agent-callable `share` function that checks its `url` as
+/// `navigation` and records the result.
+class _ShareFunction extends FunctionImplementation {
+  _ShareFunction(this.onChecked)
+    : super(
+        name: 'share',
+        argumentSchema: Schema.object(properties: {'url': Schema.string()}),
+        allowedCallers: AllowedCallers.rendererOrAgent,
+      );
+
+  final void Function(String?) onChecked;
+
+  @override
+  Object? execute(
+    Map<String, dynamic> args,
+    DataContext context, [
+    CancellationSignal? cancellationSignal,
+  ]) {
+    onChecked(
+      context.sanitizeUrl(
+        args['url'] as String,
+        UrlContext.navigation,
+        info: const UrlCheckInfo(functionName: 'share'),
+      ),
+    );
+    return null;
   }
 }
