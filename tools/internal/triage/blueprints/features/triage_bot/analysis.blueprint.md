@@ -153,11 +153,14 @@ A later update replaces the line, and lists everything since the analysis was po
 
 ## Balanced assignments for triage
 
-When an item needs an expert to finish its triage, the analysis suggests assigning one with `status: assigned-for-triage`. Someone who commits to many areas would be the first expert for most items, so the triage bot spreads these suggestions between the team members who know the affected area:
+When an item needs an expert to finish its triage, the analysis suggests assigning one with `status: assigned-for-triage`. Someone who commits to many areas would be the first expert for most items, so the triage bot spreads these suggestions between the team members who know the area. [triage_experts.dart](../../../pkgs/shared/bin/triage_experts.dart) ranks the experts of an area, and the triage bot suggests the first one:
 
-1. The candidates are the team members who wrote at least 2 of the last 20 commits to the affected area. If the area has fewer than two, the triage bot also counts the commits to the folders above it, up to the package.
-2. The triage bot suggests the candidate whom the analyses of the triage queue suggest for the fewest items, and among such candidates, the one with the most commits. [suggested_assignments.dart](../../../pkgs/shared/bin/suggested_assignments.dart) lists these items for each person: the open items with `status: needs-triage` whose latest analysis adds `status: assigned-for-triage` and has the person among the assignees.
-3. When a candidate with more commits has more such items, the `suggestion` says so, so that the triager can choose them anyway.
+1. The area is the folder of the package, sample or other part of the repository that the item is about, such as `dart/a2ui_flutter` or `docs/site`.
+2. The candidates are the team members who wrote at least 2 of the last 20 commits to the area, or at least 1 when nobody wrote 2. The item's author is not a candidate.
+3. The first expert is the candidate with the fewest suggested items: the other open items with `status: needs-triage` whose latest analysis adds `status: assigned-for-triage` and has the candidate among the assignees, and the items that the same run of the triage bot already suggested the candidate for.
+4. Among candidates with as many suggested items, the first is the one with the fewest other open items assigned to them with `status: assigned-for-triage`, then the one with the most commits to the area, then the one with the latest commit.
+
+When candidates with more commits are not first, the `suggestion` names the one of them with the most commits and says why, so that the triager can choose them anyway.
 
 Two rules come before the balance: a team member who started reviewing a PR is suggested for that PR, and related items get the same person.
 
