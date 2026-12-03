@@ -156,7 +156,13 @@ angular:
       - validation_results_error_disables_warning_allows
     why: The framework adapter specification says a control SHOULD be disabled by an error-severity validation result; the web basic catalog's TextField does not implement that optional rule.
 
-markdown-it: []
+markdown-it:
+  - suites:
+      - adapter/markdown_subset.yaml
+    cases:
+      - link_rendered_as_text_without_target
+      - image_syntax_not_rendered_as_image
+    why: The cases state how a basic Text shows a link or an image, as its text only. "@a2ui/markdown-it" renders full Markdown for web clients, so it renders them as anchor and img elements by design.
 
 ts-agent:
   - suites:

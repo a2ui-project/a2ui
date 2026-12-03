@@ -46,11 +46,14 @@ interface ManifestRecord {
   reason?: string;
 }
 
-const KNOWN_GAPS: Record<string, string> = {
+// Cases the suite states for a basic Text, which shows only the text of a
+// link or image. This package renders full Markdown for web clients, so it
+// renders them as anchor and img elements by design and does not run these.
+const BY_DESIGN: Record<string, string> = {
   link_rendered_as_text_without_target:
-    'markdown-it currently renders links as HTML anchor elements',
+    'markdown-it renders links as anchor elements by design',
   image_syntax_not_rendered_as_image:
-    'markdown-it currently renders image syntax as an img element rather than alt text',
+    'markdown-it renders image syntax as an img element by design',
 };
 
 function writeManifestRecord(rec: ManifestRecord): void {
@@ -84,16 +87,16 @@ describe('Markdown Subset Conformance (adapter/markdown_subset.yaml)', () => {
 
   for (const c of cases) {
     it(c.name, async t => {
-      const gapReason = KNOWN_GAPS[c.name];
-      if (gapReason) {
+      const skipReason = BY_DESIGN[c.name];
+      if (skipReason) {
         writeManifestRecord({
           harness: 'markdown-it',
           suite: suiteRel,
           case: c.name,
-          status: 'xfailed',
-          reason: gapReason,
+          status: 'skipped',
+          reason: skipReason,
         });
-        t.skip(`Known gap: ${gapReason}`);
+        t.skip(skipReason);
         return;
       }
 
