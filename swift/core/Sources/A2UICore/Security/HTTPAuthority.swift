@@ -15,8 +15,12 @@
 /// The scheme, host, and port of an `http(s)` URL written as `scheme://authority`.
 ///
 /// The host is compared the way browsers compare it: ASCII letters in lower case and without a
-/// trailing dot. User info before the last `@` is dropped, as browsers drop it. In a URL, a port
-/// equal to the scheme's default port is treated as absent.
+/// trailing dot, and IPv6 addresses in one written form (so `[0:0::1]` is `[::1]`). A host whose
+/// last label is a number must be a dotted-decimal IPv4 address such as `127.0.0.1`; forms such
+/// as `127.1`, `0x7f.0.0.1`, or `256.0.0.1` make the URL invalid (see ``IPAddressHost``). Hosts
+/// aren't mapped with IDNA: a host with non-ASCII characters keeps them (see
+/// ``isASCIIHost``). User info before the last `@` is dropped, as browsers drop it. In a URL, a
+/// port equal to the scheme's default port is treated as absent.
 struct HTTPAuthority: Equatable, Sendable {
   /// `http` or `https`.
   let scheme: String
@@ -25,6 +29,13 @@ struct HTTPAuthority: Equatable, Sendable {
   /// The port written in the URL, or `nil` when absent (or, in a URL, equal to the default
   /// port).
   let port: Int?
+
+  /// Whether the host is written in ASCII only. Allowlist entries match ASCII hosts only,
+  /// because browsers convert other hosts to punycode names by rules that URL parsers don't all
+  /// follow.
+  var isASCIIHost: Bool {
+    host.utf8.allSatisfy { $0 < 0x80 }
+  }
 
   /// The port the URL connects to.
   var effectivePort: Int {
@@ -79,19 +90,22 @@ struct HTTPAuthority: Equatable, Sendable {
     _ bytes: [UInt8],
     defaultPort: Int?
   ) -> (host: String, port: Int?)? {
-    var hostBytes: ArraySlice<UInt8>
+    let host: String
     var portBytes: ArraySlice<UInt8>?
     if bytes.first == UInt8(ascii: "[") {
-      guard let close = bytes.firstIndex(of: UInt8(ascii: "]")) else { return nil }
-      hostBytes = bytes[...close]
-      let inner = bytes[1..<close]
-      guard !inner.isEmpty, inner.allSatisfy(isIPv6Byte) else { return nil }
+      guard let close = bytes.firstIndex(of: UInt8(ascii: "]")),
+        let address = IPAddressHost.ipv6(bytes[1..<close])
+      else {
+        return nil
+      }
+      host = "[\(address)]"
       let afterHost = bytes[(close + 1)...]
       if !afterHost.isEmpty {
         guard afterHost.first == UInt8(ascii: ":") else { return nil }
         portBytes = afterHost.dropFirst()
       }
     } else {
+      var hostBytes: ArraySlice<UInt8>
       if let colon = bytes.lastIndex(of: UInt8(ascii: ":")) {
         hostBytes = bytes[..<colon]
         portBytes = bytes[(colon + 1)...]
@@ -102,10 +116,12 @@ struct HTTPAuthority: Equatable, Sendable {
         hostBytes = hostBytes.dropLast()
       }
       guard !hostBytes.isEmpty,
-        !hostBytes.contains(where: { $0 < 0x20 || $0 == 0x7F || forbiddenHostBytes.contains($0) })
+        !hostBytes.contains(where: { $0 < 0x20 || $0 == 0x7F || forbiddenHostBytes.contains($0) }),
+        IPAddressHost.hasAllowedNumericForm(hostBytes)
       else {
         return nil
       }
+      host = String(decoding: hostBytes.map(lowercasedASCII), as: UTF8.self)
     }
     var port: Int?
     if let portBytes, !portBytes.isEmpty {
@@ -120,15 +136,7 @@ struct HTTPAuthority: Equatable, Sendable {
       guard value <= 65535 else { return nil }
       port = value == defaultPort ? nil : value
     }
-    let host = String(decoding: hostBytes.map(lowercasedASCII), as: UTF8.self)
     return (host: host, port: port)
-  }
-
-  private static func isIPv6Byte(_ byte: UInt8) -> Bool {
-    (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte)
-      || (UInt8(ascii: "a")...UInt8(ascii: "f")).contains(byte)
-      || (UInt8(ascii: "A")...UInt8(ascii: "F")).contains(byte)
-      || byte == UInt8(ascii: ":") || byte == UInt8(ascii: ".")
   }
 
   private static func lowercasedASCII(_ byte: UInt8) -> UInt8 {

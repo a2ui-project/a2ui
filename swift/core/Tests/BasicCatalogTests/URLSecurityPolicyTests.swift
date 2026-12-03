@@ -98,6 +98,38 @@ struct URLSecurityPolicyTests {
     #expect(policy.sanitizeURL("http://localhost:008081/a.png", context: .media, info: nil) == nil)
   }
 
+  @Test(
+    arguments: [
+      ("https://0.0.0.0/", true), ("https://255.255.255.255:8080/", true),
+      ("https://127.0.0.1./", true), ("https://example.com/", true),
+      ("https://123.example/", true), ("https://0x7g/", true), ("https://127.0.0.01/", false),
+      ("https://127.0.0.1.1/", false), ("https://127.0.1/", false), ("https://0X7F.0.0.1/", false),
+      ("https://example.0x/", false), ("https://example.0xFF./", false), ("https://1/", false),
+      ("https://00.0.0.1/", false),
+    ])
+  func baselineAcceptsOnlyDottedDecimalNumericHosts(url: String, isAllowed: Bool) {
+    #expect((URLBaseline.check(url, context: .navigation) != nil) == isAllowed)
+  }
+
+  @Test func allowlistComparesIPv6AddressesAndSkipsNonASCIIHosts() throws {
+    let policy = try AllowlistURLSecurityPolicy(
+      media: ["[0:0:0:0:0:ffff:7f00:1]", "*.example.com", "[2001:db8::1]:8443"])
+    let allowed = [
+      "https://[::ffff:127.0.0.1]/a.png", "https://[::FFFF:7F00:1]/a.png",
+      "https://[2001:0db8:0:0:0:0:0:1]:8443/a.png", "https://cdn.example.com/a.png",
+    ]
+    for url in allowed {
+      #expect(policy.sanitizeURL(url, context: .media, info: nil) == url)
+    }
+    let blocked = [
+      "https://[2001:db8::1]/a.png", "https://[::ffff:127.0.0.2]/a.png", "https://[1::2::3]/a.png",
+      "https://[::1%25lo0]/a.png", "https://c\u{F6}.example.com/a.png",
+    ]
+    for url in blocked {
+      #expect(policy.sanitizeURL(url, context: .media, info: nil) == nil)
+    }
+  }
+
   @Test func blockedURLIsReportedOnceAndRedacted() throws {
     let processor = MessageProcessor(
       catalogs: [BasicCatalog.makeCatalog(version: .v10)],

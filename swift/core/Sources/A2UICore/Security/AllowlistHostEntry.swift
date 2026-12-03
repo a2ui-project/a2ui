@@ -39,8 +39,10 @@ struct AllowlistHostEntry: Equatable, Sendable {
     self.isWildcard = isWildcard
   }
 
-  /// Whether the entry matches the host and port of `authority`.
+  /// Whether the entry matches the host and port of `authority`. A host with non-ASCII
+  /// characters never matches.
   func matches(_ authority: HTTPAuthority) -> Bool {
+    guard authority.isASCIIHost else { return false }
     let hostMatches = isWildcard ? authority.host.hasSuffix(".\(host)") : authority.host == host
     return hostMatches && (port == nil || port == authority.effectivePort)
   }
