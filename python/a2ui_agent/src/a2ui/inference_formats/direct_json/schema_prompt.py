@@ -16,6 +16,7 @@
 
 from collections.abc import Iterable, Sequence
 import json
+from typing import Any
 
 from a2ui import constants
 from a2ui.core import A2uiCatalogError, CatalogApi
@@ -128,6 +129,14 @@ def _checked_catalogs(catalogs: Iterable[CatalogApi]) -> list[CatalogApi]:
     return catalogs
 
 
+def _catalog_prompt_doc(catalog: CatalogApi) -> dict[str, Any]:
+    """Returns a prompt-ready catalog JSON dict, stripping component prose when no components remain."""
+    doc = catalog.to_json()
+    if not catalog.components and "instructions" in doc:
+        return {k: v for k, v in doc.items() if k != "instructions"}
+    return doc
+
+
 def _protocol_schema_sections(
     catalogs: Sequence[CatalogApi],
     allowed_messages: Sequence[str] | None,
@@ -138,7 +147,7 @@ def _protocol_schema_sections(
     if allowed_messages is not None:
         a2r_schema = prune_messages_schema(a2r_schema, version, allowed_messages)
 
-    catalog_docs = [c.to_json() for c in catalogs]
+    catalog_docs = [_catalog_prompt_doc(c) for c in catalogs]
     common_types_schema = prune_common_types_schema(
         load_common_types_schema(version),
         *catalog_docs,
@@ -160,7 +169,8 @@ def _protocol_schema_sections(
 def _catalog_schema_sections(catalogs: Sequence[CatalogApi]) -> list[str]:
     """Returns one catalog schema section per catalog."""
     return [
-        "### Catalog Schema:\n" + json.dumps(c.to_json(), separators=(",", ":"))
+        "### Catalog Schema:\n"
+        + json.dumps(_catalog_prompt_doc(c), separators=(",", ":"))
         for c in catalogs
     ]
 

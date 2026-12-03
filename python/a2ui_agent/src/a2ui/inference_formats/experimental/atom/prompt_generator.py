@@ -180,14 +180,19 @@ class AtomPromptGenerator(PromptGenerator):
         `:catalogId` is needed only for a name that several catalogs define.
         Those names are listed, derived from the catalogs themselves.
         """
-        if len(self.schema_helpers) <= 1:
+        non_empty_helpers = {
+            cid: h
+            for cid, h in self.schema_helpers.items()
+            if h.component_properties or h.function_properties
+        }
+        if len(non_empty_helpers) <= 1:
             return ""
         lines = [
             "",
             "12. Multiple Catalogs:",
             (
                 "   - Available catalogs:"
-                f' {", ".join(f"`{cat_id}`" for cat_id in self.schema_helpers)}.'
+                f' {", ".join(f"`{cat_id}`" for cat_id in non_empty_helpers)}.'
                 " A surface has no default catalog, so never name a catalog in a"
                 " (surface ...) or (updateComponents ...) header."
             ),
@@ -263,10 +268,11 @@ class AtomPromptGenerator(PromptGenerator):
         if len(self.schema_helpers) <= 1:
             default_helper = self._default_helper()
             return self._catalog_body(default_helper) if default_helper else ""
-        sections = [
-            f"## Catalog `{cat_id}`\n\n{self._catalog_body(helper)}"
-            for cat_id, helper in self.schema_helpers.items()
-        ]
+        sections = []
+        for cat_id, helper in self.schema_helpers.items():
+            body = self._catalog_body(helper)
+            if body:
+                sections.append(f"## Catalog `{cat_id}`\n\n{body}")
         return "\n\n".join(sections)
 
     def _catalog_body(self, helper: CatalogSchemaHelper) -> str:

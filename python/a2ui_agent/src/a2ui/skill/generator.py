@@ -95,24 +95,35 @@ class SkillGenerator:
         examples: str,
         name: Optional[str] = None,
         description: Optional[str] = None,
+        *,
+        cat_body: str | None = None,
     ) -> Skill:
         """Builds a catalog Skill from examples that are already generated."""
         clean_name = _clean_catalog_name(catalog)
         skill_name = name or f"a2ui-{clean_name}"
 
-        cat_body = (
-            self.fmt.prompt_generator.generate_catalog_instructions(catalog=catalog)
-            or ""
-        )
+        if cat_body is None:
+            cat_body = (
+                self.fmt.prompt_generator.generate_catalog_instructions(catalog=catalog)
+                or ""
+            )
         if examples:
             cat_body += f"\n\n{EXAMPLES_HEADING}{examples}"
 
         # The catalog document's own `description` describes the catalog, not
         # when to use the skill, so it is not used here.
-        desc = (
-            description
-            or f"UI component catalog signatures for {clean_name}. Use when building {clean_name} user interface components."
-        )
+        if description is not None:
+            desc = description
+        elif not catalog.components and catalog.functions:
+            desc = (
+                f"Helper function signatures for {clean_name}. Use when calling"
+                f" {clean_name} functions."
+            )
+        else:
+            desc = (
+                f"UI component catalog signatures for {clean_name}. Use when"
+                f" building {clean_name} user interface components."
+            )
 
         return Skill(
             name=skill_name,
@@ -162,12 +173,12 @@ class SkillGenerator:
         prompt_gen = self.fmt.prompt_generator
         seen_examples: set[str] = set()
         for cat in resolved_catalogs:
+            cat_body = prompt_gen.generate_catalog_instructions(catalog=cat) or ""
+            if not cat_body.strip():
+                continue
             examples = prompt_gen.generate_examples(catalog=cat)
-            skill_set.add(
-                self._catalog_skill(
-                    cat, examples if examples not in seen_examples else ""
-                )
-            )
+            unique_examples = examples if examples not in seen_examples else ""
+            skill_set.add(self._catalog_skill(cat, unique_examples, cat_body=cat_body))
             seen_examples.add(examples)
 
         return skill_set

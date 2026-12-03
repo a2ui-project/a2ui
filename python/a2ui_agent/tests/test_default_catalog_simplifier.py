@@ -112,7 +112,7 @@ async def test_simplifier_hoists_uniform_defaultless_surface_and_strips_nested_c
             "version": "1.0",
             "createSurface": {
                 "surfaceId": "main",
-                "catalogId": "https://a2ui.org/catalogs/macros",
+                "catalogId": "macros",
             },
         },
         {
@@ -175,7 +175,7 @@ async def test_simplifier_preserves_multi_catalog_defaultless_surface():
             "version": "1.0",
             "createSurface": {
                 "surfaceId": "mix",
-                "catalogId": "https://a2ui.org/catalogs/macros",
+                "catalogId": "macros",
             },
         },
         {
@@ -231,7 +231,7 @@ async def test_simplifier_strips_redundant_ids_on_already_defaulted_surface():
                 {
                     "id": "tile_1",
                     "component": "AlbumTile",
-                    "@catalogId": "https://a2ui.org/catalogs/macros",
+                    "@catalogId": "macros",
                     "album": "Kind of Blue",
                 },
             ],
@@ -273,7 +273,7 @@ async def test_simplifier_canvas_turn1_and_turn2_and_v09_passthrough():
             "version": "1.0",
             "createSurface": {
                 "surfaceId": "canvas",
-                "catalogId": "https://a2ui.org/catalogs/macros",
+                "catalogId": "macros",
                 "components": [
                     {"id": "root", "component": "AsyncBanner", "label": "V1"}
                 ],
@@ -296,7 +296,7 @@ async def test_simplifier_canvas_turn1_and_turn2_and_v09_passthrough():
                 "components": [{
                     "id": "root",
                     "component": "AsyncBanner",
-                    "@catalogId": "https://a2ui.org/catalogs/macros",
+                    "@catalogId": "macros",
                     "label": "V2",
                 }],
             },
@@ -843,7 +843,7 @@ async def test_simplifier_express_create_stream_integration():
     )
     express_text = (
         "<a2ui>\n"
-        'surface("hero", catalog="https://a2ui.org/catalogs/macros")\n'
+        'surface("hero", catalog="macros")\n'
         'root = HeroCard(title="Hello Stream")\n'
         "</a2ui>"
     )

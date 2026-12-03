@@ -484,9 +484,9 @@ Override the inferred PascalCase component name or docstring description by pass
 
 With the default `on_error="raise"`, a macro that fails argument coercion or raises a runtime exception during expansion raises `A2uiValidationError` on the server so an agent retry loop can send the error back to the model. Pass `on_error="passthrough"` to `MacroExpander` to log the error and leave the component unexpanded so sibling components still expand (note that client renderers do not implement unexpanded macro components). Structural errors (`A2uiRecursionError`, `A2uiCatalogError`, and protocol-version mismatches) always raise regardless of `on_error`.
 
-#### Filtering base components (`passthrough_components`)
+#### Filtering base components and functions
 
-By default, all components from your base catalogs remain visible to the model alongside your macros. Pass `passthrough_components=["Button"]` to `MacroExpander` to expose only specific base components plus your macros, or `passthrough_components=[]` to expose only your macros.
+By default, all components and functions from your base catalogs remain visible to the model alongside your macros. To restrict or hide base catalogs on the inference side while keeping transport validation intact, place `ComponentPruningTransformer` and/or `FunctionPruningTransformer` (optionally scoped with `catalog_id=...`) before `MacroExpander` in `A2uiRequestProcessor(transformers=...)`. Passing `[]` to both pruners hides a base catalog completely so the model sees only your macros.
 
 #### Explicit `protocol_version`
 
