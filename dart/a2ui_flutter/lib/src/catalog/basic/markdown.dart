@@ -22,8 +22,10 @@ import 'package:flutter/widgets.dart';
 /// Pass link targets as [UrlContext.navigation] and image sources as
 /// [UrlContext.media]. A blocked URL is reported once as a `URL_BLOCKED`
 /// warning on the surface.
-typedef A2uiMarkdownUrlSanitizer =
-    String? Function(String url, UrlContext context);
+typedef A2uiMarkdownUrlSanitizer = String? Function(
+  String url,
+  UrlContext context,
+);
 
 /// Builds the widget that renders [markdown] with [style] as its base text
 /// style.
@@ -54,13 +56,12 @@ typedef A2uiMarkdownUrlSanitizer =
 ///   },
 /// );
 /// ```
-typedef A2uiMarkdownBuilder =
-    Widget Function(
-      BuildContext context,
-      String markdown,
-      TextStyle style,
-      A2uiMarkdownUrlSanitizer sanitizeUrl,
-    );
+typedef A2uiMarkdownBuilder = Widget Function(
+  BuildContext context,
+  String markdown,
+  TextStyle style,
+  A2uiMarkdownUrlSanitizer sanitizeUrl,
+);
 
 /// Renders the markdown of the basic `Text` components below it.
 ///
