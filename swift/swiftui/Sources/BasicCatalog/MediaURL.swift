@@ -16,7 +16,8 @@ import A2UICore
 import Foundation
 
 /// Turns the resolved value of a media URL property into the URL a media view loads.
-enum MediaURL {
+@_spi(Testing)
+public enum MediaURL {
   /// Returns the URL to load for a resolved `url` or `posterUrl` value, or `nil` to load nothing.
   ///
   /// The resolver already passed the value through the surface's URL security policy, which may
@@ -31,7 +32,7 @@ enum MediaURL {
   /// - Parameters:
   ///   - resolved: The resolved property value.
   ///   - allowSVGDataURLs: Whether the surface's policy allows `data:image/svg+xml` URLs.
-  static func url(from resolved: String?, allowSVGDataURLs: Bool = false) -> URL? {
+  public static func url(from resolved: String?, allowSVGDataURLs: Bool = false) -> URL? {
     guard let resolved,
       let allowed = URLBaseline.check(
         resolved, context: .media, allowSVGDataURLs: allowSVGDataURLs),

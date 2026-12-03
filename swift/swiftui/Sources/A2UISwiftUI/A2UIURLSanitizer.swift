@@ -26,10 +26,9 @@ import A2UICore
 /// Markdown links. Marked properties resolve already checked, and checking a rewritten URL
 /// again could block it.
 ///
-/// A blocked URL is reported synchronously, so a check made while SwiftUI evaluates a view's
-/// `body` publishes its ``URLBlockedWarning`` during the view update. Subscribers that change
-/// view state in response should receive warnings asynchronously, for example with
-/// `.receive(on: DispatchQueue.main)`.
+/// The check returns at once. The surface publishes the ``URLBlockedWarning`` of a blocked URL
+/// after the current view update, since checks run while SwiftUI evaluates a view's `body`,
+/// where publishing could change view state.
 ///
 /// ```swift
 /// @Environment(\.a2uiURLSanitizer) private var sanitizeURL
@@ -41,26 +40,36 @@ public struct A2UIURLSanitizer: Sendable {
 
   /// Whether the policy allows `data:image/svg+xml` URLs as media, which media views pass to
   /// the baseline check they run on resolved URLs.
-  public let allowsSVGDataURLs: Bool
+  public let allowSVGDataURLs: Bool
 
   /// Creates a sanitizer from a function that returns the URL to use, or `nil` to block it.
   ///
   /// - Parameters:
-  ///   - allowsSVGDataURLs: Whether the policy allows `data:image/svg+xml` URLs as media.
+  ///   - allowSVGDataURLs: Whether the policy allows `data:image/svg+xml` URLs as media.
   ///   - sanitize: Returns the URL to use, possibly rewritten, or `nil` to block it.
   public init(
-    allowsSVGDataURLs: Bool = false,
+    allowSVGDataURLs: Bool = false,
     _ sanitize: @escaping @MainActor @Sendable (String, URLContext, URLCheckInfo?) -> String?
   ) {
-    self.allowsSVGDataURLs = allowsSVGDataURLs
+    self.allowSVGDataURLs = allowSVGDataURLs
     self.sanitize = sanitize
   }
 
   /// Creates a sanitizer bound to a surface's URL security policy.
+  ///
+  /// A blocked URL is reported on the surface in a task that runs after the current view
+  /// update.
   @MainActor
   public init(surface: SurfaceViewModel) {
-    self.init(allowsSVGDataURLs: surface.urlSecurityPolicy.allowSVGDataURLs) { url, context, info in
-      surface.sanitizeURL(url, context: context, info: info)
+    self.init(allowSVGDataURLs: surface.urlSecurityPolicy.allowSVGDataURLs) { url, context, info in
+      let allowed = surface.sanitizeURL(
+        url, context: context, info: info, reportsBlockedURL: false)
+      if allowed == nil {
+        Task { @MainActor in
+          surface.reportBlockedURL(url, context: context, info: info ?? URLCheckInfo())
+        }
+      }
+      return allowed
     }
   }
 

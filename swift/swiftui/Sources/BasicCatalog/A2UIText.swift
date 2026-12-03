@@ -52,6 +52,7 @@ public struct A2UIText: View {
 
   public let node: Node
   private let markdownURLOptions: A2UIMarkdownURLOptions?
+  private let urlSanitizerOverride: A2UIURLSanitizer?
   @Environment(\.a2uiMarkdownURLOptions) private var environmentMarkdownURLOptions
   @Environment(\.a2uiURLSanitizer) private var urlSanitizer
 
@@ -64,6 +65,19 @@ public struct A2UIText: View {
   public init(node: Node, markdownURLOptions: A2UIMarkdownURLOptions? = nil) {
     self.node = node
     self.markdownURLOptions = markdownURLOptions
+    self.urlSanitizerOverride = nil
+  }
+
+  /// Creates the view with a sanitizer in place of the environment's, for tests.
+  @_spi(Testing)
+  public init(
+    node: Node,
+    markdownURLOptions: A2UIMarkdownURLOptions?,
+    urlSanitizer: A2UIURLSanitizer
+  ) {
+    self.node = node
+    self.markdownURLOptions = markdownURLOptions
+    self.urlSanitizerOverride = urlSanitizer
   }
 
   /// How Markdown link targets in this view are treated.
@@ -72,11 +86,11 @@ public struct A2UIText: View {
       return .stripped
     }
     return MarkdownLinkPolicy(
-      sanitizer: urlSanitizer,
+      sanitizer: urlSanitizerOverride ?? urlSanitizer,
       info: URLCheckInfo(
         catalogID: node.catalogID,
         componentType: node.type,
-        componentID: node.id,
+        componentID: node.componentID,
         propertyName: "text"
       )
     )
@@ -95,6 +109,12 @@ public struct A2UIText: View {
       .accessibilityIdentifier("a2ui-\(node.id)")
       .a2uiAccessibleText(Self.accessibleText(textContent, variant: variant))
       .a2uiAccessibilityElement(for: node, children: .combine)
+  }
+
+  /// The targets of the inline Markdown links this view keeps, in order.
+  @_spi(Testing)
+  public var renderedLinkTargets: [URL] {
+    attributedMarkdown(textContent, links: linkPolicy).runs.compactMap { $0.link }
   }
 
   /// Evaluates the rendered visible text and semantic formatting constructs for this `Text` node.
@@ -219,14 +239,18 @@ struct MarkdownLinkPolicy {
   let info: URLCheckInfo?
 
   /// Returns the target to keep for a link, or `nil` to render the link as plain text.
+  ///
+  /// A link without a scheme, such as `/docs`, has no base URL to resolve against here, so it
+  /// renders as plain text without asking the policy.
   @MainActor
   func allowedTarget(for url: URL) -> URL? {
-    guard let sanitizer,
-      let allowed = sanitizer(url.absoluteString, context: .navigation, info: info)
+    guard let sanitizer, url.scheme != nil,
+      let allowed = sanitizer(url.absoluteString, context: .navigation, info: info),
+      let target = URL(string: allowed), target.scheme != nil
     else {
       return nil
     }
-    return URL(string: allowed)
+    return target
   }
 }
 
