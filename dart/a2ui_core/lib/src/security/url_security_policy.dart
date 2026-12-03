@@ -17,6 +17,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 /// How a renderer uses a URL, which decides the rules it is checked against.
 enum UrlContext {
@@ -273,7 +274,9 @@ BaselineUrlKind? classifyBaselineUrl(
     case 'https':
       if (!_httpWithAuthority.hasMatch(url)) return null;
       final Uri? parsed = parseUrlHost(url);
-      return parsed == null || _isAmbiguousNumericHost(parsed.host)
+      return parsed == null ||
+              _hasInvalidHostEscape(parsed.host) ||
+              _isAmbiguousNumericHost(parsed.host)
           ? null
           : BaselineUrlKind.http;
     case 'data':
@@ -315,6 +318,39 @@ bool _isAmbiguousNumericHost(String host) {
       !labels.every(
         (label) => _ipv4Part.hasMatch(label) && int.parse(label) <= 255,
       );
+}
+
+/// Whether [host], as `Uri` parsed it, keeps a percent escape that browsers
+/// reject in a host.
+///
+/// `Uri` decodes escapes of unreserved characters (`%2E` is `.`), keeps
+/// escapes of other ASCII characters (`%40`, `%25`, `%00`), and escapes a `%`
+/// that starts no valid escape as `%25`. Browsers decode a host before
+/// checking it, and reject every ASCII character `Uri` keeps escaped, as well
+/// as escaped bytes that aren't UTF-8. Escaped non-ASCII text, such as
+/// `fa%C3%9F.de`, passes.
+bool _hasInvalidHostEscape(String host) {
+  if (!host.contains('%')) return false;
+  final bytes = <int>[];
+  for (var i = 0; i < host.length; i++) {
+    final int unit = host.codeUnitAt(i);
+    if (unit != 0x25) {
+      bytes.add(unit);
+      continue;
+    }
+    final int? byte = i + 2 < host.length
+        ? int.tryParse(host.substring(i + 1, i + 3), radix: 16)
+        : null;
+    if (byte == null || byte < 0x80) return true;
+    bytes.add(byte);
+    i += 2;
+  }
+  try {
+    utf8.decode(bytes);
+  } on FormatException {
+    return true;
+  }
+  return false;
 }
 
 /// Returns [url] if it passes the baseline checks of [classifyBaselineUrl],
