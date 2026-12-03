@@ -114,10 +114,7 @@ class _ItemHeading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (String kind, IconData icon, Color color) = kindStyle(
-      context,
-      item.kind,
-    );
+    final (String kind, IconData icon, Color color) = itemStyle(context, item);
     return Row(
       spacing: 8,
       children: [
