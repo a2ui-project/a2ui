@@ -86,6 +86,7 @@
     annotation. `GenericBinder` (and so `NodeResolver`) passes every resolved
     value of a marked property, including data-bound, `formatString`, and
     nested values, through the policy, and a blocked value resolves to null.
+    A binding that resolves to a list is checked item by item.
     A mark on a union branch, an `allOf` part, or a list or object (which
     covers the values inside) counts too, and differing marks resolve to the
     stricter context (`iframe`, then `navigation`, then `media`).
@@ -95,8 +96,9 @@
     The basic catalogs' `Image.url`, `Video.url`, `Video.posterUrl`, and
     `AudioPlayer.url` (also in catalogs that reuse those components, such as
     one made with `Catalog.derive`), and the v0.9 basic theme's `iconUrl`, are
-    checked as `media` without changing the published catalog documents. A blocked theme
-    `iconUrl` is removed from the theme, and a rewritten one replaces it.
+    checked as `media` without changing the published catalog documents. A
+    blocked theme `iconUrl` is removed from the theme, and a rewritten one
+    replaces it.
 
 ## 0.10.0
 
