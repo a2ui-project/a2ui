@@ -579,10 +579,11 @@ describe('SandboxedFrameElement', () => {
     await waitFor(() => innerSrcdoc(frame).includes('<p>ok</p>'), 'content loaded');
 
     // First apply an app-requested shrink, then queue another resize right before the error.
+    // `SandboxedFrameElement` uses `border-box` with a 1px border, so the host adds 2px per axis.
     element.requestSize(220, 110);
     await waitFor(() => frame.style.height === '110px', 'app resize applied');
-    expect(element.style.width).toBe('220px');
-    expect(element.style.height).toBe('110px');
+    expect(element.style.width).toBe('222px');
+    expect(element.style.height).toBe('112px');
 
     element.requestSize(undefined, 420);
     window.dispatchEvent(
