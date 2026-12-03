@@ -31,7 +31,8 @@ private final class RPCErrorCaptureHandler: ActionHandling, @unchecked Sendable 
   }
 }
 
-private final class OutboundMessageBox: @unchecked Sendable {
+@MainActor
+private final class OutboundMessageBox {
   var lastMessage: RendererToAgentMessage?
   var lastAgentCall: CallAgentFunctionMessage?
   var lastActionResult: JSONValue?
@@ -662,8 +663,10 @@ struct RPCConformanceTests {
           version: .v10,
           timeoutSeconds: 5.0,
           sendOutbound: { message in
-            box.lastMessage = message
-            started.resume()
+            Task { @MainActor in
+              box.lastMessage = message
+              started.resume()
+            }
           }
         )
       }
@@ -682,6 +685,31 @@ struct RPCConformanceTests {
     }
 
     let result = try await callTask.value
+    if let expectedCorrelatedID = testCase.expect?["correlatedCallId"]?.stringValue {
+      if case .callAgentFunction(let actualCall) = box.lastMessage {
+        #expect(
+          actualCall.functionCallID == expectedCorrelatedID,
+          "[\(testCase.name)] Outbound functionCallId mismatch"
+        )
+      } else {
+        Issue.record(
+          """
+          [\(testCase.name)] Expected callAgentFunction, \
+          got \(String(describing: box.lastMessage))
+          """
+        )
+      }
+      if case .agentFunctionResponse(let agentResp) = respMsg {
+        #expect(
+          agentResp.functionCallID == expectedCorrelatedID,
+          "[\(testCase.name)] Inbound functionCallId mismatch"
+        )
+      } else {
+        Issue.record(
+          "[\(testCase.name)] Expected agentFunctionResponse, got \(respMsg)"
+        )
+      }
+    }
     let expectedResult = testCase.expect?["result"]
     #expect(result == expectedResult, "[\(testCase.name)] Outbound call result mismatch")
   }
