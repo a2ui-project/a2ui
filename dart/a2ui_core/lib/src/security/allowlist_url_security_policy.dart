@@ -28,10 +28,10 @@ typedef UrlRewriteHook = String? Function(
 /// (`*.example.com`, which matches `a.example.com` and `a.b.example.com` but
 /// not `example.com`), compared case-insensitively. An entry with a port
 /// (`localhost:8080`) matches only that port; one without matches any port.
-/// Entries match ASCII hosts only: a host such as `faß.de` never matches,
-/// so list an internationalized name in its punycode form and expect only
-/// URLs written that way to pass. An IPv6 entry (`[::1]`) matches the same
-/// address in any valid form (`[0:0::1]`).
+/// Entries match ASCII hosts only (the baseline blocks a host such as
+/// `faß.de`), so list an internationalized name in its punycode form and
+/// expect only URLs written that way to pass. An IPv6 entry (`[::1]`)
+/// matches the same address in any valid form (`[0:0::1]`).
 ///
 /// A context left out (null) keeps the baseline checks only; an empty list
 /// blocks every `http(s)` URL in that context. Once a context has a list,
@@ -113,7 +113,14 @@ class AllowlistUrlSecurityPolicy extends UrlSecurityPolicy {
       if (kind == BaselineUrlKind.http && !matcher.matches(url)) return null;
     }
     final UrlRewriteHook? rewrite = _rewrite[context];
-    return rewrite == null ? url : rewrite(url, context, info);
+    if (rewrite == null) return url;
+    // The SDK checks the result again anyway; this covers hosts that call
+    // the policy themselves.
+    return checkUrlBaseline(
+      rewrite(url, context, info),
+      context,
+      allowSvgDataUrls: allowSvgDataUrls,
+    );
   }
 }
 
@@ -128,33 +135,8 @@ class _HostMatcher {
     var withPort = false;
     for (final entry in hosts) {
       final bool isWildcard = entry.startsWith('*.');
-      final String? host = _normalizeHostEntry(
-        isWildcard ? entry.substring(2) : entry,
-      );
-      // `Uri` percent-encodes non-ASCII characters, so such an entry could
-      // never match: hosts with non-ASCII characters never do.
-      if (host != null && host.contains('%')) {
-        throw ArgumentError.value(
-          entry,
-          context.jsonValue,
-          'Hosts with non-ASCII characters never match. List an '
-          'internationalized host in its punycode form, such as '
-          "'xn--fa-hia.de'.",
-        );
-      }
-      // The baseline blocks such hosts, so the entry could never match.
-      final String? bareHost = host == null
-          ? null
-          : Uri.tryParse('https://${isWildcard ? entry.substring(2) : entry}')
-                ?.host;
-      if (bareHost != null && isAmbiguousNumericHost(bareHost)) {
-        throw ArgumentError.value(
-          entry,
-          context.jsonValue,
-          'Numeric hosts must be IPv4 addresses in dotted-decimal form, such '
-          "as '127.0.0.1'.",
-        );
-      }
+      final String bare = isWildcard ? entry.substring(2) : entry;
+      final String? host = _normalizeHostEntry(bare);
       if (host == null) {
         throw ArgumentError.value(
           entry,
@@ -163,6 +145,7 @@ class _HostMatcher {
           "subdomain wildcard such as '*.example.com'.",
         );
       }
+      _rejectUnmatchable(entry, bare, host, isWildcard, context);
       if (_explicitPort.hasMatch(entry)) withPort = true;
       if (isWildcard) {
         suffixes.add('.$host');
@@ -172,6 +155,40 @@ class _HostMatcher {
     }
     return _HostMatcher(exact, suffixes, withPort);
   }
+
+  /// Throws [ArgumentError] for an entry that is a host but could never
+  /// match one: a host with non-ASCII characters (`Uri` percent-encodes them,
+  /// and such hosts never match), a numeric host the baseline blocks, or a
+  /// wildcard over an IP address.
+  static void _rejectUnmatchable(
+    String entry,
+    String bare,
+    String host,
+    bool isWildcard,
+    UrlContext context,
+  ) {
+    String? problem;
+    final String? bareHost = Uri.tryParse('https://$bare')?.host;
+    if (host.contains('%')) {
+      problem =
+          'Hosts with non-ASCII characters never match. List an '
+          'internationalized host in its punycode form, such as '
+          "'xn--fa-hia.de'.";
+    } else if (bareHost != null && isAmbiguousNumericHost(bareHost)) {
+      problem =
+          'Numeric hosts must be IPv4 addresses in dotted-decimal form, such '
+          "as '127.0.0.1'.";
+    } else if (isWildcard &&
+        bareHost != null &&
+        (bareHost.contains(':') || _dottedDecimal.hasMatch(bareHost))) {
+      problem = 'A subdomain wildcard needs a domain name, not an IP address.';
+    }
+    if (problem != null) {
+      throw ArgumentError.value(entry, context.jsonValue, problem);
+    }
+  }
+
+  static final RegExp _dottedDecimal = RegExp(r'^[0-9.]+$');
 
   /// Exact hosts.
   final Set<String> _exact;
@@ -190,7 +207,11 @@ class _HostMatcher {
   /// scheme's default, or returns null if the entry is not a bare host with
   /// an optional port.
   static String? _normalizeHostEntry(String entry) {
-    if (entry.isEmpty || _invalidEntryCharacters.hasMatch(entry)) return null;
+    if (entry.isEmpty ||
+        entry.startsWith('.') ||
+        _invalidEntryCharacters.hasMatch(entry)) {
+      return null;
+    }
     final Uri? parsed = Uri.tryParse('https://$entry');
     if (parsed == null) return null;
     final String host = _canonicalHost(parsed.host);
@@ -223,10 +244,8 @@ class _HostMatcher {
   /// is on the list.
   bool matches(String url) {
     final Uri? parsed = parseUrlHost(url);
-    // `Uri` percent-encodes the non-ASCII characters of a host, such as
-    // `faß.de`. Browsers convert such a host to a punycode name by rules
-    // `Uri` doesn't follow, so it never matches, even if its punycode form
-    // is listed.
+    // The baseline already blocked hosts with non-ASCII characters, which
+    // `Uri` percent-encodes; this keeps them from ever matching.
     if (parsed == null || parsed.host.contains('%')) return false;
     final String host = _canonicalHost(parsed.host);
     final candidates = [host, if (_withPort) '$host:${parsed.port}'];

@@ -55,13 +55,15 @@
     `iframe`), `UrlCheckInfo`, `PermissiveUrlSecurityPolicy` (the default),
     and `AllowlistUrlSecurityPolicy` (per-context host lists with `*.`
     subdomain wildcards, relative URL opt-in, rewrite hooks, and a
-    `urlProperties` map for catalogs the host can't edit). Host lists match
-    ASCII hosts only, so a host such as `faß.de` never matches, and an IPv6
-    entry matches its address in any form. Every policy runs behind a
-    built-in baseline that blocks script and other unlisted schemes, `data:`
-    URLs other than raster image, audio and video media, URLs a parser could
-    read as a different host, and hosts ending in a number other than
-    dotted-decimal IPv4 addresses (such as `127.1` or `0x7f.0.0.1`).
+    `urlProperties` map for catalogs the host can't edit). An IPv6 entry
+    matches its address in any form, and an entry that could never match
+    (non-ASCII, numeric shorthand, a wildcard over an IP address) throws
+    `ArgumentError`. Every policy runs behind a built-in baseline that blocks
+    script and other unlisted schemes, `data:` URLs other than raster image,
+    audio and video media, URLs a parser could read as a different host,
+    hosts ending in a number other than dotted-decimal IPv4 addresses (such
+    as `127.1` or `0x7f.0.0.1`), and hosts with non-ASCII characters (write
+    `xn--fa-hia.de`, not `faß.de`).
   - Add `urlSecurityPolicy` and `openUrlHandler` to `MessageProcessor`, which
     passes both to every surface it creates (`SurfaceModel.urlSecurityPolicy`
     and `SurfaceModel.openUrlHandler`) and to `RpcHandler` for calls that

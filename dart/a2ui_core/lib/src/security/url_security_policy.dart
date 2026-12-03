@@ -17,7 +17,6 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 
 /// How a renderer uses a URL, which decides the rules it is checked against.
 enum UrlContext {
@@ -244,8 +243,9 @@ final RegExp _dataMediaType = RegExp(
 ///    the URL, including at its ends.
 /// 2. `http:` and `https:` URLs need `//` and a host (`https:evil.example`
 ///    and protocol-relative `//evil.example` are rejected). A host whose
-///    last label is a number must be a dotted-decimal IPv4 address; see
-///    [isAmbiguousNumericHost].
+///    last label is a number must be a dotted-decimal IPv4 address (see
+///    [isAmbiguousNumericHost]), and a host may not contain non-ASCII
+///    characters or escapes browsers reject.
 /// 3. `data:` URLs are allowed only as `media`, only with an `image/*`,
 ///    `audio/*`, or `video/*` type, and not as `data:image/svg+xml` unless
 ///    [allowSvgDataUrls] is set.
@@ -275,7 +275,7 @@ BaselineUrlKind? classifyBaselineUrl(
       if (!_httpWithAuthority.hasMatch(url)) return null;
       final Uri? parsed = parseUrlHost(url);
       return parsed == null ||
-              _hasInvalidHostEscape(parsed.host) ||
+              _hasEscapedHostCharacter(parsed.host) ||
               isAmbiguousNumericHost(parsed.host)
           ? null
           : BaselineUrlKind.http;
@@ -322,38 +322,17 @@ bool isAmbiguousNumericHost(String host) {
       );
 }
 
-/// Whether [host], as `Uri` parsed it, keeps a percent escape that browsers
-/// reject in a host.
+/// Whether [host], as `Uri` parsed it, keeps a percent escape, which the
+/// baseline blocks.
 ///
-/// `Uri` decodes escapes of unreserved characters (`%2E` is `.`), keeps
-/// escapes of other ASCII characters (`%40`, `%25`, `%00`), and escapes a `%`
-/// that starts no valid escape as `%25`. Browsers decode a host before
-/// checking it, and reject every ASCII character `Uri` keeps escaped, as well
-/// as escaped bytes that aren't UTF-8. Escaped non-ASCII text, such as
-/// `fa%C3%9F.de`, passes.
-bool _hasInvalidHostEscape(String host) {
-  if (!host.contains('%')) return false;
-  final bytes = <int>[];
-  for (var i = 0; i < host.length; i++) {
-    final int unit = host.codeUnitAt(i);
-    if (unit != 0x25) {
-      bytes.add(unit);
-      continue;
-    }
-    final int? byte = i + 2 < host.length
-        ? int.tryParse(host.substring(i + 1, i + 3), radix: 16)
-        : null;
-    if (byte == null || byte < 0x80) return true;
-    bytes.add(byte);
-    i += 2;
-  }
-  try {
-    utf8.decode(bytes);
-  } on FormatException {
-    return true;
-  }
-  return false;
-}
+/// `Uri` decodes escapes of unreserved characters (`%2E` is `.`), and keeps
+/// or adds one for everything else: other ASCII characters (`%40`, `%00`),
+/// a `%` that starts no valid escape (as `%25`), and every non-ASCII
+/// character (`faß.de` is `fa%C3%9F.de`). Browsers reject the ASCII ones in a
+/// host, and convert non-ASCII hosts with IDNA rules `Uri` doesn't follow,
+/// some of them (fullwidth digits and dots, soft hyphens) into numeric IPv4
+/// hosts.
+bool _hasEscapedHostCharacter(String host) => host.contains('%');
 
 /// Returns [url] if it passes the baseline checks of [classifyBaselineUrl],
 /// or null if it does not.

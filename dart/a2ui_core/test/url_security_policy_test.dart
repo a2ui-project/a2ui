@@ -96,6 +96,10 @@ void main() {
         'https://a%00b.example/a.png',
         'https://a%C3.example/a.png',
         'https://[fe80::1%25eth0]/a.png',
+        'https://fa%C3%9F.de/a.png',
+        'https://fa\u00df.de/a.png',
+        'https://\u{1D7CF}\u{1D7D0}\u{1D7D5}.\u{1D7CF}/a.png',
+        'https://1\u24881/a.png',
       ]) {
         expect(policy.sanitizeUrl(url, UrlContext.media), isNull, reason: url);
       }
@@ -103,7 +107,6 @@ void main() {
         'https://127.0.0.1./a.png',
         'https://a.1b/a.png',
         'https://[::1]/a.png',
-        'https://fa%C3%9F.de/a.png',
         'https://fass%2Ede/a.png',
       ]) {
         expect(policy.sanitizeUrl(url, UrlContext.media), url, reason: url);
@@ -182,13 +185,33 @@ void main() {
     });
 
     test('rejects host entries that are not hosts', () {
-      for (final entry in ['https://cdn.example.com', 'a/b', '*', 'a@b', '']) {
+      for (final entry in [
+        'https://cdn.example.com',
+        'a/b',
+        '*',
+        'a@b',
+        '',
+        '.example.com',
+        '*.[::1]',
+        '*.1.2.3.4',
+      ]) {
         expect(
           () => AllowlistUrlSecurityPolicy(media: [entry]),
           throwsArgumentError,
           reason: entry,
         );
       }
+    });
+
+    test('checks what the rewrite hook returns with the baseline', () {
+      final policy = AllowlistUrlSecurityPolicy(
+        rewrite: {UrlContext.media: (_, _, _) => 'javascript:alert(1)'},
+      );
+
+      expect(
+        policy.sanitizeUrl('https://cdn.example.com/a.png', UrlContext.media),
+        isNull,
+      );
     });
 
     test('passes the context and info to the rewrite hook', () {
