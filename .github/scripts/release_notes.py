@@ -1579,6 +1579,67 @@ def tag_exists(spec: PackageSpec, version: str, git: Git) -> bool:
     return bool(git.run(["tag", "--list", spec.tag_for(version)]).strip())
 
 
+_MANIFEST_BASENAMES = frozenset({
+    "pyproject.toml",
+    "pubspec.yaml",
+    "package.json",
+    "Package.swift",
+})
+
+
+def _heading_section_commits(spec: PackageSpec, version: str, git: Git) -> set[str]:
+    output = git.run([
+        "log",
+        "--first-parent",
+        "--format=%H",
+        "-G",
+        rf"^## {re.escape(version)}\b",
+        "--",
+        spec.changelog,
+    ]).strip()
+    return {line.strip() for line in output.splitlines() if line.strip()}
+
+
+def _commit_touches_only_manifest(spec: PackageSpec, sha: str, git: Git) -> bool:
+    output = git.run([
+        "diff-tree",
+        "--no-commit-id",
+        "--name-only",
+        "-r",
+        "--root",
+        sha,
+        "--",
+        *pathspecs(spec),
+    ]).strip()
+    files = [line.strip() for line in output.splitlines() if line.strip()]
+    return bool(files) and all(
+        path.rsplit("/", 1)[-1] in _MANIFEST_BASENAMES for path in files
+    )
+
+
+def _filter_post_range_commits(
+    spec: PackageSpec, version: str, later_output: str, git: Git
+) -> list[str]:
+    rows = [line for line in later_output.splitlines() if line.strip()]
+    if not rows:
+        return []
+    heading_commits = (
+        _heading_section_commits(spec, version, git)
+        if any("\t" in line for line in rows)
+        else set()
+    )
+    kept: list[str] = []
+    for line in rows:
+        if "\t" not in line:
+            kept.append(line)
+            continue
+        sha, display = line.split("\t", 1)
+        if sha in heading_commits and _commit_touches_only_manifest(spec, sha, git):
+            continue
+        kept.append(display)
+    return kept
+
+
 def _check_drafted_range(
     spec: PackageSpec,
     version: str,
@@ -1595,14 +1656,15 @@ def _check_drafted_range(
     if not _is_ancestor(git, until):
         errors.append(f"range end {until} is not an ancestor of HEAD")
         return
-    later = git.run([
+    later_output = git.run([
         "log",
         "--first-parent",
-        "--format=%h %s",
+        "--format=%H\t%h %s",
         f"{until}..HEAD",
         "--",
         *pathspecs(spec),
     ]).strip()
+    later = "\n".join(_filter_post_range_commits(spec, version, later_output, git))
     if later:
         message = (
             "commits after the drafted range roll into the next release:\n" + later

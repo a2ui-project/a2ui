@@ -176,18 +176,12 @@ jobs:
             done
 
       - name: Verify release changelogs
-        env:
-          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
-          strict_args=()
-          if [ "${DRY_RUN}" != "true" ]; then
-            strict_args=(--strict-range)
-          fi
           jq -r '.[] | "\(.pypi_name) \(.version)"' release-plan.json |
             while read -r name version; do
               python3 .github/scripts/release_notes.py verify-release \
-                --package "$name" --version "$version" "${strict_args[@]}"
+                --package "$name" --version "$version" --strict-range
             done
 
       - name: Confirm the versions are new to PyPI
@@ -299,18 +293,12 @@ jobs:
             --plan release-plan.json --repo-root . verify
 
       - name: Verify release changelogs
-        env:
-          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
-          strict_args=()
-          if [ "${DRY_RUN}" != "true" ]; then
-            strict_args=(--strict-range)
-          fi
           jq -r '.[] | "\(.pypi_name) \(.version)"' release-plan.json |
             while read -r name version; do
               python3 .github/scripts/release_notes.py verify-release \
-                --package "$name" --version "$version" "${strict_args[@]}"
+                --package "$name" --version "$version" --strict-range
             done
 
       # Tags are created on the checked-out commit, which is already on `main`,
