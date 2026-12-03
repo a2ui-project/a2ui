@@ -1,0 +1,96 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# The conformance cases a harness may skip by design.
+#
+# `scripts/check_executed_cases.py --allowed-skips conformance/allowed_skips.yaml`
+# reads the entries for the harness it checks. A `skipped` record is allowed
+# when its suite matches one of an entry's `suites` globs, its case matches one
+# of the entry's `cases` globs (when the entry lists any), and the case's
+# `protocolVersion` in the suite YAML is one of the entry's `protocolVersions`
+# (when the entry lists any). An entry is keyed on the suite YAML, never on the
+# reason text the harness records, so a harness cannot widen it by wording. Any
+# other skipped case, and any `xfailed` case, is a gap and fails the check. So
+# is each suite glob, case glob or protocol version of an entry that covers a
+# suite being checked but allowed no record, so the file lists only skips that
+# still happen.
+#
+# A skip belongs here only when the harness is not meant to run the case: a
+# protocol version the SDK does not implement, a suite another harness runs, an
+# API that belongs to another SDK, a design the SDK deliberately differs in, or
+# one of two cases that state one rule for two designs, where the harness runs
+# the other. Behavior the SDK is meant to have and lacks is a gap to fix, not an
+# entry to add.
+#
+# CI passes this file for the Dart harnesses.
+
+dart-core:
+  - suites:
+      - core/validator_v0_8.yaml
+      - core/message_processor_v0_8.yaml
+    why: a2ui_core for Dart implements protocols v0.9, v0.9.1 and v1.0, not v0.8, which these suites target.
+  - suites:
+      - core/catalog.yaml
+    protocolVersions: [v0.8]
+    why: a2ui_core for Dart implements protocols v0.9, v0.9.1 and v1.0, not v0.8.
+  - suites:
+      - core/agent_to_renderer.yaml
+    why: The suite checks the agent-to-renderer schema an SDK generates from its own models. a2ui_core embeds the specification documents instead, which test/agent_to_renderer_schema_test.dart keeps in step with the specification, so it has no schema to generate, as TypeScript and Swift do not.
+  - suites:
+      - core/common_types.yaml
+    cases:
+      - test_v09_common_types_schema_matches_specification
+      - test_v091_common_types_schema_matches_specification
+      - test_v10_common_types_schema_matches_specification
+    why: The cases check the common types schema an SDK generates from its own models. a2ui_core embeds the specification documents instead, which test/common_types_test.dart keeps in step with the specification, so it has no schema to generate, as TypeScript and Swift do not.
+  - suites:
+      - core/adapter_conformance.yaml
+      - core/accessibility.yaml
+    why: These suites check a rendered UI, so the Flutter adapter harness runs them.
+  - suites:
+      - core/agent_function_routing.yaml
+    cases:
+      - test_agent_routing_cancelled_call_is_sent_again_on_unrelated_change
+    why: The suite states the rule for re-sending a cancelled call in two cases, one for each way a core re-evaluates nested calls; a2ui_core runs test_agent_routing_cancelled_call_is_sent_again_when_its_value_is_rewritten, as TypeScript does.
+
+dart-agent:
+  - suites:
+      - agent/direct_json/response_streaming.yaml
+    cases:
+      - "*_v08"
+    why: a2ui_agent for Dart implements protocols v0.9, v0.9.1 and v1.0, not v0.8, which these cases' catalogs declare.
+  - suites:
+      - agent/renderer_capabilities.yaml
+    cases:
+      - v0.8 accepts keyed entry under a2uiClientCapabilities
+      - v0.8 accepts bare entry under a2uiClientCapabilities
+    why: a2ui_agent for Dart implements protocols v0.9, v0.9.1 and v1.0, not v0.8, which these cases read capabilities for.
+  - suites:
+      - agent/request_processor.yaml
+    cases:
+      - test_absent_capabilities_is_an_error
+    why: A2uiGenerator.createProcessor takes non-nullable renderer capabilities, so Dart's type system rejects a request without them before it can run; the runtime check the case states exists for languages that cannot.
+  - suites:
+      - agent/legacy/**
+    why: The legacy suites cover the pre-blueprint agent interface, which the current agent suites supersede.
+  - suites:
+      - agent/builder/builder.yaml
+      - agent/macros/macros.yaml
+    why: The fluent builder and macro APIs are Python-only helpers (F-AGT-26 and F-AGT-54 in features.yaml).
+  - suites:
+      - agent/elemental/**
+      - agent/atom/**
+    why: Elemental and Atom are experimental Python-only inference formats.
+
+flutter: []

@@ -35,10 +35,8 @@
     "dist"
   ],
   "scripts": {
-    "prepublishOnly": "node -e \"if(!process.cwd().endsWith('dist')) { console.error('Error: This package must be published from the dist/ directory. Run `yarn build` then `cd dist && yarn npm publish`'); process.exit(1); }\"",
+    "prepublishOnly": "node ../../scripts/check-publish-dir.mjs",
     "copy-catalog": "wireit",
-    "copy-shared": "wireit",
-    "build-sandbox": "wireit",
     "build:tsc": "wireit",
     "build": "wireit",
     "build:test-fixtures": "wireit",
@@ -48,11 +46,11 @@
     "test": "wireit",
     "test:watch": "karma start karma.conf.cjs --single-run=false --auto-watch=true",
     "lint": "wireit",
-    "lint:fix": "yarn copy-catalog && yarn copy-shared && eslint . --fix",
+    "lint:fix": "yarn copy-catalog && eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "clean": "wireit",
-    "publish:package": "yarn build && node ../../scripts/prepare-publish.mjs && cd dist && touch yarn.lock && yarn install && yarn npm publish --access public"
+    "publish:package": "node ../../scripts/publish-package.mjs"
   },
   "wireit": {
     "copy-catalog": {
@@ -64,36 +62,12 @@
         "src/catalog.json"
       ]
     },
-    "copy-shared": {
-      "command": "rm -rf src/shared && cp -R ../shared src/shared",
-      "files": [
-        "../shared/**"
-      ],
-      "output": [
-        "src/shared/**"
-      ]
-    },
-    "build-sandbox": {
-      "command": "node scripts/build-sandbox.mjs",
-      "dependencies": [
-        "copy-shared"
-      ],
-      "files": [
-        "src/shared/sandbox/sandbox.ts",
-        "src/shared/sandbox/sandbox_main.ts",
-        "src/shared/sandbox/*.html",
-        "scripts/build-sandbox.mjs"
-      ],
-      "output": [
-        "dist/sandbox/**"
-      ]
-    },
     "build:tsc": {
       "command": "tsc -b --pretty",
       "dependencies": [
         "../../../typescript/core/web_core:build",
-        "copy-catalog",
-        "copy-shared"
+        "../../utilities/sandbox:build",
+        "copy-catalog"
       ],
       "files": [
         "src/**/*.ts",
@@ -102,15 +76,13 @@
       ],
       "output": [
         "dist/**",
-        "!dist/sandbox/**",
         ".tsbuildinfo"
       ],
       "clean": "if-file-deleted"
     },
     "build": {
       "dependencies": [
-        "build:tsc",
-        "build-sandbox"
+        "build:tsc"
       ]
     },
     "build:test-fixtures": {
@@ -153,6 +125,7 @@
       "command": "karma start karma.conf.cjs --single-run=true",
       "dependencies": [
         "build",
+        "../../utilities/sandbox:build",
         "build:test-fixtures",
         "test:types"
       ],
@@ -160,6 +133,7 @@
         "src/**/*.ts",
         "src/**/*.json",
         "tests/**",
+        "../../utilities/sandbox/dist/sandbox/**",
         "../../../catalogs/mcp/v1/examples/*.json",
         "karma.conf.cjs",
         "tsconfig.test.json"
@@ -176,6 +150,7 @@
       "command": "eslint .",
       "dependencies": [
         "../../../typescript/core/web_core:build",
+        "../../utilities/sandbox:build",
         "build:tsc"
       ],
       "files": [
@@ -192,11 +167,12 @@
       "output": []
     },
     "clean": {
-      "command": "rm -rf dist src/catalog.json src/shared tests/fixtures/generated .wireit .tsbuildinfo"
+      "command": "rm -rf dist src/catalog.json tests/fixtures/generated .wireit .tsbuildinfo"
     }
   },
   "author": "Google",
   "dependencies": {
+    "@a2ui/sandbox": "workspace:*",
     "@modelcontextprotocol/ext-apps": "^1.7.4",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "ajv": "^8.17.1",

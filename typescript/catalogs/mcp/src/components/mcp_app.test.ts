@@ -21,12 +21,15 @@
  */
 
 import {ErrorCode} from '@modelcontextprotocol/sdk/types.js';
-import {PROXY_READY_NOTIFICATION, RESOURCE_READY_NOTIFICATION} from '../shared/sandbox/sandbox.js';
+
 import {
+  PROXY_READY_NOTIFICATION,
+  RESOURCE_READY_NOTIFICATION,
   configureSandbox,
   resetSandboxConfig,
   resolveSandboxUrl,
-} from '../shared/sandbox/sandbox_config.js';
+} from '@a2ui/sandbox';
+
 import {
   catalogPropertyNames,
   FrameTestHarness,
@@ -405,7 +408,8 @@ describe('McpApp', () => {
     notify(frame, 'ui/notifications/size-changed', {height: 140});
 
     await waitFor(() => frame.style.height === '140px', 'frame resized');
-    expect(element.style.height).toBe('140px');
+    expect(element.style.height).toBe('142px');
+    expect(frame.getBoundingClientRect().height).toBe(140);
   });
 
   it('ignores protocol messages that do not come from the frame', async () => {
