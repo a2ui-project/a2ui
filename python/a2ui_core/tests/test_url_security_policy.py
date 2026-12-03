@@ -772,3 +772,59 @@ def test_code_defined_record_values_keep_their_url_marks() -> None:
         "b": None,
         "c": "https://cdn.example.com/c.png",
     }
+
+
+def test_blocked_open_url_is_reported_once_as_an_error() -> None:
+    calls: list[str] = []
+    surface = _open_url_surface(lambda url, info: calls.append(url))
+    warnings = _record_warnings(surface)
+    errors: list[dict[str, Any]] = []
+    surface.on_error.subscribe(errors.append)
+    DataContext(surface).resolve_action(
+        {"functionCall": {"call": "openUrl", "args": {"url": "https://evil.test/p"}}}
+    )
+    assert not calls
+    assert not warnings
+    assert [e.get("code") for e in errors] == ["URL_BLOCKED"]
+
+
+def test_a_mark_on_a_list_applies_to_its_items() -> None:
+    catalog = Catalog.from_json({
+        "catalogId": "https://example.com/shapes.json",
+        "protocolVersion": "1.0",
+        "components": {
+            "Shape": {
+                "type": "object",
+                "properties": {
+                    "component": {"const": "Shape"},
+                    "srcs": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "x-a2ui-url-context": "media",
+                    },
+                },
+                "required": ["component"],
+            }
+        },
+    })
+    processor = _processor(
+        [catalog], AllowlistUrlSecurityPolicy(media=["cdn.example.com"])
+    )
+    surface = _create_surface(
+        processor,
+        catalog.catalog_id,
+        [
+            {
+                "id": "list",
+                "component": "Shape",
+                "srcs": ["https://evil.example/a.png", "https://cdn.example.com/b.png"],
+            },
+            {
+                "id": "single",
+                "component": "Shape",
+                "srcs": "https://evil.example/a.png",
+            },
+        ],
+    )
+    assert _props(surface, "list")["srcs"] == [None, "https://cdn.example.com/b.png"]
+    assert _props(surface, "single")["srcs"] is None

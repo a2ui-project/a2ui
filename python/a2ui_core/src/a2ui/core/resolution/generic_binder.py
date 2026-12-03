@@ -447,8 +447,23 @@ def classify_schema_behavior(
     """
     node = _classify_schema_shape(schema, defs)
     url_context = url_context_of(schema)
-    if url_context is not None and node.type in _URL_BEHAVIORS:
-        return replace(node, url_context=url_context)
+    if url_context is None:
+        return node
+    if node.type in _URL_BEHAVIORS:
+        return replace(
+            node, url_context=_stricter_url_context(url_context, node.url_context)
+        )
+    if node.type == BehaviorType.ARRAY:
+        # A mark on a list applies to its items.
+        element = node.element or BehaviorNode(BehaviorType.STATIC)
+        if element.type in _URL_BEHAVIORS:
+            return replace(
+                node,
+                element=replace(
+                    element,
+                    url_context=_stricter_url_context(url_context, element.url_context),
+                ),
+            )
     return node
 
 
@@ -791,9 +806,14 @@ class GenericBinder:
         path: list[str],
         is_sync: bool,
     ) -> Any:
-        if not isinstance(value, list):
-            return value
         elem_behavior = behavior.element or BehaviorNode(BehaviorType.STATIC)
+        if not isinstance(value, list):
+            if elem_behavior.type in _URL_BEHAVIORS and _has_url_node(elem_behavior):
+                # A single value where a list of URLs is expected is checked too.
+                return self._resolve_and_bind(
+                    value, elem_behavior, {}, path[-1] if path else "", path, is_sync
+                )
+            return None if _has_url_node(elem_behavior) else value
         return [
             self._resolve_and_bind(
                 item, elem_behavior, {}, str(i), [*path, str(i)], is_sync
@@ -1204,7 +1224,7 @@ def _with_url_property_overrides(
     shape = dict(tree.shape or {})
 
     def apply(prop: str, url_context: Any, override_schema: bool) -> None:
-        node = shape.get(prop) or BehaviorNode(BehaviorType.STATIC)
+        node = shape.get(prop) or tree.catchall or BehaviorNode(BehaviorType.STATIC)
         if node.type not in _URL_BEHAVIORS:
             return
         if not override_schema and node.url_context is not None:
