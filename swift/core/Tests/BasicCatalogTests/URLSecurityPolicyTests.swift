@@ -105,7 +105,10 @@ struct URLSecurityPolicyTests {
       ("https://123.example/", true), ("https://0x7g/", true), ("https://127.0.0.01/", false),
       ("https://127.0.0.1.1/", false), ("https://127.0.1/", false), ("https://0X7F.0.0.1/", false),
       ("https://example.0x/", false), ("https://example.0xFF./", false), ("https://1/", false),
-      ("https://00.0.0.1/", false),
+      ("https://00.0.0.1/", false), ("https://127%2E1/", false), ("https://%31%32%37.1/", false),
+      ("https://0x/", false), ("https://1.2.3.04/", false), ("https://1.2.3.4../", true),
+      ("https://a.1b/", true), ("https://ex%zzample.com/", false), ("https://%25.example/", false),
+      ("https://a%2F.example/", false), ("https://good.example@127.1:443/", false),
     ])
   func baselineAcceptsOnlyDottedDecimalNumericHosts(url: String, isAllowed: Bool) {
     #expect((URLBaseline.check(url, context: .navigation) != nil) == isAllowed)
@@ -117,6 +120,7 @@ struct URLSecurityPolicyTests {
     let allowed = [
       "https://[::ffff:127.0.0.1]/a.png", "https://[::FFFF:7F00:1]/a.png",
       "https://[2001:0db8:0:0:0:0:0:1]:8443/a.png", "https://cdn.example.com/a.png",
+      "https://cdn%2Eexample%2ecom/a.png",
     ]
     for url in allowed {
       #expect(policy.sanitizeURL(url, context: .media, info: nil) == url)
@@ -124,6 +128,7 @@ struct URLSecurityPolicyTests {
     let blocked = [
       "https://[2001:db8::1]/a.png", "https://[::ffff:127.0.0.2]/a.png", "https://[1::2::3]/a.png",
       "https://[::1%25lo0]/a.png", "https://c\u{F6}.example.com/a.png",
+      "https://c%C3%B6.example.com/a.png",
     ]
     for url in blocked {
       #expect(policy.sanitizeURL(url, context: .media, info: nil) == nil)
