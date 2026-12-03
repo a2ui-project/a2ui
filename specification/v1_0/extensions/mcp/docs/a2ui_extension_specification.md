@@ -50,7 +50,7 @@ A2UI over MCP complements—and can coexist on the same host with—other MCP an
 | **[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)** | `io.modelcontextprotocol/ui` · `ui://` · `text/html;profile=mcp-app` | Delivers self-contained HTML documents rendered inside a double-iframe sandbox communicating over `postMessage` JSON-RPC.                                 |
 | **[A2UI A2A Extension](../../a2a/docs/a2ui_extension_specification.md)** | `https://a2ui.org/a2a-extension/a2ui/v1.0` · `application/a2ui+json` | Carries A2UI v1.0 message lists inside Agent-to-Agent (`DataPart`) envelopes and message metadata.                                                        |
 
-An MCP host MAY support both `org.a2ui/a2ui` and `io.modelcontextprotocol/ui` simultaneously. Because A2UI uses `_meta["org.a2ui/ui"]` (`a2ui://`, `application/a2ui+json`) while MCP Apps uses `_meta.ui` (`ui://`, `text/html;profile=mcp-app`), a single tool MAY even advertise both metadata keys so native A2UI hosts hydrate the declarative template while MCP-Apps-only hosts render the HTML view.
+An MCP host MAY support both `org.a2ui/a2ui` and `io.modelcontextprotocol/ui` simultaneously. Because A2UI uses `_meta["org.a2ui/ui"]` (`a2ui://`, `application/a2ui+json`) while MCP Apps uses `_meta.ui` (`ui://`, `text/html;profile=mcp-app`), a single tool MAY advertise both metadata keys so native A2UI hosts hydrate the declarative template while MCP-Apps-only hosts render the HTML view. When a tool advertises both keys, a dual-capable host MUST render at most one representation for that tool result (never both) and SHOULD prefer `_meta["org.a2ui/ui"]` unless configured otherwise.
 
 ## Identifiers, URI Scheme, and Media Type
 
@@ -189,8 +189,8 @@ Example MCP `2026-07-28` `resources/read` JSON-RPC response carrying that templa
 Servers that declare `capabilities.resources.subscribe: true` MAY push asynchronous UI or data updates over MCP resource subscriptions:
 
 1. The client subscribes to one or more `a2ui://` URIs via `subscriptions/listen` with `params.notifications.resourceSubscriptions` in MCP `2026-07-28` (or `resources/subscribe` in MCP `2025-11-25`).
-2. When the server emits `notifications/resources/updated` for a watched `a2ui://` URI, the client MUST evict any cached entry for that URI and issue a fresh `resources/read` request.
-3. The refreshed template messages MUST be applied using the shared [Template Caching and Live-Surface Deduplication](#template-caching-and-live-surface-deduplication) rules.
+2. When the server emits `notifications/resources/updated` for a watched `a2ui://` URI (or for a sub-resource URI beneath a subscribed parent URI, per MCP `2026-07-28`), the client MUST evict any cached entry for that URI (and its subscribed parent URI, if applicable) and issue a fresh `resources/read` request.
+3. The refreshed template messages MUST be applied ONLY to surfaces that are currently active in the renderer, following the shared [Template Caching and Live-Surface Deduplication](#template-caching-and-live-surface-deduplication) rules; background `notifications/resources/updated` events MUST NOT recreate surfaces that were previously deleted via `deleteSurface` or closed by the user.
 
 ## Tool-to-Resource Linkage (`_meta["org.a2ui/ui"]`)
 
@@ -201,14 +201,18 @@ interface A2uiToolMeta {
   /**
    * Single `a2ui://` URI or ordered list of `a2ui://` URIs of layout
    * template resources used to render results of this tool.
+   * On a `CallToolResult`, an explicit empty array (`[]`) suppresses any
+   * default `resourceUri` declared on the `tools/list` descriptor.
    */
   resourceUri?: string | string[];
 
   /**
-   * Media type of the referenced UI resource(s).
-   * SHOULD be "application/a2ui+json" for A2UI templates.
+   * Optional media type hint for the referenced A2UI resource(s).
+   * When present, producers MUST emit `"application/a2ui+json"`; clients
+   * MUST ignore `_meta["org.a2ui/ui"]` entries whose `mimeType` is present
+   * and does not match `application/a2ui+json`.
    */
-  mimeType?: 'application/a2ui+json' | string;
+  mimeType?: 'application/a2ui+json';
 
   /**
    * Controls which callers may discover and invoke the tool.
@@ -223,13 +227,13 @@ interface A2uiToolMeta {
 ### Namespace Separation and Legacy `_meta.ui` Compatibility
 
 - **Canonical key (`_meta["org.a2ui/ui"]`):** MCP `2026-07-28` requires third-party extensions to namespace `_meta` keys with their reverse-DNS prefix, and MCP Apps (`SEP-1865`) reserves `_meta.ui.resourceUri` exclusively for single `ui://` URI strings (upstream MCP Apps host helpers throw an error when `_meta.ui.resourceUri` holds an `a2ui://` URI or an array). Compliant v1.0 servers SHOULD therefore write A2UI linkage metadata under `_meta["org.a2ui/ui"]`.
-- **Legacy alias (`_meta.ui`):** Because pre-v1.0 servers and `@a2ui/catalog-mcp` historically placed `a2ui://` URIs in `_meta.ui.resourceUri`, A2UI clients SHOULD fall back to reading `a2ui://` URIs from `_meta.ui.resourceUri` when `_meta["org.a2ui/ui"]` is absent (ignoring `ui://` URIs reserved for MCP Apps). Servers that target general MCP Apps hosts MUST NOT place `a2ui://` URIs or arrays in `_meta.ui.resourceUri`.
+- **Legacy alias (`_meta.ui`) and transition guidance:** Existing servers write—and current `@a2ui/catalog-mcp` releases read—`a2ui://` URIs under `_meta.ui.resourceUri`. A2UI clients SHOULD fall back to reading `a2ui://` entries from `_meta.ui.resourceUri` whenever `_meta["org.a2ui/ui"].resourceUri` is absent or yields no URIs (ignoring `ui://` URIs reserved for MCP Apps). Servers that target general MCP Apps hosts MUST NOT place `a2ui://` URIs or arrays in `_meta.ui.resourceUri`. Until `@a2ui/catalog-mcp` and downstream clients adopt `_meta["org.a2ui/ui"]`, servers targeting A2UI-only hosts MAY emit `_meta.ui.resourceUri` (or both keys) for compatibility.
 
 ### Linkage and Precedence Rules
 
-- **Static declaration (`tools/list`):** Setting `resourceUri` on a tool descriptor lets hosts audit and optionally prefetch layout templates before the tool runs.
-- **Dynamic selection (`CallToolResult`):** Setting `resourceUri` on a `CallToolResult` lets a tool choose or switch layout templates at runtime based on its arguments or result data.
-- **Override precedence:** Within either `CallToolResult._meta` or `Tool._meta`, clients read `_meta["org.a2ui/ui"].resourceUri` first and fall back to `a2ui://` entries in `_meta.ui.resourceUri`. When `CallToolResult._meta` yields one or more non-empty `a2ui://` URI strings, that list MUST replace any `resourceUri` declared on the `tools/list` descriptor for that call rather than appending to it. Empty strings and duplicate URIs MUST be ignored while preserving first-seen order.
+- **Static declaration (`tools/list`):** Setting `resourceUri` on a tool descriptor lets hosts audit and optionally prefetch layout templates before the tool runs. Tools that dynamically negotiate catalogs SHOULD declare template links on `CallToolResult` rather than on `tools/list` so the tool descriptor remains stable and cacheable.
+- **Dynamic selection (`CallToolResult`):** Setting `resourceUri` on a `CallToolResult` lets a tool choose or switch layout templates at runtime based on its arguments or result data, or suppress a descriptor-level template by returning `"resourceUri": []` (for example, when falling back to plain text).
+- **Override precedence:** Within either `CallToolResult._meta` or `Tool._meta`, clients read `_meta["org.a2ui/ui"].resourceUri` first and fall back to `a2ui://` entries in `_meta.ui.resourceUri` only when `_meta["org.a2ui/ui"].resourceUri` is absent (not an explicit `[]`). When `CallToolResult._meta` supplies an explicit `resourceUri` (either one or more non-empty `a2ui://` URI strings, or an explicit empty array `[]`), it MUST replace any `resourceUri` declared on the `tools/list` descriptor for that call rather than appending to it. Empty strings and duplicate URIs MUST be ignored while preserving first-seen order.
 - **Same-server availability:** Every URI in `resourceUri` MUST be readable via `resources/read` on the same MCP server connection.
 
 ### Tool Visibility (`visibility`)
@@ -237,8 +241,8 @@ interface A2uiToolMeta {
 Aligned with MCP Apps tool visibility semantics, `visibility` (read from `_meta["org.a2ui/ui"].visibility`, falling back to `_meta.ui.visibility`) scopes who may discover and invoke a tool:
 
 - If `visibility` is omitted in both locations, it defaults to `["model", "app"]`.
-- **Model filtering (`tools/list`):** Hosts MUST omit tools whose `visibility` excludes `"model"` (for example, `visibility: ["app"]`) from the tool list exposed to language models. UI-only helper tools (such as pagination or filter callbacks) SHOULD set `visibility: ["app"]`. Reserved A2UI transport tools (`a2ui_action`, `a2ui_error`, `a2ui_call_function`, `a2ui_function_response`) MUST set `visibility: ["app"]`, and hosts MUST NOT expose those four reserved names to language models regardless of declared metadata.
-- **Surface invocation (`tools/call`):** Hosts MUST reject surface-originated `tools/call` invocations targeting tools whose `visibility` excludes `"app"` (for example, `visibility: ["model"]`). Surface-initiated tool calls MUST be routed only to the MCP server connection that owns the originating surface unless the host explicitly allowlists cross-server routing (see [Surface Ownership and Isolation](#surface-ownership-and-isolation)).
+- **Model filtering (`tools/list`):** Hosts MUST omit tools whose `visibility` excludes `"model"` (for example, `visibility: ["app"]`) from the tool list exposed to language models. UI-only helper tools (such as pagination or filter callbacks) SHOULD set `visibility: ["app"]`. Reserved A2UI transport tools (`a2ui_action`, `a2ui_error`, `a2ui_call_function`, `a2ui_function_response`) MUST set `_meta["org.a2ui/ui"].visibility: ["app"]` and SHOULD also set `_meta.ui.visibility: ["app"]` (a valid `McpUiToolMeta` without `resourceUri`) so MCP-Apps-only hosts hide them as well; A2UI-aware hosts MUST NOT expose those four reserved names to language models regardless of declared metadata.
+- **Surface invocation (`tools/call`):** Hosts MUST reject surface-originated `tools/call` invocations targeting tools whose `visibility` excludes `"app"` (for example, `visibility: ["model"]`). Surface-initiated tool calls MUST be routed only to the MCP server connection that owns the originating surface unless the host explicitly allowlists cross-server routing; a host's cross-server allowlist MUST NEVER apply to tools whose `visibility` is `["app"]` only or to any of the four reserved A2UI tool names (see [Surface Ownership and Isolation](#surface-ownership-and-isolation)).
 
 Example `tools/list` descriptor:
 
@@ -363,29 +367,33 @@ Example MCP `2026-07-28` `tools/call` response:
 
 Every active surface in the renderer has a single **owning MCP server**: the MCP server connection whose resource or tool result created that `surfaceId` via `createSurface`.
 
-- **Cross-server surface protection:** Hosts connected to multiple MCP servers MUST either namespace `surfaceId` values per server connection or reject (and report/log without applying) any inbound envelope (`createSurface`, `updateComponents`, `updateDataModel`, `deleteSurface`, `callRendererFunction`, `agentFunctionResponse`) from another server targeting a `surfaceId` currently owned by a different server.
-- **Same-server tool routing:** Surface-initiated `tools/call` requests (`callMcpTool` and Pattern 2 reserved tools) MUST be routed only to the owning MCP server of the originating surface unless the host application explicitly allowlists specific cross-server tools. In modular SDKs such as `@a2ui/catalog-mcp`, the host enforces surface ownership, `visibility`, and per-request `_meta` injection inside its `getMcpClientForTool` client resolver and MCP client wrapper.
+- **Cross-server surface and RPC protection:**
+  - Hosts connected to multiple MCP servers MUST either namespace `surfaceId` values per server connection or reject (and report/log without applying) any inbound envelope (`createSurface`, `updateComponents`, `updateDataModel`, `deleteSurface`, `callRendererFunction`) from another server targeting a `surfaceId` currently owned by a different server.
+  - When a host namespaces `surfaceId` values per server connection, it MUST translate namespaced IDs back to the server's original `surfaceId` in all outbound payloads sent to that server (including `a2ui_*` tool arguments and `rendererDataModel.surfaces` keys).
+  - Clients MUST accept an `agentFunctionResponse` only from the MCP server connection to which the matching `a2ui_call_function` request was sent.
+- **Same-server tool routing:** Surface-initiated `tools/call` requests (`callMcpTool` and Pattern 2 reserved tools) MUST be routed only to the owning MCP server of the originating surface unless the host explicitly allowlists specific cross-server tools; any cross-server allowlist MUST NEVER apply to `visibility: ["app"]`-only tools or the four reserved A2UI tool names.
+  - _Implementation note:_ Current `@a2ui/catalog-mcp` releases route via `getMcpClientForTool(toolName)` by tool name alone and pass decoded messages directly to `MessageProcessor` without server identity; multi-server hosts enforcing these rules MUST track the originating `surfaceId` and source server identity at the host bridge layer.
 
 ### Hydration Sequence
 
 Upon receiving a completed, non-error `CallToolResult` (`resultType` equal to `"complete"` or omitted, and `isError` absent or `false`), an A2UI-capable MCP client MUST execute the following steps in order:
 
-1. **Resolve template URIs:** Compute the ordered, deduplicated list of `a2ui://` template URIs from `CallToolResult._meta` (`_meta["org.a2ui/ui"].resourceUri`, falling back to `_meta.ui.resourceUri`) if non-empty, otherwise from the tool's `tools/list` `_meta` descriptor. Clients that opt into `ResourceLink` hydration MAY append any `resource_link` URIs in `CallToolResult.content` whose `mimeType` matches `application/a2ui+json`.
-2. **Fetch and cache templates per server:** For each template URI, resolve the decoded declarative message list from the cache scoped to that MCP server connection (calling `resources/read` on a cache miss, `ttlMs: 0`, or expired `ttlMs`), stripping any disallowed RPC envelopes (`callRendererFunction`, `agentFunctionResponse`).
+1. **Resolve template URIs:** Compute the ordered, deduplicated list of `a2ui://` template URIs from `CallToolResult._meta` (`_meta["org.a2ui/ui"].resourceUri`, falling back to `a2ui://` entries in `_meta.ui.resourceUri` when `_meta["org.a2ui/ui"].resourceUri` is absent). If `CallToolResult._meta` supplies an explicit empty array (`[]`), use no template URIs; if it supplies no `resourceUri` at all, fall back to the tool's `tools/list` `_meta` descriptor. Clients that opt into `ResourceLink` hydration MAY append any `resource_link` URIs in `CallToolResult.content` whose `mimeType` matches `application/a2ui+json`.
+2. **Fetch and cache templates per server:** For each template URI, resolve the decoded declarative message list from the cache scoped to that MCP server connection (calling `resources/read` on a cache miss, stale `ttlMs: 0`, or expired `ttlMs`), stripping any disallowed RPC envelopes (`callRendererFunction`, `agentFunctionResponse`). If `resources/read` fails with an error, times out, or returns `input_required` without host completion (and no stale fallback is permitted), the client MUST fail hydration for that call without applying step 4's inline messages or mutating `targetDataPath`.
 3. **Apply templates with live-surface deduplication:** Apply each resolved template's messages according to [Template Caching and Live-Surface Deduplication](#template-caching-and-live-surface-deduplication).
 4. **Apply inline tool-result messages:** Extract every `EmbeddedResource` in `CallToolResult.content` whose `resource.mimeType` matches `application/a2ui+json` (skipping blocks excluded by `annotations.audience` when host audience filtering is active), decode its JSON payload, and process the resulting messages in order under the originating server's ownership scope.
 
 ### Template Caching and Live-Surface Deduplication
 
 - **Cache lifetime:**
-  - When `ReadResourceResult` includes `ttlMs > 0` (MCP `2026-07-28`+), clients SHOULD cache the decoded template for up to `ttlMs` milliseconds (honoring `cacheScope` and evicting early on `notifications/resources/updated`). When `ttlMs === 0`, clients MUST NOT reuse a cached copy on subsequent calls and MUST re-read via `resources/read`.
+  - When `ReadResourceResult` includes `ttlMs > 0` (MCP `2026-07-28`+), clients SHOULD cache the decoded template for up to `ttlMs` milliseconds (honoring `cacheScope` and evicting early on `notifications/resources/updated`). When `ttlMs === 0`, clients SHOULD treat the entry as immediately stale and re-read via `resources/read`, and MAY continue using the last cached copy if the re-fetch fails (aligned with MCP `2026-07-28` caching rules).
   - When `ttlMs` is absent (legacy `2025-11-25` servers), clients MAY cache static `a2ui://` templates for the lifetime of the MCP client connection (with optional LRU capacity bounds, as in `@a2ui/catalog-mcp`) until invalidated by `notifications/resources/updated`.
-- **Unified per-surface deduplication rule (shared across `tools/call`, TTL re-reads, and `notifications/resources/updated`):**
-  - **New or previously deleted surface:** If `surfaceId` is not currently active in the renderer (including after `deleteSurface`), apply all messages targeting `surfaceId` in order, recording the originating server as the surface owner.
-  - **Unchanged template on an active surface:** If `surfaceId` is already active (owned by the same server) and the template content for `surfaceId` is unchanged since it was last applied (for example, a cache hit), the client MUST skip re-applying that surface's template messages so live UI and data-model state are preserved without raising a duplicate-surface error.
-  - **Refreshed template on an active surface:** If a re-read after `ttlMs` expiry or `notifications/resources/updated` yields modified template content for an active `surfaceId` owned by the same server:
-    - When `createSurface.catalogId` matches the active surface's `catalogId`, skip the duplicate `createSurface` envelope (unless preceded by `deleteSurface` in the refreshed list) and apply subsequent `updateComponents`, `updateDataModel`, or `deleteSurface` envelopes for that surface in order.
-    - When `createSurface.catalogId` differs from the active surface's `catalogId` (since core A2UI fixes `catalogId` for a surface's lifetime), implicitly delete the existing surface before applying the refreshed `createSurface` and subsequent messages.
+- **Unified per-surface deduplication rule (shared across `tools/call`, template switches, TTL re-reads, and `notifications/resources/updated`):**
+  - **New or previously deleted surface (`tools/call` only):** On a `tools/call` hydration, if `surfaceId` is not currently active in the renderer (including after `deleteSurface`), apply all messages targeting `surfaceId` in order, recording the originating server as the surface owner. (On `notifications/resources/updated`, skip non-active surfaces so deleted surfaces are not recreated.)
+  - **Unchanged template on an active surface:** If `surfaceId` is already active (owned by the same server) and the resolved template content for `surfaceId` is identical to what was last applied to it, the client MUST skip re-applying that surface's template messages so live UI and data-model state are preserved without raising a duplicate-surface error.
+  - **Modified or switched template on an active surface:** Whenever the resolved template content for an active `surfaceId` owned by the same server differs from what was last applied to it—whether from a different template URI on `CallToolResult`, a TTL re-read, or `notifications/resources/updated`:
+    - If `createSurface` carries the same `catalogId` and `sendDataModel` setting as the active surface (and is not preceded by `deleteSurface`), skip recreating the surface, apply any inline `createSurface.components` (as `updateComponents`) and `createSurface.dataModel` (as root `updateDataModel`), and apply all subsequent `updateComponents`, `updateDataModel`, or `deleteSurface` envelopes for that surface in order.
+    - If `createSurface.catalogId` or `createSurface.sendDataModel` differs from the active surface (since core A2UI fixes `catalogId` for a surface's lifetime), implicitly delete the existing surface before applying the refreshed `createSurface` and subsequent messages.
 
 ### Envelope Normalization and Sequential Processing
 
@@ -567,7 +575,7 @@ To interoperate cleanly across modern, legacy, and dual-era MCP clients, servers
 **Capability scoping and fallback:**
 
 - Capabilities carried in `params._meta` apply only to that request.
-- **When `rendererCapabilities` is present:** For any tool (whether fixed-template or dynamically generated), the server MUST NOT emit `application/a2ui+json` envelopes or template links targeting a `catalogId` that is not offered by the client's `"1.0"` `supportedCatalogIds` or `inlineCatalogs` (falling back to `TextContent` when no mutually supported catalog exists).
+- **When `rendererCapabilities` is present:** For any tool (whether fixed-template or dynamically generated), the server MUST NOT emit `application/a2ui+json` envelopes or template links targeting a `catalogId` that is not offered by the client's `"1.0"` `supportedCatalogIds` or `inlineCatalogs` (falling back to `TextContent` and setting `_meta["org.a2ui/ui"].resourceUri: []` on `CallToolResult` if the tool descriptor declared a default template).
 - **When `rendererCapabilities` is absent** (for example, legacy or minimal clients such as standalone `callMcpTool` callers that omit capability headers, or text-only MCP hosts):
   - **Fixed-template tools** (tools statically bound to a known `a2ui://` template resource) MAY still return their `_meta["org.a2ui/ui"]` template link and `EmbeddedResource` alongside a `TextContent` summary so A2UI clients can hydrate the template while text-only hosts degrade gracefully.
   - **Catalog-negotiated tools** (tools that dynamically select catalogs or synthesize component trees at runtime from client capabilities) MUST omit `application/a2ui+json` output and return `TextContent` (and/or `structuredContent`) only.
@@ -587,7 +595,6 @@ The synchronized payload MUST validate against [`renderer_data_model.json`](../.
 - **Server extraction order:** Servers reading synchronized data models MUST check the following paths in order and use the first object present:
   1. `params._meta["org.a2ui/rendererDataModel"]`
   2. `params._meta.a2ui.rendererDataModel`
-  3. `params._meta.a2uiRendererDataModel` _(for cross-transport A2A/MCP adapters)_
 
 Example MCP `2026-07-28` `tools/call` request carrying both `rendererCapabilities` and `rendererDataModel`:
 
@@ -685,22 +692,22 @@ When `callMcpTool` executes:
 
 When MCP acts as the sole bidirectional A2UI transport (without a separate A2A or AG-UI channel), servers expose reserved app-only tools to receive the four renderer-to-agent message types defined in [`renderer_to_agent.json`](../../../json/renderer_to_agent.json):
 
-| Renderer-to-Agent Envelope                                                                              | Reserved MCP Tool Name   | Required `visibility` | Target MCP Server                                       |
-| :------------------------------------------------------------------------------------------------------ | :----------------------- | :-------------------- | :------------------------------------------------------ |
-| [`action`](../../../json/renderer_to_agent.json#/properties/action)                                     | `a2ui_action`            | `["app"]` (MUST)      | Server owning `surfaceId`                               |
-| [`error`](../../../json/renderer_to_agent.json#/properties/error)                                       | `a2ui_error`             | `["app"]` (MUST)      | Server owning `surfaceId` (or issuing `functionCallId`) |
-| [`callAgentFunction`](../../../json/renderer_to_agent.json#/properties/callAgentFunction)               | `a2ui_call_function`     | `["app"]` (MUST)      | Server owning `surfaceId`                               |
-| [`rendererFunctionResponse`](../../../json/renderer_to_agent.json#/properties/rendererFunctionResponse) | `a2ui_function_response` | `["app"]` (MUST)      | Server that issued `functionCallId`                     |
+| Renderer-to-Agent Envelope                                                                              | Reserved MCP Tool Name   | Required `visibility` | Target MCP Server                                                                                         |
+| :------------------------------------------------------------------------------------------------------ | :----------------------- | :-------------------- | :-------------------------------------------------------------------------------------------------------- |
+| [`action`](../../../json/renderer_to_agent.json#/properties/action)                                     | `a2ui_action`            | `["app"]` (MUST)      | Server owning `surfaceId`                                                                                 |
+| [`error`](../../../json/renderer_to_agent.json#/properties/error)                                       | `a2ui_error`             | `["app"]` (MUST)      | Originating server whose resource/result carried the failing envelope (or target of `a2ui_call_function`) |
+| [`callAgentFunction`](../../../json/renderer_to_agent.json#/properties/callAgentFunction)               | `a2ui_call_function`     | `["app"]` (MUST)      | Server owning `surfaceId`                                                                                 |
+| [`rendererFunctionResponse`](../../../json/renderer_to_agent.json#/properties/rendererFunctionResponse) | `a2ui_function_response` | `["app"]` (MUST)      | Server that issued `functionCallId`                                                                       |
 
 **Routing, visibility, version, and response rules:**
 
-- **Direct per-owner routing:** Clients MUST route these four reserved tool names directly to the target MCP server connection listed above, bypassing any LLM-facing cross-server tool-name prefixing.
-- **Mandatory model exclusion:** Because these tools carry user-intent and RPC-reply semantics, servers exposing any of the four reserved tools MUST set `visibility: ["app"]`, and A2UI-aware hosts MUST NOT expose these four reserved tool names to language models—and MUST reject model-originated calls to them—regardless of the server's declared `visibility`.
-- **Protocol version:** In this v1.0 binding, arguments follow A2UI `"1.0"`. Clients MAY include `"version": "1.0"` in `arguments`; multi-version servers SHOULD accept an optional `version` string in `inputSchema` (defaulting to `"1.0"` when omitted).
+- **Direct per-owner / per-origin routing:** Clients MUST route these four reserved tool names directly to the target MCP server connection listed above, bypassing any LLM-facing cross-server tool-name prefixing.
+- **Mandatory model exclusion and server-side defense:** Because these tools carry user-intent and RPC-reply semantics, servers exposing any of the four reserved tools MUST set `_meta["org.a2ui/ui"].visibility: ["app"]` and SHOULD also set `_meta.ui.visibility: ["app"]` (so MCP-Apps-only hosts also hide them from the model). A2UI-aware hosts MUST NOT expose these four reserved tool names to language models—and MUST reject model-originated calls to them—regardless of the server's declared `visibility`. Because non-A2UI hosts may still expose tools to a model, servers MUST NOT treat an inbound reserved-tool call as standalone proof of user intent and SHOULD reject calls to these four tools when the request does not declare `extensions["org.a2ui/a2ui"]` (or legacy `a2ui` capabilities), returning JSON-RPC `-32021` (`MissingRequiredClientCapability`) on MCP `2026-07-28`.
+- **Protocol version:** In this v1.0 binding, all four reserved tools carry A2UI `"1.0"` payloads whose `arguments` match the corresponding [`renderer_to_agent.json`](../../../json/renderer_to_agent.json) inner object directly (without adding a `"version"` key inside `arguments`, preserving `additionalProperties: false` schema compatibility).
 - **Follow-up messages:** Any of these tools MAY return follow-up A2UI v1.0 messages (`createSurface`, `updateComponents`, `updateDataModel`, `deleteSurface`, `callRendererFunction`, `agentFunctionResponse`) in `CallToolResult.content` via `EmbeddedResource` (and optional `_meta["org.a2ui/ui"]`).
 - **Missing-tool handling:**
   - If `a2ui_action` is not exposed by the owning server when `action.event` fires, the client SHOULD surface or log a local unhandled-action error (and MUST NOT route the action to another server).
-  - If `a2ui_error` is not exposed, the client logs validation or runtime errors locally without making a network call.
+  - If `a2ui_error` is not exposed by the originating server, the client logs validation or runtime errors locally without making a network call.
   - If `a2ui_call_function` is not exposed when `callAgentFunction` fires, the client MUST fail the pending function call locally as a transport failure.
   - Any server that emits `callRendererFunction` envelopes over MCP MUST expose `a2ui_function_response`.
 
@@ -715,9 +722,8 @@ When a component triggers an `action.event`, the renderer resolves all dynamic b
 - `context` (`object`, REQUIRED): Resolved key-value map from `action.event.context`.
 - `userMessage` (`string`, OPTIONAL): Resolved human-readable description from `action.event.userMessage`.
 - `metadata` (`object`, OPTIONAL): Optional renderer metadata (including `metadata.extensions` action attestations or signatures).
-- `version` (`"1.0"`, OPTIONAL): A2UI protocol version.
 
-Servers implementing `a2ui_action` MUST declare the five required fields (`name`, `surfaceId`, `sourceComponentId`, `timestamp`, `context`) in `inputSchema` and SHOULD also declare optional `userMessage`, `metadata`, and `version` (or set `additionalProperties: true`) so schema-validating MCP SDKs do not strip `userMessage` or `metadata.extensions` before handler execution.
+Servers implementing `a2ui_action` MUST declare the five required fields (`name`, `surfaceId`, `sourceComponentId`, `timestamp`, `context`) in `inputSchema` and SHOULD also declare optional `userMessage` and `metadata` (or set `additionalProperties: true`) so schema-validating MCP SDKs do not strip `userMessage` or `metadata.extensions` before handler execution.
 
 Example `a2ui_action` `tools/call` `params`:
 
@@ -739,12 +745,12 @@ Example `a2ui_action` `tools/call` `params`:
 
 #### `a2ui_error`
 
-When a renderer encounters a schema validation failure or runtime evaluation error, the client MAY invoke `a2ui_error` on the owning server with the properties of [`error`](../../../json/renderer_to_agent.json#/properties/error) so the server can log diagnostics or return a corrective A2UI update:
+When a renderer encounters a schema validation failure or runtime evaluation error, the client MAY invoke `a2ui_error` on the originating MCP server (the server whose resource or tool result carried the failing envelope, or—for a failed `callAgentFunction`—the server to which `a2ui_call_function` was sent) with the properties of [`error`](../../../json/renderer_to_agent.json#/properties/error) so the server can log diagnostics or return a corrective A2UI update:
 
 - **Validation errors** (`code` in `"VALIDATION_FAILED"`, `"UNALLOWED_PARENT"`, `"UNALLOWED_CHILD"`): MUST include `code`, `surfaceId`, `path` (JSON Pointer to the offending field), and `message`.
 - **Generic errors** (any other `code`): MUST include `code`, `message`, and exactly one of `surfaceId` or `functionCallId`.
 
-Servers implementing `a2ui_error` MUST declare `code` and `message` in `inputSchema` and SHOULD declare optional `surfaceId`, `path`, `functionCallId`, and `version` (or set `additionalProperties: true`).
+Servers implementing `a2ui_error` MUST declare `code` and `message` in `inputSchema` and SHOULD declare optional `surfaceId`, `path`, and `functionCallId` (or set `additionalProperties: true`).
 
 **Loop prevention:** Clients MUST NOT send `a2ui_error` calls for errors raised while hydrating or evaluating the response of an `a2ui_error` call itself, and SHOULD coalesce or rate-limit `a2ui_error` reports per surface/batch (for example, reporting at most one cascading error when `createSurface` fails for a batch).
 
@@ -767,17 +773,17 @@ Example `a2ui_error` `tools/call` `params`:
 In MCP integrations, server-executed operations SHOULD normally be modeled as standard MCP tools invoked via `callMcpTool`. When a cross-transport A2UI catalog instead uses [`callAgentFunction`](../../../json/renderer_to_agent.json#/properties/callAgentFunction) or [`callRendererFunction`](../../../json/agent_to_renderer.json#/$defs/CallRendererFunctionMessage):
 
 - **Renderer → Server (`callAgentFunction` via `a2ui_call_function`):**
-  - The client invokes `a2ui_call_function` on the server owning `surfaceId` with `arguments` matching `callAgentFunction` (`surfaceId`, `functionCallId`, `callFunction`, and optional `version`; servers MUST declare `surfaceId`, `functionCallId`, and `callFunction` in `inputSchema`).
+  - The client invokes `a2ui_call_function` on the server owning `surfaceId` with `arguments` matching `callAgentFunction` (`surfaceId`, `functionCallId`, and `callFunction`; servers MUST declare all three in `inputSchema`).
   - **Function-level errors vs. transport failures:** Servers MUST return application-level function errors (such as invalid arguments or `EXECUTION_ERROR`) inside a completed, non-error `CallToolResult` (`isError` absent or `false`) carrying an [`agentFunctionResponse`](../../../json/agent_to_renderer.json#/$defs/AgentFunctionResponseMessage) envelope with its `error` field populated so the renderer settles `functionCallId`. A `CallToolResult` with `isError: true`, a JSON-RPC error, a request timeout, or a completed response missing a matching `agentFunctionResponse` for `functionCallId` MUST be treated by the client as a transport failure per core [Failure Propagation and Recovery Rules](../../../docs/a2ui_protocol.md).
 - **Server → Renderer (`callRendererFunction` via `a2ui_function_response`):**
-  - Any MCP server that emits `callRendererFunction` envelopes over MCP MUST expose `a2ui_function_response` (`visibility: ["app"]`, declaring required `functionCallId` and optional `value`, `error`, and `version` in `inputSchema`).
+  - Any MCP server that emits `callRendererFunction` envelopes over MCP MUST expose `a2ui_function_response` (`visibility: ["app"]`, declaring required `functionCallId` and optional `value` and `error` in `inputSchema`).
   - Upon receiving `callRendererFunction` in a `tools/call` result, the renderer validates `catalogId`, `allowedCallers` (`"agentOnly"` or `"rendererOrAgent"`), and `requiresUserActivation` per the [core protocol specification](../../../docs/a2ui_protocol.md#callrendererfunction), executes the function, and sends the resulting [`rendererFunctionResponse`](../../../json/renderer_to_agent.json#/properties/rendererFunctionResponse) (`functionCallId` and `value` or `error`) to `a2ui_function_response` on the server that issued the call.
 
 ## Security Considerations
 
 1. **Declarative-only UI and catalog enforcement:** `application/a2ui+json` payloads carry declarative component and function references, never executable JavaScript or raw HTML (unless a surface explicitly mounts a sandboxed `McpApp` component under its own double-iframe CSP rules). Renderers MUST validate all inbound envelopes against the catalogs supported by the renderer and MUST enforce `allowedCallers` and `requiresUserActivation` boundaries on every function call.
-2. **Per-server surface, resource, and tool isolation:** Clients MUST bind each created `surfaceId` to its owning MCP server connection, reject cross-server surface mutations (or namespace surface IDs per server), resolve `a2ui://` template URIs exclusively on the server that declared them, and restrict surface-initiated `tools/call` invocations to the surface's owning server unless explicitly allowlisted by the host.
-3. **Reserved tool model-exclusion:** Servers MUST declare `visibility: ["app"]` on `a2ui_action`, `a2ui_error`, `a2ui_call_function`, and `a2ui_function_response`, and hosts MUST block language models from discovering or invoking those four reserved tool names regardless of server metadata so prompt injection cannot forge user actions or function responses.
+2. **Per-server surface, resource, and tool isolation:** Clients MUST bind each created `surfaceId` to its owning MCP server connection, reject cross-server surface mutations (or namespace `surfaceId` per server with bidirectional translation), accept `agentFunctionResponse` only from the server targeted by `a2ui_call_function`, resolve `a2ui://` template URIs exclusively on the server that declared them, and restrict surface-initiated `tools/call` invocations to the surface's owning server unless explicitly allowlisted by the host (never allowlisting `visibility: ["app"]`-only or reserved tools).
+3. **Reserved tool model-exclusion (defense in depth):** Servers MUST declare `_meta["org.a2ui/ui"].visibility: ["app"]` (and SHOULD also declare `_meta.ui.visibility: ["app"]`) on `a2ui_action`, `a2ui_error`, `a2ui_call_function`, and `a2ui_function_response`, and conforming A2UI hosts MUST block language models from discovering or invoking those four reserved tool names regardless of server metadata. Because non-A2UI hosts do not enforce this rule, servers MUST NOT rely solely on host-side hiding as proof of user intent and SHOULD reject reserved-tool requests that omit A2UI client capabilities (returning `-32021` on MCP `2026-07-28`).
 4. **Scoped data model exposure:** Hosts MUST include `rendererDataModel` metadata only for surfaces that explicitly set `sendDataModel: true`, and MUST filter `rendererDataModel.surfaces` to surfaces owned by the target MCP server so user state on one server's surface is never leaked to another server.
 5. **Human-in-the-loop and untrusted metadata:** Following MCP `2026-07-28` security guidance, hosts MUST treat tool descriptions, resource annotations (including `annotations.audience`), and UI templates from untrusted servers as untrusted input. Hosts SHOULD enforce tool allowlists or prompt for user confirmation before surface-initiated `tools/call` requests perform state-changing or sensitive operations.
 6. **Schema `$ref`, cache, and error-loop bounds:** Implementations MUST NOT automatically dereference remote network `$ref` URIs when validating inline catalogs or tool schemas, MUST suppress recursive `a2ui_error` reporting on `a2ui_error` responses (coalescing or rate-limiting error reports per surface), and SHOULD enforce bounds on resource payload size, expression evaluation depth, and per-server template cache entries.
