@@ -489,12 +489,17 @@ def test_v08_matches_whole_surface_check(seed: int) -> None:
         assert _components(incremental) == _components(whole), (seed, step)
 
 
-# A v0.8 `Text` has no reference fields, so its references are guessed: a
-# string property naming a component the surface holds is one. Here `a`'s
-# `usageHint` names `h1` once the surface holds a component with that id.
+# A v0.8 `Text` has no reference fields, so its references are guessed from
+# its properties' keys and shapes. A plain string is never a reference: `a`'s
+# `usageHint` names `h1`, which neither makes an `h1` component reachable nor
+# closes a cycle when `h1` is `a`'s parent.
 V08_ROOT = {
     "id": "root",
     "component": {"Column": {"children": {"explicitList": ["a"]}}},
+}
+V08_ROOT_VIA_H1 = {
+    "id": "root",
+    "component": {"Column": {"children": {"explicitList": ["h1"]}}},
 }
 V08_A = {
     "id": "a",
@@ -528,27 +533,29 @@ def _v08_message(components: list[dict[str, Any]]) -> dict[str, Any]:
     return {"surfaceUpdate": {"surfaceId": "s1", "components": components}}
 
 
-def test_v08_guessed_reference_closes_cycle_under_strict_config() -> None:
+def test_v08_plain_string_property_does_not_close_cycle_under_strict_config() -> None:
     processor = _v08_processor(STRICT_VALIDATION)
-    with pytest.raises(A2uiRecursionError):
-        processor.process_messages([_v08_message([V08_ROOT, V08_A, V08_H1_COLUMN])])
+    processor.process_messages([_v08_message([V08_ROOT_VIA_H1, V08_H1_COLUMN, V08_A])])
+    assert "a" in processor.model.get_surface("s1").components_model
 
 
 @pytest.mark.parametrize("config_name", sorted(CONFIGS))
-def test_v08_guessed_reference_closes_cycle_under_deferred_config(
+def test_v08_plain_string_property_does_not_close_cycle_under_deferred_config(
     config_name: str,
 ) -> None:
     processor = _v08_processor(CONFIGS[config_name])
-    processor.process_messages([_v08_message([V08_ROOT]), _v08_message([V08_A])])
-    with pytest.raises(A2uiRecursionError):
-        processor.process_messages([_v08_message([V08_H1_COLUMN])])
-    assert "h1" not in processor.model.get_surface("s1").components_model
+    processor.process_messages([
+        _v08_message([V08_ROOT_VIA_H1]),
+        _v08_message([V08_H1_COLUMN]),
+    ])
+    processor.process_messages([_v08_message([V08_A])])
+    assert "a" in processor.model.get_surface("s1").components_model
 
 
-def test_v08_guessed_reference_makes_component_reachable_under_strict_config() -> None:
+def test_v08_plain_string_property_leaves_component_unreachable() -> None:
     processor = _v08_processor(STRICT_VALIDATION)
-    processor.process_messages([_v08_message([V08_ROOT, V08_A, V08_H1_TEXT])])
-    assert "h1" in processor.model.get_surface("s1").components_model
+    with pytest.raises(A2uiError, match="h1"):
+        processor.process_messages([_v08_message([V08_ROOT, V08_A, V08_H1_TEXT])])
 
 
 @pytest.mark.parametrize("config_name", sorted(CONFIGS))

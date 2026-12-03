@@ -135,7 +135,12 @@ jobs:
       - uses: ./.github/actions/setup-python
       - name: Check web_core executed cases
         run: |
-          uv run --project conformance python conformance/scripts/check_executed_cases.py --manifest-dir "${{ runner.temp }}/a2ui-manifest" --harness web_core --corpus core --allowed-skips conformance/allowed_skips.yaml
+          uv run --project conformance python conformance/scripts/check_executed_cases.py \
+            --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
+            --harness web_core \
+            --corpus core \
+            --exclude "core/message_processor_scaling.yaml=performance: runs in ci-timing via test:timing" \
+            --allowed-skips conformance/allowed_skips.yaml
           uv run --project conformance python conformance/scripts/check_feature_coverage.py --manifest-dir "${{ runner.temp }}/a2ui-manifest" --harness web_core
       - name: Check adapter executed cases
         run: |
