@@ -1289,7 +1289,7 @@ function whenArgumentsSettle(
  *
  * @param schema The function's argument schema.
  * @param args The settled arguments.
- * @returns The parsed arguments.
+ * @return The parsed arguments.
  * @throws {z.ZodError} If an argument that resolved fails the schema.
  */
 function parseSettledArguments(schema: z.ZodTypeAny, args: unknown): Record<string, unknown> {
@@ -1314,7 +1314,7 @@ function parseSettledArguments(schema: z.ZodTypeAny, args: unknown): Record<stri
  *
  * @param schema The function's argument schema.
  * @param keys The arguments that settled to `undefined`.
- * @returns The relaxed schema, or `undefined` if `schema` is not an object
+ * @return The relaxed schema, or `undefined` if `schema` is not an object
  *     schema.
  */
 function relaxUnresolvedArguments(
