@@ -545,15 +545,18 @@ macros:
   - name: "UnannotatedBrandCard"
     catalog_id: "https://example.com/brand.json"
     protocol_version: "1.0"
-    description: "Brand card emitting unannotated Card, BrandBox, and Text nodes"
+    description: "Brand card emitting self-stamping basic Card/Text and BrandBox nodes"
     parameters:
       title: {type: "string"}
     template:
       component: "Card"
+      catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
       child:
         component: "BrandBox"
+        catalogId: "https://example.com/brand.json"
         child:
           component: "Text"
+          catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
           text: {$param: "title"}
           variant: "body"
 
@@ -575,7 +578,7 @@ macros:
   - name: "InnerBadgeScoped"
     catalog_id: "https://example.com/brand.json"
     protocol_version: "1.0"
-    description: "Scoped inner badge emitting BrandBox and unannotated basic Text"
+    description: "Scoped inner badge emitting BrandBox and self-stamped basic Text"
     parameters:
       label: {type: "string"}
     template:
@@ -589,7 +592,7 @@ macros:
   - name: "OuterPanelScoped"
     catalog_id: "https://example.com/brand.json"
     protocol_version: "1.0"
-    description: "Scoped outer panel emitting unannotated Text alongside deferred InnerBadgeScoped"
+    description: "Scoped outer panel emitting self-stamped Text alongside deferred InnerBadgeScoped"
     parameters:
       title: {type: "string"}
     template:
@@ -607,13 +610,15 @@ macros:
   - name: "Chart"
     catalog_id: "https://example.com/brand.json"
     protocol_version: "1.0"
-    description: "Brand Chart macro emitting ChartCard wrapping an unannotated Chart primitive"
+    description: "Brand Chart macro emitting self-stamping ChartCard wrapping a charts-catalog Chart primitive"
     parameters:
       series: {type: "string"}
     template:
       component: "ChartCard"
+      catalogId: "https://example.com/charts.json"
       child:
         component: "Chart"
+        catalogId: "https://example.com/charts.json"
         series: "[Brand] ${series}"
 
   - name: "Text"
@@ -1070,7 +1075,7 @@ tests:
         id: "btn_basic"
         label: "Submit"
         action: "submit_form"
-        "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+        "@catalogId": "https://a2ui.org/catalogs/macros"
         "@accessibility":
           label: "Submit form button"
           description: "Submits the current form"
@@ -1123,11 +1128,13 @@ tests:
           - "metric_call"
       - component: "BoundMetric"
         id: "metric_path"
+        "@catalogId": "https://a2ui.org/catalogs/macros"
         label: "CPU Usage"
         value:
           "@path": "/system/cpu"
       - component: "BoundMetric"
         id: "metric_call"
+        "@catalogId": "https://a2ui.org/catalogs/macros"
         label: "Formatted CPU"
         value:
           "@call": "formatString"
@@ -1143,6 +1150,7 @@ tests:
     input:
       component: "ActionButton"
       id: "root"
+      "@catalogId": "https://a2ui.org/catalogs/macros"
       label: "Ask Assistant"
       action:
         name: "submit_prompt"
@@ -1212,6 +1220,7 @@ tests:
     input:
       component: "PayloadButton"
       id: "root"
+      "@catalogId": "https://a2ui.org/catalogs/macros"
       label: "Run Command"
       event_name: "execute_command"
       payload:
@@ -1229,6 +1238,7 @@ tests:
     input:
       - component: "DynamicFormCard"
         id: "root"
+        "@catalogId": "https://a2ui.org/catalogs/macros"
         label: "Work Email"
         placeholder:
           "@path": "/form/emailPlaceholder"
@@ -1315,7 +1325,7 @@ tests:
         id: "ann_badge"
         status: "ok"
         title: "Primary"
-        "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+        "@catalogId": "https://a2ui.org/catalogs/macros"
         "@accessibility":
           label: "Server status badge"
         "@metadata":
@@ -1324,11 +1334,13 @@ tests:
               traceId: "t1"
       - component: "DeclaredA11yCard"
         id: "decl_a11y"
+        "@catalogId": "https://a2ui.org/catalogs/macros"
         title: "Explicit Param"
         accessibility:
           label: "Passed as param"
       - component: "WeightedCard"
         id: "weighted_card"
+        "@catalogId": "https://a2ui.org/catalogs/macros"
         label: "Weighted"
         weight: 2.0
 
@@ -1359,6 +1371,7 @@ tests:
     input:
       component: "ActionButton"
       id: "root"
+      "@catalogId": "https://a2ui.org/catalogs/macros"
       label: "Open Docs"
       action:
         "@call": "openUrl"
@@ -1366,9 +1379,10 @@ tests:
           url: "https://a2ui.org"
 
   - id: "33_runtime_failure_and_undeclared_property_fallback"
-    description: "transform_to_transport retains unexpanded components when a macro receives undeclared non-envelope properties, binding dicts for primitive parameters, or raises runtime validation errors, while expanding valid siblings"
+    description: "transform_to_transport with on_error='passthrough' retains unexpanded components when a macro receives undeclared non-envelope properties, binding dicts for primitive parameters, or raises runtime validation errors, while expanding valid siblings"
     surface_id: "conformance"
     envelope_version: "1.0"
+    on_error: "passthrough"
     validation:
       skip_renderer_validation: true
     input:
@@ -1408,19 +1422,23 @@ tests:
           count: -1
         - id: "ok_badge__text_1"
           component: "Text"
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
           text: "OK"
           variant: "caption"
         - id: "ok_badge__text_2"
           component: "Text"
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
           text: "Healthy"
           variant: "body"
         - id: "ok_badge__row_1"
           component: "Row"
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
           children:
             - "ok_badge__text_1"
             - "ok_badge__text_2"
         - id: "ok_badge"
           component: "Card"
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
           child: "ok_badge__row_1"
 
   - id: "33b_error_on_error_raise_surfaces_validation_error"
@@ -1440,10 +1458,6 @@ tests:
     golden: "34_v1_0_multi_catalog_foo_bar_baz_and_defaultless_surface.json"
     envelope_version: "1.0"
     macro_catalog_id: "https://example.com/catalogs/baz_macros.json"
-    base_catalogs:
-      - "https://example.com/catalogs/foo/v1/catalog.json"
-      - "https://example.com/catalogs/bar/v1/catalog.json"
-      - "https://example.com/theme.json"
     validation_catalogs:
       - "https://example.com/catalogs/foo/v1/catalog.json"
       - "https://example.com/catalogs/bar/v1/catalog.json"
@@ -1498,14 +1512,11 @@ tests:
               cta_label: "Promote"
               on_cta: "promote_clicked"
 
-  - id: "35_v1_0_auto_stamping_from_base_catalogs_on_defaultless_surface"
-    description: "Unannotated builder nodes emitted by a macro on a defaultless v1.0 surface are stamped with their unique owning catalogId from base_catalogs"
-    golden: "35_v1_0_auto_stamping_from_base_catalogs_on_defaultless_surface.json"
+  - id: "35_v1_0_self_stamping_builders_on_defaultless_surface"
+    description: "Self-stamping v1.0 builders emitted by a macro on a defaultless v1.0 surface carry explicit @catalogId attributes without registering base catalogs"
+    golden: "35_v1_0_self_stamping_builders_on_defaultless_surface.json"
     envelope_version: "1.0"
     macro_catalog_id: "https://example.com/brand.json"
-    base_catalogs:
-      - "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
-      - "https://example.com/brand.json"
     validation_catalogs:
       - "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
       - "https://example.com/brand.json"
@@ -1520,40 +1531,13 @@ tests:
             - id: "root"
               component: "UnannotatedBrandCard"
               "@catalogId": "https://example.com/brand.json"
-              title: "Auto stamped"
-
-  - id: "35b_error_ambiguous_primitive_on_defaultless_surface"
-    description: "Expanding an unannotated primitive defined in multiple registered base_catalogs on a defaultless v1.0 surface raises CatalogError"
-    envelope_version: "1.0"
-    macro_catalog_id: "https://example.com/brand.json"
-    base_catalogs:
-      - "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
-      - "https://example.com/brand.json"
-      - "https://example.com/brand_surface.json"
-    messages:
-      - version: "1.0"
-        createSurface:
-          surfaceId: "s_none"
-      - version: "1.0"
-        updateComponents:
-          surfaceId: "s_none"
-          components:
-            - id: "root"
-              component: "UnannotatedBrandCard"
-              "@catalogId": "https://example.com/brand.json"
-              title: "Ambiguous BrandBox"
-    expect_error:
-      category: "CatalogError"
+              title: "Self stamped"
 
   - id: "36_surface_lifecycle_delete_recreate_and_null_catalog_id"
-    description: "MacroExpander updates surface default catalog across deleteSurface and createSurface and treats explicit null catalogId identically to unset catalogId"
+    description: "MacroExpander tracks in-batch createSurface and deleteSurface defaults, strips macro catalogId on createSurface, and treats explicit null @catalogId identically to unset @catalogId"
     golden: "36_surface_lifecycle_delete_recreate_and_null_catalog_id.json"
     envelope_version: "1.0"
     macro_catalog_id: "https://example.com/brand_surface.json"
-    expander_scoped: false
-    base_catalogs:
-      - "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
-      - "https://example.com/brand_surface.json"
     validation_catalogs:
       - "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
       - "https://example.com/brand_surface.json"
@@ -1606,20 +1590,15 @@ tests:
               "@catalogId": null
               label: "Null cid"
 
-  - id: "37a_stateless_surface_catalogs_override_expands"
-    description: "Passing surface_catalogs override mapping a surface to the macro catalog expands unannotated macro invocations without a preceding createSurface"
+  - id: "37a_unscoped_expander_expands_unannotated_standalone_update"
+    description: "An unscoped MacroExpander expands unannotated macro invocations in a standalone updateComponents message without a preceding createSurface"
     surface_id: "main"
     envelope_version: "1.0"
     macro_catalog_id: "https://example.com/brand_surface.json"
     expander_scoped: false
-    base_catalogs:
-      - "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
-      - "https://example.com/brand_surface.json"
     validation_catalogs:
       - "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
       - "https://example.com/brand_surface.json"
-    surface_catalogs:
-      main: "https://example.com/brand_surface.json"
     input:
       id: "root"
       component: "Text"
@@ -1631,19 +1610,15 @@ tests:
         - "BrandBox"
         - "Card"
 
-  - id: "37b_stateless_surface_catalogs_override_skips"
-    description: "Passing surface_catalogs override mapping a surface to a base catalog with a same-named primitive leaves unannotated components unexpanded"
+  - id: "37b_expander_skips_unannotated_primitive_on_other_catalog_surface"
+    description: "A MacroExpander leaves unannotated components untouched when createSurface in the same batch selects another catalog"
     surface_id: "main"
     envelope_version: "1.0"
     macro_catalog_id: "https://example.com/brand_surface.json"
     expander_scoped: false
-    base_catalogs:
-      - "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
-      - "https://example.com/brand_surface.json"
+    catalog_id: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
     validation_catalogs:
       - "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
-    surface_catalogs:
-      main: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
     input:
       id: "root"
       component: "Text"
@@ -1654,7 +1629,7 @@ tests:
         - "Text"
 
   - id: "37c_scoped_expander_skips_untracked_and_invalid_catalog_id"
-    description: "A catalog-scoped MacroExpander skips unannotated components and empty catalogId values when the surface has no tracked default catalog"
+    description: "A catalog-scoped MacroExpander skips unannotated components and empty catalogId values when the surface has no createSurface in the batch"
     surface_id: "untracked_surface"
     envelope_version: "1.0"
     macro_catalog_id: "https://example.com/brand.json"
@@ -1684,14 +1659,12 @@ tests:
           component: "BrandBadge"
           label: "Skipped"
 
-  - id: "37d_default_macro_catalog_id_expands_after_base_registration"
-    description: "An unscoped macro sharing its name with a registered base primitive expands when invoked with the default standalone macro catalogId"
+  - id: "37d_default_macro_catalog_id_expands_without_colliding_with_basic"
+    description: "An unscoped macro sharing its name with a BasicCatalog primitive expands when invoked with the default standalone macro catalogId while lowered primitives self-stamp BasicCatalog"
     surface_id: "main"
     envelope_version: "1.0"
     colliding_macro: "Text"
     catalog_id: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
-    base_catalogs:
-      - "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
     validation_catalogs:
       - "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
     input:
@@ -1702,15 +1675,12 @@ tests:
       component_types:
         - "Text"
         - "Card"
-      absent_property_on_all_components: "catalogId"
 
   - id: "37e_standalone_macro_catalog_surface_default"
-    description: "A surface whose default catalogId is the standalone macro catalog expands nested macros and rewrites createSurface.catalogId to the registered transport catalog"
+    description: "A surface whose default catalogId is the standalone macro catalog expands nested macros and strips createSurface.catalogId to a defaultless v1.0 surface"
     surface_id: "s_macros"
     envelope_version: "1.0"
     catalog_id: "https://a2ui.org/catalogs/macros"
-    base_catalogs:
-      - "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
     validation_catalogs:
       - "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
     input:
@@ -1719,7 +1689,7 @@ tests:
       title: "Cluster"
       status: "ok"
     expect:
-      create_surface_catalog_id: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+      create_surface_catalog_id: null
       component_types:
         - "Text"
         - "Text"
@@ -1728,17 +1698,12 @@ tests:
         - "Card"
         - "Column"
         - "Card"
-      absent_property_on_all_components: "catalogId"
 
   - id: "38a_custom_catalog_collision_and_same_name_wrapper"
-    description: "Custom catalog primitives pass through untouched alongside same-named macros, same-name primitive wrappers expand once without re-entry, and deferred inner macros inherit enclosing catalogId when surface catalog is registered"
+    description: "Custom catalog primitives pass through untouched alongside same-named macros, same-name primitive wrappers expand once without re-entry, and unannotated deferred inner macros expand recursively"
     golden: "38a_custom_catalog_collision_and_same_name_wrapper.json"
     envelope_version: "1.0"
     macro_catalog_id: "https://example.com/catalog_b.json"
-    base_catalogs:
-      - "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
-      - "https://example.com/catalog_a.json"
-      - "https://example.com/catalog_b.json"
     validation_catalogs:
       - "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
       - "https://example.com/catalog_a.json"
@@ -1791,12 +1756,10 @@ tests:
               title: "Inherited"
 
   - id: "38b_scoped_nested_macro_and_non_basic_surface"
-    description: "Unannotated primitives emitted by a scoped macro are not hijacked by sibling same-name macros when the surface catalog is unregistered, and non-basic surface defaults preserve unannotated same-name primitives"
+    description: "Self-stamped primitives emitted by a scoped macro are never hijacked by sibling same-name macros, and non-basic surface defaults preserve unannotated same-name primitives"
     golden: "38b_scoped_nested_macro_and_non_basic_surface.json"
     envelope_version: "1.0"
     macro_catalog_id: "https://example.com/brand.json"
-    base_catalogs:
-      - "https://example.com/brand.json"
     validation_catalogs:
       - "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
       - "https://example.com/brand.json"
@@ -1840,8 +1803,6 @@ tests:
     surface_id: "untracked_cycle"
     envelope_version: "1.0"
     macro_catalog_id: "https://example.com/catalog_b.json"
-    base_catalogs:
-      - "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
     input:
       id: "root"
       component: "DeferredCycle"
@@ -1854,8 +1815,6 @@ tests:
     description: "Deferred mutual macro recursion (CycleA -> CycleB -> CycleA) on a defaultless v1.0 surface raises RecursionError"
     envelope_version: "1.0"
     macro_catalog_id: "https://example.com/catalog_b.json"
-    base_catalogs:
-      - "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
     messages:
       - version: "1.0"
         createSurface:
@@ -1872,11 +1831,9 @@ tests:
       category: "RecursionError"
 
   - id: "39c_error_mutual_recursion_foreign_surface"
-    description: "Deferred mutual macro recursion (CycleA -> CycleB -> CycleA) on a foreign-default surface with registered base_catalogs raises RecursionError"
+    description: "Deferred mutual macro recursion (CycleA -> CycleB -> CycleA) on a foreign-default surface raises RecursionError"
     envelope_version: "1.0"
     macro_catalog_id: "https://example.com/catalog_b.json"
-    base_catalogs:
-      - "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
     messages:
       - version: "1.0"
         createSurface:
@@ -1943,11 +1900,11 @@ tests:
     expect_error:
       category: "ValidationError"
 
-  - id: "40f_error_register_mixed_version_base_catalogs"
-    description: "Registering mixed v0.9 and v1.0 base_catalogs on MacroExpander raises ValidationError"
-    action: "to_catalog"
+  - id: "40f_error_transform_mixed_version_catalogs"
+    description: "Transforming mixed v0.9 and v1.0 catalogs via transform_catalogs raises ValidationError"
+    action: "transform_catalogs"
     empty_macros: true
-    base_catalogs:
+    catalogs:
       - "https://a2ui.org/specification/v0_9/standard_catalog.json"
       - "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
     expect_error:
@@ -2095,10 +2052,11 @@ tests:
     description: "Full surface lifecycle message containing macro components (v1.0)"
     golden: "v1_0/08_surface_lifecycle_envelopes.json"
     surface_id: "conformance"
-    catalog_id: "org.a2ui.basic"
+    catalog_id: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
     input:
       component: "StatusBadge"
       id: "root"
+      "@catalogId": "https://a2ui.org/catalogs/macros"
       status: "ready"
       title: "System"
 

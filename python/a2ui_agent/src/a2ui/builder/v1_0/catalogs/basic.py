@@ -154,7 +154,7 @@ class ChoicePickerOption(BuilderBaseModel):
 # =============================================================================
 
 
-class Text(ComponentBuilderNode):
+class Text(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""Text component."""
 
     component: Literal["Text"] = "Text"
@@ -165,7 +165,7 @@ class Text(ComponentBuilderNode):
     weight: Optional[float] = None
 
 
-class Image(ComponentBuilderNode):
+class Image(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""Image component."""
 
     component: Literal["Image"] = "Image"
@@ -178,7 +178,7 @@ class Image(ComponentBuilderNode):
     weight: Optional[float] = None
 
 
-class Icon(ComponentBuilderNode):
+class Icon(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""Icon component."""
 
     component: Literal["Icon"] = "Icon"
@@ -186,7 +186,7 @@ class Icon(ComponentBuilderNode):
     weight: Optional[float] = None
 
 
-class Video(ComponentBuilderNode):
+class Video(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""Video component."""
 
     component: Literal["Video"] = "Video"
@@ -195,7 +195,7 @@ class Video(ComponentBuilderNode):
     weight: Optional[float] = None
 
 
-class AudioPlayer(ComponentBuilderNode):
+class AudioPlayer(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""AudioPlayer component."""
 
     component: Literal["AudioPlayer"] = "AudioPlayer"
@@ -204,7 +204,7 @@ class AudioPlayer(ComponentBuilderNode):
     weight: Optional[float] = None
 
 
-class Row(ComponentBuilderNode):
+class Row(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""A layout component that arranges its children horizontally. To create a grid layout, nest Columns within this Row."""
 
     component: Literal["Row"] = "Row"
@@ -218,7 +218,7 @@ class Row(ComponentBuilderNode):
     weight: Optional[float] = None
 
 
-class Column(ComponentBuilderNode):
+class Column(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""A layout component that arranges its children vertically. To create a grid layout, nest Rows within this Column."""
 
     component: Literal["Column"] = "Column"
@@ -232,7 +232,7 @@ class Column(ComponentBuilderNode):
     weight: Optional[float] = None
 
 
-class List(ComponentBuilderNode):
+class List(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""List component."""
 
     component: Literal["List"] = "List"
@@ -246,7 +246,7 @@ class List(ComponentBuilderNode):
     weight: Optional[float] = None
 
 
-class Card(ComponentBuilderNode):
+class Card(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""Card component."""
 
     component: Literal["Card"] = "Card"
@@ -254,7 +254,7 @@ class Card(ComponentBuilderNode):
     weight: Optional[float] = None
 
 
-class Tabs(ComponentBuilderNode):
+class Tabs(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""Tabs component."""
 
     component: Literal["Tabs"] = "Tabs"
@@ -262,7 +262,7 @@ class Tabs(ComponentBuilderNode):
     weight: Optional[float] = None
 
 
-class Modal(ComponentBuilderNode):
+class Modal(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""Modal component."""
 
     component: Literal["Modal"] = "Modal"
@@ -271,7 +271,7 @@ class Modal(ComponentBuilderNode):
     weight: Optional[float] = None
 
 
-class Divider(ComponentBuilderNode):
+class Divider(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""Divider component."""
 
     component: Literal["Divider"] = "Divider"
@@ -281,7 +281,7 @@ class Divider(ComponentBuilderNode):
     weight: Optional[float] = None
 
 
-class Button(ComponentBuilderNode):
+class Button(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""Button component."""
 
     component: Literal["Button"] = "Button"
@@ -298,7 +298,7 @@ class Button(ComponentBuilderNode):
     )
 
 
-class TextField(ComponentBuilderNode):
+class TextField(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""TextField component."""
 
     component: Literal["TextField"] = "TextField"
@@ -316,7 +316,7 @@ class TextField(ComponentBuilderNode):
     )
 
 
-class CheckBox(ComponentBuilderNode):
+class CheckBox(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""CheckBox component."""
 
     component: Literal["CheckBox"] = "CheckBox"
@@ -330,7 +330,7 @@ class CheckBox(ComponentBuilderNode):
     )
 
 
-class ChoicePicker(ComponentBuilderNode):
+class ChoicePicker(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""A component that allows selecting one or more options from a list."""
 
     component: Literal["ChoicePicker"] = "ChoicePicker"
@@ -354,7 +354,7 @@ class ChoicePicker(ComponentBuilderNode):
     )
 
 
-class Slider(ComponentBuilderNode):
+class Slider(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""Slider component."""
 
     component: Literal["Slider"] = "Slider"
@@ -371,7 +371,7 @@ class Slider(ComponentBuilderNode):
     )
 
 
-class DateTimeInput(ComponentBuilderNode):
+class DateTimeInput(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""DateTimeInput component."""
 
     component: Literal["DateTimeInput"] = "DateTimeInput"
@@ -398,14 +398,14 @@ class DateTimeInput(ComponentBuilderNode):
 # =============================================================================
 
 
-class Required(ValidationResultFunctionCall):
+class Required(ValidationResultFunctionCall, catalog_id=CATALOG_ID):
     r"""Checks that the value is not null, undefined, or empty."""
 
     def __init__(self, *, value: Any, **kwargs: Any):
         super().__init__(call="required", args={"value": value}, **kwargs)
 
 
-class Regex(ValidationResultFunctionCall):
+class Regex(ValidationResultFunctionCall, catalog_id=CATALOG_ID):
     r"""Checks that the value matches a regular expression string."""
 
     def __init__(self, *, value: DynamicString, pattern: str, **kwargs: Any):
@@ -416,7 +416,7 @@ class Regex(ValidationResultFunctionCall):
         )
 
 
-class Length(ValidationResultFunctionCall):
+class Length(ValidationResultFunctionCall, catalog_id=CATALOG_ID):
     r"""Checks string length constraints."""
 
     def __init__(
@@ -435,7 +435,7 @@ class Length(ValidationResultFunctionCall):
         super().__init__(call="length", args=args, **kwargs)
 
 
-class Numeric(ValidationResultFunctionCall):
+class Numeric(ValidationResultFunctionCall, catalog_id=CATALOG_ID):
     r"""Checks numeric range constraints."""
 
     def __init__(
@@ -454,21 +454,21 @@ class Numeric(ValidationResultFunctionCall):
         super().__init__(call="numeric", args=args, **kwargs)
 
 
-class Email(ValidationResultFunctionCall):
+class Email(ValidationResultFunctionCall, catalog_id=CATALOG_ID):
     r"""Checks that the value is a valid email address."""
 
     def __init__(self, *, value: DynamicString, **kwargs: Any):
         super().__init__(call="email", args={"value": value}, **kwargs)
 
 
-class FormatString(StringFunctionCall):
+class FormatString(StringFunctionCall, catalog_id=CATALOG_ID):
     """Performs string interpolation of data model values and other functions in the catalog functions list and returns the resulting string. The value string can contain interpolated expressions in the `${expression}` format. Supported expression types include: JSON Pointer paths to the data model (e.g., `${/absolute/path}` or `${relative/path}`), and renderer-side function calls (e.g., `${now()}`). Function arguments must be named (e.g., `${formatDate(value:${/currentDate}, format:'MM-dd')}`). To include a literal `${` sequence, escape it as `\\${`."""
 
     def __init__(self, *, value: DynamicString, **kwargs: Any):
         super().__init__(call="formatString", args={"value": value}, **kwargs)
 
 
-class FormatNumber(StringFunctionCall):
+class FormatNumber(StringFunctionCall, catalog_id=CATALOG_ID):
     r"""Formats a number with the specified grouping and decimal precision."""
 
     def __init__(
@@ -487,7 +487,7 @@ class FormatNumber(StringFunctionCall):
         super().__init__(call="formatNumber", args=args, **kwargs)
 
 
-class FormatCurrency(StringFunctionCall):
+class FormatCurrency(StringFunctionCall, catalog_id=CATALOG_ID):
     r"""Formats a number as a currency string."""
 
     def __init__(
@@ -507,7 +507,7 @@ class FormatCurrency(StringFunctionCall):
         super().__init__(call="formatCurrency", args=args, **kwargs)
 
 
-class FormatDate(StringFunctionCall):
+class FormatDate(StringFunctionCall, catalog_id=CATALOG_ID):
     r"""Formats a timestamp into a string using a pattern."""
 
     def __init__(self, *, value: DynamicValue, format: DynamicString, **kwargs: Any):
@@ -518,7 +518,7 @@ class FormatDate(StringFunctionCall):
         )
 
 
-class Pluralize(StringFunctionCall):
+class Pluralize(StringFunctionCall, catalog_id=CATALOG_ID):
     r"""Returns a localized string based on the Common Locale Data Repository (CLDR) plural category of the count (zero, one, two, few, many, other). Requires an 'other' fallback. For English, just use 'one' and 'other'."""
 
     def __init__(
@@ -547,28 +547,28 @@ class Pluralize(StringFunctionCall):
         super().__init__(call="pluralize", args=args, **kwargs)
 
 
-class OpenUrl(VoidFunctionCall):
+class OpenUrl(VoidFunctionCall, catalog_id=CATALOG_ID):
     r"""Opens the specified URL in a browser or handler (requires user activation). This function has no return value."""
 
     def __init__(self, *, url: DynamicString, **kwargs: Any):
         super().__init__(call="openUrl", args={"url": url}, **kwargs)
 
 
-class And(BooleanFunctionCall):
+class And(BooleanFunctionCall, catalog_id=CATALOG_ID):
     r"""Performs a logical AND operation on a list of boolean values."""
 
     def __init__(self, *, values: Sequence[DynamicBoolean], **kwargs: Any):
         super().__init__(call="and", args={"values": values}, **kwargs)
 
 
-class Or(BooleanFunctionCall):
+class Or(BooleanFunctionCall, catalog_id=CATALOG_ID):
     r"""Performs a logical OR operation on a list of boolean values."""
 
     def __init__(self, *, values: Sequence[DynamicBoolean], **kwargs: Any):
         super().__init__(call="or", args={"values": values}, **kwargs)
 
 
-class Not(BooleanFunctionCall):
+class Not(BooleanFunctionCall, catalog_id=CATALOG_ID):
     r"""Performs a logical NOT operation on a boolean value."""
 
     def __init__(self, *, value: DynamicBoolean, **kwargs: Any):
