@@ -819,6 +819,25 @@ describe('checkPayloadUrls', () => {
     expect(result.blocked[1]).toMatchObject({messageIndex: 4, propertyName: 'imageUrl[]'});
   });
 
+  it('reports a bound URL in the newest write to its path or a path above it', () => {
+    const result = checkPayloadUrls(
+      [BASIC_V10],
+      [
+        createV10(BASIC_CATALOG_IDS['1.0']),
+        updateV10({id: 'root', component: 'Image', url: {'@path': '/p/q'}}),
+        v10({updateDataModel: {surfaceId: 's', path: '/p/q', value: 'https://attacker.example/a'}}),
+        v10({
+          updateDataModel: {surfaceId: 's', path: '/p', value: {q: 'https://attacker.example/b'}},
+        }),
+      ],
+      {policy: CDN_ONLY, onBlocked: 'strip'},
+    );
+    expect(result.blocked.map(b => b.messageIndex)).toEqual([2, 3]);
+    expect((result.messages[3] as {updateDataModel: Message}).updateDataModel.value).toEqual({
+      q: '',
+    });
+  });
+
   it('starts new template children when a createSurface follows updates', () => {
     const result = checkPayloadUrls(
       [BASIC_V10],
