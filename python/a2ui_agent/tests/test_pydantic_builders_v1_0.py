@@ -66,6 +66,7 @@ from a2ui.builder.v1_0 import (
     Text,
     TextField,
     Video,
+    basic as basic_catalog,
     flatten_component_tree,
     set_surface_extensions,
 )
@@ -140,10 +141,65 @@ def test_v1_0_function_call_serialization() -> None:
 
     helper = FormatString(value="Hello ${/user/name}")
     assert isinstance(helper, FunctionCall)
-    assert helper.model_dump(by_alias=True, exclude_none=True) == {
+    assert FormatString.model_fields["catalog_id"].default == basic_catalog.CATALOG_ID
+    expected_stamped = {
         "@call": "formatString",
+        "catalogId": basic_catalog.CATALOG_ID,
         "args": {"value": "Hello ${/user/name}"},
     }
+    assert helper.model_dump(by_alias=True, exclude_none=True) == expected_stamped
+    assert helper.model_dump(by_alias=True, exclude_unset=True) == expected_stamped
+
+    class StampedStringFn(StringFunctionCall, catalog_id=basic_catalog.CATALOG_ID):
+        pass
+
+    validated = StampedStringFn.model_validate({
+        "@call": "formatString",
+        "args": {"value": "Hello ${/user/name}"},
+    })
+    assert validated.catalog_id == basic_catalog.CATALOG_ID
+    assert validated.model_dump(by_alias=True, exclude_none=True) == expected_stamped
+    assert validated.model_dump(by_alias=True, exclude_unset=True) == expected_stamped
+
+    for opt_out in (
+        FormatString(value="Hello", catalog_id=None),
+        FormatString(value="Hello", catalogId=None),
+    ):
+        assert opt_out.catalog_id is None
+        assert opt_out.model_dump(by_alias=True, exclude_none=True) == {
+            "@call": "formatString",
+            "args": {"value": "Hello"},
+        }
+        assert opt_out.model_dump(by_alias=True, exclude_unset=True) == {
+            "@call": "formatString",
+            "args": {"value": "Hello"},
+        }
+
+    for custom in (
+        FormatString(value="Hello", catalog_id="https://custom.org/cat.json"),
+        FormatString(value="Hello", catalogId="https://custom.org/cat.json"),
+    ):
+        assert custom.model_dump(by_alias=True, exclude_none=True) == {
+            "@call": "formatString",
+            "catalogId": "https://custom.org/cat.json",
+            "args": {"value": "Hello"},
+        }
+
+    # Opting out of catalogId still rejects other explicit nulls.
+    with pytest.raises(ValidationError):
+        StampedStringFn.model_validate(
+            {"@call": "formatString", "args": None, "catalogId": None}
+        )
+
+    # A subclass can reset an inherited stamp back to None.
+    class UnstampedFn(StampedStringFn, catalog_id=None):
+        pass
+
+    assert UnstampedFn.model_fields["catalog_id"].default is None
+    unstamped = UnstampedFn.model_validate(
+        {"@call": "formatString", "args": {"value": "x"}}
+    )
+    assert "catalogId" not in unstamped.model_dump(by_alias=True, exclude_none=True)
 
 
 def test_v1_0_action_event_and_function_call() -> None:
@@ -164,6 +220,7 @@ def test_v1_0_action_event_and_function_call() -> None:
     assert fn_dump == {
         "functionCall": {
             "@call": "openUrl",
+            "catalogId": basic_catalog.CATALOG_ID,
             "args": {"url": "https://a2ui.org"},
         }
     }
@@ -196,6 +253,7 @@ def test_v1_0_action_event_with_data_binding_context_and_message() -> None:
             "name": "select_item",
             "userMessage": {
                 "@call": "formatString",
+                "catalogId": basic_catalog.CATALOG_ID,
                 "args": {"value": "Selected item ${/selected/id}"},
             },
             "context": {
@@ -234,7 +292,15 @@ def test_v1_0_accessibility_attributes_attached_to_component() -> None:
 
 
 def test_v1_0_component_catalog_id_and_extensions() -> None:
-    """Verifies attaching catalog_id and extensions to component nodes."""
+    """Verifies default self-stamping catalog_id, opt-out, custom catalog_id, and extensions."""
+    default_text = Text(id="default_text", text="Self-stamped")
+    default_flat = flatten_component_tree(default_text)
+    assert default_flat[0]["@catalogId"] == basic_catalog.CATALOG_ID
+
+    opt_out_text = Text(id="opt_out_text", text="Unannotated", catalog_id=None)
+    opt_out_flat = flatten_component_tree(opt_out_text)
+    assert "@catalogId" not in opt_out_flat[0]
+
     text = Text(
         id="custom_text",
         text="Special",
@@ -364,12 +430,14 @@ def test_v1_0_components_specific_to_v1_0() -> None:
         {
             "condition": {
                 "@call": "required",
+                "catalogId": basic_catalog.CATALOG_ID,
                 "args": {"value": {"@path": "/username"}},
             }
         },
         {
             "condition": {
                 "@call": "length",
+                "catalogId": basic_catalog.CATALOG_ID,
                 "args": {"value": {"@path": "/username"}, "min": 3, "max": 20},
             },
             "message": "Username must be 3-20 characters",
@@ -426,6 +494,7 @@ def test_v1_0_standard_catalog_functions() -> None:
     assert fc_req.call == "required"
     assert fc_req.model_dump(by_alias=True, exclude_none=True) == {
         "@call": "required",
+        "catalogId": basic_catalog.CATALOG_ID,
         "args": {"value": {"@path": "/field"}},
     }
 
@@ -796,7 +865,11 @@ def test_v10_return_typed_function_calls_runtime_and_mypy():
     fmt_text = Text(text=FormatString(value="Hi"))
     assert fmt_text.text == FormatString(value="Hi")
     flat = flatten_component_tree(fmt_text)
-    assert flat[0]["text"] == {"@call": "formatString", "args": {"value": "Hi"}}
+    assert flat[0]["text"] == {
+        "@call": "formatString",
+        "catalogId": basic_catalog.CATALOG_ID,
+        "args": {"value": "Hi"},
+    }
     assert "_declared_return_type" not in flat[0]["text"]
 
     assert Text(text=FunctionCall(call="customStr")).text is not None

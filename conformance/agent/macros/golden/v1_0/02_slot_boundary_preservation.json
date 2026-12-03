@@ -7,17 +7,20 @@
         {
           "component": "Text",
           "id": "container_1__text_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "Settings",
           "variant": "body"
         },
         {
           "component": "Column",
           "id": "container_1__column_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "children": ["container_1__text_1", "external_child_42"]
         },
         {
           "component": "Card",
           "id": "container_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "container_1__column_1"
         }
       ]

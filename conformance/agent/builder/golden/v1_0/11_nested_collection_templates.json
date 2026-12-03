@@ -7,6 +7,7 @@
         {
           "component": "Text",
           "id": "org_chart__employee_name",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": {
             "@path": "name"
           }
@@ -14,6 +15,7 @@
         {
           "component": "Column",
           "id": "org_chart__department_block",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "children": {
             "path": "employees",
             "componentId": "org_chart__employee_name"
@@ -22,6 +24,7 @@
         {
           "component": "Column",
           "id": "org_chart",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "children": {
             "path": "/departments",
             "componentId": "org_chart__department_block"
