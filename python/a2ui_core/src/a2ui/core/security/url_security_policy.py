@@ -202,8 +202,9 @@ def normalize_hostname(hostname: str) -> str | None:
     form of an address compares equal. A host whose last label is a number
     is valid only as a dotted-decimal IPv4 address (`127.0.0.1`): URL parsers
     disagree on shorthand, octal, and hexadecimal forms such as `127.1` or
-    `0x7f.0.0.1`. Non-ASCII hosts are kept as they are, not converted to
-    punycode; host lists never match them.
+    `0x7f.0.0.1`. A host with non-ASCII characters is invalid: browsers map
+    it to ASCII with IDNA, which can turn `１２７.１` into `127.0.0.1`, and
+    SDK URL parsers don't all follow those rules.
 
     Package-internal.
 
@@ -215,7 +216,7 @@ def normalize_hostname(hostname: str) -> str | None:
         host = unquote(hostname, errors="strict")
     except UnicodeDecodeError:
         return None
-    if not host or _FORBIDDEN_HOST_CHARACTERS.search(host):
+    if not host or not host.isascii() or _FORBIDDEN_HOST_CHARACTERS.search(host):
         return None
     if ":" in host:
         try:
@@ -272,7 +273,9 @@ def classify_baseline_url(
     - Control characters, spaces, and backslashes are rejected anywhere in the
       URL, including at its ends.
     - `http:` and `https:` URLs need `//` and a host (`https:evil.example` and
-      protocol-relative `//evil.example` are rejected).
+      protocol-relative `//evil.example` are rejected). The host, once
+      percent-decoded, must be ASCII, and a host whose last label is a
+      number must be a dotted-decimal IPv4 address (`127.1` is rejected).
     - `data:` URLs are allowed only as `"media"`, only with an `image/*`,
       `audio/*`, or `video/*` type, and not as `data:image/svg+xml` unless
       `allow_svg_data_urls` is set.
