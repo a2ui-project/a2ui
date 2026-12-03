@@ -950,10 +950,10 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
     Map<String, Object?> json,
     String catalogId,
   ) {
-    void visit(Object? node, String path, bool underMapValues) {
+    void visitSchema(Object? node, String path, bool underMapValues) {
       if (node is List) {
         for (var i = 0; i < node.length; i++) {
-          visit(node[i], '$path/$i', underMapValues);
+          visitSchema(node[i], '$path/$i', underMapValues);
         }
         return;
       }
@@ -967,7 +967,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
             catalogId: catalogId,
           );
         }
-        if (underMapValues) {
+        if (underMapValues && value != 'none') {
           throw A2uiCatalogError(
             "'$urlContextKeyword' at $path marks the values of a map "
             '(additionalProperties, unevaluatedProperties or '
@@ -978,18 +978,47 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
         }
       }
       for (final MapEntry<Object?, Object?> entry in node.entries) {
-        visit(
-          entry.value,
-          '$path/${entry.key}',
-          underMapValues || _mapValueKeywords.contains(entry.key),
-        );
+        final Object? key = entry.key;
+        final childPath = '$path/$key';
+        if (_dataKeywords.contains(key)) continue;
+        final Object? value = entry.value;
+        if (key == 'properties' || key == r'$defs' || key == 'definitions') {
+          // Maps of names to schemas: the names are not keywords.
+          if (value is! Map) continue;
+          for (final MapEntry<Object?, Object?> named in value.entries) {
+            visitSchema(named.value, '$childPath/${named.key}', underMapValues);
+          }
+        } else if (key == 'patternProperties') {
+          if (value is! Map) continue;
+          for (final MapEntry<Object?, Object?> named in value.entries) {
+            visitSchema(named.value, '$childPath/${named.key}', true);
+          }
+        } else {
+          visitSchema(
+            value,
+            childPath,
+            underMapValues || _mapValueKeywords.contains(key),
+          );
+        }
       }
     }
 
     for (final key in const ['components', r'$defs', 'definitions']) {
-      visit(json[key], '/$key', false);
+      final Object? schemas = json[key];
+      if (schemas is! Map) continue;
+      for (final MapEntry<Object?, Object?> entry in schemas.entries) {
+        visitSchema(entry.value, '/$key/${entry.key}', false);
+      }
     }
   }
+
+  /// Keywords whose values are data, not schemas.
+  static const Set<String> _dataKeywords = {
+    'const',
+    'enum',
+    'default',
+    'examples',
+  };
 
   /// Parses a catalog document into a schema-only [Catalog].
   ///
