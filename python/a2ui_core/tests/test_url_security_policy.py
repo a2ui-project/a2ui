@@ -19,7 +19,7 @@ these tests cover the Python API around them.
 """
 
 import asyncio
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import Field
 import pytest
@@ -669,21 +669,21 @@ def _replace_evil(value: Any, evil: str) -> Any:
             {"kind": "b", "url": "EVIL", "alt": "x"},
             lambda p: p["url"],
         ),
-        # A map whose values are marked.
+        # Two marks on one property: the stricter one applies.
         (
-            {"type": "object", "additionalProperties": _MARKED},
-            {"a": "EVIL", "b": {"@path": "/evil"}},
-            lambda p: p["a"] or p["b"],
-        ),
-        # Keys matching a marked pattern.
-        (
-            {"type": "object", "patternProperties": {"^img": _MARKED_STATIC}},
-            {"img1": "EVIL"},
-            lambda p: p["img1"],
+            {
+                "anyOf": [
+                    _MARKED_STATIC,
+                    {**_MARKED_STATIC, "x-a2ui-url-context": "iframe"},
+                ]
+            },
+            # Allowed as media, blocked as an iframe.
+            "data:image/png;base64,AAAA",
+            lambda p: p,
         ),
     ],
 )
-def test_url_marks_survive_unions_intersections_and_maps(
+def test_url_marks_survive_unions_and_intersections(
     schema: dict[str, Any], value: Any, read: Any
 ) -> None:
     catalog = Catalog.from_json({
@@ -712,25 +712,43 @@ def test_url_marks_survive_unions_intersections_and_maps(
     assert read(_props(surface, "root")["src"]) is None
 
 
-def test_map_keys_outside_a_marked_pattern_are_not_filtered() -> None:
-    catalog = Catalog.from_json({
-        "catalogId": "https://example.com/shapes.json",
-        "protocolVersion": "1.0",
-        "components": {
-            "Shape": {
-                "type": "object",
-                "properties": {
-                    "component": {"const": "Shape"},
-                    "src": {
-                        "type": "object",
-                        "patternProperties": {"^img": _MARKED_STATIC},
-                        "additionalProperties": {"type": "string"},
+@pytest.mark.parametrize(
+    "keyword", ["additionalProperties", "patternProperties", "unevaluatedProperties"]
+)
+def test_catalog_documents_marking_map_values_fail_to_load(keyword: str) -> None:
+    values = {"^img": _MARKED} if keyword == "patternProperties" else _MARKED
+    with pytest.raises(A2uiCatalogError, match="marks map values"):
+        Catalog.from_json({
+            "catalogId": "https://example.com/shapes.json",
+            "protocolVersion": "1.0",
+            "components": {
+                "Shape": {
+                    "type": "object",
+                    "properties": {
+                        "component": {"const": "Shape"},
+                        "gallery": {
+                            "type": "array",
+                            "items": {"type": "object", keyword: values},
+                        },
                     },
-                },
-                "required": ["component"],
-            }
-        },
-    })
+                }
+            },
+        })
+
+
+class GalleryComponent(ComponentCommon):
+    component: Literal["Gallery"] = "Gallery"
+    images: dict[
+        str, Annotated[DynamicString, Field(json_schema_extra=url_property("media"))]
+    ]
+
+
+def test_code_defined_record_values_keep_their_url_marks() -> None:
+    catalog = Catalog(
+        catalog_id="https://example.com/gallery.json",
+        protocol_version="1.0",
+        components=[ModelComponentApi(GalleryComponent)],
+    )
     processor = _processor(
         [catalog], AllowlistUrlSecurityPolicy(media=["cdn.example.com"])
     )
@@ -739,8 +757,18 @@ def test_map_keys_outside_a_marked_pattern_are_not_filtered() -> None:
         catalog.catalog_id,
         [{
             "id": "root",
-            "component": "Shape",
-            "src": {"img1": "https://evil.example/x.png", "label": "Hello"},
+            "component": "Gallery",
+            "images": {
+                "a": "https://evil.example/a.png",
+                "b": {"@path": "/b"},
+                "c": "https://cdn.example.com/c.png",
+            },
         }],
+        dataModel={"b": "https://evil.example/b.png"},
     )
-    assert _props(surface, "root")["src"] == {"img1": None, "label": "Hello"}
+    images = _props(surface, "root")["images"]
+    assert {k: images[k] for k in "abc"} == {
+        "a": None,
+        "b": None,
+        "c": "https://cdn.example.com/c.png",
+    }
