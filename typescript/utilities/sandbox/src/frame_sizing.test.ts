@@ -66,17 +66,21 @@ describe('FrameSizing', () => {
     expect(frame.style.height).toBe('300px');
   });
 
-  it('ignores changes below the threshold once a size is applied', () => {
+  it('ignores subpixel changes below the default 1px threshold and applies 1px or larger changes', () => {
     sizing.requestSize(400, 300);
     jasmine.clock().tick(100);
-    sizing.requestSize(403, 304);
+    sizing.requestSize(400.4, 300.9);
     jasmine.clock().tick(100);
     expect(frame.style.width).toBe('400px');
     expect(frame.style.height).toBe('300px');
-    sizing.requestSize(405, 305);
+    sizing.requestSize(401, 301);
     jasmine.clock().tick(100);
-    expect(frame.style.width).toBe('405px');
-    expect(frame.style.height).toBe('305px');
+    expect(frame.style.width).toBe('401px');
+    expect(frame.style.height).toBe('301px');
+    sizing.requestSize(403, 304);
+    jasmine.clock().tick(100);
+    expect(frame.style.width).toBe('403px');
+    expect(frame.style.height).toBe('304px');
   });
 
   it('coalesces requests within a window and applies the latest', () => {
@@ -107,17 +111,21 @@ describe('FrameSizing', () => {
       maxWidth: 100,
       minHeight: 20,
       maxHeight: 40,
-      threshold: 1,
+      threshold: 5,
       throttleMs: 10,
     });
     sizing.requestSize(500, 1);
     jasmine.clock().tick(10);
     expect(frame.style.width).toBe('100px');
     expect(frame.style.height).toBe('20px');
-    sizing.requestSize(99, 21);
+    sizing.requestSize(96, 24);
     jasmine.clock().tick(10);
-    expect(frame.style.width).toBe('99px');
-    expect(frame.style.height).toBe('21px');
+    expect(frame.style.width).toBe('100px');
+    expect(frame.style.height).toBe('20px');
+    sizing.requestSize(95, 25);
+    jasmine.clock().tick(10);
+    expect(frame.style.width).toBe('95px');
+    expect(frame.style.height).toBe('25px');
   });
 
   it('drops a pending request on dispose', () => {
@@ -126,6 +134,51 @@ describe('FrameSizing', () => {
     jasmine.clock().tick(100);
     expect(frame.style.width).toBe('');
     expect(frame.style.height).toBe('');
+  });
+
+  it('adds border and padding thickness for border-box parents and leaves content-box unchanged', () => {
+    frame.style.border = '0';
+    container.style.boxSizing = 'border-box';
+    container.style.border = '1px solid #ccc';
+    container.style.padding = '4px 6px';
+
+    sizing.requestSize(400, 320);
+    jasmine.clock().tick(100);
+    expect(frame.style.width).toBe('400px');
+    expect(frame.style.height).toBe('320px');
+    expect(container.style.width).toBe('414px');
+    expect(container.style.height).toBe('330px');
+
+    container.style.boxSizing = 'content-box';
+    sizing.requestSize(410, 330);
+    jasmine.clock().tick(100);
+    expect(frame.style.width).toBe('410px');
+    expect(frame.style.height).toBe('330px');
+    expect(container.style.width).toBe('410px');
+    expect(container.style.height).toBe('330px');
+  });
+
+  it('adds border and padding thickness for a border-box frame and composes with a border-box parent', () => {
+    frame.style.boxSizing = 'border-box';
+    frame.style.border = '2px solid #ccc';
+    frame.style.padding = '3px 1px';
+    container.style.boxSizing = 'border-box';
+    container.style.border = '1px solid #ccc';
+
+    sizing.requestSize(400, 320);
+    jasmine.clock().tick(100);
+    expect(frame.style.width).toBe('406px');
+    expect(frame.style.height).toBe('330px');
+    expect(container.style.width).toBe('408px');
+    expect(container.style.height).toBe('332px');
+
+    // Threshold comparisons stay based on the requested content size, not the border-box outer size.
+    sizing.requestSize(400.5, 320.5);
+    jasmine.clock().tick(100);
+    expect(frame.style.width).toBe('406px');
+    expect(frame.style.height).toBe('330px');
+    expect(container.style.width).toBe('408px');
+    expect(container.style.height).toBe('332px');
   });
 });
 
