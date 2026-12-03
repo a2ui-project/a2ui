@@ -191,7 +191,7 @@ export function checkPayloadUrls(
 ): PayloadUrlCheckResult {
   const policy = options.policy ?? new PermissiveUrlSecurityPolicy();
   const messages = toMessageList(payload);
-  const templateChildren = collectTemplateChildren(messages);
+  const templateChildren = collectTemplateChildren(messages, catalogs);
   const surfaces = new Map<string, SurfaceState>();
   const deleted = new Set<string>();
   const behaviorCache = new Map<string, ObjectBehavior | null>();
@@ -424,41 +424,98 @@ function toMessageList(payload: unknown): unknown[] {
 
 /**
  * Returns, for each surface, the IDs of the components that a list template in the payload
- * uses: the `componentId` of any object inside a component.
+ * uses: the `componentId` of a template (`{componentId, path}`) in a position the component's
+ * schema declares as a child list. Surfaces are followed through `createSurface` and
+ * `deleteSurface` as in the check, so each component is read with its own catalog's schema.
  */
-function collectTemplateChildren(messages: readonly unknown[]): Map<string, Set<string>> {
+function collectTemplateChildren(
+  messages: readonly unknown[],
+  catalogs: CatalogApi[],
+): Map<string, Set<string>> {
   const result = new Map<string, Set<string>>();
-  const scan = (value: unknown, into: Set<string>, depth: number) => {
-    if (depth > 64) return;
-    if (Array.isArray(value)) {
-      for (const item of value) scan(item, into, depth + 1);
-    } else if (isJsonObject(value)) {
-      if (typeof value['componentId'] === 'string') into.add(value['componentId']);
-      for (const child of Object.values(value)) scan(child, into, depth + 1);
-    }
-  };
+  const surfaceCatalogs = new Map<string, string | undefined>();
+  const trees = new Map<string, BehaviorNode | undefined>();
   for (const message of messages) {
     if (!isJsonObject(message)) continue;
-    for (const key of ['createSurface', 'updateComponents']) {
-      const body = message[key];
-      if (!isJsonObject(body) || typeof body['surfaceId'] !== 'string') continue;
-      let ids = result.get(body['surfaceId']);
+    const atLeastV10 = isV10OrLater(message['version']);
+    const remove = message['deleteSurface'];
+    if (isJsonObject(remove) && typeof remove['surfaceId'] === 'string') {
+      surfaceCatalogs.delete(remove['surfaceId']);
+      continue;
+    }
+    const create = message['createSurface'];
+    const update = message['updateComponents'];
+    let body: JsonObject;
+    if (isJsonObject(create) && typeof create['surfaceId'] === 'string') {
+      if (surfaceCatalogs.has(create['surfaceId'])) continue;
+      surfaceCatalogs.set(
+        create['surfaceId'],
+        typeof create['catalogId'] === 'string' ? create['catalogId'] : undefined,
+      );
+      body = create;
+    } else if (isJsonObject(update) && typeof update['surfaceId'] === 'string') {
+      body = update;
+    } else {
+      continue;
+    }
+    const surfaceId = body['surfaceId'] as string;
+    const surfaceCatalogId = surfaceCatalogs.get(surfaceId);
+    if (!Array.isArray(body['components'])) continue;
+    for (const component of body['components']) {
+      if (!isJsonObject(component) || typeof component['component'] !== 'string') continue;
+      const type = component['component'];
+      const namedId = atLeastV10
+        ? componentCatalogId(component, catalogs, surfaceCatalogId, type)
+        : undefined;
+      const catalog = findCatalog(catalogs, namedId ?? surfaceCatalogId, type);
+      if (catalog === undefined) continue;
+      const key = JSON.stringify([catalog.id, type]);
+      if (!trees.has(key)) {
+        const api = catalog.components.get(type);
+        trees.set(key, api ? scrapeSchemaBehavior(api.schema) : undefined);
+      }
+      const tree = trees.get(key);
+      if (tree === undefined) continue;
+      let ids = result.get(surfaceId);
       if (ids === undefined) {
         ids = new Set();
-        result.set(body['surfaceId'], ids);
+        result.set(surfaceId, ids);
       }
-      if (Array.isArray(body['components'])) {
-        for (const component of body['components']) {
-          if (isJsonObject(component)) {
-            for (const [prop, value] of Object.entries(component)) {
-              if (prop !== 'id') scan(value, ids, 0);
-            }
-          }
-        }
-      }
+      collectTemplateIds(tree, component, ids);
     }
   }
   return result;
+}
+
+/** Adds the `componentId` of each list template found at a child list position of `node`. */
+function collectTemplateIds(node: BehaviorNode, value: unknown, into: Set<string>): void {
+  switch (node.type) {
+    case 'STRUCTURAL':
+      if (isJsonObject(value) && typeof value['componentId'] === 'string') {
+        into.add(value['componentId']);
+      }
+      return;
+    case 'ARRAY':
+      if (Array.isArray(value)) {
+        for (const item of value) collectTemplateIds(node.element, item, into);
+      } else if (
+        node.templateFallback &&
+        isJsonObject(value) &&
+        typeof value['componentId'] === 'string'
+      ) {
+        into.add(value['componentId']);
+      }
+      return;
+    case 'OBJECT':
+      if (!isJsonObject(value)) return;
+      for (const [key, child] of Object.entries(value)) {
+        const childNode = Object.hasOwn(node.shape, key) ? node.shape[key] : node.catchall;
+        if (childNode !== undefined) collectTemplateIds(childNode, child, into);
+      }
+      return;
+    default:
+      return;
+  }
 }
 
 function isV10OrLater(version: unknown): boolean {

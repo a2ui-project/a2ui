@@ -578,6 +578,27 @@ describe('checkPayloadUrls', () => {
     expect(result.blocked).toEqual([]);
   });
 
+  it('finds list templates only where the schema declares a child list', () => {
+    const result = checkPayloadUrls(
+      [BASIC_V10],
+      [
+        createV10(BASIC_CATALOG_IDS['1.0'], {dataModel: {u: 'https://attacker.example/'}}),
+        updateV10(
+          {id: 'root', component: 'Column', children: ['img', 'btn']},
+          {id: 'img', component: 'Image', url: {'@path': 'u'}},
+          {
+            id: 'btn',
+            component: 'Button',
+            child: 'img',
+            action: {event: {name: 'go', context: {k: {componentId: 'img', path: '/x'}}}},
+          },
+        ),
+      ],
+      {policy: CDN_ONLY},
+    );
+    expect(result.blocked.map(b => b.componentId)).toEqual(['img']);
+  });
+
   it('checks every value a bound path takes while the component exists', () => {
     const data = (value: string) => v10({updateDataModel: {surfaceId: 's', path: '/u', value}});
     const payload = [
