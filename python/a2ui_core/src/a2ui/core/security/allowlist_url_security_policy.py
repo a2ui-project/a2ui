@@ -27,6 +27,7 @@ from .url_security_policy import (
     UrlContext,
     UrlPropertyMap,
     check_url_context,
+    check_url_baseline,
     classify_baseline_url,
     normalize_hostname,
     parse_http_authority,
@@ -153,7 +154,12 @@ class AllowlistUrlSecurityPolicy:
             if kind == "http" and not _matches_host(matcher, url):
                 return None
         hook = self._rewrite.get(context)
-        return hook(url, context, info) if hook is not None else url
+        if hook is None:
+            return url
+        rewritten = hook(url, context, info)
+        # Checked here too, for hosts that call the policy directly instead of
+        # through `apply_url_security_policy`.
+        return check_url_baseline(rewritten, context, self.allow_svg_data_urls)
 
 
 def _compile_hosts(hosts: Sequence[str], context: str) -> _HostMatcher:
@@ -168,6 +174,9 @@ def _compile_hosts(hosts: Sequence[str], context: str) -> _HostMatcher:
     for entry in hosts:
         is_wildcard = isinstance(entry, str) and entry.startswith("*.")
         normalized = _normalize_host_entry(entry[2:] if is_wildcard else entry)
+        if normalized is not None and is_wildcard and _is_ip_address(normalized[0]):
+            # No subdomain of an IP address exists.
+            normalized = None
         if normalized is None:
             raise ValueError(
                 f"Invalid {context} host entry {entry!r}: use a host such as"
@@ -202,12 +211,17 @@ def _normalize_host_entry(entry: object) -> tuple[str, bool] | None:
     if not hostname:
         return None
     host = normalize_hostname(hostname)
-    if host is None or not host.isascii():
+    if host is None or not host.isascii() or host.startswith(".") or "*" in host:
+        # A leading dot or a `*` (even percent-encoded) would never match.
         return None
     # A port limits matches to that port, even the scheme's default one.
     if port is None:
         return host, False
     return f"{host}:{port}", True
+
+
+def _is_ip_address(host: str) -> bool:
+    return host.startswith("[") or host.replace(".", "").isdigit()
 
 
 def _matches_host(matcher: _HostMatcher, url: str) -> bool:
