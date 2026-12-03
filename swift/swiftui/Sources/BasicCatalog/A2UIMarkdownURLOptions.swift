@@ -22,6 +22,16 @@ public struct A2UIMarkdownURLOptions: OptionSet, Hashable, Sendable {
   }
 
   /// Renders Markdown links whose targets the surface's URL security policy allows as
-  /// navigation. A blocked target renders as plain text, and the surface reports it.
+  /// navigation. A blocked target, or one without a scheme, renders as plain text, and the
+  /// surface reports a blocked one.
+  ///
+  /// A tapped link opens through SwiftUI's `openURL` environment action, not the catalog's
+  /// `OpenURLHandler`. To confirm or route links yourself, set it on the surface:
+  ///
+  /// ```swift
+  /// Surface(viewModel: surface, catalog: catalog)
+  ///   .environment(\.a2uiMarkdownURLOptions, .links)
+  ///   .environment(\.openURL, OpenURLAction { url in confirmAndOpen(url) })
+  /// ```
   public static let links = A2UIMarkdownURLOptions(rawValue: 1 << 0)
 }
