@@ -43,6 +43,12 @@
   YAML 1.1. For any other value, the parsed frontmatter is unchanged
   ([#4559](https://github.com/a2ui-project/a2ui/issues/4559),
   [#4560](https://github.com/a2ui-project/a2ui/pull/4560)).
+- `RendererState(catalogs, assume_unknown_surfaces=True)` accepts an update to
+  a surface it never saw created, such as one a sub-agent sends to a surface
+  another agent created. `surface_catalog_ids` gives the catalog of each of
+  those surfaces
+  ([#3318](https://github.com/a2ui-project/a2ui/issues/3318),
+  [#4331](https://github.com/a2ui-project/a2ui/pull/4331)).
 
 ## 0.13.0 (2026-12-02)
 
