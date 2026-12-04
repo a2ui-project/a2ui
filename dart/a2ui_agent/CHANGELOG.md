@@ -22,6 +22,11 @@
   `AgentToRendererMessage.schemaFor`, so this package needs the next
   `a2ui_core` release. The prompt text is unchanged
   ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
+- Express finds a property declared through `$ref`, `allOf`, `oneOf` or `anyOf`
+  before falling back to `additionalProperties`, so an action declared in a
+  mixin next to `additionalProperties` compiles to a `functionCall` action
+  ([#3724](https://github.com/a2ui-project/a2ui/issues/3724),
+  [#4600](https://github.com/a2ui-project/a2ui/pull/4600)).
 
 ## 0.6.0
 
