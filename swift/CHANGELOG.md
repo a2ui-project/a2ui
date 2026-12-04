@@ -19,6 +19,11 @@
   when a parent mounts the same component more than once
   ([#3842](https://github.com/a2ui-project/a2ui/issues/3842),
   [#4468](https://github.com/a2ui-project/a2ui/pull/4468)).
+- Allow `numeric` and `formatNumber` in `BasicCatalog` to accept resolved `string` values (such as
+  values bound from `TextField(variant: "number")`) during v1.0 runtime evaluation without widening
+  static wire validation, and trim whitespace and reject non-finite values when parsing numeric
+  strings in `numeric`, `formatNumber`, `formatCurrency`, and `pluralize`
+  ([#4460](https://github.com/a2ui-project/a2ui/issues/4460)).
 - Add `SurfaceViewModel.dispatchAction(_:sourceComponentID:scope:index:metadata:userActivation:)`
   in `A2UICore` to resolve and execute `event` or `functionCall` action payloads directly on a
   surface, report `INVALID_ACTION` for malformed or nameless event payloads, and expose existing
