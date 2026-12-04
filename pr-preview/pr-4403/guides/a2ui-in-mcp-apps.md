@@ -10,12 +10,12 @@ The `@a2ui/embed` library packages an A2UI v1.0 [renderer](/concepts/glossary/#r
 
 Both modes build on the same `@a2ui/embed` iframe runtime, `a2ui-embed build` CLI, and `structuredContent.a2ui` contract. They differ in whether the outer host model or a backend agent authors the [A2UI Express](/concepts/inference-formats/) layout:
 
-| Mode                                                                                   | Packages                                  | Who authors A2UI  | Server LLM needed | Best fit                                                                                                                                                                      |
-| :------------------------------------------------------------------------------------- | :---------------------------------------- | :---------------- | :---------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Host-authored rendering kit (backend optional)](#build-a-host-authored-rendering-kit) | `@a2ui/embed` + `@a2ui/embed/mcp/express` | Host model        | No                | Specialized rendering kits for one narrow domain over data the host already has (`sendDataModel` + `submit`), with optional `dataRef` handles and `app.action` backend hooks. |
-| [Server-authored agent](#compose-surfaces-with-a-server-side-agent)                    | `@a2ui/embed/mcp/server` + `@a2ui/agent`  | Server-side agent | Yes               | Hosted 1P or SaaS MCP servers that already run a backend agent, need single-turn latency, and keep A2UI invisible to the host model.                                          |
+| Mode                                                                | Packages                                  | Who authors A2UI  | Server LLM needed | Best fit                                                                                                                                                           |
+| :------------------------------------------------------------------ | :---------------------------------------- | :---------------- | :---------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Host-authored rendering kit](#build-a-host-authored-rendering-kit) | `@a2ui/embed` + `@a2ui/embed/mcp/express` | Host model        | No                | Specialized rendering kits for one narrow domain over data the host already has (`sendDataModel` + `submit`), with optional `app.action` and `app.followUp` hooks. |
+| [Server-authored agent](#compose-surfaces-with-a-server-side-agent) | `@a2ui/embed/mcp/server` + `@a2ui/agent`  | Server-side agent | Yes               | Hosted 1P or SaaS MCP servers that already run a backend agent, need single-turn latency, and keep A2UI invisible to the host model.                               |
 
-The guide below starts with a host-authored rendering kit (requiring no backend LLM or API key), then shows how to add optional backend data tools and server actions, and finally shows how to compose surfaces with a server-side agent.
+The guide below starts with a host-authored rendering kit (requiring no backend LLM or API key), then shows how to add custom `app.action` and `app.followUp` handlers, and finally shows how to compose surfaces with a server-side agent.
 
 > **Note**
   See the [MCP Integration Overview](/guides/mcp-overview/) to compare all four MCP patterns. Use this
@@ -27,7 +27,7 @@ The guide below starts with a host-authored rendering kit (requiring no backend 
 
 ## Build a host-authored rendering kit
 
-A domain rendering kit pairs custom Web Components with `@a2ui/embed/mcp/express` so the host model can render specialized interactive views for one narrow field without running a backend LLM. A kit works standalone over data the host already gathered from local tools, web search, or other MCP servers, and can optionally connect to your own backend data tools and server actions.
+A domain rendering kit pairs custom Web Components with `@a2ui/embed/mcp/express` so the host model can render specialized interactive views for one narrow field without running a backend LLM. A kit works over data the host already gathered from local tools, web search, or other MCP servers, and can optionally register custom server actions and follow-ups.
 
 The steps below walk through a **flights** kit that displays and selects flight options. Flights is an illustrative domain example; replace the flights catalog, widgets, and tool names with your own domain.
 
@@ -279,98 +279,38 @@ Add `"build": "a2ui-embed build && tsc"` to `package.json`, run `npm run build`,
 
 For hosts that lazy-load MCP tool schemas or bundle plugins with skills and rules (such as Antigravity), pair your MCP server with a short companion skill or instruction file covering three workflow cues:
 
-1. Gather domain data first using your existing workspace, search, or headless MCP tools (or this server's data tools if backend-connected).
+1. Gather domain data first using your existing workspace, search, or headless MCP tools.
 2. Call `get_flights_ui_guide` once per session before authoring Express.
 3. Call `render_flights_view` as the final tool call of the turn so the host keeps the interactive card hoisted inline above the assistant's reply instead of collapsing it inside intermediate tool steps.
 
 Ask the host to compare nonstop flights from SFO to Tokyo. The host gathers the options, authors a compact Express layout over your flights catalog, displays the interactive card inline, and receives your selection back through `sendDataModel` and `submit`.
 
-### Optional: Connect backend data tools and stateful actions
+### Handle custom actions and follow-ups
 
-When your server owns backend APIs, databases, or authoritative records (such as live fares and booking links) that the host model should not copy or mutate, extend the same server with three optional pieces:
+When a kit needs custom button behavior beyond the built-in `submit` follow-up, register handlers on `app` before calling `registerExpressTools` (omitting `allowSubmit` when domain actions replace generic submission):
 
-- **Opaque `dataRef` handles (`resolveDataRef`)**: Return a compact text summary and an opaque `dataRef` handle from plain-text MCP data tools (`server.registerTool`). When the host passes `dataRef` to `render_flights_view`, `registerExpressTools` merges the authoritative server records directly into the surface [Data Model](/concepts/data-binding/), overriding non-editable keys so fares, flight numbers, and booking links cannot be hallucinated. List UI state fields (such as `selectedCabin`) in `editableKeys`, and optionally check component trees with `validateComponents`.
-- **In-place server actions (`app.action`)**: Handle interactive clicks routed through the app-only `a2ui_action` tool (`_meta.ui.visibility: ['app']`), validating `event.context` against `argsSchema` and returning targeted [`updateDataModel`](/specification/v1.0/schemas/#agent_to_renderer.json/$defs/UpdateDataModelMessage) updates without starting a new model turn.
-- **Templated follow-ups (`app.followUp`)**: Turn a button click into a user chat message via `ui/message`. Each `{placeholder}` token in `template` is sanitized, truncated (default: `80` characters, configurable with `maxValueLength`), and JSON-quoted so untrusted values cannot inject instructions. If a host does not advertise or declines `ui/message`, `@a2ui/embed` displays the formatted reply in an inline notice so the user can still copy or send it.
-
-Create `src/data_refs.ts` (`./flights_api.js` represents your application's own backend flight search client) and wire the data tool, `app.action`, `app.followUp`, and `resolveDataRef` into `src/server.ts` (omitting `allowSubmit` when domain actions replace generic submission):
+- **In-place server actions (`app.action`)**: Handle clicks routed through the app-only `a2ui_action` tool (`_meta.ui.visibility: ['app']`), validating `event.context` against `argsSchema` and returning targeted [`updateDataModel`](/specification/v1.0/schemas/#agent_to_renderer.json/$defs/UpdateDataModelMessage) updates without starting a new model turn.
+- **Templated follow-ups (`app.followUp`)**: Turn a button click into a user chat message via `ui/message`. Each `{placeholder}` token in `template` is validated, truncated (default: `80` characters, configurable with `maxValueLength`), and JSON-quoted so untrusted values cannot inject instructions. If a host does not advertise or declines `ui/message`, `@a2ui/embed` displays the formatted reply in an inline notice so the user can still copy or send it.
 
 ```typescript
-// src/data_refs.ts
-import type {ExpressDataRefResult} from '@a2ui/embed/mcp/express';
-
-import {searchLiveFlights} from './flights_api.js';
-
-const searchRefs = new Map<string, {origin: string; destination: string; date: string}>();
-let nextId = 1;
-
-export function createFlightSearchRef(query: {
-  origin: string;
-  destination: string;
-  date: string;
-}): string {
-  const ref = `flt_${nextId++}`;
-  searchRefs.set(ref, query);
-  return ref;
-}
-
-export async function resolveFlightSearchRef(
-  dataRef: string,
-): Promise<ExpressDataRefResult | undefined> {
-  const query = searchRefs.get(dataRef);
-  if (!query) return undefined;
-  const itineraries = await searchLiveFlights(query);
-  return {
-    data: {query, itineraries, selectedCabin: 'economy'},
-    editableKeys: ['selectedCabin'], // Optional: keys the host model may initialize in Express
-  };
-}
-```
-
-```typescript
-// src/server.ts (backend-connected additions)
-server.registerTool(
-  'search_flights',
-  {
-    description: 'Fetches live flight options and returns a dataRef for render_flights_view.',
-    inputSchema: {origin: z.string(), destination: z.string(), date: z.string()},
-  },
-  async ({origin, destination, date}) => {
-    const itineraries = await searchLiveFlights({origin, destination, date});
-    const dataRef = createFlightSearchRef({origin, destination, date});
-    return {
-      content: [
-        {
-          type: 'text',
-          text: `Found ${itineraries.length} flights from ${origin} to ${destination} on ${date} (lowest: $${itineraries[0]?.priceUsd ?? 'N/A'}). dataRef="${dataRef}". Available paths: $/query, $/itineraries, $/selectedCabin.`,
-        },
-      ],
-    };
-  },
-);
+// src/server.ts (custom action and follow-up handlers)
+import {z} from 'zod';
 
 app.action(
   'swap_cabin',
   {
-    description: 'Refreshes fares for another cabin in place.',
-    argsSchema: {dataRef: z.string(), cabin: z.string()},
+    description: 'Switches the displayed cabin class in place.',
+    argsSchema: {cabin: z.enum(['economy', 'premium', 'business'])},
   },
-  async ({dataRef, cabin}, {surfaceId}) => {
-    const updated = await resolveFlightSearchRef(dataRef);
-    return {
-      text: `Updated fares for ${cabin} cabin.`,
-      a2ui: [
-        {
-          version: '1.0',
-          updateDataModel: {
-            surfaceId,
-            path: '/',
-            value: {...updated?.data, selectedCabin: cabin},
-          },
-        },
-      ],
-    };
-  },
+  async ({cabin}, {surfaceId}) => ({
+    text: `Switched to ${cabin} cabin.`,
+    a2ui: [
+      {
+        version: '1.0',
+        updateDataModel: {surfaceId, path: '/selectedCabin', value: cabin},
+      },
+    ],
+  }),
 );
 
 app.followUp('draft_itinerary_summary', {
@@ -378,13 +318,9 @@ app.followUp('draft_itinerary_summary', {
   template: 'Summarize flight {flightNumber} on {date} for my trip plan.',
   argsSchema: {flightNumber: z.string(), date: z.string()},
 });
-
-registerExpressTools(app, {
-  guideToolName: 'get_flights_ui_guide',
-  renderToolName: 'render_flights_view',
-  resolveDataRef: dataRef => resolveFlightSearchRef(dataRef),
-});
 ```
+
+`registerExpressTools` automatically documents every registered `app.action` and `app.followUp` contract in `get_flights_ui_guide` so the host model binds buttons only to actions your server accepts.
 
 ---
 
@@ -509,7 +445,7 @@ MCP Apps iframes default to `default-src 'none'` with inline `<script>` and `<st
 
 - **Known domain CDN (`csp.resourceDomains`)**: For servers backed by a predictable image host, allowlist those explicit origins on `createA2uiApp` (also used for external font stylesheets such as `https://fonts.googleapis.com` and `https://fonts.gstatic.com` if you use the Basic Catalog `Icon` font rather than inline SVG icons).
 - **Bundled static assets**: Import `.webp`, `.png`, `.jpg`, or `.svg` assets inside your custom catalog components and let `a2ui-embed build` inline them as `data:` URIs in `dist/a2ui-app.html` with zero network requests and zero CSP changes.
-- **Server-side `data:` URI hydration (`transformMessages`)**: For domain servers whose authoritative backend records (`dataRef`) reference partner image hosts across varying origins, pass a `transformMessages` hook to `registerExpressTools` that fetches and downscales **only server-owned URLs** with SSRF checks and inlines `data:` URIs into **component props** rather than `dataModel` so `sendDataModel` context stays below its 16 KiB limit.
+- **Server-side `data:` URI hydration (`transformMessages`)**: When your server hydrates partner image hosts across varying origins, pass a `transformMessages` hook to `registerExpressTools` that fetches and downscales **only server-owned or allowlisted URLs** with SSRF checks and inlines `data:` URIs into **component props** rather than `dataModel` so `sendDataModel` context stays below its 16 KiB limit.
 
 `createA2uiApp` also accepts optional `csp.connectDomains`, `resourceUri` (default: `'ui://a2ui/app.html'`), `resourceName` (default: `'A2UI app'`), and `prefersBorder` (default: host decides):
 
@@ -525,7 +461,7 @@ Keep three additional host behaviors in mind:
 
 - Clicking `http:`, `https:`, or `mailto:` links inside Markdown `Text` components dispatches `ui/open-link` to the host rather than navigating the sandboxed iframe.
 - `@a2ui/embed` syncs light and dark color schemes, fonts, and MCP Apps `--color-*` host style variables onto `--a2ui-*` Basic Catalog CSS properties whenever `ui/notifications/host-context-changed` fires.
-- Give model-facing tools clear domain names (`search_flights`, `render_flights_view`) because hosts that lazy-load MCP tool schemas select tools by name before reading descriptions, and keep full prefixed names (`mcp_<plugin>_<server>_<tool>`) within 64 characters.
+- Give model-facing tools clear domain names (`get_flights_ui_guide`, `render_flights_view`) because hosts that lazy-load MCP tool schemas select tools by name before reading descriptions, and keep full prefixed names (`mcp_<plugin>_<server>_<tool>`) within 64 characters.
 
 <details>
 <summary>Host CSS variable mappings and layout overrides</summary>
@@ -592,14 +528,10 @@ sequenceDiagram
     participant Server as Flights Kit Server (@a2ui/embed)
     participant App as App Iframe (ui://a2ui/app.html)
 
-    opt Backend-connected kit with dataRef
-        Host->>Server: tools/call (search_flights)
-        Server-->>Host: Summary + opaque dataRef + available $/... paths
-    end
     Host->>Server: tools/call (get_flights_ui_guide, once per session)
     Server-->>Host: Catalog signatures + registered actions + optional examples
-    Host->>Server: tools/call (render_flights_view with Express + optional dataRef)
-    Server->>Server: Transform Express to JSON, merge dataRef, transformMessages, validate
+    Host->>Server: tools/call (render_flights_view with Express)
+    Server->>Server: Transform Express to JSON, run transformMessages, validate
     Server-->>Host: CallToolResult (content summary + structuredContent.a2ui)
     Host->>Server: resources/read (ui://a2ui/app.html)
     Server-->>Host: Single-file HTML bundle
