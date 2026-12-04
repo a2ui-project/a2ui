@@ -90,7 +90,7 @@ uv run tools/build_catalog/assemble_catalog.py my_catalog.json --output-name ext
     },
     "Popup": {
       "type": "object",
-      "description": "A modal overlay that displays an icon and text.",
+      "description": "A modal overlay that displays text.",
       "properties": {
         "text": {
           "$ref": "common_types.json#/$defs/ComponentId"
