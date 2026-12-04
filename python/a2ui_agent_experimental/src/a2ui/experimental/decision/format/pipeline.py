@@ -221,8 +221,11 @@ class _CalibratedModel:
         by_id = {q.id: q for q in batch.questions}
         calibrated: list[DecisionAnswer] = []
         for ans in answers:
-            question = by_id.get(getattr(ans, "question_id", ""))
-            if question is None or not isinstance(ans, DecisionAnswer):
+            if not isinstance(ans, DecisionAnswer):
+                calibrated.append(ans)
+                continue
+            question = by_id.get(ans.question_id)
+            if question is None:
                 calibrated.append(ans)
                 continue
             dist = ans.distribution

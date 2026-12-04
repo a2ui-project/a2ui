@@ -125,3 +125,12 @@ def test_mcp_app_bindable_via_public_tool_pointer_binder() -> None:
         template_catalogs=[mcp_catalog.catalog_id],
     )
     assert f"{mcp_catalog.catalog_id}:McpApp" in binder.target_keys()
+
+
+def test_action_context_rejects_invalid_falsy_values() -> None:
+    with pytest.raises(ValueError, match="context"):
+        DecisionBlock.from_mapping({
+            "surfaceId": "main",
+            "intent": "Submit form",
+            "actions": {"submit": {"label": "Submit", "context": []}},
+        })

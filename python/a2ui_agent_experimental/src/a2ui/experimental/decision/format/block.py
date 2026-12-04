@@ -63,7 +63,9 @@ def _parse_actions(raw_actions: Any) -> tuple[ActionSpec, ...]:
                     f"Action {action_id!r}: expected string label or mapping."
                 )
             label = str(entry.get("label") or action_id).strip()
-            raw_ctx = entry.get("context") or {}
+            raw_ctx = entry.get("context")
+            if raw_ctx is None:
+                raw_ctx = {}
             if not isinstance(raw_ctx, Mapping):
                 raise ValueError(f"Action {action_id!r}: 'context' must be a mapping.")
             context = {
