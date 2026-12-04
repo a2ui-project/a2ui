@@ -101,3 +101,40 @@ def test_report_evals_strategy_summary_and_compare_table() -> None:
         "cached": False,
     }])
     assert "| `decision` | `1.0` | `gemini` |" in table
+
+
+def test_decision_fallback_prefix_detection_and_degraded_metadata() -> None:
+    fake_log = {
+        "samples": [
+            {
+                "scores": {
+                    "a2ui_scorer": {"value": 1.0},
+                    "measured_model_graded_qa": {"value": "C"},
+                },
+                "metadata": {
+                    "decision_backend": "gemini",
+                    "decision_fallback": True,
+                    "decision_degraded": False,
+                    "decision_uncovered_capabilities": ["DateTimeInput"],
+                    "decision_sufficiency_probability": 0.9,
+                },
+            },
+            {
+                "scores": {
+                    "a2ui_scorer": {"value": 1.0},
+                    "measured_model_graded_qa": {"value": "C"},
+                },
+                "metadata": {
+                    "decision_backend": "gemini",
+                    "decision_fallback": False,
+                    "decision_degraded": True,
+                    "decision_uncovered_capabilities": ["Modal"],
+                    "decision_sufficiency_probability": 0.4,
+                },
+            },
+        ]
+    }
+    summary = report_evals.strategy_summary(fake_log)
+    assert summary["fallback_rate"] == 0.5
+    assert "fallback_full_catalog".startswith("fallback")
+    assert "fallback_pruned_catalog".startswith("fallback")

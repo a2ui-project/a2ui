@@ -179,7 +179,14 @@ async def _synthesize_completion(
 
     total_latency_ms = sum(r.decision_latency_ms for r in results)
     total_calls = sum(r.decision_calls for r in results)
-    used_fallback = any(r.tier == "fallback" for r in results)
+    used_fallback = any(r.tier.startswith("fallback") for r in results)
+    degraded = any(r.degraded for r in results)
+    uncovered = sorted({cap for r in results for cap in r.uncovered_capabilities})
+    suff_probs = [
+        r.sufficiency_probability
+        for r in results
+        if r.sufficiency_probability is not None
+    ]
     state.metadata["decision_backend"] = backend_kind
     state.metadata["decision_backend_kind"] = backend_kind
     state.metadata["decision_model_id"] = model_id
@@ -191,6 +198,11 @@ async def _synthesize_completion(
     )
     state.metadata["decision_round_trips"] = total_calls
     state.metadata["decision_fallback"] = used_fallback
+    state.metadata["decision_degraded"] = degraded
+    state.metadata["decision_uncovered_capabilities"] = uncovered
+    state.metadata["decision_sufficiency_probability"] = (
+        min(suff_probs) if suff_probs else None
+    )
 
     if not all_message_dicts:
         return _CompileResult(
