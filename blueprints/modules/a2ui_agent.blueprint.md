@@ -77,6 +77,7 @@ a2ui_agent/
 │       ├── compiler           # ExpressCompiler class
 │       ├── decompiler         # ExpressDecompiler class
 │       ├── parser             # ExpressParser class
+│       ├── response_stream    # ExpressResponseStream class
 │       └── prompt_generator   # ExpressPromptGenerator class
 ├── parser/                    # Common Parser contracts and data structures
 │   ├── parser                 # Abstract Parser base class
@@ -88,7 +89,8 @@ a2ui_agent/
 │   └── pruning                # ComponentPruningTransformer, FunctionPruningTransformer
 └── utils/                     # Utility helpers layer
     ├── catalog_resolver       # resolve_catalogs capability resolution function
-    └── renderer_capabilities  # read_renderer_capabilities transport metadata helper
+    ├── renderer_capabilities  # read_renderer_capabilities transport metadata helper
+    └── renderer_state         # RendererState and validate_payload helpers
 ```
 
 ---
@@ -517,11 +519,184 @@ the protocol version the message declares. That is also where version branching 
 See [`a2ui_core.blueprint.md`](a2ui_core.blueprint.md) for the full validation contract
 and its implementation matrix.
 
-#### Surface state during validation
+#### `RendererState` (`a2ui.utils`)
 
-A stateless check sees one outbound payload at a time, the agent-to-renderer messages the agent is about to send, with nothing else to compare it against. When that payload updates a surface it did not itself create, it carries no component tree, so a reference to a component the agent sent in an earlier payload cannot be resolved and is accepted.
+`RendererState` is the agent's mirror of the surfaces that one renderer holds. It owns one `MessageProcessor` for its whole life, created once with the linked active catalogs (or wrapped around an existing renderer processor via `RendererState.of(processor)` when an app is both the agent and the renderer), and runs the agent's outbound messages through it. A message is therefore checked against everything the renderer has already received: a reference resolves against the components earlier messages added, and a cycle is found across the whole surface. The renderer runs these same checks when the payload arrives, so an agent that runs them first catches a bad payload before sending it rather than after.
 
-An agent that keeps one `MessageProcessor` across a session and runs its own outbound messages through it holds that tree. References then resolve against the components the surface already has, and cycles are found across the whole surface instead of one payload at a time. The renderer runs these same checks when the payload arrives, so an agent that runs them first catches a bad payload before sending it rather than after.
+The state holds the surfaces as they now stand, not the messages that built them.
+
+```python
+class RendererState:
+    """The agent's mirror of the surfaces a renderer holds."""
+
+    def __init__(
+        self,
+        catalogs: Sequence[CatalogApi],
+        *,
+        assume_unknown_surfaces: bool = False,
+        surface_catalog_ids: Optional[Mapping[str, Optional[str]]] = None,
+    ):
+        """Creates the empty state of a renderer that holds the catalogs.
+
+        Args:
+            catalogs: Active catalogs in priority order.
+            assume_unknown_surfaces: When True, an update to a surface the state
+                never saw created is assumed to exist on the renderer rather than
+                rejected, and its tree is skipped by check_topology.
+            surface_catalog_ids: Optional map from assumed surface id to the
+                catalog id that earlier payloads created it with (or None).
+
+        Raises:
+            A2uiCatalogError: If no catalogs are given, or their messages state different
+                versions, for example v0.9 and v1.0 catalogs.
+        """
+        pass
+
+    @classmethod
+    def of(cls, processor: MessageProcessor) -> "RendererState":
+        """Wraps a live renderer MessageProcessor for an agent-and-renderer app.
+
+        Optional: belongs to the `agent_renderer_app` feature (`F-AGT-38`).
+        """
+        pass
+
+    @property
+    def catalogs(self) -> list[CatalogApi]:
+        """The active catalogs in priority order."""
+        pass
+
+    @property
+    def surface_ids(self) -> list[str]:
+        """The ids of the surfaces the renderer holds."""
+        pass
+
+    def get_surface(self, surface_id: str) -> Optional[SurfaceModel]:
+        """Returns the surface with the id, or None. Callers must not modify it."""
+        pass
+
+    def apply(self, payload: AgentToRendererMessagePayload) -> list[str]:
+        """Checks the messages against the state and applies them.
+
+        Each component and function call is checked against the catalog it resolves to,
+        and component ids and cycles against the surface's components. References, the root
+        and reachability are left to check_topology, since a component may name a child that
+        a later message adds. The call is atomic: if a message is rejected, the state is left
+        as it was before the call. Being atomic costs what the messages change, not the size
+        of the surfaces they touch.
+
+        Returns:
+            The ids of the surfaces the messages create, update or delete, in the order the
+            messages first name them.
+        """
+        pass
+
+    def transaction(self) -> ContextManager[RendererState]:
+        """Applies everything inside the block atomically.
+
+        If the block raises, the state is restored to what it was when the block started.
+        Opening a transaction copies nothing, and undoing one costs what was applied inside
+        it. Transactions nest: an inner transaction that fails restores the state to where
+        the inner one started, and the outer one goes on.
+
+        Languages without context managers take a callback instead, and return what the
+        callback returns. The callback must be synchronous: a callback that returns a
+        promise or future is rejected and what it applied is undone, since the state cannot
+        keep a transaction open across an await while other code applies to it.
+        """
+        pass
+
+    def check_topology(self, surface_ids: Iterable[str]) -> None:
+        """Checks the whole tree of each surface.
+
+        The surface must have its root, every reference must resolve, and every component
+        added or replaced since the surface's tree was last checked must be reachable from
+        the root, within the depth limit. A component that an update left unreachable, by
+        rewriting its parent's children, is accepted: the protocol has no message that
+        removes one component, so replacing part of a canvas always leaves such components
+        behind. A surface with no components yet passes.
+
+        Each id is checked once, however often it is listed. An id the state does not hold,
+        a surface deleted since, and a surface the state assumes are skipped. Every id that
+        is not assumed is then marked checked, as by mark_checked.
+        """
+        pass
+
+    def mark_checked(self, surface_ids: Iterable[str]) -> None:
+        """Marks the surfaces' trees as checked without checking them.
+
+        A later check_topology then requires only the components added or replaced after
+        this call to be reachable. parse_response calls it for the surfaces of a block that
+        the end of the response cut off, and a stream calls it for the surfaces it had
+        emitted to when it fails. Like any other change, it is undone when the transaction
+        it was made in fails.
+        """
+        pass
+
+    def drop_provisional_component(self, surface_id: str, component_id: str) -> None:
+        """Removes a provisional component emitted before its block finished, if invalid."""
+        pass
+```
+
+The processor inside the state applies messages with references, a missing root and orphans allowed, and unknown components and functions still rejected; `check_topology` runs the graph checks the protocol requires once a response is complete.
+
+Undoing costs what the undone messages changed, not the size of the surfaces they touched. A state keeps an undo log:
+
+1. The processor checks a message whole before it changes a surface, so a rejected message changes nothing.
+2. Each applied message records what it replaced: the components it added or replaced, with their positions, and the data model value at its path. A failed transaction or `apply` reverts those records in reverse order.
+3. Core updates a component in place when a message names an existing id with the same type and catalog, so the record holds a copy of the component's previous properties, not a reference to the object the update then changes.
+4. A deleted surface is the one change recorded whole. The state keeps the surface it removed and puts it back as it was, with each component's own `@catalogId`, so a v1.0 surface whose components come from several catalogs comes back unchanged. It is not replayed through the processor: the processor would check the surface again as one message, and could reject a surface that it accepted when many messages built it. The v0.8 updates buffered for the surface come back from their own records in the log.
+5. The log also records the state's own bookkeeping: the components changed since the surface's tree was last checked (what `check_topology` holds a later turn to), the effect of `mark_checked`, the surfaces a payload state assumes, and the v0.8 updates buffered before `beginRendering`.
+6. A transaction is a position in the log. A failed transaction reverts the log to its own position, so a failed inner transaction undoes only what was applied inside it, and the outer one goes on.
+
+A state must not copy a surface each time a message is applied or a transaction opens. A stream applies each message on its own and reads each chunk inside a transaction, so such a copy makes a response of n messages to one surface take time that grows with the square of n.
+
+An update to a surface the state never saw created is rejected, as the renderer would reject it, unless the state was created with `assume_unknown_surfaces=True`.
+
+A v0.8 renderer buffers the `surfaceUpdate` and `dataModelUpdate` messages that arrive for a surface before its `beginRendering`, so a v0.8 state does the same. It is the one case where the state holds messages rather than surfaces:
+
+1. An update to a surface that has not begun rendering is checked when it arrives against the catalog its components resolve to, chosen as for an assumed surface (see `validate_payload`), and buffered.
+2. When `beginRendering` arrives, the buffered updates are checked again, in order, against the catalog it names, and the surface then holds them.
+3. A second `beginRendering` for a surface that is rendering is rejected, as the core processor rejects it. The v0.8 specification does not say whether a renderer accepts one.
+4. `check_topology` rejects a surface whose updates are still buffered when the response ends, so a v0.8 chat response that sends updates without `beginRendering` is rejected, as a v0.9 response that updates a surface it never created is. A payload state with `assume_unknown_surfaces=True` skips such a surface, as `validate_payload` describes.
+
+#### `validate_payload` (`a2ui.utils`)
+
+```python
+def validate_payload(
+    catalogs: Sequence[CatalogApi],
+    payload: AgentToRendererMessagePayload,
+    *,
+    surface_catalog_ids: Optional[Mapping[str, Optional[str]]] = None,
+) -> None:
+    """Checks one payload the way a renderer holding the catalogs would."""
+```
+
+`validate_payload` checks one payload with no record of earlier ones, such as the argument of a tool call. The payload has any shape core's `AgentToRendererMessagePayload` accepts, including one message on its own. It builds one processor per call, not one per surface or candidate catalog, and runs on a short-lived `RendererState(catalogs, assume_unknown_surfaces=True, surface_catalog_ids=surface_catalog_ids)`:
+
+1. A surface is assumed when the payload updates it before any message of the payload creates or deletes it. A surface an earlier message deleted is not assumed, and neither is one that a later message creates before any delete. A v0.8 surface is assumed until its `beginRendering`, since a v0.8 renderer buffers the updates before it.
+2. When `surface_catalog_ids` names a catalog for the assumed surface, the surface is checked against that catalog only. Otherwise, the candidate catalogs are those that define every component type in the payload's updates to that surface, up to its next create or delete. A component that names its own `@catalogId` does not count. The candidates are tried in priority order, and the surface gets an empty placeholder on the first one that accepts the updates. When no catalog defines every type, the first catalog is used, so the error names a type it lacks.
+3. Each component is still checked against the catalog it resolves to, but an assumed surface's tree is not, since the surface may already hold components the check never saw. A surface the payload creates is checked in full.
+
+#### Chat and canvas
+
+How long a state lives is the one difference between the two ways an agent shows UI, and the caller chooses it:
+
+1. In a chat, each turn shows new UI. The agent passes no state, and each response is checked against a new, empty one, so a response that updates a surface it never created is rejected.
+2. In a canvas, turns update the surfaces earlier turns created. The agent creates one state per conversation, typically with `A2uiRequestProcessor.create_state()`, and passes it on every turn, streamed or not. Before each turn it checks the state with `A2uiRequestProcessor.accepts_state`, and starts a new state when the client's catalogs have changed.
+
+A whole response is applied inside a transaction. A streamed response applies each message as it is emitted, so the state matches what the client received even when the response fails part way.
+
+#### Cost of a response
+
+Parsing a response whole, and streaming it in chunks of a few tokens, take time in proportion to the response, in a chat turn on a new state and in a canvas turn alike. Streaming costs at most a fixed multiple of parsing the same response whole. The timing suites `conformance/agent/direct_json/scaling.yaml`, `conformance/agent/express/scaling.yaml` and `conformance/core/message_processor_scaling.yaml` check this.
+
+Every SDK must meet three requirements for this to hold. Any one of them left out makes a response of n messages to one surface take time that grows with the square of n:
+
+1. Core: under a `ValidationConfig` that defers the graph checks, the processor checks an `updateComponents` against the components it changes. It does not copy the surface's components or walk the whole surface for each message. It may fall back to a whole-surface check when what it recorded cannot show that an update passes, such as for the first update to a surface or after a state reverts a change, as long as the fallback does not run for every message of a response; see [`a2ui_core.blueprint.md`](a2ui_core.blueprint.md).
+2. `RendererState`: `apply` and `transaction` cost what they change. The state keeps an undo log, as `RendererState` describes, and never copies a surface when a message is applied or a transaction opens.
+3. `ResponseStream`: a stream reads each chunk once. The scan for the close tag and the read of the open block resume where the previous chunk left them, and the block text is not copied whole for each chunk. While a block is open, a message or statement that has closed is not read or checked again. A message that grows in place is checked for what it gains: an `updateComponents` for the components it adds, and an `updateDataModel` for the lists and maps its value gains.
+
+Apart from the fallback in requirement 1, only `check_topology` walks a whole surface: once for a response parsed whole, and once for each block of a stream that touches the surface.
 
 #### Agent-callable functions
 
@@ -725,6 +900,7 @@ class A2uiGenerator:
         catalogs: Sequence[CatalogConfig],
         examples: Optional[Sequence[Sequence[AgentToRendererMessage]]] = None,
         inference_format_factory: Optional[InferenceFormatFactory] = None,
+        accepts_inline_catalogs: bool = False,
     ):
         """Initializes A2uiGenerator with supported catalog configurations and format factory.
 
@@ -732,6 +908,8 @@ class A2uiGenerator:
             catalogs: List of supported CatalogConfig configurations.
             examples: Optional list of prompt example turns.
             inference_format_factory: Optional default InferenceFormatFactory (defaults to ExpressFormatFactory).
+            accepts_inline_catalogs: Passed to resolve_catalogs by create_processor, so a
+                processor can activate the inline catalogs a renderer sends.
         """
         pass
 
@@ -739,8 +917,12 @@ class A2uiGenerator:
         self,
         renderer_capabilities: A2uiRendererCapabilities,
         inference_format_factory: Optional[InferenceFormatFactory] = None,
+        state: Optional[RendererState] = None,
     ) -> A2uiRequestProcessor:
         """Creates an A2uiRequestProcessor bound to the specified renderer capabilities.
+
+        An agent creates one processor for each request, from the capabilities the client
+        sent with it, since a client may change what it renders between requests.
 
         Args:
             renderer_capabilities: Capabilities sent by the client renderer. Must not be None:
@@ -748,9 +930,18 @@ class A2uiGenerator:
                 is a catalog error here, although resolve_catalogs accepts one. A language
                 with non-nullable types enforces this in the signature.
             inference_format_factory: Optional override format factory for this processor.
+            state: The renderer state a canvas agent keeps for the conversation, bound to the
+                processor. The client may have changed its catalogs since the state was
+                created, so an agent that is not sure the state still fits creates the
+                processor without one, checks the state with accepts_state, and passes it to
+                parse_response or open_stream (see the code example in section 5).
 
         Returns:
             Pre-negotiated client-bound A2uiRequestProcessor instance.
+
+        Raises:
+            A2uiCatalogError: If no catalog can be resolved, or `state` holds other catalogs
+                than the resolved ones.
         """
         pass
 ```
@@ -759,20 +950,31 @@ class A2uiGenerator:
 
 ```python
 class A2uiRequestProcessor:
-    """Central request processor facade unifying multi-catalog capability resolution, prompt rendering, parser creation, and validation."""
+    """Central request processor facade unifying multi-catalog capability resolution, prompt rendering, parsing, and validation."""
 
     def __init__(
         self,
         catalogs: Sequence[CatalogApi],
         examples: Optional[Sequence[Sequence[AgentToRendererMessage]]] = None,
         format_factory: Optional[InferenceFormatFactory] = None,
+        state: Optional[RendererState] = None,
     ):
-        """Initializes A2uiRequestProcessor, resolving active catalogs and instantiating validator and format strategy.
+        """Initializes A2uiRequestProcessor with the active catalogs and format strategy.
 
         Args:
             catalogs: List of active Catalog instances.
-            examples: Optional list of prompt example turns.
-            format_factory: Format factory for instantiating format strategies (defaults to ExpressFormatFactory).
+            examples: Optional list of prompt example turns, checked with validate_payload
+                against the active catalogs.
+            format_factory: Format factory for instantiating format strategies (defaults to
+                ExpressFormatFactory).
+            state: The renderer state a canvas agent keeps for the conversation.
+                parse_response and open_stream use it when a call passes none.
+
+        Raises:
+            A2uiCatalogError: If no catalogs are given, or `state` holds other catalogs, in
+                another order or of other versions, as accepts_state decides. The order
+                matters because it is the priority order the state resolves catalogs in.
+            A2uiValidationError: If an example is rejected by validate_payload.
         """
         pass
 
@@ -791,8 +993,58 @@ class A2uiRequestProcessor:
         """Format-specific system prompt instruction snippet."""
         pass
 
-    def parse_response(self, content: str) -> list[ResponsePart]:
-        """Parses and validates the LLM response into ResponseParts."""
+    @property
+    def parser(self) -> Parser:
+        """The parser for the format, created once and reused."""
+        pass
+
+    @property
+    def state(self) -> Optional[RendererState]:
+        """The renderer state bound to this processor, if any."""
+        pass
+
+    def create_state(self) -> RendererState:
+        """Creates an empty renderer state that holds the active catalogs."""
+        pass
+
+    def accepts_state(self, state: RendererState) -> bool:
+        """Reports whether a renderer state holds this processor's catalogs.
+
+        True when the state holds the same catalogs, by catalog id and protocol version, in
+        the same order. Versions are compared as RendererState compares them, so v0.9 and
+        v0.9.1 match. A processor raises A2uiCatalogError when it is bound to, or handed,
+        a state for which this is False.
+
+        A canvas agent creates a processor for each request, and the client may change its
+        catalogs between requests. The agent calls this before binding the state it keeps
+        for the conversation, and starts a new state with create_state when it returns
+        False, since the surfaces the old state holds were built from other catalogs.
+        """
+        pass
+
+    def parse_response(
+        self,
+        content: str,
+        wrapped: bool = True,
+        state: Optional[RendererState] = None,
+    ) -> list[ResponsePart]:
+        """Parses and validates a whole response, as Parser.parse_response does.
+
+        `state` defaults to the bound state. With neither, the response is checked against
+        a new state.
+        """
+        pass
+
+    def open_stream(
+        self,
+        wrapped: bool = True,
+        state: Optional[RendererState] = None,
+        after_rejected_block: Literal["end", "continue"] = "end",
+    ) -> ResponseStream:
+        """Opens a stream that reads one response, as Parser.open_stream does.
+
+        `state` defaults to the bound state, as for parse_response.
+        """
         pass
 ```
 
@@ -1132,16 +1384,31 @@ generator = A2uiGenerator(
     examples=load_examples("./prompts/examples/**")
 )
 
-# 2. In Request Handler: Retrieve pre-negotiated A2uiRequestProcessor matching renderer capabilities
+# 2. In Request Handler: Negotiate this request's processor from the capabilities the client sent.
 processor = generator.create_processor(renderer_capabilities)
+
+#    A canvas agent keeps one RendererState for the conversation and passes it on every
+#    turn; a chat agent passes none, so conversation_state stays None. The client may have
+#    changed its catalogs since the state was created, and a state for other catalogs is
+#    refused, so a canvas agent checks it and starts a new one when it no longer fits.
+if is_canvas and (
+    conversation_state is None or not processor.accepts_state(conversation_state)
+):
+    conversation_state = processor.create_state()
 
 # 3. Invoke LLM to generate the output
 llm_output_text = myagent.call_llm(processor.prompt_snippet, request_context)
 
 # 4. Parse and validate output using the processor
-response_parts = processor.parse_response(llm_output_text)
+response_parts = processor.parse_response(llm_output_text, state=conversation_state)
 
 # 5. Deliver A2UI payloads to the renderer
+
+# Streaming instead of step 4: each part is sent as soon as it is checked.
+stream = processor.open_stream(state=conversation_state)
+for chunk in myagent.stream_llm(processor.prompt_snippet, request_context):
+    send(stream.feed(chunk))
+send(stream.close())
 ```
 
 ---
