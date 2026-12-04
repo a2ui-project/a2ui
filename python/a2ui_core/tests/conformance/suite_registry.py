@@ -129,13 +129,4 @@ UNSUPPORTED: dict[str, str] = {
 
 # Individual `<suite>#<case>` entries that exercise a real behavioural gap in
 # the Python core SDK. Executed strictly and recorded as `xfailed`.
-EXPECTED_FAILURES: dict[str, str] = {
-    "core/validator_v0_8.yaml#test_v08_topology_plain_string_property_not_treated_as_child_ref": (
-        "Python core v0.8 topology checks read a string property as a child"
-        " reference when it names a component on the surface."
-    ),
-    "core/validator_v0_8.yaml#test_v08_topology_plain_string_property_does_not_close_cycle": (
-        "Python core v0.8 topology checks read a string property as a child"
-        " reference when it names a component on the surface."
-    ),
-}
+EXPECTED_FAILURES: dict[str, str] = {}
