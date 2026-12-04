@@ -446,6 +446,19 @@
     - ts-web-core
     - dart-core
     - swift-core
+- id: F-CORE-46
+  title: MessageProcessor.catalogs and a per-call validationConfig in ExecutionContext
+  specAnchor: specification/v1_0/docs/sdks_spec.md#a2ui-core-sdk-a2ui_core-a2uicore
+  blueprintAnchor: blueprints/modules/a2ui_core.blueprint.md#catalogs-and-a-validation-config-for-one-call
+  claimedBy:
+    - python-core
+    - ts-web-core
+    - dart-core
+    - swift-core
+  knownGaps:
+    dart-core: MessageProcessor._execute reads validationConfig instead of _config for _fallbackWireVersion, UpdateDataModelOp path prefixes, and CallRendererFunctionOp pre-checks.
+    python-core: MessageProcessor does not yet take a validationConfig per call, and exposes catalogs as a live mutable list.
+    swift-core: MessageProcessor does not yet take a validationConfig per call, and keeps catalogs private.
 - id: F-AGT-01
   title: CatalogTransformer base pipeline and sequential chaining
   specAnchor: specification/v1_0/docs/sdks_spec.md#inference-sdk-a2ui_inference-a2uiinference
