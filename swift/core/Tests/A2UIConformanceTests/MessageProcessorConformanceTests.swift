@@ -45,16 +45,14 @@ struct MessageProcessorConformanceTests {
     )
   ]
 
-  /// Cases of the optional agent_renderer_app feature
-  /// (blueprints/features/agent_renderer_app.blueprint.md), which passes a validation config to
-  /// one call. This SDK has no agent, so it does not implement the feature.
+  /// Cases for core `F-CORE-46` (per-call `ValidationConfig`), not yet implemented in Swift.
   static let skippedCases: [String: String] = [
     "test_v10_call_validation_config_relaxes_strict_processor":
-      "per-call validationConfig is part of the optional agent_renderer_app feature",
+      "F-CORE-46: per-call validationConfig is not yet implemented by the Swift core SDK",
     "test_v10_call_validation_config_tightens_permissive_processor":
-      "per-call validationConfig is part of the optional agent_renderer_app feature",
+      "F-CORE-46: per-call validationConfig is not yet implemented by the Swift core SDK",
     "test_v10_call_validation_config_leaves_out_rules_as_strict":
-      "per-call validationConfig is part of the optional agent_renderer_app feature",
+      "F-CORE-46: per-call validationConfig is not yet implemented by the Swift core SDK",
   ]
 
   private static let knownCaseKeys: Set<String> = [

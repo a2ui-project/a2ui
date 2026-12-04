@@ -146,8 +146,10 @@ V1_ONLY_CASES: dict[str, str] = {
         " reserves for data bindings, so the case runs as written in v1.0 only."
     ),
     "test_compile_express_map_with_call_like_keys_still_rejects_bindings": (
-        "Lowered to v0.9, this SDK does not reject a binding nested in a"
-        " free-form object property."
+        "Lowered to v0.9, the binding in the map literal compiles to a plain"
+        " path key, which v0.9 cannot tell apart from data in a free-form"
+        " object, so there is no binding to reject; the case runs as written in"
+        " v1.0 only."
     ),
     "test_compile_express_surface_extensions_variable_reference": (
         "Surface extensions are only supported in A2UI v1.0 or later."

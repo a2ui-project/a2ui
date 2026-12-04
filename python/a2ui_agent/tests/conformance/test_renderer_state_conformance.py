@@ -27,6 +27,13 @@ from .conformance_helpers import (
     case_params,
     load_conformance_yaml,
 )
+from .format_harness import (
+    CASE_METADATA_KEYS,
+    DEFAULT_CATALOG,
+    assert_raises,
+    catalogs_for,
+    format_for,
+)
 from .lowering import (
     SUITE_VERSIONS,
     first_catalog_id,
@@ -36,20 +43,15 @@ from .lowering import (
     lower_text,
     v09_skip_reason,
 )
-from .test_conformance import (
-    DEFAULT_CATALOG,
-    _CASE_METADATA_KEYS,
-    _catalogs_for,
-    _format_for,
-    assert_raises,
-)
 
 SUITE = "agent/renderer_state.yaml"
 CASES = load_conformance_yaml(SUITE)
 
-_RENDERER_STATE_CASE_KEYS = _CASE_METADATA_KEYS | {
+_RENDERER_STATE_CASE_KEYS = CASE_METADATA_KEYS | {
     "action",
+    "assumeUnknownSurfaces",
     "catalogs",
+    "surfaceCatalogIds",
     "turns",
 }
 _RENDERER_STATE_TURN_KEYS = frozenset({
@@ -114,8 +116,12 @@ def test_renderer_state_conformance(
         inj_id = first_catalog_id({"catalogs": raw_catalogs}, DEFAULT_CATALOG)
         raw_catalogs = [lower_catalog_entry(c) for c in raw_catalogs]
 
-    catalogs = _catalogs_for({"catalogs": raw_catalogs})
-    state = RendererState(catalogs)
+    catalogs = catalogs_for({"catalogs": raw_catalogs})
+    state = RendererState(
+        catalogs,
+        assume_unknown_surfaces=test_case.get("assumeUnknownSurfaces", False),
+        surface_catalog_ids=test_case.get("surfaceCatalogIds"),
+    )
 
     for turn in test_case["turns"]:
         assert_known_keys(turn, _RENDERER_STATE_TURN_KEYS, "renderer_state_turns turn")
@@ -136,7 +142,7 @@ def test_renderer_state_conformance(
         else:
             fmt_name = turn.get("format", "direct_json")
             is_express = fmt_name == "express"
-            parser = _format_for(fmt_name, catalogs).create_parser()
+            parser = format_for(fmt_name, catalogs).create_parser()
             raw_response = turn["response"]
             cat_id = None if '"catalogId"' in raw_response else inj_id
             turn_input = (

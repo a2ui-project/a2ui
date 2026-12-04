@@ -4,7 +4,6 @@ associated_module: a2ui_core
 module_blueprint_commit: 9055207b827a471bc64cd6e247ee22c5d675cbfb
 implemented_features:
   agent_functions: 87b945802660c507bc84f7f47a25199b4939efbe
-  agent_renderer_app: 5f2245c530f72fbdd25002b0fe3f252595b1c4c3
   node_resolution: 24d1bf9c830071f74c9c908433e73cc6cbe0aa33
   universal_custom_elements: 0d70f4407f3defb78f1fa5646868341536b7a29b
 local_development:

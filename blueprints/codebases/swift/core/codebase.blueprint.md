@@ -73,16 +73,17 @@ The native Swift processing engine and state model for A2UI.
   relaxed v1.0 `theme` dropping, `formatString` catalog inheritance, `@`-prefixed envelope keys,
   `addCatalog`, and removal of the 5-level call-nesting limit are implemented.
 - **Conformance skips and `MessageProcessor` scope**: The Swift SDK is renderer-only and does not
-  implement the optional `agent_renderer_app` or `agent_functions` features, so `MessageProcessor`
-  keeps `catalogs` private and `rpcHandler` internal, omits `processMessagesAsync` and per-call
-  `ValidationConfig` on `process`/`processMessages`, and `MessageProcessorConformanceTests` skips
-  the three `test_v10_call_validation_config_*` cases. `A2UIConformanceTests` also skips `v0.8`
+  implement the optional `agent_functions` feature, so `MessageProcessor` keeps `rpcHandler`
+  internal and omits `processMessagesAsync`. It also does not yet meet the core module's
+  `MessageProcessor.catalogs` and per-call `ValidationConfig` requirement (`F-CORE-46` known gap):
+  `catalogs` is private, `process`/`processMessages` take no `ValidationConfig`, and
+  `MessageProcessorConformanceTests` skips the three `test_v10_call_validation_config_*` cases. `A2UIConformanceTests` also skips `v0.8`
   suites and `catalog.yaml` `v0.8` cases, `core/agent_to_renderer.yaml`, `common_types_schema`,
   `core/adapter_conformance.yaml` (covered in `A2UISwiftUITests`), and
   `core/message_processor_scaling.yaml` timing cases unless `A2UI_PERFORMANCE=1` or
   `A2UI_RUN_TIMING=1` is set.
-- **Default `ValidationConfig` on `MessageProcessor`**: `MessageProcessor.process` and
-  `processMessages` take a non-optional `validationConfig: ValidationConfig = .relaxed` whose
+- **Default `ValidationConfig` on `MessageProcessor`**: `MessageProcessor`'s initializers take a
+  non-optional `validationConfig: ValidationConfig = .relaxed` whose
   `allowCyclicReferences` defaults to `false`, so a processor built without an explicit config
   still checks for self-references and cycles rather than skipping all step-4 topology validation
   (tracked in #4506).

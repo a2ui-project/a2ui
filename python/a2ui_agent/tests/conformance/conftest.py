@@ -181,7 +181,7 @@ def pytest_runtest_makereport(
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """Applies version-qualified `KNOWN_GAPS` markers (`<case>::<version>`)."""
-    from .test_conformance import KNOWN_GAPS
+    from .format_harness import KNOWN_GAPS
 
     if not KNOWN_GAPS:
         return
