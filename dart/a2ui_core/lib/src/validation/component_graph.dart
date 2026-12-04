@@ -407,7 +407,7 @@ Set<String> detectComponentCycles(
       if (onStack.contains(next)) {
         throw A2uiRecursionError(
           "Circular reference detected involving component '$next'",
-          cycle: [...onStack, next],
+          cycle: [...onStack.skipWhile((id) => id != next), next],
         );
       }
       if (!visited.contains(next)) visit(next, depth + 1);

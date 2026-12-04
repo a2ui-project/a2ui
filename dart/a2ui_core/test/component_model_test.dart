@@ -372,6 +372,45 @@ void main() {
       );
     });
 
+    test('detectCycles reports only the components of the cycle', () {
+      // root -> b -> c -> d -> c: only c and d are in the cycle.
+      model.addComponent(
+        ComponentModel('b', 'Column', {
+          'children': ['c'],
+        }),
+      );
+      model.addComponent(
+        ComponentModel('c', 'Column', {
+          'children': ['d'],
+        }),
+      );
+      model.addComponent(
+        ComponentModel('d', 'Column', {
+          'children': ['c'],
+        }),
+      );
+      expect(
+        () => model.detectCycles(),
+        throwsA(
+          isA<A2uiRecursionError>().having((e) => e.cycle, 'cycle', [
+            'c',
+            'd',
+            'c',
+          ]),
+        ),
+      );
+
+      model.get('d')!.properties = {
+        'children': ['d'],
+      };
+      expect(
+        () => model.detectCycles(),
+        throwsA(
+          isA<A2uiRecursionError>().having((e) => e.cycle, 'cycle', ['d', 'd']),
+        ),
+      );
+    });
+
     test('validateComponentsUpdate checks a candidate without mutating', () {
       expect(
         () => model.validateComponentsUpdate([
