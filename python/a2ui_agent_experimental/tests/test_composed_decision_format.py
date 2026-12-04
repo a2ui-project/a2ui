@@ -152,8 +152,10 @@ def _mcp() -> CatalogApi:
 
 
 def _default_score(question: DecisionQuestion) -> DecisionDistribution:
-    """Says yes to booleans and picks the first option of a choice."""
+    """Says yes to booleans (except `need:*` capability gates) and picks first choice."""
     if question.kind is QuestionKind.BOOLEAN:
+        if question.id.startswith("need:"):
+            return DecisionDistribution({"yes": 0.1, "no": 0.9})
         return DecisionDistribution({"yes": 0.9, "no": 0.1})
     candidates = question.candidates()
     rest = 0.1 / max(1, len(candidates) - 1)
@@ -710,9 +712,13 @@ def test_array_pointer_expansion_and_form_numeric_pairing() -> None:
         out = []
         for q in batch.questions:
             if q.kind is QuestionKind.BOOLEAN:
+                yes_p = 0.1 if q.id.startswith("need:") else 0.9
                 out.append(
                     answer_from_distribution(
-                        q, DecisionDistribution(probabilities={"yes": 0.9, "no": 0.1})
+                        q,
+                        DecisionDistribution(
+                            probabilities={"yes": yes_p, "no": 1.0 - yes_p}
+                        ),
                     )
                 )
             else:
@@ -768,9 +774,13 @@ def test_multicatalog_call1_routes_to_tier2_direct_binding() -> None:
         out = []
         for q in batch.questions:
             if q.kind is QuestionKind.BOOLEAN:
+                yes_p = 0.1 if q.id.startswith("need:") else 0.9
                 out.append(
                     answer_from_distribution(
-                        q, DecisionDistribution(probabilities={"yes": 0.9, "no": 0.1})
+                        q,
+                        DecisionDistribution(
+                            probabilities={"yes": yes_p, "no": 1.0 - yes_p}
+                        ),
                     )
                 )
             else:
@@ -802,6 +812,237 @@ def test_multicatalog_call1_routes_to_tier2_direct_binding() -> None:
     assert res.decision_calls <= 2
     dumped = to_message_dicts(res.messages)
     assert dumped[0]["createSurface"]["catalogId"] == mcp.catalog_id
+
+
+def test_call1_split_mass_stays_in_tier1_when_sufficient() -> None:
+    basic = _basic()
+    model = _model({
+        "gate:needs_ui": 0.95,
+        "route:tier": ("template", 0.9),
+        "route:template": {"summary": 0.52, "gallery": 0.44, "none": 0.04},
+        "fit:preset_sufficient": 0.9,
+    })
+
+    async def fallback_fn(_block: DecisionBlock, _cats: Sequence[CatalogApi]) -> Any:
+        raise AssertionError("fallback_fn must not run on sufficient split-mass turn")
+
+    synth = ComposedDecisionSynthesizer(
+        model, catalogs=[basic], presets=[_preset(basic)], fallback_fn=fallback_fn
+    )
+    res = asyncio.run(
+        synth.synthesize(
+            DecisionBlock(
+                surface_id="s1",
+                intent="Show account summary",
+                payload={"name": "Ada", "status": "Active"},
+            )
+        )
+    )
+    assert res.tier == "template"
+    assert res.template_id == "summary"
+    assert res.degraded is False
+    assert res.sufficiency_probability == pytest.approx(0.9)
+
+
+def test_call1_uncovered_capability_routes_to_tier3_despite_high_template_score() -> (
+    None
+):
+    basic = _basic()
+    from a2ui.experimental.decision.presets.basic import BASIC_CATALOG_PRESET
+
+    fallback_called = False
+
+    async def fallback_fn(
+        block: DecisionBlock, _cats: Sequence[CatalogApi]
+    ) -> list[Mapping[str, Any]]:
+        nonlocal fallback_called
+        fallback_called = True
+        return _note_messages(block.surface_id, basic.catalog_id)
+
+    model = _model({
+        "gate:needs_ui": 0.95,
+        "route:tier": ("template", 0.9),
+        "route:template": ("form", 0.85),
+        "fit:preset_sufficient": 0.9,
+        "need:0:DateTimeInput": 0.9,
+    })
+    synth = ComposedDecisionSynthesizer(
+        model,
+        catalogs=[basic],
+        presets=[BASIC_CATALOG_PRESET],
+        fallback_fn=fallback_fn,
+    )
+    res = asyncio.run(
+        synth.synthesize(
+            DecisionBlock(
+                surface_id="s1",
+                intent="Book a flight with departure date picker",
+                payload={"origin": "SFO", "destination": "JFK"},
+            )
+        )
+    )
+    assert fallback_called is True
+    assert res.tier == "fallback_full_catalog"
+    assert "DateTimeInput" in res.uncovered_capabilities
+    assert res.degraded is False
+
+
+def test_call1_route_template_none_abstention_skips_tier1() -> None:
+    basic = _basic()
+    fallback_called = False
+
+    async def fallback_fn(
+        block: DecisionBlock, _cats: Sequence[CatalogApi]
+    ) -> list[Mapping[str, Any]]:
+        nonlocal fallback_called
+        fallback_called = True
+        return _note_messages(block.surface_id, basic.catalog_id)
+
+    model = _model({
+        "gate:needs_ui": 0.95,
+        "route:tier": ("template", 0.9),
+        "route:template": {"none": 0.65, "summary": 0.35},
+        "fit:preset_sufficient": 0.9,
+    })
+    synth = ComposedDecisionSynthesizer(
+        model, catalogs=[basic], presets=[_preset(basic)], fallback_fn=fallback_fn
+    )
+    res = asyncio.run(
+        synth.synthesize(
+            DecisionBlock(
+                surface_id="s1",
+                intent="Render custom canvas",
+                payload={"note": "hi"},
+            )
+        )
+    )
+    assert fallback_called is True
+    assert res.tier == "fallback_full_catalog"
+
+
+def test_call1_option_b_prune_catches_per_archetype_gap_and_prunes_fallback_catalogs() -> (
+    None
+):
+    from a2ui.experimental.decision.cascade import CascadeConfig
+    from a2ui.experimental.decision.presets.basic import BASIC_CATALOG_PRESET
+
+    basic = _basic()
+    received_catalogs: list[Sequence[CatalogApi]] = []
+
+    async def fallback_fn(
+        block: DecisionBlock, cats: Sequence[CatalogApi]
+    ) -> list[Mapping[str, Any]]:
+        received_catalogs.append(cats)
+        return _note_messages(block.surface_id, basic.catalog_id)
+
+    def option_b_scorer(q: DecisionQuestion) -> DecisionDistribution:
+        if q.id == "prune:0:ChoicePicker":
+            return DecisionDistribution({"yes": 0.92, "no": 0.08})
+        if q.id == "prune:0:Text":
+            return DecisionDistribution({"yes": 0.9, "no": 0.1})
+        if q.id.startswith("prune:"):
+            return DecisionDistribution({"yes": 0.05, "no": 0.95})
+        return _default_score(q)
+
+    model = MockDecisionModel(
+        scripted_answers={
+            "gate:needs_ui": 0.95,
+            "route:tier": ("template", 0.9),
+            "route:template": ("form", 0.85),
+            "fit:preset_sufficient": 0.9,
+        },
+        scorer=option_b_scorer,
+    )
+    synth = ComposedDecisionSynthesizer(
+        model,
+        catalogs=[basic],
+        presets=[BASIC_CATALOG_PRESET],
+        config=DecisionFormatConfig(
+            cascade_config=CascadeConfig(needs_ui_threshold=0.0, max_questions=None)
+        ),
+        fallback_fn=fallback_fn,
+    )
+    res = asyncio.run(
+        synth.synthesize(
+            DecisionBlock(
+                surface_id="s1",
+                intent="Survey with multiple-choice picker",
+                payload={"question": "Favorite color"},
+            )
+        )
+    )
+    assert res.tier == "fallback_pruned_catalog"
+    assert "ChoicePicker" in res.uncovered_capabilities
+    assert received_catalogs
+    assert len(received_catalogs[0][0].components) < len(basic.components)
+
+
+def test_call1_d3_best_effort_degraded_tier1_skips_plan_cache() -> None:
+    basic = _basic()
+    from a2ui.experimental.decision.presets.basic import BASIC_CATALOG_PRESET
+
+    model = _model({
+        "gate:needs_ui": 0.95,
+        "route:tier": ("template", 0.9),
+        "route:template": ("form", 0.85),
+        "fit:preset_sufficient": 0.9,
+        "need:0:DateTimeInput": 0.9,
+    })
+    synth = ComposedDecisionSynthesizer(
+        model,
+        catalogs=[basic],
+        presets=[BASIC_CATALOG_PRESET],
+        fallback_fn=None,
+    )
+    block = DecisionBlock(
+        surface_id="s1",
+        intent="Book a flight with departure date",
+        payload={"origin": "SFO"},
+    )
+    first = asyncio.run(synth.synthesize(block))
+    assert first.tier == "template"
+    assert first.degraded is True
+    assert first.uncovered_capabilities == ("DateTimeInput",)
+    second = asyncio.run(synth.synthesize(block))
+    assert second.tier == "template"
+    assert second.cached is False
+    assert second.degraded is True
+
+
+def test_call1_non_finite_scores_and_config_validation() -> None:
+    with pytest.raises(ValueError, match="sufficiency_threshold"):
+        DecisionFormatConfig(sufficiency_threshold=1.5)
+    with pytest.raises(ValueError, match="sufficient_template_floor"):
+        DecisionFormatConfig(sufficient_template_floor=float("nan"))
+    with pytest.raises(ValueError, match="uncovered_capability_threshold"):
+        DecisionFormatConfig(uncovered_capability_threshold=True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="max_capability_questions"):
+        DecisionFormatConfig(max_capability_questions=-1)
+
+    basic = _basic()
+    from a2ui.experimental.decision.presets.basic import BASIC_CATALOG_PRESET
+
+    legacy_model = _model({
+        "gate:needs_ui": 0.95,
+        "route:tier": ("template", 0.9),
+        "route:template": ("form", 0.85),
+    })
+    synth = ComposedDecisionSynthesizer(
+        legacy_model,
+        catalogs=[basic],
+        presets=[BASIC_CATALOG_PRESET],
+        config=DecisionFormatConfig(enable_sufficiency_gate=False),
+    )
+    res = asyncio.run(
+        synth.synthesize(
+            DecisionBlock(
+                surface_id="s1", intent="Simple form", payload={"name": "Ada"}
+            )
+        )
+    )
+    assert res.tier == "template"
+    assert res.degraded is False
+    assert res.sufficiency_probability is None
 
 
 def _note_messages(surface_id: str, catalog_id: str) -> list[Mapping[str, Any]]:
