@@ -27,6 +27,7 @@ Additional Rules:
 3. Among the 'updateComponents' messages in the output, there MUST be one root component with id: 'root'.
 4. Ensure all component children are referenced by ID, NOT nested inline as objects.
 5. Always wrap every A2UI JSON block in both the literal opening <a2ui-json> tag and closing </a2ui-json> tag. Do NOT wrap the tags in backticks or replace the opening <a2ui-json> tag with a markdown code fence (such as ```json).
+6. Component ids MUST be identifiers made of letters, digits and underscores, not starting with a digit (UAX #31): 'user_card' or 'userCard' are valid, 'user-card' and '1st_item' are NOT.
 """
 
 FORMAT_AGNOSTIC_ROLE_DESCRIPTION = (
