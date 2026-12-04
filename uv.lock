@@ -336,6 +336,7 @@ name = "a2ui-eval"
 version = "0.1.0"
 source = { editable = "eval" }
 dependencies = [
+    { name = "a2ui-agent-experimental" },
     { name = "a2ui-agent-sdk" },
     { name = "agent-client-protocol" },
     { name = "google-genai" },
@@ -358,6 +359,7 @@ frontier = [
 
 [package.metadata]
 requires-dist = [
+    { name = "a2ui-agent-experimental", editable = "python/a2ui_agent_experimental" },
     { name = "a2ui-agent-sdk", editable = "python/a2ui_agent" },
     { name = "agent-client-protocol", specifier = "<1.0" },
     { name = "anthropic", marker = "extra == 'frontier'", specifier = ">=0.49.0" },
