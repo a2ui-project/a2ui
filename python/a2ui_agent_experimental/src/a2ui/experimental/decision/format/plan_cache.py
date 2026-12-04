@@ -1,0 +1,100 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Multi-turn structural shape caching for data-only surface updates."""
+
+from __future__ import annotations
+
+from collections import OrderedDict
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from ..payload import PointerSummary
+
+
+def shape_signature(
+    pointers: Sequence[PointerSummary],
+    *,
+    action_ids: Sequence[str] = (),
+    mutable_paths: Sequence[str] = (),
+    layout: Sequence[str] = (),
+) -> tuple[Any, ...]:
+    """Computes a stable structural signature for a payload and block hints.
+
+    Two turns with identical pointer paths, value types, semantic types,
+    mutable paths, action IDs, and layout hints share the same signature,
+    allowing a data-only `updateDataModel` without re-running decision models.
+    """
+    ptr_sig = tuple(
+        sorted(
+            (p.path, p.value_type, str(p.semantic_type), tuple(p.element_keys))
+            for p in pointers
+        )
+    )
+    return (
+        ptr_sig,
+        tuple(action_ids),
+        tuple(sorted(mutable_paths)),
+        tuple(layout),
+    )
+
+
+@dataclass(frozen=True)
+class CachedPlan:
+    """Cached layout metadata for one surface ID."""
+
+    surface_id: str
+    catalog_id: str | None
+    template_id: str | None
+    signature: tuple[Any, ...]
+
+
+class PlanCache:
+    """Bounded per-session LRU cache mapping `surfaceId` to its last `CachedPlan`."""
+
+    def __init__(self, *, max_entries: int = 64) -> None:
+        if max_entries < 1:
+            raise ValueError("PlanCache.max_entries must be >= 1.")
+        self._max_entries = max_entries
+        self._entries: OrderedDict[str, CachedPlan] = OrderedDict()
+
+    def get(self, surface_id: str) -> CachedPlan | None:
+        """Returns the cached plan for `surface_id`, or None."""
+        entry = self._entries.get(surface_id)
+        if entry is not None:
+            self._entries.move_to_end(surface_id)
+        return entry
+
+    def matches(self, surface_id: str, signature: tuple[Any, ...]) -> CachedPlan | None:
+        """Returns the cached plan if `surface_id` exists and matches `signature`."""
+        entry = self.get(surface_id)
+        if entry is not None and entry.signature == signature:
+            return entry
+        return None
+
+    def put(self, plan: CachedPlan) -> None:
+        """Stores `plan`, evicting the least-recently-used entry if full."""
+        self._entries[plan.surface_id] = plan
+        self._entries.move_to_end(plan.surface_id)
+        while len(self._entries) > self._max_entries:
+            self._entries.popitem(last=False)
+
+    def invalidate(self, surface_id: str) -> None:
+        """Removes `surface_id` from the cache if present."""
+        self._entries.pop(surface_id, None)
+
+    def clear(self) -> None:
+        """Clears all cached plans."""
+        self._entries.clear()
