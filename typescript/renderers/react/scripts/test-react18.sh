@@ -43,6 +43,8 @@ cleanup() {
   git -C "${REPO_ROOT}" checkout -- "${SWAPPED_FILES[@]}"
   if [[ "${DEPS_SWAPPED}" == "true" ]]; then
     yarn --cwd "${REPO_ROOT}" install
+    yarn --cwd "${REACT_DIR}" clean
+    yarn --cwd "${REACT_DIR}/a2ui_explorer" clean
   fi
 }
 trap cleanup EXIT INT TERM
@@ -63,6 +65,10 @@ yarn --cwd "${REACT_DIR}/a2ui_explorer" add \
   "@types/react-dom@^18.3.1"
 
 DEPS_SWAPPED=true
+
+# Clear wireit cache so tsup + dts and vitest run fresh against @types/react@18 and react@18
+yarn --cwd "${REACT_DIR}" clean
+yarn --cwd "${REACT_DIR}/a2ui_explorer" clean
 
 # Run test:ci suite under real React 18 (wireit handles build, typecheck, test:unit, and test:integration)
 echo "=== Running tests under React 18 ==="
