@@ -64,8 +64,8 @@ yarn --cwd "${REACT_DIR}/a2ui_explorer" add \
 
 DEPS_SWAPPED=true
 
-# Run test suite under real React 18 (wireit handles build, test:unit, and test:integration)
+# Run test:ci suite under real React 18 (wireit handles build, typecheck, test:unit, and test:integration)
 echo "=== Running tests under React 18 ==="
-TZ=UTC yarn --cwd "${REACT_DIR}" test
+TZ=UTC yarn --cwd "${REACT_DIR}" test:ci
 
 echo "=== React 18 test matrix passed successfully! ==="
