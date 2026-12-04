@@ -1425,4 +1425,179 @@ struct PayloadValidatorTests {
       ])
     }
   }
+
+  @Test func validateComponentHandlesUnionAccessibilityBranchEdgeCases() throws {
+    var remotes = A2UICommonSchema.allSchemas
+    remotes["https://example.com/custom_string_a11y.json"] = [
+      "type": "object",
+      "properties": [
+        "accessibility": ["type": "string", "const": "compact"]
+      ],
+    ]
+
+    // Branch 0 matches kind "a" with a custom string accessibility from an external $ref;
+    // branch 1 matches kind "b" with additionalProperties: false and no accessibility property.
+    let mixedUnionSchema = try Schema(
+      instance: """
+        {
+          "anyOf": [
+            {
+              "type": "object",
+              "allOf": [{"$ref": "https://example.com/custom_string_a11y.json"}],
+              "properties": {
+                "id": {"type": "string"},
+                "component": {"const": "MixedUnion"},
+                "kind": {"const": "a"}
+              },
+              "required": ["id", "component", "kind"],
+              "unevaluatedProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "component": {"const": "MixedUnion"},
+                "kind": {"const": "b"}
+              },
+              "required": ["id", "component", "kind"],
+              "additionalProperties": false
+            }
+          ]
+        }
+        """,
+      remoteSchemas: remotes
+    )
+
+    // Branches 0 and 1 both match via required: ["accessibility"] (without declaring
+    // properties.accessibility), while branch 2 fails solely on unknown accessibility.
+    let multiMatchLastClosedOneOf = try Schema(
+      instance: """
+        {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "component": {"const": "MultiMatchA"}
+              },
+              "required": ["id", "component", "accessibility"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "component": {"const": "MultiMatchA"}
+              },
+              "required": ["id", "component", "accessibility"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "component": {"const": "MultiMatchA"}
+              },
+              "required": ["id", "component"],
+              "additionalProperties": false
+            }
+          ]
+        }
+        """,
+      remoteSchemas: remotes
+    )
+
+    // Same multi-match scenario with the closed failing branch first (index 0) so
+    // errorsByBranch has no index gap and relies on schema branch count detection.
+    let multiMatchFirstClosedOneOf = try Schema(
+      instance: """
+        {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "component": {"const": "MultiMatchB"}
+              },
+              "required": ["id", "component"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "component": {"const": "MultiMatchB"}
+              },
+              "required": ["id", "component", "accessibility"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "component": {"const": "MultiMatchB"}
+              },
+              "required": ["id", "component", "accessibility"]
+            }
+          ]
+        }
+        """,
+      remoteSchemas: remotes
+    )
+
+    let catalog = Catalog(
+      id: "https://example.com/union-edge-cases.json",
+      protocolVersion: "0.9.1",
+      components: [
+        AnyComponentAPI(name: "MixedUnion", schema: mixedUnionSchema),
+        AnyComponentAPI(name: "MultiMatchA", schema: multiMatchLastClosedOneOf),
+        AnyComponentAPI(name: "MultiMatchB", schema: multiMatchFirstClosedOneOf),
+      ]
+    )
+    let validator = PayloadValidator(catalog: catalog)
+
+    // 1. Unrelated branch 0 failing on both /kind and /accessibility must not veto fallback on
+    // branch 1 (kind: "b"), which failed solely on unknown accessibility.
+    try validator.validateComponent([
+      "id": .string("m1"),
+      "component": .string("MixedUnion"),
+      "kind": .string("b"),
+      "accessibility": .object(["label": .string("Allowed")]),
+    ])
+    let badFallbackA11y = try #require(throws: A2UIValidationError.self) {
+      try validator.validateComponent([
+        "id": .string("m1"),
+        "component": .string("MixedUnion"),
+        "kind": .string("b"),
+        "accessibility": .object(["label": .integer(123)]),
+      ])
+    }
+    #expect(badFallbackA11y.details.map(\.path).contains("accessibility/label"))
+
+    // Matching branch 0 (kind: "a") still enforces its external $ref string accessibility schema.
+    try validator.validateComponent([
+      "id": .string("m2"),
+      "component": .string("MixedUnion"),
+      "kind": .string("a"),
+      "accessibility": .string("compact"),
+    ])
+    let badBranch0A11y = try #require(throws: A2UIValidationError.self) {
+      try validator.validateComponent([
+        "id": .string("m2"),
+        "component": .string("MixedUnion"),
+        "kind": .string("a"),
+        "accessibility": .object(["label": .string("Wrong type")]),
+      ])
+    }
+    #expect(!badBranch0A11y.message.contains("AccessibilityAttributes"))
+
+    // 2. oneOf multi-match (validCount == 2) must not strip accessibility and falsely match the
+    // third closed branch.
+    for componentName in ["MultiMatchA", "MultiMatchB"] {
+      #expect(throws: A2UIValidationError.self) {
+        try validator.validateComponent([
+          "id": .string("o1"),
+          "component": .string(componentName),
+          "accessibility": .object(["label": .string("Allowed")]),
+        ])
+      }
+    }
+  }
 }

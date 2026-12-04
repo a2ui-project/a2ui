@@ -324,7 +324,10 @@ public final class PayloadValidator: Sendable {
     let instance: JSONValue = .object(OrderedDictionary(uniqueKeysWithValues: schemaTargetDict))
     var validationResult = componentAPI.schema.validate(instance)
     if unresolvedLegacyAccessibility != nil, !validationResult.isValid {
-      let classification = Self.classifyAccessibilityErrors(in: validationResult.errors ?? [])
+      let classification = Self.classifyAccessibilityErrors(
+        in: validationResult.errors ?? [],
+        componentSchema: schemaJSON
+      )
       if classification.rejectedAsUnknown,
         !classification.hasOtherError,
         !Self.schemaEvaluatedProperty("accessibility", in: validationResult)
@@ -1150,14 +1153,19 @@ public final class PayloadValidator: Sendable {
 
   private struct AccessibilityErrorClassification {
     var rejectedAsUnknown = false
-    var hasOtherError = false
+    var hasNonAccessibilityError = false
     var hasAccessibilityConstraint = false
+
+    var hasOtherError: Bool {
+      hasNonAccessibilityError || hasAccessibilityConstraint
+    }
   }
 
   /// Classifies schema validation errors to decide whether `accessibility` failed solely as an
   /// unknown property under `additionalProperties: false` or `unevaluatedProperties: false`.
   private static func classifyAccessibilityErrors(
-    in errors: [JSONSchema.ValidationError]
+    in errors: [JSONSchema.ValidationError],
+    componentSchema: JSONValue
   ) -> AccessibilityErrorClassification {
     var result = AccessibilityErrorClassification()
     for error in errors {
@@ -1184,37 +1192,92 @@ public final class PayloadValidator: Sendable {
             : Substring()
           errorsByBranch[branchKey, default: []].append(childError)
         }
-        let branchResults = errorsByBranch.values.map { classifyAccessibilityErrors(in: $0) }
-        let hasConstraint = branchResults.contains(where: \.hasAccessibilityConstraint)
+        if error.keyword == "oneOf" {
+          let branchIndices = errorsByBranch.keys.compactMap { Int($0) }.sorted()
+          let hasIndexGap =
+            branchIndices.count == errorsByBranch.count
+            && branchIndices != Array(0..<branchIndices.count)
+          let expectedBranchCount = Self.resolveKeywordSchema(
+            at: error.keywordLocation,
+            in: componentSchema
+          )?.arrayValue?.count
+          let hasUnreportedMatchingBranch =
+            expectedBranchCount.map { errorsByBranch.count < $0 } ?? false
+          if hasIndexGap || hasUnreportedMatchingBranch {
+            result.hasNonAccessibilityError = true
+            continue
+          }
+        }
+        let branchResults = errorsByBranch.values.map {
+          classifyAccessibilityErrors(in: $0, componentSchema: componentSchema)
+        }
+        let hasPureAccessibilityConstraint = branchResults.contains {
+          $0.hasAccessibilityConstraint && !$0.hasNonAccessibilityError
+        }
         let anyRejectedOnlyAsUnknown = branchResults.contains {
           $0.rejectedAsUnknown && !$0.hasOtherError
         }
-        if hasConstraint {
+        if hasPureAccessibilityConstraint {
           result.hasAccessibilityConstraint = true
-        }
-        if anyRejectedOnlyAsUnknown {
+        } else if anyRejectedOnlyAsUnknown {
           result.rejectedAsUnknown = true
-        }
-        if hasConstraint || !anyRejectedOnlyAsUnknown {
-          result.hasOtherError = true
+        } else {
+          result.hasNonAccessibilityError = true
         }
         continue
       }
       if let nested = error.errors, !nested.isEmpty {
-        let child = classifyAccessibilityErrors(in: nested)
+        let child = classifyAccessibilityErrors(in: nested, componentSchema: componentSchema)
         result.rejectedAsUnknown = result.rejectedAsUnknown || child.rejectedAsUnknown
-        result.hasOtherError = result.hasOtherError || child.hasOtherError
+        result.hasNonAccessibilityError =
+          result.hasNonAccessibilityError || child.hasNonAccessibilityError
         result.hasAccessibilityConstraint =
           result.hasAccessibilityConstraint || child.hasAccessibilityConstraint
       } else {
-        result.hasOtherError = true
         let path = error.instanceLocation.jsonPointerString
         if path == "/accessibility" || path.hasPrefix("/accessibility/") {
           result.hasAccessibilityConstraint = true
+        } else {
+          result.hasNonAccessibilityError = true
         }
       }
     }
     return result
+  }
+
+  /// Resolves the schema node at `keywordLocation` within the local `root` schema document,
+  /// following local `$ref` pointers along the path. Returns `nil` if a segment crosses an
+  /// external `$ref` or cannot be resolved locally.
+  private static func resolveKeywordSchema(
+    at keywordLocation: JSONPointer,
+    in root: JSONValue
+  ) -> JSONValue? {
+    let pointer = keywordLocation.jsonPointerString
+    guard pointer.hasPrefix("/") else { return pointer.isEmpty ? root : nil }
+    var current = root
+    for rawToken in pointer.dropFirst().split(separator: "/", omittingEmptySubsequences: false) {
+      let token =
+        rawToken
+        .replacingOccurrences(of: "~1", with: "/")
+        .replacingOccurrences(of: "~0", with: "~")
+      if token == "$ref" {
+        guard let ref = current.objectValue?["$ref"]?.stringValue,
+          let target = resolveLocalRef(ref, in: root)
+        else {
+          return nil
+        }
+        current = target
+      } else if let next = current.objectValue?[token] {
+        current = next
+      } else if let items = current.arrayValue, let index = Int(token),
+        items.indices.contains(index)
+      {
+        current = items[index]
+      } else {
+        return nil
+      }
+    }
+    return current
   }
 
   /// Resolves a local `$ref` such as `#/$defs/Common` against the schema's root document.
