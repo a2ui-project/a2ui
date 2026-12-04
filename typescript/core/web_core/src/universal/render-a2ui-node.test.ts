@@ -177,6 +177,30 @@ describe('renderA2uiNode', () => {
     resolver.dispose();
   });
 
+  it('marks the element with its component id as data-a2ui-id', () => {
+    const resolver = new NodeResolver(surface, testCatalog);
+    const root = getValue(resolver.rootNode)!;
+    const container = document.createElement('div');
+
+    const fromNode = renderInParent(container, renderA2uiNode(root));
+    assert.strictEqual(fromNode.getAttribute('data-a2ui-id'), 'root');
+
+    const fromContext = renderInParent(
+      document.createElement('div'),
+      renderA2uiNode(new ComponentContext(surface, 'btn1'), testCatalog),
+    );
+    assert.strictEqual(fromContext.getAttribute('data-a2ui-id'), 'btn1');
+
+    // A same-tag component at the same position reuses the element under the new id.
+    const reused = renderInParent(
+      container,
+      renderA2uiNode(new ComponentContext(surface, 'btn1'), testCatalog),
+    );
+    assert.strictEqual(reused, fromNode);
+    assert.strictEqual(reused.getAttribute('data-a2ui-id'), 'btn1');
+    resolver.dispose();
+  });
+
   it('dispatches the connected event once for a plain HTMLElement after Lit inserts it', async () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
