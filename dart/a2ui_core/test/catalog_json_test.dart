@@ -2140,6 +2140,143 @@ void main() {
       expect((box['properties'] as Map).containsKey('accessibility'), isTrue);
       expect((box['properties'] as Map).containsKey('metadata'), isFalse);
     });
+
+    test('keeps oneOf and anyOf nested in an inline allOf member', () {
+      final oneOf = [
+        {
+          'properties': {
+            'mode': {'const': 'a'},
+          },
+        },
+        {
+          'properties': {
+            'mode': {'const': 'b'},
+          },
+        },
+      ];
+      final anyOf = [
+        {
+          'properties': {
+            'note': {'type': 'string'},
+          },
+        },
+      ];
+      final Schema pager = Catalog.fromJson({
+        'catalogId': 'combiners',
+        'protocolVersion': '1.0',
+        'components': {
+          'Pager': {
+            'type': 'object',
+            'allOf': [
+              {
+                'type': 'object',
+                'properties': {
+                  'text': {'type': 'string'},
+                },
+                'required': ['text'],
+                'additionalProperties': false,
+                'oneOf': oneOf,
+                'anyOf': anyOf,
+              },
+            ],
+          },
+        },
+      }).resolvedComponentSchema('Pager')!;
+
+      expect(pager.value['properties'], {
+        'text': {'type': 'string'},
+      });
+      expect(pager.value['required'], ['text']);
+      expect(pager.value['allOf'], [
+        {'oneOf': oneOf, 'anyOf': anyOf},
+      ]);
+    });
+
+    test(r'keeps oneOf from a local $defs member and beside a $ref', () {
+      final modes = [
+        {
+          'properties': {
+            'mode': {'const': 'a'},
+          },
+        },
+        {
+          'properties': {
+            'mode': {'const': 'b'},
+          },
+        },
+      ];
+      final sizes = [
+        {
+          'properties': {
+            'size': {'const': 'small'},
+          },
+        },
+      ];
+      final Schema pager = Catalog.fromJson({
+        'catalogId': 'combiners',
+        'protocolVersion': '1.0',
+        r'$defs': {
+          'Modes': {
+            'title': 'Modes',
+            'properties': {
+              'mode': {'type': 'string'},
+            },
+            'oneOf': modes,
+          },
+        },
+        'components': {
+          'Pager': {
+            'type': 'object',
+            'allOf': [
+              {r'$ref': r'#/$defs/Modes', 'anyOf': sizes},
+              {
+                'properties': {
+                  'text': {'type': 'string'},
+                },
+              },
+            ],
+          },
+        },
+      }).resolvedComponentSchema('Pager')!;
+
+      expect((pager.value['properties']! as Map).keys, ['mode', 'text']);
+      expect(pager.value['allOf'], [
+        {'oneOf': modes},
+        {'anyOf': sizes},
+      ]);
+    });
+
+    test('keeps no annotations or reference markers from allOf members', () {
+      final catalog = Catalog<ComponentApi, FunctionImplementation>(
+        id: 'code',
+        protocolVersion: A2uiProtocolVersion.v0_9,
+        components: [
+          ComponentApi(
+            name: 'Field',
+            schema: Schema.combined(
+              allOf: [
+                CommonSchemas.componentCommon,
+                CommonSchemas.checkable,
+                Schema.fromMap({
+                  'title': 'Field',
+                  r'$comment': 'A field.',
+                  'properties': {
+                    'value': {'type': 'string'},
+                  },
+                }),
+              ],
+            ),
+          ),
+        ],
+      );
+
+      final Map<String, Object?> field = catalog
+          .resolvedComponentSchema('Field')!
+          .value;
+      expect(field.containsKey('allOf'), isFalse, reason: '$field');
+      expect(field.containsKey('title'), isFalse);
+      expect((field['properties']! as Map).keys, contains('checks'));
+    });
   });
 
   group('inline catalogs', () {

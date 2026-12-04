@@ -1488,3 +1488,700 @@
   expectError:
     category: ExpressionError
     message: "cannot be called by renderer"
+
+# ==============================================================================
+# Numeric string bindings in Basic Catalog DynamicNumber functions (v1.0 & v0.9)
+# ==============================================================================
+# TextField(variant: "number") writes a String to the data model, while the
+# Basic Catalog schema types value as DynamicNumber. These surface-backed cases
+# verify that numeric, pluralize, formatNumber, and formatCurrency accept string
+# values resolved through a data binding without raising an ExpressionError, and
+# that empty or unparseable strings fail numeric validation instead of coercing
+# to 0.
+
+- name: test_evaluate_function_v10_numeric_string_binding_valid
+  description: >-
+    Verifies v1.0 numeric accepts a valid numeric string resolved from a data binding on a surface.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    travelers: "3"
+  function: numeric
+  args:
+    value:
+      "@path": "/travelers"
+    min: 1
+    max: 10
+  expect:
+    valid: true
+
+- name: test_evaluate_function_v10_numeric_string_binding_out_of_range
+  description: >-
+    Verifies v1.0 numeric returns valid: false for an out-of-range numeric string resolved from a data binding.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    travelers: "15"
+  function: numeric
+  args:
+    value:
+      "@path": "/travelers"
+    min: 1
+    max: 10
+  expect:
+    valid: false
+
+- name: test_evaluate_function_v10_numeric_string_binding_empty
+  description: >-
+    Verifies v1.0 numeric returns valid: false for an empty string resolved from a data binding instead of coercing it to 0.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    travelers: ""
+  function: numeric
+  args:
+    value:
+      "@path": "/travelers"
+    min: 0
+    max: 10
+  expect:
+    valid: false
+
+- name: test_evaluate_function_v10_numeric_string_binding_unparseable
+  description: >-
+    Verifies v1.0 numeric returns valid: false without raising an ExpressionError for an unparseable string resolved from a data binding.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    travelers: "abc"
+  function: numeric
+  args:
+    value:
+      "@path": "/travelers"
+    min: 1
+    max: 10
+  expect:
+    valid: false
+
+- name: test_evaluate_function_v10_pluralize_string_binding_one
+  description: >-
+    Verifies v1.0 pluralize selects the explicit one form for the string "1" resolved from a data binding.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    travelers: "1"
+  function: pluralize
+  args:
+    value:
+      "@path": "/travelers"
+    one: "traveler"
+    other: "travelers"
+  expect: "traveler"
+
+- name: test_evaluate_function_v10_pluralize_string_binding_other
+  description: >-
+    Verifies v1.0 pluralize selects the other form for the string "3" resolved from a data binding.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    travelers: "3"
+  function: pluralize
+  args:
+    value:
+      "@path": "/travelers"
+    one: "traveler"
+    other: "travelers"
+  expect: "travelers"
+
+- name: test_evaluate_function_v10_format_number_string_binding
+  description: >-
+    Verifies v1.0 formatNumber formats a numeric string resolved from a data binding.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    amount: "1234.5"
+  function: formatNumber
+  args:
+    value:
+      "@path": "/amount"
+    decimals: 2
+    grouping: true
+  expect: "1,234.50"
+
+- name: test_evaluate_function_v10_format_currency_string_binding
+  description: >-
+    Verifies v1.0 formatCurrency formats a numeric string resolved from a data binding.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    amount: "1234.5"
+  function: formatCurrency
+  args:
+    value:
+      "@path": "/amount"
+    currency: "USD"
+    decimals: 2
+  expect: "$1,234.50"
+
+- name: test_evaluate_function_v09_numeric_string_binding_valid
+  description: >-
+    Verifies v0.9 numeric accepts a valid numeric string resolved from a data binding on a surface.
+  action: evaluate_function
+  protocolVersion: "v0.9"
+  catalogPaths:
+    - "catalogs/basic/v0_9/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+  dataModel:
+    travelers: "3"
+  function: numeric
+  args:
+    value:
+      path: "/travelers"
+    min: 1
+    max: 10
+  expect: true
+
+- name: test_evaluate_function_v09_pluralize_string_binding
+  description: >-
+    Verifies v0.9 pluralize accepts a numeric string resolved from a data binding on a surface.
+  action: evaluate_function
+  protocolVersion: "v0.9"
+  catalogPaths:
+    - "catalogs/basic/v0_9/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+  dataModel:
+    travelers: "3"
+  function: pluralize
+  args:
+    value:
+      path: "/travelers"
+    one: "traveler"
+    other: "travelers"
+  expect: "travelers"
+
+- name: test_evaluate_function_v09_format_number_string_binding
+  description: >-
+    Verifies v0.9 formatNumber formats a numeric string resolved from a data binding on a surface.
+  action: evaluate_function
+  protocolVersion: "v0.9"
+  catalogPaths:
+    - "catalogs/basic/v0_9/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+  dataModel:
+    amount: "1234.5"
+  function: formatNumber
+  args:
+    value:
+      path: "/amount"
+    decimals: 2
+    grouping: true
+  expect: "1,234.50"
+
+- name: test_evaluate_function_v09_format_currency_string_binding
+  description: >-
+    Verifies v0.9 formatCurrency formats a numeric string resolved from a data binding on a surface.
+  action: evaluate_function
+  protocolVersion: "v0.9"
+  catalogPaths:
+    - "catalogs/basic/v0_9/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+  dataModel:
+    amount: "1234.5"
+  function: formatCurrency
+  args:
+    value:
+      path: "/amount"
+    currency: "USD"
+    decimals: 2
+  expect: "$1,234.50"
+
+- name: test_evaluate_function_v10_numeric_string_binding_whitespace
+  description: >-
+    Verifies v1.0 numeric returns valid: false for a whitespace-only string resolved from a data binding.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    travelers: "   "
+  function: numeric
+  args:
+    value:
+      "@path": "/travelers"
+    min: 0
+    max: 10
+  expect:
+    valid: false
+
+- name: test_evaluate_function_v10_numeric_string_binding_infinity
+  description: >-
+    Verifies v1.0 numeric returns valid: false for "Infinity" resolved from a data binding.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    travelers: "Infinity"
+  function: numeric
+  args:
+    value:
+      "@path": "/travelers"
+    min: 0
+  expect:
+    valid: false
+
+- name: test_evaluate_function_v10_numeric_string_binding_neg_infinity
+  description: >-
+    Verifies v1.0 numeric returns valid: false for "-Infinity" resolved from a data binding.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    travelers: "-Infinity"
+  function: numeric
+  args:
+    value:
+      "@path": "/travelers"
+    max: 0
+  expect:
+    valid: false
+
+- name: test_evaluate_function_v10_numeric_string_binding_nan
+  description: >-
+    Verifies v1.0 numeric returns valid: false for "NaN" resolved from a data binding.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    travelers: "NaN"
+  function: numeric
+  args:
+    value:
+      "@path": "/travelers"
+    min: 0
+  expect:
+    valid: false
+
+- name: test_evaluate_function_v10_numeric_string_binding_hex
+  description: >-
+    Verifies v1.0 numeric rejects non-decimal hex strings such as "0x10" across all SDKs.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    travelers: "0x10"
+  function: numeric
+  args:
+    value:
+      "@path": "/travelers"
+    min: 0
+    max: 100
+  expect:
+    valid: false
+
+- name: test_evaluate_function_v10_numeric_string_binding_underscores
+  description: >-
+    Verifies v1.0 numeric rejects underscore-grouped numeric strings such as "1_000" across all SDKs.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    travelers: "1_000"
+  function: numeric
+  args:
+    value:
+      "@path": "/travelers"
+    min: 0
+    max: 2000
+  expect:
+    valid: false
+
+- name: test_evaluate_function_v10_numeric_null_binding
+  description: >-
+    Verifies v1.0 numeric returns valid: false when the bound data model value is null.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    travelers: null
+  function: numeric
+  args:
+    value:
+      "@path": "/travelers"
+    min: 0
+    max: 10
+  expect:
+    valid: false
+
+- name: test_evaluate_function_v10_numeric_unset_binding
+  description: >-
+    Verifies v1.0 numeric returns valid: false when the bound data model path is unset.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel: {}
+  function: numeric
+  args:
+    value:
+      "@path": "/travelers"
+    min: 0
+    max: 10
+  expect:
+    valid: false
+
+- name: test_evaluate_function_v10_format_number_string_binding_empty
+  description: >-
+    Verifies v1.0 formatNumber returns an empty string for an empty bound string.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    amount: ""
+  function: formatNumber
+  args:
+    value:
+      "@path": "/amount"
+    decimals: 2
+  expect: ""
+
+- name: test_evaluate_function_v10_format_number_string_binding_unparseable
+  description: >-
+    Verifies v1.0 formatNumber returns an empty string for an unparseable bound string.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    amount: "abc"
+  function: formatNumber
+  args:
+    value:
+      "@path": "/amount"
+    decimals: 2
+  expect: ""
+
+- name: test_evaluate_function_v10_format_number_string_binding_infinity
+  description: >-
+    Verifies v1.0 formatNumber returns an empty string for "Infinity".
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    amount: "Infinity"
+  function: formatNumber
+  args:
+    value:
+      "@path": "/amount"
+    decimals: 2
+  expect: ""
+
+- name: test_evaluate_function_v10_format_number_string_binding_hex
+  description: >-
+    Verifies v1.0 formatNumber returns an empty string for non-decimal hex string "0x10".
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    amount: "0x10"
+  function: formatNumber
+  args:
+    value:
+      "@path": "/amount"
+    decimals: 2
+  expect: ""
+
+- name: test_evaluate_function_v10_format_number_string_binding_underscores
+  description: >-
+    Verifies v1.0 formatNumber returns an empty string for underscore-grouped string "1_000".
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    amount: "1_000"
+  function: formatNumber
+  args:
+    value:
+      "@path": "/amount"
+    decimals: 2
+  expect: ""
+
+- name: test_evaluate_function_v10_format_number_null_binding
+  description: >-
+    Verifies v1.0 formatNumber returns an empty string when the bound data model value is null.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    amount: null
+  function: formatNumber
+  args:
+    value:
+      "@path": "/amount"
+    decimals: 2
+  expect: ""
+
+- name: test_evaluate_function_v10_format_number_unset_binding
+  description: >-
+    Verifies v1.0 formatNumber returns an empty string when the bound data model path is unset.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel: {}
+  function: formatNumber
+  args:
+    value:
+      "@path": "/amount"
+    decimals: 2
+  expect: ""
+
+- name: test_evaluate_function_v10_format_number_rejects_string_decimals
+  description: >-
+    Verifies v1.0 formatNumber keeps non-value numeric arguments such as decimals strictly typed.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    amount: "1234.5"
+  function: formatNumber
+  args:
+    value:
+      "@path": "/amount"
+    decimals: "2"
+  expectError:
+    category: ExpressionError
+
+- name: test_evaluate_function_v10_format_currency_string_binding_empty
+  description: >-
+    Verifies v1.0 formatCurrency returns an empty string for an empty bound string.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    amount: ""
+  function: formatCurrency
+  args:
+    value:
+      "@path": "/amount"
+    currency: "USD"
+    decimals: 2
+  expect: ""
+
+- name: test_evaluate_function_v10_format_currency_string_binding_unparseable
+  description: >-
+    Verifies v1.0 formatCurrency returns an empty string for an unparseable bound string.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    amount: "abc"
+  function: formatCurrency
+  args:
+    value:
+      "@path": "/amount"
+    currency: "USD"
+    decimals: 2
+  expect: ""
+
+- name: test_evaluate_function_v10_format_currency_string_binding_neg_infinity
+  description: >-
+    Verifies v1.0 formatCurrency returns an empty string for "-Infinity".
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    amount: "-Infinity"
+  function: formatCurrency
+  args:
+    value:
+      "@path": "/amount"
+    currency: "USD"
+    decimals: 2
+  expect: ""
+
+- name: test_evaluate_function_v10_format_currency_null_binding
+  description: >-
+    Verifies v1.0 formatCurrency returns an empty string when the bound data model value is null.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    amount: null
+  function: formatCurrency
+  args:
+    value:
+      "@path": "/amount"
+    currency: "USD"
+    decimals: 2
+  expect: ""
+
+- name: test_evaluate_function_v10_pluralize_string_binding_empty
+  description: >-
+    Verifies v1.0 pluralize falls back to other for an empty bound string.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    travelers: ""
+  function: pluralize
+  args:
+    value:
+      "@path": "/travelers"
+    zero: "no travelers"
+    one: "traveler"
+    other: "travelers"
+  expect: "travelers"
+
+- name: test_evaluate_function_v10_pluralize_string_binding_unparseable
+  description: >-
+    Verifies v1.0 pluralize falls back to other for an unparseable bound string.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    travelers: "abc"
+  function: pluralize
+  args:
+    value:
+      "@path": "/travelers"
+    zero: "no travelers"
+    one: "traveler"
+    other: "travelers"
+  expect: "travelers"
+
+- name: test_evaluate_function_v10_pluralize_null_binding
+  description: >-
+    Verifies v1.0 pluralize falls back to other when the bound data model value is null.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    travelers: null
+  function: pluralize
+  args:
+    value:
+      "@path": "/travelers"
+    zero: "no travelers"
+    one: "traveler"
+    other: "travelers"
+  expect: "travelers"
+
+- name: test_evaluate_function_v10_pluralize_unset_binding
+  description: >-
+    Verifies v1.0 pluralize falls back to other when the bound data model path is unset.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel: {}
+  function: pluralize
+  args:
+    value:
+      "@path": "/travelers"
+    zero: "no travelers"
+    one: "traveler"
+    other: "travelers"
+  expect: "travelers"
