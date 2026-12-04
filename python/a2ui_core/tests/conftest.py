@@ -91,7 +91,10 @@ def _append_manifest_record(
     if not manifest_dir:
         return
     os.makedirs(manifest_dir, exist_ok=True)
-    manifest_path = Path(manifest_dir) / f"python-core-{os.getpid()}.jsonl"
+    # One file per process: pytest-xdist workers each write their own, and
+    # check_executed_cases.py combines records for a case across files.
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
+    manifest_path = Path(manifest_dir) / f"python-core-{worker}-{os.getpid()}.jsonl"
     record: dict[str, str] = {
         "harness": "python-core",
         "suite": suite,
