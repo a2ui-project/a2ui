@@ -173,7 +173,7 @@ class RendererState:
         catalogs: Sequence[CatalogApi],
         *,
         assume_unknown_surfaces: bool = False,
-        surface_catalog_ids: Mapping[str, str] | None = None,
+        surface_catalog_ids: Mapping[str, str | None] | None = None,
     ) -> None:
         """Creates the empty state of a renderer that holds the catalogs.
 
@@ -194,9 +194,10 @@ class RendererState:
             of the payload creates.
           surface_catalog_ids: The catalog id of each surface that another
             agent created, keyed by surface id. Only read with
-            `assume_unknown_surfaces`. A surface without one uses the catalog
-            that fits the first payload that updates it, for as long as the
-            state lives, so pass the ids when several catalogs are active.
+            `assume_unknown_surfaces`. In v1.0, a surface mapped to `None` has
+            no default catalog. A surface without one uses the catalog that
+            fits the first payload that updates it, for as long as the state
+            lives, so pass the ids when several catalogs are active.
 
         Raises:
           A2uiCatalogError: If no catalogs are given, or if their messages
@@ -216,7 +217,9 @@ class RendererState:
         self._catalogs = list(catalogs)
         self._protocol_version = protocol_version
         self._assumes_unknown_surfaces = assume_unknown_surfaces
-        self._surface_catalog_ids = dict(surface_catalog_ids or {})
+        self._surface_catalog_ids: dict[str, str | None] = dict(
+            surface_catalog_ids or {}
+        )
         # The surfaces the state saw deleted and not created since, which it
         # does not assume.
         self._deleted: set[str] = set()
@@ -251,9 +254,45 @@ class RendererState:
         """The ids of the surfaces the renderer holds, in no particular order."""
         return list(self._processor.model.surfaces)
 
+    @property
+    def surface_catalogs(self) -> dict[str, str | None]:
+        """Returns a snapshot mapping each tracked surface id to its default catalog id (or `None`)."""
+        result: dict[str, str | None] = {}
+        for sid in self.surface_ids:
+            surf = self.get_surface(sid)
+            result[sid] = (
+                surf.default_catalog.catalog_id
+                if surf is not None and surf.default_catalog is not None
+                else None
+            )
+        return result
+
     def get_surface(self, surface_id: str) -> SurfaceModel | None:
         """Returns the surface with the id, or None. Callers must not modify it."""
         return self._processor.model.get_surface(surface_id)
+
+    def commit(self, payload: _MessagePayload) -> list[str]:
+        """Applies and topology-checks `payload` atomically, rolling back on error.
+
+        Equivalent to running `apply(payload)` and `check_topology(touched)`
+        inside `with self.transaction():`.
+
+        Args:
+          payload: One message or an iterable of messages, as parsed JSON
+            mappings or typed schema models, which may be mixed.
+
+        Returns:
+          The ids of the surfaces the messages create, update, or delete, in
+          the order the messages first name them.
+
+        Raises:
+          A2uiValidationError: If any message or resulting surface topology is
+            invalid; the state is rolled back unchanged.
+        """
+        with self.transaction():
+            touched = self.apply(payload)
+            self.check_topology(touched)
+        return touched
 
     def apply(self, payload: _MessagePayload) -> list[str]:
         """Checks the messages against the state and applies them.
@@ -299,12 +338,16 @@ class RendererState:
 
         The surface must have its root, and every reference must resolve.
         Every component added or replaced since the surface's tree was last
-        checked must be reachable from the root, within the depth limit. A
-        component that an update left unreachable, by rewriting its parent's
-        children, is accepted: the protocol has no message that removes one
-        component, so replacing part of a canvas always leaves such
-        components behind. A surface with no components yet passes, since its
-        components may arrive later. Surfaces that are deleted are skipped.
+        checked must be reachable from the root, within the depth limit. On a
+        v1.0 surface, no component reachable from the root without crossing a
+        list template may contain a `{"@call": "@index"}` function call (string
+        arguments evaluated at render time by catalog functions such as
+        `formatString` are not parsed). A component that an update left
+        unreachable, by rewriting its parent's children, is accepted: the
+        protocol has no message that removes one component, so replacing part
+        of a canvas always leaves such components behind. A surface with no
+        components yet passes, since its components may arrive later. Surfaces
+        that are deleted are skipped.
 
         A v0.8 surface whose updates are still buffered, waiting for its
         `beginRendering`, is rejected, as a v0.9 update to a surface that was
@@ -347,6 +390,9 @@ class RendererState:
                 raise A2uiIntegrityError(
                     f"Component '{unreachable[0]}' is not reachable from '{root_id}'"
                 )
+            _check_index_template_scope(
+                surface, self._protocol_version, components, root_id
+            )
         # An assumed surface was not checked, so what changed on it stays
         # recorded for the check after its v0.8 `beginRendering`.
         self.mark_checked(s for s in surface_ids if s not in self._assumed)
@@ -359,7 +405,8 @@ class RendererState:
         check, such as a stream that failed after it emitted them: no message
         removes a component, so a component the renderer already holds can't
         be made reachable later, and the later turns are not held to it.
-        Dangling references and a missing root are still reported, since
+        Dangling references, a missing root, and v1.0 out-of-scope
+        `{"@call": "@index"}` function calls are still reported, since
         `check_topology` checks those on the whole surface. Like any other
         change, it is undone when the transaction it was made in fails.
         """
@@ -899,20 +946,24 @@ class RendererState:
     def _assumed_surface_home(self, surface_id: str) -> _NestedCallHome:
         """Where nested calls run on a surface that is only assumed to exist.
 
-        On a surface whose catalog the caller gave, they run in that catalog.
+        On a surface whose catalog the caller gave, they run in that catalog,
+        and on one given no default catalog in v1.0 they have nowhere to run.
         On any other, the catalog isn't known, so a nested call that names no
         catalog is accepted if some active catalog lets the renderer make it.
         """
-        catalog_id = self._surface_catalog_ids.get(surface_id)
-        if catalog_id is None:
-            return _NestedCallHome(None)
-        for catalog in self._catalogs:
-            if catalog.catalog_id == catalog_id:
-                return _NestedCallHome(catalog, surface_id)
-        raise A2uiValidationError(
-            f"Surface '{surface_id}' uses catalog '{catalog_id}', which"
-            " isn't one of the active catalogs."
-        )
+        if surface_id in self._surface_catalog_ids:
+            catalog_id = self._surface_catalog_ids[surface_id]
+            if catalog_id is not None:
+                for catalog in self._catalogs:
+                    if catalog.catalog_id == catalog_id:
+                        return _NestedCallHome(catalog, surface_id)
+                raise A2uiValidationError(
+                    f"Surface '{surface_id}' uses catalog '{catalog_id}', which"
+                    " isn't one of the active catalogs."
+                )
+            if is_at_least_version(self._protocol_version, ProtocolVersion.V1_0):
+                return _NestedCallHome(None, surface_id)
+        return _NestedCallHome(None)
 
     def _assumes(
         self, surface_id: str, payload: list[dict[str, Any]], index: int
@@ -979,24 +1030,30 @@ class RendererState:
 
     def _placeholder_catalogs(
         self, surface_id: str, updates: list[dict[str, Any]]
-    ) -> list[CatalogApi]:
+    ) -> list[CatalogApi | None]:
         """The catalogs to try a placeholder for an unknown surface on, in order.
 
-        A surface whose catalog the caller gave is made on that catalog only.
+        A surface whose catalog the caller gave is made on that catalog only,
+        and one given no default catalog in v1.0 is made with none.
 
         Args:
           surface_id: The surface.
           updates: The updates to the surface that the placeholder must accept.
         """
-        catalog_id = self._surface_catalog_ids.get(surface_id)
-        if catalog_id is not None:
-            candidates = [c for c in self._catalogs if c.catalog_id == catalog_id]
-            if not candidates:
-                raise A2uiValidationError(
-                    f"Surface '{surface_id}' uses catalog '{catalog_id}', which"
-                    " isn't one of the active catalogs."
-                )
-            return candidates
+        if surface_id in self._surface_catalog_ids:
+            catalog_id = self._surface_catalog_ids[surface_id]
+            if catalog_id is not None:
+                candidates: list[CatalogApi | None] = [
+                    c for c in self._catalogs if c.catalog_id == catalog_id
+                ]
+                if not candidates:
+                    raise A2uiValidationError(
+                        f"Surface '{surface_id}' uses catalog '{catalog_id}', which"
+                        " isn't one of the active catalogs."
+                    )
+                return candidates
+            if is_at_least_version(self._protocol_version, ProtocolVersion.V1_0):
+                return [None]
         component_types = _component_types(updates)
         return [
             catalog
@@ -1005,23 +1062,23 @@ class RendererState:
         ] or [self._catalogs[0]]
 
     def _placeholder(
-        self, surface_id: str, catalog: CatalogApi, message: Mapping[str, Any]
+        self, surface_id: str, catalog: CatalogApi | None, message: Mapping[str, Any]
     ) -> dict[str, Any]:
         """The message that creates an empty placeholder surface on a catalog."""
         if self._protocol_version is ProtocolVersion.V0_8:
-            return {
-                "beginRendering": {
-                    "surfaceId": surface_id,
-                    "root": STRICT_VALIDATION.root_id,
-                    "catalogId": catalog.catalog_id,
-                }
+            begin_body: dict[str, Any] = {
+                "surfaceId": surface_id,
+                "root": STRICT_VALIDATION.root_id,
             }
+            if catalog is not None:
+                begin_body["catalogId"] = catalog.catalog_id
+            return {"beginRendering": begin_body}
+        create_body: dict[str, Any] = {"surfaceId": surface_id}
+        if catalog is not None:
+            create_body["catalogId"] = catalog.catalog_id
         return {
             "version": message["version"],
-            "createSurface": {
-                "surfaceId": surface_id,
-                "catalogId": catalog.catalog_id,
-            },
+            "createSurface": create_body,
         }
 
 
@@ -1029,7 +1086,7 @@ def validate_payload(
     catalogs: Sequence[CatalogApi],
     payload: _MessagePayload,
     *,
-    surface_catalog_ids: Mapping[str, str] | None = None,
+    surface_catalog_ids: Mapping[str, str | None] | None = None,
 ) -> None:
     """Checks a payload the way a renderer holding the catalogs would.
 
@@ -1038,7 +1095,11 @@ def validate_payload(
     `createSurface` or the v0.8 `beginRendering`, is checked in full, so its
     components must be valid and reachable from the root, and their references
     must resolve once every message in the payload is applied: a component may
-    name a child that a later message adds. A surface that the payload only
+    name a child that a later message adds. On a v1.0 surface that the payload
+    creates, no component reachable from the root without crossing a list
+    template may contain a `{"@call": "@index"}` function call (string arguments
+    evaluated at render time by catalog functions such as `formatString` are not
+    parsed). A surface that the payload only
     updates may already hold components, so references to components outside
     the payload and a missing root are accepted there. Each of its components
     is still checked against a catalog that defines all of them, and the
@@ -1074,8 +1135,9 @@ def validate_payload(
       payload: One message or an iterable of messages, as parsed JSON mappings
         or typed schema models.
       surface_catalog_ids: The catalog ids that earlier payloads created
-        surfaces with, keyed by surface id. A surface that the payload creates
-        uses the catalog that the payload names instead.
+        surfaces with, keyed by surface id. Map a surface id to `None` to
+        record a v1.0 surface created with no default catalog. A surface that
+        the payload creates uses the catalog that the payload names instead.
 
     Raises:
       A2uiValidationError: If a renderer holding the catalogs would reject the
@@ -1322,6 +1384,113 @@ def _check_nested_call(
             continue
         return
     raise errors[0]
+
+
+_NON_REF_OBJECT_KEYS: tuple[str, ...] = ("path", "@path", "call", "@call")
+
+
+def _is_template_child_list(value: Any) -> bool:
+    """Whether a value is a `ChildList` template (`{componentId, path}`)."""
+    return (
+        isinstance(value, Mapping)
+        and isinstance(value.get("componentId"), str)
+        and isinstance(value.get("path"), str)
+    )
+
+
+def _iter_static_ids_in_nested_item(
+    item: Mapping[str, Any], nested_keys: set[str] | None = None
+) -> Iterator[str]:
+    """Yields static child IDs from a structured list item."""
+    if nested_keys:
+        for sub_key, sub_val in item.items():
+            if sub_key in nested_keys:
+                yield from _iter_static_ids_in_slot(sub_val)
+        return
+    if any(k in item for k in _NON_REF_OBJECT_KEYS):
+        return
+    for sub_val in item.values():
+        yield from _iter_static_ids_in_slot(sub_val)
+
+
+def _iter_static_ids_in_slot(
+    value: Any, nested_keys: set[str] | None = None
+) -> Iterator[str]:
+    """Yields static child component IDs from a single or list reference slot."""
+    if isinstance(value, str):
+        if value:
+            yield value
+        return
+    if _is_template_child_list(value):
+        return
+    if isinstance(value, Mapping):
+        yield from _iter_static_ids_in_nested_item(value, nested_keys)
+        return
+    if not isinstance(value, list):
+        return
+    for item in value:
+        if isinstance(item, str) and item:
+            yield item
+        elif not _is_template_child_list(item) and isinstance(item, Mapping):
+            yield from _iter_static_ids_in_nested_item(item, nested_keys)
+
+
+def _iter_static_child_ids(comp: ComponentModel) -> Iterator[str]:
+    """Yields child component IDs referenced statically (outside `_template`)."""
+    ref_spec = (
+        comp.catalog.get_component_ref_spec(comp.type)
+        if comp.catalog is not None and hasattr(comp.catalog, "get_component_ref_spec")
+        else None
+    )
+    if ref_spec is None:
+        return
+    for key, val in comp.properties.items():
+        if key in ref_spec.single_refs:
+            yield from _iter_static_ids_in_slot(val)
+        elif key in ref_spec.list_refs:
+            yield from _iter_static_ids_in_slot(val, ref_spec.nested_refs.get(key))
+
+
+def _contains_index_call(value: Any) -> bool:
+    """Whether a v1.0 property value invokes the `@index` system function."""
+    if isinstance(value, list):
+        return any(_contains_index_call(item) for item in value)
+    if isinstance(value, Mapping):
+        if "@path" in value:
+            return False
+        if value.get("@call") == INDEX_FUNCTION_NAME:
+            return True
+        return any(_contains_index_call(item) for item in value.values())
+    return False
+
+
+def _check_index_template_scope(
+    surface: SurfaceModel,
+    fallback_version: ProtocolVersion,
+    components: Mapping[str, ComponentModel],
+    root_id: str,
+) -> None:
+    """Raises if a v1.0 component reachable without a template calls `@index`."""
+    if not is_at_least_version(
+        surface.protocol_version or fallback_version, ProtocolVersion.V1_0
+    ):
+        return
+    visited: set[str] = set()
+    stack: list[str] = [root_id]
+    while stack:
+        comp_id = stack.pop()
+        if comp_id in visited:
+            continue
+        visited.add(comp_id)
+        comp = components.get(comp_id)
+        if comp is None:
+            continue
+        if _contains_index_call(comp.properties):
+            raise A2uiValidationError(
+                f"Component '{comp_id}' calls '{INDEX_FUNCTION_NAME}' outside a"
+                " list template."
+            )
+        stack.extend(reversed(list(_iter_static_child_ids(comp))))
 
 
 def _check_agent_may_make(catalog: CatalogApi, name: str, where: str) -> None:
