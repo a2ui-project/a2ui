@@ -28,6 +28,11 @@
   surfaces
   ([#3318](https://github.com/a2ui-project/a2ui/issues/3318),
   [#4331](https://github.com/a2ui-project/a2ui/pull/4331)).
+- Express finds a property declared through `$ref`, `allOf`, `oneOf` or `anyOf`
+  before falling back to `additionalProperties`, so an action declared in a
+  mixin next to `additionalProperties` compiles to a `functionCall` action
+  ([#3724](https://github.com/a2ui-project/a2ui/issues/3724),
+  [#4600](https://github.com/a2ui-project/a2ui/pull/4600)).
 
 ## 0.6.0
 

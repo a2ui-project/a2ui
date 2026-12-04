@@ -1337,6 +1337,9 @@ export class CatalogSchemaHelper {
     property: string | undefined,
   ): Record<string, unknown> | undefined {
     const visited = new Set<unknown>();
+    // `additionalProperties` only covers what nothing declares, so it waits until `$ref`
+    // and the combinators have been searched.
+    let additional: Record<string, unknown> | undefined;
 
     const resolve = (s: unknown, inCommonTypes: boolean): Record<string, unknown> | undefined => {
       if (!s || typeof s !== 'object') {
@@ -1362,7 +1365,7 @@ export class CatalogSchemaHelper {
           }
         }
         if (obj.additionalProperties && typeof obj.additionalProperties === 'object') {
-          return obj.additionalProperties as Record<string, unknown>;
+          additional ??= obj.additionalProperties as Record<string, unknown>;
         }
       }
 
@@ -1409,6 +1412,6 @@ export class CatalogSchemaHelper {
       return undefined;
     };
 
-    return resolve(schema, false);
+    return resolve(schema, false) ?? additional;
   }
 }
