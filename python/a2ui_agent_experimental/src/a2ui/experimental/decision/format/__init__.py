@@ -12,17 +12,36 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Catalog-agnostic decision inference format contracts and facade."""
+"""Catalog-agnostic decision inference format.
+
+The conversational model writes compact `DecisionBlock` JSON, and
+`ComposedDecisionSynthesizer` turns it into A2UI v1.0 messages for any
+catalog: optional `CatalogPreset` templates first, then direct binding onto
+catalog components, then an Express or caller fallback.
+"""
 
 from __future__ import annotations
 
 from .block import CatalogPreset, DecisionBlock
+from .format import DecisionFormat, DecisionFormatFactory
+from .parser import DecisionParser
+from .pipeline import ComposedDecisionSynthesizer, DecisionFormatConfig, SynthesisResult
 from .plan_cache import CachedPlan, PlanCache, shape_signature
+from .prompt import DecisionPromptGenerator
+from .tool import DecisionRenderTool
 
 __all__ = [
     "CachedPlan",
     "CatalogPreset",
+    "ComposedDecisionSynthesizer",
     "DecisionBlock",
+    "DecisionFormat",
+    "DecisionFormatConfig",
+    "DecisionFormatFactory",
+    "DecisionParser",
+    "DecisionPromptGenerator",
+    "DecisionRenderTool",
     "PlanCache",
+    "SynthesisResult",
     "shape_signature",
 ]
