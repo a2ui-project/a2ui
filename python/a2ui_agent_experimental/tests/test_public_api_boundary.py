@@ -42,12 +42,15 @@ _ALLOWED_PUBLIC_FACADES = frozenset({
     "a2ui.core.schema.v0_8",
     "a2ui.core.schema.v0_9",
     "a2ui.core.schema.v1_0",
+    "a2ui.inference_format",
     "a2ui.inference_formats",
     "a2ui.inference_formats.direct_json",
     "a2ui.inference_formats.express",
     "a2ui.parser",
     "a2ui.processor",
+    "a2ui.prompt",
     "a2ui.rpc",
+    "a2ui.skill",
     "a2ui.transformers",
     "a2ui.transformers.macros",
     "a2ui.utils",
@@ -61,6 +64,7 @@ _ALLOWED_TEST_FACADES = _ALLOWED_PUBLIC_FACADES | frozenset({
     "a2ui.experimental.decision.payload",
     "a2ui.experimental.decision.prose",
     "a2ui.experimental.decision.rpc",
+    "a2ui.experimental.vertical",
 })
 
 

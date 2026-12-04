@@ -73,6 +73,26 @@ UNSUPPORTED_SUITES: dict[str, str] = {
         " agent/direct_json/response_streaming.yaml and"
         " agent/express/response_streaming.yaml."
     ),
+    "agent/vertical/compiler.yaml": (
+        "Vertical format lives in a2ui-agent-experimental and is tested in"
+        " python/a2ui_agent_experimental/tests."
+    ),
+    "agent/vertical/decompiler.yaml": (
+        "Vertical format lives in a2ui-agent-experimental and is tested in"
+        " python/a2ui_agent_experimental/tests."
+    ),
+    "agent/vertical/prompt_generator.yaml": (
+        "Vertical format lives in a2ui-agent-experimental and is tested in"
+        " python/a2ui_agent_experimental/tests."
+    ),
+    "agent/vertical/response_parser.yaml": (
+        "Vertical format lives in a2ui-agent-experimental and is tested in"
+        " python/a2ui_agent_experimental/tests."
+    ),
+    "agent/vertical/response_streaming.yaml": (
+        "Vertical format lives in a2ui-agent-experimental and is tested in"
+        " python/a2ui_agent_experimental/tests."
+    ),
 }
 
 
