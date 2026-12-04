@@ -197,26 +197,30 @@ export function validateLength(val: unknown, min?: number, max?: number): Valida
   };
 }
 
+const DECIMAL_NUMBER_REGEX = /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
+
 /**
- * Parses a numeric value from a number or numeric string.
+ * Parses a numeric value from a number or decimal numeric string.
  *
- * Blank or whitespace-only strings, `null`, `undefined`, and non-numeric values
- * return `NaN` rather than coercing to `0`.
+ * Blank or whitespace-only strings, non-decimal numeric literals (such as
+ * `0x10`, `0b10`, `0o10`, or `1_000`), `null`, `undefined`, and non-numeric
+ * values return `NaN` rather than coercing to `0`.
  */
 export function parseNumericValue(val: unknown): number {
   if (typeof val === 'number') return val;
   if (typeof val === 'boolean') return val ? 1 : 0;
   if (typeof val === 'string') {
     const trimmed = val.trim();
-    return trimmed === '' ? Number.NaN : Number(trimmed);
+    return DECIMAL_NUMBER_REGEX.test(trimmed) ? Number(trimmed) : Number.NaN;
   }
   return Number.NaN;
 }
 
 /**
  * Attaches a runtime-only argument schema to `impl` whose `value` property
- * also accepts a `string` (for values bound from `TextField(variant: "number")`),
- * leaving `impl.schema` unchanged for static wire validation and `Catalog.toJson()`.
+ * also accepts a `string`, `null`, or `undefined` (for values bound from
+ * `TextField(variant: "number")` or unset/null data bindings), leaving
+ * `impl.schema` unchanged for static wire validation and `Catalog.toJson()`.
  */
 export function withStringValue(impl: FunctionImplementation): FunctionImplementation {
   const effects: z.ZodEffectsDef['effect'][] = [];
@@ -229,7 +233,7 @@ export function withStringValue(impl: FunctionImplementation): FunctionImplement
     return impl;
   }
   const valueSchema = inner.shape['value'] as z.ZodTypeAny;
-  let widenedValue: z.ZodTypeAny = z.union([valueSchema, z.string()]);
+  let widenedValue: z.ZodTypeAny = z.union([valueSchema, z.string(), z.null(), z.undefined()]);
   if (valueSchema.description !== undefined) {
     widenedValue = widenedValue.describe(valueSchema.description);
   }
@@ -242,6 +246,17 @@ export function withStringValue(impl: FunctionImplementation): FunctionImplement
         : baseObj;
   if (inner.description !== undefined) {
     widened = widened.describe(inner.description);
+  }
+  if (!valueSchema.isOptional()) {
+    widened = widened.superRefine((args, ctx) => {
+      if (!Object.hasOwn(args as Record<string, unknown>, 'value')) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['value'],
+          message: 'Required',
+        });
+      }
+    });
   }
   for (let i = effects.length - 1; i >= 0; i--) {
     widened = new z.ZodEffects({

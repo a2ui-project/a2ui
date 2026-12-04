@@ -80,16 +80,27 @@ bool isTruthy(Object? value) => switch (value) {
 /// Coerces [value] to a `bool` according to the `DynamicBoolean` rules.
 bool isTruthyOrValid(Object? value) => coerceDynamicBoolean(value);
 
+final RegExp _decimalNumber = RegExp(
+  r'^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$',
+);
+
 /// Reads [value] as a number, or `NaN` when it is not one.
 ///
-/// Numbers pass through, booleans read as 1 and 0, and non-empty strings are
-/// parsed after trimming. Blank strings, `null`, lists and maps read as `NaN`.
+/// Numbers pass through, booleans read as 1 and 0, and non-empty decimal
+/// strings are parsed after trimming. Blank strings, non-decimal literals
+/// (such as `0x10` or `1_000`), `null`, lists and maps read as `NaN`.
 num toNumber(Object? value) => switch (value) {
   final num n => n,
   final bool b => b ? 1 : 0,
-  final String s => double.tryParse(s.trim()) ?? double.nan,
+  final String s => _parseDecimalString(s),
   _ => double.nan,
 };
+
+num _parseDecimalString(String value) {
+  final String trimmed = value.trim();
+  if (!_decimalNumber.hasMatch(trimmed)) return double.nan;
+  return double.tryParse(trimmed) ?? double.nan;
+}
 
 /// Renders [value] as text: `null` as an empty string, integral doubles
 /// without a trailing `.0`, and maps and lists as compact JSON.

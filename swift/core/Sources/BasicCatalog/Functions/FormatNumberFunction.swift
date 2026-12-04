@@ -49,15 +49,7 @@ public final class FormatNumberFunction: FunctionImplementation,
   }
 
   public func evaluate(arguments: [String: JSONValue], context: DataContext) throws -> JSONValue {
-    let numberValue: Double
-    if let val = arguments["value"]?.doubleValue, val.isFinite {
-      numberValue = val
-    } else if let valStr = arguments["value"]?.stringValue,
-      let parsed = Double(valStr.trimmingCharacters(in: .whitespacesAndNewlines)),
-      parsed.isFinite
-    {
-      numberValue = parsed
-    } else {
+    guard let numberValue = arguments["value"]?.parsedFiniteNumber else {
       return .string("")
     }
 

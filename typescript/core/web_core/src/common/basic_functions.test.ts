@@ -93,6 +93,13 @@ describe('Common Basic Functions', () => {
       assert.strictEqual(validateNumeric('not-a-number' as any).valid, false);
       assert.strictEqual(validateNumeric('', 0, 10).valid, false);
       assert.strictEqual(validateNumeric('   ', 0, 10).valid, false);
+      assert.strictEqual(validateNumeric('0x10', 0, 100).valid, false);
+      assert.strictEqual(validateNumeric('0b10', 0, 100).valid, false);
+      assert.strictEqual(validateNumeric('0o10', 0, 100).valid, false);
+      assert.strictEqual(validateNumeric('1_000', 0, 2000).valid, false);
+      assert.strictEqual(validateNumeric('Infinity', 0).valid, false);
+      assert.strictEqual(validateNumeric('-Infinity', undefined, 0).valid, false);
+      assert.strictEqual(validateNumeric('NaN', 0).valid, false);
       assert.strictEqual(validateNumeric(null, 0, 10).valid, false);
       assert.strictEqual(validateNumeric(undefined, 0, 10).valid, false);
     });

@@ -52,7 +52,17 @@ from babel.numbers import format_decimal, format_currency, get_currency_symbol
 import re as _re
 
 
+_DECIMAL_NUMBER_RE = re.compile(
+    r"^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$"
+)
+
+
 def _to_float(val: Any) -> float:
+    if isinstance(val, str):
+        trimmed = val.strip()
+        if not _DECIMAL_NUMBER_RE.fullmatch(trimmed):
+            raise ValueError(f"Cannot convert to number: {val}")
+        val = trimmed
     try:
         return float(val)
     except (ValueError, TypeError):

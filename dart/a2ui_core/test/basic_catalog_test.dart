@@ -672,6 +672,27 @@ void main() {
           message: 'Value must be a valid number.',
         ),
       );
+      expect(
+        _call(v10, 'numeric', {'value': '0x10', 'min': 0, 'max': 100}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(
+        _call(v10, 'numeric', {'value': '1_000', 'min': 0, 'max': 2000}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(
+        _call(v10, 'numeric', {'value': 'NaN', 'min': 0}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
       expect(_call(v10, 'formatNumber', {'value': 'Infinity'}), '');
       expect(
         _call(v10, 'formatCurrency', {'value': '-Infinity', 'currency': 'USD'}),

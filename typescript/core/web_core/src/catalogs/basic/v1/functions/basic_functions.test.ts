@@ -312,6 +312,28 @@ describe('v1.0 BASIC_FUNCTIONS', () => {
         (invoke('numeric', {value: 'Infinity', min: 0}) as {valid: boolean}).valid,
         false,
       );
+      // Resolved null and undefined on value (from null/unset bindings) reach the function instead
+      // of throwing EXPRESSION_ERROR, while omitting the required value key still throws.
+      assert.strictEqual(
+        (invoke('numeric', {value: null, min: 0}) as {valid: boolean}).valid,
+        false,
+      );
+      assert.strictEqual(
+        (invoke('numeric', {value: undefined, min: 0}) as {valid: boolean}).valid,
+        false,
+      );
+      assert.strictEqual(invoke('formatNumber', {value: null, decimals: 2}), '');
+      assert.strictEqual(invoke('formatNumber', {value: undefined, decimals: 2}), '');
+      assert.strictEqual(invoke('formatCurrency', {value: null, currency: 'USD', decimals: 2}), '');
+      assert.strictEqual(
+        invoke('pluralize', {value: null, zero: 'none', one: 'item', other: 'items'}),
+        'items',
+      );
+      assert.strictEqual(
+        invoke('pluralize', {value: undefined, zero: 'none', one: 'item', other: 'items'}),
+        'items',
+      );
+      assert.throws(() => invoke('numeric', {min: 1}), {name: 'A2uiExpressionError'});
       // decimals stays strictly DynamicNumber; unknown keys and missing min/max still fail.
       assert.throws(() => invoke('formatNumber', {value: '1234.5', decimals: '2'}), {
         name: 'A2uiExpressionError',
