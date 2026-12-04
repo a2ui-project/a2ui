@@ -31,6 +31,7 @@ from typing import Any
 import pytest
 import yaml
 
+from a2ui.core.common import to_canonical_version
 from a2ui.core.exceptions import (
     A2uiCatalogError,
     A2uiDataError,
@@ -41,6 +42,7 @@ from a2ui.core.exceptions import (
     A2uiStateError,
     A2uiValidationError,
 )
+from a2ui.core.schema import ProtocolVersion
 
 # Loaded by path and registered under this name by ../conftest.py.
 from a2ui_core_tests_conformance_case_runner import (  # noqa: F401 (re-exported)
@@ -72,16 +74,10 @@ CATEGORY_TO_EXCEPTION = {
 }
 
 
-SUPPORTED_PROTOCOL_VERSIONS = {
-    "v0.8",
-    "v0.9",
-    "v0.9.1",
-    "v1.0",
-    "0.8",
-    "0.9",
-    "0.9.1",
-    "1.0",
-}
+SUPPORTED_PROTOCOL_VERSIONS = frozenset(
+    to_canonical_version(version) for version in ProtocolVersion
+)
+"""The canonical form (`to_canonical_version`) of each version Python runs."""
 
 
 RUNNER = CaseRunner(
@@ -134,13 +130,14 @@ def _protocol_version_from_catalogs_list(catalogs: Any) -> str | None:
 
 
 def _protocol_version_from_catalog_id(cat_id: str) -> str:
+    """The wire version of the protocol a catalog ID names, v0.9 by default."""
     if "v08" in cat_id or "v0_8" in cat_id:
-        return "v0.8"
+        return ProtocolVersion.V0_8.value
     if "v09" in cat_id or "v0_9" in cat_id:
-        return "v0.9"
+        return ProtocolVersion.V0_9.value
     if "v10" in cat_id or "v1_0" in cat_id or "v1.0" in cat_id:
-        return "1.0"
-    return "v0.9"
+        return ProtocolVersion.V1_0.value
+    return ProtocolVersion.V0_9.value
 
 
 def resolve_protocol_version(case: dict[str, Any]) -> str | None:
@@ -268,7 +265,7 @@ def run_conformance_case(
     recorded as xfailed; an unknown key fails a case either way.
     """
     ver = resolve_protocol_version(case)
-    if ver and ver not in SUPPORTED_PROTOCOL_VERSIONS:
+    if ver and to_canonical_version(ver) not in SUPPORTED_PROTOCOL_VERSIONS:
         pytest.fail(
             f"Test case '{test_id}' specifies unsupported protocol version '{ver}'."
         )

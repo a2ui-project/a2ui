@@ -23,6 +23,8 @@ import os
 import re
 from typing import Any
 
+from a2ui.core.common import is_at_least_version, to_canonical_version
+from a2ui.core.schema import ProtocolVersion
 from a2ui.inference_formats import to_message_dicts
 
 from .conformance_helpers import load_conformance_json
@@ -209,19 +211,22 @@ V1_ONLY_CASES: dict[str, str] = {
 
 
 def swap_version(version: Any) -> Any:
-    """Swaps between v1.0 and v0.9 version strings."""
-    if version in ("1.0", "v1.0"):
-        return "v0.9"
-    if version == "v0.9":
-        return "1.0"
+    """Swaps between the v1.0 and v0.9 wire version strings.
+
+    Matches spellings exactly rather than by canonical version, so that a case
+    sending a malformed version on purpose (such as "0.9") keeps it.
+    """
+    if version in (ProtocolVersion.V1_0.value, "v1.0"):
+        return ProtocolVersion.V0_9.value
+    if version == ProtocolVersion.V0_9.value:
+        return ProtocolVersion.V1_0.value
     return version
 
 
 def _is_version_at_least_1_0(version_str: Any) -> bool:
     if not isinstance(version_str, str):
         return False
-    normalized = version_str.removeprefix("v")
-    return normalized.startswith("1.")
+    return is_at_least_version(version_str, ProtocolVersion.V1_0)
 
 
 def _replace_child_refs(node: Any) -> Any:
@@ -574,7 +579,7 @@ def v09_skip_reason(suite: str, case: Mapping[str, Any]) -> str | None:
     args = case.get("args")
     catalog_source = args if isinstance(args, Mapping) else case
     cat_ver = case_catalog_version(catalog_source)
-    if cat_ver in ("0.8", "v0.8", "0.9", "v0.9"):
+    if to_canonical_version(cat_ver) in ("0.8", "0.9"):
         return f"Case already targets protocol version {cat_ver}."
 
     catalogs = catalog_source.get("catalogs")
