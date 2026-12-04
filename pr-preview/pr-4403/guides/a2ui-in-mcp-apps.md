@@ -10,12 +10,12 @@ The `@a2ui/embed` library packages an A2UI v1.0 [renderer](/concepts/glossary/#r
 
 Both modes build on the same `@a2ui/embed` iframe runtime, `a2ui-embed build` CLI, and `structuredContent.a2ui` contract. They differ in whether the outer host model or a backend agent authors the [A2UI Express](/concepts/inference-formats/) layout:
 
-| Mode                                                                | Packages                                 | Who authors A2UI  | Server LLM needed | Best fit                                                                                                                                                           |
-| :------------------------------------------------------------------ | :--------------------------------------- | :---------------- | :---------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Host-authored rendering kit](#build-a-host-authored-rendering-kit) | `@a2ui/embed/mcp/server`                 | Host model        | No                | Specialized rendering kits for one narrow domain over data the host already has (`sendDataModel` + `submit`), with optional `app.action` and `app.followUp` hooks. |
-| [Server-authored agent](#compose-surfaces-with-a-server-side-agent) | `@a2ui/embed/mcp/server` + `@a2ui/agent` | Server-side agent | Yes               | Hosted 1P or SaaS MCP servers that already run a backend agent, need single-turn latency, and keep A2UI invisible to the host model.                               |
+| Mode                                                                | Packages                                 | Who authors A2UI  | Server LLM needed | Best fit                                                                                                                                                  |
+| :------------------------------------------------------------------ | :--------------------------------------- | :---------------- | :---------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Host-authored rendering kit](#build-a-host-authored-rendering-kit) | `@a2ui/embed/mcp/server`                 | Host model        | No                | Specialized rendering kits for one narrow domain over data the host already has (`sendDataModel` + `submit`), with optional custom `app.action` handlers. |
+| [Server-authored agent](#compose-surfaces-with-a-server-side-agent) | `@a2ui/embed/mcp/server` + `@a2ui/agent` | Server-side agent | Yes               | Hosted 1P or SaaS MCP servers that already run a backend agent, need single-turn latency, and keep A2UI invisible to the host model.                      |
 
-The guide below starts with a host-authored rendering kit (requiring no backend LLM or API key), then shows how to add custom `app.action` and `app.followUp` handlers, and finally shows how to compose surfaces with a server-side agent.
+The guide below starts with a host-authored rendering kit (requiring no backend LLM or API key), then shows how to add custom `app.action` handlers for in-place updates and `ui/message` chat turns, and finally shows how to compose surfaces with a server-side agent.
 
 > **Note**
   See the [MCP Integration Overview](/guides/mcp-overview/) to compare all four MCP patterns. Use this
@@ -27,7 +27,7 @@ The guide below starts with a host-authored rendering kit (requiring no backend 
 
 ## Build a host-authored rendering kit
 
-A domain rendering kit pairs custom Web Components with `app.registerExpressTools` from `@a2ui/embed/mcp/server` so the host model can render specialized interactive views for one narrow field without running a backend LLM. A kit works over data the host already gathered from local tools, web search, or other MCP servers, and can optionally register custom server actions and follow-ups.
+A domain rendering kit pairs custom Web Components with `app.registerExpressTools` from `@a2ui/embed/mcp/server` so the host model can render specialized interactive views for one narrow field without running a backend LLM. A kit works over data the host already gathered from local tools, web search, or other MCP servers, and can optionally register custom server actions.
 
 The steps below walk through a **flights** kit that displays and selects flight options. Flights is an illustrative domain example; replace the flights catalog, widgets, and tool names with your own domain.
 
@@ -42,7 +42,7 @@ npm install @a2ui/embed @a2ui/web_core @a2ui/lit lit @modelcontextprotocol/sdk z
 `@a2ui/embed` exports three entry points:
 
 - `@a2ui/embed/build`: builds your catalog and the bundled Lit renderer into a single-file HTML bundle and catalog schema file.
-- `@a2ui/embed/mcp/server`: serves the app resource, registers host-authored Express tools (`app.registerExpressTools`), validates messages, and routes in-place actions and follow-ups.
+- `@a2ui/embed/mcp/server`: serves the app resource, registers host-authored Express tools (`app.registerExpressTools`), validates messages, and routes actions for in-place updates and `ui/message` chat turns.
 - `@a2ui/embed/contract`: defines the `structuredContent.a2ui` wire schema and helper types.
 
 ### Step 2: Define a flights catalog and build the app HTML
@@ -107,7 +107,7 @@ Keep two rules in mind when building catalogs with `a2ui-embed build`:
 Call `createA2uiApp` from `@a2ui/embed/mcp/server` to serve `dist/a2ui-app.html` as `ui://a2ui/app.html`, then call `app.registerExpressTools`:
 
 - `app.registerExpressTools` registers two tools automatically: a plain-text guide tool (`get_flights_ui_guide`) returning your catalog signatures, registered actions, and optional Express examples, and an MCP App render tool (`render_flights_view`) that compiles host-authored Express format into A2UI v1.0 JSON format, enables `sendDataModel: true` by default, validates every message against `dist/a2ui-app.catalog.json`, and returns actionable repair diagnostics on error.
-- Setting `allowSubmit: true` registers a built-in `submit` follow-up action (`Event("submit", {action: "...", summary: $/...})`) so interactive user selections post back into chat via a sanitized, JSON-quoted `ui/message` without writing any backend database or API handlers.
+- Setting `allowSubmit: true` registers a built-in `submit` action (`Event("submit", {action: "...", summary: $/...})`) so interactive user selections post back into chat via `ui/message` without writing any backend database or API handlers.
 
 Create `src/server.ts`. Pass `new URL(..., import.meta.url)` rather than relative paths so the server finds `dist/` regardless of the working directory chosen by the MCP host; `createA2uiApp` re-reads `html` on every `resources/read` request so rebuilding the bundle updates the app without restarting the server:
 
@@ -127,7 +127,7 @@ export function createFlightsKitServer(): McpServer {
   app.registerExpressTools({
     guideToolName: 'get_flights_ui_guide', // Optional (default: 'get_a2ui_guide')
     renderToolName: 'render_flights_view', // Optional (default: 'render_a2ui')
-    allowSubmit: true, // Optional (default: false); registers built-in `submit` follow-up
+    allowSubmit: true, // Optional (default: false); registers built-in `submit` action
     examples: {
       // Optional: few-shot Express templates for your main layouts
       flight_options: [
@@ -281,15 +281,17 @@ For hosts that lazy-load MCP tool schemas or bundle plugins with skills and rule
 
 Ask the host to compare nonstop flights from SFO to Tokyo. The host gathers the options, authors a compact Express layout over your flights catalog, displays the interactive card inline, and receives your selection back through `sendDataModel` and `submit`.
 
-### Handle custom actions and follow-ups
+### Handle custom actions
 
-When a kit needs custom button behavior beyond the built-in `submit` follow-up, register handlers on `app` before calling `app.registerExpressTools` (omitting `allowSubmit` when domain actions replace generic submission):
+When a kit needs custom button behavior beyond the built-in `submit` action, register handlers with `app.action` before calling `app.registerExpressTools` (omitting `allowSubmit` when domain actions replace generic submission).
 
-- **In-place server actions (`app.action`)**: Handle clicks routed through the app-only `a2ui_action` tool (`_meta.ui.visibility: ['app']`), validating `event.context` against `argsSchema` and returning targeted [`updateDataModel`](/specification/v1.0/schemas/#agent_to_renderer.json/$defs/UpdateDataModelMessage) updates without starting a new model turn.
-- **Templated follow-ups (`app.followUp`)**: Turn a button click into a user chat message via `ui/message`. Each `{placeholder}` token in `template` is validated, truncated (default: `80` characters, configurable with `maxValueLength`), and JSON-quoted so untrusted values cannot inject instructions. If a host does not advertise or declines `ui/message`, `@a2ui/embed` displays the formatted reply in an inline notice so the user can still copy or send it.
+Every action routes through the app-only `a2ui_action` tool (`_meta.ui.visibility: ['app']`) and validates `event.context` against `argsSchema`. A single handler can return:
+
+- **In-place surface updates (`a2ui`)**: Targeted [`updateDataModel`](/specification/v1.0/schemas/#agent_to_renderer.json/$defs/UpdateDataModelMessage) or component updates applied inside the iframe without starting a new model turn.
+- **A chat turn (`userMessage`)**: Plain text posted back to the conversation via `ui/message` (you can return `a2ui` and `userMessage` together to update the card and advance the chat in one click). `@a2ui/embed` strips unsafe control and bidirectional formatting characters and caps UTF-8 byte length at 4 KiB by default (`maxUserMessageBytes` on `createA2uiApp` or per `app.action`; pass `null` to disable the cap). Constrain untrusted fields tightly in `argsSchema` (enums, regexes, length limits) when interpolating them into `userMessage`. If a host does not advertise or declines `ui/message`, `@a2ui/embed` displays the text in an inline notice so the user can still copy or send it.
 
 ```typescript
-// src/server.ts (custom action and follow-up handlers)
+// src/server.ts (custom action handlers)
 import {z} from 'zod';
 
 app.action(
@@ -309,14 +311,22 @@ app.action(
   }),
 );
 
-app.followUp('draft_itinerary_summary', {
-  description: 'Asks the chat assistant to summarize the selected flight for a trip plan.',
-  template: 'Summarize flight {flightNumber} on {date} for my trip plan.',
-  argsSchema: {flightNumber: z.string(), date: z.string()},
-});
+app.action(
+  'draft_itinerary_summary',
+  {
+    description: 'Asks the chat assistant to summarize the selected flight for a trip plan.',
+    argsSchema: {
+      flightNumber: z.string().regex(/^[A-Z0-9]{2}\s?\d{1,4}$/),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    },
+  },
+  ({flightNumber, date}) => ({
+    userMessage: `Summarize flight ${flightNumber} on ${date} for my trip plan.`,
+  }),
+);
 ```
 
-`app.registerExpressTools` automatically documents every registered `app.action` and `app.followUp` contract in `get_flights_ui_guide` so the host model binds buttons only to actions your server accepts.
+`app.registerExpressTools` automatically documents every registered `app.action` contract in `get_flights_ui_guide` so the host model binds buttons only to actions your server accepts.
 
 ---
 
@@ -397,7 +407,7 @@ Any MCP server in Python, Go, Rust, or Java can serve an HTML file built by `a2u
 
 1. Register `ui://a2ui/app.html` as an MCP resource with MIME type `text/html;profile=mcp-app`, returning the contents of `dist/a2ui-app.html`.
 2. Attach `_meta: {"ui": {"resourceUri": "ui://a2ui/app.html"}}` to model-facing UI tools, and return a text summary in `content` plus `{"a2ui": {"messages": [...]}}` in `structuredContent`.
-3. Register an app-only `a2ui_action` tool (`_meta: {"ui": {"visibility": ["app"]}}`) accepting `{name, surfaceId, sourceComponentId?, context}` to handle button clicks and follow-ups.
+3. Register an app-only `a2ui_action` tool (`_meta: {"ui": {"visibility": ["app"]}}`) accepting `{name, surfaceId, sourceComponentId?, context}` to handle button clicks and `userMessage` chat turns.
 
 In Python (`pip install "mcp>=1.20,<2" a2ui-agent-sdk`), transform Express format into A2UI v1.0 JSON from either the host model or a backend model with `A2uiGenerator` and wrap the resulting messages in `CallToolResult`:
 
@@ -443,7 +453,7 @@ MCP Apps iframes default to `default-src 'none'` with inline `<script>` and `<st
 - **Bundled static assets**: Import `.webp`, `.png`, `.jpg`, or `.svg` assets inside your custom catalog components and let `a2ui-embed build` inline them as `data:` URIs in `dist/a2ui-app.html` with zero network requests and zero CSP changes.
 - **Server-side `data:` URI hydration (`transformMessages`)**: When your server hydrates partner image hosts across varying origins, pass a `transformMessages` hook to `app.registerExpressTools` that fetches and downscales **only server-owned or allowlisted URLs** with SSRF checks and inlines `data:` URIs into **component props** rather than `dataModel` so `sendDataModel` context stays below its 16 KiB limit.
 
-`createA2uiApp` also accepts optional `csp.connectDomains`, `resourceUri` (default: `'ui://a2ui/app.html'`), `resourceName` (default: `'A2UI app'`), and `prefersBorder` (default: host decides):
+`createA2uiApp` also accepts optional `csp.connectDomains`, `resourceUri` (default: `'ui://a2ui/app.html'`), `resourceName` (default: `'A2UI app'`), `prefersBorder` (default: host decides), and `maxUserMessageBytes` (default: `4096` bytes / 4 KiB; pass `null` to disable):
 
 ```typescript
 const app = createA2uiApp(server, {
@@ -500,7 +510,7 @@ Any rule targeting `.a2ui-embed` overrides these defaults as well as the contain
 | :------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | App resource        | Default URI `ui://a2ui/app.html` (`DEFAULT_RESOURCE_URI`), MIME type `text/html;profile=mcp-app`. Tools reference it in `_meta.ui.resourceUri`. Bump the URI on breaking changes to bypass host HTML caches.            |
 | Tool result         | `content: [{type: 'text', text}]` carries the model summary; `structuredContent.a2ui` (`A2UI_STRUCTURED_KEY`) carries `EmbedPayload`, kept out of model context by MCP Apps hosts.                                      |
-| `EmbedPayload`      | `{messages: AgentToRendererMessage[]; followUp?: {text: string}}` (`EmbedPayloadSchema`). Only `createSurface`, `updateComponents`, `updateDataModel`, and `deleteSurface` are delivered.                               |
+| `EmbedPayload`      | `{messages: AgentToRendererMessage[]; userMessage?: {text: string}}` (`EmbedPayloadSchema`). Only `createSurface`, `updateComponents`, `updateDataModel`, and `deleteSurface` are delivered.                            |
 | Action tool         | `a2ui_action` (`ACTION_TOOL_NAME`) with `_meta.ui.visibility: ['app']`. Called with `ActionCall` (`{name: string; surfaceId: string; sourceComponentId?: string; context: Record<string, unknown>}`).                   |
 | Catalog schema file | `{catalogs: Record<string, Record<string, unknown>>}` (`CatalogSchemaFileSchema`), emitted next to the HTML bundle as `*.catalog.json` with each catalog's JSON Schema, `protocolVersion`, and optional `instructions`. |
 
@@ -537,7 +547,7 @@ sequenceDiagram
     Note over App,Host: User clicks submit or a domain action button
     App->>Host: tools/call (a2ui_action with ActionCall)
     Host->>Server: tools/call (a2ui_action)
-    Server-->>Host: CallToolResult (in-place updateDataModel or followUp)
+    Server-->>Host: CallToolResult (in-place updateDataModel and/or userMessage)
     Host-->>App: Tool result applied in place (or ui/message posted)
     Note over App,Host: User edits input on sendDataModel surface
     App->>Host: ui/update-model-context (debounced 300 ms, <= 16 KiB)
