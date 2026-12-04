@@ -254,10 +254,11 @@ def _empty_strategy_summary() -> dict[str, Any]:
 
 
 def _count_fallbacks(samples: list[dict[str, Any]]) -> int:
-    """Counts samples whose metadata records a `decision_fallback_source`."""
+    """Counts samples whose metadata records a decision fallback."""
     count = 0
     for sample in samples:
-        if (sample.get("metadata") or {}).get("decision_fallback_source"):
+        meta = sample.get("metadata") or {}
+        if meta.get("decision_fallback") or meta.get("decision_fallback_source"):
             count += 1
     return count
 

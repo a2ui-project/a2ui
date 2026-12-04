@@ -77,6 +77,15 @@ def test_report_evals_strategy_summary_and_compare_table() -> None:
     summary = report_evals.strategy_summary(fake_log)
     assert summary["algorithmic_pass_rate"] == 1.0
     assert summary["combined_pass_rate"] == 1.0
+    assert summary["fallback_rate"] == 0.0
+
+    fallback_log = {
+        "samples": [
+            {"scores": {}, "metadata": {"decision_fallback": True}},
+            {"scores": {}, "metadata": {"decision_fallback": False}},
+        ]
+    }
+    assert report_evals.strategy_summary(fallback_log)["fallback_rate"] == 0.5
     table = compare_strategies.render_markdown_table([{
         "version": "1.0",
         "strategy": "decision",
