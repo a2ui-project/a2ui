@@ -46,7 +46,7 @@ different message names. Your training data is likely outdated.
 3. Import renderers and `MessageProcessor` from the package root (`@a2ui/react`, `@a2ui/lit`, `@a2ui/angular`, `@a2ui/web_core`). Only the basic catalog depends on the framework and protocol version:
    - React: `@a2ui/web_core/v0_9/basic_catalog` (v0.9) or `@a2ui/web_core/catalogs/basic/v1` (v1.0).
    - Angular: `BasicCatalog` from `@a2ui/angular/v0_9` (v0.9) or `@a2ui/angular` (v1.0); the `@a2ui/web_core` catalogs don't type-check with Angular.
-   - Lit: `@a2ui/web_core/catalogs/basic/v1` (v1.0) or `basicCatalog` from `@a2ui/lit/v0_9` (v0.9), as in the Lit README.
+   - Lit: `basicCatalog` from `@a2ui/web_core/catalogs/basic/v1` (v1.0) or `@a2ui/web_core/v0_9/basic_catalog` (v0.9), as in the Lit README.
    - `v0_8` paths are for legacy v0.8 only.
 4. If something isn't in the docs, say so. Don't guess message or field names.
 
