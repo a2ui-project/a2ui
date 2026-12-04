@@ -24,13 +24,14 @@ from .format_harness import run_decompile_case
 from .format_harness import run_format_case
 from .format_harness import run_response_parser_case
 from .format_harness import run_response_streaming_case
-from .lowering import SUITE_VERSIONS
+from .lowering import suite_version_params
 
 cases_compiler = get_marked_conformance_cases("agent/express/compiler.yaml")
 
 
-@pytest.mark.parametrize("version", SUITE_VERSIONS)
-@pytest.mark.parametrize("suite, test_case", cases_compiler)
+@pytest.mark.parametrize(
+    "suite, test_case, version", suite_version_params(cases_compiler)
+)
 def test_compiler_conformance(suite, test_case, version):
     run_compile_case(suite, test_case, version)
 
@@ -38,8 +39,9 @@ def test_compiler_conformance(suite, test_case, version):
 cases_decompiler = get_marked_conformance_cases("agent/express/decompiler.yaml")
 
 
-@pytest.mark.parametrize("version", SUITE_VERSIONS)
-@pytest.mark.parametrize("suite, test_case", cases_decompiler)
+@pytest.mark.parametrize(
+    "suite, test_case, version", suite_version_params(cases_decompiler)
+)
 def test_decompiler_conformance(suite, test_case, version):
     run_decompile_case(suite, test_case, version)
 
@@ -49,8 +51,9 @@ cases_response_parser = get_marked_conformance_cases(
 )
 
 
-@pytest.mark.parametrize("version", SUITE_VERSIONS)
-@pytest.mark.parametrize("suite, test_case", cases_response_parser)
+@pytest.mark.parametrize(
+    "suite, test_case, version", suite_version_params(cases_response_parser)
+)
 def test_response_parser_conformance(suite, test_case, version):
     run_response_parser_case(suite, test_case, version)
 
@@ -60,8 +63,9 @@ cases_response_streaming = get_marked_conformance_cases(
 )
 
 
-@pytest.mark.parametrize("version", SUITE_VERSIONS)
-@pytest.mark.parametrize("suite, test_case", cases_response_streaming)
+@pytest.mark.parametrize(
+    "suite, test_case, version", suite_version_params(cases_response_streaming)
+)
 def test_response_streaming_conformance(suite, test_case, version):
     run_response_streaming_case(suite, test_case, version)
 
@@ -71,7 +75,8 @@ cases_prompt_generator = get_marked_conformance_cases(
 )
 
 
-@pytest.mark.parametrize("version", SUITE_VERSIONS)
-@pytest.mark.parametrize("suite, test_case", cases_prompt_generator)
+@pytest.mark.parametrize(
+    "suite, test_case, version", suite_version_params(cases_prompt_generator)
+)
 def test_prompt_generator_conformance(suite, test_case, version, tmp_path):
     run_format_case(test_case, tmp_path, suite=suite, version=version)

@@ -35,12 +35,12 @@ from .format_harness import (
     format_for,
 )
 from .lowering import (
-    SUITE_VERSIONS,
     first_catalog_id,
     lift_value_keys,
     lower_catalog_entry,
     lower_messages,
     lower_text,
+    suite_version_params,
     v09_skip_reason,
 )
 
@@ -97,8 +97,9 @@ def _assert_expected_surfaces(
             assert actual_data == expected_surface["data"]
 
 
-@pytest.mark.parametrize("version", SUITE_VERSIONS)
-@pytest.mark.parametrize("suite, test_case", case_params(SUITE, CASES))
+@pytest.mark.parametrize(
+    "suite, test_case, version", suite_version_params(case_params(SUITE, CASES))
+)
 def test_renderer_state_conformance(
     suite: str, test_case: dict[str, Any], version: str
 ) -> None:
