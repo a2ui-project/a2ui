@@ -103,8 +103,8 @@ import {renderMarkdown} from '@a2ui/markdown-it';
 setMarkdownRenderer(renderMarkdown);
 ```
 
-For v0.9, import `setMarkdownRenderer` from `@a2ui/web_core/v0_9/basic_catalog`
-instead.
+For v0.9 and v0.9.1, import `setMarkdownRenderer` from
+`@a2ui/web_core/v0_9/basic_catalog` instead.
 
 ## Defining Custom Components
 
