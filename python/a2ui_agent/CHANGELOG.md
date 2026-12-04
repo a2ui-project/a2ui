@@ -1,5 +1,12 @@
 ## Unreleased
 
+- Added the unified `a2ui.agent` public facade package
+  ([#4549](https://github.com/a2ui-project/a2ui/pull/4549)).
+- `ExpressPromptGenerator` now documents component property descriptions shared
+  by a strict majority of a catalog's components once in a
+  `Common Component Properties` section while keeping full positional component
+  signatures and preserving per-component description overrides
+  ([#3403](https://github.com/a2ui-project/a2ui/issues/3403), [#4421](https://github.com/a2ui-project/a2ui/pull/4421)).
 - **BREAKING CHANGE**: (v1_0) `RendererState.check_topology` and
   `validate_payload` on created surfaces (and therefore `Parser.parse_response`
   and `ResponseStream`) reject v1.0 `{"@call": "@index"}` function calls on
@@ -30,6 +37,12 @@
   `raw_string_prefixes` argument on `BlockLexer`) so a raw string ending in `\`
   does not swallow the closing `</a2ui>` tag
   ([#4480](https://github.com/a2ui-project/a2ui/pull/4480)).
+- `Skill.to_markdown()` writes every string value in the YAML frontmatter, and
+  every key below the top level, in double quotes and on one line, so a string
+  such as `1e3` or `0o17` reads back as a string under YAML 1.2 as well as
+  YAML 1.1. For any other value, the parsed frontmatter is unchanged
+  ([#4559](https://github.com/a2ui-project/a2ui/issues/4559),
+  [#4560](https://github.com/a2ui-project/a2ui/pull/4560)).
 
 ## 0.13.0 (2026-12-02)
 

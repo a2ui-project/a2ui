@@ -4203,6 +4203,29 @@ const EVALUATE_FUNCTION_KNOWN_KEYS = {
   surface: new Set(['catalogId']),
 };
 
+/**
+ * Compares an `evaluate_function` result against `expect`, allowing a
+ * single-key `{valid}` expectation to match a `ValidationResult` object that
+ * also carries `message`, `code`, or `severity`.
+ */
+function assertEvaluateFunctionResult(actualJson, expect) {
+  if (expect === undefined) return;
+  if (
+    expect !== null &&
+    typeof expect === 'object' &&
+    !Array.isArray(expect) &&
+    Object.keys(expect).length === 1 &&
+    'valid' in expect &&
+    actualJson !== null &&
+    typeof actualJson === 'object' &&
+    'valid' in actualJson
+  ) {
+    assert.strictEqual(actualJson.valid, expect.valid);
+  } else {
+    assert.deepStrictEqual(actualJson, expect);
+  }
+}
+
 function validateEvaluateFunctionTestCase(testCase) {
   assertKnownKeys(testCase, EVALUATE_FUNCTION_KNOWN_KEYS.case, 'evaluate_function');
   assertKnownKeys(
@@ -4229,7 +4252,7 @@ function validateEvaluateFunctionTestCase(testCase) {
     }
     const result = evaluate();
     const actualJson = result === undefined ? null : JSON.parse(JSON.stringify(result));
-    assert.deepStrictEqual(actualJson, expect);
+    assertEvaluateFunctionResult(actualJson, expect);
     return;
   }
 
@@ -4285,22 +4308,7 @@ function validateEvaluateFunctionTestCase(testCase) {
     result = isSignal(result) ? getValue(result) : result;
 
     const actualJson = result === undefined ? null : JSON.parse(JSON.stringify(result));
-    if (expect !== undefined) {
-      if (
-        expect !== null &&
-        typeof expect === 'object' &&
-        !Array.isArray(expect) &&
-        Object.keys(expect).length === 1 &&
-        'valid' in expect &&
-        actualJson !== null &&
-        typeof actualJson === 'object' &&
-        'valid' in actualJson
-      ) {
-        assert.strictEqual(actualJson.valid, expect.valid);
-      } else {
-        assert.deepStrictEqual(actualJson, expect);
-      }
-    }
+    assertEvaluateFunctionResult(actualJson, expect);
   } finally {
     if (originalWindow === undefined) {
       delete globalThis.window;
