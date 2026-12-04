@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-import {nothing} from 'lit';
-import {Directive, directive, type DirectiveResult} from 'lit/directive.js';
 import type {A2uiFallbackRequest} from '../resolution/fallbacks.js';
 
 /**
@@ -82,51 +80,11 @@ export function renderFallback(surface: object, request: A2uiFallbackRequest): u
   if (!renderer) return null;
   try {
     const view = renderer(request);
-    return view === undefined || view === nothing ? null : view;
+    // Lit's `nothing` stays as is here, so this module stays Lit-free; renderA2uiNode treats
+    // it as nothing.
+    return view === undefined ? null : view;
   } catch (e) {
     console.error(`A2UI ${request.category} fallback for '${request.info.componentId}' threw:`, e);
     return null;
   }
-}
-
-/** Marks the elements `fallbackHost` creates. */
-const FALLBACK_HOST_ATTRIBUTE = 'data-a2ui-fallback-host';
-
-/**
- * Keeps one element per position, so a parent re-render updates the host instead of
- * remounting what the adapter rendered into it.
- */
-class FallbackHostDirective extends Directive {
-  private tagName?: string;
-  private element?: HTMLElement;
-
-  render(tagName: string, properties: Record<string, unknown>) {
-    if (!this.element || this.tagName !== tagName) {
-      this.tagName = tagName;
-      this.element = document.createElement(tagName);
-      // Lets a container hide the slot of a host its adapter left empty (see List).
-      this.element.setAttribute(FALLBACK_HOST_ATTRIBUTE, '');
-    }
-    Object.assign(this.element, properties);
-    return this.element;
-  }
-}
-
-const fallbackHostDirective = directive(FallbackHostDirective);
-
-/**
- * For a fallback renderer: renders an element named `tagName` with `properties` assigned, for
- * an adapter to fill with its own fallback view (through a portal or an embedded view). A
- * parent re-render keeps the element at its position and assigns `properties` again. A host
- * the adapter leaves `:empty` (an Angular template that rendered no node) takes no List item.
- *
- * `properties` are JavaScript properties the adapter's host element reads (for example the
- * view to mount), assigned as Lit's `.prop` bindings would be. They are not HTML attributes:
- * `class` or `style` here would not set the attribute.
- */
-export function fallbackHost(
-  tagName: string,
-  properties: Record<string, unknown>,
-): DirectiveResult<typeof FallbackHostDirective> {
-  return fallbackHostDirective(tagName, properties);
 }

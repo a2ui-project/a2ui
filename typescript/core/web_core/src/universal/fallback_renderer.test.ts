@@ -20,12 +20,12 @@ import {setupTestDom, teardownTestDom} from '../test/dom-setup.js';
 import {html, nothing, render} from 'lit';
 import {rootPendingRequest} from '../resolution/fallbacks.js';
 import {
-  fallbackHost,
   notifyFallbacksChanged,
   onFallbacksChanged,
   registerFallbackRenderer,
   renderFallback,
 } from './fallback_renderer.js';
+import {fallbackHost} from './render-a2ui-node.js';
 
 setupTestDom();
 
@@ -52,12 +52,13 @@ describe('fallback renderer registry', () => {
     assert.strictEqual(renderFallback(surface, request), null);
   });
 
-  it('treats undefined and nothing as nothing', () => {
+  it('treats undefined as nothing and passes Lit values through', () => {
+    // The registry is Lit-free: renderA2uiNode is what treats Lit's `nothing` as nothing.
     const surface = {};
     registerFallbackRenderer(surface, () => undefined);
     assert.strictEqual(renderFallback(surface, request), null);
     registerFallbackRenderer(surface, () => nothing);
-    assert.strictEqual(renderFallback(surface, request), null);
+    assert.strictEqual(renderFallback(surface, request), nothing);
   });
 
   it('leaves a newer renderer registered when an older one unregisters', () => {
