@@ -293,7 +293,7 @@ void processorContractTests() {
       (
         'marked cycle',
         {'id': 'root', 'component': 'Card', 'child': 'root'},
-        isA<A2uiIntegrityError>(),
+        isA<A2uiRecursionError>(),
       ),
       (
         'unknown component type',

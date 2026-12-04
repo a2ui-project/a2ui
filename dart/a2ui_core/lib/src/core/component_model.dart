@@ -442,8 +442,8 @@ class SurfaceComponentsModel {
   /// When [allowMissingRoot] is true every component is a starting point and
   /// every id is returned. [maxDepth] defaults to 50.
   ///
-  /// Throws [A2uiIntegrityError] for a self-reference or a cycle, and
-  /// [A2uiRecursionError] for an over-deep chain.
+  /// Throws [A2uiRecursionError] for a self-reference, a cycle, or an
+  /// over-deep chain.
   Set<String> detectCycles({
     String rootId = 'root',
     int? maxDepth,
@@ -461,9 +461,9 @@ class SurfaceComponentsModel {
   /// The root is [ValidationConfig.rootId], or `root` when that is null. An
   /// empty model passes.
   ///
-  /// Throws [A2uiIntegrityError] for a missing root, a dangling reference,
-  /// a self-reference, a cycle or an unreachable component, and
-  /// [A2uiRecursionError] for an over-deep chain.
+  /// Throws [A2uiIntegrityError] for a missing root, a dangling reference or
+  /// an unreachable component, and [A2uiRecursionError] for a self-reference,
+  /// a cycle or an over-deep chain.
   void validateTopology([ValidationConfig config = ValidationConfig.strict]) =>
       checkComponentGraph(_components.keys.toSet(), _referencesOf, config);
 
