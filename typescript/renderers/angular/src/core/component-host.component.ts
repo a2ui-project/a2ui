@@ -146,6 +146,10 @@ function findNodeInList(
     // Marks a host that renders nothing (its component has not resolved), so a container that
     // wraps each child in an item element can drop that item too (see ListComponent).
     '[attr.data-a2ui-empty]': 'componentType() ? null : ""',
+    // Identify the rendered A2UI component in the DOM, for developer tooling
+    // (e.g. mapping rendered elements back to components in A2UI Composer).
+    '[attr.data-a2ui-surface-id]': 'surfaceId()',
+    '[attr.data-a2ui-component-id]': 'hostComponentId()',
   },
   // The quotes around the input keys passed to *ngComponentOutlet are critical to survive Closure
   // minification. Prettier keeps them (`quoteProps: "preserve"` in the root `.prettierrc`).
@@ -206,6 +210,9 @@ export class ComponentHostComponent {
 
   protected resolvedComponentId: string = '';
   protected resolvedDataContextPath: string = '/';
+
+  /** The id of the component rendered by this host, once resolved. */
+  protected readonly hostComponentId = signal<string | null>(null);
 
   private stopProps?: () => void;
   private stopMetadata?: () => void;
@@ -339,6 +346,7 @@ export class ComponentHostComponent {
       return;
     }
     this.resolvedNode = node;
+    this.hostComponentId.set(id);
     this.resolvedDataContextPath = node.dataPath;
 
     // Entries backed by a real Web Component (such as the Lit basic catalog) mount as that
@@ -475,6 +483,7 @@ export class ComponentHostComponent {
 
     this.resolvedNode = undefined;
     this.activeSurface = undefined;
+    this.hostComponentId.set(null);
 
     this.componentType.set(null);
     if (this.currentBoundProps) {

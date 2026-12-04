@@ -638,6 +638,81 @@ describe('ComponentHostComponent', () => {
       testFixture.destroy();
     });
 
+    describe('Host identity attributes', () => {
+      beforeAll(() => {
+        if (!customElements.get('mock-host-wc')) {
+          customElements.define('mock-host-wc', MockWcElement);
+        }
+      });
+
+      it('sets data-a2ui-surface-id and data-a2ui-component-id when resolved', () => {
+        fixture.componentRef.setInput('surfaceId', 'surf1');
+        fixture.componentRef.setInput('componentKey', {id: 'root', basePath: '/'});
+
+        fixture.detectChanges();
+
+        const host: HTMLElement = fixture.nativeElement;
+        expect(host.getAttribute('data-a2ui-surface-id')).toBe('surf1');
+        expect(host.getAttribute('data-a2ui-component-id')).toBe('root');
+      });
+
+      it('omits data-a2ui-component-id while the component is unresolved', () => {
+        spyOn(console, 'warn');
+        surface.componentsModel.removeComponent('root');
+        fixture.componentRef.setInput('surfaceId', 'surf1');
+        fixture.componentRef.setInput('componentKey', {id: 'root', basePath: '/'});
+
+        fixture.detectChanges();
+
+        const host: HTMLElement = fixture.nativeElement;
+        expect(host.getAttribute('data-a2ui-surface-id')).toBe('surf1');
+        expect(host.getAttribute('data-a2ui-component-id')).toBeNull();
+      });
+
+      it('sets data-a2ui-component-id once an unresolved component is added', () => {
+        spyOn(console, 'warn');
+        surface.componentsModel.removeComponent('root');
+        fixture.componentRef.setInput('surfaceId', 'surf1');
+        fixture.componentRef.setInput('componentKey', {id: 'root', basePath: '/'});
+        fixture.detectChanges();
+
+        addRoot('TestType', {text: 'Added later'});
+        fixture.detectChanges();
+
+        const host: HTMLElement = fixture.nativeElement;
+        expect(host.getAttribute('data-a2ui-component-id')).toBe('root');
+      });
+
+      it('clears data-a2ui-component-id when the component is removed', () => {
+        spyOn(console, 'warn');
+        fixture.componentRef.setInput('surfaceId', 'surf1');
+        fixture.componentRef.setInput('componentKey', {id: 'root', basePath: '/'});
+        fixture.detectChanges();
+
+        surface.componentsModel.removeComponent('root');
+        fixture.detectChanges();
+
+        const host: HTMLElement = fixture.nativeElement;
+        expect(host.getAttribute('data-a2ui-component-id')).toBeNull();
+      });
+
+      it('sets data-a2ui-surface-id and data-a2ui-component-id for universal Web Component hosts', () => {
+        const wcCatalog = useCatalog([mockWcImpl]);
+        surface.componentsModel.addComponent(
+          new ComponentModel('root', 'WcType', {label: 'Click me'}, wcCatalog),
+        );
+        mockRendererConfig.useUniversalComponents = true;
+        fixture.componentRef.setInput('surfaceId', 'surf1');
+        fixture.componentRef.setInput('componentKey', 'root');
+
+        fixture.detectChanges();
+
+        const host: HTMLElement = fixture.nativeElement;
+        expect(host.getAttribute('data-a2ui-surface-id')).toBe('surf1');
+        expect(host.getAttribute('data-a2ui-component-id')).toBe('root');
+      });
+    });
+
     it('should render the placeholder instead of the Web Component when useUniversalComponents is false', () => {
       const wcCatalog = useCatalog([mockWcImpl]);
       surface.componentsModel.addComponent(new ComponentModel('root', 'WcType', {}, wcCatalog));
