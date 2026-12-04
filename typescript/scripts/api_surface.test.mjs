@@ -252,11 +252,34 @@ describe('ts api_surface extractor', () => {
       },
     });
     const map = byName(records);
-    assert.equal(map['Registry.create'].signature, 'static Registry.create(id: string): Registry');
-    assert.equal(map['Registry.DEFAULT'].signature, 'static readonly Registry.DEFAULT: Registry');
+    assert.equal(
+      map['Registry.static create'].signature,
+      'static Registry.create(id: string): Registry',
+    );
+    assert.equal(
+      map['Registry.static DEFAULT'].signature,
+      'static readonly Registry.DEFAULT: Registry',
+    );
     assert.equal(map['Registry.name'].signature, 'Registry.name: string');
     assert.equal(map['Registry.static name'].signature, 'static Registry.name: string');
     assert.equal(map['Registry.reset'].signature, 'Registry.reset(): void');
+  });
+
+  it('gives static members a stable key regardless of instance or private members', () => {
+    const withoutPrivate = byName(
+      extractDtsSurface({
+        files: {'index.d.ts': 'export declare class Foo { static bar(): void; }\n'},
+      }),
+    );
+    const withPrivate = byName(
+      extractDtsSurface({
+        files: {
+          'index.d.ts': 'export declare class Foo { private bar: string; static bar(): void; }\n',
+        },
+      }),
+    );
+    assert.equal(withoutPrivate['Foo.static bar']?.signature, 'static Foo.bar(): void');
+    assert.equal(withPrivate['Foo.static bar']?.signature, 'static Foo.bar(): void');
   });
 
   it('extracts public and protected constructors and skips private ones', () => {

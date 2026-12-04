@@ -505,6 +505,12 @@ def _classify_callable_change(
 ) -> bool | str:
     if before.is_async != after.is_async or before.optional != after.optional:
         return True
+    if (
+        before.kind == "constructor"
+        and not before.signature.startswith("protected ")
+        and after.signature.startswith("protected ")
+    ):
+        return True
     if before.params is None or after.params is None:
         return "unknown"
     old_pos, old_kw, old_var, old_kwarg = _split_param_kinds(before.params)

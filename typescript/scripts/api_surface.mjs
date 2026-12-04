@@ -404,9 +404,6 @@ function extractConstructorRecord(ts, checker, resolved, clsDecl, containerName,
 
 function extractContainerMembers(ts, checker, resolved, containerName, relFile) {
   const records = [];
-  const instanceNames = new Set(
-    resolved.members ? [...resolved.members.values()].map(sym => sym.getName()) : [],
-  );
   // `members` holds instance members; `exports` holds the static side.
   const memberTables = [
     [resolved.members, false],
@@ -427,10 +424,9 @@ function extractContainerMembers(ts, checker, resolved, containerName, relFile) 
       const decls = memberSym.getDeclarations() || [];
       if (isPrivateMember(ts, memberSym, decls)) continue;
       const displayName = `${containerName}.${rawName}`;
-      // A static member may share its name with an instance member, so it gets
-      // a distinct record name only in that case.
-      const fullName =
-        isStatic && instanceNames.has(rawName) ? `${containerName}.static ${rawName}` : displayName;
+      // Always qualify static keys with `static ` so adding, renaming, or
+      // hiding an instance or private member of the same name never shifts them.
+      const fullName = isStatic ? `${containerName}.static ${rawName}` : displayName;
       const staticLead = isStatic ? 'static ' : '';
       const decl = decls[0];
       const hasGet = Boolean(memberSym.flags & ts.SymbolFlags.GetAccessor);

@@ -191,6 +191,30 @@ class TypeScriptExtractorWiringTest(unittest.TestCase):
                 ["typescript/core/web_core/src/a.ts"],
             )
 
+    def test_ts_public_to_protected_constructor_is_breaking(self):
+        pub = apis.SymbolInfo(
+            name="Foo.constructor",
+            kind="constructor",
+            signature="Foo.constructor(x: number)",
+            file="index.d.ts",
+            params=(apis.ParamInfo("x", "number", False, "positional"),),
+        )
+        prot = apis.SymbolInfo(
+            name="Foo.constructor",
+            kind="constructor",
+            signature="protected Foo.constructor(x: number)",
+            file="index.d.ts",
+            params=(apis.ParamInfo("x", "number", False, "positional"),),
+        )
+        self.assertIs(
+            apis._classify_callable_change(pub, prot, check_param_names=False),
+            True,
+        )
+        self.assertIs(
+            apis._classify_callable_change(prot, pub, check_param_names=False),
+            False,
+        )
+
 
 class NpmTarballAndFallbackTest(unittest.TestCase):
 
