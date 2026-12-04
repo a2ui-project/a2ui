@@ -93,7 +93,7 @@ the raw source (`## Title`, `**bold**`) and logs a warning. To render it, instal
 `@a2ui/markdown-it` and register its renderer once at startup:
 
 ```bash
-npm install @a2ui/markdown-it
+yarn add @a2ui/markdown-it
 ```
 
 ```typescript
