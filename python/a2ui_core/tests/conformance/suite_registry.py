@@ -104,18 +104,6 @@ UNRUNNABLE_SUITES: dict[str, str] = {
 # Python core SDK does not implement. Checked before `assert_known_keys` and
 # recorded as `skipped` with their reason.
 UNSUPPORTED: dict[str, str] = {
-    "core/message_processor_v1_0.yaml#test_v10_call_validation_config_relaxes_strict_processor": (
-        "F-CORE-46: per-call validationConfig is not yet implemented by the"
-        " Python core SDK."
-    ),
-    "core/message_processor_v1_0.yaml#test_v10_call_validation_config_tightens_permissive_processor": (
-        "F-CORE-46: per-call validationConfig is not yet implemented by the"
-        " Python core SDK."
-    ),
-    "core/message_processor_v1_0.yaml#test_v10_call_validation_config_leaves_out_rules_as_strict": (
-        "F-CORE-46: per-call validationConfig is not yet implemented by the"
-        " Python core SDK."
-    ),
     # The suite offers this case and
     # test_agent_routing_cancelled_call_is_sent_again_on_unrelated_change as
     # alternatives; a core runs the one that fits its data model.

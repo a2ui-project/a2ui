@@ -424,8 +424,7 @@ def _run_ui_binding_scenario(
         components=list(v10_catalog.components.values()),
         functions=local_funcs,
     )
-    processor.catalogs = [*processor.catalogs, scenario_cat]
-    processor.rpc.catalogs = [*processor.rpc.catalogs, scenario_cat]
+    processor.add_catalog(scenario_cat)
 
     async def _run() -> None:
         processor.process_messages({
@@ -567,8 +566,7 @@ def _run_ui_action_fallback_scenario(
         components=[],
         functions=local_funcs,
     )
-    processor.catalogs = [*processor.catalogs, scenario_cat]
-    processor.rpc.catalogs = [*processor.rpc.catalogs, scenario_cat]
+    processor.add_catalog(scenario_cat)
 
     async def _run() -> None:
         processor.process_messages({

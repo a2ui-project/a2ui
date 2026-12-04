@@ -457,7 +457,6 @@
     - swift-core
   knownGaps:
     dart-core: MessageProcessor._execute reads validationConfig instead of _config for _fallbackWireVersion, UpdateDataModelOp path prefixes, and CallRendererFunctionOp pre-checks.
-    python-core: MessageProcessor does not yet take a validationConfig per call, and exposes catalogs as a live mutable list.
     swift-core: MessageProcessor does not yet take a validationConfig per call, and keeps catalogs private.
 - id: F-AGT-01
   title: CatalogTransformer base pipeline and sequential chaining
