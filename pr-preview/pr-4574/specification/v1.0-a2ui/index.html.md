@@ -1626,7 +1626,7 @@ An agent advertises its capabilities using the [`agent_capabilities.json`] schem
 
 The `a2uiRendererCapabilities` object in transport metadata follows the [`renderer_capabilities.json`] schema to describe the renderer's capabilities.
 
-Capabilities carried per message are scoped to that message's turn, and omitting them withdraws dynamically negotiated A2UI for that turn unless the transport binding defines a fixed-template fallback; capabilities carried at session setup are scoped to the session. Each transport binding states which applies (see [A2A capability scoping](/specification/extensions/a2a/docs/a2ui_extension_specification.md#capability-scoping) and [MCP capability resolution and fallback](/specification/extensions/mcp/docs/a2ui_extension_specification.md#server-capability-resolution-order-and-fallback)).
+Capabilities carried per message are scoped to that message's turn, and omitting them withdraws A2UI for that turn except where the transport binding defines a fixed-template fallback; capabilities carried at session setup are scoped to the session. Each transport binding states which applies (see [A2A capability scoping](/specification/extensions/a2a/docs/a2ui_extension_specification.md#capability-scoping) and [MCP capability resolution and fallback](/specification/extensions/mcp/docs/a2ui_extension_specification.md#server-capability-resolution-order-and-fallback)).
 
 **Properties:**
 
