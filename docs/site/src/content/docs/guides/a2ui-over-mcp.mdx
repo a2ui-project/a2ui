@@ -983,8 +983,38 @@ server.registerTool(
   <TabItem label="Python">
 
 ```python
-# In @app.list_tools(), declare name, surfaceId, sourceComponentId, timestamp,
-# and context in the "a2ui_action" inputSchema, then handle it in @app.call_tool():
+# In @app.list_tools(), declare the tool with every action field and keep it
+# hidden from language models:
+types.Tool(
+    name="a2ui_action",
+    title="A2UI Action",
+    description="Handles user actions emitted by A2UI surfaces.",
+    inputSchema={
+        "type": "object",
+        "properties": {
+            "name": {"type": "string"},
+            "surfaceId": {"type": "string"},
+            "sourceComponentId": {"type": "string"},
+            "timestamp": {"type": "string"},
+            "context": {"type": "object"},
+            "userMessage": {"type": "string"},
+            "metadata": {"type": "object"},
+        },
+        "required": [
+            "name",
+            "surfaceId",
+            "sourceComponentId",
+            "timestamp",
+            "context",
+        ],
+    },
+    _meta={
+        "org.a2ui/ui": {"visibility": ["app"]},
+        "ui": {"visibility": ["app"]},
+    },
+)
+
+# Then handle it in @app.call_tool():
 if name == "a2ui_action":
     action_name = arguments["name"]
     surface_id = arguments["surfaceId"]
