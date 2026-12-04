@@ -39,12 +39,11 @@ In a Node.js TypeScript project (`"type": "module"`), install `@a2ui/embed`, `@a
 npm install @a2ui/embed @a2ui/agent @a2ui/web_core @a2ui/lit lit @modelcontextprotocol/sdk zod
 ```
 
-`@a2ui/embed` exports five entry points:
+`@a2ui/embed` exports four entry points:
 
-- `@a2ui/embed/build`: builds your catalog and renderer into a single-file HTML bundle and catalog schema file.
+- `@a2ui/embed/build`: builds your catalog and the bundled Lit renderer into a single-file HTML bundle and catalog schema file.
 - `@a2ui/embed/mcp/server`: serves the app resource, validates messages, and routes in-place actions and follow-ups.
 - `@a2ui/embed/mcp/express`: generates catalog guides and transforms host-authored A2UI Express format into A2UI v1.0 JSON format.
-- `@a2ui/embed/mcp`: runs the A2UI renderer inside the MCP App iframe.
 - `@a2ui/embed/contract`: defines the `structuredContent.a2ui` wire schema and helper types.
 
 `@a2ui/agent` generates catalog-aware Express guides and transforms host-authored Express format into A2UI v1.0 JSON messages.
@@ -615,24 +614,6 @@ sequenceDiagram
     Note over App,Host: User edits input on sendDataModel surface
     App->>Host: ui/update-model-context (debounced 300 ms, <= 16 KiB)
 ```
-
-</details>
-
-<details>
-<summary>Custom iframe entry point (@a2ui/embed/mcp)</summary>
-
-`a2ui-embed build` generates the iframe entry point automatically. If you maintain a custom single-file HTML bundler, call `startEmbedApp` from `@a2ui/embed/mcp` inside your browser entry script (optional fields include `appInfo`, `root`, `modelContext.maxBytes`, and `markdown`):
-
-```typescript
-import {startEmbedApp} from '@a2ui/embed/mcp';
-import {renderMarkdown} from '@a2ui/markdown-it';
-import {basicCatalog} from '@a2ui/web_core/v1_0';
-
-const handle = startEmbedApp({catalogs: [basicCatalog], markdown: renderMarkdown});
-await handle.ready;
-```
-
-`startEmbedApp` returns `{app, ready, close}` where `app` is the underlying `@modelcontextprotocol/ext-apps` `App` instance.
 
 </details>
 
