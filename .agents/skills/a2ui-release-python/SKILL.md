@@ -129,13 +129,13 @@ For each package, inspect `current_version`, `diff_stat`, `commits`,
    target version lives in its own `## X.Y.Z` heading, a single release run can
    publish packages with different bump levels (for example, a patch for
    `a2ui-core` and a minor for `a2ui-agent-sdk`).
-3. **Draft the release notes and write the section (interim release-PR step).**
+3. **Draft the release notes and write the section.**
    On the release branch created from `${REMOTE}/main`, for each selected package
    (in dependency order: `a2ui-core`, `a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`,
-   `a2ui-agent-experimental`), write the curated consumer-facing bullets into a
-   temporary Markdown file
-   (for example `/tmp/${package}-bullets.md`) grounded in the `context` bundle,
-   then insert the undated `## X.Y.Z` section using `write-section`:
+   `a2ui-agent-experimental`), use [`a2ui-release-notes`](../a2ui-release-notes/SKILL.md)
+   (or curate grounded bullets from `context` into a temporary file, validate
+   with `check-notes`, and write the undated `## X.Y.Z` section with
+   `write-section`):
 
    ```bash
    python3 .github/scripts/release_notes.py write-section \

@@ -115,8 +115,11 @@ When reviewing public API changes uncovered by the AST diff:
       explicitly enumerated with `export { Name, type TypeName }` rather than
       leaking via `export *`.
 - [ ] **Breaking Removals & Renames**: Verify that removed symbols are
-      documented with migration instructions and marked with `**BREAKING
-CHANGE**:` in `CHANGELOG.md`.
+      documented with migration instructions in the PR description, with `!` in
+      the PR title and either the `breaking-change` label or a
+      `BREAKING CHANGE:` footer so release-time generation via
+      [`a2ui-release-notes`](../../../../a2ui-release-notes/SKILL.md) records
+      them as breaking in `CHANGELOG.md`.
 - [ ] **Type vs. Value Accuracy**: Verify that type-only symbols use `export
 type { ... }` so `--isolatedModules` builds succeed cleanly.
 - [ ] **Cross-Package Boundary**: Verify that symbols originating in

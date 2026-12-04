@@ -20,13 +20,17 @@ The release scripts retrieve this authentication token using
 ## Release Workflow
 
 All scripts should be executed from the repository root. The workflow consists
-of a pull request bumping the versions of the packages to release, followed by
-publishing from the `main` branch.
+of a release PR that generates the `## X.Y.Z` `CHANGELOG.md` sections and bumps
+the versions of the packages to release, followed by publishing from the `main`
+branch.
 
-### 1. Increment Versions (in a Pull Request)
+### 1. Generate release notes and increment versions (in a Pull Request)
 
-`increment_version.mjs` can be run on a local branch to bump package versions
-and synchronize locks:
+Use the [`a2ui-release-notes`](../../../.agents/skills/a2ui-release-notes/SKILL.md)
+skill in dependency order to generate each released package's `## X.Y.Z`
+`CHANGELOG.md` section and verify its SemVer bump, then run
+`increment_version.mjs` on the release branch to bump package versions and
+synchronize locks:
 
 ```sh
 # Increment patch version automatically (e.g., 0.9.5 -> 0.9.6)

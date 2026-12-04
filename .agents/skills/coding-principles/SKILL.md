@@ -73,10 +73,11 @@ Evaluate the cross-language subskills below against the diff and read any activa
   - Breaking changes or public API deprecations are introduced.
   - A new source file is added (verify it has a single responsibility rather than acting as a catch-all `types.*` or `utils.*` file).
 
-#### 3. Updating Changelogs (`CHANGELOG.md`)
+#### 3. Generating Release Changelogs (`CHANGELOG.md`)
 
-- **Skill**: [`update-changelog`](../update-changelog/SKILL.md)
-- **Activate if**: Any `CHANGELOG.md` is modified or a published package's public API or consumer-observable behavior changes.
+- **Rule**: Do not edit package `CHANGELOG.md` files in feature PRs ([`pr_lint.yml`](../../../.github/workflows/pr_lint.yml) enforces rules L1, L2, and L6). Summarize consumer-facing changes in the PR title and description, and mark breaking changes with `!` in the title alongside the `breaking-change` label or a `BREAKING CHANGE:` footer.
+- **Release Skill**: [`a2ui-release-notes`](../a2ui-release-notes/SKILL.md)
+- **Activate if**: Preparing a release pull request or editing `CHANGELOG.md` with the `changelog-edit` label.
 
 ---
 
@@ -89,7 +90,7 @@ Inspect the file extensions and directories in `git diff main --stat` and follow
 | **TypeScript & Web** (Lit, Angular, React, Web Core, CSS, HTML) | `*.ts`, `*.tsx`, `*.css`, `typescript/`, `samples/client/{lit,angular,react}/`, `tools/` | Read the TypeScript & Web router: [`subskills/typescript/INDEX.md`](subskills/typescript/INDEX.md) to activate specific TypeScript, reactive lifecycle, CSS theming, accessibility, DOM testing, and AST public API subskills. |
 | **Python** (Core, Agent SDK, Builders, Evaluators, Scripts)     | `*.py`, `python/`, `eval/`, `samples/agent/`, `tools/`, `scripts/`                       | Read the Python router: [`subskills/python/INDEX.md`](subskills/python/INDEX.md) to activate Python package architecture, facade conventions, typing, and verification subskills.                                              |
 | **Swift & SwiftUI** (Core, SwiftUI Adapter, iOS Sample)         | `*.swift`, `swift/`, `Package.swift`                                                     | Read the Swift & SwiftUI router: [`subskills/swift/INDEX.md`](subskills/swift/INDEX.md) to activate Swift target architecture, coding standards, and `Testing` subskills.                                                      |
-| **Dart & Flutter** (Core, Agent SDK, Flutter Adapter)           | `*.dart`, `dart/`, `samples/client/flutter/`, `pubspec.yaml`                             | Read the Dart & Flutter router: [`subskills/dart/INDEX.md`](subskills/dart/INDEX.md) to activate Dart analyzer rules, package versioning, and changelog subskills.                                                             |
+| **Dart & Flutter** (Core, Agent SDK, Flutter Adapter)           | `*.dart`, `dart/`, `samples/client/flutter/`, `pubspec.yaml`                             | Read the Dart & Flutter router: [`subskills/dart/INDEX.md`](subskills/dart/INDEX.md) to activate Dart analyzer rules and `pub.dev` versioning and release subskills.                                                           |
 
 ---
 

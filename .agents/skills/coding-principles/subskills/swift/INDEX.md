@@ -20,7 +20,5 @@ Inspect the Swift files in `git diff main --stat` and read the matching document
 
 ### 2. Swift Package Changelog (`swift/CHANGELOG.md`)
 
-- **Skill**: [`update-changelog`](../../../update-changelog/SKILL.md)
-- **Activate if**:
-  - `swift/CHANGELOG.md` or `Package.swift` products, dependencies, or platform minimums are modified.
-  - Any `public` API or consumer-observable behavior changes in `A2UIJSON`, `A2UICore`, `BasicCatalog`, `A2UISwiftUI`, or `BasicCatalogSwiftUI` (exclude changes confined to `swift/sample/` or test targets).
+- **Release Skill**: [`a2ui-release-notes`](../../../a2ui-release-notes/SKILL.md)
+- **Rule**: Feature PRs do not edit `swift/CHANGELOG.md` ([`pr_lint.yml`](../../../../../.github/workflows/pr_lint.yml) rejects `CHANGELOG.md` edits on non-release PRs). Only activate changelog updates when preparing a release PR or editing a released section with `changelog-edit`.

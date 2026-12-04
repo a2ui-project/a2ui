@@ -76,7 +76,7 @@ The following CI workflows support publishing and post-release tagging:
 
 In this repo:
 
-- [pub_health.yml](../../../.github/workflows/pub_health.yml)
+- [pr_lint.yml](../../../.github/workflows/pr_lint.yml)
 - [tag_releases.yml](../../../.github/workflows/tag_releases.yml)
 - [release-cli-binaries.yml](../../../.github/workflows/release-cli-binaries.yml)
 
