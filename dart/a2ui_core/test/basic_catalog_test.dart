@@ -915,6 +915,46 @@ void main() {
         r'$1234.50',
       );
     });
+
+    String format(String currency, String locale, [num value = 1234.5]) =>
+        _call(BasicCatalog.v1_0(locale: locale), 'formatCurrency', {
+              'value': value,
+              'currency': currency,
+            })!
+            as String;
+
+    test('shows a foreign currency with its own symbol or its code', () {
+      expect(format('MXN', 'en-US'), r'MX$1,234.50');
+      expect(format('CAD', 'en-US'), r'CA$1,234.50');
+      expect(format('CNY', 'en-US'), 'CN¥1,234.50');
+      expect(format('COP', 'en-US'), 'COP\u00a01,234.50');
+      expect(format('COP', 'en-US', -5), '-COP\u00a05.00');
+      expect(format('COP', 'de-DE'), '1.234,50\u00a0COP');
+      // Bengali writes the symbol right after the amount.
+      expect(format('COP', 'bn'), endsWith('\u00a0COP'));
+      // `R` is the symbol of the rand, not a currency code.
+      expect(format('R', 'en-ZA'), startsWith('R\u00a01'));
+    });
+
+    test("keeps the plain sign for the locale's own currency", () {
+      expect(format('MXN', 'es-MX'), r'$1,234.50');
+      expect(format('USD', 'es-MX'), r'US$1,234.50');
+      expect(format('CNY', 'zh-CN'), '¥1,234.50');
+      expect(format('JPY', 'zh-CN'), 'JP¥1,234.50');
+    });
+
+    test('never shows two currencies the same way', () {
+      final List<String> currencies =
+          'USD CAD AUD MXN COP CLP JPY CNY GBP GIP SEK NOK DKK INR PKR LKR'
+              .split(' ');
+      for (final locale in ['en-US', 'es-MX', 'fr-CA', 'zh-CN', 'sv-SE']) {
+        expect(
+          {for (final currency in currencies) format(currency, locale)},
+          hasLength(currencies.length),
+          reason: locale,
+        );
+      }
+    });
   });
 
   group('formatDate', () {
