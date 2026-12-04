@@ -61,6 +61,7 @@ from a2ui.core.schema import (
     AgentToRendererMessage,
     AgentToRendererMessagePayload,
     ProtocolVersion,
+    ROOT_ID,
 )
 from a2ui.core.validation import (
     analyze_topology,
@@ -353,7 +354,7 @@ class RendererState:
             components = surface.components_model.get_all()
             if not components:
                 continue
-            root_id = surface.root_id or STRICT_VALIDATION.root_id
+            root_id = surface.root_id or ROOT_ID
             config = STRICT_VALIDATION.model_copy(
                 update={"root_id": root_id, "allow_orphan_components": True}
             )
@@ -999,7 +1000,7 @@ class RendererState:
         if self._protocol_version is ProtocolVersion.V0_8:
             begin_body: dict[str, Any] = {
                 "surfaceId": surface_id,
-                "root": STRICT_VALIDATION.root_id,
+                "root": ROOT_ID,
             }
             if catalog is not None:
                 begin_body["catalogId"] = catalog.catalog_id
