@@ -64,6 +64,7 @@ export function rootPendingRequest(rootId: string): A2uiFallbackRequest {
 /**
  * The fallback request for `node`, or `undefined` when it has resolved or was disposed.
  *
+ * @param node The node that may need a fallback.
  * @param parentComponentType The type of the component rendering `node`; omit for the root.
  */
 export function fallbackRequestFor(

@@ -101,7 +101,7 @@ export function renderA2uiNode(node: ComponentNode): DirectiveResult | typeof no
  *
  * @param node The node to render.
  * @param fallbackContext The surface and the type of the component rendering `node`.
- * @returns Something Lit renders, or `nothing` when the node renders nothing.
+ * @return Something Lit renders, or `nothing` when the node renders nothing.
  */
 export function renderA2uiNode(node: ComponentNode, fallbackContext: A2uiFallbackContext): unknown;
 export function renderA2uiNode(
@@ -172,10 +172,54 @@ export function renderA2uiNodeOrNull(
   }
   const request = fallbackRequestFor(node, fallbackContext?.parentComponentType);
   if (request) {
-    return fallbackContext ? renderFallback(fallbackContext.surface, request) : null;
+    if (!fallbackContext) return null;
+    const view = renderFallback(fallbackContext.surface, request);
+    return view === nothing ? null : view;
   }
   if (!node.disposed && node.context) {
     console.warn(`Component implementation not found or missing tagName for type: ${node.type}`);
   }
   return null;
+}
+
+/** Marks the elements `fallbackHost` creates. */
+const FALLBACK_HOST_ATTRIBUTE = 'data-a2ui-fallback-host';
+
+/**
+ * Keeps one element per position, so a parent re-render updates the host instead of
+ * remounting what the adapter rendered into it.
+ */
+class FallbackHostDirective extends Directive {
+  private tagName?: string;
+  private element?: HTMLElement;
+
+  render(tagName: string, properties: Record<string, unknown>) {
+    if (!this.element || this.tagName !== tagName) {
+      this.tagName = tagName;
+      this.element = document.createElement(tagName);
+      // Lets a container hide the slot of a host its adapter left empty (see List).
+      this.element.setAttribute(FALLBACK_HOST_ATTRIBUTE, '');
+    }
+    Object.assign(this.element, properties);
+    return this.element;
+  }
+}
+
+const fallbackHostDirective = directive(FallbackHostDirective);
+
+/**
+ * For a fallback renderer: renders an element named `tagName` with `properties` assigned, for
+ * an adapter to fill with its own fallback view (through a portal or an embedded view). A
+ * parent re-render keeps the element at its position and assigns `properties` again. A host
+ * the adapter leaves `:empty` (an Angular template that rendered no node) takes no List item.
+ *
+ * `properties` are JavaScript properties the adapter's host element reads (for example the
+ * view to mount), assigned as Lit's `.prop` bindings would be. They are not HTML attributes:
+ * `class` or `style` here would not set the attribute.
+ */
+export function fallbackHost(
+  tagName: string,
+  properties: Record<string, unknown>,
+): DirectiveResult<typeof FallbackHostDirective> {
+  return fallbackHostDirective(tagName, properties);
 }

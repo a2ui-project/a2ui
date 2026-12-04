@@ -346,12 +346,17 @@ describe('List Component', () => {
     assert.strictEqual(el.querySelector('.fb')?.textContent, 'new');
   });
 
-  it('gives no item to a child whose fallback renders nothing', async () => {
-    const {surface: fbSurface, root} = await pendingList('v0.9');
-    unregister = registerFallbackRenderer(fbSurface, () => null);
-    const el = await mountList(root);
-    assert.strictEqual(el.querySelectorAll('.a2ui-list-item-none').length, 2);
-  });
+  for (const label of ['null', 'undefined', "Lit's nothing"] as const) {
+    it(`gives no item to a child whose fallback renders nothing (${label})`, async () => {
+      // Lit is imported after the test DOM is set up, as the components are.
+      const {nothing} = await import('lit');
+      const empty = label === 'null' ? null : label === 'undefined' ? undefined : nothing;
+      const {surface: fbSurface, root} = await pendingList('v0.9');
+      unregister = registerFallbackRenderer(fbSurface, () => empty);
+      const el = await mountList(root);
+      assert.strictEqual(el.querySelectorAll('.a2ui-list-item-none').length, 2);
+    });
+  }
 
   it('emits no item for an unknown-type child when rendered from a context alone', async () => {
     // Without a node tree, renderNode builds a ComponentContext and renders nothing for a type
