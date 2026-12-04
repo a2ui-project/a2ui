@@ -1089,18 +1089,23 @@ def _rebind_symbol(sym: SymbolInfo, new_name: str) -> SymbolInfo:
     return dataclasses.replace(sym, name=new_name, signature=new_sig)
 
 
-def _has_ancestor_facade(mod: PyModule, init_all_dirs: set[str]) -> bool:
-    current = posixpath.dirname(mod.rel_path)
-    if mod.is_init:
-        current = posixpath.dirname(current)
+def _facade_qualifier(mod: PyModule, init_all_dirs: set[str]) -> str:
+    """Returns the dotted path of `mod` below its outermost ancestor facade.
+
+    The full relative path (not only the last segment) keeps sibling subpackages
+    with the same name apart, such as `v0_9.catalogs` and `v1_0.catalogs`.
+    Returns an empty string when no ancestor package declares `__all__`.
+    """
+    mod_path = posixpath.dirname(mod.rel_path) if mod.is_init else mod.rel_path[:-3]
+    outermost = ""
+    current = posixpath.dirname(mod_path)
     while current:
         if current in init_all_dirs:
-            return True
-        parent = posixpath.dirname(current)
-        if parent == current:
-            break
-        current = parent
-    return False
+            outermost = current
+        current = posixpath.dirname(current)
+    if not outermost:
+        return ""
+    return mod_path[len(outermost) + 1 :].replace("/", ".")
 
 
 def _export_names_for_module(mod: PyModule) -> list[str]:
@@ -1183,11 +1188,7 @@ def _collect_py_surface(
     for mod in ordered:
         if _should_skip_py_module(mod, pkg_dir, init_all_dirs):
             continue
-        qualifier = (
-            mod.module_name.rsplit(".", 1)[-1]
-            if _has_ancestor_facade(mod, init_all_dirs) and mod.module_name
-            else ""
-        )
+        qualifier = _facade_qualifier(mod, init_all_dirs)
         for export_name in _export_names_for_module(mod):
             _record_py_export(
                 surface, seen_sources, modules, mod, export_name, qualifier

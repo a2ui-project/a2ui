@@ -768,6 +768,36 @@ class PythonAstDiffTest(unittest.TestCase):
             "",
         )
 
+    def test_py_nested_subpackages_with_same_leaf_do_not_collide(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _TempGitRepo(tmp)
+            repo.write("python/a2ui_core/src/pkg/__init__.py", "__all__ = []\n")
+            repo.write(
+                "python/a2ui_core/src/pkg/v0_9/catalogs/__init__.py",
+                "__all__ = ['basic']\ndef basic() -> int: ...\n",
+            )
+            repo.write(
+                "python/a2ui_core/src/pkg/v1_0/catalogs/__init__.py",
+                "__all__ = ['basic']\ndef basic() -> str: ...\n",
+            )
+            # A nested facade must not shorten the qualifier of what is below it.
+            repo.write("python/a2ui_core/src/pkg/v1_0/__init__.py", "__all__ = []\n")
+            repo.write(
+                "python/a2ui_core/src/pkg/v1_0/extra.py",
+                "def helper() -> None: ...\n",
+            )
+            sha = repo.commit("init")
+
+            surface = apis._collect_py_surface(self._py_spec(), sha, rn.Git(repo.root))
+
+            self.assertEqual(
+                {name: sym.signature for name, sym in surface.items()},
+                {
+                    "v0_9.catalogs.basic": "def v0_9.catalogs.basic() -> int",
+                    "v1_0.catalogs.basic": "def v1_0.catalogs.basic() -> str",
+                },
+            )
+
     def test_py_property_with_setter_stays_property(self):
         src = (
             "class C:\n"

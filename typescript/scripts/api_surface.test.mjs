@@ -150,4 +150,159 @@ describe('ts api_surface extractor', () => {
       {prefix: 'v1_0', file: 'src/v1_0/index.d.ts'},
     ]);
   });
+
+  it('keeps distinct subpath aliases targeting the same .d.ts file', () => {
+    const pkgJson = {
+      exports: {
+        './resolution': {types: './dist/src/resolution/index.d.ts'},
+        './rendering': {types: './dist/src/resolution/index.d.ts'},
+      },
+    };
+    assert.deepEqual(resolveEntrypoints(pkgJson, ['src/resolution/index.d.ts']), [
+      {prefix: 'resolution', file: 'src/resolution/index.d.ts'},
+      {prefix: 'rendering', file: 'src/resolution/index.d.ts'},
+    ]);
+
+    const records = extractDtsSurface({
+      files: {'src/resolution/index.d.ts': 'export declare const flag: boolean;\n'},
+      packageJson: pkgJson,
+    });
+    assert.deepEqual(
+      records.map(r => r.name),
+      ['rendering:flag', 'resolution:flag'],
+    );
+  });
+
+  it('aligns parameters when a leading this parameter is present', () => {
+    const records = extractDtsSurface({
+      files: {
+        'index.d.ts':
+          'export declare function handle(this: HTMLElement, count: number, label?: string): void;\n',
+      },
+    });
+    const map = byName(records);
+    assert.deepEqual(
+      map.handle.params.map(p => ({name: p.name, type_str: p.type_str, optional: p.optional})),
+      [
+        {name: 'count', type_str: 'number', optional: false},
+        {name: 'label', type_str: 'string', optional: true},
+      ],
+    );
+  });
+
+  it('extracts members of exported namespaces', () => {
+    const records = extractDtsSurface({
+      files: {
+        'events.d.ts': 'export interface ClickEvent { id: string; }\n',
+        'index.d.ts': `
+          export * as Events from './events.js';
+          export declare namespace Inline {
+            function make(count: number): string;
+            namespace Deep { const LEVEL: number; }
+          }
+        `,
+      },
+    });
+    const map = byName(records);
+    assert.equal(map.Events.kind, 'namespace');
+    assert.equal(map['Events.ClickEvent']?.kind, 'interface');
+    assert.equal(map['Events.ClickEvent.id']?.kind, 'property');
+    assert.equal(map['Events.ClickEvent'].file, 'events.d.ts');
+    assert.equal(map['Inline.make']?.kind, 'function');
+    assert.equal(map['Inline.make'].signature, 'function Inline.make(count: number): string');
+    assert.equal(map['Inline.Deep.LEVEL']?.kind, 'const');
+  });
+
+  it('stops expanding a namespace that re-exports itself', () => {
+    const records = extractDtsSurface({
+      files: {
+        'a.d.ts': "export * as B from './b.js';\nexport declare const inA: number;\n",
+        'b.d.ts': "export * as A from './a.js';\nexport declare const inB: number;\n",
+        'index.d.ts': "export * as A from './a.js';\n",
+      },
+    });
+    const map = byName(records);
+    assert.equal(map['A.inA']?.kind, 'const');
+    assert.equal(map['A.B.inB']?.kind, 'const');
+    assert.equal(map['A.B.A']?.kind, 'namespace');
+    assert.equal(map['A.B.A.inA'], undefined);
+  });
+
+  it('includes generic type parameters in type alias signatures', () => {
+    const records = extractDtsSurface({
+      files: {
+        'index.d.ts': 'export type Box<T extends string = "a"> = { value: T };\n',
+      },
+    });
+    assert.equal(byName(records).Box.signature, 'type Box<T extends string = "a"> = { value: T }');
+  });
+
+  it('marks static members and keeps one that shares a name with an instance member', () => {
+    const records = extractDtsSurface({
+      files: {
+        'index.d.ts': `
+          export declare class Registry {
+            static create(id: string): Registry;
+            static readonly DEFAULT: Registry;
+            name: string;
+            static name: string;
+            reset(): void;
+          }
+        `,
+      },
+    });
+    const map = byName(records);
+    assert.equal(map['Registry.create'].signature, 'static Registry.create(id: string): Registry');
+    assert.equal(map['Registry.DEFAULT'].signature, 'static readonly Registry.DEFAULT: Registry');
+    assert.equal(map['Registry.name'].signature, 'Registry.name: string');
+    assert.equal(map['Registry.static name'].signature, 'static Registry.name: string');
+    assert.equal(map['Registry.reset'].signature, 'Registry.reset(): void');
+  });
+
+  it('extracts public and protected constructors and skips private ones', () => {
+    const records = extractDtsSurface({
+      files: {
+        'index.d.ts': `
+          export declare class Explicit {
+            constructor(id: string, limit?: number);
+          }
+          export declare class Overloaded {
+            constructor(id: string);
+            constructor(id: number, strict: boolean);
+          }
+          export declare class Guarded {
+            protected constructor(seed: number);
+          }
+          export declare class Sealed {
+            private constructor();
+          }
+          export declare class Implicit {}
+        `,
+      },
+    });
+    const map = byName(records);
+    assert.equal(map['Explicit.constructor'].kind, 'constructor');
+    assert.equal(
+      map['Explicit.constructor'].signature,
+      'Explicit.constructor(id: string, limit?: number)',
+    );
+    assert.deepEqual(
+      map['Explicit.constructor'].params.map(p => [p.name, p.optional]),
+      [
+        ['id', false],
+        ['limit', true],
+      ],
+    );
+    assert.equal(map['Overloaded.constructor'].params, null);
+    assert.equal(
+      map['Overloaded.constructor'].signature,
+      'Overloaded.constructor(id: number, strict: boolean) ; Overloaded.constructor(id: string)',
+    );
+    assert.equal(
+      map['Guarded.constructor'].signature,
+      'protected Guarded.constructor(seed: number)',
+    );
+    assert.equal(map['Sealed.constructor'], undefined);
+    assert.equal(map['Implicit.constructor'].signature, 'Implicit.constructor()');
+  });
 });

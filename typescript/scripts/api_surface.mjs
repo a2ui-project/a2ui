@@ -166,23 +166,26 @@ function resolveCandidateTarget(rawTarget, fileSet) {
 
 function resolveExportsEntrypoints(exportsMap, fileSet, dtsKeys) {
   const entries = [];
-  const seenFiles = new Set();
+  // Keyed by (prefix, file): two subpaths may alias the same `.d.ts` file, and
+  // each alias is a separate public entrypoint.
+  const seen = new Set();
+  const addEntry = entry => {
+    const key = `${entry.prefix}\0${entry.file}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    entries.push(entry);
+  };
   for (const [key, rawTarget] of Object.entries(exportsMap)) {
     const target = extractTypesTarget(rawTarget);
     if (!target) continue;
     const normTarget = resolveCandidateTarget(target, fileSet);
     const prefix = exportKeyToPrefix(key);
     if (normTarget.includes('*')) {
-      const hits = expandWildcardExport(prefix, normTarget, dtsKeys);
-      for (const hit of hits) {
-        if (!seenFiles.has(hit.file)) {
-          seenFiles.add(hit.file);
-          entries.push(hit);
-        }
+      for (const hit of expandWildcardExport(prefix, normTarget, dtsKeys)) {
+        addEntry(hit);
       }
-    } else if (fileSet.has(normTarget) && !seenFiles.has(normTarget)) {
-      seenFiles.add(normTarget);
-      entries.push({prefix, file: normTarget});
+    } else if (fileSet.has(normTarget)) {
+      addEntry({prefix, file: normTarget});
     }
   }
   return entries;
@@ -236,15 +239,19 @@ function getTypeText(ts, typeNode, fallbackType, checker, enclosingDecl) {
 
 function extractParamInfo(ts, sig, checker) {
   const decl = sig.getDeclaration();
-  const astParams = decl?.parameters || [];
+  // `sig.getParameters()` omits a leading `this` parameter, so drop it from the
+  // AST list too to keep the positional fallback aligned.
+  const astParams = (decl?.parameters || []).filter(
+    p => !(ts.isIdentifier(p.name) && p.name.text === 'this'),
+  );
   return sig.getParameters().map((paramSym, idx) => {
-    const astParam = astParams[idx] || paramSym.valueDeclaration;
+    const astParam = paramSym.valueDeclaration || astParams[idx];
     const isRest = Boolean(astParam?.dotDotDotToken);
     const isOptional =
       isRest ||
       Boolean(astParam?.questionToken) ||
       Boolean(astParam?.initializer) ||
-      checker.isOptionalParameter(astParam);
+      Boolean(astParam && checker.isOptionalParameter(astParam));
     const fallbackType = checker.getTypeOfSymbolAtLocation(paramSym, astParam || decl);
     const typeStr = getTypeText(ts, astParam?.type, fallbackType, checker, astParam || decl);
     return {
@@ -294,14 +301,13 @@ function extractCallableRecord(
   relFile,
   type,
   decls,
-  optional = false,
+  {optional = false, lead = kind === 'function' ? 'function' : '', displayName = fullName} = {},
 ) {
   const callableType = optional ? checker.getNonNullableType(type) : type;
   const sigs = checker.getSignaturesOfType(callableType, ts.SignatureKind.Call);
   if (sigs.length === 0) {
     return null;
   }
-  const lead = kind === 'function' ? 'function' : '';
   const optMark = optional ? '?' : '';
   if (sigs.length === 1) {
     const sig = sigs[0];
@@ -309,7 +315,7 @@ function extractCallableRecord(
     const formatted = formatCallableSignature(
       ts,
       checker,
-      `${fullName}${optMark}`,
+      `${displayName}${optMark}`,
       sig,
       decl,
       lead,
@@ -329,7 +335,7 @@ function extractCallableRecord(
   const formattedSigs = sigs
     .map(sig => {
       const decl = sig.getDeclaration() || decls[0];
-      return formatCallableSignature(ts, checker, `${fullName}${optMark}`, sig, decl, lead)
+      return formatCallableSignature(ts, checker, `${displayName}${optMark}`, sig, decl, lead)
         .signature;
     })
     .sort();
@@ -357,10 +363,56 @@ function isPrivateMember(ts, memberSym, decls) {
   });
 }
 
+/**
+ * Extracts the public construct signatures of a class as one record.
+ *
+ * Classes without an explicit constructor report the implicit (or inherited)
+ * signature, so adding a constructor with required parameters shows up as a
+ * change. Returns `null` when every constructor is private.
+ */
+function extractConstructorRecord(ts, checker, resolved, clsDecl, containerName, relFile) {
+  const ctorType = checker.getTypeOfSymbolAtLocation(resolved, clsDecl);
+  const modifiersOf = sig => {
+    const decl = sig.getDeclaration();
+    return decl && ts.isConstructorDeclaration(decl) ? ts.getCombinedModifierFlags(decl) : 0;
+  };
+  const sigs = checker
+    .getSignaturesOfType(ctorType, ts.SignatureKind.Construct)
+    .filter(sig => !(modifiersOf(sig) & ts.ModifierFlags.Private));
+  if (sigs.length === 0) return null;
+  const name = `${containerName}.constructor`;
+  const formatted = sigs.map(sig => {
+    const params = extractParamInfo(ts, sig, checker);
+    const lead = modifiersOf(sig) & ts.ModifierFlags.Protected ? 'protected ' : '';
+    return {params, signature: `${lead}${name}(${formatParams(params)})`};
+  });
+  const single = formatted.length === 1;
+  return {
+    name,
+    kind: 'constructor',
+    signature: single
+      ? formatted[0].signature
+      : [...new Set(formatted.map(f => f.signature).sort())].join(' ; '),
+    file: relFile,
+    params: single ? formatted[0].params : null,
+    return_type: null,
+    value_type: null,
+    readonly: false,
+    optional: false,
+  };
+}
+
 function extractContainerMembers(ts, checker, resolved, containerName, relFile) {
   const records = [];
-  const memberTables = [resolved.members, resolved.exports];
-  for (const table of memberTables) {
+  const instanceNames = new Set(
+    resolved.members ? [...resolved.members.values()].map(sym => sym.getName()) : [],
+  );
+  // `members` holds instance members; `exports` holds the static side.
+  const memberTables = [
+    [resolved.members, false],
+    [resolved.exports, true],
+  ];
+  for (const [table, isStatic] of memberTables) {
     if (!table) continue;
     for (const memberSym of table.values()) {
       const rawName = memberSym.getName();
@@ -374,7 +426,12 @@ function extractContainerMembers(ts, checker, resolved, containerName, relFile) 
       }
       const decls = memberSym.getDeclarations() || [];
       if (isPrivateMember(ts, memberSym, decls)) continue;
-      const fullName = `${containerName}.${rawName}`;
+      const displayName = `${containerName}.${rawName}`;
+      // A static member may share its name with an instance member, so it gets
+      // a distinct record name only in that case.
+      const fullName =
+        isStatic && instanceNames.has(rawName) ? `${containerName}.static ${rawName}` : displayName;
+      const staticLead = isStatic ? 'static ' : '';
       const decl = decls[0];
       const hasGet = Boolean(memberSym.flags & ts.SymbolFlags.GetAccessor);
       const hasSet = Boolean(memberSym.flags & ts.SymbolFlags.SetAccessor);
@@ -404,7 +461,7 @@ function extractContainerMembers(ts, checker, resolved, containerName, relFile) 
         records.push({
           name: fullName,
           kind: 'property',
-          signature: `${prefix}${fullName}${optStr}: ${valType}`,
+          signature: `${staticLead}${prefix}${displayName}${optStr}: ${valType}`,
           file: relFile,
           params: null,
           return_type: null,
@@ -417,16 +474,11 @@ function extractContainerMembers(ts, checker, resolved, containerName, relFile) 
 
       if (memberSym.flags & ts.SymbolFlags.Method) {
         const type = checker.getTypeOfSymbolAtLocation(memberSym, decl);
-        const rec = extractCallableRecord(
-          ts,
-          checker,
-          fullName,
-          'method',
-          relFile,
-          type,
-          decls,
+        const rec = extractCallableRecord(ts, checker, fullName, 'method', relFile, type, decls, {
           optional,
-        );
+          lead: isStatic ? 'static' : '',
+          displayName,
+        });
         if (rec) records.push(rec);
         continue;
       }
@@ -447,7 +499,7 @@ function extractContainerMembers(ts, checker, resolved, containerName, relFile) 
         records.push({
           name: fullName,
           kind: 'property',
-          signature: `${prefix}${fullName}${optStr}: ${valType}`,
+          signature: `${staticLead}${prefix}${displayName}${optStr}: ${valType}`,
           file: relFile,
           params: null,
           return_type: null,
@@ -514,20 +566,37 @@ function extractEnumRecords(ts, checker, resolved, enumName, relFile, decl) {
   return records;
 }
 
-function extractExportedSymbol(ts, checker, expSym, prefix, sourceSf, rootDir) {
+function isInsideRoot(fileName, rootDir) {
+  const rel = path.relative(rootDir, fileName).replace(/\\/g, '/');
+  return !rel.startsWith('..') && !path.isAbsolute(rel) && !/(^|\/)node_modules\//.test(rel);
+}
+
+/**
+ * Extracts the records of one exported symbol under `qualifiedName`.
+ *
+ * `activeNamespaces` holds the namespace symbols currently being expanded, so
+ * a namespace that re-exports one of its ancestors is not expanded again.
+ */
+function extractExportedSymbol(
+  ts,
+  checker,
+  expSym,
+  qualifiedName,
+  sourceSf,
+  rootDir,
+  activeNamespaces = new Set(),
+) {
   const resolved = expSym.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(expSym) : expSym;
   const decls = resolved.getDeclarations() || [];
   const decl = decls[0] || expSym.getDeclarations()?.[0];
   if (!decl) return [];
 
-  const relFile = path
-    .relative(rootDir, decl.getSourceFile().fileName || sourceSf.fileName)
-    .replace(/\\/g, '/');
-  const exportName = expSym.getName();
-  const qualifiedName = prefix ? `${prefix}:${exportName}` : exportName;
+  const declFile = decl.getSourceFile().fileName || sourceSf.fileName;
+  const relFile = path.relative(rootDir, declFile).replace(/\\/g, '/');
 
   if (resolved.flags & ts.SymbolFlags.Class) {
     const clsDecl = decls.find(d => ts.isClassDeclaration(d)) || decl;
+    const ctor = extractConstructorRecord(ts, checker, resolved, clsDecl, qualifiedName, relFile);
     return [
       {
         name: qualifiedName,
@@ -540,6 +609,7 @@ function extractExportedSymbol(ts, checker, expSym, prefix, sourceSf, rootDir) {
         readonly: false,
         optional: false,
       },
+      ...(ctor ? [ctor] : []),
       ...extractContainerMembers(ts, checker, resolved, qualifiedName, relFile),
     ];
   }
@@ -586,7 +656,7 @@ function extractExportedSymbol(ts, checker, expSym, prefix, sourceSf, rootDir) {
       {
         name: qualifiedName,
         kind: 'type',
-        signature: `type ${qualifiedName} = ${rhs}`,
+        signature: `type ${qualifiedName}${formatTypeParams(aliasDecl)} = ${rhs}`,
         file: relFile,
         params: null,
         return_type: null,
@@ -619,6 +689,44 @@ function extractExportedSymbol(ts, checker, expSym, prefix, sourceSf, rootDir) {
         optional: false,
       },
     ];
+  }
+
+  if (resolved.flags & (ts.SymbolFlags.ValueModule | ts.SymbolFlags.NamespaceModule)) {
+    const namespaceRecord = {
+      name: qualifiedName,
+      kind: 'namespace',
+      signature: `namespace ${qualifiedName}`,
+      file: relFile,
+      params: null,
+      return_type: null,
+      value_type: null,
+      readonly: false,
+      optional: false,
+    };
+    // Namespaces declared outside the package (for example a re-exported
+    // dependency) stay opaque: their members are not this package's API.
+    if (activeNamespaces.has(resolved) || !isInsideRoot(declFile, rootDir)) {
+      return [namespaceRecord];
+    }
+    activeNamespaces.add(resolved);
+    try {
+      const members = checker
+        .getExportsOfModule(resolved)
+        .flatMap(memberSym =>
+          extractExportedSymbol(
+            ts,
+            checker,
+            memberSym,
+            `${qualifiedName}.${memberSym.getName()}`,
+            sourceSf,
+            rootDir,
+            activeNamespaces,
+          ),
+        );
+      return [namespaceRecord, ...members];
+    } finally {
+      activeNamespaces.delete(resolved);
+    }
   }
 
   return [
@@ -664,7 +772,9 @@ function runExtractionInDir(rootDir, pkgJson, dtsKeys, ts) {
     const modSym = checker.getSymbolAtLocation(sf);
     if (!modSym) continue;
     for (const expSym of checker.getExportsOfModule(modSym)) {
-      for (const rec of extractExportedSymbol(ts, checker, expSym, ep.prefix, sf, rootDir)) {
+      const exportName = expSym.getName();
+      const qualifiedName = ep.prefix ? `${ep.prefix}:${exportName}` : exportName;
+      for (const rec of extractExportedSymbol(ts, checker, expSym, qualifiedName, sf, rootDir)) {
         if (!merged.has(rec.name)) {
           merged.set(rec.name, rec);
         }
