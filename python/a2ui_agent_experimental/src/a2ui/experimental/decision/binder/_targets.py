@@ -249,9 +249,13 @@ def make_component_target(
 
 
 def is_bindable_component(graph: CatalogDecisionGraph, node: ComponentNodeSpec) -> bool:
-    """Returns whether every slot of a catalog component can be bound."""
+    """Returns whether a catalog component's slots are bindable (skipping optional structured slots)."""
     if not node.slots or node.is_container:
         return False
-    if not all(slot.kind in SUPPORTED_SLOT_KINDS for slot in node.slots):
+    for slot in node.slots:
+        if slot.kind in SUPPORTED_SLOT_KINDS:
+            continue
+        if slot.kind is SlotKind.STRUCTURED and not slot.required:
+            continue
         return False
     return not missing_required_slot_names(graph, node)
