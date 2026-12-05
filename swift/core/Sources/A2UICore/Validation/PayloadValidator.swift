@@ -312,6 +312,18 @@ public final class PayloadValidator: Sendable {
       }
     }
 
+    if (componentAPI as? any StaticStringChildrenValidation)?.validatesStaticStringChildren == true,
+      case .array(let ids)? = schemaTargetDict["children"], !ids.isEmpty,
+      ids.allSatisfy({ $0.string != nil })
+    {
+      // The generated schema accepts every string array here. The empty array
+      // keeps the property present while validating the rest of the component.
+      var reduced = schemaTargetDict
+      reduced["children"] = .array([])
+      let instance: JSONValue = .object(OrderedDictionary(uniqueKeysWithValues: reduced))
+      if componentAPI.schema.validate(instance).isValid { return }
+    }
+
     let instance: JSONValue = .object(OrderedDictionary(uniqueKeysWithValues: schemaTargetDict))
     let validationResult = componentAPI.schema.validate(instance)
     let leafErrors = collectComponentLeafErrors(
