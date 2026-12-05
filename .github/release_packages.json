@@ -243,6 +243,18 @@
       "auto_tag": true
     },
     {
+      "id": "catalog-iframe",
+      "ecosystem": "npm",
+      "name": "@a2ui/catalog-iframe",
+      "paths": ["typescript/catalogs/iframe/", "catalogs/iframe/"],
+      "exclude": ["typescript/catalogs/iframe/tests/", "**/*.test.ts", "**/*.md"],
+      "changelog": "typescript/catalogs/iframe/CHANGELOG.md",
+      "tag": "npm/catalog-iframe/v{version}",
+      "internal_deps": ["web_core", "sandbox"],
+      "pre_1_0_feature_bump": "minor",
+      "auto_tag": true
+    },
+    {
       "id": "catalog-mcp",
       "ecosystem": "npm",
       "name": "@a2ui/catalog-mcp",
