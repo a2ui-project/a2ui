@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- (v1_0) `DirectJsonPromptGenerator.generateBaseRules` adds a workflow rule
+  telling the model that component IDs must be UAX #31 identifiers (letters,
+  digits and underscores, not starting with a digit), which v1.0 validators
+  require but the `ComponentId` schema does not state. Prompts for earlier
+  protocol versions are unchanged
+  ([#4609](https://github.com/a2ui-project/a2ui/issues/4609), [#4615](https://github.com/a2ui-project/a2ui/pull/4615)).
 - **Breaking:** (v1_0) `RendererState.checkTopology` and `validatePayload` on
   created surfaces (and therefore `Parser.parseResponse` and `ResponseStream`)
   reject v1.0 `{"@call": "@index"}` function calls on components reachable from
