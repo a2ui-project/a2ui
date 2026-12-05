@@ -332,7 +332,7 @@ app.action(
 
 ## Compose surfaces with a server-side agent
 
-Hosted 1P or SaaS MCP servers that already run a backend agent, want single-turn latency, and prefer to keep A2UI invisible to the outer host model can compose surfaces on the server instead of calling `app.registerExpressTools`. Install `@a2ui/agent`, invoke `A2uiGenerator` and `CatalogConfig` inside `app.tool(...)`, append `app.describeActions()` to `catalog.instructions`, and append a server-owned `updateDataModel` message with your verified domain data:
+Hosted 1P or SaaS MCP servers that already run a backend agent, want single-turn latency, and prefer to keep A2UI invisible to the outer host model can compose surfaces on the server instead of calling `app.registerExpressTools`. Install `@a2ui/agent`, invoke `A2uiGenerator` and `CatalogConfig` inside `app.tool(...)`, describe any registered `app.action` names in `catalog.instructions`, and append a server-owned `updateDataModel` message with your verified domain data:
 
 ```typescript
 // src/composer.ts
@@ -343,7 +343,6 @@ import {loadCatalogsFromSchemaFile} from '@a2ui/embed/mcp/server';
 import type {AgentToRendererMessage} from '@a2ui/web_core/v1_0';
 
 export function createFlightsComposer(
-  actionInstructions: string,
   callModel: (systemPrompt: string, userPrompt: string) => Promise<string>,
 ) {
   const catalogSchema = JSON.parse(
@@ -357,8 +356,8 @@ export function createFlightsComposer(
           ? catalog.copyWith({
               instructions: [
                 catalog.instructions,
-                actionInstructions,
                 'Start <a2ui> with surface("flight_options", sendDataModel=true) and bind itineraries to $/itineraries.',
+                'Available actions: Event("swap_cabin", {cabin}) and Event("draft_itinerary_summary", {flightNumber, date}).',
               ]
                 .filter(Boolean)
                 .join('\n\n'),
