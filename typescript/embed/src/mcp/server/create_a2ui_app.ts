@@ -49,6 +49,11 @@ import {
 import {A2uiValidator, type A2uiValidationResult} from './a2ui_validator.js';
 import {loadCatalogSchemaFile} from './load_catalog_schema_file.js';
 import {
+  registerExpressToolsOnApp,
+  type ExpressToolsHandle,
+  type RegisterExpressToolsOptions,
+} from './register_express_tools.js';
+import {
   DEFAULT_MAX_USER_MESSAGE_BYTES,
   sanitizeUserMessage,
   validateMaxUserMessageBytes,
@@ -192,6 +197,12 @@ export interface A2uiApp {
 
   /** Validates A2UI messages against the A2UI specification and the app's catalogs. */
   validate(messages: unknown): A2uiValidationResult;
+
+  /**
+   * Registers a plain-text catalog guide tool (`get_a2ui_guide`) and an MCP App render tool
+   * (`render_a2ui`) so the host model can author A2UI Express directly without a server-side LLM.
+   */
+  registerExpressTools(options?: RegisterExpressToolsOptions): ExpressToolsHandle;
 }
 
 interface ActionRoute {
@@ -215,7 +226,8 @@ export function createA2uiApp(server: McpServer, options: A2uiAppOptions): A2uiA
       ? options.maxUserMessageBytes
       : DEFAULT_MAX_USER_MESSAGE_BYTES;
   const resourceUri = options.resourceUri ?? DEFAULT_RESOURCE_URI;
-  const validator = new A2uiValidator(loadCatalogSchemaFile(options.catalogSchema));
+  const catalogSchemaFile = loadCatalogSchemaFile(options.catalogSchema);
+  const validator = new A2uiValidator(catalogSchemaFile);
   const routes = new Map<string, ActionRoute>();
   let actionToolRegistered = false;
 
@@ -323,7 +335,7 @@ export function createA2uiApp(server: McpServer, options: A2uiAppOptions): A2uiA
     );
   }
 
-  return {
+  const app: A2uiApp = {
     resourceUri,
 
     tool<Args extends ZodRawShapeCompat>(
@@ -386,7 +398,12 @@ export function createA2uiApp(server: McpServer, options: A2uiAppOptions): A2uiA
     validate(messages: unknown): A2uiValidationResult {
       return validator.validate(messages);
     },
+
+    registerExpressTools(expressOptions?: RegisterExpressToolsOptions): ExpressToolsHandle {
+      return registerExpressToolsOnApp(app, server, catalogSchemaFile, routes, expressOptions);
+    },
   };
+  return app;
 }
 
 async function readHtml(html: A2uiAppOptions['html']): Promise<string> {
