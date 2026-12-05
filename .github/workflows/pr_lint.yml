@@ -72,22 +72,33 @@ jobs:
               if merge_second.returncode == 0:
                   cmd = ["git", "diff", "--name-only", "--no-renames", "HEAD^1..HEAD"]
               else:
-                  is_shallow = subprocess.run(
-                      ["git", "rev-parse", "--is-shallow-repository"],
+                  base_sha = os.environ["BASE_SHA"]
+                  head_sha = os.environ["HEAD_SHA"]
+                  has_base = subprocess.run(
+                      ["git", "merge-base", base_sha, head_sha],
                       capture_output=True,
                       text=True,
                   )
-                  if is_shallow.returncode == 0 and is_shallow.stdout.strip() == "true":
-                      subprocess.run(
-                          ["git", "fetch", "--no-tags", "--unshallow"],
-                          check=False,
+                  if has_base.returncode != 0:
+                      is_shallow = subprocess.run(
+                          ["git", "rev-parse", "--is-shallow-repository"],
+                          capture_output=True,
+                          text=True,
                       )
+                      fetch_cmd = ["git", "fetch", "--no-tags"]
+                      if (
+                          is_shallow.returncode == 0
+                          and is_shallow.stdout.strip() == "true"
+                      ):
+                          fetch_cmd.append("--unshallow")
+                      fetch_cmd.extend(["origin", base_sha, head_sha])
+                      subprocess.run(fetch_cmd, check=True)
                   cmd = [
                       "git",
                       "diff",
                       "--name-only",
                       "--no-renames",
-                      f"{os.environ['BASE_SHA']}...{os.environ['HEAD_SHA']}",
+                      f"{base_sha}...{head_sha}",
                   ]
               return subprocess.check_output(cmd, text=True)
 

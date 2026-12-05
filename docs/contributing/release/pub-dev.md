@@ -103,7 +103,7 @@ In https://github.com/organizations/a2ui-project/settings/actions:
     dart-lang/setup-dart@*,
     ```
 
-    For the sibling `genui` workflows (`pub_health.yaml`, `pub_post_summaries.yaml`), allowlist:
+    For the sibling `flutter/genui` workflows (`pub_health.yaml`, `pub_post_summaries.yaml`), configure the `flutter` organization Actions allowlist with:
 
     ```
     peter-evans/create-or-update-comment@*,
