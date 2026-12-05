@@ -25,14 +25,14 @@ import {AgentToRendererMessage, CatalogApi, isAtLeastVersion} from '../../intern
 import {PromptGenerator} from '../../prompt/generator.js';
 import {agentCallableFunctions} from '../../utils/agent-callable.js';
 import {toWireProtocolVersion} from '../../utils/protocol-version.js';
-import {buildSchemaHelpers, catalogsDefining, resolveExpressVersion} from './catalogs.js';
-import {ExpressDecompiler, RawNumber} from './decompiler.js';
 import {
   CatalogSchemaHelper,
   commonDefName,
   getEnvelopeValue,
   isObjectOrRefSchema,
-} from './schema-helper.js';
+} from '../../utils/schema-helper.js';
+import {buildSchemaHelpers, catalogsDefining, resolveExpressVersion} from './catalogs.js';
+import {ExpressDecompiler, RawNumber} from './decompiler.js';
 
 const EVENT_RULE_V10 = `8. Action events: represent server-side actions using the Event helper, \`Event(name, context?, userMessage=...)\`:
    Event("save_deal", {rep: $/form/rep})
