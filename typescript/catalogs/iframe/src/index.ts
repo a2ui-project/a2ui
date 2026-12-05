@@ -15,9 +15,9 @@
  */
 
 /**
- * `@a2ui/catalog-iframe`: the A2UI iframe catalog. This entry point exposes the catalog identifier,
- * re-exported sandbox configuration and host helpers from `@a2ui/sandbox`, and the `a2ui_*` host
- * bridge; the frame components follow.
+ * `@a2ui/catalog-iframe`: the A2UI iframe catalog. This entry point exposes the catalog with its
+ * two universal components, re-exported sandbox configuration and host helpers from
+ * `@a2ui/sandbox`, and the `a2ui_*` host bridge.
  */
 
 export {
@@ -38,4 +38,14 @@ export {
   type WebAppFrameBridgeOptions,
   type WebAppFrameBridgeProps,
 } from './bridge/web_app_frame_bridge.js';
-export {IFRAME_CATALOG_ID} from './catalog.js';
+export {IFRAME_CATALOG_ID, iframeCatalog} from './catalog.js';
+export {
+  A2uiWebAppFrameSrcdoc,
+  WebAppFrameSrcdocApi,
+  type WebAppFrameSrcdocProps,
+} from './components/web_app_frame_srcdoc.js';
+export {
+  A2uiWebAppFrameUrl,
+  WebAppFrameUrlApi,
+  type WebAppFrameUrlProps,
+} from './components/web_app_frame_url.js';
