@@ -155,9 +155,8 @@ registerCatalog({ name: 'main', isDefault: true, version: 'v0.9' });
 ### 9. Reserve `CHANGELOG.md` Updates for Release PRs
 
 - **Problem & Rationale**: Package changelogs are published in package releases (`npm`, `PyPI`, `pub.dev`) for end users, and per-PR `CHANGELOG.md` edits cause constant merge conflicts and stale entries. Changelogs are generated at release time from the release range's net diff, API diff, and PR descriptions.
-- **Actionable Guidance**: Follow [pr_lint.yml](../../../../.github/workflows/pr_lint.yml) during normal development, and [`a2ui-release-notes`](../../a2ui-release-notes/SKILL.md) (plus [`dart/versioning-and-releases.md`](dart/versioning-and-releases.md) for `dart/` packages) when cutting a release PR.
 - **Reviewer Checklist**:
-  - [ ] Do not edit package `CHANGELOG.md` files in feature or bugfix PRs (reserve `CHANGELOG.md` edits for `release(...)` / `chore(release):` PRs or PRs labeled `changelog-edit`).
+  - [ ] Do not edit package `CHANGELOG.md` files in feature or bugfix PRs (reserve `CHANGELOG.md` edits for release PRs or PRs labeled `changelog-edit`).
   - [ ] Document consumer-facing and breaking API changes clearly in the PR description instead of `CHANGELOG.md`.
   - [ ] Use `!` in the conventional PR title (`<type>(<scope>)!: <subject>`) whenever introducing a breaking change, paired with the `breaking-change` label or a `BREAKING CHANGE:` migration footer.
 

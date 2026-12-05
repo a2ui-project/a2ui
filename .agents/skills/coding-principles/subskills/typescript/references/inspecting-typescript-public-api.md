@@ -117,9 +117,7 @@ When reviewing public API changes uncovered by the AST diff:
 - [ ] **Breaking Removals & Renames**: Verify that removed symbols are
       documented with migration instructions in the PR description, with `!` in
       the PR title and either the `breaking-change` label or a
-      `BREAKING CHANGE:` footer so release-time generation via
-      [`a2ui-release-notes`](../../../../a2ui-release-notes/SKILL.md) records
-      them as breaking in `CHANGELOG.md`.
+      `BREAKING CHANGE:` footer.
 - [ ] **Type vs. Value Accuracy**: Verify that type-only symbols use `export
 type { ... }` so `--isolatedModules` builds succeed cleanly.
 - [ ] **Cross-Package Boundary**: Verify that symbols originating in
