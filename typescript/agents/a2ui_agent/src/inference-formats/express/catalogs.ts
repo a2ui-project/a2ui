@@ -21,12 +21,12 @@
 import {A2uiCatalogError} from '../../errors.js';
 import {CatalogApi, compareSemVer} from '../../internal/web-core.js';
 import {toWireProtocolVersion} from '../../utils/protocol-version.js';
+import {CatalogSchemaHelper} from '../../utils/schema-helper.js';
 import {
   ExpressUnknownComponentError,
   ExpressUnknownFunctionError,
   ExpressValidationError,
 } from './errors.js';
-import {CatalogSchemaHelper} from './schema-helper.js';
 
 /**
  * Normalizes the catalogs argument of the Express classes, which accept either one
