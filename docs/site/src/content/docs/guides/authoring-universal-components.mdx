@@ -549,13 +549,13 @@ export class StatBadgeElement extends HTMLElement implements A2uiWebComponentEle
   }
 
   private render(props: NodeProps) {
-    const rawLabel = unwrapValue(props.label);
-    const rawValue = unwrapValue(props.value);
+    const rawLabel = unwrapValue(props['label']);
+    const rawValue = unwrapValue(props['value']);
     const label = typeof rawLabel === 'string' ? rawLabel : '';
     const value = typeof rawValue === 'string' ? rawValue : '';
     this.labelEl.textContent = `${label}: ${value}`;
 
-    const rawChildren = unwrapValue(props.children);
+    const rawChildren = unwrapValue(props['children']);
     const childNodes = Array.isArray(rawChildren) ? rawChildren.filter(isComponentNode) : [];
     const elements = this.renderChildren(childNodes);
     this.reconcileChildren([this.labelEl, ...elements]);
