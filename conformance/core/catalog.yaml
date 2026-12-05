@@ -737,6 +737,15 @@
   expect:
     selfContained: true
 
+- name: test_v10_published_iframe_catalog_is_self_contained
+  features: [F-CORE-44]
+  description: Tests that the published v1.0 iframe catalog loads with its common_types references localised, so every $ref resolves within the resolved catalog schema.
+  action: from_json
+  protocolVersion: "1.0"
+  catalogPath: "catalogs/iframe/catalog.json"
+  expect:
+    selfContained: true
+
 - name: test_v09_published_vegachart_catalog_is_self_contained
   description: Tests that the published v0.9 VegaChart catalog loads with its common_types references localised, so every $ref resolves within the resolved catalog schema.
   action: from_json
@@ -1044,6 +1053,12 @@
   action: round_trip
   protocolVersion: "1.0"
   catalogPath: "catalogs/mcp/v1/catalog.json"
+
+- name: test_v10_iframe_catalog_round_trip
+  description: Tests that the published v1 iframe catalog round-trips with its WebAppFrameUrl and WebAppFrameSrcdoc components, their common_types.json references, empty functions map and $defs unions intact.
+  action: round_trip
+  protocolVersion: "1.0"
+  catalogPath: "catalogs/iframe/catalog.json"
 
 - name: test_v10_custom_catalog_round_trip_function_metadata
   description: Tests that function descriptions, return types, allowedCallers and requiresUserActivation round-trip in the v1.0 function shape. The basic catalogs declare no allowedCallers.
