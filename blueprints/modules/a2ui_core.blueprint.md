@@ -827,7 +827,16 @@ A shared base class should implement `extractOperations` once, covering payload 
 
 #### Renderer vs. Agent Execution Patterns
 
-In a renderer, `MessageProcessor` receives incoming protocol messages and updates the local layout and data state. In an agent, it is an optional helper for checking model-generated messages against catalogs, verifying data paths, and preparing payloads for transmission. Both reach validation through it, because it is what holds every supported catalog and can therefore resolve the one each item belongs to:
+In a renderer, `MessageProcessor` receives incoming protocol messages and updates the local layout and data state. In an agent, it mirrors the surfaces the renderer holds, so that model-generated messages are checked against everything the renderer has already received before they are sent. Both reach validation through it, because it is what holds every supported catalog and can therefore resolve the one each item belongs to.
+
+An agent does not drive `MessageProcessor` directly. The [Agent SDK](a2ui_agent.blueprint.md)'s `RendererState` owns one, and adds what checking outbound messages needs on top of it: atomic application (a rejected message undoes what its call or transaction applied, from an undo log of what each message replaced), a tree check once a response is complete, and a lifetime the agent chooses (one state per chat turn, or one per canvas conversation). Core supplies the pieces it builds on:
+
+1. `processMessages` checks a message whole before it changes a surface, so a message it rejects leaves the surface as it was.
+2. The model accessors through which a state reverts what an applied message replaced: `SurfaceComponentsModel.get`, `addComponent`, `insertComponent` (to put a component back at its position) and `removeComponent`, `DataModel.get` and `set`, and `SurfaceGroupModel.addSurface`, with `deleteSurface` or a detach that keeps the surface object. `processMessages` updates a component in place when a message names an existing id with the same type and catalog, so a state records a copy of the previous properties. A state keeps a deleted surface, detached where the model can detach it without disposing of it, or else a copy of its components, theme and data model, and puts it back straight into the model with `addSurface`. It does not replay it through `processMessages`, whose checks could reject as one message a surface that many messages built. A state does not copy a surface each time a message is applied or a transaction opens.
+3. `validateTopology`, and `detectCycles`, which returns the components the root reaches, for the tree check.
+4. A `ValidationConfig` that defers the graph checks. Under a config that allows dangling references, and orphans or a missing root, a processor must check each `updateComponents` against the components it changes. It must not copy the surface's components or walk the whole surface for each message, so a surface that arrives in many small messages takes time in proportion to its size. The checks and the errors they raise are the same as for a whole-surface check: composition constraints, the root when it is required, and self-references, cycles and depth. A processor may fall back to a whole-surface check when what it recorded about the surface cannot show that an update passes, such as for the first update to a surface, after the surface was changed other than through `processMessages` (as a state's undo changes it), or when the update fails and the error the whole surface raises is wanted, as long as the fallback does not run for every message. Under any other config, a processor checks the whole surface.
+
+Applying a response message by message, as a stream does, therefore costs time in proportion to the response. `conformance/core/message_processor_scaling.yaml` times it.
 
 ```typescript
 // 1. Renderer Usage (Updates layout state and routes UI action events)
@@ -837,33 +846,27 @@ const rendererProcessor = new MessageProcessor({
 });
 rendererProcessor.processMessages(incomingMessagesFromAgent);
 
-// 2. Agent Usage (Optional helper: validates model output and prepares payloads)
-const agentProcessor = new MessageProcessor({
-  catalogs: [negotiatedCatalog], // Single negotiated catalog enforces catalog compliance
-  actionHandler: undefined, // Agent does not render DOM elements or handle clicks
-  // Phase-1 streaming config: rejects unknown elements, schema/composition errors,
-  // and cycles per message; run the phase-2 completeness-boundary check under
-  // Graph Validation once a payload or streamed response completes.
-  validationConfig: {
-    allowDanglingReferences: true,
-    allowMissingRoot: true,
-    allowOrphanComponents: true,
-    allowUnknownElements: false,
-  },
-});
-// Same entry point as the renderer: the processor is kept for the session, so
-// each payload is checked against the state the previous ones built.
-agentProcessor.processMessages(AgentToRendererMessage.parseAll(parsedModelPayload));
+// 2. Agent Usage (Agent SDK's RendererState drives a MessageProcessor internally)
+// Behind parseResponse and openStream, RendererState owns a MessageProcessor configured
+// with the negotiated catalogs, no actionHandler, and phase-1 streaming ValidationConfig
+// (allowing dangling references, missing root, and orphans; rejecting unknown elements,
+// schema/composition errors, and cycles per message), then runs the phase-2
+// completeness-boundary check under Graph Validation once a response or block completes.
+const stream = requestProcessor.openStream({state: conversationState});
+for (const chunk of llmChunks) {
+  send(stream.feed(chunk));
+}
+send(stream.close());
 ```
 
-| Execution Aspect              | Renderer                                                                                                                                                                                              | Agent                                                                                                                                                                                                                                                                                                                                                                                            |
-| :---------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Architectural Role**        | Processes inbound messages and updates surface state.                                                                                                                                                 | Optional helper for checking and converting outbound messages.                                                                                                                                                                                                                                                                                                                                   |
-| **`catalogs` Parameter**      | Passes all renderer-supported catalogs (`catalogs: [catA, catB]`), one validator built per catalog.                                                                                                   | Passes single negotiated catalog (`catalogs: [negotiatedCatalog]`).                                                                                                                                                                                                                                                                                                                              |
-| **Entry Point**               | `processMessages`: applies each message against the surface it joins; omitting `validationConfig` skips unknown-element rejection, and skips topology validation so surfaces can stream in any order. | `processMessages`: a `MessageProcessor` built without `validationConfig` likewise skips topology validation and unknown-element rejection; pass an explicit `ValidationConfig` (`STRICT_VALIDATION` for surfaces delivered whole in one message that never replace a parent's children, or the [two-phase streaming pattern](#graph-validation-runs-before-mutation-against-a-candidate-graph)). |
-| **`actionHandler` Parameter** | UI event callback (`actionHandler: onUiEvent`).                                                                                                                                                       | Omitted or `undefined` (`actionHandler: undefined`).                                                                                                                                                                                                                                                                                                                                             |
-| **Catalog Compliance**        | Matches `createSurface.catalogId`, component `@catalogId`, and function `catalogId` against renderer's supported list.                                                                                | Fails if model generates payload referencing un-negotiated catalog.                                                                                                                                                                                                                                                                                                                              |
-| **Primary Goal**              | Maintains live view models and routes user action events.                                                                                                                                             | Verifies model-generated payloads and data path references before sending.                                                                                                                                                                                                                                                                                                                       |
+| Execution Aspect              | Renderer                                                                                                                                                                                              | Agent                                                                                                                                                                                                                    |
+| :---------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Architectural Role**        | Processes inbound messages and updates surface state.                                                                                                                                                 | Mirrors the renderer's surfaces to check outbound messages, inside the Agent SDK's `RendererState`.                                                                                                                      |
+| **`catalogs` Parameter**      | Passes all renderer-supported catalogs (`catalogs: [catA, catB]`), one validator built per catalog.                                                                                                   | Passes the catalogs negotiated for the request.                                                                                                                                                                          |
+| **Entry Point**               | `processMessages`: applies each message against the surface it joins; omitting `validationConfig` skips unknown-element rejection, and skips topology validation so surfaces can stream in any order. | `parseResponse` or `openStream` on the Agent SDK's request processor. Behind them, `processMessages` with phase-1 streaming config (`allowUnknownElements: false`), then `validateTopology` once a response is complete. |
+| **`actionHandler` Parameter** | UI event callback (`actionHandler: onUiEvent`).                                                                                                                                                       | Omitted or `undefined` (`actionHandler: undefined`).                                                                                                                                                                     |
+| **Catalog Compliance**        | Matches `createSurface.catalogId`, component `@catalogId`, and function `catalogId` against renderer's supported list.                                                                                | Fails if model generates payload referencing un-negotiated catalog.                                                                                                                                                      |
+| **Primary Goal**              | Maintains live view models and routes user action events.                                                                                                                                             | Verifies model-generated payloads and data path references before sending.                                                                                                                                               |
 
 ---
 
@@ -1676,6 +1679,6 @@ export class A2uiExpressionError extends A2uiError {
 
 See [Conformance README](../../conformance/README.md) for setup and schema definitions.
 
-`conformance/core/` covers this module.
+`conformance/core/` covers this module. `message_processor_scaling.yaml` times `processMessages` rather than checking what it returns: a surface that arrives in many small messages must take time in proportion to its size.
 
 - `conformance/core/agent_function_routing.yaml` covers renderer fallback routing: when a call routes, the resolved `catalogId`, schema-only functions, nested and failed arguments, arguments with no JSON form, sharing and caching, check rules (including pending ones), actions, event actions (order, the first failure, `userMessage`, and malformed context values), `agentOnly` functions, cancellation on `deleteSurface` and on a live surface, when a failed or cancelled call is sent again, template parts that never route, sibling arguments sent together, and refused calls in actions.
