@@ -142,6 +142,7 @@ export {
   scrapeSchemaBehavior,
   getSafeChildList,
   type BehaviorNode,
+  type DynamicTypes,
   type ResolvedChildRef,
   type ResolveA2uiProp,
   type GenerateSetters,
@@ -157,6 +158,7 @@ export {
   ResolvedBinding,
   WritableBinding,
 } from './resolution/index.js';
+export type {DataBindingType, FunctionCallType} from './types/common-types.js';
 export {
   PayloadValidator,
   getComponentReferences,
