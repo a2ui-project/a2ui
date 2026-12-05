@@ -93,6 +93,7 @@
         "src/**/*.ts",
         "src/**/*.json",
         "tests/**",
+        "../../../catalogs/iframe/examples/*.json",
         "tsconfig.json",
         "tsconfig.test.json"
       ],
@@ -109,6 +110,7 @@
         "src/**/*.ts",
         "src/**/*.json",
         "tests/**",
+        "../../../catalogs/iframe/examples/*.json",
         "../../utilities/sandbox/dist/sandbox/**",
         "karma.conf.cjs",
         "tsconfig.test.json"

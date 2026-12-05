@@ -67,6 +67,7 @@ export const EXAMPLE_ORDER: readonly string[] = [
   'modal.json',
   'native-grid.json',
   'mcp-app-3d-geometry.json',
+  'srcdoc-tip-calculator.json',
 ];
 
 const EXAMPLE_ORDER_INDEX = new Map(EXAMPLE_ORDER.map((name, index) => [name, index]));
