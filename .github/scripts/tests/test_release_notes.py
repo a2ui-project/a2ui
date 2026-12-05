@@ -856,6 +856,41 @@ class VerifyReleaseTest(unittest.TestCase):
         self.assertIn("already exists", joined)
         self.assertIn("not an ancestor", joined)
 
+    def test_pubspec_version_parity(self):
+        dart_spec = spec(
+            id="dart-a2ui_core",
+            ecosystem="pub",
+            name="a2ui_core",
+            paths=("dart/a2ui_core/",),
+            changelog="dart/a2ui_core/CHANGELOG.md",
+            tag="dart/a2ui_core/v{version}",
+        )
+        git = FakeGit(ancestors={"u"})
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pkg_dir = Path(tmpdir) / "dart" / "a2ui_core"
+            pkg_dir.mkdir(parents=True)
+            pubspec = pkg_dir / "pubspec.yaml"
+
+            pubspec.write_text("name: a2ui_core\nversion: 0.16.0\n", encoding="utf-8")
+            errors, _ = rn.verify_release(
+                dart_spec, "0.16.0", self.GOOD, git, repo_root=tmpdir
+            )
+            self.assertEqual(errors, [])
+
+            pubspec.write_text("name: a2ui_core\nversion: 0.15.0\n", encoding="utf-8")
+            errors, _ = rn.verify_release(
+                dart_spec, "0.16.0", self.GOOD, git, repo_root=tmpdir
+            )
+            self.assertEqual(len(errors), 1)
+            self.assertIn("does not match target version '0.16.0'", errors[0])
+
+            pubspec.write_text("name: a2ui_core\n", encoding="utf-8")
+            errors, _ = rn.verify_release(
+                dart_spec, "0.16.0", self.GOOD, git, repo_root=tmpdir
+            )
+            self.assertEqual(len(errors), 1)
+            self.assertIn("no 'version:' field", errors[0])
+
 
 class _Response(io.BytesIO):
 

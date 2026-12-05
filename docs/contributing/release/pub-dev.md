@@ -97,6 +97,14 @@ In https://github.com/organizations/a2ui-project/settings/actions:
 1. Find the section "General actions permissions"
 2. Either select "Allow all actions and reusable workflows" or choose "Allow enterprise, and select non-enterprise, actions and reusable workflows" and add these values (if they are already here, they will be de-dupped automatically):
 
+    In this repo (`a2ui`), the workflows use standard `actions/*` actions plus:
+
+    ```
+    dart-lang/setup-dart@*,
+    ```
+
+    For the sibling `genui` workflows (`pub_health.yaml`, `pub_post_summaries.yaml`), allowlist:
+
     ```
     peter-evans/create-or-update-comment@*,
     peter-evans/create-pull-request@*,

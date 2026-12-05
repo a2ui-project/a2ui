@@ -20,4 +20,4 @@ Inspect the Dart and Flutter files in `git diff main --stat` and apply the rules
 - **Document**: [`versioning-and-releases.md`](versioning-and-releases.md)
 - **Activate if**:
   - Any `CHANGELOG.md` or `pubspec.yaml` under `dart/` is modified.
-  - Preparing a `pub.dev` release pull request (feature PRs must not edit `CHANGELOG.md` or `pubspec.yaml`; generate release notes with [`a2ui-release-notes`](../../../a2ui-release-notes/SKILL.md)).
+  - Preparing a `pub.dev` release pull request (feature PRs must not edit `CHANGELOG.md` or `version:` in `pubspec.yaml`; generate release notes with [`a2ui-release-notes`](../../../a2ui-release-notes/SKILL.md)).

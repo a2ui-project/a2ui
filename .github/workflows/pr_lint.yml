@@ -40,7 +40,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Setup Python
@@ -70,12 +70,23 @@ jobs:
                   text=True,
               )
               if merge_second.returncode == 0:
-                  cmd = ["git", "diff", "--name-only", "HEAD^1..HEAD"]
+                  cmd = ["git", "diff", "--name-only", "--no-renames", "HEAD^1..HEAD"]
               else:
+                  is_shallow = subprocess.run(
+                      ["git", "rev-parse", "--is-shallow-repository"],
+                      capture_output=True,
+                      text=True,
+                  )
+                  if is_shallow.returncode == 0 and is_shallow.stdout.strip() == "true":
+                      subprocess.run(
+                          ["git", "fetch", "--no-tags", "--unshallow"],
+                          check=False,
+                      )
                   cmd = [
                       "git",
                       "diff",
                       "--name-only",
+                      "--no-renames",
                       f"{os.environ['BASE_SHA']}...{os.environ['HEAD_SHA']}",
                   ]
               return subprocess.check_output(cmd, text=True)

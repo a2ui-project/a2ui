@@ -1672,6 +1672,36 @@ def _check_drafted_range(
         (errors if strict_range else warnings).append(message)
 
 
+_PUBSPEC_VERSION_RE = re.compile(r"^version:\s*[\"']?([^\"'\s#]+)[\"']?")
+
+
+def _check_pubspec_version(
+    spec: PackageSpec,
+    version: str,
+    repo_root: str | None,
+    errors: list[str],
+) -> None:
+    """Checks that a Dart package's pubspec.yaml `version:` agrees with `version`."""
+    if spec.ecosystem != "pub" or not repo_root:
+        return
+    pubspec_path = Path(repo_root) / Path(spec.changelog).parent / "pubspec.yaml"
+    if not pubspec_path.exists():
+        return
+    found: str | None = None
+    for line in pubspec_path.read_text(encoding="utf-8").splitlines():
+        match = _PUBSPEC_VERSION_RE.match(line)
+        if match:
+            found = match.group(1)
+            break
+    rel_path = pubspec_path.relative_to(repo_root)
+    if found is None:
+        errors.append(f"{rel_path} has no 'version:' field")
+    elif found != version:
+        errors.append(
+            f"{rel_path} version '{found}' does not match target version '{version}'"
+        )
+
+
 def verify_release(
     spec: PackageSpec,
     version: str,
@@ -1679,6 +1709,7 @@ def verify_release(
     git: Git,
     *,
     strict_range: bool = False,
+    repo_root: str | None = None,
 ) -> tuple[list[str], list[str]]:
     """Returns (errors, warnings) for releasing `version` from this changelog."""
     errors: list[str] = []
@@ -1701,6 +1732,10 @@ def verify_release(
         errors.append("version headings are not in descending order")
     if tag_exists(spec, version, git):
         errors.append(f"tag {spec.tag_for(version)} already exists")
+    resolved_root = (
+        repo_root if repo_root is not None else getattr(git, "repo_root", None)
+    )
+    _check_pubspec_version(spec, version, resolved_root, errors)
     _check_drafted_range(spec, version, changelog, git, strict_range, errors, warnings)
     return errors, warnings
 

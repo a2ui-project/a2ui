@@ -39,7 +39,7 @@ Activate this subskill when:
 - **Reviewer Checklist**:
   - [ ] Reject `export * from '...'` in any `index.ts` or `public-api.ts` file, and reject wildcard imports/exports in Python `__init__.py` facades.
   - [ ] Require explicit named export lists (`export { SymbolA, type SymbolB } from '...'` in TypeScript; explicit `__all__` in Python).
-  - [ ] Verify that every newly exported symbol is documented in `CHANGELOG.md`.
+  - [ ] Verify that every newly exported symbol is documented in the PR description (do not edit `CHANGELOG.md` in feature PRs).
 
 ```typescript
 // BAD: Wildcard export leaks internal helpers and implementation details

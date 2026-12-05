@@ -10,16 +10,16 @@ Release cadence: every 1-2 weeks.
 
 ### Pub.dev publishing steps
 
-Between releases, feature pull requests do not edit package `CHANGELOG.md` or
-`pubspec.yaml` files. Release notes and version bumps happen together in a
-dedicated release pull request before publishing from `main`.
+Between releases, feature pull requests do not edit package `CHANGELOG.md`
+files or `version:` in `pubspec.yaml`. Release notes and version bumps happen
+together in a dedicated release pull request before publishing from `main`.
 
 **1. Generate release notes and pick packages to release**
 
 Run [`a2ui-release-notes`](../../../.agents/skills/a2ui-release-notes/SKILL.md)
 in dependency order across `dart-a2ui_core`, `dart-a2ui_agent`,
-`dart-a2ui_flutter`, and `dart-a2ui_cli` (starting with
-`python3 .github/scripts/release_notes.py context --package <id> --until main --carry-unreleased`).
+`dart-a2ui_flutter`, and `a2ui_cli` (starting with
+`python3 .github/scripts/release_notes.py context --package <id> --until HEAD --carry-unreleased`).
 A package needs a release when consumer-facing changes landed since its latest
 `dart/<pkg>/v*` (or `cli-v*`) tag, or when an upstream `a2ui_core` bump widens
 its dependency constraint.
@@ -216,7 +216,9 @@ repository root. Its four libraries, `A2UISwiftCore`, `A2UISwiftUI`,
 version, following [Semver](https://semver.org/). Before `1.0.0`, a breaking
 change bumps the minor version. Between releases, feature pull requests do not
 edit [swift/CHANGELOG.md](../../../swift/CHANGELOG.md); instead, describe
-consumer-facing and breaking changes in the PR title (`!`) and description.
+consumer-facing changes in the PR description and mark breaking changes with
+`!` in the PR title paired with the `breaking-change` label or a
+`BREAKING CHANGE:` footer.
 
 Swift has no package registry. Swift Package Manager installs a package from
 its git repository and takes versions from its tags, so users depend on this
@@ -250,7 +252,7 @@ the package. This has two consequences:
 **1. Generate and merge the changelog release PR**
 
 Run [`a2ui-release-notes`](../../../.agents/skills/a2ui-release-notes/SKILL.md)
-on package `swift` (`release_notes.py context --package swift --until main --carry-unreleased`)
+on package `swift` (`release_notes.py context --package swift --until HEAD --carry-unreleased`)
 to choose the next version and generate the undated `## <version>` section
 in [swift/CHANGELOG.md](../../../swift/CHANGELOG.md): before `1.0.0`, bump the
 minor version when breaking changes are present and patch otherwise; from
