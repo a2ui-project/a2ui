@@ -6,6 +6,7 @@
 - Reject non-finite values (`NaN`, `Infinity`, `-Infinity`) in the basic catalog's `numeric`, `formatNumber`, `formatCurrency`, and `pluralize` functions, and return `""` (or `other` for `pluralize`) instead of raising `ValueError` when bound strings cannot be parsed as numbers ([#4460](https://github.com/a2ui-project/a2ui/issues/4460)).
 - (v0_8) Topology checks no longer read a plain string property as a child reference because it equals the id of a component on the surface. A v0.8 child is referenced only through a child property (`child`, `children`, `explicitList`, `entryPointChild`, `contentChild`, `template.componentId`, and similar) ([#3344](https://github.com/a2ui-project/a2ui/pull/3344), [#4581](https://github.com/a2ui-project/a2ui/pull/4581)).
 - Add `ExecutionContext.validation_config`, the validation rules for one `process_messages`, `process_messages_with_errors`, `process_messages_async`, `process_operation`, or `process_operation_async` call in place of the processor's own. Rules it leaves out are strict, and the processor's own rules apply again to the next call that passes none ([#4584](https://github.com/a2ui-project/a2ui/pull/4584)).
+- Validate the full path in `DataModel.set` before mutating state so failed writes with an array index exceeding `MAX_ARRAY_INDEX` leave the data model unchanged ([#4628](https://github.com/a2ui-project/a2ui/issues/4628), [#4633](https://github.com/a2ui-project/a2ui/pull/4633)).
 
 ## 0.8.0 (2026-12-02)
 

@@ -417,6 +417,35 @@ def test_data_model_stores_defensive_copies():
     assert dm.get("/arr") is not arr
 
 
+@pytest.mark.parametrize(
+    ("initial", "path"),
+    [
+        ({}, "/newArray/10001"),
+        ({"user": None}, "/user/items/10001"),
+        ({"items": ["a"]}, "/items/5/10001"),
+        ({"map": {}}, "/map/10001/10002"),
+    ],
+)
+def test_data_model_set_excessive_index_leaves_state_unchanged(
+    initial: dict[str, Any], path: str
+):
+    model = DataModel(initial)
+    notifications: list[Any] = []
+    model.subscribe("/", notifications.append)
+
+    with pytest.raises(A2uiDataError, match="exceeds maximum supported index"):
+        model.set(path, "x")
+
+    assert model.get("/") == initial
+    assert notifications == []
+
+
+def test_data_model_set_allows_large_numeric_key_on_existing_dict():
+    model = DataModel({"map": {}})
+    model.set("/map/10001", "x")
+    assert model.get("/map/10001") == "x"
+
+
 def test_exception_hierarchy_normalization():
     from a2ui.core.exceptions import (
         A2uiError,
