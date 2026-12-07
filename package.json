@@ -92,6 +92,6 @@
     "@anthropic-ai/sdk": "0.91.1",
     "postcss": "8.5.10",
     "fast-xml-parser": "5.7.0",
-    "sharp": "^0.35.4"
+    "sharp": "0.35.4"
   }
 }
