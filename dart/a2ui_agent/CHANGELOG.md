@@ -22,6 +22,12 @@
   `AgentToRendererMessage.schemaFor`, so this package needs the next
   `a2ui_core` release. The prompt text is unchanged
   ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
+- `RendererState(catalogs, assumeUnknownSurfaces: true)` accepts an update to a
+  surface it never saw created, such as one a sub-agent sends to a surface
+  another agent created. `surfaceCatalogIds` gives the catalog of each of those
+  surfaces
+  ([#3318](https://github.com/a2ui-project/a2ui/issues/3318),
+  [#4331](https://github.com/a2ui-project/a2ui/pull/4331)).
 
 ## 0.6.0
 

@@ -325,6 +325,10 @@ export default defineConfig({
                   slug: 'specification/v1.0-a2ui-extension-specification',
                 },
                 {
+                  label: 'MCP Extension',
+                  slug: 'specification/v1.0-mcp-extension-specification',
+                },
+                {
                   label: 'Evolution Guide',
                   slug: 'specification/v1.0-evolution-guide',
                 },

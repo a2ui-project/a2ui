@@ -76,6 +76,7 @@
     "build": "wireit",
     "demo": "yarn workspace @a2ui/react-explorer dev",
     "test": "wireit",
+    "test:ci": "wireit",
     "test:unit": "wireit",
     "test:integration": "wireit",
     "test:react17": "./scripts/test-react17.sh",
@@ -167,7 +168,12 @@
     "test": {
       "dependencies": [
         "typecheck",
-        "test:unit",
+        "test:unit"
+      ]
+    },
+    "test:ci": {
+      "dependencies": [
+        "test",
         "test:integration"
       ]
     },
@@ -187,7 +193,10 @@
       ]
     },
     "test:integration": {
-      "command": "yarn workspace @a2ui/react-explorer test:ci"
+      "command": "yarn workspace @a2ui/react-explorer test:ci",
+      "dependencies": [
+        "build"
+      ]
     },
     "clean": {
       "command": "rm -rf dist .tsbuildinfo .wireit"
