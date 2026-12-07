@@ -22,7 +22,7 @@
   `URL_BLOCKED` (`A2uiUrlBlockedError`) instead of `EXPRESSION_ERROR`; it now
   rejects `https:evil.example`, and allows relative URLs. Recommended
   migration: none for valid `http(s)` URLs; set
-  `PermissiveUrlSecurityPolicy(allow_svg_data_urls=True)` to keep SVG `data:`
+  `PermissiveUrlSecurityPolicy(allowed_media_data_types=True)` to keep SVG `data:`
   images ([#4045](https://github.com/a2ui-project/a2ui/issues/4045), [#4119](https://github.com/a2ui-project/a2ui/pull/4119)).
 - Add the URL security policy API: `UrlSecurityPolicy`,
   `PermissiveUrlSecurityPolicy`, `AllowlistUrlSecurityPolicy` (per-context host
@@ -35,11 +35,11 @@
   `apply_url_security_policy`, `redact_url`, and
   `BASIC_CATALOG_URL_PROPERTIES`, exported from `a2ui.core` and
   `a2ui.core.security`. `MessageProcessorOptions` and `RpcHandler` take
-  `url_security_policy` and `open_url_handler`; `SurfaceModel`, `DataContext`
+  `url_security_policy` and `overriding openUrl`; `SurfaceModel`, `DataContext`
   and `ComponentContext` have `sanitize_url(url, context, info=None)`, and
   blocked URLs are reported once per surface as a redacted `URL_BLOCKED`
   warning. `Catalog.from_json` raises `A2uiCatalogError` for an
-  `x-a2ui-url-context` value other than `media`, `navigation`, `iframe`, or
+  `x-a2ui-url-context` value other than `media`, `navigation`, `embed`, or
   `none`, or when a URL mark sits on map values under `additionalProperties`,
   `patternProperties`, or `unevaluatedProperties`
   ([#4045](https://github.com/a2ui-project/a2ui/issues/4045), [#4119](https://github.com/a2ui-project/a2ui/pull/4119)).

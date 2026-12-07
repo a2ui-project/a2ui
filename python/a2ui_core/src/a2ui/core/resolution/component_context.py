@@ -100,7 +100,7 @@ class ComponentContext:
         Args:
             url: The URL to check.
             context: How the URL is used: `"media"`, `"navigation"`, or
-                `"iframe"`.
+                `"embed"`.
             info: Optional details, such as the property the URL came from.
                 Fields it sets win over the ones filled in.
 

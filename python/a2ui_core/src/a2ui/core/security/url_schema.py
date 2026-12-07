@@ -48,7 +48,7 @@ def url_property(context: UrlContextAnnotation) -> dict[str, str]:
 
     Args:
         context: How the renderer uses the URL: `"media"`, `"navigation"`,
-            `"iframe"`, or `"none"`.
+            `"embed"`, or `"none"`.
 
     Returns:
         `{"x-a2ui-url-context": context}`.
@@ -59,7 +59,7 @@ def url_property(context: UrlContextAnnotation) -> dict[str, str]:
     if not is_url_context_annotation(context):
         raise ValueError(
             f"Unknown URL context {context!r}: use 'media', 'navigation',"
-            " 'iframe', or 'none'."
+            " 'embed', or 'none'."
         )
     return {URL_CONTEXT_KEYWORD: context}
 

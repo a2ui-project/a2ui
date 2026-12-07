@@ -717,7 +717,7 @@ class DataContext:
         Args:
             url: The URL to check.
             context: How the URL is used: `"media"`, `"navigation"`, or
-                `"iframe"`.
+                `"embed"`.
             info: Where the URL comes from, such as the function name. The
                 surface ID is filled in.
 

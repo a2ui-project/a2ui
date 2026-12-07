@@ -38,7 +38,10 @@ from a2ui.core import (
     redact_url,
 )
 from a2ui.core.basic_catalog import v0_9, v1_0
+from a2ui.core.basic_catalog._open_url import execute_open_url
+from a2ui.core.catalog.functions import FunctionImplementation
 from a2ui.core.resolution import ComponentContext, GenericBinder
+from a2ui.core.security.url_security_policy import check_url_baseline
 
 _CHECK_KEYS = frozenset(
     {"name", "description", "features", "action", "policy", "steps"}
@@ -52,9 +55,9 @@ _POLICY_KEYS = frozenset({
     "type",
     "media",
     "navigation",
-    "iframe",
+    "embed",
     "allowRelative",
-    "allowSvgDataUrls",
+    "allowedMediaDataTypes",
     "rewrite",
 })
 _RESOLUTION_KEYS = frozenset({
@@ -104,9 +107,11 @@ def _prefix_rewrite(prefix: str) -> Any:
 
 def _build_policy(spec: Mapping[str, Any], where: str) -> UrlSecurityPolicy:
     _assert_known_keys(spec, _POLICY_KEYS, f"{where}.policy")
-    allow_svg = bool(spec.get("allowSvgDataUrls", False))
+    allowed_media_data_types = spec.get("allowedMediaDataTypes")
     if spec.get("type") == "permissive":
-        return PermissiveUrlSecurityPolicy(allow_svg_data_urls=allow_svg)
+        return PermissiveUrlSecurityPolicy(
+            allowed_media_data_types=allowed_media_data_types
+        )
     assert (
         spec.get("type") == "allowlist"
     ), f"{where}: unknown policy type {spec.get('type')!r}"
@@ -117,10 +122,10 @@ def _build_policy(spec: Mapping[str, Any], where: str) -> UrlSecurityPolicy:
     return AllowlistUrlSecurityPolicy(
         media=spec.get("media"),
         navigation=spec.get("navigation"),
-        iframe=spec.get("iframe"),
+        embed=spec.get("embed"),
         allow_relative=spec.get("allowRelative") or (),
         rewrite=rewrite,
-        allow_svg_data_urls=allow_svg,
+        allowed_media_data_types=allowed_media_data_types,
     )
 
 
@@ -226,6 +231,51 @@ def _assert_matches(actual: Any, expected: Any, where: str) -> None:
     assert actual == expected, f"{where}: expected {expected!r}, got {actual!r}"
 
 
+def _record_open_url(
+    catalogs: list[CatalogApi], opened_urls: list[str]
+) -> list[CatalogApi]:
+    for catalog in catalogs:
+        base_fn = catalog.functions.get("openUrl")
+        if base_fn is not None:
+
+            def _open_url(
+                args: dict[str, Any], context: Any = None, *_rest: Any
+            ) -> None:
+                execute_open_url(args, context)
+                url = args.get("url")
+                if isinstance(url, str) and url:
+                    surface = getattr(context, "surface", None)
+                    policy = getattr(surface, "url_security_policy", None)
+                    allowed = (
+                        apply_url_security_policy(
+                            policy,
+                            url,
+                            "navigation",
+                            UrlCheckInfo(
+                                function_name="openUrl",
+                                surface_id=getattr(surface, "id", None),
+                            ),
+                        )
+                        if policy is not None
+                        else check_url_baseline(url, "navigation")
+                    )
+                    if allowed is not None:
+                        opened_urls.append(allowed)
+
+            catalog.functions["openUrl"] = FunctionImplementation(
+                name=base_fn.name,
+                return_type=base_fn.return_type,
+                schema=base_fn.schema,
+                execute=_open_url,
+                allowed_callers=base_fn.allowed_callers,
+                requires_user_activation=base_fn.requires_user_activation,
+                description=base_fn.description,
+                is_definition=base_fn.is_definition,
+                from_document=base_fn.from_document,
+            )
+    return catalogs
+
+
 class _ResolutionRun:
     """The state of one `url_policy_resolution` case."""
 
@@ -235,10 +285,9 @@ class _ResolutionRun:
         self.errors: list[dict[str, Any]] = []
         self.binders: dict[str, GenericBinder] = {}
         self.processor = MessageProcessor(
-            _load_catalogs(case, conformance_root),
+            _record_open_url(_load_catalogs(case, conformance_root), self.opened_urls),
             options=MessageProcessorOptions(
                 url_security_policy=_build_policy(case["policy"], self.name),
-                open_url_handler=lambda url, info: self.opened_urls.append(url),
                 report_errors_only=True,
             ),
         )

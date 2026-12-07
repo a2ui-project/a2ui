@@ -79,7 +79,6 @@ from a2ui.core.schema import (
 from a2ui.core.security import (
     AllowlistUrlSecurityPolicy as AllowlistUrlSecurityPolicy,
     BASIC_CATALOG_URL_PROPERTIES as BASIC_CATALOG_URL_PROPERTIES,
-    OpenUrlHandler as OpenUrlHandler,
     PermissiveUrlSecurityPolicy as PermissiveUrlSecurityPolicy,
     URL_CONTEXT_KEYWORD as URL_CONTEXT_KEYWORD,
     URL_CONTEXTS as URL_CONTEXTS,
@@ -147,7 +146,6 @@ __all__ = [
     "MessageProcessorOptions",
     "NodeResolver",
     "NodeState",
-    "OpenUrlHandler",
     "PayloadValidator",
     "PermissiveUrlSecurityPolicy",
     "RELAXED_VALIDATION",

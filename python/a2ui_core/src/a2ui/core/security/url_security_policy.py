@@ -16,30 +16,30 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 import ipaddress
 import re
 from typing import Final, Literal, Protocol, runtime_checkable
 from urllib.parse import unquote, urlsplit
 
-UrlContext = Literal["media", "navigation", "iframe"]
+UrlContext = Literal["media", "navigation", "embed"]
 """How a renderer uses a URL, which decides the rules it is checked against.
 
 - `"media"`: loaded automatically without a click, such as an image, video,
   or audio source.
 - `"navigation"`: opened when the user acts, such as a link or `openUrl`.
-- `"iframe"`: embedded in a frame.
+- `"embed"`: embedded in the surface.
 """
 
-UrlContextAnnotation = Literal["media", "navigation", "iframe", "none"]
+UrlContextAnnotation = Literal["media", "navigation", "embed", "none"]
 """The URL context a catalog property declares with `x-a2ui-url-context`.
 
 `"none"` states that a property is not a URL, even if its name looks like one
 or a built-in list would treat it as one.
 """
 
-URL_CONTEXTS: Final[tuple[UrlContext, ...]] = ("media", "navigation", "iframe")
+URL_CONTEXTS: Final[tuple[UrlContext, ...]] = ("media", "navigation", "embed")
 """Every URL context, in a stable order."""
 
 _URL_CONTEXT_ANNOTATIONS: Final[frozenset[str]] = frozenset({*URL_CONTEXTS, "none"})
@@ -97,18 +97,6 @@ def merge_url_check_info(
     return replace(base, **changes) if changes else base
 
 
-OpenUrlHandler = Callable[[str, UrlCheckInfo], "None | Awaitable[None]"]
-"""Opens a URL that the URL security policy allowed for `openUrl`.
-
-Hosts use it to ask for confirmation, open a browser, or route links
-themselves. It only ever receives URLs the policy allowed (and possibly
-rewrote), so it is for presentation, not for security decisions. It gets the
-URL as the policy returned it; relative URLs are not resolved, since a
-headless core has no page location to resolve them against. It may return an
-awaitable, which runs on the event loop that owns the surface.
-"""
-
-
 @runtime_checkable
 class UrlSecurityPolicy(Protocol):
     """Decides which URLs a renderer may load, open, or embed.
@@ -121,8 +109,9 @@ class UrlSecurityPolicy(Protocol):
     A policy may also define two optional attributes, which the SDK reads when
     present:
 
-    - `allow_svg_data_urls` (`bool`): whether `data:image/svg+xml` URLs are
-      allowed as `"media"`. The baseline blocks them unless the policy opts in.
+    - `allowed_media_data_types` (`Sequence[str]`): extra `data:` media types
+      (such as `"image/svg+xml"`) allowed as `"media"`, matched
+      case-insensitively without parameters.
     - `url_properties` (`UrlPropertyMap`): URL properties of catalogs the host
       can't annotate. An entry there wins over a catalog's own
       `x-a2ui-url-context` annotation.
@@ -152,10 +141,9 @@ _SCHEME: Final = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.\-]*):")
 # `https://` followed by a host, not by another slash (which a URL parser
 # would otherwise skip, turning `https:///evil.example` into a host).
 _HTTP_WITH_AUTHORITY: Final = re.compile(r"^https?://[^/?#]", re.IGNORECASE)
-_MEDIA_DATA_URL: Final = re.compile(
-    r"^data:(?:image|audio|video)/[a-z0-9!#$&^_.+\-]+[;,]", re.IGNORECASE
+_DATA_MEDIA_TYPE_WITH_SEP: Final = re.compile(
+    r"^data:([a-z0-9!#$&^_.+\-]+/[a-z0-9!#$&^_.+\-]+)[;,]", re.IGNORECASE
 )
-_SVG_DATA_URL: Final = re.compile(r"^data:image/svg\+xml[;,]", re.IGNORECASE)
 _DATA_MEDIA_TYPE: Final = re.compile(
     r"^data:([a-z0-9!#$&^_.+\-]+/[a-z0-9!#$&^_.+\-]+)", re.IGNORECASE
 )
@@ -280,8 +268,27 @@ def parse_http_authority(url: str) -> tuple[str, int] | None:
     return host, port if port is not None else _DEFAULT_PORTS[parts.scheme.lower()]
 
 
+def _is_allowed_data_media_url(
+    url: str, allowed_media_data_types: Sequence[str] | None
+) -> bool:
+    match = _DATA_MEDIA_TYPE_WITH_SEP.match(url)
+    if match is None:
+        return False
+    media_type = match.group(1).lower()
+    if allowed_media_data_types and any(
+        t.lower() == media_type for t in allowed_media_data_types
+    ):
+        return True
+    return (
+        media_type.startswith(("image/", "audio/", "video/"))
+        and media_type != "image/svg+xml"
+    )
+
+
 def classify_baseline_url(
-    url: object, context: UrlContext, allow_svg_data_urls: bool = False
+    url: object,
+    context: UrlContext,
+    allowed_media_data_types: Sequence[str] | None = None,
 ) -> BaselineUrlKind | None:
     """Runs the built-in baseline checks every URL passes, whatever the policy.
 
@@ -292,11 +299,12 @@ def classify_baseline_url(
       percent-decoded, must be ASCII, and a host whose last label is a
       number must be a dotted-decimal IPv4 address (`127.1` is rejected).
     - `data:` URLs are allowed only as `"media"`, only with an `image/*`,
-      `audio/*`, or `video/*` type, and not as `data:image/svg+xml` unless
-      `allow_svg_data_urls` is set.
+      `audio/*`, or `video/*` type (excluding `image/svg+xml` unless opted in
+      via `allowed_media_data_types`), or another type listed in
+      `allowed_media_data_types`.
     - `mailto:` and `tel:` are allowed only as `"navigation"`.
     - Relative URLs are allowed as `"media"` and `"navigation"`, not as
-      `"iframe"`.
+      `"embed"`.
     - Every other scheme (`javascript:`, `file:`, `blob:`, and so on) is
       rejected.
 
@@ -305,7 +313,7 @@ def classify_baseline_url(
     Args:
         url: The URL to check.
         context: How the renderer uses the URL.
-        allow_svg_data_urls: Whether `data:image/svg+xml` is allowed as media.
+        allowed_media_data_types: Extra `data:` media types allowed as media.
 
     Returns:
         The kind of URL, or None when the baseline rejects it.
@@ -317,18 +325,20 @@ def classify_baseline_url(
     if match is None:
         if url.startswith("//"):
             return None
-        return None if context == "iframe" else "relative"
+        return None if context == "embed" else "relative"
     scheme = match.group(1).lower()
     if scheme in ("http", "https"):
         if _HTTP_WITH_AUTHORITY.match(url) and parse_http_authority(url):
             return "http"
         return None
     if scheme == "data":
-        if context != "media" or not _MEDIA_DATA_URL.match(url):
+        if context != "media":
             return None
-        if _SVG_DATA_URL.match(url) and not allow_svg_data_urls:
-            return None
-        return "data"
+        return (
+            "data"
+            if _is_allowed_data_media_url(url, allowed_media_data_types)
+            else None
+        )
     if scheme == "mailto":
         return "mailto" if context == "navigation" else None
     if scheme == "tel":
@@ -337,13 +347,15 @@ def classify_baseline_url(
 
 
 def check_url_baseline(
-    url: object, context: UrlContext, allow_svg_data_urls: bool = False
+    url: object,
+    context: UrlContext,
+    allowed_media_data_types: Sequence[str] | None = None,
 ) -> str | None:
     """Returns the URL if it passes `classify_baseline_url`, or None.
 
     Package-internal.
     """
-    if classify_baseline_url(url, context, allow_svg_data_urls) is None:
+    if classify_baseline_url(url, context, allowed_media_data_types) is None:
         return None
     return url  # type: ignore[return-value]
 
@@ -361,7 +373,7 @@ class PermissiveUrlSecurityPolicy:
                 [v1_0.BasicCatalog()],
                 options=MessageProcessorOptions(
                     url_security_policy=PermissiveUrlSecurityPolicy(
-                        allow_svg_data_urls=True
+                        allowed_media_data_types=["image/svg+xml"]
                     ),
                 ),
             )
@@ -370,16 +382,18 @@ class PermissiveUrlSecurityPolicy:
     def __init__(
         self,
         *,
-        allow_svg_data_urls: bool = False,
+        allowed_media_data_types: Sequence[str] | None = None,
         url_properties: UrlPropertyMap | None = None,
     ) -> None:
         """Creates a permissive policy.
 
         Args:
-            allow_svg_data_urls: Allows `data:image/svg+xml` URLs as media.
+            allowed_media_data_types: Extra `data:` media types allowed as media.
             url_properties: URL properties of catalogs the host can't annotate.
         """
-        self.allow_svg_data_urls = bool(allow_svg_data_urls)
+        self.allowed_media_data_types: tuple[str, ...] = tuple(
+            allowed_media_data_types or ()
+        )
         self.url_properties = url_properties
 
     def sanitize_url(
@@ -387,7 +401,7 @@ class PermissiveUrlSecurityPolicy:
     ) -> str | None:
         """See `UrlSecurityPolicy.sanitize_url`."""
         del info  # Unused.
-        return check_url_baseline(url, context, self.allow_svg_data_urls)
+        return check_url_baseline(url, context, self.allowed_media_data_types)
 
 
 DEFAULT_URL_SECURITY_POLICY: Final[UrlSecurityPolicy] = PermissiveUrlSecurityPolicy()
@@ -421,8 +435,8 @@ def apply_url_security_policy(
         ValueError: If `context` is not a URL context.
     """
     check_url_context(context)
-    allow_svg = bool(getattr(policy, "allow_svg_data_urls", False))
-    if check_url_baseline(url, context, allow_svg) is None:
+    allowed_types = getattr(policy, "allowed_media_data_types", None)
+    if check_url_baseline(url, context, allowed_types) is None:
         return None
     try:
         result = policy.sanitize_url(url, context, info)  # type: ignore[arg-type]
@@ -431,7 +445,9 @@ def apply_url_security_policy(
         return None
     if not isinstance(result, str):
         return None
-    return result if result == url else check_url_baseline(result, context, allow_svg)
+    return (
+        result if result == url else check_url_baseline(result, context, allowed_types)
+    )
 
 
 def redact_url(url: str) -> str:

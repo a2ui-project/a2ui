@@ -31,7 +31,6 @@ from .url_schema import (
     url_property as url_property,
 )
 from .url_security_policy import (
-    OpenUrlHandler as OpenUrlHandler,
     PermissiveUrlSecurityPolicy as PermissiveUrlSecurityPolicy,
     URL_CONTEXTS as URL_CONTEXTS,
     UrlCheckInfo as UrlCheckInfo,
@@ -46,7 +45,6 @@ from .url_security_policy import (
 __all__ = [
     "AllowlistUrlSecurityPolicy",
     "BASIC_CATALOG_URL_PROPERTIES",
-    "OpenUrlHandler",
     "PermissiveUrlSecurityPolicy",
     "URL_CONTEXTS",
     "URL_CONTEXT_KEYWORD",
