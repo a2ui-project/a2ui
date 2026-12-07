@@ -349,7 +349,7 @@ class OrchestratorAgentExecutor(A2aAgentExecutor):
         a2a_event: A2AEvent,
         event: Event,
     ) -> A2AEvent | list[A2AEvent] | None:
-        invocation_context = executor_context.invocation_context
+        runner = executor_context.runner
 
         # Try to populate subagent agent card if available.
         subagent_obj = None
@@ -359,7 +359,7 @@ class OrchestratorAgentExecutor(A2aAgentExecutor):
             if subagent_obj := next(
                 (
                     sub
-                    for sub in invocation_context.agent.sub_agents
+                    for sub in runner.agent.sub_agents
                     if sub.name == active_subagent_name
                 ),
                 None,
@@ -382,14 +382,29 @@ class OrchestratorAgentExecutor(A2aAgentExecutor):
         ):
             return a2a_event
 
+        session = await runner.session_service.get_session(
+            app_name=executor_context.app_name,
+            user_id=executor_context.user_id,
+            session_id=executor_context.session_id,
+        )
+        if session is None:
+            logger.warning(
+                "Session %s not found for app %s and user %s; skipping"
+                " surfaceId mapping.",
+                executor_context.session_id,
+                executor_context.app_name,
+                executor_context.user_id,
+            )
+            return a2a_event
+
         new_parts = []
         for a2a_part in a2a_event.status.message.parts:
             try:
                 await A2uiSubagentMap.update_from_server_event(
                     a2a_part,
                     event.author,
-                    invocation_context.session_service,
-                    invocation_context.session,
+                    runner.session_service,
+                    session,
                 )
             except SurfaceIdAlreadyExistsError as e:
                 logger.error(str(e))
@@ -413,10 +428,17 @@ class OrchestratorAgentExecutor(A2aAgentExecutor):
                             )
                         ]
                     )
+                    invocation_context = runner._new_invocation_context(
+                        session=session
+                    )
 
-                    async def _run_subagent_bg():
+                    async def _run_subagent_bg(
+                        subagent=subagent_obj,
+                        req=error_req,
+                        ctx=invocation_context,
+                    ):
                         try:
-                            await subagent_obj.run_async(error_req, invocation_context)
+                            await subagent.run_async(req, ctx)
                         except Exception as ex:
                             logger.exception(f"Background subagent run failed: {ex}")
 
