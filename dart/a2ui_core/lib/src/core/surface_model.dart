@@ -176,9 +176,6 @@ class SurfaceModel<T extends ComponentApi> {
 
   /// Opens the URLs `openUrl` was allowed to open, in place of the callback
   /// the basic catalog was built with. Set once at construction from
-  /// `MessageProcessor`'s `openUrlHandler`.
-  final OpenUrlCallback? openUrlHandler;
-
   /// Keys of blocked URLs already reported, oldest first, so each is
   /// reported once.
   final Set<String> _reportedBlockedUrls = <String>{};
@@ -222,7 +219,7 @@ class SurfaceModel<T extends ComponentApi> {
   /// [protocolVersion]: one surface cannot mix protocol versions. Throws
   /// [ArgumentError] when [maxAgentCallCacheEntries] is less than 1.
   ///
-  /// [urlSecurityPolicy] and [openUrlHandler] apply to every component and
+  /// [urlSecurityPolicy] applies to every component and
   /// function on the surface; see [sanitizeUrl].
   SurfaceModel(
     this.id, {
@@ -236,7 +233,6 @@ class SurfaceModel<T extends ComponentApi> {
     this._callAgentFunction,
     this.maxAgentCallCacheEntries = 256,
     this.urlSecurityPolicy = defaultUrlSecurityPolicy,
-    this.openUrlHandler,
   }) : availableCatalogs = Map.unmodifiable(
          _indexCatalogs(id, protocolVersion, [
            ?defaultCatalog,
@@ -536,7 +532,7 @@ class SurfaceModel<T extends ComponentApi> {
     // The full URL may carry the data being exfiltrated in its path or
     // query, so only a redacted form leaves the surface.
     final String redactedUrl = redactUrl(url);
-    final article = context == UrlContext.iframe ? 'an' : 'a';
+    final article = context == UrlContext.embed ? 'an' : 'a';
     dispatchWarning(
       A2uiWarning(
         code: 'URL_BLOCKED',

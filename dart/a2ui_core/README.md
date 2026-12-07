@@ -167,13 +167,13 @@ final processor = MessageProcessor(
     navigation: ['*.example.com'],
   ),
   // Receives only URLs the policy allowed, for example to ask the user.
-  openUrlHandler: launchUrl,
+  onOpenUrl on the basic catalog: launchUrl,
 );
 ```
 
 The resolver checks the basic catalog's media props (`Image.url`, `Video.url`,
 `Video.posterUrl`, `AudioPlayer.url`) and any custom prop marked with
-`UrlSchema.media()`, `UrlSchema.navigation()`, or `UrlSchema.iframe()`; a
+`UrlSchema.media()`, `UrlSchema.navigation()`, or `UrlSchema.embed()`; a
 blocked value resolves to null and is reported as a `URL_BLOCKED` warning. Code
 that builds its own URL calls `sanitizeUrl` on the `ComponentContext` or
 `DataContext` it already has:

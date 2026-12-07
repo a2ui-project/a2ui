@@ -16,11 +16,8 @@ import 'url_security_policy.dart';
 
 /// Rewrites an allowed URL, for example to route it through a proxy.
 /// Returns the URL to use, or null to block it.
-typedef UrlRewriteHook = String? Function(
-  String url,
-  UrlContext context,
-  UrlCheckInfo? info,
-);
+typedef UrlRewriteHook =
+    String? Function(String url, UrlContext context, UrlCheckInfo? info);
 
 /// A policy that limits each URL context to a list of hosts.
 ///
@@ -67,10 +64,10 @@ class AllowlistUrlSecurityPolicy extends UrlSecurityPolicy {
   AllowlistUrlSecurityPolicy({
     List<String>? media,
     List<String>? navigation,
-    List<String>? iframe,
+    List<String>? embed,
     Set<UrlContext> allowRelative = const {},
     Map<UrlContext, UrlRewriteHook> rewrite = const {},
-    this.allowSvgDataUrls = false,
+    this.allowedMediaDataTypes = const <String>[],
     this.urlProperties,
   }) : _allowRelative = Set.unmodifiable(allowRelative),
        _rewrite = Map.unmodifiable(rewrite),
@@ -82,12 +79,12 @@ class AllowlistUrlSecurityPolicy extends UrlSecurityPolicy {
              navigation,
              UrlContext.navigation,
            ),
-         if (iframe != null)
-           UrlContext.iframe: _HostMatcher.compile(iframe, UrlContext.iframe),
+         if (embed != null)
+           UrlContext.embed: _HostMatcher.compile(embed, UrlContext.embed),
        });
 
   @override
-  final bool allowSvgDataUrls;
+  final List<String> allowedMediaDataTypes;
 
   @override
   final UrlPropertyMap? urlProperties;
@@ -101,7 +98,7 @@ class AllowlistUrlSecurityPolicy extends UrlSecurityPolicy {
     final BaselineUrlKind? kind = classifyBaselineUrl(
       url,
       context,
-      allowSvgDataUrls: allowSvgDataUrls,
+      allowedMediaDataTypes: allowedMediaDataTypes,
     );
     if (kind == null) return null;
     final _HostMatcher? matcher = _matchers[context];
@@ -119,7 +116,7 @@ class AllowlistUrlSecurityPolicy extends UrlSecurityPolicy {
     return checkUrlBaseline(
       rewrite(url, context, info),
       context,
-      allowSvgDataUrls: allowSvgDataUrls,
+      allowedMediaDataTypes: allowedMediaDataTypes,
     );
   }
 }

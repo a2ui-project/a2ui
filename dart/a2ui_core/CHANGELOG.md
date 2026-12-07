@@ -54,7 +54,7 @@
   ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
   [#4114](https://github.com/a2ui-project/a2ui/pull/4114)).
   - Export `UrlSecurityPolicy`, `UrlContext` (`media`, `navigation`,
-    `iframe`), `UrlCheckInfo`, `PermissiveUrlSecurityPolicy` (the default),
+    `embed`), `UrlCheckInfo`, `PermissiveUrlSecurityPolicy` (the default),
     and `AllowlistUrlSecurityPolicy` (per-context host lists with `*.`
     subdomain wildcards, relative URL opt-in, rewrite hooks, and a
     `urlProperties` map for catalogs the host can't edit). An IPv6 entry
@@ -66,16 +66,16 @@
     hosts ending in a number other than dotted-decimal IPv4 addresses (such
     as `127.1` or `0x7f.0.0.1`), and hosts with non-ASCII characters (write
     `xn--fa-hia.de`, not `faß.de`).
-  - Add `urlSecurityPolicy` and `openUrlHandler` to `MessageProcessor`, which
+  - Add `urlSecurityPolicy` and `onOpenUrl on the basic catalog` to `MessageProcessor`, which
     passes both to every surface it creates (`SurfaceModel.urlSecurityPolicy`
-    and `SurfaceModel.openUrlHandler`) and to `RpcHandler` for calls that
-    target no surface. `openUrl` hands allowed URLs to `openUrlHandler` when
+    and `SurfaceModel.onOpenUrl on the basic catalog`) and to `RpcHandler` for calls that
+    target no surface. `openUrl` hands allowed URLs to `onOpenUrl on the basic catalog` when
     it is set, and otherwise to the callback the basic catalog was built
     with. A URL `openUrl` blocks is reported as its `URL_BLOCKED` error, not
     also as a warning.
   - Add `sanitizeUrl(url, context, info: ...)` to `SurfaceModel`,
     `DataContext`, and `ComponentContext` for URLs a component or function
-    builds itself, and `urlSanitizer` and `openUrlHandler` to the
+    builds itself, and `urlSanitizer` and `onOpenUrl on the basic catalog` to the
     `DataContext` constructor. A blocked URL is reported once as a
     `URL_BLOCKED` warning on `SurfaceModel.onWarning`, whose new
     `A2uiWarning.details` carry a redacted form of the URL (`redactedUrl`)
@@ -83,7 +83,7 @@
     `applyUrlSecurityPolicy` checks a URL against a policy without reporting
     it, for code outside a surface such as an agent checking a payload.
   - Add `UrlSchema.media()`, `UrlSchema.navigation()`, and
-    `UrlSchema.iframe()`, which mark a catalog property with
+    `UrlSchema.embed()`, which mark a catalog property with
     `"x-a2ui-url-context"` (`urlContextKeyword`); `Catalog.toJson()` keeps the
     annotation. `GenericBinder` (and so `NodeResolver`) passes every resolved
     value of a marked property, including data-bound, `formatString`, and
@@ -91,7 +91,7 @@
     A binding that resolves to a list is checked item by item.
     A mark on a union branch, an `allOf` part, or a list or object (which
     covers the values inside) counts too, and differing marks resolve to the
-    stricter context (`iframe`, then `navigation`, then `media`).
+    stricter context (`embed`, then `navigation`, then `media`).
     `Catalog.fromJson` rejects an unknown `"x-a2ui-url-context"` value, and
     a mark under `additionalProperties`, `unevaluatedProperties`, or
     `patternProperties`, with `A2uiCatalogError`.

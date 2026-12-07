@@ -175,7 +175,6 @@ class MessageProcessor<T extends ComponentApi> {
     outboundListener: _outboundListener,
     defaultTimeout: _defaultTimeout,
     urlSecurityPolicy: urlSecurityPolicy,
-    openUrlHandler: openUrlHandler,
   );
 
   final OutboundMessageListener? _outboundListener;
@@ -207,7 +206,6 @@ class MessageProcessor<T extends ComponentApi> {
   /// Opens the URLs `openUrl` was allowed to open, for example after asking
   /// the user to confirm, in place of the callback the basic catalog was
   /// built with. It only ever receives URLs [urlSecurityPolicy] allowed.
-  final OpenUrlCallback? openUrlHandler;
 
   /// [outboundListener] receives every message the RPC layer sends to the
   /// agent and mapped [ErrorMessage]s from [processMessages]. When
@@ -218,7 +216,7 @@ class MessageProcessor<T extends ComponentApi> {
   /// waits for an answer; see [RpcHandler]. [maxAgentCallCacheEntries] is
   /// passed to each surface (see [SurfaceModel.maxAgentCallCacheEntries]); it
   /// must be at least 1, or the constructor throws [ArgumentError].
-  /// [urlSecurityPolicy] and [openUrlHandler] are passed to each surface
+  /// [urlSecurityPolicy] is passed to each surface
   /// too; there is one policy per processor.
   MessageProcessor({
     required List<Catalog<T, FunctionImplementation>> catalogs,
@@ -234,7 +232,6 @@ class MessageProcessor<T extends ComponentApi> {
     this.reportErrorsOnly = false,
     this.maxAgentCallCacheEntries = 256,
     this.urlSecurityPolicy = defaultUrlSecurityPolicy,
-    this.openUrlHandler,
   }) : _catalogs = List.of(catalogs),
        adapterRegistry = adapterRegistry ?? VersionAdapterRegistry.standard(),
        model = SurfaceGroupModel<T>(),
@@ -1211,8 +1208,7 @@ class MessageProcessor<T extends ComponentApi> {
       metadata: operation.metadata,
       maxAgentCallCacheEntries: maxAgentCallCacheEntries,
       urlSecurityPolicy: urlSecurityPolicy,
-      openUrlHandler: openUrlHandler,
-      // Only a v1.0 surface routes calls to the agent, and only when this
+        // Only a v1.0 surface routes calls to the agent, and only when this
       // processor can send it messages. Once the surface is deleted, a call
       // that was waiting on a local argument is cancelled instead of sent.
       callAgentFunction:

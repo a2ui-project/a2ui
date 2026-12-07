@@ -60,7 +60,7 @@ abstract final class UrlSchema {
   /// A property holding a URL the renderer embeds in a frame. See [media]
   /// for [base].
   static Schema iframe({String? description, Schema? base}) =>
-      _mark(UrlContext.iframe, description, base);
+      _mark(UrlContext.embed, description, base);
 
   static Schema _mark(UrlContext context, String? description, Schema? base) =>
       Schema.fromMap(<String, Object?>{
@@ -70,7 +70,7 @@ abstract final class UrlSchema {
       });
 }
 
-/// The URL annotation of a schema node: [UrlContext] for a URL (`iframe` for
+/// The URL annotation of a schema node: [UrlContext] for a URL (`embed` for
 /// an unknown value), null with `declared` for `"none"`, and `declared` false
 /// when the node says nothing.
 ///
@@ -85,11 +85,11 @@ abstract final class UrlSchema {
   // code still gets checked, as the strictest context.
   return (
     declared: true,
-    context: UrlContext.tryParse(value) ?? UrlContext.iframe,
+    context: UrlContext.tryParse(value) ?? UrlContext.embed,
   );
 }
 
-/// The stricter of two URL contexts: `iframe` over `navigation` over
+/// The stricter of two URL contexts: `embed` over `navigation` over
 /// `media`, for a property marked differently in two places.
 ///
 /// Package-internal.

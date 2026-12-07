@@ -27,8 +27,8 @@ enum UrlContext {
   /// Opened when the user acts, such as a link or `openUrl`.
   navigation('navigation'),
 
-  /// Embedded in a frame.
-  iframe('iframe');
+  /// Embedded in the surface.
+  embed('embed');
 
   const UrlContext(this.jsonValue);
 
@@ -125,11 +125,8 @@ typedef UrlPropertyMap = Map<String, Map<String, Map<String, UrlContext?>>>;
 
 /// Checks a URL a component or function is about to load, open, or embed,
 /// and returns the URL to use, or null when it is blocked.
-typedef UrlSanitizer = String? Function(
-  String url,
-  UrlContext context, {
-  UrlCheckInfo? info,
-});
+typedef UrlSanitizer =
+    String? Function(String url, UrlContext context, {UrlCheckInfo? info});
 
 /// Opens [url] on behalf of the basic catalog's `openUrl` function.
 ///
@@ -160,9 +157,9 @@ abstract class UrlSecurityPolicy {
   /// the renderer uses it, and [info] says where it comes from, when known.
   String? sanitizeUrl(String url, UrlContext context, {UrlCheckInfo? info});
 
-  /// Whether `data:image/svg+xml` URLs are allowed as `media`. The baseline
-  /// blocks them unless the policy opts in. False by default.
-  bool get allowSvgDataUrls => false;
+  /// Extra `data:` media types (such as `'image/svg+xml'`) allowed as `media`,
+  /// matched case-insensitively without parameters. Empty by default.
+  List<String> get allowedMediaDataTypes => const <String>[];
 
   /// URL properties of catalogs the host can't annotate. An entry here wins
   /// over a catalog's own `x-a2ui-url-context` annotation. Null by default.
@@ -177,27 +174,32 @@ abstract class UrlSecurityPolicy {
 /// MessageProcessor(
 ///   catalogs: [BasicCatalog.v1_0()],
 ///   urlSecurityPolicy: const PermissiveUrlSecurityPolicy(
-///     allowSvgDataUrls: true,
+///     allowedMediaDataTypes: ['image/svg+xml'],
 ///   ),
 /// );
 /// ```
 class PermissiveUrlSecurityPolicy extends UrlSecurityPolicy {
-  /// Creates a permissive policy, optionally allowing SVG data URLs as
-  /// `media` and listing URL properties of catalogs the host can't edit.
+  /// Creates a permissive policy, optionally allowing extra `data:` media
+  /// types as `media` and listing URL properties of catalogs the host can't
+  /// edit.
   const PermissiveUrlSecurityPolicy({
-    this.allowSvgDataUrls = false,
+    this.allowedMediaDataTypes = const <String>[],
     this.urlProperties,
   });
 
   @override
-  final bool allowSvgDataUrls;
+  final List<String> allowedMediaDataTypes;
 
   @override
   final UrlPropertyMap? urlProperties;
 
   @override
   String? sanitizeUrl(String url, UrlContext context, {UrlCheckInfo? info}) =>
-      checkUrlBaseline(url, context, allowSvgDataUrls: allowSvgDataUrls);
+      checkUrlBaseline(
+        url,
+        context,
+        allowedMediaDataTypes: allowedMediaDataTypes,
+      );
 }
 
 /// The policy used where none is configured.
@@ -235,18 +237,29 @@ final RegExp _httpWithAuthority = RegExp(
 // The authority of a URL written with `//`, as written.
 final RegExp _rawAuthority = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*://([^/?#]*)');
 final RegExp _asciiDigits = RegExp(r'^[0-9]*$');
-final RegExp _mediaDataUrl = RegExp(
-  r'^data:(?:image|audio|video)/[a-z0-9!#$&^_.+-]+[;,]',
-  caseSensitive: false,
-);
-final RegExp _svgDataUrl = RegExp(
-  r'^data:image/svg\+xml[;,]',
+final RegExp _dataMediaTypeWithSep = RegExp(
+  r'^data:([a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+)[;,]',
   caseSensitive: false,
 );
 final RegExp _dataMediaType = RegExp(
   r'^data:([a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+)',
   caseSensitive: false,
 );
+
+bool _isAllowedDataMediaUrl(String url, List<String> allowedMediaDataTypes) {
+  final String? mediaType = _dataMediaTypeWithSep
+      .firstMatch(url)
+      ?.group(1)
+      ?.toLowerCase();
+  if (mediaType == null) return false;
+  if (allowedMediaDataTypes.any((t) => t.toLowerCase() == mediaType)) {
+    return true;
+  }
+  return (mediaType.startsWith('image/') ||
+          mediaType.startsWith('audio/') ||
+          mediaType.startsWith('video/')) &&
+      mediaType != 'image/svg+xml';
+}
 
 /// Runs the built-in baseline checks every URL passes before and after a
 /// policy, whatever the policy is, and returns the kind of URL, or null when
@@ -260,11 +273,12 @@ final RegExp _dataMediaType = RegExp(
 ///    [isAmbiguousNumericHost]), and a host may not contain non-ASCII
 ///    characters or escapes browsers reject.
 /// 3. `data:` URLs are allowed only as `media`, only with an `image/*`,
-///    `audio/*`, or `video/*` type, and not as `data:image/svg+xml` unless
-///    [allowSvgDataUrls] is set.
+///    `audio/*`, or `video/*` type (excluding `image/svg+xml` unless opted in
+///    via [allowedMediaDataTypes]), or another type listed in
+///    [allowedMediaDataTypes].
 /// 4. `mailto:` and `tel:` are allowed only as `navigation`.
 /// 5. Relative URLs are allowed as `media` and `navigation`, not as
-///    `iframe`.
+///    `embed`.
 /// 6. Every other scheme (`javascript:`, `file:`, `blob:`, and so on) is
 ///    rejected.
 ///
@@ -272,7 +286,7 @@ final RegExp _dataMediaType = RegExp(
 BaselineUrlKind? classifyBaselineUrl(
   Object? url,
   UrlContext context, {
-  bool allowSvgDataUrls = false,
+  List<String> allowedMediaDataTypes = const <String>[],
 }) {
   if (url is! String || url.isEmpty || _hasUnsafeCharacter(url)) {
     return null;
@@ -280,19 +294,17 @@ BaselineUrlKind? classifyBaselineUrl(
   final String? scheme = _scheme.firstMatch(url)?.group(1)?.toLowerCase();
   if (scheme == null) {
     if (url.startsWith('//')) return null;
-    return context == UrlContext.iframe ? null : BaselineUrlKind.relative;
+    return context == UrlContext.embed ? null : BaselineUrlKind.relative;
   }
   switch (scheme) {
     case 'http':
     case 'https':
       return _baselineHttpUrl(url) == null ? null : BaselineUrlKind.http;
     case 'data':
-      if (context != UrlContext.media || !_mediaDataUrl.hasMatch(url)) {
-        return null;
-      }
-      return _svgDataUrl.hasMatch(url) && !allowSvgDataUrls
-          ? null
-          : BaselineUrlKind.data;
+      if (context != UrlContext.media) return null;
+      return _isAllowedDataMediaUrl(url, allowedMediaDataTypes)
+          ? BaselineUrlKind.data
+          : null;
     case 'mailto':
       return context == UrlContext.navigation ? BaselineUrlKind.mailto : null;
     case 'tel':
@@ -348,9 +360,13 @@ bool _hasEscapedHostCharacter(String host) => host.contains('%');
 String? checkUrlBaseline(
   Object? url,
   UrlContext context, {
-  bool allowSvgDataUrls = false,
+  List<String> allowedMediaDataTypes = const <String>[],
 }) =>
-    classifyBaselineUrl(url, context, allowSvgDataUrls: allowSvgDataUrls) ==
+    classifyBaselineUrl(
+          url,
+          context,
+          allowedMediaDataTypes: allowedMediaDataTypes,
+        ) ==
         null
     ? null
     : url! as String;
@@ -396,8 +412,9 @@ String? applyUrlSecurityPolicy(
   UrlContext context, {
   UrlCheckInfo? info,
 }) {
-  final bool allowSvg = policy.allowSvgDataUrls;
-  if (checkUrlBaseline(url, context, allowSvgDataUrls: allowSvg) == null) {
+  final List<String> allowedTypes = policy.allowedMediaDataTypes;
+  if (checkUrlBaseline(url, context, allowedMediaDataTypes: allowedTypes) ==
+      null) {
     return null;
   }
   // A permissive policy only repeats the baseline, which a long `data:` URL
@@ -412,7 +429,7 @@ String? applyUrlSecurityPolicy(
   if (result == null) return null;
   return result == url
       ? result
-      : checkUrlBaseline(result, context, allowSvgDataUrls: allowSvg);
+      : checkUrlBaseline(result, context, allowedMediaDataTypes: allowedTypes);
 }
 
 /// The parsed form of the `http(s)` [url] when its host passes the baseline

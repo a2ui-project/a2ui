@@ -29,9 +29,9 @@ const Map<String, Set<String>> _knownKeys = {
     'type',
     'media',
     'navigation',
-    'iframe',
+    'embed',
     'allowRelative',
-    'allowSvgDataUrls',
+    'allowedMediaDataTypes',
     'rewrite',
   },
   'case:url_policy_resolution': {
@@ -92,9 +92,13 @@ List<String>? _hosts(Object? value) =>
 /// Builds the policy a case describes.
 UrlSecurityPolicy _buildPolicy(Map<String, Object?> spec) {
   assertKnownKeys(spec, _knownKeys['policy']!, 'policy');
-  final bool allowSvg = spec['allowSvgDataUrls'] as bool? ?? false;
+  final List<String> allowedMediaDataTypes =
+      (spec['allowedMediaDataTypes'] as List?)?.map((e) => '$e').toList() ??
+      const <String>[];
   if (spec['type'] == 'permissive') {
-    return PermissiveUrlSecurityPolicy(allowSvgDataUrls: allowSvg);
+    return PermissiveUrlSecurityPolicy(
+      allowedMediaDataTypes: allowedMediaDataTypes,
+    );
   }
   expect(spec['type'], 'allowlist', reason: 'unknown policy type');
   final rewrite = <UrlContext, UrlRewriteHook>{
@@ -112,13 +116,13 @@ UrlSecurityPolicy _buildPolicy(Map<String, Object?> spec) {
   return AllowlistUrlSecurityPolicy(
     media: _hosts(spec['media']),
     navigation: _hosts(spec['navigation']),
-    iframe: _hosts(spec['iframe']),
+    embed: _hosts(spec['embed']),
     allowRelative: {
       for (final Object? context in spec['allowRelative'] as List? ?? const [])
         _context(context),
     },
     rewrite: rewrite,
-    allowSvgDataUrls: allowSvg,
+    allowedMediaDataTypes: allowedMediaDataTypes,
   );
 }
 
@@ -179,6 +183,7 @@ void _runCheckCase(ConformanceTestCase testCase) {
 /// published v1.0 basic catalog, and the document's signatures otherwise.
 List<Catalog<ComponentApi, FunctionImplementation>> _catalogs(
   ConformanceTestCase testCase,
+  void Function(Uri url) onOpenUrl,
 ) {
   final String version = testCase['protocolVersion'] as String? ?? '1.0';
   return [
@@ -189,7 +194,7 @@ List<Catalog<ComponentApi, FunctionImplementation>> _catalogs(
         (inline! as Map).cast<String, Object?>(),
     ])
       document['catalogId'] == BasicCatalog.v1_0Id
-          ? BasicCatalog.v1_0()
+          ? BasicCatalog.v1_0(openUrl: onOpenUrl)
           : rendererCatalog(document, protocolVersion: version),
   ];
 }
@@ -237,11 +242,10 @@ Future<void> _runResolutionCase(ConformanceTestCase testCase) async {
   final openedUrls = <String>[];
   final errors = <A2uiRendererError>[];
   final processor = MessageProcessor<ComponentApi>(
-    catalogs: _catalogs(testCase),
+    catalogs: _catalogs(testCase, (url) => openedUrls.add('$url')),
     urlSecurityPolicy: _buildPolicy(
       (testCase['policy']! as Map).cast<String, Object?>(),
     ),
-    openUrlHandler: (url) => openedUrls.add('$url'),
     onError: errors.add,
   );
   addTearDown(processor.dispose);

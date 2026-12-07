@@ -337,11 +337,11 @@ Future<void>? openUrl(
       expression: 'openUrl',
     );
   }
-  final OpenUrlCallback? handler = context.openUrlHandler ?? onOpen;
+  final OpenUrlCallback? handler = onOpen;
   if (handler == null) {
     throw A2uiExpressionError(
-      'openUrl has no handler; pass openUrlHandler to MessageProcessor or an '
-      'OpenUrlCallback when building the basic catalog.',
+      'openUrl has no handler; pass an OpenUrlCallback when building the '
+      'basic catalog.',
       expression: 'openUrl',
     );
   }

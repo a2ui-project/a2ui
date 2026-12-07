@@ -118,8 +118,6 @@ class DataContext {
 
   /// Opens the URLs `openUrl` was allowed to open, in place of the callback
   /// the basic catalog was built with. A context bound to a surface takes
-  /// the surface's [SurfaceModel.openUrlHandler].
-  final OpenUrlCallback? openUrlHandler;
 
   /// The context this one was derived from, or null for a root context.
   final DataContext? parent;
@@ -173,7 +171,6 @@ class DataContext {
   /// [parent] also shares its pending agent calls.
   ///
   /// [urlSanitizer] checks the URLs [sanitizeUrl] is given, and
-  /// [openUrlHandler] opens the URLs `openUrl` allows; both default to
   /// [parent]'s.
   DataContext(
     this.dataModel,
@@ -188,11 +185,9 @@ class DataContext {
     this.isUserActivated = false,
     this._callAgentFunction,
     UrlSanitizer? urlSanitizer,
-    OpenUrlCallback? openUrlHandler,
   }) : _invoke = invoke,
        _urlSanitizer = urlSanitizer ?? parent?._urlSanitizer,
        _quietUrlCheck = urlSanitizer == null ? parent?._quietUrlCheck : null,
-       openUrlHandler = openUrlHandler ?? parent?.openUrlHandler,
        _isAgentCall = parent?._isAgentCall ?? false,
        _precheckFunction = parent?._precheckFunction,
        _explicitIndex = index,
@@ -219,7 +214,6 @@ class DataContext {
     required this._agentCalls,
     required this._urlSanitizer,
     required this._quietUrlCheck,
-    required this.openUrlHandler,
     this.parent,
     int? index,
     String? callCatalogId = _inheritCallCatalog,
@@ -1380,7 +1374,6 @@ class DataContext {
       agentCalls: _agentCalls,
       urlSanitizer: _urlSanitizer,
       quietUrlCheck: _quietUrlCheck,
-      openUrlHandler: openUrlHandler,
       parent: parent,
       index: _explicitIndex,
       callCatalogId: _callCatalogId,
@@ -1820,7 +1813,6 @@ class DataContext {
     agentCalls: _agentCalls,
     urlSanitizer: _urlSanitizer,
     quietUrlCheck: _quietUrlCheck,
-    openUrlHandler: openUrlHandler,
     parent: parent,
     index: _explicitIndex,
     callCatalogId: _callCatalogId,
@@ -1846,7 +1838,6 @@ class DataContext {
     agentCalls: _agentCalls,
     urlSanitizer: _urlSanitizer,
     quietUrlCheck: _quietUrlCheck,
-    openUrlHandler: openUrlHandler,
     parent: parent,
     index: _explicitIndex,
     callCatalogId: catalogId,
@@ -1877,7 +1868,6 @@ class DataContext {
       agentCalls: _agentCalls,
       urlSanitizer: _urlSanitizer,
       quietUrlCheck: _quietUrlCheck,
-      openUrlHandler: openUrlHandler,
       parent: this,
       index: index,
     );
@@ -2262,7 +2252,6 @@ DataContext dataContextWithoutAgentCalls(DataContext context) =>
       agentCalls: _AgentCallCache(),
       urlSanitizer: context._urlSanitizer,
       quietUrlCheck: context._quietUrlCheck,
-      openUrlHandler: context.openUrlHandler,
       parent: context.parent,
       index: context._explicitIndex,
       callCatalogId: context._callCatalogId,
@@ -2292,7 +2281,6 @@ DataContext dataContextForAgentCall(
   agentCalls: context._agentCalls,
   urlSanitizer: context._urlSanitizer,
   quietUrlCheck: context._quietUrlCheck,
-  openUrlHandler: context.openUrlHandler,
   parent: context.parent,
   index: context._explicitIndex,
   callCatalogId: context._callCatalogId,
@@ -2372,7 +2360,6 @@ DataContext createSurfaceDataContext(
       UrlCheckInfo(surfaceId: surface.id),
     ),
   ),
-  openUrlHandler: surface.openUrlHandler,
   parent: parentDataContext,
   index: index,
   onMissingData:

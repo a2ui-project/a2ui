@@ -48,7 +48,7 @@ export '../security/url_security_policy.dart' show OpenUrlCallback;
 /// Formatting follows the BCP 47 `locale` tag, `en-US` by default; an
 /// unknown tag falls back to `en-US`. `openUrl` checks its URL against the
 /// surface's URL security policy as `navigation`, and passes an allowed URL
-/// to the processor's `openUrlHandler` or, without one, to the `openUrl`
+/// to the `openUrl`
 /// callback. A blocked URL fails with `URL_BLOCKED`; a missing handler fails,
 /// which a binder reports as an `EXECUTION_ERROR`.
 abstract final class BasicCatalog {

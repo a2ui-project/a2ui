@@ -167,8 +167,9 @@ void main() {
         );
       }
       expect(
-        AllowlistUrlSecurityPolicy(media: ['127.0.0.1:8080', '[::1]'])
-            .sanitizeUrl('https://127.0.0.1:8080/', UrlContext.media),
+        AllowlistUrlSecurityPolicy(
+          media: ['127.0.0.1:8080', '[::1]'],
+        ).sanitizeUrl('https://127.0.0.1:8080/', UrlContext.media),
         'https://127.0.0.1:8080/',
       );
     });
@@ -359,7 +360,7 @@ void main() {
         (w) => redacted.add(w.details!['redactedUrl']),
       );
       surface.sanitizeUrl('data:text/html;base64,PHA+', UrlContext.media);
-      surface.sanitizeUrl('/a?d=secret', UrlContext.iframe);
+      surface.sanitizeUrl('/a?d=secret', UrlContext.embed);
       surface.sanitizeUrl('https:evil.example/?d=secret', UrlContext.media);
       surface.sanitizeUrl('javascript:alert(1)', UrlContext.navigation);
       await _flush();
@@ -371,10 +372,10 @@ void main() {
     test('a DataContext without a sanitizer applies the baseline', () {
       final context = DataContext(DataModel(), (_, _, _) => null, '/');
       expect(
-        context.sanitizeUrl('https://a.example/', UrlContext.iframe),
+        context.sanitizeUrl('https://a.example/', UrlContext.embed),
         'https://a.example/',
       );
-      expect(context.sanitizeUrl('/x', UrlContext.iframe), isNull);
+      expect(context.sanitizeUrl('/x', UrlContext.embed), isNull);
     });
 
     test('ComponentContext.sanitizeUrl fills in where the URL comes from', () {
@@ -671,7 +672,7 @@ void main() {
           resolve({
             'anyOf': [
               staticUrl,
-              {'type': 'string', urlContextKeyword: 'iframe'},
+              {'type': 'string', urlContextKeyword: 'embed'},
             ],
           }, '/a.html'),
           isNull,
@@ -890,54 +891,11 @@ void main() {
       );
     });
 
-    test('openUrlHandler takes the place of the catalog callback', () async {
-      final fromProcessor = <Uri>[];
-      final fromCatalog = <Uri>[];
-      final processor = MessageProcessor<ComponentApi>(
-        catalogs: [BasicCatalog.v1_0(openUrl: fromCatalog.add)],
-        openUrlHandler: fromProcessor.add,
-      );
-      addTearDown(processor.dispose);
-      processor.processMessages({
-        'version': '1.0',
-        'createSurface': {
-          'surfaceId': 'main',
-          'catalogId': BasicCatalog.v1_0Id,
-          'components': [
-            {
-              'id': 'root',
-              'component': 'Button',
-              'child': 'label',
-              'action': {
-                'functionCall': {
-                  '@call': 'openUrl',
-                  'args': {'url': 'https://example.com/'},
-                },
-              },
-            },
-            {'id': 'label', 'component': 'Text', 'text': 'Open'},
-          ],
-        },
-      });
-      final SurfaceModel<ComponentApi> surface = processor.model.getSurface(
-        'main',
-      )!;
-      final binder = GenericBinder(
-        ComponentContext(surface, surface.componentsModel.get('root')!),
-        surface.defaultCatalog!.components['Button']!.schema,
-      );
-      addTearDown(binder.dispose);
-      await (binder.resolvedProps.value['action'] as NodeAction)();
-      expect(fromProcessor, [Uri.parse('https://example.com/')]);
-      expect(fromCatalog, isEmpty);
-    });
-
     test('openUrl refuses a relative URL that reads as another host', () async {
       final opened = <Uri>[];
       final errors = <A2uiRendererError>[];
       final processor = MessageProcessor<ComponentApi>(
-        catalogs: [BasicCatalog.v1_0()],
-        openUrlHandler: opened.add,
+        catalogs: [BasicCatalog.v1_0(openUrl: opened.add)],
         onError: errors.add,
       );
       addTearDown(processor.dispose);
@@ -1130,7 +1088,7 @@ void main() {
     test('tells apart the context and where the URL comes from', () async {
       final surface = SurfaceModel<ComponentApi>(
         's',
-        urlSecurityPolicy: AllowlistUrlSecurityPolicy(media: [], iframe: []),
+        urlSecurityPolicy: AllowlistUrlSecurityPolicy(media: [], embed: []),
       );
       addTearDown(surface.dispose);
       final warnings = <A2uiWarning>[];
@@ -1148,7 +1106,7 @@ void main() {
       }
       surface.sanitizeUrl(
         url,
-        UrlContext.iframe,
+        UrlContext.embed,
         info: const UrlCheckInfo(componentId: 'a', propertyName: 'url'),
       );
       await _flush();
@@ -1160,8 +1118,7 @@ void main() {
   test('openUrl opens the URL the policy rewrote', () async {
     final opened = <Uri>[];
     final processor = MessageProcessor<ComponentApi>(
-      catalogs: [BasicCatalog.v1_0()],
-      openUrlHandler: opened.add,
+      catalogs: [BasicCatalog.v1_0(openUrl: opened.add)],
       urlSecurityPolicy: AllowlistUrlSecurityPolicy(
         rewrite: {
           UrlContext.navigation: (url, _, _) =>

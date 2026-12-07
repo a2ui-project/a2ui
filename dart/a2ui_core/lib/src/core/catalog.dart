@@ -942,7 +942,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
 
   /// Throws [A2uiCatalogError] when a component or definition of [json]
   /// marks a URL with an `x-a2ui-url-context` value other than `media`,
-  /// `navigation`, `iframe` or `none`, or marks one under
+  /// `navigation`, `embed` or `none`, or marks one under
   /// `additionalProperties`, `unevaluatedProperties` or `patternProperties`.
   /// Renderers don't check the values of such maps, so the document would
   /// promise checks that never run.
