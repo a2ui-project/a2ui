@@ -198,7 +198,7 @@ def test_print_results_summary_valid(
                 "id": 1,
                 "metadata": {
                     "name": "test_task",
-                    "evaluation_duration_seconds": 5.0,
+                    "inference_duration_seconds": 5.0,
                 },
                 "scores": {
                     "a2ui_scorer": {"value": 1.0, "explanation": "Perfect"},
@@ -213,7 +213,7 @@ def test_print_results_summary_valid(
                 "id": 2,
                 "metadata": {
                     "name": "test_task_2",
-                    "evaluation_duration_seconds": 10.0,
+                    "inference_duration_seconds": 10.0,
                 },
                 "scores": {
                     "a2ui_scorer": {"value": 1.0, "explanation": "Perfect"},
@@ -229,12 +229,12 @@ def test_print_results_summary_valid(
     print_results_summary(log_data)
     captured = capsys.readouterr()
     assert (
-        "test_task                 | Algorithmic: PASS | Judging: C  | Inference"
+        "test_task                 | Algorithmic: PASS | Judging: C    | Inference"
         " Time: 5.00s"
         in captured.out
     )
     assert (
-        "test_task_2               | Algorithmic: PASS | Judging: C  | Inference"
+        "test_task_2               | Algorithmic: PASS | Judging: C    | Inference"
         " Time: 10.00s"
         in captured.out
     )
@@ -259,7 +259,7 @@ def test_print_results_summary_fail(capsys: pytest.CaptureFixture[str]) -> None:
     print_results_summary(log_data)
     captured = capsys.readouterr()
     assert (
-        "fail_task                 | Algorithmic: FAIL | Judging: I  | Inference"
+        "fail_task                 | Algorithmic: FAIL | Judging: I    | Inference"
         " Time: N/A"
         in captured.out
     )
@@ -274,7 +274,7 @@ def test_generate_markdown_summary_valid() -> None:
         "eval": {"task": "test_task", "model": "test_model"},
         "samples": [{
             "id": 1,
-            "metadata": {"name": "sample_1", "evaluation_duration_seconds": 5.0},
+            "metadata": {"name": "sample_1", "inference_duration_seconds": 5.0},
             "scores": {
                 "a2ui_scorer": {"value": 1.0, "explanation": "Perfect"},
                 "measured_model_graded_qa": {
@@ -298,7 +298,7 @@ def test_generate_markdown_summary_fail() -> None:
         "eval": {"task": "test_task", "model": "test_model"},
         "samples": [{
             "id": 2,
-            "metadata": {"name": "sample_2", "evaluation_duration_seconds": 10.0},
+            "metadata": {"name": "sample_2", "inference_duration_seconds": 10.0},
             "scores": {
                 "a2ui_scorer": {
                     "value": 0.0,
@@ -367,5 +367,23 @@ def test_build_main_command_omits_new_flags_by_default() -> None:
         "--tags",
         "--no-judge",
         "--max-validation-retries",
+        "--split",
+        "--track",
+        "--epochs",
     ):
         assert flag not in cmd
+
+
+def test_build_main_command_forwards_split_track_and_epochs() -> None:
+    args = argparse.Namespace(
+        model="google/gemini-3.6-flash",
+        max_samples=0,
+        grading_model="google/gemini-3.6-flash",
+        split="dev",
+        track="cuj",
+        epochs=3,
+    )
+    cmd = build_main_command(args, "20260507")
+    assert cmd[cmd.index("--split") + 1] == "dev"
+    assert cmd[cmd.index("--track") + 1] == "cuj"
+    assert cmd[cmd.index("--epochs") + 1] == "3"

@@ -29,7 +29,12 @@ from inspect_ai.solver import TaskState
 
 from a2ui_eval.dataset import load_a2ui_dataset
 from a2ui_eval.runner import validate_version
-from a2ui_eval.scorers import a2ui_scorer, measured_model_graded_qa
+from a2ui_eval.scorers import (
+    GRADER_VERSION,
+    stage1_schema_scorer,
+    stage2_assertions_scorer,
+    stage3_rubric_judge,
+)
 from a2ui_eval.strategies import get_solver
 
 
@@ -132,6 +137,8 @@ def build_task(
     no_judge: bool = False,
     max_validation_retries: int = 0,
     subagent_format: str = "direct_json",
+    split: str = "all",
+    track: str = "all",
 ) -> Task:
     """Builds the evaluation task for one protocol version.
 
@@ -145,6 +152,8 @@ def build_task(
         no_judge: Skip the LLM judge and grade on Stage 1 and 2 only.
         max_validation_retries: Validation self-retries per sample (Pass@K).
         subagent_format: Inference format of the `subagent_tool` specialist.
+        split: Dataset split filter ('dev', 'held_out', or 'all').
+        track: Dataset track filter ('cuj', 'protocol', or 'all').
     """
     _check_task_inputs(active_version, dataset)
     format_name = (
@@ -161,6 +170,9 @@ def build_task(
         version=active_version,
         format_name=format_name,
         tags=tags,
+        split=split,  # type: ignore[arg-type]
+        track=track,  # type: ignore[arg-type]
+        strategy=strategy,
     )
 
     return Task(
@@ -172,11 +184,12 @@ def build_task(
             subagent_format=subagent_format,
         ),
         scorer=[
-            a2ui_scorer(version=active_version),
-            measured_model_graded_qa(
+            stage1_schema_scorer(version=active_version),
+            stage2_assertions_scorer(),
+            stage3_rubric_judge(
                 model=grading_model,
-                instructions=GRADER_INSTRUCTIONS,
                 no_judge=no_judge,
+                grader_version=GRADER_VERSION,
             ),
         ],
         metadata={
@@ -186,6 +199,9 @@ def build_task(
             "max_validation_retries": max_validation_retries,
             "no_judge": no_judge,
             "tags": tags,
+            "split": split,
+            "track": track,
+            "grader_version": GRADER_VERSION,
         },
     )
 
@@ -200,22 +216,10 @@ def a2ui_v0_9_1_eval(
     no_judge: bool = False,
     max_validation_retries: int = 0,
     subagent_format: str = "direct_json",
+    split: str = "all",
+    track: str = "all",
 ) -> Task:
-    """Evaluation task for A2UI v0.9.1 protocol generation.
-
-    Args:
-        list_models: Whether to list available Gemini models and exit.
-        grading_model: The model to use for LLM-as-a-judge grading.
-        strategy: The evaluation strategy to use (e.g., 'direct').
-        dataset: Specific dataset name or list of dataset names.
-        tags: Tag(s) a sample must carry to be evaluated (e.g. 'smoke').
-        no_judge: Skip the LLM judge and grade on Stage 1 and 2 only.
-        max_validation_retries: Validation self-retries per sample (Pass@K).
-        subagent_format: Inference format of the `subagent_tool` specialist.
-
-    Returns:
-        An Inspect Task object configured for A2UI v0.9.1 evaluation.
-    """
+    """Evaluation task for A2UI v0.9.1 protocol generation."""
     if list_models:
         return _list_models_task()
     return build_task(
@@ -228,6 +232,8 @@ def a2ui_v0_9_1_eval(
         no_judge=no_judge,
         max_validation_retries=max_validation_retries,
         subagent_format=subagent_format,
+        split=split,
+        track=track,
     )
 
 
@@ -241,22 +247,10 @@ def a2ui_v1_0_eval(
     no_judge: bool = False,
     max_validation_retries: int = 0,
     subagent_format: str = "direct_json",
+    split: str = "all",
+    track: str = "all",
 ) -> Task:
-    """Evaluation task for A2UI v1.0 protocol generation.
-
-    Args:
-        list_models: Whether to list available Gemini models and exit.
-        grading_model: The model to use for LLM-as-a-judge grading.
-        strategy: The evaluation strategy to use (e.g., 'express').
-        dataset: Specific dataset name or list of dataset names.
-        tags: Tag(s) a sample must carry to be evaluated (e.g. 'smoke').
-        no_judge: Skip the LLM judge and grade on Stage 1 and 2 only.
-        max_validation_retries: Validation self-retries per sample (Pass@K).
-        subagent_format: Inference format of the `subagent_tool` specialist.
-
-    Returns:
-        An Inspect Task object configured for A2UI v1.0 evaluation.
-    """
+    """Evaluation task for A2UI v1.0 protocol generation."""
     if list_models:
         return _list_models_task()
     return build_task(
@@ -269,4 +263,6 @@ def a2ui_v1_0_eval(
         no_judge=no_judge,
         max_validation_retries=max_validation_retries,
         subagent_format=subagent_format,
+        split=split,
+        track=track,
     )

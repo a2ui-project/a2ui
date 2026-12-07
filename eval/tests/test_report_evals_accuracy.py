@@ -23,7 +23,10 @@ import pytest
 # Add bin directory to path to import report_evals
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../bin")))
 from report_evals import (  # pylint: disable=wrong-import-position
+    _extract_inference_time,
+    compute_prompt_level_stats,
     extract_accuracy,
+    extract_stage1_accuracy,
     generate_markdown_summary,
     print_results_summary,
 )
@@ -113,3 +116,91 @@ def test_extract_accuracy_no_accuracy_metric_still_raises() -> None:
         extract_accuracy(
             {"results": {"scores": [{"metrics": {"accuracy": {"value": None}}}]}}
         )
+
+
+def _three_stage_sample(
+    sample_id: str,
+    s1: float,
+    s2: float,
+    s3: Any,
+    *,
+    parse_error: bool = False,
+    include_s3: bool = True,
+) -> dict[str, Any]:
+    scores: dict[str, Any] = {
+        "stage1_schema_scorer": {"value": s1},
+        "stage2_assertions_scorer": {"value": s2},
+    }
+    if include_s3:
+        scores["stage3_rubric_judge"] = {
+            "value": s3,
+            "metadata": {"judge_parse_error": parse_error},
+        }
+    return {"id": sample_id, "metadata": {"name": sample_id}, "scores": scores}
+
+
+def test_three_stage_dual_schema_accuracy_and_stage1_rate() -> None:
+    samples = [
+        _three_stage_sample("p1", 1.0, 1.0, 1.0),
+        _three_stage_sample("p2", 1.0, 0.0, 0.0),
+        _three_stage_sample("p3", 1.0, 1.0, 0.0),
+        _three_stage_sample("p4", 0.0, 0.0, 0.0),
+    ]
+    log_data = {"results": _STAGE1_ONLY_RESULTS, "samples": samples}
+    assert extract_stage1_accuracy(log_data) == 0.75
+    assert extract_accuracy(log_data) == 0.25
+
+
+def test_extract_accuracy_refuses_fallback_when_stage3_missing() -> None:
+    samples = [
+        _three_stage_sample("p1", 1.0, 1.0, 1.0),
+        _three_stage_sample("p2", 1.0, 1.0, None, include_s3=False),
+    ]
+    log_data = {"results": _STAGE1_ONLY_RESULTS, "samples": samples}
+    with pytest.raises(ValueError, match="missing Stage 3 scores"):
+        extract_accuracy(log_data)
+
+
+def test_prompt_level_ci_uses_unique_prompts_not_raw_epochs() -> None:
+    samples = []
+    for i in range(30):
+        # 24 prompts pass all 3 epochs, 6 fail all 3 epochs (mean=0.8)
+        val = 1.0 if i < 24 else 0.0
+        for _ in range(3):
+            samples.append(_three_stage_sample(f"prompt_{i}", 1.0, 1.0, val))
+    stats = compute_prompt_level_stats(samples)
+    assert stats["n_prompts"] == 30
+    assert stats["max_epochs"] == 3
+    assert stats["mean"] == pytest.approx(0.8)
+    assert stats["pass_all_epochs"] == pytest.approx(0.8)
+    # Prompt-level SE for n=30 is > 0.07; raw n=90 would wrongly be ~0.042.
+    assert stats["stderr"] > 0.07
+
+
+def test_extract_inference_time_ignores_judge_duration() -> None:
+    sample_only_judge = {
+        "id": "s1",
+        "metadata": {"name": "s1", "evaluation_duration_seconds": 9.99},
+        "scores": {
+            "stage1_schema_scorer": {"value": 1.0},
+            "stage2_assertions_scorer": {"value": 1.0},
+            "stage3_rubric_judge": {"value": 1.0},
+        },
+    }
+    assert _extract_inference_time(sample_only_judge) is None
+    md = generate_markdown_summary(
+        {"eval": {"task": "t", "model": "m"}, "samples": [sample_only_judge]},
+        100.0,
+        90.0,
+    )
+    assert "| s1 | PASS | PASS | N/A | PASS |" in md
+
+    sample_with_inference = {
+        **sample_only_judge,
+        "metadata": {
+            "name": "s1",
+            "evaluation_duration_seconds": 9.99,
+            "inference_duration_seconds": 2.34,
+        },
+    }
+    assert _extract_inference_time(sample_with_inference) == pytest.approx(2.34)

@@ -17,58 +17,175 @@
 
 import argparse
 import json
+import math
 import os
 import statistics
 import subprocess
 import sys
 from typing import Any
 
+STAGE1_SCORER = "stage1_schema_scorer"
+STAGE2_SCORER = "stage2_assertions_scorer"
+STAGE3_SCORER = "stage3_rubric_judge"
+
+# Legacy 2-scorer names preserved for dual-schema reading of archived logs.
 A2UI_SCORER = "a2ui_scorer"
 JUDGE_SCORER = "measured_model_graded_qa"
 
 
-def a2ui_scorer_passed(sample: dict[str, Any]) -> bool:
-    """True when the sample's Stage 1/2 (`a2ui_scorer`) score is 1.0."""
+def _is_three_stage_sample(sample: dict[str, Any]) -> bool:
     scores = sample.get("scores", {}) or {}
-    return (scores.get(A2UI_SCORER, {}) or {}).get("value") == 1.0
+    return STAGE1_SCORER in scores or STAGE3_SCORER in scores
+
+
+def stage1_passed(sample: dict[str, Any]) -> bool:
+    """True when Stage 1 passed (3-stage `stage1_schema_scorer` or legacy `a2ui_scorer`)."""
+    scores = sample.get("scores", {}) or {}
+    if STAGE1_SCORER in scores:
+        return (scores.get(STAGE1_SCORER) or {}).get("value") == 1.0
+    return (scores.get(A2UI_SCORER) or {}).get("value") == 1.0
+
+
+def stage2_passed(sample: dict[str, Any]) -> bool:
+    """True when Stage 2 passed (3-stage `stage2_assertions_scorer` or legacy `a2ui_scorer`)."""
+    scores = sample.get("scores", {}) or {}
+    if STAGE2_SCORER in scores:
+        return (scores.get(STAGE2_SCORER) or {}).get("value") == 1.0
+    return (scores.get(A2UI_SCORER) or {}).get("value") == 1.0
+
+
+def a2ui_scorer_passed(sample: dict[str, Any]) -> bool:
+    """True when Stage 1 and Stage 2 both passed."""
+    return stage1_passed(sample) and stage2_passed(sample)
+
+
+def is_judge_parse_error(sample: dict[str, Any]) -> bool:
+    """True when Stage 3 recorded a malformed-JSON parse error."""
+    scores = sample.get("scores", {}) or {}
+    s3 = scores.get(STAGE3_SCORER) or {}
+    meta = s3.get("metadata") or {}
+    return bool(meta.get("judge_parse_error")) or s3.get("value") == "N"
 
 
 def judge_grade(sample: dict[str, Any]) -> Any:
-    """The sample's judge grade ("C", "P" or "I"), or "N/A" when it is absent."""
+    """The sample's Stage 3 grade (`1.0`/`0.0`/`N` or legacy `"C"`/`"P"`/`"I"`)."""
     scores = sample.get("scores", {}) or {}
+    if STAGE3_SCORER in scores:
+        val = (scores.get(STAGE3_SCORER) or {}).get("value", "N/A")
+        if val == 1.0:
+            return "PASS"
+        if val == 0.0:
+            return "FAIL"
+        return val
     return (scores.get(JUDGE_SCORER, {}) or {}).get("value", "N/A")
 
 
+def judge_passed(sample: dict[str, Any]) -> bool:
+    """True when Stage 3 passed (`1.0` in 3-stage or `"C"` in legacy 2-stage)."""
+    scores = sample.get("scores", {}) or {}
+    if STAGE3_SCORER in scores:
+        return (scores.get(STAGE3_SCORER) or {}).get("value") == 1.0
+    return (scores.get(JUDGE_SCORER) or {}).get("value") == "C"
+
+
 def sample_passed(sample: dict[str, Any]) -> bool:
-    """A sample passes when Stage 1/2 validated and the judge graded it "C"."""
-    return a2ui_scorer_passed(sample) and judge_grade(sample) == "C"
+    """A sample passes when Stage 1, Stage 2, and Stage 3 all passed."""
+    return a2ui_scorer_passed(sample) and judge_passed(sample)
+
+
+def _has_stage3_score(sample: dict[str, Any]) -> bool:
+    scores = sample.get("scores", {}) or {}
+    return STAGE3_SCORER in scores or JUDGE_SCORER in scores
 
 
 def _has_both_scores(sample: dict[str, Any]) -> bool:
     scores = sample.get("scores", {}) or {}
-    return A2UI_SCORER in scores and JUDGE_SCORER in scores
+    has_3stage = (
+        STAGE1_SCORER in scores and STAGE2_SCORER in scores and STAGE3_SCORER in scores
+    )
+    has_legacy = A2UI_SCORER in scores and JUDGE_SCORER in scores
+    return has_3stage or has_legacy
+
+
+def _extract_inference_time(sample: dict[str, Any]) -> float | None:
+    """Extracts model inference duration, never falling back to judge duration."""
+    for event in sample.get("events", []):
+        if event.get("event") == "model":
+            duration = event.get("working_time") or event.get("duration")
+            if duration is not None:
+                return float(duration)
+    meta_dur = (sample.get("metadata") or {}).get("inference_duration_seconds")
+    return float(meta_dur) if meta_dur is not None else None
+
+
+def compute_prompt_level_stats(
+    samples: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Computes prompt-level mean, stderr, 95% CI half-width, and pass^k."""
+    by_prompt: dict[str, list[bool]] = {}
+    for idx, sample in enumerate(samples):
+        key = str(
+            sample.get("id")
+            or (sample.get("metadata") or {}).get("name")
+            or f"sample_{idx}"
+        )
+        by_prompt.setdefault(key, []).append(sample_passed(sample))
+
+    n_prompts = len(by_prompt)
+    if n_prompts == 0:
+        return {
+            "n_prompts": 0,
+            "max_epochs": 0,
+            "mean": 0.0,
+            "stderr": 0.0,
+            "ci95_half_width": 0.0,
+            "pass_all_epochs": None,
+        }
+
+    prompt_means = [sum(outcomes) / len(outcomes) for outcomes in by_prompt.values()]
+    mean = statistics.mean(prompt_means)
+    se = statistics.stdev(prompt_means) / math.sqrt(n_prompts) if n_prompts > 1 else 0.0
+    max_epochs = max(len(outcomes) for outcomes in by_prompt.values())
+    pass_all_epochs = (
+        sum(1 for outcomes in by_prompt.values() if all(outcomes)) / n_prompts
+        if max_epochs > 1
+        else None
+    )
+    return {
+        "n_prompts": n_prompts,
+        "max_epochs": max_epochs,
+        "mean": mean,
+        "stderr": se,
+        "ci95_half_width": 1.96 * se,
+        "pass_all_epochs": pass_all_epochs,
+    }
+
+
+def extract_stage1_accuracy(log_data: dict[str, Any]) -> float:
+    """Extracts the Stage 1 pass rate from parsed log data."""
+    samples = log_data.get("samples") or []
+    if samples:
+        return sum(1 for s in samples if stage1_passed(s)) / len(samples)
+    return extract_accuracy(log_data)
 
 
 def extract_accuracy(log_data: dict[str, Any]) -> float:
-    """Extracts the pass rate from parsed JSON log data.
+    """Extracts the end-to-end pass rate from parsed JSON log data.
 
-    When the log carries per-sample scores for both `a2ui_scorer` and
-    `measured_model_graded_qa`, the pass rate is the fraction of samples that
-    pass both (the same rule the summaries use). Otherwise it falls back to
-    the accuracy metric of the first scorer in `results.scores`.
-
-    Args:
-        log_data: Dictionary containing parsed evaluation log data.
-
-    Returns:
-        The accuracy score as a float between 0.0 and 1.0.
-
-    Raises:
-        ValueError: If no scores or accuracy metrics are present.
+    Supports both 3-stage (`stage1_schema_scorer`, `stage2_assertions_scorer`,
+    `stage3_rubric_judge`) and legacy 2-stage (`a2ui_scorer`,
+    `measured_model_graded_qa`) logs. Never falls back to `scores[0]` when any
+    sample is missing a Stage 3 score or recorded a judge parse error.
     """
     samples = log_data.get("samples") or []
-    if samples and all(_has_both_scores(s) for s in samples):
-        return sum(1 for s in samples if sample_passed(s)) / len(samples)
+    if samples:
+        if any(_has_stage3_score(s) for s in samples):
+            if not all(_has_both_scores(s) for s in samples):
+                raise ValueError(
+                    "One or more samples are missing Stage 3 scores; refusing"
+                    " to fall back to Stage 1 accuracy."
+                )
+            return sum(1 for s in samples if sample_passed(s)) / len(samples)
 
     scores = log_data.get("results", {}).get("scores", [])
     if not scores:
@@ -142,26 +259,28 @@ def print_results_summary(log_data: dict[str, Any]) -> None:
             )
             scores = sample.get("scores", {}) or {}
 
-            # Algorithmic validity (a2ui_scorer)
-            a2ui_score = scores.get(A2UI_SCORER, {}) or {}
+            # Algorithmic validity (Stage 1/2)
+            a2ui_score = (
+                scores.get(STAGE1_SCORER)
+                if not stage1_passed(sample) and STAGE1_SCORER in scores
+                else scores.get(STAGE2_SCORER)
+                if STAGE2_SCORER in scores
+                else scores.get(A2UI_SCORER, {})
+            ) or {}
             a2ui_passed = a2ui_scorer_passed(sample)
             a2ui_str = "PASS" if a2ui_passed else "FAIL"
 
-            # Judging results (measured_model_graded_qa)
-            qa_score = scores.get(JUDGE_SCORER, {}) or {}
+            # Judging results (Stage 3)
+            qa_score = (
+                scores.get(STAGE3_SCORER)
+                if STAGE3_SCORER in scores
+                else scores.get(JUDGE_SCORER, {})
+            ) or {}
             qa_val = judge_grade(sample)
 
-            inference_time = None
-            for event in sample.get("events", []):
-                if event.get("event") == "model":
-                    inference_time = event.get("working_time") or event.get("duration")
-                    break
-            if inference_time is None:
-                inference_time = sample.get("metadata", {}).get(
-                    "evaluation_duration_seconds"
-                )
+            inference_time = _extract_inference_time(sample)
             inference_time_str = (
-                f"{float(inference_time):.2f}s" if inference_time is not None else "N/A"
+                f"{inference_time:.2f}s" if inference_time is not None else "N/A"
             )
 
             passed_sample = sample_passed(sample)
@@ -169,17 +288,17 @@ def print_results_summary(log_data: dict[str, Any]) -> None:
                 passed += 1
 
             print(
-                f"{name:<25} | Algorithmic: {a2ui_str:<4} | Judging: {qa_val:<2} |"
+                f"{name:<25} | Algorithmic: {a2ui_str:<4} | Judging: {str(qa_val):<4} |"
                 f" Inference Time: {inference_time_str}"
             )
 
             if not passed_sample:
                 if not a2ui_passed:
-                    print(f"  [Algorithmic Failure Reason]:")
+                    print("  [Algorithmic Failure Reason]:")
                     expl = a2ui_score.get("explanation") or "No explanation provided."
                     for line in str(expl).splitlines():
                         print(f"    {line}")
-                if qa_val != "C":
+                if not judge_passed(sample):
                     print(f"  [Judging Failure Reason (Grade {qa_val})]:")
                     expl = qa_score.get("explanation") or "No explanation provided."
                     for line in str(expl).splitlines():
@@ -196,6 +315,20 @@ def print_results_summary(log_data: dict[str, Any]) -> None:
         pct = (stats["passed"] / stats["total"] * 100) if stats["total"] else 0.0
         print(f"  {d_name:<16}: {stats['passed']}/{stats['total']} passed ({pct:.2f}%)")
 
+    stats = compute_prompt_level_stats(samples)
+    if stats["n_prompts"] > 0:
+        ci_line = (
+            f"Prompt-Level Pass Rate: {stats['mean'] * 100:.1f}%"
+            f" ± {stats['ci95_half_width'] * 100:.1f}% (95% CI, n={stats['n_prompts']})"
+        )
+        if stats["pass_all_epochs"] is not None:
+            ci_line += (
+                f" | pass^{stats['max_epochs']}: {stats['pass_all_epochs'] * 100:.1f}%"
+            )
+        print(ci_line)
+    parse_errors = sum(1 for s in samples if is_judge_parse_error(s))
+    if parse_errors:
+        print(f"Judge Parse Errors: {parse_errors}/{len(samples)}")
     if all_durations:
         avg_duration = statistics.mean(all_durations)
         med_duration = statistics.median(all_durations)
@@ -245,6 +378,21 @@ def generate_markdown_summary(
     lines.append("")
 
     samples = log_data.get("samples", []) or []
+    stats = compute_prompt_level_stats(samples)
+    if stats["n_prompts"] > 0:
+        ci_text = (
+            f"`{stats['mean'] * 100:.1f}% ± {stats['ci95_half_width'] * 100:.1f}%`"
+            f" (95% CI, `n={stats['n_prompts']}`)"
+        )
+        if stats["pass_all_epochs"] is not None:
+            ci_text += (
+                f", `pass^{stats['max_epochs']}={stats['pass_all_epochs'] * 100:.1f}%`"
+            )
+        lines.append(f"- **Prompt-Level CI**: {ci_text}")
+    parse_errors = sum(1 for s in samples if is_judge_parse_error(s))
+    if parse_errors:
+        lines.append(f"- **Judge Parse Errors**: `{parse_errors}`")
+    lines.append("")
 
     # Dataset performance summary table
     datasets: dict[str, list[dict[str, Any]]] = {}
@@ -255,22 +403,24 @@ def generate_markdown_summary(
     if any(k != "default" for k in datasets.keys()):
         lines.append("#### Dataset Performance Summary")
         lines.append(
-            "| Dataset Name | Total Samples | Algorithmic Pass Rate | Judging Pass"
-            " Rate | Dataset Pass Rate |"
+            "| Dataset Name | Total Samples | Stage 1 Pass Rate | Stage 2 Pass"
+            " Rate | Judging Pass Rate | Dataset Pass Rate |"
         )
-        lines.append("| :--- | :---: | :---: | :---: | :---: |")
+        lines.append("| :--- | :---: | :---: | :---: | :---: | :---: |")
 
         for d_name, d_samples in datasets.items():
             total = len(d_samples)
-            a2ui_pass_cnt = sum(1 for s in d_samples if a2ui_scorer_passed(s))
-            qa_pass_cnt = sum(1 for s in d_samples if judge_grade(s) == "C")
+            s1_pass_cnt = sum(1 for s in d_samples if stage1_passed(s))
+            s2_pass_cnt = sum(1 for s in d_samples if stage2_passed(s))
+            qa_pass_cnt = sum(1 for s in d_samples if judge_passed(s))
             both_pass_cnt = sum(1 for s in d_samples if sample_passed(s))
-            a2ui_pct = (a2ui_pass_cnt / total * 100) if total else 0.0
+            s1_pct = (s1_pass_cnt / total * 100) if total else 0.0
+            s2_pct = (s2_pass_cnt / total * 100) if total else 0.0
             qa_pct = (qa_pass_cnt / total * 100) if total else 0.0
             both_pct = (both_pass_cnt / total * 100) if total else 0.0
             lines.append(
-                f"| `{d_name}` | {total} | {a2ui_pct:.1f}% | {qa_pct:.1f}% |"
-                f" {both_pct:.1f}% |"
+                f"| `{d_name}` | {total} | {s1_pct:.1f}% | {s2_pct:.1f}% |"
+                f" {qa_pct:.1f}% | {both_pct:.1f}% |"
             )
         lines.append("")
 
@@ -284,16 +434,26 @@ def generate_markdown_summary(
         name = sample.get("metadata", {}).get("name") or f"Sample {sample.get('id')}"
         scores = sample.get("scores", {}) or {}
 
-        a2ui_score = scores.get(A2UI_SCORER, {}) or {}
+        a2ui_score = (
+            scores.get(STAGE1_SCORER)
+            if not stage1_passed(sample) and STAGE1_SCORER in scores
+            else scores.get(STAGE2_SCORER)
+            if STAGE2_SCORER in scores
+            else scores.get(A2UI_SCORER, {})
+        ) or {}
         a2ui_passed = a2ui_scorer_passed(sample)
         a2ui_str = "PASS" if a2ui_passed else "FAIL"
 
-        qa_score = scores.get(JUDGE_SCORER, {}) or {}
+        qa_score = (
+            scores.get(STAGE3_SCORER)
+            if STAGE3_SCORER in scores
+            else scores.get(JUDGE_SCORER, {})
+        ) or {}
         qa_val = judge_grade(sample)
 
-        inference_time = sample.get("metadata", {}).get("evaluation_duration_seconds")
+        inference_time = _extract_inference_time(sample)
         inference_time_str = (
-            f"{float(inference_time):.2f}s" if inference_time is not None else "N/A"
+            f"{inference_time:.2f}s" if inference_time is not None else "N/A"
         )
 
         passed_sample = sample_passed(sample)
@@ -309,6 +469,7 @@ def generate_markdown_summary(
                 name,
                 a2ui_passed,
                 a2ui_score.get("explanation"),
+                judge_passed(sample),
                 qa_val,
                 qa_score.get("explanation"),
             ))
@@ -317,7 +478,7 @@ def generate_markdown_summary(
 
     if failures:
         lines.append("#### Failure Details")
-        for name, a2ui_passed, a2ui_expl, qa_val, qa_expl in failures:
+        for name, a2ui_passed, a2ui_expl, j_passed, qa_val, qa_expl in failures:
             lines.append(f"##### {name}")
             if not a2ui_passed:
                 lines.append("- **Algorithmic Failure Reason**:")
@@ -326,7 +487,7 @@ def generate_markdown_summary(
                         lines.append(f"  > {line}")
                 else:
                     lines.append("  > No explanation provided.")
-            if qa_val != "C":
+            if not j_passed:
                 lines.append(f"- **Judging Failure Reason (Grade {qa_val})**:")
                 if qa_expl:
                     for line in str(qa_expl).strip().splitlines():

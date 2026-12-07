@@ -7,10 +7,11 @@ This guide helps oncall engineers diagnose and resolve failures in the A2UI eval
 When the A2UI Evals workflow fails in GitHub Actions:
 
 1.  **Identify the failing tasks**: Open the workflow run logs and scroll to the **Run Evals** step. Look for the list of tasks and identify which ones have a status of `FAIL`.
-2.  **Determine the failure type**: For each failing task, check the **Failure Details** section in the log. Failures are classified into two types:
-    - **Algorithmic Failure**: The generated UI payload failed schema validation or structural integrity checks.
-    - **Judging Failure**: The LLM-as-a-judge graded the response as `I` (Incorrect) or `P` (Partial Credit) based on task-specific criteria.
-3.  **Reproduce and inspect locally**: Since CI does not upload the detailed log files, you must run the evals locally to reproduce the failure and generate the logs for inspection:
+2.  **Determine the failure stage**: For each failing task, check the **Failure Details** section in the log. Failures are classified into three stages:
+    - **Stage 1 (Schema & Topology)**: The generated UI payload failed wire schema validation, structural integrity checks, or `expect_no_ui` verification.
+    - **Stage 2 (Deterministic Assertions)**: The compiled payload was valid A2UI, but violated strict or semantic `assertions` (`required_components`, `requires_any_component`, `requires_action`, `required_data_values`, etc.).
+    - **Stage 3 (Binary Rubric Judge)**: The LLM judge failed one or more binary checklist criteria (`FAIL`) or returned malformed JSON after retry (`judge_parse_error` / `NOANSWER`).
+3.  **Inspect CI artifacts or reproduce locally**: Failed CI runs upload `eval-logs-<run_id>` artifacts (retained 14 days) containing the exact `.eval` files. Download and inspect them locally with `uv run inspect view start --log-dir <downloaded_dir>`, or reproduce a specific prompt locally:
     - Ensure your `GEMINI_API_KEY` is set in your environment.
     - Run the specific failing task to reproduce the issue:
 

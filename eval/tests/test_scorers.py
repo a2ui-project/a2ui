@@ -756,3 +756,129 @@ def test_stage2_written_data_paths_count_as_bindings() -> None:
     assert evaluate_stage2_assertions(written, {"required_components": ["Text"]}) == [
         "Missing required components: Text"
     ]
+
+
+def test_stage2_semantic_predicates() -> None:
+    messages = [{
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "main",
+            "catalogId": (
+                "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+            ),
+            "components": [
+                {"id": "root", "component": "Column", "children": ["title", "btn"]},
+                {"id": "title", "component": "Text", "text": "Invoice   INV-2048"},
+                {
+                    "id": "btn",
+                    "component": "Button",
+                    "child": "btn_txt",
+                    "action": {"event": {"name": "download"}},
+                },
+                {"id": "btn_txt", "component": "Text", "text": "Download"},
+            ],
+            "dataModel": {"customer": "Acme Corp", "amount": "$1,500.00"},
+        },
+    }]
+    assert (
+        evaluate_stage2_assertions(
+            messages,
+            {
+                "requires_any_component": [["Button", "ChoicePicker"]],
+                "requires_action": True,
+                "required_data_values": ["invoice inv-2048", "acme corp", "$1,500.00"],
+            },
+        )
+        == []
+    )
+    failures = evaluate_stage2_assertions(
+        messages,
+        {
+            "requires_any_component": [["Slider", "CheckBox"]],
+            "required_data_values": ["missing-val"],
+        },
+    )
+    assert len(failures) == 2
+    assert "Slider" in failures[0]
+    assert "missing-val" in failures[1]
+
+
+@pytest.mark.asyncio
+async def test_stage1_expect_no_ui_and_subagent_flag() -> None:
+    from a2ui_eval.scorers import (
+        STAGE1_PASSED_KEY,
+        SUBAGENT_TOOL_CALLED_KEY,
+        stage1_schema_scorer,
+        stage2_assertions_scorer,
+    )
+
+    s1 = stage1_schema_scorer(version="1.0")
+    s2 = stage2_assertions_scorer()
+
+    plain_state = _state_with_completion(
+        "The capital of France is Paris.",
+        metadata={
+            "catalog": "catalogs/basic/v1/catalog.json",
+            "assertions": {"expect_no_ui": True},
+        },
+    )
+    res1 = await s1(plain_state, Target("Plain text answer"))
+    assert res1.value == 1.0
+    assert plain_state.metadata[STAGE1_PASSED_KEY] is True
+    res2 = await s2(plain_state, Target("Plain text answer"))
+    assert res2.value == 1.0
+
+    bad_block_state = _state_with_completion(
+        "Here it is:\n<a2ui>\nroot = Text('Paris')\n</a2ui>",
+        metadata={
+            "catalog": "catalogs/basic/v1/catalog.json",
+            "assertions": {"expect_no_ui": True},
+        },
+    )
+    res_bad = await s1(bad_block_state, Target("Plain text answer"))
+    assert res_bad.value == 0.0
+
+    called_tool_state = _state_with_completion(
+        "Plain text fallback after specialist error.",
+        metadata={
+            "catalog": "catalogs/basic/v1/catalog.json",
+            "assertions": {"expect_no_ui": True},
+            SUBAGENT_TOOL_CALLED_KEY: True,
+        },
+    )
+    res_tool = await s1(called_tool_state, Target("Plain text answer"))
+    assert res_tool.value == 0.0
+
+
+@pytest.mark.asyncio
+async def test_stage3_rubric_judge_retries_and_returns_noanswer() -> None:
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from inspect_ai.scorer import NOANSWER
+
+    from a2ui_eval.scorers import STAGE12_PASSED_KEY, stage3_rubric_judge
+
+    state = _state_with_completion(
+        "ok",
+        metadata={
+            STAGE12_PASSED_KEY: True,
+            "compiled_messages": [
+                {"version": "1.0", "createSurface": {"surfaceId": "main"}}
+            ],
+            "rubric_criteria": [{"id": "c1", "check": "Shows title"}],
+        },
+    )
+    fake_model = MagicMock()
+    fake_model.generate = AsyncMock(
+        side_effect=[
+            MagicMock(completion="not json"),
+            MagicMock(completion="still not json"),
+        ]
+    )
+    with patch("a2ui_eval.scorers.get_model", return_value=fake_model):
+        scorer_fn = stage3_rubric_judge(model="google/gemini-3.6-flash")
+        score = await scorer_fn(state, Target("fallback"))
+
+    assert fake_model.generate.call_count == 2
+    assert score.value == NOANSWER
+    assert score.metadata["judge_parse_error"] is True
