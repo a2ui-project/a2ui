@@ -15,7 +15,7 @@
 import json
 import os
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from inspect_ai.model import ModelName, ModelOutput
 from inspect_ai.scorer import Score, Target
@@ -25,9 +25,11 @@ import pytest
 from a2ui_eval.runner import DEFAULT_PARSE_TIMEOUT_SEC, RunnerOptions
 from a2ui_eval.scorers import (
     STAGE12_PASSED_KEY,
-    a2ui_scorer,
+    STAGE1_PASSED_KEY,
     evaluate_stage2_assertions,
-    measured_model_graded_qa,
+    stage1_schema_scorer,
+    stage2_assertions_scorer,
+    stage3_rubric_judge,
 )
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -41,7 +43,7 @@ CATALOG_PATH_V091 = os.path.abspath(
 
 @pytest.mark.asyncio
 async def test_scorer_valid_json_v091() -> None:
-    scorer = a2ui_scorer(version="0.9.1")
+    scorer = stage1_schema_scorer(version="0.9.1")
     valid_json = """
     <a2ui-json>
     [
@@ -100,7 +102,7 @@ async def test_scorer_valid_json_v091() -> None:
 
 @pytest.mark.asyncio
 async def test_scorer_valid_json() -> None:
-    scorer = a2ui_scorer(version="0.9.1")
+    scorer = stage1_schema_scorer(version="0.9.1")
     valid_json = """
     <a2ui-json>
     {
@@ -131,7 +133,7 @@ async def test_scorer_valid_json() -> None:
 
 @pytest.mark.asyncio
 async def test_scorer_invalid_json() -> None:
-    scorer = a2ui_scorer(version="0.9.1")
+    scorer = stage1_schema_scorer(version="0.9.1")
     state = TaskState(
         model=ModelName("mock/model"),
         sample_id=1,
@@ -150,7 +152,7 @@ async def test_scorer_invalid_json() -> None:
 
 @pytest.mark.asyncio
 async def test_scorer_missing_root() -> None:
-    scorer = a2ui_scorer(version="0.9.1")
+    scorer = stage1_schema_scorer(version="0.9.1")
     payload = """
     <a2ui-json>
     [
@@ -191,7 +193,7 @@ async def test_scorer_missing_root() -> None:
 
 @pytest.mark.asyncio
 async def test_scorer_duplicate_ids() -> None:
-    scorer = a2ui_scorer(version="0.9.1")
+    scorer = stage1_schema_scorer(version="0.9.1")
     payload = """
     <a2ui-json>
     [
@@ -234,7 +236,7 @@ async def test_scorer_duplicate_ids() -> None:
 
 @pytest.mark.asyncio
 async def test_scorer_broken_relationship() -> None:
-    scorer = a2ui_scorer(version="0.9.1")
+    scorer = stage1_schema_scorer(version="0.9.1")
     payload = """
     <a2ui-json>
     [
@@ -276,7 +278,7 @@ async def test_scorer_broken_relationship() -> None:
 
 @pytest.mark.asyncio
 async def test_scorer_circular_reference() -> None:
-    scorer = a2ui_scorer(version="0.9.1")
+    scorer = stage1_schema_scorer(version="0.9.1")
     payload = """
     <a2ui-json>
     [
@@ -365,7 +367,7 @@ def _state_with_completion(
 async def test_scorer_uses_default_timeout() -> None:
     runner = _RecordingRunner()
     with patch("a2ui_eval.scorers.parse_and_validate", side_effect=runner):
-        score = await a2ui_scorer(version="0.9.1")(
+        score = await stage1_schema_scorer(version="0.9.1")(
             _state_with_completion("<a2ui-json>[]</a2ui-json>"), Target("")
         )
     assert score is not None
@@ -383,7 +385,7 @@ async def test_scorer_passes_runner_options_from_metadata() -> None:
         {"allowed_messages": ["updateDataModel"], "stream_chunk_size": 7},
     )
     with patch("a2ui_eval.scorers.parse_and_validate", side_effect=runner):
-        await a2ui_scorer(version="0.9.1")(state, Target(""))
+        await stage1_schema_scorer(version="0.9.1")(state, Target(""))
     options = runner.calls[0]["options"]
     assert isinstance(options, RunnerOptions)
     assert options.allowed_messages == ("updateDataModel",)
@@ -395,7 +397,7 @@ async def test_scorer_passes_runner_options_from_metadata() -> None:
 async def test_scorer_answer_is_compiled_json_on_validation_failure() -> None:
     runner = _RecordingRunner(error=ValueError("Component 'root' is missing"))
     with patch("a2ui_eval.scorers.parse_and_validate", side_effect=runner):
-        score = await a2ui_scorer(version="0.9.1")(
+        score = await stage1_schema_scorer(version="0.9.1")(
             _state_with_completion("<a2ui-json>[...]</a2ui-json>"), Target("")
         )
     assert score is not None
@@ -408,7 +410,7 @@ async def test_scorer_answer_is_compiled_json_on_validation_failure() -> None:
 
 @pytest.mark.asyncio
 async def test_scorer_answer_is_raw_completion_when_parsing_fails() -> None:
-    scorer = a2ui_scorer(version="0.9.1")
+    scorer = stage1_schema_scorer(version="0.9.1")
     score = await scorer(_state_with_completion("invalid json"), Target(""))
     assert score is not None
     assert score.value == 0.0
@@ -419,7 +421,7 @@ async def test_scorer_answer_is_raw_completion_when_parsing_fails() -> None:
 async def test_scorer_skips_parse_retry_after_timeout() -> None:
     runner = _RecordingRunner(error=TimeoutError("timed out"))
     with patch("a2ui_eval.scorers.parse_and_validate", side_effect=runner):
-        score = await a2ui_scorer(version="0.9.1")(
+        score = await stage1_schema_scorer(version="0.9.1")(
             _state_with_completion("<a2ui-json>[]</a2ui-json>"), Target("")
         )
     assert score is not None
@@ -569,7 +571,7 @@ def test_stage2_recognises_alternative_shapes() -> None:
     assert failures == []
 
 
-# --- a2ui_scorer: Stage 1 reuse and Stage 2 gating -------------------------
+# --- stage1/stage2: Stage 1 reuse and Stage 2 gating -----------------------
 
 
 @pytest.mark.asyncio
@@ -579,12 +581,13 @@ async def test_scorer_reuses_compiled_messages_without_calling_runner() -> None:
         "<a2ui-json>[]</a2ui-json>", {"compiled_messages": _STAGE2_MESSAGES}
     )
     with patch("a2ui_eval.scorers.parse_and_validate", side_effect=runner):
-        score = await a2ui_scorer(version="0.9.1")(state, Target(""))
+        s1 = await stage1_schema_scorer(version="0.9.1")(state, Target(""))
+        s2 = await stage2_assertions_scorer()(state, Target(""))
     assert runner.calls == []
-    assert score is not None
-    assert score.value == 1.0
-    assert score.answer is not None
-    assert json.loads(score.answer) == _STAGE2_MESSAGES
+    assert s1 is not None and s1.value == 1.0
+    assert s1.answer is not None and json.loads(s1.answer) == _STAGE2_MESSAGES
+    assert state.metadata[STAGE1_PASSED_KEY] is True
+    assert s2 is not None and s2.value == 1.0
     assert state.metadata[STAGE12_PASSED_KEY] is True
 
 
@@ -599,13 +602,14 @@ async def test_scorer_runs_stage2_on_compiled_messages() -> None:
     )
     runner = _RecordingRunner()
     with patch("a2ui_eval.scorers.parse_and_validate", side_effect=runner):
-        score = await a2ui_scorer(version="0.9.1")(state, Target(""))
+        s1 = await stage1_schema_scorer(version="0.9.1")(state, Target(""))
+        s2 = await stage2_assertions_scorer()(state, Target(""))
     assert runner.calls == []
-    assert score is not None
-    assert score.value == 0.0
-    assert score.explanation is not None
-    assert "Stage 2 assertions failed" in score.explanation
-    assert "Missing required components: Slider" in score.explanation
+    assert s1 is not None and s1.value == 1.0
+    assert s2 is not None and s2.value == 0.0
+    assert s2.explanation is not None
+    assert "Stage 2 assertions failed" in s2.explanation
+    assert "Missing required components: Slider" in s2.explanation
     assert state.metadata[STAGE12_PASSED_KEY] is False
 
 
@@ -617,11 +621,12 @@ async def test_scorer_runs_stage2_after_runner_validation() -> None:
         {"assertions": {"message_types": ["createSurface"]}},
     )
     with patch("a2ui_eval.scorers.parse_and_validate", side_effect=runner):
-        score = await a2ui_scorer(version="0.9.1")(state, Target(""))
+        s1 = await stage1_schema_scorer(version="0.9.1")(state, Target(""))
+        s2 = await stage2_assertions_scorer()(state, Target(""))
     assert len(runner.calls) == 1
-    assert score is not None
-    assert score.value == 1.0
-    assert score.explanation == "Valid A2UI payload; Stage 2 assertions passed"
+    assert s1 is not None and s1.value == 1.0
+    assert s2 is not None and s2.value == 1.0
+    assert s2.explanation == "Stage 2 assertions passed"
     assert state.metadata[STAGE12_PASSED_KEY] is True
 
 
@@ -630,20 +635,23 @@ async def test_scorer_marks_stage1_failure_in_metadata() -> None:
     runner = _RecordingRunner(error=ValueError("bad payload"))
     state = _state_with_completion("<a2ui-json>[]</a2ui-json>")
     with patch("a2ui_eval.scorers.parse_and_validate", side_effect=runner):
-        score = await a2ui_scorer(version="0.9.1")(state, Target(""))
-    assert score is not None
-    assert score.value == 0.0
+        s1 = await stage1_schema_scorer(version="0.9.1")(state, Target(""))
+        s2 = await stage2_assertions_scorer()(state, Target(""))
+    assert s1 is not None and s1.value == 0.0
+    assert state.metadata[STAGE1_PASSED_KEY] is False
+    assert s2 is not None and s2.value == 0.0
     assert state.metadata[STAGE12_PASSED_KEY] is False
 
 
 @pytest.mark.asyncio
 async def test_scorer_marks_solver_failure_in_metadata() -> None:
     state = _state_with_completion("Compilation/validation failed: nope")
-    score = await a2ui_scorer(version="0.9.1")(state, Target(""))
-    assert score is not None
-    assert score.value == 0.0
+    s1 = await stage1_schema_scorer(version="0.9.1")(state, Target(""))
+    s2 = await stage2_assertions_scorer()(state, Target(""))
+    assert s1 is not None and s1.value == 0.0
+    assert s1.explanation == "Compilation/validation failed: nope"
+    assert s2 is not None and s2.value == 0.0
     assert state.metadata[STAGE12_PASSED_KEY] is False
-    assert score.explanation == "Compilation/validation failed: nope"
 
 
 @pytest.mark.asyncio
@@ -654,7 +662,7 @@ async def test_scorer_preserves_multiline_solver_failure_explanation() -> None:
         " required\nTraceback (most recent call last):\n  File 'runner.py', line 1, in"
         " <module>\nRaw output:\n<a2ui-json>[]</a2ui-json>"
     )
-    score = await a2ui_scorer(version="0.9.1")(state, Target(""))
+    score = await stage1_schema_scorer(version="0.9.1")(state, Target(""))
     assert score is not None
     assert score.value == 0.0
     assert score.explanation == (
@@ -668,36 +676,43 @@ async def test_scorer_solver_failure_with_empty_error_omits_raw_output() -> None
     state = _state_with_completion(
         "Compilation/validation failed: \nRaw output:\n<a2ui-json>[]</a2ui-json>"
     )
-    score = await a2ui_scorer(version="0.9.1")(state, Target(""))
+    score = await stage1_schema_scorer(version="0.9.1")(state, Target(""))
     assert score is not None
     assert score.value == 0.0
     assert score.explanation == "Compilation/validation failed:"
 
 
-# --- measured_model_graded_qa: Stage 3 gating ------------------------------
+# --- stage3_rubric_judge: Stage 3 gating -----------------------------------
 
 
 @pytest.mark.asyncio
 async def test_judge_skipped_when_stage12_failed() -> None:
     state = _state_with_completion("anything", {STAGE12_PASSED_KEY: False})
-    with patch("a2ui_eval.scorers.model_graded_qa") as graded:
-        graded.return_value = AsyncMock()
-        score = await measured_model_graded_qa(model="mock/judge")(state, Target(""))
-    graded.return_value.assert_not_called()
+    with patch("a2ui_eval.scorers.get_model") as get_model_mock:
+        score = await stage3_rubric_judge(model="mock/judge")(state, Target(""))
+    get_model_mock.assert_not_called()
     assert score is not None
-    assert score.value == "I"
+    assert score.value == 0.0
     assert score.explanation == "Skipped LLM judge because Stage 1/2 validation failed."
 
 
 @pytest.mark.asyncio
 async def test_judge_runs_when_stage12_passed() -> None:
     state = _state_with_completion("anything", {STAGE12_PASSED_KEY: True})
-    judge = AsyncMock(return_value=Score(value="P", explanation="partial"))
-    with patch("a2ui_eval.scorers.model_graded_qa", return_value=judge):
-        score = await measured_model_graded_qa(model="mock/judge")(state, Target(""))
-    judge.assert_awaited_once()
+    fake_model = MagicMock()
+    fake_model.generate = AsyncMock(
+        return_value=MagicMock(
+            completion=json.dumps({
+                "criteria": [{"id": "target_intent", "pass": True, "reasoning": "ok"}],
+                "overall_pass": True,
+            })
+        )
+    )
+    with patch("a2ui_eval.scorers.get_model", return_value=fake_model):
+        score = await stage3_rubric_judge(model="mock/judge")(state, Target("ok"))
+    fake_model.generate.assert_awaited_once()
     assert score is not None
-    assert score.value == "P"
+    assert score.value == 1.0
     assert "evaluation_duration_seconds" in state.metadata
     assert state.metadata["evaluation_input_tokens"] == 0
 
@@ -705,16 +720,16 @@ async def test_judge_runs_when_stage12_passed() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "stage12, expected",
-    [(True, "C"), (None, "C"), (False, "I")],
+    [(True, 1.0), (None, 1.0), (False, 0.0)],
 )
 async def test_no_judge_mode_never_calls_model(
-    stage12: bool | None, expected: str
+    stage12: bool | None, expected: float
 ) -> None:
     metadata = {} if stage12 is None else {STAGE12_PASSED_KEY: stage12}
     state = _state_with_completion("anything", metadata)
-    with patch("a2ui_eval.scorers.model_graded_qa") as graded:
-        score = await measured_model_graded_qa(no_judge=True)(state, Target(""))
-    graded.assert_not_called()
+    with patch("a2ui_eval.scorers.get_model") as get_model_mock:
+        score = await stage3_rubric_judge(no_judge=True)(state, Target(""))
+    get_model_mock.assert_not_called()
     assert score is not None
     assert score.value == expected
     assert score.explanation is not None

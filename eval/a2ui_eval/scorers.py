@@ -26,9 +26,6 @@ task:
 3. `stage3_rubric_judge` evaluates atomic binary `rubric_criteria` with an LLM
    judge (`1.0` / `0.0` / `NOANSWER`), gated on Stage 1 and 2 unless
    `score_all=True`.
-
-Legacy `a2ui_scorer` and `measured_model_graded_qa` are retained for backward
-compatibility.
 """
 
 from __future__ import annotations
@@ -55,7 +52,6 @@ from inspect_ai.scorer import (
     Scorer,
     Target,
     accuracy,
-    model_graded_qa,
     scorer,
     stderr,
 )
@@ -77,10 +73,8 @@ __all__ = [
     "STAGE1_PASSED_KEY",
     "STAGE2_PASSED_KEY",
     "SUBAGENT_TOOL_CALLED_KEY",
-    "a2ui_scorer",
     "collect_payload_facts",
     "evaluate_stage2_assertions",
-    "measured_model_graded_qa",
     "stage1_schema_scorer",
     "stage2_assertions_scorer",
     "stage3_rubric_judge",
@@ -930,60 +924,6 @@ def stage3_rubric_judge(
     return score
 
 
-@scorer(metrics=[accuracy(), stderr()])
-def a2ui_scorer(version: str) -> Scorer:
-    """Scorer for A2UI evaluation using the Python Agent SDK.
-
-    Stage 1 compiles and validates the `<a2ui-json>` payload with the Python
-    runner, unless a solver already did so and left the result in
-    `state.metadata["compiled_messages"]`. Stage 2 then checks the sample's
-    `assertions` against the compiled messages. The verdict is stored in
-    `state.metadata["a2ui_stage12_passed"]` so the judge scorer can skip
-    payloads that already failed.
-
-    Args:
-        version: The schema version to load (e.g. '0.9.1' or '1.0').
-
-    Returns:
-        An Inspect Scorer that validates the response against the schema and integrity rules.
-    """
-
-    async def score(
-        state: TaskState, target: Target
-    ) -> Score:  # pylint: disable=unused-argument
-        early = _solver_failure_score(state)
-        if early is not None:
-            return early
-
-        resolved_catalog_path = str(GIT_ROOT / state.metadata["catalog"])
-        answer_text = state.output.completion or ""
-        messages = await _stage1_messages(
-            state, answer_text, resolved_catalog_path, version
-        )
-        if isinstance(messages, Score):
-            return messages
-        answer = json.dumps(messages, indent=2)
-
-        assertions = state.metadata.get("assertions")
-        failures = (
-            evaluate_stage2_assertions(messages, assertions) if assertions else []
-        )
-        if failures:
-            return _stage12_score(
-                state,
-                0.0,
-                answer=answer,
-                explanation="Stage 2 assertions failed:\n"
-                + "\n".join(f"- {f}" for f in failures),
-            )
-        explanation = "Valid A2UI payload"
-        if assertions:
-            explanation += "; Stage 2 assertions passed"
-        return _stage12_score(state, 1.0, answer=answer, explanation=explanation)
-
-    return score
-
-
 def _usage_totals(model: str | None) -> tuple[int, int, int]:
     """Returns (total input, cached input, output) tokens used so far.
 
@@ -1001,55 +941,3 @@ def _usage_totals(model: str | None) -> tuple[int, int, int]:
     total_input = sum(u.input_tokens for u in selected) + cached
     output = sum(u.output_tokens for u in selected)
     return total_input, cached, output
-
-
-@scorer(metrics=[accuracy(), stderr()])
-def measured_model_graded_qa(
-    model: str | None = None,
-    instructions: str | None = None,
-    no_judge: bool = False,
-) -> Scorer:
-    """Scorer that wraps model_graded_qa and records the token usage in metadata.
-
-    The judge only runs when `a2ui_scorer` has recorded a passing Stage 1/2
-    verdict in `state.metadata["a2ui_stage12_passed"]`; a failed verdict is
-    graded "I" without calling the model.
-
-    Args:
-        model: The grading model, or None to grade with the eval's model.
-        instructions: Grading instructions passed to `model_graded_qa`.
-        no_judge: When True, never call the model: grade "C" when Stage 1/2
-            passed (or did not run) and "I" when it failed.
-
-    Returns:
-        An Inspect Scorer producing "C", "P" or "I" grades.
-    """
-    base_scorer = (
-        None if no_judge else model_graded_qa(model=model, instructions=instructions)
-    )
-
-    async def score(state: TaskState, target: Target) -> Score:
-        if state.metadata.get(STAGE12_PASSED_KEY) is False:
-            return Score(value="I", explanation=_JUDGE_SKIPPED_AFTER_FAILURE)
-        if base_scorer is None:
-            return Score(value="C", explanation=_JUDGE_SKIPPED_NO_JUDGE)
-
-        start_time = time.time()
-        before_total_input, before_cached, before_output = _usage_totals(model)
-
-        result = await base_scorer(state, target)
-
-        duration = time.time() - start_time
-        after_total_input, after_cached, after_output = _usage_totals(model)
-
-        state.metadata["evaluation_duration_seconds"] = duration
-        state.metadata["evaluation_input_tokens"] = (
-            after_total_input - before_total_input
-        )
-        state.metadata["evaluation_output_tokens"] = after_output - before_output
-        state.metadata["evaluation_cached_tokens"] = after_cached - before_cached
-
-        assert result is not None
-        return result
-
-    return score

@@ -143,7 +143,7 @@ Instead of complex identity federation, we utilize the standard `secrets` vault 
 
 ## **Multi-Stage Scoring and Validation Logic**
 
-Evaluating an A2UI response requires more than checking that the output is valid JSON. The framework scores each sample through a gated funnel of three stages implemented in `a2ui_eval/scorers.py` as separate Inspect scorers (`stage1_schema_scorer`, `stage2_assertions_scorer`, and `stage3_rubric_judge`). By default, a sample that fails an earlier stage skips the LLM judge so expensive judge tokens are spent only on structurally compliant outputs (`--score-all-stage3` overrides that gate for diagnostics). Legacy `a2ui_scorer` and `measured_model_graded_qa` remain available for backward compatibility.
+Evaluating an A2UI response requires more than checking that the output is valid JSON. The framework scores each sample through a gated funnel of three stages implemented in `a2ui_eval/scorers.py` as separate Inspect scorers (`stage1_schema_scorer`, `stage2_assertions_scorer`, and `stage3_rubric_judge`). By default, a sample that fails an earlier stage skips the LLM judge so expensive judge tokens are spent only on structurally compliant outputs (`--score-all-stage3` overrides that gate for diagnostics).
 
 ### **Stage 1: Structural & Schema Validation (Programmatic)**
 
