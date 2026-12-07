@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_ui/shared_ui.dart';
+
+import '../lib/shared_ui.dart';
 
 void main() {
   test('adds the space a resumed turn leaves out', () {

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:shared_ui/shared_ui.dart';
+
+import '../../shared/lib/shared_ui.dart';
 
 import 'chat_controller.dart';
 
