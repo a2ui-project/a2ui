@@ -16,7 +16,7 @@ Each URL is checked in one of three contexts, which describe how the renderer us
 
 1. `media`: loaded automatically, without a user action. Examples are `Image.url`, `Video.url`, `Video.posterUrl`, and `AudioPlayer.url`.
 2. `navigation`: opened after a user action. `openUrl` checks its URL in this context.
-3. `iframe`: embedded in the surface.
+3. `embed`: embedded in the surface.
 
 ## Marking URL properties in a catalog
 
@@ -29,7 +29,7 @@ A catalog marks a component property that holds a URL with the `x-a2ui-url-conte
 }
 ```
 
-The allowed values are `media`, `navigation`, `iframe`, and `none`. `none` marks a property whose name looks like a URL but whose value isn't one (for example a `urlLabel` text), so tooling that looks for unmarked URL properties can skip it.
+The allowed values are `media`, `navigation`, `embed`, and `none`. `none` marks a property whose name looks like a URL but whose value isn't one (for example a `urlLabel` text), so tooling that looks for unmarked URL properties can skip it.
 
 The keyword is part of how catalogs are written, not part of the messages an agent sends:
 
@@ -59,7 +59,7 @@ Scheme names compare without regard to case. A URL without a scheme (a scheme is
 | :----------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `media`      | `http(s)` URLs with a host; `data:` URLs whose media type is `image/*`, `audio/*`, or `video/*`, except `data:image/svg+xml` unless the policy opts in; relative URLs |
 | `navigation` | `http(s)` URLs with a host; `mailto:`; `tel:`; relative URLs                                                                                                          |
-| `iframe`     | `http(s)` URLs with a host                                                                                                                                            |
+| `embed`      | `http(s)` URLs with a host                                                                                                                                            |
 
 Everything else is blocked, including `javascript:`, `vbscript:`, `file:`, `blob:`, and `data:` URLs outside `media`. SVG `data:` URLs are blocked by default because SVG can carry script and links.
 
@@ -69,9 +69,9 @@ An allowed URL is returned exactly as written. The policy doesn't trim, normaliz
 
 Each core SDK provides two ready-made policies.
 
-The permissive policy is the default. It allows every URL the baseline allows. Its one option, `allowSvgDataUrls`, lets SVG `data:` URLs through as `media`.
+The permissive policy is the default. It allows every URL the baseline allows. Its one option, `allowedMediaDataTypes`, accepts an allowlist of additional `data:` media types (such as `image/svg+xml`) for `media`.
 
-The allowlist policy adds a host list per context, and accepts `allowSvgDataUrls` too:
+The allowlist policy adds a host list per context, and accepts `allowedMediaDataTypes` too:
 
 1. A context without a list keeps the baseline only.
 2. Once a context has a list, an `http(s)` URL passes only if its host matches an entry. An empty list matches nothing.

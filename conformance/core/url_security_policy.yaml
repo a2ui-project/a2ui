@@ -89,10 +89,10 @@
 - name: baseline_svg_data_urls_opt_in
   features: [F-CORE-47]
   description: >-
-    allowSvgDataUrls lets SVG data: URLs through as media. They stay blocked in the
+    allowedMediaDataTypes lets SVG data: URLs through as media. They stay blocked in the
     other contexts, where data: URLs never pass.
   action: url_policy_check
-  policy: {type: permissive, allowSvgDataUrls: true}
+  policy: {type: permissive, allowedMediaDataTypes: ["image/svg+xml"]}
   steps:
     - url: "data:image/svg+xml;base64,PHN2Zz4="
       context: media
@@ -101,7 +101,7 @@
       context: navigation
       expect: null
     - url: "data:image/svg+xml;base64,PHN2Zz4="
-      context: iframe
+      context: embed
       expect: null
 
 - name: baseline_rejects_script_and_other_schemes
@@ -119,7 +119,7 @@
       context: navigation
       expect: null
     - url: "javascript:alert(1)"
-      context: iframe
+      context: embed
       expect: null
     - url: "JaVaScRiPt:alert(1)"
       context: navigation
@@ -200,7 +200,7 @@
       context: navigation
       expect: null
     - url: "https:evil.example"
-      context: iframe
+      context: embed
       expect: null
     - url: "https:///evil.example/a.png"
       context: media
@@ -225,7 +225,7 @@
       expect: null
 
 - name: baseline_numeric_hosts_must_be_dotted_decimal_ipv4
-  features: [F-CORE-46]
+  features: [F-CORE-47]
   description: >-
     An http(s) host whose last label is a number passes only as a dotted-decimal
     IPv4 address with four parts from 0 to 255 and no leading zeros. Shorthand,
@@ -350,10 +350,10 @@
       context: media
       expect: null
     - url: "tel:+1-555-0100"
-      context: iframe
+      context: embed
       expect: null
 
-- name: baseline_iframe_schemes
+- name: baseline_embed_schemes
   features: [F-CORE-47]
   description: >-
     Iframes allow only http(s) URLs with a host. Relative URLs, data: URLs and
@@ -362,19 +362,19 @@
   policy: {type: permissive}
   steps:
     - url: "https://apps.example.com/app"
-      context: iframe
+      context: embed
       expect: "https://apps.example.com/app"
     - url: "/embedded/app"
-      context: iframe
+      context: embed
       expect: null
     - url: "data:text/html,%3Ch1%3Ehi%3C/h1%3E"
-      context: iframe
+      context: embed
       expect: null
     - url: "data:image/png;base64,iVBORw0KGgo="
-      context: iframe
+      context: embed
       expect: null
     - url: "mailto:help@example.com"
-      context: iframe
+      context: embed
       expect: null
 
 # ==============================================================================
@@ -430,11 +430,11 @@
       context: navigation
       expect: "https://any.example.org/page"
     - url: "https://any.example.org/app"
-      context: iframe
+      context: embed
       expect: "https://any.example.org/app"
 
 - name: allowlist_matches_ascii_hosts_and_ipv6_addresses
-  features: [F-CORE-46]
+  features: [F-CORE-47]
   description: >-
     Host lists match ASCII hosts only. A non-ASCII host never matches, even when
     its punycode form is listed (the baseline blocks it first). Hosts
@@ -586,7 +586,7 @@
   action: url_policy_check
   policy:
     type: allowlist
-    iframe: [apps.example.com]
+    embed: [apps.example.com]
   steps:
     - url: "images/a.png"
       context: media
@@ -595,7 +595,7 @@
       context: navigation
       expect: "/help"
     - url: "/embedded/app"
-      context: iframe
+      context: embed
       expect: null
 
 - name: allowlist_empty_list_blocks_every_host
@@ -604,10 +604,10 @@
   action: url_policy_check
   policy:
     type: allowlist
-    iframe: []
+    embed: []
   steps:
     - url: "https://apps.example.com/app"
-      context: iframe
+      context: embed
       expect: null
     - url: "https://apps.example.com/page"
       context: navigation
@@ -896,7 +896,7 @@
               x-a2ui-url-context: navigation
             embedUrl:
               $ref: "common_types.json#/$defs/DynamicString"
-              x-a2ui-url-context: iframe
+              x-a2ui-url-context: embed
             urlLabel:
               $ref: "common_types.json#/$defs/DynamicString"
               x-a2ui-url-context: none
@@ -917,7 +917,7 @@
     type: allowlist
     media: [cdn.example.com]
     navigation: ["*.example.com"]
-    iframe: [apps.example.com]
+    embed: [apps.example.com]
   messages:
     - version: "1.0"
       createSurface:
@@ -1024,7 +1024,7 @@
         errors: []
 
 - name: resolution_open_url_hands_the_rewritten_url_to_the_host_handler
-  features: [F-CORE-46]
+  features: [F-CORE-47]
   description: >-
     When the policy rewrites a navigation URL, openUrl hands the rewritten URL to
     the host's open-URL handler, not the original.
@@ -1094,7 +1094,7 @@
 # ==============================================================================
 
 - name: allowlist_entries_accept_hosts_and_reject_entries_that_cannot_match
-  features: [F-CORE-46]
+  features: [F-CORE-47]
   description: >-
     An allowlist accepts hostnames, host:port pairs, *. wildcards, dotted-decimal
     IPv4 addresses and bracketed IPv6 addresses. It rejects, when it is created,
@@ -1135,7 +1135,7 @@
 # ==============================================================================
 
 - name: redaction_keeps_only_the_scheme_and_a_normalized_host
-  features: [F-CORE-46]
+  features: [F-CORE-47]
   description: >-
     An http(s) URL redacts to scheme://host[:port] when it has no unsafe
     characters and its host passes the baseline host checks; the host is written

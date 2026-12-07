@@ -897,8 +897,8 @@
       "additionalProperties": false
     },
     "UrlContext": {
-      "enum": ["media", "navigation", "iframe"],
-      "description": "How a renderer uses a URL: loaded automatically (media), opened on a user action (navigation), or embedded (iframe)."
+      "enum": ["media", "navigation", "embed"],
+      "description": "How a renderer uses a URL: loaded automatically (media), opened on a user action (navigation), or embedded (embed)."
     },
     "UrlHostList": {
       "type": "array",
@@ -914,13 +914,14 @@
           "enum": ["permissive", "allowlist"],
           "description": "permissive allows every URL the baseline allows. allowlist adds per-context host lists and optional rewrites."
         },
-        "allowSvgDataUrls": {
-          "type": "boolean",
-          "description": "Lets data:image/svg+xml URLs through as media. Defaults to false."
+        "allowedMediaDataTypes": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Extra data: media types (e.g. image/svg+xml) allowed in the media context, matched case-insensitively without parameters."
         },
         "media": {"$ref": "#/$defs/UrlHostList"},
         "navigation": {"$ref": "#/$defs/UrlHostList"},
-        "iframe": {"$ref": "#/$defs/UrlHostList"},
+        "embed": {"$ref": "#/$defs/UrlHostList"},
         "allowRelative": {
           "type": "array",
           "items": {"enum": ["media", "navigation"]},
@@ -948,7 +949,7 @@
       "then": {
         "properties": {
           "type": true,
-          "allowSvgDataUrls": true
+          "allowedMediaDataTypes": true
         },
         "additionalProperties": false
       },
