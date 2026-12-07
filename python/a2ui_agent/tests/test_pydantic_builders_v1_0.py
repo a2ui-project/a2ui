@@ -985,3 +985,52 @@ def test_v10_typed_function_call_edge_cases():
         ActionEvent.model_validate({"name": "x", "userMessage": "hi"}).user_message
         == "hi"
     )
+
+
+def test_v10_generated_builders_omit_unauthored_defaults_and_preserve_schema_metadata():
+    """v1.0 builders omit unauthored defaults (including falsy/aliased ones), emit explicit values, and retain JSON Schema defaults."""
+    assert Text(text="Hi").variant is None
+    assert "variant" not in flatten_component_tree(Text(id="t", text="Hi"))[0]
+    assert (
+        flatten_component_tree(Text(id="t", text="Hi", variant="body"))[0]["variant"]
+        == "body"
+    )
+    assert Text.model_json_schema()["properties"]["variant"]["default"] == "body"
+
+    slider = Slider(id="s", max=10, value=5)
+    assert slider.min is None
+    assert "min" not in flatten_component_tree(slider)[0]
+    assert flatten_component_tree(Slider(id="s", max=10, value=5, min=0))[0]["min"] == 0
+    assert Slider.model_json_schema()["properties"]["min"]["default"] == 0
+
+    picker = ChoicePicker(
+        id="p", options=[ChoicePickerOption(label="A", value="a")], value=["a"]
+    )
+    assert picker.filterable is None
+    assert picker.display_style is None
+    assert "filterable" not in flatten_component_tree(picker)[0]
+    assert (
+        flatten_component_tree(
+            ChoicePicker(
+                id="p",
+                options=[ChoicePickerOption(label="A", value="a")],
+                value=["a"],
+                filterable=False,
+            )
+        )[0]["filterable"]
+        is False
+    )
+    picker_props = ChoicePicker.model_json_schema()["properties"]
+    assert picker_props["filterable"]["default"] is False
+    assert picker_props["displayStyle"]["default"] == "checkbox"
+
+    dt = DateTimeInput(id="dt", value="2026-01-01")
+    assert dt.enable_date is None and dt.enable_time is None
+    dt_flat = flatten_component_tree(
+        DateTimeInput(id="dt", value="2026-01-01", enable_date=False)
+    )[0]
+    assert dt_flat["enableDate"] is False
+    assert "enableTime" not in dt_flat
+    dt_props = DateTimeInput.model_json_schema()["properties"]
+    assert dt_props["enableDate"]["default"] is False
+    assert dt_props["enableTime"]["default"] is False

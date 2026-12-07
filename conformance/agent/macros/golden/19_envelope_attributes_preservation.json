@@ -19,8 +19,7 @@
         {
           "component": "Text",
           "id": "btn_basic__text_1",
-          "text": "Submit",
-          "variant": "body"
+          "text": "Submit"
         },
         {
           "component": "Button",
@@ -47,8 +46,7 @@
         {
           "component": "Text",
           "id": "btn_standalone__text_1",
-          "text": "Cancel",
-          "variant": "body"
+          "text": "Cancel"
         },
         {
           "component": "Button",

@@ -149,6 +149,9 @@ Component classes inherit from `ComponentBuilderNode` and define the properties 
 
 ```python
 from typing import Annotated, Literal, Optional, Sequence
+
+from pydantic import Field
+
 from a2ui.builder.v0_9 import (
     OPEN_ENUM,
     AccessibilityAttributes,
@@ -168,7 +171,9 @@ class Button(ComponentBuilderNode):
     weight: Optional[float] = None
     checks: Optional[Sequence[CheckRule]] = None
     child: Child
-    variant: Optional[ButtonVariant] = "default"
+    variant: Optional[ButtonVariant] = Field(
+        default=None, json_schema_extra={"default": "default"}
+    )
     action: Action
 ```
 
@@ -176,7 +181,7 @@ Key characteristics:
 
 - `component`: Literal string constant matching the catalog component identifier.
 - Children: parameters annotated `Child` or `ChildList` accept nested `ComponentBuilderNode` instances, an external `ComponentRef`, or a `DynamicChildList` template. The annotation is what makes them resolve to ID references on the wire.
-- Properties: primitive properties accept static values, `DataBinding` instances, or `FunctionCall` objects.
+- Properties: primitive properties accept static values, `DataBinding` instances, or `FunctionCall` objects. Optional schema defaults stay `None` at runtime and are recorded in `json_schema_extra["default"]`, so unauthored defaults are omitted from wire payloads.
 - Fields use Python `snake_case` names with a `serialization_alias` where the wire name differs, so `validation_regexp` emits as `validationRegexp`.
 - On v1.0 builders, the component envelope fields keep their Python names (`catalog_id`, `accessibility`, `extensions`, `checks`) and serialize under the `@`-prefixed wire keys `@catalogId`, `@accessibility`, `@metadata` and `@checks`. Validation also accepts the bare keys of payloads written before the cutover.
 
