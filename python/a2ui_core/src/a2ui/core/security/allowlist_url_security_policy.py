@@ -97,10 +97,10 @@ class AllowlistUrlSecurityPolicy:
         *,
         media: Sequence[str] | None = None,
         navigation: Sequence[str] | None = None,
-        iframe: Sequence[str] | None = None,
+        embed: Sequence[str] | None = None,
         allow_relative: Iterable[UrlContext] = (),
         rewrite: Mapping[UrlContext, UrlRewriteHook] | None = None,
-        allow_svg_data_urls: bool = False,
+        allowed_media_data_types: Sequence[str] | None = None,
         url_properties: UrlPropertyMap | None = None,
     ) -> None:
         """Creates an allowlist policy.
@@ -110,13 +110,13 @@ class AllowlistUrlSecurityPolicy:
                 media at the baseline checks; an empty list blocks every
                 http(s) media URL.
             navigation: Hosts that navigation URLs may point to.
-            iframe: Hosts that iframe URLs may point to.
+            embed: Hosts that embed URLs may point to.
             allow_relative: Contexts that keep allowing relative URLs even
                 though they have a host list. A context with a host list
                 blocks relative URLs by default.
             rewrite: Hooks that rewrite URLs the lists allowed, per context.
                 The rewritten URL still has to pass the baseline checks.
-            allow_svg_data_urls: Allows `data:image/svg+xml` URLs as media.
+            allowed_media_data_types: Extra `data:` media types allowed as media.
             url_properties: URL properties of catalogs the host can't annotate.
 
         Raises:
@@ -124,7 +124,9 @@ class AllowlistUrlSecurityPolicy:
                 `*.` wildcard, or if `allow_relative` or `rewrite` names an
                 unknown context.
         """
-        self.allow_svg_data_urls = bool(allow_svg_data_urls)
+        self.allowed_media_data_types: tuple[str, ...] = tuple(
+            allowed_media_data_types or ()
+        )
         self.url_properties = url_properties
         self._allow_relative: frozenset[str] = frozenset(
             check_url_context(context) for context in allow_relative
@@ -133,7 +135,7 @@ class AllowlistUrlSecurityPolicy:
             check_url_context(context): hook
             for context, hook in (rewrite or {}).items()
         }
-        hosts_by_context = {"media": media, "navigation": navigation, "iframe": iframe}
+        hosts_by_context = {"media": media, "navigation": navigation, "embed": embed}
         self._matchers: dict[str, _HostMatcher] = {
             context: _compile_hosts(hosts, context)
             for context, hosts in hosts_by_context.items()
@@ -144,7 +146,7 @@ class AllowlistUrlSecurityPolicy:
         self, url: str, context: UrlContext, info: UrlCheckInfo | None = None
     ) -> str | None:
         """See `UrlSecurityPolicy.sanitize_url`."""
-        kind = classify_baseline_url(url, context, self.allow_svg_data_urls)
+        kind = classify_baseline_url(url, context, self.allowed_media_data_types)
         if kind is None:
             return None
         matcher = self._matchers.get(context)
@@ -159,7 +161,7 @@ class AllowlistUrlSecurityPolicy:
         rewritten = hook(url, context, info)
         # Checked here too, for hosts that call the policy directly instead of
         # through `apply_url_security_policy`.
-        return check_url_baseline(rewritten, context, self.allow_svg_data_urls)
+        return check_url_baseline(rewritten, context, self.allowed_media_data_types)
 
 
 def _compile_hosts(hosts: Sequence[str], context: str) -> _HostMatcher:

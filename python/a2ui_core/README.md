@@ -67,7 +67,7 @@ graph TD
 
 #### 7. URL Security (`src/a2ui/core/security`)
 
-- **`UrlSecurityPolicy`**: Decides which URLs components and functions may load (`media`), open (`navigation`), or embed (`iframe`). Every policy runs a shared baseline first, which blocks script schemes, SVG `data:` URLs, and URLs that hide a host. Set one with `MessageProcessorOptions(url_security_policy=...)`; the default `PermissiveUrlSecurityPolicy` applies only the baseline, and `AllowlistUrlSecurityPolicy` limits each context to a list of hosts.
+- **`UrlSecurityPolicy`**: Decides which URLs components and functions may load (`media`), open (`navigation`), or embed (`embed`). Every policy runs a shared baseline first, which blocks script schemes, SVG `data:` URLs, and URLs that hide a host. Set one with `MessageProcessorOptions(url_security_policy=...)`; the default `PermissiveUrlSecurityPolicy` applies only the baseline, and `AllowlistUrlSecurityPolicy` limits each context to a list of hosts.
 - **`url_property`**: Marks a catalog property as a URL (`x-a2ui-url-context`), so `GenericBinder` passes its resolved values through the policy. Components and functions check other URLs with `sanitize_url` on their `ComponentContext` or `DataContext`.
 
 ```python

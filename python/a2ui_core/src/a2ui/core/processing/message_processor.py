@@ -103,7 +103,6 @@ from ..resolution.data_context import DataContext
 from ..security._basic_catalog_url_properties import BASIC_CATALOG_IDS
 from ..security.url_security_policy import (
     DEFAULT_URL_SECURITY_POLICY,
-    OpenUrlHandler,
     UrlCheckInfo,
     UrlSecurityPolicy,
     apply_url_security_policy,
@@ -132,9 +131,6 @@ class MessageProcessorOptions:
             load, open, or embed on every surface this processor creates.
             Defaults to `PermissiveUrlSecurityPolicy`, which applies only the
             built-in baseline checks.
-        open_url_handler: Opens URLs that `openUrl` was allowed to open, for
-            example after asking the user to confirm. It only ever receives
-            URLs the URL security policy allowed.
     """
 
     validation_config: ValidationConfig | None = None
@@ -144,7 +140,6 @@ class MessageProcessorOptions:
     report_errors_only: bool = False
     max_agent_call_cache_entries: int = 256
     url_security_policy: UrlSecurityPolicy | None = None
-    open_url_handler: OpenUrlHandler | None = None
 
 
 @dataclass
@@ -262,13 +257,11 @@ class MessageProcessor:
             if opts.url_security_policy is not None
             else DEFAULT_URL_SECURITY_POLICY
         )
-        self.open_url_handler = opts.open_url_handler
         self.rpc = RpcHandler(
             catalogs=_ReadOnlyCatalogSequence(self._catalogs),
             outbound_listener=opts.outbound_listener,
             default_timeout_ms=opts.default_timeout_ms,
             url_security_policy=self.url_security_policy,
-            open_url_handler=self.open_url_handler,
         )
         self.model.on_surface_deleted.subscribe(self.rpc.cancel_surface_calls)
         if action_handler:
@@ -773,7 +766,6 @@ class MessageProcessor:
             available_catalogs=available_catalogs,
             max_agent_call_cache_entries=self.max_agent_call_cache_entries,
             url_security_policy=self.url_security_policy,
-            open_url_handler=self.open_url_handler,
         )
         return DataContext(surface=fallback_surface, path="/")
 
@@ -913,7 +905,6 @@ class MessageProcessor:
             metadata=op.metadata,
             max_agent_call_cache_entries=self.max_agent_call_cache_entries,
             url_security_policy=self.url_security_policy,
-            open_url_handler=self.open_url_handler,
         )
         if op.root:
             new_surface.root_id = op.root

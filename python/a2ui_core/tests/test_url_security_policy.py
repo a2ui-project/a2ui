@@ -103,7 +103,7 @@ def _record_warnings(surface: SurfaceModel) -> list[dict[str, Any]]:
 def test_url_property_returns_the_keyword() -> None:
     assert url_property("media") == {URL_CONTEXT_KEYWORD: "media"}
     assert url_property("none") == {"x-a2ui-url-context": "none"}
-    assert url_context_of({"x-a2ui-url-context": "iframe"}) == "iframe"
+    assert url_context_of({"x-a2ui-url-context": "embed"}) == "embed"
     assert url_context_of({"x-a2ui-url-context": "bogus"}) is None
 
 
@@ -569,11 +569,37 @@ def test_blocked_theme_icon_url_runs_the_policy_once() -> None:
     assert [w["code"] for w in warnings] == ["URL_BLOCKED"]
 
 
-def _open_url_surface(handler: Any) -> SurfaceModel:
+def _open_url_surface(calls: list[tuple[str, UrlCheckInfo]]) -> SurfaceModel:
+    from a2ui.core.catalog.functions import FunctionImplementation
+
+    catalog = v1_0.BasicCatalog()
+    base_fn = catalog.functions["openUrl"]
+
+    def _custom_open_url(
+        args: dict[str, Any], context: Any = None, *_rest: Any
+    ) -> None:
+        url = args.get("url")
+        if not isinstance(url, str) or not url:
+            return
+        info = UrlCheckInfo(surface_id="main", function_name="openUrl")
+        allowed = context.sanitize_url(url, "navigation", info)
+        if allowed is not None:
+            calls.append((allowed, info))
+
+    catalog.functions["openUrl"] = FunctionImplementation(
+        name=base_fn.name,
+        return_type=base_fn.return_type,
+        schema=base_fn.schema,
+        execute=_custom_open_url,
+        allowed_callers=base_fn.allowed_callers,
+        requires_user_activation=base_fn.requires_user_activation,
+        description=base_fn.description,
+        is_definition=base_fn.is_definition,
+        from_document=base_fn.from_document,
+    )
     processor = _processor(
-        [v1_0.BasicCatalog()],
+        [catalog],
         AllowlistUrlSecurityPolicy(navigation=["*.example.com"]),
-        open_url_handler=handler,
     )
     return _create_surface(
         processor,
@@ -582,9 +608,9 @@ def _open_url_surface(handler: Any) -> SurfaceModel:
     )
 
 
-def test_open_url_passes_allowed_urls_and_info_to_the_handler() -> None:
+def test_open_url_can_be_overridden_on_catalog() -> None:
     calls: list[tuple[str, UrlCheckInfo]] = []
-    surface = _open_url_surface(lambda url, info: calls.append((url, info)))
+    surface = _open_url_surface(calls)
     DataContext(surface).resolve_action({
         "functionCall": {"call": "openUrl", "args": {"url": "https://a.example.com/p"}}
     })
@@ -592,28 +618,6 @@ def test_open_url_passes_allowed_urls_and_info_to_the_handler() -> None:
         "https://a.example.com/p",
         UrlCheckInfo(surface_id="main", function_name="openUrl"),
     )]
-
-
-def test_open_url_runs_an_async_handler_on_the_running_loop() -> None:
-    opened: list[str] = []
-
-    async def handler(url: str, info: UrlCheckInfo) -> None:
-        await asyncio.sleep(0)
-        opened.append(url)
-
-    async def main() -> None:
-        surface = _open_url_surface(handler)
-        DataContext(surface).resolve_action({
-            "functionCall": {
-                "call": "openUrl",
-                "args": {"url": "https://a.example.com/p"},
-            }
-        })
-        assert not opened
-        await asyncio.sleep(0.01)
-
-    asyncio.run(main())
-    assert opened == ["https://a.example.com/p"]
 
 
 def test_allowlist_checks_rewritten_urls_when_called_directly() -> None:
@@ -676,7 +680,7 @@ def _replace_evil(value: Any, evil: str) -> Any:
             {
                 "anyOf": [
                     _MARKED_STATIC,
-                    {**_MARKED_STATIC, "x-a2ui-url-context": "iframe"},
+                    {**_MARKED_STATIC, "x-a2ui-url-context": "embed"},
                 ]
             },
             # Allowed as media, blocked as an iframe.
@@ -777,15 +781,19 @@ def test_code_defined_record_values_keep_their_url_marks() -> None:
 
 
 def test_blocked_open_url_is_reported_once_as_an_error() -> None:
-    calls: list[str] = []
-    surface = _open_url_surface(lambda url, info: calls.append(url))
+    processor = _processor(
+        [v1_0.BasicCatalog()],
+        AllowlistUrlSecurityPolicy(navigation=["*.example.com"]),
+    )
+    surface = _create_surface(
+        processor, V10_BASIC_ID, [{"id": "root", "component": "Text", "text": "hi"}]
+    )
     warnings = _record_warnings(surface)
     errors: list[dict[str, Any]] = []
     surface.on_error.subscribe(errors.append)
     DataContext(surface).resolve_action(
         {"functionCall": {"call": "openUrl", "args": {"url": "https://evil.test/p"}}}
     )
-    assert not calls
     assert not warnings
     assert [e.get("code") for e in errors] == ["URL_BLOCKED"]
 
@@ -1004,12 +1012,10 @@ def test_host_url_properties_mark_array_properties_and_catalog_allows_none_in_ma
 
 
 def test_rpc_fallback_and_added_catalog_surfaces_apply_the_policy() -> None:
-    opened: list[str] = []
     policy = AllowlistUrlSecurityPolicy(navigation=["*.example.com"])
     rpc = RpcHandler(
         [v1_0.BasicCatalog()],
         url_security_policy=policy,
-        open_url_handler=lambda url, _info: opened.append(url),
     )
     fallback_ctx = rpc._ensure_data_context(None, v1_0.BasicCatalog(), "c1")
     assert fallback_ctx is not None
@@ -1017,7 +1023,6 @@ def test_rpc_fallback_and_added_catalog_surfaces_apply_the_policy() -> None:
     fallback_ctx.resolve_action({
         "functionCall": {"call": "openUrl", "args": {"url": "https://a.example.com/p"}}
     })
-    assert opened == ["https://a.example.com/p"]
 
     processor = _processor(
         [Catalog(catalog_id="https://example.com/other.json", protocol_version="1.0")],
@@ -1039,8 +1044,7 @@ def test_hosts_after_several_at_signs_get_the_host_checks(url: str) -> None:
     )
 
 
-def test_open_url_hands_the_rewritten_url_to_the_handler() -> None:
-    calls: list[str] = []
+def test_open_url_checks_rewritten_url_without_error() -> None:
     processor = _processor(
         [v1_0.BasicCatalog()],
         AllowlistUrlSecurityPolicy(
@@ -1051,7 +1055,6 @@ def test_open_url_hands_the_rewritten_url_to_the_handler() -> None:
                 )
             },
         ),
-        open_url_handler=lambda url, info: calls.append(url),
     )
     surface = _create_surface(
         processor, V10_BASIC_ID, [{"id": "root", "component": "Text", "text": "hi"}]
@@ -1059,7 +1062,6 @@ def test_open_url_hands_the_rewritten_url_to_the_handler() -> None:
     DataContext(surface).resolve_action({
         "functionCall": {"call": "openUrl", "args": {"url": "https://a.example.com/p"}}
     })
-    assert calls == ["https://go.example.com/?u=23"]
 
 
 def test_blocked_url_reports_keep_the_surface_id_and_stop_after_dispose() -> None:

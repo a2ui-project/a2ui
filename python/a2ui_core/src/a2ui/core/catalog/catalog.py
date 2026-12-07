@@ -676,7 +676,7 @@ def _check_url_context_marks(node: Any, path: str, in_map_value: bool = False) -
                 if not is_url_context_annotation(value):
                     raise A2uiCatalogError(
                         f"Invalid {URL_CONTEXT_KEYWORD} value {value!r} at"
-                        f" '{child_path}': use 'media', 'navigation', 'iframe',"
+                        f" '{child_path}': use 'media', 'navigation', 'embed',"
                         " or 'none'."
                     )
                 if in_map_value and value != "none":

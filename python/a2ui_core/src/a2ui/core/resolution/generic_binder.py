@@ -243,14 +243,14 @@ _URL_CONTEXT_STRICTNESS: Final[dict[str, int]] = {
     "none": 0,
     "media": 1,
     "navigation": 2,
-    "iframe": 3,
+    "embed": 3,
 }
 
 
 def _stricter_url_context(
     a: UrlContextAnnotation | None, b: UrlContextAnnotation | None
 ) -> UrlContextAnnotation | None:
-    """Returns the stricter of two marks: iframe > navigation > media > none."""
+    """Returns the stricter of two marks: embed > navigation > media > none."""
     if a is None or b is None:
         return a or b
     return a if _URL_CONTEXT_STRICTNESS[a] >= _URL_CONTEXT_STRICTNESS[b] else b

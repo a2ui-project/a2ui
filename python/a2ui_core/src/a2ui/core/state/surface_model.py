@@ -44,7 +44,6 @@ from ..exceptions import (
 from ..schema import ProtocolVersion
 from ..security.url_security_policy import (
     DEFAULT_URL_SECURITY_POLICY,
-    OpenUrlHandler,
     UrlCheckInfo,
     UrlContext,
     UrlSecurityPolicy,
@@ -193,7 +192,6 @@ class SurfaceModel:
         *,
         max_agent_call_cache_entries: int = _MAX_AGENT_CALL_CACHE_ENTRIES,
         url_security_policy: UrlSecurityPolicy | None = None,
-        open_url_handler: OpenUrlHandler | None = None,
     ) -> None:
         """Initializes the surface.
 
@@ -204,7 +202,6 @@ class SurfaceModel:
                 on the surface may load, open, or embed. Defaults to
                 `PermissiveUrlSecurityPolicy`, which applies only the built-in
                 baseline checks.
-            open_url_handler: Opens URLs that `openUrl` was allowed to open.
                 Without one, an allowed `openUrl` call does nothing.
 
         Raises:
@@ -219,7 +216,6 @@ class SurfaceModel:
             if url_security_policy is not None
             else DEFAULT_URL_SECURITY_POLICY
         )
-        self._open_url_handler = open_url_handler
         # Keys of blocked URLs already reported, oldest first.
         self._reported_blocked_urls: OrderedDict[tuple[Any, ...], None] = OrderedDict()
         self.id = surface_id
@@ -286,11 +282,6 @@ class SurfaceModel:
         """
         return self._url_security_policy
 
-    @property
-    def open_url_handler(self) -> OpenUrlHandler | None:
-        """Opens URLs that `openUrl` was allowed to open, if the host set one."""
-        return self._open_url_handler
-
     def sanitize_url(
         self, url: str, context: UrlContext, info: UrlCheckInfo | None = None
     ) -> str | None:
@@ -309,7 +300,7 @@ class SurfaceModel:
         Args:
             url: The URL to check.
             context: How the URL is used: `"media"`, `"navigation"`, or
-                `"iframe"`.
+                `"embed"`.
             info: Where the URL comes from. The surface ID is filled in.
 
         Returns:
@@ -374,7 +365,7 @@ class SurfaceModel:
             )
             if value is not None
         }
-        article = "an" if context == "iframe" else "a"
+        article = "an" if context == "embed" else "a"
         warning.update({
             "code": "URL_BLOCKED",
             "message": (
