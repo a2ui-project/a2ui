@@ -421,14 +421,10 @@ def _template_component_types(
         if not isinstance(comp_type, str):
             continue
         comp_cid = comp.get("@catalogId") or comp.get("catalogId")
-        pairs.append(
-            (
-                comp_cid
-                if isinstance(comp_cid, str) and comp_cid
-                else default_catalog_id,
-                comp_type,
-            )
-        )
+        pairs.append((
+            comp_cid if isinstance(comp_cid, str) and comp_cid else default_catalog_id,
+            comp_type,
+        ))
     return pairs
 
 
@@ -1535,14 +1531,10 @@ class ComposedDecisionSynthesizer:
     ) -> SynthesisResult:
         """Emits `deleteSurface` and forgets the cached plan."""
         self._plan_cache.invalidate(block.surface_id)
-        messages = to_message_models(
-            [
-                {
-                    "version": _WIRE_VERSION,
-                    "deleteSurface": {"surfaceId": block.surface_id},
-                }
-            ]
-        )
+        messages = to_message_models([{
+            "version": _WIRE_VERSION,
+            "deleteSurface": {"surfaceId": block.surface_id},
+        }])
         held = (
             renderer_state is not None
             and renderer_state.get_surface(block.surface_id) is not None
@@ -1568,18 +1560,14 @@ class ComposedDecisionSynthesizer:
             if template is not None
             else ctx.data
         )
-        messages = to_message_models(
-            [
-                {
-                    "version": _WIRE_VERSION,
-                    "updateDataModel": {
-                        "surfaceId": sid,
-                        "path": _ROOT_PATH,
-                        "value": value,
-                    },
-                }
-            ]
-        )
+        messages = to_message_models([{
+            "version": _WIRE_VERSION,
+            "updateDataModel": {
+                "surfaceId": sid,
+                "path": _ROOT_PATH,
+                "value": value,
+            },
+        }])
         lowered = self._finalize(messages, renderer_state)
         return SynthesisResult(
             messages=tuple(lowered),
@@ -1637,26 +1625,24 @@ class ComposedDecisionSynthesizer:
         create: dict[str, Any] = {"surfaceId": sid, "catalogId": outcome.catalog_id}
         if template.send_data_model:
             create["sendDataModel"] = True
-        messages = to_message_models(
-            [
-                {"version": _WIRE_VERSION, "createSurface": create},
-                {
-                    "version": _WIRE_VERSION,
-                    "updateComponents": {
-                        "surfaceId": sid,
-                        "components": outcome.components,
-                    },
+        messages = to_message_models([
+            {"version": _WIRE_VERSION, "createSurface": create},
+            {
+                "version": _WIRE_VERSION,
+                "updateComponents": {
+                    "surfaceId": sid,
+                    "components": outcome.components,
                 },
-                {
-                    "version": _WIRE_VERSION,
-                    "updateDataModel": {
-                        "surfaceId": sid,
-                        "path": _ROOT_PATH,
-                        "value": _merge_defaults(template.default_data, ctx.data),
-                    },
+            },
+            {
+                "version": _WIRE_VERSION,
+                "updateDataModel": {
+                    "surfaceId": sid,
+                    "path": _ROOT_PATH,
+                    "value": _merge_defaults(template.default_data, ctx.data),
                 },
-            ]
-        )
+            },
+        ])
         lowered = self._finalize(
             _with_replacement_delete(messages, sid, renderer_state), renderer_state
         )
@@ -2171,13 +2157,11 @@ def _list_items(
                 and p.value_type == "number"
             )
             if matches:
-                items.append(
-                    (
-                        p.path,
-                        p.label,
-                        _pointer_option_text(p, mutable=p.path in mutable_set),
-                    )
-                )
+                items.append((
+                    p.path,
+                    p.label,
+                    _pointer_option_text(p, mutable=p.path in mutable_set),
+                ))
             elif p.value_type == "array" and value_type in (None, "any", "string"):
                 arr_opt = _array_candidate_option(p, ctx.data)
                 if arr_opt is not None:
