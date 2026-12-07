@@ -12,8 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Unit tests for PR 5 diagnostics: compile_status, Stage 1 taxonomy, token buckets,
---score-all-stage3, and mutated_catalog expansion."""
+"""Unit tests for eval diagnostics: compile_status, Stage 1 taxonomy,
+token buckets, --score-all-stage3, and mutated_catalog expansion."""
 
 from __future__ import annotations
 
@@ -46,8 +46,8 @@ def _load_module(name: str, rel_path: str):
     return mod
 
 
-report_evals = _load_module("report_evals_pr5", "bin/report_evals.py")
-expand_cases = _load_module("expand_cases_pr5", "bin/expand_cases.py")
+report_evals = _load_module("report_evals_diag", "bin/report_evals.py")
+expand_cases = _load_module("expand_cases_diag", "bin/expand_cases.py")
 
 
 def _make_state(completion: str, metadata: dict | None = None) -> TaskState:
@@ -290,10 +290,12 @@ def test_mutated_catalog_schema_and_mutation() -> None:
 
     mutated_file = EVAL_ROOT / "datasets" / "catalogs" / "mutated_basic_v1.json"
     assert mutated_file.exists()
+    assert json.loads(mutated_file.read_text(encoding="utf-8")) == mutated
 
     sample = {
         "name": "demo",
         "catalog": "catalogs/basic/v1/catalog.json",
+        "examples": ["eval/examples/example_eval_case.json"],
         "messages": [{"role": "user", "content": "hi"}],
         "target": "t",
         "assertions": {"required_components": ["Text"]},
@@ -301,5 +303,20 @@ def test_mutated_catalog_schema_and_mutation() -> None:
     derived = expand_cases.mutate_mutated_catalog(sample, "v1_0")
     assert derived is not None
     assert derived["name"] == "demo__mutated_catalog"
+    assert "examples" not in derived
     assert derived["catalogs"] == [{"path": expand_cases.MUTATED_CATALOG_REL_PATH}]
     assert derived["assertions"]["catalog_ids"] == [expand_cases.MUTATED_CATALOG_ID]
+
+    stateful_sample = {**sample, "initial_state": [{"version": "1.0"}]}
+    assert expand_cases.mutate_mutated_catalog(stateful_sample, "v1_0") is None
+
+    multi_cat_sample = {
+        "name": "multi",
+        "catalogs": [
+            {"path": "catalogs/basic/v1/catalog.json"},
+            {"path": "catalogs/mcp/v1/catalog.json"},
+        ],
+        "messages": [{"role": "user", "content": "hi"}],
+        "target": "t",
+    }
+    assert expand_cases.mutate_mutated_catalog(multi_cat_sample, "v1_0") is None

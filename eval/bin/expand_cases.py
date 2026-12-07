@@ -19,7 +19,7 @@ Usage (from the `eval/` directory):
 
     uv run ./bin/expand_cases.py --input datasets/core_v1_0.yaml \\
         --output datasets/expanded_v1_0.yaml \\
-        --mutations multi_catalog,pruned,stateful_update [--names a,b] [--dry-run]
+        --mutations multi_catalog,pruned,stateful_update,mutated_catalog [--names a,b] [--dry-run]
 
 No model is called. For each input sample and each requested mutation a new
 entry named `<name>__<mutation>` is produced:
@@ -34,6 +34,9 @@ entry named `<name>__<mutation>` is produced:
 * `stateful_update`: `initial_state` seeds a surface with a heading, a
   follow-up user turn asks for an incremental update, and `allowed_messages`
   limits the answer to `updateComponents`/`updateDataModel`.
+* `mutated_catalog`: re-targets a non-stateful, single-catalog v1.0 sample onto
+  the deterministic anti-memorization catalog (`datasets/catalogs/mutated_basic_v1.json`)
+  and strips unmutated basic-catalog `examples`.
 
 Output files must live under `eval/datasets/` (encrypted by transcrypt); the
 tool refuses to write a YAML file anywhere else inside the repository.
@@ -319,12 +322,16 @@ def _mutate_component_schema(schema: dict[str, Any]) -> None:
 def mutate_mutated_catalog(
     sample: dict[str, Any], version_dir: str
 ) -> dict[str, Any] | None:
-    """Re-targets a v1.0 sample onto the deterministic mutated basic catalog."""
+    """Re-targets a single-catalog, non-stateful v1.0 sample onto mutated basic."""
     if version_dir != "v1_0":
         return None
+    if sample.get("initial_state") or len(sample.get("catalogs") or []) > 1:
+        return None
     derived = _derive(sample, "mutated_catalog", "mutated_catalog")
+    derived.pop("examples", None)
     primary = _primary_catalog_spec(sample)
     primary["path"] = MUTATED_CATALOG_REL_PATH
+    primary.pop("examples", None)
     _with_catalogs(derived, [primary])
     if "assertions" in sample and sample["assertions"]:
         derived["assertions"] = dict(sample["assertions"])
