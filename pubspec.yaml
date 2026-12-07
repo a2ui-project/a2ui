@@ -23,6 +23,8 @@ environment:
 workspace:
   - samples/client/flutter/restaurant_finder/app
   - samples/client/flutter/restaurant_finder/e2e_test
+  - samples/simple_chat/text_only/pkgs/app
+  - samples/simple_chat/text_only/pkgs/shared_ui
   - dart/a2ui_agent
   - dart/a2ui_agent/e2e_test
   - dart/a2ui_core

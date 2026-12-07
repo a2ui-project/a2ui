@@ -5,8 +5,7 @@ Writes <model>.svg next to this script:
   python3 make.py
 
 To also render <model>.png into a folder, for publishing to
-https://github.com/polina-c/a2ui-spikes-binaries (see
-.agent/skills/coding/SKILL.md), pass the folder:
+https://github.com/polina-c/a2ui-spikes-binaries, pass the folder:
 
   python3 make.py /path/to/png_folder
 

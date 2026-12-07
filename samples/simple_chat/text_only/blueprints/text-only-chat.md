@@ -27,16 +27,16 @@ into the message list as it arrives.
 ## Prompt
 
 The system prompt is the content of
-[0-chat-specifications.md](0-chat-specifications.md), followed by the domain
-knowledge in [knowledge.md](../domain/just_shining/knowledge.md) and the
-landing pages in [landing_pages](../domain/just_shining/landing_pages/). These
+[conversation.md](conversation.md), followed by the domain knowledge in
+[just_shining.md](../domain/just_shining.md) and the landing pages in
+[landing_pages](../domain/landing_pages/). These
 files are bundled with the app as assets.
 
 ## Conversation
 
 The app sends the whole conversation with every request and keeps it in memory
 only. While it waits for the first part of an answer, it shows thinking with
-`ThinkingBox` from [shared_ui](../../apps/flutter/shared_ui).
+`ThinkingBox` from [shared_ui](../pkgs/shared_ui).
 
 ## States
 

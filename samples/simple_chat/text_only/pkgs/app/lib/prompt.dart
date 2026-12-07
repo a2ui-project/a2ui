@@ -2,11 +2,9 @@ import 'package:flutter/services.dart';
 
 /// Paths of the bundled documents that make up the system prompt.
 class _Assets {
-  static const String chatBlueprint =
-      'assets/doc/blueprints/0-chat-specifications.md';
-  static const String domain = 'assets/doc/domain/just_shining';
-  static const String knowledge = '$domain/knowledge.md';
-  static const String landingPages = '$domain/landing_pages/';
+  static const String chatBlueprint = 'assets/blueprints/conversation.md';
+  static const String knowledge = 'assets/domain/just_shining.md';
+  static const String landingPages = 'assets/domain/landing_pages/';
 }
 
 /// Reads the system prompt: how to guide the user, then the domain knowledge,

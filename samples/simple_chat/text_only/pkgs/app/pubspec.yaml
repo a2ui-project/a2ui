@@ -23,9 +23,10 @@ dev_dependencies:
 flutter:
   uses-material-design: true
 
-  # assets/doc links to simple_chat/doc, so the chat blueprint and the domain
-  # knowledge are bundled from where they are written rather than copied.
+  # assets/blueprints and assets/domain link to text_only/blueprints and
+  # text_only/domain, so the chat blueprint and the domain knowledge are
+  # bundled from where they are written rather than copied.
   assets:
-    - assets/doc/blueprints/0-chat-specifications.md
-    - assets/doc/domain/just_shining/
-    - assets/doc/domain/just_shining/landing_pages/
+    - assets/blueprints/conversation.md
+    - assets/domain/just_shining.md
+    - assets/domain/landing_pages/
