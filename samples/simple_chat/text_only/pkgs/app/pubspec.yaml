@@ -13,7 +13,7 @@ dependencies:
     sdk: flutter
   http: ^1.6.0
   shared_ui:
-    path: ../shared_ui
+    path: ../shared
 
 dev_dependencies:
   flutter_test:
