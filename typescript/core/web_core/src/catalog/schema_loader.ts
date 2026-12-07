@@ -198,7 +198,7 @@ function finalizePropertyZod(
  *
  * @param result Zod schema for the object.
  * @param raw Raw JSON Schema that may declare the bounds.
- * @returns `result`, rejecting objects outside the bounds when `raw` declares any.
+ * @return `result`, rejecting objects outside the bounds when `raw` declares any.
  */
 function withPropertyCountBounds(result: z.ZodTypeAny, raw: Record<string, unknown>): z.ZodTypeAny {
   const bound = (value: unknown) =>
@@ -248,7 +248,7 @@ const TYPELESS_OBJECT_KEYWORDS = [
  * @param rootDoc Optional root schema document for resolving nested references.
  * @param visitedPointers Set of JSON pointer references currently being resolved.
  * @param defCache Cache of previously converted definition schemas.
- * @returns A Zod schema that checks the object keywords, or `z.unknown()` if there are none.
+ * @return A Zod schema that checks the object keywords, or `z.unknown()` if there are none.
  */
 function convertTypelessToZod(
   propSchema: Record<string, unknown>,
@@ -1185,7 +1185,9 @@ function collectArgSubSchemas(
     requiredDisjunction ||
     schema.patternProperties ||
     schema.additionalProperties !== undefined ||
-    schema.unevaluatedProperties !== undefined
+    schema.unevaluatedProperties !== undefined ||
+    schema.minProperties !== undefined ||
+    schema.maxProperties !== undefined
   ) {
     result.schemas.push(schema);
   }

@@ -1118,6 +1118,22 @@ describe('PayloadValidator with AgentFunction', () => {
     assert.throws(() => validateWith(declared, {p: {k: 'no'}}), isValidationError);
   });
 
+  it('enforces property bounds an arguments schema reaches through allOf or $ref', () => {
+    const properties = {a: {type: 'string'}, b: {type: 'string'}};
+    const viaAllOf = {type: 'object', properties, allOf: [{maxProperties: 1}]};
+    assert.deepStrictEqual(validateWith(viaAllOf, {a: 'x'}), {a: 'x'});
+    assert.throws(() => validateWith(viaAllOf, {a: 'x', b: 'y'}), isValidationError);
+
+    const viaRef = {
+      type: 'object',
+      properties,
+      allOf: [{$ref: '#/$defs/atLeastOne'}],
+      $defs: {atLeastOne: {minProperties: 1}},
+    };
+    assert.deepStrictEqual(validateWith(viaRef, {a: 'x'}), {a: 'x'});
+    assert.throws(() => validateWith(viaRef, {}), isValidationError);
+  });
+
   it('accepts resolved argument values whose keys start with @', () => {
     const schema = {type: 'object', properties: {v: {type: 'object'}, w: {}}};
     const args = {v: {'@type': 'x'}, w: {'@path': '/a', '@call': 'g'}};
