@@ -53,11 +53,11 @@
 - Add a URL security policy in `A2UICore`:
   - `URLSecurityPolicy` with `sanitizeURL(_:context:info:)`, the default
     `PermissiveURLSecurityPolicy`, `URLContext`, `URLContextAnnotation`, `URLCheckInfo`,
-    `URLPropertyMap`, and `URLBaseline` with `check(_:context:allowSVGDataURLs:)` and
+    `URLPropertyMap`, and `URLBaseline` with `check(_:context:allowedMediaDataTypes:)` and
     `redact(_:)`, which returns the form of a URL that warnings carry.
   - `AllowlistURLSecurityPolicy`: per-context host lists with `*.` subdomain wildcards, ports, and
     IPv6 addresses compared by value, `allowRelative`, `URLRewriteHook` rewrites, and
-    `allowSVGDataURLs`. Its initializer throws `A2UIValidationError` for an entry that could
+    `allowedMediaDataTypes`. Its initializer throws `A2UIValidationError` for an entry that could
     never match, such as a non-ASCII host, `127.1`, or `*.[::1]`.
   - `urlProperties` on a policy marks URL properties of catalogs the host can't edit.
   - Pass a policy to `MessageProcessor(urlSecurityPolicy:)`; every surface uses it, and
@@ -66,8 +66,8 @@
     `oneOf`, and the basic catalog's `Image.url`, `Video.url`, `Video.posterUrl`, and
     `AudioPlayer.url` resolve to the URL the policy returns, or to `null` when it blocks the URL.
     The basic component schemas carry these marks, so they also apply in catalogs made with
-    `derive`. When marks disagree, the stricter context applies (`iframe`, then `navigation`,
-    then `media`), and an unknown value counts as `iframe`. A marked `additionalProperties`
+    `derive`. When marks disagree, the stricter context applies (`embed`, then `navigation`,
+    then `media`), and an unknown value counts as `embed`. A marked `additionalProperties`
     schema checks every value of the map, and a marked property whose value is a list checks
     every item, with `null` in place of a blocked one. The v0.9 theme's `iconUrl` is removed or
     rewritten.

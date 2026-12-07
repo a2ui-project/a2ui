@@ -27,13 +27,13 @@ enum URLPolicyEvaluator {
     context: URLContext,
     info: URLCheckInfo?
   ) -> String? {
-    let allowSVG = policy.allowSVGDataURLs
-    guard URLBaseline.check(url, context: context, allowSVGDataURLs: allowSVG) != nil,
+    let allowedTypes = policy.allowedMediaDataTypes
+    guard URLBaseline.check(url, context: context, allowedMediaDataTypes: allowedTypes) != nil,
       let result = policy.sanitizeURL(url, context: context, info: info)
     else {
       return nil
     }
     return result == url
-      ? result : URLBaseline.check(result, context: context, allowSVGDataURLs: allowSVG)
+      ? result : URLBaseline.check(result, context: context, allowedMediaDataTypes: allowedTypes)
   }
 }

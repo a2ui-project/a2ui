@@ -69,10 +69,10 @@ public enum URLSchema {
 
   /// Returns the annotation the resolver applies to a property schema: the strictest of the
   /// marks on the schema itself and in its `allOf`, `anyOf`, and `oneOf` branches at any depth
-  /// (`iframe`, then `navigation`, then `media`), so a mark inside a union, such as a marked
+  /// (`embed`, then `navigation`, then `media`), so a mark inside a union, such as a marked
   /// string or `null`, still makes the property a URL.
   ///
-  /// A mark with an unknown value, such as `"Media"`, counts as `iframe`, the strictest context,
+  /// A mark with an unknown value, such as `"Media"`, counts as `embed`, the strictest context,
   /// so a typo never turns the check off. ``URLContextAnnotation/notURL`` applies only when no
   /// branch names a URL context.
   static func effectiveAnnotation(of schema: JSONValue) -> URLContextAnnotation? {
@@ -91,7 +91,7 @@ public enum URLSchema {
   ) {
     guard let object = schema.objectValue else { return }
     if let rawValue = object[keyword]?.stringValue {
-      found = stricter(found, URLContextAnnotation(rawValue: rawValue) ?? .iframe)
+      found = stricter(found, URLContextAnnotation(rawValue: rawValue) ?? .embed)
     }
     guard depth < maxBranchDepth else { return }
     for branchKeyword in ["allOf", "anyOf", "oneOf"] {
@@ -101,13 +101,13 @@ public enum URLSchema {
     }
   }
 
-  /// Returns the stricter of two annotations: `iframe`, then `navigation`, then `media`, then
+  /// Returns the stricter of two annotations: `embed`, then `navigation`, then `media`, then
   /// ``URLContextAnnotation/notURL``.
   static func stricter(
     _ first: URLContextAnnotation?,
     _ second: URLContextAnnotation?
   ) -> URLContextAnnotation? {
-    let order: [URLContextAnnotation] = [.iframe, .navigation, .media, .notURL]
+    let order: [URLContextAnnotation] = [.embed, .navigation, .media, .notURL]
     guard let first else { return second }
     guard let second else { return first }
     return order.first { $0 == first || $0 == second }

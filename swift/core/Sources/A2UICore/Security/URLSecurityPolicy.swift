@@ -42,9 +42,9 @@ public protocol URLSecurityPolicy: Sendable {
   /// - Returns: The URL to use, or `nil` when it is blocked.
   func sanitizeURL(_ url: String, context: URLContext, info: URLCheckInfo?) -> String?
 
-  /// Whether `data:image/svg+xml` URLs are allowed as ``URLContext/media``. The baseline blocks
-  /// them unless the policy opts in. Defaults to `false`.
-  var allowSVGDataURLs: Bool { get }
+  /// Extra `data:` media types (such as `"image/svg+xml"`) allowed as ``URLContext/media``,
+  /// matched case-insensitively without parameters. Defaults to empty.
+  var allowedMediaDataTypes: [String] { get }
 
   /// URL properties of catalogs the host can't annotate. An entry here wins over a catalog's own
   /// `x-a2ui-url-context` annotation. Defaults to `nil`.
@@ -52,7 +52,7 @@ public protocol URLSecurityPolicy: Sendable {
 }
 
 extension URLSecurityPolicy {
-  public var allowSVGDataURLs: Bool { false }
+  public var allowedMediaDataTypes: [String] { [] }
 
   public var urlProperties: URLPropertyMap? { nil }
 }
