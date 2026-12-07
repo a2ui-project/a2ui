@@ -35,9 +35,6 @@ export abstract class BasicCatalogComponent<
   protected rendererService = inject(A2uiRendererService);
 
   private static readonly baselinePolicy = new PermissiveUrlSecurityPolicy();
-  private static readonly baselineWithSvgPolicy = new PermissiveUrlSecurityPolicy({
-    allowSvgDataUrls: true,
-  });
 
   readonly surface = computed(() => {
     return this.rendererService.surfaceGroup.getSurface(this.surfaceId());
@@ -60,10 +57,11 @@ export abstract class BasicCatalogComponent<
     if (typeof url !== 'string' || !url) {
       return undefined;
     }
-    const policy = this.surface()?.urlSecurityPolicy?.allowSvgDataUrls
-      ? BasicCatalogComponent.baselineWithSvgPolicy
+    const allowedMediaDataTypes = this.surface()?.urlSecurityPolicy?.allowedMediaDataTypes;
+    const policy = allowedMediaDataTypes?.length
+      ? new PermissiveUrlSecurityPolicy({allowedMediaDataTypes})
       : BasicCatalogComponent.baselinePolicy;
-    return policy.sanitizeUrl(url, 'media');
+    return policy.sanitizeUrl(url, 'media') ?? undefined;
   }
 
   /**

@@ -125,14 +125,14 @@ describe('ImageComponent', () => {
     expect(img.hasAttribute('src')).toBeFalse();
   });
 
-  it('allows SVG data URLs when the surface policy enables allowSvgDataUrls', () => {
+  it('allows SVG data URLs when the surface policy enables allowedMediaDataTypes', () => {
     const rendererService = TestBed.inject(A2uiRendererService) as unknown as {
       surfaceGroup: {getSurface: jasmine.Spy};
     };
     rendererService.surfaceGroup.getSurface.and.returnValue({
       componentsModel: new Map(),
       catalog: {id: 'mock-catalog', components: new Map()},
-      urlSecurityPolicy: {allowSvgDataUrls: true},
+      urlSecurityPolicy: {allowedMediaDataTypes: ['image/svg+xml']},
     });
     const svg = 'data:image/svg+xml,%3Csvg%2F%3E';
     setComponentProps(fixture, {
