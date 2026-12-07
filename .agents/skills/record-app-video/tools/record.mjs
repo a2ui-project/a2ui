@@ -15,32 +15,49 @@
  */
 
 /**
- * Records a simple chat app going through its main flow, at phone size.
+ * Records a web app going through a scenario.
  *
  * Usage:
- *   node record.mjs <url> <out.webm> [--then <message>]... [--shots <dir>]
+ *   node record.mjs <url> <out.webm> [--scenario <file.mjs>] [--size <size>]
+ *     [--shots <dir>] [-- <scenario args>...]
  *
- * Jane sends the default prompt and answers the assistant's questions as
- * persona.mjs describes: she presses the option the assistant offers when it
- * offers one, except for one answer she types to show that typing still
- * works, and types her answers when it offers none. On one answer she pauses,
- * adds context and resumes. The run ends on the recommendation, after the
- * messages given with --then, if any, and scrolls up through it and back.
+ * --scenario is a module whose default export drives the app; see
+ * scenarios/tour.mjs, the default, which scrolls through the page. It gets a
+ * context with the page and helpers, described at `Context` below. Arguments
+ * after `--` are passed to it as `args`.
  *
- * Works for the Flutter apps, driven through their semantics tree, and for
- * the React apps, whose buttons carry the same names. --shots saves a
- * screenshot after each answer, to check the run without playing the video.
+ * --size is phone (390x844, the default), tablet (820x1180), desktop
+ * (1280x800), or <width>x<height>.
+ *
+ * --shots saves the screenshots the scenario takes with `shot()`, to check the
+ * run without playing the video.
+ *
+ * Works for Flutter web apps, whose semantics tree is turned on so their
+ * widgets can be found by role and name, and for any other web app.
  */
 import {chromium} from 'playwright';
 import fs from 'node:fs';
 import path from 'node:path';
-import {CONTROLS, LANDING, PERSONA, choose} from './persona.mjs';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 
-const args = process.argv.slice(2);
-const [url, out] = args;
-if (!url || !out) {
-  throw new Error('Usage: node record.mjs <url> <out.webm> [--then <message>]... [--shots <dir>]');
-}
+const SIZES = {
+  phone: {width: 390, height: 844},
+  tablet: {width: 820, height: 1180},
+  desktop: {width: 1280, height: 800},
+};
+const USAGE =
+  'Usage: node record.mjs <url> <out.webm> [--scenario <file.mjs>] [--size <size>] ' +
+  '[--shots <dir>] [-- <scenario args>...]';
+
+const argv = process.argv.slice(2);
+const split = argv.indexOf('--');
+const own = split === -1 ? argv : argv.slice(0, split);
+const scenarioArgs = split === -1 ? [] : argv.slice(split + 1);
+const option = name => (own.includes(name) ? own[own.indexOf(name) + 1] : null);
+
+const [url, out] = own;
+if (!url || !out || out.startsWith('--')) throw new Error(USAGE);
+
 // Videos are attached to issues and pull requests, never committed, so the
 // output must be outside any git checkout.
 for (let dir = path.dirname(path.resolve(out)); ; dir = path.dirname(dir)) {
@@ -51,19 +68,24 @@ for (let dir = path.dirname(path.resolve(out)); ; dir = path.dirname(dir)) {
   }
   if (dir === path.dirname(dir)) break;
 }
-const then = args.flatMap((a, i) => (a === '--then' ? [args[i + 1]] : []));
-const shotsDir = args.includes('--shots') ? args[args.indexOf('--shots') + 1] : null;
 
-// The size of a phone, as in the other videos of these apps.
-const size = {width: 390, height: 844};
-const beat = (ms = 1200) => new Promise(r => setTimeout(r, ms));
-const note = m => console.log(`${new Date().toISOString().slice(11, 19)} ${m}`);
+const sizeName = option('--size') ?? 'phone';
+const custom = sizeName.match(/^(\d+)x(\d+)$/);
+const size =
+  SIZES[sizeName] ?? (custom ? {width: Number(custom[1]), height: Number(custom[2])} : null);
+if (!size) throw new Error(`Unknown size ${sizeName}. ${USAGE}`);
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const scenarioPath = path.resolve(option('--scenario') ?? path.join(here, 'scenarios/tour.mjs'));
+const {default: scenario} = await import(pathToFileURL(scenarioPath).href);
+
+const shotsDir = option('--shots');
+if (shotsDir) fs.mkdirSync(shotsDir, {recursive: true});
 
 // Playwright names the file itself, so it records into a directory of its own.
 const recordDir = path.join(path.dirname(out), `.recording-${path.basename(out, '.webm')}`);
 fs.rmSync(recordDir, {recursive: true, force: true});
 fs.mkdirSync(recordDir, {recursive: true});
-if (shotsDir) fs.mkdirSync(shotsDir, {recursive: true});
 
 const browser = await chromium.launch();
 const context = await browser.newContext({
@@ -73,159 +95,86 @@ const context = await browser.newContext({
 });
 const page = await context.newPage();
 
+const beat = (ms = 1200) => new Promise(r => setTimeout(r, ms));
+const note = m => console.log(`${new Date().toISOString().slice(11, 19)} ${m}`);
+let shots = 0;
+
+/**
+ * What a scenario gets.
+ *
+ * @typedef {object} Context
+ * @property {import('playwright').Page} page The page, already at the app.
+ * @property {{width: number, height: number}} size The size of the page.
+ * @property {string[]} args The arguments given after `--`.
+ * @property {(message: string) => void} note Logs a step, with the time.
+ * @property {(ms?: number) => Promise<void>} beat Waits, so a viewer can follow.
+ * @property {() => Promise<void>} shot Saves a numbered screenshot to --shots.
+ * @property {(name: string) => import('playwright').Locator} button The
+ *   buttons with exactly this accessible name.
+ * @property {(name: string) => Promise<void>} press Presses the newest button
+ *   with exactly this accessible name.
+ * @property {(text: string) => Promise<void>} type Types into the last
+ *   enabled text field, at a speed a viewer can follow.
+ * @property {(steps?: number) => Promise<void>} scroll Scrolls the middle of
+ *   the page by `steps` wheel steps: down when positive, up when negative.
+ */
+
 const button = name => page.getByRole('button', {name, exact: true});
 
-/**
- * Presses the newest button named [name].
- *
- * Flutter's semantics nodes overlap, so a pointer click can land on another
- * node and be lost. A click dispatched on the node itself reaches the widget,
- * and it works the same on a React button.
- */
-async function press(name) {
-  await button(name)
-    .last()
-    .evaluate(el => el.click());
-}
-
-/** The names of the buttons on screen, without the app's own. */
-async function options() {
-  const names = await page
-    .locator('button, [role="button"]')
-    .evaluateAll(els => els.map(e => (e.getAttribute('aria-label') || e.textContent || '').trim()));
-  return names.filter(n => n && !CONTROLS.test(n));
-}
-
-async function type(text) {
-  await page.getByRole('textbox', {disabled: false}).last().click();
-  // The field drops a key typed right after it takes focus.
-  await beat(500);
-  await page.keyboard.type(text, {delay: 35});
-  await beat(600);
-}
-
-let shot = 0;
-
-/**
- * Waits for the answer to finish, and resumes it if it failed.
- *
- * Gemini returns 503 under load often enough to spoil a recording, and a
- * failed answer is paused, so Resume tries it again.
- */
-async function waitForAnswer() {
-  for (let attempt = 1; ; attempt++) {
-    await button('Pause').waitFor({timeout: 30000});
-    await button('Pause').waitFor({state: 'detached', timeout: 180000});
-    await beat(1000);
-    if ((await button('Resume').count()) === 0 || attempt === 3) break;
-    note('the answer failed, resuming');
-    await press('Resume');
-  }
-  await beat(2500);
-  if (shotsDir)
-    await page.screenshot({path: path.join(shotsDir, `${String(++shot).padStart(2, '0')}.png`)});
-}
-
-async function send(text) {
-  await type(text);
-  await press('Send');
-}
-
-await page.goto(url, {waitUntil: 'networkidle'});
-const placeholder = page.locator('flt-semantics-placeholder');
-if ((await placeholder.count()) > 0) {
-  // Turns on Flutter's semantics tree, so buttons can be found by name.
-  await placeholder.evaluate(el => el.click());
-}
-await button('Send').waitFor({timeout: 30000});
-await beat(2500);
-
-note('sends the default prompt');
-const seen = new Set(await options());
-await press('Send');
-await waitForAnswer();
-
-const used = new Set();
-// Whether Jane pressed any option, and whether she typed the answer that shows
-// typing next to them.
-let pressedAny = false;
-let typedNextToOptions = false;
-for (let turn = 0; turn < 8; turn++) {
-  const offered = (await options()).filter(o => !seen.has(o));
-  offered.forEach(o => seen.add(o));
-  if (offered.some(o => LANDING.test(o))) {
-    note(`the assistant recommends, offering ${JSON.stringify(offered)}`);
-    break;
-  }
-
-  let rule;
-  if (offered.length > 0) {
-    const choice = choose(offered, used);
-    rule = choice.rule;
-    if (rule?.typed) {
-      note(
-        `types "${rule.reply}" (${rule.name}), instead of pressing one of ${JSON.stringify(offered)}`,
-      );
-      await send(rule.reply);
-      typedNextToOptions = true;
-    } else {
-      const label = offered[Math.max(choice.index, 0)];
-      note(
-        `presses "${label}" of ${JSON.stringify(offered)}${rule ? ` (${rule.name})` : ', matching no rule'}`,
-      );
-      await press(label);
-      pressedAny = true;
+/** @type {Context} */
+const ctx = {
+  page,
+  size,
+  args: scenarioArgs,
+  note,
+  beat,
+  async shot() {
+    if (!shotsDir) return;
+    await page.screenshot({path: path.join(shotsDir, `${String(++shots).padStart(2, '0')}.png`)});
+  },
+  button,
+  // Flutter's semantics nodes overlap, so a pointer click can land on another
+  // node and be lost. A click dispatched on the node itself reaches the
+  // widget, and it works the same on an HTML button.
+  async press(name) {
+    await button(name)
+      .last()
+      .evaluate(el => el.click());
+  },
+  async type(text) {
+    await page.getByRole('textbox', {disabled: false}).last().click();
+    // A Flutter field drops a key typed right after it takes focus.
+    await beat(500);
+    await page.keyboard.type(text, {delay: 35});
+    await beat(600);
+  },
+  async scroll(steps = 12) {
+    await page.mouse.move(size.width / 2, size.height / 2);
+    for (let i = 0; i < Math.abs(steps); i++) {
+      await page.mouse.wheel(0, Math.sign(steps) * 120);
+      await beat(250);
     }
-  } else {
-    rule = PERSONA.find(r => !used.has(r) && r.reply);
-    // With nothing offered and nothing left to say, the last answer was the
-    // recommendation.
-    if (!rule) break;
-    note(`types "${rule.reply}" (${rule.name})`);
-    await send(rule.reply);
+  },
+};
+
+let failure = null;
+try {
+  await page.goto(url, {waitUntil: 'networkidle'});
+  const placeholder = page.locator('flt-semantics-placeholder');
+  if ((await placeholder.count()) > 0) {
+    // Turns on Flutter's semantics tree, so widgets can be found by name.
+    await placeholder.evaluate(el => el.click());
   }
-  if (rule) used.add(rule);
-
-  if (rule?.pause) {
-    await button('Pause').waitFor({timeout: 30000});
-    await beat(2500);
-    note('pauses the answer');
-    await press('Pause');
-    await beat(2000);
-    note(`adds "${rule.pause}" and resumes`);
-    await type(rule.pause);
-    await press('Send and resume');
-  }
-  await waitForAnswer();
+  await scenario(ctx);
+} catch (error) {
+  failure = error;
 }
 
-if (pressedAny && !typedNextToOptions) {
-  note('warning: no answer was typed, so the video does not show typing next to the options');
-}
-
-for (const message of then) {
-  note(`types "${message}"`);
-  await send(message);
-  await waitForAnswer();
-}
-
-// The last answer can be taller than the screen: scroll up through it and
-// back down.
-await page.mouse.move(size.width / 2, size.height / 2);
-for (let i = 0; i < 12; i++) {
-  await page.mouse.wheel(0, -120);
-  await beat(250);
-}
-await beat(1500);
-for (let i = 0; i < 12; i++) {
-  await page.mouse.wheel(0, 120);
-  await beat(250);
-}
-await beat(3000);
-
+// Keeps the video of a failed run too: it shows where the run stopped.
 const video = await page.video().path();
 await context.close();
 await browser.close();
 fs.renameSync(video, out);
 fs.rmSync(recordDir, {recursive: true, force: true});
 note(`saved ${out}`);
+if (failure) throw failure;
