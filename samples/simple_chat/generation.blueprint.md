@@ -3,9 +3,9 @@
 This document explains how an agent should generate A2UI examples based on
 the original [text-only simple chat](./text_only/README.md).
 
-## Applications
+## Technologies
 
-The following applications should be generated:
+The following technologies should be covered:
 
 | Name           | Agent      | Renderer      |
 | -------------- | ---------- | ------------- |
@@ -15,7 +15,10 @@ The following applications should be generated:
 
 ## Deliverables
 
-The generated examples should be delivered as a pill request for 
+The generated examples should be delivered as a pull request for this repository, that:
+
+1. Refreshes content of the folder 'generated' with examples, plus 
+2. Links issues that 
 
 
 
