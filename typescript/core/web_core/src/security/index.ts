@@ -40,7 +40,7 @@ export {
 export {BASIC_CATALOG_URL_PROPERTIES} from './basic_catalog_url_properties.js';
 export {
   URL_CONTEXT_KEYWORD,
-  iframeUrl,
+  embedUrl,
   mediaUrl,
   navigationUrl,
   urlContextOf,

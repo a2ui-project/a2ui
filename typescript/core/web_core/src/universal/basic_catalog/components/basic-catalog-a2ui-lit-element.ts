@@ -61,7 +61,7 @@ export abstract class BasicCatalogA2uiLitElement<Api extends ComponentApi> exten
    */
   protected checkedMediaUrl(url: unknown): string | undefined {
     const policy = this.context?.dataContext?.surface?.urlSecurityPolicy;
-    return checkUrlBaseline(url, 'media', Boolean(policy?.allowSvgDataUrls));
+    return checkUrlBaseline(url, 'media', policy?.allowedMediaDataTypes);
   }
 
   /**

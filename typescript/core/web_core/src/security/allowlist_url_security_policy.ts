@@ -44,8 +44,8 @@ export interface AllowlistUrlSecurityPolicyOptions extends UrlSecurityPolicyOpti
   readonly media?: readonly string[];
   /** Hosts that `navigation` URLs may point to. */
   readonly navigation?: readonly string[];
-  /** Hosts that `iframe` URLs may point to. */
-  readonly iframe?: readonly string[];
+  /** Hosts that `embed` URLs may point to. */
+  readonly embed?: readonly string[];
   /**
    * Contexts that keep allowing relative URLs even though they have a host
    * list. A context with a host list blocks relative URLs by default.
@@ -95,7 +95,7 @@ interface HostMatcher {
  * ```
  */
 export class AllowlistUrlSecurityPolicy implements UrlSecurityPolicy {
-  readonly allowSvgDataUrls: boolean;
+  readonly allowedMediaDataTypes: readonly string[];
   readonly urlProperties?: UrlPropertyMap;
   private readonly matchers: Partial<Record<UrlContext, HostMatcher>> = {};
   private readonly allowRelative: ReadonlySet<UrlContext>;
@@ -104,12 +104,12 @@ export class AllowlistUrlSecurityPolicy implements UrlSecurityPolicy {
   /**
    * Creates an allowlist policy.
    *
-   * @param options Host lists per context, plus relative URL, rewrite, SVG,
-   *   and URL property options.
+   * @param options Host lists per context, plus relative URL, rewrite, media
+   *   data types, and URL property options.
    * @throws {TypeError} If a host entry is not an ASCII host or a `*.` wildcard.
    */
   constructor(options: AllowlistUrlSecurityPolicyOptions = {}) {
-    this.allowSvgDataUrls = options.allowSvgDataUrls ?? false;
+    this.allowedMediaDataTypes = [...(options.allowedMediaDataTypes ?? [])];
     this.urlProperties = options.urlProperties;
     this.allowRelative = new Set(options.allowRelative ?? []);
     this.rewrite = {...options.rewrite};
@@ -121,7 +121,7 @@ export class AllowlistUrlSecurityPolicy implements UrlSecurityPolicy {
 
   /** {@inheritDoc UrlSecurityPolicy.sanitizeUrl} */
   sanitizeUrl(url: string, context: UrlContext, info?: UrlCheckInfo): string | undefined {
-    const kind = classifyBaselineUrl(url, context, this.allowSvgDataUrls);
+    const kind = classifyBaselineUrl(url, context, this.allowedMediaDataTypes);
     if (kind === undefined) return undefined;
     const matcher = this.matchers[context];
     if (matcher) {
@@ -133,7 +133,9 @@ export class AllowlistUrlSecurityPolicy implements UrlSecurityPolicy {
     // Check the rewritten URL here too, for hosts that call the policy
     // directly instead of through a surface.
     const rewritten: unknown = rewrite(url, context, info);
-    return rewritten === url ? url : checkUrlBaseline(rewritten, context, this.allowSvgDataUrls);
+    return rewritten === url
+      ? url
+      : checkUrlBaseline(rewritten, context, this.allowedMediaDataTypes);
   }
 }
 

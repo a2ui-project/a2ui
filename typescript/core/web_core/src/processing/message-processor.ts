@@ -20,7 +20,6 @@ import {
   SurfaceModel,
   ActionListener,
   type ActionPayload,
-  type OpenUrlHandler,
   type SurfaceModelOptions,
 } from '../state/surface-model.js';
 import {BASIC_CATALOG_IDS} from '../security/basic_catalog_url_properties.js';
@@ -223,12 +222,6 @@ export interface MessageProcessorOptions {
    * checks.
    */
   urlSecurityPolicy?: UrlSecurityPolicy;
-  /**
-   * Opens URLs that `openUrl` was allowed to open, in place of `window.open`,
-   * for example after asking the user to confirm. It only ever receives URLs
-   * the URL security policy allowed.
-   */
-  openUrlHandler?: OpenUrlHandler;
 }
 
 import {formatZodIssue} from './format-zod-issue.js';
@@ -314,7 +307,6 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     this.urlSecurityPolicy = options?.urlSecurityPolicy ?? DEFAULT_URL_SECURITY_POLICY;
     this.surfaceOptions = {
       urlSecurityPolicy: this.urlSecurityPolicy,
-      openUrlHandler: options?.openUrlHandler,
     };
     this.rpc = new RpcHandler({
       catalogs: this.registeredCatalogs,

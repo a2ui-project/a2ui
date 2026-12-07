@@ -731,13 +731,10 @@ export function executePluralize(
 /**
  * Opens a URL after the URL security policy allows it as `navigation`.
  *
- * The URL goes to the surface's `openUrlHandler` when the host set one, and
- * otherwise opens in a new browser tab.
- *
  * @param urlInput The URL to open.
  * @param context The context the function runs in, which supplies the
- *   surface's URL security policy and open-URL handler. Without one the
- *   default permissive policy applies and the URL opens in a new tab.
+ *   surface's URL security policy. Without one the default permissive policy
+ *   applies and the URL opens in a new tab.
  * @throws {A2uiUrlBlockedError} If the policy blocks the URL.
  */
 export function executeOpenUrl(urlInput: unknown, context?: DataContext): void {
@@ -763,12 +760,6 @@ export function executeOpenUrl(urlInput: unknown, context?: DataContext): void {
     );
   }
 
-  const handler = context?.surface?.openUrlHandler;
-  if (handler) {
-    void Promise.resolve(handler(resolveAgainstLocation(allowed), info)).catch(() => {});
-    return;
-  }
-
   if (typeof window === 'undefined' || typeof window['open'] !== 'function') return;
   const baseHref =
     typeof window.location !== 'undefined' && window.location.href
@@ -781,21 +772,6 @@ export function executeOpenUrl(urlInput: unknown, context?: DataContext): void {
     throw new A2uiExpressionError(`Invalid URL specified: ${allowed}`, 'openUrl', e);
   }
   window.open(url.href, '_blank', 'noopener,noreferrer');
-}
-
-/**
- * Resolves a URL against `globalThis.location` where it exists, as a browser
- * resolves a link, and returns it unchanged elsewhere or if it can't be
- * resolved.
- */
-function resolveAgainstLocation(url: string): string {
-  const base = (globalThis as {location?: {href?: unknown}}).location?.href;
-  if (typeof base !== 'string' || !base) return url;
-  try {
-    return new URL(url, base).href;
-  } catch {
-    return url;
-  }
 }
 
 // ---------------------------------------------------------------------------

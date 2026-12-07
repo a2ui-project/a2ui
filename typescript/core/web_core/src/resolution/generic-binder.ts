@@ -2015,13 +2015,13 @@ const URL_CONTEXT_STRICTNESS: Record<UrlContextAnnotation, number> = {
   none: 0,
   media: 1,
   navigation: 2,
-  iframe: 3,
+  embed: 3,
 };
 
 /**
  * Combines the URL contexts of two schemas merged into one node, such as two
  * union branches. A URL context wins over none, and of two different ones the
- * stricter (`iframe`, then `navigation`, then `media`) is used, so a merge
+ * stricter (`embed`, then `navigation`, then `media`) is used, so a merge
  * never drops a check.
  */
 function strictestUrlContext(

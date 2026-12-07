@@ -472,7 +472,7 @@ function assertUrlMarksSupported(node: unknown, where: string, unnamed = false):
     const value = schema[URL_CONTEXT_KEYWORD];
     if (!isUrlContextAnnotation(value)) {
       throw new A2uiCatalogError(
-        `In ${where}, '${URL_CONTEXT_KEYWORD}' must be 'media', 'navigation', 'iframe' or ` +
+        `In ${where}, '${URL_CONTEXT_KEYWORD}' must be 'media', 'navigation', 'embed' or ` +
           `'none', not ${JSON.stringify(value)}.`,
       );
     }

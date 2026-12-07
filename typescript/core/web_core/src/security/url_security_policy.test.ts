@@ -32,7 +32,7 @@ describe('URL baseline', () => {
     ['http://example.com/a.png', 'media'],
     ['HTTPS://EXAMPLE.COM/a.png', 'media'],
     ['https://user@example.com:8443/a?b#c', 'navigation'],
-    ['https://[::1]/a', 'iframe'],
+    ['https://[::1]/a', 'embed'],
     ['https://127.0.0.1/a.png', 'media'],
     ['https://user:secret@10.0.0.255:8080/page', 'navigation'],
     ['https://example.com./a.png', 'media'],
@@ -85,8 +85,8 @@ describe('URL baseline', () => {
     ['data:,x', 'media'],
     ['data:image/png;base64,AAAA', 'navigation'],
     ['mailto:someone@example.com', 'media'],
-    ['tel:+15551234567', 'iframe'],
-    ['/relative/page.html', 'iframe'],
+    ['tel:+15551234567', 'embed'],
+    ['/relative/page.html', 'embed'],
     ['https://127.1/a.png', 'media'],
     ['https://0x7f.0.0.1/a.png', 'media'],
     ['https://0X7F.0.0.1/a.png', 'media'],
@@ -126,8 +126,8 @@ describe('URL baseline', () => {
 
   it('allows SVG data URLs as media only when opted in', () => {
     const svg = 'data:image/svg+xml;base64,PHN2Zz4=';
-    assert.strictEqual(checkUrlBaseline(svg, 'media', true), svg);
-    assert.strictEqual(checkUrlBaseline(svg, 'navigation', true), undefined);
+    assert.strictEqual(checkUrlBaseline(svg, 'media', ['image/svg+xml']), svg);
+    assert.strictEqual(checkUrlBaseline(svg, 'navigation', ['image/svg+xml']), undefined);
   });
 });
 
@@ -143,7 +143,7 @@ describe('PermissiveUrlSecurityPolicy', () => {
   });
 
   it('opts into SVG data URLs', () => {
-    const policy = new PermissiveUrlSecurityPolicy({allowSvgDataUrls: true});
+    const policy = new PermissiveUrlSecurityPolicy({allowedMediaDataTypes: ['image/svg+xml']});
     assert.strictEqual(
       policy.sanitizeUrl('data:image/svg+xml,<svg/>', 'media'),
       'data:image/svg+xml,<svg/>',
@@ -155,7 +155,7 @@ describe('AllowlistUrlSecurityPolicy', () => {
   const policy = new AllowlistUrlSecurityPolicy({
     media: ['cdn.example.com', '*.images.example.com', 'localhost:8080'],
     navigation: ['*.example.com'],
-    iframe: ['apps.example.com'],
+    embed: ['apps.example.com'],
   });
 
   it('matches exact hosts case-insensitively', () => {
@@ -211,8 +211,8 @@ describe('AllowlistUrlSecurityPolicy', () => {
   });
 
   it('keeps each context to its own list', () => {
-    assert.strictEqual(policy.sanitizeUrl('https://cdn.example.com/', 'iframe'), undefined);
-    assert.ok(policy.sanitizeUrl('https://apps.example.com/', 'iframe'));
+    assert.strictEqual(policy.sanitizeUrl('https://cdn.example.com/', 'embed'), undefined);
+    assert.ok(policy.sanitizeUrl('https://apps.example.com/', 'embed'));
     assert.ok(policy.sanitizeUrl('https://shop.example.com/p/1', 'navigation'));
   });
 
@@ -385,7 +385,10 @@ describe('applyUrlSecurityPolicy', () => {
 
   it("honors a custom policy's SVG opt-in in the baseline", () => {
     const svg = 'data:image/svg+xml,<svg/>';
-    const optIn: UrlSecurityPolicy = {sanitizeUrl: url => url, allowSvgDataUrls: true};
+    const optIn: UrlSecurityPolicy = {
+      sanitizeUrl: url => url,
+      allowedMediaDataTypes: ['image/svg+xml'],
+    };
     assert.strictEqual(applyUrlSecurityPolicy(optIn, svg, 'media'), svg);
     const noOptIn: UrlSecurityPolicy = {sanitizeUrl: url => url};
     assert.strictEqual(applyUrlSecurityPolicy(noOptIn, svg, 'media'), undefined);
