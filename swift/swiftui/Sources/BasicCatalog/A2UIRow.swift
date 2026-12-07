@@ -18,6 +18,10 @@ import BasicCatalog
 import OrderedJSON
 import SwiftUI
 
+extension EnvironmentValues {
+  @Entry var weightedRowChild: ObjectIdentifier? = nil
+}
+
 // MARK: - Component Implementation
 
 @MainActor
@@ -70,6 +74,7 @@ public struct A2UIRow: View {
         WeightedRowLayout(align: align, justify: justify, gap: childGap) {
           ForEach(Array(renderedChildren.enumerated()), id: \.element.id) { index, child in
             ComponentNodeView(node: child)
+              .environment(\.weightedRowChild, weights[index] == nil ? nil : child.identity)
               .layoutValue(key: WeightedRowLayout.Weight.self, value: weights[index])
           }
         }

@@ -33,29 +33,50 @@ struct WeightedRowTests {
     #expect(try widths([nil, 1, 2]) == [48, 88, 176])
   }
 
-  private func widths(_ weights: [Double?], justify: String = "start") throws -> [CGFloat] {
+  @Test(arguments: ["start", "center", "end", "stretch"])
+  func shortTextColumnsFillTheirAllocatedWidths(align: String) throws {
+    #expect(try widths([3, 7], columnAlignment: align) == [96, 224])
+    #expect(try widths([7, 3], columnAlignment: align) == [224, 96])
+  }
+
+  private func widths(
+    _ weights: [Double?], justify: String = "start", columnAlignment: String? = nil
+  ) throws -> [CGFloat] {
     var measured: [String: CGFloat] = [:]
     let base = BasicCatalogImplementation.makeCatalog(version: .v091)
     let probe = ComponentImplementation(api: BasicCatalogComponents.column) { node in
-      Color.red
-        .frame(
-          width: node.double(for: "weight") == nil && node.int(for: "weight") == nil ? 48 : nil
-        )
-        .background {
-          GeometryReader { geometry in
-            let _ = MainActor.assumeIsolated { measured[node.id] = geometry.size.width }
-            Color.clear
-          }
+      Group {
+        if columnAlignment != nil {
+          A2UIColumn(node: node)
+        } else {
+          Color.red
+            .frame(
+              width: node.double(for: "weight") == nil && node.int(for: "weight") == nil ? 48 : nil
+            )
         }
+      }
+      .background {
+        GeometryReader { geometry in
+          let _ = MainActor.assumeIsolated { measured[node.id] = geometry.size.width }
+          Color.clear
+        }
+      }
     }
     let catalog = Catalog(
       id: base.id, protocolVersion: .v091,
-      components: [BasicCatalogImplementation.row, probe])
+      components: [BasicCatalogImplementation.row, BasicCatalogImplementation.text, probe])
     let model = SurfaceViewModel(
       surfaceID: "weights", catalog: BasicCatalog.makeCatalog(version: .v091))
     let ids = weights.indices.map { "column-\($0)" }
     for (id, weight) in zip(ids, weights) {
       var properties: [String: JSONValue] = ["children": .array([])]
+      if let columnAlignment {
+        let label = id + "-text"
+        model.componentsModel.addComponent(
+          ComponentModel(id: label, type: "Text", properties: ["text": .string("Hi")]))
+        properties["children"] = .array([.string(label)])
+        properties["align"] = .string(columnAlignment)
+      }
       if let weight { properties["weight"] = .number(weight) }
       model.componentsModel.addComponent(
         ComponentModel(id: id, type: "Column", properties: properties))
