@@ -28,7 +28,7 @@ export type CspUrlSanitizer = (url: string, context: UrlContext) => string | und
 export const CSP_DOMAIN_URL_CONTEXTS = {
   connectDomains: 'media',
   resourceDomains: 'media',
-  frameDomains: 'iframe',
+  frameDomains: 'embed',
   baseUriDomains: 'navigation',
 } as const satisfies Record<keyof SandboxCsp, UrlContext>;
 
@@ -144,7 +144,7 @@ function sameSchemeAndHost(actual: string, expected: string): boolean {
  * it asks for and what the host allows.
  *
  * `connectDomains` and `resourceDomains` are checked as `media`,
- * `frameDomains` as `iframe`, and `baseUriDomains` as `navigation` (see
+ * `frameDomains` as `embed`, and `baseUriDomains` as `navigation` (see
  * {@link isCspSourceAllowed}). Lists the app didn't set stay unset; a list
  * whose sources are all removed becomes empty, which the sandbox treats like
  * an unset list.

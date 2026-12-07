@@ -419,7 +419,7 @@ The `csp` lists come from the MCP server. When the host sets a URL security poli
 | :---------------- | :----------- |
 | `connectDomains`  | `media`      |
 | `resourceDomains` | `media`      |
-| `frameDomains`    | `iframe`     |
+| `frameDomains`    | `embed`      |
 | `baseUriDomains`  | `navigation` |
 
 Each CSP source is checked as a URL:
