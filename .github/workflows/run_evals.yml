@@ -106,12 +106,21 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.REPO_GEMINI_API_KEY }}
         run: ./bin/run_ci_evals.py --strategies direct,subagent_tool,express --threshold 90
 
-      - name: Upload eval logs on failure
+      - name: Encrypt eval logs on failure
+        if: failure() && steps.secrets.outputs.evals == 'true'
+        env:
+          TRANSCRYPT_PASSWORD: ${{ secrets.TRANSCRYPT_PASSWORD }}
+        run: |
+          if [ -d eval/logs ]; then
+            tar -czf - eval/logs | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:TRANSCRYPT_PASSWORD -out eval/eval_logs.tar.gz.enc
+          fi
+
+      - name: Upload encrypted eval logs on failure
         if: failure() && steps.secrets.outputs.evals == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: eval-logs-${{ github.run_id }}
-          path: eval/logs/**/*.eval
+          path: eval/eval_logs.tar.gz.enc
           retention-days: 14
           if-no-files-found: ignore
 

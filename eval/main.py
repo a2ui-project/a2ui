@@ -431,6 +431,15 @@ def main() -> None:
         default=None,
         help="Number of epochs/repetitions to run for each evaluation sample",
     )
+    parser.add_argument(
+        "--score-all-stage3",
+        action="store_true",
+        default=False,
+        help=(
+            "Run Stage 3 semantic rubric judge even when Stage 1 or Stage 2"
+            " fails (diagnostic mode for separating syntax from semantic errors)."
+        ),
+    )
     args = parser.parse_args()
     if args.sanity:
         model = "google/gemini-3.1-flash-lite"
@@ -492,6 +501,8 @@ def main() -> None:
             task_kwargs["split"] = args.split
         if args.track != "all":
             task_kwargs["track"] = args.track
+        if args.score_all_stage3:
+            task_kwargs["score_all_stage3"] = True
 
         task_obj = task_func(**task_kwargs)
         if args.prompt and getattr(task_obj, "dataset", None) is not None:

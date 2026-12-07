@@ -33,11 +33,6 @@ A2UI_SCORER = "a2ui_scorer"
 JUDGE_SCORER = "measured_model_graded_qa"
 
 
-def _is_three_stage_sample(sample: dict[str, Any]) -> bool:
-    scores = sample.get("scores", {}) or {}
-    return STAGE1_SCORER in scores or STAGE3_SCORER in scores
-
-
 def stage1_passed(sample: dict[str, Any]) -> bool:
     """True when Stage 1 passed (3-stage `stage1_schema_scorer` or legacy `a2ui_scorer`)."""
     scores = sample.get("scores", {}) or {}
@@ -161,6 +156,124 @@ def compute_prompt_level_stats(
     }
 
 
+def compute_oneshot_and_failure_stats(
+    samples: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Computes one-shot success, compile_status counts, and Stage 1 failure buckets."""
+    compile_counts = {"clean": 0, "repaired": 0, "failed": 0}
+    failure_buckets = {"syntax": 0, "schema": 0, "graph": 0, "lifecycle": 0}
+    one_shot_passed = 0
+    total = len(samples)
+
+    for s in samples:
+        meta = s.get("metadata") or {}
+        status = meta.get("compile_status")
+        if status in compile_counts:
+            compile_counts[status] += 1
+        elif stage1_passed(s):
+            first_ok = meta.get("first_attempt_valid")
+            if first_ok is None:
+                first_ok = meta.get("subagent_pass_at_1", True)
+            compile_counts["clean" if first_ok else "repaired"] += 1
+        else:
+            compile_counts["failed"] += 1
+
+        first_default = meta.get("first_attempt_valid")
+        if first_default is None:
+            first_default = meta.get("subagent_pass_at_1", True)
+        is_clean = status == "clean" if status is not None else bool(first_default)
+        if is_clean and sample_passed(s):
+            one_shot_passed += 1
+
+        if not stage1_passed(s):
+            s1_meta = ((s.get("scores") or {}).get(STAGE1_SCORER) or {}).get(
+                "metadata"
+            ) or {}
+            cat = s1_meta.get("stage1_failure_category") or meta.get(
+                "stage1_failure_category"
+            )
+            if cat in failure_buckets:
+                failure_buckets[cat] += 1
+            else:
+                failure_buckets["syntax"] += 1
+
+    return {
+        "total": total,
+        "one_shot_passed": one_shot_passed,
+        "one_shot_rate": (one_shot_passed / total) if total else 0.0,
+        "compile_status_counts": compile_counts,
+        "stage1_failure_breakdown": failure_buckets,
+    }
+
+
+def _extract_input_tokens(sample: dict[str, Any]) -> int | None:
+    meta = sample.get("metadata") or {}
+    for key in ("first_attempt_input_tokens", "inference_input_tokens"):
+        val = meta.get(key)
+        if isinstance(val, (int, float)):
+            return int(val)
+    usage = sample.get("model_usage") or {}
+    grading_model = meta.get("grading_model")
+    if isinstance(usage, dict):
+        total = 0
+        for model_name, u in usage.items():
+            if not isinstance(u, dict):
+                continue
+            if grading_model and model_name == grading_model and len(usage) > 1:
+                continue
+            total += int(u.get("input_tokens") or 0)
+            total += int(u.get("input_tokens_cache_read") or 0)
+            total += int(u.get("input_tokens_cache_write") or 0)
+        if total > 0:
+            return total
+    return None
+
+
+def _is_multi_turn_sample(sample: dict[str, Any]) -> bool:
+    meta = sample.get("metadata") or {}
+    if meta.get("cuj_category") == "multi_turn_edit":
+        return True
+    inp = sample.get("input")
+    if isinstance(inp, list):
+        user_turns = sum(
+            1 for m in inp if isinstance(m, dict) and m.get("role") == "user"
+        )
+        return user_turns > 1 or len(inp) > 2
+    return False
+
+
+def compute_input_token_buckets(
+    samples: list[dict[str, Any]], *, threshold: int = 8192
+) -> dict[str, dict[str, Any]]:
+    """Slices sample pass rate by input token count (<=threshold vs >threshold) and turn depth."""
+    buckets: dict[str, dict[str, int]] = {
+        "single_turn_le_8k": {"passed": 0, "total": 0},
+        "single_turn_gt_8k": {"passed": 0, "total": 0},
+        "multi_turn_le_8k": {"passed": 0, "total": 0},
+        "multi_turn_gt_8k": {"passed": 0, "total": 0},
+    }
+    for s in samples:
+        tokens = _extract_input_tokens(s)
+        if tokens is None:
+            continue
+        turn_prefix = "multi_turn" if _is_multi_turn_sample(s) else "single_turn"
+        size_suffix = "gt_8k" if tokens > threshold else "le_8k"
+        key = f"{turn_prefix}_{size_suffix}"
+        buckets[key]["total"] += 1
+        if sample_passed(s):
+            buckets[key]["passed"] += 1
+
+    out: dict[str, dict[str, Any]] = {}
+    for key, counts in buckets.items():
+        tot = counts["total"]
+        out[key] = {
+            "passed": counts["passed"],
+            "total": tot,
+            "rate": (counts["passed"] / tot) if tot else None,
+        }
+    return out
+
+
 def extract_stage1_accuracy(log_data: dict[str, Any]) -> float:
     """Extracts the Stage 1 pass rate from parsed log data."""
     samples = log_data.get("samples") or []
@@ -179,7 +292,14 @@ def extract_accuracy(log_data: dict[str, Any]) -> float:
     """
     samples = log_data.get("samples") or []
     if samples:
-        if any(_has_stage3_score(s) for s in samples):
+        has_multi_stage = any(
+            any(
+                k in (s.get("scores") or {})
+                for k in (STAGE1_SCORER, STAGE2_SCORER, STAGE3_SCORER, JUDGE_SCORER)
+            )
+            for s in samples
+        )
+        if has_multi_stage:
             if not all(_has_both_scores(s) for s in samples):
                 raise ValueError(
                     "One or more samples are missing Stage 3 scores; refusing"
@@ -329,6 +449,20 @@ def print_results_summary(log_data: dict[str, Any]) -> None:
     parse_errors = sum(1 for s in samples if is_judge_parse_error(s))
     if parse_errors:
         print(f"Judge Parse Errors: {parse_errors}/{len(samples)}")
+    diag = compute_oneshot_and_failure_stats(samples)
+    if diag["total"] > 0:
+        cc = diag["compile_status_counts"]
+        fb = diag["stage1_failure_breakdown"]
+        print(
+            f"One-Shot Success: {diag['one_shot_passed']}/{diag['total']}"
+            f" ({diag['one_shot_rate'] * 100:.1f}%) | Compile: clean={cc['clean']},"
+            f" repaired={cc['repaired']}, failed={cc['failed']}"
+        )
+        if any(fb.values()):
+            print(
+                f"Stage 1 Failures: syntax={fb['syntax']}, schema={fb['schema']},"
+                f" graph={fb['graph']}, lifecycle={fb['lifecycle']}"
+            )
     if all_durations:
         avg_duration = statistics.mean(all_durations)
         med_duration = statistics.median(all_durations)
@@ -340,7 +474,12 @@ def print_results_summary(log_data: dict[str, Any]) -> None:
 
 
 def generate_markdown_summary(
-    log_data: dict[str, Any], accuracy_percentage: float, threshold: float
+    log_data: dict[str, Any],
+    accuracy_percentage: float,
+    threshold: float,
+    *,
+    stage1_percentage: float | None = None,
+    stage1_threshold: float = 0.0,
 ) -> str:
     """Generates a markdown summary of the evaluation results.
 
@@ -348,6 +487,8 @@ def generate_markdown_summary(
         log_data: Dictionary containing parsed evaluation log data.
         accuracy_percentage: Pass percentage achieved in the evaluation.
         threshold: Minimum pass percentage required by CI.
+        stage1_percentage: Optional Stage 1 pass percentage.
+        stage1_threshold: Minimum Stage 1 pass percentage required by CI.
 
     Returns:
         A formatted markdown string summarizing evaluation performance.
@@ -358,7 +499,12 @@ def generate_markdown_summary(
     labels = extract_run_labels(log_data)
     run_label = format_run_label(log_data)
 
-    status_str = "PASS" if accuracy_percentage >= threshold else "FAIL"
+    stage1_ok = (
+        True
+        if stage1_percentage is None or stage1_threshold <= 0.0
+        else stage1_percentage >= stage1_threshold
+    )
+    status_str = "PASS" if (accuracy_percentage >= threshold and stage1_ok) else "FAIL"
 
     lines = []
     heading = f"### Evaluation Summary: {task_name}"
@@ -375,6 +521,11 @@ def generate_markdown_summary(
         f"- **Pass Percentage**: `{accuracy_percentage:.2f}%` (Threshold:"
         f" `{threshold:.2f}%`)"
     )
+    if stage1_percentage is not None and stage1_threshold > 0.0:
+        lines.append(
+            f"- **Stage 1 Pass Percentage**: `{stage1_percentage:.2f}%`"
+            f" (Threshold: `{stage1_threshold:.2f}%`)"
+        )
     lines.append("")
 
     samples = log_data.get("samples", []) or []
@@ -422,6 +573,37 @@ def generate_markdown_summary(
                 f"| `{d_name}` | {total} | {s1_pct:.1f}% | {s2_pct:.1f}% |"
                 f" {qa_pct:.1f}% | {both_pct:.1f}% |"
             )
+        lines.append("")
+
+    diag = compute_oneshot_and_failure_stats(samples)
+    if diag["total"] > 0:
+        cc = diag["compile_status_counts"]
+        fb = diag["stage1_failure_breakdown"]
+        lines.append("#### One-Shot & Stage 1 Diagnostics")
+        lines.append(
+            f"- **One-Shot Success**: {diag['one_shot_passed']}/{diag['total']}"
+            f" ({diag['one_shot_rate'] * 100:.1f}%) — compile status:"
+            f" `clean={cc['clean']}`, `repaired={cc['repaired']}`,"
+            f" `failed={cc['failed']}`"
+        )
+        if any(fb.values()):
+            lines.append(
+                f"- **Stage 1 Failure Breakdown**: `syntax={fb['syntax']}`,"
+                f" `schema={fb['schema']}`, `graph={fb['graph']}`,"
+                f" `lifecycle={fb['lifecycle']}`"
+            )
+        token_buckets = compute_input_token_buckets(samples)
+        non_empty = {k: v for k, v in token_buckets.items() if v["total"] > 0}
+        if non_empty:
+            lines.append("")
+            lines.append("| Input Token Bucket | Passed | Total | Pass Rate |")
+            lines.append("| :--- | :---: | :---: | :---: |")
+            for b_name, b_stats in non_empty.items():
+                rate_str = f"{b_stats['rate'] * 100:.1f}%"
+                lines.append(
+                    f"| `{b_name}` | {b_stats['passed']} | {b_stats['total']} |"
+                    f" {rate_str} |"
+                )
         lines.append("")
 
     lines.append("#### Sample Results")

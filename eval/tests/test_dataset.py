@@ -499,7 +499,7 @@ def test_real_eval_datasets_conform_to_schema() -> None:
     datasets_dir = GIT_ROOT / "eval" / "datasets"
     for yaml_path in sorted(datasets_dir.glob("*.yaml")):
         raw = yaml_path.read_bytes()
-        if raw.startswith(b"Salted__") or b"\x00" in raw:
+        if raw.startswith((b"Salted__", b"U2FsdGVkX1")) or b"\x00" in raw:
             continue
         loaded = load_a2ui_dataset(file_path=yaml_path)
         assert len(loaded) > 0

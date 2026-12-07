@@ -151,14 +151,24 @@ def _collect_dict_facts(node: Mapping[str, Any], facts: _PayloadFacts) -> None:
     # and every nested key under it, and (v1.0) every key of the inline
     # `createSurface.dataModel`, which is where Express compiles `$/x = ...`.
     update = node.get("updateDataModel")
-    if isinstance(update, Mapping) and isinstance(update.get("path"), str):
-        facts.bound_paths.update(_written_paths(update["path"], update.get("value")))
+    if isinstance(update, Mapping):
+        path_val = update.get("path") if isinstance(update.get("path"), str) else ""
+        facts.bound_paths.update(_written_paths(path_val, update.get("value")))
         _collect_scalar_values(update.get("value"), facts.data_values)
     create = node.get("createSurface")
     if isinstance(create, Mapping):
         facts.bound_paths.update(_written_paths("", create.get("dataModel")))
         _collect_scalar_values(create.get("dataModel"), facts.data_values)
-    for text_key in ("text", "label", "title", "placeholder", "description", "value"):
+    for text_key in (
+        "text",
+        "content",
+        "label",
+        "caption",
+        "title",
+        "placeholder",
+        "description",
+        "value",
+    ):
         val = node.get(text_key)
         if isinstance(val, (str, int, float, bool)):
             facts.data_values.append(str(val))
@@ -310,6 +320,15 @@ def _normalize_text(text: str) -> str:
     return _WHITESPACE_RE.sub(" ", text).strip().lower()
 
 
+_CURRENCY_COMMA_RE = re.compile(
+    r"[$€£¥₹₩,]|\b(?:chf|usd|eur|gbp|r\$)\s*", re.IGNORECASE
+)
+
+
+def _normalize_numeric_token(text: str) -> str:
+    return _normalize_text(_CURRENCY_COMMA_RE.sub("", text))
+
+
 def _check_semantic_predicates(
     checks: Stage2Assertions, facts: PayloadFacts
 ) -> list[str]:
@@ -322,11 +341,18 @@ def _check_semantic_predicates(
         failures.append("Missing required action: expected at least one action")
     if checks.required_data_values:
         corpus = "\n".join(_normalize_text(v) for v in facts.data_values)
-        missing = [
-            expected
-            for expected in checks.required_data_values
-            if _normalize_text(expected) not in corpus
-        ]
+        numeric_corpus = "\n".join(
+            _normalize_numeric_token(v) for v in facts.data_values
+        )
+        missing = []
+        for expected in checks.required_data_values:
+            norm_exp = _normalize_text(expected)
+            if norm_exp in corpus:
+                continue
+            num_exp = _normalize_numeric_token(expected)
+            if num_exp and num_exp != norm_exp and num_exp in numeric_corpus:
+                continue
+            missing.append(expected)
         if missing:
             failures.append(f"Missing required data values: {_fmt(missing)}")
     return failures
@@ -497,13 +523,110 @@ def _solver_failure_score(state: TaskState) -> Score | None:
     return None
 
 
+def classify_stage1_failure(error_text: str, *, expect_no_ui: bool = False) -> str:
+    """Classifies a Stage 1 failure into syntax, schema, graph, or lifecycle."""
+    if expect_no_ui:
+        return "lifecycle"
+    low = (error_text or "").lower()
+    if any(
+        tok in low
+        for tok in (
+            "invalid a2ui message payload",
+            "field required",
+            "extra inputs are not permitted",
+            "unrecognized component",
+            "unrecognized function",
+            "unknown component",
+            "is not a valid property",
+            "validation failed for component",
+            "is not valid under any of the given schemas",
+            "additional properties",
+            "required property",
+            "is not of type",
+            "catalog_id",
+            "catalog id",
+        )
+    ):
+        return "schema"
+    if any(
+        tok in low
+        for tok in (
+            "already exists",
+            "which does not exist",
+            "non-existent surface",
+            "nonexistent surface",
+            "unknown surface",
+            "surface not found",
+            "surface lifecycle",
+            "no beginrendering",
+            "expected no ui",
+            "disallowed message",
+            "allowed_messages",
+            "not in allowed_messages",
+        )
+    ):
+        return "lifecycle"
+    if any(
+        tok in low
+        for tok in (
+            "duplicate id",
+            "duplicate component",
+            "missing root",
+            "no root",
+            "not reachable",
+            "self-reference",
+            "recursion limit",
+            "dangling",
+            "cycle",
+            "circular",
+            "unreferenced",
+            "orphan",
+            "child id",
+            "unknown child",
+        )
+    ):
+        return "graph"
+    if any(
+        tok in low
+        for tok in (
+            "schema",
+            "catalog",
+            "validation error",
+            "invalid property",
+            "not allowed",
+        )
+    ):
+        return "schema"
+    return "syntax"
+
+
+def _attach_stage1_failure_metadata(
+    state: TaskState, score_obj: Score, *, expect_no_ui: bool = False
+) -> Score:
+    category = classify_stage1_failure(
+        score_obj.explanation or "", expect_no_ui=expect_no_ui
+    )
+    state.metadata["stage1_failure_category"] = category
+    state.metadata["one_shot_pass"] = False
+    state.metadata["compile_status"] = "failed"
+    meta = dict(score_obj.metadata or {})
+    meta["stage1_failure_category"] = category
+    meta["one_shot_pass"] = False
+    return Score(
+        value=score_obj.value,
+        answer=score_obj.answer,
+        explanation=score_obj.explanation,
+        metadata=meta,
+    )
+
+
 @scorer(metrics=[accuracy(), stderr()])
 def stage1_schema_scorer(version: str) -> Scorer:
     """Stage 1 scorer: validates A2UI wire schema/topology or expect_no_ui.
 
-    Records `state.metadata["a2ui_stage1_passed"]` and persists
-    `state.metadata["compiled_messages"]` on fallback parses so Stage 2
-    always receives compiled messages.
+    Records `state.metadata["a2ui_stage1_passed"]`, `stage1_failure_category`,
+    `one_shot_pass`, and persists `state.metadata["compiled_messages"]` on
+    fallback parses so Stage 2 always receives compiled messages.
     """
 
     async def score(
@@ -516,7 +639,7 @@ def stage1_schema_scorer(version: str) -> Scorer:
         early = _solver_failure_score(state)
         if early is not None:
             state.metadata[STAGE1_PASSED_KEY] = False
-            return early
+            return _attach_stage1_failure_metadata(state, early)
 
         resolved_catalog_path = str(GIT_ROOT / state.metadata["catalog"])
         answer_text = state.output.completion or ""
@@ -525,12 +648,18 @@ def stage1_schema_scorer(version: str) -> Scorer:
         )
         if isinstance(messages, Score):
             state.metadata[STAGE1_PASSED_KEY] = False
-            return messages
+            return _attach_stage1_failure_metadata(state, messages)
         state.metadata[STAGE1_PASSED_KEY] = True
+        first_valid = state.metadata.get("first_attempt_valid")
+        if first_valid is None:
+            first_valid = state.metadata.get("subagent_pass_at_1", True)
+        one_shot = bool(first_valid)
+        state.metadata["one_shot_pass"] = one_shot
         return Score(
             value=1.0,
             answer=json.dumps(messages, indent=2),
             explanation="Valid A2UI payload",
+            metadata={"one_shot_pass": one_shot},
         )
 
     return score
@@ -541,32 +670,47 @@ def _score_expect_no_ui(state: TaskState) -> Score:
     if not state.output:
         state.metadata[STAGE1_PASSED_KEY] = False
         state.metadata[STAGE12_PASSED_KEY] = False
-        return Score(
-            value=0.0,
-            explanation="No model output (generation failed or was interrupted)",
+        return _attach_stage1_failure_metadata(
+            state,
+            Score(
+                value=0.0,
+                explanation="No model output (generation failed or was interrupted)",
+            ),
+            expect_no_ui=True,
         )
     completion = state.output.completion or ""
     if state.metadata.get(SUBAGENT_TOOL_CALLED_KEY):
         state.metadata[STAGE1_PASSED_KEY] = False
         state.metadata[STAGE12_PASSED_KEY] = False
-        return Score(
-            value=0.0,
-            answer=completion,
-            explanation="Expected no UI, but a2ui_specialist tool was invoked.",
+        return _attach_stage1_failure_metadata(
+            state,
+            Score(
+                value=0.0,
+                answer=completion,
+                explanation="Expected no UI, but a2ui_specialist tool was invoked.",
+            ),
+            expect_no_ui=True,
         )
     if _SENTINEL_BLOCK_RE.search(completion):
         state.metadata[STAGE1_PASSED_KEY] = False
         state.metadata[STAGE12_PASSED_KEY] = False
-        return Score(
-            value=0.0,
-            answer=completion,
-            explanation="Expected no UI, but completion contained an A2UI block.",
+        return _attach_stage1_failure_metadata(
+            state,
+            Score(
+                value=0.0,
+                answer=completion,
+                explanation="Expected no UI, but completion contained an A2UI block.",
+            ),
+            expect_no_ui=True,
         )
     state.metadata[STAGE1_PASSED_KEY] = True
+    one_shot = bool(state.metadata.get("first_attempt_valid", True))
+    state.metadata["one_shot_pass"] = one_shot
     return Score(
         value=1.0,
         answer=completion,
         explanation="No A2UI block emitted (expect_no_ui passed).",
+        metadata={"one_shot_pass": one_shot},
     )
 
 
@@ -632,23 +776,34 @@ def _build_rubric_criteria(state: TaskState, target: Target) -> list[dict[str, s
     return [{"id": "target_intent", "check": target.text}]
 
 
-def _parse_judge_json(raw_text: str) -> dict[str, Any] | None:
+def _parse_judge_json(
+    raw_text: str, expected_ids: set[str] | None = None
+) -> dict[str, Any] | None:
     """Parses structured JSON from a Stage 3 judge completion."""
     text = raw_text.strip()
-    fence = _JSON_FENCE_RE.search(text)
-    if fence:
-        text = fence.group(1).strip()
     try:
         parsed = json.loads(text)
     except ValueError:
-        return None
+        fence = _JSON_FENCE_RE.search(text)
+        if not fence:
+            return None
+        try:
+            parsed = json.loads(fence.group(1).strip())
+        except ValueError:
+            return None
     if not isinstance(parsed, dict) or not isinstance(parsed.get("criteria"), list):
         return None
+    items = parsed["criteria"]
+    if not items:
+        return None
     if not all(
-        isinstance(item, dict) and isinstance(item.get("pass"), bool)
-        for item in parsed["criteria"]
+        isinstance(item, dict) and isinstance(item.get("pass"), bool) for item in items
     ):
         return None
+    if expected_ids:
+        seen_ids = {str(item.get("id")) for item in items if item.get("id") is not None}
+        if not expected_ids.issubset(seen_ids):
+            return None
     return parsed
 
 
@@ -675,12 +830,14 @@ def stage3_rubric_judge(
     instructions: str | None = None,
     no_judge: bool = False,
     grader_version: str = GRADER_VERSION,
+    score_all: bool = False,
 ) -> Scorer:
     """Stage 3 scorer: atomic binary checklist judge with NOANSWER fallback."""
     system_prompt = instructions or BINARY_RUBRIC_SYSTEM_PROMPT
 
     async def score(state: TaskState, target: Target) -> Score:
-        if state.metadata.get(STAGE12_PASSED_KEY) is False:
+        stage12_failed = state.metadata.get(STAGE12_PASSED_KEY) is False
+        if stage12_failed and (not score_all or no_judge):
             return Score(
                 value=0.0,
                 explanation=_JUDGE_SKIPPED_AFTER_FAILURE,
@@ -706,10 +863,11 @@ def stage3_rubric_judge(
         ]
         parsed: dict[str, Any] | None = None
         last_completion = ""
+        expected_ids = {c["id"] for c in criteria}
         for attempt in range(2):
             response = await judge_model.generate(messages)
             last_completion = response.completion or ""
-            parsed = _parse_judge_json(last_completion)
+            parsed = _parse_judge_json(last_completion, expected_ids=expected_ids)
             if parsed is not None:
                 break
             if attempt == 0:

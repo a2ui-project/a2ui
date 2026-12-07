@@ -889,3 +889,96 @@ async def test_stage3_rubric_judge_retries_and_returns_noanswer() -> None:
     ]
     assert score.value == NOANSWER
     assert score.metadata["judge_parse_error"] is True
+
+
+def test_stage2_currency_numeric_and_mutated_keys_and_root_update() -> None:
+    messages = [
+        {
+            "version": "1.0",
+            "updateDataModel": {
+                "surfaceId": "main",
+                "value": {"price": 199, "fee": 129.99},
+            },
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "main",
+                "components": [
+                    {"id": "root", "component": "Text", "content": "Keychron Q1 Pro"}
+                ],
+            },
+        },
+    ]
+    assert (
+        evaluate_stage2_assertions(
+            messages,
+            {"required_data_values": ["$199", "$129.99", "Keychron Q1 Pro"]},
+        )
+        == []
+    )
+
+
+def test_classify_stage1_failure_sdk_messages() -> None:
+    from a2ui_eval.scorers import classify_stage1_failure
+
+    assert classify_stage1_failure("Surface main already exists.") == "lifecycle"
+    assert (
+        classify_stage1_failure("Component 'extra' is not reachable from 'root'")
+        == "graph"
+    )
+    assert (
+        classify_stage1_failure(
+            "Self-reference detected: Component 'root' references itself"
+        )
+        == "graph"
+    )
+    assert (
+        classify_stage1_failure(
+            "Validation failed for component 'Widget': Unrecognized component type"
+        )
+        == "schema"
+    )
+    assert (
+        classify_stage1_failure(
+            "Invalid A2UI message payload: DeleteSurfaceMessage surfaceId Field"
+            " required"
+        )
+        == "schema"
+    )
+    assert classify_stage1_failure("Missing sentinel block") == "syntax"
+
+
+def test_parse_judge_json_checks_expected_ids_and_fences() -> None:
+    from a2ui_eval.scorers import _parse_judge_json
+
+    raw_with_fence_in_reason = json.dumps({
+        "criteria": [
+            {"id": "c1", "pass": True, "reason": "Contained ```json\n{}\n```"},
+            {"id": "c2", "pass": True, "reason": "ok"},
+        ]
+    })
+    assert (
+        _parse_judge_json(raw_with_fence_in_reason, expected_ids={"c1", "c2"})
+        is not None
+    )
+    assert (
+        _parse_judge_json(
+            json.dumps({"criteria": [{"id": "c1", "pass": True}]}),
+            expected_ids={"c1", "c2"},
+        )
+        is None
+    )
+    assert _parse_judge_json(json.dumps({"criteria": []})) is None
+
+
+@pytest.mark.asyncio
+async def test_stage3_score_all_with_no_judge_does_not_false_pass() -> None:
+    from a2ui_eval.scorers import STAGE12_PASSED_KEY, stage3_rubric_judge
+
+    state = _state_with_completion("bad", metadata={STAGE12_PASSED_KEY: False})
+    scorer_fn = stage3_rubric_judge(
+        model="google/gemini-3.6-flash", no_judge=True, score_all=True
+    )
+    res = await scorer_fn(state, Target("t"))
+    assert res.value == 0.0

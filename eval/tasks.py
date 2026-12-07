@@ -88,27 +88,6 @@ def dummy_scorer() -> Scorer:
     return score
 
 
-GRADER_INSTRUCTIONS = """
-After assessing the submitted answer, reply with 'GRADE: $LETTER' (without quotes) where LETTER is one of C, P or I.  Please choose ONE option for the grade: either "C" for correct answers, "P" for partial credit, or "I" for incorrect answers.
-
-For example, after reviewing a correct answer you might write 'GRADE: C' or after reviewing an incorrect answer you might write 'GRADE: I'.
-
-First, write out in a step by step manner your reasoning about the criterion to be sure that your conclusion is correct. Avoid simply stating the correct answers at the outset. Then, end with your answer formatted as 'GRADE: $LETTER' (without quotes) where LETTER is one of C, P or I.
-
-Notes for grading:
-1. Variations in capitalization, punctuation, and minor spacing differences should be considered acceptable as long as the semantic intent and required components are present.
-2. Unless a specific vertical or horizontal order is explicitly requested in the task, variations in the order of components within a container should be considered acceptable.
-3. Generated component IDs do not need to match any specific pattern or example in the target, as long as they are unique and correctly establish the requested parent-child relationships.
-4. Minor variations in label text that preserve the core semantic meaning (e.g., 'Submit' vs 'Send', or 'First Name' vs 'Given Name') are acceptable unless exact literal text was requested.
-5. The inclusion of valid optional properties defined in the schema (such as accessibility hints or default values) that were not explicitly requested should not be penalized as long as they make sense in context.
-6. If data binding paths are not explicitly specified in the prompt, accept any logically sound path structure (e.g., accepting `/user/email` or simply `/email` when the prompt asks to "bind to the user's email" without specifying a full path).
-7. Partial credit "P" can be awarded when the submitted answer is a correct answer with only minor cosmetic variations or additional valid optional properties that do not substantially change the meaning of the component.  When an answer is missing components or contains substantive errors, it should be considered incorrect and awarded an "I" grade.
-8. In A2UI, headings and text styling can be represented via Markdown formatting in the text property (e.g., '# Heading') or via catalog-supported variant hints. When an evaluation target mentions a heading level (such as 'h1' or 'h2'), accept either Markdown syntax (e.g., '# Title') or a catalog-supported variant property, unless the user's request explicitly demanded a specific representation. In particular, do not penalize models for omitting heading variants that are not part of the active catalog schema (such as v1.0, where headings are expressed via Markdown).
-9. In multi-component or container layouts, whether component definitions are returned within a 'createSurface' message's components array or across 'createSurface' and 'updateComponents' messages is an acceptable protocol implementation detail unless the user's request explicitly demanded separate messages.
-10. When populating collection data in the data model (such as a list of products or items), either a JSON array/list of objects or a JSON dictionary/map of objects is acceptable unless a specific structure was explicitly required in the user's request.
-"""
-
-
 def _list_models_task() -> Task:
     """Prints the available Gemini models and returns a no-op task."""
     client = genai.Client()
@@ -139,6 +118,7 @@ def build_task(
     subagent_format: str = "direct_json",
     split: str = "all",
     track: str = "all",
+    score_all_stage3: bool = False,
 ) -> Task:
     """Builds the evaluation task for one protocol version.
 
@@ -190,6 +170,7 @@ def build_task(
                 model=grading_model,
                 no_judge=no_judge,
                 grader_version=GRADER_VERSION,
+                score_all=score_all_stage3,
             ),
         ],
         metadata={
@@ -198,6 +179,7 @@ def build_task(
             "subagent_format": subagent_format,
             "max_validation_retries": max_validation_retries,
             "no_judge": no_judge,
+            "score_all_stage3": score_all_stage3,
             "tags": tags,
             "split": split,
             "track": track,
@@ -218,6 +200,7 @@ def a2ui_v0_9_1_eval(
     subagent_format: str = "direct_json",
     split: str = "all",
     track: str = "all",
+    score_all_stage3: bool = False,
 ) -> Task:
     """Evaluation task for A2UI v0.9.1 protocol generation."""
     if list_models:
@@ -234,6 +217,7 @@ def a2ui_v0_9_1_eval(
         subagent_format=subagent_format,
         split=split,
         track=track,
+        score_all_stage3=score_all_stage3,
     )
 
 
@@ -249,6 +233,7 @@ def a2ui_v1_0_eval(
     subagent_format: str = "direct_json",
     split: str = "all",
     track: str = "all",
+    score_all_stage3: bool = False,
 ) -> Task:
     """Evaluation task for A2UI v1.0 protocol generation."""
     if list_models:
@@ -265,4 +250,5 @@ def a2ui_v1_0_eval(
         subagent_format=subagent_format,
         split=split,
         track=track,
+        score_all_stage3=score_all_stage3,
     )

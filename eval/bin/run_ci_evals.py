@@ -250,7 +250,11 @@ def main() -> None:
 
             try:
                 summary_md = generate_markdown_summary(
-                    log_data, percentage, args.threshold
+                    log_data,
+                    percentage,
+                    args.threshold,
+                    stage1_percentage=stage1_pct,
+                    stage1_threshold=args.stage1_threshold,
                 )
                 summaries.append(summary_md)
             except Exception as e:

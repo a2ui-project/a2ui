@@ -11,7 +11,7 @@ When the A2UI Evals workflow fails in GitHub Actions:
     - **Stage 1 (Schema & Topology)**: The generated UI payload failed wire schema validation, structural integrity checks, or `expect_no_ui` verification.
     - **Stage 2 (Deterministic Assertions)**: The compiled payload was valid A2UI, but violated strict or semantic `assertions` (`required_components`, `requires_any_component`, `requires_action`, `required_data_values`, etc.).
     - **Stage 3 (Binary Rubric Judge)**: The LLM judge failed one or more binary checklist criteria (`FAIL`) or returned malformed JSON after retry (`judge_parse_error` / `NOANSWER`).
-3.  **Inspect CI artifacts or reproduce locally**: Failed CI runs upload `eval-logs-<run_id>` artifacts (retained 14 days) containing the exact `.eval` files. Download and inspect them locally with `uv run inspect view start --log-dir <downloaded_dir>`, or reproduce a specific prompt locally:
+3.  **Inspect CI artifacts or reproduce locally**: Failed CI runs upload encrypted `eval-logs-<run_id>` artifacts (`eval_logs.tar.gz.enc`, retained 14 days) encrypted with `TRANSCRYPT_PASSWORD`. Download and decrypt with `openssl enc -d -aes-256-cbc -pbkdf2 -pass env:TRANSCRYPT_PASSWORD -in eval_logs.tar.gz.enc | tar -xzf -`, inspect with `uv run inspect view start --log-dir eval/logs`, or reproduce a specific prompt locally:
     - Ensure your `GEMINI_API_KEY` is set in your environment.
     - Run the specific failing task to reproduce the issue:
 
