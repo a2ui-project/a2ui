@@ -421,10 +421,14 @@ def _template_component_types(
         if not isinstance(comp_type, str):
             continue
         comp_cid = comp.get("@catalogId") or comp.get("catalogId")
-        pairs.append((
-            comp_cid if isinstance(comp_cid, str) and comp_cid else default_catalog_id,
-            comp_type,
-        ))
+        pairs.append(
+            (
+                comp_cid
+                if isinstance(comp_cid, str) and comp_cid
+                else default_catalog_id,
+                comp_type,
+            )
+        )
     return pairs
 
 
@@ -1281,6 +1285,7 @@ class ComposedDecisionSynthesizer:
         block: DecisionBlock,
         *,
         renderer_state: RendererState | None = None,
+        fallback_fn: FallbackFn | None = None,
     ) -> SynthesisResult:
         """Synthesizes validated A2UI v1.0 messages for `block`.
 
@@ -1289,6 +1294,11 @@ class ComposedDecisionSynthesizer:
             renderer_state: Optional state the messages are validated against
                 and committed to atomically. Without it, the messages are
                 validated statelessly.
+            fallback_fn: Optional per-turn Tier 3 fallback override. When
+                supplied, it takes precedence over the `fallback_fn` configured
+                on the synthesizer so callers reusing one instance across turns
+                can close over per-turn context such as the original user
+                request.
 
         Returns:
             The `SynthesisResult` of the first tier that produced a surface.
@@ -1313,14 +1323,18 @@ class ComposedDecisionSynthesizer:
         if self._templates:
             route = await self._route(ctx, run)
             if self._config.enable_sufficiency_gate:
-                return await self._dispatch_gated_route(route, ctx, renderer_state, run)
+                return await self._dispatch_gated_route(
+                    route, ctx, renderer_state, run, fallback_fn=fallback_fn
+                )
             result = await self._try_template(route, ctx, renderer_state, run)
             if result is not None:
                 return result
         direct = await self._try_direct(ctx, renderer_state, run)
         if direct is not None:
             return direct
-        return await self._fallback(ctx, route, renderer_state, run)
+        return await self._fallback(
+            ctx, route, renderer_state, run, fallback_fn=fallback_fn
+        )
 
     def _missing_capabilities(
         self,
@@ -1397,10 +1411,15 @@ class ComposedDecisionSynthesizer:
             sufficiency_probability=suff_prob,
         )
 
-    def _has_tier3_handler(self, block: DecisionBlock) -> bool:
+    def _has_tier3_handler(
+        self, block: DecisionBlock, fallback_fn: FallbackFn | None = None
+    ) -> bool:
+        effective_fallback = (
+            fallback_fn if fallback_fn is not None else self._fallback_fn
+        )
         return bool(
             (block.fallback_dsl and self._config.fallback_to_express)
-            or self._fallback_fn is not None
+            or effective_fallback is not None
         )
 
     async def _dispatch_gated_route(
@@ -1409,6 +1428,8 @@ class ComposedDecisionSynthesizer:
         ctx: _TurnContext,
         renderer_state: RendererState | None,
         run: _RunStats,
+        *,
+        fallback_fn: FallbackFn | None = None,
     ) -> SynthesisResult:
         """Dispatches Tier 1, Tier 2, Tier 3, or D3 degraded Tier 1 after Call 1."""
         res = self._resolve_call1_outcome(route)
@@ -1428,7 +1449,9 @@ class ComposedDecisionSynthesizer:
             direct = await self._try_direct(ctx, renderer_state, run)
             if direct is not None:
                 return direct
-        if res.action == "fallback" and not self._has_tier3_handler(ctx.block):
+        if res.action == "fallback" and not self._has_tier3_handler(
+            ctx.block, fallback_fn
+        ):
             if res.template is not None:
                 missing_names = tuple(comp for _, comp in res.missing_keys)
                 degraded = await self._render_template(
@@ -1442,7 +1465,14 @@ class ComposedDecisionSynthesizer:
                 )
                 if degraded is not None:
                     return degraded
-        return await self._fallback(ctx, route, renderer_state, run, resolution=res)
+        return await self._fallback(
+            ctx,
+            route,
+            renderer_state,
+            run,
+            resolution=res,
+            fallback_fn=fallback_fn,
+        )
 
     def _prepare(self, block: DecisionBlock) -> _TurnContext:
         """Redacts the payload and inspects its pointers once per turn."""
@@ -1505,10 +1535,14 @@ class ComposedDecisionSynthesizer:
     ) -> SynthesisResult:
         """Emits `deleteSurface` and forgets the cached plan."""
         self._plan_cache.invalidate(block.surface_id)
-        messages = to_message_models([{
-            "version": _WIRE_VERSION,
-            "deleteSurface": {"surfaceId": block.surface_id},
-        }])
+        messages = to_message_models(
+            [
+                {
+                    "version": _WIRE_VERSION,
+                    "deleteSurface": {"surfaceId": block.surface_id},
+                }
+            ]
+        )
         held = (
             renderer_state is not None
             and renderer_state.get_surface(block.surface_id) is not None
@@ -1534,10 +1568,18 @@ class ComposedDecisionSynthesizer:
             if template is not None
             else ctx.data
         )
-        messages = to_message_models([{
-            "version": _WIRE_VERSION,
-            "updateDataModel": {"surfaceId": sid, "path": _ROOT_PATH, "value": value},
-        }])
+        messages = to_message_models(
+            [
+                {
+                    "version": _WIRE_VERSION,
+                    "updateDataModel": {
+                        "surfaceId": sid,
+                        "path": _ROOT_PATH,
+                        "value": value,
+                    },
+                }
+            ]
+        )
         lowered = self._finalize(messages, renderer_state)
         return SynthesisResult(
             messages=tuple(lowered),
@@ -1595,24 +1637,26 @@ class ComposedDecisionSynthesizer:
         create: dict[str, Any] = {"surfaceId": sid, "catalogId": outcome.catalog_id}
         if template.send_data_model:
             create["sendDataModel"] = True
-        messages = to_message_models([
-            {"version": _WIRE_VERSION, "createSurface": create},
-            {
-                "version": _WIRE_VERSION,
-                "updateComponents": {
-                    "surfaceId": sid,
-                    "components": outcome.components,
+        messages = to_message_models(
+            [
+                {"version": _WIRE_VERSION, "createSurface": create},
+                {
+                    "version": _WIRE_VERSION,
+                    "updateComponents": {
+                        "surfaceId": sid,
+                        "components": outcome.components,
+                    },
                 },
-            },
-            {
-                "version": _WIRE_VERSION,
-                "updateDataModel": {
-                    "surfaceId": sid,
-                    "path": _ROOT_PATH,
-                    "value": _merge_defaults(template.default_data, ctx.data),
+                {
+                    "version": _WIRE_VERSION,
+                    "updateDataModel": {
+                        "surfaceId": sid,
+                        "path": _ROOT_PATH,
+                        "value": _merge_defaults(template.default_data, ctx.data),
+                    },
                 },
-            },
-        ])
+            ]
+        )
         lowered = self._finalize(
             _with_replacement_delete(messages, sid, renderer_state), renderer_state
         )
@@ -1960,6 +2004,7 @@ class ComposedDecisionSynthesizer:
         run: _RunStats,
         *,
         resolution: _Call1Resolution | None = None,
+        fallback_fn: FallbackFn | None = None,
     ) -> SynthesisResult:
         """Runs Tier 3: `fallback_dsl` through Express, then `fallback_fn`."""
         block = ctx.block
@@ -1985,7 +2030,8 @@ class ComposedDecisionSynthesizer:
                 uncovered_capabilities=missing_names,
                 sufficiency_probability=suff_prob,
             )
-        if self._fallback_fn is None:
+        active_fallback = fallback_fn if fallback_fn is not None else self._fallback_fn
+        if active_fallback is None:
             raise A2uiCompilationError(
                 "No preset template, direct catalog binding, or fallback produced"
                 f" a surface for {block.surface_id!r}.",
@@ -2010,7 +2056,7 @@ class ComposedDecisionSynthesizer:
                 if diverted:
                     active = diverted
                     pruned = True
-        produced = await self._fallback_fn(block, active)
+        produced = await active_fallback(block, active)
         return self._finish_fallback(
             to_message_models(list(produced)),
             TIER_FALLBACK_PRUNED if pruned else TIER_FALLBACK_FULL,
@@ -2125,11 +2171,13 @@ def _list_items(
                 and p.value_type == "number"
             )
             if matches:
-                items.append((
-                    p.path,
-                    p.label,
-                    _pointer_option_text(p, mutable=p.path in mutable_set),
-                ))
+                items.append(
+                    (
+                        p.path,
+                        p.label,
+                        _pointer_option_text(p, mutable=p.path in mutable_set),
+                    )
+                )
             elif p.value_type == "array" and value_type in (None, "any", "string"):
                 arr_opt = _array_candidate_option(p, ctx.data)
                 if arr_opt is not None:

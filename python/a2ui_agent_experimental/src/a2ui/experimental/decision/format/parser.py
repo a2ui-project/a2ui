@@ -40,7 +40,7 @@ from a2ui.parser import JSON_PAYLOAD_START_RE, BlockLexer
 from .block import DecisionBlock
 
 if TYPE_CHECKING:
-    from .pipeline import ComposedDecisionSynthesizer
+    from .pipeline import ComposedDecisionSynthesizer, FallbackFn
 
 A2UI_OPEN_TAG = "<a2ui>"
 A2UI_CLOSE_TAG = "</a2ui>"
@@ -178,7 +178,11 @@ class DecisionParser(Parser):
         return self._lexer.tokenize(content)
 
     async def compile_async(
-        self, raw: str, *, renderer_state: RendererState | None = None
+        self,
+        raw: str,
+        *,
+        renderer_state: RendererState | None = None,
+        fallback_fn: FallbackFn | None = None,
     ) -> list[AgentToRendererMessage]:
         """Parses and synthesizes every `DecisionBlock` in one raw block.
 
@@ -186,11 +190,13 @@ class DecisionParser(Parser):
             raw: The JSON text of one `<a2ui>` block.
             renderer_state: Optional state each block's messages are committed
                 to. Without it, messages are validated statelessly.
+            fallback_fn: Optional per-turn Tier 3 fallback override forwarded
+                to `ComposedDecisionSynthesizer.synthesize`.
         """
         messages: list[AgentToRendererMessage] = []
         for block in parse_blocks(raw):
             result = await self._synthesizer.synthesize(
-                block, renderer_state=renderer_state
+                block, renderer_state=renderer_state, fallback_fn=fallback_fn
             )
             messages.extend(result.messages)
         return messages
@@ -218,6 +224,7 @@ class DecisionParser(Parser):
         *,
         renderer_state: RendererState | None = None,
         wrapped: bool = True,
+        fallback_fn: FallbackFn | None = None,
     ) -> list[ResponsePart]:
         """Parses a whole response, synthesizing each block in order.
 
@@ -228,6 +235,8 @@ class DecisionParser(Parser):
             text: The response text.
             renderer_state: The state to commit to; a new one when None.
             wrapped: False if the whole response is one untagged block.
+            fallback_fn: Optional per-turn Tier 3 fallback override forwarded
+                to `compile_async`.
 
         Raises:
             A2uiError: If a block cannot be read or synthesized. The error's
@@ -247,7 +256,9 @@ class DecisionParser(Parser):
                         parts.append(raw_part.part)
                     elif isinstance(raw_part.part, RawA2uiPart) and raw_part.is_final:
                         messages = await self.compile_async(
-                            raw_part.part.a2ui_raw, renderer_state=target
+                            raw_part.part.a2ui_raw,
+                            renderer_state=target,
+                            fallback_fn=fallback_fn,
                         )
                         parts.append(A2uiPart(a2ui=messages))
             except A2uiError as exc:

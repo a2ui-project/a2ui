@@ -172,22 +172,26 @@ def _model(answers: Mapping[str, Any] | None = None) -> MockDecisionModel:
 
 
 def _template_model(answers: Mapping[str, Any] | None = None) -> MockDecisionModel:
-    return _model({
-        "gate:needs_ui": 0.95,
-        "route:tier": ("template", 0.9),
-        "route:template": ("summary", 0.9),
-        **(answers or {}),
-    })
+    return _model(
+        {
+            "gate:needs_ui": 0.95,
+            "route:tier": ("template", 0.9),
+            "route:template": ("summary", 0.9),
+            **(answers or {}),
+        }
+    )
 
 
 def _mcp_model(
     target: str, answers: Mapping[str, Any] | None = None
 ) -> MockDecisionModel:
-    return _model({
-        "select:target": (target, 0.9),
-        f"bind:{target}:htmlContent": "/html",
-        **(answers or {}),
-    })
+    return _model(
+        {
+            "select:target": (target, 0.9),
+            f"bind:{target}:htmlContent": "/html",
+            **(answers or {}),
+        }
+    )
 
 
 def _dicts(messages: Sequence[AgentToRendererMessage]) -> list[dict[str, Any]]:
@@ -289,11 +293,13 @@ async def test_zero_config_mcp_app_binds_through_template_catalogs() -> None:
     synth = ComposedDecisionSynthesizer(model, catalogs=[mcp])
 
     result = await synth.synthesize(
-        DecisionBlock.from_mapping({
-            "surfaceId": "app",
-            "intent": "Run the demo app",
-            "payload": {"html": "<p>hello</p>", "appTitle": "Demo"},
-        })
+        DecisionBlock.from_mapping(
+            {
+                "surfaceId": "app",
+                "intent": "Run the demo app",
+                "payload": {"html": "<p>hello</p>", "appTitle": "Demo"},
+            }
+        )
     )
 
     assert result.tier == "direct_binding"
@@ -338,11 +344,13 @@ async def test_text_only_route_escalates_to_direct_binding() -> None:
     )
 
     result = await synth.synthesize(
-        DecisionBlock.from_mapping({
-            "surfaceId": "app",
-            "intent": "Run the demo app",
-            "payload": {"html": "<p>hello</p>"},
-        })
+        DecisionBlock.from_mapping(
+            {
+                "surfaceId": "app",
+                "intent": "Run the demo app",
+                "payload": {"html": "<p>hello</p>"},
+            }
+        )
     )
 
     assert result.tier == "direct_binding"
@@ -478,11 +486,13 @@ async def test_fallback_dsl_compiles_with_express() -> None:
     )
 
     result = await synth.synthesize(
-        DecisionBlock.from_mapping({
-            "surfaceId": "note",
-            "intent": "Show a note",
-            "fallbackDsl": 'root = Column([t])\nt = Text("hi")',
-        })
+        DecisionBlock.from_mapping(
+            {
+                "surfaceId": "note",
+                "intent": "Show a note",
+                "fallbackDsl": 'root = Column([t])\nt = Text("hi")',
+            }
+        )
     )
 
     assert result.tier == "fallback_dsl"
@@ -562,11 +572,13 @@ async def test_compile_async_runs_inside_a_running_event_loop() -> None:
     basic = _basic()
     fmt = DecisionFormat([basic], _template_model(), presets=[_preset(basic)])
     parser = fmt.create_parser()
-    raw = json.dumps({
-        "surfaceId": "profile",
-        "intent": "Show the profile",
-        "payload": {"name": "Ada", "role": "Engineer"},
-    })
+    raw = json.dumps(
+        {
+            "surfaceId": "profile",
+            "intent": "Show the profile",
+            "payload": {"name": "Ada", "role": "Engineer"},
+        }
+    )
 
     messages = await parser.compile_async(raw)
 
@@ -816,12 +828,14 @@ def test_multicatalog_call1_routes_to_tier2_direct_binding() -> None:
 
 def test_call1_split_mass_stays_in_tier1_when_sufficient() -> None:
     basic = _basic()
-    model = _model({
-        "gate:needs_ui": 0.95,
-        "route:tier": ("template", 0.9),
-        "route:template": {"summary": 0.52, "gallery": 0.44, "none": 0.04},
-        "fit:preset_sufficient": 0.9,
-    })
+    model = _model(
+        {
+            "gate:needs_ui": 0.95,
+            "route:tier": ("template", 0.9),
+            "route:template": {"summary": 0.52, "gallery": 0.44, "none": 0.04},
+            "fit:preset_sufficient": 0.9,
+        }
+    )
 
     async def fallback_fn(_block: DecisionBlock, _cats: Sequence[CatalogApi]) -> Any:
         raise AssertionError("fallback_fn must not run on sufficient split-mass turn")
@@ -859,13 +873,15 @@ def test_call1_uncovered_capability_routes_to_tier3_despite_high_template_score(
         fallback_called = True
         return _note_messages(block.surface_id, basic.catalog_id)
 
-    model = _model({
-        "gate:needs_ui": 0.95,
-        "route:tier": ("template", 0.9),
-        "route:template": ("form", 0.85),
-        "fit:preset_sufficient": 0.9,
-        "need:0:DateTimeInput": 0.9,
-    })
+    model = _model(
+        {
+            "gate:needs_ui": 0.95,
+            "route:tier": ("template", 0.9),
+            "route:template": ("form", 0.85),
+            "fit:preset_sufficient": 0.9,
+            "need:0:DateTimeInput": 0.9,
+        }
+    )
     synth = ComposedDecisionSynthesizer(
         model,
         catalogs=[basic],
@@ -898,12 +914,14 @@ def test_call1_route_template_none_abstention_skips_tier1() -> None:
         fallback_called = True
         return _note_messages(block.surface_id, basic.catalog_id)
 
-    model = _model({
-        "gate:needs_ui": 0.95,
-        "route:tier": ("template", 0.9),
-        "route:template": {"none": 0.65, "summary": 0.35},
-        "fit:preset_sufficient": 0.9,
-    })
+    model = _model(
+        {
+            "gate:needs_ui": 0.95,
+            "route:tier": ("template", 0.9),
+            "route:template": {"none": 0.65, "summary": 0.35},
+            "fit:preset_sufficient": 0.9,
+        }
+    )
     synth = ComposedDecisionSynthesizer(
         model, catalogs=[basic], presets=[_preset(basic)], fallback_fn=fallback_fn
     )
@@ -981,13 +999,15 @@ def test_call1_d3_best_effort_degraded_tier1_skips_plan_cache() -> None:
     basic = _basic()
     from a2ui.experimental.decision.presets.basic import BASIC_CATALOG_PRESET
 
-    model = _model({
-        "gate:needs_ui": 0.95,
-        "route:tier": ("template", 0.9),
-        "route:template": ("form", 0.85),
-        "fit:preset_sufficient": 0.9,
-        "need:0:DateTimeInput": 0.9,
-    })
+    model = _model(
+        {
+            "gate:needs_ui": 0.95,
+            "route:tier": ("template", 0.9),
+            "route:template": ("form", 0.85),
+            "fit:preset_sufficient": 0.9,
+            "need:0:DateTimeInput": 0.9,
+        }
+    )
     synth = ComposedDecisionSynthesizer(
         model,
         catalogs=[basic],
@@ -1022,11 +1042,13 @@ def test_call1_non_finite_scores_and_config_validation() -> None:
     basic = _basic()
     from a2ui.experimental.decision.presets.basic import BASIC_CATALOG_PRESET
 
-    legacy_model = _model({
-        "gate:needs_ui": 0.95,
-        "route:tier": ("template", 0.9),
-        "route:template": ("form", 0.85),
-    })
+    legacy_model = _model(
+        {
+            "gate:needs_ui": 0.95,
+            "route:tier": ("template", 0.9),
+            "route:template": ("form", 0.85),
+        }
+    )
     synth = ComposedDecisionSynthesizer(
         legacy_model,
         catalogs=[basic],
@@ -1043,6 +1065,61 @@ def test_call1_non_finite_scores_and_config_validation() -> None:
     assert res.tier == "template"
     assert res.degraded is False
     assert res.sufficiency_probability is None
+
+
+def test_per_turn_fallback_fn_override_on_synthesizer_and_parser() -> None:
+    basic = _basic()
+    from a2ui.experimental.decision.presets.basic import BASIC_CATALOG_PRESET
+
+    model = _model(
+        {
+            "gate:needs_ui": 0.95,
+            "route:tier": ("template", 0.9),
+            "route:template": ("form", 0.85),
+            "fit:preset_sufficient": 0.2,
+        }
+    )
+    calls: list[str] = []
+
+    async def default_fb(
+        block: DecisionBlock, cats: Sequence[CatalogApi]
+    ) -> list[Mapping[str, Any]]:
+        calls.append("default")
+        return _note_messages(block.surface_id, cats[0].catalog_id)
+
+    async def turn_fb(
+        block: DecisionBlock, cats: Sequence[CatalogApi]
+    ) -> list[Mapping[str, Any]]:
+        calls.append("turn")
+        return _note_messages(block.surface_id, cats[0].catalog_id)
+
+    # 1. Per-turn fallback_fn overrides the instance default on synthesize().
+    synth = ComposedDecisionSynthesizer(
+        model,
+        catalogs=[basic],
+        presets=[BASIC_CATALOG_PRESET],
+        fallback_fn=default_fb,
+    )
+    res = asyncio.run(
+        synth.synthesize(
+            DecisionBlock(surface_id="s1", intent="Custom", payload={"a": 1}),
+            fallback_fn=turn_fb,
+        )
+    )
+    assert res.tier == "fallback_full_catalog"
+    assert res.degraded is False
+    assert calls == ["turn"]
+
+    # 2. Per-turn fallback_fn via DecisionParser.parse_response_async() enables
+    #    Tier 3 even when DecisionFormat was constructed with fallback_fn=None.
+    fmt = DecisionFormat(
+        [basic], model, presets=[BASIC_CATALOG_PRESET], fallback_fn=None
+    )
+    parser = fmt.create_parser()
+    raw = '<a2ui>{"surfaceId": "s2", "intent": "Custom", "payload": {"a": 1}}</a2ui>'
+    parts = asyncio.run(parser.parse_response_async(raw, fallback_fn=turn_fb))
+    assert any(isinstance(p, A2uiPart) and p.a2ui for p in parts)
+    assert calls == ["turn", "turn"]
 
 
 def _note_messages(surface_id: str, catalog_id: str) -> list[Mapping[str, Any]]:
