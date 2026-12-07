@@ -20,13 +20,18 @@ The release scripts retrieve this authentication token using
 ## Release Workflow
 
 All scripts should be executed from the repository root. The workflow consists
-of a pull request bumping the versions of the packages to release, followed by
-publishing from the `main` branch.
+of a `release(npm):` PR (so [pr_lint.yml](../../../.github/workflows/pr_lint.yml)
+rule L6 accepts the `CHANGELOG.md` edits) that generates the `## X.Y.Z`
+`CHANGELOG.md` sections and bumps the versions of the packages to release,
+followed by publishing from the `main` branch.
 
-### 1. Increment Versions (in a Pull Request)
+### 1. Generate release notes and increment versions (in a Pull Request)
 
-`increment_version.mjs` can be run on a local branch to bump package versions
-and synchronize locks:
+Use the [`a2ui-release-notes`](../../../.agents/skills/a2ui-release-notes/SKILL.md)
+skill in dependency order to generate each released package's `## X.Y.Z`
+`CHANGELOG.md` section, verify its SemVer bump, and open a `release(npm):` PR.
+Step 8 of the skill invokes `increment_version.mjs` with the target version;
+when bumping package versions manually instead, run:
 
 ```sh
 # Increment patch version automatically (e.g., 0.9.5 -> 0.9.6)
@@ -36,8 +41,7 @@ and synchronize locks:
 ./typescript/scripts/increment_version.mjs lit 0.10.0-beta.1
 ```
 
-This branch should be merged into `main` through a PR as with any other change
-to the repo.
+Merge this branch into `main` through a `release(npm):` PR.
 
 **CLI parameters for `increment_version.mjs`:**
 

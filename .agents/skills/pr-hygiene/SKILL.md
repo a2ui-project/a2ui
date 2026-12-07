@@ -57,7 +57,7 @@ metadata:
 - **Actionable Guidance**:
   - Write a clear, self-contained PR description that details the specific problem, solution, and verification steps for this PR alone.
   - Avoid relying on ephemeral stack metadata (e.g., avoid "Part 2 of 5" or "stacked on top of #123").
-  - When a PR modifies the public API or consumer-facing behavior of a published package, update its `CHANGELOG.md` following [`update-changelog`](../update-changelog/SKILL.md).
+  - Do not edit package `CHANGELOG.md` files in feature PRs; changelogs are generated at release time. Instead, summarize consumer-facing changes in the PR title and description, following the conventional title rules enforced by [pr_lint.yml](../../../.github/workflows/pr_lint.yml) (rule L1: `<type>(<scope>)!: <subject>` within 120 characters; rule L2: use `!` whenever the `breaking-change` label or a `BREAKING CHANGE:` footer is present, and vice versa; rule L6: reserve `CHANGELOG.md` edits for `release(...)` or `chore(release):` PRs or PRs labeled `changelog-edit`).
   - Ensure the PR compiles cleanly and passes all format checks, lints, and unit tests independently before requesting review.
 - **Reviewer / Agent Checklist**:
   - [ ] The PR description clearly explains the motivation, changes, and verification steps independently.
