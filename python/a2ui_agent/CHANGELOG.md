@@ -1,11 +1,5 @@
 ## Unreleased
 
-- (v1_0) `DirectJsonPromptGenerator.generate_base_rules` adds a workflow rule
-  telling the model that component IDs must be UAX #31 identifiers (letters,
-  digits and underscores, not starting with a digit), which v1.0 validators
-  require but the `ComponentId` schema does not state. Prompts for earlier
-  protocol versions are unchanged
-  ([#4609](https://github.com/a2ui-project/a2ui/issues/4609), [#4615](https://github.com/a2ui-project/a2ui/pull/4615)).
 - Added the unified `a2ui.agent` public facade package
   ([#4549](https://github.com/a2ui-project/a2ui/pull/4549)).
 - `ExpressPromptGenerator` now documents component property descriptions shared
@@ -23,6 +17,12 @@
   `{componentId, path}` list template
   ([#4357](https://github.com/a2ui-project/a2ui/issues/4357),
   [#4358](https://github.com/a2ui-project/a2ui/pull/4358)).
+- (v1_0) `DirectJsonPromptGenerator.generate_base_rules` adds a workflow rule
+  telling the model that component IDs must be UAX 31 identifiers (letters,
+  digits and underscores, not starting with a digit), which v1.0 validators
+  require but the `ComponentId` schema does not state. Prompts for earlier
+  protocol versions are unchanged
+  ([#4609](https://github.com/a2ui-project/a2ui/issues/4609), [#4615](https://github.com/a2ui-project/a2ui/pull/4615)).
 - Added `RendererState.commit(payload)` for atomic apply + topology validation
   and `RendererState.surface_catalogs` for reading tracked surface default
   catalogs, and updated `validate_payload` to preserve

@@ -2,12 +2,6 @@
 
 ## Unreleased
 
-- (v1_0) `DirectJsonPromptGenerator.generateBaseRules` adds a workflow rule
-  telling the model that component IDs must be UAX #31 identifiers (letters,
-  digits and underscores, not starting with a digit), which v1.0 validators
-  require but the `ComponentId` schema does not state. Prompts for earlier
-  protocol versions are unchanged
-  ([#4609](https://github.com/a2ui-project/a2ui/issues/4609), [#4615](https://github.com/a2ui-project/a2ui/pull/4615)).
 - **Breaking:** (v1_0) `RendererState.checkTopology` and `validatePayload` on
   created surfaces (and therefore `Parser.parseResponse` and `ResponseStream`)
   reject v1.0 `{"@call": "@index"}` function calls on components reachable from
@@ -17,6 +11,12 @@
   `@index` only on components rendered inside a `{componentId, path}` list
   template ([#4357](https://github.com/a2ui-project/a2ui/issues/4357),
   [#4358](https://github.com/a2ui-project/a2ui/pull/4358)).
+- (v1_0) `DirectJsonPromptGenerator.generateBaseRules` adds a workflow rule
+  telling the model that component IDs must be UAX 31 identifiers (letters,
+  digits and underscores, not starting with a digit), which v1.0 validators
+  require but the `ComponentId` schema does not state. Prompts for earlier
+  protocol versions are unchanged
+  ([#4609](https://github.com/a2ui-project/a2ui/issues/4609), [#4615](https://github.com/a2ui-project/a2ui/pull/4615)).
 - The Express decompiler writes every multi-line string as a raw
   triple-quoted string (`r"""..."""`), falling back to an escaped triple-quoted
   string when a value contains `"""` or ends in `"`, and the Express prompt
