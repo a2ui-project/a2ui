@@ -35,7 +35,13 @@ import re
 import time
 from typing import Any, Literal
 
-from inspect_ai.model import ChatMessageSystem, ChatMessageUser, ModelUsage, get_model
+from inspect_ai.model import (
+    ChatMessageAssistant,
+    ChatMessageSystem,
+    ChatMessageUser,
+    ModelUsage,
+    get_model,
+)
 from inspect_ai.model._model import sample_model_usage
 from inspect_ai.scorer import (
     NOANSWER,
@@ -707,6 +713,7 @@ def stage3_rubric_judge(
             if parsed is not None:
                 break
             if attempt == 0:
+                messages.append(ChatMessageAssistant(content=last_completion))
                 messages.append(
                     ChatMessageUser(
                         content=(

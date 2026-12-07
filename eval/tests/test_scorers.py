@@ -868,17 +868,24 @@ async def test_stage3_rubric_judge_retries_and_returns_noanswer() -> None:
             "rubric_criteria": [{"id": "c1", "check": "Shows title"}],
         },
     )
+    seen_roles: list[list[str]] = []
+
+    async def fake_generate(msgs: list) -> MagicMock:
+        seen_roles.append([m.role for m in msgs])
+        return MagicMock(
+            completion="not json" if len(seen_roles) == 1 else "still not json"
+        )
+
     fake_model = MagicMock()
-    fake_model.generate = AsyncMock(
-        side_effect=[
-            MagicMock(completion="not json"),
-            MagicMock(completion="still not json"),
-        ]
-    )
+    fake_model.generate = AsyncMock(side_effect=fake_generate)
     with patch("a2ui_eval.scorers.get_model", return_value=fake_model):
         scorer_fn = stage3_rubric_judge(model="google/gemini-3.6-flash")
         score = await scorer_fn(state, Target("fallback"))
 
     assert fake_model.generate.call_count == 2
+    assert seen_roles == [
+        ["system", "user"],
+        ["system", "user", "assistant", "user"],
+    ]
     assert score.value == NOANSWER
     assert score.metadata["judge_parse_error"] is True
