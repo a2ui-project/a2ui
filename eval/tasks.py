@@ -139,6 +139,7 @@ def build_task(
     subagent_format: str = "direct_json",
     split: str = "all",
     track: str = "all",
+    score_all_stage3: bool = False,
 ) -> Task:
     """Builds the evaluation task for one protocol version.
 
@@ -190,6 +191,7 @@ def build_task(
                 model=grading_model,
                 no_judge=no_judge,
                 grader_version=GRADER_VERSION,
+                score_all=score_all_stage3,
             ),
         ],
         metadata={
@@ -198,6 +200,7 @@ def build_task(
             "subagent_format": subagent_format,
             "max_validation_retries": max_validation_retries,
             "no_judge": no_judge,
+            "score_all_stage3": score_all_stage3,
             "tags": tags,
             "split": split,
             "track": track,
@@ -218,6 +221,7 @@ def a2ui_v0_9_1_eval(
     subagent_format: str = "direct_json",
     split: str = "all",
     track: str = "all",
+    score_all_stage3: bool = False,
 ) -> Task:
     """Evaluation task for A2UI v0.9.1 protocol generation."""
     if list_models:
@@ -234,6 +238,7 @@ def a2ui_v0_9_1_eval(
         subagent_format=subagent_format,
         split=split,
         track=track,
+        score_all_stage3=score_all_stage3,
     )
 
 
@@ -249,6 +254,7 @@ def a2ui_v1_0_eval(
     subagent_format: str = "direct_json",
     split: str = "all",
     track: str = "all",
+    score_all_stage3: bool = False,
 ) -> Task:
     """Evaluation task for A2UI v1.0 protocol generation."""
     if list_models:
@@ -265,4 +271,5 @@ def a2ui_v1_0_eval(
         subagent_format=subagent_format,
         split=split,
         track=track,
+        score_all_stage3=score_all_stage3,
     )

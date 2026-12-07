@@ -497,13 +497,89 @@ def _solver_failure_score(state: TaskState) -> Score | None:
     return None
 
 
+def classify_stage1_failure(error_text: str, *, expect_no_ui: bool = False) -> str:
+    """Classifies a Stage 1 failure into syntax, schema, graph, or lifecycle."""
+    if expect_no_ui:
+        return "lifecycle"
+    low = (error_text or "").lower()
+    if any(
+        tok in low
+        for tok in (
+            "deletesurface",
+            "surface lifecycle",
+            "non-existent surface",
+            "nonexistent surface",
+            "unknown surface",
+            "surface not found",
+            "surface_id",
+            "surfaceid",
+            "expected no ui",
+            "disallowed message",
+            "allowed_messages",
+        )
+    ):
+        return "lifecycle"
+    if any(
+        tok in low
+        for tok in (
+            "duplicate id",
+            "duplicate component",
+            "missing root",
+            "no root",
+            "dangling",
+            "cycle",
+            "circular",
+            "unreferenced",
+            "orphan",
+            "child id",
+            "unknown child",
+        )
+    ):
+        return "graph"
+    if any(
+        tok in low
+        for tok in (
+            "schema",
+            "unknown component",
+            "catalog",
+            "additional properties",
+            "required property",
+            "is not of type",
+            "validation error",
+            "invalid property",
+            "not allowed",
+        )
+    ):
+        return "schema"
+    return "syntax"
+
+
+def _attach_stage1_failure_metadata(
+    state: TaskState, score_obj: Score, *, expect_no_ui: bool = False
+) -> Score:
+    category = classify_stage1_failure(
+        score_obj.explanation or "", expect_no_ui=expect_no_ui
+    )
+    state.metadata["stage1_failure_category"] = category
+    state.metadata["one_shot_pass"] = False
+    meta = dict(score_obj.metadata or {})
+    meta["stage1_failure_category"] = category
+    meta["one_shot_pass"] = False
+    return Score(
+        value=score_obj.value,
+        answer=score_obj.answer,
+        explanation=score_obj.explanation,
+        metadata=meta,
+    )
+
+
 @scorer(metrics=[accuracy(), stderr()])
 def stage1_schema_scorer(version: str) -> Scorer:
     """Stage 1 scorer: validates A2UI wire schema/topology or expect_no_ui.
 
-    Records `state.metadata["a2ui_stage1_passed"]` and persists
-    `state.metadata["compiled_messages"]` on fallback parses so Stage 2
-    always receives compiled messages.
+    Records `state.metadata["a2ui_stage1_passed"]`, `stage1_failure_category`,
+    `one_shot_pass`, and persists `state.metadata["compiled_messages"]` on
+    fallback parses so Stage 2 always receives compiled messages.
     """
 
     async def score(
@@ -516,7 +592,7 @@ def stage1_schema_scorer(version: str) -> Scorer:
         early = _solver_failure_score(state)
         if early is not None:
             state.metadata[STAGE1_PASSED_KEY] = False
-            return early
+            return _attach_stage1_failure_metadata(state, early)
 
         resolved_catalog_path = str(GIT_ROOT / state.metadata["catalog"])
         answer_text = state.output.completion or ""
@@ -525,12 +601,15 @@ def stage1_schema_scorer(version: str) -> Scorer:
         )
         if isinstance(messages, Score):
             state.metadata[STAGE1_PASSED_KEY] = False
-            return messages
+            return _attach_stage1_failure_metadata(state, messages)
         state.metadata[STAGE1_PASSED_KEY] = True
+        one_shot = bool(state.metadata.get("first_attempt_valid", True))
+        state.metadata["one_shot_pass"] = one_shot
         return Score(
             value=1.0,
             answer=json.dumps(messages, indent=2),
             explanation="Valid A2UI payload",
+            metadata={"one_shot_pass": one_shot},
         )
 
     return score
@@ -541,32 +620,47 @@ def _score_expect_no_ui(state: TaskState) -> Score:
     if not state.output:
         state.metadata[STAGE1_PASSED_KEY] = False
         state.metadata[STAGE12_PASSED_KEY] = False
-        return Score(
-            value=0.0,
-            explanation="No model output (generation failed or was interrupted)",
+        return _attach_stage1_failure_metadata(
+            state,
+            Score(
+                value=0.0,
+                explanation="No model output (generation failed or was interrupted)",
+            ),
+            expect_no_ui=True,
         )
     completion = state.output.completion or ""
     if state.metadata.get(SUBAGENT_TOOL_CALLED_KEY):
         state.metadata[STAGE1_PASSED_KEY] = False
         state.metadata[STAGE12_PASSED_KEY] = False
-        return Score(
-            value=0.0,
-            answer=completion,
-            explanation="Expected no UI, but a2ui_specialist tool was invoked.",
+        return _attach_stage1_failure_metadata(
+            state,
+            Score(
+                value=0.0,
+                answer=completion,
+                explanation="Expected no UI, but a2ui_specialist tool was invoked.",
+            ),
+            expect_no_ui=True,
         )
     if _SENTINEL_BLOCK_RE.search(completion):
         state.metadata[STAGE1_PASSED_KEY] = False
         state.metadata[STAGE12_PASSED_KEY] = False
-        return Score(
-            value=0.0,
-            answer=completion,
-            explanation="Expected no UI, but completion contained an A2UI block.",
+        return _attach_stage1_failure_metadata(
+            state,
+            Score(
+                value=0.0,
+                answer=completion,
+                explanation="Expected no UI, but completion contained an A2UI block.",
+            ),
+            expect_no_ui=True,
         )
     state.metadata[STAGE1_PASSED_KEY] = True
+    one_shot = bool(state.metadata.get("first_attempt_valid", True))
+    state.metadata["one_shot_pass"] = one_shot
     return Score(
         value=1.0,
         answer=completion,
         explanation="No A2UI block emitted (expect_no_ui passed).",
+        metadata={"one_shot_pass": one_shot},
     )
 
 
@@ -675,12 +769,14 @@ def stage3_rubric_judge(
     instructions: str | None = None,
     no_judge: bool = False,
     grader_version: str = GRADER_VERSION,
+    score_all: bool = False,
 ) -> Scorer:
     """Stage 3 scorer: atomic binary checklist judge with NOANSWER fallback."""
     system_prompt = instructions or BINARY_RUBRIC_SYSTEM_PROMPT
 
     async def score(state: TaskState, target: Target) -> Score:
-        if state.metadata.get(STAGE12_PASSED_KEY) is False:
+        stage12_failed = state.metadata.get(STAGE12_PASSED_KEY) is False
+        if stage12_failed and not score_all:
             return Score(
                 value=0.0,
                 explanation=_JUDGE_SKIPPED_AFTER_FAILURE,

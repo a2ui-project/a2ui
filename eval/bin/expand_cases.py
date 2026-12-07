@@ -251,10 +251,83 @@ def mutate_stateful_update(
     return derived
 
 
+MUTATED_CATALOG_REL_PATH = "eval/datasets/catalogs/mutated_basic_v1.json"
+MUTATED_CATALOG_ID = (
+    "https://a2ui.org/specification/v1_0/catalogs/mutated_basic/catalog.json"
+)
+MUTATED_PROP_ALIASES: dict[str, str] = {
+    "text": "content",
+    "label": "caption",
+    "url": "src",
+}
+MUTATED_DROPPED_OPTIONAL_PROPS: set[str] = {"usageHint", "weight", "variant"}
+
+
+def build_mutated_catalog_schema(base_catalog: dict[str, Any]) -> dict[str, Any]:
+    """Deterministically mutates a catalog schema by aliasing properties and dropping styling props."""
+    mutated = copy.deepcopy(base_catalog)
+    if "$id" in mutated:
+        mutated["$id"] = MUTATED_CATALOG_ID
+    if "catalogId" in mutated:
+        mutated["catalogId"] = MUTATED_CATALOG_ID
+
+    components = mutated.get("components")
+    if isinstance(components, dict):
+        for comp_schema in components.values():
+            if not isinstance(comp_schema, dict):
+                continue
+            _mutate_component_schema(comp_schema)
+    return mutated
+
+
+def _mutate_component_schema(schema: dict[str, Any]) -> None:
+    """Aliases property names and drops optional styling properties recursively."""
+    if not isinstance(schema, dict):
+        return
+    for key in ("allOf", "anyOf", "oneOf"):
+        if key in schema and isinstance(schema[key], list):
+            for sub in schema[key]:
+                _mutate_component_schema(sub)
+    if "not" in schema and isinstance(schema["not"], dict):
+        _mutate_component_schema(schema["not"])
+    if "items" in schema and isinstance(schema["items"], dict):
+        _mutate_component_schema(schema["items"])
+    props = schema.get("properties")
+    if not isinstance(props, dict):
+        return
+    required = list(schema.get("required") or [])
+    new_props: dict[str, Any] = {}
+    for prop_name, prop_def in props.items():
+        if isinstance(prop_def, dict):
+            _mutate_component_schema(prop_def)
+        if prop_name in MUTATED_DROPPED_OPTIONAL_PROPS and prop_name not in required:
+            continue
+        aliased = MUTATED_PROP_ALIASES.get(prop_name, prop_name)
+        new_props[aliased] = prop_def
+    schema["properties"] = new_props
+    if required:
+        schema["required"] = [MUTATED_PROP_ALIASES.get(r, r) for r in required]
+
+
+def mutate_mutated_catalog(
+    sample: dict[str, Any], version_dir: str
+) -> dict[str, Any] | None:
+    """Re-targets a v1.0 sample onto the deterministic mutated basic catalog."""
+    if version_dir != "v1_0":
+        return None
+    derived = _derive(sample, "mutated_catalog", "mutated_catalog")
+    _with_catalogs(derived, [{"path": MUTATED_CATALOG_REL_PATH}])
+    if "assertions" in sample and sample["assertions"]:
+        derived["assertions"] = dict(sample["assertions"])
+        derived["assertions"]["catalog_ids"] = [MUTATED_CATALOG_ID]
+    return derived
+
+
 MUTATIONS: dict[str, Mutation] = {
     "multi_catalog": mutate_multi_catalog,
     "pruned": mutate_pruned,
     "stateful_update": mutate_stateful_update,
+    "mutated_catalog": mutate_mutated_catalog,
 }
 
 

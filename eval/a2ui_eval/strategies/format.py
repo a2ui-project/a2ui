@@ -247,6 +247,11 @@ def compile_format_payload(
 
         assertions = state.metadata.get("assertions") or {}
         if assertions.get("expect_no_ui"):
+            state.metadata["pass_at_1"] = True
+            state.metadata["pass_at_k"] = True
+            state.metadata["first_attempt_valid"] = True
+            state.metadata["validation_retries_used"] = 0
+            state.metadata["compile_status"] = "clean"
             return state
 
         resolved_catalog_path = str(GIT_ROOT / state.metadata["catalog"])
@@ -276,8 +281,16 @@ def compile_format_payload(
             ).strip()
             result = await _attempt_compile(ctx, completion)
 
+        first_attempt_valid = bool(state.metadata["pass_at_1"])
         state.metadata["pass_at_k"] = result.ok
+        state.metadata["first_attempt_valid"] = first_attempt_valid
         state.metadata["validation_retries_used"] = retries_used
+        if first_attempt_valid:
+            state.metadata["compile_status"] = "clean"
+        elif result.ok:
+            state.metadata["compile_status"] = "repaired"
+        else:
+            state.metadata["compile_status"] = "failed"
         _apply_compile_result(state, result, completion)
         return state
 
