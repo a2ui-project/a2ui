@@ -16,7 +16,9 @@ import A2UICore
 import Foundation
 import JSONSchema
 
-public final class FormatNumberFunction: FunctionImplementation, Sendable {
+public final class FormatNumberFunction: FunctionImplementation,
+  StringNumericValueAcceptingFunction, Sendable
+{
   public let api = FunctionAPI(
     name: "formatNumber",
     description: "Formats a number with the specified grouping and decimal precision.",
@@ -48,12 +50,7 @@ public final class FormatNumberFunction: FunctionImplementation, Sendable {
   }
 
   public func evaluate(arguments: [String: JSONValue], context: DataContext) throws -> JSONValue {
-    let numberValue: Double
-    if let val = arguments["value"]?.doubleValue {
-      numberValue = val
-    } else if let valStr = arguments["value"]?.stringValue, let parsed = Double(valStr) {
-      numberValue = parsed
-    } else {
+    guard let numberValue = arguments["value"]?.parsedFiniteNumber else {
       return .string("")
     }
 
