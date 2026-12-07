@@ -154,17 +154,22 @@ export class DataModel {
     // Only an absent root is replaced with a container. A primitive root is a
     // value the caller put there, and writing a path through it is the same
     // error as writing through a primitive at any other depth.
-    if (this.data !== undefined && this.data !== null && typeof this.data !== 'object') {
+    if (this.data === undefined || this.data === null) {
+      const root: Record<string, unknown> = {};
+      root[segments[0]] =
+        segments.length === 1
+          ? cloneValue(value)
+          : this.buildDetachedSubtree(path, segments.slice(1), value);
+      this.data = root;
+      this.notifySignals(path);
+      return this;
+    }
+
+    if (typeof this.data !== 'object') {
       throw new A2uiDataError(
         `Cannot set path '${path}': the data model root is a primitive value.`,
         path,
       );
-    }
-
-    if (this.data === undefined || this.data === null) {
-      this.data = this.buildDetachedSubtree(path, segments, value, true) as Record<string, unknown>;
-      this.notifySignals(path);
-      return this;
     }
 
     let current: Record<string, unknown> | unknown[] = this.data;
@@ -173,7 +178,7 @@ export class DataModel {
       let nextVal: unknown;
 
       if (Array.isArray(current)) {
-        const index = this.assertValidArrayIndex(path, segment);
+        const index = this.parseArrayIndex(path, segment);
         nextVal = current[index];
         if (nextVal === undefined || nextVal === null) {
           current[index] = this.buildDetachedSubtree(path, segments.slice(i + 1), value);
@@ -206,7 +211,7 @@ export class DataModel {
 
     const lastSegment = segments[segments.length - 1];
     if (Array.isArray(current)) {
-      const lastIndex = this.assertValidArrayIndex(path, lastSegment);
+      const lastIndex = this.parseArrayIndex(path, lastSegment);
       if (removes) {
         // Deleting an index past the end of the array is a no-op. Assigning
         // here would extend `length` and materialise entries never set.
@@ -230,45 +235,36 @@ export class DataModel {
   // error or clone failure throws without leaving partial mutations behind.
   private buildDetachedSubtree(
     path: string,
-    remaining: readonly string[],
+    remainingSegments: readonly string[],
     value: unknown,
-    forceObjectRoot = false,
   ): Record<string, unknown> | unknown[] {
-    const createContainer = (
-      nextSegment: string,
-      forceObject = false,
-    ): Record<string, unknown> | unknown[] => {
-      if (!forceObject && isNumeric(nextSegment)) {
-        this.assertValidArrayIndex(path, nextSegment);
-        return [];
-      }
-      return {};
-    };
-
-    const root = createContainer(remaining[0], forceObjectRoot);
+    const root: Record<string, unknown> | unknown[] = isNumeric(remainingSegments[0]) ? [] : {};
     let current = root;
-    for (let i = 0; i < remaining.length - 1; i++) {
-      const segment = remaining[i];
-      const child = createContainer(remaining[i + 1]);
+
+    for (let i = 0; i < remainingSegments.length - 1; i++) {
+      const segment = remainingSegments[i];
+      const child: Record<string, unknown> | unknown[] = isNumeric(remainingSegments[i + 1])
+        ? []
+        : {};
       if (Array.isArray(current)) {
-        current[this.assertValidArrayIndex(path, segment)] = child;
+        current[this.parseArrayIndex(path, segment)] = child;
       } else {
         current[segment] = child;
       }
       current = child;
     }
 
-    const leafSegment = remaining[remaining.length - 1];
-    const clonedLeaf = cloneValue(value);
+    const leafSegment = remainingSegments[remainingSegments.length - 1];
     if (Array.isArray(current)) {
-      current[this.assertValidArrayIndex(path, leafSegment)] = clonedLeaf;
+      const leafIndex = this.parseArrayIndex(path, leafSegment);
+      current[leafIndex] = cloneValue(value);
     } else {
-      current[leafSegment] = clonedLeaf;
+      current[leafSegment] = cloneValue(value);
     }
     return root;
   }
 
-  private assertValidArrayIndex(path: string, segment: string): number {
+  private parseArrayIndex(path: string, segment: string): number {
     if (!isNumeric(segment)) {
       throw new A2uiDataError(
         `Cannot use non-numeric segment '${segment}' on an array in path '${path}'.`,
