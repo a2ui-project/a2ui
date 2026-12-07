@@ -36,4 +36,4 @@ No installation is needed.
 
 $329. [Add to Cart]
 
-Self-link: https://github.com/polina-c/a2ui-spikes/blob/main/simple_chat/doc/domain/just_shining/landing_pages/mini.md
+Self-link: https://github.com/a2ui-project/a2ui/blob/1257e213288b3615121a8a7edcb2b05e886c620f/samples/simple_chat/text_only/domain/landing_pages/mini.md
