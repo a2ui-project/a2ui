@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 Google LLC
+ * Copyright 2024 Google LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -616,18 +616,23 @@ class ExpressCompiler(catalogs: List<CatalogApi>) {
         if (hasDatabinding(arg, rawSymbols)) {
           throw ExpressForbiddenDatabindingError(compName, propName)
         }
-        if (mappedVal is JsonArray && CatalogSchemaHelper.schemaExpectsOptionObjects(propSchema)) {
-          mappedVal =
-            JsonArray(
-              mappedVal.map { opt ->
-                if (opt is JsonPrimitive && opt.isString) {
-                  JsonObject(mapOf("label" to opt, "value" to opt))
-                } else {
-                  opt
-                }
+      }
+
+      if (
+        propSchema != null &&
+          mappedVal is JsonArray &&
+          CatalogSchemaHelper.schemaExpectsOptionObjects(propSchema)
+      ) {
+        mappedVal =
+          JsonArray(
+            mappedVal.map { opt ->
+              if (opt is JsonPrimitive && opt.isString) {
+                JsonObject(mapOf("label" to opt, "value" to opt))
+              } else {
+                opt
               }
-            )
-        }
+            }
+          )
       }
 
       val enumVals = compHelper.getPropertyEnum(compName, propName)

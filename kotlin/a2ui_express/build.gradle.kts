@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 Google LLC
+ * Copyright 2024 Google LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -34,12 +34,13 @@ repositories { mavenCentral() }
 dependencies {
   api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
 
-  testImplementation(kotlin("test"))
+  testImplementation(kotlin("test-junit"))
+  testImplementation("junit:junit:4.13.2")
   testImplementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.17.2")
 }
 
 tasks.test {
-  useJUnitPlatform()
+  useJUnit()
   val manifestDir = providers.environmentVariable("A2UI_CONFORMANCE_MANIFEST_DIR")
   if (manifestDir.isPresent) {
     environment("A2UI_CONFORMANCE_MANIFEST_DIR", manifestDir.get())
@@ -63,6 +64,9 @@ val copySpecs by
     val repoRoot = findRepoRoot()
     from(File(repoRoot, "specification/v1_0/json/common_types.json")) {
       into("com/google/a2ui/assets/1.0")
+    }
+    from(File(repoRoot, "catalogs/basic/v1/catalog.json")) {
+      into("com/google/a2ui/assets/1.0/catalogs/basic")
     }
     into(layout.buildDirectory.dir("generated/resources/specs"))
   }

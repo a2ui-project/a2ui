@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 Google LLC
+ * Copyright 2024 Google LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -19,6 +19,7 @@ package com.google.a2ui.agent.inferenceformats.express
 import com.google.a2ui.agent.parser.RawA2uiPart
 import com.google.a2ui.agent.parser.RawResponsePart
 import com.google.a2ui.agent.parser.TextPart
+import com.google.a2ui.core.common.Uax31Identifier
 
 /**
  * State-machine scanner extracting `<a2ui>...</a2ui>` Express blocks from one-shot LLM responses,
@@ -123,7 +124,7 @@ internal object ExpressBlockLexer {
             (ch == 'r' || ch == 'R') &&
               i + 1 < end &&
               content[i + 1] == '"' &&
-              (i == start || !(content[i - 1].isLetterOrDigit() || content[i - 1] == '_'))
+              (i == start || !Uax31Identifier.isXidContinue(Character.codePointBefore(content, i)))
           ) {
             if (i + 3 < end && content.startsWith("\"\"\"", i + 1)) {
               tripleQuote = true
@@ -196,6 +197,9 @@ internal object ExpressBlockLexer {
             return i to (closeMatch.range.last + 1)
           }
           if (content[i] == '\n' || content[i] == '\r') {
+            if (content[i] == '\r' && i + 1 < end && content[i + 1] == '\n') {
+              i++
+            }
             state = State.IN_A2UI
           }
           i++

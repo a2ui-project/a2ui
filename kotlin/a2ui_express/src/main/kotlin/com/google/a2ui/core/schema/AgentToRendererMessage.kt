@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 Google LLC
+ * Copyright 2024 Google LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -19,6 +19,7 @@ package com.google.a2ui.core.schema
 import com.google.a2ui.core.common.A2uiMetadata
 import com.google.a2ui.core.common.ProtocolVersion
 import com.google.a2ui.core.exceptions.A2uiValidationError
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -165,6 +166,9 @@ sealed interface AgentToRendererMessage {
 
   fun toJsonObject(): JsonObject
 
+  /** Serializes this message envelope to a JSON string. */
+  fun toJsonString(): String = toJsonObject().toString()
+
   companion object {
     private val V1_ACTION_KEYS =
       setOf(
@@ -181,6 +185,43 @@ sealed interface AgentToRendererMessage {
     private val UPDATE_DATA_MODEL_KEYS = setOf("surfaceId", "path", "value")
     private val DELETE_SURFACE_KEYS = setOf("surfaceId")
     private val CALL_RENDERER_FUNCTION_KEYS = setOf("surfaceId", "functionCallId", "callFunction")
+
+    /** Parses and validates a single v1.0 message JSON string without requiring a catalog. */
+    fun fromJsonString(json: String): AgentToRendererMessage {
+      val element =
+        try {
+          Json.parseToJsonElement(json)
+        } catch (e: Exception) {
+          throw A2uiValidationError("Invalid message JSON: ${e.message}", cause = e)
+        }
+      val obj =
+        element as? JsonObject
+          ?: throw A2uiValidationError("Expected message JSON root to be an object")
+      return fromJsonObject(obj)
+    }
+
+    /** Parses and validates a JSON array string of v1.0 messages. */
+    fun listFromJsonString(json: String): List<AgentToRendererMessage> {
+      val element =
+        try {
+          Json.parseToJsonElement(json)
+        } catch (e: Exception) {
+          throw A2uiValidationError("Invalid message list JSON: ${e.message}", cause = e)
+        }
+      val arr =
+        element as? JsonArray
+          ?: throw A2uiValidationError("Expected message list JSON root to be an array")
+      return arr.map { elem ->
+        val obj =
+          elem as? JsonObject
+            ?: throw A2uiValidationError("Each message in JSON list must be an object")
+        fromJsonObject(obj)
+      }
+    }
+
+    /** Serializes a list of messages to a JSON array string. */
+    fun listToJsonString(messages: List<AgentToRendererMessage>): String =
+      JsonArray(messages.map { it.toJsonObject() }).toString()
 
     /**
      * Parses and validates a single v1.0 envelope without requiring a catalog (`blueprint` §3.C).

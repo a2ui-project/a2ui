@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 Google LLC
+ * Copyright 2024 Google LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -51,7 +51,6 @@ internal class SchemaValidator(private val catalogs: List<CatalogApi>) {
 
   companion object {
     const val MAX_JSON_DEPTH = 50
-    const val MAX_FUNCTION_CALL_DEPTH = 5
     const val MAX_FUNCTION_CALL_ARGS = 1000
 
     private val V1_MIXIN_PAIRS =
@@ -125,7 +124,6 @@ internal class SchemaValidator(private val catalogs: List<CatalogApi>) {
   fun validateCallRendererFunction(msg: CallRendererFunctionMessage, surfaceCatalogId: String?) {
     val callObj = msg.callFunction.toJsonObject()
     checkNestingDepth(callObj)
-    checkFunctionCallDepth(callObj, 0)
     if (msg.functionCallId.isEmpty()) {
       throw A2uiValidationError("Invalid empty functionCallId.")
     }
@@ -265,11 +263,10 @@ internal class SchemaValidator(private val catalogs: List<CatalogApi>) {
       }
     }
 
-    // Check function call depth and nested directives across non-metadata fields.
+    // Check nested directives and calls across non-metadata fields.
     val defaultCallCatalogId = surfaceCatalogId ?: resolvedCatalogId
     for ((key, value) in component) {
       if (key == "@metadata") continue
-      checkFunctionCallDepth(value, 0)
       validateNestedDirectivesAndCalls(
         value = value,
         path = "/$key",
@@ -344,25 +341,6 @@ internal class SchemaValidator(private val catalogs: List<CatalogApi>) {
           )
         }
       }
-    }
-  }
-
-  private fun checkFunctionCallDepth(element: JsonElement, currentCallDepth: Int) {
-    when (element) {
-      is JsonObject -> {
-        val isCall = (element["@call"] as? JsonPrimitive)?.isString == true
-        val nextDepth = if (isCall) currentCallDepth + 1 else currentCallDepth
-        if (nextDepth > MAX_FUNCTION_CALL_DEPTH) {
-          throw A2uiRecursionError(
-            "Maximum function call nesting depth ($MAX_FUNCTION_CALL_DEPTH) exceeded."
-          )
-        }
-        for (v in element.values) checkFunctionCallDepth(v, nextDepth)
-      }
-      is JsonArray -> {
-        for (item in element) checkFunctionCallDepth(item, currentCallDepth)
-      }
-      else -> {}
     }
   }
 
@@ -580,6 +558,16 @@ internal class SchemaValidator(private val catalogs: List<CatalogApi>) {
     if (rendererCall && fnApi.allowedCallers == AllowedCallers.AGENT_ONLY) {
       throw A2uiValidationError(
         "Function '$name' in catalog '${catalog.id}' has allowedCallers='agentOnly' and may not be called by a component."
+      )
+    }
+    if (!rendererCall && fnApi.allowedCallers == AllowedCallers.RENDERER_ONLY) {
+      throw A2uiValidationError(
+        "Function '$name' in catalog '${catalog.id}' has allowedCallers='rendererOnly' and may not be called by the agent."
+      )
+    }
+    if (!rendererCall && fnApi.requiresUserActivation) {
+      throw A2uiValidationError(
+        "Function '$name' in catalog '${catalog.id}' sets requiresUserActivation=true and may not be called by the agent."
       )
     }
     val argsSchema =

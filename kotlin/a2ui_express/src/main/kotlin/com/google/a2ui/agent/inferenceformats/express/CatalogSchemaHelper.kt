@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 Google LLC
+ * Copyright 2024 Google LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -56,6 +56,34 @@ internal class CatalogSchemaHelper(val catalogModel: CatalogApi) {
   companion object {
     private val COMMON_DEF_RE =
       Regex("""(?:^|/)common_types\.json#/(?:\${'$'}defs|definitions)/(\w+)$""")
+    private val LOCAL_DEF_RE = Regex("""^#/(?:\${'$'}defs|definitions)/(\w+)$""")
+    private val COMMON_TYPE_DEF_NAMES: Set<String> by lazy {
+      ((v1CommonTypes()["\$defs"] as? JsonObject)?.keys ?: emptySet()) +
+        setOf(
+          "ComponentId",
+          "DynamicString",
+          "DynamicNumber",
+          "DynamicBoolean",
+          "DynamicStringList",
+          "DynamicValue",
+          "DataBinding",
+          "FunctionCall",
+          "ChildList",
+          "Action",
+          "CheckRule",
+          "AccessibilityAttributes",
+          "Child",
+          "FunctionCommon",
+          "IndexSystemFunction",
+          "Surface",
+          "CallId",
+          "FunctionResponse",
+          "Extensions",
+          "ComponentCommon",
+          "ComponentCommonMetadata",
+          "Checkable",
+        )
+    }
     private const val STANDARD_CATALOG_ID_DESCRIPTION =
       "The catalog ID for this component, overriding any surface-level default catalogId."
     private val ENVELOPE_MIXIN_NAMES = setOf("catalogId", "metadata", "accessibility", "checks")
@@ -64,79 +92,145 @@ internal class CatalogSchemaHelper(val catalogModel: CatalogApi) {
 
     fun commonDefName(ref: String?): String? {
       if (ref == null) return null
-      return COMMON_DEF_RE.find(ref)?.groupValues?.get(1)
-    }
-
-    fun isActionSlot(schema: JsonObject?): Boolean {
-      if (schema == null) return false
-      if (commonDefName((schema["\$ref"] as? JsonPrimitive)?.contentOrNull) == "Action") {
-        return true
+      COMMON_DEF_RE.find(ref)?.groupValues?.get(1)?.let {
+        return it
       }
-      for (key in listOf("allOf", "oneOf", "anyOf")) {
-        val subs = schema[key] as? JsonArray ?: continue
-        if (subs.any { it is JsonObject && isActionSlot(it) }) return true
-      }
-      return false
-    }
-
-    fun schemaRefType(schema: JsonObject?): String? {
-      if (schema == null) return null
-      val ref = (schema["\$ref"] as? JsonPrimitive)?.contentOrNull
-      if (ref != null) {
-        if (ref.contains("ChildList")) return "ChildList"
-        if (ref.contains("Child") || ref.contains("ComponentId")) return "Child"
-        if (ref.contains("Action")) return "Action"
-      }
-      for (key in listOf("oneOf", "anyOf", "allOf")) {
-        val subs = schema[key] as? JsonArray ?: continue
-        for (sub in subs) {
-          if (sub is JsonObject) {
-            schemaRefType(sub)?.let {
-              return it
-            }
-          }
-        }
+      val local = LOCAL_DEF_RE.find(ref)?.groupValues?.get(1)
+      if (local != null && local in COMMON_TYPE_DEF_NAMES) {
+        return local
       }
       return null
     }
 
-    fun schemaAllowsDatabinding(schema: JsonObject?): Boolean {
-      if (schema == null) return false
-      val ref = (schema["\$ref"] as? JsonPrimitive)?.contentOrNull
-      if (ref != null && (ref.contains("DataBinding") || ref.contains("Dynamic"))) {
-        return true
-      }
-      val props = schema["properties"] as? JsonObject
-      if (props != null && ("path" in props || "@path" in props) && "componentId" !in props) {
-        return true
-      }
-      (schema["items"] as? JsonObject)?.let { if (schemaAllowsDatabinding(it)) return true }
-      for (key in listOf("allOf", "oneOf", "anyOf")) {
+    fun combinatorSubschemas(
+      schema: JsonObject,
+      keys: List<String> = listOf("oneOf", "anyOf", "allOf"),
+    ): List<JsonObject> {
+      val out = ArrayList<JsonObject>()
+      for (key in keys) {
         val subs = schema[key] as? JsonArray ?: continue
-        if (subs.any { it is JsonObject && schemaAllowsDatabinding(it) }) return true
+        for (sub in subs) {
+          if (sub is JsonObject) out.add(sub)
+        }
       }
-      return false
+      return out
     }
 
-    fun schemaExpectsOptionObjects(schema: JsonObject?): Boolean {
+    fun isObjectOrRefSchema(element: JsonElement?): Boolean {
+      val sub = element as? JsonObject ?: return false
+      return "\$ref" in sub ||
+        (sub["type"] as? JsonPrimitive)?.contentOrNull == "object" ||
+        sub["properties"] is JsonObject ||
+        "allOf" in sub ||
+        "oneOf" in sub ||
+        "anyOf" in sub
+    }
+
+    fun isActionSlot(schema: JsonObject?, visited: MutableSet<Int> = HashSet()): Boolean {
       if (schema == null) return false
-      fun hasLabelValue(sub: JsonObject): Boolean {
-        val p = sub["properties"] as? JsonObject
-        if (p != null && "label" in p && "value" in p) return true
-        for (k in listOf("allOf", "oneOf", "anyOf")) {
-          val subs = sub[k] as? JsonArray ?: continue
-          if (subs.any { it is JsonObject && hasLabelValue(it) }) return true
+      val id = System.identityHashCode(schema)
+      if (!visited.add(id)) return false
+      try {
+        if (commonDefName((schema["\$ref"] as? JsonPrimitive)?.contentOrNull) == "Action") {
+          return true
         }
-        return false
+        val type = (schema["type"] as? JsonPrimitive)?.contentOrNull
+        if (type == null || type == "object") {
+          val props = schema["properties"] as? JsonObject
+          val reqs =
+            (schema["required"] as? JsonArray)
+              ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+              ?.toSet()
+          if (props != null && props.size == 1 && reqs != null) {
+            val key = props.keys.single()
+            if (
+              (key == "event" || key == "functionCall") &&
+                key in reqs &&
+                isObjectOrRefSchema(props[key])
+            ) {
+              return true
+            }
+          }
+        }
+        return combinatorSubschemas(schema).any { isActionSlot(it, visited) }
+      } finally {
+        visited.remove(id)
       }
-      (schema["items"] as? JsonObject)?.let {
-        return hasLabelValue(it)
+    }
+
+    fun schemaRefType(schema: JsonObject?, visited: MutableSet<Int> = HashSet()): String? {
+      if (schema == null) return null
+      val id = System.identityHashCode(schema)
+      if (!visited.add(id)) return null
+      try {
+        val ref = (schema["\$ref"] as? JsonPrimitive)?.contentOrNull
+        if (ref != null) {
+          if (ref.contains("ChildList")) return "ChildList"
+          if (ref.contains("Child") || ref.contains("ComponentId")) return "Child"
+          if (ref.contains("Action")) return "Action"
+        }
+        for (sub in combinatorSubschemas(schema)) {
+          schemaRefType(sub, visited)?.let {
+            return it
+          }
+        }
+        return null
+      } finally {
+        visited.remove(id)
       }
-      for (key in listOf("allOf", "oneOf", "anyOf")) {
-        val subs = schema[key] as? JsonArray ?: continue
-        if (subs.any { it is JsonObject && schemaExpectsOptionObjects(it) }) return true
+    }
+
+    fun schemaAllowsDatabinding(
+      schema: JsonObject?,
+      visited: MutableSet<Int> = HashSet(),
+    ): Boolean {
+      if (schema == null) return false
+      val id = System.identityHashCode(schema)
+      if (!visited.add(id)) return false
+      try {
+        val ref = (schema["\$ref"] as? JsonPrimitive)?.contentOrNull
+        if (ref != null && (ref.contains("DataBinding") || ref.contains("Dynamic"))) {
+          return true
+        }
+        val props = schema["properties"] as? JsonObject
+        if (props != null && ("path" in props || "@path" in props) && "componentId" !in props) {
+          return true
+        }
+        (schema["items"] as? JsonObject)?.let {
+          if (schemaAllowsDatabinding(it, visited)) return true
+        }
+        return combinatorSubschemas(schema).any { schemaAllowsDatabinding(it, visited) }
+      } finally {
+        visited.remove(id)
       }
-      return false
+    }
+
+    fun schemaExpectsOptionObjects(
+      schema: JsonObject?,
+      visited: MutableSet<Int> = HashSet(),
+    ): Boolean {
+      if (schema == null) return false
+      val id = System.identityHashCode(schema)
+      if (!visited.add(id)) return false
+      try {
+        fun hasLabelValue(sub: JsonObject, seen: MutableSet<Int>): Boolean {
+          val subId = System.identityHashCode(sub)
+          if (!seen.add(subId)) return false
+          try {
+            val p = sub["properties"] as? JsonObject
+            if (p != null && "label" in p && "value" in p) return true
+            return combinatorSubschemas(sub).any { hasLabelValue(it, seen) }
+          } finally {
+            seen.remove(subId)
+          }
+        }
+        (schema["items"] as? JsonObject)?.let {
+          return hasLabelValue(it, HashSet())
+        }
+        return combinatorSubschemas(schema).any { schemaExpectsOptionObjects(it, visited) }
+      } finally {
+        visited.remove(id)
+      }
     }
 
     fun checkMixedCatalogs(catalogs: List<CatalogApi>): List<CatalogApi> =
@@ -509,17 +603,24 @@ internal class CatalogSchemaHelper(val catalogModel: CatalogApi) {
   private fun orderedComponentSubSchemas(schema: JsonObject): List<JsonObject> {
     val specific = ArrayList<JsonObject>()
     val common = ArrayList<JsonObject>()
+    val visited = HashSet<Int>()
 
     fun visit(node: JsonObject, isRoot: Boolean) {
-      val props = node["properties"] as? JsonObject
-      val isSpecific = props != null && "component" in props
-      if (isSpecific) {
-        specific.add(node)
-      } else if (!isRoot || props != null || "required" in node || "\$ref" in node) {
-        common.add(node)
-      }
-      (node["allOf"] as? JsonArray)?.forEach { sub ->
-        if (sub is JsonObject) visit(sub, isRoot = false)
+      val id = System.identityHashCode(node)
+      if (!visited.add(id)) return
+      try {
+        val props = node["properties"] as? JsonObject
+        val isSpecific = props != null && "component" in props
+        if (isSpecific) {
+          specific.add(node)
+        } else if (!isRoot || props != null || "required" in node || "\$ref" in node) {
+          common.add(node)
+        }
+        (node["allOf"] as? JsonArray)?.forEach { sub ->
+          if (sub is JsonObject) visit(sub, isRoot = false)
+        }
+      } finally {
+        visited.remove(id)
       }
     }
 
@@ -575,22 +676,26 @@ internal class CatalogSchemaHelper(val catalogModel: CatalogApi) {
     return (obj["description"] as? JsonPrimitive)?.contentOrNull == STANDARD_CATALOG_ID_DESCRIPTION
   }
 
-  private fun findEnum(schema: JsonObject?): List<JsonElement>? {
+  private fun findEnum(
+    schema: JsonObject?,
+    visited: MutableSet<Int> = HashSet(),
+  ): List<JsonElement>? {
     if (schema == null) return null
-    (schema["enum"] as? JsonArray)?.let {
-      return it.toList()
-    }
-    for (k in listOf("oneOf", "anyOf", "allOf")) {
-      val subs = schema[k] as? JsonArray ?: continue
-      for (sub in subs) {
-        if (sub is JsonObject) {
-          findEnum(sub)?.let {
-            return it
-          }
+    val id = System.identityHashCode(schema)
+    if (!visited.add(id)) return null
+    try {
+      (schema["enum"] as? JsonArray)?.let {
+        return it.toList()
+      }
+      for (sub in combinatorSubschemas(schema)) {
+        findEnum(sub, visited)?.let {
+          return it
         }
       }
+      return null
+    } finally {
+      visited.remove(id)
     }
-    return null
   }
 }
 

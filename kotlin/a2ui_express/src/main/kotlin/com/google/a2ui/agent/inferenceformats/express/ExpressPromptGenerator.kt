@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 Google LLC
+ * Copyright 2024 Google LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -100,6 +100,10 @@ internal class ExpressPromptGenerator(
           "3. Primitives:",
           "   - Strings: Quoted with `\"` or `$TQ`. Support for `\\n`, `\\t`, `\\\\`, and `\\\"` escapes.",
           "     Raw Strings: Prefaced by `r` (e.g., `r\"...\"` or `r$TQ...$TQ`), with no escape processing.",
+          "     For code or long multi-line text, write a raw triple-quoted string inline as the argument. Nothing inside it is escaped, and it must never contain `$TQ` or end with `\"` (use a standard `$TQ...$TQ` string with `\\\"` and `\\\\` escapes instead):",
+          "     snippet = ComponentA(r${TQ}if (ok) {",
+          "       log(\"saved\\n\");",
+          "     }$TQ)",
           "   - Numbers: write as integers or decimals, e.g., 42",
           "   - Booleans: write true or false",
           "   - Null values: write null",
@@ -140,6 +144,19 @@ internal class ExpressPromptGenerator(
           "    root = ComponentA(...)",
         )
         .joinToString("\n")
+
+    private const val COMMON_PROPERTIES_INTRO =
+      "Properties shared across components (listed in component signatures below when supported; component-specific notes override these):"
+
+    private data class ComponentSignatureEntry(
+      val name: String,
+      val description: String?,
+      val orderedArgs: List<String>,
+      val propDetails: List<Pair<String, String>>,
+      val undocumentedProps: Set<String>,
+    )
+
+    private data class StructuredProperty(val isArray: Boolean, val properties: JsonObject)
 
     val EXPRESS_RULES: String =
       "$EXPRESS_RULES_PREFIX\n\n$EVENT_RULE_V1_0\n\n$EXPRESS_RULES_SUFFIX".replace("\r\n", "\n")
@@ -401,7 +418,7 @@ internal class ExpressPromptGenerator(
       } else {
         helpers.values.firstOrNull() ?: return ""
       }
-    val compSigs = generateComponentSignatures(h)
+    val (commonPropLines, compSigs) = buildComponentSignatures(h)
     val funcSigs = generateFunctionSignatures(h)
     var catalogInstructions =
       h.catalogModel.instructions
@@ -418,82 +435,246 @@ internal class ExpressPromptGenerator(
     val instructionsBlock =
       if (catalogInstructions.isNotEmpty()) "\n\n## Catalog Instructions\n\n$catalogInstructions"
       else ""
+    val commonPropsBlock =
+      if (commonPropLines.isNotEmpty()) {
+        "## Common Component Properties\n\n$COMMON_PROPERTIES_INTRO\n${commonPropLines.joinToString("\n")}\n\n"
+      } else {
+        ""
+      }
 
-    return "## Positional Component Signatures\n\nUse these exact positional signatures to instantiate components. Do not output property keys:\n$compSigs\n\n## Positional Function Signatures\n\nUse these exact positional signatures to instantiate check rules or logic functions:\n$funcSigs$instructionsBlock"
+    return "$commonPropsBlock## Positional Component Signatures\n\nUse these exact positional signatures to instantiate components. Do not output property keys:\n$compSigs\n\n## Positional Function Signatures\n\nUse these exact positional signatures to instantiate check rules or logic functions:\n$funcSigs$instructionsBlock"
   }
 
-  private fun generateComponentSignatures(h: CatalogSchemaHelper): String {
-    val signatures = ArrayList<String>()
+  private fun buildComponentSignatures(h: CatalogSchemaHelper): Pair<List<String>, String> {
+    val entries = ArrayList<ComponentSignatureEntry>()
     for (name in h.components.keys.sorted()) {
       val props = h.getComponentProperties(name)
       val reqs = h.getComponentRequired(name).toSet()
       val compDesc = h.getComponentDescription(name)
 
       val orderedArgs = ArrayList<String>()
-      val propDetails = ArrayList<String>()
+      val propDetails = ArrayList<Pair<String, String>>()
+      val undocumented = LinkedHashSet<String>()
 
       for (p in props) {
-        val optSuffix = if (p in reqs) "" else "?"
         val pSchema = h.getPropertySchema(name, p)
-        var argLabel = "$p$optSuffix"
-
-        val ref = (pSchema?.get("\$ref") as? JsonPrimitive)?.contentOrNull
-        val isComponentId = ref != null && ref.contains("ComponentId")
-        if (isComponentId) {
-          argLabel += " (component ID)"
-        } else if (!promptSchemaAllowsDatabinding(pSchema)) {
-          argLabel += " (static)"
-        }
-        orderedArgs.add(argLabel)
-
-        val pDesc = (pSchema?.get("description") as? JsonPrimitive)?.contentOrNull
-        val enumVals = getSchemaEnumStrings(pSchema)
-        if (!pDesc.isNullOrEmpty() || !enumVals.isNullOrEmpty()) {
-          val lineParts = ArrayList<String>()
-          if (!pDesc.isNullOrEmpty()) lineParts.add(pDesc)
-          if (!enumVals.isNullOrEmpty()) {
-            lineParts.add("Must be one of: ${enumVals.joinToString(", ") { "'$it'" }}")
-          }
-          propDetails.add("  - $p: ${lineParts.joinToString(" ")}")
-        }
-
-        if (pSchema != null) {
-          val pType = (pSchema["type"] as? JsonPrimitive)?.contentOrNull
-          if (pType == "object" && pSchema["properties"] is JsonObject) {
-            val subKeys = formatObjectSubKeys(pSchema["properties"] as JsonObject)
-            if (propDetails.isNotEmpty() && propDetails.last().startsWith("  - $p:")) {
-              propDetails[propDetails.lastIndex] += "\n    Map keys:\n${subKeys.joinToString("\n")}"
-            } else {
-              propDetails.add("  - $p: Map with keys:\n${subKeys.joinToString("\n")}")
-            }
-          } else if (pType == "array" && pSchema["items"] is JsonObject) {
-            val itemsSchema = pSchema["items"] as JsonObject
-            if (
-              (itemsSchema["type"] as? JsonPrimitive)?.contentOrNull == "object" &&
-                itemsSchema["properties"] is JsonObject
-            ) {
-              val subKeys = formatObjectSubKeys(itemsSchema["properties"] as JsonObject)
-              if (propDetails.isNotEmpty() && propDetails.last().startsWith("  - $p:")) {
-                propDetails[propDetails.lastIndex] +=
-                  "\n    List of maps keys:\n${subKeys.joinToString("\n")}"
-              } else {
-                propDetails.add("  - $p: List of maps with keys:\n${subKeys.joinToString("\n")}")
-              }
-            }
-          }
+        orderedArgs.add(formatComponentArgLabel(p, p in reqs, pSchema))
+        val detail = formatComponentPropertyDetail(p, pSchema)
+        if (detail != null) {
+          propDetails.add(p to detail)
+        } else {
+          undocumented.add(p)
         }
       }
 
-      val sb = StringBuilder("• $name(${orderedArgs.joinToString(", ")})")
-      if (!compDesc.isNullOrEmpty()) {
-        sb.append("\n  - Description: ").append(compDesc.replace("\n", "\n    "))
+      entries.add(ComponentSignatureEntry(name, compDesc, orderedArgs, propDetails, undocumented))
+    }
+
+    val commonDetails = selectCommonPropertyDetails(entries)
+    val signatures = ArrayList<String>()
+    for (entry in entries) {
+      val sb = StringBuilder("• ${entry.name}(${entry.orderedArgs.joinToString(", ")})")
+      if (!entry.description.isNullOrEmpty()) {
+        sb.append("\n  - Description: ").append(entry.description.replace("\n", "\n    "))
       }
-      if (propDetails.isNotEmpty()) {
-        sb.append("\n").append(propDetails.joinToString("\n"))
+      val keptDetails =
+        entry.propDetails.filter { (p, d) -> commonDetails[p] != d }.map { it.second }
+      if (keptDetails.isNotEmpty()) {
+        sb.append("\n").append(keptDetails.joinToString("\n"))
       }
       signatures.add(sb.toString())
     }
-    return signatures.joinToString("\n")
+    return commonDetails.values.toList() to signatures.joinToString("\n")
+  }
+
+  private fun selectCommonPropertyDetails(
+    entries: List<ComponentSignatureEntry>
+  ): LinkedHashMap<String, String> {
+    val total = entries.size
+    if (total < 2) return LinkedHashMap()
+    val countsByProp = HashMap<String, LinkedHashMap<String, Int>>()
+    val undocumentedProps = HashSet<String>()
+    for (entry in entries) {
+      undocumentedProps.addAll(entry.undocumentedProps)
+      for ((propName, detail) in entry.propDetails) {
+        val byDetail = countsByProp.getOrPut(propName) { LinkedHashMap() }
+        byDetail[detail] = (byDetail[detail] ?: 0) + 1
+      }
+    }
+    val promoted = LinkedHashMap<String, String>()
+    for (propName in countsByProp.keys.sorted()) {
+      if (propName in undocumentedProps) continue
+      val counts = countsByProp.getValue(propName)
+      for ((detail, count) in counts) {
+        if (count * 2 > total) {
+          promoted[propName] = detail
+          break
+        }
+      }
+    }
+    return promoted
+  }
+
+  private fun formatComponentArgLabel(
+    propName: String,
+    isRequired: Boolean,
+    pSchema: JsonObject?,
+  ): String {
+    val optSuffix = if (isRequired) "" else "?"
+    val ref = (pSchema?.get("\$ref") as? JsonPrimitive)?.contentOrNull
+    if (ref != null && ref.contains("ComponentId")) {
+      return "$propName$optSuffix (component ID)"
+    }
+    if (!promptSchemaAllowsDatabinding(pSchema)) {
+      return "$propName$optSuffix (static)"
+    }
+    return "$propName$optSuffix"
+  }
+
+  private fun formatComponentPropertyDetail(propName: String, pSchema: JsonObject?): String? {
+    if (pSchema == null) return null
+    val pDesc = (pSchema["description"] as? JsonPrimitive)?.contentOrNull
+    val enumVals = getSchemaEnumStrings(pSchema)
+    val lineParts = ArrayList<String>()
+    if (!pDesc.isNullOrEmpty()) lineParts.add(pDesc)
+    if (!enumVals.isNullOrEmpty()) {
+      lineParts.add("Must be one of: ${enumVals.joinToString(", ") { "'$it'" }}")
+    }
+    val detail =
+      if (lineParts.isNotEmpty()) "  - $propName: ${lineParts.joinToString(" ")}" else null
+
+    if (enumVals.isNullOrEmpty()) {
+      val structured = resolveStructuredProperty(pSchema)
+      if (structured != null) {
+        val subKeys = formatObjectSubKeys(structured.properties).joinToString("\n")
+        return if (structured.isArray) {
+          if (detail != null) "$detail\n    List of maps keys:\n$subKeys"
+          else "  - $propName: List of maps with keys:\n$subKeys"
+        } else {
+          if (detail != null) "$detail\n    Map keys:\n$subKeys"
+          else "  - $propName: Map with keys:\n$subKeys"
+        }
+      }
+    }
+    return detail
+  }
+
+  private fun hasWireEnvelopeProperties(schema: JsonObject): Boolean {
+    val props = schema["properties"] as? JsonObject ?: return false
+    val reqs =
+      (schema["required"] as? JsonArray)
+        ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        ?.toSet() ?: return false
+    val keys = props.keys
+    if (keys == setOf("@path") && "@path" in reqs) return true
+    if (keys == setOf("componentId", "path") && "componentId" in reqs && "path" in reqs) {
+      return true
+    }
+    if ("@call" in keys && "@call" in reqs) return true
+    if (keys == setOf("event") || keys == setOf("functionCall")) {
+      val key = keys.single()
+      return key in reqs && CatalogSchemaHelper.isObjectOrRefSchema(props[key])
+    }
+    return false
+  }
+
+  private fun isProtocolWireEnvelope(
+    schema: JsonObject,
+    visited: MutableSet<Int> = HashSet(),
+  ): Boolean {
+    if (
+      CatalogSchemaHelper.commonDefName((schema["\$ref"] as? JsonPrimitive)?.contentOrNull) != null
+    ) {
+      return true
+    }
+    val id = System.identityHashCode(schema)
+    if (!visited.add(id)) return false
+    val allOf = schema["allOf"] as? JsonArray
+    if (allOf != null && allOf.any { it is JsonObject && isProtocolWireEnvelope(it, visited) }) {
+      return true
+    }
+    return hasWireEnvelopeProperties(schema)
+  }
+
+  private fun directObjectProperties(schema: JsonObject): JsonObject? {
+    val type = (schema["type"] as? JsonPrimitive)?.contentOrNull
+    if (type != null && type != "object") return null
+    val props = schema["properties"] as? JsonObject
+    return if (props != null && props.isNotEmpty()) props else null
+  }
+
+  private fun mergeAllOfProperties(schema: JsonObject, visited: MutableSet<Int>): JsonObject? {
+    val allOf = schema["allOf"] as? JsonArray ?: return null
+    val merged = LinkedHashMap<String, JsonElement>()
+    for (sub in allOf) {
+      if (sub is JsonObject) {
+        resolveObjectProperties(sub, visited)?.let { merged.putAll(it) }
+      }
+    }
+    (schema["properties"] as? JsonObject)?.let { merged.putAll(it) }
+    return if (merged.isNotEmpty()) JsonObject(merged) else null
+  }
+
+  private fun resolveObjectProperties(
+    schema: JsonObject?,
+    visited: MutableSet<Int> = HashSet(),
+  ): JsonObject? {
+    if (schema == null) return null
+    val id = System.identityHashCode(schema)
+    if (!visited.add(id)) return null
+    try {
+      if (isProtocolWireEnvelope(schema)) return null
+      mergeAllOfProperties(schema, visited)?.let {
+        return it
+      }
+      directObjectProperties(schema)?.let {
+        return it
+      }
+      for (sub in CatalogSchemaHelper.combinatorSubschemas(schema, listOf("oneOf", "anyOf"))) {
+        resolveObjectProperties(sub, visited)?.let {
+          return it
+        }
+      }
+      return null
+    } finally {
+      visited.remove(id)
+    }
+  }
+
+  private fun resolveStructuredProperty(
+    schema: JsonObject?,
+    visited: MutableSet<Int> = HashSet(),
+  ): StructuredProperty? {
+    if (schema == null) return null
+    val id = System.identityHashCode(schema)
+    if (id in visited || isProtocolWireEnvelope(schema)) return null
+    if (schema["allOf"] is JsonArray) {
+      resolveObjectProperties(schema)?.let {
+        return StructuredProperty(isArray = false, properties = it)
+      }
+    }
+    visited.add(id)
+    try {
+      directObjectProperties(schema)?.let {
+        return StructuredProperty(isArray = false, properties = it)
+      }
+      if ((schema["type"] as? JsonPrimitive)?.contentOrNull == "array") {
+        val items = schema["items"] as? JsonObject
+        if (items != null) {
+          resolveObjectProperties(items)?.let {
+            return StructuredProperty(isArray = true, properties = it)
+          }
+        }
+      }
+      for (sub in CatalogSchemaHelper.combinatorSubschemas(schema)) {
+        resolveStructuredProperty(sub, visited)?.let {
+          return it
+        }
+      }
+      return null
+    } finally {
+      visited.remove(id)
+    }
   }
 
   private fun formatObjectSubKeys(propsObj: JsonObject): List<String> =
@@ -542,38 +723,64 @@ internal class ExpressPromptGenerator(
     return signatures.joinToString("\n")
   }
 
-  private fun promptSchemaAllowsDatabinding(propSchema: JsonObject?): Boolean {
+  private fun promptSchemaAllowsDatabinding(
+    propSchema: JsonObject?,
+    visited: MutableSet<Int> = HashSet(),
+  ): Boolean {
     if (propSchema == null) return false
-    val ref = (propSchema["\$ref"] as? JsonPrimitive)?.contentOrNull
-    if (
-      ref != null &&
-        (ref.contains("DataBinding") || ref.contains("Dynamic") || ref.contains("ChildList"))
-    ) {
-      return true
-    }
-    for (k in listOf("oneOf", "anyOf", "allOf")) {
-      val subs = propSchema[k] as? JsonArray ?: continue
-      if (subs.any { it is JsonObject && promptSchemaAllowsDatabinding(it) }) return true
-    }
-    return false
-  }
-
-  private fun getSchemaEnumStrings(propSchema: JsonObject?): List<String>? {
-    if (propSchema == null) return null
-    (propSchema["enum"] as? JsonArray)?.let { arr ->
-      return arr.map { (it as? JsonPrimitive)?.content ?: it.toString() }
-    }
-    for (k in listOf("oneOf", "anyOf")) {
-      val subs = propSchema[k] as? JsonArray ?: continue
-      for (sub in subs) {
-        if (sub is JsonObject) {
-          getSchemaEnumStrings(sub)?.let {
-            return it
+    val id = System.identityHashCode(propSchema)
+    if (!visited.add(id)) return false
+    try {
+      val ref = (propSchema["\$ref"] as? JsonPrimitive)?.contentOrNull
+      if (
+        ref != null &&
+          (ref.contains("DataBinding") || ref.contains("Dynamic") || ref.contains("ChildList"))
+      ) {
+        return true
+      }
+      val type = (propSchema["type"] as? JsonPrimitive)?.contentOrNull
+      if (type == null || type == "object") {
+        val props = propSchema["properties"] as? JsonObject
+        val reqs =
+          (propSchema["required"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            ?.toSet()
+        if (props != null && reqs != null) {
+          val keys = props.keys
+          if (keys == setOf("@path") && "@path" in reqs) return true
+          if (keys == setOf("componentId", "path") && "componentId" in reqs && "path" in reqs) {
+            return true
           }
         }
       }
+      return CatalogSchemaHelper.combinatorSubschemas(propSchema).any {
+        promptSchemaAllowsDatabinding(it, visited)
+      }
+    } finally {
+      visited.remove(id)
     }
-    return null
+  }
+
+  private fun getSchemaEnumStrings(
+    propSchema: JsonObject?,
+    visited: MutableSet<Int> = HashSet(),
+  ): List<String>? {
+    if (propSchema == null) return null
+    val id = System.identityHashCode(propSchema)
+    if (!visited.add(id)) return null
+    try {
+      (propSchema["enum"] as? JsonArray)?.let { arr ->
+        return arr.map { (it as? JsonPrimitive)?.content ?: it.toString() }
+      }
+      for (sub in CatalogSchemaHelper.combinatorSubschemas(propSchema)) {
+        getSchemaEnumStrings(sub, visited)?.let {
+          return it
+        }
+      }
+      return null
+    } finally {
+      visited.remove(id)
+    }
   }
 
   private fun decompileExampleMessages(

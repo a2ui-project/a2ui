@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 Google LLC
+ * Copyright 2024 Google LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -60,17 +60,23 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
-import org.junit.jupiter.api.Assumptions
-import org.junit.jupiter.api.BeforeAll
-import org.junit.jupiter.api.DynamicTest
-import org.junit.jupiter.api.TestFactory
+import org.junit.Assume
+import org.junit.BeforeClass
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.Parameterized
 
 /**
  * Language-agnostic A2UI v1.0 Express conformance test runner executing all 7 Express conformance
  * YAML suites and emitting executed-case manifest JSONL when `A2UI_CONFORMANCE_MANIFEST_DIR` is
  * set.
  */
-class ExpressConformanceTest {
+@RunWith(Parameterized::class)
+class ExpressConformanceTest(
+  private val suiteRelPath: String,
+  private val caseName: String,
+  private val testCase: Map<String, Any?>,
+) {
 
   companion object {
     private const val HARNESS_NAME = "kotlin-express"
@@ -171,13 +177,61 @@ class ExpressConformanceTest {
       }
     }
 
+    private val SUITE_PATHS =
+      listOf(
+        "agent/express/compiler.yaml",
+        "agent/express/decompiler.yaml",
+        "agent/express/prompt_generator.yaml",
+        "agent/express/response_parser.yaml",
+        "agent/express/response_streaming.yaml",
+        "agent/express/scaling.yaml",
+        "agent/multi_catalog_formats.yaml",
+      )
+
     @JvmStatic
-    @BeforeAll
+    @BeforeClass
     fun initManifest() {
       manifestFile?.writeText("", Charsets.UTF_8)
     }
 
+    @Suppress("UNCHECKED_CAST")
+    @JvmStatic
+    @Parameterized.Parameters(name = "{0} :: {1}")
+    fun parameters(): Collection<Array<Any>> {
+      val rows = ArrayList<Array<Any>>()
+      for (suiteRelPath in SUITE_PATHS) {
+        val yamlFile = File(conformanceRoot, suiteRelPath)
+        assertTrue(yamlFile.isFile, "Missing conformance suite: ${yamlFile.absolutePath}")
+        val rawList =
+          yamlMapper.readValue(yamlFile, List::class.java) as? List<Map<String, Any?>>
+            ?: fail("Expected top-level YAML list in $suiteRelPath")
+        assertTrue(rawList.isNotEmpty(), "Conformance suite $suiteRelPath must not be empty.")
+        for (testCase in rawList) {
+          val caseName = testCase["name"]?.toString() ?: "<unnamed>"
+          rows.add(arrayOf(suiteRelPath, caseName, testCase))
+        }
+      }
+      return rows
+    }
+
     private fun findConformanceRoot(): File {
+      val testSrcDir = System.getenv("TEST_SRCDIR")?.takeIf { it.isNotBlank() }
+      if (testSrcDir != null) {
+        val workspace = System.getenv("TEST_WORKSPACE")?.takeIf { it.isNotBlank() }
+        val candidates = buildList {
+          if (workspace != null) {
+            add(File(testSrcDir, "$workspace/third_party/a2ui/conformance"))
+            add(File(testSrcDir, "$workspace/conformance"))
+          }
+          add(File(testSrcDir, "third_party/a2ui/conformance"))
+          add(File(testSrcDir, "conformance"))
+        }
+        candidates
+          .firstOrNull { File(it, "conformance_schema.json").isFile }
+          ?.let {
+            return it
+          }
+      }
       var cur: File? = File(System.getProperty("user.dir"))
       while (cur != null) {
         if (File(cur, "conformance/conformance_schema.json").isFile) {
@@ -208,72 +262,32 @@ class ExpressConformanceTest {
     }
   }
 
-  @TestFactory
-  fun compilerConformance(): List<DynamicTest> =
-    buildSuiteTests("agent/express/compiler.yaml") { caseMap -> runCompileCase(caseMap) }
-
-  @TestFactory
-  fun decompilerConformance(): List<DynamicTest> =
-    buildSuiteTests("agent/express/decompiler.yaml") { caseMap -> runDecompileCase(caseMap) }
-
-  @TestFactory
-  fun promptGeneratorConformance(): List<DynamicTest> =
-    buildSuiteTests("agent/express/prompt_generator.yaml") { caseMap -> runFormatCase(caseMap) }
-
-  @TestFactory
-  fun responseParserConformance(): List<DynamicTest> =
-    buildSuiteTests("agent/express/response_parser.yaml") { caseMap ->
-      runResponseParserCase(caseMap)
+  @Test
+  fun runConformanceCase() {
+    val skipReason = checkGateSkipReason(testCase)
+    if (skipReason != null) {
+      recordManifest(suiteRelPath, caseName, "skipped", skipReason)
+      Assume.assumeTrue(skipReason, false)
     }
-
-  @TestFactory
-  fun responseStreamingConformance(): List<DynamicTest> =
-    buildSuiteTests("agent/express/response_streaming.yaml") { caseMap ->
-      runStreamingCase(caseMap)
-    }
-
-  @TestFactory
-  fun scalingConformance(): List<DynamicTest> =
-    buildSuiteTests("agent/express/scaling.yaml") { caseMap -> runScalingCase(caseMap) }
-
-  @TestFactory
-  fun multiCatalogFormatsConformance(): List<DynamicTest> =
-    buildSuiteTests("agent/multi_catalog_formats.yaml") { caseMap ->
-      runFormatCase(caseMap, sortComponents = true)
-    }
-
-  // --- Suite runner & gating ---
-
-  @Suppress("UNCHECKED_CAST")
-  private fun buildSuiteTests(
-    suiteRelPath: String,
-    runner: (Map<String, Any?>) -> Unit,
-  ): List<DynamicTest> {
-    val yamlFile = File(conformanceRoot, suiteRelPath)
-    assertTrue(yamlFile.isFile, "Missing conformance suite: ${yamlFile.absolutePath}")
-    val rawList =
-      yamlMapper.readValue(yamlFile, List::class.java) as? List<Map<String, Any?>>
-        ?: fail("Expected top-level YAML list in $suiteRelPath")
-    assertTrue(rawList.isNotEmpty(), "Conformance suite $suiteRelPath must not be empty.")
-
-    return rawList.map { testCase ->
-      val caseName = testCase["name"]?.toString() ?: "<unnamed>"
-      DynamicTest.dynamicTest("$suiteRelPath :: $caseName") {
-        val skipReason = checkGateSkipReason(testCase)
-        if (skipReason != null) {
-          recordManifest(suiteRelPath, caseName, "skipped", skipReason)
-          Assumptions.assumeTrue(false, skipReason)
-        }
-        try {
-          runner(testCase)
-          recordManifest(suiteRelPath, caseName, "passed")
-        } catch (t: Throwable) {
-          recordManifest(suiteRelPath, caseName, "failed")
-          throw t
-        }
+    try {
+      when (suiteRelPath) {
+        "agent/express/compiler.yaml" -> runCompileCase(testCase)
+        "agent/express/decompiler.yaml" -> runDecompileCase(testCase)
+        "agent/express/prompt_generator.yaml" -> runFormatCase(testCase)
+        "agent/express/response_parser.yaml" -> runResponseParserCase(testCase)
+        "agent/express/response_streaming.yaml" -> runStreamingCase(testCase)
+        "agent/express/scaling.yaml" -> runScalingCase(testCase)
+        "agent/multi_catalog_formats.yaml" -> runFormatCase(testCase, sortComponents = true)
+        else -> fail("Unsupported conformance suite: $suiteRelPath")
       }
+      recordManifest(suiteRelPath, caseName, "passed")
+    } catch (t: Throwable) {
+      recordManifest(suiteRelPath, caseName, "failed")
+      throw t
     }
   }
+
+  // --- Suite runner & gating ---
 
   @Suppress("UNCHECKED_CAST")
   private fun checkGateSkipReason(testCase: Map<String, Any?>): String? {

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 Google LLC
+ * Copyright 2024 Google LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -55,10 +55,12 @@ object Uax31Identifier {
   fun isValidIdentifier(value: String): Boolean {
     if (value.isEmpty()) return false
     val firstCp = value.codePointAt(0)
+    if (firstCp in 0xD800..0xDFFF) return false
     if (firstCp != '_'.code && !isXidStart(firstCp)) return false
     var offset = Character.charCount(firstCp)
     while (offset < value.length) {
       val cp = value.codePointAt(offset)
+      if (cp in 0xD800..0xDFFF) return false
       if (!isXidContinue(cp)) return false
       offset += Character.charCount(cp)
     }

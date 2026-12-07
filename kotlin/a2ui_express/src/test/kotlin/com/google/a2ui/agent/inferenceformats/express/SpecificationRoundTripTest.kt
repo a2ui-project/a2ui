@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 Google LLC
+ * Copyright 2024 Google LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,7 +17,7 @@
 package com.google.a2ui.agent.inferenceformats.express
 
 import com.google.a2ui.agent.utils.RendererState
-import com.google.a2ui.core.catalog.Catalog
+import com.google.a2ui.core.basiccatalog.BasicCatalog
 import com.google.a2ui.core.catalog.CatalogApi
 import com.google.a2ui.core.common.Uax31Identifier
 import com.google.a2ui.core.common.jsonValuesEqual
@@ -37,96 +37,114 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
-import org.junit.jupiter.api.DynamicTest
-import org.junit.jupiter.api.TestFactory
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.Parameterized
 
 /**
  * Round-trip verification across all 43 `catalogs/basic/v1/examples/` golden JSON specification
  * examples.
  */
-class SpecificationRoundTripTest {
+@RunWith(Parameterized::class)
+class SpecificationRoundTripTest(
+  @Suppress("unused") private val exampleName: String,
+  private val file: File,
+) {
 
-  private fun findRepoRoot(): File {
-    var cur: File? = File(System.getProperty("user.dir"))
-    while (cur != null) {
-      if (File(cur, "catalogs/basic/v1/examples").isDirectory) return cur
-      cur = cur.parentFile
+  companion object {
+    private val basicCatalog: CatalogApi by lazy { BasicCatalog.v1() }
+    private val parser: ExpressParser by lazy { ExpressParser(listOf(basicCatalog)) }
+
+    private fun findExamplesDir(): File {
+      val testSrcDir = System.getenv("TEST_SRCDIR")?.takeIf { it.isNotBlank() }
+      if (testSrcDir != null) {
+        val workspace = System.getenv("TEST_WORKSPACE")?.takeIf { it.isNotBlank() }
+        val candidates = buildList {
+          if (workspace != null) {
+            add(File(testSrcDir, "$workspace/third_party/a2ui/catalogs/basic/v1/examples"))
+            add(File(testSrcDir, "$workspace/catalogs/basic/v1/examples"))
+          }
+          add(File(testSrcDir, "third_party/a2ui/catalogs/basic/v1/examples"))
+          add(File(testSrcDir, "catalogs/basic/v1/examples"))
+        }
+        candidates
+          .firstOrNull { it.isDirectory }
+          ?.let {
+            return it
+          }
+      }
+      var cur: File? = File(System.getProperty("user.dir"))
+      while (cur != null) {
+        val candidate = File(cur, "catalogs/basic/v1/examples")
+        if (candidate.isDirectory) return candidate
+        cur = cur.parentFile
+      }
+      error("Could not locate repository directory 'catalogs/basic/v1/examples'.")
     }
-    error("Could not locate repository root containing catalogs/basic/v1/examples.")
+
+    @JvmStatic
+    @Parameterized.Parameters(name = "basic/v1/examples/{0}")
+    fun parameters(): Collection<Array<Any>> {
+      val examplesDir = findExamplesDir()
+      val files =
+        examplesDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }?.sortedBy { it.name }
+          ?: emptyList()
+      assertEquals(43, files.size, "Expected 43 basic v1 golden JSON examples.")
+      return files.map { arrayOf(it.name, it) }
+    }
   }
 
-  @TestFactory
-  fun basicV1ExamplesRoundTrip(): List<DynamicTest> {
-    val repoRoot = findRepoRoot()
-    val examplesDir = File(repoRoot, "catalogs/basic/v1/examples")
-    val files =
-      examplesDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }?.sortedBy { it.name }
-        ?: emptyList()
-    assertEquals(43, files.size, "Expected 43 basic v1 golden JSON examples.")
-
-    val basicCatalogJson =
-      Json.parseToJsonElement(File(repoRoot, "catalogs/basic/v1/catalog.json").readText())
-        .jsonObject
-    val basicCatalog = Catalog.fromJson(basicCatalogJson)
-    val parser = ExpressParser(listOf(basicCatalog))
-
-    return files.map { file ->
-      DynamicTest.dynamicTest("basic/v1/examples/${file.name}") {
-        val rawText = file.readText(Charsets.UTF_8)
-        val parsed = Json.parseToJsonElement(rawText)
-        val rawMessages =
-          when (parsed) {
-            is JsonArray -> parsed.map { it.jsonObject }
-            is JsonObject -> {
-              val inner = parsed["messages"] as? JsonArray
-              inner?.map { it.jsonObject } ?: listOf(parsed)
-            }
-            else -> emptyList()
-          }
-        assertTrue(rawMessages.isNotEmpty(), "Example ${file.name} had no messages.")
-
-        val normalizedJson = normalizeHyphenatedIds(rawMessages, basicCatalog.id)
-        val originalModels = normalizedJson.map { AgentToRendererMessage.fromJsonObject(it) }
-
-        val expressDsl = parser.decompile(originalModels)
-        assertTrue(expressDsl.isNotBlank(), "Decompiled Express DSL for ${file.name} was empty.")
-
-        val recompiledModels = parser.compile(expressDsl)
-        val turnState = RendererState(listOf(basicCatalog))
-        for (msg in recompiledModels) {
-          // Multi-turn examples replace placeholder components; check prior turn topology first.
-          if (msg is UpdateComponentsMessage) {
-            val existing = turnState.surfaceComponents(msg.surfaceId)
-            if (
-              existing != null &&
-                msg.components.any { (it["id"] as? JsonPrimitive)?.contentOrNull in existing }
-            ) {
-              turnState.checkTopology(listOf(msg.surfaceId))
-            }
-          }
-          turnState.apply(listOf(msg))
+  @Test
+  fun basicV1ExampleRoundTrip() {
+    val rawText = file.readText(Charsets.UTF_8)
+    val parsed = Json.parseToJsonElement(rawText)
+    val rawMessages =
+      when (parsed) {
+        is JsonArray -> parsed.map { it.jsonObject }
+        is JsonObject -> {
+          val inner = parsed["messages"] as? JsonArray
+          inner?.map { it.jsonObject } ?: listOf(parsed)
         }
-        turnState.checkTopology(turnState.surfaceIds)
+        else -> emptyList()
+      }
+    assertTrue(rawMessages.isNotEmpty(), "Example ${file.name} had no messages.")
 
-        val origState = applySurfaceSnapshot(basicCatalog, originalModels)
-        val recompState = applySurfaceSnapshot(basicCatalog, recompiledModels)
-        assertEquals(
-          origState.keys,
-          recompState.keys,
-          "Active surface IDs mismatch in ${file.name}",
-        )
-        for ((sid, origSurf) in origState) {
-          val recompSurf = recompState.getValue(sid)
-          assertTrue(
-            jsonValuesEqual(origSurf.first, recompSurf.first),
-            "Component state mismatch on surface '$sid' in ${file.name}:\nExpected: ${origSurf.first}\nActual:   ${recompSurf.first}",
-          )
-          assertTrue(
-            jsonValuesEqual(origSurf.second, recompSurf.second),
-            "DataModel mismatch on surface '$sid' in ${file.name}:\nExpected: ${origSurf.second}\nActual:   ${recompSurf.second}",
-          )
+    val normalizedJson = normalizeHyphenatedIds(rawMessages, basicCatalog.id)
+    val originalModels = normalizedJson.map { AgentToRendererMessage.fromJsonObject(it) }
+
+    val expressDsl = parser.decompile(originalModels)
+    assertTrue(expressDsl.isNotBlank(), "Decompiled Express DSL for ${file.name} was empty.")
+
+    val recompiledModels = parser.compile(expressDsl)
+    val turnState = RendererState(listOf(basicCatalog))
+    for (msg in recompiledModels) {
+      // Multi-turn examples replace placeholder components; check prior turn topology first.
+      if (msg is UpdateComponentsMessage) {
+        val existing = turnState.surfaceComponents(msg.surfaceId)
+        if (
+          existing != null &&
+            msg.components.any { (it["id"] as? JsonPrimitive)?.contentOrNull in existing }
+        ) {
+          turnState.checkTopology(listOf(msg.surfaceId))
         }
       }
+      turnState.apply(listOf(msg))
+    }
+    turnState.checkTopology(turnState.surfaceIds)
+
+    val origState = applySurfaceSnapshot(basicCatalog, originalModels)
+    val recompState = applySurfaceSnapshot(basicCatalog, recompiledModels)
+    assertEquals(origState.keys, recompState.keys, "Active surface IDs mismatch in ${file.name}")
+    for ((sid, origSurf) in origState) {
+      val recompSurf = recompState.getValue(sid)
+      assertTrue(
+        jsonValuesEqual(origSurf.first, recompSurf.first),
+        "Component state mismatch on surface '$sid' in ${file.name}:\nExpected: ${origSurf.first}\nActual:   ${recompSurf.first}",
+      )
+      assertTrue(
+        jsonValuesEqual(origSurf.second, recompSurf.second),
+        "DataModel mismatch on surface '$sid' in ${file.name}:\nExpected: ${origSurf.second}\nActual:   ${recompSurf.second}",
+      )
     }
   }
 

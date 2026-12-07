@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 Google LLC
+ * Copyright 2024 Google LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,6 +21,7 @@ import com.google.a2ui.core.common.ProtocolVersion
 import com.google.a2ui.core.common.Uax31Identifier
 import com.google.a2ui.core.common.v1CommonTypes
 import com.google.a2ui.core.exceptions.A2uiCatalogError
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -355,7 +356,31 @@ class Catalog<out TComponent : ComponentApi, out TFunction : FunctionApi>(
     return JsonObject(root)
   }
 
+  /** Serializes this catalog definition back to a JSON string. */
+  fun toJsonString(): String = toJson().toString()
+
   companion object {
+    /**
+     * Parses a JSON catalog string under the fail-closed rules of `a2ui_core.blueprint.md` §3.A.
+     *
+     * Allows callers to load catalogs without directly referencing `kotlinx.serialization.json`.
+     */
+    fun fromJsonString(
+      json: String,
+      expectedVersion: ProtocolVersion? = null,
+      expectedCatalogId: String? = null,
+    ): CatalogApi {
+      val element =
+        try {
+          Json.parseToJsonElement(json)
+        } catch (e: Exception) {
+          throw A2uiCatalogError("Invalid catalog JSON: ${e.message}", cause = e)
+        }
+      val obj =
+        element as? JsonObject ?: throw A2uiCatalogError("Catalog JSON root must be a JSON object")
+      return fromJson(obj, expectedVersion = expectedVersion, expectedCatalogId = expectedCatalogId)
+    }
+
     /**
      * Parses a JSON catalog document under the fail-closed rules of `a2ui_core.blueprint.md` §3.A.
      */

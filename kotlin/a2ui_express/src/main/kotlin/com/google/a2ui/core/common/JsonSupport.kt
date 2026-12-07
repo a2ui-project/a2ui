@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 Google LLC
+ * Copyright 2024 Google LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -27,14 +27,27 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 
-private const val COMMON_TYPES_RESOURCE = "/com/google/a2ui/assets/1.0/common_types.json"
+private val COMMON_TYPES_RESOURCES =
+  listOf(
+    "/com/google/a2ui/assets/1.0/common_types.json",
+    "/third_party/a2ui/specification/v1_0/json/common_types.json",
+  )
+
+internal fun loadBundledJsonResource(resourcePaths: List<String>): JsonObject {
+  for (path in resourcePaths) {
+    val stream = ProtocolVersion::class.java.getResourceAsStream(path)
+    if (stream != null) {
+      val content = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+      return Json.parseToJsonElement(content).jsonObject
+    }
+  }
+  throw IllegalStateException(
+    "Bundled A2UI resource not found at any of: ${resourcePaths.joinToString(", ")}"
+  )
+}
 
 private val cachedCommonTypes: JsonObject by lazy {
-  val stream =
-    ProtocolVersion::class.java.getResourceAsStream(COMMON_TYPES_RESOURCE)
-      ?: throw IllegalStateException("Bundled A2UI resource not found: $COMMON_TYPES_RESOURCE")
-  val content = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-  Json.parseToJsonElement(content).jsonObject
+  loadBundledJsonResource(COMMON_TYPES_RESOURCES)
 }
 
 internal fun v1CommonTypes(): JsonObject = cachedCommonTypes

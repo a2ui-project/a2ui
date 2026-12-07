@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 Google LLC
+ * Copyright 2024 Google LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -50,6 +50,7 @@ class ExpressDecompiler(catalogs: List<CatalogApi>) {
   companion object {
     private const val DEFAULT_SURFACE_ID = "default_surface"
     private val RESERVED_WORDS = setOf("_", "true", "false", "null")
+    private val TRIPLE_QUOTE_ESCAPE_RE = Regex("\"(?=\"|\\z)")
     const val A2UI_OPEN_TAG = "<a2ui>"
     const val A2UI_CLOSE_TAG = "</a2ui>"
 
@@ -99,30 +100,22 @@ class ExpressDecompiler(catalogs: List<CatalogApi>) {
     }
 
     internal fun decompileString(value: String): String {
-      val hasNewline = '\n' in value || '\r' in value
-      val hasTab = '\t' in value
-      val hasQuote = '"' in value
-      val hasBackslash = '\\' in value
-
-      if (hasNewline && !value.endsWith('"') && "\"\"\"" !in value) {
-        if (hasBackslash && !hasTab) {
+      // Multi-line strings use raw triple quotes so embedded code reads verbatim.
+      // A raw triple-quoted string ends at the first `"""`, so values containing `"""`
+      // or ending in `"` fall back to an escaped `"""..."""` string.
+      if ('\n' in value || '\r' in value) {
+        if ("\"\"\"" !in value && !value.endsWith('"')) {
           return "r\"\"\"$value\"\"\""
         }
-        val escaped = value.replace("\\", "\\\\").replace("\t", "\\t")
+        val escaped = value.replace("\\", "\\\\").replace(TRIPLE_QUOTE_ESCAPE_RE) { "\\\"" }
         return "\"\"\"$escaped\"\"\""
       }
 
-      if (hasBackslash && !hasNewline && !hasTab && !hasQuote) {
+      if ('\\' in value && '\t' !in value && '"' !in value) {
         return "r\"$value\""
       }
 
-      val escaped =
-        value
-          .replace("\\", "\\\\")
-          .replace("\"", "\\\"")
-          .replace("\n", "\\n")
-          .replace("\r", "\\r")
-          .replace("\t", "\\t")
+      val escaped = value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\t", "\\t")
       return "\"$escaped\""
     }
 

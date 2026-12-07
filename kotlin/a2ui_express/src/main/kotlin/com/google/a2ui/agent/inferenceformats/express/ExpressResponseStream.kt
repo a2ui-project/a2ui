@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 Google LLC
+ * Copyright 2024 Google LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -26,6 +26,7 @@ import com.google.a2ui.agent.parser.StreamPart
 import com.google.a2ui.agent.parser.TextPart
 import com.google.a2ui.agent.parser.partialResults
 import com.google.a2ui.agent.utils.RendererState
+import com.google.a2ui.core.common.Uax31Identifier
 import com.google.a2ui.core.exceptions.A2uiError
 import com.google.a2ui.core.exceptions.A2uiParseError
 import com.google.a2ui.core.schema.AgentToRendererMessage
@@ -469,6 +470,12 @@ internal constructor(
     private fun possibleFenceStart(text: String): Int =
       OUTER_TRAILING_FENCE_PREFIX_RE.find(text)?.range?.first ?: text.length
 
+    private fun isRawStringStart(content: String, i: Int, n: Int): Boolean =
+      (content[i] == 'r' || content[i] == 'R') &&
+        i + 1 < n &&
+        content[i + 1] == '"' &&
+        (i == 0 || !Uax31Identifier.isXidContinue(Character.codePointBefore(content, i)))
+
     private fun scanExpressBlockFrom(content: String, start: Int): Triple<Int?, Int, Int> {
       var i = start
       val n = content.length
@@ -487,17 +494,21 @@ internal constructor(
         }
         i++
       }
-      val resumePos = if (n > 0 && content[n - 1] in charArrayOf('r', 'R', '/', '-')) n - 1 else n
+      val trailingRawPrefix =
+        n > 0 &&
+          (content[n - 1] == 'r' || content[n - 1] == 'R') &&
+          (n < 2 || !Uax31Identifier.isXidContinue(Character.codePointBefore(content, n - 1)))
+      val resumePos =
+        if (trailingRawPrefix || (n > 0 && (content[n - 1] == '/' || content[n - 1] == '-'))) {
+          n - 1
+        } else {
+          n
+        }
       return Triple(null, n, resumePos)
     }
 
     private fun skipBlockLiteralOrComment(content: String, i: Int, n: Int): Pair<Int, Boolean> {
-      if (
-        (content[i] == 'r' || content[i] == 'R') &&
-          i + 1 < n &&
-          content[i + 1] == '"' &&
-          (i == 0 || !(content[i - 1].isLetterOrDigit() || content[i - 1] == '_'))
-      ) {
+      if (isRawStringStart(content, i, n)) {
         val end = skipStringLiteral(content, i + 1, n, raw = true)
         return if (end != null) end to true else n to false
       }
@@ -585,7 +596,7 @@ internal constructor(
     }
 
     private fun stepStringOrComment(source: String, i: Int, n: Int): Pair<Int, Boolean> {
-      if ((source[i] == 'r' || source[i] == 'R') && i + 1 < n && source[i + 1] == '"') {
+      if (isRawStringStart(source, i, n)) {
         val end = scanDoubleQuoted(source, i + 1, n, raw = true)
         if (end == null || (end == n && end - (i + 1) == 2)) return n to false
         return end to true
@@ -718,8 +729,7 @@ internal constructor(
       val st = FragmentScanState()
 
       while (i < n) {
-        val isRaw =
-          (fragment[i] == 'r' || fragment[i] == 'R') && i + 1 < n && fragment[i + 1] == '"'
+        val isRaw = isRawStringStart(fragment, i, n)
         if (isRaw || fragment[i] == '"') {
           val quotePos = if (isRaw) i + 1 else i
           val delim = if (fragment.startsWith("\"\"\"", quotePos)) "\"\"\"" else "\""
