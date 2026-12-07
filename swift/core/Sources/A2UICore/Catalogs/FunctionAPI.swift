@@ -32,12 +32,7 @@ public struct FunctionAPI: Sendable, Equatable {
   }
 
   /// Optional human-readable description of the function.
-  public var description: String? {
-    didSet {
-      guard description != oldValue else { return }
-      authoredDefinition = nil
-    }
-  }
+  public let description: String?
 
   /// The declared return type of the function.
   public var returnType: FunctionReturnType {
@@ -52,6 +47,7 @@ public struct FunctionAPI: Sendable, Equatable {
     didSet {
       guard schema != oldValue else { return }
       authoredDefinition = nil
+      authoredArgsSchema = nil
     }
   }
 
@@ -82,6 +78,9 @@ public struct FunctionAPI: Sendable, Equatable {
   /// Original function definition JSON preserved when parsed from a catalog document.
   package var authoredDefinition: JSONValue?
 
+  /// Original function arguments schema JSON preserved until ``schema`` is replaced.
+  package var authoredArgsSchema: JSONValue?
+
   public init(
     name: String,
     description: String? = nil,
@@ -99,6 +98,7 @@ public struct FunctionAPI: Sendable, Equatable {
     self.declaredAllowedCallers = allowedCallers == .rendererOnly ? nil : allowedCallers
     self.declaredRequiresUserActivation = requiresUserActivation ? true : nil
     self.authoredDefinition = nil
+    self.authoredArgsSchema = nil
   }
 
   package init(
@@ -110,7 +110,8 @@ public struct FunctionAPI: Sendable, Equatable {
     requiresUserActivation: Bool = false,
     declaredAllowedCallers: AllowedCallers?,
     declaredRequiresUserActivation: Bool?,
-    authoredDefinition: JSONValue?
+    authoredDefinition: JSONValue?,
+    authoredArgsSchema: JSONValue? = nil
   ) {
     self.name = name
     self.description = description
@@ -121,6 +122,7 @@ public struct FunctionAPI: Sendable, Equatable {
     self.declaredAllowedCallers = declaredAllowedCallers
     self.declaredRequiresUserActivation = declaredRequiresUserActivation
     self.authoredDefinition = authoredDefinition
+    self.authoredArgsSchema = authoredArgsSchema
   }
 
   public static func == (lhs: Self, rhs: Self) -> Bool {

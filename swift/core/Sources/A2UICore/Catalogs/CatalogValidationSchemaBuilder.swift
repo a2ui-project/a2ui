@@ -84,7 +84,8 @@ package enum CatalogValidationSchemaBuilder {
           catalogDocument: catalogDocument,
           authoredDefs: catalog.definitions,
           isAtLeastV10: isAtLeastV10,
-          standardDefs: standardDefs
+          standardDefs: standardDefs,
+          hoistedLocalDefs: &hoistedLocalDefs
         )
       }
     }
@@ -627,7 +628,8 @@ package enum CatalogValidationSchemaBuilder {
     catalogDocument: JSONValue,
     authoredDefs: OrderedDictionary<String, JSONValue>,
     isAtLeastV10: Bool,
-    standardDefs: OrderedDictionary<String, JSONValue>
+    standardDefs: OrderedDictionary<String, JSONValue>,
+    hoistedLocalDefs: inout OrderedDictionary<String, JSONValue>
   ) -> JSONValue {
     let callKey = isAtLeastV10 ? "@call" : "call"
     let rawArgs = extractAuthoredArgsSchema(api: api)
@@ -643,6 +645,17 @@ package enum CatalogValidationSchemaBuilder {
       argsObj["unevaluatedProperties"] =
         argsObj["unevaluatedProperties"] ?? additional ?? .boolean(false)
       argsValue = .object(argsObj)
+    }
+    if let localArgsDefs = rawArgs["$defs"]?.objectValue ?? argsValue["$defs"]?.objectValue {
+      argsValue = hoistRemainingLocalDefs(
+        in: argsValue,
+        localDefs: localArgsDefs,
+        prefix: name,
+        authoredDefs: authoredDefs,
+        standardDefs: standardDefs,
+        rootDoc: catalogDocument,
+        into: &hoistedLocalDefs
+      )
     }
 
     var required: [JSONValue] = [.string(callKey)]
@@ -681,20 +694,9 @@ package enum CatalogValidationSchemaBuilder {
 
   private static func extractAuthoredArgsSchema(api: FunctionAPI) -> JSONValue {
     if let authored = api.authoredDefinition {
-      if let argsSchema = authored["properties"]?["args"], argsSchema.objectValue != nil {
-        return argsSchema
-      }
-      if let paramsObj = authored["parameters"]?.objectValue {
-        if paramsObj["type"]?.stringValue == "object" {
-          return .object(paramsObj)
-        }
-        return .object([
-          "type": .string("object"),
-          "properties": .object(paramsObj),
-        ])
-      }
+      return CatalogJSONParser.extractFunctionArgsSchema(from: authored)
     }
-    return api.schema.jsonValue
+    return api.authoredArgsSchema ?? api.schema.jsonValue
   }
 
   // MARK: - Ref Localization & Defs
@@ -792,8 +794,13 @@ package enum CatalogValidationSchemaBuilder {
     rootDoc: JSONValue,
     into hoistedDefs: inout OrderedDictionary<String, JSONValue>
   ) -> JSONValue {
+    var nodeWithoutDefs = node
+    if case .object(var nodeObj) = nodeWithoutDefs, nodeObj["$defs"] != nil {
+      nodeObj.removeValue(forKey: "$defs")
+      nodeWithoutDefs = .object(nodeObj)
+    }
     var referenced: Set<String> = []
-    collectReferencedDefs(node, into: &referenced)
+    collectReferencedDefs(nodeWithoutDefs, into: &referenced)
     let needed = localDefs.keys.filter { referenced.contains($0) }
     guard !needed.isEmpty else { return node }
 

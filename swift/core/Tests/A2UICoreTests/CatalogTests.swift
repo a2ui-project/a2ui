@@ -342,8 +342,7 @@ struct CatalogTests {
     }
   }
 
-  @Test func fromJSONAndToJSONPreserveProgrammaticAndLiveFunctions() throws {
-    let impl = ConcatFunction()
+  @Test func fromJSONAndToJSONPreserveCatalogMetadataAndFunctions() throws {
     let rawCatalog: JSONValue = .object([
       "$schema": .string("https://json-schema.org/draft/2020-12/schema"),
       "$id": .string("https://example.com/custom.json"),
@@ -391,11 +390,11 @@ struct CatalogTests {
       ]),
     ])
 
-    let loaded = try Catalog.fromJSON(rawCatalog, functions: [impl])
+    let loaded = try Catalog.fromJSON(rawCatalog)
     #expect(loaded.schemaID == "https://example.com/custom.json")
     #expect(loaded.title == "Custom Catalog")
     #expect(loaded.description == "Custom description")
-    #expect(loaded.functions["concat"]?.hasLocalImplementation == true)
+    #expect(loaded.functions["concat"]?.hasLocalImplementation == false)
     #expect(loaded.toJSON() == rawCatalog)
 
     let derived = try loaded.derive(id: "https://example.com/derived")
@@ -589,87 +588,106 @@ struct CatalogTests {
     }
   }
 
-  @Test func fromJSONInheritsLiveFunctionCallerConstraintsWhenOmitted() throws {
-    let argsSchema = try Schema(instance: #"{"type": "object"}"#)
-    let activatedFn = CustomFunction(
-      api: FunctionAPI(
-        name: "openUrl",
-        returnType: .void,
-        schema: argsSchema,
-        allowedCallers: .rendererOnly,
-        requiresUserActivation: true
-      )
-    )
-    let omittedMetaDoc: JSONValue = .object([
-      "catalogId": .string("https://example.com/inherit-callers"),
+  @Test func mutatingParsedFunctionMetadataPreservesAuthoredArgsSchemaAndDefRefs() throws {
+    let rawCatalog: JSONValue = .object([
+      "catalogId": .string("https://example.com/mutate-fn-metadata"),
       "protocolVersion": .string("1.0"),
+      "components": .object([
+        "OldComp": .object([
+          "type": .string("object"),
+          "properties": .object([
+            "component": .object(["const": .string("OldComp")]),
+            "arg": .object(["$ref": .string("#/$defs/SharedArg")]),
+          ]),
+        ]),
+        "KeepComp": .object([
+          "type": .string("object"),
+          "properties": .object(["component": .object(["const": .string("KeepComp")])]),
+        ]),
+      ]),
       "functions": .object([
         "openUrl": .object([
           "type": .string("object"),
           "returnType": .string("void"),
           "properties": .object([
             "@call": .object(["const": .string("openUrl")]),
-            "args": .object(["type": .string("object")]),
+            "args": .object([
+              "type": .string("object"),
+              "properties": .object([
+                "url": .object(["$ref": .string("common_types.json#/$defs/DynamicString")]),
+                "shared": .object(["$ref": .string("#/$defs/SharedArg")]),
+              ]),
+              "required": .array([.string("url")]),
+            ]),
           ]),
-          "required": .array([.string("@call")]),
+          "required": .array([.string("@call"), .string("args")]),
         ])
+      ]),
+      "$defs": .object([
+        "SharedArg": .object(["type": .string("string")]),
+        "UnrelatedDef": .object(["type": .string("integer")]),
       ]),
     ])
 
-    let loaded = try Catalog.fromJSON(omittedMetaDoc, functions: [activatedFn])
-    let boundAPI = try #require(loaded.functions["openUrl"]?.api)
-    #expect(boundAPI.requiresUserActivation == true)
-    #expect(loaded.toJSON()["functions"]?["openUrl"]?["requiresUserActivation"] == .boolean(true))
+    var catalog = try Catalog.fromJSON(rawCatalog)
+    var fnAPI = try #require(catalog.functions["openUrl"]?.api)
+    fnAPI.requiresUserActivation = true
+    fnAPI.returnType = .boolean
+    catalog.functions["openUrl"] = CustomFunction(api: fnAPI)
+
+    let serializedFn = try #require(catalog.toJSON()["functions"]?["openUrl"])
+    #expect(serializedFn["requiresUserActivation"] == .boolean(true))
+    #expect(serializedFn["returnType"] == .string("boolean"))
+    #expect(serializedFn["properties"]?["args"]?["$defs"] == nil)
     #expect(
-      loaded.validationSchema()["functions"]?["openUrl"]?["requiresUserActivation"]
-        == .boolean(true)
+      serializedFn["properties"]?["args"]?["properties"]?["url"]?["$ref"]
+        == .string("common_types.json#/$defs/DynamicString")
     )
 
-    let agentFn = CustomFunction(
-      api: FunctionAPI(
-        name: "openUrl",
-        returnType: .void,
-        schema: argsSchema,
-        allowedCallers: .agentOnly
-      )
+    let validationFn = try #require(catalog.validationSchema()["functions"]?["openUrl"])
+    #expect(validationFn["requiresUserActivation"] == .boolean(true))
+    #expect(validationFn["properties"]?["args"]?["$defs"] == nil)
+    #expect(
+      validationFn["properties"]?["args"]?["properties"]?["url"]?["$ref"]
+        == .string("#/$defs/DynamicString")
     )
-    let activationConflictDoc: JSONValue = .object([
-      "catalogId": .string("https://example.com/activation-conflict"),
+
+    let derived = try catalog.derive(
+      id: "https://example.com/mutate-fn-derived",
+      components: [.keep("KeepComp")]
+    )
+    #expect(derived.toJSON()["$defs"]?["SharedArg"] != nil)
+
+    let derivedWithAdded = try Catalog.fromJSON(rawCatalog).derive(
+      id: "https://example.com/mutate-fn-added",
+      components: [.keep("KeepComp")],
+      functions: [.add(CustomFunction(api: fnAPI))]
+    )
+    #expect(derivedWithAdded.toJSON()["$defs"]?["SharedArg"] != nil)
+
+    let listCatalog: JSONValue = .object([
+      "catalogId": .string("https://example.com/mutate-list-fn"),
       "protocolVersion": .string("1.0"),
-      "functions": .object([
-        "openUrl": .object([
-          "type": .string("object"),
+      "functions": .array([
+        .object([
+          "name": .string("ping"),
           "returnType": .string("void"),
-          "requiresUserActivation": .boolean(true),
-          "properties": .object([
-            "@call": .object(["const": .string("openUrl")]),
-            "args": .object(["type": .string("object")]),
+          "parameters": .object([
+            "type": .string("object"),
+            "properties": .object([
+              "target": .object(["$ref": .string("common_types.json#/$defs/DynamicString")])
+            ]),
           ]),
         ])
       ]),
     ])
-    #expect(throws: A2UICatalogError.self) {
-      try Catalog.fromJSON(activationConflictDoc, functions: [agentFn])
-    }
-
-    let explicitRendererDoc: JSONValue = .object([
-      "catalogId": .string("https://example.com/explicit-callers"),
-      "protocolVersion": .string("1.0"),
-      "functions": .object([
-        "openUrl": .object([
-          "type": .string("object"),
-          "returnType": .string("void"),
-          "allowedCallers": .string("rendererOnly"),
-          "requiresUserActivation": .boolean(true),
-          "properties": .object([
-            "@call": .object(["const": .string("openUrl")]),
-            "args": .object(["type": .string("object")]),
-          ]),
-        ])
-      ]),
-    ])
-    let explicitLoaded = try Catalog.fromJSON(explicitRendererDoc, functions: [agentFn])
-    #expect(explicitLoaded.functions["openUrl"]?.api.allowedCallers == .rendererOnly)
+    var loadedList = try Catalog.fromJSON(listCatalog)
+    var listFnAPI = try #require(loadedList.functions["ping"]?.api)
+    listFnAPI.allowedCallers = .agentOnly
+    loadedList.functions["ping"] = CustomFunction(api: listFnAPI)
+    let serializedListFn = try #require(loadedList.toJSON()["functions"]?.arrayValue?.first)
+    #expect(serializedListFn["allowedCallers"] == .string("agentOnly"))
+    #expect(serializedListFn["parameters"]?["$defs"] == nil)
   }
 
   @Test func mutatingCatalogPropertiesInvalidatesAuthoredMetadata() throws {
@@ -768,6 +786,7 @@ struct CatalogTests {
       "functions": .object([
         "openUrl": .object([
           "type": .string("object"),
+          "description": .string("Original description"),
           "returnType": .string("void"),
           "properties": .object([
             "@call": .object(["const": .string("openUrl")]),
@@ -803,7 +822,6 @@ struct CatalogTests {
     #expect(serializedCard?["properties"]?["oldProp"] == nil)
 
     var fnAPI = try #require(catalog.functions["openUrl"]?.api)
-    fnAPI.description = "Mutated description"
     fnAPI.returnType = .boolean
     fnAPI.allowedCallers = .agentOnly
     fnAPI.requiresUserActivation = false
@@ -821,7 +839,7 @@ struct CatalogTests {
     catalog.functions["launch"] = CustomFunction(api: activatedAPI)
 
     let outJSON = catalog.toJSON()
-    #expect(outJSON["functions"]?["openUrl"]?["description"]?.stringValue == "Mutated description")
+    #expect(outJSON["functions"]?["openUrl"]?["description"]?.stringValue == "Original description")
     #expect(outJSON["functions"]?["openUrl"]?["returnType"]?.stringValue == "boolean")
     #expect(outJSON["functions"]?["openUrl"]?["allowedCallers"]?.stringValue == "agentOnly")
     #expect(
@@ -1176,33 +1194,6 @@ struct CatalogTests {
     #expect(validation["$defs"]?["DynamicNumber"] != nil)
   }
 
-  @Test func fromJSONWithExplicitThemeSchemaOverridesAuthoredTheme() throws {
-    let rawCatalog: JSONValue = .object([
-      "catalogId": .string("https://example.com/theme-override"),
-      "protocolVersion": .string("v0.9"),
-      "components": .object(["Text": .object(["type": .string("object")])]),
-      "$defs": .object([
-        "theme": .object([
-          "type": .string("object"),
-          "properties": .object(["authoredKey": .object(["type": .string("string")])]),
-        ])
-      ]),
-    ])
-    let overrideTheme = try Schema(
-      instance: #"{"type": "object", "properties": {"overrideKey": {"type": "integer"}}}"#
-    )
-
-    let loaded = try Catalog.fromJSON(rawCatalog, themeSchema: overrideTheme)
-    #expect(loaded.themeSchema == overrideTheme)
-    let toJSONTheme = loaded.toJSON()["$defs"]?["theme"]
-    #expect(toJSONTheme?["properties"]?["overrideKey"] != nil)
-    #expect(toJSONTheme?["properties"]?["authoredKey"] == nil)
-
-    let valTheme = loaded.validationSchema()["$defs"]?["theme"]
-    #expect(valTheme?["properties"]?["overrideKey"] != nil)
-    #expect(valTheme?["properties"]?["authoredKey"] == nil)
-  }
-
   @Test func validationSchemaUsesNotEmptyObjectForEmptyComponents() throws {
     let catalog = AnyCatalog(
       id: "https://example.com/functions-only",
@@ -1494,5 +1485,177 @@ struct CatalogTests {
     let serialized = catalog.toJSON()
     #expect(serialized["protocolVersion"] == nil)
     #expect(serialized["protocol_version"]?.stringValue == "1.0")
+  }
+
+  @Test func fromJSONCompilesAndSerializesFullParameterSchemasWithoutTypeObject() throws {
+    let rawCatalog: JSONValue = .object([
+      "catalogId": .string("https://example.com/full-params-no-type"),
+      "protocolVersion": .string("1.0"),
+      "functions": .array([
+        .object([
+          "name": .string("searchByRef"),
+          "returnType": .string("array"),
+          "parameters": .object(["$ref": .string("#/$defs/SearchParams")]),
+        ]),
+        .object([
+          "name": .string("searchByProps"),
+          "returnType": .string("array"),
+          "parameters": .object([
+            "properties": .object(["q": .object(["type": .string("string")])]),
+            "required": .array([.string("q")]),
+          ]),
+        ]),
+      ]),
+      "$defs": .object([
+        "SearchParams": .object([
+          "type": .string("object"),
+          "properties": .object(["query": .object(["type": .string("string")])]),
+          "required": .array([.string("query")]),
+        ])
+      ]),
+    ])
+
+    let loaded = try Catalog.fromJSON(rawCatalog)
+    let byRef = try #require(loaded.functions["searchByRef"])
+    #expect(byRef.api.schema.validate(.object(["query": .string("swift")])).isValid)
+    #expect(!byRef.api.schema.validate(.object([:])).isValid)
+
+    let byProps = try #require(loaded.functions["searchByProps"])
+    #expect(byProps.api.schema.validate(.object(["q": .string("swift")])).isValid)
+    #expect(!byProps.api.schema.validate(.object([:])).isValid)
+
+    let validation = loaded.validationSchema()
+    #expect(
+      validation["functions"]?["searchByRef"]?["properties"]?["args"]?["$ref"]
+        == .string("#/$defs/SearchParams")
+    )
+    #expect(validation["$defs"]?["SearchParams"] != nil)
+    let byPropsArgs = try #require(
+      validation["functions"]?["searchByProps"]?["properties"]?["args"])
+    #expect(byPropsArgs["properties"]?["q"] != nil)
+    #expect(byPropsArgs["properties"]?["properties"] == nil)
+  }
+
+  @Test func validationSchemaHoistsRecursiveFunctionLocalDefs() throws {
+    let recursiveNode: JSONValue = .object([
+      "type": .string("object"),
+      "properties": .object([
+        "value": .object(["type": .string("string")]),
+        "next": .object(["$ref": .string("#/$defs/Node")]),
+      ]),
+      "required": .array([.string("value")]),
+      "additionalProperties": .boolean(false),
+    ])
+    let rawCatalog: JSONValue = .object([
+      "catalogId": .string("https://example.com/recursive-fn-defs"),
+      "protocolVersion": .string("1.0"),
+      "components": .object([:]),
+      "functions": .object([
+        "walk": .object([
+          "type": .string("object"),
+          "returnType": .string("void"),
+          "properties": .object([
+            "@call": .object(["const": .string("walk")]),
+            "args": .object([
+              "type": .string("object"),
+              "$defs": .object(["Node": recursiveNode]),
+              "properties": .object([
+                "root": .object(["$ref": .string("#/$defs/Node")])
+              ]),
+              "required": .array([.string("root")]),
+            ]),
+          ]),
+          "required": .array([.string("@call"), .string("args")]),
+        ])
+      ]),
+      "$defs": .object([
+        "Node": .object(["type": .string("integer")])
+      ]),
+    ])
+
+    let loaded = try Catalog.fromJSON(rawCatalog)
+    let validation = loaded.validationSchema()
+    #expect(validation["functions"]?["walk"]?["properties"]?["args"]?["$defs"] == nil)
+    #expect(validation["$defs"]?["walk_Node"] != nil)
+
+    let callValidator = try Schema(
+      rawSchema: .object([
+        "$ref": .string("#/functions/walk"),
+        "functions": try #require(validation["functions"]),
+        "$defs": try #require(validation["$defs"]),
+      ]),
+      context: Context(dialect: .draft2020_12)
+    )
+    let validCall: JSONValue = .object([
+      "@call": .string("walk"),
+      "args": .object([
+        "root": .object([
+          "value": .string("head"),
+          "next": .object(["value": .string("tail")]),
+        ])
+      ]),
+    ])
+    let invalidCall: JSONValue = .object([
+      "@call": .string("walk"),
+      "args": .object([
+        "root": .object([
+          "value": .string("head"),
+          "next": .object(["value": .integer(42)]),
+        ])
+      ]),
+    ])
+    #expect(callValidator.validate(validCall).isValid)
+    #expect(!callValidator.validate(invalidCall).isValid)
+  }
+
+  @Test func fromJSONIsolatesLocalDefsInsideHoistedSameCatalogRefs() throws {
+    let rawCatalog: JSONValue = .object([
+      "catalogId": .string("https://example.com/hoisted-local-defs"),
+      "protocolVersion": .string("1.0"),
+      "components": .object([
+        "Base": .object([
+          "type": .string("object"),
+          "$defs": .object([
+            "Size": .object(["enum": .array([.string("s"), .string("m")])])
+          ]),
+          "properties": .object([
+            "size": .object(["$ref": .string("#/$defs/Size")]),
+            "baseTone": .object(["$ref": .string("#/$defs/Tone")]),
+          ]),
+        ]),
+        "Derived": .object([
+          "type": .string("object"),
+          "$defs": .object([
+            "Size": .object(["enum": .array([.string("xl"), .string("xxl")])]),
+            "Tone": .object(["enum": .array([.string("cool")])]),
+          ]),
+          "allOf": .array([.object(["$ref": .string("#/components/Base")])]),
+          "properties": .object([
+            "ownSize": .object(["$ref": .string("#/$defs/Size")]),
+            "ownTone": .object(["$ref": .string("#/$defs/Tone")]),
+          ]),
+        ]),
+      ]),
+      "$defs": .object([
+        "Tone": .object(["enum": .array([.string("warm")])])
+      ]),
+    ])
+
+    let loaded = try Catalog.fromJSON(rawCatalog)
+    let derivedSchema = try #require(loaded.components["Derived"]?.schema)
+    #expect(
+      derivedSchema.validate(
+        .object([
+          "size": .string("s"),
+          "ownSize": .string("xl"),
+          "baseTone": .string("warm"),
+          "ownTone": .string("cool"),
+        ])
+      ).isValid
+    )
+    #expect(!derivedSchema.validate(.object(["size": .string("xl")])).isValid)
+    #expect(!derivedSchema.validate(.object(["ownSize": .string("s")])).isValid)
+    #expect(!derivedSchema.validate(.object(["baseTone": .string("cool")])).isValid)
+    #expect(!derivedSchema.validate(.object(["ownTone": .string("warm")])).isValid)
   }
 }

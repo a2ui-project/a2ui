@@ -75,7 +75,15 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
   public var functions: [String: any FunctionImplementation] {
     didSet {
       if !metadataStorage.authoredFunctionAPIs.isEmpty {
-        authoredFunctionAPIs = [:]
+        let retained = metadataStorage.authoredFunctionAPIs.filter { name, _ in
+          guard let current = functions[name], let previous = oldValue[name] else {
+            return false
+          }
+          return current.api == previous.api
+        }
+        if retained.count != metadataStorage.authoredFunctionAPIs.count {
+          authoredFunctionAPIs = retained
+        }
       }
       invalidateDefRefIndexIfNeeded()
     }
@@ -104,40 +112,16 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
   }
 
   /// Optional JSON Schema dialect URI (`"$schema"`).
-  public var schemaDialect: String? {
-    get { metadataStorage.schemaDialect }
-    set {
-      ensureUniqueMetadataStorage()
-      metadataStorage.schemaDialect = newValue
-    }
-  }
+  public var schemaDialect: String? { metadataStorage.schemaDialect }
 
   /// Optional JSON Schema canonical document identifier (`"$id"`).
-  public var schemaID: String? {
-    get { metadataStorage.schemaID }
-    set {
-      ensureUniqueMetadataStorage()
-      metadataStorage.schemaID = newValue
-    }
-  }
+  public var schemaID: String? { metadataStorage.schemaID }
 
   /// Optional human-readable catalog title.
-  public var title: String? {
-    get { metadataStorage.title }
-    set {
-      ensureUniqueMetadataStorage()
-      metadataStorage.title = newValue
-    }
-  }
+  public var title: String? { metadataStorage.title }
 
   /// Optional human-readable catalog description.
-  public var description: String? {
-    get { metadataStorage.description }
-    set {
-      ensureUniqueMetadataStorage()
-      metadataStorage.description = newValue
-    }
-  }
+  public var description: String? { metadataStorage.description }
 
   package var declaredProtocolVersion: String? {
     get { metadataStorage.declaredProtocolVersion }
@@ -626,7 +610,7 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
     fnJSONs.reserveCapacity(functions.count)
     for (name, fn) in functions {
       let api = authoredFunctionAPIs[name] ?? fn.api
-      fnJSONs[name] = api.authoredDefinition ?? api.schema.jsonValue
+      fnJSONs[name] = api.authoredDefinition ?? api.authoredArgsSchema ?? api.schema.jsonValue
     }
     let themeJSON = authoredThemeSchema ?? themeSchema?.jsonValue
     if let built = Self.buildDefRefIndex(
@@ -688,7 +672,9 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
         case .keep(let name):
           map[name] = baseIndex.byFunction[name] ?? []
         case .add(let added):
-          let root = added.api.authoredDefinition ?? added.api.schema.jsonValue
+          let root =
+            added.api.authoredDefinition ?? added.api.authoredArgsSchema
+            ?? added.api.schema.jsonValue
           map[added.api.name] = Self.directDefNames(
             in: root,
             schemaID: schemaID,
@@ -866,22 +852,16 @@ extension Catalog where Component == AnyComponentAPI {
   ///   - json: The catalog definition JSON document.
   ///   - id: Optional catalog ID overriding `"catalogId"` in the document.
   ///   - protocolVersion: Optional protocol version fallback or override string.
-  ///   - functions: Live function implementations to bind by name onto matching declarations.
-  ///   - themeSchema: Optional compiled theme schema override.
   /// - Throws: ``A2UICatalogError`` or ``A2UIValidationError`` when validation fails.
   public static func fromJSON(
     _ json: JSONValue,
     id: String? = nil,
-    protocolVersion: String? = nil,
-    functions: [any FunctionImplementation] = [],
-    themeSchema: Schema? = nil
+    protocolVersion: String? = nil
   ) throws -> AnyCatalog {
     try CatalogJSONParser.parse(
       json,
       id: id,
-      protocolVersion: protocolVersion,
-      functions: functions,
-      themeSchema: themeSchema
+      protocolVersion: protocolVersion
     )
   }
 
@@ -890,16 +870,12 @@ extension Catalog where Component == AnyComponentAPI {
   public static func fromJSON(
     _ json: JSONValue,
     id: String? = nil,
-    protocolVersion: A2UIProtocolVersion,
-    functions: [any FunctionImplementation] = [],
-    themeSchema: Schema? = nil
+    protocolVersion: A2UIProtocolVersion
   ) throws -> AnyCatalog {
     try CatalogJSONParser.parse(
       json,
       id: id,
-      protocolVersion: protocolVersion.rawValue,
-      functions: functions,
-      themeSchema: themeSchema
+      protocolVersion: protocolVersion.rawValue
     )
   }
 }

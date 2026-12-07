@@ -191,7 +191,7 @@ package enum CatalogJSONSerializer {
       return authored
     }
 
-    let argsJSON = api.schema.jsonValue
+    let argsJSON = api.authoredArgsSchema ?? api.schema.jsonValue
     var required: [JSONValue] = [.string(callKey)]
     if CatalogJSONPointer.hasRequiredArguments(argsJSON, defs: defs) {
       required.append(.string("args"))
@@ -235,7 +235,7 @@ package enum CatalogJSONSerializer {
     }
     obj["returnType"] = .string(api.returnType.rawValue)
     appendCallerMetadata(api, to: &obj)
-    obj["parameters"] = api.schema.jsonValue
+    obj["parameters"] = api.authoredArgsSchema ?? api.schema.jsonValue
     return .object(obj)
   }
 

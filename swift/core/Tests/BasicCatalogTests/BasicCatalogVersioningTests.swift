@@ -102,9 +102,9 @@ struct BasicCatalogVersioningTests {
     struct OverrideOpenURLFunction: FunctionImplementation {
       let api: FunctionAPI
 
-      init(schema: Schema) {
+      init(name: String, schema: Schema) {
         self.api = FunctionAPI(
-          name: "openUrl",
+          name: name,
           description: "Custom override",
           returnType: .boolean,
           schema: schema
@@ -119,11 +119,29 @@ struct BasicCatalogVersioningTests {
 
     var v10 = BasicCatalog.makeCatalog(version: .v10)
     let customSchema = try Schema(instance: #"{"type": "object"}"#)
-    let customOpenURL = OverrideOpenURLFunction(schema: customSchema)
+    let extraFn = OverrideOpenURLFunction(name: "myCustomFn", schema: customSchema)
+    v10.functions["myCustomFn"] = extraFn
+    #expect(
+      v10.toJSON()["functions"]?["formatString"]?["properties"]?["args"]?["properties"]?["value"]?[
+        "$ref"
+      ] == .string("common_types.json#/$defs/DynamicString")
+    )
+    #expect(
+      v10.validationSchema()["functions"]?["formatString"]?["properties"]?["args"]?["properties"]?[
+        "value"
+      ]?["$ref"] == .string("#/$defs/DynamicString")
+    )
+
+    let customOpenURL = OverrideOpenURLFunction(name: "openUrl", schema: customSchema)
     v10.functions["openUrl"] = customOpenURL
     #expect(v10.toJSON()["functions"]?["openUrl"]?["returnType"]?.stringValue == "boolean")
     #expect(
       v10.validationSchema()["functions"]?["openUrl"]?["returnType"]?.stringValue == "boolean"
+    )
+    #expect(
+      v10.toJSON()["functions"]?["formatString"]?["properties"]?["args"]?["properties"]?["value"]?[
+        "$ref"
+      ] == .string("common_types.json#/$defs/DynamicString")
     )
 
     let fresh = BasicCatalog.makeCatalog(version: .v10)

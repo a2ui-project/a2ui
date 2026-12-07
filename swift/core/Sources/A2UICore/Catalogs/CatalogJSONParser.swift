@@ -65,9 +65,7 @@ package enum CatalogJSONParser {
   package static func parse(
     _ json: JSONValue,
     id: String? = nil,
-    protocolVersion: String? = nil,
-    functions liveFunctions: [any FunctionImplementation] = [],
-    themeSchema explicitThemeSchema: Schema? = nil
+    protocolVersion: String? = nil
   ) throws -> AnyCatalog {
     let header = try validateDocumentHeader(json, id: id, protocolVersion: protocolVersion)
     let root = header.root
@@ -98,23 +96,17 @@ package enum CatalogJSONParser {
       allDefs: allDefs,
       remoteSchemas: remoteSchemas
     )
-    let liveMap = Dictionary(
-      liveFunctions.map { ($0.api.name, $0) },
-      uniquingKeysWith: { _, last in last }
-    )
     let parsedFunctions = try buildFunctions(
       root: root,
       allowedNames: functionUnion.allowedNames,
       isAtLeastV10: header.isAtLeastV10,
       allDefs: allDefs,
-      remoteSchemas: remoteSchemas,
-      liveFunctions: liveMap
+      remoteSchemas: remoteSchemas
     )
 
     let (themeSchema, authoredThemeJSON, themeInDefs) = try parseTheme(
       root: root,
       rawDefs: rawDefs,
-      explicitThemeSchema: explicitThemeSchema,
       allDefs: allDefs,
       remoteSchemas: remoteSchemas
     )
@@ -138,7 +130,7 @@ package enum CatalogJSONParser {
     )
     let functionJSONs = Dictionary(
       uniqueKeysWithValues: parsedFunctions.compactMap { fn in
-        fn.api.authoredDefinition.map { (fn.api.name, $0) }
+        (fn.api.authoredDefinition ?? fn.api.authoredArgsSchema).map { (fn.api.name, $0) }
       }
     )
     let schemaID = root["$id"]?.stringValue
@@ -252,7 +244,8 @@ package enum CatalogJSONParser {
         requiresUserActivation: fnMeta.declaredActivation ?? false,
         declaredAllowedCallers: fnMeta.declaredCallers,
         declaredRequiresUserActivation: fnMeta.declaredActivation,
-        authoredDefinition: def
+        authoredDefinition: def,
+        authoredArgsSchema: extractFunctionArgsSchema(from: def)
       )
       authoredAPIs[name] = api
       functionJSONs[name] = def
@@ -544,7 +537,7 @@ package enum CatalogJSONParser {
     }
   }
 
-  private static func isFullParameterSchema(
+  package static func isFullParameterSchema(
     _ obj: OrderedDictionary<String, JSONValue>
   ) -> Bool {
     obj["properties"]?.objectValue != nil
@@ -754,29 +747,50 @@ package enum CatalogJSONParser {
 
     init(
       root: OrderedDictionary<String, JSONValue>,
-      initialDefs: OrderedDictionary<String, JSONValue>,
       allDefs: OrderedDictionary<String, JSONValue>
     ) {
       self.root = root
       self.rootJSON = .object(root)
       self.rootSchemaID = root["$id"]?.stringValue
-      var merged = initialDefs
-      for (key, value) in allDefs where merged[key] == nil {
-        merged[key] = value
-      }
-      self.defs = merged
+      self.defs = allDefs
     }
 
-    mutating func resolveLocalDefs(_ localKeys: [String]) throws {
-      for key in localKeys where !walkedDefs.contains(key) {
-        walkedDefs.insert(key)
-        if let value = defs[key] {
-          defs[key] = try walk(value, isSchemaMap: false)
-        }
+    mutating func walkSchemaRoot(_ schema: JSONValue) throws -> JSONValue {
+      if case .object(var obj) = schema,
+        let localDefs = obj.removeValue(forKey: "$defs")?.objectValue,
+        !localDefs.isEmpty
+      {
+        let localDefMap = try liftLocalDefs(localDefs)
+        return try walk(.object(obj), isSchemaMap: false, localDefMap: localDefMap)
       }
+      return try walk(schema, isSchemaMap: false, localDefMap: [:])
     }
 
-    mutating func walk(_ value: JSONValue, isSchemaMap: Bool) throws -> JSONValue {
+    private mutating func liftLocalDefs(
+      _ localDefs: OrderedDictionary<String, JSONValue>
+    ) throws -> [String: String] {
+      var renameMap: [String: String] = [:]
+      renameMap.reserveCapacity(localDefs.count)
+      // Reserve all hoisted names upfront so direct and mutual references within local `$defs`
+      // resolve consistently without colliding with root or caller-scoped definitions.
+      for localName in localDefs.keys {
+        let hoistedKey = allocateHoistedKey()
+        renameMap[localName] = hoistedKey
+        walkedDefs.insert(hoistedKey)
+        defs[hoistedKey] = .object([:])
+      }
+      for (localName, localValue) in localDefs {
+        guard let hoistedKey = renameMap[localName] else { continue }
+        defs[hoistedKey] = try walk(localValue, isSchemaMap: false, localDefMap: renameMap)
+      }
+      return renameMap
+    }
+
+    mutating func walk(
+      _ value: JSONValue,
+      isSchemaMap: Bool,
+      localDefMap: [String: String]
+    ) throws -> JSONValue {
       switch value {
       case .object(var dict):
         if !isSchemaMap, let ref = dict["$ref"]?.stringValue {
@@ -784,7 +798,21 @@ package enum CatalogJSONParser {
             let defKey = try hoistPointer(pointer, originalRef: ref)
             dict["$ref"] = .string("#/$defs/\(CatalogJSONPointer.escapeSegment(defKey))")
           } else if ref.hasPrefix("#/$defs/") {
-            try ensureDefWalked(forDefsRef: ref)
+            let afterPrefix = String(ref.dropFirst("#/$defs/".count))
+            let parts = afterPrefix.split(
+              separator: "/",
+              maxSplits: 1,
+              omittingEmptySubsequences: false
+            )
+            let defKey = parts.first.map { CatalogJSONPointer.unescapeSegment(String($0)) } ?? ""
+            if let remapped = localDefMap[defKey] {
+              let suffix = parts.count > 1 ? "/\(parts[1])" : ""
+              dict["$ref"] = .string(
+                "#/$defs/\(CatalogJSONPointer.escapeSegment(remapped))\(suffix)"
+              )
+            } else {
+              try ensureDefWalked(forDefKey: defKey)
+            }
           }
         }
         for (key, child) in dict {
@@ -794,11 +822,17 @@ package enum CatalogJSONParser {
           let isMapKey =
             key == "properties" || key == "patternProperties"
             || key == "dependentSchemas" || key == "$defs"
-          dict[key] = try walk(child, isSchemaMap: !isSchemaMap && isMapKey)
+          dict[key] = try walk(
+            child,
+            isSchemaMap: !isSchemaMap && isMapKey,
+            localDefMap: localDefMap
+          )
         }
         return .object(dict)
       case .array(let items):
-        return .array(try items.map { try walk($0, isSchemaMap: false) })
+        return .array(
+          try items.map { try walk($0, isSchemaMap: false, localDefMap: localDefMap) }
+        )
       default:
         return value
       }
@@ -820,17 +854,12 @@ package enum CatalogJSONParser {
       return nil
     }
 
-    private mutating func ensureDefWalked(forDefsRef ref: String) throws {
-      let afterPrefix = String(ref.dropFirst("#/$defs/".count))
-      let rawSegment =
-        afterPrefix.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first
-        .map(String.init) ?? ""
-      let defKey = CatalogJSONPointer.unescapeSegment(rawSegment)
+    private mutating func ensureDefWalked(forDefKey defKey: String) throws {
       guard !defKey.isEmpty, !walkedDefs.contains(defKey), let defValue = defs[defKey] else {
         return
       }
       walkedDefs.insert(defKey)
-      defs[defKey] = try walk(defValue, isSchemaMap: false)
+      defs[defKey] = try walk(defValue, isSchemaMap: false, localDefMap: [:])
     }
 
     private mutating func hoistPointer(_ pointer: String, originalRef: String) throws -> String {
@@ -845,7 +874,7 @@ package enum CatalogJSONParser {
       hoistedKeys[pointer] = key
       walkedDefs.insert(key)
       defs[key] = .object([:])
-      defs[key] = try walk(target, isSchemaMap: false)
+      defs[key] = try walkSchemaRoot(target)
       return key
     }
 
@@ -872,16 +901,11 @@ package enum CatalogJSONParser {
     if case .boolean = rawValue {
       return try Schema(rawSchema: rawValue, context: context)
     }
-    guard var obj = rawValue.objectValue else {
+    guard rawValue.objectValue != nil else {
       throw A2UICatalogError("Schema definition must be a JSON object or boolean")
     }
-    let initialDefs = obj["$defs"]?.objectValue ?? [:]
-    let localDefKeys = Array(initialDefs.keys)
-    obj.removeValue(forKey: "$defs")
-
-    var resolver = LocalRefResolver(root: root, initialDefs: initialDefs, allDefs: allDefs)
-    try resolver.resolveLocalDefs(localDefKeys)
-    guard case .object(var walkedObj) = try resolver.walk(.object(obj), isSchemaMap: false) else {
+    var resolver = LocalRefResolver(root: root, allDefs: allDefs)
+    guard case .object(var walkedObj) = try resolver.walkSchemaRoot(rawValue) else {
       return try Schema(rawSchema: rawValue, context: context)
     }
     if !resolver.defs.isEmpty {
@@ -978,8 +1002,7 @@ package enum CatalogJSONParser {
     allowedNames: Set<String>?,
     isAtLeastV10: Bool,
     allDefs: OrderedDictionary<String, JSONValue>,
-    remoteSchemas: [String: JSONValue],
-    liveFunctions: [String: any FunctionImplementation]
+    remoteSchemas: [String: JSONValue]
   ) throws -> [any FunctionImplementation] {
     let entries = try parseFunctionEntries(root: root)
     guard !entries.isEmpty else { return [] }
@@ -999,21 +1022,7 @@ package enum CatalogJSONParser {
         try api.validateCallerConstraints()
       }
       if let allowedNames, !allowedNames.contains(name) { continue }
-      if let liveImpl = liveFunctions[name] {
-        var boundAPI = api
-        if boundAPI.declaredAllowedCallers == nil {
-          boundAPI.allowedCallers = liveImpl.api.allowedCallers
-        }
-        if boundAPI.declaredRequiresUserActivation == nil {
-          boundAPI.requiresUserActivation = liveImpl.api.requiresUserActivation
-        }
-        if isAtLeastV10 {
-          try boundAPI.validateCallerConstraints()
-        }
-        included.append(CatalogBoundFunction(api: boundAPI, implementation: liveImpl))
-      } else {
-        included.append(SchemaOnlyFunction(api: api))
-      }
+      included.append(SchemaOnlyFunction(api: api))
     }
     return included
   }
@@ -1095,16 +1104,17 @@ package enum CatalogJSONParser {
       requiresUserActivation: meta.declaredActivation ?? false,
       declaredAllowedCallers: meta.declaredCallers,
       declaredRequiresUserActivation: meta.declaredActivation,
-      authoredDefinition: definition
+      authoredDefinition: definition,
+      authoredArgsSchema: argsSchemaValue
     )
   }
 
-  private static func extractFunctionArgsSchema(from definition: JSONValue) -> JSONValue {
+  package static func extractFunctionArgsSchema(from definition: JSONValue) -> JSONValue {
     if let argsSchema = definition["properties"]?["args"], argsSchema.objectValue != nil {
       return argsSchema
     }
     if let paramsObj = definition["parameters"]?.objectValue {
-      if paramsObj["type"]?.stringValue == "object" {
+      if isFullParameterSchema(paramsObj) {
         return .object(paramsObj)
       }
       return .object([
@@ -1120,7 +1130,6 @@ package enum CatalogJSONParser {
   private static func parseTheme(
     root: OrderedDictionary<String, JSONValue>,
     rawDefs: OrderedDictionary<String, JSONValue>,
-    explicitThemeSchema: Schema?,
     allDefs: OrderedDictionary<String, JSONValue>,
     remoteSchemas: [String: JSONValue]
   ) throws -> (Schema?, JSONValue?, Bool?) {
@@ -1130,9 +1139,6 @@ package enum CatalogJSONParser {
     let themeInDefs: Bool? =
       topLevelTheme != nil ? false : (defsTheme != nil ? true : nil)
 
-    if let explicitThemeSchema {
-      return (explicitThemeSchema, explicitThemeSchema.jsonValue, themeInDefs)
-    }
     guard let authoredThemeJSON else {
       return (nil, nil, themeInDefs)
     }
