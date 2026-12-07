@@ -1572,12 +1572,21 @@ class _TsBuildSession:
     def __exit__(self, *_exc: object) -> None:
         self.close()
 
+    def _teardown_worktree(
+        self, tmp_dir: tempfile.TemporaryDirectory[str], wt_path: Path
+    ) -> None:
+        try:
+            _cleanup_worktree(self._repo_root, wt_path)
+        except Exception:
+            pass
+        try:
+            tmp_dir.cleanup()
+        except OSError:
+            pass
+
     def close(self) -> None:
         for tmp_dir, wt_path in list(self._worktrees.values()):
-            try:
-                _cleanup_worktree(self._repo_root, wt_path)
-            finally:
-                tmp_dir.cleanup()
+            self._teardown_worktree(tmp_dir, wt_path)
         self._worktrees.clear()
 
     def _ensure_worktree(self, ref: str) -> Path | None:
@@ -1605,10 +1614,7 @@ class _TsBuildSession:
             OSError,
             RuntimeError,
         ):
-            try:
-                _cleanup_worktree(self._repo_root, wt_path)
-            finally:
-                tmp_dir.cleanup()
+            self._teardown_worktree(tmp_dir, wt_path)
             self._failed_refs.add(ref)
             return None
         self._worktrees[ref] = (tmp_dir, wt_path)

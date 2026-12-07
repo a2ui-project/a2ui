@@ -668,6 +668,76 @@ class NpmTarballAndFallbackTest(unittest.TestCase):
         # Failed shared dependency is not retried for the second package.
         self.assertEqual(target_calls, ["@a2ui/web_core"])
 
+    def test_build_session_cleanup_errors_do_not_leak_or_skip_failed_ref_cache(
+        self,
+    ):
+        cleaned_paths: list[Path] = []
+        tmp_cleanup_calls: list[str] = []
+
+        class _FakeTempDir:
+
+            def __init__(self, name: str, *, fail_cleanup: bool) -> None:
+                self.name = name
+                self._fail_cleanup = fail_cleanup
+
+            def cleanup(self) -> None:
+                tmp_cleanup_calls.append(self.name)
+                if self._fail_cleanup:
+                    raise OSError("locked")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo_root = Path(tmp)
+            fake_dirs = iter([
+                _FakeTempDir(str(repo_root / "wt1"), fail_cleanup=True),
+                _FakeTempDir(str(repo_root / "wt2"), fail_cleanup=False),
+                _FakeTempDir(str(repo_root / "wt3"), fail_cleanup=True),
+            ])
+
+            def fake_subprocess_run(cmd, **kwargs):
+                if cmd[:3] == ["git", "worktree", "add"] and cmd[5] == "bad-ref":
+                    raise subprocess.CalledProcessError(1, cmd)
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with (
+                mock.patch.object(
+                    apis.tempfile,
+                    "TemporaryDirectory",
+                    side_effect=lambda **_kw: next(fake_dirs),
+                ),
+                mock.patch.object(
+                    apis.subprocess, "run", side_effect=fake_subprocess_run
+                ),
+                mock.patch.object(apis, "_run_yarn_build", return_value=True),
+                mock.patch.object(
+                    apis,
+                    "_cleanup_worktree",
+                    side_effect=lambda _root, wt: cleaned_paths.append(wt),
+                ),
+            ):
+                with apis._TsBuildSession(repo_root, 30) as session:
+                    self.assertIsNotNone(session._ensure_worktree("ref-1"))
+                    self.assertIsNotNone(session._ensure_worktree("ref-2"))
+                    self.assertIsNone(session._ensure_worktree("bad-ref"))
+                    # Second attempt on bad-ref must hit _failed_refs cache.
+                    self.assertIsNone(session._ensure_worktree("bad-ref"))
+
+        self.assertEqual(
+            cleaned_paths,
+            [
+                repo_root / "wt3" / "wt",
+                repo_root / "wt1" / "wt",
+                repo_root / "wt2" / "wt",
+            ],
+        )
+        self.assertEqual(
+            tmp_cleanup_calls,
+            [
+                str(repo_root / "wt3"),
+                str(repo_root / "wt1"),
+                str(repo_root / "wt2"),
+            ],
+        )
+
 
 class PythonAstDiffTest(unittest.TestCase):
 
