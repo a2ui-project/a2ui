@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- SwiftUI `Row` now distributes horizontal space using each child’s numeric `weight`.
+  [#4638](https://github.com/a2ui-project/a2ui/issues/4638)
+
 - **BREAKING CHANGE**: `ExpressionParser` now validates non-empty, non-`@`-prefixed function names
   and named-argument identifiers as UAX #31 identifiers (`XID_Start` or `_`, followed by
   `XID_Continue`), throwing `FunctionError.executionFailed` for path characters (`/`, `.`, `-`),

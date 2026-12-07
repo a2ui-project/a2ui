@@ -58,6 +58,27 @@ public struct A2UIRow: View {
 
   public var body: some View {
     let renderedChildren = children
+    let weights = renderedChildren.map { child -> Double? in
+      let value = child.double(for: "weight") ?? child.int(for: "weight").map(Double.init)
+      guard let value, value.isFinite, value >= 0 else { return nil }
+      return value
+    }
+    Group {
+      if weights.contains(where: { $0 != nil }) {
+        WeightedRowLayout(align: align, justify: justify) {
+          ForEach(Array(renderedChildren.enumerated()), id: \.element.id) { index, child in
+            ComponentNodeView(node: child)
+              .layoutValue(key: WeightedRowLayout.Weight.self, value: weights[index])
+          }
+        }
+      } else {
+        unweightedRow(renderedChildren)
+      }
+    }
+    .a2uiAccessibilityElement(for: node, children: .contain)
+  }
+
+  private func unweightedRow(_ renderedChildren: [Node]) -> some View {
     HStack(alignment: verticalAlignment, spacing: spacing) {
       if justify == "end" || justify == "center" || justify == "spaceAround"
         || justify == "spaceEvenly"
@@ -66,10 +87,8 @@ public struct A2UIRow: View {
       }
 
       ForEach(Array(renderedChildren.enumerated()), id: \.element.id) { index, childNode in
-        let isWeighted =
-          childNode.double(for: "weight") != nil || childNode.int(for: "weight") != nil
         ComponentNodeView(node: childNode)
-          .frame(maxWidth: (isWeighted || justify == "stretch") ? .infinity : nil)
+          .frame(maxWidth: (justify == "stretch") ? .infinity : nil)
 
         if isDistributed, index < renderedChildren.count - 1 {
           Spacer(minLength: 0)
@@ -81,7 +100,6 @@ public struct A2UIRow: View {
       }
     }
     .frame(maxWidth: (isDistributed || justify == "stretch") ? .infinity : nil)
-    .a2uiAccessibilityElement(for: node, children: .contain)
   }
 
   private var verticalAlignment: VerticalAlignment {
