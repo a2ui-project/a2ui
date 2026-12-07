@@ -423,7 +423,9 @@ def test_derive_assertions_extracts_nested_data_model_paths() -> None:
         ],
     }
     semantic = import_trace.derive_assertions(payload)
-    assert semantic == {"required_data_values": ["ada@example.com", "Ada"]}
+    assert semantic == {"required_data_values": ["Ada"]}
+    semantic_raw = import_trace.derive_assertions(payload, sanitize=False)
+    assert semantic_raw == {"required_data_values": ["ada@example.com", "Ada"]}
 
 
 def test_import_trace_cli_split_category_and_strict_flags(tmp_path: Path) -> None:
@@ -619,3 +621,36 @@ def test_check_output_location_requires_yaml_under_datasets(
     ):
         with pytest.raises(error, match=r"must be \.yaml files"):
             module.check_output_location(rejected)
+
+
+def test_import_trace_skips_booleans_and_compiles_express_golden() -> None:
+    payload = [{
+        "version": "1.0",
+        "updateDataModel": {
+            "surfaceId": "main",
+            "path": "/state",
+            "value": {"loading": False, "active": True, "title": "Order Ready"},
+        },
+    }]
+    assert import_trace.derive_assertions(payload) == {
+        "required_data_values": ["Order Ready"]
+    }
+
+    express_trace = [
+        {"role": "user", "content": "Show a confirmation card."},
+        {
+            "role": "assistant",
+            "content": (
+                '<a2ui>\nroot = Column(children=[Text("Confirmed 9912")])\n</a2ui>'
+            ),
+        },
+    ]
+    entry = import_trace.build_entry(
+        express_trace,
+        name="express_golden",
+        dataset="cuj_v1_0",
+        catalog="catalogs/basic/v1/catalog.json",
+        description=None,
+        tags=[],
+    )
+    assert entry.get("assertions", {}).get("required_data_values") == ["Confirmed 9912"]

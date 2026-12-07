@@ -436,6 +436,7 @@ def derive_assertions(
     payload: list[dict[str, Any]],
     *,
     strict_components: bool = False,
+    sanitize: bool = True,
 ) -> dict[str, Any]:
     """Builds Stage 2 assertions from a golden A2UI payload.
 
@@ -460,6 +461,12 @@ def derive_assertions(
     values: list[str] = []
     for raw in facts.data_values:
         cleaned = " ".join(str(raw).split()).strip()
+        if cleaned.lower() in {"true", "false"}:
+            continue
+        if sanitize:
+            sanitized = sanitize_text(cleaned)
+            if sanitized != cleaned:
+                continue
         if len(cleaned) >= 3 and cleaned.lower() not in seen:
             seen.add(cleaned.lower())
             values.append(cleaned)
@@ -543,6 +550,7 @@ def build_entry(
         golden_index,
         catalog=catalog,
         strict_components=strict_components,
+        sanitize=sanitize,
     )
     if assertions:
         entry["assertions"] = assertions
@@ -555,6 +563,7 @@ def _golden_assertions(
     *,
     catalog: str = DEFAULT_CATALOG,
     strict_components: bool = False,
+    sanitize: bool = True,
 ) -> dict[str, Any]:
     """Derives assertions from a Direct JSON or Express golden message."""
     if golden_index is None:
@@ -575,7 +584,9 @@ def _golden_assertions(
         except Exception:  # pylint: disable=broad-exception-caught
             payload = None
     return (
-        derive_assertions(payload, strict_components=strict_components)
+        derive_assertions(
+            payload, strict_components=strict_components, sanitize=sanitize
+        )
         if payload
         else {}
     )

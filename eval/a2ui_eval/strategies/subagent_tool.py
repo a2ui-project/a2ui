@@ -42,7 +42,6 @@ from inspect_ai.solver import (
     Solver,
     TaskState,
     solver,
-    system_message,
     use_tools,
 )
 from inspect_ai.tool import Tool, tool

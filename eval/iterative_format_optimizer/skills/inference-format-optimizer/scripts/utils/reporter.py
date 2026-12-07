@@ -317,31 +317,47 @@ def generate_optimization_report(
         report.append("*No files modified under `python`.*")
     report.append("")
 
+    def _resolve_sample_scores(
+        raw_scores: Any,
+    ) -> tuple[bool, Any, dict[str, Any], dict[str, Any]]:
+        score_map: dict[str, dict[str, Any]] = {}
+        if isinstance(raw_scores, dict):
+            score_map = {k: v for k, v in raw_scores.items() if isinstance(v, dict)}
+        elif isinstance(raw_scores, list):
+            for sc in raw_scores:
+                if isinstance(sc, dict) and sc.get("name"):
+                    score_map[str(sc["name"])] = sc
+
+        if "stage1_schema_scorer" in score_map:
+            s1 = score_map.get("stage1_schema_scorer") or {}
+            s2 = score_map.get("stage2_assertions_scorer") or {}
+            s1_ok = s1.get("value") == 1.0
+            s2_ok = (s2.get("value") == 1.0) if s2 else True
+            algo_ok = s1_ok and s2_ok
+            algo_sc = s1 if not s1_ok else (s2 if s2 else s1)
+        else:
+            algo_sc = score_map.get("a2ui_scorer") or {}
+            algo_ok = algo_sc.get("value") == 1.0
+
+        qa_sc = (
+            score_map.get("stage3_rubric_judge")
+            or score_map.get("measured_model_graded_qa")
+            or {}
+        )
+        qa_val = qa_sc.get("value", "N/A") if qa_sc else "N/A"
+        return algo_ok, qa_val, algo_sc, qa_sc
+
     failures = []
     curr_samples = log_data.get("samples") or []
     if isinstance(curr_samples, dict):
         curr_samples = list(curr_samples.values())
     for sample in curr_samples:
-        s_scores = sample.get("scores") or {}
-        algo_passed = False
-        judging_val = "N/A"
-        if isinstance(s_scores, dict):
-            a2ui_sc = s_scores.get("a2ui_scorer") or {}
-            if isinstance(a2ui_sc, dict):
-                algo_passed = a2ui_sc.get("value") == 1.0
-            qa_sc = s_scores.get("measured_model_graded_qa") or {}
-            if isinstance(qa_sc, dict):
-                judging_val = qa_sc.get("value", "N/A")
-        elif isinstance(s_scores, list):
-            for sc in s_scores:
-                if isinstance(sc, dict):
-                    if sc.get("name") == "a2ui_scorer":
-                        algo_passed = sc.get("value") == 1.0
-                    elif sc.get("name") == "measured_model_graded_qa":
-                        judging_val = sc.get("value", "N/A")
-
-        if not algo_passed or (judging_val != "N/A" and judging_val != "C"):
-            failures.append((sample, algo_passed, judging_val))
+        algo_passed, judging_val, algo_sc, qa_sc = _resolve_sample_scores(
+            sample.get("scores") or {}
+        )
+        judge_ok = judging_val in ("C", 1.0, "1.0")
+        if not algo_passed or (judging_val != "N/A" and not judge_ok):
+            failures.append((sample, algo_passed, judging_val, algo_sc, qa_sc))
 
     report.append(
         f"## Failure Details (Count: {len(failures)} / {metrics['total_samples']})"
@@ -349,7 +365,7 @@ def generate_optimization_report(
     if not failures:
         report.append("🎉 *All tests passed successfully!*")
     else:
-        for sample, algo_passed, judging_val in failures:
+        for sample, algo_passed, judging_val, algo_sc, qa_sc in failures:
             s_meta = sample.get("metadata") or {}
             name = s_meta.get("name") or f"Sample {sample.get('id')}"
             report.append(f"### ❌ Sample: `{name}`")
@@ -378,33 +394,14 @@ def generate_optimization_report(
             report.append("")
 
             if not algo_passed:
-                a2ui_sc = {}
-                if isinstance(s_scores, dict):
-                    a2ui_sc = s_scores.get("a2ui_scorer") or {}
-                elif isinstance(s_scores, list):
-                    for sc in s_scores:
-                        if isinstance(sc, dict) and sc.get("name") == "a2ui_scorer":
-                            a2ui_sc = sc
-                            break
                 expl = (
-                    a2ui_sc.get("explanation") if isinstance(a2ui_sc, dict) else "N/A"
+                    algo_sc.get("explanation") if isinstance(algo_sc, dict) else "N/A"
                 )
                 report.append("- **Algorithmic Failure Explanation**:")
                 report.append("  > " + str(expl or "N/A").replace("\n", "\n  > "))
                 report.append("")
 
-            if judging_val != "C":
-                qa_sc = {}
-                if isinstance(s_scores, dict):
-                    qa_sc = s_scores.get("measured_model_graded_qa") or {}
-                elif isinstance(s_scores, list):
-                    for sc in s_scores:
-                        if (
-                            isinstance(sc, dict)
-                            and sc.get("name") == "measured_model_graded_qa"
-                        ):
-                            qa_sc = sc
-                            break
+            if judging_val not in ("C", 1.0, "1.0"):
                 expl = qa_sc.get("explanation") if isinstance(qa_sc, dict) else "N/A"
                 report.append("- **LLM Judge Explanation**:")
                 report.append("  > " + str(expl or "N/A").replace("\n", "\n  > "))
