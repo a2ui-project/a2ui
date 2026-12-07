@@ -26,11 +26,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 from pathlib import Path
 import statistics
 import sys
 import time
 from typing import Any, Awaitable, Callable
+import urllib.request
 
 import jsonschema
 import yaml
@@ -211,15 +213,107 @@ async def _score_with_llm(record: dict[str, Any], model_name: str) -> dict[str, 
     }
 
 
-async def _score_with_decision_backend(
-    record: dict[str, Any], model_name: str
-) -> dict[str, Any]:
-    """Prototype D5 spike scorer using Gemini Decision Model binary heads.
+DECISIONS_API_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
 
-    Currently delegates to ``_score_with_llm`` via Inspect's model client while
-    native ``google.genai`` binary-head classification is evaluated.
+
+def _post_decisions_sync(
+    payload: dict[str, Any], api_key: str, timeout: float = 30.0
+) -> dict[str, Any]:
+    req = urllib.request.Request(
+        DECISIONS_API_URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+async def _score_with_decision_backend(
+    record: dict[str, Any],
+    model_name: str,
+    *,
+    threshold: float = 0.5,
+) -> dict[str, Any]:
+    """D5 spike scorer calling the public Gemini Decisions API (/v1beta/decisions).
+
+    Evaluates all atomic binary rubric criteria in a single batched `noul`
+    decision request with zero output tokens.
     """
-    return await _score_with_llm(record, model_name)
+    api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    if not api_key:
+        raise RuntimeError(
+            "GEMINI_API_KEY (or GOOGLE_API_KEY) is required for --judge-backend"
+            " decision"
+        )
+    payload_str = (
+        json.dumps(record["compiled_messages"], indent=2)
+        if record["compiled_messages"]
+        else "(no compiled UI messages)"
+    )
+    shared_input = (
+        f"[USER PROMPT]\n{record['prompt']}\n\n"
+        f"[ASSISTANT COMPLETION]\n{record['completion']}\n\n"
+        f"[COMPILED A2UI PAYLOAD]\n{payload_str}\n"
+    )
+    questions = {
+        f"q_{idx}": {
+            "type": "noul",
+            "instructions": (
+                "Evaluate whether the assistant output satisfies this requirement:"
+                f" {c['check']}"
+            ),
+            "criteria": {
+                "true_description": (
+                    "The assistant output fully satisfies this requirement."
+                ),
+                "false_description": (
+                    "The assistant output fails, violates, or omits this requirement."
+                ),
+            },
+        }
+        for idx, c in enumerate(record["rubric_criteria"])
+    }
+    req_body = {
+        "model": model_name.removeprefix("google/"),
+        "input": shared_input,
+        "questions": questions,
+    }
+    t0 = time.monotonic()
+    try:
+        resp = await asyncio.to_thread(_post_decisions_sync, req_body, api_key)
+    except Exception:  # pylint: disable=broad-exception-caught
+        return {
+            "sample_id": record["sample_id"],
+            "overall_pass": None,
+            "latency_seconds": time.monotonic() - t0,
+        }
+    elapsed = time.monotonic() - t0
+    answers = resp.get("answers") if isinstance(resp, dict) else None
+    if not isinstance(answers, dict):
+        return {
+            "sample_id": record["sample_id"],
+            "overall_pass": None,
+            "latency_seconds": elapsed,
+        }
+    verdicts: list[bool] = []
+    for qid in questions:
+        ans = answers.get(qid)
+        if not isinstance(ans, dict) or not isinstance(ans.get("noul"), (int, float)):
+            return {
+                "sample_id": record["sample_id"],
+                "overall_pass": None,
+                "latency_seconds": elapsed,
+            }
+        verdicts.append(float(ans["noul"]) >= threshold)
+    return {
+        "sample_id": record["sample_id"],
+        "overall_pass": all(verdicts),
+        "latency_seconds": elapsed,
+    }
 
 
 async def evaluate_judge_backend(
