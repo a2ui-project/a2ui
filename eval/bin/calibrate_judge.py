@@ -107,7 +107,7 @@ def compute_calibration_metrics(
         p = bool(pred["overall_pass"])
         human_labels.append(h)
         pred_labels.append(p)
-        latencies.append(float(pred.get("latency_seconds", 0.0)))
+        latencies.append(float(pred.get("latency_seconds") or 0.0))
         strat = str(rec["strategy"])
         bucket = by_strategy.setdefault(strat, {"human": [], "pred": []})
         bucket["human"].append(h)
@@ -171,13 +171,12 @@ def _build_judge_prompt(record: dict[str, Any]) -> str:
 
 
 def _parse_checklist_json(text: str, expected_ids: list[str]) -> bool | None:
-    cleaned = text.strip()
-    if cleaned.startswith("```"):
-        cleaned = cleaned.strip("`")
-        if cleaned.startswith("json"):
-            cleaned = cleaned[4:].strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start == -1 or end == -1 or end < start:
+        return None
     try:
-        parsed = json.loads(cleaned)
+        parsed = json.loads(text[start : end + 1])
     except ValueError:
         return None
     items = parsed.get("criteria") if isinstance(parsed, dict) else None
@@ -217,9 +216,8 @@ async def _score_with_decision_backend(
 ) -> dict[str, Any]:
     """Prototype D5 spike scorer using Gemini Decision Model binary heads.
 
-    Uses ``google.genai`` structured binary classification against each atomic
-    criterion when available, falling back to Inspect's model client if the
-    decision-model endpoint is routed through ``model_name``.
+    Currently delegates to ``_score_with_llm`` via Inspect's model client while
+    native ``google.genai`` binary-head classification is evaluated.
     """
     return await _score_with_llm(record, model_name)
 
@@ -230,6 +228,7 @@ async def evaluate_judge_backend(
     backend: str = "llm",
     model_name: str | None = None,
     scorer_fn: Callable[[dict[str, Any], str], Awaitable[dict[str, Any]]] | None = None,
+    max_concurrency: int = 8,
 ) -> dict[str, Any]:
     """Runs the selected judge backend across all golden calibration records."""
     resolved_model = model_name or (
@@ -238,7 +237,13 @@ async def evaluate_judge_backend(
     fn = scorer_fn or (
         _score_with_decision_backend if backend == "decision" else _score_with_llm
     )
-    predictions = await asyncio.gather(*(fn(rec, resolved_model) for rec in records))
+    sem = asyncio.Semaphore(max_concurrency)
+
+    async def sem_fn(rec: dict[str, Any]) -> dict[str, Any]:
+        async with sem:
+            return await fn(rec, resolved_model)
+
+    predictions = await asyncio.gather(*(sem_fn(rec) for rec in records))
     metrics = compute_calibration_metrics(records, list(predictions))
     metrics["backend"] = backend
     metrics["model"] = resolved_model
