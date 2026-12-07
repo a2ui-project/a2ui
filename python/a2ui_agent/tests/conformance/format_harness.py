@@ -12,12 +12,18 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Shared runners for the agent inference format conformance suites.
+
+Each `test_*_conformance.py` module parametrizes the cases of one suite
+family and calls the runners here, so Express and Direct JSON share one
+implementation of every action.
+"""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
 import contextlib
 import os
-from pathlib import Path
 import re
 from typing import Any
 
@@ -32,7 +38,7 @@ from a2ui.core import A2uiIntegrityError
 from a2ui.core import A2uiParseError
 from a2ui.core import A2uiRecursionError
 from a2ui.core import A2uiValidationError
-from a2ui.core.common import to_protocol_version
+from a2ui.core.common import to_canonical_version, to_protocol_version
 from a2ui.inference_formats import DirectJsonFormat
 from a2ui.inference_formats import to_message_dicts
 from a2ui.inference_formats import to_message_models
@@ -47,20 +53,13 @@ from a2ui.parser import RawResponsePart
 from a2ui.parser import TextPart
 from a2ui.processor import CatalogConfig
 from a2ui.processor import InMemoryCatalogProvider
-from a2ui.utils import (
-    agent_callable_functions,
-    load_examples,
-    resolve_catalogs,
-    validate_payload,
-)
+from a2ui.utils import agent_callable_functions, validate_payload
 
 from .conformance_helpers import assert_known_keys
 from .conformance_helpers import case_params
 from .conformance_helpers import get_conformance_path
 from .conformance_helpers import load_conformance_json as load_json_file
 from .conformance_helpers import load_conformance_yaml as load_tests
-from .lowering import SUITE_VERSIONS
-from .lowering import V1_ONLY_CASES
 from .lowering import case_declares_v1
 from .lowering import first_catalog_id
 from .lowering import injected_catalog_id
@@ -80,18 +79,15 @@ CATEGORY_TO_EXCEPTION = {
     "CompilationError": A2uiCompilationError,
 }
 
-# Set of A2UI specification versions supported by this Python Agent SDK conformance harness.
-SUPPORTED_PROTOCOL_VERSIONS = {"v0.8", "v0.9", "1.0"}
+# The canonical form (`to_canonical_version`) of each protocol version this
+# harness runs.
+SUPPORTED_PROTOCOL_VERSIONS = frozenset({"0.8", "0.9", "0.9.1", "1.0"})
 
-# Transition skip list containing specific test case names to skip during active feature transitions.
-SKIP_TEST_NAMES: dict[str, str] | set[str] = {}
+# Transition skip list of case names to skip during active feature
+# transitions, mapped to the reason each is skipped.
+SKIP_TEST_NAMES: dict[str, str] = {}
 
-# Transition skip list containing specific test suite files to skip during active feature transitions.
-SKIP_TEST_SUITES: dict[str, str] = {
-    "core/catalog.yaml": "Core catalog suite runs in python-core.",
-}
-
-_CASE_METADATA_KEYS = frozenset({
+CASE_METADATA_KEYS = frozenset({
     "name",
     "description",
     "features",
@@ -101,7 +97,7 @@ _CASE_METADATA_KEYS = frozenset({
 })
 _EXPECT_ERROR_KEYS = frozenset({"category", "message", "details"})
 _EXPECT_ERROR_DETAIL_KEYS = frozenset({"path", "code", "message"})
-_COMPILE_CASE_KEYS = _CASE_METADATA_KEYS | frozenset({
+_COMPILE_CASE_KEYS = CASE_METADATA_KEYS | frozenset({
     "action",
     "args",
     "input",
@@ -109,7 +105,7 @@ _COMPILE_CASE_KEYS = _CASE_METADATA_KEYS | frozenset({
     "expect_error",
     "expect_present",
 })
-_DECOMPILE_CASE_KEYS = _CASE_METADATA_KEYS | frozenset({
+_DECOMPILE_CASE_KEYS = CASE_METADATA_KEYS | frozenset({
     "action",
     "args",
     "messages",
@@ -119,19 +115,19 @@ _DECOMPILE_CASE_KEYS = _CASE_METADATA_KEYS | frozenset({
     "expect_recompiled",
     "expect_round_trip",
 })
-_UNWRAP_CASE_KEYS = _CASE_METADATA_KEYS | frozenset({
+_UNWRAP_CASE_KEYS = CASE_METADATA_KEYS | frozenset({
     "action",
     "args",
     "input",
     "expect",
 })
-_HAS_FORMAT_CONTENT_CASE_KEYS = _CASE_METADATA_KEYS | frozenset({
+_HAS_FORMAT_CONTENT_CASE_KEYS = CASE_METADATA_KEYS | frozenset({
     "action",
     "args",
     "input",
     "expect",
 })
-_WRAP_CASE_KEYS = _CASE_METADATA_KEYS | frozenset({
+_WRAP_CASE_KEYS = CASE_METADATA_KEYS | frozenset({
     "action",
     "args",
     "parts",
@@ -139,14 +135,14 @@ _WRAP_CASE_KEYS = _CASE_METADATA_KEYS | frozenset({
     "expect_contains",
     "expect_round_trip",
 })
-_PARSE_RESPONSE_CASE_KEYS = _CASE_METADATA_KEYS | frozenset({
+_PARSE_RESPONSE_CASE_KEYS = CASE_METADATA_KEYS | frozenset({
     "action",
     "args",
     "input",
     "expect",
     "expect_error",
 })
-_PARSE_CHUNK_CASE_KEYS = _CASE_METADATA_KEYS | frozenset({
+_PARSE_CHUNK_CASE_KEYS = CASE_METADATA_KEYS | frozenset({
     "action",
     "args",
     "steps",
@@ -161,7 +157,7 @@ _PARSE_CHUNK_STEP_KEYS = frozenset({
     "expect_in_block",
     "expect_partial_results",
 })
-_GENERATE_PROMPT_SNIPPET_CASE_KEYS = _CASE_METADATA_KEYS | frozenset({
+_GENERATE_PROMPT_SNIPPET_CASE_KEYS = CASE_METADATA_KEYS | frozenset({
     "action",
     "args",
     "expect_file",
@@ -171,7 +167,7 @@ _GENERATE_PROMPT_SNIPPET_CASE_KEYS = _CASE_METADATA_KEYS | frozenset({
     "expect_deterministic",
     "expect_error",
 })
-_CREATE_FORMAT_CASE_KEYS = _CASE_METADATA_KEYS | frozenset({
+_CREATE_FORMAT_CASE_KEYS = CASE_METADATA_KEYS | frozenset({
     "action",
     "args",
     "expect",
@@ -183,7 +179,7 @@ _CREATE_FORMAT_EXPECT_KEYS = frozenset({
     "prompt_snippet_contains",
     "prompt_snippet_absent",
 })
-_CREATE_PROCESSOR_CASE_KEYS = _CASE_METADATA_KEYS | frozenset({
+_CREATE_PROCESSOR_CASE_KEYS = CASE_METADATA_KEYS | frozenset({
     "action",
     "args",
     "expect",
@@ -226,7 +222,9 @@ def assert_raises(expect_error):
         yield excinfo
 
     if message:
-        assert re.search(_align_error_match(message), str(excinfo.value))
+        assert re.search(
+            message, str(excinfo.value)
+        ), f"Expected error matching {message!r}, got {excinfo.value}"
 
     if expected_details is not None:
         actual_details = getattr(excinfo.value, "details", [])
@@ -253,20 +251,6 @@ def assert_raises(expect_error):
             )
 
 
-def _align_error_match(expect_error: str) -> str:
-    if not expect_error:
-        return expect_error
-    if "required property" in expect_error:
-        return f"({expect_error}|Field required)"
-    if "'v0.9' was expected" in expect_error:
-        return f"({expect_error}|Input should be 'v0.9')"
-    if "is not of type" in expect_error:
-        return f"({expect_error}|Input should be a valid)"
-    if "Validation failed" in expect_error:
-        return f"({expect_error}|Field required|Extra inputs are not permitted)"
-    return expect_error
-
-
 def category_of(error: BaseException) -> str:
     """The suite's category for an error, or its class name if it has none."""
     for category, cls in CATEGORY_TO_EXCEPTION.items():
@@ -291,22 +275,18 @@ def assert_parts_match(actual_parts, expected_parts):
 
 
 def _case_protocol_version(case: Mapping[str, Any]) -> str:
+    """The protocol version a case declares, v0.9 by default, as written."""
     catalog = case.get("catalog", {}) if isinstance(case.get("catalog"), dict) else {}
     catalogs = (
         case.get("catalogs", []) if isinstance(case.get("catalogs"), list) else []
     )
     first_catalog = catalogs[0] if catalogs and isinstance(catalogs[0], dict) else {}
-    version = str(
+    return str(
         case.get("protocolVersion")
         or catalog.get("protocolVersion")
         or first_catalog.get("protocolVersion")
         or "v0.9"
     )
-    if version.startswith("0."):
-        return f"v{version}"
-    if version == "v1.0":
-        return "1.0"
-    return version
 
 
 CONFORMANCE_SURFACE_ID = "default_surface"
@@ -368,7 +348,7 @@ def setup_catalog_from_document(ref):
     return catalog_config_from_document(ref).transformed_catalog
 
 
-def _catalogs_for(args):
+def catalogs_for(args):
     if "catalogs" in args:
         return [setup_catalog_from_document(p) for p in args["catalogs"]]
     return [setup_catalog_from_document(args.get("catalog", DEFAULT_CATALOG))]
@@ -400,16 +380,16 @@ def compile_checked(parser, content):
 
 def make_parser(args, *, buffer_incomplete_components: bool = False):
     """Builds the parser for the format a case names."""
-    return _format_for(
+    return format_for(
         args["format"],
-        _catalogs_for(args),
+        catalogs_for(args),
         allowed_messages=args.get("allowed_messages"),
         progressive_keys=args.get("progressive_keys"),
         buffer_incomplete_components=buffer_incomplete_components,
     ).create_parser()
 
 
-def _format_for(
+def format_for(
     format_name,
     catalogs,
     examples=None,
@@ -504,7 +484,7 @@ def make_format(
         lower=lower_examples,
         default_catalog_id=catalogs[0].catalog_id,
     )
-    return _format_for(
+    return format_for(
         format_name or args["format"],
         catalogs,
         examples=loaded_examples,
@@ -539,49 +519,25 @@ def get_marked_conformance_cases(*filenames):
     params = []
     for filename in filenames:
         cases = load_tests(filename)
-        suite_skip_reason = None
-        if filename in SKIP_TEST_SUITES:
-            suite_skip_reason = (
-                SKIP_TEST_SUITES[filename]
-                if isinstance(SKIP_TEST_SUITES, Mapping)
-                else f"Suite skipped by SKIP_TEST_SUITES: {filename}"
-            )
-        elif os.path.basename(filename) in SKIP_TEST_SUITES:
-            base = os.path.basename(filename)
-            suite_skip_reason = (
-                SKIP_TEST_SUITES[base]
-                if isinstance(SKIP_TEST_SUITES, Mapping)
-                else f"Suite skipped by SKIP_TEST_SUITES: {base}"
-            )
-
         skip: dict[str, str] = dict(UNSUPPORTED)
         for case in cases:
             name = str(case.get("name"))
-            if suite_skip_reason is not None:
-                skip[name] = suite_skip_reason
-                continue
             version = _case_protocol_version(case)
-            if version not in SUPPORTED_PROTOCOL_VERSIONS:
+            if to_canonical_version(version) not in SUPPORTED_PROTOCOL_VERSIONS:
                 skip[name] = f"Unsupported protocol version: {version}"
             elif name in SKIP_TEST_NAMES:
                 skip[name] = (
-                    SKIP_TEST_NAMES[name]
-                    if isinstance(SKIP_TEST_NAMES, Mapping) and SKIP_TEST_NAMES[name]
-                    else f"Skipped in SKIP_TEST_NAMES: {name}"
+                    SKIP_TEST_NAMES[name] or f"Skipped in SKIP_TEST_NAMES: {name}"
                 )
         params.extend(case_params(filename, cases, skip=skip, xfail=KNOWN_GAPS))
     return params
 
 
-cases_compiler = get_marked_conformance_cases(
-    "agent/express/compiler.yaml",
-    "agent/direct_json/compiler.yaml",
-)
+# --- Compiler & Decompiler ---
 
 
-@pytest.mark.parametrize("version", SUITE_VERSIONS)
-@pytest.mark.parametrize("suite, test_case", cases_compiler)
-def test_compiler_conformance(suite, test_case, version):
+def run_compile_case(suite, test_case, version):
+    """Runs a `compile` case from a format's compiler suite."""
     assert test_case.get("action") == "compile"
     assert_known_keys(test_case, _COMPILE_CASE_KEYS, "compile case")
     is_express = test_case.get("args", {}).get("format") == "express"
@@ -620,15 +576,8 @@ def test_compiler_conformance(suite, test_case, version):
     assert compiled == test_case["expect"]
 
 
-cases_decompiler = get_marked_conformance_cases(
-    "agent/express/decompiler.yaml",
-    "agent/direct_json/decompiler.yaml",
-)
-
-
-@pytest.mark.parametrize("version", SUITE_VERSIONS)
-@pytest.mark.parametrize("suite, test_case", cases_decompiler)
-def test_decompiler_conformance(suite, test_case, version):
+def run_decompile_case(suite, test_case, version):
+    """Runs a `decompile` case from a format's decompiler suite."""
     assert test_case.get("action") == "decompile"
     assert_known_keys(test_case, _DECOMPILE_CASE_KEYS, "decompile case")
     orig_messages = test_case["messages"]
@@ -680,7 +629,7 @@ def test_decompiler_conformance(suite, test_case, version):
         assert recompile() == test_case["expect_recompiled"]
 
 
-# --- Response Parser Conformance ---
+# --- Response Parser ---
 
 
 def raw_part_to_dict(part: RawResponsePart) -> dict:
@@ -737,15 +686,8 @@ def wrap_parts(parser, parts):
     return parser.wrap(to_raw_parts(parts))
 
 
-cases_response_parser = get_marked_conformance_cases(
-    "agent/express/response_parser.yaml",
-    "agent/direct_json/response_parser.yaml",
-)
-
-
-@pytest.mark.parametrize("version", SUITE_VERSIONS)
-@pytest.mark.parametrize("suite, test_case", cases_response_parser)
-def test_response_parser_conformance(suite, test_case, version):
+def run_response_parser_case(suite, test_case, version):
+    """Runs a case from a format's response_parser suite."""
     is_express = test_case.get("args", {}).get("format") == "express"
     inj_id = None
     if version == "v0.9-lowered":
@@ -819,13 +761,7 @@ def test_response_parser_conformance(suite, test_case, version):
         pytest.fail(f"Unknown response parser action: {action!r}")
 
 
-# --- Streaming Response Conformance (Direct JSON & Express) ---
-
-cases_response_streaming = get_marked_conformance_cases(
-    "agent/direct_json/response_streaming.yaml",
-) + get_marked_conformance_cases(
-    "agent/express/response_streaming.yaml",
-)
+# --- Streaming Response (Direct JSON & Express) ---
 
 
 def _merge_text_parts(parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -838,9 +774,8 @@ def _merge_text_parts(parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return merged
 
 
-@pytest.mark.parametrize("version", SUITE_VERSIONS)
-@pytest.mark.parametrize("suite, test_case", cases_response_streaming)
-def test_response_streaming_conformance(suite, test_case, version):
+def run_response_streaming_case(suite, test_case, version):
+    """Runs a `parse_chunk` case from a format's response_streaming suite."""
     assert test_case.get("action") == "parse_chunk"
     assert_known_keys(test_case, _PARSE_CHUNK_CASE_KEYS, "parse_chunk case")
     orig_args = test_case.get("args", {})
@@ -928,11 +863,7 @@ def test_response_streaming_conformance(suite, test_case, version):
 # implement the feature and has no runner for the suite.
 
 
-# --- Multi-Catalog Formats Conformance (Express, Elemental, Atom, Direct JSON) ---
-
-cases_multi_catalog = get_marked_conformance_cases(
-    "agent/multi_catalog_formats.yaml",
-)
+# --- Format-level cases (multi-catalog, prompt generator, request processor) ---
 
 
 def sort_components_by_id(messages):
@@ -957,11 +888,6 @@ def _expect_snippet(snippet, contains, absent):
         assert fragment in snippet, f"{fragment!r} not in {snippet!r}"
     for fragment in absent:
         assert fragment not in snippet, f"{fragment!r} unexpectedly in {snippet!r}"
-
-
-@pytest.mark.parametrize("suite, test_case", cases_multi_catalog)
-def test_multi_catalog_formats_conformance(suite, test_case, tmp_path):
-    run_format_case(test_case, tmp_path, suite=suite)
 
 
 def run_format_case(test_case, tmp_path, *, suite: str = "", version: str = "v1.0"):
@@ -1090,7 +1016,7 @@ def run_format_case(test_case, tmp_path, *, suite: str = "", version: str = "v1.
         )
         if "expect_callable_functions" in test_case:
             expected_callable = test_case["expect_callable_functions"]
-            assert agent_callable_functions(_catalogs_for(args)) == expected_callable
+            assert agent_callable_functions(catalogs_for(args)) == expected_callable
             for fn_name in expected_callable:
                 assert fn_name in snippet, f"{fn_name!r} not in {snippet!r}"
         if test_case.get("expect_deterministic"):
@@ -1143,27 +1069,6 @@ def run_format_case(test_case, tmp_path, *, suite: str = "", version: str = "v1.
 
     else:
         pytest.fail(f"Unknown format case action: {action!r}")
-
-
-# --- Prompt Generator Conformance ---
-
-cases_prompt_generator = get_marked_conformance_cases(
-    "agent/direct_json/prompt_generator.yaml",
-    "agent/express/prompt_generator.yaml",
-)
-
-
-@pytest.mark.parametrize("version", SUITE_VERSIONS)
-@pytest.mark.parametrize("suite, test_case", cases_prompt_generator)
-def test_prompt_generator_conformance(suite, test_case, version, tmp_path):
-    run_format_case(test_case, tmp_path, suite=suite, version=version)
-
-
-# --- Request Processor Conformance ---
-
-cases_request_processor = get_marked_conformance_cases(
-    "agent/request_processor.yaml",
-)
 
 
 def _describe_configs(configs):
@@ -1394,22 +1299,3 @@ def _run_then_stream(
     closed = stream.close()
     if "expect_close" in streamed:
         _check_parts(closed, streamed["expect_close"])
-
-
-@pytest.mark.parametrize("version", SUITE_VERSIONS)
-@pytest.mark.parametrize("suite, test_case", cases_request_processor)
-def test_request_processor_conformance(suite, test_case, version, tmp_path):
-    run_format_case(test_case, tmp_path, suite=suite, version=version)
-
-
-def test_v1_only_cases_exist_in_suites():
-    """Ensures every case name listed in `V1_ONLY_CASES` matches a live YAML case."""
-    agent_root = Path(get_conformance_path("agent"))
-    all_case_names: set[str] = set()
-    for yaml_path in sorted(agent_root.rglob("*.yaml")):
-        rel = f"agent/{yaml_path.relative_to(agent_root).as_posix()}"
-        for case in load_tests(rel):
-            if isinstance(case, Mapping) and isinstance(case.get("name"), str):
-                all_case_names.add(case["name"])
-    missing = [name for name in V1_ONLY_CASES if name not in all_case_names]
-    assert missing == [], f"Stale V1_ONLY_CASES entries: {missing}"
