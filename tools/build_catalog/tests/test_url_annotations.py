@@ -80,7 +80,7 @@ class FindUrlAnnotationProblemsTest(unittest.TestCase):
         self.assertEqual(problems, ["ProductCard.imageUrl: no x-a2ui-url-context"])
 
     def test_accepts_every_known_mark(self):
-        for mark in ["media", "navigation", "iframe", "none"]:
+        for mark in ["media", "navigation", "embed", "none"]:
             with self.subTest(mark=mark):
                 self.assertEqual(
                     find_url_annotation_problems(

@@ -104,7 +104,7 @@ function resolveLocalRef(root: JsonObject, ref: string): unknown {
  * `anyOf`, `oneOf`, nested object `properties`, and array `items`. A property
  * is reported when its name looks like a URL, its schema may hold a string,
  * and it has no `x-a2ui-url-context`, unless the built-in list of a basic
- * catalog covers it. A mark other than `media`, `navigation`, `iframe`, or
+ * catalog covers it. A mark other than `media`, `navigation`, `embed`, or
  * `none` is reported wherever it appears, and so is any mark under
  * `additionalProperties`, `patternProperties`, or `unevaluatedProperties`,
  * which catalog loaders reject. Functions are not walked: function

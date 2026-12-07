@@ -56,7 +56,7 @@ describe('findUrlAnnotationProblems', () => {
   });
 
   it('accepts every known mark, including none', () => {
-    for (const mark of ['media', 'navigation', 'iframe', 'none']) {
+    for (const mark of ['media', 'navigation', 'embed', 'none']) {
       assert.deepStrictEqual(
         findUrlAnnotationProblems(
           catalog({
