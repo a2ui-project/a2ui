@@ -786,6 +786,30 @@ void main() {
       expect(text, contains('"version":{"enum":["v0.9","v0.9.1"]}'));
     });
 
+    // v1.0 validators require UAX 31 component IDs; earlier versions allow
+    // hyphens, so only v1.0 prompts state the rule.
+    for (final (String version, bool hasRule) in [
+      ('0.9', false),
+      ('0.9.1', false),
+      ('1.0', true),
+    ]) {
+      test('states the component ID rule only from v1.0 ($version)', () {
+        final String text = snippet(
+          catalogs: [
+            Catalog.fromJson({
+              'catalogId': 'https://example.com/v$version.json',
+              'protocolVersion': version,
+              'components': <String, Object?>{},
+            }),
+          ],
+        );
+        expect(
+          text.contains('- Component IDs MUST be identifiers made of letters'),
+          hasRule,
+        );
+      });
+    }
+
     test('embeds the common types and the catalog', () {
       final String text = snippet();
       expect(

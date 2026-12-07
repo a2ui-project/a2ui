@@ -16,13 +16,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 import copy
 import json
 import os
 import re
 from typing import Any
 
+import pytest
+
+from a2ui.core.common import is_at_least_version, to_canonical_version
+from a2ui.core.schema import ProtocolVersion
 from a2ui.inference_formats import to_message_dicts
 
 from .conformance_helpers import load_conformance_json
@@ -117,10 +121,6 @@ V1_ONLY_CASES: dict[str, str] = {
         "A v0.9 DynamicValue holds no map, so a map in an event's context runs as"
         " written in v1.0 only."
     ),
-    "test_decompile_express_non_identifier_id_before_v1_0_derives_a_variable": (
-        "Already written against a v0.9 catalog to test pre-v1.0 component id"
-        " derivation, so it runs as written without lowering."
-    ),
     "test_decompile_express_non_identifier_id_from_v1_0_is_a_validation_error": (
         "Before v1.0, component ids that are not UAX 31 identifiers are derived"
         " into variables rather than rejected."
@@ -209,19 +209,22 @@ V1_ONLY_CASES: dict[str, str] = {
 
 
 def swap_version(version: Any) -> Any:
-    """Swaps between v1.0 and v0.9 version strings."""
-    if version in ("1.0", "v1.0"):
-        return "v0.9"
-    if version == "v0.9":
-        return "1.0"
+    """Swaps between the v1.0 and v0.9 wire version strings.
+
+    Matches spellings exactly rather than by canonical version, so that a case
+    sending a malformed version on purpose (such as "0.9") keeps it.
+    """
+    if version in (ProtocolVersion.V1_0.value, "v1.0"):
+        return ProtocolVersion.V0_9.value
+    if version == ProtocolVersion.V0_9.value:
+        return ProtocolVersion.V1_0.value
     return version
 
 
 def _is_version_at_least_1_0(version_str: Any) -> bool:
     if not isinstance(version_str, str):
         return False
-    normalized = version_str.removeprefix("v")
-    return normalized.startswith("1.")
+    return is_at_least_version(version_str, ProtocolVersion.V1_0)
 
 
 def _replace_child_refs(node: Any) -> Any:
@@ -564,6 +567,46 @@ def lower_capabilities(capabilities: Mapping[str, Any]) -> dict[str, Any]:
     return {str(swap_version(k)): copy.deepcopy(v) for k, v in capabilities.items()}
 
 
+def _case_catalog_source(case: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Returns the mapping that holds a case's catalogs: its args, or the case."""
+    args = case.get("args")
+    return args if isinstance(args, Mapping) else case
+
+
+def targets_pre_v1(case: Mapping[str, Any]) -> bool:
+    """Returns True if the case's catalog already targets a pre-1.0 protocol (v0.8, v0.9, v0.9.1).
+
+    Such a case has nothing to lower, so it gets no v0.9-lowered variant.
+    """
+    cat_ver = case_catalog_version(_case_catalog_source(case))
+    return to_canonical_version(cat_ver) in ("0.8", "0.9", "0.9.1")
+
+
+def suite_version_params(params: Iterable[Any]) -> list[Any]:
+    """Expands `(suite, case)` params into `(suite, case, version)` params.
+
+    Each case gets one param per entry in SUITE_VERSIONS, except that a case
+    that already targets a pre-1.0 protocol gets only the v1.0 variant. The
+    case's marks carry over and the ids match stacked parametrization.
+    """
+    expanded: list[Any] = []
+    for param in params:
+        suite, case = param.values
+        for version in SUITE_VERSIONS:
+            if version == "v0.9-lowered" and targets_pre_v1(case):
+                continue
+            expanded.append(
+                pytest.param(
+                    suite,
+                    case,
+                    version,
+                    marks=param.marks,
+                    id=f"{param.id}-{version}",
+                )
+            )
+    return expanded
+
+
 def v09_skip_reason(suite: str, case: Mapping[str, Any]) -> str | None:
     """Returns a skip reason if the case cannot run lowered to v0.9, or None."""
     name = str(case.get("name", ""))
@@ -572,10 +615,7 @@ def v09_skip_reason(suite: str, case: Mapping[str, Any]) -> str | None:
     if suite == "agent/multi_catalog_formats.yaml":
         return _ONE_CATALOG_PER_SURFACE
     args = case.get("args")
-    catalog_source = args if isinstance(args, Mapping) else case
-    cat_ver = case_catalog_version(catalog_source)
-    if cat_ver in ("0.8", "v0.8", "0.9", "v0.9"):
-        return f"Case already targets protocol version {cat_ver}."
+    catalog_source = _case_catalog_source(case)
 
     catalogs = catalog_source.get("catalogs")
     formats: list[str] = []
