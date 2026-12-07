@@ -4,19 +4,19 @@ Standalone, zero-ANTLR Kotlin/JVM implementation of **A2UI Express** targeting *
 
 ## Overview
 
-`kotlin/a2ui_express/` provides full A2UI v1.0 Express compilation, decompilation, system prompt generation, one-shot response parsing, incremental streaming (`ExpressResponseStream` with progressive string healing and pre-`root` gating), multi-catalog namespace resolution, and surface state verification (`RendererState` + `validatePayload`) with minimal runtime dependencies for straightforward `google3` / Blaze integration.
+`kotlin/a2ui_express/` provides full A2UI v1.0 Express compilation, decompilation, system prompt generation, one-shot response parsing, incremental streaming (`ExpressResponseStream` with progressive string healing and pre-`root` gating), multi-catalog namespace resolution, and surface state verification (`RendererState` + `validatePayload`) with minimal runtime dependencies for straightforward Gradle and Bazel integration.
 
 ### Runtime Dependencies
 
 - `org.jetbrains.kotlin:kotlin-stdlib`
 - `org.jetbrains.kotlinx:kotlinx-serialization-json`
 
-No ANTLR runtime, Jackson, `networknt` JSON Schema validator, ADK, or A2A libraries are required on the runtime classpath. `Catalog.fromJsonString`, `Catalog.toJsonString`, `AgentToRendererMessage.fromJsonString`, `AgentToRendererMessage.toJsonString`, `AgentToRendererMessage.listFromJsonString`, and `AgentToRendererMessage.listToJsonString` allow callers (including `google3` 1P targets under Strict Deps) to load catalogs and serialize/deserialize messages using plain `String` JSON without directly referencing `kotlinx.serialization.json`.
+No ANTLR runtime, Jackson, `networknt` JSON Schema validator, ADK, or A2A libraries are required on the runtime classpath. `Catalog.fromJsonString`, `Catalog.toJsonString`, `AgentToRendererMessage.fromJsonString`, `AgentToRendererMessage.toJsonString`, `AgentToRendererMessage.listFromJsonString`, and `AgentToRendererMessage.listToJsonString` allow downstream callers under strict-dependency builds to load catalogs and serialize/deserialize messages using plain `String` JSON without directly referencing `kotlinx.serialization.json`.
 
-### Bundled Specs & `google3` / Blaze Compatibility
+### Bundled Specs & Bazel Compatibility
 
-- Bundled protocol definitions (`common_types.json`) and the v1.0 Basic Catalog (`BasicCatalog.v1()`) are loaded from `/com/google/a2ui/assets/1.0/...` with automatic fallback to Blaze's `/third_party/a2ui/...` resource paths.
-- Unit, golden round-trip, and YAML conformance tests use JUnit 4 (`@RunWith(Parameterized::class)`) and resolve fixtures via `TEST_SRCDIR` when running under Blaze (`blaze test`) or by walking up to the repository root under Gradle (`./gradlew test`).
+- Bundled protocol definitions (`common_types.json`) and the v1.0 Basic Catalog (`BasicCatalog.v1()`) are loaded from `/com/google/a2ui/assets/1.0/...` with automatic fallback to Bazel vendored resource paths (`/third_party/a2ui/...`).
+- Unit, golden round-trip, and YAML conformance tests use JUnit 4 (`@RunWith(Parameterized::class)`) and resolve fixtures via `TEST_SRCDIR` under Bazel (`bazel test`) or by walking up to the repository root under Gradle (`./gradlew test`).
 
 ## Building, Formatting, and Testing
 
