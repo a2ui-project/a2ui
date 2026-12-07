@@ -322,6 +322,14 @@ def main(argv: list[str] | None = None) -> None:
         default=0.0,
         help="Generation temperature for evaluation model",
     )
+    parser.add_argument(
+        "--dataset",
+        type=str,
+        default=None,
+        help=(
+            "Dataset name to evaluate (defaults to cuj_v1_0 if present, else core_v1_0)"
+        ),
+    )
     args = parser.parse_args(argv)
 
     if args.compile:
@@ -383,7 +391,7 @@ def main(argv: list[str] | None = None) -> None:
         if os.path.exists(os.path.join(datasets_dir, "cuj_v1_0.yaml"))
         else "core_v1_0"
     )
-    selected_dataset = getattr(args, "dataset", None) or default_dataset
+    selected_dataset = args.dataset or default_dataset
     selected_prompts = args.prompt
     if (
         not args.full

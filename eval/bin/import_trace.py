@@ -459,7 +459,7 @@ def derive_assertions(
     seen: set[str] = set()
     values: list[str] = []
     for raw in facts.data_values:
-        cleaned = " ".join(raw.split()).strip()
+        cleaned = " ".join(str(raw).split()).strip()
         if len(cleaned) >= 3 and cleaned.lower() not in seen:
             seen.add(cleaned.lower())
             values.append(cleaned)
