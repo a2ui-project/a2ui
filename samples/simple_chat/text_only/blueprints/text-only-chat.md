@@ -28,9 +28,10 @@ into the message list as it arrives.
 
 The system prompt is the content of
 [conversation.md](conversation.md), followed by the domain knowledge in
-[just_shining.md](../domain/just_shining.md) and the landing pages in
-[landing_pages](../domain/landing_pages/). These
-files are bundled with the app as assets.
+[just_shining.md](../domain/just_shining.md), the landing pages in
+[landing_pages](../domain/landing_pages/), and the product cards in
+[product_cards](../domain/product_cards/). These files are
+bundled with the app as assets.
 
 ## Conversation
 

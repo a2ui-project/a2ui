@@ -5,19 +5,22 @@ class _Assets {
   static const String chatBlueprint = 'assets/blueprints/conversation.md';
   static const String knowledge = 'assets/domain/just_shining.md';
   static const String landingPages = 'assets/domain/landing_pages/';
+  static const String productCards = 'assets/domain/product_cards/';
 }
 
 /// Reads the system prompt: how to guide the user, then the domain knowledge,
-/// then every landing page.
+/// then every landing page and every product card.
 Future<String> loadSystemPrompt() async {
   final AssetManifest manifest = await AssetManifest.loadFromAssetBundle(
     rootBundle,
   );
-  final List<String> landingPages =
+
+  /// The products in [folder], sorted by path.
+  List<String> productsIn(String folder) =>
       manifest
           .listAssets()
-          .where((path) => path.startsWith(_Assets.landingPages))
-          // The folder's README describes the folder, not a product.
+          .where((path) => path.startsWith(folder))
+          // A folder's README describes the folder, not a product.
           .where((path) => !path.endsWith('README.md'))
           .toList()
         ..sort();
@@ -26,7 +29,8 @@ Future<String> loadSystemPrompt() async {
   for (final path in [
     _Assets.chatBlueprint,
     _Assets.knowledge,
-    ...landingPages,
+    ...productsIn(_Assets.landingPages),
+    ...productsIn(_Assets.productCards),
   ]) {
     documents.add(await rootBundle.loadString(path));
   }
