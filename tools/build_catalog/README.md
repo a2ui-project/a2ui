@@ -118,7 +118,7 @@ $ uv run tools/build_catalog/assemble_catalog.py sample_popup_catalog.json --out
 
 Renderers check a component property against the URL security policy only when
 the catalog marks it with `x-a2ui-url-context`: `media` (loaded automatically),
-`navigation` (opened when the user acts), or `iframe` (embedded). A property
+`navigation` (opened when the user acts), or `embed` (embedded). A property
 whose name looks like a URL but holds something else is marked `"none"`.
 
 `assemble_catalog.py` logs a warning for each component property whose name

@@ -16,7 +16,7 @@
 
 Renderers check a component property against the URL security policy only
 when the catalog marks it with `x-a2ui-url-context` (`media`, `navigation`, or
-`iframe`). A property whose name looks like a URL but holds something else is
+`embed`). A property whose name looks like a URL but holds something else is
 marked `"none"`. This module finds component properties whose names look like
 URLs (`url`, `uri`, `href`, `src`, `*Url`, `*URL`, `*Uri`, `*URI`, `*_url`,
 `*_uri`) and carry no mark.
@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any
 
 URL_CONTEXT_KEYWORD = "x-a2ui-url-context"
-URL_CONTEXT_VALUES = frozenset({"media", "navigation", "iframe", "none"})
+URL_CONTEXT_VALUES = frozenset({"media", "navigation", "embed", "none"})
 
 # The published basic catalogs carry no marks. Renderers treat these
 # properties as `media` through a built-in list keyed by catalog ID, so they
@@ -153,7 +153,7 @@ def find_url_annotation_problems(catalog: dict[str, Any]) -> list[str]:
     property is reported when its name looks like a URL, its schema may hold a
     string, and it has no `x-a2ui-url-context`, unless the built-in list for
     the catalog's ID covers it. A mark with a value other than `media`,
-    `navigation`, `iframe`, or `none` is reported wherever it appears, and so
+    `navigation`, `embed`, or `none` is reported wherever it appears, and so
     is any mark under `additionalProperties`, `patternProperties`, or
     `unevaluatedProperties`, which catalog loaders reject.
 
