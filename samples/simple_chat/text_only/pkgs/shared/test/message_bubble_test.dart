@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_ui/shared_ui.dart';
+
+import '../lib/shared_ui.dart';
 
 void main() {
   Future<void> pumpBubble(WidgetTester tester, MessageBubble bubble) =>

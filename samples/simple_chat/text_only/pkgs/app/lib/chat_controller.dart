@@ -1,9 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:shared_ui/shared_ui.dart';
 
-export 'package:shared_ui/shared_ui.dart' show ChatStatus;
+import '../../shared/lib/shared_ui.dart';
+
+export '../../shared/lib/shared_ui.dart' show ChatStatus;
 
 enum Role { user, model }
 
