@@ -401,7 +401,7 @@ def generate_optimization_report(
                 report.append("  > " + str(expl or "N/A").replace("\n", "\n  > "))
                 report.append("")
 
-            if judging_val not in ("C", 1.0, "1.0"):
+            if judging_val not in ("C", 1.0, "1.0", "N/A"):
                 expl = qa_sc.get("explanation") if isinstance(qa_sc, dict) else "N/A"
                 report.append("- **LLM Judge Explanation**:")
                 report.append("  > " + str(expl or "N/A").replace("\n", "\n  > "))

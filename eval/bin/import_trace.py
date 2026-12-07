@@ -36,8 +36,8 @@ The system prompt becomes `system_prompt`, the conversation is cut after the
 final user turn that precedes the golden assistant A2UI payload (the last
 assistant message holding an `<a2ui-json>` or `<a2ui>` block), secrets and
 personal data are redacted, and Stage 2 `assertions` are derived from the
-golden payload when it is Direct JSON. The entry is checked against
-`datasets/dataset_schema.json` and appended to the output YAML.
+golden payload when it is Direct JSON or compilable Express. The entry is
+checked against `datasets/dataset_schema.json` and appended to the output YAML.
 
 Output files must live under `eval/datasets/`, whose `.gitattributes` encrypts
 every YAML file through transcrypt. The tool refuses to write a YAML file
@@ -573,10 +573,10 @@ def _golden_assertions(
     payload = parse_payload(block) if block else None
     if payload is None and block:
         try:
-            from a2ui_eval.dataset import _interpolate_version
+            from a2ui_eval.dataset import interpolate_version
             from a2ui_eval.runner import parse_and_validate
 
-            cat_path = str(REPO_ROOT / _interpolate_version(catalog, "1.0"))
+            cat_path = str(REPO_ROOT / interpolate_version(catalog, "1.0"))
             compiled = parse_and_validate(
                 "express", "1.0", cat_path, "main", content, validate=False
             )

@@ -68,11 +68,14 @@ def _resolve_catalog_path(catalog_path: str) -> str:
     return catalog_path
 
 
-def _interpolate_version(path: str, version: str | None) -> str:
+def interpolate_version(path: str, version: str | None) -> str:
     """Fills the '{version}' placeholder and maps moved catalog locations."""
     if version:
         path = path.replace("{version}", _version_to_dir_name(version))
     return _resolve_catalog_path(path)
+
+
+_interpolate_version = interpolate_version
 
 
 def _normalize_catalog_specs(
@@ -97,12 +100,12 @@ def _normalize_catalog_specs(
     specs: list[dict[str, Any]] = []
     for raw in raw_specs:
         specs.append({
-            "path": _interpolate_version(raw["path"], version),
+            "path": interpolate_version(raw["path"], version),
             "catalog_id": raw.get("catalog_id"),
             "allowed_components": raw.get("allowed_components"),
             "allowed_functions": raw.get("allowed_functions"),
             "examples": [
-                _interpolate_version(e, version) for e in raw.get("examples") or []
+                interpolate_version(e, version) for e in raw.get("examples") or []
             ],
         })
     return specs

@@ -953,3 +953,80 @@ def test_skill_mode_prompt_allows_plain_text_when_no_ui_appropriate() -> None:
 
     prompt = _skill_index_prompt("express", "1.0", {"a2ui-core": ("Core", "body")})
     assert "plain text" in prompt.lower()
+
+
+@pytest.mark.asyncio
+async def test_compile_format_payload_first_attempt_tokens_and_status() -> None:
+    runner = _ScriptedRunner([ValueError("e1"), None])
+    solver = compile_format_payload("express", version="1.0", max_validation_retries=1)
+
+    async def retry_generate_with_tokens(
+        state: TaskState, *args: Any, **kwargs: Any
+    ) -> TaskState:
+        state.output = ModelOutput.from_content("mock/model", EXPRESS_OK)
+        state.metadata["inference_input_tokens"] = 9500
+        return state
+
+    state = _state(
+        {"catalog": str(V1_CATALOG), "inference_input_tokens": 1200},
+        completion="bad",
+    )
+    with patch(
+        "a2ui_eval.strategies.format.parse_and_validate",
+        side_effect=runner.parse_and_validate,
+    ):
+        state = await solver(state, retry_generate_with_tokens)  # type: ignore[arg-type]
+
+    assert state.metadata["first_attempt_input_tokens"] == 1200
+    assert state.metadata["first_attempt_valid"] is False
+    assert state.metadata["compile_status"] == "repaired"
+
+    clean_state = _state(
+        {"catalog": str(V1_CATALOG), "inference_input_tokens": 900},
+        completion=EXPRESS_OK,
+    )
+    clean_runner = _ScriptedRunner([None])
+    with patch(
+        "a2ui_eval.strategies.format.parse_and_validate",
+        side_effect=clean_runner.parse_and_validate,
+    ):
+        clean_state = await solver(clean_state, _ScriptedGenerate([]))
+    assert clean_state.metadata["compile_status"] == "clean"
+    assert clean_state.metadata["first_attempt_valid"] is True
+    assert clean_state.metadata["first_attempt_input_tokens"] == 900
+
+    failed_state = _state({"catalog": str(V1_CATALOG)}, completion="bad")
+    fail_runner = _ScriptedRunner([ValueError("e1"), ValueError("e2")])
+    with patch(
+        "a2ui_eval.strategies.format.parse_and_validate",
+        side_effect=fail_runner.parse_and_validate,
+    ):
+        failed_state = await solver(failed_state, _ScriptedGenerate(["still bad"]))
+    assert failed_state.metadata["compile_status"] == "failed"
+    assert failed_state.metadata["first_attempt_valid"] is False
+
+    no_ui_state = _state(
+        {"catalog": str(V1_CATALOG), "assertions": {"expect_no_ui": True}},
+        completion="Plain reply.",
+    )
+    no_ui_state = await solver(no_ui_state, _ScriptedGenerate([]))
+    assert "compile_status" not in no_ui_state.metadata
+
+
+@pytest.mark.asyncio
+async def test_outer_system_prompt_injects_domain_instructions_and_fallback() -> None:
+    from a2ui_eval.strategies.subagent_tool import _outer_system_prompt
+
+    solver_fn = _outer_system_prompt()
+    state_custom = _state({"system_prompt": "Always format currencies as EUR."})
+    res_custom = await solver_fn(state_custom, dummy_generate)
+    assert res_custom.messages[0].role == "system"
+    assert "## Domain Instructions\nAlways format currencies as EUR." in (
+        res_custom.messages[0].text
+    )
+    assert "a2ui_specialist" in res_custom.messages[0].text
+
+    state_default = _state({})
+    res_default = await solver_fn(state_default, dummy_generate)
+    assert "## Domain Instructions" not in res_default.messages[0].text
+    assert "a2ui_specialist" in res_default.messages[0].text
