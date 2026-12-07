@@ -557,7 +557,7 @@ describe('McpApp', () => {
     harness = new FrameTestHarness(SURFACE_ID, parseExampleMessages(example), undefined, {
       urlSecurityPolicy: new AllowlistUrlSecurityPolicy({
         media: ['api.example.com', '*.cdn.example.com'],
-        iframe: ['embed.example.com'],
+        embed: ['embed.example.com'],
         navigation: ['docs.example.com'],
       }),
     });

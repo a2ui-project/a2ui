@@ -124,7 +124,7 @@ describe('isCspSourceAllowed', () => {
   });
 
   it('leaves contexts without a host list at the baseline', () => {
-    expect(isCspSourceAllowed('https://anywhere.example', 'iframe', allowlist)).toBeTrue();
+    expect(isCspSourceAllowed('https://anywhere.example', 'embed', allowlist)).toBeTrue();
   });
 
   it('allows a wildcard source only when an allowlist wildcard covers it', () => {
@@ -191,7 +191,7 @@ describe('capCspByUrlPolicy', () => {
     expect(contexts).toEqual([
       ['https://connect.example.com/', 'media'],
       ['https://resource.example.com/', 'media'],
-      ['https://frame.example.com/', 'iframe'],
+      ['https://frame.example.com/', 'embed'],
       ['https://base.example.com/', 'navigation'],
     ]);
   });
@@ -202,7 +202,7 @@ describe('capCspByUrlPolicy', () => {
         connectDomains: ['https://api.example.com', 'https://evil.example'],
         frameDomains: ['https://evil.example'],
       },
-      checkWith(new AllowlistUrlSecurityPolicy({media: ['api.example.com'], iframe: []})),
+      checkWith(new AllowlistUrlSecurityPolicy({media: ['api.example.com'], embed: []})),
     );
     expect(capped).toEqual({connectDomains: ['https://api.example.com'], frameDomains: []});
   });
