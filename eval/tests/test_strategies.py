@@ -908,3 +908,48 @@ async def test_compile_express_with_real_python_runner() -> None:
 def test_format_solver_chain_length(format_name: str) -> None:
     assert len(format_solver(format_name, "1.0")) == 3
     assert len(format_solver(format_name, "1.0", max_validation_retries=1)) == 3
+
+
+@pytest.mark.asyncio
+async def test_compile_format_payload_bypasses_expect_no_ui() -> None:
+    """When expect_no_ui is True, solver skips compilation and retries."""
+    generate = _ScriptedGenerate(["should not be called"])
+    solver = compile_format_payload("express", version="1.0", max_validation_retries=2)
+    state = _state(
+        {"catalog": str(V1_CATALOG), "assertions": {"expect_no_ui": True}},
+        completion="Plain text answer without UI.",
+    )
+    with patch(
+        "a2ui_eval.strategies.format.parse_and_validate",
+        side_effect=AssertionError("must not parse when expect_no_ui is True"),
+    ):
+        state = await solver(state, generate)
+    assert generate.calls == []
+    assert state.output.completion == "Plain text answer without UI."
+
+
+@pytest.mark.asyncio
+async def test_subagent_tool_records_called_flag_even_on_error() -> None:
+    """a2ui_specialist sets subagent_tool_called=True even if validation fails."""
+    runner = _FakeRunner(fail_first=5)
+    meta = _specialist_meta()
+    model = _FakeModel(["bad output"])
+    with patch(
+        "a2ui_eval.strategies.subagent_tool.generate_prompt",
+        side_effect=runner.generate_prompt,
+    ), patch(
+        "a2ui_eval.strategies.subagent_tool.parse_and_validate",
+        side_effect=runner.parse_and_validate,
+    ), patch(
+        "a2ui_eval.strategies.subagent_tool.get_model", return_value=model
+    ):
+        result = str(await a2ui_specialist()(input="Build a card"))
+    assert result.startswith("Error:")
+    assert meta["subagent_tool_called"] is True
+
+
+def test_skill_mode_prompt_allows_plain_text_when_no_ui_appropriate() -> None:
+    from a2ui_eval.strategies.skill_mode import _skill_index_prompt
+
+    prompt = _skill_index_prompt("express", "1.0", {"a2ui-core": ("Core", "body")})
+    assert "plain text" in prompt.lower()

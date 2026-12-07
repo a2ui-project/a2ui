@@ -245,6 +245,10 @@ def compile_format_payload(
         if not state.output or not state.output.completion:
             return state
 
+        assertions = state.metadata.get("assertions") or {}
+        if assertions.get("expect_no_ui"):
+            return state
+
         resolved_catalog_path = str(GIT_ROOT / state.metadata["catalog"])
         ctx = _CompileContext(
             format_name=format_name,

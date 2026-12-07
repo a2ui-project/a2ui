@@ -79,9 +79,10 @@ def extract_metrics_from_log(log_data: dict[str, Any]) -> dict[str, Any]:
             m_dict = s.get("metrics") or {}
             acc_obj = m_dict.get("accuracy")
             acc_val = acc_obj.get("value") if isinstance(acc_obj, dict) else acc_obj
-            if s.get("name") == "a2ui_scorer":
+            name = s.get("name")
+            if name in ("a2ui_scorer", "stage1_schema_scorer"):
                 algo_acc = float(acc_val or 0.0)
-            elif s.get("name") == "measured_model_graded_qa":
+            elif name in ("measured_model_graded_qa", "stage3_rubric_judge"):
                 overall_acc = float(acc_val or 0.0)
 
     samples = log_data.get("samples") or []
@@ -119,11 +120,8 @@ def extract_metrics_from_log(log_data: dict[str, Any]) -> dict[str, Any]:
                 if isinstance(usage_meta, dict):
                     s_reasoning = usage_meta.get("thoughtsTokenCount")
 
-        if s_duration is None:
-            if "evaluation_duration_seconds" in meta:
-                s_duration = meta["evaluation_duration_seconds"]
-            elif "inference_duration_seconds" in meta:
-                s_duration = meta["inference_duration_seconds"]
+        if s_duration is None and "inference_duration_seconds" in meta:
+            s_duration = meta["inference_duration_seconds"]
 
         if s_duration is None:
             for e in events:
