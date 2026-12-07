@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import asyncio
+import http.client
 import importlib.util
 import io
 import json
@@ -286,19 +287,31 @@ def test_score_with_decision_backend_fatal_http_raises_and_transient_marks_api_e
     assert res["overall_pass"] is None
     assert res["error_kind"] == "api_error"
 
+    def raise_incomplete(payload: dict, api_key: str, timeout: float = 30.0) -> dict:
+        raise http.client.IncompleteRead(b'{"partial":')
+
+    monkeypatch.setattr(calibrate_judge, "_post_decisions_sync", raise_incomplete)
+    res_inc = asyncio.run(
+        calibrate_judge._score_with_decision_backend(rec, "gemini-decision-1")
+    )
+    assert res_inc["overall_pass"] is None
+    assert res_inc["error_kind"] == "api_error"
+
+    def raise_bad_json(payload: dict, api_key: str, timeout: float = 30.0) -> dict:
+        raise json.JSONDecodeError("Expecting value", "<html>", 0)
+
+    monkeypatch.setattr(calibrate_judge, "_post_decisions_sync", raise_bad_json)
+    res_json = asyncio.run(
+        calibrate_judge._score_with_decision_backend(rec, "gemini-decision-1")
+    )
+    assert res_json["overall_pass"] is None
+    assert "error_kind" not in res_json
+
 
 def test_spike_gates_fail_on_single_strategy_or_errors() -> None:
-    records = [
-        {
-            "sample_id": "s1",
-            "strategy": "direct",
-            "human_overall_pass": True,
-        },
-        {
-            "sample_id": "s2",
-            "strategy": "direct",
-            "human_overall_pass": False,
-        },
+    single_strategy = [
+        {"sample_id": "s1", "strategy": "direct", "human_overall_pass": True},
+        {"sample_id": "s2", "strategy": "direct", "human_overall_pass": False},
     ]
 
     async def fake_scorer(rec: dict, model: str) -> dict:
@@ -310,11 +323,56 @@ def test_spike_gates_fail_on_single_strategy_or_errors() -> None:
 
     metrics = asyncio.run(
         calibrate_judge.evaluate_judge_backend(
-            records, backend="decision", scorer_fn=fake_scorer
+            single_strategy, backend="decision", scorer_fn=fake_scorer
         )
     )
     assert metrics["max_format_bias_spread_pp"] is None
     assert metrics["spike_gates"]["format_bias_pass"] is False
+
+    multi_strategy = [
+        {"sample_id": "s1", "strategy": "direct", "human_overall_pass": True},
+        {"sample_id": "s2", "strategy": "express", "human_overall_pass": False},
+        {"sample_id": "s3", "strategy": "decision", "human_overall_pass": True},
+    ]
+
+    async def parse_error_scorer(rec: dict, model: str) -> dict:
+        if rec["sample_id"] == "s3":
+            return {"sample_id": "s3", "overall_pass": None, "latency_seconds": 0.1}
+        return {
+            "sample_id": rec["sample_id"],
+            "overall_pass": rec["human_overall_pass"],
+            "latency_seconds": 0.1,
+        }
+
+    m_parse = asyncio.run(
+        calibrate_judge.evaluate_judge_backend(
+            multi_strategy, backend="decision", scorer_fn=parse_error_scorer
+        )
+    )
+    assert m_parse["parse_errors"] == 1
+    assert not any(m_parse["spike_gates"].values())
+
+    async def api_error_scorer(rec: dict, model: str) -> dict:
+        if rec["sample_id"] == "s3":
+            return {
+                "sample_id": "s3",
+                "overall_pass": None,
+                "error_kind": "api_error",
+                "latency_seconds": 0.1,
+            }
+        return {
+            "sample_id": rec["sample_id"],
+            "overall_pass": rec["human_overall_pass"],
+            "latency_seconds": 0.1,
+        }
+
+    m_api = asyncio.run(
+        calibrate_judge.evaluate_judge_backend(
+            multi_strategy, backend="decision", scorer_fn=api_error_scorer
+        )
+    )
+    assert m_api["api_errors"] == 1
+    assert not any(m_api["spike_gates"].values())
 
 
 def test_load_calibration_golden_validates_invariants(tmp_path: Path) -> None:
@@ -347,6 +405,18 @@ def test_load_calibration_golden_validates_invariants(tmp_path: Path) -> None:
     overall_path.write_text(yaml.safe_dump([bad_overall]), encoding="utf-8")
     with pytest.raises(ValueError, match="inconsistent with human_verdicts"):
         calibrate_judge.load_calibration_golden(overall_path)
+
+    dup_crit = dict(
+        base_record,
+        rubric_criteria=[
+            {"id": "c1", "check": "Shows a card"},
+            {"id": "c1", "check": "Duplicate ID"},
+        ],
+    )
+    crit_path = tmp_path / "dup_crit.yaml"
+    crit_path.write_text(yaml.safe_dump([dup_crit]), encoding="utf-8")
+    with pytest.raises(ValueError, match="duplicate rubric_criteria IDs"):
+        calibrate_judge.load_calibration_golden(crit_path)
 
 
 def test_main_returns_nonzero_when_nothing_evaluated(

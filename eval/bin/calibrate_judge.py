@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import http.client
 import json
 import os
 from pathlib import Path
@@ -77,7 +78,12 @@ def load_calibration_golden(
             raise ValueError(f"Duplicate sample_id in calibration golden: {sid!r}")
         seen_ids.add(sid)
 
-        expected_criteria = {str(c["id"]) for c in rec["rubric_criteria"]}
+        criteria_ids = [str(c["id"]) for c in rec["rubric_criteria"]]
+        if len(criteria_ids) != len(set(criteria_ids)):
+            raise ValueError(
+                f"Sample {sid!r} contains duplicate rubric_criteria IDs: {criteria_ids}"
+            )
+        expected_criteria = set(criteria_ids)
         verdict_keys = {str(k) for k in rec["human_verdicts"].keys()}
         if verdict_keys != expected_criteria:
             raise ValueError(
@@ -381,7 +387,12 @@ async def _score_with_decision_backend(
             "error_kind": "api_error",
             "latency_seconds": time.monotonic() - t0,
         }
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (
+        urllib.error.URLError,
+        http.client.HTTPException,
+        TimeoutError,
+        OSError,
+    ) as exc:
         print(
             "[calibrate_judge] Decisions API transport error for"
             f" {record['sample_id']}: {exc}",
@@ -391,6 +402,17 @@ async def _score_with_decision_backend(
             "sample_id": record["sample_id"],
             "overall_pass": None,
             "error_kind": "api_error",
+            "latency_seconds": time.monotonic() - t0,
+        }
+    except (json.JSONDecodeError, ValueError) as exc:
+        print(
+            "[calibrate_judge] Decisions API malformed JSON response for"
+            f" {record['sample_id']}: {exc}",
+            file=sys.stderr,
+        )
+        return {
+            "sample_id": record["sample_id"],
+            "overall_pass": None,
             "latency_seconds": time.monotonic() - t0,
         }
     elapsed = time.monotonic() - t0
