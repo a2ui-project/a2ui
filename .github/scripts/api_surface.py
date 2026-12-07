@@ -54,7 +54,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from typing import Callable, Sequence
+from typing import Callable, Mapping, Sequence
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -97,12 +97,89 @@ PY_PRIMITIVES = frozenset({
     "bytes",
     "None",
 })
-TOP_TYPES = frozenset({"any", "unknown", "Any", "object"})
+TS_TOP_TYPES = frozenset({"any", "unknown"})
+PY_TOP_TYPES = frozenset({"Any", "object"})
+
+_PY_PEP585_ALIASES: dict[str, str] = {
+    "Dict": "dict",
+    "FrozenSet": "frozenset",
+    "List": "list",
+    "Tuple": "tuple",
+    "Type": "type",
+}
+_PY_QUALIFIED_ALIASES: dict[str, str] = {
+    "typing.Set": "set",
+    "typing_extensions.Set": "set",
+    "collections.abc.Set": "AbstractSet",
+    "typing.AbstractSet": "AbstractSet",
+    "typing_extensions.AbstractSet": "AbstractSet",
+}
+_PY_STRIP_PREFIXES: tuple[str, ...] = (
+    "typing.",
+    "typing_extensions.",
+    "collections.abc.",
+)
+
+# Directed subtype edges for single-arg (or scalar) Python types. `tuple` only
+# widens to `Sequence` for homogeneous `tuple[T, ...]` or bare `tuple`.
+_PY_SUBTYPE_PARENTS: dict[str, tuple[str, ...]] = {
+    "bool": ("int",),
+    "int": ("float",),
+    "list": ("MutableSequence",),
+    "MutableSequence": ("Sequence",),
+    "Sequence": ("Reversible", "Collection"),
+    "set": ("MutableSet",),
+    "MutableSet": ("AbstractSet",),
+    "frozenset": ("AbstractSet",),
+    "AbstractSet": ("Collection",),
+    "Collection": ("Sized", "Iterable", "Container"),
+    "dict": ("MutableMapping",),
+    "MutableMapping": ("Mapping",),
+}
+_PY_COVARIANT_CONTAINERS = frozenset({
+    "Sequence",
+    "AbstractSet",
+    "Collection",
+    "Iterable",
+    "Reversible",
+    "Container",
+    "frozenset",
+})
+_PY_TYPE_ALIAS_SUBSCRIPT_BASES = frozenset({
+    "Annotated",
+    "Callable",
+    "Collection",
+    "Dict",
+    "FrozenSet",
+    "Iterable",
+    "List",
+    "Literal",
+    "Mapping",
+    "MutableMapping",
+    "MutableSequence",
+    "MutableSet",
+    "Optional",
+    "Sequence",
+    "Set",
+    "Tuple",
+    "Type",
+    "Union",
+    "AbstractSet",
+    "dict",
+    "frozenset",
+    "list",
+    "set",
+    "tuple",
+    "type",
+})
+_IDENT_RE = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\b")
+_MAX_ALIAS_EXPANSION_DEPTH = 6
 
 DART_EXPORT_RE = re.compile(r"""^\s*export\s+(['"])([^'"]+)\1""", re.MULTILINE)
 
 Fetch = Callable[[str], object]
 TsDtsFetcher = Callable[[rn.PackageSpec, str, str], dict[str, str] | None]
+TsWorktreeHook = Callable[[dict[str, str], Path], None]
 
 
 class TsExtractorError(RuntimeError):
@@ -135,6 +212,9 @@ class SymbolInfo:
     has_default: bool = False
     is_async: bool = False
     source_key: str = ""
+    bases: tuple[str, ...] | None = None
+    type_params: str = ""
+    type_aliases: tuple[tuple[str, str], ...] = ()
 
 
 @dataclasses.dataclass
@@ -148,6 +228,7 @@ class PyModule:
     defs: dict[str, SymbolInfo]
     class_members: dict[str, list[SymbolInfo]]
     imports: dict[str, tuple[str, str]]
+    type_aliases: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
 # --- Result constructors & git helpers ---------------------------------------
@@ -330,87 +411,541 @@ def _normalize_ws(text: str) -> str:
     return re.sub(r"\s+", " ", text.strip())
 
 
-def _union_members(type_str: str) -> set[str]:
+def _strip_outer_parens(text: str) -> str:
+    cleaned = _normalize_ws(text)
+    while len(cleaned) > 2 and cleaned.startswith("(") and cleaned.endswith(")"):
+        depth = 0
+        wraps_all = True
+        idx = 0
+        while idx < len(cleaned) - 1:
+            ch = cleaned[idx]
+            if ch in ("'", '"', "`"):
+                end = _advance_quoted(cleaned, idx)
+                if end >= len(cleaned) - 1:
+                    wraps_all = False
+                    break
+                idx = end + 1
+                continue
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    wraps_all = False
+                    break
+            idx += 1
+        if not wraps_all or depth != 1:
+            break
+        inner = cleaned[1:-1].strip()
+        if not inner:
+            break
+        cleaned = inner
+    return cleaned
+
+
+def _split_generic(text: str) -> tuple[str, list[str]] | None:
+    if not text.endswith("]"):
+        return None
+    bracket_idx = text.find("[")
+    if bracket_idx <= 0:
+        return None
+    base = text[:bracket_idx].strip()
+    if not base or any(ch.isspace() or ch in "|,()<>:" for ch in base):
+        return None
+    depth = 0
+    idx = bracket_idx
+    while idx < len(text) - 1:
+        ch = text[idx]
+        if ch in ("'", '"', "`"):
+            end = _advance_quoted(text, idx)
+            if end >= len(text) - 1:
+                return None
+            idx = end + 1
+            continue
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+            if depth == 0:
+                return None
+        idx += 1
+    if depth != 1:
+        return None
+    inner = text[bracket_idx + 1 : -1].strip()
+    if not inner:
+        return None
+    return base, _split_top_level(inner, ",")
+
+
+def _has_top_level_ts_operator(text: str) -> bool:
+    """Returns True when `text` has an unparenthesized TS `=>` or `?` operator."""
+    depths = [0, 0, 0, 0]
+    idx = 0
+    while idx < len(text):
+        ch = text[idx]
+        if ch in ("'", '"', "`"):
+            idx = _advance_quoted(text, idx) + 1
+            continue
+        if not any(depths):
+            if ch == "?":
+                return True
+            if ch == "=" and idx + 1 < len(text) and text[idx + 1] == ">":
+                return True
+        _step_depths(text, idx, depths, track_angle=True)
+        idx += 1
+    return False
+
+
+def _extract_angle_type_params(signature: str) -> str:
+    """Extracts the leading `<...>` TS generic parameter list from `signature`."""
+    depths = [0, 0, 0, 0]
+    start = -1
+    idx = 0
+    while idx < len(signature):
+        ch = signature[idx]
+        if ch in ("'", '"', "`"):
+            idx = _advance_quoted(signature, idx) + 1
+            continue
+        if not any(depths):
+            if (
+                ch == "("
+                or signature.startswith(" = ", idx)
+                or signature.startswith(": ", idx)
+            ):
+                return ""
+            if ch == "<":
+                start = idx
+                depths[3] = 1
+                idx += 1
+                continue
+        elif start != -1:
+            _step_depths(signature, idx, depths, track_angle=True)
+            if not any(depths):
+                return _normalize_ws(signature[start : idx + 1])
+            idx += 1
+            continue
+        _step_depths(signature, idx, depths, track_angle=True)
+        idx += 1
+    return ""
+
+
+def _ts_union_members(type_str: str) -> set[str]:
     cleaned = _normalize_ws(type_str)
     if not cleaned:
         return set()
-    if cleaned.startswith("(") and cleaned.endswith(")"):
-        inner = cleaned[1:-1].strip()
-        if len(_split_top_level(inner, "|")) > 1:
-            cleaned = inner
-    if cleaned.startswith("Optional[") and cleaned.endswith("]"):
-        inner = cleaned[len("Optional[") : -1].strip()
-        return _union_members(inner) | {"None"}
-    if cleaned.startswith("Union[") and cleaned.endswith("]"):
-        inner = cleaned[len("Union[") : -1].strip()
-        members: set[str] = set()
-        for part in _split_top_level(inner, ","):
-            members.update(_union_members(part))
-        return members
+    if _has_top_level_ts_operator(cleaned):
+        return {cleaned}
     parts = _split_top_level(cleaned, "|")
     return {_normalize_ws(p) for p in parts if p.strip()}
 
 
-def _are_disjoint_primitives(before_set: set[str], after_set: set[str]) -> bool:
-    all_prims = TS_PRIMITIVES | PY_PRIMITIVES
+def _normalize_type_base(base: str) -> str:
+    if base in _PY_QUALIFIED_ALIASES:
+        return _PY_QUALIFIED_ALIASES[base]
+    stripped = base
+    for prefix in _PY_STRIP_PREFIXES:
+        if stripped.startswith(prefix):
+            stripped = stripped[len(prefix) :]
+            break
+    return _PY_PEP585_ALIASES.get(stripped, stripped)
+
+
+def _canonicalize_py_type_expr(
+    type_str: str,
+    aliases: Mapping[str, str] | None = None,
+    *,
+    _depth: int = 0,
+    _seen: frozenset[str] = frozenset(),
+) -> str:
+    """Canonicalizes Python type expressions and optionally expands aliases."""
+    cleaned = _strip_outer_parens(type_str)
+    if not cleaned:
+        return ""
+    if (
+        len(cleaned) >= 2
+        and cleaned[0] in ("'", '"')
+        and cleaned[-1] == cleaned[0]
+        and _advance_quoted(cleaned, 0) == len(cleaned) - 1
+    ):
+        inner_ref = cleaned[1:-1].strip()
+        if inner_ref:
+            return _canonicalize_py_type_expr(
+                inner_ref, aliases, _depth=_depth, _seen=_seen
+            )
+
+    union_parts = _split_top_level(cleaned, "|")
+    if len(union_parts) > 1:
+        members: set[str] = set()
+        literal_vals: set[str] = set()
+        for part in union_parts:
+            canon = _canonicalize_py_type_expr(
+                part, aliases, _depth=_depth, _seen=_seen
+            )
+            for sub in _split_top_level(canon, "|"):
+                sub_clean = _normalize_ws(sub)
+                if not sub_clean:
+                    continue
+                sub_gen = _split_generic(sub_clean)
+                if sub_gen is not None and sub_gen[0] == "Literal":
+                    literal_vals.update(
+                        _normalize_ws(a) for a in sub_gen[1] if a.strip()
+                    )
+                else:
+                    members.add(sub_clean)
+        if literal_vals:
+            members.add(f"Literal[{', '.join(sorted(literal_vals))}]")
+        return " | ".join(sorted(members))
+
+    generic = _split_generic(cleaned)
+    if generic is not None:
+        raw_base, args = generic
+        if aliases and raw_base in aliases and raw_base not in _seen:
+            target_base = aliases[raw_base]
+            if target_base and not any(ch in target_base for ch in " []|(),"):
+                raw_base = target_base
+        base = _normalize_type_base(raw_base)
+        if base == "Optional" and len(args) == 1:
+            return _canonicalize_py_type_expr(
+                f"{args[0]} | None", aliases, _depth=_depth, _seen=_seen
+            )
+        if base == "Union" and args:
+            return _canonicalize_py_type_expr(
+                " | ".join(args), aliases, _depth=_depth, _seen=_seen
+            )
+        if base == "Literal":
+            lit_args = sorted({_normalize_ws(a) for a in args if a.strip()})
+            return f"Literal[{', '.join(lit_args)}]"
+        if base == "Annotated" and args:
+            inner_type = _canonicalize_py_type_expr(
+                args[0], aliases, _depth=_depth, _seen=_seen
+            )
+            meta = [_normalize_ws(a) for a in args[1:]]
+            return f"Annotated[{', '.join([inner_type, *meta])}]"
+        if base == "Callable" and len(args) == 2:
+            raw_params = _normalize_ws(args[0])
+            if raw_params.startswith("[") and raw_params.endswith("]"):
+                inner_params = raw_params[1:-1].strip()
+                if inner_params:
+                    canon_params = ", ".join(
+                        _canonicalize_py_type_expr(
+                            p, aliases, _depth=_depth, _seen=_seen
+                        )
+                        for p in _split_top_level(inner_params, ",")
+                    )
+                    params_str = f"[{canon_params}]"
+                else:
+                    params_str = "[]"
+            else:
+                params_str = raw_params
+            ret_str = _canonicalize_py_type_expr(
+                args[1], aliases, _depth=_depth, _seen=_seen
+            )
+            return f"Callable[{params_str}, {ret_str}]"
+        canon_args = [
+            "..."
+            if _normalize_ws(a) == "..."
+            else _canonicalize_py_type_expr(a, aliases, _depth=_depth, _seen=_seen)
+            for a in args
+        ]
+        return f"{base}[{', '.join(canon_args)}]"
+
+    atom = _normalize_type_base(cleaned)
+    if aliases and _depth < _MAX_ALIAS_EXPANSION_DEPTH:
+        for key in (cleaned, atom):
+            if key in aliases and key not in _seen:
+                return _canonicalize_py_type_expr(
+                    aliases[key],
+                    aliases,
+                    _depth=_depth + 1,
+                    _seen=_seen | {key},
+                )
+    return atom
+
+
+def _py_union_members(type_str: str) -> set[str]:
+    canon = _canonicalize_py_type_expr(type_str)
+    if not canon:
+        return set()
+    parts = _split_top_level(canon, "|")
+    return {_normalize_ws(p) for p in parts if p.strip()}
+
+
+def _bare_type_base(atom: str) -> str:
+    gen = _split_generic(atom)
+    return gen[0] if gen is not None else atom
+
+
+def _is_base_subtype(sub_base: str, sup_base: str) -> bool:
+    if sub_base == sup_base:
+        return True
+    frontier = list(_PY_SUBTYPE_PARENTS.get(sub_base, ()))
+    visited: set[str] = set()
+    while frontier:
+        cur = frontier.pop()
+        if cur == sup_base:
+            return True
+        if cur in visited:
+            continue
+        visited.add(cur)
+        frontier.extend(_PY_SUBTYPE_PARENTS.get(cur, ()))
+    return False
+
+
+def _is_py_atomic_subtype(
+    sub: str, sup: str, *, allow_bare_generic: bool = True
+) -> bool:
+    if sub == sup or sup in PY_TOP_TYPES:
+        return True
+    sub_gen = _split_generic(sub)
+    sup_gen = _split_generic(sup)
+    if sub_gen is None and sup_gen is None:
+        if sub == "tuple" and _is_base_subtype("Sequence", sup):
+            return True
+        return _is_base_subtype(sub, sup)
+    if sub_gen is not None and sup_gen is None:
+        sub_base, _ = sub_gen
+        if not allow_bare_generic and sub_base == sup:
+            return False
+        if sub_base == "tuple":
+            return sup == "tuple" or _is_base_subtype("Sequence", sup)
+        return _is_base_subtype(sub_base, sup)
+    if sub_gen is None or sup_gen is None:
+        return False
+
+    sub_base, sub_args = sub_gen
+    sup_base, sup_args = sup_gen
+    if sub_base == "Literal" and sup_base == "Literal":
+        return set(sub_args) <= set(sup_args)
+    if sub_base == "tuple" and sup_base == "tuple":
+        sub_is_hom = len(sub_args) == 2 and sub_args[1] == "..."
+        sup_is_hom = len(sup_args) == 2 and sup_args[1] == "..."
+        if sub_is_hom and sup_is_hom:
+            return _is_py_type_subtype(
+                sub_args[0], sup_args[0], allow_bare_generic=allow_bare_generic
+            )
+        if not sub_is_hom and sup_is_hom:
+            if sub_args == ["()"]:
+                return True
+            return all(
+                _is_py_type_subtype(
+                    sa, sup_args[0], allow_bare_generic=allow_bare_generic
+                )
+                for sa in sub_args
+            )
+        if not sub_is_hom and not sup_is_hom:
+            return len(sub_args) == len(sup_args) and all(
+                _is_py_type_subtype(sa, ta, allow_bare_generic=allow_bare_generic)
+                for sa, ta in zip(sub_args, sup_args)
+            )
+        return False
+    if sub_base == "tuple" and sup_base != "tuple":
+        if len(sub_args) != 2 or sub_args[1] != "...":
+            return False
+        sub_base = "Sequence"
+        sub_args = [sub_args[0]]
+
+    if not _is_base_subtype(sub_base, sup_base):
+        return False
+    if len(sub_args) != len(sup_args):
+        return False
+    if sup_base in _PY_COVARIANT_CONTAINERS:
+        return all(
+            _is_py_type_subtype(sa, ta, allow_bare_generic=allow_bare_generic)
+            for sa, ta in zip(sub_args, sup_args)
+        )
+    if sup_base == "Mapping" and len(sub_args) == 2:
+        return sub_args[0] == sup_args[0] and _is_py_type_subtype(
+            sub_args[1], sup_args[1], allow_bare_generic=allow_bare_generic
+        )
+    return all(sa == ta for sa, ta in zip(sub_args, sup_args))
+
+
+def _is_py_union_subtype(
+    sub_set: set[str], sup_set: set[str], *, allow_bare_generic: bool = True
+) -> bool:
+    if not sub_set or not sup_set:
+        return False
+    return all(
+        any(
+            _is_py_atomic_subtype(sub_m, sup_m, allow_bare_generic=allow_bare_generic)
+            for sup_m in sup_set
+        )
+        for sub_m in sub_set
+    )
+
+
+def _is_py_type_subtype(
+    sub_canon: str, sup_canon: str, *, allow_bare_generic: bool = True
+) -> bool:
+    if sub_canon == sup_canon:
+        return True
+    return _is_py_union_subtype(
+        _py_union_members(sub_canon),
+        _py_union_members(sup_canon),
+        allow_bare_generic=allow_bare_generic,
+    )
+
+
+def _is_strict_py_narrowing(narrow_set: set[str], wide_set: set[str]) -> bool:
+    """Returns True when `narrow_set` strictly narrows `wide_set` beyond bare generics."""
+    if _is_py_union_subtype(narrow_set, wide_set, allow_bare_generic=False):
+        return True
+    if not _is_py_union_subtype(narrow_set, wide_set, allow_bare_generic=True):
+        return False
+    narrow_bases = {_bare_type_base(m) for m in narrow_set}
+    return any(
+        not _is_py_union_subtype({w}, narrow_set, allow_bare_generic=True)
+        and _bare_type_base(w) not in narrow_bases
+        for w in wide_set
+    )
+
+
+def _are_disjoint_primitives(
+    before_set: set[str], after_set: set[str], *, primitives: frozenset[str]
+) -> bool:
     if not before_set or not after_set:
         return False
-    if before_set.issubset(all_prims) and after_set.issubset(all_prims):
+    if before_set.issubset(primitives) and after_set.issubset(primitives):
         return before_set.isdisjoint(after_set)
     return False
 
 
-def _compare_param_type(
-    b_norm: str, a_norm: str, b_set: set[str], a_set: set[str]
-) -> bool | str:
-    if a_norm in TOP_TYPES or b_set < a_set:
-        return False
-    if b_norm in TOP_TYPES or a_set < b_set:
-        return True
-    return "unknown"
-
-
-def _compare_return_type(
-    b_norm: str, a_norm: str, b_set: set[str], a_set: set[str]
-) -> bool | str:
-    if b_norm in TOP_TYPES or a_set < b_set:
-        return False
-    if a_norm in TOP_TYPES or b_set < a_set:
-        return True
-    return "unknown"
-
-
-def _compare_value_type(b_norm: str, b_set: set[str], a_set: set[str]) -> bool | str:
-    if a_set < b_set or b_norm in TOP_TYPES:
-        return True
-    if b_set < a_set and (a_set - b_set) & {"undefined", "null", "None"}:
-        return True
-    return "unknown"
-
-
-def _compare_types(before: str, after: str, position: str) -> bool | str:
-    """Compares two type strings for breakingness at `position`.
-
-    `position` is `"param"` (contravariant), `"return"` (covariant), or
-    `"value"` (property/type-alias). Returns True, False, or `"unknown"`.
-    """
+def _compare_ts_types(before: str, after: str, position: str) -> bool | str:
     b_norm = _normalize_ws(before)
     a_norm = _normalize_ws(after)
     if b_norm == a_norm:
         return False
     if not b_norm or not a_norm:
         return "unknown"
-    b_set = _union_members(b_norm)
-    a_set = _union_members(a_norm)
+    b_set = _ts_union_members(b_norm)
+    a_set = _ts_union_members(a_norm)
     if b_set == a_set:
         return False
-    if _are_disjoint_primitives(b_set, a_set):
+    if _are_disjoint_primitives(b_set, a_set, primitives=TS_PRIMITIVES):
         return True
     if position == "param":
-        return _compare_param_type(b_norm, a_norm, b_set, a_set)
+        if a_norm in TS_TOP_TYPES or b_set < a_set:
+            return False
+        if b_norm in TS_TOP_TYPES or a_set < b_set:
+            return True
+        return "unknown"
     if position == "return":
-        return _compare_return_type(b_norm, a_norm, b_set, a_set)
-    return _compare_value_type(b_norm, b_set, a_set)
+        if b_norm in TS_TOP_TYPES or a_set < b_set:
+            return False
+        if a_norm in TS_TOP_TYPES or b_set < a_set:
+            return True
+        return "unknown"
+    if a_set < b_set or b_norm in TS_TOP_TYPES:
+        return True
+    if b_set < a_set and (a_set - b_set) & {"undefined", "null"}:
+        return True
+    return "unknown"
+
+
+def _compare_py_param_type(
+    b_norm: str, a_norm: str, b_set: set[str], a_set: set[str]
+) -> bool | str:
+    if a_norm in PY_TOP_TYPES or _is_py_union_subtype(b_set, a_set):
+        return False
+    if b_norm in PY_TOP_TYPES or _is_strict_py_narrowing(a_set, b_set):
+        return True
+    if _are_disjoint_primitives(b_set, a_set, primitives=PY_PRIMITIVES):
+        return True
+    return "unknown"
+
+
+def _compare_py_return_type(
+    b_norm: str, a_norm: str, b_set: set[str], a_set: set[str]
+) -> bool | str:
+    if b_norm in PY_TOP_TYPES or _is_py_union_subtype(a_set, b_set):
+        return False
+    if a_norm in PY_TOP_TYPES or _is_strict_py_narrowing(b_set, a_set):
+        return True
+    if _are_disjoint_primitives(b_set, a_set, primitives=PY_PRIMITIVES):
+        return True
+    return "unknown"
+
+
+def _compare_py_value_type(b_norm: str, b_set: set[str], a_set: set[str]) -> bool | str:
+    if _are_disjoint_primitives(b_set, a_set, primitives=PY_PRIMITIVES):
+        return True
+    if a_set < b_set or b_norm in PY_TOP_TYPES:
+        return True
+    if b_set < a_set and (a_set - b_set) & {"None"}:
+        return True
+    return "unknown"
+
+
+def _compare_types(
+    before: str,
+    after: str,
+    position: str,
+    *,
+    python_types: bool = False,
+    before_aliases: Mapping[str, str] | None = None,
+    after_aliases: Mapping[str, str] | None = None,
+) -> bool | str:
+    """Compares two type strings for breakingness at `position`.
+
+    `position` is `"param"` (contravariant), `"return"` (covariant), or
+    `"value"` (property/type-alias). Returns True, False, or `"unknown"`.
+    """
+    if not python_types:
+        return _compare_ts_types(before, after, position)
+    b_plain = _canonicalize_py_type_expr(before)
+    a_plain = _canonicalize_py_type_expr(after)
+    if b_plain == a_plain:
+        return False
+    if not b_plain or not a_plain:
+        return "unknown"
+    b_norm = (
+        _canonicalize_py_type_expr(before, before_aliases)
+        if before_aliases
+        else b_plain
+    )
+    a_norm = (
+        _canonicalize_py_type_expr(after, after_aliases) if after_aliases else a_plain
+    )
+    if b_norm == a_norm:
+        return False
+    b_set = _py_union_members(b_norm)
+    a_set = _py_union_members(a_norm)
+    if b_set == a_set:
+        return False
+    if position == "param":
+        return _compare_py_param_type(b_norm, a_norm, b_set, a_set)
+    if position == "return":
+        return _compare_py_return_type(b_norm, a_norm, b_set, a_set)
+    return _compare_py_value_type(b_norm, b_set, a_set)
+
+
+def _py_types_semantically_equal(
+    before: str,
+    after: str,
+    before_aliases: Mapping[str, str] | None = None,
+    after_aliases: Mapping[str, str] | None = None,
+) -> bool:
+    """Returns True if two Python type annotations are equivalent after normalization.
+
+    Leaves untouched identical unexpanded strings equal so an alias definition
+    change is reported once on the alias symbol itself rather than fanning out
+    across every caller.
+    """
+    b_plain = _canonicalize_py_type_expr(before)
+    a_plain = _canonicalize_py_type_expr(after)
+    if b_plain == a_plain:
+        return True
+    if not before_aliases and not after_aliases:
+        return False
+    b_exp = (
+        _canonicalize_py_type_expr(before, before_aliases)
+        if before_aliases
+        else b_plain
+    )
+    a_exp = (
+        _canonicalize_py_type_expr(after, after_aliases) if after_aliases else a_plain
+    )
+    return b_exp == a_exp
 
 
 def _combine_breaking(current: bool | str, incoming: bool | str) -> bool | str:
@@ -441,7 +976,13 @@ def _split_param_kinds(
 
 
 def _compare_single_param(
-    old: ParamInfo, new: ParamInfo, *, check_name: bool
+    old: ParamInfo,
+    new: ParamInfo,
+    *,
+    check_name: bool,
+    python_types: bool = False,
+    before_aliases: Mapping[str, str] | None = None,
+    after_aliases: Mapping[str, str] | None = None,
 ) -> bool | str:
     if old.optional and not new.optional:
         return True
@@ -450,7 +991,14 @@ def _compare_single_param(
     if check_name and old.kind == "positional" and old.name != new.name:
         return True
     if old.type_str != new.type_str:
-        return _compare_types(old.type_str, new.type_str, "param")
+        return _compare_types(
+            old.type_str,
+            new.type_str,
+            "param",
+            python_types=python_types,
+            before_aliases=before_aliases,
+            after_aliases=after_aliases,
+        )
     return False
 
 
@@ -461,6 +1009,9 @@ def _compare_positional_params(
     new_vararg: bool,
     *,
     check_names: bool,
+    python_types: bool = False,
+    before_aliases: Mapping[str, str] | None = None,
+    after_aliases: Mapping[str, str] | None = None,
 ) -> bool | str:
     if old_vararg and not new_vararg:
         return True
@@ -469,7 +1020,15 @@ def _compare_positional_params(
     verdict: bool | str = False
     for old_p, new_p in zip(old_pos, new_pos):
         verdict = _combine_breaking(
-            verdict, _compare_single_param(old_p, new_p, check_name=check_names)
+            verdict,
+            _compare_single_param(
+                old_p,
+                new_p,
+                check_name=check_names,
+                python_types=python_types,
+                before_aliases=before_aliases,
+                after_aliases=after_aliases,
+            ),
         )
     for extra in new_pos[len(old_pos) :]:
         if not extra.optional:
@@ -482,6 +1041,10 @@ def _compare_kwonly_params(
     new_kw: dict[str, ParamInfo],
     old_kwarg: bool,
     new_kwarg: bool,
+    *,
+    python_types: bool = False,
+    before_aliases: Mapping[str, str] | None = None,
+    after_aliases: Mapping[str, str] | None = None,
 ) -> bool | str:
     if old_kwarg and not new_kwarg:
         return True
@@ -492,7 +1055,15 @@ def _compare_kwonly_params(
                 return True
             continue
         verdict = _combine_breaking(
-            verdict, _compare_single_param(old_p, new_kw[name], check_name=False)
+            verdict,
+            _compare_single_param(
+                old_p,
+                new_kw[name],
+                check_name=False,
+                python_types=python_types,
+                before_aliases=before_aliases,
+                after_aliases=after_aliases,
+            ),
         )
     for name, new_p in new_kw.items():
         if name not in old_kw and not new_p.optional:
@@ -501,7 +1072,11 @@ def _compare_kwonly_params(
 
 
 def _classify_callable_change(
-    before: SymbolInfo, after: SymbolInfo, *, check_param_names: bool
+    before: SymbolInfo,
+    after: SymbolInfo,
+    *,
+    check_param_names: bool,
+    python_types: bool = False,
 ) -> bool | str:
     if before.is_async != after.is_async or before.optional != after.optional:
         return True
@@ -513,49 +1088,149 @@ def _classify_callable_change(
         return True
     if before.params is None or after.params is None:
         return "unknown"
+    before_aliases = dict(before.type_aliases) if before.type_aliases else None
+    after_aliases = dict(after.type_aliases) if after.type_aliases else None
     old_pos, old_kw, old_var, old_kwarg = _split_param_kinds(before.params)
     new_pos, new_kw, new_var, new_kwarg = _split_param_kinds(after.params)
     verdict = _compare_positional_params(
-        old_pos, new_pos, old_var, new_var, check_names=check_param_names
+        old_pos,
+        new_pos,
+        old_var,
+        new_var,
+        check_names=check_param_names,
+        python_types=python_types,
+        before_aliases=before_aliases,
+        after_aliases=after_aliases,
     )
     verdict = _combine_breaking(
-        verdict, _compare_kwonly_params(old_kw, new_kw, old_kwarg, new_kwarg)
+        verdict,
+        _compare_kwonly_params(
+            old_kw,
+            new_kw,
+            old_kwarg,
+            new_kwarg,
+            python_types=python_types,
+            before_aliases=before_aliases,
+            after_aliases=after_aliases,
+        ),
     )
     if before.return_type != after.return_type:
         ret_verdict = _compare_types(
-            before.return_type or "", after.return_type or "", "return"
+            before.return_type or "",
+            after.return_type or "",
+            "return",
+            python_types=python_types,
+            before_aliases=before_aliases,
+            after_aliases=after_aliases,
         )
         verdict = _combine_breaking(verdict, ret_verdict)
+    if before.type_params != after.type_params:
+        verdict = _combine_breaking(verdict, "unknown")
+    if not python_types and _extract_angle_type_params(
+        before.signature
+    ) != _extract_angle_type_params(after.signature):
+        verdict = _combine_breaking(verdict, "unknown")
     return verdict
 
 
-def _classify_property_change(before: SymbolInfo, after: SymbolInfo) -> bool | str:
+def _classify_property_change(
+    before: SymbolInfo, after: SymbolInfo, *, python_types: bool = False
+) -> bool | str:
     if before.optional != after.optional:
         return True
     if before.has_default and not after.has_default:
         return True
     if not before.readonly and after.readonly:
         return True
-    return _compare_types(before.value_type or "", after.value_type or "", "value")
+    before_aliases = dict(before.type_aliases) if before.type_aliases else None
+    after_aliases = dict(after.type_aliases) if after.type_aliases else None
+    return _compare_types(
+        before.value_type or "",
+        after.value_type or "",
+        "value",
+        python_types=python_types,
+        before_aliases=before_aliases,
+        after_aliases=after_aliases,
+    )
+
+
+def _canonical_class_bases(sym: SymbolInfo) -> tuple[str, ...] | None:
+    if sym.bases is None:
+        return None
+    aliases = dict(sym.type_aliases) if sym.type_aliases else None
+    normalized: list[str] = []
+    for base in sym.bases:
+        canon = _canonicalize_py_type_expr(base, aliases)
+        if canon and canon != "object":
+            normalized.append(canon)
+    return tuple(normalized)
+
+
+def _classify_class_change(
+    before: SymbolInfo, after: SymbolInfo, *, python_types: bool = False
+) -> bool | str:
+    if not python_types or before.type_params != after.type_params:
+        return "unknown"
+    old_bases = _canonical_class_bases(before)
+    new_bases = _canonical_class_bases(after)
+    if old_bases is None or new_bases is None:
+        return "unknown"
+    old_set = set(old_bases)
+    new_set = set(new_bases)
+    removed_bases = old_set - new_set
+    added_bases = new_set - old_set
+    if removed_bases and not added_bases:
+        return True
+    if removed_bases and added_bases:
+        return "unknown"
+    if added_bases:
+        if len(new_bases) > len(old_bases) and new_bases[: len(old_bases)] == old_bases:
+            return False
+        return "unknown"
+    return "unknown"
 
 
 def _classify_symbol_change(
-    before: SymbolInfo, after: SymbolInfo, *, check_param_names: bool
+    before: SymbolInfo,
+    after: SymbolInfo,
+    *,
+    check_param_names: bool,
+    python_types: bool = False,
 ) -> bool | str:
     if before.kind != after.kind:
         return True
     if before.params is not None or after.params is not None:
         return _classify_callable_change(
-            before, after, check_param_names=check_param_names
+            before,
+            after,
+            check_param_names=check_param_names,
+            python_types=python_types,
         )
+    if before.kind == "class":
+        return _classify_class_change(before, after, python_types=python_types)
     if before.kind == "property":
-        return _classify_property_change(before, after)
+        return _classify_property_change(before, after, python_types=python_types)
     if before.kind in ("type", "const", "variable"):
-        return _compare_types(
+        before_aliases = dict(before.type_aliases) if before.type_aliases else None
+        after_aliases = dict(after.type_aliases) if after.type_aliases else None
+        verdict = _compare_types(
             before.value_type or before.signature,
             after.value_type or after.signature,
             "value",
+            python_types=python_types,
+            before_aliases=before_aliases,
+            after_aliases=after_aliases,
         )
+        if before.type_params != after.type_params:
+            verdict = _combine_breaking(verdict, "unknown")
+        if (
+            not python_types
+            and before.kind == "type"
+            and _extract_angle_type_params(before.signature)
+            != _extract_angle_type_params(after.signature)
+        ):
+            verdict = _combine_breaking(verdict, "unknown")
+        return verdict
     if before.kind == "enum_member":
         return True
     return "unknown"
@@ -569,14 +1244,64 @@ def _parent_container(symbol_name: str) -> str | None:
     return f"{prefix}{sep}{parent_bare}"
 
 
-def _symbols_match(old_sym: SymbolInfo, new_sym: SymbolInfo) -> bool:
-    return (
-        old_sym.signature == new_sym.signature
-        and old_sym.kind == new_sym.kind
-        and old_sym.readonly == new_sym.readonly
-        and old_sym.optional == new_sym.optional
-        and old_sym.is_async == new_sym.is_async
-    )
+def _symbols_match(
+    old_sym: SymbolInfo, new_sym: SymbolInfo, *, python_types: bool = False
+) -> bool:
+    if (
+        old_sym.kind != new_sym.kind
+        or old_sym.readonly != new_sym.readonly
+        or old_sym.optional != new_sym.optional
+        or old_sym.has_default != new_sym.has_default
+        or old_sym.is_async != new_sym.is_async
+        or old_sym.type_params != new_sym.type_params
+    ):
+        return False
+    if old_sym.signature == new_sym.signature:
+        return True
+    if not python_types:
+        return False
+    if old_sym.kind == "class":
+        old_bases = _canonical_class_bases(old_sym)
+        new_bases = _canonical_class_bases(new_sym)
+        return (
+            old_bases is not None and new_bases is not None and old_bases == new_bases
+        )
+    old_aliases = dict(old_sym.type_aliases) if old_sym.type_aliases else None
+    new_aliases = dict(new_sym.type_aliases) if new_sym.type_aliases else None
+    if old_sym.params is not None and new_sym.params is not None:
+        if len(old_sym.params) != len(new_sym.params):
+            return False
+        for old_p, new_p in zip(old_sym.params, new_sym.params):
+            if (
+                old_p.name != new_p.name
+                or old_p.optional != new_p.optional
+                or old_p.kind != new_p.kind
+            ):
+                return False
+            if not _py_types_semantically_equal(
+                old_p.type_str, new_p.type_str, old_aliases, new_aliases
+            ):
+                return False
+        return _py_types_semantically_equal(
+            old_sym.return_type or "",
+            new_sym.return_type or "",
+            old_aliases,
+            new_aliases,
+        )
+    if old_sym.kind == "property":
+        return _py_types_semantically_equal(
+            old_sym.value_type or "",
+            new_sym.value_type or "",
+            old_aliases,
+            new_aliases,
+        )
+    if old_sym.kind in ("type", "const", "variable") and (
+        old_sym.value_type is not None and new_sym.value_type is not None
+    ):
+        return _py_types_semantically_equal(
+            old_sym.value_type, new_sym.value_type, old_aliases, new_aliases
+        )
+    return False
 
 
 def _diff_symbol_maps(
@@ -584,6 +1309,7 @@ def _diff_symbol_maps(
     after: dict[str, SymbolInfo],
     *,
     check_param_names: bool = False,
+    python_types: bool = False,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]], list[dict[str, object]]]:
     removed_names = set(before) - set(after)
     added_names = set(after) - set(before)
@@ -601,10 +1327,13 @@ def _diff_symbol_maps(
     for name in common_names:
         old_sym = before[name]
         new_sym = after[name]
-        if _symbols_match(old_sym, new_sym):
+        if _symbols_match(old_sym, new_sym, python_types=python_types):
             continue
         breaking = _classify_symbol_change(
-            old_sym, new_sym, check_param_names=check_param_names
+            old_sym,
+            new_sym,
+            check_param_names=check_param_names,
+            python_types=python_types,
         )
         changed.append({
             "symbol": new_sym.name,
@@ -789,16 +1518,25 @@ def _render_py_param_tokens(params: Sequence[ParamInfo]) -> list[str]:
     return rendered
 
 
+def _format_py_type_params(node: ast.AST) -> str:
+    params = getattr(node, "type_params", None)
+    if not params:
+        return ""
+    return f"[{', '.join(_py_ann(tp) for tp in params)}]"
+
+
 def _format_py_callable(
     name: str,
     is_async: bool,
     params: Sequence[ParamInfo],
     return_type: str,
+    *,
+    type_params: str = "",
 ) -> str:
     rendered = _render_py_param_tokens(params)
     prefix = "async def " if is_async else "def "
     ret = f" -> {return_type}" if return_type else ""
-    return f"{prefix}{name}({', '.join(rendered)}){ret}"
+    return f"{prefix}{name}{type_params}({', '.join(rendered)}){ret}"
 
 
 def _decorator_names(node: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
@@ -822,7 +1560,8 @@ def _build_py_func_symbol(
     is_async = isinstance(node, ast.AsyncFunctionDef)
     params = _extract_py_params(node, drop_first=drop_first)
     ret = _py_ann(node.returns)
-    sig = _format_py_callable(full_name, is_async, params, ret)
+    tp_str = _format_py_type_params(node)
+    sig = _format_py_callable(full_name, is_async, params, ret, type_params=tp_str)
     return SymbolInfo(
         name=full_name,
         kind=kind,
@@ -832,6 +1571,7 @@ def _build_py_func_symbol(
         return_type=ret,
         is_async=is_async,
         source_key=f"{rel_path}:{full_name}",
+        type_params=tp_str,
     )
 
 
@@ -864,7 +1604,6 @@ def _py_class_member_from_assign(
 ) -> list[SymbolInfo]:
     val_str = _normalize_ws(ast.unparse(stmt.value))
     kind = "enum_member" if is_enum else "const"
-    value_type = None if is_enum else val_str
     members: list[SymbolInfo] = []
     for target in stmt.targets:
         if not isinstance(target, ast.Name) or target.id.startswith("_"):
@@ -876,7 +1615,7 @@ def _py_class_member_from_assign(
                 kind=kind,
                 signature=f"{full_name} = {val_str}",
                 file=rel_path,
-                value_type=value_type,
+                value_type=None,
                 readonly=True,
                 source_key=f"{rel_path}:{full_name}",
             )
@@ -957,20 +1696,86 @@ def _extract_py_class_members(
     return list(by_name.values())
 
 
+def _is_type_atom_or_expr(node: ast.AST, *, allow_str_ref: bool = False) -> bool:
+    if isinstance(node, ast.Constant):
+        if node.value is None:
+            return True
+        return allow_str_ref and isinstance(node.value, str)
+    if isinstance(node, (ast.Name, ast.Attribute)):
+        return True
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return _is_type_atom_or_expr(
+            node.left, allow_str_ref=True
+        ) and _is_type_atom_or_expr(node.right, allow_str_ref=True)
+    if isinstance(node, ast.Subscript):
+        return _is_type_subscript(node)
+    return False
+
+
+def _is_type_subscript(node: ast.Subscript) -> bool:
+    base_str = _py_ann(node.value)
+    base = _normalize_type_base(base_str)
+    leaf = base.rsplit(".", 1)[-1]
+    if leaf in ("Literal", "Annotated"):
+        return True
+    is_known_base = leaf in _PY_TYPE_ALIAS_SUBSCRIPT_BASES
+    if not is_known_base and not (leaf and leaf[0].isupper() and not leaf.isupper()):
+        return False
+    # Reject dictionary/list indexing like `SomeMap["key"]` or `Items[0]`,
+    # while allowing PEP 484 string forward refs inside known typing bases
+    # such as `Optional["Surface"]` or `list["Node"]`.
+    if isinstance(node.slice, ast.Constant):
+        if node.slice.value is None:
+            return True
+        if isinstance(node.slice.value, str):
+            return is_known_base
+        return False
+    return True
+
+
+def _is_type_alias_assign(target_name: str, value: ast.AST) -> bool:
+    if not target_name or target_name.isupper():
+        return False
+    if isinstance(value, ast.BinOp) and isinstance(value.op, ast.BitOr):
+        if not target_name[0].isupper():
+            return False
+        return _is_type_atom_or_expr(
+            value.left, allow_str_ref=True
+        ) and _is_type_atom_or_expr(value.right, allow_str_ref=True)
+    if isinstance(value, ast.Subscript):
+        return _is_type_subscript(value)
+    return False
+
+
 def _add_py_top_assign(
-    stmt: ast.Assign, rel_path: str, defs: dict[str, SymbolInfo]
+    stmt: ast.Assign,
+    rel_path: str,
+    defs: dict[str, SymbolInfo],
+    type_aliases: dict[str, str],
 ) -> None:
     val_str = _normalize_ws(ast.unparse(stmt.value))
     for target in stmt.targets:
         if isinstance(target, ast.Name):
-            defs[target.id] = SymbolInfo(
-                name=target.id,
-                kind="const",
-                signature=f"{target.id} = {val_str}",
-                file=rel_path,
-                value_type=val_str,
-                source_key=f"{rel_path}:{target.id}",
-            )
+            if _is_type_alias_assign(target.id, stmt.value):
+                defs[target.id] = SymbolInfo(
+                    name=target.id,
+                    kind="type",
+                    signature=f"{target.id} = {val_str}",
+                    file=rel_path,
+                    value_type=val_str,
+                    source_key=f"{rel_path}:{target.id}",
+                )
+                type_aliases[target.id] = val_str
+            else:
+                defs[target.id] = SymbolInfo(
+                    name=target.id,
+                    kind="const",
+                    signature=f"{target.id} = {val_str}",
+                    file=rel_path,
+                    value_type=None,
+                    source_key=f"{rel_path}:{target.id}",
+                )
+                type_aliases.pop(target.id, None)
 
 
 def _add_py_top_stmt(
@@ -978,26 +1783,67 @@ def _add_py_top_stmt(
     rel_path: str,
     defs: dict[str, SymbolInfo],
     class_members: dict[str, list[SymbolInfo]],
+    type_aliases: dict[str, str],
 ) -> None:
     if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
         defs[stmt.name] = _build_py_func_symbol(
             stmt, stmt.name, "function", rel_path, drop_first=False
         )
+        type_aliases.pop(stmt.name, None)
         return
     if isinstance(stmt, ast.ClassDef):
-        bases = ", ".join(_py_ann(b) for b in stmt.bases)
-        sig = f"class {stmt.name}({bases})" if bases else f"class {stmt.name}"
+        base_tuple = tuple(_py_ann(b) for b in stmt.bases)
+        bases = ", ".join(base_tuple)
+        tp_str = _format_py_type_params(stmt)
+        sig = (
+            f"class {stmt.name}{tp_str}({bases})"
+            if bases
+            else f"class {stmt.name}{tp_str}"
+        )
         defs[stmt.name] = SymbolInfo(
             name=stmt.name,
             kind="class",
             signature=sig,
             file=rel_path,
+            bases=base_tuple,
             source_key=f"{rel_path}:{stmt.name}",
+            type_params=tp_str,
         )
         class_members[stmt.name] = _extract_py_class_members(stmt, rel_path)
+        type_aliases.pop(stmt.name, None)
+        return
+    if sys.version_info >= (3, 12) and isinstance(stmt, ast.TypeAlias):
+        val_str = _py_ann(stmt.value)
+        name = stmt.name.id
+        tp_str = _format_py_type_params(stmt)
+        defs[name] = SymbolInfo(
+            name=name,
+            kind="type",
+            signature=f"type {name}{tp_str} = {val_str}",
+            file=rel_path,
+            value_type=val_str,
+            source_key=f"{rel_path}:{name}",
+            type_params=tp_str,
+        )
+        if tp_str:
+            type_aliases.pop(name, None)
+        else:
+            type_aliases[name] = val_str
         return
     if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
         ann = _py_ann(stmt.annotation)
+        if _normalize_type_base(ann) == "TypeAlias" and stmt.value is not None:
+            val_str = _py_ann(stmt.value)
+            defs[stmt.target.id] = SymbolInfo(
+                name=stmt.target.id,
+                kind="type",
+                signature=f"{stmt.target.id}: TypeAlias = {val_str}",
+                file=rel_path,
+                value_type=val_str,
+                source_key=f"{rel_path}:{stmt.target.id}",
+            )
+            type_aliases[stmt.target.id] = val_str
+            return
         defs[stmt.target.id] = SymbolInfo(
             name=stmt.target.id,
             kind="const",
@@ -1006,19 +1852,21 @@ def _add_py_top_stmt(
             value_type=ann,
             source_key=f"{rel_path}:{stmt.target.id}",
         )
+        type_aliases.pop(stmt.target.id, None)
         return
     if isinstance(stmt, ast.Assign):
-        _add_py_top_assign(stmt, rel_path, defs)
+        _add_py_top_assign(stmt, rel_path, defs, type_aliases)
 
 
 def _extract_py_top_defs(
     tree: ast.Module, rel_path: str
-) -> tuple[dict[str, SymbolInfo], dict[str, list[SymbolInfo]]]:
+) -> tuple[dict[str, SymbolInfo], dict[str, list[SymbolInfo]], dict[str, str]]:
     defs: dict[str, SymbolInfo] = {}
     class_members: dict[str, list[SymbolInfo]] = {}
+    type_aliases: dict[str, str] = {}
     for stmt in tree.body:
-        _add_py_top_stmt(stmt, rel_path, defs, class_members)
-    return defs, class_members
+        _add_py_top_stmt(stmt, rel_path, defs, class_members, type_aliases)
+    return defs, class_members, type_aliases
 
 
 def _py_module_name(rel_path: str, pkg_dir: str) -> str:
@@ -1044,7 +1892,7 @@ def _parse_py_module(source: str, rel_path: str, pkg_dir: str) -> PyModule | Non
         return None
     is_init = posixpath.basename(rel_path) == "__init__.py"
     mod_name = _py_module_name(rel_path, pkg_dir)
-    defs, class_members = _extract_py_top_defs(tree, rel_path)
+    defs, class_members, type_aliases = _extract_py_top_defs(tree, rel_path)
     return PyModule(
         module_name=mod_name,
         rel_path=rel_path,
@@ -1053,6 +1901,7 @@ def _parse_py_module(source: str, rel_path: str, pkg_dir: str) -> PyModule | Non
         defs=defs,
         class_members=class_members,
         imports=_extract_py_imports(tree, mod_name, is_init),
+        type_aliases=type_aliases,
     )
 
 
@@ -1120,6 +1969,81 @@ def _export_names_for_module(mod: PyModule) -> list[str]:
     return sorted(name for name in mod.defs if not name.startswith("_"))
 
 
+def _resolve_py_alias_value(
+    modules: dict[str, PyModule],
+    mod_name: str,
+    alias_name: str,
+    visited: set[tuple[str, str]],
+) -> str | None:
+    key = (mod_name, alias_name)
+    if key in visited or mod_name not in modules:
+        return None
+    visited.add(key)
+    mod = modules[mod_name]
+    if alias_name in mod.type_aliases:
+        rhs = mod.type_aliases[alias_name]
+        nested: dict[str, str] = {}
+        for ident in set(_IDENT_RE.findall(rhs)):
+            if ident == alias_name:
+                continue
+            resolved = _resolve_py_alias_value(modules, mod_name, ident, set(visited))
+            if resolved is not None:
+                nested[ident] = resolved
+        return _canonicalize_py_type_expr(rhs, nested or None)
+    if alias_name in mod.defs:
+        return None
+    if alias_name in mod.imports:
+        target_mod, orig_name = mod.imports[alias_name]
+        qualified = f"{target_mod}.{orig_name}"
+        if qualified in _PY_QUALIFIED_ALIASES:
+            return _PY_QUALIFIED_ALIASES[qualified]
+        return _resolve_py_alias_value(modules, target_mod, orig_name, visited)
+    return None
+
+
+def _referenced_type_identifiers(sym: SymbolInfo) -> set[str]:
+    texts: list[str] = []
+    if sym.params is not None:
+        texts.extend(p.type_str for p in sym.params if p.type_str)
+    if sym.return_type:
+        texts.append(sym.return_type)
+    if sym.value_type:
+        texts.append(sym.value_type)
+    if sym.bases:
+        texts.extend(sym.bases)
+    idents: set[str] = set()
+    for text in texts:
+        idents.update(_IDENT_RE.findall(text))
+    own_leaf = sym.name.rsplit(".", 1)[-1]
+    if sym.kind in ("type", "const", "variable"):
+        idents.discard(own_leaf)
+    return idents
+
+
+def _attach_symbol_aliases(
+    sym: SymbolInfo,
+    modules: dict[str, PyModule],
+    modules_by_path: dict[str, PyModule],
+    alias_cache: dict[tuple[str, str], str | None],
+) -> SymbolInfo:
+    defining_mod = modules_by_path.get(sym.file)
+    if defining_mod is None:
+        return sym
+    pairs: list[tuple[str, str]] = []
+    for ident in sorted(_referenced_type_identifiers(sym)):
+        cache_key = (defining_mod.module_name, ident)
+        if cache_key not in alias_cache:
+            alias_cache[cache_key] = _resolve_py_alias_value(
+                modules, defining_mod.module_name, ident, set()
+            )
+        resolved = alias_cache[cache_key]
+        if resolved is not None:
+            pairs.append((ident, resolved))
+    if not pairs:
+        return sym
+    return dataclasses.replace(sym, type_aliases=tuple(pairs))
+
+
 def _record_py_export(
     surface: dict[str, SymbolInfo],
     seen_sources: set[str],
@@ -1127,6 +2051,9 @@ def _record_py_export(
     mod: PyModule,
     export_name: str,
     qualifier: str,
+    *,
+    modules_by_path: dict[str, PyModule] | None = None,
+    alias_cache: dict[tuple[str, str], str | None] | None = None,
 ) -> None:
     sym, members = _resolve_py_symbol(modules, mod.module_name, export_name, set())
     if sym is None:
@@ -1142,12 +2069,20 @@ def _record_py_export(
     public_name = f"{qualifier}.{export_name}" if qualifier else export_name
     if public_name in surface and surface[public_name].source_key == sym.source_key:
         return
-    surface[public_name] = _rebind_symbol(sym, public_name)
+    if modules_by_path is None:
+        modules_by_path = {m.rel_path: m for m in modules.values()}
+    if alias_cache is None:
+        alias_cache = {}
+    with_aliases = _attach_symbol_aliases(sym, modules, modules_by_path, alias_cache)
+    surface[public_name] = _rebind_symbol(with_aliases, public_name)
     seen_sources.add(sym.source_key)
     for member in members:
         member_suffix = member.name.split(".", 1)[1]
         member_pub = f"{public_name}.{member_suffix}"
-        surface[member_pub] = _rebind_symbol(member, member_pub)
+        member_with_aliases = _attach_symbol_aliases(
+            member, modules, modules_by_path, alias_cache
+        )
+        surface[member_pub] = _rebind_symbol(member_with_aliases, member_pub)
 
 
 def _load_py_modules(
@@ -1191,13 +2126,22 @@ def _collect_py_surface(
     )
     surface: dict[str, SymbolInfo] = {}
     seen_sources: set[str] = set()
+    modules_by_path = {m.rel_path: m for m in modules.values()}
+    alias_cache: dict[tuple[str, str], str | None] = {}
     for mod in ordered:
         if _should_skip_py_module(mod, pkg_dir, init_all_dirs):
             continue
         qualifier = _facade_qualifier(mod, init_all_dirs)
         for export_name in _export_names_for_module(mod):
             _record_py_export(
-                surface, seen_sources, modules, mod, export_name, qualifier
+                surface,
+                seen_sources,
+                modules,
+                mod,
+                export_name,
+                qualifier,
+                modules_by_path=modules_by_path,
+                alias_cache=alias_cache,
             )
     return surface
 
@@ -1207,7 +2151,9 @@ def _diff_python_surface(
 ) -> dict[str, object]:
     before = _collect_py_surface(spec, since, git)
     after = _collect_py_surface(spec, until, git)
-    removed, changed, added = _diff_symbol_maps(before, after, check_param_names=True)
+    removed, changed, added = _diff_symbol_maps(
+        before, after, check_param_names=True, python_types=True
+    )
     return _ok_result(spec, since, until, removed, changed, added)
 
 
@@ -1561,6 +2507,8 @@ def _build_ts_in_worktree(
     repo_root: Path,
     specs: Sequence[rn.PackageSpec],
     timeout: int,
+    *,
+    on_built: TsWorktreeHook | None = None,
 ) -> dict[str, str] | None:
     targets = _transitive_dep_specs(spec, specs)
     pkg_dir = _primary_package_dir(spec)
@@ -1578,7 +2526,11 @@ def _build_ts_in_worktree(
             if not _run_yarn_build(wt_path, targets, install=True, timeout=timeout):
                 return None
             dts = _collect_dist_dts(wt_path / pkg_dir)
-            return dts if dts else None
+            if not dts:
+                return None
+            if on_built is not None:
+                on_built(dts, wt_path)
+            return dts
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
             return None
         finally:
@@ -1592,6 +2544,8 @@ def _resolve_ts_until_dts(
     git: rn.Git,
     specs: Sequence[rn.PackageSpec],
     timeout: int,
+    *,
+    on_built: TsWorktreeHook | None = None,
 ) -> dict[str, str] | None:
     pkg_root = repo_root / _primary_package_dir(spec)
     try:
@@ -1606,11 +2560,27 @@ def _resolve_ts_until_dts(
             dts = _collect_dist_dts(pkg_root)
             if dts:
                 return dts
-    return _build_ts_in_worktree(spec, until, repo_root, specs, timeout)
+    return _build_ts_in_worktree(
+        spec, until, repo_root, specs, timeout, on_built=on_built
+    )
 
 
 def _ts_approx_public_files(changed_files: Sequence[str]) -> list[str]:
     return [path for path in changed_files if path.endswith((".ts", ".tsx", ".d.ts"))]
+
+
+def _has_installed_typescript(root: Path) -> bool:
+    """Returns True when `typescript` is installed under `root` or an ancestor."""
+    cur = root.resolve()
+    for _ in range(6):
+        if (cur / "package.json").is_file() and (
+            cur / "node_modules" / "typescript" / "package.json"
+        ).is_file():
+            return True
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+    return False
 
 
 def _diff_typescript_surface(
@@ -1626,36 +2596,57 @@ def _diff_typescript_surface(
 ) -> dict[str, object]:
     changed_files = _git_changed_files(spec, since, until, git)
     approx = _ts_approx_public_files(changed_files)
-
-    if dts_provider is not None:
-        before_dts = dts_provider(spec, since, "since")
-        after_dts = dts_provider(spec, until, "until")
-    else:
-        pub_version = _published_npm_version(spec, since, git)
-        before_dts = (
-            fetch_npm_tarball_dts(spec, pub_version, fetch) if pub_version else None
-        )
-        if before_dts is None:
-            before_dts = _build_ts_in_worktree(
-                spec, since, repo_root, specs, build_timeout
-            )
-        after_dts = (
-            _resolve_ts_until_dts(spec, until, repo_root, git, specs, build_timeout)
-            if before_dts is not None
-            else None
-        )
-
-    if before_dts is None or after_dts is None:
-        return _unavailable_result(spec, since, until, "anchor_build_failed", approx)
+    before_syms: dict[str, SymbolInfo] | None = None
+    after_syms: dict[str, SymbolInfo] | None = None
+    repo_has_ts = _has_installed_typescript(repo_root)
 
     try:
-        before_syms = parse_dts_tree(before_dts, ts_root=repo_root)
-        after_syms = parse_dts_tree(after_dts, ts_root=repo_root)
+        if dts_provider is not None:
+            before_dts = dts_provider(spec, since, "since")
+            after_dts = dts_provider(spec, until, "until")
+        else:
+            pub_version = _published_npm_version(spec, since, git)
+            before_dts = (
+                fetch_npm_tarball_dts(spec, pub_version, fetch) if pub_version else None
+            )
+            if before_dts is None:
+                before_dts = _build_ts_in_worktree(
+                    spec, since, repo_root, specs, build_timeout
+                )
+            if before_dts is None:
+                return _unavailable_result(
+                    spec, since, until, "anchor_build_failed", approx
+                )
+
+            def _parse_both_in_wt(dts: dict[str, str], wt_path: Path) -> None:
+                nonlocal before_syms, after_syms
+                before_syms = parse_dts_tree(before_dts, ts_root=wt_path)
+                after_syms = parse_dts_tree(dts, ts_root=wt_path)
+
+            after_dts = _resolve_ts_until_dts(
+                spec,
+                until,
+                repo_root,
+                git,
+                specs,
+                build_timeout,
+                on_built=None if repo_has_ts else _parse_both_in_wt,
+            )
+
+        if before_dts is None or after_dts is None:
+            return _unavailable_result(
+                spec, since, until, "anchor_build_failed", approx
+            )
+
+        if before_syms is None:
+            before_syms = parse_dts_tree(before_dts, ts_root=repo_root)
+        if after_syms is None:
+            after_syms = parse_dts_tree(after_dts, ts_root=repo_root)
     except TsExtractorError as error:
         print(f"warning: {error}", file=sys.stderr)
         return _unavailable_result(spec, since, until, "anchor_build_failed", approx)
     removed, changed, added = _diff_symbol_maps(
-        before_syms, after_syms, check_param_names=False
+        before_syms, after_syms, check_param_names=False, python_types=False
     )
     return _ok_result(spec, since, until, removed, changed, added)
 
