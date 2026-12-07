@@ -31,6 +31,17 @@
       "customTool": "${workspaceFolder}/tools/internal/triage/pkgs/ui/tool/flutter_with_github_token.sh"
     },
     {
+      // Runs on the device selected in VS Code's status bar: macOS or Chrome.
+      // The web app cannot read the environment, so the key is passed in a
+      // --dart-define.
+      "name": "simple_chat-text_only",
+      "type": "dart",
+      "request": "launch",
+      "program": "lib/main.dart",
+      "cwd": "${workspaceFolder}/samples/simple_chat/text_only/pkgs/app",
+      "toolArgs": ["--dart-define=GEMINI_API_KEY=${env:GEMINI_API_KEY}"]
+    },
+    {
       "name": "restaurant finder, Python agent",
       "type": "node-terminal",
       "request": "launch",
