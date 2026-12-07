@@ -10,7 +10,7 @@ buttons in each state.
 Build the Flutter app in [pkgs/app](pkgs/app), as described in
 [blueprints/text-only-chat.md](blueprints/text-only-chat.md).
 
-Reuse components from [shared_ui](pkgs/shared_ui).
+Reuse components from [shared_ui](pkgs/shared).
 
 Call the Gemini REST streaming API with the http package.
 
