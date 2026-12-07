@@ -31,13 +31,54 @@ The package should be published to pub.dev with a `-wip<three digit number>` suf
 2. It is recommended to publish the changes after every pull requests.
 3. If your feature is partially implemented, hide the feature's code behind a false-by-default flag, and make sure the version at `main` is still ready for production.
 
+## Post-registry tagging
+
+Published Dart library packages (`a2ui_core`, `a2ui_agent`, and `a2ui_flutter`)
+are tagged as `dart/<pkg>/vX.Y.Z` (for example, `dart/a2ui_core/v0.8.0`). Package
+tags use a prefix instead of bare `vX.Y.Z` because Swift Package Manager treats
+bare version tags as Swift package versions.
+
+The scheduled [tag_releases.yml](../../../.github/workflows/tag_releases.yml)
+workflow runs `python3 .github/scripts/release_notes.py tag --pending` every 30
+minutes. For each package whose newest `## X.Y.Z` heading in `CHANGELOG.md` has
+no tag yet, the script checks pub.dev. Once pub.dev serves version `X.Y.Z`, the
+workflow tags the commit that added that heading as `dart/<pkg>/vX.Y.Z` and
+pushes the tag. You can also dispatch
+[tag_releases.yml](../../../.github/workflows/tag_releases.yml) manually from
+the Actions tab (with an optional `dry_run` input) or run
+[release_notes.py](../../../.github/scripts/release_notes.py) locally (the
+manifest id for `a2ui_core` in
+[release_packages.json](../../../.github/release_packages.json) is
+`dart-a2ui_core` to distinguish it from Python's `a2ui-core`):
+
+```sh
+python3 .github/scripts/release_notes.py tag --package dart-a2ui_core --version X.Y.Z
+```
+
+Until that tag exists, `release_notes.py context` exits with code 6 and refuses
+to build a context bundle for the next release. This prevents repeating entries
+from the untagged release.
+
+`a2ui_cli` sets `"auto_tag": false` in
+[release_packages.json](../../../.github/release_packages.json), so
+[tag_releases.yml](../../../.github/workflows/tag_releases.yml) skips it. GitHub
+Actions does not trigger workflows from tags pushed with `GITHUB_TOKEN`, so an
+automated tag would not start
+[release-cli-binaries.yml](../../../.github/workflows/release-cli-binaries.yml).
+After publishing `a2ui_cli` to pub.dev, push `cli-vX.Y.Z` manually on the
+release commit so
+[release-cli-binaries.yml](../../../.github/workflows/release-cli-binaries.yml)
+builds and attaches the release binaries.
+
 ## CI
 
-The following CI workflows support publishing, making sure the packages are always publish-ready:
+The following CI workflows support publishing and post-release tagging:
 
 In this repo:
 
-- [pub_health.yaml](../../../.github/workflows/pub_health.yml)
+- [pub_health.yml](../../../.github/workflows/pub_health.yml)
+- [tag_releases.yml](../../../.github/workflows/tag_releases.yml)
+- [release-cli-binaries.yml](../../../.github/workflows/release-cli-binaries.yml)
 
 In genui repo:
 

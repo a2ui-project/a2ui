@@ -24,7 +24,7 @@ replace the [`genui`](https://pub.dev/packages/genui) package.
 ### Install
 
 ```bash
-flutter pub add a2ui_flutter a2ui_core
+flutter pub add a2ui_flutter a2ui_core material_ui
 ```
 
 ### Render a surface
@@ -37,7 +37,7 @@ one surface. This app renders a surface from two messages written by hand:
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:a2ui_flutter/basic_catalog.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() => runApp(const MaterialApp(home: HelloA2ui()));
 
@@ -228,9 +228,10 @@ A2uiMarkdown(
 ```
 
 A Text that no `A2uiMarkdown` renders, which includes every heading and
-caption Text, shows its text without common Markdown markers. A body Text
-that is one heading line, such as `## Summary`, also takes the style of that
-heading level.
+caption Text, renders simple Markdown itself: emphasis, strong text,
+strikethrough and code spans are styled, and links and images show only their
+text. A body Text also styles each heading line by its level, such as
+`## Summary`, and starts list items with a bullet.
 
 ## Defining Custom Components
 
@@ -360,7 +361,7 @@ agent you trust.
 ## Protocol v0.9
 
 `package:a2ui_flutter/v0_9/basic_catalog.dart` implements the
-[v0.9 basic catalog](../../specification/v0_9/catalogs/basic/catalog.json)
+[v0.9 basic catalog](../../catalogs/basic/v0_9/catalog.json)
 under the same names, with the v0.9 differences: Text has the `h1` to `h5`
 variants, TextField checks `validationRegexp`, and the components take the
 surface theme's `primaryColor` as the Material theme's primary color.
@@ -415,4 +416,4 @@ surface's data model and a log of actions and errors.
 
 `test/catalog/basic/examples_test.dart` renders every
 [v1.0 basic catalog example](../../catalogs/basic/v1/examples) and every
-[v0.9 one](../../specification/v0_9/catalogs/basic/examples).
+[v0.9 one](../../catalogs/basic/v0_9/examples).

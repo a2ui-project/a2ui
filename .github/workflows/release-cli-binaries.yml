@@ -114,14 +114,14 @@ jobs:
           fi
 
           # Verify CHANGELOG.md contains release notes
-          ESCAPED_VERSION="${VERSION//./\.}"
-          if grep -E "^##[[:space:]]+\[?${ESCAPED_VERSION}(\]|([[:space:]]|$))" dart/a2ui_cli/CHANGELOG.md > /dev/null; then
-            echo "Found release notes for version $VERSION in CHANGELOG.md."
+          if python3 .github/scripts/release_notes.py read-section \
+            --package a2ui_cli --version "$VERSION" > /dev/null; then
+            echo "Found release notes for version $VERSION in dart/a2ui_cli/CHANGELOG.md."
           elif [[ "$IS_DRY_RUN" == "true" ]]; then
-            echo "Warning: Version $VERSION not found in CHANGELOG.md, but continuing because dry_run=true."
+            echo "Warning: Version $VERSION not found in dart/a2ui_cli/CHANGELOG.md, but continuing because dry_run=true."
           else
             echo "Error: Release notes for version $VERSION not found in dart/a2ui_cli/CHANGELOG.md."
-            echo "Please move notes from ## Unreleased to ## $VERSION before releasing."
+            echo "Please add a non-empty '## $VERSION' section before releasing."
             exit 1
           fi
 
@@ -141,7 +141,7 @@ jobs:
           name: a2ui_monorepo
           publish_to: none
           environment:
-            sdk: ">=3.10.0 <4.0.0"
+            sdk: ">=3.13.0 <4.0.0"
           workspace:
             - dart/a2ui_core
             - dart/a2ui_cli
@@ -202,7 +202,7 @@ jobs:
           name: a2ui_monorepo
           publish_to: none
           environment:
-            sdk: ">=3.10.0 <4.0.0"
+            sdk: ">=3.13.0 <4.0.0"
           workspace:
             - dart/a2ui_core
             - dart/a2ui_cli
@@ -325,18 +325,17 @@ jobs:
         id: release_notes
         env:
           VERSION: ${{ needs.preflight.outputs.version }}
+          IS_DRY_RUN: ${{ needs.preflight.outputs.is_dry_run }}
         run: |
-          python3 -c "
-          import re, sys
-          with open('dart/a2ui_cli/CHANGELOG.md') as f:
-              content = f.read()
-          pattern = r'^##[ \t]+\[?' + re.escape(sys.argv[1]) + r'(?:\]|[ \t]|$)[^\n]*\n(.*?)(?=^##[ \t]+|\Z)'
-          match = re.search(pattern, content, re.DOTALL | re.MULTILINE)
-          if match and match.group(1).strip():
-              print(match.group(1).strip())
-          else:
-              print(f'Release of A2UI CLI v{sys.argv[1]}')
-          " "$VERSION" > release_notes.md
+          set -euo pipefail
+          if ! python3 .github/scripts/release_notes.py read-section \
+            --package a2ui_cli --version "$VERSION" > release_notes.md; then
+            if [[ "$IS_DRY_RUN" == "true" ]]; then
+              echo "Release of A2UI CLI v${VERSION}" > release_notes.md
+            else
+              exit 1
+            fi
+          fi
           echo "Extracted release notes:"
           cat release_notes.md
 

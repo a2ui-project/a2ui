@@ -17,7 +17,6 @@
     // packages (see "paths" below) into the program would skew tsc's inferred
     // root dir.
     "noEmit": true,
-    "baseUrl": ".",
     // Mirrors the monorepo aliases in vite.config.ts. See the TODO there.
     //
     // `@a2ui/catalog-mcp` resolves to its monorepo build, which imports
@@ -26,7 +25,18 @@
     "paths": {
       "@a2ui/catalog-mcp": ["../../../../../typescript/catalogs/mcp/dist/index.d.ts"],
       "@a2ui/lit/v0_9": ["../../../../../typescript/renderers/lit/dist/src/v0_9/index.d.ts"],
-      "@a2ui/web_core/v0_9": ["../../../../../typescript/core/web_core/dist/src/v0_9/index.d.ts"]
+      "@a2ui/sandbox": ["../../../../../typescript/utilities/sandbox/dist/index.d.ts"],
+      "@a2ui/sandbox/lit": [
+        "../../../../../typescript/utilities/sandbox/dist/sandboxed_frame_element.d.ts"
+      ],
+      "@a2ui/web_core/reactivity": [
+        "../../../../../typescript/core/web_core/dist/src/reactivity/index.d.ts"
+      ],
+      "@a2ui/web_core/resolution": [
+        "../../../../../typescript/core/web_core/dist/src/resolution/index.d.ts"
+      ],
+      "@a2ui/web_core/v0_9": ["../../../../../typescript/core/web_core/dist/src/v0_9/index.d.ts"],
+      "@a2ui/web_core/v1_0": ["../../../../../typescript/core/web_core/dist/src/v1_0/index.d.ts"]
     }
   },
   "include": ["src/**/*.ts", "*.ts"]

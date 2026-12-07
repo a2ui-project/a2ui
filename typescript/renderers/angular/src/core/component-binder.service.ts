@@ -66,7 +66,7 @@ export class ComponentBinder {
    * Reads only from `node.props`; no additional `DataContext` subscriptions are created.
    *
    * @param node The resolved ComponentNode.
-   * @returns A map of property names to reactive `BoundProperty` wrappers.
+   * @return A map of property names to reactive `BoundProperty` wrappers.
    */
   bindNode(node: ComponentNode): Record<string, BoundProperty> {
     const rawProps = node.context?.componentModel.properties ?? {};
@@ -103,8 +103,9 @@ export class ComponentBinder {
     if (key !== 'children' || !isChildListTemplateObject(rawVal)) {
       return undefined;
     }
-    const path = rawVal['@path'] ?? rawVal.path;
-    return rawVal.componentId && path ? {id: rawVal.componentId, path} : undefined;
+    return rawVal.componentId && rawVal.path
+      ? {id: rawVal.componentId, path: rawVal.path}
+      : undefined;
   }
 
   private unwrapNodePropValue(key: string, val: unknown, defaultBasePath: string): unknown {
@@ -161,7 +162,7 @@ export class ComponentBinder {
    *   `bindNode(node)`. This path remains for elements that are given a `ComponentContext`
    *   without a node and will be removed in a future release.
    * @param context The ComponentContext containing the model and data context.
-   * @returns An object where each key corresponds to a component prop and its value is an Angular Signal.
+   * @return An object where each key corresponds to a component prop and its value is an Angular Signal.
    */
   bind(context: ComponentContext): Record<string, BoundProperty> {
     const props = context.componentModel.properties;
@@ -372,14 +373,12 @@ function toChild(node: ComponentNode): Child {
   return {id: node.componentId, basePath: node.dataPath, node};
 }
 
-function isChildListTemplateObject(
-  value: unknown,
-): value is {componentId: string; path?: string; '@path'?: string} {
+function isChildListTemplateObject(value: unknown): value is {componentId: string; path?: string} {
   return (
     typeof value === 'object' &&
     value !== null &&
     !Array.isArray(value) &&
     Object.hasOwn(value, 'componentId') &&
-    (Object.hasOwn(value, 'path') || Object.hasOwn(value, '@path'))
+    Object.hasOwn(value, 'path')
   );
 }

@@ -191,7 +191,7 @@ export const MyProfile = createComponentImplementation(MyProfileApi, ({props, bu
 
 ### 3. Accessibility
 
-A React component renders inside its own host element, `<a2ui-react-<name>>`. The host maps the component's `accessibility` attributes to ARIA without help from the component. It sets `aria-live` from `live`, and `aria-hidden` and `inert` from `hidden`, on itself. By default it also puts `label` and `description` on itself as `aria-label` and `aria-description`, with `role="group"` unless the host already has a `role`.
+A React component renders inside its own host element, `<a2ui-react-<name>>` (see [Host Elements and CSS Selectors](#host-elements-and-css-selectors)). The host maps the component's `accessibility` attributes to ARIA without help from the component. It sets `aria-live` from `live`, and `aria-hidden` and `inert` from `hidden`, on itself. By default it also puts `label` and `description` on itself as `aria-label` and `aria-description`, with `role="group"` unless the host already has a `role`.
 
 If the label belongs on an element inside the component, such as its input, pass `accessibilityRef` to that element. The host then puts `aria-label` and `aria-description` there instead:
 
@@ -336,6 +336,10 @@ export const MyComponent = createComponentImplementation(MyComponentApi, ({props
   return <div className={styles.myComponent}>{/* ... */}</div>;
 });
 ```
+
+### Host Elements and CSS Selectors
+
+A React component renders inside its own host element, `<a2ui-react-<name>>`, with `name` lowercased. If distinct implementations share a name, later ones add `-2`, `-3`, and so on. Universal `WebComponentImplementation` entries render directly without this wrapper. On connection, the host sets `display: contents`. Inside a Web Component container, `@a2ui/react` renders the React content into the host through a portal. Because the host stays in the DOM tree, direct-child (`>`) CSS combinators do not match across component boundaries. Use descendant selectors or target the host tag name instead.
 
 ---
 

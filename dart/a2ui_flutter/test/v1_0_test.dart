@@ -15,9 +15,8 @@
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:a2ui_flutter/basic_catalog.dart';
-// ignore: deprecated_member_use, see https://github.com/a2ui-project/a2ui/issues/3235
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
 import 'support/fake_video_player_platform.dart';
@@ -482,6 +481,31 @@ void main() {
 
       slider.onChanged!(0.31);
       expect(harness.data('/volume'), 0.3);
+    });
+
+    testWidgets('Slider reads values on its steps', (tester) async {
+      final SemanticsHandle semantics = tester.ensureSemantics();
+      await _pump(
+        tester,
+        [
+          {
+            'id': 'root',
+            'component': 'Slider',
+            'label': 'Volume',
+            'value': _bind('/volume'),
+            'min': 0,
+            'max': 1,
+            'steps': 10,
+          },
+        ],
+        dataModel: {'volume': 0.7},
+      );
+
+      expect(
+        tester.getSemantics(find.byType(Slider)),
+        isSemantics(value: '0.7', increasedValue: '0.8', decreasedValue: '0.6'),
+      );
+      semantics.dispose();
     });
 
     testWidgets('Slider snaps to more than 1000 steps', (tester) async {

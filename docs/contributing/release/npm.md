@@ -105,6 +105,35 @@ actual publishing will be sent automatically. Publishing normally takes around
 - `-p, --package=<name>`: Package(s) to trigger release for (e.g., `--package=lit`). Can be specified multiple times.
 - `--no-dry-run`: Actually trigger the public release via Exit Gate. By default, the script runs in dry-run mode.
 
+### 4. Post-registry tagging
+
+Each published npm package gets a git tag of the form `npm/<pkg>/vX.Y.Z` (for
+example, `npm/web_core/v0.15.0`), where `<pkg>` is the package `id` in
+[release_packages.json](../../../.github/release_packages.json).
+
+The scheduled [tag_releases.yml](../../../.github/workflows/tag_releases.yml)
+workflow runs `python3 .github/scripts/release_notes.py tag --pending` every 30
+minutes. For each package whose newest `## X.Y.Z` heading in `CHANGELOG.md` has
+no tag yet, the script queries the npm registry. Once npm serves version `X.Y.Z`,
+the workflow creates `npm/<pkg>/vX.Y.Z` on the commit that added that heading
+and pushes the tag.
+
+To tag a release right away, dispatch
+[tag_releases.yml](../../../.github/workflows/tag_releases.yml) from the Actions
+tab (pass `dry_run: true` to inspect pending tags first). You can also run
+[release_notes.py](../../../.github/scripts/release_notes.py) locally:
+
+```sh
+python3 .github/scripts/release_notes.py tag --package <pkg> --version X.Y.Z
+```
+
+Until the tag exists, `release_notes.py context` refuses to build a context
+bundle for the next release and exits with code 6. This guard prevents the next
+release from re-including commits that were already written into the untagged
+`## X.Y.Z` section. Wait for the scheduled tagging run (or push the tag once
+npm serves the version), or resolve an unpublished release before starting the
+next one.
+
 ---
 
 ## What is the `publish:package` yarn script doing?
@@ -124,6 +153,7 @@ work with all publishable web packages in the `typescript` directory of the mono
 
 - `web_core`
 - `agent`
+- `sandbox`
 - `catalog-mcp`
 - `catalog-vegachart`
 - `markdown-it`

@@ -1,6 +1,6 @@
 {
   "name": "@a2ui/web_core",
-  "version": "0.15.0",
+  "version": "0.17.0",
   "description": "A2UI Core Library",
   "homepage": "https://a2ui.org/",
   "repository": {
@@ -114,6 +114,10 @@
       "types": "./dist/src/universal/index.d.ts",
       "default": "./dist/src/universal/index.js"
     },
+    "./universal/host": {
+      "types": "./dist/src/universal/host.d.ts",
+      "default": "./dist/src/universal/host.js"
+    },
     "./data/*": {
       "types": "./dist/src/v0_8/data/*.d.ts",
       "default": "./dist/src/v0_8/data/*.js"
@@ -134,8 +138,8 @@
     "src"
   ],
   "scripts": {
-    "prepublishOnly": "node -e \"if(!process.cwd().endsWith('dist')) { console.error('Error: This package must be published from the dist/ directory. Run `yarn build` then `cd dist && yarn npm publish`'); process.exit(1); }\"",
-    "publish:package": "yarn build && node ../../scripts/prepare-publish.mjs && cd dist && touch yarn.lock && yarn install && yarn npm publish --access public",
+    "prepublishOnly": "node ../../scripts/check-publish-dir.mjs",
+    "publish:package": "node ../../scripts/publish-package.mjs",
     "prepack": "yarn build",
     "prepare": "yarn build",
     "build": "wireit",
@@ -158,7 +162,7 @@
       "command": "node scripts/generate-standard-defs.mjs && node scripts/generate-zod-schemas.mjs && node scripts/generate-superset-common-types.mjs && node src/v0_8/scripts/generate-catalog.mjs && node src/v0_9/scripts/generate-catalog.mjs && node src/catalogs/basic/v1/scripts/generate-catalog.mjs && prettier --write \"src/**/*.ts\"",
       "files": [
         "../../../specification/v0_8/json/*.json",
-        "../../../specification/v0_9/catalogs/**/*.json",
+        "../../../catalogs/basic/v0_9/**/*.json",
         "../../../specification/v0_9/json/*.json",
         "../../../specification/v1_0/json/*.json",
         "../../../catalogs/basic/v1/**/*.json",
@@ -205,7 +209,7 @@
       "files": [
         "../../../specification/v0_8/json/*.json",
         "../../../specification/v0_9/json/*.json",
-        "../../../specification/v0_9/catalogs/**/*.json",
+        "../../../catalogs/minimal/**/*.json",
         "../../../specification/v1_0/json/*.json",
         "../../../catalogs/basic/**/*.json",
         "scripts/copy-spec.js"
@@ -289,7 +293,7 @@
   "author": "Google",
   "license": "Apache-2.0",
   "devDependencies": {
-    "@angular/core": "^21.2.5",
+    "@angular/core": "^22.2.3",
     "@types/js-yaml": "^4.0.9",
     "@types/jsdom": "^28.0.3",
     "@types/node": "^25.9.3",
@@ -301,7 +305,7 @@
     "jsdom": "^29.1.1",
     "json-schema-to-zod": "^2.8.1",
     "rxjs": "^7.8.2",
-    "typescript": "5.9.3",
+    "typescript": "6.0.3",
     "wireit": "^0.15.0-pre.2",
     "yaml": "^2.8.1"
   },
