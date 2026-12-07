@@ -32,7 +32,7 @@
 /// - ``URLContext/media``: `http(s)` URLs with a host, `data:` URLs with an `image/*`, `audio/*`,
 ///   or `video/*` media type (except `data:image/svg+xml` unless allowed), and relative URLs.
 /// - ``URLContext/navigation``: `http(s)` URLs with a host, `mailto:`, `tel:`, and relative URLs.
-/// - ``URLContext/iframe``: `http(s)` URLs with a host.
+/// - ``URLContext/embed``: `http(s)` URLs with a host.
 ///
 /// Every other scheme, such as `javascript:`, `file:`, or `blob:`, is blocked. An allowed URL is
 /// returned exactly as written.
@@ -51,22 +51,26 @@ public enum URLBaseline {
   /// - Parameters:
   ///   - url: The URL to check.
   ///   - context: How the renderer uses the URL.
-  ///   - allowSVGDataURLs: Whether `data:image/svg+xml` URLs are allowed as media.
+  ///   - allowedMediaDataTypes: Extra `data:` media types allowed as media.
   /// - Returns: `url` unchanged, or `nil` when the baseline blocks it.
   public static func check(
     _ url: String,
     context: URLContext,
-    allowSVGDataURLs: Bool = false
+    allowedMediaDataTypes: [String] = []
   ) -> String? {
-    classify(url, context: context, allowSVGDataURLs: allowSVGDataURLs) == nil ? nil : url
+    classify(url, context: context, allowedMediaDataTypes: allowedMediaDataTypes) == nil ? nil : url
   }
 
   /// Returns the kind of `url`, or `nil` when the baseline blocks it in `context`.
-  static func classify(_ url: String, context: URLContext, allowSVGDataURLs: Bool) -> Kind? {
+  static func classify(
+    _ url: String,
+    context: URLContext,
+    allowedMediaDataTypes: [String]
+  ) -> Kind? {
     guard !url.isEmpty, !url.utf8.contains(where: isUnsafeByte) else { return nil }
     guard let scheme = scheme(of: url) else {
       if url.utf8.starts(with: "//".utf8) { return nil }
-      return context == .iframe ? nil : .relative
+      return context == .embed ? nil : .relative
     }
     switch scheme {
     case "http", "https":
@@ -74,12 +78,17 @@ public enum URLBaseline {
     case "data":
       guard context == .media,
         let mediaType = dataMediaType(of: url),
-        mediaType.isTerminated,
-        ["image", "audio", "video"].contains(mediaType.type)
+        mediaType.isTerminated
       else {
         return nil
       }
-      if mediaType.type == "image", mediaType.subtype == "svg+xml", !allowSVGDataURLs {
+      let normalized = "\(mediaType.type)/\(mediaType.subtype)".lowercased()
+      if allowedMediaDataTypes.contains(where: { $0.lowercased() == normalized }) {
+        return .data
+      }
+      guard ["image", "audio", "video"].contains(mediaType.type),
+        mediaType.subtype != "svg+xml"
+      else {
         return nil
       }
       return .data

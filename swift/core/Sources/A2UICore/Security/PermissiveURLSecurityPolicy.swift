@@ -19,24 +19,24 @@
 /// // Same as leaving `urlSecurityPolicy` unset, but also allows SVG data URLs.
 /// let processor = MessageProcessor(
 ///   catalogs: [catalog],
-///   urlSecurityPolicy: PermissiveURLSecurityPolicy(allowSVGDataURLs: true)
+///   urlSecurityPolicy: PermissiveURLSecurityPolicy(allowedMediaDataTypes: ["image/svg+xml"])
 /// )
 /// ```
 public struct PermissiveURLSecurityPolicy: URLSecurityPolicy {
-  public let allowSVGDataURLs: Bool
+  public let allowedMediaDataTypes: [String]
   public let urlProperties: URLPropertyMap?
 
   /// Creates a permissive policy.
   ///
   /// - Parameters:
-  ///   - allowSVGDataURLs: Whether `data:image/svg+xml` URLs are allowed as media.
+  ///   - allowedMediaDataTypes: Extra `data:` media types allowed as media.
   ///   - urlProperties: URL properties of catalogs the host can't annotate.
-  public init(allowSVGDataURLs: Bool = false, urlProperties: URLPropertyMap? = nil) {
-    self.allowSVGDataURLs = allowSVGDataURLs
+  public init(allowedMediaDataTypes: [String] = [], urlProperties: URLPropertyMap? = nil) {
+    self.allowedMediaDataTypes = allowedMediaDataTypes
     self.urlProperties = urlProperties
   }
 
   public func sanitizeURL(_ url: String, context: URLContext, info: URLCheckInfo?) -> String? {
-    URLBaseline.check(url, context: context, allowSVGDataURLs: allowSVGDataURLs)
+    URLBaseline.check(url, context: context, allowedMediaDataTypes: allowedMediaDataTypes)
   }
 }

@@ -44,7 +44,7 @@ public typealias URLRewriteHook = @Sendable (String, URLContext, URLCheckInfo?) 
 /// )
 /// ```
 public struct AllowlistURLSecurityPolicy: URLSecurityPolicy {
-  public let allowSVGDataURLs: Bool
+  public let allowedMediaDataTypes: [String]
   public let urlProperties: URLPropertyMap?
   private let hostLists: [URLContext: [AllowlistHostEntry]]
   private let allowRelative: Set<URLContext>
@@ -56,25 +56,25 @@ public struct AllowlistURLSecurityPolicy: URLSecurityPolicy {
   ///   - media: Hosts that media URLs may point to. `nil` keeps media at the baseline checks; an
   ///     empty list blocks every `http(s)` media URL.
   ///   - navigation: Hosts that navigation URLs may point to.
-  ///   - iframe: Hosts that iframe URLs may point to.
+  ///   - embed: Hosts that embed URLs may point to.
   ///   - allowRelative: Contexts that keep allowing relative URLs even though they have a list.
   ///   - rewrite: Hooks that rewrite allowed URLs, per context.
-  ///   - allowSVGDataURLs: Whether `data:image/svg+xml` URLs are allowed as media.
+  ///   - allowedMediaDataTypes: Extra `data:` media types allowed as media.
   ///   - urlProperties: URL properties of catalogs the host can't annotate.
   /// - Throws: `A2UIValidationError` if an entry is not a host, a host with a port, or a `*.`
   ///   wildcard.
   public init(
     media: [String]? = nil,
     navigation: [String]? = nil,
-    iframe: [String]? = nil,
+    embed: [String]? = nil,
     allowRelative: Set<URLContext> = [],
     rewrite: [URLContext: URLRewriteHook] = [:],
-    allowSVGDataURLs: Bool = false,
+    allowedMediaDataTypes: [String] = [],
     urlProperties: URLPropertyMap? = nil
   ) throws {
     var hostLists: [URLContext: [AllowlistHostEntry]] = [:]
     let lists: [(URLContext, [String]?)] = [
-      (.media, media), (.navigation, navigation), (.iframe, iframe),
+      (.media, media), (.navigation, navigation), (.embed, embed),
     ]
     for (context, hosts) in lists {
       guard let hosts else { continue }
@@ -92,13 +92,14 @@ public struct AllowlistURLSecurityPolicy: URLSecurityPolicy {
     self.hostLists = hostLists
     self.allowRelative = allowRelative
     self.rewrite = rewrite
-    self.allowSVGDataURLs = allowSVGDataURLs
+    self.allowedMediaDataTypes = allowedMediaDataTypes
     self.urlProperties = urlProperties
   }
 
   public func sanitizeURL(_ url: String, context: URLContext, info: URLCheckInfo?) -> String? {
     guard
-      let kind = URLBaseline.classify(url, context: context, allowSVGDataURLs: allowSVGDataURLs)
+      let kind = URLBaseline.classify(
+        url, context: context, allowedMediaDataTypes: allowedMediaDataTypes)
     else {
       return nil
     }
@@ -120,6 +121,8 @@ public struct AllowlistURLSecurityPolicy: URLSecurityPolicy {
     // The baseline checks the rewritten URL here too, for hosts that call the policy directly
     // instead of through a surface.
     return rewritten == url
-      ? url : URLBaseline.check(rewritten, context: context, allowSVGDataURLs: allowSVGDataURLs)
+      ? url
+      : URLBaseline.check(
+        rewritten, context: context, allowedMediaDataTypes: allowedMediaDataTypes)
   }
 }

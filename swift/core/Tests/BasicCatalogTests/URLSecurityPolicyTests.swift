@@ -453,7 +453,7 @@ struct URLSecurityPolicyTests {
           "src": {
             "anyOf": [
               {"type": "string", "x-a2ui-url-context": "media"},
-              {"type": "string", "x-a2ui-url-context": "iframe"}
+              {"type": "string", "x-a2ui-url-context": "embed"}
             ]
           },
           "typo": {"type": "string", "x-a2ui-url-context": "Media"},
@@ -469,7 +469,7 @@ struct URLSecurityPolicyTests {
     let processor = MessageProcessor(
       catalogs: [catalog],
       urlSecurityPolicy: try AllowlistURLSecurityPolicy(
-        media: ["cdn.example.com"], iframe: ["embed.example.com"])
+        media: ["cdn.example.com"], embed: ["embed.example.com"])
     )
     try processor.processMessages(
       try messages(

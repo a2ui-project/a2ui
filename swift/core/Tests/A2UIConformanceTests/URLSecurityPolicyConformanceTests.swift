@@ -48,7 +48,7 @@ struct URLSecurityPolicyConformanceTests {
   private static let entryStepKeys: Set<String> = ["entry", "valid"]
   private static let redactStepKeys: Set<String> = ["url", "expect"]
   private static let policyKeys: Set<String> = [
-    "type", "media", "navigation", "iframe", "allowRelative", "allowSvgDataUrls", "rewrite",
+    "type", "media", "navigation", "embed", "allowRelative", "allowedMediaDataTypes", "rewrite",
   ]
   private static let resolutionCaseKeys: Set<String> = [
     "action", "protocolVersion", "catalogPaths", "catalogs", "policy", "messages", "expect",
@@ -152,10 +152,10 @@ struct URLSecurityPolicyConformanceTests {
     let spec = try #require(rawSpec as? [String: Any], "[\(name)] has no policy")
     try ConformanceTestHelper.assertKnownKeys(
       spec, Self.policyKeys, "policy of '\(name)'", allowMetadata: false)
-    let allowSVG = spec["allowSvgDataUrls"] as? Bool ?? false
+    let allowedMediaDataTypes = spec["allowedMediaDataTypes"] as? [String] ?? []
     switch spec["type"] as? String {
     case "permissive":
-      return PermissiveURLSecurityPolicy(allowSVGDataURLs: allowSVG)
+      return PermissiveURLSecurityPolicy(allowedMediaDataTypes: allowedMediaDataTypes)
     case "allowlist":
       var rewrite: [URLContext: URLRewriteHook] = [:]
       let uriComponentAllowed = Self.uriComponentAllowed
@@ -186,10 +186,10 @@ struct URLSecurityPolicyConformanceTests {
       return try AllowlistURLSecurityPolicy(
         media: spec["media"] as? [String],
         navigation: spec["navigation"] as? [String],
-        iframe: spec["iframe"] as? [String],
+        embed: spec["embed"] as? [String],
         allowRelative: Set(allowRelative),
         rewrite: rewrite,
-        allowSVGDataURLs: allowSVG
+        allowedMediaDataTypes: allowedMediaDataTypes
       )
     default:
       throw UnknownConformanceKeyError(

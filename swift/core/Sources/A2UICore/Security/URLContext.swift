@@ -19,5 +19,5 @@ public enum URLContext: String, CaseIterable, Hashable, Sendable {
   /// Opened when the user acts, such as a link or the `openUrl` function.
   case navigation
   /// Embedded in a frame.
-  case iframe
+  case embed
 }
