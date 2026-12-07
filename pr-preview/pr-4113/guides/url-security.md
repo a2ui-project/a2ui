@@ -94,7 +94,7 @@ A custom component whose property holds a URL gets the same protection when its 
 
 - `mediaUrl()` for a URL the component loads without a user action, such as an image or video source.
 - `navigationUrl()` for a URL opened after a user action, such as a link target.
-- `iframeUrl()` for a URL the component embeds in a frame.
+- `embedUrl()` for a URL the component embeds in a frame.
 
 Each helper takes an optional description and accepts the same values as `DynamicStringSchema`, including data bindings and function calls:
 
@@ -138,7 +138,7 @@ When you write a standalone `catalog.json` (see [How to Define a Catalog](/guide
 }
 ```
 
-The allowed values are `media`, `navigation`, `iframe`, and `none`. Use `none` on a property whose name looks like a URL but whose value isn't one, such as a `urlLabel` text, so tools that look for unmarked URL properties skip it. Any other value, such as `"Media"`, makes loading the catalog fail, so a typo can't leave a property unchecked. Marks other than `none` under `additionalProperties`, `patternProperties`, or `unevaluatedProperties` fail at load time too; declare URL properties by name instead, or configure them through `urlProperties`.
+The allowed values are `media`, `navigation`, `embed`, and `none`. Use `none` on a property whose name looks like a URL but whose value isn't one, such as a `urlLabel` text, so tools that look for unmarked URL properties skip it. Any other value, such as `"Media"`, makes loading the catalog fail, so a typo can't leave a property unchecked. Marks other than `none` under `additionalProperties`, `patternProperties`, or `unevaluatedProperties` fail at load time too; declare URL properties by name instead, or configure them through `urlProperties`.
 
 The keyword belongs to the catalog, not to the messages an agent sends. Agents never send it, and their payloads don't change. JSON Schema validators ignore keywords that start with `x-`, so an SDK that doesn't support the policy still accepts the catalog; it just doesn't check that property.
 
@@ -194,7 +194,7 @@ processor.onSurfaceCreated(surface => {
 });
 ```
 
-The warning never contains the full URL, because its path or query may hold the data being exfiltrated. `redactedUrl` keeps only the scheme, host, and port when present (`https://attacker.example` or `https://attacker.example:8443`), the media type of a `data:` URL, or the scheme alone. The warning also carries the URL `context` and whatever is known about the source, such as `componentId`, `propertyName`, or `functionName`. A surface reports the same blocked URL from the same source only once.
+The warning never contains the full URL, because its path or query may hold the data being exfiltrated. `redactedUrl` keeps only the scheme, host, and port of an `http(s)` URL whose host passes the baseline (`https://attacker.example` or `https://attacker.example:8443`), with the host written as the allowlist compares it: lowercase, percent-decoded, and without a trailing dot. Any other `http(s)` URL keeps only its scheme (`http:`), a `data:` URL keeps its media type (`data:image/png`), other schemes keep only the scheme (`javascript:`), and a relative URL becomes `relative`. The warning also carries the URL `context` and whatever is known about the source, such as `componentId`, `propertyName`, or `functionName`. A surface reports the same blocked URL from the same source only once.
 
 A blocked `openUrl` call also fails: it throws an `A2uiUrlBlockedError`, and the surface emits an error with the code `URL_BLOCKED` on `SurfaceModel.onError`.
 
@@ -206,7 +206,7 @@ The policy checks each URL in one of three contexts, which describe how the rend
 
 - `media`: loaded automatically, without a user action.
 - `navigation`: opened after a user action.
-- `iframe`: embedded in the surface.
+- `embed`: embedded in the surface.
 
 Every policy runs a built-in baseline before the host's rules, and runs it again on any URL the policy rewrites. A policy can narrow or rewrite what the baseline allows, but never widen it. What the baseline allows depends on the context:
 
@@ -214,7 +214,7 @@ Every policy runs a built-in baseline before the host's rules, and runs it again
 | :----------- | :---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `media`      | `http(s)` URLs with a host; relative URLs; `data:` URLs with an `image/*`, `audio/*`, or `video/*` type, except `data:image/svg+xml` by default |
 | `navigation` | `http(s)` URLs with a host; relative URLs; `mailto:`; `tel:`                                                                                    |
-| `iframe`     | `http(s)` URLs with a host                                                                                                                      |
+| `embed`     | `http(s)` URLs with a host                                                                                                                      |
 
 The baseline blocks everything else, including `javascript:`, `file:`, `blob:`, and `data:` URLs outside `media`. It also blocks URLs that hide their real target:
 
@@ -225,7 +225,7 @@ The baseline blocks everything else, including `javascript:`, `file:`, `blob:`, 
 
 The host checks run after percent-decoding the host, as browsers do, so `https://127%2E1/` is blocked too. An allowed URL is returned exactly as written, without trimming or normalization.
 
-SVG `data:` URLs are blocked by default because SVG can carry script and links. Set `allowSvgDataUrls: true` on either built-in policy to allow them as `media`.
+SVG `data:` URLs are blocked by default because SVG can carry script and links. Set `allowedMediaDataTypes: ['image/svg+xml']` on either built-in policy to allow them as `media`.
 
 ### Allowlist host rules
 
@@ -244,7 +244,7 @@ new AllowlistUrlSecurityPolicy({
   media: ['cdn.example.com', 'localhost:8080'],
   navigation: ['example.com', '*.example.com'],
   allowRelative: ['media', 'navigation'],
-  allowSvgDataUrls: true,
+  allowedMediaDataTypes: ['image/svg+xml'],
 });
 ```
 
@@ -263,15 +263,19 @@ new AllowlistUrlSecurityPolicy({
 
 ### Write your own policy
 
-For rules the allowlist can't express, implement the `UrlSecurityPolicy` interface. `sanitizeUrl(url, context, info?)` returns the URL to use (possibly rewritten) or `undefined` to block it. `info` is a `UrlCheckInfo` with whatever is known about the source: `surfaceId`, `catalogId`, `componentType`, `componentId`, `propertyName`, and `functionName`.
+For rules the allowlist can't express, implement the `UrlSecurityPolicy` interface. `sanitizeUrl(url, context, info?)` returns the URL to use (possibly rewritten) or `null`/`undefined` to block it. `info` is a `UrlCheckInfo` with whatever is known about the source: `surfaceId`, `catalogId`, `componentType`, `componentId`, `propertyName`, and `functionName`.
 
 ```ts
 import type {UrlCheckInfo, UrlContext, UrlSecurityPolicy} from '@a2ui/web_core';
 
 class HttpsOnlyPolicy implements UrlSecurityPolicy {
-  sanitizeUrl(url: string, context: UrlContext, info?: UrlCheckInfo): string | undefined {
-    // No frames, and only absolute https URLs everywhere else.
-    if (context === 'iframe' || !url.startsWith('https://')) return undefined;
+  sanitizeUrl(
+    url: string,
+    context: UrlContext,
+    info?: UrlCheckInfo,
+  ): string | null | undefined {
+    // No embedded frames, and only absolute https URLs everywhere else.
+    if (context === 'embed' || !url.startsWith('https://')) return undefined;
     // Map tiles may come only from the tile server.
     if (info?.componentType === 'MapTile') {
       return new URL(url).hostname === 'tiles.example.com' ? url : undefined;
@@ -281,22 +285,13 @@ class HttpsOnlyPolicy implements UrlSecurityPolicy {
 }
 ```
 
-The URLs your policy sees have already passed the baseline, and the baseline checks a rewritten result again. A policy that throws blocks the URL. Add the optional `allowSvgDataUrls` and `urlProperties` fields to support those options.
+The URLs your policy sees have already passed the baseline, and the baseline checks a rewritten result again. A policy that throws blocks the URL. Add the optional `allowedMediaDataTypes` and `urlProperties` fields to support those options.
 
-### Present allowed links with openUrlHandler
+### Customize openUrl on the catalog
 
-By default, `openUrl` opens an allowed URL in a new browser tab. Set the `openUrlHandler` processor option to present it another way, such as a confirmation dialog or an in-app browser:
+By default, `openUrl` opens an allowed URL in a new browser tab. Hosts needing custom navigation behavior (such as a confirmation dialog or an in-app browser) can override the `openUrl` function on the catalog, calling `context.sanitizeUrl(url, 'navigation', {functionName: 'openUrl'})` before navigating.
 
-```ts
-new MessageProcessor([basicCatalog], onAction, {
-  urlSecurityPolicy: policy,
-  openUrlHandler: async (url, info) => {
-    if (await confirmLeavingApp(url)) window.open(url, '_blank', 'noopener,noreferrer');
-  },
-});
-```
-
-The handler receives only URLs the policy allowed, with relative URLs already resolved against the page location, so it isn't the place for security decisions. `openUrl` still requires a user action, whatever the policy allows. `confirmLeavingApp` stands for your app's own dialog.
+`openUrl` still requires a user action, whatever the policy allows.
 
 ### Allow links and images in Markdown
 
@@ -304,7 +299,7 @@ A `Text` component renders Markdown links as their text and images as their alt 
 
 ```ts
 import {createMarkdownRenderer} from '@a2ui/markdown-it';
-import {setMarkdownRenderer} from '@a2ui/web_core';
+import {setMarkdownRenderer} from '@a2ui/web_core/universal';
 
 setMarkdownRenderer(createMarkdownRenderer({allowLinks: true, allowImages: true}));
 ```
@@ -340,7 +335,7 @@ for (const url of blocked) console.warn(`Blocked ${url.redactedUrl} in ${url.pro
 
 `catalogs` are the catalogs the agent uses, and `payload` is one message or a list of messages. Each entry in `blocked` names the message, surface, component, property (such as `items[].imageUrl` or `theme.iconUrl`), context, and redacted URL. With `onBlocked: 'strip'`, `messages` holds copies with each blocked value replaced by an empty string, which the renderer treats as unset. The default, `'report'`, returns the messages unchanged.
 
-The check replays the messages in order, the way the renderer applies them, and reads each component with the catalog the renderer would use (in v1.0, the one a component names in `@catalogId`). It covers literal values and data bindings to values the same payload sets, including every value a bound path takes while its component exists. A blocked URL that comes from the data model is reported in the message that set it, and `'strip'` blanks it there, so no other component can read it either. The check can't resolve function calls such as `formatString`, bindings inside list templates, or values set by earlier payloads; the renderer still checks those.
+The check replays the messages in order, the way the renderer applies them, and reads each component with the catalog the renderer would use (in v1.0, the one a component names in `@catalogId`). It covers literal values, the literal URL of an `openUrl` call (checked as `navigation` and reported with `functionName: 'openUrl'`), and data bindings to values the same payload sets, including every value a bound path takes while its component exists. A blocked URL that comes from the data model is reported in the message that set it, and `'strip'` blanks it there, so no other component can read it either. The check can't resolve function calls such as `formatString`, bindings inside list templates, or values set by earlier payloads; the renderer still checks those.
 
 ### Find unmarked URL properties
 
@@ -369,4 +364,14 @@ The policy doesn't apply to data sent back to the agent your app already talks t
 | Swift      | In progress ([#4121](https://github.com/a2ui-project/a2ui/pull/4121)) | Not available                                                         |
 | Kotlin     | Not available                                                         | Not available                                                         |
 
-Each core SDK that adds the policy follows the same rules and passes the same conformance suite, with names adapted to the language.
+Each core SDK that adds the policy follows the same rules and passes the same conformance suite, with names adapted to the language. The pull requests above use these names:
+
+| Concept             | TypeScript                                                  | Python                                                      | Dart                                                        | Swift                                                       |
+| :------------------ | :---------------------------------------------------------- | :---------------------------------------------------------- | :---------------------------------------------------------- | :---------------------------------------------------------- |
+| Policies            | `AllowlistUrlSecurityPolicy`, `PermissiveUrlSecurityPolicy` | `AllowlistUrlSecurityPolicy`, `PermissiveUrlSecurityPolicy` | `AllowlistUrlSecurityPolicy`, `PermissiveUrlSecurityPolicy` | `AllowlistURLSecurityPolicy`, `PermissiveURLSecurityPolicy` |
+| Processor option    | `urlSecurityPolicy`                                         | `url_security_policy`                                       | `urlSecurityPolicy`                                         | `urlSecurityPolicy`                                         |
+| Custom navigation   | Override `openUrl` on the catalog                           | Override `openUrl` on the catalog                           | Override `openUrl` on the catalog                           | `openURLHandler` argument of the basic catalog              |
+| Check a URL in code | `sanitizeUrl`                                               | `sanitize_url`                                              | `sanitizeUrl`                                               | `sanitizeURL`                                               |
+| Mark a property     | `mediaUrl()`, `navigationUrl()`, `embedUrl()`               | `url_property('media')`                                     | `UrlSchema.media()`                                         | `URLSchema.dynamicString(.media)`                           |
+| Blocked URLs        | `SurfaceModel.onWarning`                                    | `SurfaceModel.on_warning`                                   | `SurfaceModel.onWarning` (URL fields in `details`)          | `urlBlockedPublisher`                                       |
+| Agent payload check | `checkPayloadUrls` in `@a2ui/agent`                         | `check_payload_urls` in `a2ui.utils`                        | Not available                                               | Not available                                               |

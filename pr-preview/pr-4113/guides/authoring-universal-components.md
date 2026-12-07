@@ -255,7 +255,7 @@ export class AppComponent {}
 
 If your app targets v0.9.1, pass `'0.9'` as the catalog version and import from `'@a2ui/lit/v0_9'`, `'@a2ui/react/v0_9'`, `'@a2ui/web_core/v0_9'`, `'@a2ui/web_core/v0_9/basic_catalog'`, or `provideA2Ui({useUniversalComponents: true, ...})` from `'@a2ui/angular/v0_9'`. For agent transport setup, see [How to Integrate A2UI into a Client](/guides/client-integration/).
 
-When your agent streams a `createSurface` and `updateComponents` message pair, the host renderer mounts `<a2ui-stat-card>` with the resolved properties:
+When your agent streams surface creation, data model, and component messages, the host renderer mounts `<a2ui-stat-card>` with the resolved properties:
 
 #### v1.0
 
@@ -265,7 +265,10 @@ When your agent streams a `createSurface` and `updateComponents` message pair, t
     "version": "1.0",
     "createSurface": {
       "surfaceId": "main",
-      "catalogId": "https://example.com/catalogs/analytics/v1/catalog.json"
+      "catalogId": "https://example.com/catalogs/analytics/v1/catalog.json",
+      "dataModel": {
+        "monthlyRevenue": "$12,400"
+      }
     }
   },
   {
@@ -273,7 +276,12 @@ When your agent streams a `createSurface` and `updateComponents` message pair, t
     "updateComponents": {
       "surfaceId": "main",
       "components": [
-        {"id": "root", "component": "StatCard", "label": "Monthly revenue", "value": "$12,400"}
+        {
+          "id": "root",
+          "component": "StatCard",
+          "label": "Monthly revenue",
+          "value": {"@path": "/monthlyRevenue"}
+        }
       ]
     }
   }
@@ -293,10 +301,23 @@ When your agent streams a `createSurface` and `updateComponents` message pair, t
   },
   {
     "version": "v0.9",
+    "updateDataModel": {
+      "surfaceId": "main",
+      "path": "/monthlyRevenue",
+      "value": "$12,400"
+    }
+  },
+  {
+    "version": "v0.9",
     "updateComponents": {
       "surfaceId": "main",
       "components": [
-        {"id": "root", "component": "StatCard", "label": "Monthly revenue", "value": "$12,400"}
+        {
+          "id": "root",
+          "component": "StatCard",
+          "label": "Monthly revenue",
+          "value": {"path": "/monthlyRevenue"}
+        }
       ]
     }
   }
@@ -311,7 +332,7 @@ When your agent streams a `createSurface` and `updateComponents` message pair, t
 - **Child components** (`ChildSchema` / [`ComponentId`](/specification/v1.0/schemas/#common_types.json/$defs/ComponentId) and `ChildListSchema` / [`ChildList`](/specification/v1.0/schemas/#common_types.json/$defs/ChildList)): resolves to a child reference or array of references. Pass each entry to `this.renderNode(ref)` inside `render()` to mount Basic Catalog, universal, or native React and Angular children.
 - **Two-way data binding** (`DynamicStringSchema`, `DynamicNumberSchema`, `DynamicBooleanSchema`, `DynamicStringListSchema`, `DynamicValueSchema` / [`DynamicValue`](/specification/v1.0/schemas/#common_types.json/$defs/DynamicValue)): generates a `props.set<CapitalizedProp>(nextValue)` setter (such as `props.setValue(e.target.value)`) that writes to the bound JSON Pointer (`@path` in v1.0, `path` in v0.9.1) in the surface `DataModel` (see [Data Model and Data Binding](/concepts/data-binding/)).
 - **Validation checks** (`z.object({...}).merge(CheckableSchema)` / [`Checkable`](/specification/v1.0/schemas/#common_types.json/$defs/Checkable)): evaluates `@checks` rules (`checks` in v0.9.1) reactively and populates `props.isValid` (`boolean`) and `props.validationErrors` (`string[]`). Bind `aria-invalid` and `aria-describedby` on the inner input control rather than `role="alert"` so initial validation checks do not trigger unsolicited screen-reader announcements on mount.
-- **URLs** (`mediaUrl()`, `navigationUrl()`, `iframeUrl()`): resolves to the URL the surface's URL security policy allowed (possibly rewritten), or `undefined` when the policy blocks it. Declare every property that holds a URL your element loads, opens, or embeds with one of these helpers instead of `DynamicStringSchema` (see [Mark URL properties on custom components](/guides/url-security/#step-2-mark-url-properties-on-custom-components)).
+- **URLs** (`mediaUrl()`, `navigationUrl()`, `embedUrl()`): resolves to the URL the surface's URL security policy allowed (possibly rewritten), or `undefined` when the policy blocks it. Declare every property that holds a URL your element loads, opens, or embeds with one of these helpers instead of `DynamicStringSchema` (see [Mark URL properties on custom components](/guides/url-security/#step-2-mark-url-properties-on-custom-components)).
 
 ## Advanced topics
 
@@ -343,6 +364,11 @@ a2ui-stat-card {
 }
 ```
 
+> **Note**
+  `@a2ui/react` wraps each native `ReactComponentImplementation` catalog entry in an `<a2ui-react-<name>>` custom element, using the lowercased component name (for example, `<a2ui-react-mybadge>`). If two distinct implementations share a name, later entries gain a numeric suffix (`-2`, `-3`, and so on). Universal `WebComponentImplementation` entries already supply `tagName` and `element`, so they render directly with no `<a2ui-react-*>` wrapper.
+
+When connected, the wrapper sets `display: contents` on itself. Inside a Web Component container such as a Lit `Row` or `Column`, `@a2ui/react` renders the React output through a portal. The `display: contents` rule omits the wrapper from CSS layout boxes, yet the element stays in the DOM tree. Direct-child selectors such as `.row > .my-badge` do not match across component boundaries, and DOM test queries still see `<a2ui-react-<name>>`. Use descendant selectors (`.row .my-badge`) or target the host element tag directly.
+
 #### Angular
 
 Set custom properties in global `styles.css` (Angular's default emulated view encapsulation scopes component rules away from dynamically created elements):
@@ -361,142 +387,98 @@ override createRenderRoot() {
 }
 ```
 
-### Writing a universal component without Lit (`HTMLElement` + `GenericBinder`)
+### Sharing one element across protocol versions
 
-Lit simplifies templates, but the renderer contract has no Lit dependency. Any class extending `HTMLElement` and implementing `A2uiWebComponentElement` works across Lit, React, and Angular:
+A single `A2uiLitElement` subclass can back catalogs for both v1.0 and v0.9.1 without duplicating the element class:
 
-1. Extend `HTMLElement` and implement `A2uiWebComponentElement` with a `context` setter accepting `ComponentContext` from the host renderer.
-2. Instantiate `new GenericBinder(context, schema)` when connected and subscribe to property updates to mutate the DOM.
-3. Unsubscribe and call `binder.dispose()` in `disconnectedCallback()` and before rebinding to a new context.
-4. Export a `WebComponentImplementation` with your API, `tagName`, and element constructor.
-
-The example below implements a `StatBadgeElement` for a `StatBadgeApi` schema with `label`, `value`, and optional `children` properties, keying cached child DOM elements by `${childId}:${childPath}` so repeating template items preserve focus and internal state across data updates:
-
-#### v1.0
+1. Leave `protected readonly api` unset on the class instead of assigning one version's schema. When `this.api` is absent, `createController()` reads the `ComponentApi` from the catalog entry that rendered the element (`this.node.impl`, or the catalog lookup for `this.context.componentModel.type` when mounted with the deprecated `context` property).
+2. Parameterize `A2uiLitElement` with the union of supported API types, and narrow union prop values inside `render()`.
+3. Declare `static readonly tagName` on the element class and export one `WebComponentImplementation` per catalog version by spreading each version's `ComponentApi` alongside `tagName` and `element`.
 
 ```typescript
-// stat-badge.ts
-import {z} from 'zod';
-import {ComponentContext, GenericBinder, type ResolveA2uiProps} from '@a2ui/web_core';
-import {
-  type A2uiWebComponentElement,
-  type ResolvedChildList,
-  type WebComponentImplementation,
-  isWebComponentImplementation,
-  registerUniversalElement,
-} from '@a2ui/web_core/universal';
-import {StatBadgeApi} from './stat-badge.api.js';
+// stat-card.shared.ts
+import {html} from 'lit';
+import {A2uiLitElement, type WebComponentImplementation} from '@a2ui/web_core/universal';
+import {StatCardApi as StatCardApiV1} from './stat-card.v1.api.js';
+import {StatCardApi as StatCardApiV09} from './stat-card.v09.api.js';
 
-type StatBadgeProps = ResolveA2uiProps<z.infer<typeof StatBadgeApi.schema>>;
+type SupportedStatCardApi = typeof StatCardApiV1 | typeof StatCardApiV09;
 
-export class StatBadgeElement extends HTMLElement implements A2uiWebComponentElement {
-  private binder?: GenericBinder<StatBadgeProps>;
-  private subscription?: {unsubscribe(): void};
-  private currentContext?: ComponentContext;
-  private readonly labelEl = document.createElement('span');
-  private readonly childElements = new Map<string, A2uiWebComponentElement>();
+export class StatCardElement extends A2uiLitElement<SupportedStatCardApi> {
+  static readonly tagName = 'a2ui-stat-card';
 
-  get context() {
-    return this.currentContext;
-  }
-
-  set context(context: ComponentContext | undefined) {
-    this.currentContext = context;
-    this.bind();
-  }
-
-  connectedCallback() {
-    this.bind();
-  }
-
-  disconnectedCallback() {
-    this.unbind();
-  }
-
-  private bind() {
-    this.unbind();
-    if (!this.currentContext || !this.isConnected) return;
-    this.binder = new GenericBinder(this.currentContext, StatBadgeApi.schema);
-    this.subscription = this.binder.subscribe(props => this.render(props));
-    this.render(this.binder.snapshot);
-  }
-
-  private unbind() {
-    this.subscription?.unsubscribe();
-    this.binder?.dispose();
-    this.subscription = undefined;
-    this.binder = undefined;
-  }
-
-  private render(props: StatBadgeProps) {
-    const label = typeof props.label === 'string' ? props.label : '';
-    const value = typeof props.value === 'string' ? props.value : '';
-    this.labelEl.textContent = `${label}: ${value}`;
-    this.replaceChildren(this.labelEl, ...this.renderChildren(props.children ?? []));
-  }
-
-  private renderChildren(children: ResolvedChildList): A2uiWebComponentElement[] {
-    const {surface, path} = this.currentContext!.dataContext;
-    if (!surface) return [];
-    const elements: A2uiWebComponentElement[] = [];
-    for (const childRef of children) {
-      const childId = typeof childRef === 'string' ? childRef : childRef.id;
-      const childPath = typeof childRef === 'string' ? path : childRef.basePath;
-      const childKey = `${childId}:${childPath}`;
-      const childContext = new ComponentContext(surface, childId, childPath);
-      const catalog = childContext.componentModel.catalog ?? surface.defaultCatalog;
-      const impl = catalog?.components.get(childContext.componentModel.type);
-      if (!impl?.tagName) continue;
-      if (isWebComponentImplementation(impl)) registerUniversalElement(impl);
-      let el = this.childElements.get(childKey);
-      if (!el || el.localName !== impl.tagName) {
-        el = document.createElement(impl.tagName) as A2uiWebComponentElement;
-        this.childElements.set(childKey, el);
-      }
-      el.context = childContext;
-      elements.push(el);
-    }
-    return elements;
+  override render() {
+    const {label, value} = this.controller.props;
+    return html`
+      <div class="label">${typeof label === 'string' ? label : ''}</div>
+      <div class="value">${typeof value === 'string' ? value : ''}</div>
+    `;
   }
 }
 
-export const statBadgeComponent: WebComponentImplementation<typeof StatBadgeApi.schema> = {
-  ...StatBadgeApi,
-  tagName: 'a2ui-stat-badge',
-  element: StatBadgeElement,
+export const statCardComponentV1: WebComponentImplementation<typeof StatCardApiV1.schema> = {
+  ...StatCardApiV1,
+  tagName: StatCardElement.tagName,
+  element: StatCardElement,
+};
+
+export const statCardComponentV09: WebComponentImplementation<typeof StatCardApiV09.schema> = {
+  ...StatCardApiV09,
+  tagName: StatCardElement.tagName,
+  element: StatCardElement,
 };
 ```
 
-#### v0.9.1
+`registerUniversalElement` allows registering the same constructor under the same `tagName` more than once, so both catalogs can coexist on the same page. Registering a different, unrelated class under an already defined `tagName` throws a `Custom element tag name collision` error, so the two per-version classes from Step 2 cannot share a page.
+
+### Writing a universal component without Lit
+
+Lit simplifies templates, but the renderer contract has no Lit dependency. Any class extending `HTMLElement` and implementing `A2uiWebComponentElement` works across Lit, React, and Angular. The element below imports from `@a2ui/web_core` and `@a2ui/web_core/universal/host`, which do not import Lit. Its `ComponentApi` file still imports schema helpers from `@a2ui/web_core/v1_0` or `@a2ui/web_core/v0_9`, which (along with `@a2ui/web_core/universal` and `@a2ui/web_core/v0_9/universal`) do import Lit. To write the element:
+
+1. Extend `HTMLElement` and implement `A2uiWebComponentElement` with a `node` getter and setter accepting `ComponentNode` from the host renderer, returning early when the same node is reassigned. Lit, React, and Angular assign `node` (not the deprecated `context` property) when mounting resolved nodes.
+2. When connected with a `node`, subscribe to `node.props` using `effect()` and `getValue()`, and schedule DOM rendering in a guarded microtask so child signal reads during connect do not attach to the parent effect.
+3. Call the `effect()` cleanup function in `disconnectedCallback()` and before rebinding when `node` changes.
+4. For each resolved child `ComponentNode`, register the element with `registerUniversalElement` when `isWebComponentImplementation(impl)` is true, assign `el.node = child`, reconcile children in place with `insertBefore` and `remove` (avoiding `replaceChildren`, which detaches and destroys reused child host components), and call `dispatchA2uiElementConnected(el)` so host renderers observe manually created children.
+5. Export a `WebComponentImplementation` pairing the element with your v1.0 or v0.9.1 `ComponentApi` (defined as in Step 1) and `tagName`.
+
+The example below implements `StatBadgeElement` for a `StatBadgeApi` schema with `label`, `value`, and optional `children` properties, and works unchanged with both v1.0 and v0.9.1 catalogs. Caching child elements by `child.instanceId` reuses DOM nodes across in-place data updates at the same list position (`instanceId` is positional, so array insertions or reorders can remap positions):
 
 ```typescript
 // stat-badge.ts
-import {z} from 'zod';
-import {ComponentContext, GenericBinder, type ResolveA2uiProps} from '@a2ui/web_core/v0_9';
+import {
+  type ComponentNode,
+  type NodeProps,
+  ResolvedBinding,
+  effect,
+  getValue,
+  isComponentNode,
+} from '@a2ui/web_core';
 import {
   type A2uiWebComponentElement,
-  type ResolvedChildList,
   type WebComponentImplementation,
+  dispatchA2uiElementConnected,
   isWebComponentImplementation,
   registerUniversalElement,
-} from '@a2ui/web_core/v0_9/universal';
+} from '@a2ui/web_core/universal/host';
 import {StatBadgeApi} from './stat-badge.api.js';
 
-type StatBadgeProps = ResolveA2uiProps<z.infer<typeof StatBadgeApi.schema>>;
+function unwrapValue(value: unknown): unknown {
+  return value instanceof ResolvedBinding ? value.value : value;
+}
 
 export class StatBadgeElement extends HTMLElement implements A2uiWebComponentElement {
-  private binder?: GenericBinder<StatBadgeProps>;
-  private subscription?: {unsubscribe(): void};
-  private currentContext?: ComponentContext;
+  private currentNode?: ComponentNode;
+  private stopEffect?: () => void;
   private readonly labelEl = document.createElement('span');
   private readonly childElements = new Map<string, A2uiWebComponentElement>();
 
-  get context() {
-    return this.currentContext;
+  get node(): ComponentNode | undefined {
+    return this.currentNode;
   }
 
-  set context(context: ComponentContext | undefined) {
-    this.currentContext = context;
+  set node(node: ComponentNode | undefined) {
+    if (node === this.currentNode) return;
+    this.currentNode = node;
     this.bind();
   }
 
@@ -510,44 +492,89 @@ export class StatBadgeElement extends HTMLElement implements A2uiWebComponentEle
 
   private bind() {
     this.unbind();
-    if (!this.currentContext || !this.isConnected) return;
-    this.binder = new GenericBinder(this.currentContext, StatBadgeApi.schema);
-    this.subscription = this.binder.subscribe(props => this.render(props));
-    this.render(this.binder.snapshot);
+    const node = this.currentNode;
+    if (!node || !this.isConnected) return;
+    let active = true;
+    let pending = false;
+    let latestProps: NodeProps | undefined;
+    const stop = effect(() => {
+      latestProps = getValue(node.props);
+      if (pending) return;
+      pending = true;
+      queueMicrotask(() => {
+        pending = false;
+        if (active && latestProps !== undefined && this.isConnected && this.currentNode === node) {
+          this.render(latestProps);
+        }
+      });
+    });
+    this.stopEffect = () => {
+      active = false;
+      stop();
+    };
   }
 
   private unbind() {
-    this.subscription?.unsubscribe();
-    this.binder?.dispose();
-    this.subscription = undefined;
-    this.binder = undefined;
+    this.stopEffect?.();
+    this.stopEffect = undefined;
   }
 
-  private render(props: StatBadgeProps) {
-    this.labelEl.textContent = `${props.label ?? ''}: ${props.value ?? ''}`;
-    this.replaceChildren(this.labelEl, ...this.renderChildren(props.children ?? []));
+  private render(props: NodeProps) {
+    const rawLabel = unwrapValue(props['label']);
+    const rawValue = unwrapValue(props['value']);
+    const label = typeof rawLabel === 'string' ? rawLabel : '';
+    const value = typeof rawValue === 'string' ? rawValue : '';
+    this.labelEl.textContent = `${label}: ${value}`;
+
+    const rawChildren = unwrapValue(props['children']);
+    const childNodes = Array.isArray(rawChildren) ? rawChildren.filter(isComponentNode) : [];
+    const elements = this.renderChildren(childNodes);
+    this.reconcileChildren([this.labelEl, ...elements]);
+    for (const el of elements) {
+      dispatchA2uiElementConnected(el);
+    }
   }
 
-  private renderChildren(children: ResolvedChildList): A2uiWebComponentElement[] {
-    const {surface, path} = this.currentContext!.dataContext;
-    if (!surface) return [];
-    const elements: A2uiWebComponentElement[] = [];
-    for (const childRef of children) {
-      const childId = typeof childRef === 'string' ? childRef : childRef.id;
-      const childPath = typeof childRef === 'string' ? path : childRef.basePath;
-      const childKey = `${childId}:${childPath}`;
-      const childContext = new ComponentContext(surface, childId, childPath);
-      const catalog = childContext.componentModel.catalog ?? surface.defaultCatalog;
-      const impl = catalog?.components.get(childContext.componentModel.type);
-      if (!impl?.tagName) continue;
-      if (isWebComponentImplementation(impl)) registerUniversalElement(impl);
-      let el = this.childElements.get(childKey);
-      if (!el || el.localName !== impl.tagName) {
-        el = document.createElement(impl.tagName) as A2uiWebComponentElement;
-        this.childElements.set(childKey, el);
+  private reconcileChildren(nextNodes: Node[]) {
+    let cursor: ChildNode | null = this.firstChild;
+    for (const next of nextNodes) {
+      if (cursor === next) {
+        cursor = cursor.nextSibling;
+      } else {
+        this.insertBefore(next, cursor);
       }
-      el.context = childContext;
+    }
+    while (cursor) {
+      const toRemove = cursor;
+      cursor = cursor.nextSibling;
+      toRemove.remove();
+    }
+  }
+
+  private renderChildren(children: ComponentNode[]): A2uiWebComponentElement[] {
+    const activeKeys = new Set<string>();
+    const elements: A2uiWebComponentElement[] = [];
+    for (const child of children) {
+      if (child.isPlaceholder || child.disposed) continue;
+      const impl = child.impl as Partial<WebComponentImplementation> | undefined;
+      const tagName = impl?.tagName;
+      if (!tagName) continue;
+      if (isWebComponentImplementation(impl)) {
+        registerUniversalElement(impl);
+      }
+      activeKeys.add(child.instanceId);
+      let el = this.childElements.get(child.instanceId);
+      if (!el || el.localName !== tagName) {
+        el = document.createElement(tagName) as A2uiWebComponentElement;
+        this.childElements.set(child.instanceId, el);
+      }
+      el.node = child;
       elements.push(el);
+    }
+    for (const key of this.childElements.keys()) {
+      if (!activeKeys.has(key)) {
+        this.childElements.delete(key);
+      }
     }
     return elements;
   }
