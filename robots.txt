@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /pr-preview/
+
+Sitemap: https://a2ui.org/sitemap-index.xml
