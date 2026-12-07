@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 import pytest
@@ -26,6 +26,7 @@ from a2ui.builder.v1_0 import (
     AccessibilityAttributes,
     Action,
     ActionEvent,
+    And,
     AudioPlayer,
     Button,
     Card,
@@ -39,6 +40,8 @@ from a2ui.builder.v1_0 import (
     DateTimeInput,
     Divider,
     DynamicChildList,
+    DynamicNumber,
+    DynamicString,
     Email,
     Extensions,
     FormatCurrency,
@@ -57,6 +60,7 @@ from a2ui.builder.v1_0 import (
     Required,
     Row,
     Slider,
+    StringFunctionCall,
     TabItem,
     Tabs,
     Text,
@@ -70,6 +74,24 @@ from a2ui.core.schema.v1_0 import (
     CreateSurfaceMessage,
     UpdateComponentsMessage,
 )
+
+
+class _FetchUrl(StringFunctionCall):
+    """A function whose wire argument keys need dart/a2ui_cli `toSnakeCase`."""
+
+    def __init__(
+        self,
+        *,
+        base_url: DynamicString,
+        user_id: DynamicString,
+        max_length: DynamicNumber,
+        **kwargs: Any,
+    ):
+        super().__init__(
+            call="fetchUrl",
+            args={"baseURL": base_url, "userID": user_id, "max-length": max_length},
+            **kwargs,
+        )
 
 
 def test_v1_0_pydantic_inheritance() -> None:
@@ -734,3 +756,232 @@ def test_v10_basic_catalog_constraints_registry_and_strict_dynamic_types():
         v1_0_basic.Icon(
             name=v1_0_basic.FormatString(value="check")  # type: ignore[arg-type]
         )
+
+
+def test_v10_return_typed_function_calls_runtime_and_mypy():
+    """Verifies return-typed FunctionCall enforcement at runtime and under mypy --strict for v1.0."""
+    from a2ui.builder.v1_0 import (
+        AccessibilityAttributes,
+        ActionEvent,
+        And,
+        AnyFunctionCall,
+        ArrayFunctionCall,
+        BooleanFunctionCall,
+        CheckBox,
+        ChoicePicker,
+        ChoicePickerOption,
+        FormatDate,
+        FormatString,
+        NumberFunctionCall,
+        ObjectFunctionCall,
+        OpenUrl,
+        Required,
+        Slider,
+        StringFunctionCall,
+        TextField,
+        ValidationResultFunctionCall,
+        VoidFunctionCall,
+    )
+    from a2ui.core.schema import v1_0 as schema_v1_0
+
+    assert issubclass(FormatString, StringFunctionCall)
+    assert issubclass(FormatString, FunctionCall)
+    assert issubclass(OpenUrl, VoidFunctionCall)
+    assert issubclass(OpenUrl, FunctionCall)
+    assert issubclass(Required, ValidationResultFunctionCall)
+    assert issubclass(Required, BooleanFunctionCall)
+    assert issubclass(And, BooleanFunctionCall)
+
+    # Valid placements
+    fmt_text = Text(text=FormatString(value="Hi"))
+    assert fmt_text.text == FormatString(value="Hi")
+    flat = flatten_component_tree(fmt_text)
+    assert flat[0]["text"] == {"@call": "formatString", "args": {"value": "Hi"}}
+    assert "_declared_return_type" not in flat[0]["text"]
+
+    assert Text(text=FunctionCall(call="customStr")).text is not None
+    assert Text(text=AnyFunctionCall(call="dyn")).text is not None
+    assert Action(function_call=OpenUrl(url="https://example.com")) is not None
+    assert CheckRule(condition=Required(value="x")) is not None
+    assert CheckRule(condition=And(values=[Required(value="x")])) is not None
+    assert Slider(max=10, value=NumberFunctionCall(call="score")) is not None
+    assert (
+        ChoicePicker(
+            options=[ChoicePickerOption(label="A", value="a")],
+            value=ArrayFunctionCall(call="selected"),
+        )
+        is not None
+    )
+    assert (
+        AccessibilityAttributes(
+            label=FormatString(value="Submit"),
+            hidden=And(values=[True]),
+        )
+        is not None
+    )
+    assert (
+        ActionEvent(
+            name="submit",
+            user_message=FormatString(value="Submitted"),
+            context={
+                "s": FormatString(value="ok"),
+                "o": ObjectFunctionCall(call="meta"),
+                "a": AnyFunctionCall(call="dyn"),
+            },
+        )
+        is not None
+    )
+    assert FormatDate(value=FormatString(value="2026-01-01"), format="yyyy") is not None
+    # Core schema instances coerce cleanly into builder models
+    assert (
+        Text(
+            text="hi", accessibility=schema_v1_0.AccessibilityAttributes(label="Title")
+        )
+        is not None
+    )
+    assert (
+        TextField(
+            label="Email",
+            value="",
+            checks=[schema_v1_0.CheckRule(condition=DataBinding(path="/ok"))],
+        )
+        is not None
+    )
+
+    # Invalid placements rejected at runtime
+    with pytest.raises(ValidationError):
+        Text(text=OpenUrl(url="https://example.com"))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        Text(text=Required(value="x"))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        Slider(max=10, value=FormatString(value="5"))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        Slider(max=10, value=And(values=[True]))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        CheckBox(label="ok", value=FormatString(value="true"))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        ChoicePicker(
+            options=[ChoicePickerOption(label="A", value="a")],
+            value=FormatString(value="a"),  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValidationError):
+        CheckRule(condition=OpenUrl(url="https://example.com"))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        CheckRule(condition=FormatString(value="bad"))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        AccessibilityAttributes(label=OpenUrl(url="https://example.com"))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        AccessibilityAttributes(hidden=FormatString(value="true"))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        ActionEvent(name="x", user_message=OpenUrl(url="https://example.com"))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        ActionEvent(
+            name="x",
+            context={"bad": OpenUrl(url="https://example.com")},  # type: ignore[dict-item]
+        )
+    with pytest.raises(ValidationError):
+        FormatDate(value=OpenUrl(url="https://example.com"), format="yyyy")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        FormatString(value=OpenUrl(url="https://example.com"))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        And(values=[FormatString(value="hi")])  # type: ignore[list-item]
+
+    try:
+        import mypy.api
+    except ImportError:
+        pytest.skip("mypy is not installed in the environment")
+
+    preamble = (
+        "from a2ui.builder.v1_0 import (\n"
+        "    AccessibilityAttributes, Action, ActionEvent, And, AnyFunctionCall,\n"
+        "    BooleanFunctionCall, CheckBox, CheckRule, ChoicePicker,\n"
+        "    ChoicePickerOption, FormatDate, FormatString, FunctionCall,\n"
+        "    ObjectFunctionCall, OpenUrl, Required, Slider, Text,\n"
+        ")\n"
+    )
+    valid_snippet = (
+        'fc = FunctionCall(call="custom")\ndef accept_any(fn: FunctionCall) -> None:'
+        " ...\ndef accept_bool(fn: BooleanFunctionCall) -> None:"
+        ' ...\naccept_any(fc)\naccept_bool(Required(value="x"))\nText(text=FormatString(value="Hi"))\nText(text=fc)\nText(text=AnyFunctionCall(call="dyn"))\nAction(function_call=OpenUrl(url="https://example.com"))\nCheckRule(condition=Required(value="x"))\nCheckRule(condition=And(values=[Required(value="x")]))\nAccessibilityAttributes(label=FormatString(value="Submit"),'
+        ' hidden=And(values=[True]))\nActionEvent(name="x",'
+        ' user_message=FormatString(value="ok"), context={"o":'
+        ' ObjectFunctionCall(call="m")})\nFormatDate(value=FormatString(value="2026-01-01"),'
+        ' format="yyyy")\n'
+    )
+    ok_report, _, ok_status = mypy.api.run(["--strict", "-c", preamble + valid_snippet])
+    assert ok_status == 0, ok_report
+
+    invalid_cases = [
+        'Text(text=OpenUrl(url="https://example.com"))',
+        'Text(text=Required(value="x"))',
+        'Slider(max=10, value=FormatString(value="5"))',
+        "Slider(max=10, value=And(values=[True]))",
+        'CheckBox(label="ok", value=FormatString(value="true"))',
+        (
+            'ChoicePicker(options=[ChoicePickerOption(label="A", value="a")],'
+            ' value=FormatString(value="a"))'
+        ),
+        'CheckRule(condition=OpenUrl(url="https://example.com"))',
+        'CheckRule(condition=FormatString(value="hi"))',
+        'AccessibilityAttributes(label=OpenUrl(url="https://example.com"))',
+        'AccessibilityAttributes(hidden=FormatString(value="true"))',
+        'ActionEvent(name="x", user_message=OpenUrl(url="https://example.com"))',
+        'ActionEvent(name="x", context={"k": OpenUrl(url="https://example.com")})',
+        'FormatDate(value=OpenUrl(url="https://example.com"), format="yyyy")',
+    ]
+    for code in invalid_cases:
+        report, _, status = mypy.api.run(["--strict", "-c", preamble + code])
+        assert status != 0 and (
+            "[arg-type]" in report or "[dict-item]" in report
+        ), f"Expected mypy [arg-type]/[dict-item] rejection for: {code}\n{report}"
+
+
+def test_v10_typed_function_call_edge_cases():
+    """Explicit returnType conflicts, inherited __init__, coercion, snake-case keys, and userMessage null."""
+    from a2ui.builder.v0_9 import FormatString as FormatStringV09
+    from a2ui.builder.v0_9 import OpenUrl as OpenUrlV09
+
+    # Explicit returnType contradicting the declared return type is rejected (v0.9 and v1.0).
+    with pytest.raises(ValidationError, match="returnType"):
+        FormatStringV09(value="hi", returnType="number")
+    with pytest.raises(ValidationError, match="returnType"):
+        OpenUrlV09(url="https://example.com", returnType="string")
+    assert FormatStringV09(value="hi", returnType="string").return_type == "string"
+
+    # A thin subclass inherits its parent's __init__ argument validation.
+    class MyLength(Length):
+        pass
+
+    with pytest.raises(ValidationError, match="Invalid argument"):
+        MyLength(value="abc", min="not-a-number")
+
+    # Coercible arguments are stored in their validated form.
+    coerced = Length(value="abc", min="3")
+    assert coerced.args["min"] == 3
+
+    # Wire argument keys map to generated snake_case parameters like
+    # dart/a2ui_cli `toSnakeCase` (acronyms, hyphens), so they are validated.
+    good = {"base_url": "https://x", "user_id": "u", "max_length": 3}
+    for bad_param in good:
+        with pytest.raises(ValidationError, match="Invalid argument"):
+            _FetchUrl(**{**good, bad_param: [object()]})
+    fetched = _FetchUrl(**good)
+    assert fetched.args["max-length"] == 3
+
+    # Coerced list elements are stored as models, so they serialize as wire JSON.
+    both = And(values=[{"@path": "/a"}, {"@path": "/b"}])
+    assert all(isinstance(v, DataBinding) for v in both.args["values"])
+    assert both.model_dump(by_alias=True, exclude_none=True)["args"]["values"] == [
+        {"@path": "/a"},
+        {"@path": "/b"},
+    ]
+
+    # Explicit null userMessage is rejected like the core ActionEvent.
+    with pytest.raises(ValidationError, match="userMessage"):
+        ActionEvent.model_validate({"name": "x", "userMessage": None})
+    with pytest.raises(ValidationError):
+        Action.model_validate({"event": {"name": "x", "userMessage": None}})
+    assert (
+        ActionEvent.model_validate({"name": "x", "userMessage": "hi"}).user_message
+        == "hi"
+    )

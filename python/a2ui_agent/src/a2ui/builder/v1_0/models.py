@@ -14,45 +14,68 @@
 
 """Protocol v1.0 data models, bindings, actions, and type aliases for A2UI builders.
 
-Re-exports ``AccessibilityAttributes``, ``ActionEvent``, ``CheckRule``,
-``DataBinding``, ``Extensions``, and ``FunctionCall`` from ``a2ui.core.schema.v1_0``.
-Defines ``ComponentBuilderNode``, ``Action``, and ``DynamicChildList`` locally
-for ergonomic authoring.
+Re-exports ``DataBinding`` and ``Extensions`` from ``a2ui.core.schema.v1_0``,
+defines return-typed ``FunctionCall`` subclasses, ``AccessibilityAttributes``,
+``ActionEvent``, and ``CheckRule`` with static and runtime return-type
+enforcement, and provides ``ComponentBuilderNode``, ``Action``, and
+``DynamicChildList`` for ergonomic authoring.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 import copy
-from typing import Any, ClassVar, Self, TypeAlias
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    ClassVar,
+    Generic,
+    TypeAlias,
+)
 
 from pydantic import (
     AliasChoices,
     AliasPath,
+    ConfigDict,
     Field,
     PydanticUndefinedAnnotation,
     StrictBool,
     StrictFloat,
     StrictInt,
     StrictStr,
+    ValidationInfo,
     field_serializer,
     model_validator,
 )
+from typing_extensions import Self
 
 from a2ui.core.schema.v1_0 import (
-    AccessibilityAttributes as AccessibilityAttributes,
-    ActionEvent as ActionEvent,
-    CheckRule as CheckRule,
+    AccessibilityAttributes as _CoreAccessibilityAttributes,
+    ActionEvent as _CoreActionEvent,
+    CheckRule as _CoreCheckRule,
     ComponentCommonMetadata,
     CreateSurfaceMetadata,
     DataBinding as DataBinding,
     Extensions as Extensions,
-    FunctionCall as FunctionCall,
+    FunctionCall as _CoreFunctionCall,
     LiteralObject,
 )
 from ..core.base_model import BuilderBaseModel
 from ..core.base_node import ComponentBuilderNode as CoreComponentBuilderNode
 from ..core.child import Child
+from ..core.function_call import (
+    ArrayReturn,
+    BooleanReturn,
+    NumberReturn,
+    ObjectReturn,
+    StringReturn,
+    ValueReturn,
+    VoidReturn,
+    coerce_core_model,
+    validate_function_return_type,
+    validate_typed_function_args,
+)
 
 _UNSET_CATALOG_ID: Any = object()
 
@@ -278,11 +301,152 @@ def set_surface_extensions(
     return result
 
 
+if TYPE_CHECKING:
+    from typing_extensions import TypeVar
+
+    _ReturnT = TypeVar("_ReturnT", covariant=True, default=Any)
+
+    class FunctionCall(_CoreFunctionCall, Generic[_ReturnT]):
+        """Protocol FunctionCall parameterized by its static return type."""
+
+        model_config = ConfigDict(populate_by_name=True)
+        _declared_return_type: ClassVar[str | None] = None
+        call: str
+        args: dict[str, Any] | None = None
+        catalog_id: str | None = None
+
+    class StringFunctionCall(FunctionCall[StringReturn]):
+        """A catalog FunctionCall returning a string value."""
+
+        _declared_return_type: ClassVar[str | None] = "string"
+
+    class NumberFunctionCall(FunctionCall[NumberReturn]):
+        """A catalog FunctionCall returning a numeric value."""
+
+        _declared_return_type: ClassVar[str | None] = "number"
+
+    class BooleanFunctionCall(FunctionCall[BooleanReturn]):
+        """A catalog FunctionCall returning a boolean value."""
+
+        _declared_return_type: ClassVar[str | None] = "boolean"
+
+    class ValidationResultFunctionCall(BooleanFunctionCall):
+        """A catalog FunctionCall returning a validation result."""
+
+        _declared_return_type: ClassVar[str | None] = "validationResult"
+
+    class ArrayFunctionCall(FunctionCall[ArrayReturn]):
+        """A catalog FunctionCall returning an array value."""
+
+        _declared_return_type: ClassVar[str | None] = "array"
+
+    class ObjectFunctionCall(FunctionCall[ObjectReturn]):
+        """A catalog FunctionCall returning an object value."""
+
+        _declared_return_type: ClassVar[str | None] = "object"
+
+    class VoidFunctionCall(FunctionCall[VoidReturn]):
+        """A catalog FunctionCall with no return value (side-effect actions only)."""
+
+        _declared_return_type: ClassVar[str | None] = "void"
+
+    class AnyFunctionCall(FunctionCall[Any]):
+        """A catalog FunctionCall returning an arbitrary dynamic value."""
+
+        _declared_return_type: ClassVar[str | None] = "any"
+
+    _StringFn: TypeAlias = FunctionCall[StringReturn]
+    _NumberFn: TypeAlias = FunctionCall[NumberReturn]
+    _BooleanFn: TypeAlias = FunctionCall[BooleanReturn]
+    _StringListFn: TypeAlias = FunctionCall[ArrayReturn]
+    _ValueFn: TypeAlias = FunctionCall[ValueReturn]
+    _AnyFn: TypeAlias = FunctionCall[Any]
+
+else:
+    FunctionCall = _CoreFunctionCall
+
+    class _TypedFunctionCall(_CoreFunctionCall):
+        """Runtime base enforcing ``__init__`` Dynamic* argument types on generated function calls."""
+
+        @model_validator(mode="after")
+        def _validate_declared_args(self, info: ValidationInfo) -> Self:
+            return validate_typed_function_args(self, info.context)
+
+    class StringFunctionCall(_TypedFunctionCall):
+        """A catalog FunctionCall returning a string value."""
+
+        _declared_return_type: ClassVar[str | None] = "string"
+
+    class NumberFunctionCall(_TypedFunctionCall):
+        """A catalog FunctionCall returning a numeric value."""
+
+        _declared_return_type: ClassVar[str | None] = "number"
+
+    class BooleanFunctionCall(_TypedFunctionCall):
+        """A catalog FunctionCall returning a boolean value."""
+
+        _declared_return_type: ClassVar[str | None] = "boolean"
+
+    class ValidationResultFunctionCall(BooleanFunctionCall):
+        """A catalog FunctionCall returning a validation result."""
+
+        _declared_return_type: ClassVar[str | None] = "validationResult"
+
+    class ArrayFunctionCall(_TypedFunctionCall):
+        """A catalog FunctionCall returning an array value."""
+
+        _declared_return_type: ClassVar[str | None] = "array"
+
+    class ObjectFunctionCall(_TypedFunctionCall):
+        """A catalog FunctionCall returning an object value."""
+
+        _declared_return_type: ClassVar[str | None] = "object"
+
+    class VoidFunctionCall(_TypedFunctionCall):
+        """A catalog FunctionCall with no return value (side-effect actions only)."""
+
+        _declared_return_type: ClassVar[str | None] = "void"
+
+    class AnyFunctionCall(_TypedFunctionCall):
+        """A catalog FunctionCall returning an arbitrary dynamic value."""
+
+        _declared_return_type: ClassVar[str | None] = "any"
+
+    _StringFn = Annotated[
+        FunctionCall, validate_function_return_type(frozenset({"string"}))
+    ]
+    _NumberFn = Annotated[
+        FunctionCall, validate_function_return_type(frozenset({"number"}))
+    ]
+    _BooleanFn = Annotated[
+        FunctionCall,
+        validate_function_return_type(frozenset({"boolean", "validationResult"})),
+    ]
+    _StringListFn = Annotated[
+        FunctionCall, validate_function_return_type(frozenset({"array"}))
+    ]
+    _ValueFn = Annotated[
+        FunctionCall,
+        validate_function_return_type(
+            frozenset({
+                "string",
+                "number",
+                "boolean",
+                "array",
+                "object",
+                "validationResult",
+                "any",
+            })
+        ),
+    ]
+    _AnyFn = FunctionCall
+
+
 # Canonical Protocol Type Aliases
-DynamicString = StrictStr | DataBinding | FunctionCall
-DynamicNumber = StrictInt | StrictFloat | DataBinding | FunctionCall
-DynamicBoolean = StrictBool | DataBinding | FunctionCall
-DynamicStringList = Sequence[StrictStr] | DataBinding | FunctionCall
+DynamicString = StrictStr | DataBinding | _StringFn
+DynamicNumber = StrictInt | StrictFloat | DataBinding | _NumberFn
+DynamicBoolean = StrictBool | DataBinding | _BooleanFn
+DynamicStringList = Sequence[StrictStr] | DataBinding | _StringListFn
 DynamicValue = (
     StrictStr
     | StrictInt
@@ -291,15 +455,80 @@ DynamicValue = (
     | Sequence[Any]
     | LiteralObject
     | DataBinding
-    | FunctionCall
+    | _ValueFn
 )
+
+
+class CheckRule(_CoreCheckRule):
+    """A single validation check rule applied to an input component.
+
+    Enforces that ``condition`` is a ``DataBinding`` or a boolean/validationResult
+    ``FunctionCall`` (or untyped/``any`` ``FunctionCall``).
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
+    condition: DataBinding | _BooleanFn = Field(
+        ...,
+        description=(
+            "Path or function call evaluating to a structured validation result"
+            " object or a boolean."
+        ),
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_core(cls, data: Any) -> Any:
+        return coerce_core_model(cls, _CoreCheckRule, data)
+
+
+class AccessibilityAttributes(_CoreAccessibilityAttributes):
+    """Attributes to enhance accessibility for assistive technologies or model understanding."""
+
+    model_config = ConfigDict(populate_by_name=True)
+    label: DynamicString | None = Field(default=None)
+    description: DynamicString | None = Field(default=None)
+    hidden: DynamicBoolean | None = Field(default=None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_core(cls, data: Any) -> Any:
+        return coerce_core_model(cls, _CoreAccessibilityAttributes, data)
+
+
+class ActionEvent(_CoreActionEvent):
+    """The event to dispatch to the agent."""
+
+    model_config = ConfigDict(populate_by_name=True)
+    user_message: DynamicString | None = Field(
+        default=None,
+        serialization_alias="userMessage",
+        validation_alias=AliasChoices("user_message", "userMessage"),
+    )
+    context: dict[str, DynamicValue] | None = Field(  # type: ignore[assignment]
+        default=None
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_core(cls, data: Any) -> Any:
+        data = coerce_core_model(cls, _CoreActionEvent, data)
+        # ``user_message`` uses split aliases, so ``SpecBaseModel`` cannot see
+        # the wire key; reject an explicit null like the core model does.
+        if isinstance(data, dict):
+            for key in ("userMessage", "user_message"):
+                if key in data and data[key] is None:
+                    raise ValueError(f"{key!r} must not be null.")
+        return data
+
+
+ComponentBuilderNode.model_rebuild()
 
 
 class Action(BuilderBaseModel):
     """Dispatches either an agent ``event`` or a renderer/agent ``function_call`` (mutually exclusive)."""
 
     event: ActionEvent | None = None
-    function_call: FunctionCall | None = Field(
+    function_call: _AnyFn | None = Field(
         default=None,
         serialization_alias="functionCall",
         validation_alias=AliasChoices("function_call", "functionCall"),
@@ -337,6 +566,9 @@ __all__ = [
     "AccessibilityAttributes",
     "Action",
     "ActionEvent",
+    "AnyFunctionCall",
+    "ArrayFunctionCall",
+    "BooleanFunctionCall",
     "CheckRule",
     "ChildList",
     "ComponentBuilderNode",
@@ -349,5 +581,10 @@ __all__ = [
     "DynamicValue",
     "Extensions",
     "FunctionCall",
+    "NumberFunctionCall",
+    "ObjectFunctionCall",
+    "StringFunctionCall",
+    "ValidationResultFunctionCall",
+    "VoidFunctionCall",
     "set_surface_extensions",
 ]
