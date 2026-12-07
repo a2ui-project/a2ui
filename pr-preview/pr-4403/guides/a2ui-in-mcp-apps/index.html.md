@@ -336,19 +336,16 @@ Hosted 1P or SaaS MCP servers that already run a backend agent, want single-turn
 
 ```typescript
 // src/composer.ts
-import {readFileSync} from 'node:fs';
 import {A2uiGenerator, CatalogConfig} from '@a2ui/agent';
-import type {CatalogSchemaFile} from '@a2ui/embed/contract';
 import {loadCatalogsFromSchemaFile} from '@a2ui/embed/mcp/server';
 import type {AgentToRendererMessage} from '@a2ui/web_core/v1_0';
 
 export function createFlightsComposer(
   callModel: (systemPrompt: string, userPrompt: string) => Promise<string>,
 ) {
-  const catalogSchema = JSON.parse(
-    readFileSync(new URL('../dist/a2ui-app.catalog.json', import.meta.url), 'utf8'),
-  ) as CatalogSchemaFile;
-  const catalogs = loadCatalogsFromSchemaFile(catalogSchema);
+  const catalogs = loadCatalogsFromSchemaFile(
+    new URL('../dist/a2ui-app.catalog.json', import.meta.url),
+  );
   const configs = catalogs.map(
     (catalog, index) =>
       new CatalogConfig(
