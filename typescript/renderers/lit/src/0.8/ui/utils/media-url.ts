@@ -29,5 +29,7 @@ const BASELINE_URL_POLICY = new PermissiveUrlSecurityPolicy();
  * @param url The resolved URL.
  */
 export function checkMediaUrl(url: unknown): string | undefined {
-  return typeof url === 'string' && url ? BASELINE_URL_POLICY.sanitizeUrl(url, 'media') : undefined;
+  return typeof url === 'string' && url
+    ? (BASELINE_URL_POLICY.sanitizeUrl(url, 'media') ?? undefined)
+    : undefined;
 }
