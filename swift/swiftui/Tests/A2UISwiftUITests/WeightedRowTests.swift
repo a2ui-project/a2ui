@@ -24,6 +24,7 @@ import Testing
 struct WeightedRowTests {
   @Test func weightedColumnsShareTheWidthAfterGaps() throws {
     #expect(try widths([3, 7]) == [96, 224])
+    #expect(try widths([3, 7], justify: "spaceBetween") == [96, 224])
     #expect(try widths([7, 3]) == [224, 96])
     #expect(try widths([1, 1]) == [160, 160])
     #expect(try widths([1e308, 1e308]) == [160, 160])
@@ -32,7 +33,7 @@ struct WeightedRowTests {
     #expect(try widths([nil, 1, 2]) == [48, 88, 176])
   }
 
-  private func widths(_ weights: [Double?]) throws -> [CGFloat] {
+  private func widths(_ weights: [Double?], justify: String = "start") throws -> [CGFloat] {
     var measured: [String: CGFloat] = [:]
     let base = BasicCatalogImplementation.makeCatalog(version: .v091)
     let probe = ComponentImplementation(api: BasicCatalogComponents.column) { node in
@@ -61,7 +62,8 @@ struct WeightedRowTests {
     }
     model.componentsModel.addComponent(
       ComponentModel(
-        id: "root", type: "Row", properties: ["children": .array(ids.map(JSONValue.string))]))
+        id: "root", type: "Row",
+        properties: ["children": .array(ids.map(JSONValue.string)), "justify": .string(justify)]))
     let renderer = ImageRenderer(
       content: Surface(viewModel: model, catalog: catalog)
         .frame(width: 328, height: 32))

@@ -22,7 +22,7 @@ struct WeightedRowLayout: Layout {
 
   let align: String
   let justify: String
-  private let gap: CGFloat = 8
+  let gap: CGFloat
 
   private func widths(for proposal: ProposedViewSize, subviews: Subviews) -> [CGFloat] {
     let ideal = subviews.map { $0.sizeThatFits(.init(width: nil, height: proposal.height)).width }
@@ -82,7 +82,7 @@ struct WeightedRowLayout: Layout {
     in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void
   ) {
     guard !subviews.isEmpty else { return }
-    let widths = widths(for: proposal, subviews: subviews)
+    let widths = widths(for: ProposedViewSize(bounds.size), subviews: subviews)
     let count = CGFloat(subviews.count)
     let extra = max(0, bounds.width - widths.reduce(0, +) - gap * (count - 1))
     var x = bounds.minX

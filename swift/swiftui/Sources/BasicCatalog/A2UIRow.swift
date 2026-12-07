@@ -36,6 +36,8 @@ public struct A2UIRow: View {
   @Environment(\.a2uiCatalogs) private var catalogs
   @Environment(\.a2uiDefaultCatalogID) private var defaultCatalogID
 
+  private let childGap: CGFloat = 8
+
   public init(node: Node) {
     self.node = node
   }
@@ -65,7 +67,7 @@ public struct A2UIRow: View {
     }
     Group {
       if weights.contains(where: { $0 != nil }) {
-        WeightedRowLayout(align: align, justify: justify) {
+        WeightedRowLayout(align: align, justify: justify, gap: childGap) {
           ForEach(Array(renderedChildren.enumerated()), id: \.element.id) { index, child in
             ComponentNodeView(node: child)
               .layoutValue(key: WeightedRowLayout.Weight.self, value: weights[index])
@@ -115,6 +117,6 @@ public struct A2UIRow: View {
     if isDistributed {
       return 0
     }
-    return 8
+    return childGap
   }
 }
