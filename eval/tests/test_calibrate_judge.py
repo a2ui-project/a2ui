@@ -126,3 +126,18 @@ def test_calibration_golden_v1_validates_against_schema() -> None:
     assert len(records) == 50
     strategies = {r["strategy"] for r in records}
     assert {"direct", "express", "decision"}.issubset(strategies)
+
+
+def test_parse_checklist_json_with_conversational_wrapper() -> None:
+    wrapped = (
+        'Sure, here is the evaluation:\n```json\n{"criteria": [{"id": "c1", "pass":'
+        " true}]}\n```\nHope that helps!"
+    )
+    assert calibrate_judge._parse_checklist_json(wrapped, ["c1"]) is True
+
+
+def test_compute_calibration_metrics_handles_none_latency() -> None:
+    records = [{"sample_id": "s1", "strategy": "direct", "human_overall_pass": True}]
+    preds = [{"sample_id": "s1", "overall_pass": True, "latency_seconds": None}]
+    metrics = calibrate_judge.compute_calibration_metrics(records, preds)
+    assert metrics["median_latency_seconds"] == pytest.approx(0.0)
