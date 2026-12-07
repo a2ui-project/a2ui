@@ -53,7 +53,7 @@ _CHILD_LIST_REF_NAMES = frozenset(
 )
 
 # How strict a URL context is, for a property marked with more than one.
-_CONTEXT_STRICTNESS: dict[str, int] = {"media": 0, "navigation": 1, "iframe": 2}
+_CONTEXT_STRICTNESS: dict[str, int] = {"media": 0, "navigation": 1, "embed": 2}
 
 
 @dataclass(frozen=True)
