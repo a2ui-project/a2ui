@@ -46,7 +46,7 @@ export interface MarkdownItRendererOptions {
 /** Applies the built-in baseline checks when the caller passes no sanitizer. */
 const BASELINE_POLICY = new PermissiveUrlSecurityPolicy();
 const baselineSanitizer: MarkdownUrlSanitizer = (url, context) =>
-  BASELINE_POLICY.sanitizeUrl(url, context);
+  BASELINE_POLICY.sanitizeUrl(url, context) ?? undefined;
 
 /** Per-render state passed to the markdown-it rules. */
 interface RenderEnv {
