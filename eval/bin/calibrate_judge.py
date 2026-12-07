@@ -28,16 +28,23 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import re
 import statistics
 import sys
 import time
 from typing import Any, Awaitable, Callable
+import urllib.error
 import urllib.request
 
 import jsonschema
 import yaml
 
 EVAL_ROOT = Path(__file__).resolve().parent.parent
+if str(EVAL_ROOT) not in sys.path:
+    sys.path.insert(0, str(EVAL_ROOT))
+
+from a2ui_eval.scorers import BINARY_RUBRIC_SYSTEM_PROMPT  # noqa: E402
+
 CALIBRATION_DIR = EVAL_ROOT / "datasets" / "calibration"
 DEFAULT_GOLDEN = CALIBRATION_DIR / "calibration_golden_v1.yaml"
 SCHEMA_PATH = CALIBRATION_DIR / "calibration_schema.json"
@@ -50,6 +57,9 @@ SPIKE_KAPPA_MIN = 0.70
 SPIKE_EXACT_MATCH_MIN = 0.80
 SPIKE_MAX_BIAS_PP = 5.0
 
+_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL)
+_FATAL_HTTP_CODES = frozenset({400, 401, 403, 404})
+
 
 def load_calibration_golden(
     path: Path = DEFAULT_GOLDEN,
@@ -59,6 +69,28 @@ def load_calibration_golden(
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
     jsonschema.validate(instance=data, schema=schema)
+
+    seen_ids: set[str] = set()
+    for rec in data:
+        sid = str(rec["sample_id"])
+        if sid in seen_ids:
+            raise ValueError(f"Duplicate sample_id in calibration golden: {sid!r}")
+        seen_ids.add(sid)
+
+        expected_criteria = {str(c["id"]) for c in rec["rubric_criteria"]}
+        verdict_keys = {str(k) for k in rec["human_verdicts"].keys()}
+        if verdict_keys != expected_criteria:
+            raise ValueError(
+                f"Sample {sid!r} human_verdicts keys {sorted(verdict_keys)} do not"
+                f" match rubric_criteria IDs {sorted(expected_criteria)}"
+            )
+
+        expected_overall = all(bool(v) for v in rec["human_verdicts"].values())
+        if bool(rec["human_overall_pass"]) != expected_overall:
+            raise ValueError(
+                f"Sample {sid!r} human_overall_pass={rec['human_overall_pass']!r}"
+                f" is inconsistent with human_verdicts={rec['human_verdicts']!r}"
+            )
     return data
 
 
@@ -97,13 +129,17 @@ def compute_calibration_metrics(
     pred_labels: list[bool] = []
     latencies: list[float] = []
     parse_errors = 0
+    api_errors = 0
 
     by_strategy: dict[str, dict[str, list[bool]]] = {}
     for rec in records:
         sid = rec["sample_id"]
         pred = pred_by_id.get(sid)
         if pred is None or pred.get("overall_pass") is None:
-            parse_errors += 1
+            if pred is not None and pred.get("error_kind") == "api_error":
+                api_errors += 1
+            else:
+                parse_errors += 1
             continue
         h = bool(rec["human_overall_pass"])
         p = bool(pred["overall_pass"])
@@ -121,11 +157,12 @@ def compute_calibration_metrics(
             "total_records": len(records),
             "evaluated": 0,
             "parse_errors": parse_errors,
+            "api_errors": api_errors,
             "cohens_kappa": 0.0,
             "exact_match": 0.0,
             "median_latency_seconds": 0.0,
             "per_format_bias_pp": {},
-            "max_format_bias_spread_pp": 0.0,
+            "max_format_bias_spread_pp": None,
         }
 
     exact_match = (
@@ -140,12 +177,13 @@ def compute_calibration_metrics(
         per_format_bias_pp[strat] = round((p_rate - h_rate) * 100.0, 2)
 
     bias_vals = list(per_format_bias_pp.values())
-    spread = round(max(bias_vals) - min(bias_vals), 2) if len(bias_vals) >= 2 else 0.0
+    spread = round(max(bias_vals) - min(bias_vals), 2) if len(bias_vals) >= 2 else None
 
     return {
         "total_records": len(records),
         "evaluated": evaluated,
         "parse_errors": parse_errors,
+        "api_errors": api_errors,
         "cohens_kappa": round(kappa, 4),
         "exact_match": round(exact_match, 4),
         "median_latency_seconds": round(statistics.median(latencies), 4),
@@ -154,35 +192,56 @@ def compute_calibration_metrics(
     }
 
 
+def _format_submission(record: dict[str, Any]) -> str:
+    """Formats the submission identically to production Stage 3 scoring.
+
+    Uses compiled A2UI JSON messages when available so format-specific syntax
+    wrappers (such as Express or Direct JSON fences) do not leak to the judge.
+    Falls back to the raw assistant completion only when no UI was compiled.
+    """
+    compiled = record.get("compiled_messages")
+    if compiled:
+        return json.dumps(compiled, indent=2)
+    return str(record.get("completion") or "")
+
+
 def _build_judge_prompt(record: dict[str, Any]) -> str:
     criteria_lines = "\n".join(
-        f'- "{c["id"]}": {c["check"]}' for c in record["rubric_criteria"]
+        f"- [{c['id']}] {c['check']}" for c in record["rubric_criteria"]
     )
-    payload_str = (
-        json.dumps(record["compiled_messages"], indent=2)
-        if record["compiled_messages"]
-        else "(no compiled UI messages)"
-    )
+    submission = _format_submission(record)
     return (
-        "Evaluate the assistant output against each atomic criterion.\nRespond ONLY"
-        ' with JSON: {"criteria": [{"id": ..., "pass":'
-        f" true|false}}]}}\n\n[USER PROMPT]\n{record['prompt']}\n\n[ASSISTANT"
-        f" COMPLETION]\n{record['completion']}\n\n[COMPILED A2UI"
-        f" PAYLOAD]\n{payload_str}\n\n[CRITERIA]\n{criteria_lines}\n"
+        f"## User Request\n{record['prompt']}\n\n"
+        f"## Submitted Output\n{submission}\n\n"
+        f"## Binary Checklist Criteria\n{criteria_lines}\n\n"
+        "Return JSON only."
     )
 
 
 def _parse_checklist_json(text: str, expected_ids: list[str]) -> bool | None:
-    start = text.find("{")
-    end = text.rfind("}")
-    if start == -1 or end == -1 or end < start:
-        return None
+    stripped = text.strip()
+    parsed: Any = None
     try:
-        parsed = json.loads(text[start : end + 1])
+        parsed = json.loads(stripped)
     except ValueError:
+        fence = _JSON_FENCE_RE.search(stripped)
+        if fence:
+            try:
+                parsed = json.loads(fence.group(1).strip())
+            except ValueError:
+                parsed = None
+        if parsed is None:
+            start = stripped.find("{")
+            end = stripped.rfind("}")
+            if start != -1 and end != -1 and end >= start:
+                try:
+                    parsed = json.loads(stripped[start : end + 1])
+                except ValueError:
+                    return None
+    if not isinstance(parsed, dict):
         return None
-    items = parsed.get("criteria") if isinstance(parsed, dict) else None
-    if not isinstance(items, list):
+    items = parsed.get("criteria")
+    if not isinstance(items, list) or not items:
         return None
     verdicts = {
         str(item.get("id")): bool(item.get("pass"))
@@ -197,15 +256,39 @@ def _parse_checklist_json(text: str, expected_ids: list[str]) -> bool | None:
 
 
 async def _score_with_llm(record: dict[str, Any], model_name: str) -> dict[str, Any]:
-    from inspect_ai.model import get_model  # noqa: PLC0415
+    from inspect_ai.model import (  # noqa: PLC0415
+        ChatMessageAssistant,
+        ChatMessageSystem,
+        ChatMessageUser,
+        get_model,
+    )
 
     model = get_model(model_name)
-    prompt = _build_judge_prompt(record)
+    user_prompt = _build_judge_prompt(record)
     expected_ids = [c["id"] for c in record["rubric_criteria"]]
+    messages = [
+        ChatMessageSystem(content=BINARY_RUBRIC_SYSTEM_PROMPT),
+        ChatMessageUser(content=user_prompt),
+    ]
     t0 = time.monotonic()
-    resp = await model.generate(prompt)
+    overall: bool | None = None
+    for attempt in range(2):
+        resp = await model.generate(messages)
+        completion = resp.completion or ""
+        overall = _parse_checklist_json(completion, expected_ids)
+        if overall is not None:
+            break
+        if attempt == 0:
+            messages.append(ChatMessageAssistant(content=completion))
+            messages.append(
+                ChatMessageUser(
+                    content=(
+                        "Your previous reply was not valid JSON matching the required"
+                        " schema. Reply with valid JSON only."
+                    )
+                )
+            )
     elapsed = time.monotonic() - t0
-    overall = _parse_checklist_json(resp.completion or "", expected_ids)
     return {
         "sample_id": record["sample_id"],
         "overall_pass": overall,
@@ -249,15 +332,9 @@ async def _score_with_decision_backend(
             "GEMINI_API_KEY (or GOOGLE_API_KEY) is required for --judge-backend"
             " decision"
         )
-    payload_str = (
-        json.dumps(record["compiled_messages"], indent=2)
-        if record["compiled_messages"]
-        else "(no compiled UI messages)"
-    )
+    submission = _format_submission(record)
     shared_input = (
-        f"[USER PROMPT]\n{record['prompt']}\n\n"
-        f"[ASSISTANT COMPLETION]\n{record['completion']}\n\n"
-        f"[COMPILED A2UI PAYLOAD]\n{payload_str}\n"
+        f"## User Request\n{record['prompt']}\n\n## Submitted Output\n{submission}\n"
     )
     questions = {
         f"q_{idx}": {
@@ -285,10 +362,35 @@ async def _score_with_decision_backend(
     t0 = time.monotonic()
     try:
         resp = await asyncio.to_thread(_post_decisions_sync, req_body, api_key)
-    except Exception:  # pylint: disable=broad-exception-caught
+    except urllib.error.HTTPError as exc:
+        body = ""
+        try:
+            body = exc.read().decode("utf-8", errors="replace")[:300]
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+        print(
+            f"[calibrate_judge] Decisions API HTTP {exc.code} for"
+            f" {record['sample_id']}: {body}",
+            file=sys.stderr,
+        )
+        if exc.code in _FATAL_HTTP_CODES:
+            raise
         return {
             "sample_id": record["sample_id"],
             "overall_pass": None,
+            "error_kind": "api_error",
+            "latency_seconds": time.monotonic() - t0,
+        }
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        print(
+            "[calibrate_judge] Decisions API transport error for"
+            f" {record['sample_id']}: {exc}",
+            file=sys.stderr,
+        )
+        return {
+            "sample_id": record["sample_id"],
+            "overall_pass": None,
+            "error_kind": "api_error",
             "latency_seconds": time.monotonic() - t0,
         }
     elapsed = time.monotonic() - t0
@@ -342,11 +444,22 @@ async def evaluate_judge_backend(
     metrics["backend"] = backend
     metrics["model"] = resolved_model
     if backend == "decision":
+        clean_run = (
+            metrics["evaluated"] > 0
+            and metrics["parse_errors"] == 0
+            and metrics["api_errors"] == 0
+        )
+        spread = metrics["max_format_bias_spread_pp"]
         metrics["spike_gates"] = {
-            "kappa_pass": metrics["cohens_kappa"] >= SPIKE_KAPPA_MIN,
-            "exact_match_pass": metrics["exact_match"] >= SPIKE_EXACT_MATCH_MIN,
+            "kappa_pass": clean_run and metrics["cohens_kappa"] >= SPIKE_KAPPA_MIN,
+            "exact_match_pass": (
+                clean_run and metrics["exact_match"] >= SPIKE_EXACT_MATCH_MIN
+            ),
             "format_bias_pass": (
-                metrics["max_format_bias_spread_pp"] <= SPIKE_MAX_BIAS_PP
+                clean_run
+                and len(metrics["per_format_bias_pp"]) >= 2
+                and spread is not None
+                and spread <= SPIKE_MAX_BIAS_PP
             ),
         }
     return metrics
@@ -402,7 +515,7 @@ def main(argv: list[str] | None = None) -> int:
     print(output)
     if args.json_out:
         args.json_out.write_text(output + "\n", encoding="utf-8")
-    return 0
+    return 0 if metrics["evaluated"] > 0 else 1
 
 
 if __name__ == "__main__":
