@@ -77,6 +77,7 @@ All cross-page links must target these exact Starlight routes (with `docs/site/s
 | **Specification** | `<ver>` SDKs Specification                     | **P1**   | `content/docs/specification/<ver>-sdks.md`                                | `/specification/<ver>-sdks/`                               |
 | **Specification** | `<ver>` JSON Schemas Explorer                  | **P1**   | `content/docs/specification/<ver>-schemas.mdx`                            | `/specification/<ver>/schemas/`                            |
 | **Specification** | `<ver>` A2A Extension                          | **P1**   | `content/docs/specification/<ver>-a2ui-extension-specification.md`        | `/specification/<ver>-a2ui-extension-specification/`       |
+| **Specification** | v1.0 MCP Extension                             | **P1**   | `content/docs/specification/v1.0-mcp-extension-specification.md`          | `/specification/v1.0-mcp-extension-specification/`         |
 | **Specification** | `<ver>` Evolution Guide                        | **P1**   | `content/docs/specification/<ver>-evolution-guide.md`                     | `/specification/<ver>-evolution-guide/`                    |
 | **Specification** | `<ver>` Basic Catalog Guide                    | **P1**   | `content/docs/specification/<ver>-basic-catalog-implementation-guide.mdx` | `/specification/<ver>-basic-catalog-implementation-guide/` |
 
@@ -427,6 +428,7 @@ Single-source specification markdown files directly from `specification/` and `c
     - `v1.0 SDKs Specification`: [`specification/v1_0/docs/sdks_spec.md`](../../specification/v1_0/docs/sdks_spec.md)
     - `v1.0 JSON Schemas Explorer`: `/specification/v1.0/schemas/`
     - `v1.0 A2A Extension`: [`specification/v1_0/extensions/a2a/docs/a2ui_extension_specification.md`](../../specification/v1_0/extensions/a2a/docs/a2ui_extension_specification.md)
+    - `v1.0 MCP Extension`: [`specification/v1_0/extensions/mcp/docs/a2ui_extension_specification.md`](../../specification/v1_0/extensions/mcp/docs/a2ui_extension_specification.md)
     - `v1.0 Evolution Guide`: [`specification/v1_0/docs/evolution_guide.md`](../../specification/v1_0/docs/evolution_guide.md)
     - `v1.0 Basic Catalog Guide`: [`catalogs/basic/v1/basic_catalog_implementation_guide.md`](../../catalogs/basic/v1/basic_catalog_implementation_guide.md)
 - **v0.9.1** _(note briefly that v0.9.1 supersedes v0.9)_

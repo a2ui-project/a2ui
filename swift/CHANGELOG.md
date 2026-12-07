@@ -24,6 +24,12 @@
   static wire validation, and trim whitespace and reject non-finite values when parsing numeric
   strings in `numeric`, `formatNumber`, `formatCurrency`, and `pluralize`
   ([#4460](https://github.com/a2ui-project/a2ui/issues/4460)).
+- Add a `validationConfig` parameter to `MessageProcessor.processMessages`, `process(payload:)`,
+  `process(message:)` and `process(messages:)` in `A2UICore`. It replaces the processor's own
+  `validationConfig` for that call only, so a caller such as an agent can check messages by its
+  own rules against a processor it did not create. Add `MessageProcessor.catalogs`, the catalogs
+  the processor holds in priority order: the ones it was created with, then the ones `addCatalog`
+  added ([#4585](https://github.com/a2ui-project/a2ui/pull/4585)).
 - Add `SurfaceViewModel.dispatchAction(_:sourceComponentID:scope:index:metadata:userActivation:)`
   in `A2UICore` to resolve and execute `event` or `functionCall` action payloads directly on a
   surface, report `INVALID_ACTION` for malformed or nameless event payloads, and expose existing

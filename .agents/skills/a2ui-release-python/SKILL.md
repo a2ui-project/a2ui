@@ -129,13 +129,14 @@ For each package, inspect `current_version`, `diff_stat`, `commits`,
    target version lives in its own `## X.Y.Z` heading, a single release run can
    publish packages with different bump levels (for example, a patch for
    `a2ui-core` and a minor for `a2ui-agent-sdk`).
-3. **Draft the release notes and write the section (interim release-PR step).**
+3. **Draft the release notes and write the section.**
    On the release branch created from `${REMOTE}/main`, for each selected package
    (in dependency order: `a2ui-core`, `a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`,
-   `a2ui-agent-experimental`), write the curated consumer-facing bullets into a
-   temporary Markdown file
-   (for example `/tmp/${package}-bullets.md`) grounded in the `context` bundle,
-   then insert the undated `## X.Y.Z` section using `write-section`:
+   `a2ui-agent-experimental`), use [`a2ui-release-notes`](../a2ui-release-notes/SKILL.md)
+   to generate `context.json`, `api_surface.json`, and `gen.json`, validate with
+   `check-notes`, and write the undated `## X.Y.Z` section with `write-section`
+   (or pass a curated Markdown bullets file directly to `write-section` when
+   skipping the full skill loop):
 
    ```bash
    python3 .github/scripts/release_notes.py write-section \
@@ -256,10 +257,12 @@ Preflight rejects a missing or empty `## X.Y.Z` section, multiple headings newer
 than the latest tag, a leftover `## Unreleased` heading, a `--bump` mismatch, a
 version that already has a tag, a version outside a dependent's pin, and an
 unreleased dependency that is not in the same run. If a feature or bugfix PR
-merges after the release PR and adds `## Unreleased` or post-range commits,
-fold those entries into the pending `## X.Y.Z` section, update its
-`<!-- release-notes: ... -->` range `until` SHA to `${REMOTE}/main`, remove the
-`## Unreleased` heading, and merge that fix PR to `main` before dispatching.
+merges after the release PR and adds post-range commits (or a leftover
+`## Unreleased` section), fold those entries into the pending `## X.Y.Z` section,
+update its `<!-- release-notes: ... -->` range `until` SHA to `${REMOTE}/main`,
+remove any `## Unreleased` heading, and merge a `release(python):` PR (or a PR
+with the `changelog-edit` label so `pr_lint.yml` accepts the `CHANGELOG.md` edit)
+before dispatching.
 
 ---
 

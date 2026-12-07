@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 
 from a2ui.core.catalog import Catalog, CatalogApi
+from a2ui.core.common import to_canonical_version
 from a2ui.core.exceptions import A2uiCatalogError
 from a2ui.core.resolution import DataContext
 from a2ui.core.state import ComponentModel, SurfaceModel
@@ -127,7 +128,12 @@ def _select_catalog_for_components(
             if check_version_mismatch:
                 def_ver = getattr(default_cat, "protocol_version", None)
                 cat_ver = getattr(comp_cat, "protocol_version", None)
-                if def_ver and cat_ver and def_ver != cat_ver:
+                if (
+                    def_ver
+                    and cat_ver
+                    and (to_canonical_version(def_ver) or def_ver)
+                    != (to_canonical_version(cat_ver) or cat_ver)
+                ):
                     raise A2uiCatalogError(
                         f"Component '{c_id}' catalog protocol version {cat_ver}"
                         f" mismatches default catalog protocol version {def_ver}."
@@ -152,7 +158,12 @@ def _run_select_catalog_error_case(
     def_ver = getattr(default_cat, "protocol_version", None)
     for cat_id, cat in catalogs_dict.items():
         cat_ver = getattr(cat, "protocol_version", None)
-        if def_ver and cat_ver and def_ver != cat_ver:
+        if (
+            def_ver
+            and cat_ver
+            and (to_canonical_version(def_ver) or def_ver)
+            != (to_canonical_version(cat_ver) or cat_ver)
+        ):
             raise A2uiCatalogError(
                 f"Protocol version mismatch: cannot mix catalog '{cat_id}'"
                 f" ({cat_ver}) with surface version {def_ver}."
