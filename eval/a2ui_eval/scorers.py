@@ -14,15 +14,21 @@
 
 """Scorers for A2UI evaluation.
 
-Scoring runs in three stages, in the order the scorers are listed on the task:
+Scoring runs in three separate stages, in the order the scorers are listed on the
+task:
 
-1. `a2ui_scorer` compiles and validates the payload with the Python Agent SDK
-   (Stage 1) and then checks the dataset's deterministic `assertions` against
-   the compiled messages (Stage 2). It records the combined verdict in
-   `state.metadata["a2ui_stage12_passed"]`.
-2. `measured_model_graded_qa` asks an LLM judge for a grade (Stage 3), but
-   only when Stage 1 and 2 passed; a payload that is already known to be
-   wrong is graded "I" without spending judge tokens.
+1. `stage1_schema_scorer` compiles and validates the payload with the Python
+   Agent SDK (or enforces plain-text replies on `expect_no_ui` samples) and
+   records `state.metadata["a2ui_stage1_passed"]` plus Stage 1 failure taxonomy
+   and one-shot telemetry.
+2. `stage2_assertions_scorer` checks the dataset's deterministic `assertions`
+   against the compiled messages and records `state.metadata["a2ui_stage12_passed"]`.
+3. `stage3_rubric_judge` evaluates atomic binary `rubric_criteria` with an LLM
+   judge (`1.0` / `0.0` / `NOANSWER`), gated on Stage 1 and 2 unless
+   `score_all=True`.
+
+Legacy `a2ui_scorer` and `measured_model_graded_qa` are retained for backward
+compatibility.
 """
 
 from __future__ import annotations
@@ -548,6 +554,8 @@ def classify_stage1_failure(error_text: str, *, expect_no_ui: bool = False) -> s
         )
     ):
         return "schema"
+    if "component with id" in low and "already exists" in low:
+        return "graph"
     if any(
         tok in low
         for tok in (

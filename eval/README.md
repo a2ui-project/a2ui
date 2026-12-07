@@ -146,7 +146,7 @@ uv run main.py --model ollama/gemma4:e4b --strategies express --no-judge
 
 `--version` selects the A2UI protocol version: `0.9.1`, `1.0` or `auto` (the default). A leading `v`, as in `v1.0`, is also accepted.
 
-With `auto`, a dataset whose name ends in a version suffix runs under that version: `core_v0_9_1` runs under 0.9.1 and `core_v1_0` under 1.0. Datasets without a suffix run under 1.0, except with the `subagent_tool` strategy, which runs under 0.9.1. When `--datasets` lists datasets for both versions, each version gets its own task.
+With `auto`, a dataset whose name ends in a version suffix runs under that version: `core_v0_9_1` runs under 0.9.1 and `core_v1_0` under 1.0. Datasets without a suffix run under 1.0. When `--datasets` lists datasets for both versions, each version gets its own task.
 
 ```bash
 # Run every dataset that supports v0.9.1
@@ -241,11 +241,11 @@ uv run main.py --model gemma-e2b --strategies express --dataset core_v1_0 --limi
 
 Scoring is a gated funnel. A sample must pass each stage to reach the next:
 
-1. Stage 1, schema validation. The Python evaluation runner parses the completion and runs strict validation against the active catalogs. When the solver already compiled the payload, the scorer reuses `metadata["compiled_messages"]` instead of parsing again.
-2. Stage 2, deterministic assertions. The sample's `assertions` block is checked against the compiled messages. A sample without `assertions` passes this stage.
-3. Stage 3, LLM judge. `measured_model_graded_qa` asks the grading model for a grade of `C` (correct), `P` (partial) or `I` (incorrect) against the sample's `target`. The judge is skipped when Stage 1 or 2 failed (grade `I`) or when `--no-judge` is set (grade `C`).
+1. Stage 1, schema validation (`stage1_schema_scorer`). The Python evaluation runner parses the completion and runs strict validation against the active catalogs (or verifies plain-text replies on `expect_no_ui` samples). When the solver already compiled the payload, the scorer reuses `metadata["compiled_messages"]` instead of parsing again.
+2. Stage 2, deterministic assertions (`stage2_assertions_scorer`). The sample's `assertions` block is checked against the compiled messages. A sample without `assertions` passes this stage.
+3. Stage 3, LLM judge (`stage3_rubric_judge`). The grading model evaluates each atomic binary criterion in `rubric_criteria` (returning `1.0` when all pass, `0.0` when any fails, or `NOANSWER` on malformed judge JSON after retry). The judge is skipped when Stage 1 or 2 failed (`0.0`, unless `--score-all-stage3` is passed) or when `--no-judge` is set (`1.0` when Stage 1 and 2 passed).
 
-`bin/report_evals.py` counts a sample as passed only when Stage 1 and 2 passed and the judge returned `C`. This is the number the CI threshold is applied to. For logs written before Stage 2 existed, the report falls back to the accuracy metric of the first scorer.
+`bin/report_evals.py` counts a sample as passed only when Stage 1, Stage 2, and Stage 3 all pass (`1.0`). This is the number the CI threshold is applied to, alongside `--stage1-threshold` for Stage 1 schema validity. Dual-schema parsing is retained for archived 2-stage (`a2ui_scorer` / `measured_model_graded_qa` with `C`/`P`/`I` grades) logs.
 
 ## Dataset fields
 

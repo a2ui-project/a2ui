@@ -206,20 +206,22 @@ def compute_oneshot_and_failure_stats(
     }
 
 
-def _extract_input_tokens(sample: dict[str, Any]) -> int | None:
+def _extract_input_tokens(
+    sample: dict[str, Any], *, grading_model: str | None = None
+) -> int | None:
     meta = sample.get("metadata") or {}
     for key in ("first_attempt_input_tokens", "inference_input_tokens"):
         val = meta.get(key)
         if isinstance(val, (int, float)):
             return int(val)
     usage = sample.get("model_usage") or {}
-    grading_model = meta.get("grading_model")
+    resolved_grading = grading_model or meta.get("grading_model")
     if isinstance(usage, dict):
         total = 0
         for model_name, u in usage.items():
             if not isinstance(u, dict):
                 continue
-            if grading_model and model_name == grading_model and len(usage) > 1:
+            if resolved_grading and model_name == resolved_grading and len(usage) > 1:
                 continue
             total += int(u.get("input_tokens") or 0)
             total += int(u.get("input_tokens_cache_read") or 0)
@@ -243,7 +245,10 @@ def _is_multi_turn_sample(sample: dict[str, Any]) -> bool:
 
 
 def compute_input_token_buckets(
-    samples: list[dict[str, Any]], *, threshold: int = 8192
+    samples: list[dict[str, Any]],
+    *,
+    threshold: int = 8192,
+    grading_model: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Slices sample pass rate by input token count (<=threshold vs >threshold) and turn depth."""
     buckets: dict[str, dict[str, int]] = {
@@ -253,7 +258,7 @@ def compute_input_token_buckets(
         "multi_turn_gt_8k": {"passed": 0, "total": 0},
     }
     for s in samples:
-        tokens = _extract_input_tokens(s)
+        tokens = _extract_input_tokens(s, grading_model=grading_model)
         if tokens is None:
             continue
         turn_prefix = "multi_turn" if _is_multi_turn_sample(s) else "single_turn"
@@ -592,7 +597,12 @@ def generate_markdown_summary(
                 f" `schema={fb['schema']}`, `graph={fb['graph']}`,"
                 f" `lifecycle={fb['lifecycle']}`"
             )
-        token_buckets = compute_input_token_buckets(samples)
+        task_meta = eval_spec.get("metadata") or {}
+        task_args = eval_spec.get("task_args") or {}
+        grading_model = task_meta.get("grading_model") or task_args.get("grading_model")
+        token_buckets = compute_input_token_buckets(
+            samples, grading_model=grading_model
+        )
         non_empty = {k: v for k, v in token_buckets.items() if v["total"] > 0}
         if non_empty:
             lines.append("")

@@ -16,6 +16,7 @@
 
 import argparse
 import os
+from pathlib import Path
 import sys
 from typing import Any
 
@@ -387,3 +388,83 @@ def test_build_main_command_forwards_split_track_and_epochs() -> None:
     assert cmd[cmd.index("--split") + 1] == "dev"
     assert cmd[cmd.index("--track") + 1] == "cuj"
     assert cmd[cmd.index("--epochs") + 1] == "3"
+
+
+def test_generate_markdown_summary_fails_on_stage1_threshold(tmp_path: Any) -> None:
+    log_data: dict[str, Any] = {
+        "eval": {"task": "test_task", "model": "test_model"},
+        "samples": [{
+            "id": 1,
+            "metadata": {"name": "s1"},
+            "scores": {
+                "stage1_schema_scorer": {"value": 1.0},
+                "stage2_assertions_scorer": {"value": 1.0},
+                "stage3_rubric_judge": {"value": 1.0},
+            },
+        }],
+    }
+    summary = generate_markdown_summary(
+        log_data,
+        90.0,
+        85.0,
+        stage1_percentage=90.0,
+        stage1_threshold=95.0,
+    )
+    assert "- **Status**: FAIL" in summary
+    assert "- **Stage 1 Pass Percentage**: `90.00%` (Threshold: `95.00%`)" in summary
+
+    from unittest.mock import MagicMock, patch
+
+    import run_ci_evals
+
+    samples_payload = [
+        {
+            "id": f"s{i}",
+            "metadata": {"name": f"s{i}"},
+            "scores": {
+                "stage1_schema_scorer": {"value": 1.0 if i < 9 else 0.0},
+                "stage2_assertions_scorer": {"value": 1.0 if i < 9 else 0.0},
+                "stage3_rubric_judge": {"value": 1.0 if i < 9 else 0.0},
+            },
+        }
+        for i in range(10)
+    ]
+    fake_log_data = {"eval": {"task": "ci", "model": "m"}, "samples": samples_payload}
+
+    summary_file = tmp_path / "eval_summary.md"
+    fake_bin = tmp_path / "bin" / "run_ci_evals.py"
+    fake_bin.parent.mkdir(parents=True, exist_ok=True)
+    fake_bin.touch()
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> MagicMock:
+        log_dir = Path(cmd[cmd.index("--log-dir") + 1])
+        log_dir.mkdir(parents=True, exist_ok=True)
+        (log_dir / "run.eval").write_bytes(b"stub")
+        return MagicMock(returncode=0)
+
+    prev_cwd = os.getcwd()
+    try:
+        with (
+            patch.object(run_ci_evals, "__file__", str(fake_bin)),
+            patch.object(run_ci_evals, "load_log_data", return_value=fake_log_data),
+            patch.object(
+                sys,
+                "argv",
+                [
+                    "run_ci_evals.py",
+                    "--threshold",
+                    "85",
+                    "--stage1-threshold",
+                    "95",
+                ],
+            ),
+            patch.object(run_ci_evals.subprocess, "run", side_effect=fake_run),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            run_ci_evals.main()
+    finally:
+        os.chdir(prev_cwd)
+    assert exc_info.value.code == 1
+    written = summary_file.read_text(encoding="utf-8")
+    assert "- **Status**: FAIL" in written
+    assert "- **Stage 1 Pass Percentage**: `90.00%` (Threshold: `95.00%`)" in written

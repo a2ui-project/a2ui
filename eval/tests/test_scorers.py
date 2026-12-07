@@ -923,6 +923,7 @@ def test_classify_stage1_failure_sdk_messages() -> None:
     from a2ui_eval.scorers import classify_stage1_failure
 
     assert classify_stage1_failure("Surface main already exists.") == "lifecycle"
+    assert classify_stage1_failure("Component with id 'x' already exists.") == "graph"
     assert (
         classify_stage1_failure("Component 'extra' is not reachable from 'root'")
         == "graph"

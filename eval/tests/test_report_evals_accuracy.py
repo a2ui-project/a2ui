@@ -24,6 +24,8 @@ import pytest
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../bin")))
 from report_evals import (  # pylint: disable=wrong-import-position
     _extract_inference_time,
+    compute_input_token_buckets,
+    compute_oneshot_and_failure_stats,
     compute_prompt_level_stats,
     extract_accuracy,
     extract_stage1_accuracy,
@@ -204,3 +206,97 @@ def test_extract_inference_time_ignores_judge_duration() -> None:
         },
     }
     assert _extract_inference_time(sample_with_inference) == pytest.approx(2.34)
+
+
+def test_compute_oneshot_and_failure_stats_direct() -> None:
+    samples = [
+        {
+            "id": "s1",
+            "metadata": {"compile_status": "clean"},
+            "scores": {
+                "stage1_schema_scorer": {"value": 1.0},
+                "stage2_assertions_scorer": {"value": 1.0},
+                "stage3_rubric_judge": {"value": 1.0},
+            },
+        },
+        {
+            "id": "s2",
+            "metadata": {"compile_status": "repaired"},
+            "scores": {
+                "stage1_schema_scorer": {"value": 1.0},
+                "stage2_assertions_scorer": {"value": 1.0},
+                "stage3_rubric_judge": {"value": 1.0},
+            },
+        },
+        {
+            "id": "s3",
+            "metadata": {
+                "compile_status": "failed",
+                "stage1_failure_category": "graph",
+            },
+            "scores": {
+                "stage1_schema_scorer": {"value": 0.0},
+                "stage2_assertions_scorer": {"value": 0.0},
+                "stage3_rubric_judge": {"value": 0.0},
+            },
+        },
+    ]
+    diag = compute_oneshot_and_failure_stats(samples)
+    assert diag["total"] == 3
+    assert diag["one_shot_passed"] == 1
+    assert diag["compile_status_counts"] == {"clean": 1, "repaired": 1, "failed": 1}
+    assert diag["stage1_failure_breakdown"] == {
+        "syntax": 0,
+        "schema": 0,
+        "graph": 1,
+        "lifecycle": 0,
+    }
+
+
+def test_compute_input_token_buckets_excludes_grading_model_fallback() -> None:
+    samples = [
+        {
+            "id": "explicit",
+            "metadata": {"first_attempt_input_tokens": 2000},
+            "scores": {
+                "stage1_schema_scorer": {"value": 1.0},
+                "stage2_assertions_scorer": {"value": 1.0},
+                "stage3_rubric_judge": {"value": 1.0},
+            },
+        },
+        {
+            "id": "fallback",
+            "metadata": {},
+            "model_usage": {
+                "google/gemini-eval": {
+                    "input_tokens": 1500,
+                    "input_tokens_cache_read": 500,
+                },
+                "google/gemini-judge": {"input_tokens": 9000},
+            },
+            "scores": {
+                "stage1_schema_scorer": {"value": 1.0},
+                "stage2_assertions_scorer": {"value": 1.0},
+                "stage3_rubric_judge": {"value": 1.0},
+            },
+        },
+    ]
+    buckets = compute_input_token_buckets(
+        samples, threshold=8192, grading_model="google/gemini-judge"
+    )
+    assert buckets["single_turn_le_8k"] == {"passed": 2, "total": 2, "rate": 1.0}
+    assert buckets["single_turn_gt_8k"]["total"] == 0
+
+    md = generate_markdown_summary(
+        {
+            "eval": {
+                "task": "t",
+                "model": "m",
+                "metadata": {"grading_model": "google/gemini-judge"},
+            },
+            "samples": samples,
+        },
+        100.0,
+        85.0,
+    )
+    assert "| `single_turn_le_8k` | 2 | 2 | 100.0% |" in md

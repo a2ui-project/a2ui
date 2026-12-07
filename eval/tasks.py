@@ -134,6 +134,7 @@ def build_task(
         subagent_format: Inference format of the `subagent_tool` specialist.
         split: Dataset split filter ('dev', 'held_out', or 'all').
         track: Dataset track filter ('cuj', 'protocol', or 'all').
+        score_all_stage3: Run Stage 3 even on samples that failed Stage 1 or 2.
     """
     _check_task_inputs(active_version, dataset)
     format_name = (
@@ -184,6 +185,7 @@ def build_task(
             "split": split,
             "track": track,
             "grader_version": GRADER_VERSION,
+            "grading_model": grading_model,
         },
     )
 
