@@ -7,17 +7,20 @@
         {
           "component": "Text",
           "id": "multi_1__text_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "Action Group",
           "variant": "body"
         },
         {
           "component": "Column",
           "id": "multi_1__column_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "children": ["multi_1__text_1", "action_btn_1", "action_btn_2"]
         },
         {
           "component": "Card",
           "id": "multi_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "multi_1__column_1"
         }
       ]

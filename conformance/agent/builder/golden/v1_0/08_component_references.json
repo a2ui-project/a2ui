@@ -7,16 +7,19 @@
         {
           "component": "Text",
           "id": "outer_card__intro_text",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "Header"
         },
         {
           "component": "Column",
           "id": "outer_card__inner_col",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "children": ["outer_card__intro_text", "existing_surface_widget"]
         },
         {
           "component": "Card",
           "id": "outer_card",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "outer_card__inner_col"
         }
       ]

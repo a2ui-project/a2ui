@@ -19,12 +19,14 @@
         {
           "component": "Text",
           "id": "brand_text__text_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "[Brand] Brand Header",
           "variant": "body"
         },
         {
           "component": "Card",
           "id": "brand_text",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "brand_text__text_1"
         },
         {

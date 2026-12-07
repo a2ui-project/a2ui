@@ -14,6 +14,7 @@
         {
           "component": "TextField",
           "id": "root__textfield_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "label": "Work Email",
           "value": {
             "@path": "/form/email"
@@ -38,6 +39,7 @@
         {
           "component": "List",
           "id": "root__list_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "children": {
             "path": "/form/items",
             "componentId": "item_tmpl"
@@ -46,11 +48,13 @@
         {
           "component": "Text",
           "id": "root__text_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "Submit"
         },
         {
           "component": "Button",
           "id": "root__button_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "root__text_1",
           "variant": "primary",
           "action": {
@@ -68,11 +72,13 @@
         {
           "component": "Column",
           "id": "root__column_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "children": ["root__textfield_1", "root__list_1", "root__button_1"]
         },
         {
           "component": "Card",
           "id": "root",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "root__column_1"
         },
         {

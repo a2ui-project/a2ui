@@ -87,6 +87,7 @@ Protocol v1.0 components and models are available under `a2ui.builder.v1_0`. In 
 
 - Components like `Button` take a `child: Child` component slot (e.g. `Text`), `TextField` supports `placeholder`, `Slider` supports `steps`, and `Video` supports `poster_url` (`posterUrl`).
 - `DataBinding` serializes to `{"@path": "..."}` and `FunctionCall` to `{"@call": "..."}`.
+- Generated catalog builders self-stamp their catalog: components emit `"@catalogId"` and non-system function calls emit `"catalogId"` set to the catalog's `CATALOG_ID`, so they work on multi-catalog surfaces without a surface default. Pass `catalog_id=None` to omit it, for example on a surface whose `createSurface.catalogId` already names the catalog.
 - `CreateSurfaceMessage` allows direct bundling of initial `components` and `data_model`:
 
 ```python
@@ -261,18 +262,18 @@ Because `MetricCard` inherits from `ComponentBuilderNode` and annotates `icon` a
 - No custom serialization code is required, or accepted: annotating the slot is the whole mechanism.
 - It passes validation when nested inside standard containers (`Card`, `Column`, `Row`).
 
-In A2UI v1.0 surfaces that mix multiple catalogs without a surface default `catalogId`, custom subclasses of `a2ui.builder.v1_0.ComponentBuilderNode` can set a default `catalog_id` directly on the class so every flattened instance emits `"@catalogId"` on the wire:
+In A2UI v1.0 surfaces that mix multiple catalogs without a surface default `catalogId`, custom subclasses of `a2ui.builder.v1_0.ComponentBuilderNode` bind their catalog with the `catalog_id=` class keyword, as generated builders do, so every flattened instance emits `"@catalogId"` on the wire (pass `catalog_id=None` on an instance to opt out):
 
 ```python
 from typing import Literal, Optional
+
 from a2ui.builder.v1_0 import Child, ComponentBuilderNode
 
 METRICS_CID = "https://example.com/catalogs/metrics/v1/catalog.json"
 
 
-class MetricCard(ComponentBuilderNode):
+class MetricCard(ComponentBuilderNode, catalog_id=METRICS_CID):
     component: Literal["MetricCard"] = "MetricCard"
-    catalog_id: str | None = METRICS_CID
     label: str
     value: str
     icon: Optional[Child] = None

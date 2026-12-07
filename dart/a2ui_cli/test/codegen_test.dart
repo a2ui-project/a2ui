@@ -16,6 +16,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:a2ui_cli/a2ui_cli.dart';
+import 'package:a2ui_core/a2ui_core.dart' show A2uiReturnType;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -277,19 +278,35 @@ void main() {
         contains('"""Type-safe A2UI builders for basic (version 1.0).'),
       );
       expect(generated, contains('from a2ui.builder.v1_0 import ('));
-      expect(generated, contains('class Button(ComponentBuilderNode):'));
+      expect(
+        generated,
+        contains('class Button(ComponentBuilderNode, catalog_id=CATALOG_ID):'),
+      );
       expect(generated, contains('child: Child'));
-      expect(generated, contains('class TextField(ComponentBuilderNode):'));
+      expect(
+        generated,
+        contains(
+          'class TextField(ComponentBuilderNode, catalog_id=CATALOG_ID):',
+        ),
+      );
       expect(
         generated,
         contains('placeholder: Optional[DynamicString] = None'),
       );
-      expect(generated, contains('class Slider(ComponentBuilderNode):'));
+      expect(
+        generated,
+        contains('class Slider(ComponentBuilderNode, catalog_id=CATALOG_ID):'),
+      );
       expect(
         generated,
         contains('steps: Optional[int] = Field(default=None, ge=1)'),
       );
-      expect(generated, contains('class DateTimeInput(ComponentBuilderNode):'));
+      expect(
+        generated,
+        contains(
+          'class DateTimeInput(ComponentBuilderNode, catalog_id=CATALOG_ID):',
+        ),
+      );
       expect(generated, contains('min: Optional[DynamicString] = None'));
       expect(generated, contains('max: Optional[DynamicString] = None'));
       expect(
@@ -302,15 +319,31 @@ void main() {
         generated,
         contains('CATALOG_COMPONENTS: dict[str, type[ComponentBuilderNode]]'),
       );
-      expect(generated, contains('class Video(ComponentBuilderNode):'));
-      expect(generated, contains('alias="posterUrl"'));
-      expect(generated, contains('class OpenUrl(VoidFunctionCall):'));
-      expect(generated, contains('class FormatString(StringFunctionCall):'));
       expect(
         generated,
-        contains('class Required(ValidationResultFunctionCall):'),
+        contains('class Video(ComponentBuilderNode, catalog_id=CATALOG_ID):'),
       );
-      expect(generated, contains('class And(BooleanFunctionCall):'));
+      expect(generated, contains('alias="posterUrl"'));
+      expect(
+        generated,
+        contains('class OpenUrl(VoidFunctionCall, catalog_id=CATALOG_ID):'),
+      );
+      expect(
+        generated,
+        contains(
+          'class FormatString(StringFunctionCall, catalog_id=CATALOG_ID):',
+        ),
+      );
+      expect(
+        generated,
+        contains(
+          'class Required(ValidationResultFunctionCall, catalog_id=CATALOG_ID):',
+        ),
+      );
+      expect(
+        generated,
+        contains('class And(BooleanFunctionCall, catalog_id=CATALOG_ID):'),
+      );
 
       final String checkedInPath = p.join(
         repoRoot,
@@ -795,14 +828,40 @@ void main() {
       final String v10Code = PythonEmitter(
         CatalogAnalyzer.analyzeCodegen(v10Catalog),
       ).generate();
-      expect(v10Code, contains('class GetStr(StringFunctionCall):'));
-      expect(v10Code, contains('class GetNum(NumberFunctionCall):'));
-      expect(v10Code, contains('class GetBool(BooleanFunctionCall):'));
-      expect(v10Code, contains('class GetArr(ArrayFunctionCall):'));
-      expect(v10Code, contains('class GetObj(ObjectFunctionCall):'));
-      expect(v10Code, contains('class GetVal(ValidationResultFunctionCall):'));
-      expect(v10Code, contains('class DoVoid(VoidFunctionCall):'));
-      expect(v10Code, contains('class GetAny(AnyFunctionCall):'));
+      expect(
+        v10Code,
+        contains('class GetStr(StringFunctionCall, catalog_id=CATALOG_ID):'),
+      );
+      expect(
+        v10Code,
+        contains('class GetNum(NumberFunctionCall, catalog_id=CATALOG_ID):'),
+      );
+      expect(
+        v10Code,
+        contains('class GetBool(BooleanFunctionCall, catalog_id=CATALOG_ID):'),
+      );
+      expect(
+        v10Code,
+        contains('class GetArr(ArrayFunctionCall, catalog_id=CATALOG_ID):'),
+      );
+      expect(
+        v10Code,
+        contains('class GetObj(ObjectFunctionCall, catalog_id=CATALOG_ID):'),
+      );
+      expect(
+        v10Code,
+        contains(
+          'class GetVal(ValidationResultFunctionCall, catalog_id=CATALOG_ID):',
+        ),
+      );
+      expect(
+        v10Code,
+        contains('class DoVoid(VoidFunctionCall, catalog_id=CATALOG_ID):'),
+      );
+      expect(
+        v10Code,
+        contains('class GetAny(AnyFunctionCall, catalog_id=CATALOG_ID):'),
+      );
 
       // v0.9 must not import or export v1.0-only ValidationResultFunctionCall.
       final v09Catalog = CodegenCatalog.fromJson({
@@ -817,5 +876,118 @@ void main() {
       expect(v09Code, contains('class GetObj(ObjectFunctionCall):'));
       expect(v09Code, isNot(contains('ValidationResultFunctionCall')));
     });
+
+    test(
+      'stamps CATALOG_ID on v1.0 components and catalog functions but not v0.9',
+      () {
+        final v1Json = <String, dynamic>{
+          'catalogId': 'https://example.com/catalogs/demo/v1/catalog.json',
+          'protocolVersion': '1.0',
+          'components': {
+            'DemoTile': {
+              'type': 'object',
+              'properties': {
+                'component': {'const': 'DemoTile'},
+                'title': {'type': 'string'},
+              },
+              'required': ['component', 'title'],
+            },
+          },
+          'functions': {
+            'formatTitle': {
+              'type': 'object',
+              'properties': {
+                'call': {'const': 'formatTitle'},
+                'args': {
+                  'type': 'object',
+                  'properties': {
+                    'value': {'type': 'string'},
+                  },
+                  'required': ['value'],
+                },
+              },
+              'returnType': 'string',
+            },
+          },
+        };
+        final String v1Code = PythonEmitter(
+          CatalogAnalyzer.analyzeCodegen(CodegenCatalog.fromJson(v1Json)),
+        ).generate();
+
+        expect(
+          v1Code,
+          contains(
+            'class DemoTile(ComponentBuilderNode, catalog_id=CATALOG_ID):',
+          ),
+        );
+        expect(
+          v1Code,
+          contains(
+            'class FormatTitle(StringFunctionCall, catalog_id=CATALOG_ID):\n'
+            '    r"""Invokes catalog function formatTitle."""\n'
+            '\n'
+            '    def __init__(self, *, value: str, **kwargs: Any):\n'
+            '        super().__init__(call="formatTitle", args={"value": value}, **kwargs)',
+          ),
+        );
+
+        // System @-prefixed functions and empty catalogId catalogs are not self-stamped.
+        const sysFnCatalog = AnalysedCatalog(
+          catalogId: 'https://example.com/catalogs/demo/v1/catalog.json',
+          specVersion: '1.0',
+          components: {},
+          functions: {
+            '@index': AnalysedFunctionApi(
+              name: '@index',
+              parameters: {},
+              requiredParameters: [],
+              returnKind: A2uiReturnType.number,
+            ),
+          },
+          enums: {},
+          objectModels: {},
+        );
+        final String sysCode = PythonEmitter(sysFnCatalog).generate();
+        expect(sysCode, contains('class Index(NumberFunctionCall):'));
+        expect(sysCode, contains('call="@index"'));
+        expect(sysCode, isNot(contains('class @')));
+        expect(sysCode, isNot(contains('catalog_id=CATALOG_ID')));
+
+        const emptyIdCatalog = AnalysedCatalog(
+          catalogId: '',
+          specVersion: '1.0',
+          components: {
+            'Bare': AnalysedComponentApi(
+              name: 'Bare',
+              properties: {},
+              requiredProperties: [],
+            ),
+          },
+          functions: {
+            'ping': AnalysedFunctionApi(
+              name: 'ping',
+              parameters: {},
+              requiredParameters: [],
+              returnKind: A2uiReturnType.void_,
+            ),
+          },
+          enums: {},
+          objectModels: {},
+        );
+        final String emptyIdCode = PythonEmitter(emptyIdCatalog).generate();
+        expect(emptyIdCode, contains('class Bare(ComponentBuilderNode):'));
+        expect(emptyIdCode, contains('class Ping(VoidFunctionCall):'));
+        expect(emptyIdCode, isNot(contains('catalog_id=CATALOG_ID')));
+
+        final v09Json = Map<String, dynamic>.from(v1Json)
+          ..['protocolVersion'] = 'v0.9.1';
+        final String v09Code = PythonEmitter(
+          CatalogAnalyzer.analyzeCodegen(CodegenCatalog.fromJson(v09Json)),
+        ).generate();
+        expect(v09Code, contains('class DemoTile(ComponentBuilderNode):'));
+        expect(v09Code, contains('class FormatTitle(StringFunctionCall):'));
+        expect(v09Code, isNot(contains('catalog_id=CATALOG_ID')));
+      },
+    );
   });
 }

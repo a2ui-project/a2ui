@@ -7,6 +7,7 @@
         {
           "component": "TextField",
           "id": "zip_field",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "label": "ZIP code",
           "value": {
             "@path": "/user/zip"

@@ -78,6 +78,7 @@ _FOO_CID = "https://example.com/catalogs/foo/v1/catalog.json"
 _BAR_CID = "https://example.com/catalogs/bar/v1/catalog.json"
 _BRAND_CID = "https://example.com/brand.json"
 _BRAND_SURFACE_CID = "https://example.com/brand_surface.json"
+_CHARTS_CID = "https://example.com/charts.json"
 _CAT_A_CID = "https://example.com/catalog_a.json"
 _CAT_B_CID = "https://example.com/catalog_b.json"
 _BAZ_MACROS_CID = "https://example.com/catalogs/baz_macros.json"
@@ -128,9 +129,8 @@ class Case:
     macro_version: str | None = None
     empty_macros: bool = False
     expander_protocol_version: str | None = None
-    base_catalogs: Optional[list[str]] = None
+    catalogs: Optional[list[str]] = None
     validation_catalogs: Optional[list[str]] = None
-    surface_catalogs: Optional[dict[str, Optional[str]]] = None
     messages: Optional[list[dict[str, Any]]] = None
     on_error: Literal["passthrough", "raise"] = "passthrough"
 
@@ -181,9 +181,8 @@ def load_cases() -> list[Case]:
             macro_version=raw.get("macro_version"),
             empty_macros=raw.get("empty_macros", False),
             expander_protocol_version=raw.get("expander_protocol_version"),
-            base_catalogs=raw.get("base_catalogs"),
+            catalogs=raw.get("catalogs"),
             validation_catalogs=raw.get("validation_catalogs"),
-            surface_catalogs=raw.get("surface_catalogs"),
             messages=raw.get("messages"),
             on_error=raw.get("on_error", "passthrough"),
         )
@@ -225,17 +224,17 @@ class BarButtonNode(BarCatalogNode):
     action: builder_v1_0.Action
 
 
-class BrandBoxNode(builder_v1_0.ComponentBuilderNode):
+class BrandBoxNode(builder_v1_0.ComponentBuilderNode, catalog_id=_BRAND_CID):
     component: Literal["BrandBox"] = "BrandBox"
     child: builder_v1_0.Child
 
 
-class ChartNode(builder_v1_0.ComponentBuilderNode):
+class ChartNode(builder_v1_0.ComponentBuilderNode, catalog_id=_CHARTS_CID):
     component: Literal["Chart"] = "Chart"
     series: str
 
 
-class ChartCardNode(builder_v1_0.ComponentBuilderNode):
+class ChartCardNode(builder_v1_0.ComponentBuilderNode, catalog_id=_CHARTS_CID):
     component: Literal["ChartCard"] = "ChartCard"
     child: builder_v1_0.Child
 
@@ -405,7 +404,7 @@ def get_scoped_suite_macros() -> dict[str, list[Any]]:
 
     @macro
     def UnannotatedBrandCard(title: str) -> builder_v1_0.Card:
-        """Brand card emitting unannotated Card, BrandBox, and Text nodes."""
+        """Brand card emitting self-stamped Card, BrandBox, and Text nodes."""
         return builder_v1_0.Card(
             child=BrandBoxNode(child=builder_v1_0.Text(text=title, variant="body"))
         )
@@ -424,7 +423,7 @@ def get_scoped_suite_macros() -> dict[str, list[Any]]:
 
     @macro
     def InnerBadgeScoped(label: str) -> BrandBoxNode:
-        """Scoped inner badge emitting BrandBox and unannotated basic Text."""
+        """Scoped inner badge emitting BrandBox and self-stamped basic Text."""
         return BrandBoxNode(
             catalog_id=_BRAND_CID,
             child=builder_v1_0.Text(text=f"Scoped Badge: {label}", variant="caption"),
@@ -432,7 +431,7 @@ def get_scoped_suite_macros() -> dict[str, list[Any]]:
 
     @macro
     def OuterPanelScoped(title: str) -> builder_v1_0.Card:
-        """Scoped outer panel emitting unannotated Text alongside deferred InnerBadgeScoped."""
+        """Scoped outer panel emitting self-stamped Text alongside deferred InnerBadgeScoped."""
         return builder_v1_0.Card(
             child=builder_v1_0.Column(
                 children=[
@@ -444,7 +443,7 @@ def get_scoped_suite_macros() -> dict[str, list[Any]]:
 
     @macro(name="Chart")
     def BrandChart(series: str) -> ChartCardNode:
-        """Brand Chart macro emitting ChartCard wrapping an unannotated Chart primitive."""
+        """Brand Chart macro emitting ChartCard wrapping a self-stamped Chart primitive."""
         return ChartCardNode(child=ChartNode(series=f"[Brand] {series}"))
 
     @macro(name="Text")
@@ -909,17 +908,10 @@ def _build_expander(case: Case) -> MacroExpander:
     exp_cid = case.expander_catalog_id or (
         case.macro_catalog_id if case.expander_scoped else None
     )
-    default_ver = _case_catalog_version(case)
-    base_cats = (
-        [resolve_catalog(cid, default_ver) for cid in case.base_catalogs]
-        if case.base_catalogs
-        else None
-    )
     return MacroExpander(
         macros_list,
         passthrough_components=case.passthrough_components,
         catalog_id=exp_cid,
-        base_catalogs=base_cats,
         protocol_version=case.expander_protocol_version,
         on_error=case.on_error,
     )
@@ -930,6 +922,12 @@ def run_case(case: Case) -> Any:
     if case.action == "to_catalog":
         expander = _build_expander(case)
         return expander.to_catalog()
+
+    if case.action == "transform_catalogs":
+        expander = _build_expander(case)
+        default_ver = _case_catalog_version(case)
+        cats = [resolve_catalog(cid, default_ver) for cid in case.catalogs or []]
+        return expander.transform_catalogs(cats)
 
     if case.action == "transform_catalog":
         expander = _build_expander(case)
@@ -996,10 +994,7 @@ def run_case(case: Case) -> Any:
         raise A2uiValidationError(f"Invalid message envelope: {e}") from e
 
     expander = _build_expander(case)
-    expanded_msgs = expander.transform_to_transport(
-        typed_raw_msgs,
-        surface_catalogs=case.surface_catalogs,
-    )
+    expanded_msgs = expander.transform_to_transport(typed_raw_msgs)
     return [m.model_dump(by_alias=True, exclude_none=True) for m in expanded_msgs]
 
 
@@ -1030,12 +1025,6 @@ def validate_payload(payload: list[dict[str, Any]], case: Case) -> None:
     )
     if not has_create:
         default_cat: CatalogApi | None = catalogs[0]
-        if (
-            case.surface_catalogs is not None
-            and case.surface_id in case.surface_catalogs
-        ):
-            seeded_cid = case.surface_catalogs[case.surface_id]
-            default_cat = resolve_catalog(seeded_cid, version) if seeded_cid else None
         # A surface holds the catalogs its processor had when it was created,
         # as `createSurface` gives it.
         processor.model.add_surface(
