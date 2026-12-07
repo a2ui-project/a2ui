@@ -673,6 +673,57 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
         text-underline-offset: 3px;
       }
 
+      /* Below the width where a strip fits on one line, put the label above
+         both rows. Every item gets a divider and the list is shifted left by
+         one divider and clipped just past it, so a wrapped line never starts with
+         a divider and focus rings stay visible. */
+      @media (max-width: 1199px) {
+        .a2-renderers {
+          display: block;
+        }
+
+        .a2-renderers__lbl {
+          display: block;
+          margin-bottom: 12px;
+        }
+
+        .a2-renderers__list {
+          margin-left: -33px;
+          clip-path: inset(-8px -8px -8px 20px);
+          gap: 10px 0;
+        }
+
+        .a2-renderers__list li::before {
+          content: '';
+          width: 1px;
+          height: 16px;
+          margin: 0 16px;
+          background: var(--a2-border-strong);
+        }
+      }
+
+      /* On phones, lay the logos out in two even columns and give the closing
+         link its own line. */
+      @media (max-width: 719px) {
+        .a2-renderers__list {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 14px 16px;
+          margin-left: 0;
+          clip-path: none;
+        }
+
+        .a2-renderers__list li::before,
+        .a2-renderers__list li + li::before {
+          display: none;
+        }
+
+        .a2-renderers__more {
+          grid-column: 1 / -1;
+          margin-top: 2px;
+        }
+      }
+
       /* =======================================================================
      EDITORIAL CHAPTER HEADERS (TWO-COLUMN SWISS SPLIT)
      ======================================================================= */
