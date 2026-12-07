@@ -30,7 +30,7 @@ import {
   DataContext,
   DataModel,
   GenericBinder,
-  iframeUrl,
+  embedUrl,
   mediaUrl,
   MessageProcessor,
   PermissiveUrlSecurityPolicy,
@@ -123,11 +123,7 @@ function bind(surface: SurfaceModel<any>, componentId: string) {
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
-function surfaceWithPolicy(
-  catalog: Catalog<any>,
-  urlSecurityPolicy: UrlSecurityPolicy,
-  openUrlHandler?: (url: string, info: UrlCheckInfo) => void,
-) {
+function surfaceWithPolicy(catalog: Catalog<any>, urlSecurityPolicy: UrlSecurityPolicy) {
   return new SurfaceModel(
     's',
     catalog,
@@ -139,18 +135,16 @@ function surfaceWithPolicy(
     undefined,
     undefined,
     undefined,
-    {urlSecurityPolicy, openUrlHandler},
+    {urlSecurityPolicy},
   );
 }
 
 describe('URL security policy plumbing', () => {
-  it('gives every surface the processor policy and handler', () => {
+  it('gives every surface the processor policy', () => {
     const policy = new RecordingPolicy();
-    const handler = () => {};
-    const {processor} = createProcessor(policy, {openUrlHandler: handler});
+    const {processor} = createProcessor(policy);
     const {surface} = createSurface(processor, [{id: 'root', component: 'Text', text: 'hi'}]);
     assert.strictEqual(surface.urlSecurityPolicy, policy);
-    assert.strictEqual(surface.openUrlHandler, handler);
   });
 
   it('defaults to the permissive policy', () => {
@@ -728,16 +722,50 @@ describe('openUrl and the URL security policy', () => {
     });
   });
 
-  it('hands allowed URLs to the host handler instead of window.open', async () => {
+  it('allows hosts to customize openUrl by overriding it on the catalog', async () => {
     await withWindow(async opened => {
       const handled: Array<[string, UrlCheckInfo]> = [];
-      const openUrlHandler = (url: string, info: UrlCheckInfo) => {
-        handled.push([url, info]);
-      };
-      const allowed = surfaceWithButton('https://shop.example.com/p/1', {openUrlHandler});
-      await bind(allowed.surface, 'root').snapshot.action();
-      const blocked = surfaceWithButton('https://evil.example/', {openUrlHandler});
-      await bind(blocked.surface, 'root').snapshot.action();
+      const openUrlApi = basicCatalog.functions.get('openUrl')!;
+      const customOpenUrl = createFunctionImplementation(openUrlApi, (args, ctx) => {
+        const raw = typeof args['url'] === 'string' ? args['url'] : '';
+        const allowed = ctx.sanitizeUrl(raw, 'navigation', {functionName: 'openUrl'});
+        if (allowed) {
+          handled.push([allowed, {functionName: 'openUrl', surfaceId: ctx.surface?.id}]);
+        }
+      });
+      const customCatalog = new Catalog(
+        basicCatalog.id,
+        [...basicCatalog.components.values()],
+        [...basicCatalog.functions.values()].map(fn =>
+          fn.name === 'openUrl' ? customOpenUrl : fn,
+        ),
+        basicCatalog.themeSchema,
+      );
+      const processor = new MessageProcessor([customCatalog], undefined, {
+        urlSecurityPolicy: new AllowlistUrlSecurityPolicy({navigation: ['shop.example.com']}),
+      });
+      processor.processMessages([
+        {version: 'v0.9', createSurface: {surfaceId: 's1', catalogId: basicCatalog.id}},
+        {
+          version: 'v0.9',
+          updateComponents: {
+            surfaceId: 's1',
+            components: [
+              {
+                id: 'root',
+                component: 'Button',
+                child: 'label',
+                action: {
+                  functionCall: {call: 'openUrl', args: {url: 'https://shop.example.com/p/1'}},
+                },
+              },
+              {id: 'label', component: 'Text', text: 'Go'},
+            ],
+          },
+        },
+      ]);
+      const surface = processor.model.getSurface('s1')!;
+      await bind(surface, 'root').snapshot.action();
       assert.deepStrictEqual(opened, []);
       assert.deepStrictEqual(handled, [
         ['https://shop.example.com/p/1', {functionName: 'openUrl', surfaceId: 's1'}],
@@ -808,7 +836,7 @@ describe('URL security follow-ups', () => {
       ['data:image/svg+xml;base64,SECRET', 'media', 'data:image/svg+xml'],
       ['data:,SECRET', 'media', 'data:'],
       ['javascript:alert("SECRET")', 'navigation', 'javascript:'],
-      ['/SECRET/path', 'iframe', 'relative'],
+      ['/SECRET/path', 'embed', 'relative'],
       ['https:SECRET.example', 'media', 'https:'],
       ['mailto:SECRET@example.com', 'media', 'mailto:'],
     ];
@@ -829,22 +857,27 @@ describe('URL security follow-ups', () => {
       g.location = original;
     });
 
-    it('resolves a relative URL against globalThis.location before the open-URL handler', () => {
-      const handled: string[] = [];
-      const surface = surfaceWithPolicy(basicCatalog, new PermissiveUrlSecurityPolicy(), url => {
-        handled.push(url);
-      });
-      const ctx = new DataContext(surface, '/');
-      g.location = {href: 'https://host.example/app/page'};
-      executeOpenUrl('../help?x=1', ctx);
-      executeOpenUrl('mailto:help@example.com', ctx);
-      g.location = undefined;
-      executeOpenUrl('/help', ctx);
-      assert.deepStrictEqual(handled, [
-        'https://host.example/help?x=1',
-        'mailto:help@example.com',
-        '/help',
-      ]);
+    it('resolves a relative URL against window.location before window.open', () => {
+      const originalWindow = (globalThis as {window?: unknown}).window;
+      const opened: string[] = [];
+      (globalThis as {window?: unknown}).window = {
+        location: {href: 'https://host.example/app/page'},
+        open: (url: string) => {
+          opened.push(url);
+        },
+      };
+      try {
+        const surface = surfaceWithPolicy(basicCatalog, new PermissiveUrlSecurityPolicy());
+        const ctx = new DataContext(surface, '/');
+        executeOpenUrl('../help?x=1', ctx);
+        executeOpenUrl('mailto:help@example.com', ctx);
+        assert.deepStrictEqual(opened, [
+          'https://host.example/help?x=1',
+          'mailto:help@example.com',
+        ]);
+      } finally {
+        (globalThis as {window?: unknown}).window = originalWindow;
+      }
     });
   });
 
@@ -956,8 +989,8 @@ describe('URL security edge cases', () => {
 
   it('uses the strictest context of union branches', () => {
     const permissive = new PermissiveUrlSecurityPolicy();
-    const either = z.object({src: mediaUrl('', z.string()).or(iframeUrl('', z.string()))});
-    // Both are fine as media, but an iframe takes neither.
+    const either = z.object({src: mediaUrl('', z.string()).or(embedUrl('', z.string()))});
+    // Both are fine as media, but an embed takes neither.
     for (const url of ['data:image/png;base64,AA', '/a.png']) {
       assert.strictEqual(
         resolveCustom(either, {src: url}, permissive).snapshot.src,
@@ -1003,7 +1036,7 @@ describe('URL security edge cases', () => {
         components: {
           Image: {
             type: 'object',
-            properties: {url: {type: 'string', 'x-a2ui-url-context': 'iframe'}},
+            properties: {url: {type: 'string', 'x-a2ui-url-context': 'embed'}},
           },
         },
       },
@@ -1070,15 +1103,6 @@ describe('URL security edge cases', () => {
     const target = 'https://shop.example.com/p/1';
     const proxied = `https://go.example.com/?u=${encodeURIComponent(target)}`;
 
-    it('hands the rewritten URL to the open-URL handler', () => {
-      const handled: string[] = [];
-      const surface = surfaceWithPolicy(basicCatalog, rewriting(), url => {
-        handled.push(url);
-      });
-      executeOpenUrl(target, new DataContext(surface, '/'));
-      assert.deepStrictEqual(handled, [proxied]);
-    });
-
     it('opens the rewritten URL with window.open', () => {
       const original = (globalThis as {window?: unknown}).window;
       const opened: string[] = [];
@@ -1094,24 +1118,6 @@ describe('URL security edge cases', () => {
         (globalThis as {window?: unknown}).window = original;
       }
       assert.deepStrictEqual(opened, [proxied]);
-    });
-
-    it('ignores a rejected promise from the handler', async () => {
-      const rejections: unknown[] = [];
-      const onRejection = (reason: unknown) => {
-        rejections.push(reason);
-      };
-      process.on('unhandledRejection', onRejection);
-      try {
-        const surface = surfaceWithPolicy(basicCatalog, rewriting(), () =>
-          Promise.reject(new Error('dialog closed')),
-        );
-        executeOpenUrl(target, new DataContext(surface, '/'));
-        await new Promise(resolve => setTimeout(resolve, 10));
-      } finally {
-        process.off('unhandledRejection', onRejection);
-      }
-      assert.deepStrictEqual(rejections, []);
     });
   });
 

@@ -224,7 +224,6 @@ export {
   type AgentFunctionCall,
   type AgentFunctionCallOptions,
   type AgentFunctionCaller,
-  type OpenUrlHandler,
   SurfaceModel,
   type SurfaceModelOptions,
 } from '../state/surface-model.js';
@@ -378,7 +377,7 @@ export {
   type AllowlistUrlSecurityPolicyOptions,
   applyUrlSecurityPolicy,
   BASIC_CATALOG_URL_PROPERTIES,
-  iframeUrl,
+  embedUrl,
   mediaUrl,
   navigationUrl,
   PermissiveUrlSecurityPolicy,

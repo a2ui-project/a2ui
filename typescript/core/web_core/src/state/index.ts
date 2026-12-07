@@ -25,7 +25,6 @@ export {
   type AgentFunctionCall,
   type AgentFunctionCallOptions,
   type AgentFunctionCaller,
-  type OpenUrlHandler,
   SurfaceModel,
   type SurfaceModelOptions,
 } from './surface-model.js';

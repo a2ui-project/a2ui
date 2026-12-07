@@ -22,7 +22,7 @@ import {z} from 'zod';
 import {basicCatalog as v10BasicCatalog} from '../catalogs/basic/v1/catalog.js';
 import {
   Catalog,
-  iframeUrl,
+  embedUrl,
   mediaUrl,
   navigationUrl,
   scrapeSchemaBehavior,
@@ -43,7 +43,7 @@ const ProductCardApi = {
     title: V09DynamicStringSchema,
     imageUrl: mediaUrl('Product photo.'),
     productPageUrl: navigationUrl().describe('Opened when the card is tapped.'),
-    previewUrl: iframeUrl().optional(),
+    previewUrl: embedUrl().optional(),
     gallery: z.array(z.object({imageUrl: mediaUrl()})).optional(),
   }),
 } satisfies ComponentApi;
@@ -56,7 +56,7 @@ describe('URL schema helpers', () => {
   it('mark the schema with its URL context through describe and optional', () => {
     assert.strictEqual(urlContextOf(mediaUrl()), 'media');
     assert.strictEqual(urlContextOf(navigationUrl().describe('x')), 'navigation');
-    assert.strictEqual(urlContextOf(iframeUrl().optional()), 'iframe');
+    assert.strictEqual(urlContextOf(embedUrl().optional()), 'embed');
     assert.strictEqual(urlContextOf(mediaUrl(undefined, V09DynamicStringSchema)), 'media');
   });
 
@@ -97,7 +97,7 @@ describe('URL schema helpers', () => {
       type: 'DYNAMIC',
       urlContext: 'navigation',
     });
-    assert.deepStrictEqual(tree.shape['previewUrl'], {type: 'DYNAMIC', urlContext: 'iframe'});
+    assert.deepStrictEqual(tree.shape['previewUrl'], {type: 'DYNAMIC', urlContext: 'embed'});
     assert.deepStrictEqual(tree.shape['title'], {type: 'DYNAMIC'});
     const gallery = tree.shape['gallery'];
     assert.ok(gallery.type === 'ARRAY' && gallery.element.type === 'OBJECT');
@@ -118,7 +118,7 @@ describe('x-a2ui-url-context in catalog documents', () => {
       description: 'Product photo.',
     });
     assert.strictEqual(props['productPageUrl'][URL_CONTEXT_KEYWORD], 'navigation');
-    assert.strictEqual(props['previewUrl'][URL_CONTEXT_KEYWORD], 'iframe');
+    assert.strictEqual(props['previewUrl'][URL_CONTEXT_KEYWORD], 'embed');
     assert.strictEqual(props['title'][URL_CONTEXT_KEYWORD], undefined);
     assert.strictEqual(
       props['gallery']['items']['properties']['imageUrl'][URL_CONTEXT_KEYWORD],

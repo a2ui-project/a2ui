@@ -303,11 +303,11 @@ describe('Image Component', () => {
   });
   it('runs the URL baseline even when the resolver does not check url', async () => {
     const svg = 'data:image/svg+xml,%3Csvg%20onload%3Dalert(1)%2F%3E';
-    for (const allowSvgDataUrls of [false, true]) {
+    for (const allowSvg of [false, true]) {
       // The host turns off the resolver check for Image.url, as for a catalog
       // whose schema doesn't mark it.
       const policy = new PermissiveUrlSecurityPolicy({
-        allowSvgDataUrls,
+        ...(allowSvg ? {allowedMediaDataTypes: ['image/svg+xml']} : {}),
         urlProperties: {[basicCatalog.id]: {Image: {url: 'none'}}},
       });
       const svgProcessor = new MessageProcessor([basicCatalog], undefined, {
@@ -331,7 +331,7 @@ describe('Image Component', () => {
       });
       assert.strictEqual(
         el.querySelector('img')?.getAttribute('src') ?? null,
-        allowSvgDataUrls ? svg : null,
+        allowSvg ? svg : null,
       );
       el.remove();
       element = null;

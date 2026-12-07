@@ -44,9 +44,9 @@ interface PolicySpec {
   type: 'permissive' | 'allowlist';
   media?: string[];
   navigation?: string[];
-  iframe?: string[];
+  embed?: string[];
   allowRelative?: UrlContext[];
-  allowSvgDataUrls?: boolean;
+  allowedMediaDataTypes?: string[];
   rewrite?: Partial<Record<UrlContext, {prefix: string}>>;
 }
 
@@ -98,9 +98,9 @@ const KNOWN_KEYS = {
     'type',
     'media',
     'navigation',
-    'iframe',
+    'embed',
     'allowRelative',
-    'allowSvgDataUrls',
+    'allowedMediaDataTypes',
     'rewrite',
   ]),
   resolution: new Set([
@@ -133,7 +133,9 @@ function assertKnownKeys(obj: unknown, allowed: Set<string>, where: string): voi
 function buildPolicy(spec: PolicySpec, where: string): UrlSecurityPolicy {
   assertKnownKeys(spec, KNOWN_KEYS.policy, `${where}.policy`);
   if (spec.type === 'permissive') {
-    return new PermissiveUrlSecurityPolicy({allowSvgDataUrls: spec.allowSvgDataUrls});
+    return new PermissiveUrlSecurityPolicy({
+      allowedMediaDataTypes: spec.allowedMediaDataTypes,
+    });
   }
   assert.equal(spec.type, 'allowlist', `${where}: unknown policy type '${spec.type}'`);
   const rewrite: Partial<Record<UrlContext, (url: string) => string>> = {};
@@ -145,9 +147,9 @@ function buildPolicy(spec: PolicySpec, where: string): UrlSecurityPolicy {
   return new AllowlistUrlSecurityPolicy({
     media: spec.media,
     navigation: spec.navigation,
-    iframe: spec.iframe,
+    embed: spec.embed,
     allowRelative: spec.allowRelative,
-    allowSvgDataUrls: spec.allowSvgDataUrls,
+    allowedMediaDataTypes: spec.allowedMediaDataTypes,
     rewrite,
   });
 }
@@ -269,11 +271,16 @@ export async function runUrlPolicyResolutionCase(
   const errors: A2uiErrorPayload[] = [];
   const processor = new MessageProcessor(loadCatalogs(testCase, conformanceRoot), undefined, {
     urlSecurityPolicy: buildPolicy(testCase.policy, name),
-    openUrlHandler: url => {
-      openedUrls.push(url);
-    },
     reportErrorsOnly: true,
   });
+  const hadWindow = 'window' in globalThis;
+  const previousWindow = (globalThis as {window?: unknown}).window;
+  (globalThis as {window?: unknown}).window = {
+    open: (url: string) => {
+      openedUrls.push(url);
+      return null;
+    },
+  };
   processor.model.onSurfaceCreated.subscribe(surface => {
     surface.onError.subscribe(error => {
       errors.push(error);
@@ -329,44 +336,51 @@ export async function runUrlPolicyResolutionCase(
     });
   };
 
-  processor.processMessages(testCase.messages as never);
-  await flush();
-  check(testCase.expect, `${name}.expect`, false);
-
-  for (const [i, step] of (testCase.steps ?? []).entries()) {
-    const where = `${name}.steps[${i}]`;
-    assertKnownKeys(step, KNOWN_KEYS.resolutionStep, where);
-    assert.ok(
-      (step.messages === undefined) !== (step.dispatchAction === undefined),
-      `${where}: a step has exactly one of messages and dispatchAction`,
-    );
-    openedUrls.length = 0;
-    errors.length = 0;
-    if (step.messages) {
-      processor.processMessages(step.messages as never);
-      await flush();
-      check(step.expect, `${where}.expect`, false);
-      continue;
-    }
-    const dispatch = step.dispatchAction!;
-    assertKnownKeys(dispatch, KNOWN_KEYS.dispatchAction, `${where}.dispatchAction`);
-    const surface = processor.model.getSurface(dispatch.surfaceId);
-    assert.ok(surface, `${where}: no surface '${dispatch.surfaceId}'`);
-    const context = new ComponentContext(surface, dispatch.componentId);
-    const action = context.componentModel.properties['action'];
-    let resolved = context.dataContext.resolveAction(action, {
-      userActivation: dispatch.userActivation ?? true,
-    });
-    if (resolved && typeof (resolved as Promise<unknown>).then === 'function') {
-      resolved = await resolved;
-    }
-    if (resolved && typeof resolved === 'object' && 'event' in resolved) {
-      await context.dispatchAction(resolved);
-    }
+  try {
+    processor.processMessages(testCase.messages as never);
     await flush();
-    check(step.expect, `${where}.expect`, true);
-  }
+    check(testCase.expect, `${name}.expect`, false);
 
-  for (const binder of binders.values()) binder.dispose();
-  processor.dispose();
+    for (const [i, step] of (testCase.steps ?? []).entries()) {
+      const where = `${name}.steps[${i}]`;
+      assertKnownKeys(step, KNOWN_KEYS.resolutionStep, where);
+      assert.ok(
+        (step.messages === undefined) !== (step.dispatchAction === undefined),
+        `${where}: a step has exactly one of messages and dispatchAction`,
+      );
+      openedUrls.length = 0;
+      errors.length = 0;
+      if (step.messages) {
+        processor.processMessages(step.messages as never);
+        await flush();
+        check(step.expect, `${where}.expect`, false);
+        continue;
+      }
+      const dispatch = step.dispatchAction!;
+      assertKnownKeys(dispatch, KNOWN_KEYS.dispatchAction, `${where}.dispatchAction`);
+      const surface = processor.model.getSurface(dispatch.surfaceId);
+      assert.ok(surface, `${where}: no surface '${dispatch.surfaceId}'`);
+      const context = new ComponentContext(surface, dispatch.componentId);
+      const action = context.componentModel.properties['action'];
+      let resolved = context.dataContext.resolveAction(action, {
+        userActivation: dispatch.userActivation ?? true,
+      });
+      if (resolved && typeof (resolved as Promise<unknown>).then === 'function') {
+        resolved = await resolved;
+      }
+      if (resolved && typeof resolved === 'object' && 'event' in resolved) {
+        await context.dispatchAction(resolved);
+      }
+      await flush();
+      check(step.expect, `${where}.expect`, true);
+    }
+  } finally {
+    if (hadWindow) {
+      (globalThis as {window?: unknown}).window = previousWindow;
+    } else {
+      delete (globalThis as {window?: unknown}).window;
+    }
+    for (const binder of binders.values()) binder.dispose();
+    processor.dispose();
+  }
 }

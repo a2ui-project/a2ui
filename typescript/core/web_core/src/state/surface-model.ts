@@ -40,22 +40,6 @@ import {
   type UrlSecurityPolicy,
 } from '../security/url_security_policy.js';
 
-/**
- * Opens a URL that the URL security policy allowed, in place of the default
- * `window.open`. Hosts use it to ask for confirmation, open an in-app browser,
- * or route links themselves.
- *
- * It only ever receives URLs the policy allowed (and possibly rewrote), so it
- * is for presentation, not for security decisions. Where `globalThis.location`
- * exists (in browsers), a relative URL is resolved against it first, so the
- * handler gets an absolute URL; elsewhere the URL is passed as the policy
- * returned it.
- *
- * @param url The allowed URL.
- * @param info Where the URL comes from, such as `{functionName: 'openUrl'}`.
- */
-export type OpenUrlHandler = (url: string, info: UrlCheckInfo) => void | Promise<void>;
-
 /** Options of a {@link SurfaceModel}, set once at construction. */
 export interface SurfaceModelOptions {
   /**
@@ -63,8 +47,6 @@ export interface SurfaceModelOptions {
    * open, or embed. Defaults to `PermissiveUrlSecurityPolicy`.
    */
   readonly urlSecurityPolicy?: UrlSecurityPolicy;
-  /** Opens URLs that `openUrl` was allowed to open, in place of `window.open`. */
-  readonly openUrlHandler?: OpenUrlHandler;
 }
 
 /** The most blocked URLs a surface remembers to report each only once. */
@@ -294,12 +276,6 @@ export class SurfaceModel<
    */
   readonly urlSecurityPolicy: UrlSecurityPolicy;
 
-  /**
-   * Opens URLs that `openUrl` was allowed to open, in place of `window.open`.
-   * Set once at construction from `MessageProcessorOptions.openUrlHandler`.
-   */
-  readonly openUrlHandler?: OpenUrlHandler;
-
   /** Keys of blocked URLs already reported, to warn about each only once. */
   private readonly reportedBlockedUrls = new Set<string>();
   /**
@@ -451,7 +427,6 @@ export class SurfaceModel<
     options?: SurfaceModelOptions,
   ) {
     this.urlSecurityPolicy = options?.urlSecurityPolicy ?? DEFAULT_URL_SECURITY_POLICY;
-    this.openUrlHandler = options?.openUrlHandler;
     if (maxAgentCallCacheEntries !== undefined) {
       assertMaxAgentCallCacheEntries(maxAgentCallCacheEntries);
       this._maxAgentCallCacheEntries = maxAgentCallCacheEntries;
@@ -945,7 +920,7 @@ export class SurfaceModel<
     void this.dispatchWarning({
       ...info,
       code: 'URL_BLOCKED',
-      message: `The URL security policy blocked ${context === 'iframe' ? 'an' : 'a'} ${context} URL (${redactedUrl}) in ${source}.`,
+      message: `The URL security policy blocked ${context === 'embed' ? 'an' : 'a'} ${context} URL (${redactedUrl}) in ${source}.`,
       redactedUrl,
       context,
     });

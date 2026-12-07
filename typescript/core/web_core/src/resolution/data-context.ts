@@ -527,7 +527,7 @@ export class DataContext {
    * ```
    *
    * @param url The URL to check.
-   * @param context How the URL is used: `'media'`, `'navigation'`, or `'iframe'`.
+   * @param context How the URL is used: `'media'`, `'navigation'`, or `'embed'`.
    * @param info Where the URL comes from, such as the function name. The
    *   surface ID is filled in.
    * @return The URL to use, possibly rewritten, or `undefined` when blocked.

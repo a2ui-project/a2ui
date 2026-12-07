@@ -20,9 +20,9 @@
  * - `media`: loaded automatically without a click, such as an image, video,
  *   or audio source.
  * - `navigation`: opened when the user acts, such as a link or `openUrl`.
- * - `iframe`: embedded in a frame.
+ * - `embed`: embedded in the surface.
  */
-export type UrlContext = 'media' | 'navigation' | 'iframe';
+export type UrlContext = 'media' | 'navigation' | 'embed';
 
 /**
  * The URL context a catalog property declares with `x-a2ui-url-context`.
@@ -32,7 +32,7 @@ export type UrlContext = 'media' | 'navigation' | 'iframe';
 export type UrlContextAnnotation = UrlContext | 'none';
 
 /** Every URL context, in a stable order. */
-export const URL_CONTEXTS: readonly UrlContext[] = ['media', 'navigation', 'iframe'];
+export const URL_CONTEXTS: readonly UrlContext[] = ['media', 'navigation', 'embed'];
 
 /**
  * Details about where a URL comes from, for logging and per-component rules.
@@ -85,19 +85,19 @@ export type UrlPropertyMap = Readonly<
 export interface UrlSecurityPolicy {
   /**
    * Returns the URL to use, possibly rewritten (for example through a media
-   * proxy), or `undefined` to block it.
+   * proxy), or nullish (`null` or `undefined`) to block it.
    *
    * @param url The URL, exactly as the agent or data model gave it.
    * @param context How the renderer uses the URL.
    * @param info Where the URL comes from, when known.
-   * @return The URL to use, or `undefined` when it is blocked.
+   * @return The URL to use, or `null` / `undefined` when it is blocked.
    */
-  sanitizeUrl(url: string, context: UrlContext, info?: UrlCheckInfo): string | undefined;
+  sanitizeUrl(url: string, context: UrlContext, info?: UrlCheckInfo): string | null | undefined;
   /**
-   * Whether `data:image/svg+xml` URLs are allowed as `media`. The baseline
-   * blocks them unless the policy opts in.
+   * Extra `data:` media types (such as `'image/svg+xml'`) allowed as `media`,
+   * matched case-insensitively without parameters.
    */
-  readonly allowSvgDataUrls?: boolean;
+  readonly allowedMediaDataTypes?: readonly string[];
   /**
    * URL properties of catalogs the host can't annotate. An entry here wins
    * over a catalog's own `x-a2ui-url-context` annotation.
@@ -107,8 +107,11 @@ export interface UrlSecurityPolicy {
 
 /** Options shared by the built-in policies. */
 export interface UrlSecurityPolicyOptions {
-  /** Allows `data:image/svg+xml` URLs as `media`. Defaults to `false`. */
-  readonly allowSvgDataUrls?: boolean;
+  /**
+   * Extra `data:` media types (such as `'image/svg+xml'`) allowed as `media`,
+   * matched case-insensitively without parameters.
+   */
+  readonly allowedMediaDataTypes?: readonly string[];
   /** URL properties of catalogs the host can't annotate. */
   readonly urlProperties?: UrlPropertyMap;
 }
@@ -122,8 +125,19 @@ const SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
 // `https://` followed by a host, not by another slash (which the URL parser
 // would otherwise skip, turning `https:///evil.example` into a host).
 const HTTP_WITH_AUTHORITY = /^https?:\/\/[^/?#]/i;
-const MEDIA_DATA_URL = /^data:(?:image|audio|video)\/[a-z0-9!#$&^_.+-]+[;,]/i;
-const SVG_DATA_URL = /^data:image\/svg\+xml[;,]/i;
+const DATA_MEDIA_TYPE = /^data:([a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+)[;,]/i;
+
+function isAllowedDataMediaUrl(url: string, allowedMediaDataTypes?: readonly string[]): boolean {
+  const mediaType = DATA_MEDIA_TYPE.exec(url)?.[1]?.toLowerCase();
+  if (!mediaType) return false;
+  if (allowedMediaDataTypes?.some(t => t.toLowerCase() === mediaType)) return true;
+  return (
+    (mediaType.startsWith('image/') ||
+      mediaType.startsWith('audio/') ||
+      mediaType.startsWith('video/')) &&
+    mediaType !== 'image/svg+xml'
+  );
+}
 
 /**
  * The scheme-level kind of a URL that passed the baseline checks.
@@ -142,36 +156,37 @@ export type BaselineUrlKind = 'http' | 'relative' | 'data' | 'mailto' | 'tel';
  *   and `256.0.0.1` are rejected), and a host with non-ASCII characters
  *   (`faß.de`, also when percent-encoded) is rejected; use its punycode form.
  * - `data:` URLs are allowed only as `media`, only with an `image/*`,
- *   `audio/*`, or `video/*` type, and not as `data:image/svg+xml` unless
- *   `allowSvgDataUrls` is set.
+ *   `audio/*`, or `video/*` type (excluding `image/svg+xml` unless opted in
+ *   via `allowedMediaDataTypes`), or another type listed in
+ *   `allowedMediaDataTypes`.
  * - `mailto:` and `tel:` are allowed only as `navigation`.
- * - Relative URLs are allowed as `media` and `navigation`, not as `iframe`.
+ * - Relative URLs are allowed as `media` and `navigation`, not as `embed`.
  * - Every other scheme (`javascript:`, `file:`, `blob:`, and so on) is rejected.
  *
  * @param url The URL to check.
  * @param context How the renderer uses the URL.
- * @param allowSvgDataUrls Whether `data:image/svg+xml` is allowed as `media`.
+ * @param allowedMediaDataTypes Extra `data:` media types allowed as `media`.
  * @return The kind of URL, or `undefined` when the baseline rejects it.
  */
 export function classifyBaselineUrl(
   url: unknown,
   context: UrlContext,
-  allowSvgDataUrls = false,
+  allowedMediaDataTypes?: readonly string[],
 ): BaselineUrlKind | undefined {
   if (typeof url !== 'string' || !url || UNSAFE_CHARACTERS.test(url)) return undefined;
 
   const scheme = SCHEME.exec(url)?.[1]?.toLowerCase();
   if (scheme === undefined) {
     if (url.startsWith('//')) return undefined;
-    return context === 'iframe' ? undefined : 'relative';
+    return context === 'embed' ? undefined : 'relative';
   }
   switch (scheme) {
     case 'http':
     case 'https':
       return HTTP_WITH_AUTHORITY.test(url) && hasUnambiguousHost(url) ? 'http' : undefined;
     case 'data':
-      if (context !== 'media' || !MEDIA_DATA_URL.test(url)) return undefined;
-      return SVG_DATA_URL.test(url) && !allowSvgDataUrls ? undefined : 'data';
+      if (context !== 'media') return undefined;
+      return isAllowedDataMediaUrl(url, allowedMediaDataTypes) ? 'data' : undefined;
     case 'mailto':
     case 'tel':
       return context === 'navigation' ? scheme : undefined;
@@ -186,14 +201,14 @@ export function classifyBaselineUrl(
  *
  * @param url The URL to check.
  * @param context How the renderer uses the URL.
- * @param allowSvgDataUrls Whether `data:image/svg+xml` is allowed as `media`.
+ * @param allowedMediaDataTypes Extra `data:` media types allowed as `media`.
  */
 export function checkUrlBaseline(
   url: unknown,
   context: UrlContext,
-  allowSvgDataUrls = false,
+  allowedMediaDataTypes?: readonly string[],
 ): string | undefined {
-  return classifyBaselineUrl(url, context, allowSvgDataUrls) === undefined
+  return classifyBaselineUrl(url, context, allowedMediaDataTypes) === undefined
     ? undefined
     : (url as string);
 }
@@ -267,27 +282,29 @@ function hasUnambiguousHost(url: string): boolean {
  * ```ts
  * // Same as leaving `urlSecurityPolicy` unset, but also allows SVG data URLs.
  * new MessageProcessor([basicCatalog], undefined, {
- *   urlSecurityPolicy: new PermissiveUrlSecurityPolicy({allowSvgDataUrls: true}),
+ *   urlSecurityPolicy: new PermissiveUrlSecurityPolicy({
+ *     allowedMediaDataTypes: ['image/svg+xml'],
+ *   }),
  * });
  * ```
  */
 export class PermissiveUrlSecurityPolicy implements UrlSecurityPolicy {
-  readonly allowSvgDataUrls: boolean;
+  readonly allowedMediaDataTypes: readonly string[];
   readonly urlProperties?: UrlPropertyMap;
 
   /**
    * Creates a permissive policy.
    *
-   * @param options Optional SVG data URL opt-in and URL property map.
+   * @param options Optional extra `data:` media types and URL property map.
    */
   constructor(options: UrlSecurityPolicyOptions = {}) {
-    this.allowSvgDataUrls = options.allowSvgDataUrls ?? false;
+    this.allowedMediaDataTypes = [...(options.allowedMediaDataTypes ?? [])];
     this.urlProperties = options.urlProperties;
   }
 
   /** {@inheritDoc UrlSecurityPolicy.sanitizeUrl} */
   sanitizeUrl(url: string, context: UrlContext, _info?: UrlCheckInfo): string | undefined {
-    return checkUrlBaseline(url, context, this.allowSvgDataUrls);
+    return checkUrlBaseline(url, context, this.allowedMediaDataTypes);
   }
 }
 
@@ -314,8 +331,8 @@ export function applyUrlSecurityPolicy(
   context: UrlContext,
   info?: UrlCheckInfo,
 ): string | undefined {
-  const allowSvg = Boolean(policy.allowSvgDataUrls);
-  if (checkUrlBaseline(url, context, allowSvg) === undefined) return undefined;
+  const allowedMediaDataTypes = policy.allowedMediaDataTypes;
+  if (checkUrlBaseline(url, context, allowedMediaDataTypes) === undefined) return undefined;
   let result: unknown;
   try {
     result = policy.sanitizeUrl(url as string, context, info);
@@ -323,7 +340,7 @@ export function applyUrlSecurityPolicy(
     return undefined;
   }
   if (typeof result !== 'string') return undefined;
-  return result === url ? result : checkUrlBaseline(result, context, allowSvg);
+  return result === url ? result : checkUrlBaseline(result, context, allowedMediaDataTypes);
 }
 
 /**

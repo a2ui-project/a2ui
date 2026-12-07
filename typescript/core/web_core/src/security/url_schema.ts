@@ -73,12 +73,12 @@ interface UrlContextDef {
 
 /**
  * Whether a value is a URL context annotation (`media`, `navigation`,
- * `iframe`, or `none`).
+ * `embed`, or `none`).
  *
  * @param value The value to check.
  */
 export function isUrlContextAnnotation(value: unknown): value is UrlContextAnnotation {
-  return value === 'media' || value === 'navigation' || value === 'iframe' || value === 'none';
+  return value === 'media' || value === 'navigation' || value === 'embed' || value === 'none';
 }
 
 /**
@@ -246,9 +246,9 @@ export function navigationUrl<T extends z.ZodTypeAny = typeof DynamicStringSchem
  * @param base The schema of the property's values. Defaults to the v1.0
  *   `DynamicStringSchema`.
  */
-export function iframeUrl<T extends z.ZodTypeAny = typeof DynamicStringSchema>(
+export function embedUrl<T extends z.ZodTypeAny = typeof DynamicStringSchema>(
   description?: string,
   base?: T,
 ): UrlSchema<T> {
-  return urlSchema('iframe', base ?? (DynamicStringSchema as unknown as T), description);
+  return urlSchema('embed', base ?? (DynamicStringSchema as unknown as T), description);
 }
