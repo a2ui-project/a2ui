@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@astrojs/starlight": "^0.32.0",
+    "@pagefind/default-ui": "^1.6.0",
     "astro": "^5.5.0",
     "mdast-util-from-markdown": "^2.1.0",
     "mdast-util-gfm": "^3.1.0",
