@@ -23,6 +23,9 @@
 # - Atomic rollback of a failed turn so the next turn succeeds against the last
 #   committed state.
 # - Deleting a surface on one turn and re-creating it on the next turn.
+# - Accepting an update to a surface another agent created, when the state is
+#   made with `assumeUnknownSurfaces`, on the catalog `surfaceCatalogIds` gives
+#   or else the first one that fits.
 
 # --- Direct JSON multi-turn state ---
 
@@ -512,3 +515,553 @@
                 "@path": "/title"
           data:
             title: "Committed"
+
+# --- v1.0 @index template-scope checks ---
+
+- name: test_renderer_state_express_index_at_root_rejected
+  description: Calling the v1.0 @index system function on the root component, which is outside any list template, is rejected with a ValidationError.
+  action: renderer_state_turns
+  catalogs:
+    - "test_data/catalogs/simplified_catalog_v1_0.json"
+  turns:
+    - format: express
+      response: |-
+        <a2ui>
+        surface("s1")
+        root = Text(@index())
+        </a2ui>
+      expect_error:
+        category: "ValidationError"
+        message: "@index"
+
+- name: test_renderer_state_direct_json_index_on_static_child_rejected
+  description: Calling @index on a component reachable from the root via static child references without crossing a list template is rejected with a ValidationError.
+  action: renderer_state_turns
+  catalogs:
+    - "test_data/catalogs/simplified_catalog_v1_0.json"
+  turns:
+    - format: direct_json
+      response: |-
+        <a2ui-json>
+        [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s1",
+              "catalogId": "conformance/simplified"
+            }
+          },
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                {"id": "root", "component": "Column", "children": ["card"]},
+                {"id": "card", "component": "Card", "child": "hdr"},
+                {"id": "hdr", "component": "Text", "text": {"@call": "@index"}}
+              ]
+            }
+          }
+        ]
+        </a2ui-json>
+      expect_error:
+        category: "ValidationError"
+        message: "@index"
+
+- name: test_renderer_state_shared_template_and_static_child_index_rejected
+  description: A component calling @index that is referenced both via a list template and directly via a static child path from root is instantiated outside a list template on the static branch and rejected.
+  action: renderer_state_turns
+  catalogs:
+    - "test_data/catalogs/simplified_catalog_v1_0.json"
+  turns:
+    - format: express
+      response: |-
+        <a2ui>
+        surface("s1")
+        root = Column([row, items_list])
+        items_list = Column(_template($/items, row))
+        row = Text(@index())
+        </a2ui>
+      expect_error:
+        category: "ValidationError"
+        message: "@index"
+
+- name: test_renderer_state_template_and_nested_static_child_index_accepted_and_orphan_preserved
+  description: Calling @index inside a list template item and its static descendant passes, orphaned template components left behind on later turns do not fail subsequent checks, and an out-of-scope @index update rolls back atomically.
+  action: renderer_state_turns
+  catalogs:
+    - "test_data/catalogs/simplified_catalog_v1_0.json"
+  turns:
+    - format: express
+      response: |-
+        <a2ui>
+        surface("s1")
+        root = Column(_template($/items, item_box))
+        item_box = Column([item_label])
+        item_label = Text(@index(1))
+        </a2ui>
+      expect_surfaces:
+        s1:
+          components:
+            root:
+              component: "Column"
+              children:
+                componentId: "item_box"
+                path: "/items"
+            item_box:
+              component: "Column"
+              children: ["item_label"]
+            item_label:
+              component: "Text"
+              text:
+                "@call": "@index"
+                args:
+                  offset: 1
+          data: {}
+    - format: express
+      response: |-
+        <a2ui>
+        surface("s1", update=true)
+        root = Text("Summary")
+        </a2ui>
+      expect_surfaces:
+        s1:
+          components:
+            root:
+              component: "Text"
+              text: "Summary"
+            item_box:
+              component: "Column"
+              children: ["item_label"]
+            item_label:
+              component: "Text"
+              text:
+                "@call": "@index"
+                args:
+                  offset: 1
+          data: {}
+    - format: express
+      response: |-
+        <a2ui>
+        surface("s1", update=true)
+        $/status = "bad"
+        root = Text(@index())
+        </a2ui>
+      expect_error:
+        category: "ValidationError"
+        message: "@index"
+    - format: express
+      response: |-
+        <a2ui>
+        surface("s1", update=true)
+        $/status = "ok"
+        </a2ui>
+      expect_surfaces:
+        s1:
+          components:
+            root:
+              component: "Text"
+              text: "Summary"
+            item_box:
+              component: "Column"
+              children: ["item_label"]
+            item_label:
+              component: "Text"
+              text:
+                "@call": "@index"
+                args:
+                  offset: 1
+          data:
+            status: "ok"
+
+# --- Surfaces another agent created ---
+
+- name: test_renderer_state_assumes_unknown_surface_when_asked
+  description: A state made with assumeUnknownSurfaces accepts an update to a surface it never saw created, as a sub-agent sends to a surface another agent created, and keeps the surface for the next turn.
+  action: renderer_state_turns
+  assumeUnknownSurfaces: true
+  catalogs:
+    - "test_data/catalogs/simplified_catalog_v1_0.json"
+  turns:
+    - format: direct_json
+      response: |-
+        <a2ui-json>
+        [
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "shared_surface",
+              "components": [
+                {"id": "status", "component": "Text", "text": "Ready"}
+              ]
+            }
+          }
+        ]
+        </a2ui-json>
+      expect_surfaces:
+        shared_surface:
+          components:
+            status:
+              component: "Text"
+              text: "Ready"
+    - payload:
+        - version: "1.0"
+          updateDataModel:
+            surfaceId: "shared_surface"
+            path: "/title"
+            value: "Updated"
+      expect_surfaces:
+        shared_surface:
+          components:
+            status:
+              component: "Text"
+              text: "Ready"
+          data:
+            title: "Updated"
+
+- name: test_renderer_state_does_not_assume_a_surface_the_payload_deleted
+  description: Even a state made with assumeUnknownSurfaces rejects an update to a surface that an earlier message of the same payload deleted, since the renderer no longer holds it.
+  action: renderer_state_turns
+  assumeUnknownSurfaces: true
+  catalogs:
+    - "test_data/catalogs/simplified_catalog_v1_0.json"
+  turns:
+    - payload:
+        - version: "1.0"
+          deleteSurface:
+            surfaceId: "shared_surface"
+        - version: "1.0"
+          updateComponents:
+            surfaceId: "shared_surface"
+            components:
+              - id: "status"
+                component: "Text"
+                text: "Ready"
+      expect_error:
+        category: "ValidationError"
+
+- name: test_renderer_state_accepts_a_dangling_reference_on_an_assumed_surface
+  description: The tree of an assumed surface is not checked on later turns either, so a component may refer to a child the state never saw, which another agent may have added.
+  action: renderer_state_turns
+  assumeUnknownSurfaces: true
+  catalogs:
+    - "test_data/catalogs/simplified_catalog_v1_0.json"
+  turns:
+    - payload:
+        - version: "1.0"
+          updateComponents:
+            surfaceId: "shared_surface"
+            components:
+              - id: "status"
+                component: "Text"
+                text: "Ready"
+      expect_surfaces:
+        shared_surface:
+          components:
+            status:
+              component: "Text"
+              text: "Ready"
+    - payload:
+        - version: "1.0"
+          updateComponents:
+            surfaceId: "shared_surface"
+            components:
+              - id: "list"
+                component: "Column"
+                children: ["status", "never_seen"]
+      expect_surfaces:
+        shared_surface:
+          components:
+            status:
+              component: "Text"
+              text: "Ready"
+            list:
+              component: "Column"
+              children: ["status", "never_seen"]
+
+- name: test_renderer_state_rejects_creating_an_assumed_surface_again
+  description: The renderer already holds a surface that the state assumes, so a createSurface for it is rejected, and the state keeps the surface as it was.
+  action: renderer_state_turns
+  assumeUnknownSurfaces: true
+  catalogs:
+    - "test_data/catalogs/simplified_catalog_v1_0.json"
+  turns:
+    - payload:
+        - version: "1.0"
+          updateComponents:
+            surfaceId: "shared_surface"
+            components:
+              - id: "status"
+                component: "Text"
+                text: "Ready"
+      expect_surfaces:
+        shared_surface:
+          components:
+            status:
+              component: "Text"
+              text: "Ready"
+    - payload:
+        - version: "1.0"
+          createSurface:
+            surfaceId: "shared_surface"
+            catalogId: "conformance/simplified"
+            components:
+              - id: "root"
+                component: "Text"
+                text: "New"
+      expect_error:
+        category: "ValidationError"
+    - payload:
+        - version: "1.0"
+          updateDataModel:
+            surfaceId: "shared_surface"
+            path: "/title"
+            value: "Updated"
+      expect_surfaces:
+        shared_surface:
+          components:
+            status:
+              component: "Text"
+              text: "Ready"
+          data:
+            title: "Updated"
+
+- name: test_renderer_state_does_not_assume_a_surface_deleted_in_an_earlier_turn
+  description: Once the state saw a surface deleted, it rejects an update to it on a later turn, since the renderer no longer holds it, until the surface is created again.
+  action: renderer_state_turns
+  assumeUnknownSurfaces: true
+  catalogs:
+    - "test_data/catalogs/simplified_catalog_v1_0.json"
+  turns:
+    - payload:
+        - version: "1.0"
+          updateComponents:
+            surfaceId: "shared_surface"
+            components:
+              - id: "status"
+                component: "Text"
+                text: "Ready"
+      expect_surfaces:
+        shared_surface:
+          components:
+            status:
+              component: "Text"
+              text: "Ready"
+    - payload:
+        - version: "1.0"
+          deleteSurface:
+            surfaceId: "shared_surface"
+      expect_surfaces: {}
+    - payload:
+        - version: "1.0"
+          updateComponents:
+            surfaceId: "shared_surface"
+            components:
+              - id: "status"
+                component: "Text"
+                text: "Back"
+      expect_error:
+        category: "ValidationError"
+    - payload:
+        - version: "1.0"
+          createSurface:
+            surfaceId: "shared_surface"
+            catalogId: "conformance/simplified"
+            components:
+              - id: "root"
+                component: "Text"
+                text: "New"
+      expect_surfaces:
+        shared_surface:
+          components:
+            root:
+              component: "Text"
+              text: "New"
+    - payload:
+        - version: "1.0"
+          updateDataModel:
+            surfaceId: "shared_surface"
+            path: "/title"
+            value: "Updated"
+      expect_surfaces:
+        shared_surface:
+          components:
+            root:
+              component: "Text"
+              text: "New"
+          data:
+            title: "Updated"
+
+- name: test_renderer_state_forgets_a_delete_that_was_rolled_back
+  description: A turn that deletes a surface and then fails is rolled back whole, so the state assumes the surface on the next turn, as if it had not been deleted.
+  action: renderer_state_turns
+  assumeUnknownSurfaces: true
+  catalogs:
+    - "test_data/catalogs/simplified_catalog_v1_0.json"
+  turns:
+    - payload:
+        - version: "1.0"
+          deleteSurface:
+            surfaceId: "shared_surface"
+        - version: "1.0"
+          updateComponents:
+            surfaceId: "other_surface"
+            components:
+              - id: "unknown"
+                component: "NotInTheCatalog"
+      expect_error:
+        category: "ValidationError"
+    - payload:
+        - version: "1.0"
+          updateComponents:
+            surfaceId: "shared_surface"
+            components:
+              - id: "status"
+                component: "Text"
+                text: "Ready"
+      expect_surfaces:
+        shared_surface:
+          components:
+            status:
+              component: "Text"
+              text: "Ready"
+
+- name: test_renderer_state_keeps_the_catalog_it_guessed_for_an_assumed_surface
+  description: Without surfaceCatalogIds, an assumed surface is made on the first catalog that fits the first payload that updates it, and stays on it, so a later turn is checked against that catalog.
+  action: renderer_state_turns
+  assumeUnknownSurfaces: true
+  catalogs:
+    - "test_data/catalogs/simplified_catalog_v1_0.json"
+    - "test_data/catalogs/custom_catalog_v1_0.json"
+  turns:
+    - payload:
+        - version: "1.0"
+          updateDataModel:
+            surfaceId: "shared_surface"
+            path: "/level"
+            value: 3
+      expect_surfaces:
+        shared_surface:
+          components: {}
+          data:
+            level: 3
+    - payload:
+        - version: "1.0"
+          updateComponents:
+            surfaceId: "shared_surface"
+            components:
+              - id: "gauge"
+                component: "Gauge"
+                value: 3
+      expect_error:
+        category: "ValidationError"
+
+- name: test_renderer_state_makes_an_assumed_surface_on_the_given_catalog
+  description: With surfaceCatalogIds, an assumed surface is made on the catalog given for it, even when an earlier catalog fits the first payload that updates it.
+  action: renderer_state_turns
+  assumeUnknownSurfaces: true
+  surfaceCatalogIds:
+    shared_surface: "conformance/custom"
+  catalogs:
+    - "test_data/catalogs/simplified_catalog_v1_0.json"
+    - "test_data/catalogs/custom_catalog_v1_0.json"
+  turns:
+    - payload:
+        - version: "1.0"
+          updateDataModel:
+            surfaceId: "shared_surface"
+            path: "/level"
+            value: 3
+      expect_surfaces:
+        shared_surface:
+          components: {}
+          data:
+            level: 3
+    - payload:
+        - version: "1.0"
+          updateComponents:
+            surfaceId: "shared_surface"
+            components:
+              - id: "gauge"
+                component: "Gauge"
+                value: 3
+      expect_surfaces:
+        shared_surface:
+          components:
+            gauge:
+              component: "Gauge"
+              value: 3
+          data:
+            level: 3
+
+- name: test_renderer_state_rejects_an_assumed_surface_whose_given_catalog_is_not_active
+  description: A catalog given in surfaceCatalogIds must be active, so an update to a surface on another one is rejected.
+  action: renderer_state_turns
+  assumeUnknownSurfaces: true
+  surfaceCatalogIds:
+    shared_surface: "conformance/not_active"
+  catalogs:
+    - "test_data/catalogs/simplified_catalog_v1_0.json"
+  turns:
+    - payload:
+        - version: "1.0"
+          updateComponents:
+            surfaceId: "shared_surface"
+            components:
+              - id: "status"
+                component: "Text"
+                text: "Ready"
+      expect_error:
+        category: "ValidationError"
+        message: "conformance/not_active"
+
+- name: test_renderer_state_runs_a_nested_call_in_the_given_catalog
+  description: A call nested in a callRendererFunction that names no catalog runs in the default catalog of the surface, so on an assumed surface it runs in the catalog surfaceCatalogIds gives.
+  action: renderer_state_turns
+  assumeUnknownSurfaces: true
+  surfaceCatalogIds:
+    shared_surface: "conformance/agent_functions"
+  catalogs:
+    - "test_data/catalogs/allowed_callers_catalog_v1_0.json"
+    - "test_data/catalogs/agent_functions_catalog_v1_0.json"
+  turns:
+    - payload:
+        - version: "1.0"
+          callRendererFunction:
+            surfaceId: "shared_surface"
+            functionCallId: "call_1"
+            callFunction:
+              "@call": "notify"
+              catalogId: "conformance/agent_functions"
+              args:
+                message:
+                  "@call": "peek"
+                  args:
+                    key: "k"
+      expect_surfaces: {}
+
+- name: test_renderer_state_rejects_a_nested_call_the_given_catalog_does_not_declare
+  description: The same call is rejected when the catalog given for the surface does not declare the nested function, though another active catalog does.
+  action: renderer_state_turns
+  assumeUnknownSurfaces: true
+  surfaceCatalogIds:
+    shared_surface: "https://a2ui.org/catalogs/v10/allowed_callers"
+  catalogs:
+    - "test_data/catalogs/allowed_callers_catalog_v1_0.json"
+    - "test_data/catalogs/agent_functions_catalog_v1_0.json"
+  turns:
+    - payload:
+        - version: "1.0"
+          callRendererFunction:
+            surfaceId: "shared_surface"
+            functionCallId: "call_1"
+            callFunction:
+              "@call": "notify"
+              catalogId: "conformance/agent_functions"
+              args:
+                message:
+                  "@call": "peek"
+                  args:
+                    key: "k"
+      expect_error:
+        category: "ValidationError"

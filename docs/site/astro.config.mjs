@@ -247,6 +247,10 @@ export default defineConfig({
               slug: 'guides/macros',
             },
             {
+              label: 'How to Extend the A2UI Agent SDK',
+              slug: 'guides/extending-the-agent-sdk',
+            },
+            {
               label: 'Model Context Protocol (MCP)',
               collapsed: true,
               items: [
@@ -317,6 +321,10 @@ export default defineConfig({
                 {
                   label: 'A2A Extension',
                   slug: 'specification/v1.0-a2ui-extension-specification',
+                },
+                {
+                  label: 'MCP Extension',
+                  slug: 'specification/v1.0-mcp-extension-specification',
                 },
                 {
                   label: 'Evolution Guide',

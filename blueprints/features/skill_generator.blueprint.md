@@ -138,13 +138,14 @@ class Skill {
 - Serializes a YAML header enclosed within `---` delimiters, followed by two newlines and the stripped content ending with a newline.
 - The YAML header MUST include `name` and `description`.
 - If `metadata` is provided and non-empty, it is serialized under the `metadata:` key.
-- A YAML parser MUST read every string in the header back as the same string, never as a key, a number, a date or a boolean, whether it follows YAML 1.1, as PyYAML does, or YAML 1.2. An SDK that writes the header itself double-quotes every string value and every key below the top level, rather than deciding case by case; one that writes it with a YAML library lets the library quote what needs it.
+- A YAML parser MUST read every string in the header back as the same string, never as a key, a number, a date or a boolean, whether it follows YAML 1.1, as PyYAML does, or YAML 1.2. An SDK double-quotes every string value and every key below the top level, rather than deciding case by case. A YAML library may write the header only if it is configured to do the same, since a library that quotes only what its own YAML version needs, as PyYAML does for YAML 1.1, leaves strings such as `1e3` plain.
 - SDK-internal properties MUST NOT be included in frontmatter.
 
+<!-- prettier-ignore -->
 ```markdown
 ---
-name: a2ui-core
-description: Core A2UI protocol instructions and syntax rules for UI generation.
+name: "a2ui-core"
+description: "Core A2UI protocol instructions and syntax rules for UI generation."
 ---
 
 # Content Body...
