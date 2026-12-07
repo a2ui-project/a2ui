@@ -1008,7 +1008,7 @@ def test_the_strictest_of_conflicting_marks_applies() -> None:
                         "type": "object",
                         "properties": {
                             "component": {"const": "Frame"},
-                            "src": {"type": "string", "x-a2ui-url-context": "iframe"},
+                            "src": {"type": "string", "x-a2ui-url-context": "embed"},
                         },
                     },
                 ],
@@ -1024,10 +1024,10 @@ def test_the_strictest_of_conflicting_marks_applies() -> None:
             ),
         ],
         policy=AllowlistUrlSecurityPolicy(
-            media=["cdn.example.com"], iframe=["frames.example.com"]
+            media=["cdn.example.com"], embed=["frames.example.com"]
         ),
     )
-    assert [(b.property_name, b.context) for b in result.blocked] == [("src", "iframe")]
+    assert [(b.property_name, b.context) for b in result.blocked] == [("src", "embed")]
 
 
 def test_a_mark_on_a_list_applies_to_its_items() -> None:
