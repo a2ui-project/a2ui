@@ -22,9 +22,8 @@ import re
 from types import SimpleNamespace
 from typing import Any
 
+from a2a.types import DataPart, Message, Part, Role, TextPart
 import pytest
-
-from a2a.types import Message, Part, Role, TextPart
 
 from a2ui.a2a import create_a2ui_parts, get_a2ui_extension_uri
 from a2ui.core import AgentFunction
@@ -68,6 +67,7 @@ def test_a2a_preserves_rpc_replies_and_processes_other_parts(
         )
 
         async def tokens() -> Any:
+            assert sent, "The RPC reply must be enqueued before the model turn"
             model_turns.append(None)
             yield '<a2ui>\nsurface("s")\nroot = Text("Ready")\n</a2ui>'
 
@@ -126,10 +126,24 @@ def test_a2a_preserves_rpc_replies_and_processes_other_parts(
         replies = [
             part.root.data["agentFunctionResponse"]
             for part in sent
-            if hasattr(part.root, "data") and "agentFunctionResponse" in part.root.data
+            if isinstance(part.root, DataPart)
+            and "agentFunctionResponse" in part.root.data
         ]
         assert function_calls == [None]
         assert replies == [{"functionCallId": "lookup-1", "value": {"status": "ready"}}]
         assert len(model_turns) == (0 if companion is None else 1)
+
+        first_part = sent[0].root
+        assert isinstance(first_part, DataPart)
+        assert "agentFunctionResponse" in first_part.data
+        if companion is None:
+            assert len(sent) == 1
+        else:
+            assert any(
+                isinstance(part.root, DataPart)
+                and "createSurface" in part.root.data
+                and part.root.data["createSurface"]["surfaceId"] == "s"
+                for part in sent[1:]
+            )
 
     asyncio.run(run())
