@@ -167,9 +167,8 @@ void main() {
         );
       }
       expect(
-        AllowlistUrlSecurityPolicy(
-          media: ['127.0.0.1:8080', '[::1]'],
-        ).sanitizeUrl('https://127.0.0.1:8080/', UrlContext.media),
+        AllowlistUrlSecurityPolicy(media: ['127.0.0.1:8080', '[::1]'])
+            .sanitizeUrl('https://127.0.0.1:8080/', UrlContext.media),
         'https://127.0.0.1:8080/',
       );
     });

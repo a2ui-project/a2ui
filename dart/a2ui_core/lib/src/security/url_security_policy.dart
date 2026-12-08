@@ -125,8 +125,11 @@ typedef UrlPropertyMap = Map<String, Map<String, Map<String, UrlContext?>>>;
 
 /// Checks a URL a component or function is about to load, open, or embed,
 /// and returns the URL to use, or null when it is blocked.
-typedef UrlSanitizer =
-    String? Function(String url, UrlContext context, {UrlCheckInfo? info});
+typedef UrlSanitizer = String? Function(
+  String url,
+  UrlContext context, {
+  UrlCheckInfo? info,
+});
 
 /// Opens [url] on behalf of the basic catalog's `openUrl` function.
 ///

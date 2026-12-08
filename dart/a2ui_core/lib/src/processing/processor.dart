@@ -1208,7 +1208,7 @@ class MessageProcessor<T extends ComponentApi> {
       metadata: operation.metadata,
       maxAgentCallCacheEntries: maxAgentCallCacheEntries,
       urlSecurityPolicy: urlSecurityPolicy,
-        // Only a v1.0 surface routes calls to the agent, and only when this
+      // Only a v1.0 surface routes calls to the agent, and only when this
       // processor can send it messages. Once the surface is deleted, a call
       // that was waiting on a local argument is cancelled instead of sent.
       callAgentFunction:

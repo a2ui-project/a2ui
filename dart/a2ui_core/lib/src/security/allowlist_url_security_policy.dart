@@ -16,8 +16,11 @@ import 'url_security_policy.dart';
 
 /// Rewrites an allowed URL, for example to route it through a proxy.
 /// Returns the URL to use, or null to block it.
-typedef UrlRewriteHook =
-    String? Function(String url, UrlContext context, UrlCheckInfo? info);
+typedef UrlRewriteHook = String? Function(
+  String url,
+  UrlContext context,
+  UrlCheckInfo? info,
+);
 
 /// A policy that limits each URL context to a list of hosts.
 ///
