@@ -20,6 +20,7 @@ import asyncio
 import pathlib
 import re
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -66,6 +67,38 @@ def test_buffered_retry_discards_incomplete_or_invalid_attempt(invalid: str) -> 
             return VALID
 
         messages = await _retry_example()(processor, "Show my order", call_llm)
+        assert len(prompts) == 2
+        assert invalid in prompts[1]
+        assert state.surface_ids == ["s"]
+        state.check_topology(state.surface_ids)
+        assert messages
+
+    asyncio.run(run())
+
+
+def test_buffered_retry_creates_state_when_processor_has_none() -> None:
+    async def run() -> None:
+        catalog = BasicCatalog(ProtocolVersion.V1_0)
+        processor = A2uiGenerator([CatalogConfig(catalog)]).create_processor(
+            {"1.0": {"supportedCatalogIds": [catalog.catalog_id]}}
+        )
+        state = processor.create_state()
+        invalid = VALID.removesuffix("</a2ui>")
+        prompts: list[str] = []
+
+        async def call_llm(prompt: str) -> str:
+            prompts.append(prompt)
+            if len(prompts) == 1:
+                return invalid
+            assert state.surface_ids == []
+            return VALID
+
+        with patch.object(
+            processor, "create_state", return_value=state
+        ) as create_state:
+            messages = await _retry_example()(processor, "Show my order", call_llm)
+
+        create_state.assert_called_once_with()
         assert len(prompts) == 2
         assert invalid in prompts[1]
         assert state.surface_ids == ["s"]
@@ -123,5 +156,10 @@ def test_buffered_retry_restores_existing_surface_before_retry() -> None:
         assert attempts == 2
         assert messages
         state.check_topology(state.surface_ids)
+        updated_surface = state.get_surface("s")
+        assert updated_surface is not None
+        updated_root = updated_surface.components_model.get("root")
+        assert updated_root is not None
+        assert updated_root.properties["text"] == "Updated"
 
     asyncio.run(run())
