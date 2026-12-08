@@ -65,11 +65,11 @@ When creating or modifying Swift source files, agents must adhere to
   propagation.
 - **Swift Testing**: Use `import Testing`, `@Test`, `#expect`, and `try #require(...)`.
 - **No `@testable import`**: Test only the public API surface.
-- **Changelog updates**: When changing `public` APIs or consumer-visible behavior in library
-  products (`A2UISwiftCore`, `A2UISwiftUI`, `BasicCatalog`, `BasicCatalogSwiftUI`), add an entry
-  under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) following
-  [update-changelog](../.agents/skills/update-changelog/SKILL.md). Exclude changes confined to
-  `swift/sample/`, tests, or internal refactors.
+- **Changelog policy**: Do not edit [CHANGELOG.md](CHANGELOG.md) in feature PRs. Release notes are
+  generated at release time via [a2ui-release-notes](../.agents/skills/a2ui-release-notes/SKILL.md).
+  For breaking changes to published library products (`A2UISwiftCore`, `A2UISwiftUI`,
+  `BasicCatalog`, `BasicCatalogSwiftUI`), mark the PR title with `!`, add the `breaking-change`
+  label or a `BREAKING CHANGE:` footer, and describe migration steps in the PR description.
 
 ---
 

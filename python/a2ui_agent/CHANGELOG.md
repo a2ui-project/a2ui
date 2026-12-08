@@ -1,4 +1,65 @@
-## Unreleased
+## 0.14.0
+
+<!-- release-notes: a2ui-agent-sdk 0.14.0 range python/a2ui-agent-sdk/v0.13.0..e832da6f4c03324164b0ce31fb73533c7ebb428d -->
+
+- Added the unified `a2ui.agent` public facade package
+  ([#4549](https://github.com/a2ui-project/a2ui/pull/4549)).
+- `ExpressPromptGenerator` now documents component property descriptions shared
+  by a strict majority of a catalog's components once in a
+  `Common Component Properties` section while keeping full positional component
+  signatures and preserving per-component description overrides
+  ([#3403](https://github.com/a2ui-project/a2ui/issues/3403), [#4421](https://github.com/a2ui-project/a2ui/pull/4421)).
+- **BREAKING CHANGE**: (v1_0) `RendererState.check_topology` and
+  `validate_payload` on created surfaces (and therefore `Parser.parse_response`
+  and `ResponseStream`) reject v1.0 `{"@call": "@index"}` function calls on
+  components reachable from the surface root without crossing a list template,
+  raising `A2uiValidationError`; string arguments evaluated at render time by
+  catalog functions such as `formatString` are not parsed. Recommended
+  migration: call `@index` only on components rendered inside a
+  `{componentId, path}` list template
+  ([#4357](https://github.com/a2ui-project/a2ui/issues/4357),
+  [#4358](https://github.com/a2ui-project/a2ui/pull/4358)).
+- (v1_0) `DirectJsonPromptGenerator.generate_base_rules` adds a workflow rule
+  telling the model that component IDs must be UAX 31 identifiers (letters,
+  digits and underscores, not starting with a digit), which v1.0 validators
+  require but the `ComponentId` schema does not state. Prompts for earlier
+  protocol versions are unchanged
+  ([#4609](https://github.com/a2ui-project/a2ui/issues/4609), [#4615](https://github.com/a2ui-project/a2ui/pull/4615)).
+- Added `RendererState.commit(payload)` for atomic apply + topology validation
+  and `RendererState.surface_catalogs` for reading tracked surface default
+  catalogs, and updated `validate_payload` to preserve
+  `surface_catalog_ids={surface_id: None}` as defaultless v1.0 surfaces
+  ([#4471](https://github.com/a2ui-project/a2ui/pull/4471)).
+- Added the `@experimental` catalog inspection module `a2ui.utils.experimental`
+  (`CatalogSchemaInspector`, `PropertyInfo`, `PropertyKind`,
+  `PropertyValueType`, and `resolve_default_catalog_id`)
+  ([#4471](https://github.com/a2ui-project/a2ui/pull/4471)).
+- Added advisory v1.0 placement hints (`allowed_parents`, `allowed_children`)
+  to `@macro` and a read-only `MacroExpander.surface_catalogs` snapshot
+  ([#4471](https://github.com/a2ui-project/a2ui/pull/4471)).
+- The Express decompiler writes every multi-line string as a raw
+  triple-quoted string (`r"""..."""`), falling back to an escaped triple-quoted
+  string when a value contains `"""` or ends in `"`, and the Express prompt
+  tells the model to write code and long multi-line text the same way.
+  `ExpressParser` now recognizes `r`/`R` raw string prefixes (via an optional
+  `raw_string_prefixes` argument on `BlockLexer`) so a raw string ending in `\`
+  does not swallow the closing `</a2ui>` tag
+  ([#4480](https://github.com/a2ui-project/a2ui/pull/4480)).
+- `Skill.to_markdown()` writes every string value in the YAML frontmatter, and
+  every key below the top level, in double quotes and on one line, so a string
+  such as `1e3` or `0o17` reads back as a string under YAML 1.2 as well as
+  YAML 1.1. For any other value, the parsed frontmatter is unchanged
+  ([#4559](https://github.com/a2ui-project/a2ui/issues/4559),
+  [#4560](https://github.com/a2ui-project/a2ui/pull/4560)).
+- `RendererState(catalogs, assume_unknown_surfaces=True)` accepts an update to
+  a surface it never saw created, such as one a sub-agent sends to a surface
+  another agent created. `surface_catalog_ids` gives the catalog of each of
+  those surfaces
+  ([#3318](https://github.com/a2ui-project/a2ui/issues/3318),
+  [#4331](https://github.com/a2ui-project/a2ui/pull/4331)).
+- Package dependency updated to require `a2ui-core>=0.9.0,<0.10.0`.
+
+## 0.13.0 (2026-12-02)
 
 - `resolve_catalogs` reads the capabilities of v0.9 and v0.9.1 catalogs from
   the `v0.9.1` entry, falling back to `v0.9` when `v0.9.1` is absent or
@@ -33,6 +94,7 @@
   only a version segment such as `v1` or `v0_9`. The vegachart catalog's skill
   was named `a2ui-catalogs` and is now `a2ui-vegachart`
   ([#4217](https://github.com/a2ui-project/a2ui/pull/4217)).
+- Package dependency updated to require `a2ui-core>=0.8.0,<0.9.0`.
 
 ## 0.12.1 (2026-11-23)
 

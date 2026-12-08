@@ -20,7 +20,9 @@ import os
 import posixpath
 import re
 import shutil
+import sys
 from typing import Any, Optional
+
 import yaml
 
 from a2ui.core import A2uiValidationError, CatalogApi
@@ -28,6 +30,32 @@ from a2ui.inference_format import InferenceFormat
 
 # A version segment of a catalog id, such as `v1`, `v1_0` or `v0.9`.
 _VERSION_SEGMENT = re.compile(r"v\d+([._]\d+)*")
+
+
+class _PlainKey(str):
+    """A top-level frontmatter key, which is written without quotes."""
+
+
+class _FrontmatterDumper(yaml.Dumper):
+    """Writes every string double-quoted, apart from the top-level keys.
+
+    PyYAML quotes a string only when YAML 1.1 would read it as something else.
+    A string such as `1e3` or `0o17` is a number in YAML 1.2 only, so PyYAML
+    leaves it plain and a YAML 1.2 parser reads it back as a number. Quoting
+    every string keeps it a string for both.
+    """
+
+
+def _represent_quoted_str(dumper: yaml.Dumper, data: str) -> yaml.ScalarNode:
+    return dumper.represent_scalar("tag:yaml.org,2002:str", data, style='"')
+
+
+def _represent_plain_key(dumper: yaml.Dumper, data: _PlainKey) -> yaml.ScalarNode:
+    return dumper.represent_scalar("tag:yaml.org,2002:str", str(data))
+
+
+_FrontmatterDumper.add_representer(str, _represent_quoted_str)
+_FrontmatterDumper.add_representer(_PlainKey, _represent_plain_key)
 
 
 def _clean_catalog_name(catalog: Any) -> str:
@@ -154,13 +182,17 @@ class Skill:
     def to_markdown(self) -> str:
         """Serializes skill object back to complete markdown string with YAML frontmatter."""
         fm: dict[str, Any] = {
-            "name": self.name,
-            "description": self.description,
+            _PlainKey("name"): self.name,
+            _PlainKey("description"): self.description,
         }
         if self.metadata:
-            fm["metadata"] = self.metadata
+            fm[_PlainKey("metadata")] = self.metadata
 
-        yaml_str = yaml.dump(fm, sort_keys=False).strip()
+        # A width this large keeps each value on one line: PyYAML would
+        # otherwise fold a long double-quoted string with line continuations.
+        yaml_str = yaml.dump(
+            fm, Dumper=_FrontmatterDumper, sort_keys=False, width=sys.maxsize
+        ).strip()
         return f"---\n{yaml_str}\n---\n\n{self.content.strip()}\n"
 
     def __str__(self) -> str:
