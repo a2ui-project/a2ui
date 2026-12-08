@@ -18,12 +18,18 @@ import type {AddressInfo} from 'net';
 
 import {afterEach, describe, expect, it} from 'vitest';
 
-import {DecisionBatch, DecisionQuestion, QuestionKind} from '@a2ui/agent-experimental';
+import {
+  DecisionBatch,
+  DecisionModelError,
+  DecisionQuestion,
+  QuestionKind,
+} from '@a2ui/agent-experimental';
 
 import {
   createApp,
   createPlaygroundModel,
   DecisionPlaygroundAgent,
+  DecisionPlaygroundExecutor,
   type FetchLike,
   GeminiDecisionAdapter,
   JevDecisionAdapter,
@@ -42,7 +48,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe('HTTP decision adapters and RecordingBackend', () => {
-  it('GeminiDecisionAdapter serializes gemini_decisions wire format and applies calibration profile', async () => {
+  it('GeminiDecisionAdapter serializes /v1beta/decisions wire format and parses noul, choice, and score responses', async () => {
     let capturedUrl = '';
     let capturedHeaders: Record<string, string> = {};
     let capturedBody: Record<string, unknown> = {};
@@ -52,9 +58,12 @@ describe('HTTP decision adapters and RecordingBackend', () => {
       capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
       capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
       return jsonResponse({
-        answers: [
-          {id: 'gate:needs_ui', probabilities: {yes: 0.75, no: 0.25}, top_logit_margin: 1.5},
-        ],
+        ms: 12.5,
+        answers: {
+          q_0: {noul: 0.75},
+          q_1: {probabilities: {card: 0.2, table: 0.8}},
+          q_2: {probabilities: {'1': 0.1, '2': 0.9}},
+        },
       });
     };
 
@@ -68,6 +77,22 @@ describe('HTTP decision adapters and RecordingBackend', () => {
           id: 'gate:needs_ui',
           kind: QuestionKind.BOOLEAN,
           prompt: 'Render UI?',
+          context: {yes: 'Structured UI helps', no: 'Plain text suffices'},
+        }),
+        new DecisionQuestion({
+          id: 'pick:layout',
+          kind: QuestionKind.CHOICE,
+          prompt: 'Pick layout',
+          options: ['card', 'table'],
+          optionTexts: ['Summary card', 'Data table'],
+          allowNone: false,
+        }),
+        new DecisionQuestion({
+          id: 'score:fit',
+          kind: QuestionKind.SCORE,
+          prompt: 'Rate fit',
+          options: ['1', '2'],
+          optionTexts: ['Low', 'High'],
         }),
       ],
     });
@@ -76,10 +101,33 @@ describe('HTTP decision adapters and RecordingBackend', () => {
     expect(capturedUrl).toContain('/v1beta/decisions');
     expect(capturedHeaders['x-goog-api-key']).toBe('test-key');
     expect(capturedBody.model).toBe('gemini-decision-1');
-    expect(Array.isArray(capturedBody.questions)).toBe(true);
-    expect(answers).toHaveLength(1);
+    expect(capturedBody.input).toBe('Show flight itinerary');
+    expect(capturedBody.state).toBeUndefined();
+    const questions = capturedBody.questions as Record<string, Record<string, unknown>>;
+    expect(Array.isArray(questions)).toBe(false);
+    expect(questions.q_0).toEqual({
+      type: 'noul',
+      instructions: 'Render UI?',
+      criteria: {
+        true_description: 'Structured UI helps',
+        false_description: 'Plain text suffices',
+      },
+    });
+    expect(questions.q_1).toEqual({
+      type: 'choice',
+      instructions: 'Pick layout',
+      criteria: {card: 'Summary card', table: 'Data table'},
+    });
+    expect(questions.q_2).toEqual({
+      type: 'score',
+      instructions: 'Rate fit',
+      criteria: ['1: Low', '2: High'],
+    });
+    expect(answers).toHaveLength(3);
     // Temperature 0.25 sharpens 0.75 vs 0.25 well above 0.95.
     expect(answers[0].yes).toBeGreaterThan(0.95);
+    expect(answers[1].top()[0]).toBe('table');
+    expect(answers[2].top()[0]).toBe('2');
   });
 
   it('JevDecisionAdapter serializes native batch wire format and parses answers', async () => {
@@ -187,6 +235,166 @@ describe('HTTP decision adapters and RecordingBackend', () => {
     expect(recorder.calls).toHaveLength(1);
     expect(recorder.calls[0].latencyMs).toBeGreaterThanOrEqual(0);
   });
+
+  it('validates endpointUrl protocol and timeoutMs on HTTP adapters', () => {
+    expect(() => new JevDecisionAdapter({endpointUrl: 'file:///etc/passwd'})).toThrow(RangeError);
+    expect(() => new JevDecisionAdapter({endpointUrl: 'not-a-url'})).toThrow(RangeError);
+    expect(
+      () =>
+        new JevDecisionAdapter({
+          endpointUrl: 'https://jev.example.com/v1/decisions',
+          timeoutMs: 0,
+        }),
+    ).toThrow(RangeError);
+    expect(
+      () => new StepZeroLogprobAdapter({endpointUrl: 'ftp://llm.example.com', model: 'qwen'}),
+    ).toThrow(RangeError);
+  });
+
+  it('wraps HTTP, timeout, transport, invalid JSON, and null JSON errors in DecisionModelError', async () => {
+    const batch = new DecisionBatch({
+      state: 'Test error handling',
+      questions: [
+        new DecisionQuestion({
+          id: 'q1',
+          kind: QuestionKind.BOOLEAN,
+          prompt: 'Proceed?',
+        }),
+      ],
+    });
+
+    // Timeout error (AbortSignal.timeout)
+    const slowFetch: FetchLike = async (_input, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+      });
+    const jevTimeout = new JevDecisionAdapter({
+      endpointUrl: 'https://jev.example.com/v1/decisions',
+      timeoutMs: 15,
+      fetchImpl: slowFetch,
+    });
+    await expect(jevTimeout.answer(batch)).rejects.toMatchObject({
+      name: 'DecisionModelError',
+      code: 'DECISION_TIMEOUT',
+    });
+
+    const step0Timeout = new StepZeroLogprobAdapter({
+      endpointUrl: 'https://llm.example.com/v1/chat/completions',
+      model: 'qwen-test',
+      timeoutMs: 15,
+      fetchImpl: slowFetch,
+    });
+    await expect(step0Timeout.answer(batch)).rejects.toMatchObject({
+      name: 'DecisionModelError',
+      code: 'DECISION_TIMEOUT',
+    });
+
+    // Transport error
+    const networkFail: FetchLike = async () => {
+      throw new TypeError('fetch failed');
+    };
+    const jevNet = new JevDecisionAdapter({
+      endpointUrl: 'https://jev.example.com/v1/decisions',
+      fetchImpl: networkFail,
+    });
+    await expect(jevNet.answer(batch)).rejects.toThrow(DecisionModelError);
+
+    // Invalid JSON
+    const badJsonFetch: FetchLike = async () => new Response('not json {', {status: 200});
+    const jevBadJson = new JevDecisionAdapter({
+      endpointUrl: 'https://jev.example.com/v1/decisions',
+      fetchImpl: badJsonFetch,
+    });
+    await expect(jevBadJson.answer(batch)).rejects.toMatchObject({
+      name: 'DecisionModelError',
+      code: 'DECISION_CONTRACT_ERROR',
+    });
+
+    // Null JSON body
+    const nullJsonFetch: FetchLike = async () => jsonResponse(null);
+    const jevNull = new JevDecisionAdapter({
+      endpointUrl: 'https://jev.example.com/v1/decisions',
+      fetchImpl: nullJsonFetch,
+    });
+    await expect(jevNull.answer(batch)).rejects.toMatchObject({
+      name: 'DecisionModelError',
+      code: 'DECISION_CONTRACT_ERROR',
+    });
+
+    const step0Null = new StepZeroLogprobAdapter({
+      endpointUrl: 'https://llm.example.com/v1/chat/completions',
+      model: 'qwen-test',
+      fetchImpl: nullJsonFetch,
+    });
+    await expect(step0Null.answer(batch)).rejects.toMatchObject({
+      name: 'DecisionModelError',
+      code: 'DECISION_CONTRACT_ERROR',
+    });
+  });
+
+  it('guards positional fallback for reordered or missing answers in JevDecisionAdapter', async () => {
+    const batch = new DecisionBatch({
+      state: 'Test ordering',
+      questions: [
+        new DecisionQuestion({id: 'q1', kind: QuestionKind.BOOLEAN, prompt: 'First?'}),
+        new DecisionQuestion({id: 'q2', kind: QuestionKind.BOOLEAN, prompt: 'Second?'}),
+      ],
+    });
+
+    // Reordered answers with IDs match by ID.
+    const reorderedAdapter = new JevDecisionAdapter({
+      endpointUrl: 'https://jev.example.com/v1/decisions',
+      fetchImpl: async () =>
+        jsonResponse({
+          answers: [
+            {id: 'q2', probabilities: {yes: 0.9, no: 0.1}},
+            {id: 'q1', probabilities: {yes: 0.2, no: 0.8}},
+          ],
+        }),
+    });
+    const reordered = await reorderedAdapter.answer(batch);
+    expect(reordered[0].yes).toBeLessThan(0.5);
+    expect(reordered[1].yes).toBeGreaterThan(0.5);
+
+    // Missing q1 when array only contains q2 at index 0 must NOT misattribute q2 to q1.
+    const missingAdapter = new JevDecisionAdapter({
+      endpointUrl: 'https://jev.example.com/v1/decisions',
+      fetchImpl: async () =>
+        jsonResponse({
+          answers: [{id: 'q2', probabilities: {yes: 0.9, no: 0.1}}],
+        }),
+    });
+    await expect(missingAdapter.answer(batch)).rejects.toMatchObject({
+      name: 'DecisionModelError',
+      code: 'DECISION_CONTRACT_ERROR',
+    });
+  });
+
+  it('returns per-call latency without mutating shared instance state', async () => {
+    let callNum = 0;
+    const adapter = new JevDecisionAdapter({
+      endpointUrl: 'https://jev.example.com/v1/decisions',
+      fetchImpl: async () => {
+        const myCall = ++callNum;
+        const delayMs = myCall === 1 ? 30 : 5;
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+        return jsonResponse({
+          ms: myCall === 1 ? 100 : 10,
+          answers: {q1: {probabilities: {yes: 0.8, no: 0.2}}},
+        });
+      },
+    });
+    const batch = new DecisionBatch({
+      state: 'Concurrent test',
+      questions: [new DecisionQuestion({id: 'q1', kind: QuestionKind.BOOLEAN, prompt: 'Q?'})],
+    });
+    const [r1, r2] = await Promise.all([
+      adapter.answerWithMetadata(batch),
+      adapter.answerWithMetadata(batch),
+    ]);
+    expect(r1.latencyMs).toBe(100);
+    expect(r2.latencyMs).toBe(10);
+  });
 });
 
 describe('DecisionPlaygroundAgent slash commands and all 5 modes', () => {
@@ -243,6 +451,153 @@ describe('DecisionPlaygroundAgent slash commands and all 5 modes', () => {
     const backendRes = await agent.handleTurn(session, '/backend gemini');
     expect(backendRes.text).toContain('gemini');
     await agent.handleTurn(session, '/backend mock');
+  });
+
+  it('emits Lit PlaygroundTurnTrace-compliant trace fields with no undefined numeric values', async () => {
+    const agent = new DecisionPlaygroundAgent({
+      backend: new PlaygroundMockBackend(),
+    });
+    await agent.handleTurn('trace-session', '/mode binder');
+    const res = await agent.handleTurn('trace-session', 'Show weather for Seattle', {
+      pastedPayload: {city: 'Seattle', summary: 'Cloudy, 58°F'},
+    });
+
+    const trace = res.trace as Record<string, unknown>;
+    expect(trace.schemaVersion).toBe(1);
+    expect(trace.turn).toBe(1);
+    expect(trace.compare).toBe(false);
+    expect(trace.activeMode).toBe('binder');
+
+    const stage1 = trace.stage1 as Record<string, unknown>;
+    expect(stage1.source).toBe('pasted_json');
+    expect(stage1.model).toBeNull();
+    expect(typeof stage1.latencyMs).toBe('number');
+    expect(Number.isFinite(stage1.latencyMs)).toBe(true);
+    expect(typeof stage1.promptTokens).toBe('number');
+    expect(typeof stage1.outputTokens).toBe('number');
+    expect(stage1.block).not.toBeNull();
+    const block = stage1.block as Record<string, unknown>;
+    expect(block.payload).toEqual({city: 'Seattle', summary: 'Cloudy, 58°F'});
+    expect(Array.isArray(block.mutablePaths)).toBe(true);
+    expect(Array.isArray(block.actions)).toBe(true);
+
+    const candidates = trace.candidates as Array<Record<string, unknown>>;
+    expect(candidates).toHaveLength(1);
+    const cand = candidates[0];
+    expect(cand.llmStage2).toBeNull();
+
+    const metrics = cand.metrics as Record<string, unknown>;
+    expect(typeof metrics.totalLatencyMs).toBe('number');
+    expect(Number.isFinite(metrics.totalLatencyMs)).toBe(true);
+    expect(typeof metrics.decisionLatencyMs).toBe('number');
+    expect(typeof metrics.promptTokens).toBe('number');
+    expect(typeof metrics.outputTokens).toBe('number');
+    expect(metrics.cacheHit).toBe(false);
+
+    const decisionInput = cand.decisionInput as Record<string, unknown>;
+    expect(decisionInput).not.toBeNull();
+    expect('wireRequest' in decisionInput).toBe(true);
+    expect(decisionInput.wireRequest).toBeNull();
+    expect(decisionInput.cacheHit).toBe(false);
+    expect(decisionInput.shapeSignature).toBeNull();
+    expect(typeof decisionInput.contextJson).toBe('string');
+
+    const decisionOutput = cand.decisionOutput as Record<string, unknown>;
+    expect(decisionOutput).not.toBeNull();
+    expect(typeof decisionOutput.confidence).toBe('number');
+    expect(Number.isFinite(decisionOutput.confidence)).toBe(true);
+    expect(decisionOutput.fitScore).toBeNull();
+    expect(typeof decisionOutput.operation).toBe('string');
+    expect(Array.isArray(decisionOutput.rawAnswers)).toBe(true);
+    expect((decisionOutput.rawAnswers as unknown[]).length).toBeGreaterThan(0);
+
+    const wireOutput = cand.wireOutput as Record<string, unknown>;
+    expect(typeof wireOutput.operation).toBe('string');
+    expect(typeof wireOutput.decompiledExpress).toBe('string');
+  });
+
+  it('isolates /backend switches per session, catches errors, prevents RecordingBackend leaks, and enforces LRU session cap', async () => {
+    const passedRecorder = new RecordingBackend(new PlaygroundMockBackend());
+    const agent = new DecisionPlaygroundAgent({
+      backend: passedRecorder,
+      env: {GEMINI_API_KEY: 'dummy'},
+      maxSessions: 2,
+    });
+
+    // Running turns must NOT accumulate calls on the passed-in RecordingBackend.
+    await agent.handleTurn('s1', 'Show weather forecast');
+    await agent.handleTurn('s1', 'Show incident status');
+    expect(passedRecorder.calls).toHaveLength(0);
+
+    // /backend error handling: missing JEV_ENDPOINT_URL returns friendly message instead of throwing.
+    const failedSwitch = await agent.handleTurn('s1', '/backend jev');
+    expect(failedSwitch.text).toContain('Failed to switch');
+    expect(failedSwitch.text).toContain('JEV_ENDPOINT_URL');
+
+    // Session isolation: switching s1 to gemini leaves s2 on mock.
+    const switched = await agent.handleTurn('s1', '/backend gemini');
+    expect(switched.text).toContain('gemini');
+    const helpS1 = await agent.handleTurn('s1', '/help');
+    const helpS2 = await agent.handleTurn('s2', '/help');
+    expect(helpS1.text).toContain('`gemini`');
+    expect(helpS2.text).toContain('`mock`');
+    expect(agent.sessionCount).toBe(2);
+
+    // LRU eviction: touching s1 makes s2 oldest; adding s3 evicts s2.
+    await agent.handleTurn('s1', '/help');
+    await agent.handleTurn('s3', '/help');
+    expect(agent.sessionCount).toBe(2);
+    // s1 still retains its gemini backend; s2 was evicted and recreated with default mock.
+    expect((await agent.handleTurn('s1', '/help')).text).toContain('`gemini`');
+  });
+
+  it('handles concurrent sessions without cross-session interference', async () => {
+    const agent = new DecisionPlaygroundAgent({backend: new PlaygroundMockBackend()});
+    await Promise.all([
+      agent.handleTurn('conc-a', '/mode binder'),
+      agent.handleTurn('conc-b', '/mode gated'),
+    ]);
+    const [resA, resB] = await Promise.all([
+      agent.handleTurn('conc-a', 'Show weather for Seattle'),
+      agent.handleTurn('conc-b', 'Order ORD-100 is delayed'),
+    ]);
+    expect(resA.mode).toBe(RenderMode.BINDER);
+    expect(resB.mode).toBe(RenderMode.GATED);
+  });
+
+  it('calls eventBus.finished() in finally even when execution throws', async () => {
+    const failingBackend = {
+      backendKind: 'mock' as const,
+      modelId: 'failing-mock',
+      asModel: () => async () => {
+        throw new Error('boom');
+      },
+    };
+    const agent = new DecisionPlaygroundAgent({backend: failingBackend});
+    const executor = new DecisionPlaygroundExecutor(agent);
+    let finishedCalled = false;
+    const eventBus = {
+      publish: () => {},
+      finished: () => {
+        finishedCalled = true;
+      },
+    };
+    await expect(
+      executor.execute(
+        {
+          taskId: 't1',
+          contextId: 'c1',
+          userMessage: {
+            kind: 'message',
+            messageId: 'm1',
+            role: 'user',
+            parts: [{kind: 'text', text: 'Trigger failure'}],
+          },
+        } as never,
+        eventBus as never,
+      ),
+    ).rejects.toThrow('boom');
+    expect(finishedCalled).toBe(true);
   });
 });
 
@@ -316,11 +671,12 @@ describe('Node Decision Playground A2A HTTP + SSE server', () => {
     expect(sendJson.result.kind).toBe('task');
     expect(sendJson.result.status.state).toBe('input-required');
     expect(sendJson.result.status.message.parts[0].text).toContain('binder');
+    // Without metadata.a2uiPlaygroundInspector, trace is omitted by default.
     expect(
       sendJson.result.status.message.parts.some(
         p => p.metadata?.mimeType === PLAYGROUND_TRACE_MIME_TYPE,
       ),
-    ).toBe(true);
+    ).toBe(false);
 
     // 3. SSE message/stream emits status-update with final: true and Stage 2/3 trace fields
     const streamResp = await fetch(`${baseUrl}/a2a/json-rpc`, {
@@ -422,5 +778,105 @@ describe('Node Decision Playground A2A HTTP + SSE server', () => {
       ),
     ).toBe(true);
     expect(rpcParts.some(p => p.metadata?.mimeType === PLAYGROUND_TRACE_MIME_TYPE)).toBe(false);
+
+    // 5. v1.0 client action DataPart is handled explicitly
+    const actionResp = await fetch(`${baseUrl}/a2a/json-rpc`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: '4',
+        method: 'message/send',
+        params: {
+          message: {
+            kind: 'message',
+            messageId: 'm4',
+            role: 'user',
+            contextId: 'ctx-http',
+            metadata: {a2uiPlaygroundInspector: true},
+            parts: [
+              {
+                kind: 'data',
+                data: {
+                  version: '1.0',
+                  action: {
+                    name: 'refresh_weather',
+                    surfaceId: 'binder_1',
+                    context: {city: 'Portland'},
+                  },
+                },
+              },
+            ],
+          },
+        },
+      }),
+    });
+    expect(actionResp.status).toBe(200);
+    const actionJson = (await actionResp.json()) as {
+      result: {
+        status: {
+          message: {
+            parts: Array<{kind: string; text?: string; metadata?: {mimeType?: string}}>;
+          };
+        };
+      };
+    };
+    expect(actionJson.result.status.message.parts[0].text).toContain('refresh_weather');
+    expect(
+      actionJson.result.status.message.parts.some(
+        p => p.metadata?.mimeType === PLAYGROUND_TRACE_MIME_TYPE,
+      ),
+    ).toBe(true);
+  });
+
+  it('enforces CORS allowlist and returns JSON-RPC -32700 on malformed JSON', async () => {
+    const {app} = createApp({port: 0});
+    const server = await new Promise<ReturnType<typeof app.listen>>(resolve => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    servers.push(server);
+    const {port} = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // Allowed localhost origin gets explicit methods & headers (no wildcard or reflected arbitrary header).
+    const allowedPreflight = await fetch(`${baseUrl}/a2a/json-rpc`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'http://127.0.0.1:5173',
+        'Access-Control-Request-Headers': 'X-Evil-Header',
+      },
+    });
+    expect(allowedPreflight.status).toBe(204);
+    expect(allowedPreflight.headers.get('access-control-allow-origin')).toBe(
+      'http://127.0.0.1:5173',
+    );
+    expect(allowedPreflight.headers.get('access-control-allow-methods')).toBe('GET, POST, OPTIONS');
+    expect(allowedPreflight.headers.get('access-control-allow-headers')).toBe(
+      'Content-Type, Accept, Authorization',
+    );
+
+    // Disallowed origin is rejected without CORS headers.
+    const rejectedPreflight = await fetch(`${baseUrl}/a2a/json-rpc`, {
+      method: 'OPTIONS',
+      headers: {Origin: 'https://evil.example.com'},
+    });
+    expect(rejectedPreflight.status).toBe(403);
+    expect(rejectedPreflight.headers.get('access-control-allow-origin')).toBeNull();
+
+    // Malformed JSON returns JSON-RPC -32700 Parse error.
+    const badJsonResp = await fetch(`${baseUrl}/a2a/json-rpc`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: '{"jsonrpc": "2.0", broken',
+    });
+    expect(badJsonResp.status).toBe(400);
+    const badJson = (await badJsonResp.json()) as {
+      jsonrpc: string;
+      id: null;
+      error: {code: number; message: string};
+    };
+    expect(badJson.jsonrpc).toBe('2.0');
+    expect(badJson.id).toBeNull();
+    expect(badJson.error.code).toBe(-32700);
   });
 });
