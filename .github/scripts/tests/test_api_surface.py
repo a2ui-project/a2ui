@@ -252,6 +252,11 @@ class NpmTarballAndFallbackTest(unittest.TestCase):
     def test_npm_tarball_used_for_published_tag_anchor(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = _TempGitRepo(tmp)
+            repo.write("package.json", json.dumps({"name": "a2ui-root"}))
+            repo.write(
+                "node_modules/typescript/package.json",
+                json.dumps({"name": "typescript", "version": "5.8.0"}),
+            )
             repo.write(
                 "typescript/core/web_core/package.json",
                 json.dumps({"name": "@a2ui/web_core", "version": "0.15.0"}),
@@ -353,6 +358,11 @@ class NpmTarballAndFallbackTest(unittest.TestCase):
     def test_tarball_404_falls_back_to_worktree_build(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = _TempGitRepo(tmp)
+            repo.write("package.json", json.dumps({"name": "a2ui-root"}))
+            repo.write(
+                "node_modules/typescript/package.json",
+                json.dumps({"name": "typescript", "version": "5.8.0"}),
+            )
             repo.write(
                 "typescript/core/web_core/package.json",
                 json.dumps({"name": "@a2ui/web_core", "version": "0.15.0"}),
@@ -674,11 +684,14 @@ class NpmTarballAndFallbackTest(unittest.TestCase):
                 raise urllib.error.HTTPError(url, 404, "nf", {}, None)
 
             observed_roots: list[tuple[Path, bool]] = []
+            install_calls: list[bool] = []
 
             def fake_yarn_build(wt_path, _targets, *, install=False, **_kwargs):
-                # Simulate an uninstalled outer checkout: install=False fails.
+                install_calls.append(install)
                 if not install:
-                    return False
+                    raise AssertionError(
+                        "uninstalled checkout must skip in-place install=False build"
+                    )
                 dist_dir = wt_path / "typescript/core/web_core/dist/src"
                 dist_dir.mkdir(parents=True, exist_ok=True)
                 (dist_dir / "index.d.ts").write_text(
@@ -708,6 +721,7 @@ class NpmTarballAndFallbackTest(unittest.TestCase):
                 )
 
             self.assertEqual(result["status"], "ok")
+            self.assertEqual(install_calls, [True])
             self.assertEqual(len(observed_roots), 2)
             self.assertEqual(observed_roots[0][0], observed_roots[1][0])
             self.assertTrue(all(existed for _, existed in observed_roots))
@@ -766,6 +780,19 @@ class NpmTarballAndFallbackTest(unittest.TestCase):
         )
         # TypeScript `object` is not a top type for primitives.
         self.assertEqual(apis._compare_types("string", "object", "param"), "unknown")
+        # Parenthesized top-level TS unions must unwrap while preserving arrow parens.
+        self.assertIs(apis._compare_types("(string | number)", "string", "param"), True)
+        self.assertIs(
+            apis._compare_types("(string | number)", "string | number", "param"), False
+        )
+        self.assertIs(
+            apis._compare_types("(() => void) | undefined", "(() => void)", "param"),
+            True,
+        )
+        self.assertIs(
+            apis._compare_types("(() => void) | undefined", "(() => void)", "return"),
+            False,
+        )
         # Arrow and conditional precedence must not collide under union splitting.
         self.assertEqual(
             apis._compare_types(
@@ -1424,6 +1451,7 @@ class PythonAstDiffTest(unittest.TestCase):
                 ExtAlias: typing_extensions.TypeAlias = Optional[str]
                 MaybeSurface = Optional["Surface"]
                 ShrinkingAlias = str | int
+                _PrivatePayload = str | int
                 CycleA = CycleB | int
                 CycleB = CycleA | str
                 RecNode = list["RecNode"] | str
@@ -1432,21 +1460,43 @@ class PythonAstDiffTest(unittest.TestCase):
                     pass
                 FLAGS_MASK = 1 | 2
                 flags = Flag.A | Flag.B
+                BIT_FLAGS = Flag.A | "B"
                 LABEL = "foo"
+                SLICE_VAL = Items[1:3]
+                NEG_IDX = Items[-1]
+                CALL_IDX = Registry[get_key()]
+                GRID_IDX = Grid[0, 1]
+                """,
+            )
+            repo.write(
+                "python/a2ui_core/src/a2ui/core/set_user.py",
+                """\
+                from collections.abc import Set
+
+                def accept_set(tags: Set[str]) -> None:
+                    pass
+
+                def accept_set_with_opt(tags: Set[str]) -> None:
+                    pass
                 """,
             )
             repo.write(
                 "python/a2ui_core/src/a2ui/core/__init__.py",
                 """\
+                from a2ui.core.set_user import accept_set, accept_set_with_opt
                 from a2ui.core.types import (
+                    BIT_FLAGS,
                     CycleA,
                     ExtAlias,
+                    FLAGS_MASK,
                     LABEL,
                     LegacyAlias,
                     MaybeSurface,
                     RecNode as PublicRecNode,
                     ShrinkingAlias,
                     StrOrInt,
+                    _PrivatePayload,
+                    flags,
                 )
 
                 def equiv(x: str | int) -> None:
@@ -1456,6 +1506,9 @@ class PythonAstDiffTest(unittest.TestCase):
                     pass
 
                 def untouched_caller(x: ShrinkingAlias) -> None:
+                    pass
+
+                def uses_private(x: _PrivatePayload) -> None:
                     pass
 
                 def uses_cycle(x: CycleA) -> None:
@@ -1471,12 +1524,18 @@ class PythonAstDiffTest(unittest.TestCase):
                     "MaybeSurface",
                     "PublicRecNode",
                     "ShrinkingAlias",
+                    "FLAGS_MASK",
+                    "flags",
+                    "BIT_FLAGS",
                     "LABEL",
                     "equiv",
                     "narrowed",
                     "untouched_caller",
+                    "uses_private",
                     "uses_cycle",
                     "uses_fwd",
+                    "accept_set",
+                    "accept_set_with_opt",
                 ]
                 """,
             )
@@ -1492,7 +1551,8 @@ class PythonAstDiffTest(unittest.TestCase):
                 type ExtAlias = str | None
                 type MaybeSurface = Surface | None
                 OnlyStr: TypeAlias = str
-                ShrinkingAlias = str
+                ShrinkingAlias: TypeAlias = str
+                _PrivatePayload: TypeAlias = str
                 CycleA = CycleB | int
                 CycleB = CycleA | str
                 RecNode = str | list["RecNode"]
@@ -1501,15 +1561,35 @@ class PythonAstDiffTest(unittest.TestCase):
                     pass
                 FLAGS_MASK = 1 | 4
                 flags = Flag.A | Flag.C
+                BIT_FLAGS = Flag.A | B
                 LABEL = foo
+                SLICE_VAL = Items[1:3]
+                NEG_IDX = Items[-1]
+                CALL_IDX = Registry[get_key()]
+                GRID_IDX = Grid[0, 1]
+                """,
+            )
+            repo.write(
+                "python/a2ui_core/src/a2ui/core/set_user.py",
+                """\
+                from typing import Set
+
+                def accept_set(tags: Set[str]) -> None:
+                    pass
+
+                def accept_set_with_opt(tags: Set[str], extra: int = 0) -> None:
+                    pass
                 """,
             )
             repo.write(
                 "python/a2ui_core/src/a2ui/core/__init__.py",
                 """\
+                from a2ui.core.set_user import accept_set, accept_set_with_opt
                 from a2ui.core.types import (
+                    BIT_FLAGS,
                     CycleA,
                     ExtAlias,
+                    FLAGS_MASK,
                     LABEL,
                     LegacyAlias,
                     MaybeSurface,
@@ -1517,6 +1597,8 @@ class PythonAstDiffTest(unittest.TestCase):
                     RecNode as PublicRecNode,
                     ShrinkingAlias,
                     StrOrInt,
+                    _PrivatePayload,
+                    flags,
                 )
 
                 def equiv(x: StrOrInt) -> None:
@@ -1526,6 +1608,9 @@ class PythonAstDiffTest(unittest.TestCase):
                     pass
 
                 def untouched_caller(x: ShrinkingAlias) -> None:
+                    pass
+
+                def uses_private(x: _PrivatePayload) -> None:
                     pass
 
                 def uses_cycle(x: CycleA) -> None:
@@ -1542,12 +1627,18 @@ class PythonAstDiffTest(unittest.TestCase):
                     "PublicRecNode",
                     "OnlyStr",
                     "ShrinkingAlias",
+                    "FLAGS_MASK",
+                    "flags",
+                    "BIT_FLAGS",
                     "LABEL",
                     "equiv",
                     "narrowed",
                     "untouched_caller",
+                    "uses_private",
                     "uses_cycle",
                     "uses_fwd",
+                    "accept_set",
+                    "accept_set_with_opt",
                 ]
                 """,
             )
@@ -1570,14 +1661,32 @@ class PythonAstDiffTest(unittest.TestCase):
                 "untouched_caller",
             ):
                 self.assertNotIn(silent, by_sym, msg=f"unexpected diff for {silent}")
-            # Untouched caller of `ShrinkingAlias` is not spammed; alias itself is flagged.
+            # Untouched caller of exported `ShrinkingAlias` is not spammed; alias itself
+            # narrows as kind="type" -> breaking True via _compare_py_value_type.
+            self.assertEqual(by_sym["ShrinkingAlias"]["kind"], "type")
             self.assertIs(by_sym["ShrinkingAlias"]["breaking"], True)
-            # Narrowing through a new alias IS caught as breaking.
-            self.assertIs(by_sym["narrowed"]["breaking"], True)
-            # Non-alias string constant `"foo"` -> `foo` must NOT be suppressed.
-            self.assertIn("LABEL", by_sym)
-            # Bitmask constants, lowercase BitOr assignments, and shadowed classes
-            # are excluded from type_aliases.
+            # Narrowing through a new exported alias, unexported private alias, or
+            # swapping `collections.abc.Set` -> `typing.Set` IS caught as breaking.
+            for brk_sym in (
+                "narrowed",
+                "uses_private",
+                "accept_set",
+                "accept_set_with_opt",
+            ):
+                self.assertIs(
+                    by_sym[brk_sym]["breaking"],
+                    True,
+                    msg=f"expected breaking for {brk_sym}",
+                )
+            # Non-alias runtime constants must stay "unknown" (never parsed as types).
+            for const_sym in ("LABEL", "BIT_FLAGS", "FLAGS_MASK", "flags"):
+                self.assertEqual(
+                    by_sym[const_sym]["breaking"],
+                    "unknown",
+                    msg=f"expected unknown for {const_sym}",
+                )
+            # Bitmask constants, lowercase BitOr assignments, runtime subscript lookups,
+            # and shadowed classes are excluded from type_aliases.
             parsed_types = apis._parse_py_module(
                 (repo.root / "python/a2ui_core/src/a2ui/core/types.py").read_text(
                     encoding="utf-8"
@@ -1585,9 +1694,18 @@ class PythonAstDiffTest(unittest.TestCase):
                 "python/a2ui_core/src/a2ui/core/types.py",
                 "python/a2ui_core",
             )
-            self.assertNotIn("FLAGS_MASK", parsed_types.type_aliases)
-            self.assertNotIn("flags", parsed_types.type_aliases)
-            self.assertNotIn("Shadowed", parsed_types.type_aliases)
+            for non_alias in (
+                "FLAGS_MASK",
+                "flags",
+                "Shadowed",
+                "SLICE_VAL",
+                "NEG_IDX",
+                "CALL_IDX",
+                "GRID_IDX",
+            ):
+                self.assertNotIn(non_alias, parsed_types.type_aliases)
+                if non_alias in ("SLICE_VAL", "NEG_IDX", "CALL_IDX", "GRID_IDX"):
+                    self.assertEqual(parsed_types.defs[non_alias].kind, "const")
             self.assertEqual(
                 apis._canonicalize_py_type_expr(
                     "CycleA", {"CycleA": "CycleB | int", "CycleB": "CycleA | str"}
@@ -1647,7 +1765,7 @@ class PythonAstDiffTest(unittest.TestCase):
                 "python/a2ui_core/src/a2ui/core/__init__.py",
                 """\
                 from collections.abc import Iterable, Mapping, Sequence
-                from typing import Literal, Optional
+                from typing import Any, Literal, Optional
 
                 def widen_set(ids: Optional[set[str]] = None) -> None: ...
                 def widen_list(items: list[str]) -> None: ...
@@ -1670,6 +1788,15 @@ class PythonAstDiffTest(unittest.TestCase):
                 def widen_return() -> set[str]: ...
                 def bad_inner(ids: set[int]) -> None: ...
                 def hetero_tuple(vals: tuple[int, str]) -> None: ...
+                def empty_vs_obj_param(vals: tuple[()]) -> None: ...
+                def empty_vs_any_return() -> tuple[Any]: ...
+
+                class Props:
+                    lit: Literal["a", "b"]
+                    cont: Iterable[str]
+                    num: float | None
+                    widen_nullable: set[str]
+                    gradual: list
 
                 __all__ = [
                     "widen_set", "widen_list", "widen_dict", "widen_tuple",
@@ -1679,6 +1806,7 @@ class PythonAstDiffTest(unittest.TestCase):
                     "narrow_bare_drop_none", "narrow_iter_to_set",
                     "gradual_bare_param", "gradual_bare_return",
                     "narrow_return", "widen_return", "bad_inner", "hetero_tuple",
+                    "empty_vs_obj_param", "empty_vs_any_return", "Props",
                 ]
                 """,
             )
@@ -1687,7 +1815,7 @@ class PythonAstDiffTest(unittest.TestCase):
                 "python/a2ui_core/src/a2ui/core/__init__.py",
                 """\
                 from collections.abc import Iterable, Mapping, Sequence
-                from typing import Literal, Optional
+                from typing import Any, Literal, Optional
 
                 def widen_set(ids: Optional[Iterable[str]] = None) -> None: ...
                 def widen_list(items: Sequence[str]) -> None: ...
@@ -1710,6 +1838,15 @@ class PythonAstDiffTest(unittest.TestCase):
                 def widen_return() -> Iterable[str]: ...
                 def bad_inner(ids: Iterable[str]) -> None: ...
                 def hetero_tuple(vals: Sequence[int]) -> None: ...
+                def empty_vs_obj_param(vals: tuple[object]) -> None: ...
+                def empty_vs_any_return() -> tuple[()]: ...
+
+                class Props:
+                    lit: Literal["a"]
+                    cont: set[str]
+                    num: int | None
+                    widen_nullable: Iterable[str] | None
+                    gradual: list[int]
 
                 __all__ = [
                     "widen_set", "widen_list", "widen_dict", "widen_tuple",
@@ -1719,6 +1856,7 @@ class PythonAstDiffTest(unittest.TestCase):
                     "narrow_bare_drop_none", "narrow_iter_to_set",
                     "gradual_bare_param", "gradual_bare_return",
                     "narrow_return", "widen_return", "bad_inner", "hetero_tuple",
+                    "empty_vs_obj_param", "empty_vs_any_return", "Props",
                 ]
                 """,
             )
@@ -1749,6 +1887,10 @@ class PythonAstDiffTest(unittest.TestCase):
                 "narrow_bare_drop_none",
                 "narrow_iter_to_set",
                 "widen_return",
+                "Props.lit",
+                "Props.cont",
+                "Props.num",
+                "Props.widen_nullable",
             ):
                 self.assertIs(by_sym[sym], True, msg=f"expected breaking for {sym}")
             for sym in (
@@ -1756,6 +1898,9 @@ class PythonAstDiffTest(unittest.TestCase):
                 "gradual_bare_return",
                 "bad_inner",
                 "hetero_tuple",
+                "empty_vs_obj_param",
+                "empty_vs_any_return",
+                "Props.gradual",
             ):
                 self.assertEqual(
                     by_sym[sym], "unknown", msg=f"expected unknown for {sym}"
