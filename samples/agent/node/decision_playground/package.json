@@ -1,0 +1,111 @@
+{
+  "name": "@a2ui/agent-decision-playground-node",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A2UI Node Decision Playground server and HTTP decision adapters",
+  "main": "dist/src/index.js",
+  "type": "module",
+  "scripts": {
+    "build": "wireit",
+    "build:tsc": "wireit",
+    "start": "wireit",
+    "test": "wireit",
+    "typecheck": "tsc -p tsconfig.check.json --noEmit",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "wireit",
+    "format:check": "wireit",
+    "clean": "wireit"
+  },
+  "wireit": {
+    "build": {
+      "dependencies": [
+        "build:tsc"
+      ]
+    },
+    "start": {
+      "command": "node --env-file-if-exists=.env --env-file-if-exists=../../../../.env dist/src/index.js",
+      "service": true,
+      "dependencies": [
+        "build"
+      ]
+    },
+    "build:tsc": {
+      "command": "tsc -b --pretty",
+      "dependencies": [
+        "../../../../typescript/agents/a2ui_agent:build",
+        "../../../../typescript/agents/a2ui_agent_experimental:build"
+      ],
+      "files": [
+        "src/**/*.ts",
+        "calibration_profiles.json",
+        "tsconfig.json"
+      ],
+      "output": [
+        "dist/",
+        "!dist/**/*.min.js{,.map}"
+      ],
+      "clean": "if-file-deleted"
+    },
+    "test": {
+      "command": "vitest run",
+      "dependencies": [
+        "build"
+      ],
+      "files": [
+        "src/**/*.ts",
+        "tests/**/*.ts",
+        "calibration_profiles.json",
+        "vitest.config.ts",
+        "tsconfig.json"
+      ],
+      "output": []
+    },
+    "clean": {
+      "command": "rm -rf dist .tsbuildinfo .wireit"
+    },
+    "format": {
+      "command": "prettier --write .",
+      "files": [
+        "src/**/*.ts",
+        "tests/**/*.ts",
+        "vitest.config.ts",
+        "eslint.config.mjs",
+        "package.json",
+        "tsconfig.json",
+        "tsconfig.check.json",
+        "calibration_profiles.json"
+      ]
+    },
+    "format:check": {
+      "command": "prettier --check .",
+      "files": [
+        "src/**/*.ts",
+        "tests/**/*.ts",
+        "vitest.config.ts",
+        "eslint.config.mjs",
+        "package.json",
+        "tsconfig.json",
+        "tsconfig.check.json",
+        "calibration_profiles.json"
+      ]
+    }
+  },
+  "author": "Google",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@a2a-js/sdk": "^0.3.13",
+    "@a2ui/agent": "workspace:*",
+    "@a2ui/agent-experimental": "workspace:*",
+    "@a2ui/web_core": "workspace:*",
+    "express": "^5.2.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^25.9.3",
+    "eslint": "^10.4.1",
+    "typescript": "6.0.3",
+    "vitest": "^4.1.8",
+    "wireit": "^0.15.0-pre.2"
+  }
+}
