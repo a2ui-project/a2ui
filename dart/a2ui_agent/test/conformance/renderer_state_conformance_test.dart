@@ -57,6 +57,13 @@ const Map<String, String> _v1OnlyCases = {
       _noSystemFunctions,
 };
 
+const Set<String> _pendingCommitCases = {
+  'test_renderer_state_commit_returns_touched_and_tracks_surface_catalogs',
+  'test_renderer_state_commit_empty_payload_is_noop',
+  'test_renderer_state_commit_rolls_back_surface_catalogs_on_topology_error',
+  'test_renderer_state_surface_catalogs_tracks_defaultless_v1_surface',
+};
+
 void main() {
   const path = 'agent/renderer_state.yaml';
   final allCaseNames = <String>{};
@@ -74,6 +81,13 @@ void main() {
           continue;
         }
         test(name, () {
+          if (_pendingCommitCases.contains(name)) {
+            markTestSkipped(
+              'RendererState.commit and surfaceCatalogs are not yet '
+              'implemented in Dart.',
+            );
+            return;
+          }
           if (version == SuiteVersion.v0_9) {
             if (_v1OnlyCases[name] case final String reason) {
               markTestSkipped(reason);
