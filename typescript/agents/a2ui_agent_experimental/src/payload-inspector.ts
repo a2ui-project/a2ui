@@ -763,11 +763,22 @@ export interface RedactPayloadOptions {
   readonly onBudgetExhausted?: 'truncate' | 'raise';
 }
 
+const MAX_REDACT_CONTAINERS = MAX_INSPECT_POINTERS;
+const MAX_REDACT_SEQUENCE_DEPTH = MAX_INSPECT_DEPTH;
+
+interface RedactionBudget {
+  readonly everSeen: Set<unknown>;
+  sharedBudget: number;
+  truncated: boolean;
+}
+
 function redactNode(
   value: unknown,
   path: string,
   depth: number,
+  seqDepth: number,
   seen: Set<unknown>,
+  budget: RedactionBudget,
   rules: {
     exclude: ReadonlySet<string>;
     mutable: ReadonlySet<string>;
@@ -777,6 +788,15 @@ function redactNode(
 ): unknown {
   if (isPlainObject(value)) {
     if (depth >= MAX_INSPECT_DEPTH || seen.has(value)) return {};
+    if (budget.everSeen.has(value)) {
+      if (budget.sharedBudget <= 0) {
+        budget.truncated = true;
+        return {};
+      }
+      budget.sharedBudget -= 1;
+    } else {
+      budget.everSeen.add(value);
+    }
     seen.add(value);
     const kept: Record<string, unknown> = {};
     for (const [key, child] of Object.entries(value)) {
@@ -797,36 +817,57 @@ function redactNode(
       });
       if (!rules.mutable.has(childPath) && rules.checkSecret(probe)) {
         if (isPlainObject(child)) {
-          const nested = redactNode(child, childPath, depth + 1, seen, rules) as Record<
-            string,
-            unknown
-          >;
+          const nested = redactNode(
+            child,
+            childPath,
+            depth + 1,
+            seqDepth,
+            seen,
+            budget,
+            rules,
+          ) as Record<string, unknown>;
           if (Object.keys(nested).length > 0) kept[key] = nested;
         }
         continue;
       }
       if (isPlainObject(child)) {
-        const nested = redactNode(child, childPath, depth + 1, seen, rules) as Record<
-          string,
-          unknown
-        >;
+        const nested = redactNode(
+          child,
+          childPath,
+          depth + 1,
+          seqDepth,
+          seen,
+          budget,
+          rules,
+        ) as Record<string, unknown>;
         if (Object.keys(nested).length > 0 || Object.keys(child).length === 0) {
           kept[key] = nested;
         }
       } else {
-        kept[key] = redactNode(child, childPath, depth + 1, seen, rules);
+        kept[key] = redactNode(child, childPath, depth + 1, seqDepth, seen, budget, rules);
       }
     }
     seen.delete(value);
     return kept;
   }
   if (Array.isArray(value)) {
-    if (depth >= MAX_INSPECT_DEPTH || seen.has(value)) return [];
+    if (depth >= MAX_INSPECT_DEPTH || seqDepth >= MAX_REDACT_SEQUENCE_DEPTH || seen.has(value)) {
+      return [];
+    }
+    if (budget.everSeen.has(value)) {
+      if (budget.sharedBudget <= 0) {
+        budget.truncated = true;
+        return [];
+      }
+      budget.sharedBudget -= 1;
+    } else {
+      budget.everSeen.add(value);
+    }
     seen.add(value);
     const out = value.map((item, idx) => {
       const itemPath = `${path}/${idx}`;
       if (isExcludedPath(itemPath, rules.exclude)) return null;
-      return redactNode(item, itemPath, depth + 1, seen, rules);
+      return redactNode(item, itemPath, depth, seqDepth + 1, seen, budget, rules);
     });
     seen.delete(value);
     return out;
@@ -848,10 +889,19 @@ export function redactPayload(
   if (onBudget !== 'truncate' && onBudget !== 'raise') {
     throw new A2uiValidationError(`onBudgetExhausted must be 'truncate' or 'raise'.`);
   }
-  return redactNode(data, '', 0, new Set(), {
+  const budget: RedactionBudget = {
+    everSeen: new Set<unknown>(),
+    sharedBudget: MAX_REDACT_CONTAINERS,
+    truncated: false,
+  };
+  const redacted = redactNode(data, '', 0, 0, new Set(), budget, {
     exclude: new Set(options.exclude ?? []),
     mutable: new Set(options.mutablePaths ?? []),
     checkSecret: options.isSecret ?? isSecretPointer,
     classifier: options.classifier ?? DEFAULT_CLASSIFIER,
   }) as Record<string, unknown>;
+  if (budget.truncated && onBudget === 'raise') {
+    throw new A2uiValidationError('Payload shared-reference redaction budget exhausted.');
+  }
+  return redacted;
 }

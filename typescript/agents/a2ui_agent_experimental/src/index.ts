@@ -130,6 +130,7 @@ export {
   type GatedTemplateSpecInit,
   type GateSpec,
   pruneComponents,
+  type PruneComponentsOptions,
   VARIANT_EXTENSION_KEY,
   type VariantGroupSpec,
   type VariantOption,

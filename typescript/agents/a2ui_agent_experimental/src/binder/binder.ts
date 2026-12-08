@@ -19,6 +19,7 @@
  */
 
 import {
+  A2uiCatalogError,
   A2uiValidationError,
   type AgentToRendererMessage,
   type CatalogApi,
@@ -36,8 +37,9 @@ import {
   validateUnitInterval,
 } from '../internal.js';
 import {
-  type ActionSpec,
+  ActionSpec,
   coerceDecisionPayload,
+  type ComponentKey,
   type ComponentNodeSpec,
   type ComponentSlot,
   type DecisionAnswer,
@@ -152,6 +154,7 @@ export interface BindingState {
   readonly toolName: string;
   readonly pointers: readonly PointerSummary[];
   readonly redactedData: Readonly<Record<string, unknown>>;
+  readonly actions?: readonly ActionSpec[];
 }
 
 export type PointerInspector = (
@@ -162,7 +165,12 @@ export type StateFormatter = (state: BindingState) => string;
 
 export function formatBindingState(state: BindingState): string {
   const ptrLines = state.pointers.map(p => `- ${p.path} (${p.valueType}, ${p.semanticType})`);
-  return `Intent: ${state.intent}\nTool: ${state.toolName}\nPointers:\n${ptrLines.join('\n')}`;
+  const base = `Intent: ${state.intent}\nTool: ${state.toolName}\nPointers:\n${ptrLines.join('\n')}`;
+  if (state.actions && state.actions.length > 0) {
+    const actionLines = state.actions.map(a => `- ${a.id}: ${a.label}`);
+    return `${base}\nActions:\n${actionLines.join('\n')}`;
+  }
+  return base;
 }
 
 export interface BindResult {
@@ -197,18 +205,50 @@ function isCompatiblePointer(slot: ComponentSlot, ptr: PointerSummary): boolean 
   return true;
 }
 
+function slotQuestionId(node: ComponentNodeSpec, slotName: string): string {
+  return `slot:${node.catalogId}:${node.name}:${slotName}`;
+}
+
+function normalizeActions(actions: readonly (ActionSpec | string)[]): ActionSpec[] {
+  const normalized: ActionSpec[] = [];
+  const seen = new Set<string>();
+  for (const item of actions) {
+    const spec = item instanceof ActionSpec ? item : new ActionSpec({id: item, label: item});
+    if (!seen.has(spec.id)) {
+      seen.add(spec.id);
+      normalized.push(spec);
+    }
+  }
+  return normalized;
+}
+
+function buildActionWireValue(action: ActionSpec): Record<string, unknown> {
+  const event: Record<string, unknown> = {name: action.id};
+  const ctxEntries = Object.entries(action.context);
+  if (ctxEntries.length > 0) {
+    const context: Record<string, unknown> = {};
+    for (const [k, v] of ctxEntries) {
+      context[k] = {'@path': v};
+    }
+    event.context = context;
+  }
+  return {event};
+}
+
 function buildSlotQuestions(
   node: ComponentNodeSpec,
   pointers: readonly PointerSummary[],
+  actions: readonly ActionSpec[],
 ): DecisionQuestion[] {
   const questions: DecisionQuestion[] = [];
   for (const slot of node.slots) {
+    const qid = slotQuestionId(node, slot.name);
     if (slot.kind === SlotKind.DATA_VALUE) {
       const compatible = pointers.filter(p => isCompatiblePointer(slot, p));
       if (compatible.length === 0) continue;
       questions.push(
         new DecisionQuestion({
-          id: `slot:${slot.name}`,
+          id: qid,
           kind: QuestionKind.CHOICE,
           prompt: `Which payload pointer binds to '${node.name}.${slot.name}'?`,
           options: compatible.map(p => p.path),
@@ -219,10 +259,21 @@ function buildSlotQuestions(
     } else if (slot.kind === SlotKind.STATIC_ENUM && slot.enumValues.length > 0) {
       questions.push(
         new DecisionQuestion({
-          id: `slot:${slot.name}`,
+          id: qid,
           kind: QuestionKind.CHOICE,
           prompt: `Which enum value fits '${node.name}.${slot.name}'?`,
           options: slot.enumValues.map(String),
+          allowNone: !slot.required,
+        }),
+      );
+    } else if (slot.kind === SlotKind.ACTION && actions.length > 0) {
+      questions.push(
+        new DecisionQuestion({
+          id: qid,
+          kind: QuestionKind.CHOICE,
+          prompt: `Which action binds to '${node.name}.${slot.name}'?`,
+          options: actions.map(a => a.id),
+          optionTexts: actions.map(a => `${a.id}: ${a.label}`),
           allowNone: !slot.required,
         }),
       );
@@ -235,10 +286,11 @@ function resolveComponentProps(
   node: ComponentNodeSpec,
   byId: ReadonlyMap<string, DecisionAnswer>,
   minSlotConfidence: number,
+  actionById: ReadonlyMap<string, ActionSpec>,
 ): Record<string, unknown> | null {
   const props: Record<string, unknown> = {};
   for (const slot of node.slots) {
-    const ans = byId.get(`slot:${slot.name}`);
+    const ans = byId.get(slotQuestionId(node, slot.name));
     if (!ans) {
       if (slot.required) return null;
       continue;
@@ -256,6 +308,13 @@ function resolveComponentProps(
     } else if (slot.kind === SlotKind.STATIC_ENUM) {
       const match = slot.enumValues.find(v => String(v) === chosen);
       props[slot.name] = match !== undefined ? match : chosen;
+    } else if (slot.kind === SlotKind.ACTION) {
+      const action = actionById.get(chosen);
+      if (!action) {
+        if (slot.required) return null;
+        continue;
+      }
+      props[slot.name] = buildActionWireValue(action);
     }
   }
   return props;
@@ -264,7 +323,7 @@ function resolveComponentProps(
 export interface ToolPointerBinderOptions {
   readonly transportCatalogs: readonly CatalogApi[];
   readonly surfaceTemplates?: readonly SurfaceTemplate[];
-  readonly componentTargets?: readonly string[];
+  readonly componentTargets?: readonly (ComponentKey | string)[];
   readonly config?: BinderConfig;
   readonly pointerInspector?: PointerInspector;
   readonly stateFormatter?: StateFormatter;
@@ -273,7 +332,7 @@ export interface ToolPointerBinderOptions {
 export interface BindToolOutputOptions {
   readonly surfaceId?: string;
   readonly rendererState?: RendererState;
-  readonly actions?: readonly ActionSpec[];
+  readonly actions?: readonly (ActionSpec | string)[];
 }
 
 /**
@@ -309,11 +368,24 @@ export class ToolPointerBinder {
     this._templates = Object.freeze([...templates]);
 
     const targets: ComponentNodeSpec[] = [];
-    for (const targetName of options.componentTargets ?? []) {
-      const node = this._graph.getComponent(targetName);
+    for (const targetKey of options.componentTargets ?? []) {
+      let node = this._graph.getComponent(targetKey);
+      if (!node && typeof targetKey === 'string') {
+        const defining = this._catalogs
+          .filter(cat => cat.components.has(targetKey))
+          .map(cat => cat.id);
+        if (defining.length === 1) {
+          node = this._graph.getComponentByKey([defining[0], targetKey]);
+        } else if (defining.length > 1) {
+          throw new A2uiCatalogError(
+            `Component target '${targetKey}' is ambiguous: catalogs ${JSON.stringify(defining)} each define it. Use a [catalogId, name] key.`,
+          );
+        }
+      }
       if (!node) {
+        const label = Array.isArray(targetKey) ? `${targetKey[0]}:${targetKey[1]}` : targetKey;
         throw new A2uiValidationError(
-          `Component target '${targetName}' not found in transportCatalogs.`,
+          `Component target '${label}' not found in transportCatalogs.`,
         );
       }
       targets.push(node);
@@ -370,6 +442,9 @@ export class ToolPointerBinder {
       return abstainedResult('No eligible templates or component targets match the payload.');
     }
 
+    const normalizedActions = normalizeActions(options.actions ?? []);
+    const actionById = new Map(normalizedActions.map(a => [a.id, a]));
+
     const questions: DecisionQuestion[] = [
       new DecisionQuestion({
         id: 'select:target',
@@ -381,10 +456,16 @@ export class ToolPointerBinder {
       }),
     ];
     for (const node of this._componentTargets) {
-      questions.push(...buildSlotQuestions(node, pointers));
+      questions.push(...buildSlotQuestions(node, pointers, normalizedActions));
     }
 
-    const stateText = this._stateFormatter({intent, toolName, pointers, redactedData});
+    const stateText = this._stateFormatter({
+      intent,
+      toolName,
+      pointers,
+      redactedData,
+      actions: normalizedActions,
+    });
     const batch = new DecisionBatch({state: stateText, questions});
     const answers = await invokeDecisionModel(this._model, batch, {
       timeoutSeconds: this._config.timeoutSeconds,
@@ -424,7 +505,7 @@ export class ToolPointerBinder {
     if (!node) {
       return abstainedResult(`Selected unknown target '${chosenTarget}'.`, 1, targetConf);
     }
-    const props = resolveComponentProps(node, byId, this._config.minSlotConfidence);
+    const props = resolveComponentProps(node, byId, this._config.minSlotConfidence, actionById);
     if (props === null) {
       return abstainedResult(
         `Could not bind all required slots for '${node.name}'.`,
