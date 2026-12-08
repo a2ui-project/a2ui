@@ -44,11 +44,19 @@
   components:
     - id: "root"
       component: "Column"
-      children: ["header", "delay_banner"]
+      children: ["header", "tracking_badge", "delay_banner"]
     - id: "header"
       component: "Text"
       text:
         "@path": "/order_id"
+    - id: "tracking_badge"
+      component: "Text"
+      text: "On time"
+      "@metadata":
+        extensions:
+          a2ui_gate:
+            condition: "Should tracking status be shown?"
+            threshold: 0.5
     - id: "delay_banner"
       component: "Text"
       text: "Shipment delayed"
@@ -58,12 +66,13 @@
             condition: "Is the shipment delayed?"
             threshold: 0.5
   scripted:
+    "gate:tracking_badge": 0.92
     "gate:delay_banner": 0.15
   expect:
     abstained: false
-    kept_component_ids: ["root", "header"]
+    kept_component_ids: ["root", "header", "tracking_badge"]
     pruned_component_ids: ["delay_banner"]
-    root_children: ["header"]
+    root_children: ["header", "tracking_badge"]
 
 - name: test_gated_selects_mutually_exclusive_variant_and_prunes_loser
   description: GatedTemplateEvaluator selects one winning option from an a2ui_variant group and prunes the losing variant from the surface tree.

@@ -156,3 +156,4 @@
   expect:
     abstained: true
     reason_contains: "gate"
+    extractor_calls: 0

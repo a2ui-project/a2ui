@@ -432,11 +432,28 @@ async def test_decision_gated_conformance(case: dict[str, Any]) -> None:
     actual_ids = set(surface.components_model.keys)
     for cid in exp["kept_component_ids"]:
         assert cid in actual_ids
+        comp = surface.components_model.get(cid)
+        assert comp is not None
+        extensions = (comp.metadata or {}).get("extensions") or {}
+        assert "a2ui_gate" not in extensions
+        assert "a2ui_variant" not in extensions
     for cid in exp["pruned_component_ids"]:
         assert cid not in actual_ids
     root = surface.components_model.get("root")
     assert root is not None
     assert root.properties["children"] == exp["root_children"]
+
+
+class _CountingMockExtractor(DeterministicMockExtractor):
+    """Wraps `DeterministicMockExtractor` to count `extract()` invocations."""
+
+    def __init__(self, scripted_fields: dict[str, ExtractedField]) -> None:
+        super().__init__(scripted_fields)
+        self.call_count = 0
+
+    async def extract(self, *args: Any, **kwargs: Any) -> Any:
+        self.call_count += 1
+        return await super().extract(*args, **kwargs)
 
 
 @pytest.mark.asyncio
@@ -476,7 +493,7 @@ async def test_decision_prose_conformance(case: dict[str, Any]) -> None:
         )
         for path, entry in case.get("extracted_fields", {}).items()
     }
-    extractor = DeterministicMockExtractor(scripted_fields)
+    extractor = _CountingMockExtractor(scripted_fields)
     model = MockDecisionModel(scripted_answers=case["scripted"])
     upgrader = ProseSurfaceUpgrader(
         model,
@@ -494,7 +511,10 @@ async def test_decision_prose_conformance(case: dict[str, Any]) -> None:
 
     exp = case["expect"]
     assert result.abstained is exp["abstained"]
+    if "extractor_calls" in exp:
+        assert extractor.call_count == exp["extractor_calls"]
     if exp["abstained"]:
+        assert state.surface_catalogs == {}
         if "reason_contains" in exp:
             assert exp["reason_contains"] in result.reason.lower()
     else:
