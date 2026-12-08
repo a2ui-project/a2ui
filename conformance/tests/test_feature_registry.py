@@ -73,7 +73,7 @@ def test_real_registry_validates_against_schema_and_resolves_anchors() -> None:
     jsonschema.Draft202012Validator(schema).validate(raw_features)
 
     features = cfc.load_registry(FEATURES_YAML_PATH)
-    assert len(features) == 145
+    assert len(features) == 146
 
     for feature in features:
         assert cfc.resolve_anchor(
@@ -513,3 +513,50 @@ def test_python_agent_aliases_do_not_cross_credit_extensions(tmp_path: Path) -> 
     assert len(findings) == 1
     assert findings[0].kind == "unexecuted_feature"
     assert findings[0].feature_id == "F-AGT-01"
+
+
+def test_split_worker_manifests_combine_non_passing_outcomes(tmp_path: Path) -> None:
+    """Ensures a passing worker record does not credit a case that xfailed or failed on another."""
+    _, registry_path, corpus_dir = _write_temp_corpus(
+        tmp_path,
+        features=[{
+            "id": "F-CORE-01",
+            "title": "Combined outcome feature",
+            "specAnchor": "specification/spec.md#spec-heading",
+            "blueprintAnchor": "blueprints/bp.md#blueprint-heading",
+            "claimedBy": ["python-core"],
+        }],
+        cases=[{"id": "case_split", "features": ["F-CORE-01"]}],
+    )
+    manifest_dir = tmp_path / "manifests"
+    manifest_dir.mkdir(parents=True, exist_ok=True)
+    (manifest_dir / "python-core-gw0-1.jsonl").write_text(
+        json.dumps({
+            "suite": "core/sample_suite.yaml",
+            "case": "case_split",
+            "harness": "python-core",
+            "status": "passed",
+        })
+        + "\n",
+        encoding="utf-8",
+    )
+    (manifest_dir / "python-core-gw1-2.jsonl").write_text(
+        json.dumps({
+            "suite": "core/sample_suite.yaml",
+            "case": "case_split",
+            "harness": "python-core",
+            "status": "xfailed",
+            "reason": "gap in v0.9",
+        })
+        + "\n",
+        encoding="utf-8",
+    )
+    findings = cfc.check_harness(
+        manifest_dir=manifest_dir,
+        harness="python-core",
+        registry_path=registry_path,
+        corpus_dir=corpus_dir,
+    )
+    assert len(findings) == 1
+    assert findings[0].kind == "unexecuted_feature"
+    assert findings[0].feature_id == "F-CORE-01"

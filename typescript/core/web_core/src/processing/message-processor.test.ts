@@ -1717,6 +1717,37 @@ describe('MessageProcessor', () => {
     });
   });
 
+  describe('updateDataModel null handling', () => {
+    for (const version of ['0.9', '0.9.1']) {
+      it(`stores null at a non-root path on a v${version} surface`, () => {
+        const cat = new Catalog('test-cat', version, []);
+        const proc = new MessageProcessor([cat]);
+        proc.processMessages([
+          {version: `v${version}`, createSurface: {surfaceId: 's1', catalogId: 'test-cat'}},
+          {
+            version: `v${version}`,
+            updateDataModel: {surfaceId: 's1', path: '/field', value: 'initial'},
+          },
+          {version: `v${version}`, updateDataModel: {surfaceId: 's1', path: '/field', value: null}},
+        ] as any);
+        const dataModel = proc.getSurface('s1')?.dataModel;
+        assert.deepStrictEqual(dataModel?.get('/'), {field: null});
+        assert.strictEqual(dataModel?.get('/field'), null);
+      });
+    }
+
+    it('removes the key for a null at a non-root path on a v1.0 surface', () => {
+      const cat = new Catalog('test-cat', '1.0', []);
+      const proc = new MessageProcessor([cat]);
+      proc.processMessages([
+        {version: '1.0', createSurface: {surfaceId: 's1', catalogId: 'test-cat'}},
+        {version: '1.0', updateDataModel: {surfaceId: 's1', path: '/field', value: 'initial'}},
+        {version: '1.0', updateDataModel: {surfaceId: 's1', path: '/field', value: null}},
+      ] as any);
+      assert.deepStrictEqual(proc.getSurface('s1')?.dataModel.get('/'), {});
+    });
+  });
+
   describe('surface and component metadata and default catalog resolution', () => {
     it('propagates surface metadata from createSurface op to surface.metadata', () => {
       const proc = new MessageProcessor<ComponentApi>([new Catalog('default', '1.0', [])]);

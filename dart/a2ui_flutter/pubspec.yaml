@@ -16,6 +16,12 @@ name: a2ui_flutter
 description: Flutter framework adapter for A2UI.
 version: 0.6.0
 repository: https://github.com/a2ui-project/a2ui/tree/main/dart/a2ui_flutter
+topics:
+  - a2ui
+  - generative-ui
+  - ai
+  - agents
+  - widget
 
 resolution: workspace
 
