@@ -53,6 +53,8 @@ export const SPEC_DOC_ROUTES = {
   'specification/v1_0/docs/a2ui_protocol.md': 'specification/v1.0-a2ui',
   'specification/v1_0/extensions/a2a/docs/a2ui_extension_specification.md':
     'specification/v1.0-a2ui-extension-specification',
+  'specification/v1_0/extensions/mcp/docs/a2ui_extension_specification.md':
+    'specification/v1.0-mcp-extension-specification',
   'specification/v1_0/docs/evolution_guide.md': 'specification/v1.0-evolution-guide',
   'catalogs/basic/v1/basic_catalog_implementation_guide.md':
     'specification/v1.0-basic-catalog-implementation-guide',

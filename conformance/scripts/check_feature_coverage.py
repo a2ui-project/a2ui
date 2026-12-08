@@ -34,6 +34,12 @@ from typing import Any
 import jsonschema
 import yaml
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from check_executed_cases import status_rank  # type: ignore[import-not-found]  # pylint: disable=wrong-import-position
+
 CONFORMANCE_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = CONFORMANCE_DIR.parent
 DEFAULT_REGISTRY_PATH = CONFORMANCE_DIR / "features.yaml"
@@ -461,8 +467,8 @@ def check_static(
 
 def _parse_executed_line(
     raw_line: str, harness_aliases: frozenset[str]
-) -> CaseRef | None:
-    """Parses one manifest JSONL line into a passed `CaseRef` if it matches `harness_aliases`."""
+) -> tuple[CaseRef, int, str] | None:
+    """Parses one manifest JSONL line into `(CaseRef, rank, status)` if it matches `harness_aliases`."""
     line = raw_line.strip()
     if not line:
         return None
@@ -472,32 +478,42 @@ def _parse_executed_line(
         return None
     if (
         not isinstance(record, dict)
-        or record.get("status") != "passed"
         or str(record.get("harness", "")) not in harness_aliases
     ):
         return None
     suite = str(record.get("suite", "")).strip()
     case_id = str(record.get("case", "")).strip()
-    if not suite or not case_id:
+    status = str(record.get("status", "")).strip()
+    if not suite or not case_id or not status:
         return None
-    return CaseRef(suite=suite, case_id=case_id)
+    reason = record.get("reason") if isinstance(record.get("reason"), str) else None
+    return CaseRef(suite=suite, case_id=case_id), status_rank(status, reason), status
 
 
 def _load_executed_cases(
     manifest_dir: Path, harness_aliases: frozenset[str]
 ) -> set[CaseRef]:
-    """Loads executed `(suite, case_id)` pairs for `harness_aliases`."""
-    executed_refs: set[CaseRef] = set()
+    """Loads passed `(suite, case_id)` pairs for `harness_aliases` across manifest files.
+
+    When a case has records in multiple worker files, outcomes are combined
+    using `check_executed_cases.status_rank` so a `passed` record on one worker
+    does not mask a non-passing outcome on another.
+    """
     if not manifest_dir.is_dir():
-        return executed_refs
+        return set()
+    combined: dict[CaseRef, tuple[int, str]] = {}
     for jsonl_path in sorted(manifest_dir.rglob("*.jsonl")):
         for raw_line in jsonl_path.read_text(
             encoding="utf-8", errors="replace"
         ).splitlines():
-            ref = _parse_executed_line(raw_line, harness_aliases)
-            if ref is not None:
-                executed_refs.add(ref)
-    return executed_refs
+            parsed = _parse_executed_line(raw_line, harness_aliases)
+            if parsed is None:
+                continue
+            ref, rank, status = parsed
+            current = combined.get(ref)
+            if current is None or rank < current[0]:
+                combined[ref] = (rank, status)
+    return {ref for ref, (_, status) in combined.items() if status == "passed"}
 
 
 def _case_was_executed(
