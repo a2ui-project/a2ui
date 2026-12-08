@@ -360,11 +360,55 @@ def format_run_label(log_data: dict[str, Any]) -> str:
     return ", ".join(f"{key}={value}" for key, value in labels.items() if value)
 
 
-def print_results_summary(log_data: dict[str, Any]) -> None:
+def _format_redacted_failure(sample: dict[str, Any]) -> str:
+    """Formats a failure line with only stage and failure bucket for public CI."""
+    scores = sample.get("scores", {}) or {}
+    meta = sample.get("metadata") or {}
+    parts: list[str] = []
+
+    if not stage1_passed(sample):
+        if STAGE1_SCORER in scores:
+            s1_meta = (scores.get(STAGE1_SCORER) or {}).get("metadata") or {}
+            cat = (
+                s1_meta.get("stage1_failure_category")
+                or meta.get("stage1_failure_category")
+                or "syntax"
+            )
+            sub = s1_meta.get("stage1_failure_subbucket") or meta.get(
+                "stage1_failure_subbucket"
+            )
+            bucket = f"{cat}/{sub}" if isinstance(sub, str) and sub else str(cat)
+            parts.append(f"stage=1, bucket={bucket}")
+        else:
+            parts.append("stage=1/2, bucket=algorithmic")
+    elif not stage2_passed(sample):
+        parts.append("stage=2, bucket=assertions")
+
+    if not judge_passed(sample):
+        qa_score = (
+            scores.get(STAGE3_SCORER)
+            if STAGE3_SCORER in scores
+            else scores.get(JUDGE_SCORER, {})
+        ) or {}
+        qa_expl = str(qa_score.get("explanation") or "")
+        if is_judge_parse_error(sample):
+            parts.append("stage=3, bucket=judge_parse_error")
+        elif not (parts and qa_expl.startswith("Skipped LLM judge")):
+            parts.append("stage=3, bucket=rubric")
+
+    return "; ".join(parts) if parts else "stage=unknown, bucket=unknown"
+
+
+def print_results_summary(
+    log_data: dict[str, Any], *, redact_details: bool = False
+) -> None:
     """Prints a summary of the evaluation results for each sample grouped by dataset.
 
     Args:
         log_data: Dictionary containing parsed evaluation log data.
+        redact_details: When True, omits assertion values, validator messages,
+            and judge reasoning so encrypted dataset content does not appear in
+            public CI logs.
     """
     samples = log_data.get("samples", [])
     print("\n=== Evaluation Results Summary ===")
@@ -425,16 +469,24 @@ def print_results_summary(log_data: dict[str, Any]) -> None:
             )
 
             if not passed_sample:
-                if not a2ui_passed:
-                    print("  [Algorithmic Failure Reason]:")
-                    expl = a2ui_score.get("explanation") or "No explanation provided."
-                    for line in str(expl).splitlines():
-                        print(f"    {line}")
-                if not judge_passed(sample):
-                    print(f"  [Judging Failure Reason (Grade {qa_val})]:")
-                    expl = qa_score.get("explanation") or "No explanation provided."
-                    for line in str(expl).splitlines():
-                        print(f"    {line}")
+                if redact_details:
+                    print(
+                        f"  [Failure]: {_format_redacted_failure(sample)}"
+                        " (see encrypted eval-logs artifact for details)"
+                    )
+                else:
+                    if not a2ui_passed:
+                        print("  [Algorithmic Failure Reason]:")
+                        expl = (
+                            a2ui_score.get("explanation") or "No explanation provided."
+                        )
+                        for line in str(expl).splitlines():
+                            print(f"    {line}")
+                    if not judge_passed(sample):
+                        print(f"  [Judging Failure Reason (Grade {qa_val})]:")
+                        expl = qa_score.get("explanation") or "No explanation provided."
+                        for line in str(expl).splitlines():
+                            print(f"    {line}")
 
             if inference_time is not None:
                 all_durations.append(float(inference_time))
@@ -498,6 +550,7 @@ def generate_markdown_summary(
     *,
     stage1_percentage: float | None = None,
     stage1_threshold: float = 0.0,
+    redact_details: bool = False,
 ) -> str:
     """Generates a markdown summary of the evaluation results.
 
@@ -507,6 +560,9 @@ def generate_markdown_summary(
         threshold: Minimum pass percentage required by CI.
         stage1_percentage: Optional Stage 1 pass percentage.
         stage1_threshold: Minimum Stage 1 pass percentage required by CI.
+        redact_details: When True, omits assertion values, validator messages,
+            and judge reasoning so encrypted dataset content does not appear in
+            public CI issues.
 
     Returns:
         A formatted markdown string summarizing evaluation performance.
@@ -679,6 +735,7 @@ def generate_markdown_summary(
 
         if not passed_sample:
             failures.append((
+                sample,
                 name,
                 a2ui_passed,
                 a2ui_score.get("explanation"),
@@ -691,23 +748,42 @@ def generate_markdown_summary(
 
     if failures:
         lines.append("#### Failure Details")
-        for name, a2ui_passed, a2ui_expl, j_passed, qa_val, qa_expl in failures:
-            lines.append(f"##### {name}")
-            if not a2ui_passed:
-                lines.append("- **Algorithmic Failure Reason**:")
-                if a2ui_expl:
-                    for line in str(a2ui_expl).strip().splitlines():
-                        lines.append(f"  > {line}")
-                else:
-                    lines.append("  > No explanation provided.")
-            if not j_passed:
-                lines.append(f"- **Judging Failure Reason (Grade {qa_val})**:")
-                if qa_expl:
-                    for line in str(qa_expl).strip().splitlines():
-                        lines.append(f"  > {line}")
-                else:
-                    lines.append("  > No explanation provided.")
+        if redact_details:
+            lines.append(
+                "_Detailed assertion values and judge reasoning are omitted from"
+                " public CI output; inspect the encrypted `eval-logs` artifact"
+                " for full traces._"
+            )
             lines.append("")
+            for sample, name, *_ in failures:
+                lines.append(f"- `{name}`: {_format_redacted_failure(sample)}")
+            lines.append("")
+        else:
+            for (
+                _sample,
+                name,
+                a2ui_passed,
+                a2ui_expl,
+                j_passed,
+                qa_val,
+                qa_expl,
+            ) in failures:
+                lines.append(f"##### {name}")
+                if not a2ui_passed:
+                    lines.append("- **Algorithmic Failure Reason**:")
+                    if a2ui_expl:
+                        for line in str(a2ui_expl).strip().splitlines():
+                            lines.append(f"  > {line}")
+                    else:
+                        lines.append("  > No explanation provided.")
+                if not j_passed:
+                    lines.append(f"- **Judging Failure Reason (Grade {qa_val})**:")
+                    if qa_expl:
+                        for line in str(qa_expl).strip().splitlines():
+                            lines.append(f"  > {line}")
+                    else:
+                        lines.append("  > No explanation provided.")
+                lines.append("")
 
     return "\n".join(lines)
 
@@ -733,6 +809,11 @@ def main() -> None:
         description="Report results from an Inspect AI eval log file."
     )
     parser.add_argument("log", type=str, help="Path to the .eval log file.")
+    parser.add_argument(
+        "--redact-details",
+        action="store_true",
+        help="Omit failure explanations and judge reasoning (stage and bucket only).",
+    )
     args = parser.parse_args()
 
     if not os.path.exists(args.log):
@@ -743,7 +824,7 @@ def main() -> None:
 
     try:
         log_data = load_log_data(args.log)
-        print_results_summary(log_data)
+        print_results_summary(log_data, redact_details=args.redact_details)
         accuracy = extract_accuracy(log_data)
         percentage = accuracy * 100
         print(f"Pass percentage: {percentage:.2f}%")

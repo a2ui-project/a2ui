@@ -335,3 +335,113 @@ def test_compute_input_token_buckets_excludes_grading_model_fallback() -> None:
         85.0,
     )
     assert "| `single_turn_le_8k` | 2 | 2 | 100.0% |" in md
+
+
+def test_redact_details_hides_assertions_and_judge_reasoning(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    samples = [
+        {
+            "id": "s1_uax",
+            "metadata": {
+                "name": "s1_uax",
+                "stage1_failure_category": "schema",
+                "stage1_failure_subbucket": "invalid_identifier",
+            },
+            "scores": {
+                "stage1_schema_scorer": {
+                    "value": 0.0,
+                    "explanation": "Component id 'hero-card' secret prompt detail",
+                    "metadata": {
+                        "stage1_failure_category": "schema",
+                        "stage1_failure_subbucket": "invalid_identifier",
+                    },
+                },
+                "stage2_assertions_scorer": {"value": 0.0},
+                "stage3_rubric_judge": {
+                    "value": 0.0,
+                    "explanation": (
+                        "Skipped LLM judge because Stage 1/2 validation failed."
+                    ),
+                },
+            },
+        },
+        {
+            "id": "s2_assert",
+            "metadata": {"name": "s2_assert"},
+            "scores": {
+                "stage1_schema_scorer": {"value": 1.0},
+                "stage2_assertions_scorer": {
+                    "value": 0.0,
+                    "explanation": (
+                        "Stage 2 assertions failed: Missing required data values:"
+                        " SECRET_INVOICE_999"
+                    ),
+                },
+                "stage3_rubric_judge": {
+                    "value": 0.0,
+                    "explanation": (
+                        "Skipped LLM judge because Stage 1/2 validation failed."
+                    ),
+                },
+            },
+        },
+        {
+            "id": "s3_rubric",
+            "metadata": {"name": "s3_rubric"},
+            "scores": {
+                "stage1_schema_scorer": {"value": 1.0},
+                "stage2_assertions_scorer": {"value": 1.0},
+                "stage3_rubric_judge": {
+                    "value": 0.0,
+                    "explanation": (
+                        "Stage 3 rubric failed (0/1 criteria): [secret_crit]"
+                        " Confidential rubric criterion text"
+                    ),
+                },
+            },
+        },
+        {
+            "id": "s3_parse",
+            "metadata": {"name": "s3_parse"},
+            "scores": {
+                "stage1_schema_scorer": {"value": 1.0},
+                "stage2_assertions_scorer": {"value": 1.0},
+                "stage3_rubric_judge": {
+                    "value": "N",
+                    "explanation": "Judge returned malformed JSON: SECRET_RAW",
+                    "metadata": {"judge_parse_error": True},
+                },
+            },
+        },
+    ]
+    log_data = {"eval": {"task": "t", "model": "m"}, "samples": samples}
+
+    print_results_summary(log_data, redact_details=True)
+    out = capsys.readouterr().out
+    assert "stage=1, bucket=schema/invalid_identifier" in out
+    assert "stage=2, bucket=assertions" in out
+    assert "stage=3, bucket=rubric" in out
+    assert "stage=3, bucket=judge_parse_error" in out
+    for leaked in (
+        "SECRET_INVOICE_999",
+        "Confidential rubric criterion text",
+        "secret_crit",
+        "SECRET_RAW",
+        "secret prompt detail",
+    ):
+        assert leaked not in out
+
+    md = generate_markdown_summary(log_data, 0.0, 90.0, redact_details=True)
+    assert "- `s1_uax`: stage=1, bucket=schema/invalid_identifier" in md
+    assert "- `s2_assert`: stage=2, bucket=assertions" in md
+    assert "- `s3_rubric`: stage=3, bucket=rubric" in md
+    assert "- `s3_parse`: stage=3, bucket=judge_parse_error" in md
+    for leaked in (
+        "SECRET_INVOICE_999",
+        "Confidential rubric criterion text",
+        "secret_crit",
+        "SECRET_RAW",
+        "secret prompt detail",
+    ):
+        assert leaked not in md

@@ -205,6 +205,14 @@ def main() -> None:
         default=0,
         help="Validation self-retries per sample (reports Pass@1 and Pass@K).",
     )
+    parser.add_argument(
+        "--show-details",
+        action="store_true",
+        help=(
+            "Print full failure explanations and judge reasoning instead of"
+            " redacting them for public CI logs and issues."
+        ),
+    )
     args = parser.parse_args()
 
     script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -241,7 +249,8 @@ def main() -> None:
         try:
             log_data = load_log_data(log_file)
 
-            print_results_summary(log_data)
+            redact = not args.show_details
+            print_results_summary(log_data, redact_details=redact)
 
             accuracy = extract_accuracy(log_data)
             percentage = accuracy * 100
@@ -255,6 +264,7 @@ def main() -> None:
                     args.threshold,
                     stage1_percentage=stage1_pct,
                     stage1_threshold=args.stage1_threshold,
+                    redact_details=redact,
                 )
                 summaries.append(summary_md)
             except Exception as e:

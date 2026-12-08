@@ -422,9 +422,25 @@ def test_generate_markdown_summary_fails_on_stage1_threshold(tmp_path: Any) -> N
             "id": f"s{i}",
             "metadata": {"name": f"s{i}"},
             "scores": {
-                "stage1_schema_scorer": {"value": 1.0 if i < 9 else 0.0},
-                "stage2_assertions_scorer": {"value": 1.0 if i < 9 else 0.0},
-                "stage3_rubric_judge": {"value": 1.0 if i < 9 else 0.0},
+                "stage1_schema_scorer": {
+                    "value": 1.0 if i < 9 else 0.0,
+                    "explanation": "ok" if i < 9 else "SECRET_STAGE1_DETAIL",
+                    "metadata": {} if i < 9 else {"stage1_failure_category": "schema"},
+                },
+                "stage2_assertions_scorer": {
+                    "value": 1.0 if i < 9 else 0.0,
+                    "explanation": (
+                        "ok" if i < 9 else "Missing required data values: SECRET_VAL"
+                    ),
+                },
+                "stage3_rubric_judge": {
+                    "value": 1.0 if i < 9 else 0.0,
+                    "explanation": (
+                        "ok"
+                        if i < 9
+                        else "Skipped LLM judge because Stage 1/2 validation failed."
+                    ),
+                },
             },
         }
         for i in range(10)
@@ -468,3 +484,6 @@ def test_generate_markdown_summary_fails_on_stage1_threshold(tmp_path: Any) -> N
     written = summary_file.read_text(encoding="utf-8")
     assert "- **Status**: FAIL" in written
     assert "- **Stage 1 Pass Percentage**: `90.00%` (Threshold: `95.00%`)" in written
+    assert "- `s9`: stage=1, bucket=schema" in written
+    assert "SECRET_STAGE1_DETAIL" not in written
+    assert "SECRET_VAL" not in written
