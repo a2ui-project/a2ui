@@ -1,6 +1,13 @@
-## Unreleased
+## 0.9.0
 
+<!-- release-notes: a2ui-core 0.9.0 range python/a2ui-core/v0.8.0..e832da6f4c03324164b0ce31fb73533c7ebb428d -->
+
+- **BREAKING CHANGE**: `MessageProcessor.catalogs` is now a read-only property that returns a copy of the processor's catalogs in priority order, so changing the list no longer changes the processor. Recommended migration: add a catalog with `add_catalog` instead of assigning to or mutating `catalogs` ([#4584](https://github.com/a2ui-project/a2ui/pull/4584)).
+- **BREAKING CHANGE**: `ValidationConfig.root_id` is now `str | None = None` instead of `str = "root"` (so `STRICT_VALIDATION.root_id` and `RELAXED_VALIDATION.root_id` are `None`), and `SurfaceComponentsModel.validate_components_update` overrides `surface.root_id` whenever `config.root_id is not None`. Recommended migration: callers that read `ValidationConfig().root_id` or `STRICT_VALIDATION.root_id` as the default root component ID should use `ROOT_ID` from `a2ui.core.schema`, `"root"`, or `surface.root_id` instead ([#4507](https://github.com/a2ui-project/a2ui/issues/4507), [#4556](https://github.com/a2ui-project/a2ui/pull/4556)).
 - **BREAKING CHANGE**: `ExpressionParser` now validates non-empty, non-`@`-prefixed function names and named-argument identifiers as UAX #31 identifiers (`XID_Start` or `_`, followed by `XID_Continue`), raising `A2uiExpressionError` for path characters (`/`, `.`, `-`), digits or non-`XID_Start` starts, and empty argument names before `:`. Recommended migration: rename custom expression function and argument names to start with `XID_Start` or `_` and drop `/`, `.`, and `-` from function names ([#2838](https://github.com/a2ui-project/a2ui/issues/2838), [#4448](https://github.com/a2ui-project/a2ui/pull/4448)).
+- Reject non-finite values (`NaN`, `Infinity`, `-Infinity`) in the basic catalog's `numeric`, `formatNumber`, `formatCurrency`, and `pluralize` functions, and return `""` (or `other` for `pluralize`) instead of raising `ValueError` when bound strings cannot be parsed as numbers ([#4460](https://github.com/a2ui-project/a2ui/issues/4460)).
+- (v0_8) Topology checks no longer read a plain string property as a child reference because it equals the id of a component on the surface. A v0.8 child is referenced only through a child property (`child`, `children`, `explicitList`, `entryPointChild`, `contentChild`, `template.componentId`, and similar) ([#3344](https://github.com/a2ui-project/a2ui/pull/3344), [#4581](https://github.com/a2ui-project/a2ui/pull/4581)).
+- Add `ExecutionContext.validation_config`, the validation rules for one `process_messages`, `process_messages_with_errors`, `process_messages_async`, `process_operation`, or `process_operation_async` call in place of the processor's own. Rules it leaves out are strict, and the processor's own rules apply again to the next call that passes none ([#4584](https://github.com/a2ui-project/a2ui/pull/4584)).
 
 ## 0.8.0 (2026-12-02)
 

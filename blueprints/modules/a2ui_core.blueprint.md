@@ -524,11 +524,22 @@ export interface MessageProcessorOptions {
 export interface ExecutionContext {
   /** Whether the call runs in an active user gesture. */
   isUserActivated?: boolean;
+  /**
+   * The validation rules for this call, in place of the processor's own. The
+   * rules it leaves out default to the strict ones, as for
+   * 'MessageProcessorOptions.validationConfig'.
+   */
+  validationConfig?: ValidationConfig;
 }
 
 class MessageProcessor<T extends ComponentApi> {
   readonly model: SurfaceGroupModel<T>;
   readonly rpc: RpcHandler;
+  /**
+   * The catalogs the processor holds, in priority order: the ones it was
+   * created with, then the ones 'addCatalog' added.
+   */
+  readonly catalogs: Catalog<T>[];
 
   constructor(
     catalogs: Catalog<T>[],
@@ -572,7 +583,14 @@ class MessageProcessor<T extends ComponentApi> {
 }
 ```
 
-The optional [`agent_renderer_app`](../features/agent_renderer_app.blueprint.md) feature adds `MessageProcessor.catalogs`, and a validation config for one call in `ExecutionContext`, for an agent that checks its messages against the renderer's own processor.
+##### Catalogs and a validation config for one call
+
+- `MessageProcessor.catalogs` holds the processor's catalogs in priority order: the ones it was created with, then the ones `addCatalog` added. Changing what it returns does not change the processor.
+- `ExecutionContext.validationConfig` replaces the processor's own validation config for one `processMessages` or `processMessagesAsync` call, including the call that reports errors instead of raising them where an SDK has one. The rules it leaves out default to the strict ones, as for `MessageProcessorOptions.validationConfig`. The processor's own config is in effect again for the next call that passes none.
+- An asynchronous call applies the config while it checks and applies each message. It does not hold the config across the waits for function calls, and it must not let the config of one call reach another call that runs at the same time on the same processor.
+- An SDK whose processor takes its per-call options as named parameters, rather than as an `ExecutionContext` object, takes `validationConfig` as one of them.
+
+A caller that checks messages against a processor it did not create, such as an agent checking its messages against a renderer's processor in an [`agent_renderer_app`](../features/agent_renderer_app.blueprint.md), passes the rules it checks by, whatever rules the processor was created with. The `test_v10_call_validation_config_*` cases in `conformance/core/message_processor_v1_0.yaml` cover synchronous per-call `validationConfig`; each core SDK verifies `MessageProcessor.catalogs` ordering and non-mutation, error-reporting overloads, and `processMessagesAsync` isolation in unit tests.
 
 ##### RPC ownership
 

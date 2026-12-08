@@ -55,10 +55,11 @@ def spec(**overrides) -> rn.PackageSpec:
 class FakeGit:
     """Answers `git tag --list` and records every other call."""
 
-    def __init__(self, tags=(), ancestors=(), later=""):
+    def __init__(self, tags=(), ancestors=(), later="", repo_root=None):
         self.tags = list(tags)
         self.ancestors = set(ancestors)
         self.later = later
+        self.repo_root = repo_root
         self.calls = []
 
     def run(self, args):
@@ -224,7 +225,8 @@ class ManifestTest(unittest.TestCase):
         self.assertFalse(by_id["swift"].auto_tag)
         self.assertTrue(by_id["web_core"].auto_tag)
         self.assertEqual(by_id["dart-a2ui_core"].pre_1_0_feature_bump, "patch")
-        self.assertEqual(by_id["web_core"].pre_1_0_feature_bump, "minor")
+        self.assertEqual(by_id["web_core"].pre_1_0_feature_bump, "patch")
+        self.assertEqual(by_id["a2ui-core"].pre_1_0_feature_bump, "minor")
 
     def test_python_entries_keep_dependency_order(self):
         python = [s.id for s in rn.load_manifest(MANIFEST) if s.ecosystem == "python"]
@@ -713,6 +715,10 @@ class ChangelogReadingAndWritingTest(unittest.TestCase):
             rn.read_section(self.CHANGELOG, "0.14.0")
         self.assertEqual(ctx.exception.code, rn.EXIT_NO_SECTION)
 
+    def test_read_section_accepts_prerelease_headings(self):
+        md = "# Changelog\n\n## 0.7.0-rc.1 (2026-01-01)\n\n- Release candidate.\n"
+        self.assertEqual(rn.read_section(md, "0.7.0-rc.1"), "- Release candidate.")
+
     def test_heading_version_skips_unreleased(self):
         self.assertEqual(rn.heading_version(self.CHANGELOG, "0.15.0"), "0.16.0")
         self.assertEqual(rn.heading_version(self.CHANGELOG, None), "0.16.0")
@@ -830,6 +836,14 @@ class VerifyReleaseTest(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertIn("feat: later", warnings[0])
 
+    def test_later_commits_error_when_strict_range(self):
+        git = FakeGit(ancestors={"u"}, later="1234567 feat: later\n")
+        errors, warnings = rn.verify_release(
+            spec(), "0.16.0", self.GOOD, git, strict_range=True
+        )
+        self.assertEqual(warnings, [])
+        self.assertIn("feat: later", errors[0])
+
     def test_errors(self):
         bad = (
             "## Unreleased\n\n## 0.15.0\n\n- y\n\n## 0.16.0\n\n<!-- release-notes:"
@@ -842,6 +856,39 @@ class VerifyReleaseTest(unittest.TestCase):
         self.assertIn("descending", joined)
         self.assertIn("already exists", joined)
         self.assertIn("not an ancestor", joined)
+
+    def test_pubspec_version_parity(self):
+        dart_spec = spec(
+            id="dart-a2ui_core",
+            ecosystem="pub",
+            name="a2ui_core",
+            paths=("dart/a2ui_core/",),
+            changelog="dart/a2ui_core/CHANGELOG.md",
+            tag="dart/a2ui_core/v{version}",
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            git = FakeGit(ancestors={"u"}, repo_root=tmpdir)
+            pkg_dir = Path(tmpdir) / "dart" / "a2ui_core"
+            pkg_dir.mkdir(parents=True)
+            pubspec = pkg_dir / "pubspec.yaml"
+
+            errors, _ = rn.verify_release(dart_spec, "0.16.0", self.GOOD, git)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("not found", errors[0])
+
+            pubspec.write_text("name: a2ui_core\nversion: 0.16.0\n", encoding="utf-8")
+            errors, _ = rn.verify_release(dart_spec, "0.16.0", self.GOOD, git)
+            self.assertEqual(errors, [])
+
+            pubspec.write_text("name: a2ui_core\nversion: 0.15.0\n", encoding="utf-8")
+            errors, _ = rn.verify_release(dart_spec, "0.16.0", self.GOOD, git)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("does not match target version '0.16.0'", errors[0])
+
+            pubspec.write_text("name: a2ui_core\n", encoding="utf-8")
+            errors, _ = rn.verify_release(dart_spec, "0.16.0", self.GOOD, git)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("no 'version:' field", errors[0])
 
 
 class _Response(io.BytesIO):
@@ -1037,6 +1084,69 @@ class CheckPrTest(unittest.TestCase):
         too_long = fits + "y"
         violations = rn.check_pr(too_long, "", (), self.PKG, self.SPECS)
         self.assertEqual([(v.rule, v.level) for v in violations], [("L1", "error")])
+
+    def test_pubspec_changelog_parity_in_check_pr(self):
+        dart_spec = spec(
+            id="dart-a2ui_core",
+            ecosystem="pub",
+            name="a2ui_core",
+            paths=("dart/a2ui_core/",),
+            changelog="dart/a2ui_core/CHANGELOG.md",
+            tag="dart/a2ui_core/v{version}",
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pkg_dir = Path(tmpdir) / "dart" / "a2ui_core"
+            pkg_dir.mkdir(parents=True)
+            pubspec = pkg_dir / "pubspec.yaml"
+            changelog = pkg_dir / "CHANGELOG.md"
+            pubspec.write_text("name: a2ui_core\nversion: 0.10.0\n", encoding="utf-8")
+            changelog.write_text("## 0.10.0\n\n- Initial.\n", encoding="utf-8")
+
+            # Feature PR adding a dependency without bumping version passes.
+            self.assertEqual(
+                rn.check_pr(
+                    "chore(dart): add dep",
+                    "",
+                    (),
+                    ["dart/a2ui_core/pubspec.yaml"],
+                    [dart_spec],
+                    repo_root=tmpdir,
+                ),
+                [],
+            )
+
+            # Release PR with matching pubspec.yaml and CHANGELOG.md passes.
+            pubspec.write_text("name: a2ui_core\nversion: 0.11.0\n", encoding="utf-8")
+            changelog.write_text(
+                "## 0.11.0\n\n- Added X.\n\n## 0.10.0\n\n- Initial.\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                rn.check_pr(
+                    "release(dart): a2ui_core 0.11.0",
+                    "",
+                    (),
+                    ["dart/a2ui_core/CHANGELOG.md", "dart/a2ui_core/pubspec.yaml"],
+                    [dart_spec],
+                    repo_root=tmpdir,
+                ),
+                [],
+            )
+
+            # Mismatched pubspec.yaml and CHANGELOG.md fails L6.
+            pubspec.write_text("name: a2ui_core\nversion: 0.10.0\n", encoding="utf-8")
+            violations = rn.check_pr(
+                "release(dart): a2ui_core 0.11.0",
+                "",
+                (),
+                ["dart/a2ui_core/CHANGELOG.md"],
+                [dart_spec],
+                repo_root=tmpdir,
+            )
+            self.assertEqual([(v.rule, v.level) for v in violations], [("L6", "error")])
+            self.assertIn(
+                "does not match target version '0.11.0'", violations[0].message
+            )
 
 
 class GoldenRepoTest(unittest.TestCase):
@@ -1275,6 +1385,90 @@ class GoldenRepoTest(unittest.TestCase):
         )
         self.assertEqual(code, rn.EXIT_UNTAGGED)
         self.assertIn("'## 0.2.0'", err)
+
+    def test_strict_range_ignores_release_commit_manifest_edits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            py_spec = rn.PackageSpec(
+                id="pkg",
+                ecosystem="python",
+                name="pkg",
+                paths=("pkg/",),
+                exclude=("**/*.md",),
+                changelog="pkg/CHANGELOG.md",
+                tag="python/pkg/v{version}",
+                internal_deps=(),
+                pre_1_0_feature_bump="minor",
+                auto_tag=True,
+            )
+
+            def write_file(rel_path: str, content: str) -> None:
+                full = os.path.join(tmp, rel_path)
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                with open(full, "w", encoding="utf-8") as handle:
+                    handle.write(content)
+
+            def commit(msg: str, tag: str | None = None) -> str:
+                subprocess.run(["git", "add", "-A"], cwd=tmp, env=self.env, check=True)
+                subprocess.run(
+                    ["git", "commit", "-q", "-m", msg],
+                    cwd=tmp,
+                    env=self.env,
+                    check=True,
+                )
+                if tag:
+                    subprocess.run(
+                        ["git", "tag", tag], cwd=tmp, env=self.env, check=True
+                    )
+                return subprocess.run(
+                    ["git", "rev-parse", "HEAD"],
+                    cwd=tmp,
+                    env=self.env,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip()
+
+            subprocess.run(
+                ["git", "init", "-q", "-b", "main"],
+                cwd=tmp,
+                env=self.env,
+                check=True,
+            )
+            write_file(
+                "pkg/pyproject.toml",
+                '[project]\nname = "pkg"\ndependencies = ["core>=0.1.0"]\n',
+            )
+            write_file("pkg/CHANGELOG.md", "# Changelog\n\n## 0.1.0\n\n- Init.\n")
+            commit("chore: init", tag="python/pkg/v0.1.0")
+
+            write_file("pkg/src/b.py", "b = 2\n")
+            until = commit("feat(pkg): add b (#20)")
+
+            changelog = (
+                "# Changelog\n\n## 0.2.0\n\n<!-- release-notes: pkg 0.2.0 range"
+                f" python/pkg/v0.1.0..{until} -->\n\n- Add `b`"
+                " ([#20](https://github.com/a2ui-project/a2ui/pull/20)).\n\n##"
+                " 0.1.0\n\n- Init.\n"
+            )
+            write_file("pkg/CHANGELOG.md", changelog)
+            write_file(
+                "pkg/pyproject.toml",
+                '[project]\nname = "pkg"\ndependencies = ["core>=0.2.0"]\n',
+            )
+            commit("release(pkg): 0.2.0, widen core pin (#21)")
+
+            errors, warnings = rn.verify_release(
+                py_spec, "0.2.0", changelog, rn.Git(tmp), strict_range=True
+            )
+            self.assertEqual((errors, warnings), ([], []))
+
+            write_file("pkg/src/c.py", "c = 3\n")
+            commit("feat(pkg): add c (#22)")
+            errors, warnings = rn.verify_release(
+                py_spec, "0.2.0", changelog, rn.Git(tmp), strict_range=True
+            )
+            self.assertEqual(warnings, [])
+            self.assertIn("feat(pkg): add c", "\n".join(errors))
 
     def test_check_pr_cli(self):
         code, _, err = self.run_cli(

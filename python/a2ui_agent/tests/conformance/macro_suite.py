@@ -53,6 +53,7 @@ from a2ui.core import (
     ValidationConfig,
 )
 from a2ui.core.basic_catalog import BasicCatalog
+from a2ui.core.common import to_canonical_version
 from a2ui.core.schema import AgentToRendererMessage, ProtocolVersion
 from a2ui.transformers.macros import MacroExpander, macro
 from a2ui.utils import to_version_number
@@ -172,7 +173,7 @@ def load_cases() -> list[Case]:
             colliding_macro=raw.get("colliding_macro"),
             expect=raw.get("expect"),
             envelope_version=raw.get("envelope_version")
-            or ("1.0" if raw.get("version") in ("v1.0", "1.0") else None),
+            or ("1.0" if to_canonical_version(raw.get("version")) == "1.0" else None),
             passthrough_components=raw.get("passthrough_components"),
             macro_catalog_id=raw.get("macro_catalog_id"),
             expander_scoped=raw.get("expander_scoped", True),
@@ -860,7 +861,7 @@ def _case_catalog_version(case: Case) -> str:
     """Returns the catalog protocol version string for ``case``."""
     return (
         "1.0"
-        if case.envelope_version and to_version_number(case.envelope_version) == "1.0"
+        if to_canonical_version(case.envelope_version) == "1.0"
         else PROTOCOL_VERSION
     )
 
@@ -868,7 +869,7 @@ def _case_catalog_version(case: Case) -> str:
 def _case_macro_version(case: Case) -> str:
     """Returns the macro builder version string for ``case``."""
     raw = case.macro_version or case.envelope_version
-    return "1.0" if raw and to_version_number(raw) == "1.0" else PROTOCOL_VERSION
+    return "1.0" if to_canonical_version(raw) == "1.0" else PROTOCOL_VERSION
 
 
 def _select_macros(case: Case) -> list[Any]:

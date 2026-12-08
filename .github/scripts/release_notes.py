@@ -128,6 +128,9 @@ TITLE_RE = re.compile(
     r"(?P<subject>.+?)(?:\s+\(#(?P<pr>\d+)\))?\s*$"
 )
 HEADING_RE = re.compile(r"^## (?P<version>\d+\.\d+\.\d+)(?:\s+\(.*\))?\s*$")
+SECTION_HEADING_RE = re.compile(
+    r"^## (?P<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\s+\(.*\))?\s*$"
+)
 UNRELEASED_HEADING = "## Unreleased"
 RANGE_COMMENT_RE = re.compile(
     r"^<!-- release-notes: (?P<id>\S+) (?P<version>\S+) range"
@@ -250,17 +253,27 @@ def _manifest_entry(raw: dict) -> PackageSpec:
 
 
 def topological_order(specs: Sequence[PackageSpec]) -> list[PackageSpec]:
-    """Returns specs in dependency-first order; raises ManifestError on cycles."""
+    """Returns specs in dependency-first order, preserving manifest order on ties."""
     by_id = {spec.id: spec for spec in specs}
+    index = {spec.id: idx for idx, spec in enumerate(specs)}
     sorter: graphlib.TopologicalSorter[str] = graphlib.TopologicalSorter(
         {spec.id: spec.internal_deps for spec in specs}
     )
     try:
-        return [by_id[pkg_id] for pkg_id in sorter.static_order()]
+        sorter.prepare()
     except graphlib.CycleError as error:
         raise ManifestError(
             f"cycle detected in internal_deps: {error.args[1]}"
         ) from error
+    ordered: list[PackageSpec] = []
+    ready: list[str] = []
+    while sorter.is_active():
+        ready.extend(sorter.get_ready())
+        pkg_id = min(ready, key=index.__getitem__)
+        ready.remove(pkg_id)
+        ordered.append(by_id[pkg_id])
+        sorter.done(pkg_id)
+    return ordered
 
 
 def _validate_internal_deps(specs: Sequence[PackageSpec]) -> None:
@@ -1464,7 +1477,7 @@ def read_unreleased(changelog: str) -> str:
 def read_section(changelog: str, version: str) -> str:
     """Returns the body of `## <version>` without HTML comments."""
     for heading, body in _sections(changelog):
-        match = HEADING_RE.match(heading)
+        match = SECTION_HEADING_RE.match(heading)
         if match and match.group("version") == version:
             kept = [line for line in body if not HTML_COMMENT_RE.match(line.strip())]
             text = "\n".join(kept).strip()
@@ -1566,8 +1579,137 @@ def tag_exists(spec: PackageSpec, version: str, git: Git) -> bool:
     return bool(git.run(["tag", "--list", spec.tag_for(version)]).strip())
 
 
+_MANIFEST_BASENAMES = frozenset({
+    "pyproject.toml",
+    "pubspec.yaml",
+    "package.json",
+    "Package.swift",
+})
+
+
+def _heading_section_commits(spec: PackageSpec, version: str, git: Git) -> set[str]:
+    output = git.run([
+        "log",
+        "--first-parent",
+        "--format=%H",
+        "-G",
+        rf"^## {re.escape(version)}\b",
+        "--",
+        spec.changelog,
+    ]).strip()
+    return {line.strip() for line in output.splitlines() if line.strip()}
+
+
+def _commit_touches_only_manifest(spec: PackageSpec, sha: str, git: Git) -> bool:
+    output = git.run([
+        "diff-tree",
+        "--no-commit-id",
+        "--name-only",
+        "-r",
+        "--root",
+        sha,
+        "--",
+        *pathspecs(spec),
+    ]).strip()
+    files = [line.strip() for line in output.splitlines() if line.strip()]
+    return bool(files) and all(
+        path.rsplit("/", 1)[-1] in _MANIFEST_BASENAMES for path in files
+    )
+
+
+def _filter_post_range_commits(
+    spec: PackageSpec, version: str, later_output: str, git: Git
+) -> list[str]:
+    rows = [line for line in later_output.splitlines() if line.strip()]
+    if not rows:
+        return []
+    heading_commits = (
+        _heading_section_commits(spec, version, git)
+        if any("\t" in line for line in rows)
+        else set()
+    )
+    kept: list[str] = []
+    for line in rows:
+        if "\t" not in line:
+            kept.append(line)
+            continue
+        sha, display = line.split("\t", 1)
+        if sha in heading_commits and _commit_touches_only_manifest(spec, sha, git):
+            continue
+        kept.append(display)
+    return kept
+
+
+def _check_drafted_range(
+    spec: PackageSpec,
+    version: str,
+    changelog: str,
+    git: Git,
+    strict_range: bool,
+    errors: list[str],
+    warnings: list[str],
+) -> None:
+    parsed = _parsed_range(changelog, version)
+    if not parsed:
+        return
+    _, until = parsed
+    if not _is_ancestor(git, until):
+        errors.append(f"range end {until} is not an ancestor of HEAD")
+        return
+    later_output = git.run([
+        "log",
+        "--first-parent",
+        "--format=%H\t%h %s",
+        f"{until}..HEAD",
+        "--",
+        *pathspecs(spec),
+    ]).strip()
+    later = "\n".join(_filter_post_range_commits(spec, version, later_output, git))
+    if later:
+        message = (
+            "commits after the drafted range roll into the next release:\n" + later
+        )
+        (errors if strict_range else warnings).append(message)
+
+
+_PUBSPEC_VERSION_RE = re.compile(r"^version:\s*[\"']?([^\"'\s#]+)[\"']?")
+
+
+def _check_pubspec_version(
+    spec: PackageSpec,
+    version: str,
+    repo_root: str | None,
+    errors: list[str],
+) -> None:
+    """Checks that a Dart package's pubspec.yaml `version:` agrees with `version`."""
+    if spec.ecosystem != "pub" or not repo_root:
+        return
+    pubspec_path = Path(repo_root) / Path(spec.changelog).parent / "pubspec.yaml"
+    rel_path = pubspec_path.relative_to(repo_root)
+    if not pubspec_path.exists():
+        errors.append(f"{rel_path} not found")
+        return
+    found: str | None = None
+    for line in pubspec_path.read_text(encoding="utf-8").splitlines():
+        match = _PUBSPEC_VERSION_RE.match(line)
+        if match:
+            found = match.group(1)
+            break
+    if found is None:
+        errors.append(f"{rel_path} has no 'version:' field")
+    elif found != version:
+        errors.append(
+            f"{rel_path} version '{found}' does not match target version '{version}'"
+        )
+
+
 def verify_release(
-    spec: PackageSpec, version: str, changelog: str, git: Git
+    spec: PackageSpec,
+    version: str,
+    changelog: str,
+    git: Git,
+    *,
+    strict_range: bool = False,
 ) -> tuple[list[str], list[str]]:
     """Returns (errors, warnings) for releasing `version` from this changelog."""
     errors: list[str] = []
@@ -1590,25 +1732,8 @@ def verify_release(
         errors.append("version headings are not in descending order")
     if tag_exists(spec, version, git):
         errors.append(f"tag {spec.tag_for(version)} already exists")
-    parsed = _parsed_range(changelog, version)
-    if parsed:
-        _, until = parsed
-        if not _is_ancestor(git, until):
-            errors.append(f"range end {until} is not an ancestor of HEAD")
-        else:
-            later = git.run([
-                "log",
-                "--first-parent",
-                "--format=%h %s",
-                f"{until}..HEAD",
-                "--",
-                *pathspecs(spec),
-            ]).strip()
-            if later:
-                warnings.append(
-                    "commits after the drafted range roll into the next release:\n"
-                    + later
-                )
+    _check_pubspec_version(spec, version, getattr(git, "repo_root", None), errors)
+    _check_drafted_range(spec, version, changelog, git, strict_range, errors, warnings)
     return errors, warnings
 
 
@@ -1837,12 +1962,55 @@ def _check_title_length(title: str) -> list[Violation]:
     ]
 
 
+def _top_changelog_version(changelog: str) -> str | None:
+    """Returns the first versioned `## X.Y.Z` heading string, or None."""
+    for heading, _ in _sections(changelog):
+        match = HEADING_RE.match(heading)
+        if match:
+            return match.group("version")
+    return None
+
+
+def _check_pubspec_changelog_parity(
+    touched_paths: Sequence[str],
+    specs: Sequence[PackageSpec],
+    repo_root: str | None,
+) -> list[Violation]:
+    """Checks Dart pubspec.yaml `version:` against the newest CHANGELOG heading."""
+    if not repo_root:
+        return []
+    touched = {path.lstrip("./") for path in touched_paths}
+    violations: list[Violation] = []
+    for spec in specs:
+        if spec.ecosystem != "pub":
+            continue
+        pubspec_rel = (Path(spec.changelog).parent / "pubspec.yaml").as_posix()
+        if spec.changelog not in touched and pubspec_rel not in touched:
+            continue
+        changelog_path = Path(repo_root) / spec.changelog
+        if not changelog_path.exists():
+            violations.append(Violation("L6", "error", f"{spec.changelog} not found"))
+            continue
+        top_version = _top_changelog_version(changelog_path.read_text(encoding="utf-8"))
+        if top_version is None:
+            violations.append(
+                Violation("L6", "error", f"{spec.changelog} has no versioned heading")
+            )
+            continue
+        errors: list[str] = []
+        _check_pubspec_version(spec, top_version, repo_root, errors)
+        violations.extend(Violation("L6", "error", err) for err in errors)
+    return violations
+
+
 def check_pr(
     title: str,
     body: str,
     labels: Iterable[str],
     touched_paths: Iterable[str],
     specs: Sequence[PackageSpec],
+    *,
+    repo_root: str | None = None,
 ) -> list[Violation]:
     """Applies pull request rules L1, L2, and L6."""
     parsed = parse_title(title)
@@ -1861,6 +2029,7 @@ def check_pr(
         *_check_title_length(title),
         *_check_breaking_consistency(parsed, body, labels),
         *_check_changelog_edits(parsed, labels, touched_paths, specs),
+        *_check_pubspec_changelog_parity(touched_paths, specs, repo_root),
     ]
 
 
@@ -2000,7 +2169,7 @@ def _cmd_write_section(
     return EXIT_OK
 
 
-def _cmd_check_pr(args: argparse.Namespace, specs: list[PackageSpec]) -> int:
+def _cmd_check_pr(args: argparse.Namespace, specs: list[PackageSpec], root: str) -> int:
     title = _read_opt(args.title_file, args.title or "").strip()
     body = _read_opt(args.body_file, args.body or "")
     labels = [
@@ -2013,7 +2182,7 @@ def _cmd_check_pr(args: argparse.Namespace, specs: list[PackageSpec]) -> int:
         )
         if p.strip()
     ]
-    violations = check_pr(title, body, labels, paths, specs)
+    violations = check_pr(title, body, labels, paths, specs, repo_root=root)
     for violation in violations:
         stream = sys.stderr if violation.level == "error" else sys.stdout
         print(f"{violation.level}: [{violation.rule}] {violation.message}", file=stream)
@@ -2034,7 +2203,9 @@ def _cmd_read_section(
 def _cmd_verify(args: argparse.Namespace, specs: list[PackageSpec], root: str) -> int:
     spec = find_package(specs, args.package)
     changelog = _read(os.path.join(root, spec.changelog))
-    errors, warnings = verify_release(spec, args.version, changelog, Git(root))
+    errors, warnings = verify_release(
+        spec, args.version, changelog, Git(root), strict_range=args.strict_range
+    )
     for warning in warnings:
         print(f"warning: {warning}")
     for error in errors:
@@ -2149,6 +2320,13 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     verify.add_argument("--package", required=True)
     verify.add_argument("--version", required=True)
+    verify.add_argument(
+        "--strict-range",
+        action="store_true",
+        help=(
+            "fail instead of warning when package commits land after the drafted range"
+        ),
+    )
 
     tag = sub.add_parser("tag", help="tag a published version")
     tag.add_argument("--package", default=None)
@@ -2176,7 +2354,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "write-section":
             return _cmd_write_section(args, specs, root)
         if args.command == "check-pr":
-            return _cmd_check_pr(args, specs)
+            return _cmd_check_pr(args, specs, root)
         if args.command == "read-section":
             return _cmd_read_section(args, specs, root)
         if args.command == "verify-release":
