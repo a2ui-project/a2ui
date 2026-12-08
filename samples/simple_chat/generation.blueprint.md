@@ -8,7 +8,7 @@ This document explains how an agent should generate A2UI examples based on
 The generated examples should be delivered as a pull request for this repository, that:
 
 1. Refreshes content of the folder 'generated'.
-2. Makes sure [launch.json](../../.vscode/launch.json) contains configuration to run every generated A2UI app.
+2. Makes sure [launch.json](../../.vscode/launch.json) contains configuration to run every A2UI app in this folder.
 3. Links issues that were created to report the problems, noticed in the process.
 4. Links video demos for each generated A2UI application as comments on the PR.
 
@@ -43,9 +43,10 @@ language difference.
 
 The agent that generates the examples should use the entire content of this repository, except previous versions of the generated examples.
 
-## Quality of examples
+## Quality of the generated examples
 
 - not full catalog
 - express format
 - 1.0
+- delta for code lines
 
