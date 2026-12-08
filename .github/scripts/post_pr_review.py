@@ -31,9 +31,7 @@ import urllib.error
 MAX_INLINE_COMMENTS = 25
 MAX_REVIEW_BODY_CHARS = 64_000
 
-TRUSTED_BOT_LOGINS: frozenset[str] = frozenset(
-    {"github-actions[bot]", "a2ui-review-bot[bot]"}
-)
+TRUSTED_BOT_LOGINS: frozenset[str] = frozenset({"github-actions[bot]"})
 
 RECOMMENDATION_LABELS: dict[str, str] = {
     "approve": "Approve",
@@ -56,26 +54,32 @@ _HUNK_HEADER_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _STATE_MARKER_RE = re.compile(r"<!--\s*a2ui-review-bot:v1\s+((?:(?!-->).)+?)\s*-->")
 _STATE_KV_RE = re.compile(r"([a-z_]+)=([A-Za-z0-9._:/-]+)")
 _FENCED_BLOCK_RE = re.compile(
-    r"(?m)^[ \t]*(`{3,})([A-Za-z0-9_-]*)[ \t]*\r?\n(.*?)\r?\n[ \t]*\1`*[ \t]*$",
+    r"(?m)^[ \t]*(`{3,})([A-Za-z0-9_-]*)[ \t]*\r?\n(.*?)\r?\n[ \t]*\1`*[ \t]*\r?$",
     re.DOTALL,
 )
 _DISALLOWED_HTML_RE = re.compile(
     r"<!--[\s\S]*?(?:-->|$)|</?(?:script|iframe|object|embed|img|svg|style|form|input|meta|link|base|picture|source|video|audio|details|summary|pre|textarea)\b[^>]*(?:>|$)",
     re.IGNORECASE,
 )
-_MARKDOWN_IMAGE_RE = re.compile(r"!(\[[^\]]*\]\s*[\(\[])")
+_MARKDOWN_IMAGE_RE = re.compile(r"!(?=\[)")
 _UNSAFE_LINK_SCHEME_RE = re.compile(
-    r"(\[[^\]]*\]\(\s*<?)(?:javascript|vbscript|data):",
-    re.IGNORECASE,
+    r"(\]\(\s*<?|^[ ]{0,3}\[[^\]]+\]:[ \t]*(?:\n["
+    r" \t]*)?<?)(?:javascript|vbscript|data):",
+    re.IGNORECASE | re.MULTILINE,
 )
 _MENTION_RE = re.compile(
     r"(?<![A-Za-z0-9_/.])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?(?:/[A-Za-z0-9._-]+)?)(?![A-Za-z0-9_/-])"
+)
+_BLOCK_INTERRUPT_RE = (
+    r"[ \t]*(?:\n|$)"
+    r"|[ ]{0,3}(?:[>#<]|(?:[-*_][ \t]*){3,}(?:\n|$)|=+[ \t]*(?:\n|$)|[+\-*]["
+    r" \t]|\d+[.)][ \t]|`{3}|~{3})"
 )
 _CODE_SEGMENT_RE = re.compile(
     r"^[ ]{0,3}(?:(`{3,})[^`\n]*\n(?:[\s\S]*?\n)?[ ]{0,3}\1`*[ \t]*(?=\n|$)"
     r"|(~{3,})[^\n]*\n(?:[\s\S]*?\n)?[ ]{0,3}\2~*[ \t]*(?=\n|$))"
     r"|\\[`\\]"
-    r"|(?<!`)(`+)(?!`)(?:[^`\r\n]|\r?\n(?![ \t]*\r?\n))+?(?<!`)\3(?!`)",
+    rf"|(?<!`)(`+)(?!`)(?:[^`\n]|\n(?!{_BLOCK_INTERRUPT_RE}))+?(?<!`)\3(?!`)",
     re.MULTILINE,
 )
 _LEADING_FENCE_RE = re.compile(r"^[ ]{0,3}(?:`{3,}|~{3,})")
@@ -309,16 +313,18 @@ def _decode_fenced_review_json(text: str) -> dict[str, Any] | None:
 
 def _decode_embedded_review_json(text: str) -> dict[str, Any] | None:
     decoder = json.JSONDecoder()
-    for start_idx in range(len(text) - 1, -1, -1):
-        if text[start_idx] != "{":
-            continue
+    latest: dict[str, Any] | None = None
+    pos = 0
+    while (start_idx := text.find("{", pos)) != -1:
         try:
-            parsed, _ = decoder.raw_decode(text, start_idx)
+            parsed, end_idx = decoder.raw_decode(text, start_idx)
         except json.JSONDecodeError:
+            pos = start_idx + 1
             continue
         if _is_review_payload_dict(parsed):
-            return dict(parsed)
-    return None
+            latest = dict(parsed)
+        pos = end_idx
+    return latest
 
 
 def _extract_json_object(raw_text: str) -> dict[str, Any]:
@@ -374,10 +380,14 @@ def _parse_single_comment(entry: Any) -> ReviewComment | None:
     main_comment = str(entry.get("main_comment") or "").strip()
     if not path or not main_comment:
         return None
-    try:
-        line = int(entry.get("line", 0))
-    except (TypeError, ValueError):
+    raw_line = entry.get("line", 0)
+    if isinstance(raw_line, bool):
         line = 0
+    else:
+        try:
+            line = int(raw_line)
+        except (TypeError, ValueError):
+            line = 0
     return ReviewComment(
         path=path,
         line=line,
@@ -426,7 +436,7 @@ def _clean_plain_markdown(
 ) -> str:
     while True:
         updated = _DISALLOWED_HTML_RE.sub("", segment)
-        updated = _MARKDOWN_IMAGE_RE.sub(r"\1", updated)
+        updated = _MARKDOWN_IMAGE_RE.sub("", updated)
         if updated == segment:
             break
         segment = updated
@@ -444,6 +454,7 @@ def _clean_plain_markdown(
 
 def sanitize_markdown(text: str) -> str:
     """Strips unsafe HTML/schemes and neutralizes `@mentions` outside code spans."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     out: list[str] = []
     pos = 0
     for match in _CODE_SEGMENT_RE.finditer(text):
@@ -612,7 +623,10 @@ def _truncate_review_content(content: str, footer_len: int) -> str:
     for _ in range(3):
         fence = _open_fence_marker(truncated)
         closing = f"\n{fence}" if fence else ""
-        unclosed = max(0, truncated.count("<details>") - truncated.count("</details>"))
+        probe = f"{truncated}\n{fence}" if fence else truncated
+        probe = probe.replace("\r\n", "\n").replace("\r", "\n")
+        plain = _CODE_SEGMENT_RE.sub("", probe)
+        unclosed = max(0, plain.count("<details>") - plain.count("</details>"))
         closing += "\n\n</details>" * unclosed
         if len(truncated) + len(closing) <= budget:
             return truncated + closing + notice

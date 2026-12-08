@@ -144,7 +144,7 @@ jobs:
 
       - name: Install Google GenAI SDK
         run: |
-          pip install "google-genai>=2.32.0,<4"
+          pip install --require-hashes -r .github/scripts/requirements-review.txt
 
       - name: Execute Antigravity PR review
         env:

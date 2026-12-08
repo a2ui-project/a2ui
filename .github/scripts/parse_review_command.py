@@ -52,14 +52,20 @@ class ReviewCommand:
     guidance: str
 
 
+def _sanitize_error_token(raw: str) -> str:
+    """Caps and neutralizes a user-supplied CLI token for inline-code display."""
+    return " ".join(raw.split())[:64].replace("`", "'")
+
+
 def resolve_model(raw_model: str) -> str:
     """Resolves a short alias or full model ID to a supported Gemini 4 model."""
     normalized = raw_model.strip().lower()
     if normalized in MODEL_ALIASES:
         return MODEL_ALIASES[normalized]
     supported = ", ".join(sorted({"hydrogen", "carbon", "argon"}))
+    safe_model = _sanitize_error_token(raw_model)
     raise InvalidReviewCommandError(
-        f"Unsupported --model value {raw_model!r}. Supported values: {supported}."
+        f"Unsupported --model value `{safe_model}`. Supported values: {supported}."
     )
 
 
@@ -93,6 +99,18 @@ def _parse_leading_flags(tail: str, default_model: str) -> tuple[str, bool, str]
         if model_result is not None:
             model, remaining = model_result
             continue
+
+        if remaining == "--" or (
+            remaining.startswith("--") and remaining[2:3].isspace()
+        ):
+            remaining = remaining[2:].strip()
+            break
+
+        if remaining.startswith("--"):
+            safe_flag = _sanitize_error_token(remaining.split(None, 1)[0])
+            raise InvalidReviewCommandError(
+                f"Unsupported flag `{safe_flag}`. Supported flags: --model, --fresh."
+            )
 
         break
 

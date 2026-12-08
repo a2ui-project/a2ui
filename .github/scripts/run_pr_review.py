@@ -25,6 +25,7 @@ posting to `post_pr_review.py`.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import http.client
 import inspect
 import io
 import json
@@ -77,9 +78,13 @@ TRUSTED_SKILL_DIRS: tuple[str, ...] = (
     "a2ui-pr-review",
     "coding-principles",
     "pr-hygiene",
-    "update-changelog",
     "natural-writing",
     "public-documentation",
+)
+
+_SAFE_GIT_DIFF = (
+    "git -C /workspace/repo -c core.fsmonitor=false -c diff.external= "
+    "diff --no-ext-diff --no-textconv"
 )
 
 SANDBOX_ALLOWED_DOMAINS: tuple[str, ...] = (
@@ -219,7 +224,7 @@ class GitHubClient:
                 if err.code < 500 or attempt == max_attempts - 1:
                     raise
                 last_err = err
-            except (urllib.error.URLError, TimeoutError) as err:
+            except (urllib.error.URLError, http.client.HTTPException, OSError) as err:
                 if attempt == max_attempts - 1:
                     raise
                 last_err = err
@@ -330,7 +335,7 @@ def _format_diff_context(diff_text: str, base_sha: str, head_sha: str) -> str:
         return diff_text
     return (
         f"Diff exceeds {MAX_INLINE_DIFF_BYTES} bytes inline limit.\n"
-        f"Run `git -C /workspace/repo diff {base_sha}...{head_sha}` "
+        f"Run `{_SAFE_GIT_DIFF} {base_sha}...{head_sha}` "
         "to inspect the full diff.\n"
     )
 
@@ -461,19 +466,20 @@ def build_review_prompt(
         if prior_state.head_sha and prior_state.head_sha != head_sha:
             diff_step = (
                 "the incremental changes since the previous review "
-                f"(`git -C /workspace/repo diff {prior_state.head_sha}..{head_sha}`, "
-                f"or `git -C /workspace/repo diff {base_sha}...{head_sha}` if the "
+                f"(`{_SAFE_GIT_DIFF} {prior_state.head_sha}..{head_sha}`, "
+                f"or `{_SAFE_GIT_DIFF} {base_sha}...{head_sha}` if the "
                 "branch was force-pushed)"
             )
         else:
             diff_step = (
-                "the full PR diff (`git -C /workspace/repo diff"
+                f"the full PR diff (`{_SAFE_GIT_DIFF}"
                 f" {base_sha}...{head_sha}`) since the head commit has not changed"
             )
         return inspect.cleandoc(f"""
             Perform a follow-up code review (Round {prior_state.round_number + 1})
             of pull request #{pr_number} using the skill at
-            `.agents/skills/a2ui-pr-review/SKILL.md`.
+            `.agents/skills/a2ui-pr-review/SKILL.md` (do not read any files under
+            `/workspace/repo/.agents/`).
 
             1. Fetch and check out the exact pinned PR commit in `/workspace/repo`:
                `{fetch_cmd}`
@@ -622,6 +628,16 @@ def _create_fresh_interaction(
                 "content": content,
             })
             total_inline += size
+        elif target_path.endswith("/metadata.json"):
+            raise ValueError(
+                f"Required inline context file {target_path} ({size} bytes) "
+                "exceeds inline source limit."
+            )
+        else:
+            print(
+                f"Skipping inline context file {target_path} ({size} bytes): "
+                "exceeds inline source limit."
+            )
 
     return client.interactions.create(
         agent=AGENT_ID,
@@ -700,7 +716,7 @@ def _fetch_pr_diff(
         )
         return (
             "Diff exceeded GitHub API size limit (HTTP 406).\n"
-            f"Run `git -C /workspace/repo diff {base_sha}...{head_sha}` "
+            f"Run `{_SAFE_GIT_DIFF} {base_sha}...{head_sha}` "
             "to inspect the changes.\n"
         )
 
@@ -813,6 +829,7 @@ def _try_launch_resumed_interaction(
         return client.interactions.create(
             agent=AGENT_ID,
             input=followup_prompt,
+            system_instruction=SYSTEM_INSTRUCTION,
             previous_interaction_id=prior_state.interaction_id,
             environment=prior_state.environment_id,
             background=True,
@@ -931,6 +948,7 @@ def _collect_review_payload(
                 "findings so far as valid JSON to /workspace/review.json and "
                 "echo it in a fenced ```json block."
             ),
+            system_instruction=SYSTEM_INSTRUCTION,
             previous_interaction_id=interaction.id,
             environment=env_id,
             background=True,
@@ -957,7 +975,7 @@ def _collect_review_payload(
             max_attempts=wrapup_attempts,
             label="Wrap-up interaction",
         )
-        if interaction.status not in ("completed", "incomplete"):
+        if interaction.status not in ("completed", "incomplete", "budget_exceeded"):
             raise RuntimeError(
                 f"Wrap-up interaction ended with status: {interaction.status}"
             )
@@ -1025,8 +1043,8 @@ def run_pr_review() -> None:
     if not env_id and resumed_env and prior_state is not None:
         env_id = prior_state.environment_id
 
-    budget_truncated = interaction.status == "incomplete"
-    if interaction.status not in ("completed", "incomplete"):
+    budget_truncated = interaction.status in ("incomplete", "budget_exceeded")
+    if interaction.status not in ("completed", "incomplete", "budget_exceeded"):
         raise RuntimeError(
             f"Review interaction ended with status: {interaction.status}"
         )
