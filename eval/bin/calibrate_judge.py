@@ -29,6 +29,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import random
 import re
 import statistics
 import sys
@@ -60,6 +61,8 @@ SPIKE_MAX_BIAS_PP = 5.0
 
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL)
 _FATAL_HTTP_CODES = frozenset({400, 401, 403, 404})
+DEFAULT_BOOTSTRAP_SAMPLES = 2000
+DEFAULT_BOOTSTRAP_SEED = 0
 
 
 def load_calibration_golden(
@@ -119,23 +122,90 @@ def compute_cohens_kappa(human: list[bool], predicted: list[bool]) -> float:
     return (po - pe) / (1.0 - pe)
 
 
+def _percentile_ci_95(values: list[float], *, ndigits: int = 4) -> list[float] | None:
+    """Returns the [2.5%, 97.5%] percentile interval for a non-empty sample."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    n = len(ordered)
+    lo_idx = min(n - 1, max(0, int(0.025 * (n - 1))))
+    hi_idx = min(n - 1, max(0, int(0.975 * (n - 1))))
+    return [round(ordered[lo_idx], ndigits), round(ordered[hi_idx], ndigits)]
+
+
+def _compute_bootstrap_cis(
+    human_labels: list[bool],
+    pred_labels: list[bool],
+    by_strategy: dict[str, dict[str, list[bool]]],
+    *,
+    bootstrap_samples: int = DEFAULT_BOOTSTRAP_SAMPLES,
+    bootstrap_seed: int = DEFAULT_BOOTSTRAP_SEED,
+) -> tuple[list[float] | None, list[float] | None, list[float] | None]:
+    """Computes seeded 95% bootstrap CIs for kappa, exact match, and bias spread."""
+    n = len(human_labels)
+    if n < 2 or bootstrap_samples <= 0:
+        return None, None, None
+
+    rng = random.Random(bootstrap_seed)
+    kappa_draws: list[float] = []
+    em_draws: list[float] = []
+    for _ in range(bootstrap_samples):
+        indices = [rng.randrange(n) for _ in range(n)]
+        boot_h = [human_labels[i] for i in indices]
+        boot_p = [pred_labels[i] for i in indices]
+        kappa_draws.append(compute_cohens_kappa(boot_h, boot_p))
+        em_draws.append(sum(1 for h, p in zip(boot_h, boot_p) if h == p) / n)
+
+    spread_ci: list[float] | None = None
+    if len(by_strategy) >= 2:
+        strat_items = sorted(by_strategy.items())
+        spread_draws: list[float] = []
+        for _ in range(bootstrap_samples):
+            biases: list[float] = []
+            for _, bucket in strat_items:
+                m = len(bucket["human"])
+                s_idx = [rng.randrange(m) for _ in range(m)]
+                h_rate = sum(bucket["human"][i] for i in s_idx) / m
+                p_rate = sum(bucket["pred"][i] for i in s_idx) / m
+                biases.append((p_rate - h_rate) * 100.0)
+            spread_draws.append(max(biases) - min(biases))
+        spread_ci = _percentile_ci_95(spread_draws, ndigits=2)
+
+    return (
+        _percentile_ci_95(kappa_draws, ndigits=4),
+        _percentile_ci_95(em_draws, ndigits=4),
+        spread_ci,
+    )
+
+
 def compute_calibration_metrics(
     records: list[dict[str, Any]],
     predictions: list[dict[str, Any]],
+    *,
+    bootstrap_samples: int = DEFAULT_BOOTSTRAP_SAMPLES,
+    bootstrap_seed: int = DEFAULT_BOOTSTRAP_SEED,
 ) -> dict[str, Any]:
-    """Computes Cohen's kappa, exact match, per-format bias delta, and latency.
+    """Computes Cohen's kappa, exact match, coverage, bias delta, CIs, and latency.
 
     Each entry in ``predictions`` must contain:
       - ``sample_id``: matching record sample_id
-      - ``overall_pass``: bool | None (None indicates parse error)
+      - ``overall_pass``: bool | None (None indicates parse/API error)
       - ``latency_seconds``: float
+      - ``criterion_verdicts`` (optional): dict[str, bool] for per-criterion kappa
     """
     pred_by_id = {p["sample_id"]: p for p in predictions}
     human_labels: list[bool] = []
     pred_labels: list[bool] = []
+    crit_human: list[bool] = []
+    crit_pred: list[bool] = []
     latencies: list[float] = []
     parse_errors = 0
     api_errors = 0
+    total_criteria = sum(
+        len(rec["human_verdicts"])
+        for rec in records
+        if isinstance(rec.get("human_verdicts"), dict)
+    )
 
     by_strategy: dict[str, dict[str, list[bool]]] = {}
     for rec in records:
@@ -157,23 +227,42 @@ def compute_calibration_metrics(
         bucket["human"].append(h)
         bucket["pred"].append(p)
 
+        human_verdicts = rec.get("human_verdicts")
+        pred_verdicts = pred.get("criterion_verdicts")
+        if isinstance(human_verdicts, dict) and isinstance(pred_verdicts, dict):
+            for cid, h_verdict in human_verdicts.items():
+                if cid in pred_verdicts:
+                    crit_human.append(bool(h_verdict))
+                    crit_pred.append(bool(pred_verdicts[cid]))
+
+    total_records = len(records)
     evaluated = len(human_labels)
+    coverage = round(evaluated / total_records, 4) if total_records > 0 else 0.0
     if evaluated == 0:
         return {
-            "total_records": len(records),
+            "total_records": total_records,
             "evaluated": 0,
+            "coverage": 0.0,
             "parse_errors": parse_errors,
             "api_errors": api_errors,
             "cohens_kappa": 0.0,
+            "cohens_kappa_ci95": None,
             "exact_match": 0.0,
+            "exact_match_ci95": None,
+            "exact_match_including_errors": 0.0,
+            "total_criteria": total_criteria,
+            "evaluated_criteria": 0,
+            "criterion_cohens_kappa": None,
+            "criterion_exact_match": None,
             "median_latency_seconds": 0.0,
             "per_format_bias_pp": {},
             "max_format_bias_spread_pp": None,
+            "max_format_bias_spread_pp_ci95": None,
         }
 
-    exact_match = (
-        sum(1 for h, p in zip(human_labels, pred_labels) if h == p) / evaluated
-    )
+    matches = sum(1 for h, p in zip(human_labels, pred_labels) if h == p)
+    exact_match = matches / evaluated
+    exact_match_including_errors = matches / total_records if total_records > 0 else 0.0
     kappa = compute_cohens_kappa(human_labels, pred_labels)
 
     per_format_bias_pp: dict[str, float] = {}
@@ -185,16 +274,44 @@ def compute_calibration_metrics(
     bias_vals = list(per_format_bias_pp.values())
     spread = round(max(bias_vals) - min(bias_vals), 2) if len(bias_vals) >= 2 else None
 
+    kappa_ci, em_ci, spread_ci = _compute_bootstrap_cis(
+        human_labels,
+        pred_labels,
+        by_strategy,
+        bootstrap_samples=bootstrap_samples,
+        bootstrap_seed=bootstrap_seed,
+    )
+
+    evaluated_criteria = len(crit_human)
+    criterion_kappa: float | None = None
+    criterion_em: float | None = None
+    if evaluated_criteria > 0:
+        criterion_kappa = round(compute_cohens_kappa(crit_human, crit_pred), 4)
+        criterion_em = round(
+            sum(1 for h, p in zip(crit_human, crit_pred) if h == p)
+            / evaluated_criteria,
+            4,
+        )
+
     return {
-        "total_records": len(records),
+        "total_records": total_records,
         "evaluated": evaluated,
+        "coverage": coverage,
         "parse_errors": parse_errors,
         "api_errors": api_errors,
         "cohens_kappa": round(kappa, 4),
+        "cohens_kappa_ci95": kappa_ci,
         "exact_match": round(exact_match, 4),
+        "exact_match_ci95": em_ci,
+        "exact_match_including_errors": round(exact_match_including_errors, 4),
+        "total_criteria": total_criteria,
+        "evaluated_criteria": evaluated_criteria,
+        "criterion_cohens_kappa": criterion_kappa,
+        "criterion_exact_match": criterion_em,
         "median_latency_seconds": round(statistics.median(latencies), 4),
         "per_format_bias_pp": per_format_bias_pp,
         "max_format_bias_spread_pp": spread,
+        "max_format_bias_spread_pp_ci95": spread_ci,
     }
 
 
@@ -224,7 +341,9 @@ def _build_judge_prompt(record: dict[str, Any]) -> str:
     )
 
 
-def _parse_checklist_json(text: str, expected_ids: list[str]) -> bool | None:
+def _parse_checklist_verdicts(
+    text: str, expected_ids: list[str]
+) -> dict[str, bool] | None:
     stripped = text.strip()
     parsed: Any = None
     try:
@@ -258,7 +377,14 @@ def _parse_checklist_json(text: str, expected_ids: list[str]) -> bool | None:
     }
     if any(cid not in verdicts for cid in expected_ids):
         return None
-    return all(verdicts[cid] for cid in expected_ids)
+    return {cid: verdicts[cid] for cid in expected_ids}
+
+
+def _parse_checklist_json(text: str, expected_ids: list[str]) -> bool | None:
+    verdicts = _parse_checklist_verdicts(text, expected_ids)
+    if verdicts is None:
+        return None
+    return all(verdicts.values())
 
 
 async def _score_with_llm(record: dict[str, Any], model_name: str) -> dict[str, Any]:
@@ -277,12 +403,12 @@ async def _score_with_llm(record: dict[str, Any], model_name: str) -> dict[str, 
         ChatMessageUser(content=user_prompt),
     ]
     t0 = time.monotonic()
-    overall: bool | None = None
+    criterion_verdicts: dict[str, bool] | None = None
     for attempt in range(2):
         resp = await model.generate(messages)
         completion = resp.completion or ""
-        overall = _parse_checklist_json(completion, expected_ids)
-        if overall is not None:
+        criterion_verdicts = _parse_checklist_verdicts(completion, expected_ids)
+        if criterion_verdicts is not None:
             break
         if attempt == 0:
             messages.append(ChatMessageAssistant(content=completion))
@@ -295,11 +421,16 @@ async def _score_with_llm(record: dict[str, Any], model_name: str) -> dict[str, 
                 )
             )
     elapsed = time.monotonic() - t0
-    return {
+    result: dict[str, Any] = {
         "sample_id": record["sample_id"],
-        "overall_pass": overall,
+        "overall_pass": (
+            None if criterion_verdicts is None else all(criterion_verdicts.values())
+        ),
         "latency_seconds": elapsed,
     }
+    if criterion_verdicts is not None:
+        result["criterion_verdicts"] = criterion_verdicts
+    return result
 
 
 DECISIONS_API_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
@@ -423,8 +554,9 @@ async def _score_with_decision_backend(
             "overall_pass": None,
             "latency_seconds": elapsed,
         }
-    verdicts: list[bool] = []
-    for qid in questions:
+    criterion_verdicts: dict[str, bool] = {}
+    for idx, criterion in enumerate(record["rubric_criteria"]):
+        qid = f"q_{idx}"
         ans = answers.get(qid)
         if not isinstance(ans, dict) or not isinstance(ans.get("noul"), (int, float)):
             return {
@@ -432,10 +564,11 @@ async def _score_with_decision_backend(
                 "overall_pass": None,
                 "latency_seconds": elapsed,
             }
-        verdicts.append(float(ans["noul"]) >= threshold)
+        criterion_verdicts[str(criterion["id"])] = float(ans["noul"]) >= threshold
     return {
         "sample_id": record["sample_id"],
-        "overall_pass": all(verdicts),
+        "overall_pass": all(criterion_verdicts.values()),
+        "criterion_verdicts": criterion_verdicts,
         "latency_seconds": elapsed,
     }
 

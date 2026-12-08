@@ -80,11 +80,22 @@ def test_compute_calibration_metrics_bias_and_parse_errors() -> None:
     metrics = calibrate_judge.compute_calibration_metrics(records, preds)
     assert metrics["total_records"] == 5
     assert metrics["evaluated"] == 4
+    assert metrics["coverage"] == pytest.approx(0.8)
     assert metrics["parse_errors"] == 1
     assert metrics["exact_match"] == pytest.approx(0.75)
+    assert metrics["exact_match_including_errors"] == pytest.approx(0.6)
     assert metrics["per_format_bias_pp"] == {"direct": 0.0, "express": 50.0}
     assert metrics["max_format_bias_spread_pp"] == pytest.approx(50.0)
     assert metrics["median_latency_seconds"] == pytest.approx(0.55)
+    assert metrics["cohens_kappa_ci95"] is not None
+    assert metrics["exact_match_ci95"] is not None
+    assert metrics["max_format_bias_spread_pp_ci95"] is not None
+    assert metrics["cohens_kappa_ci95"][0] <= metrics["cohens_kappa_ci95"][1]
+    assert metrics["exact_match_ci95"][0] <= metrics["exact_match_ci95"][1]
+    assert (
+        metrics["max_format_bias_spread_pp_ci95"][0]
+        <= metrics["max_format_bias_spread_pp_ci95"][1]
+    )
 
 
 def test_evaluate_judge_backend_decision_spike_gates() -> None:
@@ -239,6 +250,7 @@ def test_score_with_decision_backend_happy_path_and_hides_format(
         calibrate_judge._score_with_decision_backend(rec, "google/gemini-decision-1")
     )
     assert res["overall_pass"] is True
+    assert res["criterion_verdicts"] == {"c1": True, "c2": True}
     assert captured_payload["model"] == "gemini-decision-1"
     assert "<a2ui>" not in str(captured_payload["input"])
     assert '"createSurface"' in str(captured_payload["input"])
@@ -453,3 +465,104 @@ def test_main_returns_nonzero_when_nothing_evaluated(
     monkeypatch.setattr(calibrate_judge, "evaluate_judge_backend", fail_all)
     rc = calibrate_judge.main(["--golden", str(golden)])
     assert rc == 1
+
+
+def test_compute_calibration_metrics_per_criterion_and_bootstrap_determinism() -> None:
+    records = [
+        {
+            "sample_id": "s1",
+            "strategy": "direct",
+            "human_verdicts": {"c1": True, "c2": True},
+            "human_overall_pass": True,
+        },
+        {
+            "sample_id": "s2",
+            "strategy": "direct",
+            "human_verdicts": {"c1": True, "c2": False},
+            "human_overall_pass": False,
+        },
+        {
+            "sample_id": "s3",
+            "strategy": "express",
+            "human_verdicts": {"c1": False, "c2": False},
+            "human_overall_pass": False,
+        },
+        {
+            "sample_id": "s4",
+            "strategy": "express",
+            "human_verdicts": {"c1": True, "c2": True},
+            "human_overall_pass": True,
+        },
+    ]
+    preds = [
+        {
+            "sample_id": "s1",
+            "overall_pass": True,
+            "criterion_verdicts": {"c1": True, "c2": True},
+            "latency_seconds": 0.2,
+        },
+        {
+            "sample_id": "s2",
+            "overall_pass": False,
+            "criterion_verdicts": {"c1": True, "c2": False},
+            "latency_seconds": 0.2,
+        },
+        {
+            "sample_id": "s3",
+            "overall_pass": False,
+            "criterion_verdicts": {"c1": False, "c2": True},  # 1 criterion miss
+            "latency_seconds": 0.2,
+        },
+        {
+            "sample_id": "s4",
+            "overall_pass": None,
+            "error_kind": "api_error",
+            "latency_seconds": 0.2,
+        },
+    ]
+    m1 = calibrate_judge.compute_calibration_metrics(
+        records, preds, bootstrap_samples=200, bootstrap_seed=42
+    )
+    m2 = calibrate_judge.compute_calibration_metrics(
+        records, preds, bootstrap_samples=200, bootstrap_seed=42
+    )
+    assert m1 == m2
+    assert m1["coverage"] == pytest.approx(0.75)
+    assert m1["exact_match"] == pytest.approx(1.0)
+    assert m1["exact_match_including_errors"] == pytest.approx(0.75)
+    assert m1["total_criteria"] == 8
+    assert m1["evaluated_criteria"] == 6
+    assert m1["criterion_exact_match"] == pytest.approx(5 / 6, abs=1e-4)
+    assert m1["criterion_cohens_kappa"] == pytest.approx(
+        calibrate_judge.compute_cohens_kappa(
+            [True, True, True, False, False, False],
+            [True, True, True, False, False, True],
+        ),
+        abs=1e-4,
+    )
+
+
+def test_compute_calibration_metrics_zero_evaluated_schema() -> None:
+    records = [{
+        "sample_id": "s1",
+        "strategy": "direct",
+        "human_verdicts": {"c1": True},
+        "human_overall_pass": True,
+    }]
+    preds = [{
+        "sample_id": "s1",
+        "overall_pass": None,
+        "error_kind": "api_error",
+        "latency_seconds": 0.1,
+    }]
+    metrics = calibrate_judge.compute_calibration_metrics(records, preds)
+    assert metrics["evaluated"] == 0
+    assert metrics["coverage"] == 0.0
+    assert metrics["exact_match_including_errors"] == 0.0
+    assert metrics["cohens_kappa_ci95"] is None
+    assert metrics["exact_match_ci95"] is None
+    assert metrics["max_format_bias_spread_pp_ci95"] is None
+    assert metrics["total_criteria"] == 1
+    assert metrics["evaluated_criteria"] == 0
+    assert metrics["criterion_cohens_kappa"] is None
+    assert metrics["criterion_exact_match"] is None
