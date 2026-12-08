@@ -131,7 +131,7 @@ jobs:
       - name: Test Renderers
         env:
           A2UI_CONFORMANCE_MANIFEST_DIR: ${{ runner.temp }}/a2ui-manifest
-        run: eval "yarn workspaces foreach -A $RENDERERS_INC -p run test"
+        run: eval "yarn workspaces foreach -A $RENDERERS_INC -p --topological-dev run test"
       - uses: ./.github/actions/setup-python
       - name: Check web_core executed cases
         run: |

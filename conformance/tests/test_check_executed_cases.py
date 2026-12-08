@@ -573,6 +573,81 @@ def test_load_records_returns_empty_when_manifest_dir_is_file(tmp_path: Path) ->
     assert load_records(manifest_file, "python-core") == []
 
 
+def _core_record(case: str, status: str, reason: str | None = None) -> dict[str, str]:
+    record = {
+        "harness": "python-core",
+        "suite": "core/alpha.yaml",
+        "case": case,
+        "status": status,
+    }
+    if reason is not None:
+        record["reason"] = reason
+    return record
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        (("passed", None), ("failed", None), ("failed", None)),
+        (("failed", None), ("xfailed", "gap"), ("failed", None)),
+        (("passed", None), ("xfailed", "gap"), ("xfailed", "gap")),
+        (("passed", None), ("skipped", None), ("skipped", None)),
+        (("xfailed", "gap"), ("xfailed", None), ("xfailed", None)),
+        (("xfailed", "gap"), ("skipped", None), ("skipped", None)),
+        (("skipped", "n/a"), ("skipped", "   "), ("skipped", "   ")),
+        (("skipped", "n/a"), ("passed", None), ("passed", None)),
+        (("passed", None), ("skipped", "n/a"), ("passed", None)),
+        (("skipped", "first"), ("skipped", "second"), ("skipped", "first")),
+        (("xfailed", "first"), ("xfailed", "second"), ("xfailed", "first")),
+    ],
+)
+def test_load_records_combines_records_for_a_case_across_files(
+    tmp_path: Path,
+    first: tuple[str, str | None],
+    second: tuple[str, str | None],
+    expected: tuple[str, str | None],
+) -> None:
+    manifest_dir = tmp_path / "manifest"
+    manifest_dir.mkdir()
+    _write_jsonl(
+        manifest_dir / "python-core-gw0-1.jsonl",
+        [_core_record("case_one", *first), _core_record("case_two", "passed")],
+    )
+    _write_jsonl(
+        manifest_dir / "python-core-gw1-2.jsonl",
+        [_core_record("case_one", *second)],
+    )
+    records = load_records(manifest_dir, "python-core")
+    assert [(r.case, r.status, r.reason) for r in records] == [
+        ("case_one", *expected),
+        ("case_two", "passed", None),
+    ]
+
+
+def test_load_records_keeps_duplicates_within_one_file(tmp_path: Path) -> None:
+    conf_root, manifest_dir = _create_temp_conformance(tmp_path)
+    _write_jsonl(
+        manifest_dir / "python-core-gw0-1.jsonl",
+        [_core_record("case_one", "passed"), _core_record("case_two", "passed")],
+    )
+    _write_jsonl(
+        manifest_dir / "python-core-gw1-2.jsonl",
+        [
+            _core_record("case_one", "passed"),
+            _core_record("case_one", "passed"),
+            {
+                "harness": "python-core",
+                "suite": "core/beta.yaml",
+                "case": "case_three",
+                "status": "passed",
+            },
+        ],
+    )
+    corpus = load_corpus(conf_root, ["core"])
+    findings = compare(corpus, load_records(manifest_dir, "python-core"), {})
+    assert [(f.kind, f.case) for f in findings] == [("DUPLICATE", "case_one")]
+
+
 AllowedSkip = check_executed_cases.AllowedSkip
 load_allowed_skips = check_executed_cases.load_allowed_skips
 load_case_versions = check_executed_cases.load_case_versions

@@ -63,6 +63,7 @@ Parallel Markdown editions of documentation pages are available by appending `.m
 - [v1.0 JSON Schemas](https://a2ui.org/specification/v1.0/schemas/) ([Raw catalog.json](https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json))
 - [v1.0 Basic Catalog Implementation Guide](https://a2ui.org/specification/v1.0-basic-catalog-implementation-guide/) ([Markdown](https://a2ui.org/specification/v1.0-basic-catalog-implementation-guide.md))
 - [v1.0 A2A Extension Specification](https://a2ui.org/specification/v1.0-a2ui-extension-specification/) ([Markdown](https://a2ui.org/specification/v1.0-a2ui-extension-specification.md))
+- [v1.0 MCP Extension Specification](https://a2ui.org/specification/v1.0-mcp-extension-specification/) ([Markdown](https://a2ui.org/specification/v1.0-mcp-extension-specification.md))
 - [v1.0 Evolution Guide](https://a2ui.org/specification/v1.0-evolution-guide/) ([Markdown](https://a2ui.org/specification/v1.0-evolution-guide.md))
 
 ## Ecosystem & Optional

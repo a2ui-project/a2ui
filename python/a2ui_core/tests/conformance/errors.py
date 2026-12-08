@@ -14,9 +14,12 @@
 
 """Matches the errors an SDK raises against a case's `expectError`.
 
-The suites state errors with language-agnostic categories and one SDK's
-wording; the helpers here map categories to exception classes and accept
-the phrasings the Python SDK uses for the same condition.
+The suites state errors with language-agnostic categories and, optionally,
+a `code`. When `expectError` states a top-level `code`, the error is matched
+on its category, code and path, and its top-level `message` is not compared
+(`rendererError.error.message` and `details[].message` are still checked).
+Cases without a top-level `code` are matched on their message; for those the
+helpers here accept the phrasings the Python SDK uses for the same condition.
 """
 
 from __future__ import annotations
@@ -28,7 +31,9 @@ from typing import Any
 from pydantic import TypeAdapter
 import pytest
 
+from a2ui.core.common import is_at_least_version
 from a2ui.core.exceptions import A2uiError
+from a2ui.core.schema import ProtocolVersion
 from a2ui.core.schema.v0_9 import ClientToServerMessage
 from a2ui.core.schema.v1_0 import RendererToAgentMessage
 
@@ -39,23 +44,27 @@ def _error_message_matches(expected: str, actual: str) -> bool:
     """Whether an expected error message matches an emitted one.
 
     The suites state a message in one SDK's wording; the alternations below
-    reconcile the phrasing the other SDKs use for the same condition.
+    reconcile the phrasing Python uses for the same condition. Each one is
+    kept only while a case without a `code` needs it.
     """
     exp_m = expected.lower().replace('"', "'").replace("','", "', '")
     act_m = actual.lower().replace('"', "'").replace("','", "', '")
     if exp_m in act_m:
         return True
     return (
-        (
-            "not of type" in exp_m
-            and any(t in act_m for t in ("input should be", "type_mismatch", "must be"))
-        )
-        or (
-            "is a required property" in exp_m
-            and any(t in act_m for t in ("field required", "missing"))
-        )
-        or ("non-dict" in exp_m and ("primitive" in act_m or "non-dict" in act_m))
-        or ("orphan" in exp_m and ("orphan" in act_m or "not reachable" in act_m))
+        # core/validator_v0_8.yaml test_validator_0_8: "123 is not of type
+        # 'string'" and "'not-an-object' is not of type 'object'".
+        ("not of type" in exp_m and ("input should be" in act_m or "must be" in act_m))
+        # core/validator_v0_8.yaml test_validator_0_8: "'root' is a required
+        # property".
+        or ("is a required property" in exp_m and "field required" in act_m)
+        # core/message_processor_v0_9.yaml test_topology_orphaned_component_error
+        # (its rendererError.message).
+        or ("orphan" in exp_m and "not reachable" in act_m)
+        # core/validator_v0_8.yaml, validator_v0_9.yaml and validator_v1_0.yaml
+        # test_v*_topology_circular_reference_error ("Circular component
+        # reference"), and core/message_processor_v0_9.yaml
+        # test_topology_self_reference_error without a `code`.
         or ("circular" in exp_m and ("circular" in act_m or "self-reference" in act_m))
     )
 
@@ -80,7 +89,8 @@ def _renderer_error_path_matches(
 
     A missing required field is reported at the field in Python and at the
     component in the other SDKs, so the parent pointer of a `missing_field`
-    detail is accepted as well.
+    detail is accepted as well. Needed by core/validator_v1_0.yaml
+    test_v10_unknown_component_property.
     """
     if actual == expected:
         return True
@@ -147,7 +157,11 @@ def _assert_renderer_error(
     ), f"Expected rendererError {exp_re!r} to be emitted, but none was captured."
     msg = captured_renderer_errors[-1]
     ver = str(msg.get("version") or "v0.9")
-    schema_cls = RendererToAgentMessage if "1.0" in ver else ClientToServerMessage
+    schema_cls = (
+        RendererToAgentMessage
+        if is_at_least_version(ver, ProtocolVersion.V1_0)
+        else ClientToServerMessage
+    )
     TypeAdapter(schema_cls).validate_python(msg)
     if "version" in exp_re:
         assert msg.get("version") == exp_re["version"], (
@@ -212,6 +226,10 @@ def _detail_matches_expected(d: Any, exp_d: dict[str, Any]) -> bool:
     code_ok = (
         exp_code is None
         or d.code == exp_code
+        # core/validator_v0_9.yaml test_custom_catalog_0_9 and
+        # core/validator_v1_0.yaml test_custom_catalog_1_0 expect
+        # `invalid_value` where Python reports `type_mismatch` or
+        # `unrecognized_component`.
         or (
             exp_code == "invalid_value"
             and d.code in ("type_mismatch", "unrecognized_component")
@@ -236,18 +254,23 @@ def _assert_error_details_list(
             ), f"Expected detail {exp_d!r} not found in {err_details!r}"
 
 
+def _assert_error_code(
+    expected_code: str, exc_val: Any, err_details: list[Any]
+) -> None:
+    """Asserts the error, or one of its details, carries `expected_code`."""
+    exc_code = getattr(exc_val, "code", None)
+    detail_codes = [getattr(d, "code", None) for d in err_details]
+    assert expected_code == exc_code or expected_code in detail_codes, (
+        f"Expected error code {expected_code!r}, got code={exc_code!r},"
+        f" details={detail_codes!r}: {exc_val}"
+    )
+
+
 def _assert_error_scalar_fields(
     expect_error: dict[str, Any], exc_val: Any, err_details: list[Any]
 ) -> None:
     if expect_error.get("code"):
-        expected_code = expect_error["code"]
-        detail_codes = [d.code for d in err_details]
-        exc_code = getattr(exc_val, "code", None)
-        assert (
-            expected_code in detail_codes
-            or expected_code == exc_code
-            or expected_code in str(exc_val)
-        ), f"Expected error code '{expected_code}' not found"
+        _assert_error_code(expect_error["code"], exc_val, err_details)
     if expect_error.get("path") is not None:
         exp_path = expect_error["path"]
         exc_path = getattr(exc_val, "path", None)
@@ -284,19 +307,7 @@ def _assert_error_dict_expectations(
         )
 
 
-def _assert_exception_code(exc: Any, expected_code: str) -> None:
-    err_details = getattr(exc, "details", [])
-    err_code = getattr(exc, "code", None)
-    in_details = bool(err_details) and any(
-        getattr(d, "code", None) == expected_code for d in err_details
-    )
-    assert (
-        err_code == expected_code or expected_code in str(exc) or in_details
-    ), f"Expected error code '{expected_code}' not found in exception '{exc}'"
-
-
 def _exception_matches_expected_message(exc: Any, message: str) -> bool:
-    msg_norm = message.lower()
     err_details = getattr(exc, "details", [])
     detail_msgs = (
         " ".join(d.message for d in err_details).lower() if err_details else ""
@@ -304,27 +315,12 @@ def _exception_matches_expected_message(exc: Any, message: str) -> bool:
     err_str = f"{str(exc).lower()} {detail_msgs}"
     if _error_message_matches(message, err_str):
         return True
-    if err_details and any(message in d.message for d in err_details):
-        return True
     if re.search(message, str(exc)):
         return True
-    return _fuzzy_error_message_matches(msg_norm, err_str)
-
-
-def _fuzzy_error_message_matches(msg_norm: str, err_str: str) -> bool:
-    if "additional properties are not allowed" in msg_norm:
-        return "extra" in err_str
-    if "was unexpected" in msg_norm:
-        return "unrecognized" in err_str or "unexpected" in err_str
-    if "cannot contain child" in msg_norm:
-        return "cannot contain child" in err_str
-    if "cannot be placed under parent" in msg_norm:
-        return "cannot be placed under parent" in err_str
-    if "protocol version mismatch" in msg_norm or "mismatched protocol" in msg_norm:
-        return (
-            "mismatched protocol" in err_str or "protocol version mismatch" in err_str
-        )
-    return False
+    # core/validator_v0_8.yaml test_custom_catalog_0_8 expects
+    # "'UnknownComponent' was unexpected" where Python reports an
+    # unrecognized component type.
+    return "was unexpected" in message.lower() and "unrecognized" in err_str
 
 
 @contextlib.contextmanager
@@ -332,10 +328,17 @@ def assert_raises(
     expect_error: Any,
     captured_renderer_errors: list[dict[str, Any]] | None = None,
 ):
+    """Asserts the block raises the error `expect_error` describes.
+
+    A case with a top-level `code` is matched on its category, code and the
+    other structured fields, skipping top-level `expectError.message`
+    (`rendererError.error.message` and `details[].message` are still checked).
+    A case without a top-level `code` is matched on its message.
+    """
     if isinstance(expect_error, dict):
         assert_known_keys(expect_error, EXPECT_ERROR_KEYS, "expectError key")
         category = expect_error.get("category")
-        message = expect_error.get("message", "")
+        message = "" if expect_error.get("code") else expect_error.get("message", "")
         expected_class = CATEGORY_TO_EXCEPTION.get(category, (A2uiError, ValueError))
     else:
         expected_class = (A2uiError, ValueError)
@@ -343,9 +346,6 @@ def assert_raises(
 
     with pytest.raises(expected_class) as excinfo:
         yield
-
-    if isinstance(expect_error, dict) and expect_error.get("code"):
-        _assert_exception_code(excinfo.value, expect_error["code"])
 
     if message:
         assert _exception_matches_expected_message(

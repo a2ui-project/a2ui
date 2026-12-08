@@ -24,11 +24,12 @@ from typing import Any
 import pytest
 
 from a2ui.core.catalog import Catalog, FunctionApi
+from a2ui.core.common import to_canonical_version, to_protocol_version
 from a2ui.core.processing import MessageProcessor, MessageProcessorOptions
 from a2ui.core.resolution import ComponentContext, DataContext, GenericBinder
 from a2ui.core.state import ComponentModel
 
-from .catalogs import normalize_version, v09_catalog, v10_catalog
+from .catalogs import v09_catalog, v10_catalog
 from .harness import (
     Handler,
     assert_handlers_cover,
@@ -45,7 +46,7 @@ def _routing_catalogs(case: dict[str, Any], version: str) -> list[Catalog]:
     case's protocol version. `agentFunctions` are declared with their argument
     schema and no implementation, so they are schema-only.
     """
-    basic = v10_catalog if normalize_version(version) == "1.0" else v09_catalog
+    basic = v10_catalog if to_canonical_version(version) == "1.0" else v09_catalog
     catalogs = []
     for spec in case.get("catalogs") or []:
         functions: list[Any] = [
@@ -74,8 +75,8 @@ async def _flush_async_work() -> None:
 
 
 async def _run_route_agent_function_case(case: dict[str, Any]) -> None:
-    version = normalize_version(case["protocolVersion"])
-    wire_version = "1.0" if version == "1.0" else f"v{version}"
+    version = case["protocolVersion"]
+    wire_version = to_protocol_version(version).value
     surface_spec = case.get("surface") or {}
     outbound: list[dict[str, Any]] = []
     processor = MessageProcessor(

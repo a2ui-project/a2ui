@@ -67,21 +67,16 @@ void main() {
       for (final testCase in cases) {
         final name = testCase['name']! as String;
         allCaseNames.add(name);
+        if (version == SuiteVersion.v0_9 &&
+            caseTargetsPreV1({
+              'catalogs': testCase['catalogs'] ?? const [_defaultCatalogPath],
+            })) {
+          continue;
+        }
         test(name, () {
           if (version == SuiteVersion.v0_9) {
             if (_v1OnlyCases[name] case final String reason) {
               markTestSkipped(reason);
-              return;
-            }
-            final args = <String, Object?>{
-              'catalogs': testCase['catalogs'] ?? const [_defaultCatalogPath],
-            };
-            if (caseCatalogVersion(args) case final String catVer
-                when catVer == '0.8' ||
-                    catVer == 'v0.8' ||
-                    catVer == '0.9' ||
-                    catVer == 'v0.9') {
-              markTestSkipped('Case already targets protocol version $catVer.');
               return;
             }
             if (jsonEncode(testCase).contains('"callRendererFunction"')) {

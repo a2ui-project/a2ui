@@ -25,6 +25,7 @@ from typing import Any
 
 import pytest
 
+from a2ui.core.common import to_canonical_version
 from a2ui.core.exceptions import A2uiCatalogError, A2uiExpressionError
 from a2ui.core.resolution import DataContext
 from a2ui.core.state import DataModel, SurfaceModel
@@ -32,7 +33,6 @@ from a2ui.core.state import DataModel, SurfaceModel
 from .catalogs import (
     get_catalogs_for_test_case,
     load_catalog_path,
-    normalize_version,
     v09_catalog,
 )
 from .errors import assert_raises
@@ -104,7 +104,7 @@ def _evaluate_function_on_surface(case: dict[str, Any]) -> Any:
     available = {
         cat.catalog_id: cat
         for cat in (load_catalog_path(p) for p in case["catalogPaths"])
-        if normalize_version(cat.protocol_version) == normalize_version(version)
+        if to_canonical_version(cat.protocol_version) == to_canonical_version(version)
     }
     default_id = case["surface"].get("catalogId")
     default_cat = available[default_id] if default_id else None

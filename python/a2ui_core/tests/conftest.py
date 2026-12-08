@@ -14,9 +14,10 @@
 
 """Pytest configuration for the a2ui_core tests.
 
-Exposes the `timing` fixture of `timing_harness.py`. Tests run with
-`--import-mode=importlib`, which leaves this directory off `sys.path`, so the
-module is loaded by path.
+Exposes the `timing` fixture of `timing_harness.py`, and loads
+`conformance_case_runner.py` for the conformance harness. Tests run with
+`--import-mode=importlib`, which leaves this directory off `sys.path`, so both
+modules are loaded by path.
 """
 
 from __future__ import annotations
@@ -32,29 +33,36 @@ from typing import Any
 
 import pytest
 
-# The name the harness module is registered under in `sys.modules`. Other test
-# suites that load the harness use the same name, so it is loaded once.
+# The names the helper modules are registered under in `sys.modules`. Other
+# test suites that load them use the same names, so each is loaded once.
 _HARNESS_MODULE = "a2ui_core_tests_timing_harness"
+_CASE_RUNNER_MODULE = "a2ui_core_tests_conformance_case_runner"
 _CONFORMANCE_TEST_NAMES = frozenset({
     "test_conformance_suite",
     "test_conformance_timing",
 })
 
 
-def _load_timing_harness() -> ModuleType:
-    """Returns `timing_harness.py`, loading it on first use."""
-    module = sys.modules.get(_HARNESS_MODULE)
+def _load_helper(module_name: str, file_name: str) -> ModuleType:
+    """Returns the helper module `file_name` in this directory, loading it once."""
+    module = sys.modules.get(module_name)
     if module is None:
-        path = Path(__file__).with_name("timing_harness.py")
-        spec = importlib.util.spec_from_file_location(_HARNESS_MODULE, path)
+        path = Path(__file__).with_name(file_name)
+        spec = importlib.util.spec_from_file_location(module_name, path)
         assert spec is not None and spec.loader is not None, path
         module = importlib.util.module_from_spec(spec)
-        sys.modules[_HARNESS_MODULE] = module
-        spec.loader.exec_module(module)
+        sys.modules[module_name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            del sys.modules[module_name]
+            raise
     return module
 
 
-timing = _load_timing_harness().timing
+timing = _load_helper(_HARNESS_MODULE, "timing_harness.py").timing
+# Registered here so the conformance harness can import it by name.
+_load_helper(_CASE_RUNNER_MODULE, "conformance_case_runner.py")
 
 
 def _extract_case_identity(item: pytest.Item) -> tuple[str, str] | None:
@@ -83,7 +91,10 @@ def _append_manifest_record(
     if not manifest_dir:
         return
     os.makedirs(manifest_dir, exist_ok=True)
-    manifest_path = Path(manifest_dir) / f"python-core-{os.getpid()}.jsonl"
+    # One file per process: pytest-xdist workers each write their own, and
+    # check_executed_cases.py combines records for a case across files.
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
+    manifest_path = Path(manifest_dir) / f"python-core-{worker}-{os.getpid()}.jsonl"
     record: dict[str, str] = {
         "harness": "python-core",
         "suite": suite,
