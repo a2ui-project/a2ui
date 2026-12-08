@@ -140,7 +140,12 @@ function normalizeCandidateProbs(
     probs[c] = num;
     total += num;
   }
-  if (total > 1.0 + 1e-6) {
+  if (total === 0 && candidates.length > 0) {
+    const uniform = 1.0 / candidates.length;
+    for (const c of candidates) {
+      probs[c] = uniform;
+    }
+  } else if (total > 0) {
     for (const c of candidates) {
       probs[c] = probs[c] / total;
     }

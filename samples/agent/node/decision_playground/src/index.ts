@@ -95,7 +95,8 @@ export function createApp(options: CreateAppOptions = {}): {
   agent: DecisionPlaygroundAgent;
 } {
   const env = options.env ?? process.env;
-  const port = options.port ?? (env.PORT ? parseInt(env.PORT, 10) : DEFAULT_PORT);
+  const rawPort = env.PORT ? parseInt(env.PORT, 10) : DEFAULT_PORT;
+  const port = options.port ?? (Number.isNaN(rawPort) ? DEFAULT_PORT : rawPort);
   const agent = new DecisionPlaygroundAgent({
     backend: options.backend,
     env,
@@ -139,7 +140,8 @@ export function createApp(options: CreateAppOptions = {}): {
 }
 
 export function main() {
-  const port = process.env.PORT ? parseInt(process.env.PORT, 10) : DEFAULT_PORT;
+  const rawPort = process.env.PORT ? parseInt(process.env.PORT, 10) : DEFAULT_PORT;
+  const port = Number.isNaN(rawPort) ? DEFAULT_PORT : rawPort;
   const {app, agent} = createApp({port});
   return app.listen(port, '0.0.0.0', () => {
     console.log(`A2UI Node Decision Playground listening on port ${port}`);
