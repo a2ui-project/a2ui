@@ -41,7 +41,7 @@ Widget buildDateTimeInput(
   final bool date = (props.boolean('enableDate') ?? false) || !time;
   DateTime? bound(String key) {
     final String text = props.string(key) ?? '';
-    return DateTime.tryParse(date ? text : '1970-01-01T$text')?.toLocal();
+    return (date ? DateTime.tryParse(text) : _time(text))?.toLocal();
   }
 
   return _DateTimeInput(
@@ -59,8 +59,14 @@ Widget buildDateTimeInput(
 
 /// Parses an ISO 8601 date, date-time or `HH:MM[:SS]` time in local time.
 DateTime? _parse(String text) =>
-    (DateTime.tryParse(text) ?? DateTime.tryParse('1970-01-01T$text'))
-        ?.toLocal();
+    (DateTime.tryParse(text) ?? _time(text))?.toLocal();
+
+/// Parses an `HH:MM[:SS]` time on 1 January 1970.
+///
+/// Text without a colon is not a time, though `DateTime.tryParse` would read
+/// `42` as hour 42, a day later.
+DateTime? _time(String text) =>
+    text.contains(':') ? DateTime.tryParse('1970-01-01T$text') : null;
 
 class _DateTimeInput extends StatefulWidget {
   const _DateTimeInput({
