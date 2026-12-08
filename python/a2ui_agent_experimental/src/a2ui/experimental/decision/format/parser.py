@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Coroutine, Mapping, Sequence
+from contextlib import ExitStack
 import json
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -194,11 +195,16 @@ class DecisionParser(Parser):
                 to `ComposedDecisionSynthesizer.synthesize`.
         """
         messages: list[AgentToRendererMessage] = []
-        for block in parse_blocks(raw):
-            result = await self._synthesizer.synthesize(
-                block, renderer_state=renderer_state, fallback_fn=fallback_fn
-            )
-            messages.extend(result.messages)
+        blocks = parse_blocks(raw)
+        with ExitStack() as stack:
+            if renderer_state is not None:
+                stack.enter_context(renderer_state.transaction())
+            stack.enter_context(self._synthesizer.transaction())
+            for block in blocks:
+                result = await self._synthesizer.synthesize(
+                    block, renderer_state=renderer_state, fallback_fn=fallback_fn
+                )
+                messages.extend(result.messages)
         return messages
 
     def compile(
@@ -249,7 +255,7 @@ class DecisionParser(Parser):
             else [RawResponsePart(part=RawA2uiPart(a2ui_raw=text), is_final=True)]
         )
         parts: list[ResponsePart] = []
-        with target.transaction():
+        with target.transaction(), self._synthesizer.transaction():
             try:
                 for raw_part in raw_parts:
                     if isinstance(raw_part.part, TextPart):

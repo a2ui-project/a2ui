@@ -30,8 +30,10 @@ from a2ui.builder.v1_0 import (
     ChoicePickerOption,
     Column,
     ComponentBuilderNode,
+    DataBinding,
     Divider,
     DynamicBoolean,
+    DynamicChildList,
     DynamicNumber,
     DynamicString,
     DynamicStringList,
@@ -40,13 +42,14 @@ from a2ui.builder.v1_0 import (
     Image,
     List,
     Row,
-    Slider,
     TabItem,
     Tabs,
     Text,
     TextField,
 )
 from a2ui.transformers.macros import macro
+
+from ...format import ComponentSlotHints
 
 _TONE_ICONS: Mapping[str, IconName] = {
     "info": "info",
@@ -200,21 +203,6 @@ def facts(
     return Column(children=children)
 
 
-def _array_item_group_key(item: DynamicString) -> str | None:
-    """Returns `'/arr/idx'` when `item` binds a field inside an array element."""
-    path: str | None = None
-    if isinstance(item, Mapping) and isinstance(item.get("@path"), str):
-        path = str(item["@path"])
-    elif hasattr(item, "path") and isinstance(getattr(item, "path"), str):
-        path = str(getattr(item, "path"))
-    if not path or not path.startswith("/"):
-        return None
-    parts = path.split("/")
-    if len(parts) >= 4 and parts[-2].isdigit():
-        return "/".join(parts[:-1])
-    return None
-
-
 @macro(allowed_parents=_COMMON_CONTAINER_PARENTS)  # type: ignore[untyped-decorator]
 def collection(
     items: Annotated[
@@ -229,35 +217,52 @@ def collection(
     direction: Annotated[
         Literal["vertical", "horizontal"], "List scroll and layout axis."
     ] = "vertical",
+    template_path: Annotated[
+        str | None,
+        "Optional data-model array path rendered via a native ChildList template.",
+    ] = None,
+    template_fields: Annotated[
+        list[str] | None,
+        "Relative field paths rendered inside each template item card.",
+    ] = None,
+    template_field_labels: Annotated[
+        list[str] | None,
+        "Optional caption labels paired with `template_fields`.",
+    ] = None,
 ) -> Column:
     """List of item cards displaying primary values and optional caption labels."""
-    item_list = list(items or ())
-    label_list = list(labels or ())
-    cards: list[ComponentBuilderNode] = []
-    idx = 0
-    while idx < len(item_list):
-        group_key = _array_item_group_key(item_list[idx])
-        if group_key is not None:
-            card_children: list[ComponentBuilderNode] = []
-            while (
-                idx < len(item_list)
-                and _array_item_group_key(item_list[idx]) == group_key
-            ):
-                if idx < len(label_list):
-                    card_children.append(Text(text=label_list[idx], variant="caption"))
-                card_children.append(Text(text=item_list[idx]))
-                idx += 1
-            cards.append(Card(child=Column(children=card_children)))
-        else:
-            card_children = []
-            if idx < len(label_list):
-                card_children.append(Text(text=label_list[idx], variant="caption"))
-            card_children.append(Text(text=item_list[idx]))
-            cards.append(Card(child=Column(children=card_children)))
-            idx += 1
     children: list[ComponentBuilderNode] = []
     if title is not None:
         children.append(Text(text=title, variant="caption"))
+    field_list = list(template_fields or ())
+    if template_path and field_list:
+        field_label_list = list(template_field_labels or ())
+        template_children: list[ComponentBuilderNode] = []
+        for idx, field_name in enumerate(field_list):
+            if idx < len(field_label_list):
+                template_children.append(
+                    Text(text=field_label_list[idx], variant="caption")
+                )
+            template_children.append(
+                Text(text=DataBinding.model_validate({"@path": field_name}))
+            )
+        template_card = Card(child=Column(children=template_children))
+        children.append(
+            List(
+                children=DynamicChildList(path=template_path, template=template_card),
+                direction=direction,
+            )
+        )
+        return Column(children=children)
+    item_list = list(items or ())
+    label_list = list(labels or ())
+    cards: list[ComponentBuilderNode] = []
+    for idx, item in enumerate(item_list):
+        card_children: list[ComponentBuilderNode] = []
+        if idx < len(label_list):
+            card_children.append(Text(text=label_list[idx], variant="caption"))
+        card_children.append(Text(text=item))
+        cards.append(Card(child=Column(children=card_children)))
     children.append(List(children=cards, direction=direction))
     return Column(children=children)
 
@@ -306,10 +311,10 @@ def form(
     field_labels: Annotated[list[str] | None, "Labels for text input fields."] = None,
     numeric_values: Annotated[
         list[DynamicNumber] | None,
-        "Bound or initial numeric values for slider controls.",
+        "Bound or initial numeric values for numeric input fields.",
     ] = None,
     numeric_labels: Annotated[
-        list[str] | None, "Labels for numeric slider controls."
+        list[str] | None, "Labels for numeric input fields."
     ] = None,
     toggle: Annotated[
         DynamicBoolean | None, "Optional bound or initial boolean checkbox value."
@@ -324,7 +329,7 @@ def form(
         DynamicString, "Label for the submit button when `submit_action` is set."
     ] = "Submit",
 ) -> Column:
-    """Interactive form combining text fields, sliders, a checkbox, and submit button."""
+    """Interactive form combining text fields, numeric fields, a checkbox, and submit button."""
     f_labels = list(field_labels or ())
     f_values = list(field_values or ())
     n_labels = list(numeric_labels or ())
@@ -342,8 +347,15 @@ def form(
         n_lbl: DynamicString = (
             n_labels[idx] if idx < len(n_labels) else f"Value {idx + 1}"
         )
-        n_val: DynamicNumber = n_values[idx] if idx < len(n_values) else 0
-        children.append(Slider(label=n_lbl, value=n_val, min=0, max=100))
+        raw_num: DynamicNumber | None = n_values[idx] if idx < len(n_values) else None
+        num_val: DynamicString = (
+            ""
+            if raw_num is None
+            else str(raw_num)
+            if isinstance(raw_num, (int, float))
+            else raw_num
+        )
+        children.append(TextField(label=n_lbl, value=num_val, variant="number"))
     if toggle is not None:
         children.append(CheckBox(label=toggle_label, value=toggle))
     if submit_action is not None:
@@ -718,9 +730,7 @@ BASIC_BLOCK_REQUIRED_PRIMITIVES: Mapping[str, frozenset[str]] = MappingProxyType
     "Facts": frozenset({"Column", "Row", "Text"}),
     "Collection": frozenset({"Card", "Column", "List", "Text"}),
     "Comparison": frozenset({"Card", "Column", "Row", "Text"}),
-    "Form": frozenset(
-        {"Button", "CheckBox", "Column", "Row", "Slider", "Text", "TextField"}
-    ),
+    "Form": frozenset({"Button", "CheckBox", "Column", "Row", "Text", "TextField"}),
     "Groups": frozenset({"Column", "Tabs", "Text"}),
     "Steps": frozenset({"Column", "Icon", "Row", "Text"}),
     "Timeline": frozenset({"Column", "Divider", "Icon", "Row", "Text"}),
@@ -732,9 +742,60 @@ BASIC_BLOCK_REQUIRED_PRIMITIVES: Mapping[str, frozenset[str]] = MappingProxyType
     "Conversation": frozenset({"Card", "Column", "List", "Text"}),
 })
 
+BASIC_BLOCK_SLOT_HINTS: Mapping[str, ComponentSlotHints] = MappingProxyType({
+    "Facts": ComponentSlotHints(
+        derived_label_slots=MappingProxyType({"labels": "values"}),
+        numeric_as_string_slots=frozenset({"values"}),
+    ),
+    "Collection": ComponentSlotHints(
+        derived_label_slots=MappingProxyType({"labels": "items"}),
+        numeric_as_string_slots=frozenset({"items"}),
+        array_template_slots=MappingProxyType({
+            "items": (
+                "template_path",
+                "template_fields",
+                "template_field_labels",
+            ),
+        }),
+    ),
+    "Comparison": ComponentSlotHints(
+        derived_label_slots=MappingProxyType({"labels": "options"}),
+        numeric_as_string_slots=frozenset({"options"}),
+    ),
+    "Form": ComponentSlotHints(
+        derived_label_slots=MappingProxyType({
+            "field_labels": "field_values",
+            "numeric_labels": "numeric_values",
+        }),
+    ),
+    "Groups": ComponentSlotHints(
+        derived_label_slots=MappingProxyType({"group_titles": "group_bodies"}),
+        numeric_as_string_slots=frozenset({"group_bodies"}),
+    ),
+    "Steps": ComponentSlotHints(
+        derived_label_slots=MappingProxyType({"labels": "steps"}),
+        numeric_as_string_slots=frozenset({"steps"}),
+    ),
+    "Timeline": ComponentSlotHints(
+        derived_label_slots=MappingProxyType({"labels": "events"}),
+        numeric_as_string_slots=frozenset({"events"}),
+    ),
+    "Actions": ComponentSlotHints(
+        derived_label_slots=MappingProxyType({"labels": "actions"}),
+    ),
+    "Filters": ComponentSlotHints(
+        derived_label_slots=MappingProxyType({"option_labels": "selected"}),
+    ),
+    "Conversation": ComponentSlotHints(
+        derived_label_slots=MappingProxyType({"senders": "messages"}),
+        numeric_as_string_slots=frozenset({"messages"}),
+    ),
+})
+
 __all__ = [
     "BASIC_BLOCK_MACROS",
     "BASIC_BLOCK_REQUIRED_PRIMITIVES",
+    "BASIC_BLOCK_SLOT_HINTS",
     "actions",
     "banner",
     "collection",

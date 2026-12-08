@@ -91,7 +91,15 @@ class DecisionFormat(InferenceFormat):
 
 
 class DecisionFormatFactory(InferenceFormatFactory):
-    """Creates a `DecisionFormat` for the catalogs of each request."""
+    """Creates a `DecisionFormat` for the catalogs of each request.
+
+    Note:
+        `A2uiRequestProcessor.parse_response()` invokes `Parser.parse_response()`
+        synchronously, which raises `RuntimeError` inside a running asyncio
+        event loop (such as ADK, A2A, or FastAPI). Async callers should obtain
+        the `DecisionParser` from `format.create_parser()` and await
+        `DecisionParser.parse_response_async()` directly.
+    """
 
     def __init__(
         self,
@@ -103,8 +111,21 @@ class DecisionFormatFactory(InferenceFormatFactory):
         config: DecisionFormatConfig | None = None,
         fallback_fn: FallbackFn | None = None,
         component_targets: Sequence[ComponentKey | str] | None = None,
+        plan_cache: PlanCache | None = None,
     ) -> None:
-        """Stores the options passed to every `DecisionFormat` it creates."""
+        """Stores the options passed to every `DecisionFormat` it creates.
+
+        Args:
+            decision_model: Async decision model callable.
+            presets: Optional catalog presets forwarded to `DecisionFormat`.
+            templates: Optional caller templates forwarded to `DecisionFormat`.
+            macros: Optional caller macros forwarded to `DecisionFormat`.
+            config: Optional `DecisionFormatConfig`.
+            fallback_fn: Optional Tier 3 fallback generator.
+            component_targets: Optional explicit Tier 2 component targets.
+            plan_cache: Optional `PlanCache` shared across formats created by
+                this factory so multi-turn callers preserve cached plans.
+        """
         if not callable(decision_model):
             raise TypeError("DecisionFormatFactory requires a callable model.")
         self._decision_model = decision_model
@@ -116,6 +137,7 @@ class DecisionFormatFactory(InferenceFormatFactory):
         self._component_targets = (
             tuple(component_targets) if component_targets is not None else None
         )
+        self._plan_cache = plan_cache
 
     def create_format(
         self,
@@ -136,6 +158,7 @@ class DecisionFormatFactory(InferenceFormatFactory):
             config=self._config,
             fallback_fn=self._fallback_fn,
             component_targets=self._component_targets,
+            plan_cache=self._plan_cache,
         )
 
 

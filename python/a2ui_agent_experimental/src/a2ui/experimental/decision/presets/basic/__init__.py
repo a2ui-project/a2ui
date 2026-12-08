@@ -18,19 +18,25 @@ from __future__ import annotations
 
 from ...format import CatalogPreset
 from .archetypes import BASIC_ARCHETYPE_TEMPLATES, BASIC_CATALOG_ID
-from .blocks import BASIC_BLOCK_MACROS, BASIC_BLOCK_REQUIRED_PRIMITIVES
+from .blocks import (
+    BASIC_BLOCK_MACROS,
+    BASIC_BLOCK_REQUIRED_PRIMITIVES,
+    BASIC_BLOCK_SLOT_HINTS,
+)
 
 BASIC_CATALOG_PRESET = CatalogPreset(
     catalog_id=BASIC_CATALOG_ID,
     macros=BASIC_BLOCK_MACROS,
     templates=BASIC_ARCHETYPE_TEMPLATES,
     required_primitives=BASIC_BLOCK_REQUIRED_PRIMITIVES,
+    slot_hints=BASIC_BLOCK_SLOT_HINTS,
 )
 
 __all__ = [
     "BASIC_ARCHETYPE_TEMPLATES",
     "BASIC_BLOCK_MACROS",
     "BASIC_BLOCK_REQUIRED_PRIMITIVES",
+    "BASIC_BLOCK_SLOT_HINTS",
     "BASIC_CATALOG_ID",
     "BASIC_CATALOG_PRESET",
 ]

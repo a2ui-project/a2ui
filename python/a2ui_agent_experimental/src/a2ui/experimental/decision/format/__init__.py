@@ -22,7 +22,7 @@ catalog components, then an Express or caller fallback.
 
 from __future__ import annotations
 
-from .block import CatalogPreset, DecisionBlock
+from .block import CatalogPreset, ComponentSlotHints, DecisionBlock
 from .format import DecisionFormat, DecisionFormatFactory
 from .parser import DecisionParser
 from .pipeline import ComposedDecisionSynthesizer, DecisionFormatConfig, SynthesisResult
@@ -33,6 +33,7 @@ from .tool import DecisionRenderTool
 __all__ = [
     "CachedPlan",
     "CatalogPreset",
+    "ComponentSlotHints",
     "ComposedDecisionSynthesizer",
     "DecisionBlock",
     "DecisionFormat",

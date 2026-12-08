@@ -39,12 +39,16 @@ from a2ui.core import A2uiValidationError, CatalogApi
 from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.core.schema import AgentToRendererMessage
 from a2ui.experimental.decision import (
+    ActionSpec,
+    DecisionAnswer,
     DecisionBatch,
     DecisionDistribution,
     DecisionQuestion,
     MockDecisionModel,
     QuestionKind,
+    answer_from_distribution,
 )
+from a2ui.experimental.decision.binder import BinderConfig
 from a2ui.experimental.decision.cascade import CascadeConfig
 from a2ui.experimental.decision.format import (
     CatalogPreset,
@@ -56,6 +60,7 @@ from a2ui.experimental.decision.format import (
     DecisionParser,
     DecisionPromptGenerator,
     DecisionRenderTool,
+    PlanCache,
     SynthesisResult,
 )
 from a2ui.experimental.decision.gated import GatedTemplateSpec
@@ -752,11 +757,30 @@ def test_array_pointer_expansion_and_form_numeric_pairing() -> None:
     dumped = to_message_dicts(res.messages)
     comps = dumped[1]["updateComponents"]["components"]
     list_comps = [c for c in comps if c["component"] == "List"]
-    # Two resorts -> two grouped item cards, each holding both name and elevation.
-    assert list_comps and len(list_comps[0]["children"]) == 2
+    # Object array uses a native ChildList template bound to /resorts.
+    assert list_comps and isinstance(list_comps[0]["children"], dict)
+    assert list_comps[0]["children"]["path"] == "/resorts"
+    assert "componentId" in list_comps[0]["children"]
     texts = [c.get("text") for c in comps if c["component"] == "Text"]
-    assert {"@path": "/resorts/0/name"} in texts
-    assert {"@path": "/resorts/1/elevation"} in texts
+    assert "Resort Name" in texts
+    assert {"@path": "name"} in texts
+    assert {"@path": "elevation"} in texts
+    # Multi-turn variable-length update hits PlanCache with 0 decision calls.
+    turn2 = DecisionBlock(
+        surface_id="s1",
+        intent="Show ski resorts",
+        payload={
+            "resorts": [
+                {"id": "sb", "name": "Snowbird", "elevation": "11,000 ft"},
+                {"id": "al", "name": "Alta", "elevation": "10,500 ft"},
+                {"id": "br", "name": "Brighton", "elevation": "10,500 ft"},
+            ]
+        },
+        labels={"/resorts/0/name": "Resort Name"},
+    )
+    res2 = asyncio.run(synth.synthesize(turn2))
+    assert res2.cached is True
+    assert res2.decision_calls == 0
 
 
 def test_multicatalog_call1_routes_to_tier2_direct_binding() -> None:
@@ -1098,6 +1122,15 @@ def test_per_turn_fallback_fn_override_on_synthesizer_and_parser() -> None:
     assert calls == ["turn", "turn"]
 
 
+def _detail_template(catalog_id: str) -> GatedTemplateSpec:
+    return GatedTemplateSpec(
+        id="detail",
+        description="Simple detail text",
+        catalog_id=catalog_id,
+        components=({"id": "root", "component": "Text"},),
+    )
+
+
 def _note_messages(surface_id: str, catalog_id: str) -> list[Mapping[str, Any]]:
     return [
         {
@@ -1120,3 +1153,494 @@ def _note_messages(surface_id: str, catalog_id: str) -> list[Mapping[str, Any]]:
             },
         },
     ]
+
+
+@pytest.mark.asyncio
+async def test_parse_response_async_rolls_back_plan_cache_and_expander_atomically() -> (
+    None
+):
+    basic = _basic()
+    from a2ui.experimental.decision.presets.basic import BASIC_CATALOG_PRESET
+
+    async def model(batch: DecisionBatch) -> list[DecisionAnswer]:
+        from a2ui.experimental.decision import DecisionDistribution, QuestionKind
+
+        out: list[DecisionAnswer] = []
+        for q in batch.questions:
+            if q.kind is QuestionKind.BOOLEAN:
+                yes_p = 0.1 if q.id.startswith("need:") else 0.9
+                out.append(
+                    answer_from_distribution(
+                        q,
+                        DecisionDistribution(
+                            probabilities={"yes": yes_p, "no": 1.0 - yes_p}
+                        ),
+                    )
+                )
+            else:
+                pick = "detail" if "detail" in q.options else q.options[0]
+                out.append(
+                    answer_from_distribution(
+                        q, DecisionDistribution(probabilities={pick: 0.9})
+                    )
+                )
+        return out
+
+    fmt = DecisionFormat([basic], model, presets=[BASIC_CATALOG_PRESET])
+    parser = fmt.create_parser()
+    state = RendererState([basic])
+
+    # Turn 0: commit shape A on s1.
+    turn0 = (
+        '<a2ui>{"surfaceId": "s1", "intent": "Show user", "payload": {"name":'
+        ' "Ada"}}</a2ui>'
+    )
+    await parser.parse_response_async(turn0, renderer_state=state)
+    plan_after_turn0 = fmt.synthesizer.plan_cache.get("s1")
+    assert plan_after_turn0 is not None
+
+    # Turn 1: Block 1 replaces s1 with shape B, then Block 2 fails to parse.
+    turn1 = (
+        '<a2ui>{"surfaceId": "s1", "intent": "Show city", "payload": {"city": "NYC",'
+        ' "zip": "10001"}}</a2ui><a2ui>{not valid json</a2ui>'
+    )
+    with pytest.raises(A2uiCompilationError):
+        await parser.parse_response_async(turn1, renderer_state=state)
+
+    # PlanCache and RendererState must both be rolled back to Turn 0 (shape A).
+    assert fmt.synthesizer.plan_cache.get("s1") == plan_after_turn0
+    # Turn 2 sending shape B must NOT falsely hit PlanCache.
+    res = await fmt.synthesizer.synthesize(
+        DecisionBlock(
+            surface_id="s1",
+            intent="Show city",
+            payload={"city": "NYC", "zip": "10001"},
+        ),
+        renderer_state=state,
+    )
+    assert res.cached is False
+    assert res.tier == "template"
+
+
+@pytest.mark.asyncio
+async def test_custom_is_secret_probes_ancestor_paths() -> None:
+    basic = _basic()
+    seen_states: list[str] = []
+
+    async def recording_model(batch: DecisionBatch) -> list[DecisionAnswer]:
+        seen_states.append(batch.state or "")
+        return await _model({
+            "route:template": ("detail", 0.9),
+            "slot:0:text": ("/name", 0.9),
+        })(batch)
+
+    synth = ComposedDecisionSynthesizer(
+        recording_model,
+        catalogs=[basic],
+        templates=[_detail_template(basic.catalog_id)],
+        config=DecisionFormatConfig(
+            binder_config=BinderConfig(
+                is_secret=lambda ptr: ptr.key == "private_bundle"
+            )
+        ),
+    )
+    res = await synth.synthesize(
+        DecisionBlock(
+            surface_id="s1",
+            intent="Show user",
+            payload={
+                "name": "Ada",
+                "private_bundle": {"note": "top-secret-value"},
+            },
+        )
+    )
+    assert res.tier == "template"
+    assert all("top-secret-value" not in s for s in seen_states)
+    assert all("private_bundle" not in s for s in seen_states)
+    dumped = json.dumps(to_message_dicts(res.messages))
+    assert "top-secret-value" not in dumped
+    assert "private_bundle" not in dumped
+
+
+@pytest.mark.asyncio
+async def test_plan_cache_misses_on_label_action_or_scalar_array_changes() -> None:
+    basic = _basic()
+    from a2ui.experimental.decision.presets.basic import BASIC_CATALOG_PRESET
+
+    async def model(batch: DecisionBatch) -> list[DecisionAnswer]:
+        from a2ui.experimental.decision import DecisionDistribution, QuestionKind
+
+        out: list[DecisionAnswer] = []
+        for q in batch.questions:
+            if q.kind is QuestionKind.BOOLEAN:
+                yes_p = 0.1 if q.id.startswith("need:") else 0.9
+                out.append(
+                    answer_from_distribution(
+                        q,
+                        DecisionDistribution(
+                            probabilities={"yes": yes_p, "no": 1.0 - yes_p}
+                        ),
+                    )
+                )
+            else:
+                pick = "detail" if "detail" in q.options else q.options[0]
+                out.append(
+                    answer_from_distribution(
+                        q, DecisionDistribution(probabilities={pick: 0.9})
+                    )
+                )
+        return out
+
+    synth = ComposedDecisionSynthesizer(
+        model, catalogs=[basic], presets=[BASIC_CATALOG_PRESET]
+    )
+    b1 = DecisionBlock(
+        surface_id="s1",
+        intent="Show user",
+        payload={"name": "Ada"},
+        labels={"/name": "Full Name"},
+        actions=(ActionSpec(id="save", label="Save", context={"n": "/name"}),),
+    )
+    r1 = await synth.synthesize(b1)
+    assert r1.cached is False
+
+    # Changing block.labels must miss PlanCache.
+    b2 = DecisionBlock(
+        surface_id="s1",
+        intent="Show user",
+        payload={"name": "Grace"},
+        labels={"/name": "Display Name"},
+        actions=(ActionSpec(id="save", label="Save", context={"n": "/name"}),),
+    )
+    r2 = await synth.synthesize(b2)
+    assert r2.cached is False
+
+    # Changing action label or context must miss PlanCache.
+    b3 = DecisionBlock(
+        surface_id="s1",
+        intent="Show user",
+        payload={"name": "Grace"},
+        labels={"/name": "Display Name"},
+        actions=(ActionSpec(id="save", label="Confirm", context={"n": "/name"}),),
+    )
+    r3 = await synth.synthesize(b3)
+    assert r3.cached is False
+
+    # Statically unrolled scalar arrays mark reactive=False and do not cache.
+    b_arr = DecisionBlock(
+        surface_id="s_arr",
+        intent="Show items",
+        payload={"items": ["One", "Two"]},
+    )
+    r_arr1 = await synth.synthesize(b_arr)
+    assert r_arr1.cached is False
+    r_arr2 = await synth.synthesize(
+        DecisionBlock(
+            surface_id="s_arr",
+            intent="Show items",
+            payload={"items": ["One", "Two", "Three", "Four"]},
+        )
+    )
+    assert r_arr2.cached is False
+
+
+@pytest.mark.asyncio
+async def test_call1_honors_explicit_full_catalog_route_tier() -> None:
+    basic = _basic()
+    from a2ui.experimental.decision.presets.basic import BASIC_CATALOG_PRESET
+
+    model = _model({
+        "gate:needs_ui": 0.95,
+        "route:tier": ("full_catalog", 0.95),
+        "route:template": ("detail", 0.60),
+        "fit:preset_sufficient": 0.60,
+    })
+    called: list[str] = []
+
+    async def fb(
+        block: DecisionBlock, cats: Sequence[CatalogApi]
+    ) -> list[Mapping[str, Any]]:
+        called.append(block.surface_id)
+        return _note_messages(block.surface_id, cats[0].catalog_id)
+
+    synth = ComposedDecisionSynthesizer(
+        model,
+        catalogs=[basic],
+        presets=[BASIC_CATALOG_PRESET],
+        fallback_fn=fb,
+    )
+    res = await synth.synthesize(
+        DecisionBlock(surface_id="s1", intent="Custom view", payload={"a": "b"})
+    )
+    assert res.tier == "fallback_full_catalog"
+    assert called == ["s1"]
+
+
+@pytest.mark.asyncio
+async def test_tier3_fallback_receives_redacted_block_payload() -> None:
+    basic = _basic()
+    seen_payloads: list[Mapping[str, Any]] = []
+
+    async def fb(
+        block: DecisionBlock, cats: Sequence[CatalogApi]
+    ) -> list[Mapping[str, Any]]:
+        seen_payloads.append(dict(block.payload))
+        return _note_messages(block.surface_id, cats[0].catalog_id)
+
+    synth = ComposedDecisionSynthesizer(
+        _model({}),
+        catalogs=[basic],
+        config=DecisionFormatConfig(enable_direct_catalog_binding=False),
+        fallback_fn=fb,
+    )
+    await synth.synthesize(
+        DecisionBlock(
+            surface_id="s1",
+            intent="Fallback view",
+            payload={
+                "name": "Ada",
+                "apiKey": "sk-secret-123",
+                "internal": "hidden",
+            },
+            exclude=("/internal",),
+        )
+    )
+    assert len(seen_payloads) == 1
+    assert seen_payloads[0]["name"] == "Ada"
+    assert "apiKey" not in seen_payloads[0]
+    assert "internal" not in seen_payloads[0]
+
+
+@pytest.mark.asyncio
+async def test_form_text_only_numeric_only_and_filters_option_labels() -> None:
+    basic = _basic()
+    from a2ui.experimental.decision.presets.basic import BASIC_CATALOG_PRESET
+
+    def make_model(target_archetype: str) -> Any:
+        async def model(batch: DecisionBatch) -> list[DecisionAnswer]:
+            from a2ui.experimental.decision import DecisionDistribution, QuestionKind
+
+            out: list[DecisionAnswer] = []
+            for q in batch.questions:
+                if q.kind is QuestionKind.BOOLEAN:
+                    yes_p = 0.1 if q.id.startswith("need:") else 0.9
+                    out.append(
+                        answer_from_distribution(
+                            q,
+                            DecisionDistribution(
+                                probabilities={"yes": yes_p, "no": 1.0 - yes_p}
+                            ),
+                        )
+                    )
+                else:
+                    pick = (
+                        target_archetype
+                        if target_archetype in q.options
+                        else q.options[0]
+                    )
+                    out.append(
+                        answer_from_distribution(
+                            q, DecisionDistribution(probabilities={pick: 0.9})
+                        )
+                    )
+            return out
+
+        return model
+
+    # 1. Text-only form must NOT emit bogus numeric inputs or Sliders.
+    synth_form = ComposedDecisionSynthesizer(
+        make_model("form"), catalogs=[basic], presets=[BASIC_CATALOG_PRESET]
+    )
+    res_text = await synth_form.synthesize(
+        DecisionBlock(
+            surface_id="s_text",
+            intent="Edit contact",
+            payload={"name": "Ada", "email": "ada@example.com"},
+        )
+    )
+    comps_text = to_message_dicts(res_text.messages)[1]["updateComponents"][
+        "components"
+    ]
+    assert not any(c["component"] == "Slider" for c in comps_text)
+    tfs_text = [c for c in comps_text if c["component"] == "TextField"]
+    assert len(tfs_text) == 2
+    assert all(c.get("variant") != "number" for c in tfs_text)
+
+    # 2. Numbers-only form emits TextField(variant="number") and no bogus text fields.
+    res_num = await synth_form.synthesize(
+        DecisionBlock(
+            surface_id="s_num",
+            intent="Edit scores",
+            payload={"age": 30, "score": 95},
+        )
+    )
+    comps_num = to_message_dicts(res_num.messages)[1]["updateComponents"]["components"]
+    assert not any(c["component"] == "Slider" for c in comps_num)
+    tfs_num = [c for c in comps_num if c["component"] == "TextField"]
+    assert len(tfs_num) == 2
+    assert all(c.get("variant") == "number" for c in tfs_num)
+
+    # 3. Filters with bound DynamicStringList populates ChoicePicker options.
+    synth_feed = ComposedDecisionSynthesizer(
+        make_model("feed"), catalogs=[basic], presets=[BASIC_CATALOG_PRESET]
+    )
+    res_filters = await synth_feed.synthesize(
+        DecisionBlock(
+            surface_id="s_filt",
+            intent="Filter articles",
+            payload={"categories": ["Tech", "Design"]},
+        )
+    )
+    comps_filt = to_message_dicts(res_filters.messages)[1]["updateComponents"][
+        "components"
+    ]
+    pickers = [c for c in comps_filt if c["component"] == "ChoicePicker"]
+    assert pickers and [o["value"] for o in pickers[0]["options"]] == [
+        "Tech",
+        "Design",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_decision_format_factory_shares_plan_cache() -> None:
+    basic = _basic()
+    cache = PlanCache()
+    model = _model({"route:template": ("detail", 0.9), "slot:0:text": ("/name", 0.9)})
+    factory = DecisionFormatFactory(
+        model,
+        templates=[_detail_template(basic.catalog_id)],
+        plan_cache=cache,
+    )
+    fmt1 = factory.create_format([basic])
+    r1 = await fmt1.synthesizer.synthesize(
+        DecisionBlock(surface_id="s1", intent="Show", payload={"name": "Ada"})
+    )
+    assert r1.cached is False
+
+    fmt2 = factory.create_format([basic])
+    r2 = await fmt2.synthesizer.synthesize(
+        DecisionBlock(surface_id="s1", intent="Show", payload={"name": "Grace"})
+    )
+    assert r2.cached is True
+    assert r2.decision_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_required_paths_two_call_ceiling_and_full_catalog_not_pruned() -> None:
+    basic = _basic()
+
+    # 1. GatedTemplateSpec.required_paths skips Call 2 when missing.
+    req_tmpl = GatedTemplateSpec(
+        id="needs_metric",
+        description="Requires /metric",
+        catalog_id=basic.catalog_id,
+        components=({"id": "root", "component": "Text"},),
+        required_paths=("/metric",),
+    )
+    calls = 0
+
+    async def counting_model(batch: DecisionBatch) -> list[DecisionAnswer]:
+        nonlocal calls
+        calls += 1
+        return await _model({
+            "route:tier": ("template", 0.9),
+            "route:template": ("needs_metric", 0.9),
+            "fit:preset_sufficient": 0.9,
+        })(batch)
+
+    async def fb(
+        block: DecisionBlock, cats: Sequence[CatalogApi]
+    ) -> list[Mapping[str, Any]]:
+        return _note_messages(block.surface_id, cats[0].catalog_id)
+
+    synth_req = ComposedDecisionSynthesizer(
+        counting_model,
+        catalogs=[basic],
+        templates=[req_tmpl],
+        config=DecisionFormatConfig(enable_direct_catalog_binding=False),
+        fallback_fn=fb,
+    )
+    res_req = await synth_req.synthesize(
+        DecisionBlock(surface_id="s1", intent="Show", payload={"other": "val"})
+    )
+    assert res_req.tier == "fallback_full_catalog"
+    assert calls == 1
+
+    # 2. FULL_CATALOG route is not pruned even when prune:* answers exist.
+    seen_cats: list[Sequence[CatalogApi]] = []
+
+    async def capture_fb(
+        block: DecisionBlock, cats: Sequence[CatalogApi]
+    ) -> list[Mapping[str, Any]]:
+        seen_cats.append(cats)
+        return _note_messages(block.surface_id, cats[0].catalog_id)
+
+    full_model = _model({
+        "gate:needs_ui": 0.95,
+        "route:tier": ("full_catalog", 0.95),
+        "route:template": ("none", 0.9),
+        "prune:0:Text": 0.95,
+    })
+    synth_full = ComposedDecisionSynthesizer(
+        full_model,
+        catalogs=[basic],
+        templates=[_detail_template(basic.catalog_id)],
+        config=DecisionFormatConfig(
+            cascade_config=CascadeConfig(needs_ui_threshold=0.0, max_questions=64),
+            enable_direct_catalog_binding=False,
+        ),
+        fallback_fn=capture_fb,
+    )
+    res_full = await synth_full.synthesize(
+        DecisionBlock(surface_id="s2", intent="Full", payload={"a": "b"})
+    )
+    assert res_full.tier == "fallback_full_catalog"
+    assert len(seen_cats) == 1
+    assert set(seen_cats[0][0].components) == set(basic.components)
+
+
+@pytest.mark.asyncio
+async def test_third_party_macro_list_str_binds_normally() -> None:
+    basic = _basic()
+    from typing import Annotated
+
+    from a2ui.builder.v1_0 import Column, Text
+    from a2ui.transformers.macros import macro
+
+    @macro(allowed_parents=("Surface", "Column", "Card"))  # type: ignore[untyped-decorator]
+    def tag_list(
+        tags: Annotated[list[str] | None, "Plain string tags."] = None,
+    ) -> Column:
+        return Column(children=[Text(text=t) for t in tags or ()])
+
+    tmpl = GatedTemplateSpec(
+        id="tags_view",
+        description="Shows tags",
+        catalog_id=basic.catalog_id,
+        components=({"id": "root", "component": "TagList"},),
+    )
+    model = _model({
+        "route:tier": ("template", 0.9),
+        "route:template": ("tags_view", 0.9),
+        "fit:preset_sufficient": 0.9,
+        "slot:0:tags": ("/tags", 0.9),
+    })
+    synth = ComposedDecisionSynthesizer(
+        model,
+        catalogs=[basic],
+        templates=[tmpl],
+        macros=[tag_list],
+    )
+    # Standalone macros= must not suppress Tier 2 eligibility for the catalog.
+    assert basic.catalog_id in synth._non_preset_ids
+    res = await synth.synthesize(
+        DecisionBlock(
+            surface_id="s1",
+            intent="Show tags",
+            payload={"tags": ["alpha", "beta"]},
+        )
+    )
+    assert res.tier == "template"
+    comps = to_message_dicts(res.messages)[1]["updateComponents"]["components"]
+    texts = [c.get("text") for c in comps if c["component"] == "Text"]
+    assert texts == ["alpha", "beta"]
