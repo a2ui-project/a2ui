@@ -37,6 +37,7 @@
     "clean:all": "yarn workspaces foreach -A -p run clean"
   },
   "devDependencies": {
+    "eslint-plugin-jsdoc": "^65.4.10",
     "google-artifactregistry-auth": "^3.5.0",
     "prettier": "^3.8.4",
     "syncpack": "^13.0.0",
@@ -90,6 +91,7 @@
     "ip-address": "10.1.1",
     "@anthropic-ai/sdk": "0.91.1",
     "postcss": "8.5.10",
-    "fast-xml-parser": "5.7.0"
+    "fast-xml-parser": "5.7.0",
+    "sharp": "0.35.4"
   }
 }

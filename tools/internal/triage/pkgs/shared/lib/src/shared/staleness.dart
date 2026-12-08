@@ -109,21 +109,22 @@ Ping? pingOf(Contribution comment) {
 ///
 /// An item without assignees has nobody to ping, and the flagger flags the
 /// ones that need an assignee at once. An item that waits for its author,
-/// or a draft PR, is not the assignees' move.
+/// or a draft PR, is not the assignees' move. A team member's PR is not
+/// triage work, so the flagger never flags it, and a ping would promise a
+/// flag that does not come.
 StaleCase? staleCaseOf(Item item) {
   if (item.state != 'open') return null;
-  if (item.isPullRequest && item.isDraft) return null;
+  if (item.isPullRequest &&
+      (item.isDraft || isTeamMember(item.authorAssociation))) {
+    return null;
+  }
   if (item.assignees.isEmpty) return null;
   final List<String> labels = item.labels;
   if (labels.contains(waitingForAuthorResponseLabel)) return null;
   if (labels.contains(assignedForTriageLabel)) {
     return StaleCase.assignedForTriage;
   }
-  if (item.isPullRequest) {
-    return isTeamMember(item.authorAssociation)
-        ? null
-        : StaleCase.externalPrInactive;
-  }
+  if (item.isPullRequest) return StaleCase.externalPrInactive;
   final String? priority = priorityLabels.where(labels.contains).firstOrNull;
   return StaleCase.values
       .where((c) => c.priority != null && c.priority == priority)

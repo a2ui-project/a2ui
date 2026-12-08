@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Breaking:** (v1_0) `RendererState.checkTopology` and `validatePayload` on
+  created surfaces (and therefore `Parser.parseResponse` and `ResponseStream`)
+  reject v1.0 `{"@call": "@index"}` function calls on components reachable from
+  the surface root without crossing a list template, throwing
+  `A2uiValidationError`; string arguments evaluated at render time by catalog
+  functions such as `formatString` are not parsed. Recommended migration: call
+  `@index` only on components rendered inside a `{componentId, path}` list
+  template ([#4357](https://github.com/a2ui-project/a2ui/issues/4357),
+  [#4358](https://github.com/a2ui-project/a2ui/pull/4358)).
+- (v1_0) `DirectJsonPromptGenerator.generateBaseRules` adds a workflow rule
+  telling the model that component IDs must be UAX 31 identifiers (letters,
+  digits and underscores, not starting with a digit), which v1.0 validators
+  require but the `ComponentId` schema does not state. Prompts for earlier
+  protocol versions are unchanged
+  ([#4609](https://github.com/a2ui-project/a2ui/issues/4609), [#4615](https://github.com/a2ui-project/a2ui/pull/4615)).
 - The Express decompiler writes every multi-line string as a raw
   triple-quoted string (`r"""..."""`), falling back to an escaped triple-quoted
   string when a value contains `"""` or ends in `"`, and the Express prompt
@@ -9,6 +24,16 @@
   `ExpressResponseStream` now keeps the `r`/`R` raw prefix on unclosed raw
   strings across chunk boundaries so a trailing `\` does not swallow the
   closing `</a2ui>` tag ([#4480](https://github.com/a2ui-project/a2ui/pull/4480)).
+- The Direct JSON prompt takes the message schema from `a2ui_core`'s
+  `AgentToRendererMessage.schemaFor`, so this package needs the next
+  `a2ui_core` release. The prompt text is unchanged
+  ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
+- `RendererState(catalogs, assumeUnknownSurfaces: true)` accepts an update to a
+  surface it never saw created, such as one a sub-agent sends to a surface
+  another agent created. `surfaceCatalogIds` gives the catalog of each of those
+  surfaces
+  ([#3318](https://github.com/a2ui-project/a2ui/issues/3318),
+  [#4331](https://github.com/a2ui-project/a2ui/pull/4331)).
 
 ## 0.6.0
 
@@ -25,6 +50,11 @@
   instead of overriding it. The Express prompt now introduces its examples
   with `### Examples:`, like the direct JSON prompt, instead of `## Examples`
   ([#4217](https://github.com/a2ui-project/a2ui/pull/4217)).
+- `ExpressPromptGenerator` (`promptSnippet`) now documents component property
+  descriptions shared by a strict majority of a catalog's components once in a
+  `Common Component Properties` section while keeping full positional component
+  signatures and preserving per-component description overrides
+  ([#3403](https://github.com/a2ui-project/a2ui/issues/3403), [#4421](https://github.com/a2ui-project/a2ui/pull/4421)).
 - `ExpressPromptGenerator` (`promptSnippet`) now traverses `oneOf`, `anyOf`,
   `allOf`, and locally flattened `DataBinding`, `FunctionCall`, `ChildList`, and
   `Action` wire envelopes when generating property map-key instructions and

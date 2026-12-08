@@ -1,7 +1,44 @@
 # [a2ui_core](https://pub.dev/packages/a2ui_core) Changelog
 
+## Unreleased
+
+- **Breaking:** (v1_0) The basic catalog's `email` check fails with code
+  `INVALID_EMAIL`, severity `error` and the message "Please enter a valid email
+  address (e.g. user@example.com).", as in the other SDKs, instead of "Must be a
+  valid email address.". A check's own `message` still replaces it
+  ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
+- **Breaking:** (v1_0) A `MessageProcessor` running without a
+  `ValidationConfig`, or with one that sets `allowUnknownElements` such as
+  `ValidationConfig.relaxed`, drops the `theme` of a `createSurface` and
+  creates the surface as if it had none, instead of rejecting the message.
+  Strict validation still rejects it
+  ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
+- Allow the basic catalog's `numeric`, `pluralize`, `formatNumber`, and
+  `formatCurrency` functions to accept resolved `String` values (such as values
+  written by `TextField(variant: "number")`) at runtime without altering
+  `Catalog.toJson()`, and treat blank strings as invalid numbers instead of `0`
+  ([#4460](https://github.com/a2ui-project/a2ui/issues/4460)).
+- Add `AgentToRendererMessage.schemaFor`, which returns the agent-to-renderer
+  message schema the specification publishes for a protocol version:
+  `server_to_client.json` for v0.9 and v0.9.1, and `agent_to_renderer.json` for
+  v1.0. Each call returns a fresh document
+  ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
+- `Catalog.fromJson` keeps `oneOf`, `anyOf` and the other keywords that
+  constrain a component beyond its properties, whether written in an inline
+  `allOf` member, beside a `$ref` in one, or in the local `$defs` entry one
+  refers to, as `allOf` members of `resolvedComponentSchemas`, so
+  `PayloadValidator` checks properties declared only in those branches instead
+  of rejecting them as unknown. Annotations such as `title` and `$comment`
+  are not kept
+  ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
+- A function call whose arguments do not match the function's schema is
+  reported as "Validation failed for function '<name>' in catalog '<id>'", as
+  in the TypeScript and Python SDKs
+  ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
+
 ## 0.10.0
 
+- **Breaking:** `ExpressionParser` now validates non-empty, non-`@`-prefixed function names and named-argument identifiers as UAX #31 identifiers (`XID_Start` or `_`, followed by `XID_Continue`), throwing `A2uiExpressionError` for path characters (`/`, `.`, `-`), digits or non-`XID_Start` starts, and empty argument names before `:`. Function names containing `~` keep throwing `A2uiExpressionError`, now with the unified `Invalid function name` message. Rename custom expression function and argument names to start with `XID_Start` or `_` and drop `/`, `.`, and `-` from function names ([#2838](https://github.com/a2ui-project/a2ui/issues/2838), [#4448](https://github.com/a2ui-project/a2ui/pull/4448)).
 - **Breaking:** (v1_0) `RpcHandler` evaluates nested `@call` objects and `${...}` template expressions inside `callRendererFunction.callFunction.args` under the agent's caller boundary instead of the renderer's, rejecting `rendererOnly` functions and unactivated `requiresUserActivation` functions with `RpcErrorCode.invalidFunctionCall` while permitting `agentOnly` and `rendererOrAgent` functions, and checking nested `@call` objects before any sibling argument runs. `MessageProcessor.forAgent` applies the same agent-boundary validation to nested `@call` objects (`A2uiValidationError`). Set `allowedCallers` to `rendererOrAgent` or `agentOnly` on functions nested inside `callRendererFunction` arguments ([#3774](https://github.com/a2ui-project/a2ui/issues/3774), [#4336](https://github.com/a2ui-project/a2ui/pull/4336)).
 - **Breaking:** Remove the limit of 5 on nested function calls from `checkPathsAndRecursion` and `MessageProcessor`. Function call nesting is bounded only by the global depth limit of 50, so payloads that failed with `functionCall depth > 5` are now accepted ([#4296](https://github.com/a2ui-project/a2ui/pull/4296)).
 - **Breaking:** (v0_9) `PayloadValidator` closes pre-v1.0 object `argumentSchema`s, of functions defined in code or read by `Catalog.fromJson`, with `unevaluatedProperties: false` in `validateFunction` and `validateFunctionArgs` to match `Catalog.validationSchema`. Set `additionalProperties: true` (or `unevaluatedProperties: true`) on schemas that accept undeclared arguments ([#4296](https://github.com/a2ui-project/a2ui/pull/4296)).
