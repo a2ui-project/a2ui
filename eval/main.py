@@ -152,7 +152,7 @@ def plan_protocol_versions(
 ) -> list[tuple[str, list[str]]]:
     """Groups the requested datasets by the protocol version they run under.
 
-    Datasets pinned to a version (e.g. 'core_v1_0') run under that version.
+    Datasets pinned to a version (e.g. 'cuj_v1_0') run under that version.
     Other datasets run under `version`, or under the strategy's default version
     when `version` is 'auto'.
 
@@ -415,7 +415,7 @@ def main() -> None:
         help=(
             "Protocol version to evaluate ('0.9.1', '1.0', or 'auto'). With"
             " 'auto' (the default), datasets with a version suffix such as"
-            " 'core_v1_0' run under that version, and other datasets run under"
+            " 'cuj_v1_0' run under that version, and other datasets run under"
             " 1.0, or 0.9.1 for the subagent_tool strategy."
         ),
     )

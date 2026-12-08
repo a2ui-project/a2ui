@@ -192,6 +192,13 @@ def test_parse_checklist_json_direct_and_fenced_with_stray_braces() -> None:
     assert calibrate_judge._parse_checklist_json(fenced_with_noise, ["c1"]) is False
     assert calibrate_judge._parse_checklist_json('{"criteria": []}', ["c1"]) is None
 
+    # Unfenced prose with inline braces must fail to parse, matching production
+    # `_parse_judge_json` NOANSWER behavior.
+    unfenced_prose = (
+        'Here is my verdict: {"criteria": [{"id": "c1", "pass": true}]} Thanks!'
+    )
+    assert calibrate_judge._parse_checklist_json(unfenced_prose, ["c1"]) is None
+
 
 def test_post_decisions_sync_builds_request_and_parses_json(
     monkeypatch: pytest.MonkeyPatch,

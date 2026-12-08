@@ -42,7 +42,7 @@ def dataset_protocol_version(dataset_name: str) -> str | None:
     """Returns the protocol version a dataset is pinned to, if any.
 
     Datasets whose name ends in a version suffix (e.g. 'core_v0_9_1' or
-    'core_v1_0') only run under that protocol version. Other datasets run under
+    'cuj_v1_0') only run under that protocol version. Other datasets run under
     any version.
     """
     if dataset_name.endswith("v0_9_1"):

@@ -30,7 +30,6 @@ import json
 import os
 from pathlib import Path
 import random
-import re
 import statistics
 import sys
 import time
@@ -45,7 +44,12 @@ EVAL_ROOT = Path(__file__).resolve().parent.parent
 if str(EVAL_ROOT) not in sys.path:
     sys.path.insert(0, str(EVAL_ROOT))
 
-from a2ui_eval.scorers import BINARY_RUBRIC_SYSTEM_PROMPT  # noqa: E402
+from a2ui_eval.scorers import (  # noqa: E402
+    BINARY_RUBRIC_SYSTEM_PROMPT,
+    _parse_judge_json,
+    format_judge_prompt,
+    format_judge_submission,
+)
 
 CALIBRATION_DIR = EVAL_ROOT / "datasets" / "calibration"
 DEFAULT_GOLDEN = CALIBRATION_DIR / "calibration_golden_v1.yaml"
@@ -59,7 +63,6 @@ SPIKE_KAPPA_MIN = 0.70
 SPIKE_EXACT_MATCH_MIN = 0.80
 SPIKE_MAX_BIAS_PP = 5.0
 
-_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL)
 _FATAL_HTTP_CODES = frozenset({400, 401, 403, 404})
 DEFAULT_BOOTSTRAP_SAMPLES = 2000
 DEFAULT_BOOTSTRAP_SEED = 0
@@ -316,67 +319,33 @@ def compute_calibration_metrics(
 
 
 def _format_submission(record: dict[str, Any]) -> str:
-    """Formats the submission identically to production Stage 3 scoring.
-
-    Uses compiled A2UI JSON messages when available so format-specific syntax
-    wrappers (such as Express or Direct JSON fences) do not leak to the judge.
-    Falls back to the raw assistant completion only when no UI was compiled.
-    """
-    compiled = record.get("compiled_messages")
-    if compiled:
-        return json.dumps(compiled, indent=2)
-    return str(record.get("completion") or "")
+    """Formats the submission identically to production Stage 3 scoring."""
+    return format_judge_submission(
+        record.get("compiled_messages"),
+        str(record.get("completion") or ""),
+    )
 
 
 def _build_judge_prompt(record: dict[str, Any]) -> str:
-    criteria_lines = "\n".join(
-        f"- [{c['id']}] {c['check']}" for c in record["rubric_criteria"]
-    )
-    submission = _format_submission(record)
-    return (
-        f"## User Request\n{record['prompt']}\n\n"
-        f"## Submitted Output\n{submission}\n\n"
-        f"## Binary Checklist Criteria\n{criteria_lines}\n\n"
-        "Return JSON only."
+    return format_judge_prompt(
+        record["prompt"],
+        record["rubric_criteria"],
+        compiled_messages=record.get("compiled_messages"),
+        completion=str(record.get("completion") or ""),
     )
 
 
 def _parse_checklist_verdicts(
     text: str, expected_ids: list[str]
 ) -> dict[str, bool] | None:
-    stripped = text.strip()
-    parsed: Any = None
-    try:
-        parsed = json.loads(stripped)
-    except ValueError:
-        fence = _JSON_FENCE_RE.search(stripped)
-        if fence:
-            try:
-                parsed = json.loads(fence.group(1).strip())
-            except ValueError:
-                parsed = None
-        if parsed is None:
-            start = stripped.find("{")
-            end = stripped.rfind("}")
-            if start != -1 and end != -1 and end >= start:
-                try:
-                    parsed = json.loads(stripped[start : end + 1])
-                except ValueError:
-                    return None
-    if not isinstance(parsed, dict):
-        return None
-    items = parsed.get("criteria")
-    if not isinstance(items, list) or not items:
+    parsed = _parse_judge_json(text, expected_ids=set(expected_ids))
+    if parsed is None:
         return None
     verdicts = {
-        str(item.get("id")): bool(item.get("pass"))
-        for item in items
-        if isinstance(item, dict)
-        and "id" in item
-        and isinstance(item.get("pass"), bool)
+        str(item["id"]): bool(item["pass"])
+        for item in parsed["criteria"]
+        if item.get("id") is not None
     }
-    if any(cid not in verdicts for cid in expected_ids):
-        return None
     return {cid: verdicts[cid] for cid in expected_ids}
 
 

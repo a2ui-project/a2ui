@@ -299,9 +299,7 @@ def load_a2ui_dataset(
                 continue
 
             # Skip datasets specifically targeted at another protocol version if version is set
-            if version == "0.9.1" and (
-                item_dataset.endswith("v1_0") or item_dataset == "core_v1_0"
-            ):
+            if version == "0.9.1" and item_dataset.endswith("v1_0"):
                 continue
             if version == "1.0" and (
                 item_dataset.endswith("v0_9_1") or item_dataset == "core_v0_9_1"

@@ -326,9 +326,7 @@ def main(argv: list[str] | None = None) -> None:
         "--dataset",
         type=str,
         default=None,
-        help=(
-            "Dataset name to evaluate (defaults to cuj_v1_0 if present, else core_v1_0)"
-        ),
+        help="Dataset name to evaluate (defaults to cuj_v1_0)",
     )
     args = parser.parse_args(argv)
 
@@ -385,27 +383,8 @@ def main(argv: list[str] | None = None) -> None:
     pytest_results = run_unit_tests()
 
     # 2. Setup dataset & prompts filter (locked to --split dev to prevent leakage)
-    datasets_dir = os.path.join(eval_root, "datasets")
-    default_dataset = (
-        "cuj_v1_0"
-        if os.path.exists(os.path.join(datasets_dir, "cuj_v1_0.yaml"))
-        else "core_v1_0"
-    )
-    selected_dataset = args.dataset or default_dataset
+    selected_dataset = args.dataset or "cuj_v1_0"
     selected_prompts = args.prompt
-    if (
-        not args.full
-        and not args.sanity
-        and not selected_prompts
-        and selected_dataset == "core_v1_0"
-    ):
-        selected_prompts = [
-            "dogBreedGenerator",
-            "loginForm",
-            "settingsPage",
-            "productGallery",
-            "updateDataModel",
-        ]
 
     # 3. Run Evals
     temp_log_dir = os.path.join(
