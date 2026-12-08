@@ -252,10 +252,12 @@ def is_bindable_component(graph: CatalogDecisionGraph, node: ComponentNodeSpec) 
     """Returns whether a catalog component's slots are bindable (skipping optional structured slots)."""
     if not node.slots or node.is_container:
         return False
+    has_supported = False
     for slot in node.slots:
         if slot.kind in SUPPORTED_SLOT_KINDS:
+            has_supported = True
             continue
         if slot.kind is SlotKind.STRUCTURED and not slot.required:
             continue
         return False
-    return not missing_required_slot_names(graph, node)
+    return has_supported and not missing_required_slot_names(graph, node)

@@ -29,7 +29,7 @@ _RFC6901_POINTER_RE = re.compile(r"^/(?:[^~]|~[01])*$")
 _BARE_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
 
 
-def _normalize_pointer(raw: str, *, field_name: str, allow_bare: bool = False) -> str:
+def _normalize_pointer(raw: Any, *, field_name: str, allow_bare: bool = False) -> str:
     """Validates and normalizes an RFC 6901 JSON Pointer."""
     if not isinstance(raw, str) or not raw.strip():
         raise ValueError(f"{field_name}: expected non-empty JSON Pointer string.")
@@ -46,8 +46,28 @@ def _normalize_pointer(raw: str, *, field_name: str, allow_bare: bool = False) -
     )
 
 
+def _parse_bool(raw: Any, *, field_name: str) -> bool:
+    """Validates an optional boolean flag without coercing non-empty strings."""
+    if raw is None:
+        return False
+    if isinstance(raw, bool):
+        return raw
+    raise ValueError(f"{field_name}: expected a boolean, got {raw!r}.")
+
+
+def _parse_optional_str(raw: Any, *, field_name: str, strip: bool = True) -> str | None:
+    """Validates an optional string field without stringifying other types."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ValueError(f"{field_name}: expected a string, got {raw!r}.")
+    if strip:
+        return raw.strip() or None
+    return raw
+
+
 def _parse_actions(raw_actions: Any) -> tuple[ActionSpec, ...]:
-    """Parses the `actions` mapping or list into typed `ActionSpec` records."""
+    """Parses the `actions` mapping into typed `ActionSpec` records."""
     if raw_actions is None:
         return ()
     if isinstance(raw_actions, Mapping):
@@ -62,20 +82,29 @@ def _parse_actions(raw_actions: Any) -> tuple[ActionSpec, ...]:
                 raise ValueError(
                     f"Action {action_id!r}: expected string label or mapping."
                 )
-            label = str(entry.get("label") or action_id).strip()
+            raw_label = entry.get("label")
+            if raw_label is not None and not isinstance(raw_label, str):
+                raise ValueError(
+                    f"Action {action_id!r}: 'label' must be a string, got"
+                    f" {raw_label!r}."
+                )
+            label = (raw_label or action_id).strip() or action_id.strip()
             raw_ctx = entry.get("context")
             if raw_ctx is None:
                 raw_ctx = {}
             if not isinstance(raw_ctx, Mapping):
                 raise ValueError(f"Action {action_id!r}: 'context' must be a mapping.")
-            context = {
-                str(k): _normalize_pointer(
-                    str(v),
+            context: dict[str, str] = {}
+            for k, v in raw_ctx.items():
+                if not isinstance(k, str) or not k.strip():
+                    raise ValueError(
+                        f"Action {action_id!r}: context key must be a non-empty string."
+                    )
+                context[k] = _normalize_pointer(
+                    v,
                     field_name=f"Action {action_id!r}: context[{k!r}]",
                     allow_bare=True,
                 )
-                for k, v in raw_ctx.items()
-            }
             specs.append(
                 ActionSpec(
                     id=action_id,
@@ -105,10 +134,12 @@ def _parse_labels(raw: Any) -> Mapping[str, str]:
         return MappingProxyType({})
     if not isinstance(raw, Mapping):
         raise ValueError("labels: expected a mapping of JSON Pointer -> label string.")
-    parsed = {
-        _normalize_pointer(str(k), field_name="labels", allow_bare=True): str(v)
-        for k, v in raw.items()
-    }
+    parsed: dict[str, str] = {}
+    for k, v in raw.items():
+        pointer = _normalize_pointer(k, field_name="labels", allow_bare=True)
+        if not isinstance(v, str):
+            raise ValueError(f"labels[{k!r}]: expected a string label, got {v!r}.")
+        parsed[pointer] = v
     return MappingProxyType(parsed)
 
 
@@ -148,11 +179,17 @@ class DecisionBlock:
         """Parses a raw JSON mapping into a validated `DecisionBlock`."""
         if not isinstance(raw, Mapping):
             raise ValueError("DecisionBlock must be a JSON object.")
-        surface_id = raw.get("surfaceId") or raw.get("surface_id")
+        surface_id = raw["surfaceId"] if "surfaceId" in raw else raw.get("surface_id")
         if not isinstance(surface_id, str) or not surface_id.strip():
             raise ValueError("DecisionBlock requires a non-empty 'surfaceId'.")
-        delete = bool(raw.get("delete", False))
-        intent = str(raw.get("intent") or "").strip()
+        delete = _parse_bool(raw.get("delete"), field_name="delete")
+        raw_intent = raw.get("intent")
+        if raw_intent is None:
+            intent = ""
+        elif isinstance(raw_intent, str):
+            intent = raw_intent.strip()
+        else:
+            raise ValueError(f"intent: expected a string, got {raw_intent!r}.")
         if delete:
             return cls(surface_id=surface_id.strip(), intent=intent, delete=True)
 
@@ -164,28 +201,33 @@ class DecisionBlock:
             payload_dict = (
                 coerced if isinstance(coerced, Mapping) else {"items": list(coerced)}
             )
-        title = str(raw["title"]).strip() if raw.get("title") is not None else None
-        summary = (
-            str(raw["summary"]).strip() if raw.get("summary") is not None else None
-        )
+        title = _parse_optional_str(raw.get("title"), field_name="title")
+        summary = _parse_optional_str(raw.get("summary"), field_name="summary")
         raw_layout = raw.get("layout")
         if raw_layout is None:
             layout: tuple[str, ...] = ()
         elif isinstance(raw_layout, Sequence) and not isinstance(
             raw_layout, (str, bytes)
         ):
-            layout = tuple(str(x).strip() for x in raw_layout if str(x).strip())
+            layout_items: list[str] = []
+            for item in raw_layout:
+                if not isinstance(item, str):
+                    raise ValueError(f"layout: expected string items, got {item!r}.")
+                stripped = item.strip()
+                if stripped:
+                    layout_items.append(stripped)
+            layout = tuple(layout_items)
         else:
             raise ValueError("layout: expected a list of layout brief strings.")
-        fallback_dsl = (
-            str(raw["fallbackDsl"]) if raw.get("fallbackDsl") is not None else None
+        fallback_dsl = _parse_optional_str(
+            raw.get("fallbackDsl"), field_name="fallbackDsl", strip=False
         )
         return cls(
             surface_id=surface_id.strip(),
             intent=intent,
             payload=MappingProxyType(dict(payload_dict)),
-            title=title or None,
-            summary=summary or None,
+            title=title,
+            summary=summary,
             actions=_parse_actions(raw.get("actions")),
             mutable_paths=_parse_pointer_tuple(
                 raw.get("mutablePaths"), field_name="mutablePaths", allow_bare=True
@@ -195,7 +237,7 @@ class DecisionBlock:
             ),
             labels=_parse_labels(raw.get("labels")),
             layout=layout,
-            replace=bool(raw.get("replace", False)),
+            replace=_parse_bool(raw.get("replace"), field_name="replace"),
             delete=False,
             fallback_dsl=fallback_dsl,
         )

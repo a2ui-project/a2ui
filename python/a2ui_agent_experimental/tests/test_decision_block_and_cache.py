@@ -21,7 +21,8 @@ from pathlib import Path
 import pytest
 
 from a2ui.agent import FileSystemCatalogProvider
-from a2ui.experimental.decision import MockDecisionModel
+from a2ui.core import Catalog
+from a2ui.experimental.decision import ActionSpec, MockDecisionModel
 from a2ui.experimental.decision.binder import ToolPointerBinder
 from a2ui.experimental.decision.format import (
     CachedPlan,
@@ -134,3 +135,279 @@ def test_action_context_rejects_invalid_falsy_values() -> None:
             "intent": "Submit form",
             "actions": {"submit": {"label": "Submit", "context": []}},
         })
+
+
+@pytest.mark.parametrize(
+    ("raw_block", "match"),
+    [
+        (
+            {
+                "surfaceId": "s1",
+                "intent": "Show",
+                "actions": {"go": {"label": "Go", "context": {"x": None}}},
+            },
+            "context",
+        ),
+        (
+            {
+                "surfaceId": "s1",
+                "intent": "Show",
+                "actions": {"go": {"label": "Go", "context": {"y": True}}},
+            },
+            "context",
+        ),
+        (
+            {
+                "surfaceId": "s1",
+                "intent": "Show",
+                "actions": {"go": {"label": "Go", "context": {123: "/a"}}},
+            },
+            "context key",
+        ),
+        (
+            {
+                "surfaceId": "s1",
+                "intent": "Show",
+                "actions": {"go": {"label": ["Go"]}},
+            },
+            "label",
+        ),
+        (
+            {
+                "surfaceId": "s1",
+                "intent": "Show",
+                "labels": {None: "Title"},
+            },
+            "labels",
+        ),
+        (
+            {
+                "surfaceId": "s1",
+                "intent": "Show",
+                "labels": {"/a": ["a", "b"]},
+            },
+            "labels",
+        ),
+        (
+            {
+                "surfaceId": "s1",
+                "intent": 123,
+            },
+            "intent",
+        ),
+        (
+            {
+                "surfaceId": "s1",
+                "intent": "Show",
+                "title": ["Not a string"],
+            },
+            "title",
+        ),
+        (
+            {
+                "surfaceId": "s1",
+                "intent": "Show",
+                "summary": 42,
+            },
+            "summary",
+        ),
+        (
+            {
+                "surfaceId": "s1",
+                "intent": "Show",
+                "layout": ["facts:a", 123],
+            },
+            "layout",
+        ),
+        (
+            {
+                "surfaceId": "s1",
+                "intent": "Show",
+                "fallbackDsl": {"dsl": True},
+            },
+            "fallbackDsl",
+        ),
+    ],
+)
+def test_decision_block_rejects_non_string_coercion(
+    raw_block: dict[str, object], match: str
+) -> None:
+    with pytest.raises(ValueError, match=match):
+        DecisionBlock.from_mapping(raw_block)
+
+
+def test_decision_block_rejects_non_bool_flags_and_explicit_falsy_surface_id() -> None:
+    with pytest.raises(ValueError, match="delete"):
+        DecisionBlock.from_mapping({
+            "surfaceId": "s1",
+            "intent": "Show",
+            "delete": "false",
+            "payload": {"a": 1},
+        })
+    with pytest.raises(ValueError, match="delete"):
+        DecisionBlock.from_mapping({
+            "surfaceId": "s1",
+            "intent": "Show",
+            "delete": "0",
+        })
+    with pytest.raises(ValueError, match="replace"):
+        DecisionBlock.from_mapping({
+            "surfaceId": "s1",
+            "intent": "Show",
+            "replace": "false",
+        })
+    with pytest.raises(ValueError, match="surfaceId"):
+        DecisionBlock.from_mapping({
+            "surfaceId": "",
+            "surface_id": "fallback",
+            "intent": "Show",
+        })
+
+
+def test_shape_signature_sensitivity_and_order_invariance() -> None:
+    p_label_a = inspect_pointers({"p99Ms": 840}, labels={"/p99Ms": "p99 (ms)"})
+    p_label_b = inspect_pointers({"p99Ms": 840}, labels={"/p99Ms": "Checkout Latency"})
+    assert shape_signature(p_label_a) != shape_signature(p_label_b)
+
+    p_img_0 = inspect_pointers(
+        {
+            "photos": [
+                {"imageUrl": "https://example.com/a.png", "name": "A"},
+            ]
+        }
+    )
+    p_img_1 = inspect_pointers({
+        "photos": [
+            {"imageUrl": "", "name": "A"},
+            {"imageUrl": "https://example.com/b.png", "name": "B"},
+        ]
+    })
+    assert shape_signature(p_img_0) != shape_signature(p_img_1)
+
+    p_keys_ab = inspect_pointers({"items": [{"a": 1, "b": 2}]})
+    p_keys_ba = inspect_pointers({"items": [{"b": 2, "a": 1}]})
+    assert shape_signature(p_keys_ab) == shape_signature(p_keys_ba)
+
+    base = inspect_pointers({"x": 1, "y": 2})
+    sig_approve = shape_signature(
+        base, actions=(ActionSpec(id="act", label="Approve", context={"v": "/x"}),)
+    )
+    sig_reject = shape_signature(
+        base, actions=(ActionSpec(id="act", label="Reject", context={"v": "/x"}),)
+    )
+    sig_ctx = shape_signature(
+        base, actions=(ActionSpec(id="act", label="Approve", context={"v": "/y"}),)
+    )
+    assert sig_approve != sig_reject
+    assert sig_approve != sig_ctx
+
+    assert shape_signature(base, mutable_paths=("/x", "/x")) == shape_signature(
+        base, mutable_paths=("/x",)
+    )
+
+
+def test_plan_cache_matches_checks_catalog_id_and_does_not_promote_misses() -> None:
+    cache = PlanCache(max_entries=2)
+    sig_a = shape_signature(inspect_pointers({"a": 1}))
+    sig_b = shape_signature(inspect_pointers({"b": "x"}))
+    plan_s1 = CachedPlan(
+        surface_id="s1", catalog_id="cat_1", template_id="t1", signature=sig_a
+    )
+    plan_s2 = CachedPlan(
+        surface_id="s2", catalog_id="cat_1", template_id="t2", signature=sig_a
+    )
+    cache.put(plan_s1)
+    cache.put(plan_s2)
+
+    # Miss on s1 (wrong signature and wrong catalog_id) must not promote s1.
+    assert cache.matches("s1", sig_b) is None
+    assert cache.matches("s1", sig_a, catalog_id="cat_2") is None
+    assert cache.matches("s1", sig_a, catalog_id="cat_1") == plan_s1
+
+    # s2 is now LRU; a miss on s2 must not promote it ahead of s1.
+    assert cache.matches("s2", sig_b) is None
+    cache.put(
+        CachedPlan(
+            surface_id="s3", catalog_id="cat_1", template_id="t3", signature=sig_a
+        )
+    )
+    assert cache.get("s2") is None
+    assert cache.get("s1") == plan_s1
+
+
+def test_structured_slot_components_rejected_unless_supported_slot_exists() -> None:
+    custom_catalog = Catalog.from_json(
+        {
+            "catalogId": "urn:test:structured",
+            "protocolVersion": "1.0",
+            "components": {
+                "OnlyOptionalStructured": {
+                    "type": "object",
+                    "properties": {
+                        "component": {"const": "OnlyOptionalStructured"},
+                        "config": {
+                            "type": "object",
+                            "properties": {"flag": {"type": "boolean"}},
+                        },
+                    },
+                    "required": ["component"],
+                },
+                "RequiredStructured": {
+                    "type": "object",
+                    "properties": {
+                        "component": {"const": "RequiredStructured"},
+                        "title": {"type": "string"},
+                        "config": {
+                            "type": "object",
+                            "properties": {"flag": {"type": "boolean"}},
+                        },
+                    },
+                    "required": ["component", "title", "config"],
+                },
+            },
+        },
+        protocol_version="1.0",
+    )
+    binder = ToolPointerBinder(
+        MockDecisionModel(),
+        transport_catalogs=[custom_catalog],
+        template_catalogs=[custom_catalog.catalog_id],
+    )
+    assert (
+        f"{custom_catalog.catalog_id}:OnlyOptionalStructured"
+        not in binder.target_keys()
+    )
+    assert f"{custom_catalog.catalog_id}:RequiredStructured" not in binder.target_keys()
+
+
+@pytest.mark.asyncio
+async def test_mcp_app_end_to_end_bind_tool_output_skips_optional_structured() -> None:
+    mcp_catalog = FileSystemCatalogProvider(str(MCP_CATALOG_PATH)).load()
+    target_key = f"{mcp_catalog.catalog_id}:McpApp"
+    model = MockDecisionModel()
+    binder = ToolPointerBinder(
+        model,
+        transport_catalogs=[mcp_catalog],
+        template_catalogs=[mcp_catalog.catalog_id],
+    )
+    result = await binder.bind_tool_output(
+        "Render the interactive chart app",
+        "fetch_mcp_app",
+        {"html": "<html><body>Hi</body></html>", "title": "Chart App"},
+    )
+    assert not result.abstained
+    assert result.target_id == target_key
+    dumped = [m.model_dump(by_alias=True, exclude_none=True) for m in result.messages]
+    update_msgs = [m["updateComponents"] for m in dumped if "updateComponents" in m]
+    assert len(update_msgs) == 1
+    root = update_msgs[0]["components"][0]
+    assert root["component"] == "McpApp"
+    assert root["htmlContent"] == {"@path": "/html"}
+    for structured_prop in (
+        "allowedTools",
+        "allowedFunctions",
+        "data",
+        "csp",
+        "permissions",
+    ):
+        assert structured_prop not in root

@@ -21,12 +21,14 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from ..models import ActionSpec
 from ..payload import PointerSummary
 
 
 def shape_signature(
     pointers: Sequence[PointerSummary],
     *,
+    actions: Sequence[ActionSpec] = (),
     action_ids: Sequence[str] = (),
     mutable_paths: Sequence[str] = (),
     layout: Sequence[str] = (),
@@ -34,19 +36,31 @@ def shape_signature(
     """Computes a stable structural signature for a payload and block hints.
 
     Two turns with identical pointer paths, value types, semantic types,
-    mutable paths, action IDs, and layout hints share the same signature,
-    allowing a data-only `updateDataModel` without re-running decision models.
+    display labels, sample pointers, element keys, actions, mutable paths,
+    and layout hints share the same signature, allowing a data-only
+    `updateDataModel` without re-running decision models.
     """
     ptr_sig = tuple(
         sorted(
-            (p.path, p.value_type, str(p.semantic_type), tuple(p.element_keys))
+            (
+                p.path,
+                p.value_type,
+                str(p.semantic_type),
+                p.label,
+                tuple(sorted(p.element_keys)),
+                tuple(sorted(p.sample_pointers)),
+            )
             for p in pointers
         )
     )
+    action_sig = tuple(
+        (a.id, a.label, tuple(sorted(a.context.items()))) for a in actions
+    )
     return (
         ptr_sig,
+        action_sig,
         tuple(action_ids),
-        tuple(sorted(mutable_paths)),
+        tuple(sorted(set(mutable_paths))),
         tuple(layout),
     )
 
@@ -77,12 +91,21 @@ class PlanCache:
             self._entries.move_to_end(surface_id)
         return entry
 
-    def matches(self, surface_id: str, signature: tuple[Any, ...]) -> CachedPlan | None:
-        """Returns the cached plan if `surface_id` exists and matches `signature`."""
-        entry = self.get(surface_id)
-        if entry is not None and entry.signature == signature:
-            return entry
-        return None
+    def matches(
+        self,
+        surface_id: str,
+        signature: tuple[Any, ...],
+        *,
+        catalog_id: str | None = None,
+    ) -> CachedPlan | None:
+        """Returns the cached plan if `surface_id` exists and matches `signature` and `catalog_id`."""
+        entry = self._entries.get(surface_id)
+        if entry is None or entry.signature != signature:
+            return None
+        if catalog_id is not None and entry.catalog_id != catalog_id:
+            return None
+        self._entries.move_to_end(surface_id)
+        return entry
 
     def put(self, plan: CachedPlan) -> None:
         """Stores `plan`, evicting the least-recently-used entry if full."""
