@@ -33,9 +33,13 @@ const SUPPRESS_PATTERN = /^\s*(1|true|yes|on)\s*$/i;
 const warnedSymbols = new Set<string>();
 
 function isExperimentalWarningSuppressed(): boolean {
-  const proc = (globalThis as {process?: {env?: Record<string, string | undefined>}}).process;
-  const raw = proc?.env?.[SUPPRESS_EXPERIMENTAL_WARNINGS_ENV_VAR];
-  return typeof raw === 'string' && SUPPRESS_PATTERN.test(raw);
+  try {
+    const proc = (globalThis as {process?: {env?: Record<string, string | undefined>}}).process;
+    const raw = proc?.env?.[SUPPRESS_EXPERIMENTAL_WARNINGS_ENV_VAR];
+    return typeof raw === 'string' && SUPPRESS_PATTERN.test(raw);
+  } catch {
+    return false;
+  }
 }
 
 /**
