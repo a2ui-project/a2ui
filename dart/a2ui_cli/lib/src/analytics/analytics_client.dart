@@ -62,9 +62,6 @@ abstract interface class Analytics {
   /// Whether the first-run or updated notice should be displayed on stderr.
   bool get shouldShowNotice;
 
-  /// Human-readable status line for `a2ui analytics status`.
-  String describeStatus();
-
   /// Persists that the current notice version has been shown.
   ///
   /// Returns `true` if persisted and the caller should print
@@ -88,26 +85,18 @@ abstract interface class Analytics {
 /// notices.
 final class NoOpAnalytics implements Analytics {
   final AnalyticsStateStore? _stateStore;
-  final String _statusMessage;
 
   @override
   final bool isConfigured;
 
   /// Creates a [NoOpAnalytics] instance.
-  const NoOpAnalytics({
-    this._stateStore,
-    this._statusMessage = 'A2UI CLI usage analytics is disabled.',
-    this.isConfigured = false,
-  });
+  const NoOpAnalytics({this._stateStore, this.isConfigured = false});
 
   @override
   bool get okToSend => false;
 
   @override
   bool get shouldShowNotice => false;
-
-  @override
-  String describeStatus() => _statusMessage;
 
   @override
   bool recordNoticeShown() => false;
@@ -181,22 +170,6 @@ final class AnalyticsClient implements Analytics {
   @override
   bool get shouldShowNotice =>
       !_writeFailed && _stderrHasTerminal && _shouldShowNotice;
-
-  @override
-  String describeStatus() {
-    final AnalyticsState? current = _stateStore.read();
-    if (current == null || current.isCorrupted) {
-      return 'A2UI CLI usage analytics is disabled (state file is unreadable).';
-    }
-    if (!current.enabled) {
-      return 'A2UI CLI usage analytics is disabled.';
-    }
-    if (!_stateStore.isWritable()) {
-      return 'A2UI CLI usage analytics is disabled '
-          '(no writable home directory).';
-    }
-    return 'A2UI CLI usage analytics is enabled.';
-  }
 
   @override
   bool recordNoticeShown() {
@@ -365,47 +338,23 @@ Analytics createCliAnalytics({
   final String trimmedId = measurementId.trim();
   final String trimmedSecret = apiSecret.trim();
   if (trimmedId.isEmpty || trimmedSecret.isEmpty) {
-    return NoOpAnalytics(
-      stateStore: store,
-      statusMessage:
-          'A2UI CLI usage analytics is disabled '
-          '(not configured in this build).',
-    );
+    return NoOpAnalytics(stateStore: store);
   }
 
   if (hasSuppressAnalyticsFlag(args)) {
-    return NoOpAnalytics(
-      stateStore: store,
-      isConfigured: true,
-      statusMessage:
-          'A2UI CLI usage analytics is disabled for this run '
-          '($suppressAnalyticsFlag).',
-    );
+    return NoOpAnalytics(stateStore: store, isConfigured: true);
   }
 
   if (isAnalyticsDisabledByEnvironment(env)) {
-    return NoOpAnalytics(
-      stateStore: store,
-      isConfigured: true,
-      statusMessage:
-          'A2UI CLI usage analytics is disabled by environment variable.',
-    );
+    return NoOpAnalytics(stateStore: store, isConfigured: true);
   }
 
   if (isCiEnvironment(env)) {
-    return NoOpAnalytics(
-      stateStore: store,
-      isConfigured: true,
-      statusMessage: 'A2UI CLI usage analytics is disabled in CI environments.',
-    );
+    return NoOpAnalytics(stateStore: store, isConfigured: true);
   }
 
   if (store == null) {
-    return const NoOpAnalytics(
-      isConfigured: true,
-      statusMessage:
-          'A2UI CLI usage analytics is disabled (no writable home directory).',
-    );
+    return const NoOpAnalytics(isConfigured: true);
   }
 
   final AnalyticsTransport resolvedTransport =

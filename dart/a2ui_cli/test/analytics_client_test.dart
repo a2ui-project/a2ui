@@ -101,7 +101,6 @@ void main() {
       expect(analytics, isA<NoOpAnalytics>());
       expect(analytics.okToSend, isFalse);
       expect(analytics.shouldShowNotice, isFalse);
-      expect(analytics.describeStatus(), contains('not configured'));
 
       final out = StringBuffer();
       final err = StringBuffer();
@@ -117,33 +116,6 @@ void main() {
       expect(err.toString(), isEmpty);
       expect(transport.payloads, isEmpty);
       expect(Directory(p.join(tmpHome.path, '.a2ui')).existsSync(), isFalse);
-
-      final statusOut = StringBuffer();
-      final statusErr = StringBuffer();
-      final int statusCode = await runCli(
-        const <String>['analytics', 'status'],
-        stdout: statusOut,
-        stderr: statusErr,
-        analytics: analytics,
-      );
-      expect(statusCode, equals(0));
-      expect(statusOut.toString(), contains('not configured'));
-      expect(statusErr.toString(), isEmpty);
-      expect(Directory(p.join(tmpHome.path, '.a2ui')).existsSync(), isFalse);
-    });
-
-    test('runCli without an analytics client never sends and reports not '
-        'configured', () async {
-      final out = StringBuffer();
-      final err = StringBuffer();
-      final int code = await runCli(
-        const <String>['analytics', 'status'],
-        stdout: out,
-        stderr: err,
-      );
-      expect(code, equals(0));
-      expect(out.toString(), contains('not configured'));
-      expect(err.toString(), isEmpty);
     });
 
     test('enable and disable on unconfigured build save preference and note '
@@ -336,7 +308,7 @@ void main() {
     });
 
     test(
-      'analytics status reports no writable home directory when HOME is read-only',
+      'sends nothing and prints no notice when HOME is read-only',
       () async {
         final Directory roHome = Directory.systemTemp.createTempSync(
           'a2ui-ro-home-',
@@ -359,7 +331,7 @@ void main() {
           final out = StringBuffer();
           final err = StringBuffer();
           final int code = await runCli(
-            const <String>['analytics', 'status'],
+            <String>['lint', '--catalog', minimalCatalogPath],
             stdout: out,
             stderr: err,
             analytics: analytics,
@@ -367,13 +339,6 @@ void main() {
           await analytics.close();
 
           expect(code, equals(0));
-          expect(
-            out.toString().trim(),
-            equals(
-              'A2UI CLI usage analytics is disabled '
-              '(no writable home directory).',
-            ),
-          );
           expect(err.toString(), isEmpty);
           expect(transport.payloads, isEmpty);
         } finally {
@@ -696,10 +661,11 @@ void main() {
 
     test('--suppress-analytics=<value> exits 64, sends nothing, and prints no notice', () async {
       final ({int exitCode, String stderr, String stdout}) firstRun =
-          await invoke(const <String>[
+          await invoke(<String>[
             '--suppress-analytics=true',
-            'analytics',
-            'status',
+            'lint',
+            '--catalog',
+            minimalCatalogPath,
           ]);
       expect(firstRun.exitCode, equals(64));
       expect(
@@ -713,10 +679,11 @@ void main() {
       transport.payloads.clear();
 
       final ({int exitCode, String stderr, String stdout}) secondRun =
-          await invoke(const <String>[
+          await invoke(<String>[
             '--suppress-analytics=true',
-            'analytics',
-            'status',
+            'lint',
+            '--catalog',
+            minimalCatalogPath,
           ]);
       expect(secondRun.exitCode, equals(64));
       expect(
@@ -1054,7 +1021,7 @@ void main() {
     );
 
     test('skips command_finished on --version, --help, subcommand --help, and '
-        'empty args while sending on analytics status', () async {
+        'empty args', () async {
       await invoke(<String>['--help']);
       transport.payloads.clear();
 
@@ -1064,21 +1031,9 @@ void main() {
       await invoke(const <String>['help']);
       await invoke(const <String>['help', 'codegen']);
       await invoke(const <String>['help', 'lint']);
-      await invoke(const <String>['help', 'analytics']);
       await invoke(const <String>['codegen', '--help']);
       await invoke(const <String>['lint', '--help']);
-      await invoke(const <String>['analytics', '--help']);
       expect(transport.payloads, isEmpty);
-
-      final ({int exitCode, String stderr, String stdout}) statusRes =
-          await invoke(const <String>['analytics', 'status']);
-      expect(statusRes.exitCode, equals(0));
-      expect(statusRes.stdout, contains('enabled'));
-      expect(transport.payloads, hasLength(1));
-      expect(
-        _firstParams(transport.payloads.single)['command'],
-        equals('analytics'),
-      );
     });
 
     test(

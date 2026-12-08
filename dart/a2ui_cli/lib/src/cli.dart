@@ -20,7 +20,6 @@ import 'package:args/command_runner.dart';
 import 'analytics/analytics_client.dart';
 import 'analytics/analytics_event.dart';
 import 'analytics/analytics_state.dart' show analyticsFirstRunNotice;
-import 'commands/analytics_command.dart';
 import 'commands/codegen_command.dart';
 import 'commands/lint_command.dart';
 
@@ -76,9 +75,6 @@ class A2uiCommandRunner extends CommandRunner<int> {
         negatable: false,
         help: 'Enable usage analytics.',
       );
-    addCommand(
-      AnalyticsCommand(outSink: this.outSink, analytics: this.analytics),
-    );
     addCommand(CodegenCommand(outSink: this.outSink, errSink: this.errSink));
     addCommand(LintCommand(outSink: this.outSink, errSink: this.errSink));
   }

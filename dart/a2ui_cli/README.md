@@ -93,7 +93,7 @@ Only allowlisted fields and fixed value sets are sent:
 
 | Scope                     | Field                  | Values                                                                                                                                                                          |
 | :------------------------ | :--------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Event `command_finished`  | `command`              | Registered command name (`codegen`, `lint`, `analytics`, or future commands) or `unknown`                                                                                       |
+| Event `command_finished`  | `command`              | Registered command name (`codegen`, `lint`, or future commands) or `unknown`                                                                                                    |
 |                           | `outcome`              | `success` (exit `0`), `usage_error` (exit `64`), or `failure` (any other non-zero exit)                                                                                         |
 |                           | `duration_ms`          | Non-negative integer command duration in milliseconds                                                                                                                           |
 |                           | `lang`                 | `codegen` only: `python` or `other` (unrecognized values become `other`)                                                                                                        |
@@ -126,7 +126,6 @@ You can inspect or control analytics at any time:
 
 - **Disable permanently:** run `a2ui --disable-analytics`. This sends one final `analytics_enabled` (`false`) event and deletes the local `client_id` (`~/.a2ui/analytics_session.json`).
 - **Re-enable:** run `a2ui --enable-analytics`. This generates a new `client_id` and sends one `analytics_enabled` (`true`) event.
-- **Check status:** run `a2ui analytics status`.
 - **Disable for a single run:** pass `--suppress-analytics` before or after the subcommand.
 - **Disable via environment:** set `A2UI_DISABLE_ANALYTICS=1` or `DO_NOT_TRACK=1`.
 

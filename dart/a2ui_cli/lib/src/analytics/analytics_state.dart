@@ -212,40 +212,6 @@ final class AnalyticsStateStore {
   io.File get sessionFile =>
       io.File(p.join(stateDirectory.path, analyticsSessionFileName));
 
-  /// Probes whether [stateDirectory] can be created and written to by creating
-  /// and deleting a uniquely named temporary file inside it.
-  bool isWritable() {
-    io.File? probeFile;
-    try {
-      if (!stateDirectory.existsSync()) {
-        stateDirectory.createSync(recursive: true);
-      }
-      final int nonce = _random.nextInt(1 << 30);
-      probeFile = io.File(
-        p.join(
-          stateDirectory.path,
-          '$analyticsStateFileName.${io.pid}.$nonce.probe',
-        ),
-      );
-      probeFile.createSync(exclusive: true);
-      probeFile.deleteSync();
-      probeFile = null;
-      return true;
-    } on io.FileSystemException {
-      return false;
-    } finally {
-      if (probeFile != null) {
-        try {
-          if (probeFile.existsSync()) {
-            probeFile.deleteSync();
-          }
-        } on io.FileSystemException {
-          // Ignore best-effort cleanup failure.
-        }
-      }
-    }
-  }
-
   /// Reads [stateFile], returning [AnalyticsState.initial] when it does not
   /// exist, [AnalyticsState.corrupted] when its bytes are not valid UTF-8 or
   /// valid analytics JSON, and `null` when a filesystem error prevents reading.

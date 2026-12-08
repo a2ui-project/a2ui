@@ -512,7 +512,7 @@ void main() {
     });
   });
 
-  group('AnalyticsCommand', () {
+  group('Analytics flags', () {
     late Directory tmpDir;
     late AnalyticsStateStore store;
 
@@ -555,11 +555,10 @@ void main() {
       }
     }
 
-    test('disable, status, and enable toggle persisted state', () async {
-      final ({int exitCode, String stderr, String stdout}) statusBefore =
-          await runAnalyticsCmd(const <String>['analytics', 'status']);
-      expect(statusBefore.exitCode, equals(0));
-      expect(statusBefore.stdout, contains('enabled'));
+    test('disable and enable toggle persisted state', () async {
+      // The first run shows the notice.
+      await runAnalyticsCmd(const <String>['--help']);
+      expect(store.read()!.noticeVersion, greaterThan(0));
 
       final ({int exitCode, String stderr, String stdout}) disableRes =
           await runAnalyticsCmd(const <String>['--disable-analytics']);
@@ -570,11 +569,6 @@ void main() {
       );
       expect(store.read()!.enabled, isFalse);
       expect(store.readSession(), isNull);
-
-      final ({int exitCode, String stderr, String stdout}) statusOff =
-          await runAnalyticsCmd(const <String>['analytics', 'status']);
-      expect(statusOff.exitCode, equals(0));
-      expect(statusOff.stdout, contains('disabled'));
 
       final ({int exitCode, String stderr, String stdout}) enableRes =
           await runAnalyticsCmd(const <String>['--enable-analytics']);
@@ -606,38 +600,11 @@ void main() {
       expect(store.read()!.enabled, isFalse);
     });
 
-    test('status reports environment and flag suppression', () async {
-      final ({int exitCode, String stderr, String stdout}) envOff =
-          await runAnalyticsCmd(
-            const <String>['analytics', 'status'],
-            environment: const <String, String>{'DO_NOT_TRACK': '1'},
-          );
-      expect(envOff.exitCode, equals(0));
-      expect(envOff.stdout, contains('environment variable'));
-
-      final ({int exitCode, String stderr, String stdout}) ciOff =
-          await runAnalyticsCmd(
-            const <String>['analytics', 'status'],
-            environment: const <String, String>{'CI': 'true'},
-          );
-      expect(ciOff.exitCode, equals(0));
-      expect(ciOff.stdout, contains('CI'));
-
-      final ({int exitCode, String stderr, String stdout}) flagOff =
-          await runAnalyticsCmd(const <String>[
-            '--suppress-analytics',
-            'analytics',
-            'status',
-          ]);
-      expect(flagOff.exitCode, equals(0));
-      expect(flagOff.stdout, contains('--suppress-analytics'));
-    });
-
     test(
-      'top-level CLI registers analytics command and analytics flags',
+      'top-level CLI registers the analytics flags and no analytics command',
       () async {
         final runner = A2uiCommandRunner();
-        expect(runner.commands.containsKey('analytics'), isTrue);
+        expect(runner.commands.containsKey('analytics'), isFalse);
         expect(
           runner.argParser.options.keys,
           containsAll(const <String>[
