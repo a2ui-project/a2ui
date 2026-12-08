@@ -16,7 +16,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -35,7 +34,15 @@ from a2ui.a2a._compat import make_data_part
 
 from a2ui.a2a.extension import _select_newest_a2ui_extension
 from a2ui.core.common import to_protocol_version
-from .conformance_helpers import load_conformance_yaml
+
+# Loaded by path and registered under this name by ../conftest.py.
+from a2ui_core_tests_conformance_case_runner import (
+    CASE_METADATA_KEYS,
+    CaseRunner,
+    Handler,
+    assert_known_keys,
+    load_named_cases,
+)
 
 
 def _params_dict(params: object) -> dict:
@@ -60,14 +67,14 @@ UNSUPPORTED: dict[str, str] = {}
 # `<suite>#<case>` entries that exercise a known gap, executed strictly as xfail.
 EXPECTED_FAILURES: dict[str, str] = {}
 
-_CASE_METADATA_KEYS: frozenset[str] = frozenset({
-    "name",
-    "description",
-    "features",
-})
+RUNNER = CaseRunner(
+    unsupported=UNSUPPORTED,
+    expected_failures=EXPECTED_FAILURES,
+    harness="Python A2A",
+)
 
 _KNOWN_KEYS: dict[str, frozenset[str]] = {
-    "case": _CASE_METADATA_KEYS | frozenset({"action", "args", "expect"}),
+    "case": CASE_METADATA_KEYS | frozenset({"action", "args", "expect"}),
     "create_a2ui_part.args": frozenset({"data", "version"}),
     "create_a2ui_part.expect": frozenset({"mimeType"}),
     "is_a2ui_part.args": frozenset({"mimeType"}),
@@ -84,62 +91,13 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "select_newest.expect": frozenset({"newest"}),
 }
 
-_CURRENT_CASE_KEY: str = ""
-
-
-class UnknownConformanceKeyError(Exception):
-    """Raised when a conformance YAML case contains an unrecognized key."""
-
-
-def _assert_known_keys(
-    obj: Mapping[str, Any],
-    allowed: frozenset[str],
-    where: str,
-    case_key: str | None = None,
-) -> None:
-    target = case_key or _CURRENT_CASE_KEY or str(obj.get("name", "<unknown>"))
-    for key in obj:
-        if key not in allowed:
-            raise UnknownConformanceKeyError(f"Unknown {where} '{key}' in {target}")
-
-
-def _has_nested_key_path(obj: Mapping[str, Any], dotted_path: str) -> bool:
-    cur: Any = obj
-    for segment in dotted_path.split("."):
-        if not isinstance(cur, Mapping) or segment not in cur:
-            return False
-        cur = cur[segment]
-    return cur is not None
-
-
-def _find_unsupported_reason(test_case: Mapping[str, Any]) -> str | None:
-    case_key = f"{SUITE}#{test_case.get('name', '')}"
-    if case_key in UNSUPPORTED:
-        return UNSUPPORTED[case_key]
-    action = str(test_case.get("action", ""))
-    if action in UNSUPPORTED:
-        return UNSUPPORTED[action]
-    prefix = f"{action}."
-    for key, reason in UNSUPPORTED.items():
-        if key.startswith(prefix) and _has_nested_key_path(
-            test_case, key[len(prefix) :]
-        ):
-            return reason
-    return None
-
-
-def get_conformance_cases(filename: str) -> list[tuple[str, dict[str, Any]]]:
-    cases = load_conformance_yaml(filename)
-    assert isinstance(cases, list) and cases, f"No cases loaded from {filename}"
-    return [(case["name"], case) for case in cases]
-
 
 def _run_create_a2ui_part(test_case: dict[str, Any]) -> None:
-    _assert_known_keys(test_case, _KNOWN_KEYS["case"], "case key")
+    assert_known_keys(test_case, _KNOWN_KEYS["case"], "case key")
     args = test_case.get("args", {})
     expect = test_case["expect"]
-    _assert_known_keys(args, _KNOWN_KEYS["create_a2ui_part.args"], "args key")
-    _assert_known_keys(expect, _KNOWN_KEYS["create_a2ui_part.expect"], "expect key")
+    assert_known_keys(args, _KNOWN_KEYS["create_a2ui_part.args"], "args key")
+    assert_known_keys(expect, _KNOWN_KEYS["create_a2ui_part.expect"], "expect key")
 
     part = create_a2ui_part(args["data"], version=args.get("version"))
     assert is_a2ui_part(part)
@@ -150,9 +108,9 @@ def _run_create_a2ui_part(test_case: dict[str, Any]) -> None:
 
 
 def _run_is_a2ui_part(test_case: dict[str, Any]) -> None:
-    _assert_known_keys(test_case, _KNOWN_KEYS["case"], "case key")
+    assert_known_keys(test_case, _KNOWN_KEYS["case"], "case key")
     args = test_case.get("args", {})
-    _assert_known_keys(args, _KNOWN_KEYS["is_a2ui_part.args"], "args key")
+    assert_known_keys(args, _KNOWN_KEYS["is_a2ui_part.args"], "args key")
     expect = test_case["expect"]
     assert isinstance(expect, bool)
 
@@ -161,9 +119,9 @@ def _run_is_a2ui_part(test_case: dict[str, Any]) -> None:
 
 
 def _run_try_activate_extension(test_case: dict[str, Any]) -> None:
-    _assert_known_keys(test_case, _KNOWN_KEYS["case"], "case key")
+    assert_known_keys(test_case, _KNOWN_KEYS["case"], "case key")
     args = test_case.get("args", {})
-    _assert_known_keys(args, _KNOWN_KEYS["try_activate_extension.args"], "args key")
+    assert_known_keys(args, _KNOWN_KEYS["try_activate_extension.args"], "args key")
     expect = test_case["expect"]
     assert isinstance(expect, bool)
 
@@ -188,11 +146,11 @@ def _run_try_activate_extension(test_case: dict[str, Any]) -> None:
 
 
 def _run_get_extension(test_case: dict[str, Any]) -> None:
-    _assert_known_keys(test_case, _KNOWN_KEYS["case"], "case key")
+    assert_known_keys(test_case, _KNOWN_KEYS["case"], "case key")
     args = test_case.get("args", {})
     expect = test_case["expect"]
-    _assert_known_keys(args, _KNOWN_KEYS["get_extension.args"], "args key")
-    _assert_known_keys(expect, _KNOWN_KEYS["get_extension.expect"], "expect key")
+    assert_known_keys(args, _KNOWN_KEYS["get_extension.args"], "args key")
+    assert_known_keys(expect, _KNOWN_KEYS["get_extension.expect"], "expect key")
 
     kwargs: dict[str, Any] = {}
     if args.get("acceptsInlineCatalogs") is not None:
@@ -210,11 +168,11 @@ def _run_get_extension(test_case: dict[str, Any]) -> None:
 
 
 def _run_try_activate(test_case: dict[str, Any]) -> None:
-    _assert_known_keys(test_case, _KNOWN_KEYS["case"], "case key")
+    assert_known_keys(test_case, _KNOWN_KEYS["case"], "case key")
     args = test_case.get("args", {})
     expect = test_case["expect"]
-    _assert_known_keys(args, _KNOWN_KEYS["try_activate.args"], "args key")
-    _assert_known_keys(expect, _KNOWN_KEYS["try_activate.expect"], "expect key")
+    assert_known_keys(args, _KNOWN_KEYS["try_activate.args"], "args key")
+    assert_known_keys(expect, _KNOWN_KEYS["try_activate.expect"], "expect key")
 
     context = MagicMock(spec=RequestContext)
     context.requested_extensions = args["requested"]
@@ -240,17 +198,17 @@ def _run_try_activate(test_case: dict[str, Any]) -> None:
 
 
 def _run_select_newest(test_case: dict[str, Any]) -> None:
-    _assert_known_keys(test_case, _KNOWN_KEYS["case"], "case key")
+    assert_known_keys(test_case, _KNOWN_KEYS["case"], "case key")
     args = test_case.get("args", {})
     expect = test_case["expect"]
-    _assert_known_keys(args, _KNOWN_KEYS["select_newest.args"], "args key")
-    _assert_known_keys(expect, _KNOWN_KEYS["select_newest.expect"], "expect key")
+    assert_known_keys(args, _KNOWN_KEYS["select_newest.args"], "args key")
+    assert_known_keys(expect, _KNOWN_KEYS["select_newest.expect"], "expect key")
 
     result = _select_newest_a2ui_extension(args["requested"], args["advertised"])
     assert result == expect["newest"]
 
 
-RUNNERS: dict[str, Callable[[dict[str, Any]], None]] = {
+HANDLERS: dict[str, Handler] = {
     "create_a2ui_part": _run_create_a2ui_part,
     "get_extension": _run_get_extension,
     "is_a2ui_part": _run_is_a2ui_part,
@@ -259,31 +217,13 @@ RUNNERS: dict[str, Callable[[dict[str, Any]], None]] = {
     "try_activate_extension": _run_try_activate_extension,
 }
 
-cases_a2a_integration = get_conformance_cases(SUITE)
+cases_a2a_integration = load_named_cases(SUITE)
 
 
 def test_unsupported_and_expected_failures_are_used() -> None:
     """Every UNSUPPORTED and EXPECTED_FAILURES entry must match at least one case."""
-    matched_unsupported: set[str] = set()
-    for name, case in cases_a2a_integration:
-        case_key = f"{SUITE}#{name}"
-        action = str(case.get("action", ""))
-        if case_key in UNSUPPORTED:
-            matched_unsupported.add(case_key)
-        if action in UNSUPPORTED:
-            matched_unsupported.add(action)
-        prefix = f"{action}."
-        for key in UNSUPPORTED:
-            if key.startswith(prefix) and _has_nested_key_path(
-                case, key[len(prefix) :]
-            ):
-                matched_unsupported.add(key)
-    unused_unsupported = sorted(set(UNSUPPORTED) - matched_unsupported)
-    assert not unused_unsupported, f"Unused UNSUPPORTED entries: {unused_unsupported}"
-
-    loaded_keys = {f"{SUITE}#{name}" for name, _ in cases_a2a_integration}
-    unused_xfails = sorted(set(EXPECTED_FAILURES) - loaded_keys)
-    assert not unused_xfails, f"Unused EXPECTED_FAILURES entries: {unused_xfails}"
+    problems = RUNNER.unused_entries((SUITE, case) for _, case in cases_a2a_integration)
+    assert not problems, "\n".join(problems)
 
 
 @pytest.mark.parametrize(
@@ -292,26 +232,4 @@ def test_unsupported_and_expected_failures_are_used() -> None:
     ids=[c[0] for c in cases_a2a_integration],
 )
 def test_a2a_integration_conformance(name: str, test_case: dict[str, Any]) -> None:
-    global _CURRENT_CASE_KEY
-    case_key = f"{SUITE}#{name}"
-    _CURRENT_CASE_KEY = case_key
-
-    unsupported_reason = _find_unsupported_reason(test_case)
-    if unsupported_reason is not None:
-        pytest.skip(unsupported_reason)
-
-    action = test_case.get("action")
-    if not isinstance(action, str) or action not in RUNNERS:
-        pytest.fail(f"unknown action {action!r}")
-
-    runner = RUNNERS[action]
-    if case_key in EXPECTED_FAILURES:
-        try:
-            runner(test_case)
-        except UnknownConformanceKeyError:
-            raise
-        except (Exception, pytest.fail.Exception):
-            pytest.xfail(EXPECTED_FAILURES[case_key])
-        pytest.fail(f"Expected failure '{case_key}' passed unexpectedly.")
-    else:
-        runner(test_case)
+    RUNNER.run(f"{SUITE}::{name}", SUITE, test_case, HANDLERS)

@@ -70,6 +70,7 @@ The following table outlines the protocol methods used in the `McpApp` lifecycle
 | `notifications/message`                   | App $\rightarrow$ Host   | Notification | **Standard MCP**   | Diagnostic logging                                   |
 | `ui/notifications/sandbox-proxy-ready`    | Proxy $\rightarrow$ Host | Notification | **Standard MCP**   | Proxy frame ready signal                             |
 | `ui/notifications/sandbox-resource-ready` | Host $\rightarrow$ Proxy | Notification | **Standard MCP**   | Provide HTML, CSP, and permissions for inner frame   |
+| `ui/notifications/sandbox-error`          | Proxy $\rightarrow$ Host | Notification | **A2UI Extension** | Report a proxy error (navigation or policy reload)   |
 | `ui/notifications/data-model-change`      | App $\rightarrow$ Host   | Notification | **A2UI Extension** | Two-way local data binding                           |
 | `ui/notifications/data-model-update`      | Host $\rightarrow$ App   | Notification | **A2UI Extension** | Two-way local data binding                           |
 | `ui/requests/function-call`               | App $\rightarrow$ Host   | Request      | **A2UI Extension** | Local client-side function execution                 |
@@ -410,7 +411,8 @@ The host receives the `htmlContent` property from the catalog definition:
 
 - The inner iframe runs without `allow-same-origin` to isolate its storage.
 - The outer proxy matches messages from the parent against the expected parent origin using `document.referrer`.
-- The outer proxy validates messages from the inner frame by checking `event.source === inner.contentWindow`.
+- The outer proxy validates messages from the inner frame by checking `event.source === inner.contentWindow` and drops inner-frame messages that use reserved proxy control framings (`ui/notifications/sandbox-proxy-ready`, `ui/notifications/sandbox-error`, `a2ui_sandbox_proxy_ready`, `a2ui_sandbox_error`).
+- The outer proxy keeps the inner frame on the document it loaded. Before loading inline HTML, it adds `frame-src 'none'` (or the resource's narrowed `frameDomains`, rejecting wildcards and scheme-only sources) to its own page so the browser refuses child-frame navigations outside `frameDomains`. If the inner frame loads a second time or violates `frame-src`, the proxy removes it, stops relaying, and sends the host a `ui/notifications/sandbox-error` notification with `{code: "inner_frame_navigated", message}`. Because `about:srcdoc` inherits the proxy's `frame-src`, origins listed in `frameDomains` are also reachable by inner-frame navigation (caught only after `load` completes); changing `frameDomains` requires the host to reload the outer proxy iframe.
 
 ## 5.3. Security controls and operational guardrails
 
