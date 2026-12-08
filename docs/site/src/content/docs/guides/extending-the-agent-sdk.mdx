@@ -479,7 +479,7 @@ void inspectButtons(List<CatalogApi> catalogs) {
 To ship a reusable third-party extension package:
 
 1. Depend only on `a2ui-core` and `a2ui-agent-sdk` in `pyproject.toml`, keeping core logic free of agent framework, transport, and LLM client dependencies.
-2. Import only from top-level public facade modules (`a2ui.agent`, `a2ui.constants`, `a2ui.core`, `a2ui.core.basic_catalog`, `a2ui.core.schema`, `a2ui.builder.v1_0`, and `a2ui.utils.experimental` for opt-in experimental schema inspection). Never deep-import internal submodules, even those without a leading underscore.
+2. Import only from top-level public facade modules (`a2ui.agent`, `a2ui.constants`, `a2ui.core`, `a2ui.core.basic_catalog`, `a2ui.core.schema`, `a2ui.builder.v1_0`, `a2ui.inference_formats.express`, and `a2ui.utils.experimental` for opt-in experimental schema inspection). Never deep-import internal submodules, even those without a leading underscore.
 3. Enforce the boundary in CI with Ruff's `[tool.ruff.lint.flake8-tidy-imports.banned-api]` (banning internal `a2ui.*` submodules and any agent framework or transport imports in your core package).
 
 ```toml
