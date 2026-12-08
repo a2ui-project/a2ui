@@ -4,14 +4,14 @@ description: 'How A2UI compares with MCP Apps, the Vercel AI SDK and json-render
 lastUpdated: 2026-12-04
 ---
 
-A2UI is an open protocol for generative UI. An agent sends layout data, and the app renders it with its own native components on web, Flutter, SwiftUI and Jetpack Compose.
+A2UI is an open protocol for agent-driven UI. An agent sends layout data, and the app renders it with its own native components on web, Flutter, SwiftUI and Jetpack Compose.
 
 ## When should I use A2UI?
 
 - Your app should adapt its UI to many user journeys, using an agent that understands the user and your domain.
 - The UI must match your design system, accessibility and theming exactly, rather than look like an embedded page.
 - You target more than one platform from the same agent: web, mobile, desktop, TV or wearables.
-- The agent is remote, third-party or untrusted, and must not send code to your app.
+- The UI comes from a remote, third-party or untrusted agent or MCP server, which must not send code to your app.
 
 A2UI builds the UI either dynamically from low-level components or from predefined templates. The trade-off: you can't drop arbitrary HTML or JavaScript into the app.
 
@@ -19,11 +19,11 @@ A2UI builds the UI either dynamically from low-level components or from predefin
 
 |                            | A2UI                                                   | MCP Apps                                   | Vercel AI SDK (generative UI)              | json-render                                                       |
 | -------------------------- | ------------------------------------------------------ | ------------------------------------------ | ------------------------------------------ | ----------------------------------------------------------------- |
-| What the agent sends       | Layout data: components from your catalog, plus data   | A link to a pre-built HTML app (`ui://`)   | Tool calls whose results your code renders | A JSON spec constrained to a Zod catalog                          |
+| What the agent sends       | Layout data: components from your catalog, plus data   | A link to a pre-built HTML app (`ui://`)   | Tool calls whose results your code renders | A JSON spec built from components in your catalog                 |
 | Who renders it             | Your app, with native components                       | The host, in a sandboxed iframe or webview | Your React (or Vue, Svelte, Angular) code  | json-render renderers                                             |
 | Platforms                  | React, Angular, Lit, Flutter, SwiftUI, Jetpack Compose | Web (iframe or webview) in MCP Apps hosts  | JavaScript web frameworks                  | React, Vue, Svelte, Solid, React Native, and PDF, email and video |
 | Runs third-party code      | No                                                     | Yes, sandboxed                             | No (your own code)                         | No                                                                |
-| Matches your design system | Exactly, through your catalog                          | No, the server owns the look               | Yes, in your own components                | Through its catalogs (for example shadcn)                         |
+| Matches your design system | Exactly, through your catalog                          | No, the server owns the look               | Yes, in your own components                | Yes, through your catalog (or prebuilt ones such as shadcn)       |
 | Open protocol              | Yes (Apache 2.0, versioned spec)                       | Yes (MCP extension)                        | Library, not a wire protocol               | Library, not a wire protocol                                      |
 
 ## How is A2UI different from MCP Apps?
@@ -42,7 +42,7 @@ They aren't exclusive. You can use the AI SDK to call the model and A2UI to desc
 
 ## How is A2UI different from json-render?
 
-json-render (Vercel Labs) renders a JSON spec, constrained to a Zod catalog, in JavaScript renderers such as React, React Native, PDF and email. A2UI is an open, versioned protocol with native renderers for Flutter, SwiftUI and Jetpack Compose as well as the web, and it's designed for remote and multi-agent setups.
+json-render (Vercel Labs) is the closest to A2UI: the model produces a JSON spec built from components in a catalog you define, and json-render streams it into JavaScript renderers such as React, React Native, PDF and email. The differences: A2UI is an open, versioned protocol with incremental updates (`updateComponents`, `updateDataModel`) and native renderers for Flutter, SwiftUI and Jetpack Compose as well as the web, and it's designed for remote and multi-agent setups where the UI crosses a trust boundary.
 
 ## Can I start without a decision?
 
