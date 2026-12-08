@@ -30,12 +30,6 @@
   base64 PNG, as the web renderers do since
   [#3108](https://github.com/a2ui-project/a2ui/pull/3108). A `data:` URL of
   another type, or one that does not decode, shows the broken-image icon.
-- `DateTimeInput` shows a value that is neither a date nor a time, such as the
-  number `42`, as written, as it does other text it can't read, instead of
-  reading it as hour 42 and showing a date in January 1970. A time input
-  ignores a `min` or `max` like that
-  ([#4465](https://github.com/a2ui-project/a2ui/issues/4465),
-  [#4466](https://github.com/a2ui-project/a2ui/pull/4466)).
 
 ## 0.6.0
 
