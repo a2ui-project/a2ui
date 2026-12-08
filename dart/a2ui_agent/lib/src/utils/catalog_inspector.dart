@@ -215,10 +215,9 @@ class CatalogSchemaInspector {
   ///
   /// Throws [ArgumentError] if [componentName] is not defined in this catalog.
   Set<String> componentRequired(String componentName) {
-    _requireComponent(componentName);
+    final ComponentApi component = _requireComponent(componentName);
     final required = <String>{..._helper.requiredProperties(componentName)};
-    final Object? directReq =
-        _catalog.components[componentName]?.schema.value['required'];
+    final Object? directReq = component.schema.value['required'];
     if (directReq is List) {
       for (final Object? entry in directReq) {
         if (entry != null) required.add(entry.toString());
@@ -434,7 +433,7 @@ String? _findLabelKey(
     final Object? sub = itemsProps[key];
     if (sub is Map) {
       final Map<String, Object?> subMap = sub.cast<String, Object?>();
-      if (subMap['type'] == 'string' ||
+      if (_primitiveToValueType(subMap['type']) == PropertyValueType.string ||
           _refMatches(_collectRefs(subMap), const [
             'DynamicString',
             'DataBinding',
