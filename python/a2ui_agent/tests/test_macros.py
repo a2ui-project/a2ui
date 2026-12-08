@@ -2281,6 +2281,7 @@ def test_v10_none_values_preserved_on_modified_create_surface_and_v08_rejected()
 
     lowered = exp.transform_to_transport([cs_msg, del_msg, fn_resp])
     assert len(lowered) == 3
+    assert lowered[0] is not cs_msg
     assert lowered[0].create_surface.components[0]["component"] == "Text"
     assert lowered[0].create_surface.catalog_id is None
     assert "catalog_id" in lowered[0].create_surface.model_fields_set
@@ -2288,10 +2289,25 @@ def test_v10_none_values_preserved_on_modified_create_surface_and_v08_rejected()
     assert "data_model" in lowered[0].create_surface.model_fields_set
     assert lowered[0].create_surface.send_data_model is None
     assert "send_data_model" in lowered[0].create_surface.model_fields_set
-    assert lowered[1].update_data_model.value is None
-    assert "value" in lowered[1].update_data_model.model_fields_set
-    assert lowered[2].agent_function_response.value is None
-    assert "value" in lowered[2].agent_function_response.model_fields_set
+    # Envelopes without component bodies pass through untouched by identity.
+    assert lowered[1] is del_msg
+    assert lowered[2] is fn_resp
+
+    # Non-JSON-serializable values raise A2uiValidationError rather than raw PydanticSerializationError.
+    unserializable = UpdateDataModelMessageV10(
+        version="1.0",
+        updateDataModel=UpdateDataModelV10(
+            surfaceId="main",
+            path="/bad",
+            value=object(),
+        ),
+    )
+    with pytest.raises(A2uiValidationError, match="serialize"):
+        exp.transform_to_transport([unserializable])
+    with pytest.raises(A2uiValidationError, match="serialize"):
+        MacroExpander([SimpleTag], on_error="passthrough").transform_to_transport(
+            [unserializable]
+        )
 
     # v0.8 envelopes must still be rejected even though to_message_dicts pops "version".
     v08_begin = schema_v0_8.BeginRenderingMessage(
@@ -2574,6 +2590,33 @@ def test_literal_bool_enum_coercion_annotated_precedence_and_union_schemas():
     # Literal[EnumMember, ...] only admits the listed members.
     with pytest.raises(A2uiValidationError, match="invalid enum value"):
         exp.expand_macro("RichSchemaMacro", {**valid_args, "enum_lit": "bogus"})
+    # Plain Literal[...] rejects values outside the declared literals and bool/int conflation.
+    with pytest.raises(A2uiValidationError, match="invalid literal value"):
+        exp.expand_macro("RichSchemaMacro", {**valid_args, "flag": 1})
+    with pytest.raises(A2uiValidationError, match="invalid literal value"):
+        exp.expand_macro("RichSchemaMacro", {**valid_args, "int_lit": True})
+    with pytest.raises(A2uiValidationError, match="invalid literal value"):
+        exp.expand_macro("RichSchemaMacro", {**valid_args, "int_lit": 99})
+    with pytest.raises(A2uiValidationError, match="invalid literal value"):
+        exp.expand_macro("RichSchemaMacro", {**valid_args, "mixed_lit": False})
+
+    @macro
+    def PlainLiterals(
+        size: Literal["sm", "lg"] = "sm",
+        size_or_binding: Literal["sm", "lg"] | builder_v1_0.DataBinding = "sm",
+    ) -> builder_v1_0.Text:
+        return builder_v1_0.Text(
+            text=size if isinstance(size_or_binding, str) else size_or_binding
+        )
+
+    lit_exp = MacroExpander([PlainLiterals])
+    assert lit_exp.expand_macro(
+        "PlainLiterals", {"size": "lg", "size_or_binding": {"@path": "/s"}}
+    )[0]["text"] == {"@path": "/s"}
+    with pytest.raises(A2uiValidationError, match="invalid literal value"):
+        lit_exp.expand_macro("PlainLiterals", {"size": "bogus"})
+    with pytest.raises(A2uiValidationError, match="invalid literal value"):
+        lit_exp.expand_macro("PlainLiterals", {"size_or_binding": "bogus"})
 
     # Overlapping union values validate against the synthesized anyOf schema.
     validator = PayloadValidator(exp.to_catalog())
@@ -2684,6 +2727,50 @@ def test_public_macro_expander_inspection_and_single_macro_helpers():
     inner_text = next(c for c in out if c["component"] == "Text")
     assert inner_text["@accessibility"] == {"label": "Inner"}
     assert "accessibility" not in inner_text
+
+    # Version-neutral macros (no v1.0 annotations, unpinned expander) still infer
+    # v1.0 from returned nodes so nested v1.0 envelope fields survive expand_macro.
+    class NeutralA11yInnerNode(builder_v1_0.ComponentBuilderNode):
+        component: Literal["NeutralA11yInner"] = "NeutralA11yInner"
+        label: str
+
+    @macro
+    def NeutralA11yInner(label: str):
+        return builder_v1_0.Text(text=label)
+
+    @macro
+    def NeutralA11yOuter(label: str):
+        return builder_v1_0.Card(
+            child=NeutralA11yInnerNode(
+                label=label,
+                accessibility=builder_v1_0.AccessibilityAttributes(label="Inner"),
+            )
+        )
+
+    neutral_exp = MacroExpander([NeutralA11yOuter, NeutralA11yInner])
+    neutral_out = neutral_exp.expand_macro(
+        "NeutralA11yOuter", {"label": "x"}, instance_id="o"
+    )
+    neutral_inner_text = next(c for c in neutral_out if c["component"] == "Text")
+    assert neutral_inner_text["@accessibility"] == {"label": "Inner"}
+    assert "accessibility" not in neutral_inner_text
+
+    # Version-neutral outer returning v1.0 rejects a nested version-neutral inner returning v0.9.
+    @macro
+    def NeutralV09Inner(label: str):
+        return Text(text=label)
+
+    class NeutralV09InnerNode(builder_v1_0.ComponentBuilderNode):
+        component: Literal["NeutralV09Inner"] = "NeutralV09Inner"
+        label: str
+
+    @macro
+    def NeutralMixedOuter(label: str):
+        return builder_v1_0.Card(child=NeutralV09InnerNode(label=label))
+
+    mixed_neutral = MacroExpander([NeutralMixedOuter, NeutralV09Inner])
+    with pytest.raises(A2uiValidationError, match="returned v0.9 builder nodes"):
+        mixed_neutral.expand_macro("NeutralMixedOuter", {"label": "x"})
 
     # Explicit protocol_version is validated against _target_family even for version-neutral macros.
     pinned = MacroExpander([Neutral], protocol_version="1.0")

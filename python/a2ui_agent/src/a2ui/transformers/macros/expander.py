@@ -22,6 +22,8 @@ from dataclasses import dataclass
 import logging
 from typing import Any, Literal
 
+from pydantic_core import PydanticSerializationError
+
 from a2ui.catalog_transformers import ComponentPruningTransformer
 from a2ui.constants import CATALOG_COMPONENTS_KEY
 from a2ui.core import (
@@ -385,12 +387,25 @@ class MacroExpander:
             strict=True,
         )
         try:
-            expanded = self.processor.expand(
+            expanded, emitted_family = self.processor._expand_with_family(
                 name,
                 dict(args),
                 instance_id=instance_id,
                 protocol_version=ver_str,
             )
+            if ver_family is None and emitted_family is not None:
+                ctx = _ExpansionContext(
+                    surface_id=None,
+                    batch_surface_catalog_id=None,
+                    surface_in_batch=False,
+                    protocol_version=(
+                        to_version_number(ProtocolVersion.V1_0)
+                        if emitted_family == "1.0"
+                        else to_version_number(ProtocolVersion.V0_9_1)
+                    ),
+                    is_v1_0=emitted_family == "1.0",
+                    strict=True,
+                )
             return self._expand_component_list(expanded, ctx=ctx, depth=1)
         except (A2uiRecursionError, A2uiCatalogError, A2uiValidationError):
             raise
@@ -678,7 +693,12 @@ class MacroExpander:
         batch_surfaces: dict[str, str | None],
     ) -> tuple[dict[str, Any], list[_PreparedMessageBody]] | None:
         """Validates message version, tracks in-batch surface defaults, and extracts bodies."""
-        msg_dict: dict[str, Any] = to_message_dicts(msg)[0]
+        try:
+            msg_dict: dict[str, Any] = to_message_dicts(msg)[0]
+        except PydanticSerializationError as exc:
+            raise A2uiValidationError(
+                f"Failed to serialize {type(msg).__name__} to JSON wire format: {exc}"
+            ) from exc
         raw_version = getattr(msg, "version", None) or msg_dict.get("version")
         protocol_version = (
             to_version_number(raw_version) if isinstance(raw_version, str) else None
