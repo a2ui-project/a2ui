@@ -186,7 +186,7 @@ def test_catalog_inspector_conformance(suite: str, test_case: dict[str, Any]) ->
         if "catalog_id" in expected:
             assert inspector.catalog_id == expected["catalog_id"]
         if "protocol_version" in expected:
-            assert inspector.protocol_version.value == expected["protocol_version"]
+            assert inspector.protocol_version == expected["protocol_version"]
         if "component_names" in expected:
             assert list(inspector.component_names()) == expected["component_names"]
         for comp_name, comp_expect in expected.get("components", {}).items():
