@@ -174,10 +174,12 @@ export function validateRegex(val: unknown, pattern: string): ValidationResult {
   };
 }
 
-/** Validates that string or array length falls within an optional range. */
+/** Validates that string code point count or array element count falls within an optional range. */
 export function validateLength(val: unknown, min?: number, max?: number): ValidationResult {
   let len = 0;
-  if (typeof val === 'string' || Array.isArray(val)) {
+  if (typeof val === 'string') {
+    len = countCodePoints(val);
+  } else if (Array.isArray(val)) {
     len = val.length;
   }
   let isValid = true;

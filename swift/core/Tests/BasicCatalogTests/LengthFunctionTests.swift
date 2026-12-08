@@ -85,4 +85,29 @@ struct LengthFunctionTests {
       arguments: ["value": .number(100), "max": .number(10)], context: context)
     #expect(result == .boolean(false))
   }
+
+  @Test func countsUnicodeCodePointsForAstralAndMultiScalarStrings() throws {
+    let v10 = LengthFunction(returnValidationResult: true)
+
+    #expect(
+      try function.evaluate(
+        arguments: ["value": .string("Thumbs 👍"), "max": .number(8)], context: context)
+        == .boolean(true))
+    #expect(
+      try v10.evaluate(
+        arguments: ["value": .string("👍🏽"), "min": .number(2), "max": .number(2)],
+        context: context) == .object(["valid": .boolean(true)]))
+    #expect(
+      try v10.evaluate(
+        arguments: ["value": .string("👍🏽"), "max": .number(1)], context: context)
+        == .object(["valid": .boolean(false)]))
+    #expect(
+      try function.evaluate(
+        arguments: ["value": .string("e\u{0301}"), "min": .number(2), "max": .number(2)],
+        context: context) == .boolean(true))
+    #expect(
+      try function.evaluate(
+        arguments: ["value": .string("👨‍👩‍👧‍👦"), "max": .number(1)], context: context)
+        == .boolean(false))
+  }
 }

@@ -617,6 +617,29 @@ void main() {
         const ValidationResult(valid: true),
       );
       expect(_call(v09, 'length', {'value': 'hi', 'min': 3}), isFalse);
+      // Counts Unicode code points, not UTF-16 code units or grapheme clusters.
+      expect(
+        _call(v10, 'length', {'value': 'Thumbs 👍', 'max': 8}),
+        const ValidationResult(valid: true),
+      );
+      expect(
+        _call(v10, 'length', {'value': '👍🏽', 'min': 2, 'max': 2}),
+        const ValidationResult(valid: true),
+      );
+      expect(
+        _call(v10, 'length', {'value': '👍🏽', 'min': 3}),
+        const ValidationResult(valid: false, message: 'Minimum length is 3.'),
+      );
+      expect(
+        _call(v10, 'length', {'value': '𠀀', 'max': 1}),
+        const ValidationResult(valid: true),
+      );
+      expect(
+        _call(v10, 'length', {'value': 'e\u0301', 'min': 2, 'max': 2}),
+        const ValidationResult(valid: true),
+      );
+      expect(_call(v09, 'length', {'value': 'Thumbs 👍', 'max': 8}), isTrue);
+      expect(_call(v09, 'length', {'value': '👍🏽', 'max': 2}), isTrue);
     });
 
     test('required', () {

@@ -122,6 +122,10 @@ def test_validation_required():
 def test_validation_length():
     assert invoke("length", {"value": "abc", "min": 2}) is True
     assert invoke("length", {"value": "abc", "max": 2}) is False
+    assert invoke("length", {"value": "Thumbs 👍", "max": 8}) is True
+    assert invoke("length", {"value": "👍🏽", "min": 2, "max": 2}) is True
+    assert invoke("length", {"value": "👍🏽", "max": 1}) is False
+    assert invoke("length", {"value": "e\u0301", "min": 2, "max": 2}) is True
     with pytest.raises(ValidationError):
         invoke("length", {})
 

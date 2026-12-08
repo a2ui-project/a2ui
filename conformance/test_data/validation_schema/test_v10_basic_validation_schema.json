@@ -1490,7 +1490,7 @@
       "type": "object"
     },
     "length": {
-      "description": "Checks string length constraints.",
+      "description": "Checks string length constraints in Unicode code points.",
       "properties": {
         "@call": {
           "const": "length"
