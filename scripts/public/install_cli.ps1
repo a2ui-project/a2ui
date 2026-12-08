@@ -159,14 +159,19 @@
             throw "Release archive did not contain 'a2ui.exe'."
         }
 
-        # Stage and atomically replace executable (avoids sharing violations if a2ui.exe is active)
+        # Stage and replace executable with a unique backup name so locked older copies do not block updates
         $StagedExe = Join-Path $InstallDir "a2ui.exe.new"
-        $OldExe = Join-Path $InstallDir "a2ui.exe.old"
+        $OldExe = Join-Path $InstallDir "a2ui.exe.$([System.Guid]::NewGuid().ToString('N').Substring(0, 8)).old"
         Copy-Item -LiteralPath $ExtractedExe -Destination $StagedExe -Force
-        Remove-Item -LiteralPath $OldExe -Force -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $TargetExe -PathType Leaf) { Move-Item -LiteralPath $TargetExe -Destination $OldExe -Force }
         Move-Item -LiteralPath $StagedExe -Destination $TargetExe -Force
-        Remove-Item -LiteralPath $OldExe -Force -ErrorAction SilentlyContinue
+        Get-ChildItem -LiteralPath $InstallDir -Filter "a2ui.exe.*.old" -File -ErrorAction SilentlyContinue | ForEach-Object {
+            try {
+                Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
+            } catch {
+                # Ignore files still locked by a running process
+            }
+        }
 
         if ($InstalledVersion -and $InstalledVersion -eq $RawVersion) {
             Write-Host "[OK] Reinstalled a2ui $RawVersion ($Tag) at $TargetExe"

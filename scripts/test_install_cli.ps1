@@ -167,6 +167,7 @@ function Invoke-InstallerScript {
     }
 }
 
+$HolderProc = $null
 try {
     $CscCandidates = @(
         (Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"),
@@ -190,6 +191,7 @@ try {
     $Exe100 = Join-Path $FixturesDir "a2ui-1.0.0.exe"
     $ExeNoisy = Join-Path $FixturesDir "a2ui-noisy.exe"
     $ExeBroken = Join-Path $FixturesDir "a2ui-broken.exe"
+    $ExeHolder = Join-Path $FixturesDir "a2ui-holder.exe"
 
     $Src080 = @'
 using System;
@@ -252,6 +254,27 @@ class Program {
 }
 '@
     Build-FixtureExe $CscExe $SrcBroken $ExeBroken
+
+    $SrcHolder = @'
+using System;
+using System.IO;
+using System.Threading;
+class Program {
+    static void Main(string[] args) {
+        if (args.Length > 0 && args[0] == "--version") {
+            Console.WriteLine("0.8.0");
+            return;
+        }
+        if (args.Length > 1 && args[0] == "--hold") {
+            File.WriteAllText(args[1], "ready");
+            Thread.Sleep(60000);
+            return;
+        }
+        Console.WriteLine("a2ui mock holder 0.8.0");
+    }
+}
+'@
+    Build-FixtureExe $CscExe $SrcHolder $ExeHolder
 
     $Version = "0.9.9"
     $ArchiveName = "a2ui-v$Version-windows-x64.zip"
@@ -444,7 +467,72 @@ class Program {
     $Res9 = Invoke-InstallerScript
     Assert-True $Res9.Succeeded "Test 9 failed: $($Res9.Output)"
     Assert-Contains $Res9.Output "Replaced a2ui 0.8.0 with $Version (cli-v$Version)" "Test 9 bracketed path"
+    $BracketLeftovers = @(Get-ChildItem -LiteralPath $BracketDir -Filter "a2ui.exe.*.old" -File -ErrorAction SilentlyContinue)
+    Assert-True ($BracketLeftovers.Count -eq 0) "Expected no lingering a2ui.exe.*.old files in $BracketDir, got $($BracketLeftovers.Count)"
     Write-Host "[OK] Test 9 passed"
+
+    # Test 10: Locked older backup does not block updates and lingering a2ui.exe.*.old files are cleaned up
+    Write-Host "Test 10: Unique backup name with locked process and lingering .old cleanup"
+    $LockedDir = Join-Path $TestTmp "locked_bin"
+    New-Item -ItemType Directory -Path $LockedDir -Force | Out-Null
+    $LockedExe = Join-Path $LockedDir "a2ui.exe"
+    $ReadyFile = Join-Path $TestTmp "holder.ready"
+    $StaleOldFile = Join-Path $LockedDir "a2ui.exe.stale123.old"
+    Copy-Item -LiteralPath $ExeHolder -Destination $LockedExe -Force
+    Set-Content -LiteralPath $StaleOldFile -Value "stale" -Encoding ASCII
+
+    $HolderProc = Start-Process -FilePath $LockedExe -ArgumentList "--hold `"$ReadyFile`"" -PassThru -WindowStyle Hidden
+    $Deadline = (Get-Date).AddSeconds(10)
+    while (-not (Test-Path -LiteralPath $ReadyFile -PathType Leaf) -and (Get-Date) -lt $Deadline) {
+        Start-Sleep -Milliseconds 50
+    }
+    Assert-True (Test-Path -LiteralPath $ReadyFile -PathType Leaf) "Expected holder process to signal readiness"
+    Assert-True (-not $HolderProc.HasExited) "Expected holder process to stay running during updates"
+
+    # 10a: First update renames running a2ui.exe to a2ui.exe.<8-hex>.old and cleans unlocked lingering .old files
+    Reset-CaseEnv "$LockedDir;$CleanBasePath"
+    $env:A2UI_INSTALL_DIR = $LockedDir
+    $env:A2UI_VERSION = $Version
+
+    $Res10a = Invoke-InstallerScript
+    Assert-True $Res10a.Succeeded "Test 10a failed: $($Res10a.Output)"
+    Assert-Contains $Res10a.Output "Replaced a2ui 0.8.0 with $Version (cli-v$Version)" "Test 10a replaced"
+    Assert-True (-not (Test-Path -LiteralPath $StaleOldFile -PathType Leaf)) "Expected unlocked stale .old file to be removed"
+    $OldFiles10a = @(Get-ChildItem -LiteralPath $LockedDir -Filter "a2ui.exe.*.old" -File)
+    Assert-True ($OldFiles10a.Count -eq 1) "Expected 1 locked a2ui.exe.<8-hex>.old file after Test 10a, got $($OldFiles10a.Count)"
+    Assert-True ($OldFiles10a[0].Name -match '^a2ui\.exe\.[0-9a-f]{8}\.old$') "Unexpected backup filename: $($OldFiles10a[0].Name)"
+    $LockedOldName = $OldFiles10a[0].Name
+    $VerOut10a = (& $LockedExe --version).Trim()
+    Assert-True ($VerOut10a -eq $Version) "Expected $Version after Test 10a, got $VerOut10a"
+
+    # 10b: Second update succeeds while first backup is still locked and removes its own unlocked backup
+    Reset-CaseEnv "$LockedDir;$CleanBasePath"
+    $env:A2UI_INSTALL_DIR = $LockedDir
+    $env:A2UI_VERSION = $Version
+
+    $Res10b = Invoke-InstallerScript
+    Assert-True $Res10b.Succeeded "Test 10b failed: $($Res10b.Output)"
+    Assert-Contains $Res10b.Output "Reinstalled a2ui $Version (cli-v$Version)" "Test 10b reinstalled"
+    Assert-True (-not $HolderProc.HasExited) "Expected holder process to still be running after Test 10b"
+    $OldFiles10b = @(Get-ChildItem -LiteralPath $LockedDir -Filter "a2ui.exe.*.old" -File)
+    Assert-True ($OldFiles10b.Count -eq 1 -and $OldFiles10b[0].Name -eq $LockedOldName) "Expected only locked backup $LockedOldName to remain after Test 10b, got: $(($OldFiles10b | ForEach-Object { $_.Name }) -join ', ')"
+    $VerOut10b = (& $LockedExe --version).Trim()
+    Assert-True ($VerOut10b -eq $Version) "Expected $Version after Test 10b, got $VerOut10b"
+
+    # 10c: After the old process exits, the next update silently cleans up the lingering backup
+    Stop-Process -Id $HolderProc.Id -Force -ErrorAction SilentlyContinue
+    Wait-Process -Id $HolderProc.Id -Timeout 5 -ErrorAction SilentlyContinue
+    $HolderProc = $null
+
+    Reset-CaseEnv "$LockedDir;$CleanBasePath"
+    $env:A2UI_INSTALL_DIR = $LockedDir
+    $env:A2UI_VERSION = $Version
+
+    $Res10c = Invoke-InstallerScript
+    Assert-True $Res10c.Succeeded "Test 10c failed: $($Res10c.Output)"
+    $OldFiles10c = @(Get-ChildItem -LiteralPath $LockedDir -Filter "a2ui.exe.*.old" -File -ErrorAction SilentlyContinue)
+    Assert-True ($OldFiles10c.Count -eq 0) "Expected all lingering a2ui.exe.*.old files to be removed after Test 10c, got: $(($OldFiles10c | ForEach-Object { $_.Name }) -join ', ')"
+    Write-Host "[OK] Test 10 passed"
 
     Write-Host "=== All A2UI CLI Windows Installer tests passed successfully! ==="
 } finally {
@@ -470,6 +558,11 @@ class Program {
         } else {
             Remove-Item "Env:$VarName" -ErrorAction SilentlyContinue
         }
+    }
+
+    if ($HolderProc) {
+        Stop-Process -Id $HolderProc.Id -Force -ErrorAction SilentlyContinue
+        Wait-Process -Id $HolderProc.Id -Timeout 5 -ErrorAction SilentlyContinue
     }
 
     # Delete the junction reparse point before recursive temp cleanup (PS 5.1 safety)
