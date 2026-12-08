@@ -395,7 +395,6 @@ export class DecisionPlaygroundAgent {
       return this.handleCommand(session, cmd);
     }
     session.turn += 1;
-    this._backend.clearCalls();
 
     let result: PlaygroundTurnResult;
     switch (session.mode) {
@@ -425,14 +424,14 @@ export class DecisionPlaygroundAgent {
   ): Promise<PlaygroundTurnResult> {
     const session = this.getSession(sessionId);
     session.turn += 1;
-    this._backend.clearCalls();
+    const turnBackend = new RecordingBackend(this._backend);
 
     const spec = new NamedPredicateSpec({
       name: 'is_actionable_report',
       questionPrompt: 'Is this user report specific and actionable?',
       maxInputLength: 500,
     });
-    const [fn] = buildPredicateAgentFunctions(this._backend.asModel(), [spec], {
+    const [fn] = buildPredicateAgentFunctions(turnBackend.asModel(), [spec], {
       sessionId,
       rateLimiter: this._rateLimiter,
     });
@@ -463,8 +462,8 @@ export class DecisionPlaygroundAgent {
       mode: RenderMode.RPC,
       surfaceId: 'rpc',
       messages: responses,
-      calls: this._backend.calls,
-      backend: this._backend,
+      calls: turnBackend.calls,
+      backend: turnBackend,
       stage: 'rpc_response',
     });
     session.lastTrace = trace;
@@ -489,7 +488,8 @@ export class DecisionPlaygroundAgent {
         catalogId: this._catalog.id,
       },
     ];
-    const router = new DecisionCascadeRouter(this._backend.asModel(), {
+    const turnBackend = new RecordingBackend(this._backend);
+    const router = new DecisionCascadeRouter(turnBackend.asModel(), {
       templates,
       config: new CascadeConfig(),
     });
@@ -503,8 +503,8 @@ export class DecisionPlaygroundAgent {
       mode: RenderMode.CASCADE,
       surfaceId,
       messages: [],
-      calls: this._backend.calls,
-      backend: this._backend,
+      calls: turnBackend.calls,
+      backend: turnBackend,
       stage: decision.tier,
       selectedTemplateId: decision.templateId,
     });
@@ -533,8 +533,9 @@ export class DecisionPlaygroundAgent {
       requiredPaths: ['/city', '/summary'],
       dsl: 'root = Column([title, body])\ntitle = Text($/city)\nbody = Text($/summary)',
     });
+    const turnBackend = new RecordingBackend(this._backend);
     const template = new ExpressSurfaceTemplate(spec, {catalogs: [this._catalog]});
-    const binder = new ToolPointerBinder(this._backend.asModel(), {
+    const binder = new ToolPointerBinder(turnBackend.asModel(), {
       transportCatalogs: [this._catalog],
       surfaceTemplates: [template],
     });
@@ -550,8 +551,8 @@ export class DecisionPlaygroundAgent {
       mode: RenderMode.BINDER,
       surfaceId,
       messages: res.messages,
-      calls: this._backend.calls,
-      backend: this._backend,
+      calls: turnBackend.calls,
+      backend: turnBackend,
       stage: res.abstained ? 'abstained' : 'bound',
       selectedTemplateId: res.targetId,
       toolName: 'get_weather',
@@ -595,7 +596,8 @@ export class DecisionPlaygroundAgent {
         },
       ],
     });
-    const evaluator = new GatedTemplateEvaluator(this._backend.asModel(), {
+    const turnBackend = new RecordingBackend(this._backend);
+    const evaluator = new GatedTemplateEvaluator(turnBackend.asModel(), {
       transportCatalogs: [this._catalog],
       templates: [spec],
     });
@@ -611,8 +613,8 @@ export class DecisionPlaygroundAgent {
       mode: RenderMode.GATED,
       surfaceId,
       messages: res.messages,
-      calls: this._backend.calls,
-      backend: this._backend,
+      calls: turnBackend.calls,
+      backend: turnBackend,
       stage: 'gated',
       selectedTemplateId: res.templateId,
       payload,
@@ -656,8 +658,9 @@ export class DecisionPlaygroundAgent {
         }),
       ],
     });
+    const turnBackend = new RecordingBackend(this._backend);
     const extractor = new DeterministicMockExtractor(extracted);
-    const upgrader = new ProseSurfaceUpgrader(this._backend.asModel(), extractor, {
+    const upgrader = new ProseSurfaceUpgrader(turnBackend.asModel(), extractor, {
       transportCatalogs: [this._catalog],
       templates: [template],
     });
@@ -674,8 +677,8 @@ export class DecisionPlaygroundAgent {
       mode: RenderMode.PROSE,
       surfaceId,
       messages: res.messages,
-      calls: this._backend.calls,
-      backend: this._backend,
+      calls: turnBackend.calls,
+      backend: turnBackend,
       stage: res.abstained ? 'abstained' : 'upgraded',
       selectedTemplateId: res.templateId,
     });
@@ -699,7 +702,8 @@ export class DecisionPlaygroundAgent {
       questionPrompt: 'Is this user report specific and actionable?',
       maxInputLength: 500,
     });
-    const [fn] = buildPredicateAgentFunctions(this._backend.asModel(), [spec], {
+    const turnBackend = new RecordingBackend(this._backend);
+    const [fn] = buildPredicateAgentFunctions(turnBackend.asModel(), [spec], {
       sessionId,
       rateLimiter: this._rateLimiter,
     });
@@ -711,8 +715,8 @@ export class DecisionPlaygroundAgent {
       mode: RenderMode.RPC,
       surfaceId,
       messages: [],
-      calls: this._backend.calls,
-      backend: this._backend,
+      calls: turnBackend.calls,
+      backend: turnBackend,
       stage: passed ? 'predicate_pass' : 'predicate_fail',
     });
     return {
