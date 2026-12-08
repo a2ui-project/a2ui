@@ -251,6 +251,41 @@ def test_compute_oneshot_and_failure_stats_direct() -> None:
         "graph": 1,
         "lifecycle": 0,
     }
+    assert diag["stage1_failure_subbuckets"] == {}
+
+
+def test_stage1_failure_subbuckets_reported(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    samples = [{
+        "id": "uax1",
+        "metadata": {
+            "name": "uax1",
+            "compile_status": "failed",
+            "stage1_failure_category": "schema",
+            "stage1_failure_subbucket": "invalid_identifier",
+        },
+        "scores": {
+            "stage1_schema_scorer": {
+                "value": 0.0,
+                "metadata": {
+                    "stage1_failure_category": "schema",
+                    "stage1_failure_subbucket": "invalid_identifier",
+                },
+            },
+            "stage2_assertions_scorer": {"value": 0.0},
+            "stage3_rubric_judge": {"value": 0.0},
+        },
+    }]
+    diag = compute_oneshot_and_failure_stats(samples)
+    assert diag["stage1_failure_breakdown"]["schema"] == 1
+    assert diag["stage1_failure_subbuckets"] == {"invalid_identifier": 1}
+
+    log_data = {"eval": {"task": "t", "model": "m"}, "samples": samples}
+    print_results_summary(log_data)
+    assert "invalid_identifier=1" in capsys.readouterr().out
+    md = generate_markdown_summary(log_data, 0.0, 90.0)
+    assert "`invalid_identifier=1`" in md
 
 
 def test_compute_input_token_buckets_excludes_grading_model_fallback() -> None:

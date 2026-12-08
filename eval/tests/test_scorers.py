@@ -935,7 +935,10 @@ def test_stage2_currency_numeric_and_mutated_keys_and_root_update() -> None:
 
 
 def test_classify_stage1_failure_sdk_messages() -> None:
-    from a2ui_eval.scorers import classify_stage1_failure
+    from a2ui_eval.scorers import (
+        classify_stage1_failure,
+        classify_stage1_subbucket,
+    )
 
     assert classify_stage1_failure("Surface main already exists.") == "lifecycle"
     assert classify_stage1_failure("Component with id 'x' already exists.") == "graph"
@@ -962,7 +965,37 @@ def test_classify_stage1_failure_sdk_messages() -> None:
         )
         == "schema"
     )
+    bare_uax31 = "Component id 'hero-card' must be a valid UAX #31 identifier"
+    assert classify_stage1_failure(bare_uax31) == "schema"
+    assert classify_stage1_subbucket(bare_uax31) == "invalid_identifier"
+    assert (
+        classify_stage1_failure(
+            "Function name 'my-fn' must be a valid UAX #31 identifier"
+        )
+        == "schema"
+    )
+    assert classify_stage1_failure("invalid_identifier: hero-card") == "schema"
+    assert (
+        classify_stage1_subbucket("invalid_identifier: hero-card")
+        == "invalid_identifier"
+    )
+    assert classify_stage1_subbucket("Missing sentinel block") is None
     assert classify_stage1_failure("Missing sentinel block") == "syntax"
+
+
+@pytest.mark.asyncio
+async def test_stage1_records_invalid_identifier_subbucket() -> None:
+    state = _state_with_completion(
+        "Compilation/validation failed: Component id 'hero-card' must be a valid"
+        " UAX #31 identifier"
+    )
+    score = await stage1_schema_scorer(version="1.0")(state, Target(""))
+    assert score is not None
+    assert score.value == 0.0
+    assert state.metadata["stage1_failure_category"] == "schema"
+    assert state.metadata["stage1_failure_subbucket"] == "invalid_identifier"
+    assert score.metadata is not None
+    assert score.metadata["stage1_failure_subbucket"] == "invalid_identifier"
 
 
 def test_parse_judge_json_checks_expected_ids_and_fences() -> None:

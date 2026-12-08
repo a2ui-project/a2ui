@@ -523,10 +523,20 @@ def _solver_failure_score(state: TaskState) -> Score | None:
     return None
 
 
+def classify_stage1_subbucket(error_text: str) -> str | None:
+    """Returns a finer-grained Stage 1 failure sub-bucket when known."""
+    low = (error_text or "").lower()
+    if "invalid_identifier" in low or "uax #31" in low:
+        return "invalid_identifier"
+    return None
+
+
 def classify_stage1_failure(error_text: str, *, expect_no_ui: bool = False) -> str:
     """Classifies a Stage 1 failure into syntax, schema, graph, or lifecycle."""
     if expect_no_ui:
         return "lifecycle"
+    if classify_stage1_subbucket(error_text) == "invalid_identifier":
+        return "schema"
     low = (error_text or "").lower()
     if any(
         tok in low
@@ -605,15 +615,18 @@ def classify_stage1_failure(error_text: str, *, expect_no_ui: bool = False) -> s
 def _attach_stage1_failure_metadata(
     state: TaskState, score_obj: Score, *, expect_no_ui: bool = False
 ) -> Score:
-    category = classify_stage1_failure(
-        score_obj.explanation or "", expect_no_ui=expect_no_ui
-    )
+    explanation = score_obj.explanation or ""
+    category = classify_stage1_failure(explanation, expect_no_ui=expect_no_ui)
+    subbucket = None if expect_no_ui else classify_stage1_subbucket(explanation)
     state.metadata["stage1_failure_category"] = category
     state.metadata["one_shot_pass"] = False
     state.metadata["compile_status"] = "failed"
     meta = dict(score_obj.metadata or {})
     meta["stage1_failure_category"] = category
     meta["one_shot_pass"] = False
+    if subbucket is not None:
+        state.metadata["stage1_failure_subbucket"] = subbucket
+        meta["stage1_failure_subbucket"] = subbucket
     return Score(
         value=score_obj.value,
         answer=score_obj.answer,

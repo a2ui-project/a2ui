@@ -162,6 +162,7 @@ def compute_oneshot_and_failure_stats(
     """Computes one-shot success, compile_status counts, and Stage 1 failure buckets."""
     compile_counts = {"clean": 0, "repaired": 0, "failed": 0}
     failure_buckets = {"syntax": 0, "schema": 0, "graph": 0, "lifecycle": 0}
+    failure_subbuckets: dict[str, int] = {}
     one_shot_passed = 0
     total = len(samples)
 
@@ -196,6 +197,11 @@ def compute_oneshot_and_failure_stats(
                 failure_buckets[cat] += 1
             else:
                 failure_buckets["syntax"] += 1
+            sub = s1_meta.get("stage1_failure_subbucket") or meta.get(
+                "stage1_failure_subbucket"
+            )
+            if isinstance(sub, str) and sub:
+                failure_subbuckets[sub] = failure_subbuckets.get(sub, 0) + 1
 
     return {
         "total": total,
@@ -203,6 +209,7 @@ def compute_oneshot_and_failure_stats(
         "one_shot_rate": (one_shot_passed / total) if total else 0.0,
         "compile_status_counts": compile_counts,
         "stage1_failure_breakdown": failure_buckets,
+        "stage1_failure_subbuckets": failure_subbuckets,
     }
 
 
@@ -464,9 +471,15 @@ def print_results_summary(log_data: dict[str, Any]) -> None:
             f" repaired={cc['repaired']}, failed={cc['failed']}"
         )
         if any(fb.values()):
+            sub = diag.get("stage1_failure_subbuckets") or {}
+            sub_str = (
+                " (" + ", ".join(f"{k}={v}" for k, v in sorted(sub.items())) + ")"
+                if sub
+                else ""
+            )
             print(
                 f"Stage 1 Failures: syntax={fb['syntax']}, schema={fb['schema']},"
-                f" graph={fb['graph']}, lifecycle={fb['lifecycle']}"
+                f" graph={fb['graph']}, lifecycle={fb['lifecycle']}{sub_str}"
             )
     if all_durations:
         avg_duration = statistics.mean(all_durations)
@@ -592,10 +605,18 @@ def generate_markdown_summary(
             f" `failed={cc['failed']}`"
         )
         if any(fb.values()):
+            sub = diag.get("stage1_failure_subbuckets") or {}
+            sub_str = (
+                " (sub-buckets: "
+                + ", ".join(f"`{k}={v}`" for k, v in sorted(sub.items()))
+                + ")"
+                if sub
+                else ""
+            )
             lines.append(
                 f"- **Stage 1 Failure Breakdown**: `syntax={fb['syntax']}`,"
                 f" `schema={fb['schema']}`, `graph={fb['graph']}`,"
-                f" `lifecycle={fb['lifecycle']}`"
+                f" `lifecycle={fb['lifecycle']}`{sub_str}"
             )
         task_meta = eval_spec.get("metadata") or {}
         task_args = eval_spec.get("task_args") or {}
