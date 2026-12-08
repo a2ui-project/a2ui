@@ -81,6 +81,16 @@ abstract final class BasicCatalog {
     ),
   );
 
+  /// Basic catalog functions whose `value` argument is typed `DynamicNumber`
+  /// in the published catalog schema but parses numeric strings at runtime
+  /// (for example, values written by `TextField(variant: 'number')`).
+  static const Set<String> _stringNumericValueFunctions = {
+    'numeric',
+    'formatNumber',
+    'formatCurrency',
+    'pluralize',
+  };
+
   /// Each of [signatures] evaluated by its entry in [bodies].
   ///
   /// Throws [StateError] when [signatures] and [bodies] do not name the same
@@ -102,16 +112,27 @@ abstract final class BasicCatalog {
     }
     return [
       for (final FunctionApi signature in signatures)
-        BasicFunction(
-          name: signature.name,
-          argumentSchema: signature.argumentSchema,
-          returnType: signature.returnType,
-          description: signature.description,
-          allowedCallers: signature.declaredAllowedCallers,
-          requiresUserActivation: signature.declaredRequiresUserActivation,
-          body: bodies[signature.name]!,
-        ),
+        _buildFunction(signature, bodies[signature.name]!),
     ];
+  }
+
+  static BasicFunction _buildFunction(
+    FunctionApi signature,
+    BasicFunctionBody body,
+  ) {
+    final fn = BasicFunction(
+      name: signature.name,
+      argumentSchema: signature.argumentSchema,
+      returnType: signature.returnType,
+      description: signature.description,
+      allowedCallers: signature.declaredAllowedCallers,
+      requiresUserActivation: signature.declaredRequiresUserActivation,
+      body: body,
+    );
+    if (_stringNumericValueFunctions.contains(signature.name)) {
+      registerStringNumericArgs(fn, const {'value'});
+    }
+    return fn;
   }
 }
 
