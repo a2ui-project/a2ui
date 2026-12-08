@@ -21,6 +21,7 @@ environment:
   flutter: ">=3.47.0"
 
 workspace:
+  - samples/agent/dart/decision_playground
   - samples/client/flutter/restaurant_finder/app
   - samples/client/flutter/restaurant_finder/e2e_test
   - dart/a2ui_agent
