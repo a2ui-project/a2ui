@@ -19,12 +19,14 @@
  */
 
 import {
+  A2uiCatalogError,
   A2uiValidationError,
   type AgentToRendererMessage,
   type CatalogApi,
   RendererState,
 } from '@a2ui/agent';
 
+import {CatalogDecisionGraph} from '../catalog-graph.js';
 import {
   isPlainObject,
   mergeOverDefaults,
@@ -33,10 +35,12 @@ import {
 } from '../internal.js';
 import {
   coerceDecisionPayload,
+  type ComponentNodeSpec,
   DecisionBatch,
   type DecisionModel,
   DecisionQuestion,
   QuestionKind,
+  SlotKind,
 } from '../models.js';
 import {redactPayload} from '../payload-inspector.js';
 import {invokeDecisionModel} from '../runtime.js';
@@ -45,6 +49,9 @@ export const GATE_EXTENSION_KEY = 'a2ui_gate';
 export const VARIANT_EXTENSION_KEY = 'a2ui_variant';
 export const DEFAULT_MAX_PAIRS = 32;
 export const DEFAULT_MIN_CONFIDENCE = 0.0;
+
+const ROOT_ID = 'root';
+const REQUIRED_SINGLE_CHILD_KEYS = ['child', 'trigger', 'content'] as const;
 
 export interface GateSpec {
   readonly componentId: string;
@@ -207,42 +214,77 @@ export function extractGatesAndVariants(components: readonly Readonly<Record<str
     const exts = readExtensions(comp);
     if (!cid || !exts) continue;
 
-    const gateRaw = exts[GATE_EXTENSION_KEY];
-    if (isPlainObject(gateRaw) && typeof gateRaw.condition === 'string') {
+    const hasGate = Object.hasOwn(exts, GATE_EXTENSION_KEY);
+    const hasVariant = Object.hasOwn(exts, VARIANT_EXTENSION_KEY);
+    if (!hasGate && !hasVariant) continue;
+
+    if (cid === ROOT_ID) {
+      throw new A2uiCatalogError(
+        `Root component '${ROOT_ID}' cannot carry '${GATE_EXTENSION_KEY}' or '${VARIANT_EXTENSION_KEY}'.`,
+      );
+    }
+    if (hasGate && hasVariant) {
+      throw new A2uiCatalogError(
+        `Component '${cid}' cannot declare both '${GATE_EXTENSION_KEY}' and '${VARIANT_EXTENSION_KEY}'.`,
+      );
+    }
+
+    if (hasGate) {
+      const gateRaw = exts[GATE_EXTENSION_KEY];
+      if (
+        !isPlainObject(gateRaw) ||
+        typeof gateRaw.condition !== 'string' ||
+        !gateRaw.condition.trim()
+      ) {
+        throw new A2uiCatalogError(
+          `Component '${cid}' has invalid '${GATE_EXTENSION_KEY}' extension: expected a non-empty 'condition'.`,
+        );
+      }
       const threshold =
-        typeof gateRaw.threshold === 'number'
-          ? validateUnitInterval(gateRaw.threshold, `gate:${cid}.threshold`)
+        gateRaw.threshold !== undefined
+          ? validateUnitInterval(gateRaw.threshold as number, `gate:${cid}.threshold`)
           : 0.5;
       gates.push(Object.freeze({componentId: cid, condition: gateRaw.condition, threshold}));
+      continue;
     }
 
     const varRaw = exts[VARIANT_EXTENSION_KEY];
     if (
-      isPlainObject(varRaw) &&
-      typeof varRaw.group === 'string' &&
-      typeof varRaw.name === 'string'
+      !isPlainObject(varRaw) ||
+      typeof varRaw.group !== 'string' ||
+      !varRaw.group.trim() ||
+      typeof varRaw.name !== 'string' ||
+      !varRaw.name.trim()
     ) {
-      let builder = variantBuilders.get(varRaw.group);
-      if (!builder) {
-        builder = {
-          prompt:
-            typeof varRaw.prompt === 'string' && varRaw.prompt
-              ? varRaw.prompt
-              : `Choose variant for '${varRaw.group}'.`,
-          allowNone: Boolean(varRaw.allow_none ?? varRaw.allowNone ?? false),
-          minConfidence: Number(varRaw.min_confidence ?? varRaw.minConfidence ?? 0.0),
-          options: [],
-        };
-        variantBuilders.set(varRaw.group, builder);
-      }
-      builder.options.push(
-        Object.freeze({
-          componentId: cid,
-          name: varRaw.name,
-          description: typeof varRaw.description === 'string' ? varRaw.description : varRaw.name,
-        }),
+      throw new A2uiCatalogError(
+        `Component '${cid}' has invalid '${VARIANT_EXTENSION_KEY}' extension: expected non-empty 'group' and 'name'.`,
       );
     }
+    const rawMinConf = varRaw.min_confidence ?? varRaw.minConfidence;
+    const minConfidence =
+      rawMinConf !== undefined
+        ? validateUnitInterval(rawMinConf as number, `variant:${varRaw.group}.minConfidence`)
+        : 0.0;
+    let builder = variantBuilders.get(varRaw.group);
+    if (!builder) {
+      builder = {
+        prompt:
+          typeof varRaw.prompt === 'string' && varRaw.prompt
+            ? varRaw.prompt
+            : `Choose variant for '${varRaw.group}'.`,
+        allowNone: Boolean(varRaw.allow_none ?? varRaw.allowNone ?? false),
+        minConfidence,
+        options: [],
+      };
+      variantBuilders.set(varRaw.group, builder);
+    }
+    builder.options.push(
+      Object.freeze({
+        componentId: cid,
+        name: varRaw.name,
+        description: typeof varRaw.description === 'string' ? varRaw.description : varRaw.name,
+      }),
+    );
   }
 
   const variants: VariantGroupSpec[] = [];
@@ -277,29 +319,251 @@ function stripGateMetadata(comp: Record<string, unknown>): Record<string, unknow
   return clone;
 }
 
-function rewriteChildRefs(comp: Record<string, unknown>, pruned: ReadonlySet<string>): void {
-  if (Array.isArray(comp.children)) {
-    comp.children = comp.children.filter(id => typeof id !== 'string' || !pruned.has(id));
+function childrenSlotIds(children: unknown): string[] {
+  if (Array.isArray(children)) {
+    return children.filter((item): item is string => typeof item === 'string');
   }
-  if (typeof comp.child === 'string' && pruned.has(comp.child)) {
-    delete comp.child;
+  if (isPlainObject(children) && typeof children.componentId === 'string') {
+    return [children.componentId];
+  }
+  return [];
+}
+
+function namedChildArrayIds(items: unknown, childKey: string): string[] {
+  if (!Array.isArray(items)) return [];
+  const ids: string[] = [];
+  for (const entry of items) {
+    if (isPlainObject(entry) && typeof entry[childKey] === 'string') {
+      ids.push(entry[childKey] as string);
+    }
+  }
+  return ids;
+}
+
+function lookupNodeSpec(
+  comp: Readonly<Record<string, unknown>>,
+  graph: CatalogDecisionGraph | null | undefined,
+  surfaceCatalogId: string | null | undefined,
+): ComponentNodeSpec | undefined {
+  if (!graph) return undefined;
+  const compType = comp.component;
+  if (typeof compType !== 'string') return undefined;
+  const compCid =
+    (typeof comp['@catalogId'] === 'string' && comp['@catalogId']) ||
+    (typeof comp.catalogId === 'string' && comp.catalogId) ||
+    surfaceCatalogId;
+  if (compCid) {
+    const spec = graph.getComponentByKey([compCid, compType]);
+    if (spec) return spec;
+  }
+  return graph.getComponent(compType);
+}
+
+function childIdsOf(
+  comp: Readonly<Record<string, unknown>>,
+  graph: CatalogDecisionGraph | null | undefined,
+  surfaceCatalogId: string | null | undefined,
+): string[] {
+  const spec = lookupNodeSpec(comp, graph, surfaceCatalogId);
+  if (spec) {
+    const refs: string[] = [];
+    for (const slot of spec.slots) {
+      if (slot.kind === SlotKind.CHILD) {
+        const val = comp[slot.name];
+        if (typeof val === 'string') refs.push(val);
+      } else if (slot.kind === SlotKind.CHILD_LIST) {
+        refs.push(...childrenSlotIds(comp[slot.name]));
+      } else if (slot.kind === SlotKind.NAMED_CHILD_ARRAY) {
+        refs.push(...namedChildArrayIds(comp[slot.name], slot.childIdKey ?? 'child'));
+      }
+    }
+    return refs;
+  }
+  const refs: string[] = [];
+  for (const key of REQUIRED_SINGLE_CHILD_KEYS) {
+    const val = comp[key];
+    if (typeof val === 'string') refs.push(val);
+  }
+  refs.push(...childrenSlotIds(comp.children));
+  refs.push(...namedChildArrayIds(comp.tabs, 'child'));
+  return refs;
+}
+
+function cleanChildrenSlot(
+  comp: Record<string, unknown>,
+  pruned: ReadonlySet<string>,
+  slotName = 'children',
+  required = true,
+): boolean {
+  const children = comp[slotName];
+  if (Array.isArray(children)) {
+    comp[slotName] = children.filter(cid => typeof cid !== 'string' || !pruned.has(cid));
+    return false;
+  }
+  if (isPlainObject(children)) {
+    const tmplId = children.componentId;
+    if (typeof tmplId === 'string' && pruned.has(tmplId)) {
+      if (required) return true;
+      delete comp[slotName];
+    }
+    return false;
+  }
+  return false;
+}
+
+function cleanNamedChildArraySlot(
+  comp: Record<string, unknown>,
+  pruned: ReadonlySet<string>,
+  slotName = 'tabs',
+  childKey = 'child',
+  required = true,
+): boolean {
+  const items = comp[slotName];
+  if (!Array.isArray(items)) return false;
+  const remaining = items.filter(
+    entry =>
+      !(
+        isPlainObject(entry) &&
+        typeof entry[childKey] === 'string' &&
+        pruned.has(entry[childKey] as string)
+      ),
+  );
+  if (remaining.length === 0) {
+    if (required) return true;
+    delete comp[slotName];
+    return false;
+  }
+  comp[slotName] = remaining;
+  return false;
+}
+
+function cleanParentReferences(
+  comp: Record<string, unknown>,
+  pruned: ReadonlySet<string>,
+  graph: CatalogDecisionGraph | null | undefined,
+  surfaceCatalogId: string | null | undefined,
+): boolean {
+  const spec = lookupNodeSpec(comp, graph, surfaceCatalogId);
+  if (spec) {
+    for (const slot of spec.slots) {
+      if (slot.kind === SlotKind.CHILD) {
+        const val = comp[slot.name];
+        if (typeof val === 'string' && pruned.has(val)) {
+          if (slot.required) return true;
+          delete comp[slot.name];
+        }
+      } else if (slot.kind === SlotKind.CHILD_LIST) {
+        if (cleanChildrenSlot(comp, pruned, slot.name, slot.required)) {
+          return true;
+        }
+      } else if (slot.kind === SlotKind.NAMED_CHILD_ARRAY) {
+        if (
+          cleanNamedChildArraySlot(
+            comp,
+            pruned,
+            slot.name,
+            slot.childIdKey ?? 'child',
+            slot.required,
+          )
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  for (const key of REQUIRED_SINGLE_CHILD_KEYS) {
+    const val = comp[key];
+    if (typeof val === 'string' && pruned.has(val)) {
+      return true;
+    }
+  }
+  if (cleanChildrenSlot(comp, pruned)) {
+    return true;
+  }
+  return cleanNamedChildArraySlot(comp, pruned);
+}
+
+function cascadePrunedIds(
+  copies: readonly Record<string, unknown>[],
+  pruned: Set<string>,
+  graph: CatalogDecisionGraph | null | undefined,
+  surfaceCatalogId: string | null | undefined,
+): void {
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const comp of copies) {
+      const compId = comp.id;
+      if (typeof compId !== 'string' || pruned.has(compId)) continue;
+      if (cleanParentReferences(comp, pruned, graph, surfaceCatalogId)) {
+        pruned.add(compId);
+        changed = true;
+      }
+    }
   }
 }
 
+function reachableFromRoot(
+  byId: ReadonlyMap<string, Record<string, unknown>>,
+  graph: CatalogDecisionGraph | null | undefined,
+  surfaceCatalogId: string | null | undefined,
+): Set<string> {
+  if (!byId.has(ROOT_ID)) return new Set();
+  const reachable = new Set<string>([ROOT_ID]);
+  const queue: string[] = [ROOT_ID];
+  let head = 0;
+  while (head < queue.length) {
+    const cid = queue[head++];
+    const comp = byId.get(cid);
+    if (!comp) continue;
+    for (const childId of childIdsOf(comp, graph, surfaceCatalogId)) {
+      if (byId.has(childId) && !reachable.has(childId)) {
+        reachable.add(childId);
+        queue.push(childId);
+      }
+    }
+  }
+  return reachable;
+}
+
+export interface PruneComponentsOptions {
+  readonly graph?: CatalogDecisionGraph | null;
+  readonly surfaceCatalogId?: string | null;
+}
+
 /**
- * Prunes components in `prunedIds`, cleans up parent child references, and strips gate metadata.
+ * Prunes components in `prunedIds`, cascades upward for lost required children,
+ * removes unreachable descendants via BFS from `root`, and strips gate metadata.
  */
 export function pruneComponents(
   components: readonly Readonly<Record<string, unknown>>[],
   prunedIds: ReadonlySet<string>,
+  options: PruneComponentsOptions = {},
 ): Record<string, unknown>[] {
+  const copies = components.map(c => structuredClone(c) as Record<string, unknown>);
+  const pruned = new Set<string>(prunedIds);
+  cascadePrunedIds(copies, pruned, options.graph, options.surfaceCatalogId);
+
+  if (pruned.has(ROOT_ID)) {
+    return [];
+  }
+
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const comp of copies) {
+    if (typeof comp.id === 'string' && !pruned.has(comp.id)) {
+      byId.set(comp.id, comp);
+    }
+  }
+  const reachable = reachableFromRoot(byId, options.graph, options.surfaceCatalogId);
+
   const kept: Record<string, unknown>[] = [];
-  for (const comp of components) {
+  for (const comp of copies) {
     const cid = typeof comp.id === 'string' ? comp.id : '';
-    if (cid && prunedIds.has(cid)) continue;
-    const cleaned = stripGateMetadata(comp as Record<string, unknown>);
-    rewriteChildRefs(cleaned, prunedIds);
-    kept.push(cleaned);
+    if (cid && reachable.has(cid)) {
+      kept.push(stripGateMetadata(comp));
+    }
   }
   return kept;
 }
@@ -323,6 +587,7 @@ export interface EvaluateGatedOptions {
 export class GatedTemplateEvaluator {
   private readonly _model: DecisionModel;
   private readonly _catalogs: readonly CatalogApi[];
+  private readonly _graph: CatalogDecisionGraph;
   private readonly _templatesById: ReadonlyMap<string, GatedTemplateSpec>;
   private readonly _maxPairs: number;
   private readonly _minConfidence: number;
@@ -332,6 +597,7 @@ export class GatedTemplateEvaluator {
     requireV10Catalogs(options.transportCatalogs, 'GatedTemplateEvaluator');
     this._model = decisionModel;
     this._catalogs = Object.freeze([...options.transportCatalogs]);
+    this._graph = new CatalogDecisionGraph(this._catalogs);
     const map = new Map<string, GatedTemplateSpec>();
     for (const t of options.templates) {
       map.set(t.id, t);
@@ -453,8 +719,27 @@ export class GatedTemplateEvaluator {
       }
     }
 
-    const keptComps = pruneComponents(spec.components, prunedIds);
+    const keptComps = pruneComponents(spec.components, prunedIds, {
+      graph: this._graph,
+      surfaceCatalogId: spec.catalogId ?? this._graph.surfaceCatalogId,
+    });
     const keptIds = keptComps.map(c => (typeof c.id === 'string' ? c.id : '')).filter(Boolean);
+    const keptIdSet = new Set(keptIds);
+    const allPrunedIds = spec.components
+      .map(c => (typeof c.id === 'string' ? c.id : ''))
+      .filter(id => id && !keptIdSet.has(id));
+    if (keptComps.length === 0) {
+      return Object.freeze({
+        messages: [],
+        templateId: spec.id,
+        keptComponentIds: Object.freeze([]),
+        prunedComponentIds: Object.freeze(allPrunedIds),
+        decisions: Object.freeze(decisions),
+        decisionCalls,
+        abstained: true,
+        reason: "Root component 'root' was pruned after required child removal.",
+      });
+    }
     const surfaceId = options.surfaceId ?? `gated_${spec.id}`;
     const createSurface: Record<string, unknown> = {
       surfaceId,
@@ -475,7 +760,7 @@ export class GatedTemplateEvaluator {
       messages,
       templateId: spec.id,
       keptComponentIds: Object.freeze(keptIds),
-      prunedComponentIds: Object.freeze([...prunedIds]),
+      prunedComponentIds: Object.freeze(allPrunedIds),
       decisions: Object.freeze(decisions),
       decisionCalls,
       abstained: false,

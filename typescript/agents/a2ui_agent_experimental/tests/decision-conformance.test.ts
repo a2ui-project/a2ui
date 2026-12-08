@@ -469,6 +469,18 @@ describe('conformance/experimental/decision/gated.yaml', () => {
       }
       const root = surface?.componentsModel.get('root');
       expect(root?.properties.children).toEqual(exp.root_children);
+      const createSurface = (
+        result.messages[0] as unknown as {
+          createSurface?: {components?: Array<Record<string, unknown>>};
+        }
+      )?.createSurface;
+      for (const comp of createSurface?.components ?? []) {
+        const meta = (comp['@metadata'] ?? comp.metadata) as
+          | {extensions?: Record<string, unknown>}
+          | undefined;
+        expect(meta?.extensions?.a2ui_gate).toBeUndefined();
+        expect(meta?.extensions?.a2ui_variant).toBeUndefined();
+      }
     });
   }
 });
