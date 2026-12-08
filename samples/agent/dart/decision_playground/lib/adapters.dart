@@ -178,7 +178,11 @@ Map<String, double> _normalizeCandidateProbs(
     for (final String c in candidates) c: _safeNonnegDouble(rawProbs[c]),
   };
   final double total = probs.values.fold(0.0, (double s, double v) => s + v);
-  if (total <= 0.0) return probs;
+  if (total <= 0.0) {
+    if (candidates.isEmpty) return probs;
+    final double uniform = 1.0 / candidates.length;
+    return {for (final String c in candidates) c: uniform};
+  }
   return {
     for (final MapEntry<String, double> e in probs.entries)
       e.key: e.value / total,
@@ -355,7 +359,7 @@ Map<String, double> _parseSystemOneBooleanProbs(Map<String, Object?> entry) {
       const ['yes', 'no'],
     );
   }
-  return const {'yes': 0.0, 'no': 0.0};
+  return const {'yes': 0.5, 'no': 0.5};
 }
 
 DecisionAnswer _parseSystemOneAnswer(
@@ -499,7 +503,16 @@ class JevDecisionAdapter implements PlaygroundBackend {
         errorCode: DecisionErrorCode.decisionBackendError,
       );
     }
-    final Object? decoded = jsonDecode(response.body);
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(response.body);
+    } catch (e) {
+      throw DecisionModelError(
+        'Decision backend $backendKind returned invalid JSON: $e',
+        errorCode: DecisionErrorCode.decisionContractError,
+        cause: e,
+      );
+    }
     if (decoded is! Map) {
       throw DecisionModelError(
         'Decision backend $backendKind returned non-object JSON.',
@@ -646,9 +659,9 @@ Map<String, double>? _extractStepZeroTopLogprobs(Map<String, Object?> data) {
   double temperature,
 ) {
   final double minLogprob = matched.values.reduce(math.min) - 10.0;
+  final double safeTemp = temperature > 0.0 ? temperature : 1.0;
   final logits = <String, double>{
-    for (final String c in candidates)
-      c: (matched[c] ?? minLogprob) / temperature,
+    for (final String c in candidates) c: (matched[c] ?? minLogprob) / safeTemp,
   };
   final double maxLogit = logits.values.reduce(math.max);
   final exps = <String, double>{
@@ -774,8 +787,27 @@ class StepZeroLogprobAdapter implements PlaygroundBackend {
         errorCode: DecisionErrorCode.decisionBackendError,
       );
     }
-    final Map<String, Object?> data = (jsonDecode(response.body) as Map)
-        .cast<String, Object?>();
+    final Map<String, Object?> data;
+    try {
+      final Object? decoded = jsonDecode(response.body);
+      if (decoded is Map<String, Object?>) {
+        data = decoded;
+      } else if (decoded is Map) {
+        data = decoded.cast<String, Object?>();
+      } else {
+        throw DecisionModelError(
+          'StepZeroLogprobAdapter returned non-object JSON.',
+          errorCode: DecisionErrorCode.decisionContractError,
+        );
+      }
+    } catch (e) {
+      if (e is DecisionModelError) rethrow;
+      throw DecisionModelError(
+        'StepZeroLogprobAdapter returned invalid JSON: $e',
+        errorCode: DecisionErrorCode.decisionContractError,
+        cause: e,
+      );
+    }
     final Map<String, double>? topLogprobs = _extractStepZeroTopLogprobs(data);
     if (topLogprobs == null) {
       throw DecisionModelError(

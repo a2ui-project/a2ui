@@ -175,15 +175,17 @@ class PlaygroundServer {
   }
 
   void _applyCors(HttpRequest request, HttpResponse response) {
-    final String origin = request.headers.value('origin') ?? '*';
-    response.headers
-      ..set('access-control-allow-origin', origin)
-      ..set('access-control-allow-credentials', 'true')
-      ..set('access-control-allow-methods', 'GET, POST, OPTIONS')
-      ..set(
-        'access-control-allow-headers',
-        'content-type, authorization, x-a2a-extensions',
-      );
+    final String? origin = request.headers.value('origin');
+    if (origin != null) {
+      response.headers
+        ..set('access-control-allow-origin', origin)
+        ..set('access-control-allow-credentials', 'true')
+        ..set('access-control-allow-methods', 'GET, POST, OPTIONS')
+        ..set(
+          'access-control-allow-headers',
+          'content-type, authorization, x-a2a-extensions',
+        );
+    }
   }
 
   Future<void> _handleRequest(HttpRequest request) async {
