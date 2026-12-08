@@ -77,15 +77,6 @@ from a2ui.utils import RendererState
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _SUITE_DIR = _REPO_ROOT / "conformance" / "experimental" / "decision"
-_SUITE_FILES = (
-    "kernel.yaml",
-    "payload.yaml",
-    "cascade.yaml",
-    "binder.yaml",
-    "rpc.yaml",
-    "gated.yaml",
-    "prose.yaml",
-)
 
 
 def _load_cases(filename: str) -> list[Any]:
@@ -272,11 +263,7 @@ def test_decision_payload_conformance(case: dict[str, Any]) -> None:
 @pytest.mark.parametrize("case", _load_cases("cascade.yaml"))
 async def test_decision_cascade_conformance(case: dict[str, Any]) -> None:
     assert case["operation"] == "route"
-    cfg_raw = case.get("config", {})
-    cfg_kwargs: dict[str, Any] = dict(cfg_raw)
-    if "layout_floor" in cfg_kwargs and cfg_kwargs["layout_floor"] is not None:
-        cfg_kwargs["layout_floor"] = tuple(cfg_kwargs["layout_floor"])
-    config = CascadeConfig(**cfg_kwargs)
+    config = CascadeConfig(**case.get("config", {}))
     templates = [
         _SimpleTemplateSpec(
             id=t["id"],
