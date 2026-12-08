@@ -273,6 +273,19 @@ def _literal_enum_members(t: Any) -> list[Enum]:
     return []
 
 
+def _has_literal_branch(t: Any) -> bool:
+    """Returns True if ``t`` is a ``Literal[...]`` or a union containing one."""
+    t = _unwrap_annotated(t)
+    origin = get_origin(t)
+    if origin in (Union, types.UnionType):
+        return any(
+            _has_literal_branch(branch)
+            for branch in get_args(t)
+            if branch is not type(None)
+        )
+    return origin is Literal
+
+
 def _accepts_raw_str(t: Any) -> bool:
     """Returns True if ``t`` accepts a raw string directly (so a string is not a child ID)."""
     t = _unwrap_annotated(t)
@@ -616,11 +629,12 @@ def _coerce_value(
         )
 
     # 12. Coerce Enum parameters (and Literal[EnumMember, ...]) from raw wire
-    # values back into Enum members
+    # values back into Enum members, and validate plain Literal[...] values
     if p_val is not None:
         enum_branches = _enum_branches(raw_t)
         literal_members = _literal_enum_members(raw_t)
-        if enum_branches or literal_members:
+        has_literal = bool(literal_members) or _has_literal_branch(raw_t)
+        if enum_branches or has_literal:
             matched, enum_val = _coerce_enum_value(p_val, enum_branches)
             if matched:
                 return enum_val
@@ -634,9 +648,10 @@ def _coerce_value(
                 if member.value == p_val:
                     return member
             if not _union_permits_raw_value(raw_t, p_val):
+                kind = "enum" if (enum_branches or literal_members) else "literal"
                 raise ValueError(
                     f"Parameter '{param_name}' of macro '{macro_name}' received"
-                    f" invalid enum value {p_val!r}."
+                    f" invalid {kind} value {p_val!r}."
                 )
 
     return p_val
@@ -699,7 +714,7 @@ class _MacroProcessor:
         """Returns the registered macro metadata for ``macro_name``, or None."""
         return self._macros.get(macro_name)
 
-    def expand(
+    def _expand_with_family(
         self,
         macro_name: str,
         args: dict[str, Any],
@@ -707,20 +722,8 @@ class _MacroProcessor:
         *,
         protocol_version: str | None = None,
         reserved_ids: AbstractSet[str] | None = None,
-    ) -> list[dict[str, Any]]:
-        """Executes a macro by name with provided arguments and returns flat component dicts.
-
-        Args:
-            macro_name: The registered macro function name.
-            args: Keyword arguments for the macro invocation.
-            instance_id: The ID assigned to this macro component instance (becomes root component ID).
-            protocol_version: Optional envelope protocol version (e.g. ``"1.0"``).
-            reserved_ids: Optional set of sibling component IDs that auto-allocated
-                descendant IDs must avoid.
-
-        Returns:
-            List of standard A2UI component dictionaries ready for updateComponents.
-        """
+    ) -> tuple[list[dict[str, Any]], MacroVersionFamily | None]:
+        """Executes a macro and returns both flattened components and the resolved version family."""
         root_id = instance_id
         meta = self._macros.get(macro_name)
         if meta is None:
@@ -820,7 +823,38 @@ class _MacroProcessor:
                         f"Macro '{macro_name}' emitted reserved component name"
                         " 'Surface'."
                     )
-        return flattened
+        resolved_family = effective_family or next(iter(node_versions), None)
+        return flattened, resolved_family
+
+    def expand(
+        self,
+        macro_name: str,
+        args: dict[str, Any],
+        instance_id: str | None = None,
+        *,
+        protocol_version: str | None = None,
+        reserved_ids: AbstractSet[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Executes a macro by name with provided arguments and returns flat component dicts.
+
+        Args:
+            macro_name: The registered macro function name.
+            args: Keyword arguments for the macro invocation.
+            instance_id: The ID assigned to this macro component instance (becomes root component ID).
+            protocol_version: Optional envelope protocol version (e.g. ``"1.0"``).
+            reserved_ids: Optional set of sibling component IDs that auto-allocated
+                descendant IDs must avoid.
+
+        Returns:
+            List of standard A2UI component dictionaries ready for updateComponents.
+        """
+        return self._expand_with_family(
+            macro_name,
+            args,
+            instance_id=instance_id,
+            protocol_version=protocol_version,
+            reserved_ids=reserved_ids,
+        )[0]
 
 
 __all__: list[str] = []
