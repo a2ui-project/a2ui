@@ -14,7 +14,8 @@
 
 # URL security policy cases. The rules are described in
 # specification/proposals/url_security_policy.md, and the case shapes
-# (url_policy_check and url_policy_resolution) in conformance/README.md.
+# (url_policy_check, url_policy_resolution, url_policy_entries, and url_redact)
+# in conformance/README.md.
 
 # ==============================================================================
 # url_policy_check: the baseline that every policy runs
@@ -70,10 +71,16 @@
     - url: "data:image/svg+xml;base64,PHN2Zz4="
       context: media
       expect: null
+    - url: "data:image/svg+xml;charset=utf-8,PHN2Zz4="
+      context: media
+      expect: null
     - url: "data:image/svg+xml,%3Csvg%3E%3C/svg%3E"
       context: media
       expect: null
     - url: "DATA:IMAGE/SVG+XML;base64,PHN2Zz4="
+      context: media
+      expect: null
+    - url: "data:image/png"
       context: media
       expect: null
     - url: "data:text/html,%3Cscript%3Ealert(1)%3C/script%3E"
@@ -102,6 +109,28 @@
       expect: null
     - url: "data:image/svg+xml;base64,PHN2Zz4="
       context: embed
+      expect: null
+
+- name: allowlist_svg_data_urls_opt_in
+  features: [F-CORE-47]
+  description: >-
+    allowedMediaDataTypes works on an allowlist policy as well as a permissive
+    policy, letting SVG data: URLs through as media while host lists continue
+    filtering http(s) URLs.
+  action: url_policy_check
+  policy:
+    type: allowlist
+    media: [cdn.example.com]
+    allowedMediaDataTypes: ["image/svg+xml"]
+  steps:
+    - url: "data:image/svg+xml;charset=utf-8,PHN2Zz4="
+      context: media
+      expect: "data:image/svg+xml;charset=utf-8,PHN2Zz4="
+    - url: "https://cdn.example.com/a.png"
+      context: media
+      expect: "https://cdn.example.com/a.png"
+    - url: "https://evil.example/a.png"
+      context: media
       expect: null
 
 - name: baseline_rejects_script_and_other_schemes
@@ -356,7 +385,7 @@
 - name: baseline_embed_schemes
   features: [F-CORE-47]
   description: >-
-    Iframes allow only http(s) URLs with a host. Relative URLs, data: URLs and
+    Embed contexts allow only http(s) URLs with a host. Relative URLs, data: URLs and
     host-less schemes are blocked.
   action: url_policy_check
   policy: {type: permissive}
@@ -1084,6 +1113,10 @@
   expect:
     components: {}
   steps:
+    - dispatchAction: {surfaceId: main, componentId: root, userActivation: false}
+      expect:
+        openedUrls: []
+        errors: [{code: EXPRESSION_ERROR, surfaceId: main}]
     - dispatchAction: {surfaceId: main, componentId: root, userActivation: true}
       expect:
         openedUrls: []
@@ -1156,6 +1189,10 @@
       expect: "https://cdn.example.com"
     - url: "https://example.com./x"
       expect: "https://example.com"
+    - url: "HTTPS://CDN.Example.COM/x"
+      expect: "https://cdn.example.com"
+    - url: "https://cdn.example.com:SECRET/x"
+      expect: "https:"
     - url: "https://fass%2Ede/x"
       expect: "https://fass.de"
     - url: "http://[0:0::1]:8080/x"
@@ -1170,11 +1207,23 @@
       expect: "https:"
     - url: "data:image/png;base64,SECRET"
       expect: "data:image/png"
+    - url: "DATA:IMAGE/PNG;base64,SECRET"
+      expect: "data:image/png"
+    - url: "data:image/png;charset=SECRET,x"
+      expect: "data:image/png"
     - url: "data:,SECRET"
       expect: "data:"
+    - url: "data:SECRET"
+      expect: "data:"
     - url: "javascript:alert('SECRET')"
+      expect: "javascript:"
+    - url: "JaVaScRiPt:alert(1)"
       expect: "javascript:"
     - url: "mailto:SECRET@example.com"
       expect: "mailto:"
     - url: "/path?x=SECRET"
+      expect: "relative"
+    - url: "//evil.example/SECRET"
+      expect: "relative"
+    - url: " https://evil.example/SECRET"
       expect: "relative"

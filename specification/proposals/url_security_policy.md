@@ -37,7 +37,7 @@ The keyword is part of how catalogs are written, not part of the messages an age
 2. Agents never send it, and their payloads don't change.
 3. JSON Schema validators ignore keywords that start with `x-`, so an SDK that doesn't know the keyword still accepts the catalog. It just doesn't apply the policy to that property.
 
-The keyword can mark a property at any depth, such as `imageUrl` inside the items of an array property. The published basic catalogs don't carry the keyword yet. Until they do, each SDK treats the basic catalog's `Image.url`, `Video.url`, `Video.posterUrl`, and `AudioPlayer.url` as `media` through a built-in list.
+The keyword can mark a string property, a string-list property (such as `DynamicStringList`, where each element is checked and a blocked element resolves to `null` at its index), or a property nested inside objects, arrays (`items`), maps (`additionalProperties`), `allOf`/`oneOf`/`anyOf` branches, and local `#/$defs/` references. Non-string resolved values on a marked property are left unchanged unless a list property contains strings to check. The published basic catalogs don't carry the keyword yet. Until they do, each SDK treats the basic catalog's `Image.url`, `Video.url`, `Video.posterUrl`, and `AudioPlayer.url` as `media` through a built-in list.
 
 ## The baseline
 
@@ -46,20 +46,20 @@ Every policy runs a built-in baseline first. A host policy can narrow or rewrite
 The baseline blocks a URL that:
 
 1. Is empty.
-2. Contains an ASCII control character (U+0000 to U+001F, U+007F) or a space anywhere. URL parsers drop or trim these, which lets `java\tscript:` or a leading space hide a scheme. A URL that contains them is blocked rather than cleaned up.
+2. Contains an ASCII control character (U+0000 to U+001F, U+007F), an ASCII space, or any Unicode whitespace character anywhere. URL parsers drop or trim these, which lets `java\tscript:` or leading whitespace hide a scheme or alter a port. A URL that contains them is blocked rather than cleaned up.
 3. Contains a backslash anywhere. Browsers read `\` as `/`, so `/\evil.example` reaches another host.
 4. Uses `http:` or `https:` without `//` followed by a non-empty host, such as `https:evil.example` or `https:///evil.example`.
 5. Starts with `//` (a protocol-relative URL, which reaches another host).
-6. Uses `http:` or `https:` with a host whose last label is a number (decimal, or hexadecimal with `0x`), unless the host is an IPv4 address in dotted-decimal form: four parts from 0 to 255 without leading zeros, such as `127.0.0.1`. Browsers read shorthand, octal, and hexadecimal forms such as `127.1`, `0177.0.0.1`, `0x7f.0.0.1`, and `2130706433` as `127.0.0.1`, and treat other hosts ending in a number (`256.0.0.1`, `1.2.3.4.5`, `foo.0x10`) as invalid. SDK URL parsers disagree on these, so the baseline blocks them all. The check runs on the host after percent-decoding it (browsers read `127%2E1` as `127.1`), and one trailing dot is dropped before the check, so `127.0.0.1.` passes and `127.1.` doesn't.
+6. Uses `http:` or `https:` with a host that is invalid after percent-decoding (malformed `%` escapes, ASCII controls, whitespace, or forbidden host characters such as `/`, `\`, `?`, `#`, `@`, `:`, `[`, `]` outside a valid RFC 4291 IPv6 literal without a zone ID), has empty labels (such as `.example.com`, `a..b`, or `example.com..`), has an invalid port (ports must be ASCII digits `0` to `65535` without leading zeros except `0`), or has a last label (after dropping at most one trailing dot) that is a number (ASCII digits, `0x`/`0X` alone, or `0x`/`0X` followed by hex digits), unless the host is a dotted-decimal IPv4 address with four parts from 0 to 255 and no leading zeros. IPv4-mapped IPv6 addresses compare and redact in canonical RFC 5952 form and do not match bare IPv4 entries.
 7. Uses `http:` or `https:` with a host that contains a non-ASCII character after percent-decoding, such as `faß.de` or `１２７.１`. Browsers convert such hosts with IDNA rules that SDK URL parsers don't all follow, and some of them (fullwidth digits and dots, soft hyphens) become numeric IPv4 hosts. Write the punycode form (`xn--fa-hia.de`) instead.
 
 Scheme names compare without regard to case. A URL without a scheme (a scheme is letters, digits, `+`, `-`, or `.`, starting with a letter and followed by `:`) is relative. What passes depends on the context:
 
-| Context      | Allowed                                                                                                                                                               |
-| :----------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `media`      | `http(s)` URLs with a host; `data:` URLs whose media type is `image/*`, `audio/*`, or `video/*`, except `data:image/svg+xml` unless the policy opts in; relative URLs |
-| `navigation` | `http(s)` URLs with a host; `mailto:`; `tel:`; relative URLs                                                                                                          |
-| `embed`      | `http(s)` URLs with a host                                                                                                                                            |
+| Context      | Allowed                                                                                                                                                                                                                                                                                           |
+| :----------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `media`      | `http(s)` URLs with a host; `data:` URLs containing `,` whose media type before the first `;` or `,` (matched case-insensitively as `type/subtype` with non-empty tokens) is `image/*`, `audio/*`, or `video/*`, except `image/svg+xml` unless `allowedMediaDataTypes` includes it; relative URLs |
+| `navigation` | `http(s)` URLs with a host; `mailto:`; `tel:`; relative URLs                                                                                                                                                                                                                                      |
+| `embed`      | `http(s)` URLs with a host                                                                                                                                                                                                                                                                        |
 
 Everything else is blocked, including `javascript:`, `vbscript:`, `file:`, `blob:`, and `data:` URLs outside `media`. SVG `data:` URLs are blocked by default because SVG can carry script and links.
 
@@ -69,13 +69,13 @@ An allowed URL is returned exactly as written. The policy doesn't trim, normaliz
 
 Each core SDK provides two ready-made policies.
 
-The permissive policy is the default. It allows every URL the baseline allows. Its one option, `allowedMediaDataTypes`, accepts an allowlist of additional `data:` media types (such as `image/svg+xml`) for `media`.
+The permissive policy is the default. It allows every URL the baseline allows. Its one option, `allowedMediaDataTypes`, accepts an allowlist of additional `data:` media types (such as `image/svg+xml`) for `media`, matched case-insensitively without parameters.
 
 The allowlist policy adds a host list per context, and accepts `allowedMediaDataTypes` too:
 
 1. A context without a list keeps the baseline only.
 2. Once a context has a list, an `http(s)` URL passes only if its host matches an entry. An empty list matches nothing.
-3. An entry is a hostname, a `host:port` pair, or a wildcard such as `*.example.com`.
+3. An entry is a hostname, a `*.domain` wildcard (single leading `*.` followed by at least two non-empty ASCII labels, with no other `*`), an IPv4 address, or a bracketed IPv6 address, each optionally followed by `:port` (ASCII digits `0` to `65535` without leading zeros except `0`). Matching strips one trailing dot from the URL host; trailing dots on entries are rejected.
    1. A hostname entry matches that host on any port.
    2. A `host:port` entry matches only that host and port, even when the port is the scheme's default: `example.com:443` matches `https://example.com/` but not `http://example.com/`.
    3. `*.example.com` matches subdomains at any depth (`a.example.com`, `a.b.example.com`) but not `example.com` itself, and not hosts such as `evil-example.com` or `example.com.evil.com`.
@@ -91,20 +91,20 @@ The order for every URL is: baseline, then the policy (host check, then rewrite)
 
 ## How SDKs apply the policy
 
-1. The host app sets one policy on the message processor. Every surface the processor creates uses it, and leaving it unset means the permissive policy.
+1. The host app sets one policy on the message processor. Every surface the processor creates uses it, and leaving it unset means the permissive policy (kept as the default for backward compatibility with existing renderers; hosts must configure an allowlist policy to block arbitrary-host exfiltration).
 2. When the resolver resolves a property marked with `x-a2ui-url-context`, it passes the final value through the policy before the component sees it. Values built from data bindings or `formatString` are checked after they resolve, and checked again whenever they change.
-3. A blocked URL resolves to no value. Components show their empty state without making a request. The policy never substitutes a placeholder such as `about:blank`.
+3. A blocked URL resolves to no value (or `null` at that element's index inside a string list). Components show their empty state without making a request. The policy never substitutes a placeholder such as `about:blank`.
 4. A URL is checked once. A value the resolver already checked isn't checked again by component code, so a rewritten URL that points at a proxy doesn't need the proxy's host on the list.
-5. `openUrl` checks its URL in the `navigation` context first. A blocked URL fails with the error code `URL_BLOCKED` and never reaches the host's open-URL handler. The handler only sees allowed URLs and is for presentation, such as a confirmation dialog, not for security decisions. The existing rule that `openUrl` needs a user action still applies.
+5. After the user-activation check passes, `openUrl` checks its resolved string URL in the `navigation` context before calling the host's open-URL handler (missing or non-string values fail as invalid arguments). A blocked URL fails with the error code `URL_BLOCKED` and never reaches the host's open-URL handler. The handler only sees allowed URLs and is for presentation, such as a confirmation dialog, not for security decisions.
 6. Components and functions that build a URL themselves, such as a Markdown renderer or a chart that loads data, call the policy through the context object they already receive.
 
 ## Reporting blocked URLs
 
-A blocked URL produces a `URL_BLOCKED` warning (or, for `openUrl`, a `URL_BLOCKED` error) that never carries the URL itself, only a redacted form:
+A blocked URL produces a `URL_BLOCKED` diagnostic on the surface error/warning channel (or, for `openUrl`, a `URL_BLOCKED` error) that never carries the URL itself, only a redacted form:
 
-1. An `http(s)` URL with no unsafe characters whose host passes the baseline host checks redacts to `scheme://host[:port]`. The host is written as the allowlist compares it: percent-decoded, lowercase, with one trailing dot dropped, and IPv6 addresses in compressed form. A default port is left out.
-2. Any other `http(s)` URL redacts to its scheme alone, such as `https:`.
-3. A `data:` URL keeps its media type (`data:image/png`), or `data:` without one. Other schemes keep only the scheme (`javascript:`), and a relative URL redacts to `relative`.
+1. An `http(s)` URL with no unsafe characters whose host and optional numeric port (`0` to `65535`) pass the baseline checks redacts to lowercase `scheme://host[:port]`. The host is written as the allowlist compares it: percent-decoded, lowercase, with one trailing dot dropped, and IPv6 addresses in compressed form. A default port (`80` for `http`, `443` for `https`) is left out.
+2. Any other `http(s)` URL redacts to its lowercase scheme alone (`http:` or `https:`).
+3. A `data:` URL with a `,` and a valid `type/subtype` before the first `;` or `,` (with no unsafe characters) redacts to lowercase `data:type/subtype`; any other `data:` URL redacts to `data:`. Other schemes redact to lowercase `scheme:`, and any input without a leading scheme (including empty strings, `//...`, or inputs with leading whitespace) redacts to `relative`.
 
 Userinfo, path, query, fragment, and `data:` payloads never appear in a report.
 
