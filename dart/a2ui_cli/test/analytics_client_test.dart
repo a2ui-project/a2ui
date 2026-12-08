@@ -1556,42 +1556,56 @@ void main() {
         // Intentionally leave request.response open without answering.
       });
 
-      final unhandledErrors = <Object>[];
-      try {
-        await runZonedGuarded(
-          () async {
-            final Analytics analytics = createCliAnalytics(
+      // An error thrown in the guarded zone goes to the zone's handler and
+      // never reaches a listener outside the zone, so the test waits on this
+      // completer instead of on the body's future.
+      final bodyDone = Completer<void>();
+      Future<void> sendThenClose() async {
+        try {
+          final Analytics analytics = createCliAnalytics(
+            measurementId: 'test-measurement-id',
+            apiSecret: 'test-api-secret',
+            // Without this, the CI variables of the machine running the test
+            // turn sending off.
+            environment: const <String, String>{},
+            stateDirectory: stateDir,
+            stderrHasTerminal: true,
+            transport: MeasurementProtocolTransport(
               measurementId: 'test-measurement-id',
               apiSecret: 'test-api-secret',
-              stateDirectory: stateDir,
-              stderrHasTerminal: true,
-              transport: MeasurementProtocolTransport(
-                measurementId: 'test-measurement-id',
-                apiSecret: 'test-api-secret',
-                endpoint: Uri.http('127.0.0.1:${server.port}', '/mp/collect'),
-              ),
-            );
+              endpoint: Uri.http('127.0.0.1:${server.port}', '/mp/collect'),
+            ),
+          );
 
-            analytics.send(
-              const CommandFinishedEvent(
-                command: 'lint',
-                outcome: CommandOutcome.success,
-                durationMs: 10,
-              ),
-            );
-            await accepted.future.timeout(const Duration(seconds: 2));
+          analytics.send(
+            const CommandFinishedEvent(
+              command: 'lint',
+              outcome: CommandOutcome.success,
+              durationMs: 10,
+            ),
+          );
+          await accepted.future.timeout(const Duration(seconds: 2));
 
-            final stopwatch = Stopwatch()..start();
-            await analytics.close();
-            stopwatch.stop();
+          final stopwatch = Stopwatch()..start();
+          await analytics.close();
+          stopwatch.stop();
 
-            expect(stopwatch.elapsedMilliseconds, lessThan(800));
-            await Future<void>.delayed(const Duration(milliseconds: 50));
-          },
-          (Object error, StackTrace _) {
-            unhandledErrors.add(error);
-          },
-        );
+          expect(stopwatch.elapsedMilliseconds, lessThan(800));
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        } finally {
+          bodyDone.complete();
+        }
+      }
+
+      final unhandledErrors = <Object>[];
+      try {
+        runZonedGuarded(() => unawaited(sendThenClose()), (
+          Object error,
+          StackTrace _,
+        ) {
+          unhandledErrors.add(error);
+        });
+        await bodyDone.future;
         expect(unhandledErrors, isEmpty);
       } finally {
         await sub.cancel();
