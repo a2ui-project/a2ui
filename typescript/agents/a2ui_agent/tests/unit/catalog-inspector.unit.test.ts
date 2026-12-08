@@ -123,4 +123,35 @@ describe('experimental warnings and facade exports', () => {
     ) as {createSurface?: {surfaceId?: string}} | undefined;
     expect(createSurface?.createSurface?.surfaceId).toBe('custom_surface');
   });
+
+  it('classifies a top-level object with componentId and path as structured, not child_list', () => {
+    process.env[SUPPRESS_EXPERIMENTAL_WARNINGS_ENV_VAR] = '1';
+    const catalog = new InMemoryCatalogProvider({
+      catalogId: 'https://example.com/cat/custom-obj/v1',
+      protocolVersion: '1.0',
+      components: {
+        LinkTarget: {
+          type: 'object',
+          properties: {
+            id: {type: 'string'},
+            component: {const: 'LinkTarget'},
+            target: {
+              type: 'object',
+              properties: {
+                componentId: {type: 'string'},
+                path: {type: 'string'},
+              },
+            },
+          },
+          required: ['id', 'component', 'target'],
+        },
+      },
+    }).load();
+
+    const inspector = new CatalogSchemaInspector(catalog);
+    const info = inspector.propertyInfo('LinkTarget', 'target');
+
+    expect(info.kind).toBe('structured');
+    expect(info.valueType).toBe('object');
+  });
 });

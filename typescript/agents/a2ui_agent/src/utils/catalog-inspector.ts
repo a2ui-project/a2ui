@@ -153,10 +153,6 @@ function isChildListSchema(propSchema: Record<string, unknown>, refs: readonly s
   if (refMatches(refs, ['ChildList'])) {
     return true;
   }
-  const directProps = propSchema.properties;
-  if (isPlainObject(directProps) && 'componentId' in directProps && 'path' in directProps) {
-    return true;
-  }
   for (const sub of combinatorObjects(propSchema)) {
     const props = sub.properties;
     if (isPlainObject(props) && 'componentId' in props && 'path' in props) {
