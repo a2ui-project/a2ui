@@ -239,7 +239,7 @@ _(Where `<ver>` is `v1.0` or `v0.9.1`.)_
     2. **Inference Pipeline Visual (`<InferencePipeline />`)**: 3-stage Astro/Tailwind card (`Prompt Synthesis` $\rightarrow$ `Model Generation` $\rightarrow$ `Wire Compilation & Validation`).
     3. **Express vs. Wire JSON**: Side-by-side Express vs. compiled wire JSON example (`v1.0` and `v0.9.1`).
     4. **How Inference Formats Stay Swappable**: Catalog-agnostic prompt synthesis, bidirectional translation (`compile` / `decompile`), incremental stream compilation, and a concise illustrative multi-SDK (`TypeScript` | `Python` | `Dart`) snippet showing `InferenceFormatFactory` pluggability on `A2uiGenerator`.
-    5. **Token and Latency Benchmarks**: Single authoritative benchmark table on `core_v1_0`.
+    5. **Token and Latency Benchmarks**: Single authoritative benchmark table for the v1.0 eval suite.
 
 <a id="security-and-trust-boundaries"></a>
 
