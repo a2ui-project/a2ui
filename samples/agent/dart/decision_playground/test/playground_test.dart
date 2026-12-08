@@ -14,7 +14,9 @@
 
 // ignore_for_file: experimental_member_use
 
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:a2ui_agent_experimental/a2ui_agent_experimental.dart';
 import 'package:a2ui_decision_playground/adapters.dart';
@@ -24,10 +26,57 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:test/test.dart';
 
+final class _DelayedTrackingBackend implements PlaygroundBackend {
+  _DelayedTrackingBackend(
+    this.backendKind, {
+    required this.modelId,
+    required this.gate,
+  });
+
+  @override
+  final String backendKind;
+
+  @override
+  final String modelId;
+
+  @override
+  String? get endpointUrl => null;
+
+  final Completer<void> gate;
+  final PlaygroundMockBackend _delegate = PlaygroundMockBackend();
+  int activeCalls = 0;
+  int totalCalls = 0;
+  bool closed = false;
+  bool closedWhileInFlight = false;
+
+  @override
+  Future<BackendCallResult> callWithMetadata(DecisionBatch batch) async {
+    activeCalls++;
+    totalCalls++;
+    try {
+      await gate.future;
+      if (closed) closedWhileInFlight = true;
+      return await _delegate.callWithMetadata(batch);
+    } finally {
+      activeCalls--;
+    }
+  }
+
+  @override
+  Future<List<DecisionAnswer>> call(DecisionBatch batch) async =>
+      (await callWithMetadata(batch)).answers;
+
+  @override
+  void close() {
+    if (activeCalls > 0) closedWhileInFlight = true;
+    closed = true;
+  }
+}
+
 void main() {
   group('HTTP Decision Adapters', () {
-    test('GeminiDecisionAdapter serializes /v1beta/decisions wire format and '
-        'parses answers', () async {
+    test('GeminiDecisionAdapter serializes /v1beta/decisions wire format with '
+        'q_\$idx IDs and parses answers with per-call latency', () async {
       Map<String, Object?>? capturedBody;
       Map<String, String>? capturedHeaders;
       final mockClient = MockClient((http.Request req) async {
@@ -37,8 +86,8 @@ void main() {
           jsonEncode({
             'latency_ms': 12.5,
             'answers': {
-              'q_bool': {'noul': 0.91},
-              'q_choice': {
+              'q_0': {'noul': 0.91},
+              'q_1': {
                 'probabilities': {'host_health': 0.85, 'none': 0.15},
               },
             },
@@ -72,13 +121,17 @@ void main() {
         ],
       );
 
-      final List<DecisionAnswer> answers = await adapter(batch);
+      final BackendCallResult callResult = await adapter.callWithMetadata(
+        batch,
+      );
+      final List<DecisionAnswer> answers = callResult.answers;
       expect(capturedHeaders?['x-goog-api-key'], 'test-gemini-key');
       expect(capturedBody?['model'], defaultGeminiDecisionModel);
       expect(capturedBody?['input'], 'Show host health');
       final Map<String, Object?> wireQs = (capturedBody!['questions']! as Map)
           .cast<String, Object?>();
-      final Map<String, Object?> boolQ = (wireQs['q_bool']! as Map)
+      expect(wireQs.keys, containsAll(['q_0', 'q_1']));
+      final Map<String, Object?> boolQ = (wireQs['q_0']! as Map)
           .cast<String, Object?>();
       expect(boolQ['type'], 'noul');
       expect(
@@ -86,10 +139,283 @@ void main() {
         'Visual UI helps',
       );
       expect(answers.length, 2);
+      expect(answers[0].questionId, 'q_bool');
       expect(answers[0].yes, closeTo(0.91, 1e-6));
+      expect(answers[1].questionId, 'q_choice');
       expect(answers[1].top().$1, 'host_health');
-      expect(adapter.lastCallLatencyMs, 12.5);
+      expect(callResult.serverLatencyMs, 12.5);
     });
+
+    test('GeminiDecisionAdapter and SystemOne short-circuit HTTP when '
+        'wireQuestions is empty', () async {
+      var httpCalls = 0;
+      final mockClient = MockClient((http.Request req) async {
+        httpCalls++;
+        return http.Response('{}', 500);
+      });
+      final singleChoiceBatch = DecisionBatch(
+        state: 'Single option',
+        questions: [
+          DecisionQuestion(
+            id: 'only_one',
+            kind: QuestionKind.choice,
+            prompt: 'Pick one',
+            options: const ['host_health'],
+            allowNone: false,
+          ),
+        ],
+      );
+
+      final gemini = GeminiDecisionAdapter(client: mockClient);
+      final List<DecisionAnswer> geminiAnswers = await gemini(
+        singleChoiceBatch,
+      );
+      expect(httpCalls, 0);
+      expect(geminiAnswers.single.top().$1, 'host_health');
+      expect(geminiAnswers.single.top().$2, 1.0);
+
+      final sysOne = JevDecisionAdapter(
+        'https://sysone.example/v1/systemone',
+        modelId: 'sys-1',
+        wireFormat: DecisionWireFormat.systemOne,
+        client: mockClient,
+      );
+      final List<DecisionAnswer> sysAnswers = await sysOne(singleChoiceBatch);
+      expect(httpCalls, 0);
+      expect(sysAnswers.single.top().$1, 'host_health');
+    });
+
+    test(
+      'adapters validate endpoint URLs, maxLogprobs, and timeoutSeconds',
+      () {
+        for (final badUrl in [
+          '',
+          'not-a-url',
+          'ftp://example.com/v1',
+          'https:///missing-host',
+        ]) {
+          expect(
+            () => JevDecisionAdapter(badUrl, modelId: 'm'),
+            throwsArgumentError,
+          );
+          expect(
+            () => StepZeroLogprobAdapter(badUrl, modelId: 'm'),
+            throwsArgumentError,
+          );
+        }
+        expect(
+          () => JevDecisionAdapter(
+            'https://jev.example/v1',
+            modelId: 'm',
+            timeoutSeconds: 0,
+          ),
+          throwsArgumentError,
+        );
+        expect(
+          () => StepZeroLogprobAdapter(
+            'https://llm.example/v1/completions',
+            modelId: 'm',
+            maxLogprobs: 0,
+          ),
+          throwsArgumentError,
+        );
+        expect(
+          () => StepZeroLogprobAdapter(
+            'https://llm.example/v1/completions',
+            modelId: 'm',
+            maxLogprobs: 21,
+          ),
+          throwsArgumentError,
+        );
+        for (final double badTimeout in [
+          0.0,
+          -1.0,
+          double.nan,
+          double.infinity,
+        ]) {
+          expect(
+            () => StepZeroLogprobAdapter(
+              'https://llm.example/v1/completions',
+              modelId: 'm',
+              timeoutSeconds: badTimeout,
+            ),
+            throwsArgumentError,
+          );
+        }
+      },
+    );
+
+    test('adapters wrap HTTP, timeout, transport, and invalid JSON errors in '
+        'DecisionModelError', () async {
+      final batch = DecisionBatch(
+        state: 'Check cpu',
+        questions: [
+          DecisionQuestion(
+            id: 'q1',
+            kind: QuestionKind.boolean,
+            prompt: 'Needs UI?',
+            allowNone: false,
+          ),
+        ],
+      );
+
+      final httpErrClient = MockClient(
+        (_) async => http.Response('server error', 502),
+      );
+      final invalidJsonClient = MockClient(
+        (_) async => http.Response('not-json', 200),
+      );
+      final transportErrClient = MockClient(
+        (_) async => throw const SocketException('connection refused'),
+      );
+      final timeoutClient = MockClient((_) async {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        return http.Response('{}', 200);
+      });
+
+      for (final PlaygroundBackend adapter in [
+        JevDecisionAdapter(
+          'https://jev.example/v1',
+          modelId: 'jev',
+          client: httpErrClient,
+        ),
+        StepZeroLogprobAdapter(
+          'https://llm.example/v1/completions',
+          modelId: 'gpt',
+          client: httpErrClient,
+        ),
+      ]) {
+        await expectLater(
+          adapter(batch),
+          throwsA(
+            isA<DecisionModelError>().having(
+              (DecisionModelError e) => e.errorCode,
+              'errorCode',
+              DecisionErrorCode.decisionBackendError,
+            ),
+          ),
+        );
+      }
+
+      for (final PlaygroundBackend adapter in [
+        JevDecisionAdapter(
+          'https://jev.example/v1',
+          modelId: 'jev',
+          client: invalidJsonClient,
+        ),
+        StepZeroLogprobAdapter(
+          'https://llm.example/v1/completions',
+          modelId: 'gpt',
+          client: invalidJsonClient,
+        ),
+      ]) {
+        await expectLater(
+          adapter(batch),
+          throwsA(
+            isA<DecisionModelError>().having(
+              (DecisionModelError e) => e.errorCode,
+              'errorCode',
+              DecisionErrorCode.decisionContractError,
+            ),
+          ),
+        );
+      }
+
+      for (final PlaygroundBackend adapter in [
+        JevDecisionAdapter(
+          'https://jev.example/v1',
+          modelId: 'jev',
+          client: transportErrClient,
+        ),
+        StepZeroLogprobAdapter(
+          'https://llm.example/v1/completions',
+          modelId: 'gpt',
+          client: transportErrClient,
+        ),
+      ]) {
+        await expectLater(
+          adapter(batch),
+          throwsA(
+            isA<DecisionModelError>().having(
+              (DecisionModelError e) => e.errorCode,
+              'errorCode',
+              DecisionErrorCode.decisionBackendError,
+            ),
+          ),
+        );
+      }
+
+      for (final PlaygroundBackend adapter in [
+        JevDecisionAdapter(
+          'https://jev.example/v1',
+          modelId: 'jev',
+          timeoutSeconds: 0.02,
+          client: timeoutClient,
+        ),
+        StepZeroLogprobAdapter(
+          'https://llm.example/v1/completions',
+          modelId: 'gpt',
+          timeoutSeconds: 0.02,
+          client: timeoutClient,
+        ),
+      ]) {
+        await expectLater(
+          adapter(batch),
+          throwsA(
+            isA<DecisionModelError>().having(
+              (DecisionModelError e) => e.errorCode,
+              'errorCode',
+              DecisionErrorCode.decisionTimeout,
+            ),
+          ),
+        );
+      }
+    });
+
+    test(
+      'StepZeroLogprobAdapter normalizes lowercase and whitespace tokens',
+      () async {
+        final chatClient = MockClient((http.Request req) async {
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {
+                  'logprobs': {
+                    'content': [
+                      {
+                        'top_logprobs': [
+                          {'token': ' a ', 'logprob': -0.05},
+                          {'token': ' b', 'logprob': -3.0},
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            200,
+          );
+        });
+        final adapter = StepZeroLogprobAdapter(
+          'https://llm.example/v1/chat/completions',
+          modelId: 'gpt-4o-mini',
+          client: chatClient,
+        );
+        final batch = DecisionBatch(
+          state: 'Show metrics',
+          questions: [
+            DecisionQuestion(
+              id: 'gate:needs_ui',
+              kind: QuestionKind.boolean,
+              prompt: 'Needs UI?',
+              allowNone: false,
+            ),
+          ],
+        );
+        final List<DecisionAnswer> answers = await adapter(batch);
+        expect(answers.single.yes, greaterThan(0.9));
+      },
+    );
 
     test(
       'JevDecisionAdapter serializes native and systemOne wire formats',
@@ -409,6 +735,239 @@ void main() {
         expect(abstained.text, contains('gate'));
       },
     );
+
+    test(
+      'handles /backend, /mode, /budget, and /tool error paths cleanly',
+      () async {
+        final PlaygroundTurnResult badMode = await agent.handleTextTurn(
+          '/mode nonexistent',
+          contextId: 'ctx-err',
+        );
+        expect(badMode.text, contains("Unknown mode 'nonexistent'"));
+
+        final PlaygroundTurnResult badBackend = await agent.handleTextTurn(
+          '/backend nonexistent',
+          contextId: 'ctx-err',
+        );
+        expect(badBackend.text, contains("Unknown backend 'nonexistent'"));
+
+        final PlaygroundTurnResult badBudgetNeg = await agent.handleTextTurn(
+          '/budget -50',
+          contextId: 'ctx-err',
+        );
+        expect(badBudgetNeg.text, contains('Expected positive milliseconds'));
+
+        final PlaygroundTurnResult badBudgetText = await agent.handleTextTurn(
+          '/budget abc',
+          contextId: 'ctx-err',
+        );
+        expect(badBudgetText.text, contains('Expected positive milliseconds'));
+
+        final PlaygroundTurnResult badTool = await agent.handleTextTurn(
+          '/tool unknown_tool',
+          contextId: 'ctx-err',
+        );
+        expect(badTool.text, contains("Unknown tool 'unknown_tool'"));
+
+        final failingAgent = PlaygroundAgent(
+          backendFactory: (String kind) =>
+              throw ArgumentError('missing credentials for $kind'),
+        );
+        addTearDown(failingAgent.close);
+        final PlaygroundTurnResult switchFail = await failingAgent
+            .handleTextTurn('/backend jev', contextId: 'ctx-fail');
+        expect(switchFail.text, contains('Could not switch backend'));
+      },
+    );
+
+    test('trace rawAnswers includes boolean/categorical kind matching '
+        'inspector schema', () async {
+      final PlaygroundTurnResult res = await agent.handleTextTurn(
+        'Show host_health dashboard for prod-1',
+        contextId: 'ctx-raw-answers',
+        includeTrace: true,
+      );
+      final List<Object?> candidates = res.trace!['candidates']! as List;
+      final Map<String, Object?> firstCandidate = (candidates.first! as Map)
+          .cast<String, Object?>();
+      final Map<String, Object?> decisionOutput =
+          (firstCandidate['decisionOutput']! as Map).cast<String, Object?>();
+      final List<Object?> rawAnswers = decisionOutput['rawAnswers']! as List;
+      expect(rawAnswers, isNotEmpty);
+      for (final entry in rawAnswers) {
+        final Map<String, Object?> map = (entry! as Map)
+            .cast<String, Object?>();
+        expect(map['kind'], anyOf('boolean', 'categorical'));
+      }
+    });
+
+    test('concurrent turns do not overwrite each other\'s recorded calls and '
+        'backend switch is isolated per session without closing in-flight '
+        'backends', () async {
+      final gate1 = Completer<void>();
+      final gate2 = Completer<void>();
+      final initialBackend = _DelayedTrackingBackend(
+        'mock',
+        modelId: 'initial-mock',
+        gate: gate1,
+      );
+      final replacementBackend = _DelayedTrackingBackend(
+        'jev',
+        modelId: 'replacement-jev',
+        gate: gate2,
+      );
+      final concurrentAgent = PlaygroundAgent(
+        backend: initialBackend,
+        backendFactory: (_) => replacementBackend,
+      );
+      addTearDown(concurrentAgent.close);
+
+      // Start two overlapping turns on different sessions.
+      final Future<PlaygroundTurnResult> turnA = concurrentAgent.handleTextTurn(
+        'What is the capital of France?',
+        contextId: 'sess-a',
+        includeTrace: true,
+      );
+      final Future<PlaygroundTurnResult> turnB = concurrentAgent.handleTextTurn(
+        '/tool host',
+        contextId: 'sess-b',
+        includeTrace: true,
+      );
+
+      // Yield so both turns enter the backend.
+      await Future<void>.delayed(Duration.zero);
+      expect(initialBackend.activeCalls, 2);
+
+      // Switch backend for sess-a only while turns are in flight.
+      final PlaygroundTurnResult switched = await concurrentAgent
+          .handleTextTurn('/backend jev', contextId: 'sess-a');
+      expect(switched.backendKind, 'jev');
+      // Default backend is still in use and must not be closed.
+      expect(initialBackend.closed, isFalse);
+
+      // Switch global backend while turns are still in flight: old backend
+      // must wait until in-flight turns finish before closing.
+      concurrentAgent.switchBackend('jev');
+      expect(initialBackend.closed, isFalse);
+      expect(initialBackend.closedWhileInFlight, isFalse);
+
+      gate1.complete();
+      gate2.complete();
+      final List<PlaygroundTurnResult> results = await Future.wait([
+        turnA,
+        turnB,
+      ]);
+
+      expect(initialBackend.closed, isTrue);
+      expect(initialBackend.closedWhileInFlight, isFalse);
+
+      // Both turns kept their own non-empty recorded calls.
+      for (final r in results) {
+        final Map<String, Object?> candidate =
+            ((r.trace!['candidates']! as List).first! as Map)
+                .cast<String, Object?>();
+        final Map<String, Object?> metrics = (candidate['metrics']! as Map)
+            .cast<String, Object?>();
+        expect(metrics['decisionCalls'], greaterThan(0));
+      }
+
+      // Session isolation: sess-b still uses the default backend, while
+      // switching sess-a does not mutate another session's custom backend.
+      final isoAgent = PlaygroundAgent(
+        backendFactory: (String kind) => _DelayedTrackingBackend(
+          kind,
+          modelId: 'model-$kind',
+          gate: Completer<void>()..complete(),
+        ),
+      );
+      addTearDown(isoAgent.close);
+      await isoAgent.handleTextTurn('/backend jev', contextId: 'iso-1');
+      final PlaygroundTurnResult help1 = await isoAgent.handleTextTurn(
+        '/help',
+        contextId: 'iso-1',
+      );
+      final PlaygroundTurnResult help2 = await isoAgent.handleTextTurn(
+        '/help',
+        contextId: 'iso-2',
+      );
+      expect(help1.backendKind, 'jev');
+      expect(help2.backendKind, 'mock');
+    });
+
+    test('RPC predicate rate limiting is isolated per contextId', () async {
+      final limitedAgent = PlaygroundAgent(
+        rateLimiter: SessionRateLimiter(maxCalls: 1, windowSeconds: 60.0),
+      );
+      addTearDown(limitedAgent.close);
+
+      Map<String, Object?> rpcCall(String callId) => {
+        'version': '1.0',
+        'callAgentFunction': {
+          'surfaceId': 'rpc_form_1',
+          'functionCallId': callId,
+          'callFunction': {
+            '@call': 'is_actionable_bug_report',
+            'args': {
+              'value':
+                  'Steps to reproduce: open checkout, click submit, 503 error',
+            },
+          },
+        },
+      };
+
+      // First call on session A succeeds.
+      final PlaygroundTurnResult a1 = await limitedAgent.handleRpcMessages([
+        rpcCall('a-1'),
+      ], contextId: 'rate-sess-a');
+      final Map<String, Object?> respA1 =
+          (a1.messages.single['agentFunctionResponse']! as Map)
+              .cast<String, Object?>();
+      expect(respA1['value'], isTrue);
+
+      // Second call on session A is rate-limited (returns error or false).
+      final PlaygroundTurnResult a2 = await limitedAgent.handleRpcMessages([
+        rpcCall('a-2'),
+      ], contextId: 'rate-sess-a');
+      final Map<String, Object?> respA2 =
+          (a2.messages.single['agentFunctionResponse']! as Map)
+              .cast<String, Object?>();
+      expect(respA2['error'] != null || respA2['value'] == false, isTrue);
+
+      // Session B still has its own fresh quota and succeeds.
+      final PlaygroundTurnResult b1 = await limitedAgent.handleRpcMessages([
+        rpcCall('b-1'),
+      ], contextId: 'rate-sess-b');
+      final Map<String, Object?> respB1 =
+          (b1.messages.single['agentFunctionResponse']! as Map)
+              .cast<String, Object?>();
+      expect(respB1['value'], isTrue);
+      expect(respB1['error'], isNull);
+    });
+
+    test('evicts least-recently-used sessions beyond maxSessions', () async {
+      final cappedAgent = PlaygroundAgent(maxSessions: 2);
+      addTearDown(cappedAgent.close);
+
+      await cappedAgent.handleTextTurn('/mode binder', contextId: 'lru-1');
+      await cappedAgent.handleTextTurn('/mode gated', contextId: 'lru-2');
+      // Touch lru-1 so lru-2 becomes the oldest.
+      await cappedAgent.handleTextTurn('/help', contextId: 'lru-1');
+      // Adding lru-3 evicts lru-2.
+      await cappedAgent.handleTextTurn('/mode prose', contextId: 'lru-3');
+
+      final PlaygroundTurnResult h1 = await cappedAgent.handleTextTurn(
+        '/help',
+        contextId: 'lru-1',
+      );
+      expect(h1.mode, PlaygroundMode.binder);
+
+      // lru-2 was evicted, so it resets to the initial cascade mode.
+      final PlaygroundTurnResult h2 = await cappedAgent.handleTextTurn(
+        '/help',
+        contextId: 'lru-2',
+      );
+      expect(h2.mode, PlaygroundMode.cascade);
+    });
   });
 
   group('PlaygroundServer A2A JSON-RPC + SSE over loopback HttpServer', () {
@@ -423,7 +982,8 @@ void main() {
       await server.close(force: true);
     });
 
-    test('serves /.well-known/agent-card.json and CORS headers', () async {
+    test('serves /.well-known/agent-card.json and restricts CORS to localhost '
+        'origins', () async {
       final http.Response res = await http.get(
         Uri.parse('${server.baseUrl}/.well-known/agent-card.json'),
         headers: {'origin': 'http://localhost:5173'},
@@ -433,11 +993,199 @@ void main() {
         res.headers['access-control-allow-origin'],
         'http://localhost:5173',
       );
+      expect(res.headers['access-control-allow-credentials'], 'true');
       final Map<String, Object?> card = (jsonDecode(res.body) as Map)
           .cast<String, Object?>();
       expect(card['name'], 'A2UI Decision Playground');
       expect((card['capabilities']! as Map)['streaming'], isTrue);
       expect(jsonEncode(card), contains(a2uiExtensionUri));
+
+      // 127.0.0.1 with port is also allowed.
+      final http.Response loopbackRes = await http.get(
+        Uri.parse('${server.baseUrl}/.well-known/agent-card.json'),
+        headers: {'origin': 'http://127.0.0.1:8080'},
+      );
+      expect(
+        loopbackRes.headers['access-control-allow-origin'],
+        'http://127.0.0.1:8080',
+      );
+
+      // Untrusted origins must not be reflected.
+      for (final untrusted in [
+        'https://evil.example',
+        'http://localhost.evil.com:5173',
+        'http://localhost:5173/extra',
+        'https://localhost:5173',
+      ]) {
+        final http.Response untrustedRes = await http.get(
+          Uri.parse('${server.baseUrl}/.well-known/agent-card.json'),
+          headers: {'origin': untrusted},
+        );
+        expect(untrustedRes.statusCode, 200);
+        expect(untrustedRes.headers['access-control-allow-origin'], isNull);
+        expect(
+          untrustedRes.headers['access-control-allow-credentials'],
+          isNull,
+        );
+      }
+    });
+
+    test('handles OPTIONS preflight and 404 for unknown routes', () async {
+      final client = http.Client();
+      addTearDown(client.close);
+      final req = http.Request('OPTIONS', Uri.parse('${server.baseUrl}/'))
+        ..headers['origin'] = 'http://localhost:5173';
+      final http.StreamedResponse preflight = await client.send(req);
+      expect(preflight.statusCode, 204);
+      expect(
+        preflight.headers['access-control-allow-origin'],
+        'http://localhost:5173',
+      );
+      await preflight.stream.drain<void>();
+
+      final http.Response notFound = await http.get(
+        Uri.parse('${server.baseUrl}/unknown'),
+      );
+      expect(notFound.statusCode, 404);
+    });
+
+    test('rejects oversized request bodies with HTTP 413', () async {
+      final cappedServer = PlaygroundServer(
+        PlaygroundAgent(),
+        maxRequestBodyBytes: 128,
+      );
+      await cappedServer.start(host: '127.0.0.1', port: 0);
+      addTearDown(() => cappedServer.close(force: true));
+
+      final http.Response res = await http.post(
+        Uri.parse('${cappedServer.baseUrl}/'),
+        headers: {'content-type': 'application/json'},
+        body: jsonEncode({'padding': 'x' * 512}),
+      );
+      expect(res.statusCode, 413);
+    });
+
+    test('dispatches A2UI v1.0 client actions to handleClientAction', () async {
+      final http.Response res = await http.post(
+        Uri.parse('${server.baseUrl}/'),
+        headers: {'content-type': 'application/json'},
+        body: jsonEncode({
+          'jsonrpc': '2.0',
+          'id': 'act-1',
+          'method': 'message/send',
+          'params': {
+            'message': {
+              'kind': 'message',
+              'messageId': 'm-act',
+              'role': 'user',
+              'contextId': 'ctx-action',
+              'parts': [
+                {
+                  'kind': 'data',
+                  'data': {
+                    'version': '1.0',
+                    'action': {
+                      'name': 'restart_host',
+                      'context': {'host': 'prod-1'},
+                    },
+                  },
+                },
+              ],
+              'metadata': {'a2uiPlaygroundInspector': true},
+            },
+          },
+        }),
+      );
+      expect(res.statusCode, 200);
+      final Map<String, Object?> body = (jsonDecode(res.body) as Map)
+          .cast<String, Object?>();
+      expect(body['error'], isNull);
+      expect(jsonEncode(body['result']), contains('restart_host'));
+      expect(jsonEncode(body['result']), contains('prod-1'));
+    });
+
+    test('returns JSON-RPC -32700, -32601, and -32602 with sanitized error '
+        'messages', () async {
+      final loggedErrors = <Object>[];
+      final quietServer = PlaygroundServer(
+        PlaygroundAgent(),
+        onError: (Object e, StackTrace _) => loggedErrors.add(e),
+      );
+      await quietServer.start(host: '127.0.0.1', port: 0);
+      addTearDown(() => quietServer.close(force: true));
+
+      // -32700 Parse error
+      final http.Response parseRes = await http.post(
+        Uri.parse('${quietServer.baseUrl}/'),
+        headers: {'content-type': 'application/json'},
+        body: '{invalid json',
+      );
+      expect(parseRes.statusCode, 400);
+      final Map<String, Object?> parseErr =
+          ((jsonDecode(parseRes.body) as Map)['error']! as Map)
+              .cast<String, Object?>();
+      expect(parseErr['code'], -32700);
+      expect(parseErr['message'], 'Parse error');
+      expect(loggedErrors, isNotEmpty);
+
+      // -32601 Method not found
+      final http.Response methodRes = await http.post(
+        Uri.parse('${quietServer.baseUrl}/'),
+        headers: {'content-type': 'application/json'},
+        body: jsonEncode({
+          'jsonrpc': '2.0',
+          'id': 'm-nf',
+          'method': 'tasks/unknown',
+        }),
+      );
+      expect(methodRes.statusCode, 200);
+      final Map<String, Object?> methodErr =
+          ((jsonDecode(methodRes.body) as Map)['error']! as Map)
+              .cast<String, Object?>();
+      expect(methodErr['code'], -32601);
+
+      // -32602 Invalid params when contextId is not a string
+      final http.Response invalidCtxRes = await http.post(
+        Uri.parse('${quietServer.baseUrl}/'),
+        headers: {'content-type': 'application/json'},
+        body: jsonEncode({
+          'jsonrpc': '2.0',
+          'id': 'bad-ctx',
+          'method': 'message/send',
+          'params': {
+            'message': {
+              'kind': 'message',
+              'contextId': 12345,
+              'parts': [
+                {'kind': 'text', 'text': '/help'},
+              ],
+            },
+          },
+        }),
+      );
+      expect(invalidCtxRes.statusCode, 200);
+      final Map<String, Object?> ctxErr =
+          ((jsonDecode(invalidCtxRes.body) as Map)['error']! as Map)
+              .cast<String, Object?>();
+      expect(ctxErr['code'], -32602);
+    });
+
+    test('rejects double start() and brackets IPv6 hosts in baseUrl', () async {
+      await expectLater(
+        server.start(host: '127.0.0.1', port: 0),
+        throwsStateError,
+      );
+
+      final ipv6Server = PlaygroundServer(PlaygroundAgent());
+      try {
+        await ipv6Server.start(host: '::1', port: 0);
+      } on SocketException {
+        // IPv6 loopback may be disabled in some container environments.
+        return;
+      }
+      addTearDown(() => ipv6Server.close(force: true));
+      expect(ipv6Server.baseUrl, startsWith('http://[::1]:'));
+      expect(Uri.tryParse(ipv6Server.baseUrl), isNotNull);
     });
 
     test('handles message/send with inspector trace metadata', () async {

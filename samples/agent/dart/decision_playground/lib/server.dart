@@ -15,11 +15,24 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'agent.dart';
 
 /// A2UI v1.0 A2A extension URI advertised on the AgentCard.
 const String a2uiExtensionUri = 'https://a2ui.org/a2a-extension/a2ui/v1.0';
+
+/// Default maximum HTTP request body size (1 MiB) accepted by
+/// [PlaygroundServer].
+const int defaultMaxRequestBodyBytes = 1024 * 1024;
+
+final RegExp _allowedCorsOriginRe = RegExp(
+  r'^http://(localhost|127\.0\.0\.1):\d+$',
+);
+
+final class _PayloadTooLargeException implements Exception {
+  const _PayloadTooLargeException();
+}
 
 /// Builds the A2A `AgentCard` JSON served at `/.well-known/agent-card.json`.
 Map<String, Object?> buildPlaygroundAgentCard(
@@ -77,29 +90,43 @@ Map<String, Object?> buildPlaygroundAgentCard(
 final class _ExtractedIncoming {
   const _ExtractedIncoming({
     required this.rpcMessages,
+    required this.clientActions,
     required this.textQuery,
     this.pastedPayload,
   });
 
   final List<Map<String, Object?>> rpcMessages;
+  final List<Map<String, Object?>> clientActions;
   final String textQuery;
   final Object? pastedPayload;
+}
+
+bool _isClientAction(Map<Object?, Object?> data) {
+  final Object? action = data['action'];
+  return data['version'] == '1.0' && action is Map && action['name'] is String;
 }
 
 Object? _classifyIncomingDataPart(
   Object? data,
   List<Map<String, Object?>> rpcMessages,
+  List<Map<String, Object?>> clientActions,
 ) {
-  if (data is Map && data.containsKey('callAgentFunction')) {
+  if (data is! Map) return data;
+  if (data.containsKey('useStreaming')) return null;
+  if (data.containsKey('callAgentFunction')) {
     rpcMessages.add(data.cast<String, Object?>());
     return null;
   }
-  if (data is Map && data.containsKey('useStreaming')) return null;
+  if (_isClientAction(data)) {
+    clientActions.add((data['action']! as Map).cast<String, Object?>());
+    return null;
+  }
   return data;
 }
 
 _ExtractedIncoming _extractIncomingParts(List<Object?> parts) {
   final rpcMessages = <Map<String, Object?>>[];
+  final clientActions = <Map<String, Object?>>[];
   final texts = <String>[];
   Object? pastedPayload;
   for (final raw in parts) {
@@ -113,12 +140,14 @@ _ExtractedIncoming _extractIncomingParts(List<Object?> parts) {
       final Object? candidate = _classifyIncomingDataPart(
         part['data'],
         rpcMessages,
+        clientActions,
       );
       if (candidate != null) pastedPayload = candidate;
     }
   }
   return _ExtractedIncoming(
     rpcMessages: rpcMessages,
+    clientActions: clientActions,
     textQuery: texts.join('\n').trim(),
     pastedPayload: pastedPayload,
   );
@@ -141,9 +170,23 @@ List<Map<String, Object?>> _buildOutgoingParts(PlaygroundTurnResult result) => [
 
 /// Minimal A2A JSON-RPC + SSE HTTP server over pure `dart:io` [HttpServer].
 class PlaygroundServer {
-  PlaygroundServer(this.agent);
+  PlaygroundServer(
+    this.agent, {
+    this.maxRequestBodyBytes = defaultMaxRequestBodyBytes,
+    this.onError,
+  }) {
+    if (maxRequestBodyBytes < 1) {
+      throw ArgumentError.value(
+        maxRequestBodyBytes,
+        'maxRequestBodyBytes',
+        'Must be at least 1 byte.',
+      );
+    }
+  }
 
   final PlaygroundAgent agent;
+  final int maxRequestBodyBytes;
+  final void Function(Object error, StackTrace stackTrace)? onError;
   HttpServer? _server;
   int _idCounter = 0;
 
@@ -156,12 +199,21 @@ class PlaygroundServer {
     if (s == null) {
       throw StateError('PlaygroundServer has not been started.');
     }
-    return 'http://${s.address.host}:${s.port}';
+    final String rawHost = s.address.host;
+    final host =
+        (s.address.type == InternetAddressType.IPv6 || rawHost.contains(':')) &&
+            !rawHost.startsWith('[')
+        ? '[$rawHost]'
+        : rawHost;
+    return 'http://$host:${s.port}';
   }
 
   /// Binds and starts listening on [host]:[port]. Pass `port: 0` for an
   /// ephemeral loopback port in tests.
   Future<void> start({String host = 'localhost', int port = 10010}) async {
+    if (_server != null) {
+      throw StateError('PlaygroundServer is already started.');
+    }
     final HttpServer server = await HttpServer.bind(host, port);
     _server = server;
     server.listen((HttpRequest req) => unawaited(_handleRequest(req)));
@@ -174,9 +226,19 @@ class PlaygroundServer {
     agent.close();
   }
 
+  void _logError(String context, Object error, StackTrace stackTrace) {
+    final void Function(Object error, StackTrace stackTrace)? callback =
+        onError;
+    if (callback != null) {
+      callback(error, stackTrace);
+      return;
+    }
+    stderr.writeln('PlaygroundServer $context: $error\n$stackTrace');
+  }
+
   void _applyCors(HttpRequest request, HttpResponse response) {
     final String? origin = request.headers.value('origin');
-    if (origin != null) {
+    if (origin != null && _allowedCorsOriginRe.hasMatch(origin)) {
       response.headers
         ..set('access-control-allow-origin', origin)
         ..set('access-control-allow-credentials', 'true')
@@ -184,8 +246,23 @@ class PlaygroundServer {
         ..set(
           'access-control-allow-headers',
           'content-type, authorization, x-a2a-extensions',
-        );
+        )
+        ..set('vary', 'Origin');
     }
+  }
+
+  Future<String> _readRequestBody(HttpRequest request) async {
+    if (request.contentLength > maxRequestBodyBytes) {
+      throw const _PayloadTooLargeException();
+    }
+    final builder = BytesBuilder(copy: false);
+    await for (final List<int> chunk in request) {
+      if (builder.length + chunk.length > maxRequestBodyBytes) {
+        throw const _PayloadTooLargeException();
+      }
+      builder.add(chunk);
+    }
+    return utf8.decode(builder.takeBytes());
   }
 
   Future<void> _handleRequest(HttpRequest request) async {
@@ -213,20 +290,18 @@ class PlaygroundServer {
       await _writeJson(response, HttpStatus.notFound, {
         'error': 'Not found: ${request.method} $path',
       });
-    } catch (e) {
-      await _writeFallbackInternalError(response, e);
+    } catch (e, st) {
+      _logError('unhandled request error', e, st);
+      await _writeFallbackInternalError(response);
     }
   }
 
-  Future<void> _writeFallbackInternalError(
-    HttpResponse response,
-    Object error,
-  ) async {
+  Future<void> _writeFallbackInternalError(HttpResponse response) async {
     try {
       await _writeJson(response, HttpStatus.internalServerError, {
         'jsonrpc': '2.0',
         'id': null,
-        'error': {'code': -32603, 'message': 'Internal error: $error'},
+        'error': {'code': -32603, 'message': 'Internal error'},
       });
     } catch (_) {
       try {
@@ -241,15 +316,26 @@ class PlaygroundServer {
   ) async {
     final Map<String, Object?> rpc;
     try {
-      final String body = await utf8.decoder.bind(request).join();
+      final String body = await _readRequestBody(request);
       final Object? decoded = jsonDecode(body);
       if (decoded is! Map) throw const FormatException('Expected JSON object');
       rpc = decoded.cast<String, Object?>();
-    } catch (e) {
+    } on _PayloadTooLargeException {
+      await _writeJson(response, HttpStatus.requestEntityTooLarge, {
+        'jsonrpc': '2.0',
+        'id': null,
+        'error': {
+          'code': -32600,
+          'message': 'Request body exceeds maximum allowed size.',
+        },
+      });
+      return;
+    } catch (e, st) {
+      _logError('JSON-RPC parse error', e, st);
       await _writeJson(response, HttpStatus.badRequest, {
         'jsonrpc': '2.0',
         'id': null,
-        'error': {'code': -32700, 'message': 'Parse error: $e'},
+        'error': {'code': -32700, 'message': 'Parse error'},
       });
       return;
     }
@@ -260,7 +346,7 @@ class PlaygroundServer {
       await _writeJson(response, HttpStatus.ok, {
         'jsonrpc': '2.0',
         'id': rpcId,
-        'error': {'code': -32601, 'message': 'Method not found: $method'},
+        'error': {'code': -32601, 'message': 'Method not found'},
       });
       return;
     }
@@ -270,8 +356,19 @@ class PlaygroundServer {
     final Map<String, Object?> message = params['message'] is Map
         ? (params['message']! as Map).cast<String, Object?>()
         : const {};
-    final String contextId =
-        (message['contextId'] as String?) ?? 'ctx-${++_idCounter}';
+    final Object? rawContextId = message['contextId'];
+    if (rawContextId != null && rawContextId is! String) {
+      await _writeJson(response, HttpStatus.ok, {
+        'jsonrpc': '2.0',
+        'id': rpcId,
+        'error': {
+          'code': -32602,
+          'message': 'Invalid params: contextId must be a string.',
+        },
+      });
+      return;
+    }
+    final String contextId = (rawContextId as String?) ?? 'ctx-${++_idCounter}';
     final taskId = 'task-${++_idCounter}';
     final msgId = 'msg-${++_idCounter}';
     final Map<String, Object?> meta = message['metadata'] is Map
@@ -289,11 +386,12 @@ class PlaygroundServer {
         contextId: contextId,
         includeTrace: includeTrace,
       );
-    } catch (e) {
+    } catch (e, st) {
+      _logError('turn dispatch error', e, st);
       await _writeJson(response, HttpStatus.ok, {
         'jsonrpc': '2.0',
         'id': rpcId,
-        'error': {'code': -32603, 'message': 'Internal error: $e'},
+        'error': {'code': -32603, 'message': 'Internal error'},
       });
       return;
     }
@@ -336,6 +434,13 @@ class PlaygroundServer {
     if (incoming.rpcMessages.isNotEmpty) {
       return agent.handleRpcMessages(
         incoming.rpcMessages,
+        contextId: contextId,
+        includeTrace: includeTrace,
+      );
+    }
+    if (incoming.clientActions.isNotEmpty) {
+      return agent.handleClientAction(
+        incoming.clientActions.last,
         contextId: contextId,
         includeTrace: includeTrace,
       );

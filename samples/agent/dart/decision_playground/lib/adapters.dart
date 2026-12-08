@@ -80,6 +80,14 @@ const List<String> _vagueComplaintCues = [
 
 final RegExp _camelBoundaryRe = RegExp(r'(?<=[a-z0-9])(?=[A-Z])');
 
+/// Result of one [PlaygroundBackend.callWithMetadata] invocation.
+final class BackendCallResult {
+  const BackendCallResult({required this.answers, this.serverLatencyMs});
+
+  final List<DecisionAnswer> answers;
+  final double? serverLatencyMs;
+}
+
 /// Common interface implemented by all playground decision backends.
 abstract interface class PlaygroundBackend {
   /// Short backend kind (`mock`, `gemini`, `jev`, `step0`).
@@ -91,8 +99,9 @@ abstract interface class PlaygroundBackend {
   /// Remote endpoint URL, or `null` for in-process backends.
   String? get endpointUrl;
 
-  /// Server-reported latency of the last call in milliseconds, when available.
-  double? get lastCallLatencyMs;
+  /// Evaluates [batch] and returns one [DecisionAnswer] per question together
+  /// with optional server-reported latency in milliseconds.
+  Future<BackendCallResult> callWithMetadata(DecisionBatch batch);
 
   /// Evaluates [batch] and returns one [DecisionAnswer] per question.
   Future<List<DecisionAnswer>> call(DecisionBatch batch);
@@ -114,13 +123,16 @@ final class RecordedBatchCall {
   final double latencyMs;
 }
 
-/// Callable [PlaygroundBackend] proxy that records batches, answers, and
-/// latencies for inspector trace assembly.
+/// Per-turn callable [PlaygroundBackend] proxy that records batches, answers,
+/// and latencies for inspector trace assembly without mutating shared state.
 class RecordingBackend implements PlaygroundBackend {
   RecordingBackend(this._inner);
 
   final PlaygroundBackend _inner;
-  final List<RecordedBatchCall> calls = [];
+  final List<RecordedBatchCall> _calls = [];
+
+  /// Unmodifiable view of batch calls recorded by this proxy.
+  List<RecordedBatchCall> get calls => List.unmodifiable(_calls);
 
   @override
   String get backendKind => _inner.backendKind;
@@ -132,26 +144,53 @@ class RecordingBackend implements PlaygroundBackend {
   String? get endpointUrl => _inner.endpointUrl;
 
   @override
-  double? get lastCallLatencyMs => _inner.lastCallLatencyMs;
-
-  @override
-  Future<List<DecisionAnswer>> call(DecisionBatch batch) async {
+  Future<BackendCallResult> callWithMetadata(DecisionBatch batch) async {
     final stopwatch = Stopwatch()..start();
-    final List<DecisionAnswer> answers = await _inner(batch);
+    final BackendCallResult result = await _inner.callWithMetadata(batch);
     stopwatch.stop();
     final double latencyMs =
-        _inner.lastCallLatencyMs ?? (stopwatch.elapsedMicroseconds / 1000.0);
-    calls.add(
-      RecordedBatchCall(batch: batch, answers: answers, latencyMs: latencyMs),
+        result.serverLatencyMs ?? (stopwatch.elapsedMicroseconds / 1000.0);
+    _calls.add(
+      RecordedBatchCall(
+        batch: batch,
+        answers: result.answers,
+        latencyMs: latencyMs,
+      ),
     );
-    return answers;
+    return result;
   }
 
-  /// Clears recorded batch calls.
-  void clear() => calls.clear();
+  @override
+  Future<List<DecisionAnswer>> call(DecisionBatch batch) async =>
+      (await callWithMetadata(batch)).answers;
 
   @override
   void close() => _inner.close();
+}
+
+Uri _validateEndpointUri(String rawUrl, String adapterName) {
+  final String trimmed = rawUrl.trim();
+  final Uri? uri = Uri.tryParse(trimmed);
+  if (uri == null ||
+      (uri.scheme != 'http' && uri.scheme != 'https') ||
+      uri.host.isEmpty) {
+    throw ArgumentError.value(
+      rawUrl,
+      'endpointUrl',
+      '$adapterName requires an http or https URL with a non-empty host.',
+    );
+  }
+  return uri;
+}
+
+void _validateTimeoutSeconds(double timeoutSeconds) {
+  if (!timeoutSeconds.isFinite || timeoutSeconds <= 0.0) {
+    throw ArgumentError.value(
+      timeoutSeconds,
+      'timeoutSeconds',
+      'Must be a finite positive number.',
+    );
+  }
 }
 
 double _safeNonnegDouble(Object? value) {
@@ -397,10 +436,15 @@ class JevDecisionAdapter implements PlaygroundBackend {
     this.timeoutSeconds = defaultAdapterTimeoutSeconds,
     Calibration? calibration,
     http.Client? client,
-  }) : endpointUrl = endpointUrl.trim(),
+  }) : _endpointUri = _validateEndpointUri(endpointUrl, 'JevDecisionAdapter'),
+       endpointUrl = endpointUrl.trim(),
        calibration = calibration ?? Calibration(),
        _client = client ?? http.Client(),
-       _ownsClient = client == null;
+       _ownsClient = client == null {
+    _validateTimeoutSeconds(timeoutSeconds);
+  }
+
+  final Uri _endpointUri;
 
   @override
   final String endpointUrl;
@@ -425,7 +469,6 @@ class JevDecisionAdapter implements PlaygroundBackend {
 
   final http.Client _client;
   final bool _ownsClient;
-  double? _lastCallLatencyMs;
 
   @override
   String get backendKind => switch (wireFormat) {
@@ -433,9 +476,6 @@ class JevDecisionAdapter implements PlaygroundBackend {
     DecisionWireFormat.systemOne => 'systemone',
     DecisionWireFormat.native => 'jev',
   };
-
-  @override
-  double? get lastCallLatencyMs => _lastCallLatencyMs;
 
   /// Builds the JSON wire payload for [batch] in this adapter's [wireFormat].
   Map<String, Object?> buildWirePayload(DecisionBatch batch) {
@@ -456,9 +496,11 @@ class JevDecisionAdapter implements PlaygroundBackend {
     }
     final isGemini = wireFormat == DecisionWireFormat.geminiDecisions;
     final wireQuestions = <String, Object?>{};
-    for (final DecisionQuestion q in batch.questions) {
+    for (var i = 0; i < batch.questions.length; i++) {
+      final DecisionQuestion q = batch.questions[i];
       if (q.kind == QuestionKind.choice && q.candidates().length < 2) continue;
-      wireQuestions[q.id] = _serializeSystemOneQuestion(
+      final String wireId = isGemini ? 'q_$i' : q.id;
+      wireQuestions[wireId] = _serializeSystemOneQuestion(
         q,
         geminiDecisions: isGemini,
       );
@@ -478,11 +520,14 @@ class JevDecisionAdapter implements PlaygroundBackend {
   };
 
   Future<Map<String, Object?>> _postJson(Map<String, Object?> payload) async {
-    final Uri uri = Uri.parse(endpointUrl);
     final http.Response response;
     try {
       response = await _client
-          .post(uri, headers: _buildHeaders(), body: jsonEncode(payload))
+          .post(
+            _endpointUri,
+            headers: _buildHeaders(),
+            body: jsonEncode(payload),
+          )
           .timeout(Duration(microseconds: (timeoutSeconds * 1e6).round()));
     } on TimeoutException catch (e) {
       throw DecisionModelError(
@@ -519,20 +564,20 @@ class JevDecisionAdapter implements PlaygroundBackend {
         errorCode: DecisionErrorCode.decisionContractError,
       );
     }
-    final Map<String, Object?> data = decoded.cast<String, Object?>();
-    _lastCallLatencyMs = _safeOptionalDouble(data['latency_ms']);
-    return data;
+    return decoded.cast<String, Object?>();
   }
 
   List<DecisionAnswer> _parseSystemOneResponses(
     DecisionBatch batch,
     Map<String, Object?> data,
   ) {
+    final isGemini = wireFormat == DecisionWireFormat.geminiDecisions;
     final Map<String, Object?> answersMap = data['answers'] is Map
         ? (data['answers']! as Map).cast<String, Object?>()
         : const {};
     final results = <DecisionAnswer>[];
-    for (final DecisionQuestion q in batch.questions) {
+    for (var i = 0; i < batch.questions.length; i++) {
+      final DecisionQuestion q = batch.questions[i];
       final List<String> cands = q.candidates();
       if (q.kind == QuestionKind.choice && cands.length < 2) {
         results.add(
@@ -545,7 +590,9 @@ class JevDecisionAdapter implements PlaygroundBackend {
         );
         continue;
       }
+      final String wireId = isGemini ? 'q_$i' : q.id;
       final Object? rawEntry =
+          answersMap[wireId] ??
           answersMap[q.id] ??
           (batch.questions.length == 1 ? answersMap['q'] : null);
       if (rawEntry is! Map) {
@@ -586,16 +633,33 @@ class JevDecisionAdapter implements PlaygroundBackend {
   }
 
   @override
-  Future<List<DecisionAnswer>> call(DecisionBatch batch) async {
-    _lastCallLatencyMs = null;
-    if (batch.questions.isEmpty) return const [];
-    final Map<String, Object?> payload = buildWirePayload(batch);
-    final Map<String, Object?> data = await _postJson(payload);
-    if (wireFormat == DecisionWireFormat.native) {
-      return _parseNativeResponses(batch, data);
+  Future<BackendCallResult> callWithMetadata(DecisionBatch batch) async {
+    if (batch.questions.isEmpty) {
+      return const BackendCallResult(answers: []);
     }
-    return _parseSystemOneResponses(batch, data);
+    final Map<String, Object?> payload = buildWirePayload(batch);
+    if (wireFormat != DecisionWireFormat.native) {
+      final wireQuestions = payload['questions']! as Map<Object?, Object?>;
+      if (wireQuestions.isEmpty) {
+        return BackendCallResult(
+          answers: _parseSystemOneResponses(batch, const {}),
+        );
+      }
+    }
+    final Map<String, Object?> data = await _postJson(payload);
+    final double? serverLatencyMs = _safeOptionalDouble(data['latency_ms']);
+    final List<DecisionAnswer> answers = wireFormat == DecisionWireFormat.native
+        ? _parseNativeResponses(batch, data)
+        : _parseSystemOneResponses(batch, data);
+    return BackendCallResult(
+      answers: answers,
+      serverLatencyMs: serverLatencyMs,
+    );
   }
+
+  @override
+  Future<List<DecisionAnswer>> call(DecisionBatch batch) async =>
+      (await callWithMetadata(batch)).answers;
 
   @override
   void close() {
@@ -624,8 +688,12 @@ Map<String, double>? _extractChatTopLogprobs(Map<String, Object?> logprobs) {
   final result = <String, double>{};
   for (final Object? entry in firstTok['top_logprobs']! as List) {
     if (entry is Map && entry['token'] is String && entry['logprob'] is num) {
-      result[(entry['token']! as String).trim()] = (entry['logprob']! as num)
-          .toDouble();
+      final String token = (entry['token']! as String).trim().toUpperCase();
+      final double logprob = (entry['logprob']! as num).toDouble();
+      final double? existing = result[token];
+      if (existing == null || logprob > existing) {
+        result[token] = logprob;
+      }
     }
   }
   return result;
@@ -647,10 +715,18 @@ Map<String, double>? _extractStepZeroTopLogprobs(Map<String, Object?> data) {
   if (topList is! List || topList.isEmpty || topList.first is! Map) return null;
   final Map<String, Object?> firstMap = (topList.first! as Map)
       .cast<String, Object?>();
-  return {
-    for (final MapEntry<String, Object?> e in firstMap.entries)
-      if (e.value is num) e.key.trim(): (e.value! as num).toDouble(),
-  };
+  final result = <String, double>{};
+  for (final MapEntry<String, Object?> e in firstMap.entries) {
+    if (e.value is num) {
+      final String token = e.key.trim().toUpperCase();
+      final double logprob = (e.value! as num).toDouble();
+      final double? existing = result[token];
+      if (existing == null || logprob > existing) {
+        result[token] = logprob;
+      }
+    }
+  }
+  return result;
 }
 
 (Map<String, double>, double) _softmaxFromLogprobs(
@@ -659,7 +735,7 @@ Map<String, double>? _extractStepZeroTopLogprobs(Map<String, Object?> data) {
   double temperature,
 ) {
   final double minLogprob = matched.values.reduce(math.min) - 10.0;
-  final double safeTemp = temperature > 0.0 ? temperature : 1.0;
+  final safeTemp = temperature > 0.0 ? temperature : 1.0;
   final logits = <String, double>{
     for (final String c in candidates) c: (matched[c] ?? minLogprob) / safeTemp,
   };
@@ -691,10 +767,25 @@ class StepZeroLogprobAdapter implements PlaygroundBackend {
     this.timeoutSeconds = defaultAdapterTimeoutSeconds,
     Calibration? calibration,
     http.Client? client,
-  }) : endpointUrl = endpointUrl.trim(),
+  }) : _endpointUri = _validateEndpointUri(
+         endpointUrl,
+         'StepZeroLogprobAdapter',
+       ),
+       endpointUrl = endpointUrl.trim(),
        calibration = calibration ?? Calibration(),
        _client = client ?? http.Client(),
-       _ownsClient = client == null;
+       _ownsClient = client == null {
+    if (maxLogprobs < 1 || maxLogprobs > 20) {
+      throw ArgumentError.value(
+        maxLogprobs,
+        'maxLogprobs',
+        'Must be between 1 and 20 inclusive.',
+      );
+    }
+    _validateTimeoutSeconds(timeoutSeconds);
+  }
+
+  final Uri _endpointUri;
 
   @override
   final String endpointUrl;
@@ -712,9 +803,6 @@ class StepZeroLogprobAdapter implements PlaygroundBackend {
 
   @override
   String get backendKind => 'step0';
-
-  @override
-  double? get lastCallLatencyMs => null;
 
   bool get _isChatEndpoint => endpointUrl.contains('/chat/completions');
 
@@ -774,13 +862,28 @@ class StepZeroLogprobAdapter implements PlaygroundBackend {
       if (bearerToken != null && bearerToken!.isNotEmpty)
         'authorization': 'Bearer $bearerToken',
     };
-    final http.Response response = await _client
-        .post(
-          Uri.parse(endpointUrl),
-          headers: headers,
-          body: jsonEncode(buildCompletionPayload(question, stateText)),
-        )
-        .timeout(Duration(microseconds: (timeoutSeconds * 1e6).round()));
+    final http.Response response;
+    try {
+      response = await _client
+          .post(
+            _endpointUri,
+            headers: headers,
+            body: jsonEncode(buildCompletionPayload(question, stateText)),
+          )
+          .timeout(Duration(microseconds: (timeoutSeconds * 1e6).round()));
+    } on TimeoutException catch (e) {
+      throw DecisionModelError(
+        'StepZeroLogprobAdapter timed out after ${timeoutSeconds}s.',
+        errorCode: DecisionErrorCode.decisionTimeout,
+        cause: e,
+      );
+    } catch (e) {
+      throw DecisionModelError(
+        'StepZeroLogprobAdapter request failed: $e',
+        errorCode: DecisionErrorCode.decisionBackendError,
+        cause: e,
+      );
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw DecisionModelError(
         'StepZeroLogprobAdapter returned HTTP ${response.statusCode}.',
@@ -817,7 +920,7 @@ class StepZeroLogprobAdapter implements PlaygroundBackend {
     }
     final matched = <String, double>{};
     for (var i = 0; i < candidates.length; i++) {
-      final String label = _stepZeroLabels[i];
+      final String label = _stepZeroLabels[i].trim().toUpperCase();
       if (topLogprobs.containsKey(label)) {
         matched[candidates[i]] = topLogprobs[label]!;
       }
@@ -842,6 +945,10 @@ class StepZeroLogprobAdapter implements PlaygroundBackend {
       ),
     );
   }
+
+  @override
+  Future<BackendCallResult> callWithMetadata(DecisionBatch batch) async =>
+      BackendCallResult(answers: await call(batch));
 
   @override
   Future<List<DecisionAnswer>> call(DecisionBatch batch) async {
@@ -976,7 +1083,8 @@ class PlaygroundMockBackend implements PlaygroundBackend {
   String? get endpointUrl => null;
 
   @override
-  double? get lastCallLatencyMs => null;
+  Future<BackendCallResult> callWithMetadata(DecisionBatch batch) async =>
+      BackendCallResult(answers: await call(batch));
 
   @override
   Future<List<DecisionAnswer>> call(DecisionBatch batch) async {

@@ -30,7 +30,13 @@ String? _readFlag(List<String> args, String name) {
 
 Future<void> main(List<String> args) async {
   final String host = _readFlag(args, '--host') ?? 'localhost';
-  final int port = int.parse(_readFlag(args, '--port') ?? '10010');
+  final String rawPort = _readFlag(args, '--port') ?? '10010';
+  final int? port = int.tryParse(rawPort);
+  if (port == null || port < 0 || port > 65535) {
+    stderr.writeln("Invalid --port value '$rawPort'. Expected 0..65535.");
+    exitCode = 64;
+    return;
+  }
   final String modeStr =
       _readFlag(args, '--mode') ??
       Platform.environment['A2UI_PLAYGROUND_MODE'] ??
@@ -52,8 +58,16 @@ Future<void> main(List<String> args) async {
     'A2UI Decision Playground (Dart) listening on ${server.baseUrl} '
     '(mode=${mode.wireValue}, backend=${agent.backendKind}/${agent.modelId})',
   );
-  ProcessSignal.sigint.watch().listen((_) async {
+  var shuttingDown = false;
+  Future<void> shutdown(ProcessSignal signal) async {
+    if (shuttingDown) return;
+    shuttingDown = true;
     await server.close();
     exit(0);
-  });
+  }
+
+  ProcessSignal.sigint.watch().listen(shutdown);
+  if (!Platform.isWindows) {
+    ProcessSignal.sigterm.watch().listen(shutdown);
+  }
 }
