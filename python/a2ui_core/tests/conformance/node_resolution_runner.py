@@ -37,6 +37,9 @@ from a2ui.core.resolution import (
 )
 from a2ui.core.state import ComponentModel, SurfaceModel
 
+# Loaded by path and registered under this name by ../conftest.py.
+from a2ui_core_tests_conformance_case_runner import UnknownConformanceKeyError
+
 _CASE_KEYS = frozenset({
     "name",
     "description",
@@ -85,10 +88,6 @@ _STEP_KEYS_BY_OP: dict[str, frozenset[str]] = {
     "invoke": frozenset({"op", "node", "property", "metadata", "expect"}),
     "dispose": frozenset({"op", "expect"}),
 }
-
-
-class UnknownConformanceKeyError(AssertionError):
-    """Raised when a conformance YAML dictionary contains an unrecognized key."""
 
 
 def _assert_known_keys(
