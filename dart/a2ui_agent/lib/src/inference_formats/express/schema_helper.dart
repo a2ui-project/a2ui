@@ -300,7 +300,7 @@ class CatalogSchemaHelper {
                 (isCheckable || !v1) &&
                 !customEnvelope.contains('checks')) ||
             (name == 'accessibility' &&
-                (!v1 || !customEnvelope.contains('accessibility'))) ||
+                !customEnvelope.contains('accessibility')) ||
             (name == 'metadata' && v1 && !customEnvelope.contains('metadata')),
       );
       final List<String> specificProperties = [
