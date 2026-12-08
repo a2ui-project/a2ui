@@ -298,7 +298,7 @@ void main() {
         analyticsFirstRunNotice,
         contains('Telemetry is not sent on the very first run'),
       );
-      expect(analyticsFirstRunNotice, contains('a2ui analytics disable'));
+      expect(analyticsFirstRunNotice, contains('a2ui --disable-analytics'));
       expect(
         analyticsFirstRunNotice,
         contains('an opt-out event will be sent'),
@@ -562,7 +562,7 @@ void main() {
       expect(statusBefore.stdout, contains('enabled'));
 
       final ({int exitCode, String stderr, String stdout}) disableRes =
-          await runAnalyticsCmd(const <String>['analytics', 'disable']);
+          await runAnalyticsCmd(const <String>['--disable-analytics']);
       expect(disableRes.exitCode, equals(0));
       expect(
         disableRes.stdout.trim(),
@@ -577,11 +577,33 @@ void main() {
       expect(statusOff.stdout, contains('disabled'));
 
       final ({int exitCode, String stderr, String stdout}) enableRes =
-          await runAnalyticsCmd(const <String>['analytics', 'enable']);
+          await runAnalyticsCmd(const <String>['--enable-analytics']);
       expect(enableRes.exitCode, equals(0));
       expect(enableRes.stdout, contains('enabled'));
       expect(store.read()!.enabled, isTrue);
       expect(store.readSession()?.clientId, isNotNull);
+    });
+
+    test('a toggle flag after a command changes the preference and does not '
+        'run the command', () async {
+      // `lint` without `--catalog` exits 64 when it runs.
+      final ({int exitCode, String stderr, String stdout}) res =
+          await runAnalyticsCmd(const <String>['lint', '--disable-analytics']);
+      expect(res.exitCode, equals(0));
+      expect(res.stdout.trim(), equals('A2UI CLI usage analytics disabled.'));
+      expect(res.stderr, isEmpty);
+      expect(store.read()!.enabled, isFalse);
+    });
+
+    test('--disable-analytics wins over --enable-analytics', () async {
+      final ({int exitCode, String stderr, String stdout}) res =
+          await runAnalyticsCmd(const <String>[
+            '--enable-analytics',
+            '--disable-analytics',
+          ]);
+      expect(res.exitCode, equals(0));
+      expect(res.stdout.trim(), equals('A2UI CLI usage analytics disabled.'));
+      expect(store.read()!.enabled, isFalse);
     });
 
     test('status reports environment and flag suppression', () async {
@@ -612,13 +634,17 @@ void main() {
     });
 
     test(
-      'top-level CLI registers analytics command and suppress flag',
+      'top-level CLI registers analytics command and analytics flags',
       () async {
         final runner = A2uiCommandRunner();
         expect(runner.commands.containsKey('analytics'), isTrue);
         expect(
-          runner.argParser.options.containsKey('suppress-analytics'),
-          isTrue,
+          runner.argParser.options.keys,
+          containsAll(const <String>[
+            'suppress-analytics',
+            'disable-analytics',
+            'enable-analytics',
+          ]),
         );
 
         final out = StringBuffer();
@@ -630,6 +656,8 @@ void main() {
         );
         expect(code, equals(0));
         expect(out.toString(), contains('--suppress-analytics'));
+        expect(out.toString(), contains('--disable-analytics'));
+        expect(out.toString(), contains('--enable-analytics'));
       },
     );
   });

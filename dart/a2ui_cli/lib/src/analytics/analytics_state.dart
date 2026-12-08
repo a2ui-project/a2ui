@@ -43,7 +43,7 @@ help improve A2UI.
 Telemetry is not sent on the very first run. To disable reporting of telemetry,
 run this terminal command:
 
-    a2ui analytics disable
+    a2ui --disable-analytics
 
 If you opt out of telemetry, an opt-out event will be sent, and then no further
 information will be sent. This data is collected in accordance with the Google

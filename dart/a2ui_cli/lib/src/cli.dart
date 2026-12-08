@@ -65,13 +65,19 @@ class A2uiCommandRunner extends CommandRunner<int> {
         'suppress-analytics',
         negatable: false,
         help: 'Suppress usage analytics for this invocation.',
+      )
+      ..addFlag(
+        'disable-analytics',
+        negatable: false,
+        help: 'Disable usage analytics and delete the local client id.',
+      )
+      ..addFlag(
+        'enable-analytics',
+        negatable: false,
+        help: 'Enable usage analytics.',
       );
     addCommand(
-      AnalyticsCommand(
-        outSink: this.outSink,
-        errSink: this.errSink,
-        analytics: this.analytics,
-      ),
+      AnalyticsCommand(outSink: this.outSink, analytics: this.analytics),
     );
     addCommand(CodegenCommand(outSink: this.outSink, errSink: this.errSink));
     addCommand(LintCommand(outSink: this.outSink, errSink: this.errSink));
@@ -88,6 +94,14 @@ class A2uiCommandRunner extends CommandRunner<int> {
     _lastCodegenLang = null;
     _lastLintFatalWarnings = null;
     _skipCommandFinishedEvent = false;
+
+    // The preference is changed and nothing else runs. `--disable-analytics`
+    // wins when both flags are given.
+    final disableAnalytics = topLevelResults['disable-analytics'] == true;
+    if (disableAnalytics || topLevelResults['enable-analytics'] == true) {
+      _skipCommandFinishedEvent = true;
+      return _setAnalyticsEnabled(!disableAnalytics);
+    }
 
     if (topLevelResults['version'] == true) {
       _skipCommandFinishedEvent = true;
@@ -123,15 +137,36 @@ class A2uiCommandRunner extends CommandRunner<int> {
             _lastLintFatalWarnings = rawFatal;
           }
         }
-      } else if (cmdName == 'analytics') {
-        final String? subName = cmdResults.command?.name;
-        if (subName == 'enable' || subName == 'disable') {
-          _skipCommandFinishedEvent = true;
-        }
       }
     }
 
     return super.runCommand(topLevelResults);
+  }
+
+  Future<int> _setAnalyticsEnabled(bool enabled) async {
+    final bool updated = await analytics.setEnabled(enabled);
+    if (!updated) {
+      errSink.writeln(
+        'Error: Could not update analytics preferences in the user state '
+        'directory.',
+      );
+      return 1;
+    }
+
+    if (!analytics.isConfigured) {
+      outSink.writeln(
+        'Preference saved. This build of the A2UI CLI has no analytics '
+        'configured and never sends usage data.',
+      );
+      return 0;
+    }
+
+    if (enabled) {
+      outSink.writeln('A2UI CLI usage analytics enabled.');
+    } else {
+      outSink.writeln('A2UI CLI usage analytics disabled.');
+    }
+    return 0;
   }
 
   static bool _hasHelpFlag(ArgResults results) {

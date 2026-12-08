@@ -124,8 +124,8 @@ The CLI never sends:
 
 You can inspect or control analytics at any time:
 
-- **Disable permanently:** run `a2ui analytics disable`. This sends one final `analytics_enabled` (`false`) event and deletes the local `client_id` (`~/.a2ui/analytics_session.json`).
-- **Re-enable:** run `a2ui analytics enable`. This generates a new `client_id` and sends one `analytics_enabled` (`true`) event.
+- **Disable permanently:** run `a2ui --disable-analytics`. This sends one final `analytics_enabled` (`false`) event and deletes the local `client_id` (`~/.a2ui/analytics_session.json`).
+- **Re-enable:** run `a2ui --enable-analytics`. This generates a new `client_id` and sends one `analytics_enabled` (`true`) event.
 - **Check status:** run `a2ui analytics status`.
 - **Disable for a single run:** pass `--suppress-analytics` before or after the subcommand.
 - **Disable via environment:** set `A2UI_DISABLE_ANALYTICS=1` or `DO_NOT_TRACK=1`.

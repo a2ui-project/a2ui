@@ -18,48 +18,24 @@ import 'package:args/command_runner.dart';
 
 import '../analytics/analytics_client.dart';
 
-/// CLI command for managing usage analytics preferences.
+/// CLI command for inspecting usage analytics.
 class AnalyticsCommand extends Command<int> {
   /// Output sink for status messages and usage text.
   final StringSink outSink;
-
-  /// Error sink for failures writing analytics preferences.
-  final StringSink errSink;
 
   @override
   final String name = 'analytics';
 
   @override
-  final String description = 'Manage A2UI CLI usage analytics.';
+  final String description = 'Show A2UI CLI usage analytics information.';
 
   /// Creates an [AnalyticsCommand] backed by [analytics].
-  AnalyticsCommand({
-    StringSink? outSink,
-    StringSink? errSink,
-    Analytics? analytics,
-  }) : outSink = outSink ?? io.stdout,
-       errSink = errSink ?? io.stderr {
-    final Analytics resolvedAnalytics = analytics ?? const NoOpAnalytics();
-    addSubcommand(
-      _AnalyticsToggleCommand(
-        enable: false,
-        outSink: this.outSink,
-        errSink: this.errSink,
-        analytics: resolvedAnalytics,
-      ),
-    );
-    addSubcommand(
-      _AnalyticsToggleCommand(
-        enable: true,
-        outSink: this.outSink,
-        errSink: this.errSink,
-        analytics: resolvedAnalytics,
-      ),
-    );
+  AnalyticsCommand({StringSink? outSink, Analytics? analytics})
+    : outSink = outSink ?? io.stdout {
     addSubcommand(
       _AnalyticsStatusCommand(
         outSink: this.outSink,
-        analytics: resolvedAnalytics,
+        analytics: analytics ?? const NoOpAnalytics(),
       ),
     );
   }
@@ -67,60 +43,6 @@ class AnalyticsCommand extends Command<int> {
   @override
   void printUsage() {
     outSink.writeln(usage);
-  }
-}
-
-class _AnalyticsToggleCommand extends Command<int> {
-  final bool enable;
-  final StringSink outSink;
-  final StringSink errSink;
-  final Analytics analytics;
-
-  @override
-  String get name => enable ? 'enable' : 'disable';
-
-  @override
-  String get description => enable
-      ? 'Enable A2UI CLI usage analytics.'
-      : 'Disable A2UI CLI usage analytics and delete the local client id.';
-
-  _AnalyticsToggleCommand({
-    required this.enable,
-    required this.outSink,
-    required this.errSink,
-    required this.analytics,
-  });
-
-  @override
-  void printUsage() {
-    outSink.writeln(usage);
-  }
-
-  @override
-  Future<int> run() async {
-    final bool updated = await analytics.setEnabled(enable);
-    if (!updated) {
-      errSink.writeln(
-        'Error: Could not update analytics preferences in the user state '
-        'directory.',
-      );
-      return 1;
-    }
-
-    if (!analytics.isConfigured) {
-      outSink.writeln(
-        'Preference saved. This build of the A2UI CLI has no analytics '
-        'configured and never sends usage data.',
-      );
-      return 0;
-    }
-
-    if (enable) {
-      outSink.writeln('A2UI CLI usage analytics enabled.');
-    } else {
-      outSink.writeln('A2UI CLI usage analytics disabled.');
-    }
-    return 0;
   }
 }
 

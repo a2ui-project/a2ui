@@ -160,7 +160,7 @@ void main() {
       final disableOut = StringBuffer();
       final disableErr = StringBuffer();
       final int disableCode = await runCli(
-        const <String>['analytics', 'disable'],
+        const <String>['--disable-analytics'],
         stdout: disableOut,
         stderr: disableErr,
         analytics: analytics,
@@ -176,7 +176,7 @@ void main() {
       final enableOut = StringBuffer();
       final enableErr = StringBuffer();
       final int enableCode = await runCli(
-        const <String>['analytics', 'enable'],
+        const <String>['--enable-analytics'],
         stdout: enableOut,
         stderr: enableErr,
         analytics: analytics,
@@ -478,7 +478,7 @@ void main() {
         run1.stderr,
         contains('Telemetry is not sent on the very first run'),
       );
-      expect(run1.stderr, contains('a2ui analytics disable'));
+      expect(run1.stderr, contains('a2ui --disable-analytics'));
       expect(transport.payloads, isEmpty);
 
       final store = AnalyticsStateStore(stateDir);
@@ -791,7 +791,7 @@ void main() {
 
       // Disable analytics.
       final ({int exitCode, String stderr, String stdout}) disableRes =
-          await invoke(<String>['analytics', 'disable']);
+          await invoke(<String>['--disable-analytics']);
       expect(disableRes.exitCode, equals(0));
       expect(disableRes.stderr, isEmpty);
       expect(transport.payloads, hasLength(2));
@@ -810,12 +810,12 @@ void main() {
 
       // Subsequent command and second disable send nothing.
       await invoke(<String>['lint', '--catalog', minimalCatalogPath]);
-      await invoke(<String>['analytics', 'disable']);
+      await invoke(<String>['--disable-analytics']);
       expect(transport.payloads, hasLength(2));
 
       // Re-enable creates a fresh client id and sends analytics_enabled=true.
       final ({int exitCode, String stderr, String stdout}) enableRes =
-          await invoke(<String>['analytics', 'enable'], randomSeed: 99);
+          await invoke(<String>['--enable-analytics'], randomSeed: 99);
       expect(enableRes.exitCode, equals(0));
       expect(transport.payloads, hasLength(3));
 
@@ -843,7 +843,7 @@ void main() {
       expect(AnalyticsStateStore(stateDir).readSession(), isNull);
 
       final ({int exitCode, String stderr, String stdout}) disableRes =
-          await invoke(<String>['analytics', 'disable']);
+          await invoke(<String>['--disable-analytics']);
       expect(disableRes.exitCode, equals(0));
       expect(transport.payloads, hasLength(1));
       validateAnalyticsPayload(transport.payloads.single);
@@ -861,7 +861,7 @@ void main() {
         expect(stateDir.existsSync(), isFalse);
 
         final ({int exitCode, String stderr, String stdout}) disableRes =
-            await invoke(const <String>['analytics', 'disable']);
+            await invoke(const <String>['--disable-analytics']);
         expect(disableRes.exitCode, equals(0));
         expect(disableRes.stderr, isEmpty);
         expect(transport.payloads, isEmpty);
@@ -880,8 +880,7 @@ void main() {
         'without terminal', () async {
       final ({int exitCode, String stderr, String stdout}) noTtyEnable =
           await invoke(const <String>[
-            'analytics',
-            'enable',
+            '--enable-analytics',
           ], stderrHasTerminal: false);
       expect(noTtyEnable.exitCode, equals(0));
       expect(noTtyEnable.stderr, isEmpty);
@@ -908,8 +907,7 @@ void main() {
       stateDir.deleteSync(recursive: true);
       final ({int exitCode, String stderr, String stdout}) ttyEnable =
           await invoke(const <String>[
-            'analytics',
-            'enable',
+            '--enable-analytics',
           ], stderrHasTerminal: true);
       expect(ttyEnable.exitCode, equals(0));
       expect(
@@ -932,7 +930,7 @@ void main() {
           ..writeAsStringSync('{"enabled": fal');
 
         final ({int exitCode, String stderr, String stdout}) disableRes =
-            await invoke(const <String>['analytics', 'disable']);
+            await invoke(const <String>['--disable-analytics']);
         expect(disableRes.exitCode, equals(0));
         expect(disableRes.stderr, isEmpty);
         expect(transport.payloads, isEmpty);
@@ -974,7 +972,7 @@ void main() {
       );
 
       final ({int exitCode, String stderr, String stdout}) recentDisable =
-          await invoke(const <String>['analytics', 'disable']);
+          await invoke(const <String>['--disable-analytics']);
       expect(recentDisable.exitCode, equals(0));
       expect(transport.payloads, hasLength(1));
       expect(
@@ -1012,7 +1010,7 @@ void main() {
       );
 
       final ({int exitCode, String stderr, String stdout}) staleDisable =
-          await invoke(const <String>['analytics', 'disable']);
+          await invoke(const <String>['--disable-analytics']);
       expect(staleDisable.exitCode, equals(0));
       expect(transport.payloads, hasLength(1));
       expect(
@@ -1141,7 +1139,7 @@ void main() {
         overrideTransport: disableTransport,
       );
       final int disableExit = await runCli(
-        const <String>['analytics', 'disable'],
+        const <String>['--disable-analytics'],
         stdout: StringBuffer(),
         stderr: StringBuffer(),
         analytics: disableClient,
@@ -1165,7 +1163,7 @@ void main() {
         overrideTransport: enableTransport,
       );
       final int enableExit = await runCli(
-        const <String>['analytics', 'enable'],
+        const <String>['--enable-analytics'],
         stdout: StringBuffer(),
         stderr: StringBuffer(),
         analytics: enableClient,
@@ -1221,7 +1219,7 @@ void main() {
           expect(transport.payloads, isEmpty);
 
           final ({int exitCode, String stderr, String stdout}) disableRes =
-              await invoke(const <String>['analytics', 'disable']);
+              await invoke(const <String>['--disable-analytics']);
           expect(disableRes.exitCode, equals(1));
           expect(
             disableRes.stderr,
@@ -1254,7 +1252,7 @@ void main() {
       expect(transport.payloads, isEmpty);
 
       final ({int exitCode, String stderr, String stdout}) disableRes =
-          await invoke(const <String>['analytics', 'disable']);
+          await invoke(const <String>['--disable-analytics']);
       expect(disableRes.exitCode, equals(0));
       expect(disableRes.stderr, isEmpty);
 
