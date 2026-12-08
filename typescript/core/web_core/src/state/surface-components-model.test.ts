@@ -375,5 +375,57 @@ describe('SurfaceComponentsModel', () => {
       // Max depth 10 should pass
       assert.doesNotThrow(() => model.validateTopology({maxDepth: 10}));
     });
+
+    it('enforces maxDepth with allowMissingRoot independent of component ID sort order', () => {
+      // Bottom-up IDs sort before their parents (`a_01 < a_02 < ... < a_13 < root`),
+      // forming a chain of depth 13 (`root -> a_13 -> ... -> a_01`).
+      model.addComponent(new ComponentModel('root', 'Box', {child: 'a_13'}, testCatalog));
+      for (let i = 13; i >= 2; i--) {
+        const id = `a_${String(i).padStart(2, '0')}`;
+        const child = `a_${String(i - 1).padStart(2, '0')}`;
+        model.addComponent(new ComponentModel(id, 'Box', {child}, testCatalog));
+      }
+      model.addComponent(new ComponentModel('a_01', 'Text', {text: 'leaf'}, testCatalog));
+
+      assert.throws(
+        () => model.validateTopology({allowMissingRoot: true, maxDepth: 12}),
+        (err: unknown) =>
+          err instanceof Error &&
+          err.name === 'A2uiRecursionError' &&
+          err.message.includes('Global recursion limit exceeded'),
+      );
+
+      const visited = model.detectCycles({allowMissingRoot: true, maxDepth: 13});
+      assert.strictEqual(visited.size, 14);
+    });
+
+    it('enforces maxDepth across shared-node DAGs visited via a shallower branch first', () => {
+      // `root -> shared -> c -> d` has depth 3, while `root -> a -> b -> shared -> c -> d` has depth 5.
+      model.addComponent(
+        new ComponentModel(
+          'root',
+          'Container',
+          {singleChild: 'leaf', childrenList: ['shared', 'a'], dynamicChild: []},
+          testCatalog,
+        ),
+      );
+      model.addComponent(new ComponentModel('leaf', 'Text', {text: 'leaf'}, testCatalog));
+      model.addComponent(new ComponentModel('a', 'Box', {child: 'b'}, testCatalog));
+      model.addComponent(new ComponentModel('b', 'Box', {child: 'shared'}, testCatalog));
+      model.addComponent(new ComponentModel('shared', 'Box', {child: 'c'}, testCatalog));
+      model.addComponent(new ComponentModel('c', 'Box', {child: 'd'}, testCatalog));
+      model.addComponent(new ComponentModel('d', 'Text', {text: 'end'}, testCatalog));
+
+      assert.throws(
+        () => model.validateTopology({allowMissingRoot: false, maxDepth: 4}),
+        (err: unknown) =>
+          err instanceof Error &&
+          err.name === 'A2uiRecursionError' &&
+          err.message.includes('Global recursion limit exceeded'),
+      );
+
+      const visited = model.detectCycles({allowMissingRoot: false, maxDepth: 5});
+      assert.strictEqual(visited.size, 7);
+    });
   });
 });
