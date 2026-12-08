@@ -549,6 +549,30 @@ ComponentNodeSpec? _effectiveNodeSpec(
   );
 }
 
+DecisionAnswer _requireAnswer(
+  Map<String, DecisionAnswer> answerMap,
+  String questionId,
+) {
+  final DecisionAnswer? answer = answerMap[questionId];
+  if (answer == null) {
+    throw DecisionModelError(
+      "Missing required answer for cascade question '$questionId'.",
+      errorCode: DecisionErrorCode.decisionContractError,
+    );
+  }
+  return answer;
+}
+
+DecisionQuestion _requireQuestion(DecisionBatch batch, String questionId) {
+  for (final DecisionQuestion q in batch.questions) {
+    if (q.id == questionId) return q;
+  }
+  throw DecisionModelError(
+    "Missing required cascade question '$questionId' in DecisionBatch.",
+    errorCode: DecisionErrorCode.decisionContractError,
+  );
+}
+
 void _indexPruneNodes(
   List<CatalogApi> catalogs,
   CatalogDecisionGraph graph,
@@ -567,7 +591,7 @@ void _indexPruneNodes(
       declIndex[key] = allKeys.length;
       allKeys.add(key);
       keysByName.putIfAbsent(entry.key, () => []).add(key);
-      scores[key] = answers['prune:$cidIdx:${entry.key}']!.yes;
+      scores[key] = _requireAnswer(answers, 'prune:$cidIdx:${entry.key}').yes;
       specs[key] = _effectiveNodeSpec(graph, catalog, entry.key, entry.value);
     }
   }
@@ -799,16 +823,26 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
   final LinkedHashMap<String, CatalogDecisionGraph> _graphCache =
       LinkedHashMap();
 
+  static bool _sameCatalogInstances(List<CatalogApi> a, List<CatalogApi> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!identical(a[i], b[i])) return false;
+    }
+    return true;
+  }
+
   CatalogDecisionGraph _getOrBuildGraph(List<CatalogApi> catalogs) {
     final String key = catalogs
         .map((CatalogApi c) => '${identityHashCode(c)}:${c.id}')
         .join('|');
-    final CatalogDecisionGraph? cached = _graphCache.remove(key);
-    if (cached != null) {
+    final CatalogDecisionGraph? cached = _graphCache[key];
+    if (cached != null && _sameCatalogInstances(cached.catalogs, catalogs)) {
+      _graphCache.remove(key);
       _graphCache[key] = cached;
       return cached;
     }
     final graph = CatalogDecisionGraph(catalogs);
+    _graphCache.remove(key);
     _graphCache[key] = graph;
     if (_graphCache.length > _maxGraphCacheEntries) {
       _graphCache.remove(_graphCache.keys.first);
@@ -913,7 +947,7 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
     final answerMap = <String, DecisionAnswer>{
       for (final DecisionAnswer a in answers) a.questionId: a,
     };
-    final double needsUiProb = answerMap['gate:needs_ui']!.yes;
+    final double needsUiProb = _requireAnswer(answerMap, 'gate:needs_ui').yes;
     if (!needsUiProb.isFinite || needsUiProb < _config.needsUiThreshold) {
       final safeProb = needsUiProb.isFinite ? needsUiProb : 0.0;
       return RouteDecision<T>(
@@ -964,7 +998,7 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
     }
     final (T? tmpl, double tmplProb) = _selectTemplate(
       activeTemplates,
-      answerMap['route:template']!,
+      _requireAnswer(answerMap, 'route:template'),
     );
     if (tmpl != null && tmplProb >= _config.templateMinConfidence) {
       return RouteDecision<T>(
@@ -999,13 +1033,17 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
     required bool exceedsMaxComponents,
     required bool exceedsMaxQuestions,
   }) {
-    final DecisionQuestion tierQuestion = batch.questions.firstWhere(
-      (DecisionQuestion q) => q.id == 'route:tier',
-    );
+    final DecisionQuestion tierQuestion = _requireQuestion(batch, 'route:tier');
     final List<(String, double)> rankedTiers = _rankCandidates(
       tierQuestion.options,
-      answerMap['route:tier']!.distribution.probabilities,
+      _requireAnswer(answerMap, 'route:tier').distribution.probabilities,
     );
+    if (rankedTiers.isEmpty) {
+      throw DecisionModelError(
+        "Cascade question 'route:tier' has no candidate options.",
+        errorCode: DecisionErrorCode.decisionContractError,
+      );
+    }
     var (String chosenTier, double tierProb) = rankedTiers.first;
     if (!tierProb.isFinite || tierProb <= 0.0) {
       return RouteDecision<T>(
@@ -1019,7 +1057,7 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
     if (chosenTier == CascadeTier.template.wireValue) {
       final (T? tmpl, double tmplProb) = _selectTemplate(
         activeTemplates,
-        answerMap['route:template']!,
+        _requireAnswer(answerMap, 'route:template'),
       );
       if (tmpl != null && tmplProb >= _config.templateMinConfidence) {
         return RouteDecision<T>(
@@ -1034,9 +1072,16 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
           answers: answers,
         );
       }
-      final (String fallbackTier, double fallbackProb) = rankedTiers.firstWhere(
+      final Iterable<(String, double)> nonTemplateTiers = rankedTiers.where(
         ((String, double) e) => e.$1 != CascadeTier.template.wireValue,
       );
+      if (nonTemplateTiers.isEmpty) {
+        throw DecisionModelError(
+          "Cascade question 'route:tier' has no non-template fallback option.",
+          errorCode: DecisionErrorCode.decisionContractError,
+        );
+      }
+      final (String fallbackTier, double fallbackProb) = nonTemplateTiers.first;
       chosenTier = fallbackTier;
       tierProb = fallbackProb;
       if (!tierProb.isFinite || tierProb <= 0.0) {
