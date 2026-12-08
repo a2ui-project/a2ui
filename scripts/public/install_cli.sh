@@ -13,7 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Standalone, user-space installer for the A2UI CLI (a2ui).
+# Standalone, user-space installer and updater for the A2UI CLI (a2ui).
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public/install_cli.sh | sh
@@ -28,8 +28,10 @@ set -eu
 
 REPO="${A2UI_REPO:-a2ui-project/a2ui}"
 INSTALL_DIR="${A2UI_INSTALL_DIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}"
-# Strip trailing slash from install directory
-INSTALL_DIR="${INSTALL_DIR%/}"
+# Strip trailing slashes while preserving root "/"
+while [ "$INSTALL_DIR" != "/" ] && [ "${INSTALL_DIR%/}" != "$INSTALL_DIR" ]; do
+  INSTALL_DIR="${INSTALL_DIR%/}"
+done
 
 # Determine OS
 OS="$(uname -s)"
@@ -126,6 +128,28 @@ case "$RAW_VERSION" in
     ;;
 esac
 
+if [ "$INSTALL_DIR" = "/" ]; then
+  TARGET_BIN="/a2ui"
+else
+  TARGET_BIN="$INSTALL_DIR/a2ui"
+fi
+
+# Detect existing installation version at the target path
+INSTALLED_VERSION=""
+if [ -f "$TARGET_BIN" ] && [ -x "$TARGET_BIN" ]; then
+  if RAW_INSTALLED="$("$TARGET_BIN" --version </dev/null 2>/dev/null)"; then
+    DETECTED_VERSION="$(printf '%s\n' "$RAW_INSTALLED" | awk 'NR==1 { sub(/\r$/, ""); gsub(/^[ \t]+|[ \t]+$/, ""); print; exit }')"
+    DETECTED_VERSION="${DETECTED_VERSION#cli-v}"
+    DETECTED_VERSION="${DETECTED_VERSION#v}"
+    case "$DETECTED_VERSION" in
+      ""|*[!0-9A-Za-z.-]*|*..*) ;;
+      [0-9]*.[0-9]*.[0-9]*)
+        INSTALLED_VERSION="$DETECTED_VERSION"
+        ;;
+    esac
+  fi
+fi
+
 ARCHIVE_NAME="a2ui-v${RAW_VERSION}-${TARGET}.tar.gz"
 DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${TAG}/${ARCHIVE_NAME}"
 CHECKSUMS_URL="https://github.com/${REPO}/releases/download/${TAG}/checksums.txt"
@@ -184,7 +208,7 @@ else
   echo "✓ SHA-256 checksum verified."
 fi
 
-echo "Installing to $INSTALL_DIR/a2ui..."
+echo "Installing to $TARGET_BIN..."
 mkdir -p "$INSTALL_DIR"
 tar -xzf "$TMP_DIR/$ARCHIVE_NAME" -C "$TMP_DIR"
 
@@ -198,35 +222,105 @@ chmod 755 "$TMP_DIR/a2ui"
 TMP_TARGET="$INSTALL_DIR/.a2ui.tmp.$$"
 cp -f "$TMP_DIR/a2ui" "$TMP_TARGET"
 chmod 755 "$TMP_TARGET"
-mv -f "$TMP_TARGET" "$INSTALL_DIR/a2ui"
+mv -f "$TMP_TARGET" "$TARGET_BIN"
 TMP_TARGET=""
 
-echo "✓ Successfully installed A2UI CLI ($TAG) to $INSTALL_DIR/a2ui"
+if [ -n "$INSTALLED_VERSION" ] && [ "$INSTALLED_VERSION" = "$RAW_VERSION" ]; then
+  echo "✓ Reinstalled a2ui $RAW_VERSION ($TAG) at $TARGET_BIN"
+elif [ -n "$INSTALLED_VERSION" ]; then
+  echo "✓ Replaced a2ui $INSTALLED_VERSION with $RAW_VERSION ($TAG) at $TARGET_BIN"
+else
+  echo "✓ Successfully installed A2UI CLI ($TAG) to $TARGET_BIN"
+fi
 
-case ":$PATH:" in
-  *":$INSTALL_DIR:"*)
-    echo "✓ $INSTALL_DIR is already in your PATH."
+is_same_file() {
+  [ "$1" = "$2" ] && return 0
+  if [ "$1" -ef "$2" ] 2>/dev/null; then
+    return 0
+  fi
+  _dir1="$(CDPATH= cd -- "$(dirname -- "$1")" >/dev/null 2>&1 && pwd -P)" || _dir1=""
+  _dir2="$(CDPATH= cd -- "$(dirname -- "$2")" >/dev/null 2>&1 && pwd -P)" || _dir2=""
+  if [ -n "$_dir1" ] && [ -n "$_dir2" ] && [ "$_dir1/$(basename -- "$1")" = "$_dir2/$(basename -- "$2")" ]; then
+    return 0
+  fi
+  if command -v readlink >/dev/null 2>&1; then
+    _real1="$(readlink -f "$1" 2>/dev/null || true)"
+    _real2="$(readlink -f "$2" 2>/dev/null || true)"
+    if [ -n "$_real1" ] && [ -n "$_real2" ] && [ "$_real1" = "$_real2" ]; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
+RESOLVED_A2UI="$(command -v a2ui 2>/dev/null || true)"
+RESOLVED_PATH=""
+case "$RESOLVED_A2UI" in
+  */*) RESOLVED_PATH="$RESOLVED_A2UI" ;;
+  a2ui)
+    if [ -f "./a2ui" ] && [ -x "./a2ui" ]; then
+      RESOLVED_PATH="./a2ui"
+    fi
+    ;;
+esac
+
+SHADOWED_BY=""
+RESOLVED_IS_TARGET=0
+if [ -n "$RESOLVED_PATH" ]; then
+  if is_same_file "$RESOLVED_PATH" "$TARGET_BIN"; then
+    RESOLVED_IS_TARGET=1
+  else
+    SHADOWED_BY="$RESOLVED_PATH"
+  fi
+fi
+
+ON_PATH=0
+if [ "$RESOLVED_IS_TARGET" -eq 1 ]; then
+  ON_PATH=1
+else
+  case ":${PATH:-}:" in
+    *":$INSTALL_DIR:"*|*":$INSTALL_DIR/:"*) ON_PATH=1 ;;
+  esac
+fi
+
+if [ "$ON_PATH" -eq 1 ]; then
+  echo "✓ $INSTALL_DIR is already in your PATH."
+  if [ -n "$SHADOWED_BY" ]; then
+    echo ""
+    echo "⚠️  Warning: Another 'a2ui' comes earlier on your PATH:"
+    echo "  Active:    $SHADOWED_BY"
+    echo "  Installed: $TARGET_BIN"
+    echo "Running 'a2ui' will use $SHADOWED_BY until you remove it or move $INSTALL_DIR earlier in PATH."
+    echo "Run 'which -a a2ui' to see all copies on your PATH."
+  elif [ -z "$INSTALLED_VERSION" ]; then
     echo ""
     echo "Get started by running:"
     echo "  a2ui --help"
-    ;;
-  *)
+  fi
+else
+  echo ""
+  echo "⚠️  Action Required: $INSTALL_DIR is not currently in your PATH."
+  echo "Add it to your shell configuration file to run 'a2ui' from anywhere:"
+  echo ""
+  CURRENT_SHELL="$(basename "${SHELL:-bash}")"
+  if [ "$CURRENT_SHELL" = "zsh" ]; then
+    echo "  echo 'export PATH=\"$INSTALL_DIR:\$PATH\"' >> ~/.zshrc"
+    echo "  source ~/.zshrc"
+  elif [ "$CURRENT_SHELL" = "bash" ]; then
+    echo "  echo 'export PATH=\"$INSTALL_DIR:\$PATH\"' >> ~/.bashrc"
+    echo "  source ~/.bashrc"
+  else
+    echo "  export PATH=\"$INSTALL_DIR:\$PATH\""
+  fi
+  echo ""
+  echo "Or run directly:"
+  echo "  $TARGET_BIN --help"
+  if [ -n "$SHADOWED_BY" ]; then
     echo ""
-    echo "⚠️  Action Required: $INSTALL_DIR is not currently in your PATH."
-    echo "Add it to your shell configuration file to run 'a2ui' from anywhere:"
-    echo ""
-    CURRENT_SHELL="$(basename "${SHELL:-bash}")"
-    if [ "$CURRENT_SHELL" = "zsh" ]; then
-      echo "  echo 'export PATH=\"$INSTALL_DIR:\$PATH\"' >> ~/.zshrc"
-      echo "  source ~/.zshrc"
-    elif [ "$CURRENT_SHELL" = "bash" ]; then
-      echo "  echo 'export PATH=\"$INSTALL_DIR:\$PATH\"' >> ~/.bashrc"
-      echo "  source ~/.bashrc"
-    else
-      echo "  export PATH=\"$INSTALL_DIR:\$PATH\""
-    fi
-    echo ""
-    echo "Or run directly:"
-    echo "  $INSTALL_DIR/a2ui --help"
-    ;;
-esac
+    echo "⚠️  Warning: Another 'a2ui' is already on your PATH:"
+    echo "  Active:    $SHADOWED_BY"
+    echo "  Installed: $TARGET_BIN"
+    echo "Remove $SHADOWED_BY or place $INSTALL_DIR before it in PATH so 'a2ui' runs $TARGET_BIN."
+    echo "Run 'which -a a2ui' to see all copies on your PATH."
+  fi
+fi

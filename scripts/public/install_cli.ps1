@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Standalone, user-space installer for the A2UI CLI on Windows.
+# Standalone, user-space installer and updater for the A2UI CLI on Windows.
 #
 # Usage:
 #   irm https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public/install_cli.ps1 | iex
@@ -85,6 +85,31 @@
         throw "Invalid CLI version '$RawVersion'."
     }
     $Tag = "cli-v$RawVersion"
+    $TargetExe = Join-Path $InstallDir "a2ui.exe"
+
+    # Detect existing installation version at the target path
+    $InstalledVersion = $null
+    if (Test-Path -LiteralPath $TargetExe -PathType Leaf) {
+        $PrevErrorActionPreference = $ErrorActionPreference
+        try {
+            $global:LASTEXITCODE = 0
+            $ErrorActionPreference = "Continue"
+            $VersionOutput = & $TargetExe --version 2>$null
+            if ($LASTEXITCODE -eq 0 -and $VersionOutput) {
+                $FirstLine = ([string](@($VersionOutput)[0])).Trim()
+                $Candidate = $FirstLine -replace '^(cli-)?v', ''
+                if ($Candidate -match '\A[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?\z' -and $Candidate -notmatch '\.\.') {
+                    $InstalledVersion = $Candidate
+                }
+            }
+        } catch {
+            # Ignore unreadable or broken existing binaries and proceed with install.
+        } finally {
+            $ErrorActionPreference = $PrevErrorActionPreference
+            $global:LASTEXITCODE = 0
+        }
+    }
+
     $ArchiveName = "a2ui-v$RawVersion-$Target.zip"
     $DownloadUrl = "https://github.com/$Repo/releases/download/$Tag/$ArchiveName"
     $ChecksumsUrl = "https://github.com/$Repo/releases/download/$Tag/checksums.txt"
@@ -110,13 +135,13 @@
                 throw "Failed to download checksums.txt from ${ChecksumsUrl}: $($_.Exception.Message). Set `$env:A2UI_SKIP_CHECKSUM = '1' to bypass."
             }
 
-            $ChecksumContent = Get-Content $ChecksumsPath
+            $ChecksumContent = Get-Content -LiteralPath $ChecksumsPath
             $ExpectedLine = $ChecksumContent | Where-Object { $_ -match "(\s|\*)" + [regex]::Escape($ArchiveName) + "$" } | Select-Object -First 1
             if (-not $ExpectedLine) {
                 throw "Archive $ArchiveName not found in checksums.txt!"
             }
             $ExpectedHash = ($ExpectedLine.Trim() -split "\s+")[0].ToLower()
-            $ActualHash = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash.ToLower()
+            $ActualHash = (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash.ToLower()
             if ($ActualHash -ne $ExpectedHash) {
                 throw "Cryptographic checksum mismatch for $ArchiveName!`nExpected: $ExpectedHash`nActual:   $ActualHash"
             }
@@ -125,53 +150,125 @@
             Write-Warning "A2UI_SKIP_CHECKSUM=1 set; skipping checksum verification."
         }
 
-        Write-Host "Installing to $InstallDir\a2ui.exe..."
+        Write-Host "Installing to $TargetExe..."
         New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-        Expand-Archive -Path $ZipPath -DestinationPath $TempDir -Force
+        Expand-Archive -LiteralPath $ZipPath -DestinationPath $TempDir -Force
 
         $ExtractedExe = Join-Path $TempDir "a2ui.exe"
-        if (-not (Test-Path $ExtractedExe)) {
+        if (-not (Test-Path -LiteralPath $ExtractedExe -PathType Leaf)) {
             throw "Release archive did not contain 'a2ui.exe'."
         }
 
         # Stage and atomically replace executable (avoids sharing violations if a2ui.exe is active)
-        $TargetExe = Join-Path $InstallDir "a2ui.exe"
         $StagedExe = Join-Path $InstallDir "a2ui.exe.new"
         $OldExe = Join-Path $InstallDir "a2ui.exe.old"
-        Copy-Item -Path $ExtractedExe -Destination $StagedExe -Force
-        Remove-Item -Path $OldExe -Force -ErrorAction SilentlyContinue
-        if (Test-Path $TargetExe) { Move-Item -Path $TargetExe -Destination $OldExe -Force }
-        Move-Item -Path $StagedExe -Destination $TargetExe -Force
-        Remove-Item -Path $OldExe -Force -ErrorAction SilentlyContinue
-        Write-Host "[OK] Successfully installed A2UI CLI ($Tag) to $InstallDir\a2ui.exe"
+        Copy-Item -LiteralPath $ExtractedExe -Destination $StagedExe -Force
+        Remove-Item -LiteralPath $OldExe -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $TargetExe -PathType Leaf) { Move-Item -LiteralPath $TargetExe -Destination $OldExe -Force }
+        Move-Item -LiteralPath $StagedExe -Destination $TargetExe -Force
+        Remove-Item -LiteralPath $OldExe -Force -ErrorAction SilentlyContinue
 
-        # Verify and update User PATH without expanding REG_EXPAND_SZ entries
-        $EnvKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Environment")
-        if (-not $EnvKey) {
-            throw "Failed to open or create HKCU\Environment registry key."
+        if ($InstalledVersion -and $InstalledVersion -eq $RawVersion) {
+            Write-Host "[OK] Reinstalled a2ui $RawVersion ($Tag) at $TargetExe"
+        } elseif ($InstalledVersion) {
+            Write-Host "[OK] Replaced a2ui $InstalledVersion with $RawVersion ($Tag) at $TargetExe"
+        } else {
+            Write-Host "[OK] Successfully installed A2UI CLI ($Tag) to $TargetExe"
         }
+    } finally {
+        Remove-Item -LiteralPath $TempDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    # Verify and update User PATH without expanding REG_EXPAND_SZ entries
+    $AddedToPath = $false
+    $EnvKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Environment")
+    if (-not $EnvKey) {
+        throw "Failed to open or create HKCU\Environment registry key."
+    }
+    try {
+        $UserPath = [string]$EnvKey.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $Normalized = $InstallDir -replace '[\\/]+$', ''
+        $AlreadyPresent = $UserPath -split ";" | Where-Object { $_ } |
+            Where-Object { ([Environment]::ExpandEnvironmentVariables($_) -replace '[\\/]+$', '') -eq $Normalized }
+        if (-not $AlreadyPresent) {
+            Write-Host "Adding $InstallDir to user PATH environment variable..."
+            $NewUserPath = (@($UserPath.TrimEnd(";"), $InstallDir) | Where-Object { $_ }) -join ";"
+            $EnvKey.SetValue("Path", $NewUserPath, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+            # Broadcast environment update so newly spawned shells inherit PATH
+            [Environment]::SetEnvironmentVariable("A2UI_INSTALLER_REFRESH", "1", "User")
+            [Environment]::SetEnvironmentVariable("A2UI_INSTALLER_REFRESH", $null, "User")
+            $env:Path = "$env:Path;$InstallDir"
+            $AddedToPath = $true
+            Write-Host "[OK] Added $InstallDir to PATH."
+        }
+    } finally {
+        if ($EnvKey) { $EnvKey.Dispose() }
+    }
+
+    function Resolve-CanonicalPath {
+        param([string]$InputPath)
+        $FullPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InputPath)
         try {
-            $UserPath = [string]$EnvKey.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-            $Normalized = $InstallDir -replace '[\\/]+$', ''
-            $AlreadyPresent = $UserPath -split ";" | Where-Object { $_ } |
-                Where-Object { ([Environment]::ExpandEnvironmentVariables($_) -replace '[\\/]+$', '') -eq $Normalized }
-            if (-not $AlreadyPresent) {
-                Write-Host "Adding $InstallDir to user PATH environment variable..."
-                $NewUserPath = (@($UserPath.TrimEnd(";"), $InstallDir) | Where-Object { $_ }) -join ";"
-                $EnvKey.SetValue("Path", $NewUserPath, [Microsoft.Win32.RegistryValueKind]::ExpandString)
-                # Broadcast environment update so newly spawned shells inherit PATH
-                [Environment]::SetEnvironmentVariable("A2UI_INSTALLER_REFRESH", "1", "User")
-                [Environment]::SetEnvironmentVariable("A2UI_INSTALLER_REFRESH", $null, "User")
-                $env:Path = "$env:Path;$InstallDir"
-                Write-Host "[OK] Added $InstallDir to PATH."
+            $Item = Get-Item -LiteralPath $FullPath -ErrorAction Stop
+            if ($Item.PSObject.Methods.Match("ResolveLinkTarget").Count -gt 0) {
+                $Resolved = $Item.ResolveLinkTarget($true)
+                if ($Resolved -and $Resolved.FullName) {
+                    $FullPath = $Resolved.FullName
+                }
+            } elseif ($Item.PSObject.Properties.Match("Target").Count -gt 0 -and $Item.Target) {
+                $TargetVal = ([string](@($Item.Target)[0])) -replace '^\\\\\?\\', ''
+                if ($TargetVal) {
+                    if (-not [System.IO.Path]::IsPathRooted($TargetVal)) {
+                        $TargetVal = Join-Path (Split-Path -Parent $FullPath) $TargetVal
+                    }
+                    $FullPath = [System.IO.Path]::GetFullPath($TargetVal)
+                }
             }
-        } finally {
-            if ($EnvKey) { $EnvKey.Dispose() }
+            $ParentPath = Split-Path -Parent $FullPath
+            $LeafName = Split-Path -Leaf $FullPath
+            if ($ParentPath) {
+                $ParentItem = Get-Item -LiteralPath $ParentPath -ErrorAction Stop
+                if ($ParentItem.PSObject.Methods.Match("ResolveLinkTarget").Count -gt 0) {
+                    $ResolvedParent = $ParentItem.ResolveLinkTarget($true)
+                    if ($ResolvedParent -and $ResolvedParent.FullName) {
+                        $FullPath = Join-Path $ResolvedParent.FullName $LeafName
+                    }
+                } elseif ($ParentItem.PSObject.Properties.Match("Target").Count -gt 0 -and $ParentItem.Target) {
+                    $ParentTarget = ([string](@($ParentItem.Target)[0])) -replace '^\\\\\?\\', ''
+                    if ($ParentTarget) {
+                        if (-not [System.IO.Path]::IsPathRooted($ParentTarget)) {
+                            $ParentTarget = Join-Path (Split-Path -Parent $ParentPath) $ParentTarget
+                        }
+                        $FullPath = Join-Path ([System.IO.Path]::GetFullPath($ParentTarget)) $LeafName
+                    }
+                }
+            }
+        } catch {
+            # Fall back to the lexically normalized path
         }
+        return $FullPath.TrimEnd('\', '/')
+    }
 
+    # Warn if another 'a2ui' executable takes precedence on PATH
+    $ResolvedCmd = Get-Command a2ui -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $ShadowedBy = $null
+    if ($ResolvedCmd -and $ResolvedCmd.Source) {
+        $ResolvedCanonical = Resolve-CanonicalPath $ResolvedCmd.Source
+        $TargetCanonical = Resolve-CanonicalPath $TargetExe
+        if (-not [System.String]::Equals($ResolvedCanonical, $TargetCanonical, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $ShadowedBy = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ResolvedCmd.Source)
+            $TargetFull = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($TargetExe)
+            Write-Host ""
+            Write-Host "[WARN] Another 'a2ui' executable comes earlier on your PATH:"
+            Write-Host "  Active:    $ShadowedBy"
+            Write-Host "  Installed: $TargetFull"
+            Write-Host "Running 'a2ui' will use $ShadowedBy until you remove it or move $InstallDir earlier in PATH."
+            Write-Host "Run 'where.exe a2ui' to see all copies on your PATH."
+        }
+    }
+
+    if (($AddedToPath -or -not $InstalledVersion) -and -not $ShadowedBy) {
         Write-Host "`nGet started by opening a new terminal and running:"
         Write-Host "  a2ui --help"
-    } finally {
-        Remove-Item -Path $TempDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
