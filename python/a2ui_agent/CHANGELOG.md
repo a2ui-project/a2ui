@@ -1,4 +1,6 @@
-## Unreleased
+## 0.14.0
+
+<!-- release-notes: a2ui-agent-sdk 0.14.0 range python/a2ui-agent-sdk/v0.13.0..e832da6f4c03324164b0ce31fb73533c7ebb428d -->
 
 - Added the unified `a2ui.agent` public facade package
   ([#4549](https://github.com/a2ui-project/a2ui/pull/4549)).
@@ -55,6 +57,7 @@
   those surfaces
   ([#3318](https://github.com/a2ui-project/a2ui/issues/3318),
   [#4331](https://github.com/a2ui-project/a2ui/pull/4331)).
+- Package dependency updated to require `a2ui-core>=0.9.0,<0.10.0`.
 
 ## 0.13.0 (2026-12-02)
 
