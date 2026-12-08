@@ -81,4 +81,36 @@ struct EmailFunctionTests {
       arguments: ["value": .boolean(true)], context: context)
     #expect(result == .boolean(false))
   }
+
+  @Test func acceptsRFC5321AtextAndSingleCharTLD() throws {
+    let v10 = EmailFunction(returnValidationResult: true)
+
+    for address in [
+      "o'brien@example.com",
+      "user!#$%&'*+/=?^_`{|}~-@example.com",
+      "user@example.x",
+    ] {
+      #expect(
+        try function.evaluate(arguments: ["value": .string(address)], context: context)
+          == .boolean(true))
+      #expect(
+        try v10.evaluate(arguments: ["value": .string(address)], context: context)
+          == .object(["valid": .boolean(true)]))
+    }
+  }
+
+  @Test func rejectsInvalidDotsAndDomainHyphens() throws {
+    for address in [
+      "a..b@example.com",
+      ".user@example.com",
+      "user.@example.com",
+      "user@-example.com",
+      "user@example-.com",
+      "user@example.com\n",
+    ] {
+      #expect(
+        try function.evaluate(arguments: ["value": .string(address)], context: context)
+          == .boolean(false))
+    }
+  }
 }

@@ -839,7 +839,7 @@ List<FunctionApi> basicFunctionSignaturesV1_0() => [
   ),
   FunctionApi(
     name: 'email',
-    description: 'Checks that the value is a valid email address.',
+    description: 'Checks that the value is a valid email address (RFC 5321 mailbox without quoted local parts or IP literals).',
     returnType: A2uiReturnType.validationResult,
     argumentSchema: Schema.fromMap(const <String, Object?>{
       'type': 'object',

@@ -767,8 +767,14 @@ void main() {
 
     test('email validates address syntax', () {
       expect(_call(v09, 'email', {'value': 'user@example.com'}), isTrue);
-      expect(_call(v09, 'email', {'value': 'test@test.c'}), isFalse);
+      expect(_call(v09, 'email', {'value': "o'brien@example.com"}), isTrue);
+      expect(_call(v09, 'email', {'value': 'user@example.x'}), isTrue);
       expect(_call(v09, 'email', {'value': 'invalid-email'}), isFalse);
+      expect(_call(v09, 'email', {'value': 'a..b@example.com'}), isFalse);
+      expect(_call(v09, 'email', {'value': '.user@example.com'}), isFalse);
+      expect(_call(v09, 'email', {'value': 'user.@example.com'}), isFalse);
+      expect(_call(v09, 'email', {'value': 'user@-example.com'}), isFalse);
+      expect(_call(v09, 'email', {'value': 'user@example-.com'}), isFalse);
       expect(_call(v09, 'email', {'value': 42}), isFalse);
       expect(
         _call(v10, 'email', {'value': 'nope'}),
@@ -782,6 +788,14 @@ void main() {
       );
       expect(
         _call(v10, 'email', {'value': 'a.b+c@d.io'}),
+        const ValidationResult(valid: true),
+      );
+      expect(
+        _call(v10, 'email', {'value': "o'brien@example.com"}),
+        const ValidationResult(valid: true),
+      );
+      expect(
+        _call(v10, 'email', {'value': 'user@example.x'}),
         const ValidationResult(valid: true),
       );
     });

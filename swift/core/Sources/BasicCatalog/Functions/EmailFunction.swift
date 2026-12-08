@@ -17,6 +17,13 @@ import Foundation
 import JSONSchema
 
 public final class EmailFunction: FunctionImplementation, Sendable {
+  private static let emailPattern =
+    #"\A[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+"#
+    + #"(?:\.[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+)*@"#
+    + #"(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+"#
+    + #"[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\z"#
+  private static let emailRegex = try! NSRegularExpression(pattern: emailPattern)
+
   public let api: FunctionAPI
   private let returnValidationResult: Bool
 
@@ -53,8 +60,8 @@ public final class EmailFunction: FunctionImplementation, Sendable {
       return .boolean(false)
     }
 
-    let emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/
-    let isMatch = (try? emailRegex.wholeMatch(in: value)) != nil
+    let range = NSRange(value.startIndex..., in: value)
+    let isMatch = Self.emailRegex.firstMatch(in: value, range: range) != nil
     if returnValidationResult {
       if isMatch {
         return .object(["valid": .boolean(true)])

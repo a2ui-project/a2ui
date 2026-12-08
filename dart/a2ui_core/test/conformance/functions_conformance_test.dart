@@ -192,10 +192,18 @@ Object? _comparable(Object? value, Object? expected) {
   if (value is ValidationResult) {
     return <String, Object?>{
       'valid': value.valid,
+      if (value.code != null &&
+          expected is Map<String, Object?> &&
+          expected.containsKey('code'))
+        'code': value.code,
       if (value.message != null &&
           expected is Map<String, Object?> &&
           expected.containsKey('message'))
         'message': value.message,
+      if (value.severity != null &&
+          expected is Map<String, Object?> &&
+          expected.containsKey('severity'))
+        'severity': value.severity,
     };
   }
   return value;

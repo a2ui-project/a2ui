@@ -121,12 +121,13 @@ export const NumericApi = {
 };
 
 /**
- * Checks that the value is a valid email address.
+ * Checks that the value is a valid email address (RFC 5321 mailbox without quoted local parts or IP literals).
  */
 export const EmailApi = {
   name: 'email' as const,
   returnType: 'validationResult' as const,
-  description: 'Checks that the value is a valid email address.',
+  description:
+    'Checks that the value is a valid email address (RFC 5321 mailbox without quoted local parts or IP literals).',
   schema: spec(
     z
       .object({

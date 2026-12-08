@@ -292,9 +292,10 @@ export function validateNumeric(val: unknown, min?: number, max?: number): Valid
   };
 }
 
-const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+const EMAIL_REGEX =
+  /^[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?$/;
 
-/** Validates that a string matches basic email address syntax. */
+/** Validates that a string matches RFC 5321 mailbox syntax (without quoted local parts or IP literals). */
 export function validateEmail(val: unknown): ValidationResult {
   const isValid = typeof val === 'string' && EMAIL_REGEX.test(val);
   return {
