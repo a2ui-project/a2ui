@@ -231,15 +231,50 @@ final class PlaygroundTurnResult {
   final Map<String, Object?>? trace;
 }
 
+/// Default maximum number of concurrent context sessions retained in memory.
+const int defaultMaxSessions = 128;
+
+final class _ManagedBackend {
+  _ManagedBackend(this.backend);
+
+  final PlaygroundBackend backend;
+  int _inFlight = 0;
+  bool _retired = false;
+  bool _closed = false;
+
+  void acquire() {
+    _inFlight++;
+  }
+
+  void release() {
+    _inFlight--;
+    if (_inFlight <= 0 && _retired && !_closed) {
+      _closed = true;
+      backend.close();
+    }
+  }
+
+  void retire() {
+    _retired = true;
+    if (_inFlight <= 0 && !_closed) {
+      _closed = true;
+      backend.close();
+    }
+  }
+}
+
 final class _ContextSession {
   _ContextSession({
+    required this.contextId,
     required this.mode,
     required this.backendKind,
     required this.rendererState,
   });
 
+  final String contextId;
   PlaygroundMode mode;
   String backendKind;
+  _ManagedBackend? customBackend;
   double? budgetMs;
   int turn = 0;
   final RendererState rendererState;
@@ -392,6 +427,21 @@ _flattenRecordedBackend(RecordingBackend backend) {
   return (questions, answers, decisionMs, lastState);
 }
 
+Map<String, Object?> _serializeRawAnswer(
+  DecisionQuestion? question,
+  DecisionAnswer answer,
+) {
+  final isBool = question?.kind == QuestionKind.boolean;
+  final Map<String, double> probs = answer.distribution.probabilities;
+  return <String, Object?>{
+    'id': answer.questionId,
+    'kind': isBool ? 'boolean' : 'categorical',
+    if (isBool && probs['yes'] != null) 'yes': probs['yes'],
+    if (isBool && probs['no'] != null) 'no': probs['no'],
+    'probabilities': probs,
+  };
+}
+
 Map<String, Object?> _buildDecisionOutputStage(
   List<DecisionQuestion> questions,
   List<DecisionAnswer> answers, {
@@ -401,6 +451,9 @@ Map<String, Object?> _buildDecisionOutputStage(
 }) {
   final answerById = <String, DecisionAnswer>{
     for (final DecisionAnswer a in answers) a.questionId: a,
+  };
+  final questionById = <String, DecisionQuestion>{
+    for (final DecisionQuestion q in questions) q.id: q,
   };
   return <String, Object?>{
     'stage': stage,
@@ -418,7 +471,7 @@ Map<String, Object?> _buildDecisionOutputStage(
     'layoutPlan': null,
     'rawAnswers': [
       for (final DecisionAnswer a in answers)
-        {'id': a.questionId, 'probabilities': a.distribution.probabilities},
+        _serializeRawAnswer(questionById[a.questionId], a),
     ],
   };
 }
@@ -533,46 +586,54 @@ class PlaygroundAgent {
     PlaygroundBackend? backend,
     this.initialMode = PlaygroundMode.cascade,
     PlaygroundBackend Function(String backendKind)? backendFactory,
+    SessionRateLimiter? rateLimiter,
+    this.maxSessions = defaultMaxSessions,
   }) : _backendFactory =
            backendFactory ??
            ((String kind) => createPlaygroundModel(backendKind: kind)),
-       _catalog = Catalog.fromJson(BasicCatalog.v1_0().toJson()) {
-    _backend = RecordingBackend(backend ?? createPlaygroundModel());
+       _rateLimiter =
+           rateLimiter ?? SessionRateLimiter(maxCalls: 30, windowSeconds: 60.0),
+       _catalog = Catalog.fromJson(BasicCatalog.v1_0().toJson()),
+       _defaultBackend = _ManagedBackend(backend ?? createPlaygroundModel()) {
+    if (maxSessions < 1) {
+      throw ArgumentError.value(
+        maxSessions,
+        'maxSessions',
+        'Must be at least 1.',
+      );
+    }
     _templates = _buildExpressTemplates(_catalog);
     _gatedTemplates = _buildGatedTemplates(_catalog);
     _proseTemplates = _buildProseTemplates(_catalog);
-    _rebuildTrackInstances();
   }
 
   final PlaygroundMode initialMode;
+  final int maxSessions;
   final PlaygroundBackend Function(String backendKind) _backendFactory;
+  final SessionRateLimiter _rateLimiter;
   final CatalogApi _catalog;
-  late RecordingBackend _backend;
+  _ManagedBackend _defaultBackend;
   late final List<ExpressSurfaceTemplate> _templates;
   late final List<GatedTemplateSpec> _gatedTemplates;
   late final List<ProseTemplateSpec> _proseTemplates;
-  late DecisionCascadeRouter<ExpressSurfaceTemplate> _router;
-  late ToolPointerBinder _binder;
-  late GatedTemplateEvaluator _gatedEvaluator;
-  late ProseSurfaceUpgrader _proseUpgrader;
-  late List<AgentFunction> _predicateFunctions;
-  final SessionRateLimiter _rateLimiter = SessionRateLimiter(
-    maxCalls: 30,
-    windowSeconds: 60.0,
-  );
   final Map<String, _ContextSession> _sessions = {};
 
   /// The v1.0 catalog advertised by this agent.
   CatalogApi get catalog => _catalog;
 
-  /// Currently active backend kind (`mock`, `gemini`, `jev`, `step0`).
-  String get backendKind => _backend.backendKind;
+  /// Currently active default backend kind (`mock`, `gemini`, `jev`, `step0`).
+  String get backendKind => _defaultBackend.backend.backendKind;
 
-  /// Currently active backend model identifier.
-  String get modelId => _backend.modelId;
+  /// Currently active default backend model identifier.
+  String get modelId => _defaultBackend.backend.modelId;
 
-  /// Releases owned backend HTTP resources.
-  void close() => _backend.close();
+  /// Releases owned backend HTTP resources once any in-flight turns complete.
+  void close() {
+    _defaultBackend.retire();
+    for (final _ContextSession session in _sessions.values) {
+      session.customBackend?.retire();
+    }
+  }
 
   static List<ExpressSurfaceTemplate> _buildExpressTemplates(
     CatalogApi catalog,
@@ -716,75 +777,114 @@ class PlaygroundAgent {
     ),
   ];
 
-  void _rebuildTrackInstances() {
-    _router = DecisionCascadeRouter<ExpressSurfaceTemplate>(
-      _backend.call,
-      templates: _templates,
-    );
-    _binder = ToolPointerBinder(
-      _backend.call,
-      transportCatalogs: [_catalog],
-      surfaceTemplates: _templates,
-    );
-    _gatedEvaluator = GatedTemplateEvaluator(
-      _backend.call,
-      transportCatalogs: [_catalog],
-      templates: _gatedTemplates,
-    );
-    _proseUpgrader = ProseSurfaceUpgrader(
-      _backend.call,
-      DeterministicMockExtractor({
-        'orderId': const ExtractedField(
-          path: '/orderId',
-          value: 'ORD-8492',
-          confidence: 0.96,
-          sourceSpan: 'ORD-8492',
-        ),
-        'carrier': const ExtractedField(
-          path: '/carrier',
-          value: 'Courier Express',
-          confidence: 0.94,
-          sourceSpan: 'Courier Express',
-        ),
-        'status': const ExtractedField(
-          path: '/status',
-          value: 'Out for delivery',
-          confidence: 0.95,
-          sourceSpan: 'Out for delivery',
-        ),
-      }),
-      transportCatalogs: [_catalog],
-      templates: _proseTemplates,
-    );
-    _predicateFunctions = buildPredicateAgentFunctions(
-      _backend.call,
-      [
-        NamedPredicateSpec(
-          name: 'is_actionable_bug_report',
-          questionPrompt:
-              'Does this bug report contain actionable reproduction details?',
-        ),
-      ],
-      sessionId: 'playground',
-      rateLimiter: _rateLimiter,
-    );
+  _ManagedBackend _managedBackendFor(_ContextSession session) =>
+      session.customBackend ?? _defaultBackend;
+
+  Future<T> _withTurnBackend<T>(
+    _ContextSession session,
+    Future<T> Function(RecordingBackend turnBackend) action,
+  ) async {
+    final _ManagedBackend managed = _managedBackendFor(session);
+    managed.acquire();
+    final turnBackend = RecordingBackend(managed.backend);
+    try {
+      return await action(turnBackend);
+    } finally {
+      managed.release();
+    }
   }
 
-  _ContextSession _sessionFor(String contextId) => _sessions.putIfAbsent(
-    contextId,
-    () => _ContextSession(
+  _ContextSession _sessionFor(String contextId) {
+    final _ContextSession? existing = _sessions.remove(contextId);
+    if (existing != null) {
+      _sessions[contextId] = existing;
+      return existing;
+    }
+    while (_sessions.length >= maxSessions && _sessions.isNotEmpty) {
+      final String oldestKey = _sessions.keys.first;
+      final _ContextSession? evicted = _sessions.remove(oldestKey);
+      evicted?.customBackend?.retire();
+    }
+    final session = _ContextSession(
+      contextId: contextId,
       mode: initialMode,
-      backendKind: _backend.backendKind,
+      backendKind: _defaultBackend.backend.backendKind,
       rendererState: RendererState([_catalog]),
-    ),
-  );
+    );
+    _sessions[contextId] = session;
+    return session;
+  }
 
   /// Switches the active decision backend to [newKind].
-  void switchBackend(String newKind) {
-    final PlaygroundBackend next = _backendFactory(newKind);
-    _backend.close();
-    _backend = RecordingBackend(next);
-    _rebuildTrackInstances();
+  ///
+  /// When [contextId] is provided, the new backend is scoped to that session
+  /// only; otherwise the agent-wide default backend is replaced. Any retired
+  /// backend is closed only after all in-flight turns using it complete.
+  void switchBackend(String newKind, {String? contextId}) {
+    final next = _ManagedBackend(_backendFactory(newKind));
+    if (contextId != null) {
+      final _ContextSession session = _sessionFor(contextId);
+      final _ManagedBackend? previous = session.customBackend;
+      session.customBackend = next;
+      session.backendKind = next.backend.backendKind;
+      previous?.retire();
+      return;
+    }
+    final _ManagedBackend previous = _defaultBackend;
+    _defaultBackend = next;
+    previous.retire();
+  }
+
+  /// Handles an inbound A2UI v1.0 client action
+  /// (`{version: "1.0", action: ...}`).
+  Future<PlaygroundTurnResult> handleClientAction(
+    Map<String, Object?> action, {
+    required String contextId,
+    bool includeTrace = false,
+  }) async {
+    final _ContextSession session = _sessionFor(contextId);
+    session.turn++;
+    final Map<String, Object?> safeAction = redactPayload(action);
+    final Object? rawName = safeAction['name'];
+    final String actionName = rawName is String && rawName.isNotEmpty
+        ? rawName
+        : 'action';
+    final Object? actionContext = safeAction['context'];
+    final body = actionContext != null
+        ? 'Action received: `$actionName`\n\n${jsonEncode(actionContext)}'
+        : 'Action received: `$actionName`';
+    final surfaceId = 'action_${session.turn}';
+    final List<Map<String, Object?>> messages = _textCardMessages(
+      surfaceId,
+      _catalog.id,
+      'Action: $actionName',
+      body,
+    );
+    final PlaygroundBackend activeBackend = _managedBackendFor(session).backend;
+    final Map<String, Object?>? trace = includeTrace
+        ? _buildTurnTrace(
+            turn: session.turn,
+            query: 'action:$actionName',
+            mode: session.mode,
+            surfaceId: surfaceId,
+            stage: 'client_action',
+            confidence: 1.0,
+            selectedTemplateId: null,
+            messages: messages,
+            backend: RecordingBackend(activeBackend),
+            totalLatencyMs: 0.0,
+            stage1Source: 'direct_tool',
+            payload: {'action': safeAction},
+          )
+        : null;
+    if (trace != null) session.lastTrace = trace;
+    return PlaygroundTurnResult(
+      messages: messages,
+      mode: session.mode,
+      backendKind: activeBackend.backendKind,
+      text: body,
+      trace: trace,
+    );
   }
 
   /// Handles inbound A2UI `callAgentFunction` RPC messages.
@@ -795,52 +895,67 @@ class PlaygroundAgent {
   }) async {
     final _ContextSession session = _sessionFor(contextId);
     session.turn++;
-    _backend.clear();
-    final stopwatch = Stopwatch()..start();
-    final Catalog<ComponentApi, FunctionApi> rpcCatalog = _catalog.copyWith(
-      agentFunctions: [
-        for (final AgentFunction fn in _predicateFunctions)
-          AgentFunction(
-            name: fn.name,
-            argumentSchema: fn.argumentSchema,
-            returnType: fn.returnType,
-            description: fn.description,
-            handler: fn.handler,
-          ),
-      ],
-    );
-    final processor = RendererToAgentMessageProcessor(catalogs: [rpcCatalog]);
-    final outMessages = <Map<String, Object?>>[];
-    for (final raw in rpcMessages) {
-      final msg = RendererToAgentMessage.fromJson(raw);
-      final ProcessResult res = await processor.processMessage(msg);
-      for (final AgentToRendererMessage reply in res.replies) {
-        outMessages.add(reply.toJson());
+    return _withTurnBackend(session, (RecordingBackend turnBackend) async {
+      final stopwatch = Stopwatch()..start();
+      final List<AgentFunction> predicateFunctions =
+          buildPredicateAgentFunctions(
+            turnBackend.call,
+            [
+              NamedPredicateSpec(
+                name: 'is_actionable_bug_report',
+                questionPrompt:
+                    'Does this bug report contain actionable reproduction '
+                    'details?',
+              ),
+            ],
+            sessionId: contextId,
+            rateLimiter: _rateLimiter,
+          );
+      final Catalog<ComponentApi, FunctionApi> rpcCatalog = _catalog.copyWith(
+        agentFunctions: [
+          for (final AgentFunction fn in predicateFunctions)
+            AgentFunction(
+              name: fn.name,
+              argumentSchema: fn.argumentSchema,
+              returnType: fn.returnType,
+              description: fn.description,
+              handler: fn.handler,
+            ),
+        ],
+      );
+      final processor = RendererToAgentMessageProcessor(catalogs: [rpcCatalog]);
+      final outMessages = <Map<String, Object?>>[];
+      for (final raw in rpcMessages) {
+        final msg = RendererToAgentMessage.fromJson(raw);
+        final ProcessResult res = await processor.processMessage(msg);
+        for (final AgentToRendererMessage reply in res.replies) {
+          outMessages.add(reply.toJson());
+        }
       }
-    }
-    stopwatch.stop();
-    final Map<String, Object?>? trace = includeTrace
-        ? _buildTurnTrace(
-            turn: session.turn,
-            query: 'callAgentFunction',
-            mode: PlaygroundMode.rpc,
-            surfaceId: 'rpc_form',
-            stage: 'rpc_predicate',
-            confidence: 1.0,
-            selectedTemplateId: null,
-            messages: outMessages,
-            backend: _backend,
-            totalLatencyMs: stopwatch.elapsedMicroseconds / 1000.0,
-            stage1Source: 'rpc',
-          )
-        : null;
-    session.lastTrace = trace;
-    return PlaygroundTurnResult(
-      messages: outMessages,
-      mode: session.mode,
-      backendKind: _backend.backendKind,
-      trace: trace,
-    );
+      stopwatch.stop();
+      final Map<String, Object?>? trace = includeTrace
+          ? _buildTurnTrace(
+              turn: session.turn,
+              query: 'callAgentFunction',
+              mode: PlaygroundMode.rpc,
+              surfaceId: 'rpc_form',
+              stage: 'rpc_predicate',
+              confidence: 1.0,
+              selectedTemplateId: null,
+              messages: outMessages,
+              backend: turnBackend,
+              totalLatencyMs: stopwatch.elapsedMicroseconds / 1000.0,
+              stage1Source: 'rpc',
+            )
+          : null;
+      session.lastTrace = trace;
+      return PlaygroundTurnResult(
+        messages: outMessages,
+        mode: session.mode,
+        backendKind: turnBackend.backendKind,
+        trace: trace,
+      );
+    });
   }
 
   /// Handles a user text prompt or slash command.
@@ -856,7 +971,6 @@ class PlaygroundAgent {
       return _handleSlashCommand(cmd, session, includeTrace: includeTrace);
     }
     session.turn++;
-    _backend.clear();
     return switch (session.mode) {
       PlaygroundMode.cascade => _runCascadeTurn(
         text,
@@ -904,15 +1018,12 @@ class PlaygroundAgent {
         return _handleToolCommand(cmd.arg, session, includeTrace: includeTrace);
       case SlashCommandKind.gated:
         session.turn++;
-        _backend.clear();
         return _runGatedTurn(cmd.arg, session, includeTrace: includeTrace);
       case SlashCommandKind.prose:
         session.turn++;
-        _backend.clear();
         return _runProseTurn(cmd.arg, session, includeTrace: includeTrace);
       case SlashCommandKind.form:
         session.turn++;
-        _backend.clear();
         return _runRpcFormTurn(cmd.arg, session, includeTrace: includeTrace);
       case SlashCommandKind.trace:
         final String summary = session.lastTrace != null
@@ -968,13 +1079,14 @@ class PlaygroundAgent {
       );
     }
     try {
-      switchBackend(normalized);
-      session.backendKind = _backend.backendKind;
+      switchBackend(normalized, contextId: session.contextId);
+      final PlaygroundBackend activeBackend = _managedBackendFor(session)
+          .backend;
       return _statusCard(
         session,
         'Backend Updated',
-        'Switched decision backend to `${_backend.backendKind}` '
-            '(`${_backend.modelId}`).',
+        'Switched decision backend to `${activeBackend.backendKind}` '
+            '(`${activeBackend.modelId}`).',
       );
     } catch (e) {
       return _statusCard(
@@ -1034,7 +1146,6 @@ class PlaygroundAgent {
       );
     }
     session.turn++;
-    _backend.clear();
     return _bindTool(tool, session, includeTrace: includeTrace);
   }
 
@@ -1042,14 +1153,18 @@ class PlaygroundAgent {
     _ContextSession session,
     String title,
     String body,
-  ) => PlaygroundTurnResult(
-    messages: _textCardMessages('status', _catalog.id, title, body),
-    mode: session.mode,
-    backendKind: _backend.backendKind,
-    text: body,
-  );
+  ) {
+    final PlaygroundBackend activeBackend = _managedBackendFor(session).backend;
+    return PlaygroundTurnResult(
+      messages: _textCardMessages('status', _catalog.id, title, body),
+      mode: session.mode,
+      backendKind: activeBackend.backendKind,
+      text: body,
+    );
+  }
 
   String _formatHelp(_ContextSession session) {
+    final PlaygroundBackend activeBackend = _managedBackendFor(session).backend;
     final budget = session.budgetMs != null
         ? '${session.budgetMs!.toStringAsFixed(0)} ms'
         : 'off';
@@ -1058,7 +1173,8 @@ class PlaygroundAgent {
         .join(' | ');
     return [
       '- Active mode: `${session.mode.wireValue}`',
-      '- Decision backend: `${_backend.backendKind}` (`${_backend.modelId}`)',
+      '- Decision backend: `${activeBackend.backendKind}` '
+          '(`${activeBackend.modelId}`)',
       '- Latency budget: `$budget`',
       '- Commands: `/mode`, `/backend`, `/budget`, `/tool $aliases`, '
           '`/gated`, `/prose`, `/form`, `/trace`, `/help`',
@@ -1069,9 +1185,13 @@ class PlaygroundAgent {
     String prompt,
     _ContextSession session, {
     required bool includeTrace,
-  }) async {
+  }) => _withTurnBackend(session, (RecordingBackend turnBackend) async {
+    final router = DecisionCascadeRouter<ExpressSurfaceTemplate>(
+      turnBackend.call,
+      templates: _templates,
+    );
     final stopwatch = Stopwatch()..start();
-    final RouteDecision<ExpressSurfaceTemplate> decision = await _router.route(
+    final RouteDecision<ExpressSurfaceTemplate> decision = await router.route(
       prompt,
       [_catalog],
       latencyBudgetMs: session.budgetMs,
@@ -1108,7 +1228,7 @@ class PlaygroundAgent {
             confidence: decision.tierConfidence,
             selectedTemplateId: decision.template?.id,
             messages: messages,
-            backend: _backend,
+            backend: turnBackend,
             totalLatencyMs: stopwatch.elapsedMicroseconds / 1000.0,
           )
         : null;
@@ -1116,11 +1236,11 @@ class PlaygroundAgent {
     return PlaygroundTurnResult(
       messages: messages,
       mode: PlaygroundMode.cascade,
-      backendKind: _backend.backendKind,
+      backendKind: turnBackend.backendKind,
       text: decision.reason,
       trace: trace,
     );
-  }
+  });
 
   PlaygroundToolEntry? _matchToolForTemplate(String templateId) =>
       switch (templateId) {
@@ -1143,11 +1263,16 @@ class PlaygroundAgent {
     _ContextSession session, {
     Object? payloadOverride,
     required bool includeTrace,
-  }) async {
+  }) => _withTurnBackend(session, (RecordingBackend turnBackend) async {
+    final binder = ToolPointerBinder(
+      turnBackend.call,
+      transportCatalogs: [_catalog],
+      surfaceTemplates: _templates,
+    );
     final Object payload = payloadOverride ?? tool.run();
     final surfaceId = 'binder_${session.turn}';
     final stopwatch = Stopwatch()..start();
-    final BindResult result = await _binder.bindToolOutput(
+    final BindResult result = await binder.bindToolOutput(
       tool.intent,
       tool.name,
       payload,
@@ -1174,7 +1299,7 @@ class PlaygroundAgent {
             confidence: result.confidence,
             selectedTemplateId: result.targetId,
             messages: messages,
-            backend: _backend,
+            backend: turnBackend,
             totalLatencyMs: stopwatch.elapsedMicroseconds / 1000.0,
             stage1Source: 'tool',
             toolName: tool.name,
@@ -1185,13 +1310,13 @@ class PlaygroundAgent {
     return PlaygroundTurnResult(
       messages: messages,
       mode: PlaygroundMode.binder,
-      backendKind: _backend.backendKind,
+      backendKind: turnBackend.backendKind,
       text: result.reason.isNotEmpty
           ? result.reason
           : 'Bound ${result.targetId}',
       trace: trace,
     );
-  }
+  });
 
   Future<PlaygroundTurnResult> _runBinderTurn(
     String prompt,
@@ -1210,6 +1335,7 @@ class PlaygroundAgent {
     _ContextSession session, {
     required bool includeTrace,
   }) async {
+    final PlaygroundBackend activeBackend = _managedBackendFor(session).backend;
     final surfaceId = 'rpc_form_${session.turn}';
     final List<Map<String, Object?>> messages = [
       {
@@ -1270,7 +1396,7 @@ class PlaygroundAgent {
             confidence: 1.0,
             selectedTemplateId: 'bug_report_form',
             messages: messages,
-            backend: _backend,
+            backend: RecordingBackend(activeBackend),
             totalLatencyMs: 0.0,
           )
         : null;
@@ -1278,7 +1404,7 @@ class PlaygroundAgent {
     return PlaygroundTurnResult(
       messages: messages,
       mode: PlaygroundMode.rpc,
-      backendKind: _backend.backendKind,
+      backendKind: activeBackend.backendKind,
       text: 'Rendered RPC predicate form.',
       trace: trace,
     );
@@ -1289,7 +1415,12 @@ class PlaygroundAgent {
     _ContextSession session, {
     Object? pastedPayload,
     required bool includeTrace,
-  }) async {
+  }) => _withTurnBackend(session, (RecordingBackend turnBackend) async {
+    final gatedEvaluator = GatedTemplateEvaluator(
+      turnBackend.call,
+      transportCatalogs: [_catalog],
+      templates: _gatedTemplates,
+    );
     final Object payload =
         pastedPayload ??
         <String, Object?>{
@@ -1300,7 +1431,7 @@ class PlaygroundAgent {
         };
     final surfaceId = 'gated_${session.turn}';
     final stopwatch = Stopwatch()..start();
-    final GatedTemplateResult result = await _gatedEvaluator.evaluate(
+    final GatedTemplateResult result = await gatedEvaluator.evaluate(
       'host_ops',
       prompt.isEmpty ? 'Show host status' : prompt,
       payload,
@@ -1326,7 +1457,7 @@ class PlaygroundAgent {
             confidence: 1.0,
             selectedTemplateId: result.templateId,
             messages: messages,
-            backend: _backend,
+            backend: turnBackend,
             totalLatencyMs: stopwatch.elapsedMicroseconds / 1000.0,
             payload: payload,
           )
@@ -1335,23 +1466,48 @@ class PlaygroundAgent {
     return PlaygroundTurnResult(
       messages: messages,
       mode: PlaygroundMode.gated,
-      backendKind: _backend.backendKind,
+      backendKind: turnBackend.backendKind,
       text: 'Kept: ${result.keptComponentIds.join(', ')}',
       trace: trace,
     );
-  }
+  });
 
   Future<PlaygroundTurnResult> _runProseTurn(
     String prompt,
     _ContextSession session, {
     required bool includeTrace,
-  }) async {
+  }) => _withTurnBackend(session, (RecordingBackend turnBackend) async {
+    final proseUpgrader = ProseSurfaceUpgrader(
+      turnBackend.call,
+      DeterministicMockExtractor({
+        'orderId': const ExtractedField(
+          path: '/orderId',
+          value: 'ORD-8492',
+          confidence: 0.96,
+          sourceSpan: 'ORD-8492',
+        ),
+        'carrier': const ExtractedField(
+          path: '/carrier',
+          value: 'Courier Express',
+          confidence: 0.94,
+          sourceSpan: 'Courier Express',
+        ),
+        'status': const ExtractedField(
+          path: '/status',
+          value: 'Out for delivery',
+          confidence: 0.95,
+          sourceSpan: 'Out for delivery',
+        ),
+      }),
+      transportCatalogs: [_catalog],
+      templates: _proseTemplates,
+    );
     final prose = prompt.trim().isEmpty
         ? 'Order ORD-8492 via Courier Express is Out for delivery.'
         : prompt;
     final surfaceId = 'prose_${session.turn}';
     final stopwatch = Stopwatch()..start();
-    final ProseUpgradeResult result = await _proseUpgrader.upgrade(
+    final ProseUpgradeResult result = await proseUpgrader.upgrade(
       prose,
       surfaceId: surfaceId,
       rendererState: session.rendererState,
@@ -1377,7 +1533,7 @@ class PlaygroundAgent {
             confidence: result.templateConfidence,
             selectedTemplateId: result.templateId,
             messages: messages,
-            backend: _backend,
+            backend: turnBackend,
             totalLatencyMs: stopwatch.elapsedMicroseconds / 1000.0,
           )
         : null;
@@ -1385,9 +1541,9 @@ class PlaygroundAgent {
     return PlaygroundTurnResult(
       messages: messages,
       mode: PlaygroundMode.prose,
-      backendKind: _backend.backendKind,
+      backendKind: turnBackend.backendKind,
       text: result.abstained ? result.reason : 'Upgraded prose',
       trace: trace,
     );
-  }
+  });
 }
