@@ -31,6 +31,7 @@ const Set<String> activeAgentSuites = {
   'agent/direct_json/prompt_generator.yaml',
   'agent/direct_json/response_parser.yaml',
   'agent/direct_json/response_streaming.yaml',
+  'agent/experimental/catalog_inspector.yaml',
   'agent/express/compiler.yaml',
   'agent/express/decompiler.yaml',
   'agent/express/prompt_generator.yaml',
@@ -68,8 +69,6 @@ const Map<String, String> unsupportedAgentSuites = {
       'superseded by the current agent suites.',
   'agent/elemental/compiler.yaml':
       'Elemental and Atom are experimental and Python-only',
-  'agent/experimental/catalog_inspector.yaml':
-      'Experimental CatalogSchemaInspector is not yet implemented in Dart.',
   'agent/legacy/streaming_parser.yaml':
       'Pre-blueprint legacy suite retained only for backward compatibility; '
       'superseded by the current agent suites.',

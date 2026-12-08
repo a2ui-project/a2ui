@@ -92,16 +92,5 @@ dart-agent:
       - agent/elemental/**
       - agent/atom/**
     why: Elemental and Atom are experimental Python-only inference formats.
-  - suites:
-      - agent/experimental/catalog_inspector.yaml
-    why: Temporary skip until CatalogSchemaInspector is implemented in a2ui_agent for Dart.
-  - suites:
-      - agent/renderer_state.yaml
-    cases:
-      - test_renderer_state_commit_returns_touched_and_tracks_surface_catalogs
-      - test_renderer_state_commit_empty_payload_is_noop
-      - test_renderer_state_commit_rolls_back_surface_catalogs_on_topology_error
-      - test_renderer_state_surface_catalogs_tracks_defaultless_v1_surface
-    why: Temporary skip until RendererState.commit and surfaceCatalogs are implemented in a2ui_agent for Dart.
 
 flutter: []
