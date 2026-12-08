@@ -292,19 +292,17 @@ void main() {
   });
 
   group('analyticsFirstRunNotice', () {
-    test('states what is sent, how to opt out, and links privacy policy', () {
+    test('names the opt-out command and links the privacy policy', () {
       expect(analyticsFirstRunNotice, contains('Google Analytics'));
-      expect(analyticsFirstRunNotice, contains('a few of their options'));
       expect(
         analyticsFirstRunNotice,
-        contains('whether it runs in a terminal'),
+        contains('Telemetry is not sent on the very first run'),
       );
-      expect(analyticsFirstRunNotice, contains('Nothing was sent this time'));
       expect(analyticsFirstRunNotice, contains('a2ui analytics disable'));
-      expect(analyticsFirstRunNotice, contains('without sending anything'));
-      expect(analyticsFirstRunNotice, contains('A2UI_DISABLE_ANALYTICS=1'));
-      expect(analyticsFirstRunNotice, contains('DO_NOT_TRACK=1'));
-      expect(analyticsFirstRunNotice, contains('--suppress-analytics'));
+      expect(
+        analyticsFirstRunNotice,
+        contains('an opt-out event will be sent'),
+      );
       expect(
         analyticsFirstRunNotice,
         contains('https://policies.google.com/privacy'),

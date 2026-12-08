@@ -37,24 +37,17 @@ const String analyticsSessionFileName = 'analytics_session.json';
 
 /// Notice printed to stderr on the first run when analytics is active.
 const String analyticsFirstRunNotice = '''
-The A2UI CLI sends pseudonymous usage data to Google through Google Analytics:
-which commands you run and a few of their options, whether they succeed, how
-long they take, the CLI version, your operating system and architecture, how
-the CLI was installed, whether it runs in a terminal, and whether an AI coding
-agent is running it. It never sends file paths, file contents, catalog names,
-or error messages. Google uses this data to improve A2UI.
+The A2UI CLI uses Google Analytics to report usage data. This data is used to
+help improve A2UI.
 
-Nothing was sent this time. To turn analytics off, run:
+Telemetry is not sent on the very first run. To disable reporting of telemetry,
+run this terminal command:
 
     a2ui analytics disable
 
-That command sends one final event and deletes your local id. To turn
-analytics off without sending anything, set A2UI_DISABLE_ANALYTICS=1 or
-DO_NOT_TRACK=1, or pass --suppress-analytics for a single run.
-
-Details: https://github.com/a2ui-project/a2ui/tree/main/dart/a2ui_cli#analytics
-This data is collected in accordance with the Google Privacy Policy
-(https://policies.google.com/privacy).''';
+If you opt out of telemetry, an opt-out event will be sent, and then no further
+information will be sent. This data is collected in accordance with the Google
+Privacy Policy (https://policies.google.com/privacy).''';
 
 final RegExp _uuidPattern = RegExp(
   r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',

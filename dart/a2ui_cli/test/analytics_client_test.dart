@@ -474,7 +474,10 @@ void main() {
       );
       expect(run1.exitCode, equals(0));
       expect(run1.stdout, isEmpty);
-      expect(run1.stderr, contains('Nothing was sent this time'));
+      expect(
+        run1.stderr,
+        contains('Telemetry is not sent on the very first run'),
+      );
       expect(run1.stderr, contains('a2ui analytics disable'));
       expect(transport.payloads, isEmpty);
 
@@ -552,7 +555,10 @@ void main() {
               minimalCatalogPath,
             ], stderrHasTerminal: true);
         expect(ttyRun.exitCode, equals(0));
-        expect(ttyRun.stderr, contains('Nothing was sent this time'));
+        expect(
+          ttyRun.stderr,
+          contains('Telemetry is not sent on the very first run'),
+        );
         expect(transport.payloads, isEmpty);
         expect(
           AnalyticsStateStore(stateDir).read()!.noticeVersion,
@@ -696,7 +702,10 @@ void main() {
             'status',
           ]);
       expect(firstRun.exitCode, equals(64));
-      expect(firstRun.stderr, isNot(contains('Nothing was sent this time')));
+      expect(
+        firstRun.stderr,
+        isNot(contains('Telemetry is not sent on the very first run')),
+      );
       expect(firstRun.stderr, isNot(contains('Google Analytics')));
       expect(transport.payloads, isEmpty);
 
@@ -710,7 +719,10 @@ void main() {
             'status',
           ]);
       expect(secondRun.exitCode, equals(64));
-      expect(secondRun.stderr, isNot(contains('Nothing was sent this time')));
+      expect(
+        secondRun.stderr,
+        isNot(contains('Telemetry is not sent on the very first run')),
+      );
       expect(transport.payloads, isEmpty);
     });
 
@@ -900,7 +912,10 @@ void main() {
             'enable',
           ], stderrHasTerminal: true);
       expect(ttyEnable.exitCode, equals(0));
-      expect(ttyEnable.stderr, contains('Nothing was sent this time'));
+      expect(
+        ttyEnable.stderr,
+        contains('Telemetry is not sent on the very first run'),
+      );
       expect(transport.payloads, isEmpty);
       expect(
         store.read()!.noticeVersion,
@@ -1342,7 +1357,10 @@ void main() {
         <String>['lint', '--catalog', minimalCatalogPath],
       );
       expect(run1.exitCode, equals(0));
-      expect(run1.stderr, contains('Nothing was sent this time'));
+      expect(
+        run1.stderr,
+        contains('Telemetry is not sent on the very first run'),
+      );
       expect(transport.payloads, isEmpty);
       expect(
         store.read()!.noticeVersion,
