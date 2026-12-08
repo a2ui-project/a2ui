@@ -134,11 +134,9 @@ def _resolve_catalog_path(cat_path: str) -> str:
 
 
 def _load_scenario_catalogs(scenario: Mapping[str, Any]) -> list[Any]:
-    protocol_version = str(scenario.get("protocolVersion", "1.0"))
-    if protocol_version.startswith("0."):
-        protocol_version = f"v{protocol_version}"
-    elif protocol_version == "v1.0":
-        protocol_version = "1.0"
+    protocol_version = to_protocol_version(
+        str(scenario.get("protocolVersion", "1.0"))
+    ).value
 
     catalogs = []
     for rel_path in scenario["catalogPaths"]:

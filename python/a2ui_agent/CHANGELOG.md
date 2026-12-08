@@ -1,5 +1,12 @@
 ## Unreleased
 
+- Added the unified `a2ui.agent` public facade package
+  ([#4549](https://github.com/a2ui-project/a2ui/pull/4549)).
+- `ExpressPromptGenerator` now documents component property descriptions shared
+  by a strict majority of a catalog's components once in a
+  `Common Component Properties` section while keeping full positional component
+  signatures and preserving per-component description overrides
+  ([#3403](https://github.com/a2ui-project/a2ui/issues/3403), [#4421](https://github.com/a2ui-project/a2ui/pull/4421)).
 - **BREAKING CHANGE**: (v1_0) `RendererState.check_topology` and
   `validate_payload` on created surfaces (and therefore `Parser.parse_response`
   and `ResponseStream`) reject v1.0 `{"@call": "@index"}` function calls on
@@ -10,6 +17,12 @@
   `{componentId, path}` list template
   ([#4357](https://github.com/a2ui-project/a2ui/issues/4357),
   [#4358](https://github.com/a2ui-project/a2ui/pull/4358)).
+- (v1_0) `DirectJsonPromptGenerator.generate_base_rules` adds a workflow rule
+  telling the model that component IDs must be UAX 31 identifiers (letters,
+  digits and underscores, not starting with a digit), which v1.0 validators
+  require but the `ComponentId` schema does not state. Prompts for earlier
+  protocol versions are unchanged
+  ([#4609](https://github.com/a2ui-project/a2ui/issues/4609), [#4615](https://github.com/a2ui-project/a2ui/pull/4615)).
 - Added `RendererState.commit(payload)` for atomic apply + topology validation
   and `RendererState.surface_catalogs` for reading tracked surface default
   catalogs, and updated `validate_payload` to preserve
@@ -30,6 +43,18 @@
   `raw_string_prefixes` argument on `BlockLexer`) so a raw string ending in `\`
   does not swallow the closing `</a2ui>` tag
   ([#4480](https://github.com/a2ui-project/a2ui/pull/4480)).
+- `Skill.to_markdown()` writes every string value in the YAML frontmatter, and
+  every key below the top level, in double quotes and on one line, so a string
+  such as `1e3` or `0o17` reads back as a string under YAML 1.2 as well as
+  YAML 1.1. For any other value, the parsed frontmatter is unchanged
+  ([#4559](https://github.com/a2ui-project/a2ui/issues/4559),
+  [#4560](https://github.com/a2ui-project/a2ui/pull/4560)).
+- `RendererState(catalogs, assume_unknown_surfaces=True)` accepts an update to
+  a surface it never saw created, such as one a sub-agent sends to a surface
+  another agent created. `surface_catalog_ids` gives the catalog of each of
+  those surfaces
+  ([#3318](https://github.com/a2ui-project/a2ui/issues/3318),
+  [#4331](https://github.com/a2ui-project/a2ui/pull/4331)).
 
 ## 0.13.0 (2026-12-02)
 
