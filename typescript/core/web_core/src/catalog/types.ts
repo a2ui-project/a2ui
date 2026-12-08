@@ -17,7 +17,11 @@
 import {z} from 'zod';
 import type {ProtocolVersion} from '../processing/adapters/base.js';
 import {DataContext} from '../resolution/data-context.js';
-import {allowsAgentRouting, withActiveCallCatalogId} from '../resolution/data-context-internal.js';
+import {
+  allowsAgentRouting,
+  isAgentCaller,
+  withActiveCallCatalogId,
+} from '../resolution/data-context-internal.js';
 import type {SurfaceModel} from '../state/surface-model.js';
 import {Signal} from '../reactivity/signals.js';
 import {A2uiCatalogError, A2uiExpressionError} from '../errors.js';
@@ -113,7 +117,7 @@ export interface FunctionImplementation extends FunctionApi {
    * @param args Validated input arguments for the function.
    * @param context Data context for expression and state resolution.
    * @param abortSignal Optional abort signal to cancel async execution.
-   * @returns The resolved function output value or reactive Signal.
+   * @return The resolved function output value or reactive Signal.
    */
   execute(
     args: Record<string, unknown>,
@@ -136,12 +140,29 @@ export type ResolvedDynamic<T> = T extends (infer U)[]
  */
 export type ResolvedFunctionArgs<Schema extends z.ZodTypeAny> = z.infer<Schema>;
 
+const runtimeArgumentSchemas = new WeakMap<FunctionApi, z.ZodTypeAny>();
+
+/**
+ * Package-internal helper that attaches a runtime-only argument schema to a
+ * `FunctionImplementation` (used by `createCatalogInvoker`), leaving
+ * `fn.schema` untouched for static wire validation and `Catalog.toJson()`.
+ *
+ * @internal
+ */
+export function registerRuntimeArgumentSchema(fn: FunctionApi, runtimeSchema: z.ZodTypeAny): void {
+  runtimeArgumentSchemas.set(fn, runtimeSchema);
+}
+
+function getRuntimeArgumentSchema(fn: FunctionApi): z.ZodTypeAny {
+  return runtimeArgumentSchemas.get(fn) ?? fn.schema;
+}
+
 /**
  * Creates a typed FunctionImplementation from an API definition and an execution callback.
  *
  * @param api The function API definition containing name, schema, and metadata.
  * @param execute The execution handler callback.
- * @returns A complete FunctionImplementation object.
+ * @return A complete FunctionImplementation object.
  */
 export function createFunctionImplementation<
   Schema extends z.ZodTypeAny = z.ZodTypeAny,
@@ -615,7 +636,7 @@ export class Catalog<
    * filters out on load), and for a built-in basic catalog, the published
    * document.
    *
-   * @returns A fresh document that the caller may modify.
+   * @return A fresh document that the caller may modify.
    */
   toJson(): Record<string, unknown> {
     if (!this.cachedDocument) {
@@ -634,7 +655,7 @@ export class Catalog<
    *
    * @param components The components of the new catalog.
    * @param functions The functions of the new catalog.
-   * @returns A new catalog.
+   * @return A new catalog.
    */
   withEntries<U extends ComponentApi = T, G extends FunctionApi = F>(
     components: U[],
@@ -659,7 +680,7 @@ export class Catalog<
    * the new `agentFunctions` are merged in.
    *
    * @param options Fields and entries to override on the copied catalog.
-   * @returns A new `Catalog` instance.
+   * @return A new `Catalog` instance.
    * @throws {A2uiCatalogError} If an agent function's JSON Schema has a local
    *   `$defs` entry that the catalog's `$defs`, or another agent function's,
    *   defines differently.
@@ -717,7 +738,7 @@ export class Catalog<
    * ID and its components in their examples, so they would teach a model to
    * write messages for the wrong catalog.
    *
-   * @returns A new catalog.
+   * @return A new catalog.
    * @throws {A2uiCatalogError} If a name is not an entry of this catalog.
    */
   derive<U extends ComponentApi = T, G extends FunctionApi = F>(
@@ -1011,7 +1032,7 @@ export class Catalog<
    *   catalog. It becomes the catalog's `id`, and replaces the document's own
    *   `catalogId` in `toJson`; a document that declares none still has none
    *   in `toJson`.
-   * @returns A new Catalog populated with component and function schemas.
+   * @return A new Catalog populated with component and function schemas.
    * @throws {Error} If the catalog ID is missing or not a string.
    * @throws {A2uiCatalogError} If a v1.0 catalog has a `$ref` to a document
    *   other than itself or `common_types.json`, such as another catalog. Such
@@ -1039,7 +1060,7 @@ export class Catalog<
    * @param catalogSchema Raw catalog schema or client capabilities payload object.
    * @param protocolVersion Protocol version of the catalog, which takes
    *   precedence over the one the schema declares, as in `fromJson`.
-   * @returns A new Catalog populated with component and function schemas.
+   * @return A new Catalog populated with component and function schemas.
    * @throws {Error} If the catalog ID is missing or not a string.
    */
   static fromSchema(catalogSchema: Record<string, any>, protocolVersion?: string): CatalogApi {
@@ -1207,7 +1228,7 @@ function createCatalogInvoker<F extends FunctionApi>(
     if (!fn) {
       throw new A2uiExpressionError(`Function not found in catalog '${catalogId}': ${name}`, name);
     }
-    assertRendererCaller(fn);
+    assertCallerBoundary(fn, ctx);
     assertUserActivation(fn, ctx);
     if (typeof execute !== 'function') {
       throw new A2uiExpressionError(
@@ -1223,8 +1244,9 @@ function createCatalogInvoker<F extends FunctionApi>(
 
     return whenArgumentsSettle(rawArgs, abortSignal, resolvedArgs => {
       try {
-        const args = coerceDynamicBooleans(fn.schema, resolvedArgs);
-        const safeArgs = fn.schema.parse(args);
+        const runtimeSchema = getRuntimeArgumentSchema(fn);
+        const args = coerceDynamicBooleans(runtimeSchema, resolvedArgs);
+        const safeArgs = runtimeSchema.parse(args);
         return execute.call(fn, safeArgs, callCtx, abortSignal);
       } catch (e: any) {
         if (e?.name === 'ZodError' || e instanceof z.ZodError) {
@@ -1252,7 +1274,7 @@ function createCatalogInvoker<F extends FunctionApi>(
  * @param rawArgs The resolved arguments, which may hold pending values.
  * @param abortSignal Signal that marks the evaluation as stale.
  * @param run Validates and runs the call with the settled arguments.
- * @returns The result of `run`, a Promise of it, or the failed argument.
+ * @return The result of `run`, a Promise of it, or the failed argument.
  */
 function whenArgumentsSettle(
   rawArgs: unknown,
@@ -1289,7 +1311,7 @@ function routeToAgent(
   abortSignal: AbortSignal | undefined,
 ): unknown {
   if (fn) {
-    assertRendererCaller(fn);
+    assertCallerBoundary(fn, ctx);
     assertUserActivation(fn, ctx);
   }
   const bypassCache = Boolean(ctx.isActionExecution);
@@ -1312,12 +1334,35 @@ function routeToAgent(
 }
 
 /**
- * Refuses a function the catalog restricts to agent-initiated
- * `callRendererFunction` calls. The invoker runs the renderer's own calls
- * (bindings, checks and actions); `RpcHandler` runs agent calls without it.
+ * Package-internal helper that enforces `allowedCallers` and
+ * `requiresUserActivation` for a catalog function before argument validation
+ * or evaluation.
+ *
+ * @internal
  */
-function assertRendererCaller(fn: FunctionApi): void {
-  if (fn.allowedCallers === 'agentOnly') {
+export function assertFunctionPermissions(fn: FunctionApi, ctx: DataContext | undefined): void {
+  assertCallerBoundary(fn, ctx);
+  assertUserActivation(fn, ctx);
+}
+
+/**
+ * Enforces `allowedCallers` against the active caller (`agent` when `ctx` was
+ * initiated by `callRendererFunction`, `renderer` otherwise).
+ */
+function assertCallerBoundary(fn: FunctionApi, ctx: DataContext | undefined): void {
+  if (fn.name?.startsWith('@')) return;
+  const boundary = fn.allowedCallers ?? 'rendererOnly';
+  if (ctx instanceof DataContext && isAgentCaller(ctx)) {
+    if (boundary !== 'rendererOrAgent' && boundary !== 'agentOnly') {
+      throw new A2uiExpressionError(
+        `Function '${fn.name}' cannot be called by agent (allowedCallers is ${boundary}).`,
+        fn.name,
+        {invalidFunctionCall: true},
+      );
+    }
+    return;
+  }
+  if (boundary === 'agentOnly') {
     throw new A2uiExpressionError(
       `Function '${fn.name}' cannot be called by renderer (allowedCallers is agentOnly).`,
       fn.name,
@@ -1327,18 +1372,19 @@ function assertRendererCaller(fn: FunctionApi): void {
 
 function assertUserActivation(fn: FunctionApi, ctx: DataContext | undefined): void {
   if (!fn.requiresUserActivation) return;
-  const isPassive = Boolean(
-    (ctx as {isPassiveEvaluation?: boolean} | undefined)?.isPassiveEvaluation,
-  );
+  const isAgent = Boolean(ctx instanceof DataContext && isAgentCaller(ctx));
+  const isPassive =
+    !isAgent && Boolean((ctx as {isPassiveEvaluation?: boolean} | undefined)?.isPassiveEvaluation);
   const isActivated = Boolean((ctx as {isUserActivated?: boolean} | undefined)?.isUserActivated);
   const browserUnactivated =
     !isActivated &&
     typeof navigator !== 'undefined' &&
     !(navigator.userActivation?.isActive ?? true);
-  if (isPassive || browserUnactivated) {
+  if (isPassive || (isAgent && !isActivated) || browserUnactivated) {
     throw new A2uiExpressionError(
       `Function '${fn.name}' requires user activation and cannot be evaluated without an active user gesture.`,
       fn.name,
+      isAgent ? {invalidFunctionCall: true} : undefined,
     );
   }
 }

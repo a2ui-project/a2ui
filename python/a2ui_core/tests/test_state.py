@@ -23,6 +23,7 @@ from a2ui.core.state import (
     SurfaceComponentsModel,
     SurfaceModel,
     SurfaceGroupModel,
+    validate_recursion_and_paths,
 )
 from a2ui.core.exceptions import (
     A2uiCatalogError,
@@ -791,6 +792,80 @@ def test_surface_components_model_max_depth_enforcement():
     assert len(visited_chain) == 3
 
 
+def _nest_calls(depth: int, call_key: str) -> dict[str, Any]:
+    """Returns `depth` function calls, each nested in the args of the one before."""
+    value: dict[str, Any] = {call_key: "leaf", "args": {}}
+    for _ in range(depth - 1):
+        value = {call_key: "wrap", "args": {"value": value}}
+    return value
+
+
+def _nest_objects(depth: int) -> dict[str, Any]:
+    """Returns `depth` plain objects, each nested in the one before."""
+    value: dict[str, Any] = {}
+    for _ in range(depth - 1):
+        value = {"nested": value}
+    return value
+
+
+@pytest.mark.parametrize("call_key", ["call", "@call"])
+def test_validate_recursion_and_paths_bounds_nested_calls_by_global_depth(
+    call_key: str,
+):
+    # Function call nesting has no limit of its own.
+    validate_recursion_and_paths(_nest_calls(6, call_key))
+    # Each call adds two levels, the call and its args, so the args of the 25th
+    # call are at depth 49 and those of the 26th at depth 51.
+    validate_recursion_and_paths(_nest_calls(25, call_key))
+    with pytest.raises(A2uiRecursionError, match="Global recursion limit exceeded"):
+        validate_recursion_and_paths(_nest_calls(26, call_key))
+
+
+def test_validate_recursion_and_paths_checks_siblings_of_function_call():
+    function_call = {"call": "now", "args": {}}
+
+    validate_recursion_and_paths(
+        {"functionCall": function_call, "sibling": _nest_objects(50)}
+    )
+    with pytest.raises(A2uiRecursionError, match="Global recursion limit exceeded"):
+        validate_recursion_and_paths(
+            {"functionCall": function_call, "sibling": _nest_objects(51)}
+        )
+    with pytest.raises(A2uiValidationError, match="Invalid path syntax"):
+        validate_recursion_and_paths(
+            {"functionCall": function_call, "sibling": {"path": "/bad/~2"}}
+        )
+    with pytest.raises(A2uiValidationError, match="Invalid path syntax"):
+        validate_recursion_and_paths(
+            {"functionCall": function_call, "sibling": [{"@path": "/bad/~2"}]}
+        )
+
+    # The function call itself is still checked.
+    with pytest.raises(A2uiRecursionError, match="Global recursion limit exceeded"):
+        validate_recursion_and_paths(
+            {"functionCall": _nest_calls(26, "call"), "sibling": {}}
+        )
+    with pytest.raises(A2uiValidationError, match="Invalid path syntax"):
+        validate_recursion_and_paths(
+            {"functionCall": {"call": "now", "args": {"v": {"path": "/bad/~2"}}}}
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_start_depth",
+    [-1, -100, True, False, 1.5, float("nan"), float("inf"), "0"],
+)
+def test_validate_recursion_and_paths_validates_start_depth(bad_start_depth: Any):
+    with pytest.raises(ValueError, match="start_depth must be a non-negative integer"):
+        validate_recursion_and_paths({}, start_depth=bad_start_depth)
+
+
+def test_validate_recursion_and_paths_start_depth_shifts_bound():
+    validate_recursion_and_paths("leaf", start_depth=50)
+    with pytest.raises(A2uiRecursionError, match="Global recursion limit exceeded"):
+        validate_recursion_and_paths({"nested": "x"}, start_depth=50)
+
+
 def test_surface_components_model_collection_helpers_and_topology():
     from a2ui.core.validation import ValidationConfig
     from a2ui.core.exceptions import A2uiIntegrityError
@@ -1294,3 +1369,238 @@ def test_validate_components_update_writes_at_catalog_id_for_non_default_catalog
         [ComponentModel("root", "Label", other, {"text": "Hi"})],
         config=ValidationConfig(),
     )
+
+
+def test_batch_clears_pending_on_callback_exception() -> None:
+    from a2ui.core.common.events import batch, enqueue_or_run
+
+    called: list[str] = []
+
+    def failing() -> None:
+        called.append("failing")
+        raise RuntimeError("boom")
+
+    def stale() -> None:
+        called.append("stale")
+
+    def later() -> None:
+        called.append("later")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        with batch():
+            enqueue_or_run(failing)
+            enqueue_or_run(stale)
+
+    with batch():
+        enqueue_or_run(later)
+
+    assert called == ["failing", "later"]
+
+
+def test_validation_config_root_id_defaults_to_none() -> None:
+    from a2ui.core import RELAXED_VALIDATION, STRICT_VALIDATION, ValidationConfig
+
+    assert ValidationConfig().root_id is None
+    assert STRICT_VALIDATION.root_id is None
+    assert RELAXED_VALIDATION.root_id is None
+
+
+def test_validate_components_update_explicit_root_overrides_surface_root_id() -> None:
+    from a2ui.core import A2uiIntegrityError, ValidationConfig
+
+    cat = BasicCatalog("1.0")
+    scm = SurfaceComponentsModel(default_catalog=cat)
+    config = ValidationConfig(root_id="root")
+
+    scm.validate_components_update(
+        [ComponentModel("root", "Text", cat, {"text": "Hi"})],
+        root_id="custom_root",
+        config=config,
+    )
+
+    with pytest.raises(A2uiIntegrityError):
+        scm.validate_components_update(
+            [ComponentModel("custom_root", "Text", cat, {"text": "Hi"})],
+            root_id="custom_root",
+            config=config,
+        )
+
+
+@pytest.mark.parametrize("use_strict_preset", [False, True])
+def test_validate_components_update_omitted_root_id_uses_surface_root_id(
+    use_strict_preset: bool,
+) -> None:
+    from a2ui.core import A2uiIntegrityError, STRICT_VALIDATION, ValidationConfig
+
+    cat = BasicCatalog("1.0")
+    scm = SurfaceComponentsModel(default_catalog=cat)
+    config = STRICT_VALIDATION if use_strict_preset else ValidationConfig()
+
+    scm.validate_components_update(
+        [ComponentModel("custom_root", "Text", cat, {"text": "Hi"})],
+        root_id="custom_root",
+        config=config,
+    )
+
+    with pytest.raises(A2uiIntegrityError):
+        scm.validate_components_update(
+            [ComponentModel("root", "Text", cat, {"text": "Hi"})],
+            root_id="custom_root",
+            config=config,
+        )
+
+
+def test_message_processor_explicit_root_id_overrides_v08_surface_root() -> None:
+    from a2ui.core import (
+        A2uiIntegrityError,
+        MessageProcessor,
+        MessageProcessorOptions,
+        STRICT_VALIDATION,
+        ValidationConfig,
+    )
+
+    cat = BasicCatalog("0.8")
+    begin_rendering = {
+        "beginRendering": {
+            "surfaceId": "s1",
+            "root": "custom_root",
+            "catalogId": cat.catalog_id,
+        }
+    }
+    root_update = {
+        "surfaceUpdate": {
+            "surfaceId": "s1",
+            "components": [{
+                "id": "root",
+                "component": {"Text": {"text": {"literalString": "Hi"}}},
+            }],
+        }
+    }
+    custom_root_update = {
+        "surfaceUpdate": {
+            "surfaceId": "s1",
+            "components": [{
+                "id": "custom_root",
+                "component": {"Text": {"text": {"literalString": "Hi"}}},
+            }],
+        }
+    }
+
+    override_processor = MessageProcessor(
+        [cat],
+        options=MessageProcessorOptions(
+            validation_config=ValidationConfig(root_id="root")
+        ),
+    )
+    override_processor.process_messages([begin_rendering, root_update])
+
+    override_reject_processor = MessageProcessor(
+        [cat],
+        options=MessageProcessorOptions(
+            validation_config=ValidationConfig(root_id="root")
+        ),
+    )
+    with pytest.raises(A2uiIntegrityError):
+        override_reject_processor.process_messages(
+            [begin_rendering, custom_root_update]
+        )
+
+    strict_processor = MessageProcessor(
+        [cat],
+        options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
+    )
+    strict_processor.process_messages([begin_rendering, custom_root_update])
+
+
+def _header_allowed_parents_catalog() -> Any:
+    from a2ui.core import Catalog
+
+    return Catalog.from_json(
+        {
+            "catalogId": "custom",
+            "components": {
+                "Box": {
+                    "type": "object",
+                    "properties": {"children": {"$ref": "#/$defs/ChildList"}},
+                },
+                "Header": {"type": "object", "allowedParents": ["Box"]},
+            },
+        },
+        catalog_id="custom",
+        protocol_version="1.0",
+    )
+
+
+def test_validate_components_update_surface_parent_rule_follows_explicit_root_id() -> (
+    None
+):
+    from a2ui.core import ValidationConfig
+
+    catalog = _header_allowed_parents_catalog()
+    scm = SurfaceComponentsModel(default_catalog=catalog)
+    config = ValidationConfig(root_id="root", allow_orphan_components=True)
+
+    scm.validate_components_update(
+        [
+            ComponentModel("root", "Box", catalog, {}),
+            ComponentModel("custom_root", "Header", catalog, {}),
+        ],
+        root_id="custom_root",
+        config=config,
+    )
+    with pytest.raises(A2uiValidationError) as exc_info:
+        scm.validate_components_update(
+            [ComponentModel("root", "Header", catalog, {})],
+            root_id="custom_root",
+            config=config,
+        )
+    assert any(d.code == "UNALLOWED_PARENT" for d in exc_info.value.details)
+
+
+def test_deferred_validate_components_update_surface_parent_rule_follows_explicit_root_id() -> (
+    None
+):
+    from a2ui.core import ValidationConfig
+
+    catalog = _header_allowed_parents_catalog()
+    config = ValidationConfig(
+        root_id="root",
+        allow_dangling_references=True,
+        allow_orphan_components=True,
+        allow_missing_root=True,
+    )
+    scm = SurfaceComponentsModel(default_catalog=catalog)
+
+    def apply_batch(batch: list[ComponentModel]) -> None:
+        scm.validate_components_update(
+            batch,
+            root_id="custom_root",
+            config=config,
+        )
+        for comp in batch:
+            scm.add_component(comp)
+        scm.components_update_applied(batch)
+
+    apply_batch([ComponentModel("root", "Box", catalog, {})])
+    apply_batch([ComponentModel("custom_root", "Header", catalog, {})])
+    with pytest.raises(A2uiValidationError) as exc_info:
+        scm.validate_components_update(
+            [ComponentModel("root", "Header", catalog, {})],
+            root_id="custom_root",
+            config=config,
+        )
+    assert any(d.code == "UNALLOWED_PARENT" for d in exc_info.value.details)
+
+
+def test_detect_cycles_and_validate_topology_default_to_root_when_config_root_id_is_none() -> (
+    None
+):
+    from a2ui.core import ValidationConfig
+
+    cat = BasicCatalog("1.0")
+    scm = SurfaceComponentsModel(default_catalog=cat)
+    scm.add_component(ComponentModel("root", "Text", cat, {"text": "Hi"}))
+
+    assert scm.detect_cycles(ValidationConfig()) == {"root"}
+    scm.validate_topology(ValidationConfig())
+    assert scm.validate_references(ValidationConfig()) == []
