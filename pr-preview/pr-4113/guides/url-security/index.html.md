@@ -214,7 +214,7 @@ Every policy runs a built-in baseline before the host's rules, and runs it again
 | :----------- | :---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `media`      | `http(s)` URLs with a host; relative URLs; `data:` URLs with an `image/*`, `audio/*`, or `video/*` type, except `data:image/svg+xml` by default |
 | `navigation` | `http(s)` URLs with a host; relative URLs; `mailto:`; `tel:`                                                                                    |
-| `embed`     | `http(s)` URLs with a host                                                                                                                      |
+| `embed`      | `http(s)` URLs with a host                                                                                                                      |
 
 The baseline blocks everything else, including `javascript:`, `file:`, `blob:`, and `data:` URLs outside `media`. It also blocks URLs that hide their real target:
 
@@ -269,11 +269,7 @@ For rules the allowlist can't express, implement the `UrlSecurityPolicy` interfa
 import type {UrlCheckInfo, UrlContext, UrlSecurityPolicy} from '@a2ui/web_core';
 
 class HttpsOnlyPolicy implements UrlSecurityPolicy {
-  sanitizeUrl(
-    url: string,
-    context: UrlContext,
-    info?: UrlCheckInfo,
-  ): string | null | undefined {
+  sanitizeUrl(url: string, context: UrlContext, info?: UrlCheckInfo): string | null | undefined {
     // No embedded frames, and only absolute https URLs everywhere else.
     if (context === 'embed' || !url.startsWith('https://')) return undefined;
     // Map tiles may come only from the tile server.
