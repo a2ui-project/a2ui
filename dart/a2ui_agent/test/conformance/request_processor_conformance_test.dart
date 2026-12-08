@@ -20,38 +20,94 @@ import 'suites.dart';
 
 /// Runs the shared `conformance/agent/request_processor.yaml` suite against
 /// [InferenceFormatFactory.createFormat] and
-/// [A2uiGenerator.createProcessor].
+/// [A2uiGenerator.createProcessor], in each [SuiteVersion].
 ///
-/// Capabilities, examples and responses are lowered to v0.9, and parsed
-/// messages lifted back, as `suites.dart` describes.
-void main() {
-  const path = 'agent/request_processor.yaml';
-  group('conformance $path', () {
-    final List<Map<String, Object?>> cases = loadSuite(path);
-    test('suite is not empty', () => expect(cases, isNotEmpty));
-    for (final testCase in cases) {
-      test(
-        testCase['name']! as String,
-        skip: _skipReason(testCase),
-        () => switch (testCase['action']) {
-          'create_format' => _createFormat(testCase),
-          'create_processor' => _createProcessor(testCase),
-          _ => throw UnsupportedError('Unknown action ${testCase['action']}'),
-        },
-      );
-    }
-  });
-}
-
-/// Cases this SDK does not pass yet, with the reason for each.
-const Map<String, String> _knownGaps = {
-  'test_processor_parses_multi_catalog_express_response':
-      'The Express compiler sends each surface\'s components in a separate '
-      'updateComponents message instead of inlining them in createSurface.',
+/// Lowered to v0.9, capabilities, examples and responses are lowered, and
+/// parsed messages lifted back, as `suites.dart` describes.
+const Map<String, Set<String>> _knownKeys = {
+  'case:create_format': {...caseMetadataKeys, 'args', 'expect', 'expect_error'},
+  'case:create_processor': {
+    ...caseMetadataKeys,
+    'args',
+    'expect',
+    'expect_error',
+    'then_parse',
+    'then_stream',
+  },
+  'args:create_format': {'catalogs', 'examples', 'format', 'probe_chunks'},
+  'args:create_processor': {
+    'catalogs',
+    'examples',
+    'format',
+    'format_override',
+    'renderer_capabilities',
+  },
+  'expect:create_format': {
+    'parser_state_isolated',
+    'parsers_are_distinct',
+    'prompt_snippet_absent',
+    'prompt_snippet_contains',
+  },
+  'expect:create_processor': {
+    'active_catalog_ids',
+    'catalogs',
+    'generator_catalogs_unchanged',
+    'prompt_snippet_absent',
+    'prompt_snippet_contains',
+  },
+  'then_parse': {'expect', 'expect_error', 'input'},
+  'then_stream': {'expect_close', 'expect_error', 'steps'},
+  'then_stream:step': {'expect', 'expect_error', 'input'},
 };
 
-String? _skipReason(Map<String, Object?> testCase) {
-  if (_knownGaps[testCase['name']] case final String reason) return reason;
+void main() {
+  const path = 'agent/request_processor.yaml';
+  final allCaseNames = <String>{};
+  for (final SuiteVersion version in SuiteVersion.values) {
+    group('conformance $path ${version.label}', () {
+      final List<Map<String, Object?>> cases = loadSuite(path);
+      test('suite is not empty', () => expect(cases, isNotEmpty));
+      for (final testCase in cases) {
+        final name = testCase['name']! as String;
+        allCaseNames.add(name);
+        test(name, () {
+          if (_skipReason(testCase, version) case final String reason) {
+            markTestSkipped(reason);
+            return;
+          }
+          switch (testCase['action']) {
+            case 'create_format':
+              _createFormat(testCase, version);
+            case 'create_processor':
+              _createProcessor(testCase, version);
+            default:
+              throw UnsupportedError('Unknown action ${testCase['action']}');
+          }
+        });
+      }
+    });
+  }
+  verifyNoUnusedEntries('request_processor', allCaseNames, _v1OnlyCases.keys);
+}
+
+/// Cases v0.9 cannot state, with the reason for each.
+const Map<String, String> _v1OnlyCases = {
+  'test_express_format_binds_multiple_catalogs_and_examples':
+      'Express requires A2UI v1.0 or later for several catalogs.',
+  'test_processor_parses_multi_catalog_express_response':
+      'v0.9 sends a surface\'s components in an updateComponents of their '
+      'own rather than in its createSurface.',
+  'test_generator_defaults_to_express_format':
+      'v0.9 sends a surface\'s components in an updateComponents of their '
+      'own rather than in its createSurface.',
+};
+
+String? _skipReason(Map<String, Object?> testCase, SuiteVersion version) {
+  if (version == SuiteVersion.v0_9) {
+    if (_v1OnlyCases[testCase['name']] case final String reason) {
+      return reason;
+    }
+  }
   final args = testCase['args']! as Map<String, Object?>;
   if (testCase['action'] == 'create_processor' &&
       !args.containsKey('renderer_capabilities')) {
@@ -67,17 +123,39 @@ InferenceFormatFactory _factory(Object? name) => switch (name) {
   _ => throw ArgumentError.value(name, 'format'),
 };
 
-List<List<AgentToRendererMessage>> _examples(Map<String, Object?> args) => [
+List<List<AgentToRendererMessage>> _examples(
+  Map<String, Object?> args,
+  SuiteVersion version,
+) => [
   for (final Object? path in args['examples'] as List<Object?>? ?? const [])
-    loadExample(path! as String),
+    version.example(path! as String),
 ];
 
-void _createFormat(Map<String, Object?> testCase) {
+void _createFormat(Map<String, Object?> testCase, SuiteVersion version) {
+  assertKnownKeys(
+    testCase,
+    _knownKeys['case:create_format']!,
+    'case:create_format',
+  );
   final args = testCase['args']! as Map<String, Object?>;
-  final InferenceFormat format = _factory(
-    args['format'],
-  ).createFormat(caseCatalogs(args), examples: _examples(args));
+  assertKnownKeys(
+    args,
+    _knownKeys['args:create_format']!,
+    'args:create_format',
+  );
+  InferenceFormat create() => _factory(args['format'])
+      .createFormat(version.catalogs(args), examples: _examples(args, version));
+  if (testCase['expect_error'] case final Object error) {
+    expectThrowsCategory(create, error);
+    return;
+  }
+  final InferenceFormat format = create();
   final expected = testCase['expect']! as Map<String, Object?>;
+  assertKnownKeys(
+    expected,
+    _knownKeys['expect:create_format']!,
+    'expect:create_format',
+  );
   expectSnippet(format.promptGenerator.generate(), expected);
   if (expected['parsers_are_distinct'] == true) {
     expect(format.createParser(), isNot(same(format.createParser())));
@@ -85,11 +163,16 @@ void _createFormat(Map<String, Object?> testCase) {
   if (expected['parser_state_isolated'] == true) {
     final List<String> chunks = [
       for (final Object? chunk in args['probe_chunks']! as List<Object?>)
-        lowerText(chunk! as String),
+        version.text(chunk! as String),
     ];
-    List<Object?> read(Parser parser) => [
-      for (final String chunk in chunks) liftParts(parser.parseChunk(chunk)),
-    ];
+    List<Object?> read(Parser parser) {
+      final ResponseStream stream = parser.openStream();
+      return [
+        for (final String chunk in chunks)
+          version.partsJson(stream.feed(chunk)),
+      ];
+    }
+
     final Parser first = format.createParser();
     final List<Object?> firstParts = read(first);
     expect(firstParts.expand((p) => p! as List), isNotEmpty);
@@ -97,19 +180,36 @@ void _createFormat(Map<String, Object?> testCase) {
   }
 }
 
-void _createProcessor(Map<String, Object?> testCase) {
-  final args = testCase['args']! as Map<String, Object?>;
-  final generator = A2uiGenerator(
-    catalogs: [
-      for (final Object? entry in args['catalogs']! as List<Object?>)
-        catalogConfig(entry),
-    ],
-    examples: _examples(args),
-    inferenceFormatFactory: _factory(args['format'] ?? 'direct_json'),
+void _createProcessor(Map<String, Object?> testCase, SuiteVersion version) {
+  assertKnownKeys(
+    testCase,
+    _knownKeys['case:create_processor']!,
+    'case:create_processor',
   );
+  final args = testCase['args']! as Map<String, Object?>;
+  assertKnownKeys(
+    args,
+    _knownKeys['args:create_processor']!,
+    'args:create_processor',
+  );
+  final List<CatalogConfig> configs = [
+    for (final Object? entry in args['catalogs']! as List<Object?>)
+      version.catalogConfig(entry),
+  ];
+  final List<List<AgentToRendererMessage>> examples = _examples(args, version);
+  final A2uiGenerator generator = switch (args['format']) {
+    null => A2uiGenerator(catalogs: configs, examples: examples),
+    final Object name => A2uiGenerator(
+      catalogs: configs,
+      examples: examples,
+      inferenceFormatFactory: _factory(name),
+    ),
+  };
   final List<Object?> before = _describe(generator);
   A2uiRequestProcessor create() => generator.createProcessor(
-    lowerCapabilities(args['renderer_capabilities']! as Map<String, Object?>),
+    version.capabilities(
+      args['renderer_capabilities']! as Map<String, Object?>,
+    ),
     inferenceFormatFactory: switch (args['format_override']) {
       null => null,
       final Object name => _factory(name),
@@ -117,17 +217,22 @@ void _createProcessor(Map<String, Object?> testCase) {
   );
 
   if (testCase['expect_error'] case final Object error) {
-    expect(create, throwsCategory(error));
+    expectThrowsCategory(create, error);
     return;
   }
   final A2uiRequestProcessor processor = create();
   final expected = testCase['expect']! as Map<String, Object?>;
+  assertKnownKeys(
+    expected,
+    _knownKeys['expect:create_processor']!,
+    'expect:create_processor',
+  );
   if (expected['active_catalog_ids'] case final List<Object?> ids) {
     expect(processor.activeCatalogs.map((c) => c.id), ids);
   }
   for (final (int i, Object? assertion)
       in (expected['catalogs'] as List<Object?>? ?? const []).indexed) {
-    expectCatalog(
+    version.expectCatalog(
       processor.activeCatalogs[i],
       assertion! as Map<String, Object?>,
     );
@@ -138,14 +243,52 @@ void _createProcessor(Map<String, Object?> testCase) {
   }
 
   if (testCase['then_parse'] case final Map<String, Object?> parse) {
-    List<Object?> parseResponse() => liftParts(
-      processor.parseResponse(lowerText(parse['input']! as String)),
+    assertKnownKeys(parse, _knownKeys['then_parse']!, 'then_parse');
+    List<Object?> parseResponse() => version.partsJson(
+      processor.parseResponse(version.text(parse['input']! as String)),
     );
     if (parse['expect_error'] case final Object error) {
-      expect(parseResponse, throwsCategory(error));
+      expectThrowsCategory(parseResponse, error);
     } else {
       expect(parseResponse(), parse['expect']);
     }
+  }
+
+  if (testCase['then_stream'] case final Map<String, Object?> streamed) {
+    _thenStream(processor, streamed, version);
+  }
+}
+
+/// Feeds `then_stream` steps through a stream [processor] opened. Each step
+/// states the parts its chunk yields, or the error feeding it throws, which
+/// ends the case. After the last step the stream is closed: `expect_close`
+/// states the parts that yields, `expect_error` the error it throws.
+void _thenStream(
+  A2uiRequestProcessor processor,
+  Map<String, Object?> streamed,
+  SuiteVersion version,
+) {
+  assertKnownKeys(streamed, _knownKeys['then_stream']!, 'then_stream');
+  final ResponseStream stream = processor.openStream();
+  for (final entry in streamed['steps']! as List<Object?>) {
+    final step = entry! as Map<String, Object?>;
+    assertKnownKeys(step, _knownKeys['then_stream:step']!, 'then_stream:step');
+    final String chunk = version.text(step['input']! as String);
+    List<Object?> feed() => version.partsJson(stream.feed(chunk));
+    if (step['expect_error'] case final Object error) {
+      expectThrowsCategory(feed, error);
+      return;
+    }
+    expect(feed(), step['expect']);
+  }
+  List<Object?> close() => version.partsJson(stream.close());
+  if (streamed['expect_error'] case final Object error) {
+    expectThrowsCategory(close, error);
+    return;
+  }
+  final List<Object?> closed = close();
+  if (streamed['expect_close'] case final List<Object?> expected) {
+    expect(closed, expected);
   }
 }
 

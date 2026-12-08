@@ -36,34 +36,30 @@ Catalog<ComponentApi, FunctionImplementation> rendererCatalog(
         : <String, Object?>{...document, 'catalogId': asCatalogId},
     protocolVersion: A2uiProtocolVersion.tryParseSemVer(protocolVersion),
   );
-  return Catalog<ComponentApi, FunctionImplementation>(
-    id: catalog.id,
-    components: catalog.components.values.toList(),
-    functions: catalog.functions.values.map(_UncallableFunction.new).toList(),
-    themeSchema: catalog.themeSchema,
-    schemaId: catalog.schemaId,
-    title: catalog.title,
-    description: catalog.description,
-    protocolVersion: catalog.protocolVersion,
+  return catalog.withFunctions(
+    catalog.functions.values.map(_UncallableFunction.new),
   );
 }
 
 /// A catalog function carrying its signature and no behaviour.
 class _UncallableFunction extends FunctionImplementation {
   _UncallableFunction(FunctionApi api)
-      : super(
-          name: api.name,
-          argumentSchema: api.argumentSchema,
-          returnType: api.returnType,
-        );
+    : super(
+        name: api.name,
+        argumentSchema: api.argumentSchema,
+        returnType: api.returnType,
+        description: api.description,
+        allowedCallers: api.declaredAllowedCallers,
+        requiresUserActivation: api.declaredRequiresUserActivation,
+        definition: api.definition,
+      );
 
   @override
   Object? execute(
     Map<String, dynamic> args,
     DataContext context, [
     CancellationSignal? cancellationSignal,
-  ]) =>
-      throw UnsupportedError(
-        "Function '$name' carries a signature only and cannot be invoked.",
-      );
+  ]) => throw UnsupportedError(
+    "Function '$name' carries a signature only and cannot be invoked.",
+  );
 }

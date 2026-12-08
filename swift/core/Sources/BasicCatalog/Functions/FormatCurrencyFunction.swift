@@ -30,30 +30,34 @@ public final class FormatCurrencyFunction: FunctionImplementation, Sendable {
             "decimals": { "type": "number" },
             "grouping": { "type": "boolean" }
           },
-          "required": ["currency", "value"]
+          "required": ["currency", "value"],
+          "additionalProperties": false
         }
         """
     )
   )
 
-  public init() {}
+  private let locale: Locale
+
+  /// Initializes the function with the locale it formats currency amounts in.
+  ///
+  /// - Parameter locale: The formatting locale. Defaults to `BasicFunctions.defaultLocale`
+  ///   (`en_US`), so output doesn't depend on the device locale.
+  public init(locale: Locale = BasicFunctions.defaultLocale) {
+    self.locale = locale
+  }
 
   public func evaluate(arguments: [String: JSONValue], context: DataContext) throws -> JSONValue {
     guard let currency = arguments["currency"]?.stringValue else {
       return .string("")
     }
 
-    let numberValue: Double
-    if let val = arguments["value"]?.doubleValue {
-      numberValue = val
-    } else if let valStr = arguments["value"]?.stringValue, let parsed = Double(valStr) {
-      numberValue = parsed
-    } else {
+    guard let numberValue = arguments["value"]?.parsedFiniteNumber else {
       return .string("")
     }
 
     let formatter = NumberFormatter()
-    formatter.locale = Locale.current
+    formatter.locale = locale
     formatter.numberStyle = .currency
     formatter.currencyCode = currency
 

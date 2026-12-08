@@ -22,10 +22,46 @@ from utils import (
     extract_exported_symbols,
     find_common_refs,
     get_base_common_symbols,
+    get_schema_dependencies,
     to_pascal_case,
     to_snake_case,
+    topological_sort_defs,
     version_to_underscore,
 )
+
+
+def _style_owned_theme_def(catalog_data: dict[str, Any]) -> str | None:
+    """Returns the `$defs` key (`'theme'` or `'Theme'`) owned by `styles.py`, if any.
+
+    A theme def that an entry or another `$defs` entry references stays in
+    `components.py`.
+
+    Raises:
+        ValueError: If an entry or another `$defs` entry references lowercase
+            `$defs.theme`, which `Catalog.from_json` always reads as the
+            catalog theme.
+    """
+    styles_spec = catalog_data.get("styles")
+    if isinstance(styles_spec, dict) and styles_spec:
+        return None
+    defs = catalog_data.get("$defs", {})
+    for key in ("theme", "Theme"):
+        if not isinstance(defs.get(key), dict):
+            continue
+        users = [
+            catalog_data.get("components"),
+            catalog_data.get("functions"),
+            *(v for k, v in defs.items() if k != key),
+        ]
+        if key not in get_schema_dependencies(users):
+            return key
+        if key == "theme":
+            raise ValueError(
+                "An entry or another $defs entry references $defs.theme, which"
+                " Catalog reserves for the catalog theme, so the generator"
+                " cannot model it as a def."
+            )
+    return None
 
 
 def generate_basic_catalog_components(
@@ -36,13 +72,18 @@ def generate_basic_catalog_components(
     """Generates components.py content.
 
     With common types (v0.9 and later), the models follow the specification
-    closely enough that `Catalog.catalog_schema` derives the specification's
-    schemas from them.
+    closely enough that `Catalog.validation_schema` and `Catalog.to_json`
+    derive the specification's schemas from them. Without them (v0.8), the
+    models keep the document's nested objects, so `Catalog.to_json` rebuilds
+    the v0.8 document.
     """
     codegen = PydanticCodegen(version)
     spec_faithful = bool(common_data)
     codegen.schema_defaults = spec_faithful
     codegen.spec_fidelity = spec_faithful
+    # Without common types (v0.8), the models keep what the catalog document
+    # says about its nested objects, so `Catalog.to_json` rebuilds it.
+    codegen.document_fidelity = not spec_faithful
     dir_name = version_to_underscore(version)
     common_defs = common_data.get("$defs", {}) if common_data else {}
     common_def_names = set(common_defs.keys())
@@ -68,6 +109,37 @@ def generate_basic_catalog_components(
         f"from {common_module_path} import (\n" + "\n".join(import_lines) + "\n)"
     )
 
+    names = []
+    defs = catalog_data.get("$defs", {})
+    style_theme_def = _style_owned_theme_def(catalog_data)
+    custom_leaf_defs = {
+        k: v
+        for k, v in defs.items()
+        if k not in ("anyComponent", "anyFunction", "CatalogComponentCommon")
+        and k != style_theme_def
+        and k not in common_def_names
+        and isinstance(v, dict)
+    }
+    reserved_symbols: set[str] = set(common_imports_set) | {
+        "CatalogComponentCommon",
+        "AnyComponent",
+        "BASIC_COMPONENTS",
+    }
+    styles_spec = catalog_data.get("styles")
+    if isinstance(styles_spec, dict) and styles_spec:
+        reserved_symbols.update({"Styles", "Theme"})
+    elif style_theme_def is not None:
+        reserved_symbols.add("Theme")
+    sorted_leaf_defs = topological_sort_defs(custom_leaf_defs)
+    for def_name in sorted_leaf_defs:
+        sym = to_pascal_case(def_name)
+        while sym in reserved_symbols:
+            sym = f"{sym}Def"
+        reserved_symbols.add(sym)
+        codegen.local_def_symbols[def_name] = sym
+    if custom_leaf_defs:
+        codegen.used_helpers.add("CatalogDef")
+
     comp_blocks = [
         (
             f"{FILE_HEADER}\n"
@@ -78,8 +150,30 @@ def generate_basic_catalog_components(
         ),
     ]
 
-    names = []
-    defs = catalog_data.get("$defs", {})
+    leaf_def_blocks = []
+    for def_name in sorted_leaf_defs:
+        def_spec = custom_leaf_defs[def_name]
+        py_sym = codegen.local_def_symbols[def_name]
+        base_py_type = codegen.map_json_type_to_python(def_name, def_spec)
+        field_kwargs: list[str] = []
+        if "description" in def_spec:
+            field_kwargs.append(
+                f"description={python_literal(def_spec['description'])}"
+            )
+        if "default" in def_spec:
+            field_kwargs.append(
+                "json_schema_extra={'default':"
+                f" {python_literal(def_spec['default'])}}}"
+            )
+        annotations = []
+        if field_kwargs:
+            annotations.append(f"Field({', '.join(field_kwargs)})")
+        annotations.append(f"CatalogDef({python_literal(def_name)})")
+        leaf_def_blocks.append(
+            f"{py_sym} = Annotated[{base_py_type}, {', '.join(annotations)}]"
+        )
+        names.append(py_sym)
+
     has_catalog_common = "CatalogComponentCommon" in defs
     base_comp_class = (
         "CatalogComponentCommon" if has_catalog_common else "ComponentCommon"
@@ -173,6 +267,7 @@ def generate_basic_catalog_components(
 
         skip_keys = inherited_props | discriminator_keys | mixin_props
         filtered_props = {k: v for k, v in props.items() if k not in skip_keys}
+        codegen.name_context = cname
         lines.extend(codegen.compile_properties(filtered_props, req))
         component_defs.append("\n".join(lines))
 
@@ -187,8 +282,15 @@ def generate_basic_catalog_components(
         for iname, ispec in current_batch:
             processed_inline.add(iname)
             inline_names.append(iname)
-            comp_blocks.append(codegen.compile_object_def(iname, ispec))
+            codegen.name_context = iname.removesuffix("Item")
+            prev_skip = codegen.skip_component_property
+            codegen.skip_component_property = False
+            try:
+                comp_blocks.append(codegen.compile_object_def(iname, ispec))
+            finally:
+                codegen.skip_component_property = prev_skip
 
+    comp_blocks.extend(leaf_def_blocks)
     comp_blocks.extend(component_defs)
     names.extend(inline_names)
     names.extend(comp_names)
@@ -243,8 +345,10 @@ def generate_basic_catalog_functions(
     """Generates function_apis.py content.
 
     With common types (v0.9 and later), the models follow the specification
-    closely enough that `Catalog.catalog_schema` derives the specification's
-    schemas from them.
+    closely enough that `Catalog.validation_schema` and `Catalog.to_json`
+    derive the specification's schemas from them. Without them (v0.8), the
+    models keep the document's nested objects, so `Catalog.to_json` rebuilds
+    the v0.8 document.
     """
     codegen = PydanticCodegen(version)
     spec_faithful = bool(common_data)
@@ -421,7 +525,7 @@ def generate_basic_catalog_styles(
     catalog_data: dict[str, Any],
     spec_fidelity: bool = False,
 ) -> str | None:
-    """Generates styles.py content if the catalog defines styles or theme.
+    """Generates styles.py content when the catalog owns a styles or theme schema.
 
     Args:
         version: The protocol version.
@@ -431,8 +535,9 @@ def generate_basic_catalog_styles(
     """
     defs = catalog_data.get("$defs", {})
     styles_spec = catalog_data.get("styles")
+    style_theme_def = _style_owned_theme_def(catalog_data)
 
-    if not styles_spec and "theme" not in defs and "Theme" not in defs:
+    if not styles_spec and style_theme_def is None:
         return None
 
     codegen = PydanticCodegen(version)
@@ -464,12 +569,94 @@ def generate_basic_catalog_styles(
             )
         )
         style_blocks.append("Theme = Styles")
-    elif "theme" in defs:
-        style_blocks.append(codegen.compile_object_def("Theme", defs["theme"]))
-    elif "Theme" in defs:
-        style_blocks.append(codegen.compile_object_def("Theme", defs["Theme"]))
+    elif style_theme_def is not None:
+        style_blocks.append(codegen.compile_object_def("Theme", defs[style_theme_def]))
 
     return "\n\n\n".join(b.strip() for b in style_blocks if b.strip()) + "\n"
+
+
+def _common_types_uris(node: Any) -> set[str]:
+    """Returns the documents that a catalog's common types references name."""
+    uris: set[str] = set()
+    if isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str) and "common_types.json#" in ref:
+            uris.add(ref.partition("#")[0])
+        for value in node.values():
+            uris |= _common_types_uris(value)
+    elif isinstance(node, list):
+        for item in node:
+            uris |= _common_types_uris(item)
+    return uris
+
+
+def _document_arguments(
+    catalog_data: dict[str, Any], has_theme: bool
+) -> list[tuple[str, str]]:
+    """Returns the `Catalog` arguments of a catalog document's top-level fields.
+
+    `Catalog.to_json` assembles the document from the models and these
+    fields, so the basic catalog needs no copy of its published document.
+
+    Raises:
+        ValueError: If the document's common types references name more than
+            one document, or its unions are not the unions of its entries.
+    """
+    if not catalog_data:
+        return []
+    args: list[tuple[str, str]] = [
+        ("schema_dialect", python_literal(catalog_data.get("$schema")))
+    ]
+    for key, name in (("$id", "schema_id"), ("title", "title")):
+        if key in catalog_data:
+            args.append((name, python_literal(catalog_data[key])))
+    if "description" in catalog_data:
+        args.append(("description", python_literal(catalog_data["description"])))
+    args.append((
+        "declared_protocol_version",
+        python_literal(catalog_data.get("protocolVersion")),
+    ))
+    if "catalogId" not in catalog_data:
+        args.append(("declares_catalog_id", "False"))
+    if "instructions" in catalog_data:
+        args.append(("instructions", python_literal(catalog_data["instructions"])))
+    uris = _common_types_uris(catalog_data)
+    if len(uris) > 1:
+        raise ValueError(f"Common types references name several documents: {uris}")
+    if uris and uris != {"common_types.json"}:
+        args.append(("common_types_uri", python_literal(uris.pop())))
+    defs = catalog_data.get("$defs", {})
+    if has_theme:
+        location = (
+            "theme"
+            if "theme" in catalog_data
+            else "styles"
+            if "styles" in catalog_data
+            else "$defs"
+        )
+        args.append(("theme_location", python_literal(location)))
+    unions = []
+    for union_name, prefix in (
+        ("anyComponent", "#/components/"),
+        ("anyFunction", "#/functions/"),
+    ):
+        if union_name not in defs:
+            continue
+        entries = catalog_data.get(
+            "components" if union_name == "anyComponent" else "functions", {}
+        )
+        expected: dict[str, Any] = (
+            {"oneOf": [{"$ref": f"{prefix}{name}"} for name in entries]}
+            if entries
+            else {"not": {}}
+        )
+        if entries and union_name == "anyComponent":
+            expected["discriminator"] = {"propertyName": "component"}
+        if defs[union_name] != expected:
+            raise ValueError(f"{union_name} does not list the catalog's entries.")
+        unions.append(f"{python_literal(union_name)}: None")
+    args.append(("union_defs", "{" + ", ".join(unions) + "}"))
+    return args
 
 
 def generate_basic_catalog_index(
@@ -489,8 +676,11 @@ def generate_basic_catalog_index(
         func_code: The generated function APIs module.
         style_code: The generated styles module, if any.
         catalog_data: The catalog document. When given, `BasicCatalog` passes
-            its `instructions` to `Catalog`, which publishes them in
-            `catalog_schema`.
+            its top-level fields (`$schema`, `$id`, `title`, `description`,
+            `protocolVersion`, `instructions`, where it writes its theme,
+            its unions and the document its common types references point
+            into) to `Catalog`, so `Catalog.to_json` rebuilds the document
+            from the models.
     """
     dir_name = version_to_underscore(version)
     comp_symbols = extract_exported_symbols(comp_code)
@@ -550,20 +740,16 @@ def generate_basic_catalog_index(
     functions_arg = (
         "create_basic_catalog_functions(locale=locale)" if has_func_impls else "[]"
     )
-    theme_arg_line = (
-        "            theme_schema=Theme.model_json_schema(),\n" if has_theme else ""
-    )
+    theme_arg_line = "            theme_model=Theme,\n" if has_theme else ""
     lazy_func_import = (
         "        from ..function_impls import create_basic_catalog_functions\n"
         if (shared_impls and has_func_impls)
         else ""
     )
-    document_lines = ""
-    if catalog_data and "instructions" in catalog_data:
-        document_lines += (
-            "           "
-            f" instructions={python_literal(catalog_data['instructions'])},\n"
-        )
+    document_lines = "".join(
+        f"            {name}={value},\n"
+        for name, value in _document_arguments(catalog_data or {}, has_theme)
+    )
 
     cat_init.extend([
         (
@@ -576,9 +762,13 @@ def generate_basic_catalog_index(
         "def _basic_catalog_id(protocol_version: str) -> str:",
         "    if protocol_version == 'v0.8':",
         '        return f"{PROTOCOL_BASE_URL}/v0_8/standard_catalog_definition.json"',
+        (
+            "    ver_dir = protocol_version if protocol_version.startswith('v') else"
+            ' f"v{protocol_version}"'
+        ),
         "    return (",
         (
-            "        f\"{PROTOCOL_BASE_URL}/{protocol_version.replace('.',"
+            "        f\"{PROTOCOL_BASE_URL}/{ver_dir.replace('.',"
             " '_')}/catalogs/basic/catalog.json\""
         ),
         "    )",

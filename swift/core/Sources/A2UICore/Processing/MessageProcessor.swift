@@ -26,19 +26,50 @@ public final class MessageProcessor: ObservableObject {
   public let surfaceGroupModel: SurfaceGroupModel
 
   /// Listener for outbound messages destined to the agent.
-  public var outboundListener: (@Sendable (RendererToAgentMessage) -> Void)?
+  ///
+  /// While it is set, each v1.0 surface sends calls to functions the renderer does not implement
+  /// to the agent with `callAgentFunction` (see ``SurfaceViewModel/agentFunctionCaller``).
+  /// Without it there is no way to reach the agent, so such calls keep failing locally.
+  public var outboundListener: (@Sendable (RendererToAgentMessage) -> Void)? {
+    didSet {
+      for surface in surfaceGroupModel.surfacesMap.values {
+        installAgentFunctionCaller(on: surface)
+      }
+    }
+  }
+
+  /// The maximum time, in seconds, that a surface waits for the agent to answer a function call
+  /// that it routes to the agent. Defaults to 30 seconds.
+  public var agentFunctionTimeoutSeconds: TimeInterval = 30.0
 
   /// The validation configuration controlling strictness.
+  ///
+  /// A processing call that passes its own `validationConfig` uses that one instead, for that
+  /// call only.
   public let validationConfig: ValidationConfig
 
+  /// The catalogs the processor holds, in priority order: the ones it was created with, then the
+  /// ones ``addCatalog(_:)`` added.
+  ///
+  /// The array is a copy, so changing it does not change the processor.
+  public var catalogs: [AnyCatalog] { registeredCatalogs }
+
+  private struct ValidatorCacheKey: Hashable {
+    let catalogID: String
+    let config: ValidationConfig
+  }
+
   let rpcHandler: RPCHandler
-  private let registeredCatalogs: [AnyCatalog]
-  private let catalogs: [String: AnyCatalog]
+  private var registeredCatalogs: [AnyCatalog]
+  private var catalogsByID: [String: AnyCatalog]
   private weak var actionHandler: (any ActionHandling)?
   private let actionForwarder = ProcessorActionForwarder()
   private let errorMapper = MessageErrorMapper()
   private let adapterFactory: VersionAdapterFactory
   private var activeRPCTasks: [String: Task<Void, Never>] = [:]
+  private var payloadValidators: [ValidatorCacheKey: PayloadValidator] = [:]
+  /// What the last graph check of each surface found, by surface id.
+  private var graphBounds: [String: ComponentGraphBound] = [:]
 
   /// Creates a new message processor with an array of catalogs.
   ///
@@ -56,25 +87,19 @@ public final class MessageProcessor: ObservableObject {
   ) {
     let anyCatalogs = catalogs.map { $0.eraseToAnyCatalog() }
     var uniqueCatalogs: [AnyCatalog] = []
+    var indexByID: [String: Int] = [:]
     var catalogMap: [String: AnyCatalog] = [:]
     for cat in anyCatalogs {
-      if catalogMap[cat.id] == nil {
+      if let existingIndex = indexByID[cat.id] {
+        uniqueCatalogs[existingIndex] = cat
+      } else {
+        indexByID[cat.id] = uniqueCatalogs.count
         uniqueCatalogs.append(cat)
       }
       catalogMap[cat.id] = cat
     }
-    for cat in anyCatalogs {
-      guard let url = URL(string: cat.id), url.lastPathComponent == "catalog.json" else {
-        continue
-      }
-      let shorthand = url.deletingLastPathComponent().lastPathComponent
-      guard !shorthand.isEmpty, catalogMap[shorthand] == nil || cat.isAtLeastV10 else {
-        continue
-      }
-      catalogMap[shorthand] = cat
-    }
     self.registeredCatalogs = uniqueCatalogs
-    self.catalogs = catalogMap
+    self.catalogsByID = catalogMap
     self.validationConfig = validationConfig
     self.actionHandler = actionHandler
     self.surfaceGroupModel = SurfaceGroupModel()
@@ -96,6 +121,23 @@ public final class MessageProcessor: ObservableObject {
     validationConfig: ValidationConfig = .relaxed
   ) {
     self.init(catalogs: [catalog], actionHandler: actionHandler, validationConfig: validationConfig)
+  }
+
+  /// Adds a catalog to the ones this processor holds.
+  ///
+  /// `createSurface` messages, renderer function calls and `getRendererCapabilities(options:)`
+  /// see the catalog from this call on. Surfaces created before the call keep the catalogs they
+  /// were created with.
+  ///
+  /// - Parameter catalog: The catalog to add.
+  /// - Throws: `A2UICatalogError` if the processor already holds a catalog with the same ID.
+  public func addCatalog(_ catalog: any CatalogProtocol) throws {
+    let anyCatalog = catalog.eraseToAnyCatalog()
+    guard catalogsByID[anyCatalog.id] == nil else {
+      throw A2UICatalogError("Catalog already registered: \(anyCatalog.id)")
+    }
+    registeredCatalogs.append(anyCatalog)
+    catalogsByID[anyCatalog.id] = anyCatalog
   }
 
   /// Returns the aggregated data model for active surfaces with `sendDataModel` enabled.
@@ -120,9 +162,15 @@ public final class MessageProcessor: ObservableObject {
     if let version {
       var surfacesDict: OrderedDictionary<String, JSONValue> = [:]
       for (surfaceID, vm) in enabledEntries {
-        if areVersionsCompatible(vm.protocolVersion, version)
-          && isCatalogCompatible(vm.catalog, with: version)
+        let catalogCompatible: Bool
+        if let defaultCatalogID = vm.defaultCatalogID,
+          let defaultCatalog = vm.catalogs[defaultCatalogID]
         {
+          catalogCompatible = isCatalogCompatible(defaultCatalog, with: version)
+        } else {
+          catalogCompatible = true
+        }
+        if areVersionsCompatible(vm.protocolVersion, version), catalogCompatible {
           surfacesDict[surfaceID] = vm.dataModel.data
         }
       }
@@ -168,17 +216,28 @@ public final class MessageProcessor: ObservableObject {
     /// If true, full definitions of all catalogs will be included as inline catalogs.
     public var includeInlineCatalogs: Bool
 
+    /// Optional JSON Schema `$ref` used as the base envelope for inline component schemas
+    /// before v1.0. Defaults to `common_types.json#/$defs/ComponentCommon`.
+    ///
+    /// v1.0 inline catalogs ignore it: v1.0 composes `ComponentCommon` in the message envelope,
+    /// so catalog components must not wrap it again.
+    public var componentEnvelopeRef: String?
+
     /// Creates a capabilities option instance with explicit protocol versions.
     ///
     /// - Parameters:
     ///   - versions: Protocol versions to generate capabilities for (must not be empty).
     ///   - includeInlineCatalogs: Whether to include inline catalog definitions.
+    ///   - componentEnvelopeRef: Optional JSON Schema `$ref` for component envelopes before
+    ///     v1.0.
     public init(
       versions: [A2UIProtocolVersion],
-      includeInlineCatalogs: Bool = false
+      includeInlineCatalogs: Bool = false,
+      componentEnvelopeRef: String? = nil
     ) {
       self.versions = versions
       self.includeInlineCatalogs = includeInlineCatalogs
+      self.componentEnvelopeRef = componentEnvelopeRef
     }
 
     /// Creates a capabilities option instance with a single `A2UIProtocolVersion`.
@@ -186,12 +245,16 @@ public final class MessageProcessor: ObservableObject {
     /// - Parameters:
     ///   - protocolVersion: The `A2UIProtocolVersion` enum case.
     ///   - includeInlineCatalogs: Whether to include inline catalog definitions.
+    ///   - componentEnvelopeRef: Optional JSON Schema `$ref` for component envelopes before
+    ///     v1.0.
     public init(
       protocolVersion: A2UIProtocolVersion,
-      includeInlineCatalogs: Bool = false
+      includeInlineCatalogs: Bool = false,
+      componentEnvelopeRef: String? = nil
     ) {
       self.versions = [protocolVersion]
       self.includeInlineCatalogs = includeInlineCatalogs
+      self.componentEnvelopeRef = componentEnvelopeRef
     }
   }
 
@@ -200,7 +263,9 @@ public final class MessageProcessor: ObservableObject {
   ///
   /// - Parameter options: Configuration options for capability generation.
   /// - Returns: A `JSONValue` representing the capabilities structure keyed by protocol version.
-  /// - Throws: `A2UIValidationError` if `options.versions` is empty.
+  /// - Throws: `A2UIValidationError` if `options.versions` is empty, or ``A2UICatalogError``
+  ///   if a v1.0 inline catalog has a function that sets `requiresUserActivation` to `true`
+  ///   while `allowedCallers` is not `.rendererOnly`.
   public func getRendererCapabilities(
     options: CapabilitiesOptions
   ) throws -> JSONValue {
@@ -222,7 +287,16 @@ public final class MessageProcessor: ObservableObject {
       ]
 
       if options.includeInlineCatalogs {
-        let inlineCatalogs = compatibleCatalogs.map { generateInlineCatalog($0, for: version) }
+        if version.isAtLeastV10 {
+          // The v1.0 `catalog_definition.json` rejects a function that requires user
+          // activation unless only the renderer may call it, so don't advertise one.
+          for catalog in compatibleCatalogs {
+            try catalog.validateFunctionCallerConstraints()
+          }
+        }
+        let inlineCatalogs = compatibleCatalogs.map {
+          generateInlineCatalog($0, for: version, options: options)
+        }
         versionCaps["inlineCatalogs"] = .array(inlineCatalogs)
       }
 
@@ -234,104 +308,237 @@ public final class MessageProcessor: ObservableObject {
 
   private func generateInlineCatalog(
     _ catalog: AnyCatalog,
-    for version: A2UIProtocolVersion
+    for version: A2UIProtocolVersion,
+    options: CapabilitiesOptions
   ) -> JSONValue {
-    var componentsDictionary: OrderedDictionary<String, JSONValue> = [:]
+    let envelopeRef =
+      options.componentEnvelopeRef ?? "common_types.json#/$defs/ComponentCommon"
+    let componentsDictionary = generateInlineComponents(
+      catalog,
+      version: version,
+      envelopeRef: envelopeRef
+    )
 
-    for name in catalog.components.keys.sorted() {
-      guard let componentAPI = catalog.components[name] else { continue }
-      let schemaJSON = schemaToJSONValue(componentAPI.schema) ?? .object([:])
-      let processedSchema = processRefs(schemaJSON)
-
-      var properties: OrderedDictionary<String, JSONValue> = [
-        "component": .object(["const": .string(name)])
-      ]
-      var required: [JSONValue] = [.string("component")]
-
-      if let originalProperties = processedSchema["properties"]?.objectValue {
-        for (key, value) in originalProperties {
-          properties[key] = value
-        }
-      }
-      if let originalRequired = processedSchema["required"]?.arrayValue {
-        for requiredProperty in originalRequired {
-          if !required.contains(requiredProperty) {
-            required.append(requiredProperty)
-          }
-        }
-      }
-
-      let componentSchema: JSONValue = .object([
-        "allOf": .array([
-          .object(["$ref": .string("common_types.json#/$defs/ComponentCommon")]),
-          .object([
-            "properties": .object(properties),
-            "required": .array(required),
-          ]),
-        ])
-      ])
-      componentsDictionary[name] = componentSchema
+    var catalogDictionary: OrderedDictionary<String, JSONValue> = [:]
+    if version.isAtLeastV10 {
+      let semver =
+        version.rawValue.hasPrefix("v")
+        ? String(version.rawValue.dropFirst())
+        : version.rawValue
+      catalogDictionary["protocolVersion"] = .string(semver)
     }
-
-    var catalogDictionary: OrderedDictionary<String, JSONValue> = [
-      "catalogId": .string(catalog.id)
-    ]
+    catalogDictionary["catalogId"] = .string(catalog.id)
+    // Only v1.0 `catalog_definition.json` defines `instructions`.
+    if version.isAtLeastV10, let instructions = catalog.instructions {
+      catalogDictionary["instructions"] = .string(instructions)
+    }
     if !componentsDictionary.isEmpty {
       catalogDictionary["components"] = .object(componentsDictionary)
     }
 
-    if !catalog.functions.isEmpty {
-      if version.isAtLeastV10 {
-        var functionsDict: OrderedDictionary<String, JSONValue> = [:]
-        for key in catalog.functions.keys.sorted() {
-          guard let functionImplementation = catalog.functions[key] else { continue }
-          let functionAPI = functionImplementation.api
-          let schemaJSON = schemaToJSONValue(functionAPI.schema) ?? .object([:])
-          let processedParameters = processRefs(schemaJSON)
-
-          var functionDefinition: OrderedDictionary<String, JSONValue> = [
-            "returnType": .string(functionAPI.returnType.rawValue)
-          ]
-          if let functionDescription = processedParameters["description"]?.stringValue {
-            functionDefinition["description"] = .string(functionDescription)
-          }
-          functionDefinition["parameters"] = processedParameters
-          functionsDict[functionAPI.name] = .object(functionDefinition)
-        }
-        catalogDictionary["functions"] = .object(functionsDict)
-      } else {
-        var functionsArray: [JSONValue] = []
-        for key in catalog.functions.keys.sorted() {
-          guard let functionImplementation = catalog.functions[key] else { continue }
-          let functionAPI = functionImplementation.api
-          let schemaJSON = schemaToJSONValue(functionAPI.schema) ?? .object([:])
-          let processedParameters = processRefs(schemaJSON)
-
-          var functionDictionary: OrderedDictionary<String, JSONValue> = [
-            "name": .string(functionAPI.name),
-            "returnType": .string(functionAPI.returnType.rawValue),
-          ]
-          if let functionDescription = processedParameters["description"]?.stringValue {
-            functionDictionary["description"] = .string(functionDescription)
-          }
-          functionDictionary["parameters"] = processedParameters
-          functionsArray.append(.object(functionDictionary))
-        }
-        catalogDictionary["functions"] = .array(functionsArray)
-      }
+    let functionsDictionary =
+      version.isAtLeastV10 && !catalog.functions.isEmpty
+      ? generateV10InlineFunctions(catalog)
+      : [:]
+    if !functionsDictionary.isEmpty {
+      catalogDictionary["functions"] = .object(functionsDictionary)
+    } else if !version.isAtLeastV10, !catalog.functions.isEmpty {
+      catalogDictionary["functions"] = .array(generateV09InlineFunctions(catalog))
     }
 
-    if let themeSchema = catalog.themeSchema {
+    if !version.isAtLeastV10, let themeSchema = catalog.themeSchema {
       let schemaJSON = schemaToJSONValue(themeSchema) ?? .object([:])
       let processedTheme = processRefs(schemaJSON)
-      if let themeProperties = processedTheme["properties"] {
-        catalogDictionary["theme"] = themeProperties
-      } else {
-        catalogDictionary["theme"] = processedTheme
-      }
+      catalogDictionary["theme"] = processedTheme["properties"] ?? processedTheme
+    }
+
+    if version.isAtLeastV10 {
+      // `catalog_definition.json` requires `$defs` to hold both unions, even for a catalog with
+      // no components or no functions.
+      catalogDictionary["$defs"] = .object([
+        "anyComponent": inlineCatalogUnion(
+          of: componentsDictionary.keys,
+          in: "components",
+          discriminator: "component"
+        ),
+        "anyFunction": inlineCatalogUnion(of: functionsDictionary.keys, in: "functions"),
+      ])
     }
 
     return .object(catalogDictionary)
+  }
+
+  /// A `oneOf` of references to `#/<section>/<name>` for each name, or `{"not": {}}` when there
+  /// are none, since JSON Schema requires `oneOf` to be non-empty.
+  private func inlineCatalogUnion(
+    of names: some Collection<String>,
+    in section: String,
+    discriminator: String? = nil
+  ) -> JSONValue {
+    guard !names.isEmpty else { return .object(["not": .object([:])]) }
+    let refs: [JSONValue] = names.map { name in
+      let token = name.replacingOccurrences(of: "~", with: "~0")
+        .replacingOccurrences(of: "/", with: "~1")
+      return .object(["$ref": .string("#/\(section)/\(token)")])
+    }
+    var union: OrderedDictionary<String, JSONValue> = ["oneOf": .array(refs)]
+    if let discriminator {
+      union["discriminator"] = .object(["propertyName": .string(discriminator)])
+    }
+    return .object(union)
+  }
+
+  private func generateInlineComponents(
+    _ catalog: AnyCatalog,
+    version: A2UIProtocolVersion,
+    envelopeRef: String
+  ) -> OrderedDictionary<String, JSONValue> {
+    var componentsDictionary: OrderedDictionary<String, JSONValue> = [:]
+    for name in catalog.components.keys.sorted() {
+      guard let componentAPI = catalog.components[name] else { continue }
+      componentsDictionary[name] = buildInlineComponentSchema(
+        name: name,
+        componentAPI: componentAPI,
+        version: version,
+        envelopeRef: envelopeRef
+      )
+    }
+    return componentsDictionary
+  }
+
+  private func buildInlineComponentSchema(
+    name: String,
+    componentAPI: AnyComponentAPI,
+    version: A2UIProtocolVersion,
+    envelopeRef: String
+  ) -> JSONValue {
+    let schemaJSON = schemaToJSONValue(componentAPI.schema) ?? .object([:])
+    let processedSchema = processRefs(schemaJSON)
+
+    var properties: OrderedDictionary<String, JSONValue> = [
+      "component": .object(["const": .string(name)])
+    ]
+    var required: [JSONValue] = [.string("component")]
+
+    if let originalProperties = processedSchema["properties"]?.objectValue {
+      for (key, value) in originalProperties {
+        properties[key] = value
+      }
+    }
+    if let originalRequired = processedSchema["required"]?.arrayValue {
+      for requiredProperty in originalRequired where !required.contains(requiredProperty) {
+        required.append(requiredProperty)
+      }
+    }
+
+    // v1.0 composes ComponentCommon in the message envelope (`agent_to_renderer.json`), so
+    // its catalog components are plain schemas. Before v1.0, each component carries it.
+    if version.isAtLeastV10 {
+      var componentSchema: OrderedDictionary<String, JSONValue> = [
+        "type": .string("object")
+      ]
+      if let description = processedSchema["description"]?.stringValue {
+        componentSchema["description"] = .string(description)
+      }
+      componentSchema["properties"] = .object(properties)
+      componentSchema["required"] = .array(required)
+      // `JSONSchema.Schema` drops these A2UI keywords, so they come from the component API.
+      if let allowedParents = componentAPI.allowedParents {
+        componentSchema["allowedParents"] = .array(allowedParents.map { .string($0) })
+      }
+      if let allowedChildren = componentAPI.allowedChildren {
+        componentSchema["allowedChildren"] = .array(allowedChildren.map { .string($0) })
+      }
+      if let metadata = componentAPI.metadata {
+        var orderedMetadata: OrderedDictionary<String, JSONValue> = [:]
+        for key in metadata.keys.sorted() {
+          orderedMetadata[key] = metadata[key]
+        }
+        componentSchema["metadata"] = .object(orderedMetadata)
+      }
+      return .object(componentSchema)
+    }
+    return .object([
+      "allOf": .array([
+        .object(["$ref": .string(envelopeRef)]),
+        .object([
+          "properties": .object(properties),
+          "required": .array(required),
+        ]),
+      ])
+    ])
+  }
+
+  private func generateV10InlineFunctions(
+    _ catalog: AnyCatalog
+  ) -> OrderedDictionary<String, JSONValue> {
+    var functionsDict: OrderedDictionary<String, JSONValue> = [:]
+    // The `@` namespace is reserved for system functions such as `@index`, which every v1.0
+    // catalog provides and no catalog may declare.
+    for key in catalog.functions.keys.sorted() where !key.hasPrefix("@") {
+      guard let functionImplementation = catalog.functions[key] else { continue }
+      let functionAPI = functionImplementation.api
+      functionsDict[functionAPI.name] = buildV10InlineFunction(functionAPI)
+    }
+    return functionsDict
+  }
+
+  private func buildV10InlineFunction(_ functionAPI: FunctionAPI) -> JSONValue {
+    let schemaJSON = schemaToJSONValue(functionAPI.schema) ?? .object([:])
+    let processedParameters = processRefs(schemaJSON)
+
+    var argsDict = processedParameters.objectValue ?? ["type": .string("object")]
+    let functionDescription = argsDict.removeValue(forKey: "description")?.stringValue
+    if argsDict["type"] == nil {
+      argsDict["type"] = .string("object")
+    }
+    if argsDict["unevaluatedProperties"] == nil {
+      argsDict["unevaluatedProperties"] = .boolean(false)
+    }
+
+    var functionDefinition: OrderedDictionary<String, JSONValue> = [
+      "type": .string("object")
+    ]
+    if let functionDescription {
+      functionDefinition["description"] = .string(functionDescription)
+    }
+    functionDefinition["returnType"] = .string(functionAPI.returnType.rawValue)
+    functionDefinition["allowedCallers"] = .string(functionAPI.allowedCallers.rawValue)
+    functionDefinition["requiresUserActivation"] = .boolean(
+      functionAPI.requiresUserActivation
+    )
+    functionDefinition["properties"] = .object([
+      "@call": .object(["const": .string(functionAPI.name)]),
+      "args": .object(argsDict),
+    ])
+    let requiredArgs = argsDict["required"]?.arrayValue ?? []
+    var requiredFields: [JSONValue] = [.string("@call")]
+    if !requiredArgs.isEmpty {
+      requiredFields.append(.string("args"))
+    }
+    functionDefinition["required"] = .array(requiredFields)
+    return .object(functionDefinition)
+  }
+
+  private func generateV09InlineFunctions(_ catalog: AnyCatalog) -> [JSONValue] {
+    var functionsArray: [JSONValue] = []
+    for key in catalog.functions.keys.sorted() {
+      guard let functionImplementation = catalog.functions[key] else { continue }
+      let functionAPI = functionImplementation.api
+      let schemaJSON = schemaToJSONValue(functionAPI.schema) ?? .object([:])
+      let processedParameters = processRefs(schemaJSON)
+
+      var functionDictionary: OrderedDictionary<String, JSONValue> = [
+        "name": .string(functionAPI.name),
+        "returnType": .string(functionAPI.returnType.rawValue),
+      ]
+      if let functionDescription = processedParameters["description"]?.stringValue {
+        functionDictionary["description"] = .string(functionDescription)
+      }
+      functionDictionary["parameters"] = processedParameters
+      functionsArray.append(.object(functionDictionary))
+    }
+    return functionsArray
   }
 
   private func schemaToJSONValue(_ schema: Schema) -> JSONValue? {
@@ -378,15 +585,44 @@ public final class MessageProcessor: ObservableObject {
   ///
   /// Any validation or lifecycle errors are mapped via `MessageErrorMapper`
   /// and reported to `ActionHandling`.
-  public func process(message: AgentToRendererMessage) {
+  ///
+  /// - Parameters:
+  ///   - message: The message to process.
+  ///   - isUserActivated: Whether the message is handled within a user gesture. Only when this
+  ///     is `true` may a v1.0 `callRendererFunction` run functions that set
+  ///     `requiresUserActivation`, such as a nested call in its arguments.
+  ///   - validationConfig: The validation rules for this call only, in place of the processor's
+  ///     ``validationConfig``; none of the processor's rules carry over, so a rule the config
+  ///     leaves at its default is strict. `nil`, the default, uses the processor's config.
+  public func process(
+    message: AgentToRendererMessage,
+    isUserActivated: Bool = false,
+    validationConfig: ValidationConfig? = nil
+  ) {
+    let config = validationConfig ?? self.validationConfig
     do {
-      let operations = try adaptToOperations(message)
+      let operations = try adaptToOperations(message, config: config)
       for operation in operations {
-        try processOperation(operation)
+        try processOperation(operation, isUserActivated: isUserActivated, config: config)
       }
     } catch {
       let surfaceID = extractSurfaceID(from: error, fallback: message.surfaceID ?? "")
-      let clientError = errorMapper.map(error, surfaceID: surfaceID, version: message.version)
+      let isCallRendererFunction: Bool
+      let functionCallID: String?
+      if case .callRendererFunction(let payload) = message {
+        functionCallID = payload.functionCallID
+        isCallRendererFunction = true
+      } else {
+        functionCallID = nil
+        isCallRendererFunction = false
+      }
+      let clientError = errorMapper.map(
+        error,
+        surfaceID: surfaceID,
+        functionCallID: functionCallID,
+        isCallRendererFunction: isCallRendererFunction,
+        version: message.version
+      )
       forwardError(clientError, from: surfaceID)
     }
   }
@@ -395,20 +631,50 @@ public final class MessageProcessor: ObservableObject {
   ///
   /// Any validation or lifecycle errors are mapped via `MessageErrorMapper`
   /// and reported to `ActionHandling`.
-  public func process(messages: [AgentToRendererMessage]) {
+  ///
+  /// - Parameters:
+  ///   - messages: The messages to process.
+  ///   - isUserActivated: Whether the messages are handled within a user gesture, as for
+  ///     ``process(message:isUserActivated:validationConfig:)``.
+  ///   - validationConfig: The validation rules for this call only, as for
+  ///     ``process(message:isUserActivated:validationConfig:)``.
+  public func process(
+    messages: [AgentToRendererMessage],
+    isUserActivated: Bool = false,
+    validationConfig: ValidationConfig? = nil
+  ) {
     for message in messages {
-      process(message: message)
+      process(
+        message: message,
+        isUserActivated: isUserActivated,
+        validationConfig: validationConfig
+      )
     }
   }
 
   /// Processes a single version-neutral ``InternalOperation``.
   internal func process(operation: InternalOperation) {
     do {
-      try processOperation(operation)
+      try processOperation(operation, config: validationConfig)
     } catch {
       let surfaceID = extractSurfaceID(from: error, fallback: operation.surfaceID ?? "")
       let version = resolveVersion(for: operation, surfaceID: surfaceID)
-      let clientError = errorMapper.map(error, surfaceID: surfaceID, version: version)
+      let isCallRendererFunction: Bool
+      let functionCallID: String?
+      if case .callRendererFunction(let op) = operation {
+        functionCallID = op.functionCallID
+        isCallRendererFunction = true
+      } else {
+        functionCallID = nil
+        isCallRendererFunction = false
+      }
+      let clientError = errorMapper.map(
+        error,
+        surfaceID: surfaceID,
+        functionCallID: functionCallID,
+        isCallRendererFunction: isCallRendererFunction,
+        version: version
+      )
       forwardError(clientError, from: surfaceID)
     }
   }
@@ -423,31 +689,192 @@ public final class MessageProcessor: ObservableObject {
   /// Resolves a version adapter from a raw JSON payload, normalizes it into
   /// ``InternalOperation`` values, and executes them, forwarding any errors to
   /// `ActionHandling` and `outboundListener`.
-  public func process(payload: JSONValue) {
-    do {
-      try processMessages(payload)
-    } catch {
-      let surfaceID = extractSurfaceID(from: error, fallback: "")
-      let version = resolveVersion(for: payload, surfaceID: surfaceID)
-      let clientError = errorMapper.map(error, surfaceID: surfaceID, version: version)
-      forwardError(clientError, from: surfaceID)
-    }
+  ///
+  /// - Parameters:
+  ///   - payload: The raw JSON payload: a single message or an array of messages.
+  ///   - isUserActivated: Whether the payload is handled within a user gesture, as for
+  ///     ``process(message:isUserActivated:validationConfig:)``.
+  ///   - validationConfig: The validation rules for this call only, as for
+  ///     ``process(message:isUserActivated:validationConfig:)``.
+  public func process(
+    payload: JSONValue,
+    isUserActivated: Bool = false,
+    validationConfig: ValidationConfig? = nil
+  ) {
+    try? processMessages(
+      payload,
+      isUserActivated: isUserActivated,
+      validationConfig: validationConfig
+    )
   }
 
   /// Resolves a version adapter from a raw JSON payload, normalizes it into
-  /// ``InternalOperation`` values, and executes them, throwing any validation,
-  /// integrity, recursion, or catalog errors directly.
-  public func processMessages(_ payload: JSONValue) throws {
-    let adapter = try adapterFactory.resolveFromPayload(payload)
-    let operations = try adapter.extractOperations(from: payload)
-    for operation in operations {
-      try processOperation(operation)
+  /// ``InternalOperation`` values, and executes them, forwarding any mapped
+  /// `RendererError` to `ActionHandling` and `outboundListener` before throwing
+  /// the underlying validation, integrity, recursion, or catalog error.
+  ///
+  /// - Parameters:
+  ///   - payload: The raw JSON payload: a single message or an array of messages.
+  ///   - isUserActivated: Whether the payload is handled within a user gesture, as for
+  ///     ``process(message:isUserActivated:validationConfig:)``.
+  ///   - validationConfig: The validation rules for this call only, as for
+  ///     ``process(message:isUserActivated:validationConfig:)``. The next call that passes none
+  ///     uses the processor's ``validationConfig`` again.
+  public func processMessages(
+    _ payload: JSONValue,
+    isUserActivated: Bool = false,
+    validationConfig: ValidationConfig? = nil
+  ) throws {
+    // The config is passed down rather than stored, so it cannot outlive this call or reach
+    // another one.
+    let config = validationConfig ?? self.validationConfig
+    let operations: [InternalOperation]
+    let envelopeVersion: A2UIProtocolVersion
+    do {
+      let adapter = try adapterFactory.resolveFromPayload(payload)
+      envelopeVersion = adapter.version
+      operations = try adapter.extractOperations(
+        from: payload,
+        allowUnknownElements: config.allowUnknownElements
+      )
+    } catch {
+      let rawContext = extractRawEnvelopeContext(from: payload, error: error)
+      let surfaceID = extractSurfaceID(from: error, fallback: rawContext.surfaceID ?? "")
+      let version = resolveVersion(for: payload, surfaceID: surfaceID)
+      let clientError = errorMapper.map(
+        error,
+        surfaceID: surfaceID,
+        functionCallID: rawContext.functionCallID,
+        isCallRendererFunction: rawContext.isCallRendererFunction,
+        version: version
+      )
+      forwardError(clientError, from: surfaceID)
+      throw error
     }
+
+    for operation in operations {
+      do {
+        try processOperation(operation, isUserActivated: isUserActivated, config: config)
+      } catch {
+        let surfaceID = extractSurfaceID(from: error, fallback: operation.surfaceID ?? "")
+        let version = resolveVersion(
+          for: operation,
+          surfaceID: surfaceID,
+          fallbackVersion: envelopeVersion
+        )
+        var functionCallID: String?
+        var isCallRendererFunction = false
+        if case .callRendererFunction(let op) = operation {
+          functionCallID = op.functionCallID
+          isCallRendererFunction = true
+        }
+        let clientError = errorMapper.map(
+          error,
+          surfaceID: surfaceID,
+          functionCallID: functionCallID,
+          isCallRendererFunction: isCallRendererFunction,
+          version: version
+        )
+        forwardError(clientError, from: surfaceID)
+        throw error
+      }
+    }
+  }
+
+  private struct RawEnvelopeContext {
+    var surfaceID: String?
+    var functionCallID: String?
+    var isCallRendererFunction: Bool = false
+  }
+
+  private func extractRawEnvelopeContext(
+    from payload: JSONValue,
+    error: any Error
+  ) -> RawEnvelopeContext {
+    let messageObjects = extractRawMessageObjects(from: payload)
+    if let failingIndex = extractFailingMessageIndex(from: error),
+      failingIndex >= 0,
+      failingIndex < messageObjects.count
+    {
+      return extractContextFromMessageObject(messageObjects[failingIndex])
+    }
+    var merged = RawEnvelopeContext()
+    for messageObject in messageObjects {
+      let context = extractContextFromMessageObject(messageObject)
+      if context.isCallRendererFunction {
+        return context
+      }
+      if let surfaceID = context.surfaceID {
+        merged.surfaceID = surfaceID
+      }
+    }
+    return merged
+  }
+
+  private func extractRawMessageObjects(
+    from payload: JSONValue
+  ) -> [OrderedDictionary<String, JSONValue>] {
+    switch payload {
+    case .array(let items):
+      return items.compactMap(\.objectValue)
+    case .object(let dict):
+      if let messages = dict["messages"]?.arrayValue {
+        return messages.compactMap(\.objectValue)
+      }
+      return [dict]
+    default:
+      return []
+    }
+  }
+
+  private func extractFailingMessageIndex(from error: any Error) -> Int? {
+    guard let a2uiError = error as? (any A2UIError),
+      let path = a2uiError.details.first?.path
+    else {
+      return nil
+    }
+    let segments = path.split(separator: ".")
+    guard segments.count >= 2, segments[0] == "messages", let index = Int(segments[1]) else {
+      return nil
+    }
+    return index
+  }
+
+  private static let surfaceEnvelopeKeys: [String] = [
+    "createSurface",
+    "updateComponents",
+    "updateDataModel",
+    "deleteSurface",
+    "beginRendering",
+    "surfaceUpdate",
+    "dataModelUpdate",
+  ]
+
+  private func extractContextFromMessageObject(
+    _ dictionary: OrderedDictionary<String, JSONValue>
+  ) -> RawEnvelopeContext {
+    if dictionary["callRendererFunction"] != nil {
+      let callObject = dictionary["callRendererFunction"]?.objectValue
+      return RawEnvelopeContext(
+        surfaceID: callObject?["surfaceId"]?.stringValue,
+        functionCallID: callObject?["functionCallId"]?.stringValue,
+        isCallRendererFunction: true
+      )
+    }
+    for key in Self.surfaceEnvelopeKeys {
+      if let actionObject = dictionary[key]?.objectValue,
+        let surfaceID = actionObject["surfaceId"]?.stringValue
+      {
+        return RawEnvelopeContext(surfaceID: surfaceID)
+      }
+    }
+    return RawEnvelopeContext()
   }
 
   private func resolveVersion(
     for operation: InternalOperation,
-    surfaceID: String
+    surfaceID: String,
+    fallbackVersion: A2UIProtocolVersion? = nil
   ) -> A2UIProtocolVersion {
     switch operation {
     case .createSurface(let op):
@@ -462,7 +889,10 @@ public final class MessageProcessor: ObservableObject {
     if let surfaceVersion = surfaceGroupModel[surfaceID]?.protocolVersion {
       return surfaceVersion
     }
-    return catalogs.values.first?.a2uiProtocolVersion ?? .v10
+    if let fallbackVersion {
+      return fallbackVersion
+    }
+    return registeredCatalogs.first?.a2uiProtocolVersion ?? .v10
   }
 
   private func resolveVersion(
@@ -470,25 +900,31 @@ public final class MessageProcessor: ObservableObject {
     surfaceID: String
   ) -> A2UIProtocolVersion {
     if let versionStr = payload["version"]?.stringValue,
-      let version = A2UIProtocolVersion(rawValue: versionStr)
+      let version = A2UIProtocolVersion(lenientRawValue: versionStr)
     {
       return version
     }
     if let firstItem = payload.arrayValue?.first,
       let versionStr = firstItem["version"]?.stringValue,
-      let version = A2UIProtocolVersion(rawValue: versionStr)
+      let version = A2UIProtocolVersion(lenientRawValue: versionStr)
     {
       return version
     }
     if let surfaceVersion = surfaceGroupModel[surfaceID]?.protocolVersion {
       return surfaceVersion
     }
-    return catalogs.values.first?.a2uiProtocolVersion ?? .v10
+    return registeredCatalogs.first?.a2uiProtocolVersion ?? .v10
   }
 
-  private func adaptToOperations(_ message: AgentToRendererMessage) throws -> [InternalOperation] {
+  private func adaptToOperations(
+    _ message: AgentToRendererMessage,
+    config: ValidationConfig
+  ) throws -> [InternalOperation] {
     let adapter = adapterFactory.getAdapter(for: message.version)
-    return try adapter.adaptMessage(message)
+    return try adapter.adaptMessage(
+      message,
+      allowUnknownElements: config.allowUnknownElements
+    )
   }
 
   private func extractSurfaceID(from error: Error, fallback: String) -> String {
@@ -503,24 +939,32 @@ public final class MessageProcessor: ObservableObject {
 
   // MARK: - Version-Neutral Operation Execution
 
-  private func processOperation(_ operation: InternalOperation) throws {
+  /// Runs `operation` under `config`, the validation config of the call it belongs to.
+  private func processOperation(
+    _ operation: InternalOperation,
+    isUserActivated: Bool = false,
+    config: ValidationConfig
+  ) throws {
     switch operation {
     case .createSurface(let op):
-      try processCreateSurfaceOp(op)
+      try processCreateSurfaceOp(op, config: config)
     case .updateComponents(let op):
-      try processUpdateComponentsOp(op)
+      try processUpdateComponentsOp(op, config: config)
     case .updateDataModel(let op):
       try processUpdateDataModelOp(op)
     case .deleteSurface(let op):
       try processDeleteSurfaceOp(op)
     case .callRendererFunction(let op):
-      try processCallRendererFunctionOp(op)
+      try processCallRendererFunctionOp(op, isUserActivated: isUserActivated)
     case .agentFunctionResponse(let op):
       try processAgentFunctionResponseOp(op)
     }
   }
 
-  private func processCreateSurfaceOp(_ op: InternalCreateSurfaceOp) throws {
+  private func processCreateSurfaceOp(
+    _ op: InternalCreateSurfaceOp,
+    config: ValidationConfig
+  ) throws {
     guard surfaceGroupModel.surfacesMap[op.surfaceID] == nil else {
       throw A2UIIntegrityError(
         "Surface \(op.surfaceID) already exists.",
@@ -547,65 +991,103 @@ public final class MessageProcessor: ObservableObject {
           ]
         )
       }
-      if let opVersion = op.version, !isCatalogCompatible(cat, with: opVersion) {
-        let catVerStr = cat.protocolVersion ?? "unknown"
-        let msg =
-          "Catalog '\(catalogID)' (version \(catVerStr)) is incompatible with surface version \(opVersion.rawValue)."
-        throw A2UICatalogError(
-          msg,
-          details: [
-            A2UIErrorDetail(
-              path: "createSurface.catalogId",
-              code: "INCOMPATIBLE_CATALOG_VERSION",
-              message: msg
-            )
-          ]
-        )
-      }
       targetCatalog = cat
+    } else if !(op.version ?? .v091).isAtLeastV10, registeredCatalogs.count == 1 {
+      targetCatalog = registeredCatalogs.first
+    }
+
+    if let targetCatalog, let opVersion = op.version,
+      !isCatalogCompatible(targetCatalog, with: opVersion)
+    {
+      let catVerStr = targetCatalog.protocolVersion ?? "v0.9"
+      let catalogName = op.catalogID ?? targetCatalog.id
+      let msg =
+        "Catalog '\(catalogName)' (version \(catVerStr)) is incompatible with surface version \(opVersion.rawValue)."
+      throw A2UICatalogError(
+        msg,
+        details: [
+          A2UIErrorDetail(
+            path: "createSurface.catalogId",
+            code: "INCOMPATIBLE_CATALOG_VERSION",
+            message: msg
+          )
+        ]
+      )
     }
 
     if let targetCatalog {
-      try validateSurfaceTheme(op.theme, against: targetCatalog)
+      try validateSurfaceTheme(
+        op.theme,
+        surfaceID: op.surfaceID,
+        against: targetCatalog,
+        config: config
+      )
     }
 
     let vm = SurfaceViewModel(
       surfaceID: op.surfaceID,
-      catalogs: catalogs,
+      catalogs: catalogsByID,
       defaultCatalogID: op.catalogID,
       theme: op.theme,
+      metadata: op.metadata,
       actionHandler: actionForwarder,
       sendDataModel: op.sendDataModel,
       protocolVersion: op.version ?? targetCatalog?.a2uiProtocolVersion
     )
-
-    if let dataModel = op.dataModel {
-      for (key, value) in dataModel {
-        vm.dataModel.set("/\(key)", value: value)
-      }
-    }
+    installAgentFunctionCaller(on: vm)
 
     if let components = op.components {
-      try validateComponentsBatch(components, on: vm)
-      applyComponentsBatch(components, to: vm)
+      try validateComponentsBatch(components, on: vm, config: config)
     }
 
     surfaceGroupModel.addSurface(vm)
+
+    do {
+      if let dataModel = op.dataModel {
+        for (key, value) in dataModel {
+          if key.isEmpty {
+            var currentRoot = vm.dataModel.get("/")?.objectValue ?? [:]
+            if value == .null {
+              currentRoot.removeValue(forKey: "")
+            } else {
+              currentRoot[""] = value
+            }
+            try vm.dataModel.setThrowing("/", value: .object(currentRoot))
+          } else {
+            let escapedKey =
+              key
+              .replacingOccurrences(of: "~", with: "~0")
+              .replacingOccurrences(of: "/", with: "~1")
+            try vm.dataModel.setThrowing("/\(escapedKey)", value: value)
+          }
+        }
+      }
+
+      if let components = op.components {
+        applyComponentsBatch(components, to: vm)
+      }
+    } catch {
+      surfaceGroupModel.removeSurface(id: op.surfaceID)
+      throw error
+    }
   }
 
-  private func processCallRendererFunctionOp(_ op: InternalCallRendererFunctionOp) throws {
+  private func processCallRendererFunctionOp(
+    _ op: InternalCallRendererFunctionOp,
+    isUserActivated: Bool
+  ) throws {
     let msg = CallRendererFunctionMessage(
+      surfaceID: op.surfaceID,
       functionCallID: op.functionCallID,
       callFunction: CallFunctionPayload(
         call: op.call,
         catalogID: op.catalogID,
-        args: op.args,
-        returnType: op.returnType
+        args: op.args
       ),
       version: op.version
     )
-    let userActivated = op.isUserActivated
-    let (dataContext, defaultCatalogID) = resolveRPCDataContext(catalogID: op.catalogID)
+    let userActivated = isUserActivated || op.isUserActivated
+    let (dataContext, defaultCatalogID) = resolveRPCDataContext(surfaceID: op.surfaceID)
     let callID = op.functionCallID
     activeRPCTasks[callID]?.cancel()
     let task = Task { @MainActor [weak self] in
@@ -613,7 +1095,7 @@ public final class MessageProcessor: ObservableObject {
       defer { self.activeRPCTasks.removeValue(forKey: callID) }
       let response = await self.rpcHandler.handleIncomingCall(
         msg,
-        catalogs: self.catalogs,
+        catalogs: self.catalogsByID,
         defaultCatalogID: defaultCatalogID,
         dataContext: dataContext,
         userActivationPresent: userActivated
@@ -650,7 +1132,6 @@ public final class MessageProcessor: ObservableObject {
   ///   - functionName: The name of the function to execute on the agent.
   ///   - catalogID: Optional catalog identifier.
   ///   - args: Named argument dictionary.
-  ///   - returnType: Expected return type name.
   ///   - version: The A2UI protocol version for the outbound message.
   ///   - timeoutSeconds: Maximum duration to wait before timing out (default 30s).
   /// - Returns: The evaluated JSONValue returned by the agent.
@@ -661,15 +1142,14 @@ public final class MessageProcessor: ObservableObject {
     catalogID: String? = nil,
     functionCallID: String? = nil,
     args: [String: JSONValue]? = nil,
-    returnType: String? = nil,
     version: A2UIProtocolVersion,
     timeoutSeconds: TimeInterval = 30.0
   ) async throws -> JSONValue {
+    guard !rpcHandler.isDisposed else {
+      throw FunctionError.disposed(callID: functionCallID ?? UUID().uuidString)
+    }
     guard let listener = outboundListener else {
-      throw FunctionError.executionFailed(
-        name: functionName,
-        message: "No outbound listener registered on MessageProcessor"
-      )
+      throw FunctionError.noListener(name: functionName)
     }
     return try await rpcHandler.callAgentFunction(
       surfaceID: surfaceID,
@@ -677,22 +1157,80 @@ public final class MessageProcessor: ObservableObject {
       catalogID: catalogID,
       functionCallID: functionCallID,
       args: args,
-      returnType: returnType,
       version: version,
       timeoutSeconds: timeoutSeconds,
       sendOutbound: listener
     )
   }
 
-  private func validateSurfaceTheme(
-    _ theme: [String: JSONValue]?,
-    against catalog: AnyCatalog
-  ) throws {
-    let payloadValidator = PayloadValidator(catalog: catalog, config: validationConfig)
-    try payloadValidator.validateTheme(theme)
+  /// Lets a v1.0 surface send calls to functions the renderer does not implement to the agent,
+  /// while this processor has an ``outboundListener``; otherwise removes that ability.
+  ///
+  /// The caller dispatches `callAgentFunction` through ``RPCHandler``, waiting up to
+  /// ``agentFunctionTimeoutSeconds`` for the agent's response.
+  private func installAgentFunctionCaller(on surface: SurfaceViewModel) {
+    guard outboundListener != nil, surface.protocolVersion.isAtLeastV10 else {
+      surface.agentFunctionCaller = nil
+      return
+    }
+    let surfaceID = surface.surfaceID
+    let version = surface.protocolVersion
+    surface.agentFunctionCaller = { [weak self, weak surface] call in
+      guard let self else { throw FunctionError.noListener(name: call.name) }
+      // A call resumed after the surface was deleted sends nothing.
+      guard let surface, self.surfaceGroupModel[surfaceID] === surface else {
+        throw FunctionError.surfaceCallsCancelled(surfaceID: surfaceID)
+      }
+      return try await self.callAgentFunction(
+        surfaceID: surfaceID,
+        functionName: call.name,
+        catalogID: call.catalogID,
+        args: call.args,
+        version: version,
+        timeoutSeconds: self.agentFunctionTimeoutSeconds
+      )
+    }
   }
 
-  private func processUpdateComponentsOp(_ op: InternalUpdateComponentsOp) throws {
+  private func payloadValidator(
+    for catalog: AnyCatalog,
+    config: ValidationConfig
+  ) -> PayloadValidator {
+    let cacheKey = ValidatorCacheKey(catalogID: catalog.id, config: config)
+    if let cached = payloadValidators[cacheKey] {
+      return cached
+    }
+    let validator = PayloadValidator(catalog: catalog, config: config)
+    payloadValidators[cacheKey] = validator
+    return validator
+  }
+
+  private func validateSurfaceTheme(
+    _ theme: [String: JSONValue]?,
+    surfaceID: String,
+    against catalog: AnyCatalog,
+    config: ValidationConfig
+  ) throws {
+    let validator = payloadValidator(for: catalog, config: config)
+    do {
+      try validator.validateTheme(theme)
+    } catch let error as A2UIValidationError {
+      let prefix = "Validation failed for theme on surface '\(surfaceID)': "
+      let wrappedDetails = error.details.map { detail in
+        A2UIErrorDetail(
+          path: detail.path,
+          code: detail.code,
+          message: detail.message.hasPrefix(prefix) ? detail.message : prefix + detail.message
+        )
+      }
+      throw A2UIValidationError(prefix + error.message, details: wrappedDetails)
+    }
+  }
+
+  private func processUpdateComponentsOp(
+    _ op: InternalUpdateComponentsOp,
+    config: ValidationConfig
+  ) throws {
     guard let surface = surfaceGroupModel.surfacesMap[op.surfaceID] else {
       throw A2UIIntegrityError(
         "Surface not found for message: \(op.surfaceID)",
@@ -706,7 +1244,7 @@ public final class MessageProcessor: ObservableObject {
       )
     }
 
-    try validateComponentsBatch(op.components, on: surface)
+    try validateComponentsBatch(op.components, on: surface, config: config)
     applyComponentsBatch(op.components, to: surface)
   }
 
@@ -730,179 +1268,673 @@ public final class MessageProcessor: ObservableObject {
     guard surfaceGroupModel.surfacesMap[op.surfaceID] != nil else {
       return
     }
+    graphBounds[op.surfaceID] = nil
     surfaceGroupModel.removeSurface(id: op.surfaceID)
+    rpcHandler.cancelPendingCalls(forSurfaceID: op.surfaceID)
   }
 
   private func validateComponentsBatch(
     _ components: [[String: JSONValue]],
-    on surface: SurfaceViewModel
+    on surface: SurfaceViewModel,
+    config: ValidationConfig
   ) throws {
-    let basicCatalog = findCatalog("basic", preferredVersion: surface.protocolVersion)
-    var effectiveConfig = validationConfig
-    if surface.protocolVersion.isAtLeastV10 && !effectiveConfig.protocolVersion.isAtLeastV10 {
+    var effectiveConfig = config
+    if surface.protocolVersion.isAtLeastV10
+      && !(effectiveConfig.protocolVersion?.isAtLeastV10 ?? false)
+    {
       effectiveConfig.targetVersion = surface.protocolVersion.rawValue
     }
 
-    for componentDict in components {
-      guard let type = componentDict["component"]?.stringValue, !type.isEmpty else {
-        throw A2UIValidationError(
-          "Missing required key 'component'",
-          details: [
-            A2UIErrorDetail(
-              path: "component",
-              code: componentDict["component"] == nil ? "missing_field" : "type_mismatch",
-              message: "Missing required key 'component'"
-            )
-          ]
-        )
-      }
-
-      guard componentDict["id"]?.stringValue != nil else {
-        throw A2UIValidationError(
-          "Missing required key 'id'",
-          details: [
-            A2UIErrorDetail(
-              path: "id",
-              code: componentDict["id"] == nil ? "missing_field" : "type_mismatch",
-              message: "Missing required key 'id'"
-            )
-          ]
-        )
-      }
-
-      let componentCatalogID =
-        componentDict["catalogId"]?.stringValue ?? surface.defaultCatalogID
-      let resolvedCatalogID = componentCatalogID ?? "default"
-      guard let targetCatalog = surface.getCatalog(id: componentCatalogID) else {
-        throw A2UICatalogError(
-          "Catalog not found: \(resolvedCatalogID)",
-          details: [
-            A2UIErrorDetail(
-              path: "/catalogId",
-              code: "CATALOG_NOT_FOUND",
-              message: "Catalog not found: \(resolvedCatalogID)"
-            )
-          ]
-        )
-      }
-
-      guard isCatalogCompatible(targetCatalog, with: surface.protocolVersion) else {
-        let catVerStr = targetCatalog.protocolVersion ?? "unknown"
-        let msg =
-          "Catalog '\(resolvedCatalogID)' (version \(catVerStr)) is incompatible with surface version \(surface.protocolVersion.rawValue)."
-        throw A2UICatalogError(
-          msg,
-          details: [
-            A2UIErrorDetail(
-              path: "/catalogId",
-              code: "INCOMPATIBLE_CATALOG_VERSION",
-              message: msg
-            )
-          ]
-        )
-      }
-
-      let payloadValidator = PayloadValidator(
-        catalog: targetCatalog,
-        config: effectiveConfig,
-        fallbackCatalog: basicCatalog
+    for (index, componentDict) in components.enumerated() {
+      try validateBatchComponent(
+        componentDict,
+        at: index,
+        on: surface,
+        config: effectiveConfig
       )
-      try payloadValidator.validateComponent(componentDict)
     }
 
-    if !components.isEmpty {
-      var allComponentsMap: [String: [String: JSONValue]] = [:]
-      for existing in surface.componentsModel.components.values {
-        var dict: [String: JSONValue] = [
-          "id": .string(existing.id),
-          "component": .string(existing.type),
-        ]
-        if let catID = existing.catalogID {
-          dict["catalogId"] = .string(catID)
-        }
-        for (k, v) in existing.properties {
-          dict[k] = v
-        }
-        allComponentsMap[existing.id] = dict
-      }
-      var batchIDs: Set<String> = []
-      for comp in components {
-        guard let id = comp["id"]?.stringValue else { continue }
-        if batchIDs.contains(id) {
-          throw A2UIIntegrityError("Duplicate component ID: \(id)")
-        }
-        batchIDs.insert(id)
-        allComponentsMap[id] = comp
-      }
-      let allComponents = Array(allComponentsMap.values)
+    guard !components.isEmpty else { return }
+    try validateComponentGraph(components, on: surface, config: effectiveConfig)
+  }
 
-      try GraphTopologyValidator.validate(
-        components: allComponents,
+  /// Checks the component graph of `surface` with `components` applied.
+  ///
+  /// When the config allows dangling references and a missing root, the graph check finds only
+  /// self-references, cycles, chains deeper than the depth limit and composition violations. The
+  /// surface passed it before the batch, so the batch is checked against what it changes, through
+  /// the surface's ``ComponentGraphBound``, and the cost of a batch grows with the batch rather
+  /// than the surface. The bound is used only while the surface components are at the
+  /// ``SurfaceComponentsModel/revision`` it recorded, so a change made to them outside the
+  /// processor is checked again. When the bound cannot show the batch passes, or under any other
+  /// config, the whole surface is checked, so an error is that of the whole-surface check.
+  private func validateComponentGraph(
+    _ components: [[String: JSONValue]],
+    on surface: SurfaceViewModel,
+    config: ValidationConfig
+  ) throws {
+    let held = surface.componentsModel.components
+    let catalogs = surface.catalogs
+    let defaultCatalogID = surface.defaultCatalogID
+    // The graph checks read each component's catalog from `@catalogId`.
+    let components = components.map { topologyComponent($0, on: surface) }
+    // The bound assumes the graph is acyclic, so a config that admits cycles checks the whole
+    // surface each time.
+    let checksBatch =
+      config.allowDanglingReferences && config.allowMissingRoot && !config.allowCyclicReferences
+    var batch: [String: [String: JSONValue]] = [:]
+    for component in components {
+      guard let id = component["id"]?.stringValue else { continue }
+      guard batch.updateValue(component, forKey: id) == nil else {
+        throw A2UIIntegrityError("Duplicate component ID: \(id)")
+      }
+    }
+
+    if checksBatch, let bound = graphBounds[surface.surfaceID], bound.surface === surface,
+      bound.revision == surface.componentsModel.revision,
+      bound.admits(
+        batch: batch.mapValues { componentReferences($0, on: surface) },
+        limit: GraphTopologyValidator.maxGlobalDepth,
+        held: { held[$0] != nil }
+      ),
+      bound.compositionHolds(
+        batch: batch.keys,
         rootID: "root",
-        config: effectiveConfig,
-        catalogs: surface.catalogs,
-        defaultCatalogID: surface.defaultCatalogID
+        catalogs: catalogs,
+        defaultCatalogID: defaultCatalogID,
+        typeOf: { id in
+          if let component = batch[id] {
+            guard let type = component["component"]?.stringValue else { return nil }
+            return (type, component["@catalogId"]?.stringValue ?? defaultCatalogID)
+          }
+          return held[id].map { ($0.type, $0.catalogID ?? defaultCatalogID) }
+        }
+      )
+    {
+      bound.revision = nil
+      return
+    }
+    graphBounds[surface.surfaceID] = nil
+
+    let allComponents = try buildCombinedComponentsForTopology(components, on: surface)
+    try GraphTopologyValidator.validate(
+      components: allComponents,
+      rootID: "root",
+      config: config,
+      catalogs: catalogs,
+      defaultCatalogID: defaultCatalogID
+    )
+    if checksBatch {
+      var graph: [String: [String]] = [:]
+      for component in allComponents {
+        guard let id = component["id"]?.stringValue else { continue }
+        graph[id] = componentReferences(component, on: surface)
+      }
+      graphBounds[surface.surfaceID] = ComponentGraphBound(surface: surface, graph: graph)
+    }
+  }
+
+  /// Returns a component as the graph checks read it: with the catalog it runs in under
+  /// `@catalogId`.
+  ///
+  /// Before v1.0 a component runs in the surface default catalog, and a `catalogId` it carries is
+  /// a property of its own.
+  private func topologyComponent(
+    _ component: [String: JSONValue],
+    on surface: SurfaceViewModel
+  ) -> [String: JSONValue] {
+    var result = component
+    let catalogID: String?
+    if surface.protocolVersion.isAtLeastV10 {
+      catalogID =
+        ComponentEnvelope.catalogIDEntry(
+          in: component,
+          defaultCatalogSchema: defaultCatalogSchema(for: component, on: surface)
+        )?.value.stringValue ?? surface.defaultCatalogID
+    } else {
+      catalogID = surface.defaultCatalogID
+    }
+    if let catalogID {
+      result[ComponentEnvelope.Mixin.catalogID.prefixedKey] = .string(catalogID)
+    }
+    return result
+  }
+
+  /// The schema of a component's type in the surface default catalog, or nil.
+  private func defaultCatalogSchema(
+    for component: [String: JSONValue],
+    on surface: SurfaceViewModel
+  ) -> JSONValue? {
+    guard let type = component["component"]?.stringValue else { return nil }
+    return surface.getCatalog(id: surface.defaultCatalogID)?.components[type]?.schema.jsonValue
+  }
+
+  /// Returns a v1.0 component with the legacy bare `catalogId` that routes it renamed to
+  /// `@catalogId`, or the component unchanged when no bare `catalogId` routes it.
+  ///
+  /// The component's schema in the surface default catalog decides whether a bare `catalogId`
+  /// routes it. A routing `catalogId` is the mixin even when the component's schema in the
+  /// catalog it routes to declares a `catalogId` property of its own, so that schema must not
+  /// read it as that property.
+  private func routedV10Component(
+    _ component: [String: JSONValue],
+    on surface: SurfaceViewModel
+  ) -> [String: JSONValue] {
+    let mixin = ComponentEnvelope.Mixin.catalogID
+    guard
+      let entry = ComponentEnvelope.catalogIDEntry(
+        in: component,
+        defaultCatalogSchema: defaultCatalogSchema(for: component, on: surface)
+      ),
+      entry.key == mixin.bareKey
+    else {
+      return component
+    }
+    var routed = component
+    routed.removeValue(forKey: mixin.bareKey)
+    routed[mixin.prefixedKey] = entry.value
+    return routed
+  }
+
+  /// The ids of the components that `component` references, read through the schema of its
+  /// type as ``GraphTopologyValidator`` reads them. `component` is a ``topologyComponent(_:on:)``.
+  private func componentReferences(
+    _ component: [String: JSONValue],
+    on surface: SurfaceViewModel
+  ) -> [String] {
+    guard let type = component["component"]?.stringValue else { return [] }
+    let schema = GraphTopologyValidator.lookupComponentAPI(
+      type: type,
+      catalogID: component["@catalogId"]?.stringValue ?? surface.defaultCatalogID,
+      catalogs: surface.catalogs,
+      defaultCatalogID: surface.defaultCatalogID
+    )?.schema.jsonValue
+    return GraphTopologyValidator.extractReferences(from: component, schema: schema)
+      .map(\.referenceID)
+  }
+
+  private func validateBatchComponent(
+    _ componentDict: [String: JSONValue],
+    at index: Int,
+    on surface: SurfaceViewModel,
+    config: ValidationConfig
+  ) throws {
+    guard let type = componentDict["component"]?.stringValue, !type.isEmpty else {
+      throw A2UIValidationError(
+        "Missing required key 'component'",
+        details: [
+          A2UIErrorDetail(
+            path: "/components/\(index)/component",
+            code: componentDict["component"] == nil ? "missing_field" : "type_mismatch",
+            message: "Missing required key 'component'"
+          )
+        ]
       )
     }
+
+    guard let id = componentDict["id"]?.stringValue else {
+      throw A2UIValidationError(
+        "Missing required key 'id'",
+        details: [
+          A2UIErrorDetail(
+            path: "/components/\(index)/id",
+            code: componentDict["id"] == nil ? "missing_field" : "type_mismatch",
+            message: "Missing required key 'id'"
+          )
+        ]
+      )
+    }
+
+    let targetCatalog = try resolveComponentCatalog(componentDict, id: id, on: surface)
+    let validator = payloadValidator(for: targetCatalog, config: config)
+    do {
+      if surface.protocolVersion.isAtLeastV10 {
+        // Validate against the target catalog with the routing `catalogId` as `@catalogId`, so a
+        // `catalogId` property declared there doesn't check the routing value.
+        let routedDict = routedV10Component(componentDict, on: surface)
+        let envelope = try componentEnvelope(routedDict, id: id, catalog: targetCatalog)
+        if let rawMeta = envelope[.metadata] {
+          let key = envelope.key(of: .metadata) ?? ComponentEnvelope.Mixin.metadata.prefixedKey
+          _ = try MetadataValidator.validate(rawMeta, pathPrefix: "components.\(id).\(key)")
+        }
+        // The validator takes a component that names no catalogId to be in the surface default
+        // catalog, so it names one only when the component's catalog isn't the default.
+        let componentInDefault = targetCatalog.id == surface.defaultCatalogID
+        try validator.validateComponent(
+          routedDict,
+          componentNamesCatalog: !componentInDefault
+        )
+        try validateNestedFunctionCalls(
+          in: routedDict,
+          envelope: envelope,
+          componentID: id,
+          componentCatalog: targetCatalog,
+          componentInDefault: componentInDefault,
+          on: surface,
+          config: config
+        )
+      } else {
+        try validator.validateComponent(componentDict)
+      }
+    } catch let error as A2UIValidationError {
+      throw prefixComponentValidationPaths(
+        error,
+        index: index,
+        componentType: type,
+        componentID: id
+      )
+    }
+  }
+
+  private func resolveComponentCatalog(
+    _ componentDict: [String: JSONValue],
+    id: String,
+    on surface: SurfaceViewModel
+  ) throws -> AnyCatalog {
+    let componentCatalogID: String?
+    let catalogIDPath: String
+    if surface.protocolVersion.isAtLeastV10 {
+      let entry = ComponentEnvelope.catalogIDEntry(
+        in: componentDict,
+        defaultCatalogSchema: defaultCatalogSchema(for: componentDict, on: surface)
+      )
+      catalogIDPath =
+        entry?.key == ComponentEnvelope.Mixin.catalogID.prefixedKey
+        ? ComponentEnvelope.Mixin.catalogID.prefixedKey
+        : CatalogResolutionErrors.componentCatalogIDPath
+      componentCatalogID = try resolveV10CatalogID(
+        entry?.value,
+        subject: "Component '\(id)'",
+        on: surface,
+        path: catalogIDPath
+      )
+    } else {
+      // Before v1.0 a component's `catalogId` is a property of its own.
+      componentCatalogID = surface.defaultCatalogID
+      catalogIDPath = CatalogResolutionErrors.componentCatalogIDPath
+    }
+
+    return try resolveSurfaceCatalog(
+      id: componentCatalogID,
+      surfaceCatalog: surface.getCatalog(id: componentCatalogID),
+      on: surface,
+      path: catalogIDPath
+    )
+  }
+
+  private func resolveSurfaceCatalog(
+    id: String?,
+    surfaceCatalog: AnyCatalog?,
+    on surface: SurfaceViewModel,
+    path: String
+  ) throws -> AnyCatalog {
+    let resolvedCatalogID = id ?? "default"
+    guard let targetCatalog = surfaceCatalog else {
+      if let id,
+        let registered = catalogsByID[id],
+        !isCatalogCompatible(registered, with: surface.protocolVersion)
+      {
+        throw CatalogResolutionErrors.incompatibleCatalog(
+          id,
+          catalog: registered,
+          surfaceVersion: surface.protocolVersion,
+          path: path
+        )
+      }
+      throw CatalogResolutionErrors.catalogNotFound(resolvedCatalogID, path: path)
+    }
+
+    // Reachable when `surface.catalogs` holds a versionless catalog kept by `filterCompatible`,
+    // or a surface built with `protocolVersion: nil` and mixed-version catalogs.
+    guard isCatalogCompatible(targetCatalog, with: surface.protocolVersion) else {
+      throw CatalogResolutionErrors.incompatibleCatalog(
+        resolvedCatalogID,
+        catalog: targetCatalog,
+        surfaceVersion: surface.protocolVersion,
+        path: path
+      )
+    }
+    return targetCatalog
+  }
+
+  private func prefixComponentValidationPaths(
+    _ error: A2UIValidationError,
+    index: Int,
+    componentType: String,
+    componentID: String
+  ) -> A2UIValidationError {
+    let prefixedDetails = error.details.map { detail -> A2UIErrorDetail in
+      let raw = detail.path
+      let newPath: String
+      if raw.isEmpty || raw == "/\(componentType)" {
+        newPath = "/components/\(index)"
+      } else if raw == "/\(componentID)/id" {
+        newPath = "/components/\(index)/id"
+      } else if raw.hasPrefix("/components/") {
+        newPath = raw
+      } else {
+        let trimmed = raw.hasPrefix("/") ? String(raw.dropFirst()) : raw
+        let normalized = trimmed.replacingOccurrences(of: ".", with: "/")
+        newPath = "/components/\(index)/\(normalized)"
+      }
+      return A2UIErrorDetail(path: newPath, code: detail.code, message: detail.message)
+    }
+    return A2UIValidationError(error.message, details: prefixedDetails)
+  }
+
+  private func buildCombinedComponentsForTopology(
+    _ components: [[String: JSONValue]],
+    on surface: SurfaceViewModel
+  ) throws -> [[String: JSONValue]] {
+    var allComponentsMap: OrderedDictionary<String, [String: JSONValue]> = [:]
+    var batchIDs: Set<String> = []
+    for component in components {
+      guard let id = component["id"]?.stringValue else { continue }
+      guard batchIDs.insert(id).inserted else {
+        throw A2UIIntegrityError("Duplicate component ID: \(id)")
+      }
+      allComponentsMap[id] = component
+    }
+    for existing in surface.componentsModel.components.values
+    where !batchIDs.contains(existing.id) {
+      var dict: [String: JSONValue] = [
+        "id": .string(existing.id),
+        "component": .string(existing.type),
+      ]
+      for (k, v) in existing.properties {
+        dict[k] = v
+      }
+      if let catalogID = existing.catalogID {
+        dict[ComponentEnvelope.Mixin.catalogID.prefixedKey] = .string(catalogID)
+      }
+      allComponentsMap[existing.id] = dict
+    }
+    return Array(allComponentsMap.values)
+  }
+
+  /// Resolves the catalog of every v1.0 function call nested in a component's properties.
+  ///
+  /// A call runs in the catalog it names, else in the surface default catalog, which is not
+  /// necessarily the component's own. This pass raises `A2UICatalogError` when a call's catalog
+  /// can't be resolved or belongs to another protocol version, and checks the arguments of the
+  /// calls that the component's validator left to identifier checks against the catalog they
+  /// resolve to. Reserved `@` names are left to the validator.
+  private func validateNestedFunctionCalls(
+    in componentDict: [String: JSONValue],
+    envelope: ComponentEnvelope,
+    componentID: String,
+    componentCatalog: AnyCatalog,
+    componentInDefault: Bool,
+    on surface: SurfaceViewModel,
+    config: ValidationConfig
+  ) throws {
+    // The catalog id and metadata mixins hold no function calls.
+    var skippedKeys: Set<String> = [
+      "id", "component",
+      ComponentEnvelope.Mixin.catalogID.prefixedKey,
+      ComponentEnvelope.Mixin.metadata.prefixedKey,
+    ]
+    for mixin in [ComponentEnvelope.Mixin.catalogID, .metadata] {
+      if let key = envelope.key(of: mixin) {
+        skippedKeys.insert(key)
+      }
+    }
+    for (key, value) in componentDict where !skippedKeys.contains(key) {
+      try validateNestedFunctionCallsInValue(
+        value,
+        propertyPath: key,
+        componentID: componentID,
+        componentCatalog: componentCatalog,
+        componentInDefault: componentInDefault,
+        on: surface,
+        config: config
+      )
+    }
+  }
+
+  private func validateNestedFunctionCallsInValue(
+    _ value: JSONValue,
+    propertyPath: String,
+    componentID: String,
+    componentCatalog: AnyCatalog,
+    componentInDefault: Bool,
+    on surface: SurfaceViewModel,
+    config: ValidationConfig
+  ) throws {
+    var stack: [(value: JSONValue, path: String)] = [(value, propertyPath)]
+    while let current = stack.popLast() {
+      switch current.value {
+      case .array(let items):
+        appendNestedArrayItems(items, basePath: current.path, to: &stack)
+      case .object(let dict):
+        if let callName = dict["@call"]?.stringValue, !callName.hasPrefix("@") {
+          try validateNestedFunctionCall(
+            named: callName,
+            in: dict,
+            propertyPath: current.path,
+            componentID: componentID,
+            componentCatalog: componentCatalog,
+            componentInDefault: componentInDefault,
+            on: surface,
+            config: config
+          )
+        }
+        appendNestedObjectItems(dict, basePath: current.path, to: &stack)
+      default:
+        break
+      }
+    }
+  }
+
+  private func appendNestedArrayItems(
+    _ items: [JSONValue],
+    basePath: String,
+    to stack: inout [(value: JSONValue, path: String)]
+  ) {
+    for (index, item) in items.enumerated().reversed() {
+      let itemPath = basePath.isEmpty ? "\(index)" : "\(basePath)/\(index)"
+      stack.append((item, itemPath))
+    }
+  }
+
+  private func appendNestedObjectItems(
+    _ dict: OrderedDictionary<String, JSONValue>,
+    basePath: String,
+    to stack: inout [(value: JSONValue, path: String)]
+  ) {
+    for (subKey, childValue) in dict.reversed() {
+      let nextPath = basePath.isEmpty ? subKey : "\(basePath)/\(subKey)"
+      stack.append((childValue, nextPath))
+    }
+  }
+
+  private func validateNestedFunctionCall(
+    named callName: String,
+    in dict: OrderedDictionary<String, JSONValue>,
+    propertyPath: String,
+    componentID: String,
+    componentCatalog: AnyCatalog,
+    componentInDefault: Bool,
+    on surface: SurfaceViewModel,
+    config: ValidationConfig
+  ) throws {
+    let catalogIDPath = CatalogResolutionErrors.callCatalogIDPath(functionName: callName)
+    let callCatalogID = try resolveV10CatalogID(
+      dict["catalogId"],
+      subject: "Function call '\(callName)' in component '\(componentID)'",
+      on: surface,
+      path: catalogIDPath
+    )
+    let namedCatalogID = dict["catalogId"]?.stringValue
+
+    let callCatalog = try resolveSurfaceCatalog(
+      id: callCatalogID,
+      surfaceCatalog: surface.catalogs[callCatalogID],
+      on: surface,
+      path: catalogIDPath
+    )
+
+    let checkedByComponentValidator =
+      namedCatalogID.map { $0 == componentCatalog.id } ?? componentInDefault
+    guard !checkedByComponentValidator else { return }
+
+    do {
+      if let rawArgs = dict["args"], rawArgs != .null, rawArgs.objectValue == nil {
+        throw CatalogResolutionErrors.nonObjectArguments(functionName: callName)
+      }
+      let callValidator = payloadValidator(for: callCatalog, config: config)
+      try callValidator.assertRendererMayCall(callName)
+      try callValidator.validateFunctionInternal(
+        name: callName,
+        args: dict["args"]?.dictionaryValue,
+        allowDynamicArgValues: true
+      )
+    } catch let error as A2UIValidationError {
+      throw PayloadValidator.remapNestedFunctionError(
+        error,
+        functionName: callName,
+        propertyPath: propertyPath
+      )
+    }
+  }
+
+  /// Resolves the catalog that a v1.0 component or function call runs in: the one its
+  /// `catalogId` names, else the surface default catalog.
+  ///
+  /// - Parameters:
+  ///   - rawCatalogID: The value of the `catalogId` key, or nil when the key is absent.
+  ///   - subject: Names the component or call in the error raised when the surface has no
+  ///     default catalog.
+  ///   - surface: The surface whose default catalog is the fallback.
+  ///   - path: The error detail path of the `catalogId` key.
+  /// - Throws: `A2UIValidationError` when `catalogId` is not a string, and `A2UICatalogError`
+  ///   when nothing names a catalog and the surface has no default catalog.
+  private func resolveV10CatalogID(
+    _ rawCatalogID: JSONValue?,
+    subject: String,
+    on surface: SurfaceViewModel,
+    path: String
+  ) throws -> String {
+    if let rawCatalogID {
+      guard let catalogID = rawCatalogID.stringValue else {
+        throw CatalogResolutionErrors.nonStringCatalogID(path: path)
+      }
+      return catalogID
+    }
+    guard let defaultCatalogID = surface.defaultCatalogID else {
+      throw CatalogResolutionErrors.noDefaultCatalog(
+        subject: subject,
+        surfaceID: surface.surfaceID,
+        path: path
+      )
+    }
+    return defaultCatalogID
   }
 
   private func applyComponentsBatch(
     _ components: [[String: JSONValue]],
     to surface: SurfaceViewModel
   ) {
+    var removedIDs: [String] = []
+    var addedComponents: [ComponentModel] = []
     for componentDict in components {
       guard let type = componentDict["component"]?.stringValue,
         let id = componentDict["id"]?.stringValue
       else {
         continue
       }
-      let componentCatalogID =
-        componentDict["catalogId"]?.stringValue ?? surface.defaultCatalogID
-
-      var props: [String: JSONValue] = [:]
-      for (key, val) in componentDict
-      where key != "id" && key != "component" && key != "catalogId" {
-        props[key] = val
-      }
-
-      let existing = surface.componentsModel.get(id)
-      if let existing, existing.type != type || existing.catalogID != componentCatalogID {
-        surface.componentsModel.removeComponent(id)
-      }
-      surface.componentsModel.addComponent(
-        ComponentModel(
+      let component =
+        surface.protocolVersion.isAtLeastV10
+        ? v10ComponentModel(componentDict, id: id, type: type, on: surface)
+        : ComponentModel(
           id: id,
           type: type,
-          catalogID: componentCatalogID,
-          properties: props
+          catalogID: surface.defaultCatalogID,
+          properties: componentDict.filter { $0.key != "id" && $0.key != "component" }
         )
-      )
+
+      let existing = surface.componentsModel.get(id)
+      if let existing, existing.type != type || existing.catalogID != component.catalogID {
+        removedIDs.append(id)
+      }
+      addedComponents.append(component)
     }
+    if !removedIDs.isEmpty || !addedComponents.isEmpty {
+      surface.componentsModel.applyBatch(removing: removedIDs, adding: addedComponents)
+    }
+    // The graph check left the bound describing the surface with this batch applied.
+    if let bound = graphBounds[surface.surfaceID], bound.surface === surface,
+      bound.revision == nil
+    {
+      bound.revision = surface.componentsModel.revision
+    }
+  }
+
+  /// Builds the model of a validated v1.0 component.
+  ///
+  /// The catalog id and metadata mixins move to ``ComponentModel/catalogID`` and
+  /// ``ComponentModel/metadata``. The accessibility and checks mixins stay in the properties
+  /// under `@accessibility` and `@checks`, so they never collide with component properties of
+  /// the same bare names.
+  private func v10ComponentModel(
+    _ componentDict: [String: JSONValue],
+    id: String,
+    type: String,
+    on surface: SurfaceViewModel
+  ) -> ComponentModel {
+    // A bare `catalogId` that routed the component (its schema in the default catalog declares
+    // none) is the mixin even if the target catalog declares a `catalogId` of its own.
+    let routedDict = routedV10Component(componentDict, on: surface)
+    let catalogID =
+      routedDict[ComponentEnvelope.Mixin.catalogID.prefixedKey]?.stringValue
+      ?? surface.defaultCatalogID
+    let envelope = try? componentEnvelope(
+      routedDict,
+      id: id,
+      catalog: surface.getCatalog(id: catalogID)
+    )
+    var properties =
+      envelope?.properties
+      ?? routedDict.filter { $0.key != "id" && $0.key != "component" }
+    for mixin in [ComponentEnvelope.Mixin.accessibility, .checks] {
+      if let value = envelope?[mixin] {
+        properties[mixin.prefixedKey] = value
+      }
+    }
+    let metadata = try? MetadataValidator.validate(
+      envelope?[.metadata],
+      pathPrefix: "components.\(id).metadata"
+    )
+    return ComponentModel(
+      id: id,
+      type: type,
+      catalogID: catalogID,
+      properties: properties,
+      metadata: metadata
+    )
+  }
+
+  /// Splits a v1.0 component into its mixins and its own properties, against the schema of its
+  /// type in `catalog`.
+  private func componentEnvelope(
+    _ componentDict: [String: JSONValue],
+    id: String,
+    catalog: AnyCatalog?
+  ) throws -> ComponentEnvelope {
+    let schema = componentDict["component"]?.stringValue.flatMap {
+      catalog?.components[$0]?.schema.jsonValue
+    }
+    return try ComponentEnvelope(component: componentDict, schema: schema, componentID: id)
   }
 
   private func findCatalog(
     _ catalogID: String?,
     preferredVersion: A2UIProtocolVersion? = nil
   ) -> AnyCatalog? {
-    guard let catalogID else { return catalogs.values.first }
-    if let cat = catalogs[catalogID] { return cat }
-    if let preferredVersion,
-      let cat = catalogs.values.first(where: {
-        $0.id.hasSuffix("/\(catalogID)/catalog.json")
-          && isCatalogCompatible($0, with: preferredVersion)
-      })
-    {
-      return cat
+    guard let catalogID else {
+      return registeredCatalogs.count == 1 ? registeredCatalogs.first : nil
     }
-    if let cat = catalogs.values.first(where: {
-      $0.id.hasSuffix("/\(catalogID)/catalog.json")
-        && $0.isAtLeastV10
-    }) {
-      return cat
-    }
-    return catalogs.values.first {
-      $0.id.hasSuffix("/\(catalogID)/catalog.json")
-    }
+    return catalogsByID[catalogID]
   }
 
   /// Cancels all in-flight incoming and outgoing RPC function calls.
@@ -916,36 +1948,26 @@ public final class MessageProcessor: ObservableObject {
 
   /// Disposes the processor, cancelling all pending RPC tasks and clearing active surfaces.
   public func dispose() {
-    cancelPendingCalls()
+    for (_, task) in activeRPCTasks {
+      task.cancel()
+    }
+    activeRPCTasks.removeAll()
+    graphBounds.removeAll()
     for surfaceID in Array(surfaceGroupModel.surfacesMap.keys) {
       surfaceGroupModel.removeSurface(id: surfaceID)
     }
+    rpcHandler.disposeAllPendingCalls()
   }
 
-  private func resolveRPCDataContext(catalogID: String?) -> (DataContext?, String?) {
-    let sortedSurfaces = surfaceGroupModel.surfacesMap
-      .sorted { $0.key < $1.key }
-      .map(\.value)
-    guard !sortedSurfaces.isEmpty else { return (nil, nil) }
-
-    let matchedSurface: SurfaceViewModel?
-    if let catalogID {
-      matchedSurface =
-        sortedSurfaces.first(where: {
-          $0.defaultCatalogID == catalogID
-            || $0.catalog.id == catalogID
-            || $0.catalog.id.hasSuffix("/\(catalogID)/catalog.json")
-        })
-        ?? sortedSurfaces.first
-    } else {
-      matchedSurface = sortedSurfaces.first
+  private func resolveRPCDataContext(surfaceID: String?) -> (DataContext?, String?) {
+    guard let surfaceID, let surface = surfaceGroupModel.surfacesMap[surfaceID] else {
+      return (nil, nil)
     }
-
-    guard let surface = matchedSurface else { return (nil, nil) }
     let context = DataContext(
       dataModel: surface.dataModel,
       path: "",
-      functionHandler: surface
+      functionHandler: surface,
+      protocolVersion: surface.protocolVersion
     )
     return (context, surface.defaultCatalogID)
   }
@@ -955,7 +1977,7 @@ public final class MessageProcessor: ObservableObject {
     if case .event(let name, let context, let userMessage) = action.identity {
       let version =
         surfaceGroupModel[surfaceID]?.protocolVersion
-        ?? catalogs.values.first?.a2uiProtocolVersion
+        ?? registeredCatalogs.first?.a2uiProtocolVersion
         ?? .v10
       let rendererAction = RendererAction(
         name: name,
@@ -964,6 +1986,7 @@ public final class MessageProcessor: ObservableObject {
         timestamp: ISO8601DateFormatter().string(from: Date()),
         context: context ?? [:],
         userMessage: userMessage,
+        metadata: action.metadata,
         version: version
       )
       outboundListener?(.action(rendererAction))
@@ -979,9 +2002,7 @@ public final class MessageProcessor: ObservableObject {
     _ catalog: AnyCatalog,
     with version: A2UIProtocolVersion
   ) -> Bool {
-    guard let catVersion = catalog.a2uiProtocolVersion else {
-      return true
-    }
+    let catVersion = catalog.a2uiProtocolVersion ?? .v09
     return areVersionsCompatible(catVersion, version)
   }
 

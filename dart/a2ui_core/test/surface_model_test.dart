@@ -15,12 +15,14 @@
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:test/test.dart';
 
+import 'support/test_catalog.dart';
+
 void main() {
   group('SurfaceGroupModel', () {
-    late MinimalCatalog catalog;
+    late TestCatalog catalog;
 
     setUp(() {
-      catalog = MinimalCatalog();
+      catalog = TestCatalog();
     });
 
     test('removes action forwarder listener when surface is deleted', () {
@@ -30,7 +32,7 @@ void main() {
 
       // Verify the forwarder works while surface is alive.
       var actionCount = 0;
-      group.onAction.addListener((_) => actionCount++);
+      group.onAction.subscribe((_) => actionCount++);
 
       surface.dispatchAction({
         'event': {'name': 'test'},
@@ -43,8 +45,10 @@ void main() {
 
       // Create a new surface with the same ID and verify the group
       // only forwards from the new one (not a leaked old listener).
-      final surface2 =
-          SurfaceModel<ComponentApi>('s1', defaultCatalog: catalog);
+      final surface2 = SurfaceModel<ComponentApi>(
+        's1',
+        defaultCatalog: catalog,
+      );
       group.addSurface(surface2);
 
       actionCount = 0;
@@ -57,39 +61,68 @@ void main() {
       expect(actionCount, 1);
     });
 
-    test(
-      'reports functionCall and call actions to onError',
-      () async {
-        final surface = SurfaceModel<ComponentApi>(
-          's1',
-          defaultCatalog: catalog,
-        );
-        var actionCount = 0;
-        final errors = <A2uiClientError>[];
-        surface.onAction.addListener((_) => actionCount++);
-        surface.onError.addListener(errors.add);
+    test('detachSurface removes a surface without disposing of it, and '
+        'addSurface puts the same object back', () {
+      final group = SurfaceGroupModel<ComponentApi>();
+      final surface = SurfaceModel<ComponentApi>('s1', defaultCatalog: catalog)
+        ..componentsModel.addComponent(ComponentModel('root', 'Text', {}))
+        ..dataModel.set('/k', 1);
+      group.addSurface(surface);
+      final events = <String>[];
+      group.onSurfaceCreated.subscribe((s) => events.add('created ${s.id}'));
+      group.onSurfaceDeleted.subscribe((id) => events.add('deleted $id'));
+      var actionCount = 0;
+      group.onAction.subscribe((_) => actionCount++);
 
-        await surface.dispatchAction({
-          'functionCall': {'call': 'doTask', 'args': <String, dynamic>{}},
-        }, 'c1');
-        expect(actionCount, 0);
-        expect(errors, hasLength(1));
-        expect(errors.last.code, 'INVALID_ACTION');
+      expect(group.detachSurface('s1'), same(surface));
+      expect(group.getSurface('s1'), isNull);
+      expect(group.detachSurface('s1'), isNull);
+      surface.dispatchAction({
+        'event': {'name': 'detached'},
+      }, 'c1');
+      expect(actionCount, 0);
+      // Not disposed: the surface keeps its components and data.
+      expect(surface.componentsModel.keys, ['root']);
+      expect(surface.dataModel.get('/k'), 1);
 
-        await surface.dispatchAction({
-          'call': 'doTask',
-          'args': <String, dynamic>{},
-        }, 'c1');
-        expect(actionCount, 0);
-        expect(errors, hasLength(2));
-        expect(errors.last.code, 'INVALID_ACTION');
-      },
-    );
+      group.addSurface(surface);
+      expect(group.getSurface('s1'), same(surface));
+      surface.dispatchAction({
+        'event': {'name': 'back'},
+      }, 'c1');
+      expect(actionCount, 1);
+      expect(events, ['deleted s1', 'created s1']);
+
+      group.dispose();
+    });
+
+    test('reports functionCall and call actions to onError', () async {
+      final surface = SurfaceModel<ComponentApi>('s1', defaultCatalog: catalog);
+      var actionCount = 0;
+      final errors = <A2uiRendererError>[];
+      surface.onAction.subscribe((_) => actionCount++);
+      surface.onError.subscribe(errors.add);
+
+      await surface.dispatchAction({
+        'functionCall': {'call': 'doTask', 'args': <String, dynamic>{}},
+      }, 'c1');
+      expect(actionCount, 0);
+      expect(errors, hasLength(1));
+      expect(errors.last.code, 'INVALID_ACTION');
+
+      await surface.dispatchAction({
+        'call': 'doTask',
+        'args': <String, dynamic>{},
+      }, 'c1');
+      expect(actionCount, 0);
+      expect(errors, hasLength(2));
+      expect(errors.last.code, 'INVALID_ACTION');
+    });
 
     test('dispatches direct name action with userMessage', () {
       final surface = SurfaceModel<ComponentApi>('s1', defaultCatalog: catalog);
-      A2uiClientAction? dispatched;
-      surface.onAction.addListener((action) => dispatched = action);
+      A2uiRendererAction? dispatched;
+      surface.onAction.subscribe((action) => dispatched = action);
 
       surface.dispatchAction({
         'name': 'submit_name',
@@ -105,8 +138,8 @@ void main() {
 
     test('safely normalizes non-map context and non-string userMessage', () {
       final surface = SurfaceModel<ComponentApi>('s1', defaultCatalog: catalog);
-      A2uiClientAction? dispatched;
-      surface.onAction.addListener((action) => dispatched = action);
+      A2uiRendererAction? dispatched;
+      surface.onAction.subscribe((action) => dispatched = action);
 
       surface.dispatchAction({
         'name': 'test_action',
@@ -120,27 +153,32 @@ void main() {
       expect(dispatched!.userMessage, isNull);
     });
 
-    test('reports an event whose name is missing, empty, or not a string',
-        () async {
-      final surface = SurfaceModel<ComponentApi>('s1', defaultCatalog: catalog);
-      A2uiClientAction? dispatched;
-      final errors = <A2uiClientError>[];
-      surface.onAction.addListener((action) => dispatched = action);
-      surface.onError.addListener(errors.add);
+    test(
+      'reports an event whose name is missing, empty, or not a string',
+      () async {
+        final surface = SurfaceModel<ComponentApi>(
+          's1',
+          defaultCatalog: catalog,
+        );
+        A2uiRendererAction? dispatched;
+        final errors = <A2uiRendererError>[];
+        surface.onAction.subscribe((action) => dispatched = action);
+        surface.onError.subscribe(errors.add);
 
-      await surface.dispatchAction({
-        'event': {'name': 42},
-      }, 'c1');
-      await surface.dispatchAction({'name': 42}, 'c1');
-      await surface.dispatchAction({
-        'event': {'name': ''},
-      }, 'c1');
-      await surface.dispatchAction({'foo': 'bar'}, 'c1');
+        await surface.dispatchAction({
+          'event': {'name': 42},
+        }, 'c1');
+        await surface.dispatchAction({'name': 42}, 'c1');
+        await surface.dispatchAction({
+          'event': {'name': ''},
+        }, 'c1');
+        await surface.dispatchAction({'foo': 'bar'}, 'c1');
 
-      expect(dispatched, isNull);
-      expect(errors, hasLength(4));
-      expect(errors.every((e) => e.code == 'INVALID_ACTION'), isTrue);
-    });
+        expect(dispatched, isNull);
+        expect(errors, hasLength(4));
+        expect(errors.every((e) => e.code == 'INVALID_ACTION'), isTrue);
+      },
+    );
 
     test('throws A2uiStateError when a surface id is added twice', () {
       final group = SurfaceGroupModel<ComponentApi>();
@@ -159,12 +197,11 @@ void main() {
     Catalog<ComponentApi, FunctionImplementation> catalogNamed(
       String id, {
       A2uiProtocolVersion? protocolVersion,
-    }) =>
-        Catalog<ComponentApi, FunctionImplementation>(
-          id: id,
-          components: const [],
-          protocolVersion: protocolVersion,
-        );
+    }) => Catalog<ComponentApi, FunctionImplementation>(
+      id: id,
+      components: const [],
+      protocolVersion: protocolVersion,
+    );
 
     Matcher catalogError(String message, {String? catalogId}) =>
         isA<A2uiCatalogError>()
@@ -196,7 +233,8 @@ void main() {
         () => surface.resolveCatalog('vendor'),
         throwsA(
           catalogError(
-            "Catalog 'vendor' is not supported by surface 's1'.",
+            "Catalog not found: vendor. Item names a catalog surface 's1' "
+            'does not have. Available: a.',
             catalogId: 'vendor',
           ),
         ),
@@ -233,17 +271,19 @@ void main() {
       expect(
         () => SurfaceModel<ComponentApi>(
           's1',
-          protocolVersion: 'v1.0',
-          defaultCatalog:
-              catalogNamed('basic', protocolVersion: A2uiProtocolVersion.v1_0),
+          protocolVersion: '1.0',
+          defaultCatalog: catalogNamed(
+            'basic',
+            protocolVersion: A2uiProtocolVersion.v1_0,
+          ),
           availableCatalogs: [
-            catalogNamed('old', protocolVersion: A2uiProtocolVersion.v0_9)
+            catalogNamed('old', protocolVersion: A2uiProtocolVersion.v0_9),
           ],
         ),
         throwsA(
           catalogError(
             "Protocol version mismatch: cannot mix catalog 'old' (v0.9) with "
-            'surface version v1.0.',
+            'surface version 1.0.',
             catalogId: 'old',
           ),
         ),
@@ -254,8 +294,10 @@ void main() {
       final surface = SurfaceModel<ComponentApi>(
         's1',
         protocolVersion: 'v0.9',
-        defaultCatalog:
-            catalogNamed('a', protocolVersion: A2uiProtocolVersion.v0_9_1),
+        defaultCatalog: catalogNamed(
+          'a',
+          protocolVersion: A2uiProtocolVersion.v0_9_1,
+        ),
         availableCatalogs: [
           catalogNamed('b', protocolVersion: A2uiProtocolVersion.v0_9),
           catalogNamed('c'),
@@ -280,30 +322,32 @@ void main() {
       expect(
         () => SurfaceModel<ComponentApi>(
           's1',
-          protocolVersion: 'v1.0',
-          defaultCatalog:
-              catalogNamed('basic', protocolVersion: A2uiProtocolVersion.v1_0),
-          availableCatalogs: [catalogNamed('legacy')],
+          protocolVersion: '1.0',
+          defaultCatalog: catalogNamed(
+            'basic',
+            protocolVersion: A2uiProtocolVersion.v1_0,
+          ),
+          availableCatalogs: [catalogNamed('v09')],
         ),
         throwsA(
           catalogError(
             'Protocol version mismatch: cannot mix unversioned catalog '
-            "'legacy' with surface version v1.0.",
-            catalogId: 'legacy',
+            "'v09' with surface version 1.0.",
+            catalogId: 'v09',
           ),
         ),
       );
       expect(
         () => SurfaceModel<ComponentApi>(
           's1',
-          protocolVersion: 'v1.0',
-          defaultCatalog: catalogNamed('legacy'),
+          protocolVersion: '1.0',
+          defaultCatalog: catalogNamed('v09'),
         ),
         throwsA(
           catalogError(
             'Protocol version mismatch: cannot mix unversioned catalog '
-            "'legacy' with surface version v1.0.",
-            catalogId: 'legacy',
+            "'v09' with surface version 1.0.",
+            catalogId: 'v09',
           ),
         ),
       );
@@ -324,16 +368,13 @@ void main() {
         's1',
         defaultCatalog: catalogNamed('a'),
       );
-      final dispatched = <A2uiClientAction>[];
-      surface.onAction.addListener(dispatched.add);
+      final dispatched = <A2uiRendererAction>[];
+      surface.onAction.subscribe(dispatched.add);
 
       await surface.dispatchAction({
         'event': {'name': 'wrapped', 'catalogId': 'b'},
       }, 'c1');
-      await surface.dispatchAction({
-        'name': 'direct',
-        'catalogId': 'c',
-      }, 'c1');
+      await surface.dispatchAction({'name': 'direct', 'catalogId': 'c'}, 'c1');
       await surface.dispatchAction({
         'event': {'name': 'plain'},
       }, 'c1');
@@ -347,7 +388,7 @@ void main() {
         defaultCatalog: catalogNamed('a'),
       );
       final warnings = <A2uiWarning>[];
-      surface.onWarning.addListener(warnings.add);
+      surface.onWarning.subscribe(warnings.add);
 
       await surface.dispatchWarning(
         const A2uiWarning(
@@ -377,19 +418,76 @@ void main() {
       });
     });
 
-    test('dispatches action with UTC timestamp that serializes with trailing Z',
-        () {
-      final surface = SurfaceModel<ComponentApi>('s1');
-      A2uiClientAction? dispatched;
-      surface.onAction.addListener((action) => dispatched = action);
+    test(
+      'supports metadata accessors, signals, events, and extension helpers',
+      () async {
+        final surface = SurfaceModel<ComponentApi>('s1');
+        final changes = <Map<String, Object?>?>[];
+        surface.onMetadataChanged.subscribe(changes.add);
 
-      surface.dispatchAction({
-        'event': {'name': 'submit'},
-      }, 'c1');
+        expect(surface.metadata, isNull);
+        expect(surface.extensions, isNull);
+        expect(surface.metadataSignal.value, isNull);
 
-      expect(dispatched, isNotNull);
-      expect(dispatched!.timestamp.isUtc, isTrue);
-      expect(dispatched!.toJson()['timestamp'], endsWith('Z'));
-    });
+        surface.setExtension('ext_a', 1);
+        await Future<void>.microtask(() {});
+        expect(surface.metadata, {
+          'extensions': {'ext_a': 1},
+        });
+        expect(surface.extensions, {'ext_a': 1});
+        expect(surface.metadataSignal.value, {
+          'extensions': {'ext_a': 1},
+        });
+        expect(changes, hasLength(1));
+
+        // No-op when setting identical value
+        surface.setExtension('ext_a', 1);
+        await Future<void>.microtask(() {});
+        expect(changes, hasLength(1));
+
+        // setExtension with null stores null
+        surface.setExtension('ext_a', null);
+        await Future<void>.microtask(() {});
+        expect(surface.extensions, {'ext_a': null});
+        expect(changes, hasLength(2));
+
+        // removeExtension deletes key and collapses empty metadata to null
+        surface.removeExtension('ext_a');
+        await Future<void>.microtask(() {});
+        expect(surface.metadata, isNull);
+        expect(surface.extensions, isNull);
+        expect(surface.metadataSignal.value, isNull);
+        expect(changes, hasLength(3));
+        expect(changes.last, isNull);
+
+        // Empty metadata envelopes normalize to null via setter
+        surface.metadata = <String, Object?>{};
+        expect(surface.metadata, isNull);
+        surface.metadata = <String, Object?>{'extensions': <String, Object?>{}};
+        expect(surface.metadata, isNull);
+
+        expect(
+          () => surface.setExtension('bad-key', 1),
+          throwsA(isA<A2uiValidationError>()),
+        );
+      },
+    );
+
+    test(
+      'dispatches action with UTC timestamp that serializes with trailing Z',
+      () {
+        final surface = SurfaceModel<ComponentApi>('s1');
+        A2uiRendererAction? dispatched;
+        surface.onAction.subscribe((action) => dispatched = action);
+
+        surface.dispatchAction({
+          'event': {'name': 'submit'},
+        }, 'c1');
+
+        expect(dispatched, isNotNull);
+        expect(dispatched!.timestamp.isUtc, isTrue);
+        expect(dispatched!.toJson()['timestamp'], endsWith('Z'));
+      },
+    );
   });
 }

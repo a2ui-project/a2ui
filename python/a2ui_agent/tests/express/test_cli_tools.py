@@ -22,12 +22,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 import urllib.error
 
-from a2ui.schema.utils import (
-    find_repo_root,
-    get_basic_catalog_path,
-    get_basic_examples_dir,
-    get_spec_dir,
-)
+from ..repo_paths import find_repo_root
 
 REPO_ROOT = find_repo_root() or os.path.abspath(
     os.path.join(os.path.dirname(__file__), "../../../..")
@@ -44,7 +39,6 @@ import run_prompt_generator
 import run_inference
 
 # Reference paths to real basic catalog and schemas
-SPEC_DIR = get_spec_dir("v1_0")
 CATALOGS_DIR = os.path.join(REPO_ROOT, "catalogs", "basic")
 CATALOG_PATH = os.path.join(CATALOGS_DIR, "v1", "catalog.json")
 EXAMPLES_DIR = os.path.join(CATALOGS_DIR, "v1", "examples")
@@ -69,14 +63,14 @@ class TestCliTools(unittest.TestCase):
                 json.dumps({
                     "messages": [
                         {
-                            "version": "v1.0",
+                            "version": "1.0",
                             "createSurface": {
                                 "surfaceId": "test_surface",
                                 "catalogId": BASIC_CATALOG_ID,
                             },
                         },
                         {
-                            "version": "v1.0",
+                            "version": "1.0",
                             "updateComponents": {
                                 "surfaceId": "test_surface",
                                 "components": [
@@ -113,7 +107,7 @@ class TestCliTools(unittest.TestCase):
         )
         self.assertIsInstance(res, list)
         envelope = res[0]
-        self.assertEqual(envelope["version"], "v1.0")
+        self.assertEqual(envelope["version"], "1.0")
         self.assertEqual(envelope["createSurface"]["surfaceId"], "my_surface")
         self.assertEqual(envelope["createSurface"]["catalogId"], catalog_id)
 
@@ -186,16 +180,16 @@ class TestCliTools(unittest.TestCase):
 
     def test_decompiler_example_decompiles_whole_message_sequence(self):
         """Verifies every message of a multi-message example is decompiled."""
-        example = os.path.join(EXAMPLES_DIR, "31_incremental-dashboard.json")
+        example = os.path.join(EXAMPLES_DIR, "incremental-dashboard.json")
         dsl = run_decompiler.decompile_example(example, CATALOG_PATH)
         lines = dsl.splitlines()
         self.assertEqual(lines[0], 'surface("gallery-incremental-dashboard")')
         self.assertEqual(lines.count('surface("gallery-incremental-dashboard")'), 4)
         self.assertIn(
-            'content_grid = Row([left_panel, right_panel], id="content-grid")',
+            "content_grid = Row([left_panel, right_panel])",
             lines,
         )
-        self.assertTrue(lines[-1].startswith("$/logs = ["))
+        self.assertTrue(lines[-1].startswith("$/ = {logs: ["))
 
     @patch("sys.stdout")
     def test_decompiler_main_cli(self, mock_stdout):
@@ -296,7 +290,7 @@ class TestCliTools(unittest.TestCase):
             is_mlx=True,
         )
         self.assertIn("Hello MLX", dsl_output)
-        self.assertEqual(compiled_json[0]["version"], "v1.0")
+        self.assertEqual(compiled_json[0]["version"], "1.0")
 
     @patch("urllib.request.urlopen")
     def test_run_inference_mlx_error_empty_choices(self, mock_urlopen):
@@ -341,9 +335,7 @@ class TestCliTools(unittest.TestCase):
         """Verifies run_inference raises ValueError if updateComponents message is missing."""
         invalid_json_file = os.path.join(self.temp_dir.name, "invalid_sample.json")
         with open(invalid_json_file, "w", encoding="utf-8") as f:
-            f.write(
-                json.dumps({"messages": [{"version": "v1.0", "createSurface": {}}]})
-            )
+            f.write(json.dumps({"messages": [{"version": "1.0", "createSurface": {}}]}))
         with self.assertRaises(ValueError):
             run_inference.run_inference_and_validate(
                 invalid_json_file, CATALOG_PATH, "model"

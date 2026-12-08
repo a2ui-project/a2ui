@@ -15,13 +15,47 @@
 """Skill and SkillSet domain objects for A2UI skill packages."""
 
 from collections.abc import Iterator, Sequence
+import ntpath
 import os
+import posixpath
+import re
 import shutil
+import sys
 from typing import Any, Optional
+
 import yaml
 
-from a2ui.core import CatalogApi
+from a2ui.core import A2uiValidationError, CatalogApi
 from a2ui.inference_format import InferenceFormat
+
+# A version segment of a catalog id, such as `v1`, `v1_0` or `v0.9`.
+_VERSION_SEGMENT = re.compile(r"v\d+([._]\d+)*")
+
+
+class _PlainKey(str):
+    """A top-level frontmatter key, which is written without quotes."""
+
+
+class _FrontmatterDumper(yaml.Dumper):
+    """Writes every string double-quoted, apart from the top-level keys.
+
+    PyYAML quotes a string only when YAML 1.1 would read it as something else.
+    A string such as `1e3` or `0o17` is a number in YAML 1.2 only, so PyYAML
+    leaves it plain and a YAML 1.2 parser reads it back as a number. Quoting
+    every string keeps it a string for both.
+    """
+
+
+def _represent_quoted_str(dumper: yaml.Dumper, data: str) -> yaml.ScalarNode:
+    return dumper.represent_scalar("tag:yaml.org,2002:str", data, style='"')
+
+
+def _represent_plain_key(dumper: yaml.Dumper, data: _PlainKey) -> yaml.ScalarNode:
+    return dumper.represent_scalar("tag:yaml.org,2002:str", str(data))
+
+
+_FrontmatterDumper.add_representer(str, _represent_quoted_str)
+_FrontmatterDumper.add_representer(_PlainKey, _represent_plain_key)
 
 
 def _clean_catalog_name(catalog: Any) -> str:
@@ -34,7 +68,7 @@ def _clean_catalog_name(catalog: Any) -> str:
         parts = [p for p in raw_id.split("/") if p and not p.endswith(".json")]
         if parts:
             cand = parts[-1]
-            if cand.startswith("v") and len(parts) > 1:
+            if _VERSION_SEGMENT.fullmatch(cand) and len(parts) > 1:
                 cand = parts[-2]
             raw_id = cand
     return raw_id.lower()
@@ -55,11 +89,71 @@ def _resolve_catalogs_list(
     return defaults
 
 
+def _validate_skill_filename(filename: str) -> str:
+    """Checks that a skill filename stays inside the directory a SkillSet is exported to.
+
+    The filename must be relative and contain no empty, `.` or `..` segment. Both `/`
+    and `\\` separate segments, so a filename is rejected on every platform it would
+    escape on.
+
+    Raises:
+        A2uiValidationError: If the filename is not such a path. It subclasses
+            `ValueError`, so callers catching that still do.
+    """
+    segments = re.split(r"[\\/]", filename)
+    escapes = (
+        not filename
+        or posixpath.isabs(filename)
+        or ntpath.isabs(filename)
+        or any(segment in ("", ".", "..") for segment in segments)
+    )
+    if escapes:
+        raise A2uiValidationError(
+            f"Skill filename {filename!r} must be a relative path without '.' or"
+            " '..' segments."
+        )
+    return filename
+
+
+def _assert_resolves_inside(target: str, output_root: str, filename: str) -> None:
+    """Checks that `target` resolves, through any symlinks, to `output_root` or inside it.
+
+    The nearest existing ancestor of `target` (or `target` itself) is resolved with
+    `os.path.realpath`. The lexical check in `_validate_skill_filename` cannot see a
+    symlinked directory under the output directory, and removing or writing through one
+    would reach outside it. `output_root` must already be resolved.
+
+    Raises:
+        A2uiValidationError: If the resolved path is outside `output_root`.
+    """
+    existing = target
+    while not os.path.lexists(existing):
+        parent = os.path.dirname(existing)
+        if parent == existing:
+            break
+        existing = parent
+    real = os.path.realpath(existing)
+    if real != output_root and not real.startswith(output_root + os.sep):
+        raise A2uiValidationError(
+            f"Skill filename {filename!r} resolves through a symlink to {real!r},"
+            " outside the output directory."
+        )
+
+
 class Skill:
     """Represents a single A2UI Skill package with YAML frontmatter metadata and markdown content.
 
     Allows developers to inspect and mutate fields (name, description, metadata, content)
     before serializing back to markdown format.
+
+    `filename` is the path the skill is written to, relative to the directory a SkillSet
+    is exported to. It is checked on construction and on every assignment, so
+    `SkillSet.export_to_directory` can rely on every filename staying inside its output
+    directory.
+
+    Raises:
+        A2uiValidationError: If `filename` is absolute or has an empty, `.` or `..`
+            segment.
     """
 
     def __init__(
@@ -74,18 +168,31 @@ class Skill:
         self.description = description
         self.content = content
         self.metadata = metadata or {}
-        self.filename = filename or f"{name}/SKILL.md"
+        self._filename = _validate_skill_filename(filename or f"{name}/SKILL.md")
+
+    @property
+    def filename(self) -> str:
+        """The path the skill is written to, relative to the export directory."""
+        return self._filename
+
+    @filename.setter
+    def filename(self, value: str) -> None:
+        self._filename = _validate_skill_filename(value)
 
     def to_markdown(self) -> str:
         """Serializes skill object back to complete markdown string with YAML frontmatter."""
         fm: dict[str, Any] = {
-            "name": self.name,
-            "description": self.description,
+            _PlainKey("name"): self.name,
+            _PlainKey("description"): self.description,
         }
         if self.metadata:
-            fm["metadata"] = self.metadata
+            fm[_PlainKey("metadata")] = self.metadata
 
-        yaml_str = yaml.dump(fm, sort_keys=False).strip()
+        # A width this large keeps each value on one line: PyYAML would
+        # otherwise fold a long double-quoted string with line continuations.
+        yaml_str = yaml.dump(
+            fm, Dumper=_FrontmatterDumper, sort_keys=False, width=sys.maxsize
+        ).strip()
         return f"---\n{yaml_str}\n---\n\n{self.content.strip()}\n"
 
     def __str__(self) -> str:
@@ -99,11 +206,20 @@ class SkillSet:
     """Collection of Skill objects representing a modular or multi-skill package."""
 
     def __init__(self, skills: Optional[dict[str, Skill]] = None):
-        self._skills: dict[str, Skill] = skills or {}
+        # Keys are the paths the export writes, so they are held to the same rule as
+        # `Skill.filename`.
+        self._skills: dict[str, Skill] = {
+            _validate_skill_filename(key): skill
+            for key, skill in (skills or {}).items()
+        }
 
     def add(self, skill: Skill) -> None:
-        """Adds a Skill to the collection."""
-        self._skills[skill.filename] = skill
+        """Adds a Skill to the collection, keyed by its filename.
+
+        The filename is checked again here, since the export trusts every key of this
+        mapping and a caller can bypass the `filename` setter.
+        """
+        self._skills[_validate_skill_filename(skill.filename)] = skill
 
     def get(self, filename: str) -> Optional[Skill]:
         """Retrieves a Skill by filename or key."""
@@ -134,32 +250,52 @@ class SkillSet:
                 (for example, the root skills path `.agents/skills` or `/path/to/skill-registry`).
 
         What is wiped:
-            Any existing subdirectories matching skills in this set (for example,
-            `{output_dir}/a2ui-core` or `{output_dir}/a2ui-basic`) are completely wiped
+            The directory that directly holds each skill file (for example,
+            `{output_dir}/a2ui-core` for `a2ui-core/SKILL.md`) is completely wiped
             before writing. This ensures no stale or orphaned files from prior exports
-            (such as old scripts, obsolete notes, or deleted sub-files) persist.
+            (such as old scripts, obsolete notes, or deleted sub-files) persist. A
+            symlink or regular file at that path is removed as such, not followed.
 
         What is NOT wiped:
+            - Ancestors of a skill's directory (for example `{output_dir}/src` for
+              `src/skills/nested/SKILL.md`).
             - Unrelated sibling skill directories located in `output_dir` (e.g.
               `{output_dir}/git-workflow/` or `{output_dir}/custom-agent-skill/`) are
               strictly preserved and never touched.
             - The `output_dir` root directory itself is never wiped.
 
+        Every filename was checked when it entered the set, and each skill directory's
+        parent is resolved through symlinks before anything is removed, so nothing here
+        can reach outside `output_dir`.
+
+        Raises:
+            A2uiValidationError: If a skill directory's parent is a symlink that resolves outside
+                `output_dir`. Nothing is removed or written in that case.
+
         Returns:
             A dictionary mapping skill filenames to generated markdown content.
         """
         os.makedirs(output_dir, exist_ok=True)
+        output_root = os.path.realpath(output_dir)
 
-        # Identify unique top-level skill folders directly under output_dir
-        skill_dirs_to_clean: set[str] = set()
+        # Check every skill directory before touching any, so a bad one aborts the
+        # export whole.
+        skill_dirs_to_clean: dict[str, str] = {}
         for filename in self._skills:
-            parts = os.path.normpath(filename).split(os.sep)
-            if len(parts) > 1 and parts[0] not in (".", "..", ""):
-                skill_dirs_to_clean.add(os.path.join(output_dir, parts[0]))
+            dir_name = os.path.dirname(filename)
+            if not dir_name:
+                continue
+            skill_folder = os.path.join(output_dir, dir_name)
+            _assert_resolves_inside(
+                os.path.dirname(skill_folder), output_root, filename
+            )
+            skill_dirs_to_clean[skill_folder] = filename
 
-        # Wipe only the specific matching skill subdirectories
         for skill_folder in skill_dirs_to_clean:
-            if os.path.isdir(skill_folder):
+            # A symlink is removed as a link, never followed; `rmtree` would refuse it.
+            if os.path.islink(skill_folder) or os.path.isfile(skill_folder):
+                os.unlink(skill_folder)
+            elif os.path.isdir(skill_folder):
                 shutil.rmtree(skill_folder)
 
         results = {}

@@ -8,18 +8,20 @@
   "components": {
     "TextField": {
       "type": "object",
-      "description": "A single line text input.",
-      "properties": {
-        "component": { "const": "TextField" },
-        "label": { "$ref": "common_types.json#/$defs/DynamicString" },
-        "value": { "$ref": "common_types.json#/$defs/DataBinding" },
-        "placeholder": { "$ref": "common_types.json#/$defs/DynamicString" },
-        "checks": {
-          "type": "array",
-          "items": { "$ref": "common_types.json#/$defs/CheckRule" }
+      "description": "A single line text input. It composes the protocol's Checkable mixin, so its validation checks travel in `@checks`.",
+      "allOf": [
+        { "$ref": "common_types.json#/$defs/Checkable" },
+        {
+          "type": "object",
+          "properties": {
+            "component": { "const": "TextField" },
+            "label": { "$ref": "common_types.json#/$defs/DynamicString" },
+            "value": { "$ref": "common_types.json#/$defs/DataBinding" },
+            "placeholder": { "$ref": "common_types.json#/$defs/DynamicString" }
+          },
+          "required": ["component", "label"]
         }
-      },
-      "required": ["component", "label"]
+      ]
     }
   },
   "functions": {
@@ -28,7 +30,7 @@
       "description": "Checks that the value is not null, undefined or empty.",
       "returnType": "validationResult",
       "properties": {
-        "call": { "const": "required" },
+        "@call": { "const": "required" },
         "args": {
           "type": "object",
           "properties": { "value": {} },
@@ -36,14 +38,14 @@
           "unevaluatedProperties": false
         }
       },
-      "required": ["call", "args"]
+      "required": ["@call", "args"]
     },
     "regex": {
       "type": "object",
       "description": "Checks the value against a regular expression.",
       "returnType": "validationResult",
       "properties": {
-        "call": { "const": "regex" },
+        "@call": { "const": "regex" },
         "args": {
           "type": "object",
           "properties": {
@@ -54,7 +56,7 @@
           "unevaluatedProperties": false
         }
       },
-      "required": ["call", "args"]
+      "required": ["@call", "args"]
     }
   },
   "$defs": {
@@ -67,7 +69,7 @@
         { "$ref": "#/functions/required" },
         { "$ref": "#/functions/regex" }
       ],
-      "discriminator": { "propertyName": "call" }
+      "discriminator": { "propertyName": "@call" }
     }
   }
 }

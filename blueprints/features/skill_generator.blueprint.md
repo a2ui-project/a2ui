@@ -18,11 +18,11 @@ This document specifies the language-agnostic architecture, API contracts, metad
 
 To support granular skill modularity and avoid duplicating prompt-building logic, every language SDK's `PromptGenerator` base contract MUST decompose prompt generation into three independent sub-methods:
 
-- `generate_base_rules() -> String`: Emits base syntax contracts, grammar specifications, and sentinel tags (e.g. `<a2ui>`). Must be completely catalog-agnostic.
+- `generate_base_rules() -> String`: Emits what every catalog shares, so text that combines several catalogs' instructions holds it once: base syntax contracts, grammar specifications, sentinel tags (e.g. `<a2ui>`), and any protocol schemas the format shows the model (such as Direct JSON's agent-to-renderer and common types schemas). It names no single catalog's components or functions.
 - `generate_catalog_instructions(include_schema, catalog) -> String`: Emits component and function signatures or JSON schemas for the target catalog (or all bound catalogs if omitted).
 - `generate_examples(catalog, validate) -> String`: Loads and formats few-shot examples for the target catalog (or all bound catalogs).
 
-`PromptGenerator.generate()` serves as the single **Template Method** assembling these sub-methods into a complete agent system prompt.
+The prompt snippet and the monolithic skill are assembled from these sub-methods by one shared function, `assemble_instructions(generator, catalogs)`. `PromptGenerator.generate()` is final and returns `assemble_instructions(self)`; formats implement the sub-methods and the `catalogs` property and never override `generate()`.
 
 ### **2. Additive Composition Layer**
 
@@ -52,10 +52,14 @@ For managed agent sandbox environments (such as `.agents/` or `/.agents/`), gene
 
 When exporting a `SkillSet` to disk via `export_to_directory(output_dir)`:
 
-- **What is wiped**: Existing subdirectories matching skills in the set (for example, `{output_dir}/a2ui-core` or `{output_dir}/a2ui-basic`) MUST be completely removed before writing new files. This ensures no stale or orphaned files (such as obsolete notes, old scripts, or deleted files) remain from prior exports.
+- **What is wiped**: For each skill, the directory that directly holds the skill file (the dirname of `skill.filename`, for example `{output_dir}/a2ui-core` for `a2ui-core/SKILL.md`, or `{output_dir}/src/skills/nested` for `src/skills/nested/SKILL.md`) MUST be completely removed before writing new files. This ensures no stale or orphaned files (such as obsolete notes, old scripts, or deleted files) remain from prior exports.
 - **What is NOT wiped**:
+  - Ancestors of the skill's directory (for example `{output_dir}/src` for `src/skills/nested/SKILL.md`) MUST NOT be removed. Only the deepest directory named by the filename is cleaned.
   - Unrelated sibling skill directories in `output_dir` (e.g. `{output_dir}/git-workflow/` or `{output_dir}/custom-skill/`) MUST be strictly preserved and left untouched.
-  - The `output_dir` root directory itself MUST NOT be wiped.
+  - The `output_dir` root directory itself MUST NOT be wiped. A skill whose filename has no directory component (such as `FLAT.md`) is written into `output_dir` without removing anything.
+- **Rejected filenames**: A `Skill` whose `filename` is absolute or has an empty, `.` or `..` segment (such as `../other/SKILL.md`) MUST be rejected with an error when it is constructed or added to a `SkillSet`, so `export_to_directory` can rely on every filename staying inside `output_dir` without re-checking each path.
+- **Symlinks**: The filename check is lexical, so implementations MUST also resolve each skill directory's parent (its nearest existing ancestor) through symlinks before removing anything, and MUST raise an error, with nothing removed or written, when it resolves outside `output_dir` (for example `output_dir/src -> /elsewhere` with a skill at `src/skills/nested/SKILL.md`). A symlink or regular file sitting at the skill directory path itself MUST be removed as such, never followed, and replaced by a real directory.
+- These rules are checked by the `export_to_directory` cases in `conformance/agent/skill.yaml`; the symlink rules are covered by each SDK's unit tests.
 
 ---
 
@@ -67,7 +71,11 @@ Every language implementation (`a2ui-python`, `a2ui-swift`, `a2ui-kotlin`, `a2ui
 
 ```
 interface PromptGenerator {
-    // Returns base syntax rules, grammar specs, and sentinel output tags. Must be catalog-agnostic.
+    // The catalogs the generator describes, in order. Implemented by each format.
+    catalogs: List<Catalog>
+
+    // Returns what every catalog shares: syntax rules, grammar specs, sentinel output tags,
+    // and any protocol schemas the format shows the model.
     generate_base_rules() -> String
 
     // Returns component and function signatures or JSON schemas for the target catalog (or all bound catalogs).
@@ -76,28 +84,29 @@ interface PromptGenerator {
     // Returns formatted few-shot examples for the target catalog (or all bound catalogs).
     generate_examples(catalog: Catalog? = null, validate: Boolean = false) -> String
 
-    // Template Method: Assembles format-specific system prompt instructions.
-    generate(
-        role_description: String = "",
-        workflow_description: String = "",
-        ui_description: String = "",
-        include_schema: Boolean = true,
-        include_examples: Boolean = false,
-        validate_examples: Boolean = false
-    ) -> String
+    // Final: returns assemble_instructions(this). Formats never override it.
+    generate() -> String
 }
+
+// Joins a generator's sub-methods into the instructions for some catalogs.
+// Defaults to the generator's own catalogs.
+assemble_instructions(generator: PromptGenerator, catalogs: List<Catalog>? = null) -> String
 ```
 
-#### **Template Method Assembly (`generate`)**
+#### **Assembly (`assemble_instructions`)**
 
-The base `generate()` method orchestrates prompt assembly across all inference formats:
+`PromptGenerator.generate()` and `SkillGenerator.generate_skill()` both build their text with `assemble_instructions`:
 
-1. Appends `role_description` if non-empty.
-2. Combines `generate_base_rules()` and `workflow_description` under `## Workflow Description:` if present.
-3. Appends `ui_description` under `## UI Description:` if present.
-4. If `include_schema` is true, calls `generate_catalog_instructions(include_schema=true)` and appends the result if non-empty.
-5. If `include_examples` is true, calls `generate_examples(validate=validate_examples)` and appends the result under `### Examples:` if non-empty.
-6. Joins all non-empty sections with double newlines (`"\n\n"`).
+1. Appends `generate_base_rules()` if non-empty.
+2. Appends the catalog instructions if non-empty:
+   - For the generator's own catalogs, calls `generate_catalog_instructions()` once with no catalog, so a format can render what its catalogs share once (for example, headings that name each catalog).
+   - For any other catalogs, calls `generate_catalog_instructions(catalog=c)` for each and appends each non-empty result.
+3. Appends the examples under `### Examples:` followed by a blank line if any are non-empty:
+   - For the generator's own catalogs, calls `generate_examples()` once with no catalog.
+   - For any other catalogs, calls `generate_examples(catalog=c)` for each and keeps each distinct result once, since a format whose examples aren't kept per catalog returns the same examples for each catalog.
+4. Joins all non-empty sections with double newlines (`"\n\n"`).
+
+The snippet has no role, workflow or UI preamble; the agent adds its own text around it. Implementations may cache the text for a generator's own catalogs, treating a generator as immutable once built.
 
 ### **2. `Skill` Domain Model**
 
@@ -129,12 +138,14 @@ class Skill {
 - Serializes a YAML header enclosed within `---` delimiters, followed by two newlines and the stripped content ending with a newline.
 - The YAML header MUST include `name` and `description`.
 - If `metadata` is provided and non-empty, it is serialized under the `metadata:` key.
+- A YAML parser MUST read every string in the header back as the same string, never as a key, a number, a date or a boolean, whether it follows YAML 1.1, as PyYAML does, or YAML 1.2. An SDK double-quotes every string value and every key below the top level, rather than deciding case by case. A YAML library may write the header only if it is configured to do the same, since a library that quotes only what its own YAML version needs, as PyYAML does for YAML 1.1, leaves strings such as `1e3` plain.
 - SDK-internal properties MUST NOT be included in frontmatter.
 
+<!-- prettier-ignore -->
 ```markdown
 ---
-name: a2ui-core
-description: Core A2UI protocol instructions and syntax rules for UI generation.
+name: "a2ui-core"
+description: "Core A2UI protocol instructions and syntax rules for UI generation."
 ---
 
 # Content Body...
@@ -198,7 +209,8 @@ class SkillGenerator {
     // Defaults to the format's bound catalog if catalog is omitted (raises error if format is unbound).
     // Derives clean catalog name via clean_catalog_name(catalog).
     // Default name: "a2ui-{clean_name}"
-    // Default description: catalog.description or "UI component catalog signatures for {clean_name}. Use when building {clean_name} user interface components."
+    // Default description: "UI component catalog signatures for {clean_name}. Use when building {clean_name} user interface components."
+    // The catalog's own description says what the catalog holds, not when to use the skill, so it is not used.
     generate_catalog_skill(
         catalog: Catalog? = null,
         name: String? = null,
@@ -208,6 +220,8 @@ class SkillGenerator {
 
     // Compiles an InferenceFormat into a single unified (monolithic) Skill.
     // Defaults to all catalogs bound to the format if catalogs is omitted.
+    // The body is assemble_instructions(format.prompt_generator, catalogs), so for the
+    // format's own catalogs it is the format's prompt snippet.
     // Default name: "a2ui"
     // Default description: "Generates interactive user interface components for user requests."
     generate_skill(
@@ -234,7 +248,7 @@ Derives a clean, LLM-friendly catalog name from a catalog ID, URL, or file path:
 1. Retrieves `catalog.id` or `catalog.catalog_id` (fallback to `"basic"` if missing/empty).
 2. Normalizes path separators (`\` -> `/`).
 3. Strips `.json` extension and splits path by `/`.
-4. Extracts terminal component. If the terminal component starts with `"v"` (version segment like `v0_9`) and has a preceding segment, uses the preceding segment.
+4. Extracts terminal component. If the terminal component is a version segment (`v` followed by numbers separated by `_` or `.`, such as `v1`, `v0_9` or `v1.0`) and has a preceding segment, uses the preceding segment. Any other segment is kept, even one that starts with `v`, such as `vegachart`.
 5. Converts string to lowercase and returns the result (e.g. `"catalogs/basic/v1/catalog.json"` -> `"basic"`).
 
 #### **`resolve_catalogs_list(catalogs, format) -> List<Catalog>`**
@@ -276,12 +290,14 @@ description: UI component catalog signatures for basic. Use when building basic 
 
 ## **Language Conformance Verification Protocol**
 
-To guarantee 100% behavioral parity across multi-language SDKs, all implementations MUST pass the language-agnostic conformance test suite specified in `conformance/agent/skill.yaml` against shared golden test vectors under `conformance/test_data/skills/`:
+All implementations MUST pass the language-agnostic conformance suite in `conformance/agent/skill.yaml`. It checks the skill API, not the wording of a format's prompt, which the prompt suites cover, so each case compares a generated skill against the sections of the same SDK's prompt generator. A case calls the generator the way an agent does and passes an argument only when the case gives it, so the cases that leave arguments out check the defaults:
 
-1. **`express_core.skill.md`**: Validates base grammar and sentinel tag instructions.
-2. **`express_basic_catalog.skill.md`**: Validates basic catalog component signatures.
-3. **`express_basic_monolithic.skill.md`**: Validates monolithic bundled skill output.
-4. **`skill_set` modular test**: Validates that generating a skillset produces `a2ui-core/SKILL.md` and `a2ui-basic/SKILL.md`.
+1. **`from_format`**: The monolithic skill's frontmatter parses to `expected_frontmatter`, its filename matches `expected_filename`, and its body is the format's prompt snippet. A skill for catalogs it is given describes only those catalogs and leaves the format's prompt as it was. Other cases set the name and description, including descriptions that end with a colon or look like a date.
+2. **`core_syntax`**: The core skill's frontmatter and filename match, with the default name and description and with given ones, and its body is `generate_base_rules()`.
+3. **`from_catalog`**: The catalog skill's frontmatter and filename match, and its body is the catalog's instructions followed by its examples. Other cases cover the default to the format's first catalog, the name taken from the catalog id (`vegachart`, `simplified`), examples a format is built with, and `include_examples` set to false.
+4. **`skill_set`**: The skillset holds the core skill and one skill per catalog, in order, equal to the core and catalog skills, for one catalog, two catalogs, catalogs it is given with a given `core_name`, and the Direct JSON format. `SkillSet.get` finds its skills by filename, by name, and by part of a filename of at least three characters.
+5. **`monolithic_skill_equals_prompt_snippet`**: For Express and Direct JSON, with one catalog and with two, the monolithic skill's body equals the prompt snippet.
+6. **`export_to_directory`**: Export removes only each skill's own directory, rejects filenames that leave the output directory, writes each skill's Markdown and returns it keyed by filename.
 
 ---
 
@@ -289,7 +305,7 @@ To guarantee 100% behavioral parity across multi-language SDKs, all implementati
 
 When implementing this feature in a client language SDK:
 
-1. **Decompose `PromptGenerator`**: In the base `PromptGenerator` class, implement `generate_base_rules()`, `generate_catalog_instructions()`, and `generate_examples()`, and wire `generate()` as a Template Method.
+1. **Decompose `PromptGenerator`**: In the base `PromptGenerator` class, declare the `catalogs` property and the `generate_base_rules()`, `generate_catalog_instructions()`, and `generate_examples()` sub-methods, implement `assemble_instructions()`, and make `generate()` a final method returning `assemble_instructions(self)` (for example `@typing.final` in Python or `@nonVirtual` in Dart).
 2. **Implement `Skill` and `SkillSet` Domain Models**:
    - Implement `Skill` with YAML frontmatter serialization in `to_markdown()`.
    - Implement `SkillSet` with 3-tier lookup resolution in `get()` and scoped directory cleaning in `export_to_directory()`.
@@ -297,5 +313,5 @@ When implementing this feature in a client language SDK:
    - Wrap `InferenceFormat`.
    - Implement `generate_core_skill()`, `generate_catalog_skill()`, `generate_skill()`, and `generate_skillset()` adhering to catalog defaulting semantics.
    - Implement `clean_catalog_name()` helper.
-4. **Wire Format Implementations**: Ensure specific format prompt generators (e.g. `ExpressPromptGenerator`, `DirectJsonPromptGenerator`) implement the decomposed sub-methods.
-5. **Verify Conformance**: Run unit tests and execute the shared test suite in `conformance/agent/skill.yaml` against `conformance/test_data/skills/` golden files.
+4. **Wire Format Implementations**: Ensure specific format prompt generators (e.g. `ExpressPromptGenerator`, `DirectJsonPromptGenerator`) implement the `catalogs` property and the decomposed sub-methods without overriding `generate()`, and keep them internal to their format packages.
+5. **Verify Conformance**: Run unit tests and execute the shared test suite in `conformance/agent/skill.yaml`.

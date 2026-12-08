@@ -13,18 +13,18 @@
 // limitations under the License.
 
 import 'package:a2ui_core/a2ui_core.dart';
-import 'package:a2ui_core/src/core/contexts.dart' show ComponentContext;
-import 'package:a2ui_core/src/rendering/binder.dart' show GenericBinder;
 import 'package:json_schema_builder/json_schema_builder.dart';
 import 'package:test/test.dart';
 
+import 'support/test_catalog.dart';
+
 void main() {
   group('GenericBinder lifecycle', () {
-    late MinimalCatalog catalog;
+    late TestCatalog catalog;
     late SurfaceModel<ComponentApi> surface;
 
     setUp(() {
-      catalog = MinimalCatalog();
+      catalog = TestCatalog();
       surface = SurfaceModel('s1', defaultCatalog: catalog);
     });
 
@@ -62,8 +62,7 @@ void main() {
     });
 
     for (final wrapInList in [false, true]) {
-      test(
-          'preserves emitted ${wrapInList ? 'list' : 'map'} binding snapshots '
+      test('preserves emitted ${wrapInList ? 'list' : 'map'} binding snapshots '
           'across descendant writes', () {
         Object? expected(String value) {
           final item = {
@@ -137,7 +136,7 @@ void main() {
       surface.dataModel.set('/val', 'initial');
 
       final context = ComponentContext(surface, comp);
-      final binder = GenericBinder(context, MinimalTextApi().schema);
+      final binder = GenericBinder(context, TestTextApi().schema);
 
       expect(
         (binder.resolvedProps.value['text'] as ResolvedBinding<Object?>).value,
@@ -159,12 +158,13 @@ void main() {
       () {
         var calls = 0;
         late GenericBinder binder;
-        final trackingCatalog = _TrackingCatalog(
-          onExecute: () {
-            calls++;
-            if (calls == 2) binder.dispose();
-          },
-        );
+        final Catalog<ComponentApi, FunctionImplementation> trackingCatalog =
+            _trackingCatalog(
+              onExecute: () {
+                calls++;
+                if (calls == 2) binder.dispose();
+              },
+            );
         final trackingSurface = SurfaceModel<ComponentApi>(
           's',
           defaultCatalog: trackingCatalog,
@@ -190,12 +190,12 @@ void main() {
           trackingSurface.dispose();
         });
         Map<String, Object?> expression(String path) => {
-              'call': 'trackingFn',
-              'args': {
-                'value': {'path': path},
-              },
-              'returnType': 'string',
-            };
+          'call': 'trackingFn',
+          'args': {
+            'value': {'path': path},
+          },
+          'returnType': 'string',
+        };
 
         comp.properties = {
           'a': expression('/a'),
@@ -229,11 +229,11 @@ void main() {
       },
     );
 
-    test(
-        'rebuilding bindings disposes old ComputedNotifiers '
+    test('rebuilding bindings disposes old ComputedNotifiers '
         'from function calls', () {
       var callCount = 0;
-      final trackingCatalog = _TrackingCatalog(onExecute: () => callCount++);
+      final Catalog<ComponentApi, FunctionImplementation> trackingCatalog =
+          _trackingCatalog(onExecute: () => callCount++);
       final trackingSurface = SurfaceModel<ComponentApi>(
         's1',
         defaultCatalog: trackingCatalog,
@@ -252,7 +252,7 @@ void main() {
       trackingSurface.dataModel.set('/val', 'a');
 
       final context = ComponentContext(trackingSurface, comp);
-      final binder = GenericBinder(context, MinimalTextApi().schema);
+      final binder = GenericBinder(context, TestTextApi().schema);
 
       // Trigger a rebuild by updating component properties.
       comp.properties = {
@@ -273,7 +273,8 @@ void main() {
       expect(
         callCount,
         1,
-        reason: 'Old ComputedNotifiers should be disposed '
+        reason:
+            'Old ComputedNotifiers should be disposed '
             'after rebuild, but function was called '
             '$callCount times',
       );
@@ -282,7 +283,8 @@ void main() {
     });
     test('construction resolves function-call properties exactly once', () {
       var callCount = 0;
-      final trackingCatalog = _TrackingCatalog(onExecute: () => callCount++);
+      final Catalog<ComponentApi, FunctionImplementation> trackingCatalog =
+          _trackingCatalog(onExecute: () => callCount++);
       final trackingSurface = SurfaceModel<ComponentApi>(
         's1',
         defaultCatalog: trackingCatalog,
@@ -302,12 +304,13 @@ void main() {
 
       callCount = 0;
       final context = ComponentContext(trackingSurface, comp);
-      GenericBinder(context, MinimalTextApi().schema);
+      GenericBinder(context, TestTextApi().schema);
 
       expect(
         callCount,
         1,
-        reason: 'Function should be evaluated once during '
+        reason:
+            'Function should be evaluated once during '
             'construction, not $callCount times',
       );
     });
@@ -317,9 +320,8 @@ void main() {
       'change without writing to stale resolvedProps during rebuild',
       () {
         var checkCallCount = 0;
-        final trackingCatalog = _TrackingCatalog(
-          onExecute: () => checkCallCount++,
-        );
+        final Catalog<ComponentApi, FunctionImplementation> trackingCatalog =
+            _trackingCatalog(onExecute: () => checkCallCount++);
         final trackingSurface = SurfaceModel<ComponentApi>(
           's1',
           defaultCatalog: trackingCatalog,
@@ -346,13 +348,14 @@ void main() {
 
         checkCallCount = 0;
         final context = ComponentContext(trackingSurface, comp);
-        final binder = GenericBinder(context, MinimalTextFieldApi().schema);
+        final binder = GenericBinder(context, TestTextFieldApi().schema);
         addTearDown(binder.dispose);
 
         expect(
           checkCallCount,
           1,
-          reason: 'Checks condition should be evaluated exactly once on '
+          reason:
+              'Checks condition should be evaluated exactly once on '
               'initial bind, not $checkCallCount times',
         );
         expect(binder.resolvedProps.value['isValid'], isFalse);
@@ -406,7 +409,8 @@ void main() {
         expect(
           emissions,
           hasLength(1),
-          reason: 'Rebuild must emit once when replacing _resolvedProps.value, '
+          reason:
+              'Rebuild must emit once when replacing _resolvedProps.value, '
               'not mutate stale _resolvedProps during subscription setup',
         );
       },
@@ -414,27 +418,32 @@ void main() {
   });
 }
 
-class _TrackingCatalog extends MinimalCatalog {
-  _TrackingCatalog({required this.onExecute}) {
-    functions['trackingFn'] = _TrackingFunction(onExecute);
-    functions['trackingCheckFn'] = _TrackingCheckFunction(onExecute);
-  }
-
-  final void Function() onExecute;
+/// [TestCatalog] with two functions that call [onExecute] when run.
+Catalog<ComponentApi, FunctionImplementation> _trackingCatalog({
+  required void Function() onExecute,
+}) {
+  final catalog = TestCatalog();
+  return catalog.copyWith(
+    functions: [
+      ...catalog.functions.values,
+      _TrackingFunction(onExecute),
+      _TrackingCheckFunction(onExecute),
+    ],
+  );
 }
 
 class _TrackingCheckFunction extends FunctionImplementation {
   final void Function() _onExecute;
 
   _TrackingCheckFunction(this._onExecute)
-      : super(
-          name: 'trackingCheckFn',
-          returnType: A2uiReturnType.boolean,
-          argumentSchema: Schema.object(
-            properties: {'value': CommonSchemas.dynamicString},
-            required: ['value'],
-          ),
-        );
+    : super(
+        name: 'trackingCheckFn',
+        returnType: A2uiReturnType.boolean,
+        argumentSchema: Schema.object(
+          properties: {'value': CommonSchemas.dynamicString},
+          required: ['value'],
+        ),
+      );
 
   @override
   Object? execute(
@@ -451,13 +460,13 @@ class _TrackingFunction extends FunctionImplementation {
   final void Function() _onExecute;
 
   _TrackingFunction(this._onExecute)
-      : super(
-          name: 'trackingFn',
-          argumentSchema: Schema.object(
-            properties: {'value': CommonSchemas.dynamicString},
-            required: ['value'],
-          ),
-        );
+    : super(
+        name: 'trackingFn',
+        argumentSchema: Schema.object(
+          properties: {'value': CommonSchemas.dynamicString},
+          required: ['value'],
+        ),
+      );
 
   @override
   Object? execute(

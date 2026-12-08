@@ -27,7 +27,7 @@ from a2ui.core import Catalog, CatalogApi
 from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.inference_formats.experimental.atom import AtomFormat
 from a2ui.inference_formats.experimental.elemental import ElementalFormat
-from a2ui.inference_formats.experimental.express import ExpressCompiler, ExpressFormat
+from a2ui.inference_formats.express import ExpressCompiler, ExpressFormat
 
 _FORMATS: dict[str, Callable[[CatalogApi], Any]] = {
     "atom": lambda catalog: AtomFormat([catalog]),
@@ -40,7 +40,7 @@ _FORMATS: dict[str, Callable[[CatalogApi], Any]] = {
 
 def _from_json(catalog: CatalogApi) -> CatalogApi:
     return Catalog.from_json(
-        catalog_schema=catalog.catalog_schema,
+        catalog_schema=catalog.to_json(),
         protocol_version=catalog.protocol_version,
         catalog_id=catalog.catalog_id,
     )
@@ -75,7 +75,12 @@ def test_express_compiler_accepts_weight_with_the_v0_9_basic_catalog():
     )
 
     components = messages[1]["updateComponents"]["components"]
-    assert {"id": "t", "component": "Text", "text": "hi", "weight": 2} in components
+    assert {
+        "id": "t",
+        "component": "Text",
+        "text": "hi",
+        "weight": 2,
+    } in components
 
 
 @pytest.mark.parametrize("version", ["0.9", "1.0"])

@@ -16,10 +16,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:a2ui_core/a2ui_core.dart';
-import 'package:a2ui_core/src/basic_catalog/v0_9/catalog.g.dart';
-import 'package:a2ui_core/src/basic_catalog/v1_0/catalog.g.dart';
 import 'package:test/test.dart';
 
+import '../tool/generate_basic_catalogs.dart' as codegen;
 import 'conformance/conformance_harness.dart';
 
 typedef _RendererCatalog = Catalog<ComponentApi, FunctionImplementation>;
@@ -27,7 +26,7 @@ typedef _RendererCatalog = Catalog<ComponentApi, FunctionImplementation>;
 /// Builds a data context that evaluates nested calls against [catalog].
 DataContext _contextFor(
   _RendererCatalog catalog, {
-  String? protocolVersion,
+  A2uiProtocolVersion? protocolVersion,
   DataModel? dataModel,
 }) {
   return DataContext(
@@ -80,7 +79,8 @@ void main() {
         'https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json',
       );
       expect(v09.functions.keys.toSet(), _functionNames);
-      expect(v09.components, isEmpty);
+      expect(v09.components.keys, contains('Text'));
+      expect(v09.components, hasLength(18));
     });
 
     test('v1.0 matches the published catalog document', () {
@@ -89,7 +89,8 @@ void main() {
         'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
       );
       expect(v10.functions.keys.toSet(), _functionNames);
-      expect(v10.components, isEmpty);
+      expect(v10.components.keys, contains('Text'));
+      expect(v10.components, hasLength(18));
     });
 
     test('validators return booleans in v0.9 and results in v1.0', () {
@@ -110,17 +111,27 @@ void main() {
           (c.functions[name]!.argumentSchema.value['properties']!
                   as Map<String, Object?>)
               .cast<String, Object?>();
-      expect(
-          props(v10, 'formatNumber').keys, ['value', 'decimals', 'grouping']);
-      expect(
-        props(v10, 'formatCurrency').keys,
-        ['value', 'currency', 'decimals', 'grouping'],
-      );
+      expect(props(v10, 'formatNumber').keys, [
+        'value',
+        'decimals',
+        'grouping',
+      ]);
+      expect(props(v10, 'formatCurrency').keys, [
+        'value',
+        'currency',
+        'decimals',
+        'grouping',
+      ]);
       expect(props(v10, 'formatDate').keys, ['value', 'format']);
-      expect(
-        props(v10, 'pluralize').keys,
-        ['value', 'zero', 'one', 'two', 'few', 'many', 'other'],
-      );
+      expect(props(v10, 'pluralize').keys, [
+        'value',
+        'zero',
+        'one',
+        'two',
+        'few',
+        'many',
+        'other',
+      ]);
       expect(props(v09, 'length').keys, ['value', 'min', 'max']);
       expect(props(v09, 'regex').keys, ['value', 'pattern']);
       expect(props(v09, 'openUrl').keys, ['url']);
@@ -134,31 +145,24 @@ void main() {
         jsonDecode(File(resolveConformancePath('../$path')).readAsStringSync())
             as Map<String, Object?>;
 
-    for (final (String constant, String embedded, String path) in [
-      (
-        'basicCatalogV0_9Json',
-        basicCatalogV0_9Json,
-        'specification/v0_9/catalogs/basic/catalog.json',
-      ),
-      (
-        'basicCatalogV1_0Json',
-        basicCatalogV1_0Json,
-        'catalogs/basic/v1/catalog.json',
-      ),
-    ]) {
-      test('$constant is identical to $path', () {
-        expect(
-          embedded,
-          File(resolveConformancePath('../$path')).readAsStringSync(),
-          reason: '$constant has drifted from $path. Run '
-              '`dart run tool/generate_basic_catalogs.dart`.',
+    test('the generated definitions are up to date', () async {
+      for (final codegen.BasicCatalogSource entry in codegen.sources) {
+        final String generated = await codegen.format(
+          codegen.render(entry, published(entry.source)),
         );
-      });
-    }
+        expect(
+          File(entry.output).readAsStringSync(),
+          equals(generated),
+          reason:
+              '${entry.output} is out of date with ${entry.source}. '
+              'Run `dart run tool/generate_basic_catalogs.dart`.',
+        );
+      }
+    });
 
     for (final (String label, _RendererCatalog catalog, String path) in [
-      ('v0.9', v09, 'specification/v0_9/catalogs/basic/catalog.json'),
-      ('v1.0', v10, 'catalogs/basic/v1/catalog.json'),
+      ('v0.9', v09, 'catalogs/basic/v0_9/catalog.json'),
+      ('1.0', v10, 'catalogs/basic/v1/catalog.json'),
     ]) {
       test('$label implements every published function, and no other', () {
         final Map<String, Object?> document = published(path);
@@ -178,11 +182,38 @@ void main() {
           final FunctionApi expected = parsed.functions[name]!;
           final FunctionImplementation actual = catalog.functions[name]!;
           expect(
+            actual.description,
+            expected.description,
+            reason: '$name description',
+          );
+          expect(
+            actual.description,
+            isNotNull,
+            reason: '$name description is non-null',
+          );
+          expect(
             actual.argumentSchema.value,
             expected.argumentSchema.value,
             reason: '$name argument schema',
           );
           expect(actual.returnType, expected.returnType, reason: name);
+        }
+      });
+
+      test('$label writes the published document', () {
+        expect(catalog.toJson(), equals(published(path)));
+      });
+
+      test('$label components are the published ones', () {
+        final CatalogApi parsed = Catalog.fromJson(published(path));
+
+        expect(catalog.components.keys, parsed.components.keys);
+        for (final String name in parsed.components.keys) {
+          expect(
+            catalog.components[name]!.schema.value,
+            parsed.components[name]!.schema.value,
+            reason: '$name schema',
+          );
         }
       });
 
@@ -195,15 +226,92 @@ void main() {
         expect(catalog.description, document['description']);
       });
     }
+
+    test('basic_catalog files do not import runtime engine layers', () {
+      final dir = Directory('lib/src/basic_catalog');
+      final List<File> dartFiles = dir
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((file) => file.path.endsWith('.dart'))
+          .toList();
+      expect(dartFiles, isNotEmpty);
+
+      final importPattern = RegExp(
+        r'''^\s*(?:import|export)\s+['"]([^'"]+)['"]''',
+        multiLine: true,
+      );
+      const forbiddenSegments = <String>[
+        'processing/',
+        'rendering/',
+        'resolution/',
+        'rpc/',
+        'validation/',
+      ];
+
+      for (final file in dartFiles) {
+        final String normalizedPath = file.path.replaceAll(r'\', '/');
+        final String content = file.readAsStringSync();
+        for (final RegExpMatch match in importPattern.allMatches(content)) {
+          final String uri = match.group(1)!;
+          final bool isAllowedException =
+              (normalizedPath.endsWith(
+                    'lib/src/basic_catalog/basic_catalog.dart',
+                  ) ||
+                  normalizedPath.endsWith(
+                    'lib/src/basic_catalog/function_support.dart',
+                  )) &&
+              uri == '../resolution/data_context.dart';
+          if (isAllowedException) continue;
+          for (final segment in forbiddenSegments) {
+            expect(
+              uri,
+              isNot(contains(segment)),
+              reason: '$normalizedPath must not import or export $uri',
+            );
+          }
+        }
+      }
+
+      final List<File> allLibFiles = Directory('lib')
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((file) => file.path.endsWith('.dart'))
+          .toList();
+      const allowedInboundImporters = <String>{'lib/a2ui_core.dart'};
+      for (final file in allLibFiles) {
+        final String normalizedPath = file.path.replaceAll(r'\', '/');
+        if (normalizedPath.contains('lib/src/basic_catalog/')) continue;
+        if (allowedInboundImporters.any(normalizedPath.endsWith)) continue;
+        final String content = file.readAsStringSync();
+        for (final RegExpMatch match in importPattern.allMatches(content)) {
+          final String uri = match.group(1)!;
+          expect(
+            uri,
+            isNot(contains('basic_catalog')),
+            reason: '$normalizedPath must not import or export $uri',
+          );
+        }
+      }
+    });
   });
 
   group('truthiness', () {
-    for (final falsy in <Object?>[0, 0.0, '', null, false]) {
+    for (final falsy in <Object?>[
+      0,
+      0.0,
+      '',
+      'false',
+      'a',
+      null,
+      false,
+      <Object?>[],
+      {},
+    ]) {
       test('not($falsy) is true', () {
         expect(_call(v10, 'not', {'value': falsy}), isTrue);
       });
     }
-    for (final truthy in <Object?>[1, -1, 'a', true, <Object?>[], {}]) {
+    for (final truthy in <Object?>[1, -1, 'true', 'True', 'TRUE', true]) {
       test('not($truthy) is false', () {
         expect(_call(v10, 'not', {'value': truthy}), isFalse);
       });
@@ -212,9 +320,15 @@ void main() {
     test('and and or coerce values', () {
       expect(
         _call(v09, 'and', {
-          'values': [1, 'yes'],
+          'values': [1, 'true'],
         }),
         isTrue,
+      );
+      expect(
+        _call(v09, 'and', {
+          'values': [1, 'yes'],
+        }),
+        isFalse,
       );
       expect(
         _call(v09, 'and', {
@@ -231,6 +345,12 @@ void main() {
       expect(
         _call(v09, 'or', {
           'values': [0, 'x'],
+        }),
+        isFalse,
+      );
+      expect(
+        _call(v09, 'or', {
+          'values': [0, 'True'],
         }),
         isTrue,
       );
@@ -261,8 +381,8 @@ void main() {
         expect(truthy({'valid': true}), isTrue);
         expect(truthy({'valid': false}), isFalse);
         expect(truthy({'valid': 'yes'}), isFalse);
-        expect(truthy({'other': 1}), isTrue);
-        expect(truthy(<String, Object?>{}), isTrue);
+        expect(truthy({'other': 1}), isFalse);
+        expect(truthy(<String, Object?>{}), isFalse);
       });
 
       test('not(required(value)) inverts the validity', () {
@@ -287,18 +407,71 @@ void main() {
           required Object? phone,
         }) =>
             _call(v10, 'and', {
-              'values': [
-                required(terms),
-                _call(v10, 'or', {
-                  'values': [required(email), required(phone)],
-                }),
-              ],
-            })! as bool;
+                  'values': [
+                    required(terms),
+                    _call(v10, 'or', {
+                      'values': [required(email), required(phone)],
+                    }),
+                  ],
+                })!
+                as bool;
 
         expect(buttonEnabled(terms: null, email: '', phone: ''), isFalse);
         expect(buttonEnabled(terms: true, email: '', phone: ''), isFalse);
         expect(buttonEnabled(terms: true, email: 'a@b.c', phone: ''), isTrue);
         expect(buttonEnabled(terms: true, email: '', phone: '555'), isTrue);
+      });
+
+      test('invoke checks a result operand as its validity', () {
+        final DataContext context = _contextFor(
+          v10,
+          protocolVersion: A2uiProtocolVersion.v1_0,
+        );
+        expect(
+          v10.invoke('and', {
+            'values': [required('x'), required('')],
+          }, context),
+          isFalse,
+        );
+        expect(
+          v10.invoke('or', {
+            'values': [required(''), required('x')],
+          }, context),
+          isTrue,
+        );
+        expect(v10.invoke('not', {'value': required('')}, context), isTrue);
+      });
+
+      test('invoke checks a result object from the data model as its '
+          'validity', () {
+        final DataContext context = _contextFor(
+          v10,
+          protocolVersion: A2uiProtocolVersion.v1_0,
+        );
+        expect(
+          v10.invoke('not', {
+            'value': {'valid': false, 'message': 'Too short.'},
+          }, context),
+          isTrue,
+        );
+        expect(
+          v10.invoke('and', {
+            'values': [
+              {'valid': true},
+              {'valid': true, 'severity': 'warning', 'fieldPath': '/email'},
+            ],
+          }, context),
+          isTrue,
+        );
+      });
+
+      test('a v0.9 invoke also coerces a result object by its validity', () {
+        expect(
+          v09.invoke('not', {
+            'value': {'valid': false},
+          }, _contextFor(v09)),
+          isTrue,
+        );
       });
 
       test('v0.9 validators return booleans, so the result is unchanged', () {
@@ -318,12 +491,13 @@ void main() {
         );
       });
 
-      test('v0.9 treats a {valid} map as a plain, truthy object', () {
+      test('v0.9 coerces a {valid} map by its validity', () {
         expect(
-            _call(v09, 'not', {
-              'value': {'valid': false}
-            }),
-            isFalse);
+          _call(v09, 'not', {
+            'value': {'valid': false},
+          }),
+          isTrue,
+        );
         expect(
           _call(v09, 'and', {
             'values': [
@@ -331,12 +505,21 @@ void main() {
               {'valid': false},
             ],
           }),
-          isTrue,
+          isFalse,
         );
         expect(
           _call(v09, 'or', {
             'values': [
               {'valid': false},
+              0,
+            ],
+          }),
+          isFalse,
+        );
+        expect(
+          _call(v09, 'or', {
+            'values': [
+              {'valid': true},
               0,
             ],
           }),
@@ -385,19 +568,15 @@ void main() {
       dataModel.set('/count', 2);
       final DataContext context = _contextFor(
         v10,
-        protocolVersion: 'v1.0',
+        protocolVersion: A2uiProtocolVersion.v1_0,
         dataModel: dataModel,
       );
       expect(
-        _call(
-          v10,
-          'formatString',
-          {
-            'value': r"${/name}: ${pluralize(value: /count, one: 'one', "
-                r"other: 'many')} ${not(value: false)}",
-          },
-          context: context,
-        ),
+        _call(v10, 'formatString', {
+          'value':
+              r"${/name}: ${pluralize(value: /count, one: 'one', "
+              r"other: 'many')} ${not(value: false)}",
+        }, context: context),
         'Ada: many true',
       );
     });
@@ -407,7 +586,7 @@ void main() {
       dataModel.set('/name', 'Ada');
       final DataContext context = _contextFor(
         v10,
-        protocolVersion: 'v1.0',
+        protocolVersion: A2uiProtocolVersion.v1_0,
         dataModel: dataModel,
       );
       final Object? result = FormatStringFunction().execute({
@@ -444,7 +623,9 @@ void main() {
       expect(
         _call(v10, 'required', {'value': ''}),
         const ValidationResult(
-            valid: false, message: 'This field is required.'),
+          valid: false,
+          message: 'This field is required.',
+        ),
       );
       expect(
         _call(v10, 'required', {'value': <String, Object?>{}}),
@@ -470,10 +651,121 @@ void main() {
         _call(v10, 'numeric', {'value': -5, 'min': 0}),
         const ValidationResult(valid: false, message: 'Minimum value is 0.'),
       );
+      expect(
+        _call(v10, 'numeric', {'value': '', 'min': 0, 'max': 10}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(
+        _call(v10, 'numeric', {'value': '   ', 'min': 0, 'max': 10}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(
+        _call(v10, 'numeric', {'value': 'Infinity', 'min': 0}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(
+        _call(v10, 'numeric', {'value': '0x10', 'min': 0, 'max': 100}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(
+        _call(v10, 'numeric', {'value': '1_000', 'min': 0, 'max': 2000}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(
+        _call(v10, 'numeric', {'value': 'NaN', 'min': 0}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(_call(v10, 'formatNumber', {'value': 'Infinity'}), '');
+      expect(
+        _call(v10, 'formatCurrency', {'value': '-Infinity', 'currency': 'USD'}),
+        '',
+      );
       expect(_call(v09, 'numeric', {'value': '42.5', 'max': 100}), isTrue);
+      expect(
+        _call(v09, 'numeric', {'value': '', 'min': 0, 'max': 10}),
+        isFalse,
+      );
     });
 
-    test('email matches the TypeScript pattern', () {
+    test(
+      'invoke accepts numeric strings on value without widening decimals',
+      () {
+        final ctx10 = DataContext(
+          DataModel(),
+          v10.invoke,
+          '/',
+          protocolVersion: A2uiProtocolVersion.v1_0,
+        );
+        final ctx09 = DataContext(
+          DataModel(),
+          v09.invoke,
+          '/',
+          protocolVersion: A2uiProtocolVersion.v0_9,
+        );
+        expect(
+          v10.invoke('numeric', {'value': '3', 'min': 1, 'max': 10}, ctx10),
+          const ValidationResult(valid: true),
+        );
+        expect(
+          v10.invoke('numeric', {'value': '', 'min': 0, 'max': 10}, ctx10),
+          const ValidationResult(
+            valid: false,
+            message: 'Value must be a valid number.',
+          ),
+        );
+        expect(
+          v10.invoke('pluralize', {
+            'value': '1',
+            'one': 'item',
+            'other': 'items',
+          }, ctx10),
+          'item',
+        );
+        expect(
+          v10.invoke('formatNumber', {'value': '1234.5', 'decimals': 2}, ctx10),
+          '1,234.50',
+        );
+        expect(
+          v10.invoke('formatCurrency', {
+            'value': '1234.5',
+            'currency': 'USD',
+            'decimals': 2,
+          }, ctx10),
+          r'$1,234.50',
+        );
+        expect(
+          v09.invoke('numeric', {'value': '3', 'min': 1, 'max': 10}, ctx09),
+          isTrue,
+        );
+        expect(
+          () => v10.invoke('formatNumber', {
+            'value': '1234.5',
+            'decimals': '2',
+          }, ctx10),
+          throwsA(isA<A2uiExpressionError>()),
+        );
+      },
+    );
+
+    test('email validates address syntax', () {
       expect(_call(v09, 'email', {'value': 'user@example.com'}), isTrue);
       expect(_call(v09, 'email', {'value': 'test@test.c'}), isFalse);
       expect(_call(v09, 'email', {'value': 'invalid-email'}), isFalse);
@@ -482,7 +774,10 @@ void main() {
         _call(v10, 'email', {'value': 'nope'}),
         const ValidationResult(
           valid: false,
-          message: 'Must be a valid email address.',
+          code: 'INVALID_EMAIL',
+          message:
+              'Please enter a valid email address (e.g. user@example.com).',
+          severity: 'error',
         ),
       );
       expect(
@@ -505,7 +800,13 @@ void main() {
       );
       expect(
         () => _call(v09, 'regex', {'value': 'abc', 'pattern': '[invalid('}),
-        throwsA(isA<A2uiExpressionError>()),
+        throwsA(
+          isA<A2uiExpressionError>().having(
+            (e) => e.details,
+            'details',
+            isA<String>(),
+          ),
+        ),
       );
     });
   });
@@ -529,6 +830,29 @@ void main() {
 
     test('returns an empty string for a non-number', () {
       expect(_call(v10, 'formatNumber', {'value': 'nope'}), '');
+    });
+
+    test('reads a validation result as grouping by its validity', () {
+      for (final name in ['formatNumber', 'formatCurrency']) {
+        expect(
+          _call(v10, name, {
+            'value': 1234,
+            'currency': 'USD',
+            'grouping': const ValidationResult(valid: false),
+          }),
+          isNot(contains(',')),
+          reason: name,
+        );
+        expect(
+          _call(v10, name, {
+            'value': 1234,
+            'currency': 'USD',
+            'grouping': {'valid': true},
+          }),
+          contains(','),
+          reason: name,
+        );
+      }
     });
 
     test('uses the catalog locale', () {
@@ -606,22 +930,28 @@ void main() {
       );
       expect(format('2026-09-04T14:05:09Z', 'E MMM yy ss'), 'Fri Sep 26 09');
       expect(
-          format('2026-01-02T00:07:00Z', 'M/d hh:mm HH H'), '1/2 12:07 00 0');
+        format('2026-01-02T00:07:00Z', 'M/d hh:mm HH H'),
+        '1/2 12:07 00 0',
+      );
     });
 
     test('keeps the wall-clock time of an offset timestamp', () {
       expect(format('2026-09-04T23:30:00-05:00', 'yyyy-MM-dd'), '2026-09-04');
       expect(format('2026-09-04T23:30:00-05:00', 'HH:mm'), '23:30');
       expect(format('2026-09-04T23:30:00-0530', 'HH:mm'), '23:30');
-      expect(format('2026-09-04T23:30:00+05', 'yyyy-MM-dd HH:mm'),
-          '2026-09-04 23:30');
+      expect(
+        format('2026-09-04T23:30:00+05', 'yyyy-MM-dd HH:mm'),
+        '2026-09-04 23:30',
+      );
       expect(format('2026-09-04T23:30+05', 'ISO'), '2026-09-04T18:30:00.000Z');
       expect(format('2026-09-04T23:30:00.5z', 'HH:mm'), '23:30');
     });
 
     test('treats a timestamp without an offset as UTC', () {
-      expect(format('2026-09-04T23:30:00', 'yyyy-MM-dd HH:mm'),
-          '2026-09-04 23:30');
+      expect(
+        format('2026-09-04T23:30:00', 'yyyy-MM-dd HH:mm'),
+        '2026-09-04 23:30',
+      );
       expect(format('2026-09-04', 'MMM d'), 'Sep 4');
     });
 
@@ -651,8 +981,10 @@ void main() {
       expect(format('2026-01-01T25:00:00Z', 'HH'), '');
       // Leap days and month ends that exist are unaffected.
       expect(format('2024-02-29', 'yyyy-MM-dd'), '2024-02-29');
-      expect(format('2026-01-31T23:59:59Z', 'yyyy-MM-dd HH:mm:ss'),
-          '2026-01-31 23:59:59');
+      expect(
+        format('2026-01-31T23:59:59Z', 'yyyy-MM-dd HH:mm:ss'),
+        '2026-01-31 23:59:59',
+      );
     });
   });
 
@@ -700,7 +1032,9 @@ void main() {
       final opened = <Uri>[];
       final _RendererCatalog catalog = BasicCatalog.v1_0(openUrl: opened.add);
       expect(
-          _call(catalog, 'openUrl', {'url': 'https://example.com/a'}), isNull);
+        _call(catalog, 'openUrl', {'url': 'https://example.com/a'}),
+        isNull,
+      );
       expect(opened, [Uri.parse('https://example.com/a')]);
     });
 

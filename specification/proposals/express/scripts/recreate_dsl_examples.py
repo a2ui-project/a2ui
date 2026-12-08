@@ -44,9 +44,9 @@ sys.path.insert(
 
 from a2ui.core import Catalog
 from a2ui.inference_formats import to_message_dicts
-from a2ui.inference_formats.experimental.express import (
+from a2ui.inference_formats.express import (
     ExpressCompiler,
-    ExpressPromptGenerator,
+    ExpressFormat,
 )
 
 WEATHER_DSL = """<a2ui>
@@ -98,15 +98,13 @@ def main():
     with open(catalog_path, "r", encoding="utf-8") as f:
         catalog_dict = json.load(f)
     catalog = Catalog.from_json(catalog_dict)
-    from a2ui.inference_formats.experimental.express.format import ExpressFormat
 
     express_format = ExpressFormat([catalog])
-    system_prompt = express_format.prompt_generator.generate(
-        role_description=(
-            "You are a helpful UI assistant that outputs interfaces using A2UI Express"
-            " DSL."
-        ),
-        include_schema=True,
+    role_description = (
+        "You are a helpful UI assistant that outputs interfaces using A2UI Express DSL."
+    )
+    system_prompt = (
+        f"{role_description}\n\n{express_format.prompt_generator.generate()}"
     )
 
     print("Compiling weather forecast Express DSL...")

@@ -19,7 +19,6 @@ import 'package:json_schema_builder/json_schema_builder.dart';
 
 import '../core/catalog.dart';
 import '../core/common.dart';
-import '../core/contexts.dart';
 import '../core/data_model.dart';
 import '../core/messages.dart';
 import '../core/surface_model.dart';
@@ -28,15 +27,20 @@ import '../primitives/errors.dart';
 import '../primitives/protocol_version.dart';
 import '../primitives/reactivity.dart';
 import '../primitives/semver.dart';
+import '../resolution/data_context.dart';
 
 /// Receives every message the RPC layer sends to the agent: the
 /// `callAgentFunction` requests a renderer makes and the
 /// `rendererFunctionResponse` answers it gives. A transport forwards them.
 ///
+/// When passed to `MessageProcessor`, it also receives mapped [ErrorMessage]s
+/// from `processMessages`, and, when `MessageProcessor(unifiedOutbound: true)`
+/// is set, [ActionMessage]s dispatched on its `model.onAction`.
+///
 /// A listener may return a `Future`. For an outbound call, a listener that
 /// throws or whose future fails fails the call with that error. For a
-/// response, a listener failure is ignored: the response is still returned
-/// to the processor that asked for it.
+/// response, action, or error, a listener failure is ignored: the response is
+/// still returned to the processor that asked for it when answering a call.
 typedef OutboundMessageListener = FutureOr<void> Function(
   RendererToAgentMessage message,
 );
@@ -94,9 +98,9 @@ class ExecutionContext {
 class RpcHandler {
   RpcHandler({
     required this.catalogs,
-    OutboundMessageListener? outboundListener,
+    this._outboundListener,
     this.defaultTimeout = const Duration(seconds: 30),
-  }) : _outboundListener = outboundListener;
+  });
 
   /// Catalogs an inbound call may name when the target surface does not
   /// hold the catalog itself.
@@ -169,7 +173,7 @@ class RpcHandler {
       );
     }
 
-    final pending = _PendingCall(functionCallId);
+    final pending = _PendingCall(functionCallId, surfaceId);
     _pending[functionCallId] = pending;
 
     final Duration timeout = resolved.timeout ?? defaultTimeout;
@@ -290,8 +294,9 @@ class RpcHandler {
         ),
       );
     } catch (error) {
-      final String errorMessage =
-          error is A2uiError ? error.message : error.toString();
+      final String errorMessage = error is A2uiError
+          ? error.message
+          : error.toString();
       response = A2uiFunctionResponse.error(
         functionCallId,
         A2uiFunctionResponseError(
@@ -319,6 +324,13 @@ class RpcHandler {
     if (_disposed) {
       throw A2uiRpcError('RpcHandler is disposed.', RpcErrorCode.disposed);
     }
+    if (message.surfaceId != null &&
+        (surface == null || surface.id != message.surfaceId)) {
+      throw A2uiRpcError(
+        'Surface not found: ${message.surfaceId}',
+        RpcErrorCode.invalidFunctionCall,
+      );
+    }
     final FunctionCall call;
     try {
       call = FunctionCall.fromJson(message.callFunction);
@@ -327,7 +339,7 @@ class RpcHandler {
     }
     final String name = call.call;
     final Catalog<ComponentApi, FunctionImplementation> catalog =
-        _resolveCatalog(call.catalogId, surface);
+        _resolveCatalog(call.catalogId, name, surface);
     if (!isCatalogVersionCompatible(
       catalog.protocolVersion?.jsonValue,
       message.version,
@@ -346,6 +358,93 @@ class RpcHandler {
         RpcErrorCode.invalidFunctionCall,
       );
     }
+    if (fn is SchemaOnlyFunction) {
+      throw A2uiRpcError(
+        "Function '$name' in catalog '${catalog.id}' is schema-only and has "
+        'no implementation on this renderer.',
+        RpcErrorCode.invalidFunctionCall,
+      );
+    }
+    _checkExecutionPermissions(fn, name, execution);
+    _checkNestedArgumentPermissions(call.args, surface, catalog, execution);
+    A2uiError? firstArgError;
+    A2uiError? invalidCallError;
+    void captureError(A2uiError error) {
+      firstArgError ??= error;
+      if (isInvalidFunctionCallError(error)) {
+        invalidCallError ??= error;
+      }
+    }
+
+    void precheckNestedFunction(
+      String targetName,
+      String? targetCatalogId,
+      DataContext ctx,
+    ) {
+      final Catalog<ComponentApi, FunctionImplementation>? targetCatalog =
+          targetCatalogId != null
+          ? (catalog.id == targetCatalogId
+                ? catalog
+                : surface?.availableCatalogs[targetCatalogId] ??
+                      (surface?.defaultCatalog?.id == targetCatalogId
+                          ? surface?.defaultCatalog
+                          : null))
+          : (surface != null ? surface.defaultCatalog : catalog);
+      final FunctionImplementation? targetFn =
+          targetCatalog?.functions[targetName];
+      if (targetFn != null) {
+        assertCatalogFunctionPermissions(targetFn, targetName, ctx);
+      }
+    }
+
+    final DataContext dataContext = dataContextWithCallCatalog(
+      dataContextForAgentCall(
+        _dataContextFor(
+          surface,
+          catalog,
+          message.version,
+          execution,
+          onError: captureError,
+        ),
+        precheckFunction: precheckNestedFunction,
+      ),
+      catalog.id,
+      catalog.invoke,
+    );
+    final Map<String, dynamic> resolvedArgs = _resolveCallArguments(
+      call.args,
+      dataContext,
+      getCapturedInvalidCallError: () => invalidCallError,
+      getCapturedFirstError: () => firstArgError,
+    );
+    final List<ValidationError> errors = catalog.argumentErrors(
+      fn,
+      resolvedArgs,
+    );
+    if (errors.isNotEmpty) {
+      throw A2uiRpcError(
+        "Invalid function arguments for '$name': "
+        '${errors.map((e) => e.toErrorString()).join('; ')}',
+        RpcErrorCode.invalidFunctionCall,
+      );
+    }
+
+    firstArgError = null;
+    invalidCallError = null;
+    return _invokeTargetFunction(
+      functionCallId,
+      fn,
+      resolvedArgs,
+      dataContext,
+      getCapturedInvalidCallError: () => invalidCallError,
+    );
+  }
+
+  void _checkExecutionPermissions(
+    FunctionImplementation fn,
+    String name,
+    ExecutionContext execution,
+  ) {
     if (fn.allowedCallers == AllowedCallers.rendererOnly) {
       throw A2uiRpcError(
         "Function '$name' cannot be called by agent (allowedCallers is "
@@ -359,60 +458,205 @@ class RpcHandler {
         RpcErrorCode.invalidFunctionCall,
       );
     }
-    final Map<String, dynamic> args = call.args;
-    final List<ValidationError> errors = catalog.argumentErrors(fn, args);
-    if (errors.isNotEmpty) {
+  }
+
+  void _checkNestedArgumentPermissions(
+    Map<String, dynamic> rawArgs,
+    SurfaceModel<ComponentApi>? surface,
+    Catalog<ComponentApi, FunctionImplementation> activeCatalog,
+    ExecutionContext execution,
+  ) {
+    final stack = <({Object? value, int depth})>[
+      for (final Object? child in rawArgs.values.toList().reversed)
+        (value: child, depth: 0),
+    ];
+    var exceededMaxDepth = false;
+    while (stack.isNotEmpty) {
+      final ({Object? value, int depth}) entry = stack.removeLast();
+      if (entry.depth > maxDynamicValueDepth) {
+        exceededMaxDepth = true;
+        continue;
+      }
+      final List<Object?> children = _inspectNestedNode(
+        entry.value,
+        surface,
+        activeCatalog,
+        execution,
+      );
+      for (int i = children.length - 1; i >= 0; i--) {
+        stack.add((value: children[i], depth: entry.depth + 1));
+      }
+    }
+    if (exceededMaxDepth) {
       throw A2uiRpcError(
-        "Invalid function arguments for '$name': "
-        '${errors.map((e) => e.toErrorString()).join('; ')}',
-        RpcErrorCode.invalidFunctionCall,
+        'Maximum dynamic value nesting depth exceeded ($maxDynamicValueDepth).',
+        RpcErrorCode.executionError,
       );
     }
+  }
 
-    final DataContext dataContext = _dataContextFor(
-      surface,
-      catalog,
-      message.version,
-      execution,
-    );
+  List<Object?> _inspectNestedNode(
+    Object? value,
+    SurfaceModel<ComponentApi>? surface,
+    Catalog<ComponentApi, FunctionImplementation> activeCatalog,
+    ExecutionContext execution,
+  ) {
+    if (value is List) return value;
+    if (value is! Map) return const [];
+    final Object? callName = value['@call'];
+    if (callName is String) {
+      if (!callName.startsWith('@')) {
+        final Catalog<ComponentApi, FunctionImplementation>? nestedCatalog =
+            _resolveNestedCatalog(value, surface, activeCatalog);
+        final FunctionImplementation? nestedFn =
+            nestedCatalog?.functions[callName];
+        if (nestedFn != null) {
+          _checkExecutionPermissions(nestedFn, callName, execution);
+        }
+      }
+      final Object? nestedArgs = value['args'];
+      if (nestedArgs is Map) return nestedArgs.values.toList();
+      return nestedArgs != null ? <Object?>[nestedArgs] : const [];
+    }
+    return value.values.toList();
+  }
+
+  Catalog<ComponentApi, FunctionImplementation>? _resolveNestedCatalog(
+    Map<Object?, Object?> callMap,
+    SurfaceModel<ComponentApi>? surface,
+    Catalog<ComponentApi, FunctionImplementation> activeCatalog,
+  ) {
+    final Object? rawCatalogId = callMap['catalogId'];
+    if (callMap.containsKey('catalogId') &&
+        rawCatalogId != null &&
+        rawCatalogId is! String) {
+      return null;
+    }
+    if (rawCatalogId is String) {
+      if (activeCatalog.id == rawCatalogId) return activeCatalog;
+      return surface?.availableCatalogs[rawCatalogId] ??
+          (surface?.defaultCatalog?.id == rawCatalogId
+              ? surface?.defaultCatalog
+              : null);
+    }
+    return surface != null ? surface.defaultCatalog : activeCatalog;
+  }
+
+  Map<String, dynamic> _resolveCallArguments(
+    Map<String, dynamic> rawArgs,
+    DataContext dataContext, {
+    required A2uiError? Function() getCapturedInvalidCallError,
+    required A2uiError? Function() getCapturedFirstError,
+  }) {
     try {
-      Object? result = fn.execute(args, dataContext);
+      final resolved = <String, dynamic>{};
+      for (final MapEntry<String, dynamic> entry in rawArgs.entries) {
+        resolved[entry.key] = dataContext.resolveDynamicValue(entry.value);
+        if (getCapturedInvalidCallError() != null) {
+          break;
+        }
+      }
+      final A2uiError? capturedError =
+          getCapturedInvalidCallError() ?? getCapturedFirstError();
+      if (capturedError != null) {
+        final String errorMessage = capturedError.message;
+        throw A2uiRpcError(
+          errorMessage.isEmpty
+              ? 'An argument of the function call could not be resolved.'
+              : errorMessage,
+          getCapturedInvalidCallError() != null
+              ? RpcErrorCode.invalidFunctionCall
+              : RpcErrorCode.executionError,
+          cause: capturedError,
+        );
+      }
+      return resolved;
+    } on A2uiRpcError {
+      rethrow;
+    } catch (error) {
+      final Object unwrapped =
+          getCapturedInvalidCallError() ?? unwrapSignalError(error);
+      final String errorMessage = unwrapped is A2uiError
+          ? unwrapped.message
+          : unwrapped.toString();
+      throw A2uiRpcError(
+        errorMessage.isEmpty
+            ? 'An argument of the function call could not be resolved.'
+            : errorMessage,
+        isInvalidFunctionCallError(unwrapped)
+            ? RpcErrorCode.invalidFunctionCall
+            : RpcErrorCode.executionError,
+        cause: unwrapped,
+      );
+    }
+  }
+
+  Future<A2uiFunctionResponse> _invokeTargetFunction(
+    String functionCallId,
+    FunctionImplementation fn,
+    Map<String, dynamic> resolvedArgs,
+    DataContext dataContext, {
+    required A2uiError? Function() getCapturedInvalidCallError,
+  }) async {
+    try {
+      Object? result = fn.execute(resolvedArgs, dataContext);
       if (result is Future) result = await result;
       if (result is ReadonlySignal) result = result.value;
+      final A2uiError? capturedInvalid = getCapturedInvalidCallError();
+      if (capturedInvalid != null) {
+        final String errorMessage = capturedInvalid.message;
+        throw A2uiRpcError(
+          errorMessage.isEmpty
+              ? 'An error occurred during function execution.'
+              : errorMessage,
+          RpcErrorCode.invalidFunctionCall,
+          cause: capturedInvalid,
+        );
+      }
       return A2uiFunctionResponse.value(functionCallId, result);
+    } on A2uiRpcError {
+      rethrow;
     } catch (error) {
-      final String errorMessage =
-          error is A2uiError ? error.message : error.toString();
+      final Object unwrapped =
+          getCapturedInvalidCallError() ?? unwrapSignalError(error);
+      final String errorMessage = unwrapped is A2uiError
+          ? unwrapped.message
+          : unwrapped.toString();
       throw A2uiRpcError(
         errorMessage.isEmpty
             ? 'An error occurred during function execution.'
             : errorMessage,
-        RpcErrorCode.executionError,
-        cause: error,
+        isInvalidFunctionCallError(unwrapped)
+            ? RpcErrorCode.invalidFunctionCall
+            : RpcErrorCode.executionError,
+        cause: unwrapped,
       );
     }
   }
 
   Catalog<ComponentApi, FunctionImplementation> _resolveCatalog(
     String? catalogId,
+    String functionName,
     SurfaceModel<ComponentApi>? surface,
   ) {
     if (catalogId != null) {
       final Catalog<ComponentApi, FunctionImplementation>? fromSurface =
           surface?.availableCatalogs[catalogId];
-      if (fromSurface != null) return fromSurface;
+      final FunctionImplementation? surfaceFunction =
+          fromSurface?.functions[functionName];
+      if (surfaceFunction != null && surfaceFunction is! SchemaOnlyFunction) {
+        return fromSurface!;
+      }
       for (final Catalog<ComponentApi, FunctionImplementation> candidate
           in catalogs) {
         if (candidate.id == catalogId) return candidate;
       }
+      if (fromSurface != null) return fromSurface;
       throw A2uiRpcError(
         'Catalog not found: $catalogId',
         RpcErrorCode.invalidFunctionCall,
       );
     }
-    final Catalog<ComponentApi, FunctionImplementation>? fallback =
-        surface?.defaultCatalog;
-    if (fallback != null) return fallback;
     throw A2uiRpcError(
       'No catalog available for function resolution.',
       RpcErrorCode.invalidFunctionCall,
@@ -425,26 +669,39 @@ class RpcHandler {
     SurfaceModel<ComponentApi>? surface,
     Catalog<ComponentApi, FunctionImplementation> catalog,
     String version,
-    ExecutionContext execution,
-  ) {
+    ExecutionContext execution, {
+    ExpressionErrorReporter? onError,
+  }) {
     if (surface != null) {
       return DataContext(
         surface.dataModel,
         (name, args, context) =>
             surface.resolveCatalog(null).invoke(name, args, context),
         '/',
-        protocolVersion: surface.protocolVersion,
-        invokerForCatalog: (catalogId) =>
-            surface.resolveCatalog(catalogId).invoke,
+        onError: onError,
+        protocolVersion: surface.protocolVersion == null
+            ? null
+            : A2uiProtocolVersion.tryParseSemVer(surface.protocolVersion!),
+        invokerForCatalog: (catalogId) {
+          if (catalogId == catalog.id) {
+            return catalog.invoke;
+          }
+          return surface.resolveCatalog(catalogId).invoke;
+        },
+        // No agent caller: an agent-initiated call cannot wait for another
+        // call to the agent, so an argument naming a function the renderer
+        // does not implement fails, as before fallback routing.
         isUserActivated: execution.isUserActivated,
-        callAgentFunction: surface.callAgentFunction,
       );
     }
     return DataContext(
       DataModel(),
       catalog.invoke,
       '/',
-      protocolVersion: version,
+      onError: onError,
+      protocolVersion:
+          A2uiProtocolVersion.tryParseSemVer(version) ??
+          A2uiProtocolVersion.v1_0,
       invokerForCatalog: (catalogId) {
         if (catalogId == catalog.id) return catalog.invoke;
         throw A2uiCatalogResolutionError(
@@ -467,18 +724,39 @@ class RpcHandler {
     }
   }
 
+  /// Cancels every pending outbound call for [surfaceId] with
+  /// [RpcErrorCode.cancelled].
+  void cancelSurfaceCalls(String surfaceId) {
+    for (final functionCallId in List<String>.of(_pending.keys)) {
+      if (_pending[functionCallId]?.surfaceId == surfaceId) {
+        _settle(
+          functionCallId,
+          error: A2uiRpcError(
+            "Pending calls for surface '$surfaceId' were cancelled.",
+            RpcErrorCode.cancelled,
+            functionCallId: functionCallId,
+          ),
+        );
+      }
+    }
+  }
+
   /// Fails every pending call with [RpcErrorCode.cancelled], drops the
   /// listener, and makes later calls fail with [RpcErrorCode.disposed].
   /// Idempotent.
-  void dispose() {
+  ///
+  /// A non-empty [reason], such as `'session closed'`, is added to the
+  /// message of each cancelled call.
+  void dispose([String? reason]) {
     if (_disposed) return;
     _disposed = true;
+    final suffix = reason != null && reason.isNotEmpty ? ': $reason.' : '.';
     for (final functionCallId in List<String>.of(_pending.keys)) {
       _settle(
         functionCallId,
         error: A2uiRpcError(
           "Call '$functionCallId' was cancelled because the RpcHandler was "
-          'disposed.',
+          'disposed$suffix',
           RpcErrorCode.cancelled,
           functionCallId: functionCallId,
         ),
@@ -516,9 +794,10 @@ class RpcHandler {
 
 /// An outbound call awaiting its response.
 class _PendingCall {
-  _PendingCall(this.functionCallId);
+  _PendingCall(this.functionCallId, this.surfaceId);
 
   final String functionCallId;
+  final String surfaceId;
   final Completer<Object?> completer = Completer<Object?>();
   Timer? timer;
   void Function()? removeCancelListener;

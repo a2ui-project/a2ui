@@ -29,7 +29,7 @@ class A2uiProtocolVersion(str, Enum):
     V0_8 = "v0.8"
     V0_9 = "v0.9"
     V0_9_1 = "v0.9.1"
-    V1_0 = "v1.0"
+    V1_0 = "1.0"
 
 
 ProtocolVersion = A2uiProtocolVersion
@@ -65,7 +65,14 @@ from .v0_9.client_to_server import (
     A2uiValidationError,
     ActionPayload,
 )
-from .v0_9.client_capabilities import *
+from .v0_9.client_capabilities import (
+    A2uiClientCapabilities,
+    Catalog,
+    FunctionDefinition,
+    InlineCatalog,
+    V09Capabilities,
+    V0_9Capabilities,
+)
 
 # Multi-version envelope unions (v1.0+ primary terminology)
 AgentToRendererMessage = (
@@ -108,6 +115,13 @@ RendererToAgentMessagePayload = (
     | Sequence[Mapping[str, Any]]
 )
 
+A2uiRendererCapabilities = (
+    v0_8.A2uiClientCapabilities
+    | v0_9.A2uiClientCapabilities
+    | v1_0.A2uiRendererCapabilities
+    | Mapping[str, Any]
+)
+
 # Aliases for cross-version consistency
 ServerToClientMessage = AgentToRendererMessage
 ClientToServerMessage = RendererToAgentMessage
@@ -129,3 +143,102 @@ from .common_types_schema import (
     get_common_types_schema_json,
     get_common_types_schema_map,
 )
+
+__all__ = [
+    "A2uiClientAction",
+    "A2uiClientActionMessage",
+    "A2uiClientCapabilities",
+    "A2uiClientDataModel",
+    "A2uiClientMessage",
+    "A2uiClientMessageList",
+    "A2uiClientMessageListWrapper",
+    "A2uiClientUserAction",
+    "A2uiClientUserActionMessage",
+    "A2uiGenericError",
+    "A2uiMessage",
+    "A2uiMessageListWrapper",
+    "A2uiProtocolVersion",
+    "A2uiRendererAction",
+    "A2uiRendererActionMessage",
+    "A2uiRendererCapabilities",
+    "A2uiRendererError",
+    "A2uiRendererErrorMessage",
+    "A2uiValidationError",
+    "AccessibilityAttributes",
+    "Action",
+    "ActionEvent",
+    "ActionEventWrapper",
+    "ActionFunctionCallWrapper",
+    "ActionPayload",
+    "AgentToRendererMessage",
+    "AgentToRendererMessageListWrapper",
+    "AgentToRendererMessagePayload",
+    "CATALOG_COMPONENTS_KEY",
+    "COMMON_TYPES_DEFS",
+    "Catalog",
+    "CheckRule",
+    "Checkable",
+    "Child",
+    "ChildList",
+    "ClientToServerMessage",
+    "ClientToServerMessageListWrapper",
+    "ClientToServerMessagePayload",
+    "Component",
+    "ComponentCommon",
+    "ComponentId",
+    "ComponentReference",
+    "ComponentsList",
+    "CreateSurface",
+    "CreateSurfaceMessage",
+    "DataBinding",
+    "DeleteSurface",
+    "DeleteSurfaceMessage",
+    "DynamicBoolean",
+    "DynamicNumber",
+    "DynamicString",
+    "DynamicStringList",
+    "DynamicValue",
+    "FunctionCall",
+    "FunctionDefinition",
+    "InlineCatalog",
+    "ListReference",
+    "MSG_TYPE_ACTION",
+    "MSG_TYPE_CREATE_SURFACE",
+    "MSG_TYPE_DELETE_SURFACE",
+    "MSG_TYPE_ERROR",
+    "MSG_TYPE_UPDATE_COMPONENTS",
+    "MSG_TYPE_UPDATE_DATA_MODEL",
+    "MSG_TYPE_USER_ACTION",
+    "PROTOCOL_BASE_URL",
+    "PROTOCOL_VERSION",
+    "PROTOCOL_VERSION_TYPE",
+    "ProtocolVersion",
+    "ROOT_ID",
+    "RendererToAgentMessage",
+    "RendererToAgentMessageListWrapper",
+    "RendererToAgentMessagePayload",
+    "STYLES_KEY",
+    "SUPPORTED_PROTOCOL_VERSIONS",
+    "SURFACE_ID_KEY",
+    "ServerToClientMessage",
+    "ServerToClientMessageListWrapper",
+    "ServerToClientMessagePayload",
+    "SingleReference",
+    "SpecBaseModel",
+    "StrictBaseModel",
+    "THEME_KEY",
+    "TemplateChildList",
+    "UpdateComponents",
+    "UpdateComponentsMessage",
+    "UpdateDataModel",
+    "UpdateDataModelMessage",
+    "V09Capabilities",
+    "V0_9Capabilities",
+    "get_agent_to_renderer_schema_json",
+    "get_agent_to_renderer_schema_map",
+    "get_common_types_schema_json",
+    "get_common_types_schema_map",
+    "v0_8",
+    "v0_9",
+    "v1_0",
+]

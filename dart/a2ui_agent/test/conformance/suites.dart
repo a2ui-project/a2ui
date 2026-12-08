@@ -12,20 +12,20 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-/// Loading the shared agent suites, and moving their cases between the
-/// protocol version they are written against and the one this SDK
-/// implements.
+/// Loading the shared agent suites, and running their cases in each
+/// protocol version this SDK implements.
 ///
-/// The agent suites are written against v1.0 and this SDK implements v0.9,
-/// so a harness lowers what a case hands the SDK to v0.9 and lifts what the
-/// SDK returns back to v1.0 before comparing:
+/// The agent suites are written against v1.0. A harness runs each case twice,
+/// once in each [SuiteVersion]. Lowered to v0.9, a harness lowers what a case
+/// hands the SDK to v0.9 and lifts what the SDK returns back to v1.0 before
+/// comparing:
 ///
-/// - A `version` of `v1.0` becomes `v0.9`, and one of `v0.9` becomes
-///   `v1.0`. A case written with `v0.9` means a version other than its
+/// - A `version` of `1.0` becomes `v0.9`, and one of `v0.9` becomes
+///   `1.0`. A case written with `v0.9` means a version other than its
 ///   catalog's, which for this SDK is v1.0.
 /// - A catalog document's `protocolVersion` of `1.0` becomes `0.9`, and any
 ///   function `returnType` of `validationResult` becomes `boolean`.
-/// - Capabilities keyed by `v1.0` are keyed by `v0.9`.
+/// - Capabilities keyed by `1.0` are keyed by `v0.9`.
 /// - v1.0 lets `createSurface` name no catalog and v0.9 does not, so a case
 ///   that never names a catalog has the first catalog of the case named in
 ///   each `createSurface`, and removed again from what the SDK returns.
@@ -50,14 +50,190 @@ import 'package:a2ui_core/a2ui_core.dart';
 import 'package:test/test.dart';
 import 'package:yaml/yaml.dart';
 
+import 'manifest.dart';
+
+export 'manifest.dart' show harnessName, recordCase;
+
+/// Common metadata keys allowed at the top level of every conformance case.
+const Set<String> caseMetadataKeys = {
+  'action',
+  'description',
+  'features',
+  'name',
+};
+
+/// Keys recognized inside an `expect_error` block by [expectThrowsCategory].
+const Set<String> knownExpectErrorKeys = {'category', 'message'};
+
+/// Keys recognized inside a catalog expectation map by
+/// [SuiteVersion.expectCatalog].
+const Set<String> knownCatalogExpectKeys = {
+  'catalog_id',
+  'components',
+  'functions',
+  'protocol_version',
+};
+
+/// Fails the current test if [obj] contains any keys not in [allowed].
+void assertKnownKeys(
+  Map<String, Object?> obj,
+  Set<String> allowed,
+  String where,
+) {
+  final List<String> unknown =
+      obj.keys.where((k) => !allowed.contains(k)).toList()..sort();
+  if (unknown.isNotEmpty) {
+    fail('Unhandled keys at $where: $unknown');
+  }
+}
+
+/// Registers a test that fails if any key in [entries] is absent from
+/// [knownCaseNames].
+void verifyNoUnusedEntries(
+  String label,
+  Set<String> knownCaseNames,
+  Iterable<String> entries,
+) {
+  final List<String> unused =
+      entries.where((k) => !knownCaseNames.contains(k)).toList()..sort();
+  if (unused.isNotEmpty) {
+    test('$label: no unused skip entries', () {
+      fail('Unused skip entries in $label: $unused');
+    });
+  }
+}
+
 /// Reads the cases of the suite at [path], relative to `conformance/`, as
-/// plain Dart maps.
-List<Map<String, Object?>> loadSuite(String path) => [
-  for (final Object? node
-      in loadYaml(File('$conformanceRoot/$path').readAsStringSync())
-          as YamlList)
-    _plain(node)! as Map<String, Object?>,
-];
+/// plain Dart maps, and registers a `tearDown` recorder when called inside a
+/// test group.
+List<Map<String, Object?>> loadSuite(String path) {
+  final String text = File('$conformanceRoot/$path').readAsStringSync();
+  Object? parsed;
+  try {
+    parsed = loadYaml(text);
+  } on YamlException {
+    parsed = loadYaml(
+      text.replaceAll(
+        RegExp(r'\\ud[89a-f][0-9a-f]{2}', caseSensitive: false),
+        r'\ufffd',
+      ),
+    );
+  }
+  final YamlList list = switch (parsed) {
+    final YamlList items => items,
+    final YamlMap map => map['tests']! as YamlList,
+    _ => throw StateError('Unsupported suite YAML structure in $path.'),
+  };
+  final List<Map<String, Object?>> cases = [
+    for (final Object? node in list) _plain(node)! as Map<String, Object?>,
+  ];
+  final Set<String> caseNames = {
+    for (final Map<String, Object?> testCase in cases)
+      (testCase['id'] ?? testCase['name'])! as String,
+  };
+  registerSuiteManifestRecorder(path, caseNames);
+  return cases;
+}
+
+/// The protocol version a harness runs a suite's cases in.
+enum SuiteVersion {
+  /// Each case lowered to v0.9 before this SDK reads it, and what the SDK
+  /// returns lifted back to v1.0, as the library comment describes.
+  v0_9('lowered to v0.9'),
+
+  /// Each case as written, and what this SDK returns as it writes it.
+  v1_0('as written in v1.0');
+
+  const SuiteVersion(this.label);
+
+  /// How a group title names the version.
+  final String label;
+
+  bool get _lowers => this == v0_9;
+
+  /// The catalog a suite names by [entry]; see [catalogConfig].
+  CatalogConfig catalogConfig(Object? entry) =>
+      _catalogConfig(entry, lower: _lowers);
+
+  /// The catalogs a case names in [args]; see [caseCatalogs].
+  List<CatalogApi> catalogs(Map<String, Object?> args) =>
+      caseCatalogs(args, lower: _lowers);
+
+  /// The renderer capabilities [json] states.
+  A2uiRendererCapabilities capabilities(Map<String, Object?> json) => _lowers
+      ? lowerCapabilities(json)
+      : A2uiRendererCapabilities.fromJson(json);
+
+  /// The prompt example at [path], relative to `conformance/`.
+  List<AgentToRendererMessage> example(String path) =>
+      _lowers ? loadExample(path) : loadExampleUnlowered(path);
+
+  /// [json], messages a case starts from.
+  List<AgentToRendererMessage> messages(List<Object?> json) => _lowers
+      ? lowerMessages(json)
+      : [
+          for (final Object? message in json)
+            AgentToRendererMessage.fromJson(
+              Map<String, Object?>.from(message! as Map),
+            ),
+        ];
+
+  /// [text], a payload a model wrote, given [catalogId] in each
+  /// `createSurface` when it is lowered; see [lowerText].
+  String text(String text, {String? catalogId}) =>
+      _lowers ? lowerText(text, catalogId: catalogId) : text;
+
+  /// The catalog a harness names in each `createSurface` of [testCase] when
+  /// it is lowered; see [injectedCatalogId].
+  String? injectedCatalog(Map<String, Object?> testCase) =>
+      _lowers ? injectedCatalogId(testCase) : null;
+
+  /// [messages] as JSON in the vocabulary of the suites; see [liftMessages].
+  List<Object?> messagesJson(
+    List<AgentToRendererMessage> messages, {
+    bool join = false,
+    String? injectedCatalogId,
+  }) => _lowers
+      ? liftMessages(messages, join: join, injectedCatalogId: injectedCatalogId)
+      : messages.map(messageAsWritten).toList();
+
+  /// [parts] in the vocabulary of the suites; see [liftParts].
+  List<Object?> partsJson(
+    List<StreamPart> parts, {
+    bool join = false,
+    String? injectedCatalogId,
+  }) => _lowers
+      ? liftParts(parts, join: join, injectedCatalogId: injectedCatalogId)
+      : partsAsWritten(parts);
+
+  /// [properties], a component's property map, with reserved keys lifted to
+  /// v1.0 when the suite ran lowered.
+  Map<String, Object?> liftProperties(Map<String, Object?> properties) =>
+      _lowers
+      ? _renameKeysIn(properties, lower: false)! as Map<String, Object?>
+      : properties;
+
+  /// Checks the catalog-level assertions of [expected] against [catalog];
+  /// see [expectCatalog]. As written, the version is checked too.
+  void expectCatalog(CatalogApi catalog, Map<String, Object?> expected) {
+    assertKnownKeys(expected, knownCatalogExpectKeys, 'expect.catalog');
+    _expectCatalog(catalog, expected);
+    if (expected['protocol_version'] case final String version when !_lowers) {
+      expect(catalog.protocolVersion?.jsonValue, version);
+    }
+  }
+}
+
+/// Compiles one block and checks its messages on their own.
+///
+/// A conformance `compile` case fixes the messages an agent sends for one
+/// block, so they are checked the way [validatePayload] checks a payload: a
+/// surface that the block updates without creating is assumed to exist.
+List<AgentToRendererMessage> compileChecked(Parser parser, String content) {
+  final List<AgentToRendererMessage> messages = parser.compile(content);
+  validatePayload(parser.catalogs, messages);
+  return messages;
+}
 
 /// Suite-level error categories mapped onto this SDK's exception types.
 final Map<String, Matcher> _errors = {
@@ -66,38 +242,71 @@ final Map<String, Matcher> _errors = {
   'CatalogError': isA<A2uiCatalogError>(),
 };
 
-/// The matcher for a case's `expect_error`.
-Matcher throwsCategory(Object? expectError) {
-  final category =
-      (expectError! as Map<String, Object?>)['category']! as String;
-  return throwsA(_errors[category]!);
+/// Expects [body] to throw the error category (and optional message pattern)
+/// of a case's `expect_error`.
+void expectThrowsCategory(
+  void Function() body,
+  Object? expectError, {
+  String? reason,
+}) {
+  final error = expectError! as Map<String, Object?>;
+  assertKnownKeys(error, knownExpectErrorKeys, 'expect_error');
+  final category = error['category']! as String;
+  final Matcher? categoryMatcher = _errors[category];
+  if (categoryMatcher == null) {
+    fail('Unknown error category: $category');
+  }
+  final Matcher matcher = switch (error['message']) {
+    final String pattern => allOf(
+      categoryMatcher,
+      isA<A2uiError>().having(
+        (e) => e.message,
+        'message',
+        matches(RegExp(pattern, caseSensitive: false)),
+      ),
+    ),
+    _ => categoryMatcher,
+  };
+  expect(body, throwsA(matcher), reason: reason);
 }
 
 /// The catalog a suite names by [entry]: a path relative to `conformance/`,
-/// or a map with the path under `catalog` and the transformers registered
-/// with it under `transformers`.
-CatalogConfig catalogConfig(Object? entry) => switch (entry) {
-  final String path => CatalogConfig(loadCatalog(path)),
-  {'catalog': final String path} => CatalogConfig(
-    loadCatalog(path),
-    transformers: [
-      for (final Object? transformer
-          in (entry as Map)['transformers'] as List<Object?>? ?? const [])
-        _transformer(transformer),
-    ],
-  ),
-  _ => throw ArgumentError.value(entry, 'entry', 'Not a catalog entry'),
-};
+/// a map with the path under `catalog` and the transformers registered with
+/// it under `transformers`, or a catalog document written in the case.
+CatalogConfig _catalogConfig(Object? entry, {required bool lower}) =>
+    switch (entry) {
+      final String path => CatalogConfig(
+        lower ? loadCatalog(path) : loadCatalogUnlowered(path),
+      ),
+      {'catalog': final String path} => CatalogConfig(
+        lower ? loadCatalog(path) : loadCatalogUnlowered(path),
+        transformers: [
+          for (final Object? transformer
+              in (entry as Map)['transformers'] as List<Object?>? ?? const [])
+            _transformer(transformer),
+        ],
+      ),
+      final Map<String, Object?> document => CatalogConfig(
+        lower
+            ? _provide(
+                lowerCatalogDocument(document),
+                version: A2uiProtocolVersion.v0_9,
+              )
+            : _provide(document),
+      ),
+      _ => throw ArgumentError.value(entry, 'entry', 'Not a catalog entry'),
+    };
 
 /// The catalogs a case names in `args`, each after the transformers
 /// registered with it.
-List<CatalogApi> caseCatalogs(Map<String, Object?> args) => [
-  if (args['catalog'] case final Object catalog)
-    catalogConfig(catalog).transformedCatalog,
-  if (args['catalogs'] case final List<Object?> entries)
-    for (final Object? entry in entries)
-      catalogConfig(entry).transformedCatalog,
-];
+List<CatalogApi> caseCatalogs(Map<String, Object?> args, {bool lower = true}) =>
+    [
+      if (args['catalog'] case final Object catalog)
+        _catalogConfig(catalog, lower: lower).transformedCatalog,
+      if (args['catalogs'] case final List<Object?> entries)
+        for (final Object? entry in entries)
+          _catalogConfig(entry, lower: lower).transformedCatalog,
+    ];
 
 bool _isVersionAtLeast1_0(Object? versionStr) =>
     versionStr is String && compareVersions(versionStr, '1.0') >= 0;
@@ -111,11 +320,41 @@ bool caseDeclaresV1(Map<String, Object?> args) =>
     ].any((Object? entry) {
       final Object? path = entry is Map ? entry['catalog'] : entry;
       if (path is! String) return false;
-      final document =
-          jsonDecode(File('$conformanceRoot/$path').readAsStringSync())
-              as Map<String, Object?>;
+      final document = jsonDecode(
+        File('$conformanceRoot/$path').readAsStringSync(),
+      ) as Map<String, Object?>;
       return _isVersionAtLeast1_0(document['protocolVersion']);
     });
+
+final Map<String, String?> _catalogVersionCache = {};
+
+/// The `protocolVersion` the first catalog a case names in `args` declares,
+/// before it is lowered, or null when the case names none.
+String? caseCatalogVersion(Map<String, Object?> args) {
+  final Object? entry =
+      args['catalog'] ?? (args['catalogs'] as List?)?.firstOrNull;
+  if (entry is Map && !entry.containsKey('catalog')) {
+    return entry['protocolVersion']?.toString();
+  }
+  final Object? path = entry is Map ? entry['catalog'] : entry;
+  if (path is! String) return null;
+  return _catalogVersionCache.putIfAbsent(path, () {
+    final document = jsonDecode(
+      File('$conformanceRoot/$path').readAsStringSync(),
+    ) as Map<String, Object?>;
+    return document['protocolVersion']?.toString();
+  });
+}
+
+/// Whether the first catalog a case names in [args] already declares a
+/// protocol version before v1.0, leaving nothing to lower.
+///
+/// Catalogs that omit `protocolVersion` default to v1.0 (the version the
+/// suites are written in) and return `false`.
+bool caseTargetsPreV1(Map<String, Object?> args) {
+  final String? version = caseCatalogVersion(args);
+  return version != null && !_isVersionAtLeast1_0(version);
+}
 
 CatalogTransformer _transformer(Object? spec) => switch (spec) {
   {'component_pruning': final List<Object?>? names} =>
@@ -126,6 +365,7 @@ CatalogTransformer _transformer(Object? spec) => switch (spec) {
 };
 
 final Map<String, CatalogApi> _catalogCache = {};
+final Map<String, CatalogApi> _unloweredCatalogCache = {};
 
 /// The catalog document at [path], lowered to v0.9 and loaded by a
 /// provider.
@@ -144,6 +384,32 @@ CatalogApi loadCatalog(String path) => _catalogCache.putIfAbsent(path, () {
   ).load();
 });
 
+/// The catalog document at [path], loaded as written by a provider.
+///
+/// A document that names no catalog is given its path as its id, and one that
+/// states no version is given v1.0, the version the suites are written in.
+CatalogApi loadCatalogUnlowered(String path) =>
+    _unloweredCatalogCache.putIfAbsent(
+      path,
+      () => _provide(
+        jsonDecode(File('$conformanceRoot/$path').readAsStringSync())
+            as Map<String, Object?>,
+        catalogId: path,
+      ),
+    );
+
+/// [document] loaded by a provider, given [catalogId] when it names no
+/// catalog, and [version] when it states no version.
+CatalogApi _provide(
+  Map<String, Object?> document, {
+  String? catalogId,
+  A2uiProtocolVersion version = A2uiProtocolVersion.v1_0,
+}) => InMemoryCatalogProvider(
+  document,
+  catalogId: document.containsKey('catalogId') ? null : catalogId,
+  protocolVersion: document.containsKey('protocolVersion') ? null : version,
+).load();
+
 /// [document] with a `protocolVersion` of `1.0` or later stated as `0.9`, and
 /// any `validationResult` function return type stated as `boolean`.
 Map<String, Object?> lowerCatalogDocument(Map<String, Object?> document) {
@@ -157,8 +423,11 @@ Map<String, Object?> lowerCatalogDocument(Map<String, Object?> document) {
       'functions': {
         for (final MapEntry<Object?, Object?> entry in functions.entries)
           entry.key.toString(): switch (entry.value) {
-            final Map<Object?, Object?> fn => {
-              ...fn,
+            final Map<Object?, Object?> fn => <String, Object?>{
+              for (final MapEntry<Object?, Object?> fnEntry in fn.entries)
+                if (fnEntry.key != 'allowedCallers' &&
+                    fnEntry.key != 'requiresUserActivation')
+                  fnEntry.key.toString(): fnEntry.value,
               if (fn['returnType'] == 'validationResult')
                 'returnType': 'boolean',
               if (fn['properties'] case final Map<Object?, Object?> props
@@ -178,14 +447,14 @@ Map<String, Object?> lowerCatalogDocument(Map<String, Object?> document) {
 /// [version] swapped between the suite's version and this SDK's, in either
 /// spelling; any other value is returned as it is.
 Object? swapVersion(Object? version) => switch (version) {
-  'v1.0' => 'v0.9',
-  'v0.9' => 'v1.0',
+  '1.0' || 'v1.0' => 'v0.9',
+  'v0.9' => '1.0',
   _ => version,
 };
 
 // A case may write the field in curly quotes, which the parser repairs.
 final RegExp _versionField = RegExp(
-  '([“"]version[”"]\\s*:\\s*[“"])(v1\\.0|v0\\.9)([”"])',
+  '([“"]version[”"]\\s*:\\s*[“"])(v?1\\.0|v0\\.9)([”"])',
 );
 
 /// [text], a payload a model wrote, lowered to v0.9: each `version` swapped,
@@ -277,6 +546,16 @@ List<AgentToRendererMessage> loadExample(String path) => lowerMessages(
       as List<Object?>,
 );
 
+/// The prompt example at [path], relative to `conformance/`, loaded as written
+/// without lowering to v0.9.
+List<AgentToRendererMessage> loadExampleUnlowered(String path) =>
+    AgentToRendererMessage.parseAll([
+      for (final Object? item in jsonDecode(
+        File('$conformanceRoot/$path').readAsStringSync(),
+      ) as List<Object?>)
+        Map<String, Object?>.from(item! as Map),
+    ], protocolVersion: A2uiProtocolVersion.v1_0).messages;
+
 /// [messages] as JSON in the v1.0 shape the suites are written in.
 ///
 /// When [join] is true, a surface that v0.9 creates empty and then fills
@@ -335,6 +614,11 @@ List<Object?> liftMessages(
 /// mapped to its v0.9 spelling.
 const Map<String, String> _reservedKeys = {'@path': 'path', '@call': 'call'};
 
+const Map<String, String> _componentMixinKeys = {
+  '@checks': 'checks',
+  '@accessibility': 'accessibility',
+};
+
 /// [message] with the reserved keys of its components, and of the function
 /// a `callRendererFunction` names, renamed to v0.9 when [lower] is true and
 /// to v1.0 otherwise.
@@ -364,7 +648,12 @@ Object? _renameKeysIn(Object? node, {required bool lower}) => switch (node) {
     for (final MapEntry<String, Object?> entry in map.entries)
       (map.containsKey('componentId')
           ? entry.key
-          : _renameKey(entry.key, lower)): _renameKeysIn(
+          : _renameKey(
+              entry.key,
+              lower,
+              isComponentRoot:
+                  map.containsKey('id') && map.containsKey('component'),
+            )): _renameKeysIn(
         entry.value,
         lower: lower,
       ),
@@ -372,21 +661,33 @@ Object? _renameKeysIn(Object? node, {required bool lower}) => switch (node) {
   _ => node,
 };
 
-String _renameKey(String key, bool lower) =>
-    (lower ? _reservedKeys : _liftedKeys)[key] ?? key;
+String _renameKey(String key, bool lower, {bool isComponentRoot = false}) {
+  if (isComponentRoot) {
+    final String? mixinKey = (lower
+        ? _componentMixinKeys
+        : _liftedComponentMixinKeys)[key];
+    if (mixinKey != null) return mixinKey;
+  }
+  return (lower ? _reservedKeys : _liftedKeys)[key] ?? key;
+}
 
 final Map<String, String> _liftedKeys = {
   for (final MapEntry<String, String> entry in _reservedKeys.entries)
     entry.value: entry.key,
 };
 
+final Map<String, String> _liftedComponentMixinKeys = {
+  for (final MapEntry<String, String> entry in _componentMixinKeys.entries)
+    entry.value: entry.key,
+};
+
 /// [parts] in the vocabulary of the suites, with messages lifted to v1.0.
 List<Object?> liftParts(
-  List<ResponsePart> parts, {
+  List<StreamPart> parts, {
   bool join = false,
   String? injectedCatalogId,
 }) => [
-  for (final ResponsePart part in parts)
+  for (final StreamPart part in parts)
     switch (part) {
       TextPart(:final String text) => {'text': text},
       A2uiPart(:final List<AgentToRendererMessage> a2ui) => {
@@ -396,6 +697,7 @@ List<Object?> liftParts(
           injectedCatalogId: injectedCatalogId,
         ),
       },
+      ErrorPart(:final A2uiError error) => errorPartJson(error),
     },
 ];
 
@@ -406,11 +708,9 @@ A2uiRendererCapabilities lowerCapabilities(Map<String, Object?> json) =>
         '${swapVersion(entry.key)}': entry.value,
     });
 
-/// Checks the catalog-level assertions of [expected] against [catalog].
-///
-/// A case's `protocol_version` is not checked, because an `a2ui_core`
-/// catalog does not record the version its document declares.
-void expectCatalog(CatalogApi catalog, Map<String, Object?> expected) {
+/// Checks the catalog-level assertions of [expected] against [catalog],
+/// except its `protocol_version`, which a lowered catalog does not have.
+void _expectCatalog(CatalogApi catalog, Map<String, Object?> expected) {
   if (expected['catalog_id'] case final String id) expect(catalog.id, id);
   if (expected['components'] case final List<Object?> names) {
     expect(catalog.components.keys, unorderedEquals(names));
@@ -420,9 +720,12 @@ void expectCatalog(CatalogApi catalog, Map<String, Object?> expected) {
   }
 }
 
-/// Checks a prompt snippet against `expect_contains` and `expect_absent`,
-/// or the `prompt_snippet_` forms of them, in [expected].
+/// Checks a prompt snippet against `expect_file`, `expect_contains` and
+/// `expect_absent`, or the `prompt_snippet_` forms of them, in [expected].
 void expectSnippet(String snippet, Map<String, Object?> expected) {
+  if (expected['expect_file'] case final String path) {
+    expect(snippet, File('$conformanceRoot/$path').readAsStringSync());
+  }
   for (final key in ['expect_contains', 'prompt_snippet_contains']) {
     for (final Object? text in expected[key] as List<Object?>? ?? const []) {
       expect(snippet, contains(text));
@@ -434,6 +737,41 @@ void expectSnippet(String snippet, Map<String, Object?> expected) {
     }
   }
 }
+
+/// [message] as JSON, less the `sendDataModel: false` a `createSurface`
+/// states, which the suites leave out.
+Map<String, Object?> messageAsWritten(AgentToRendererMessage message) => {
+  for (final MapEntry<String, Object?> entry in message.toJson().entries)
+    entry.key: switch (entry.value) {
+      final Map<String, Object?> body when entry.key == 'createSurface' => {
+        ...body,
+      }..removeWhere((key, value) => key == 'sendDataModel' && value == false),
+      final Object? value => value,
+    },
+};
+
+/// [parts] in the vocabulary of the suites, with messages as this SDK writes
+/// them; see [messageAsWritten].
+List<Object?> partsAsWritten(List<StreamPart> parts) => [
+  for (final StreamPart part in parts)
+    switch (part) {
+      TextPart(:final String text) => {'text': text},
+      A2uiPart(:final List<AgentToRendererMessage> a2ui) => {
+        'a2ui': a2ui.map(messageAsWritten).toList(),
+      },
+      ErrorPart(:final A2uiError error) => errorPartJson(error),
+    },
+];
+
+/// An [ErrorPart] in the vocabulary of the suites: the category of its
+/// error.
+Map<String, Object?> errorPartJson(A2uiError error) => {
+  'error': {
+    'category': _errors.entries
+        .firstWhere((entry) => entry.value.matches(error, {}))
+        .key,
+  },
+};
 
 /// [expected] with `is_final: true` dropped, since a part is final unless it
 /// says otherwise.
@@ -483,9 +821,8 @@ Object? _plain(Object? node) => switch (node) {
 /// directory.
 final String conformanceRoot = () {
   Directory dir = Directory.current;
-  while (!File(
-    '${dir.path}/conformance/conformance_schema.json',
-  ).existsSync()) {
+  while (!File('${dir.path}/conformance/conformance_schema.json')
+      .existsSync()) {
     if (dir.parent.path == dir.path) {
       throw StateError('No conformance/ directory above ${Directory.current}.');
     }

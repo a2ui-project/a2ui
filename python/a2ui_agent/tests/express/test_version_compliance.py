@@ -18,22 +18,28 @@ import unittest
 
 from a2ui.core import Catalog
 from a2ui.inference_formats import to_message_dicts
-from a2ui.inference_formats.experimental.express import ExpressCompiler
+from a2ui.inference_formats.express import ExpressCompiler
 
 
 class TestVersionCompliance(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        from a2ui.schema.utils import get_basic_catalog_path
+        from ..repo_paths import find_repo_root
 
-        catalog_path = get_basic_catalog_path("v0_9")
+        catalog_path = os.path.join(
+            find_repo_root() or "",
+            "catalogs",
+            "basic",
+            "v0_9",
+            "catalog.json",
+        )
         with open(catalog_path, "r", encoding="utf-8") as f:
             catalog_dict = json.load(f)
         cls.catalog = Catalog.from_json(catalog_dict, protocol_version="0.9.1")
 
     def test_compile_v1_0_unified(self):
-        compiler = ExpressCompiler([self.catalog], version="v1.0")
+        compiler = ExpressCompiler([self.catalog], version="1.0")
         dsl = """
         root = Column([txt])
         txt = Text("Hello World")
@@ -43,7 +49,7 @@ class TestVersionCompliance(unittest.TestCase):
         self.assertIsInstance(raw_res, list)
         self.assertEqual(len(raw_res), 1)
         envelope = to_message_dicts(raw_res)[0]
-        self.assertEqual(envelope["version"], "v1.0")
+        self.assertEqual(envelope["version"], "1.0")
         self.assertIn("createSurface", envelope)
         self.assertIn("components", envelope["createSurface"])
         self.assertIn("dataModel", envelope["createSurface"])

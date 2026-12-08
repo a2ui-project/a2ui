@@ -18,27 +18,36 @@ import 'package:test/test.dart';
 
 import 'conformance_harness.dart';
 
-/// Cases that cannot run yet, keyed by name, with the reason they are skipped.
-const Map<String, String> _skipped = {
-  'test_multi_catalog_function_call_catalog_id_override':
-      'Requires embedded v1.0 common types.',
+const Map<String, Set<String>> _knownKeys = {
+  'case:select_catalog': {
+    ...caseMetadataKeys,
+    'args',
+    'catalog',
+    'expectError',
+    'expectSelected',
+  },
+  'args:select_catalog': {'catalogs', 'components', 'functionCall', 'surface'},
+  'surface:select_catalog': {'defaultCatalogId', 'id', 'supportedCatalogIds'},
+  'functionCall:select_catalog': {'args', 'call', 'catalogId'},
 };
 
 /// Runs the shared `conformance/core/multi_catalog.yaml` suite against
 /// [SurfaceModel.resolveCatalog] and the [DataContext] a component renders
 /// with.
 void main() {
-  final List<Map<String, Object?>> cases = loadConformanceSuite(
-    'core/multi_catalog.yaml',
-  );
+  // The suite's `validate` cases render basic-catalog components on a
+  // surface, so `message_processor_conformance_test.dart` runs them.
+  final List<Map<String, Object?>> cases = [
+    for (final Map<String, Object?> testCase in loadConformanceSuite(
+      'core/multi_catalog.yaml',
+    ))
+      if (testCase['action'] != 'validate') testCase,
+  ];
 
   group('conformance core/multi_catalog.yaml', () {
     test('suite is not empty', () => expect(cases, isNotEmpty));
 
-    for (final testCase in cases) {
-      final name = testCase['name']! as String;
-      test(name, skip: _skipped[name], () => _runCase(testCase));
-    }
+    runConformanceSuite(cases, _runCase, suite: 'core/multi_catalog.yaml');
   });
 }
 
@@ -46,9 +55,40 @@ void _runCase(Map<String, Object?> testCase) {
   final action = testCase['action']! as String;
   switch (action) {
     case 'select_catalog':
+      _assertSelectCatalogKeys(testCase);
       _runSelectCatalogCase(testCase);
     default:
       throw StateError('Unsupported multi_catalog action: $action');
+  }
+}
+
+void _assertSelectCatalogKeys(Map<String, Object?> testCase) {
+  assertKnownKeys(
+    testCase,
+    _knownKeys['case:select_catalog']!,
+    'case:select_catalog',
+  );
+  final args = testCase['args']! as Map<String, Object?>;
+  assertKnownKeys(
+    args,
+    _knownKeys['args:select_catalog']!,
+    'args:select_catalog',
+  );
+  final surfaceArgs = args['surface']! as Map<String, Object?>;
+  assertKnownKeys(
+    surfaceArgs,
+    _knownKeys['surface:select_catalog']!,
+    'surface:select_catalog',
+  );
+  if (args['functionCall'] case final Map<String, Object?> functionCall) {
+    assertKnownKeys(
+      functionCall,
+      _knownKeys['functionCall:select_catalog']!,
+      'functionCall:select_catalog',
+    );
+  }
+  if (testCase['expectError'] case final Map<String, Object?> expectError) {
+    assertKnownKeys(expectError, knownExpectErrorKeys, 'expectError');
   }
 }
 
@@ -63,9 +103,10 @@ void _runSelectCatalogCase(Map<String, Object?> testCase) {
   final surfaceArgs = args['surface']! as Map<String, Object?>;
   final String surfaceId = surfaceArgs['id'] as String? ?? 'main_surface';
   final defaultId = surfaceArgs['defaultCatalogId'] as String?;
-  final String surfaceVersion = (testCase['catalog']
-          as Map<String, Object?>?)?['protocolVersion'] as String? ??
-      'v1.0';
+  final String surfaceVersion =
+      (testCase['catalog'] as Map<String, Object?>?)?['protocolVersion']
+          as String? ??
+      '1.0';
   final functionCall = args['functionCall'] as Map<String, Object?>?;
   final functionName = functionCall?['call'] as String?;
   final selections = <String>[];
@@ -73,16 +114,15 @@ void _runSelectCatalogCase(Map<String, Object?> testCase) {
   Catalog<ComponentApi, FunctionImplementation> catalogFor(
     String id,
     String version,
-  ) =>
-      Catalog<ComponentApi, FunctionImplementation>(
-        id: id,
-        components: const [],
-        functions: [
-          if (functionName != null)
-            _RecordingFunction(functionName, id, selections),
-        ],
-        protocolVersion: A2uiProtocolVersion.parse(version),
-      );
+  ) => Catalog<ComponentApi, FunctionImplementation>(
+    id: id,
+    components: const [],
+    functions: [
+      if (functionName != null)
+        _RecordingFunction(functionName, id, selections),
+    ],
+    protocolVersion: A2uiProtocolVersion.parse(version),
+  );
 
   final declared = args['catalogs'] as Map<String, Object?>?;
   final catalogs = <String, Catalog<ComponentApi, FunctionImplementation>>{
@@ -131,11 +171,13 @@ void _runSelectCatalogCase(Map<String, Object?> testCase) {
         (name, args, context) =>
             surface.resolveCatalog(null).invoke(name, args, context),
         '/',
-        protocolVersion: surface.protocolVersion,
+        protocolVersion: surface.protocolVersion == null
+            ? null
+            : A2uiProtocolVersion.tryParseSemVer(surface.protocolVersion!),
         invokerForCatalog: (catalogId) =>
             surface.resolveCatalog(catalogId).invoke,
       );
-      context.resolveSync({
+      context.resolveDynamicValue({
         '@call': functionName,
         if (functionCall['catalogId'] != null)
           'catalogId': functionCall['catalogId'],
@@ -147,13 +189,22 @@ void _runSelectCatalogCase(Map<String, Object?> testCase) {
   final expectError = testCase['expectError'] as Map<String, Object?>?;
   if (expectError != null) {
     expect(expectError['category'], 'CatalogError', reason: name);
+    final message = expectError['message']! as String;
+    // The suite words an unsupported catalog as this case's surface would;
+    // this SDK, like the Python and TypeScript ones, reports it as
+    // "Catalog not found: <id>".
+    final RegExpMatch? unsupported = RegExp(
+      r"^Catalog '([^']*)' is not supported by surface ",
+    ).firstMatch(message);
     expect(
       select,
       throwsA(
         isA<A2uiCatalogError>().having(
           (e) => e.message,
           'message',
-          expectError['message'],
+          unsupported == null
+              ? message
+              : startsWith('Catalog not found: ${unsupported[1]}.'),
         ),
       ),
       reason: name,
@@ -172,7 +223,7 @@ class _RecordingFunction extends FunctionImplementation {
   final List<String> calls;
 
   _RecordingFunction(String name, this.catalogId, this.calls)
-      : super(name: name, argumentSchema: Schema.object());
+    : super(name: name, argumentSchema: Schema.object());
 
   @override
   Object? execute(

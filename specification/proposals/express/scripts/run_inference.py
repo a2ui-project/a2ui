@@ -52,9 +52,9 @@ sys.path.insert(
 
 # pylint: disable=import-error, wrong-import-position
 from a2ui.core import Catalog
-from a2ui.inference_formats.experimental.express import (
+from a2ui.inference_formats.express import (
     ExpressCompiler,
-    ExpressPromptGenerator,
+    ExpressFormat,
 )
 # pylint: enable=import-error, wrong-import-position
 
@@ -118,15 +118,12 @@ def run_inference_and_validate(
         )
 
     # 2. Generate prompt contract instructions
-    from a2ui.inference_formats.experimental.express.format import ExpressFormat
-
     express_format = ExpressFormat([catalog])
-    system_instruction = express_format.prompt_generator.generate(
-        role_description=(
-            "You are a helpful UI assistant that outputs interfaces using A2UI Express"
-            " DSL."
-        ),
-        include_schema=True,
+    role_description = (
+        "You are a helpful UI assistant that outputs interfaces using A2UI Express DSL."
+    )
+    system_instruction = (
+        f"{role_description}\n\n{express_format.prompt_generator.generate()}"
     )
 
     # 3. Construct conversion task prompt

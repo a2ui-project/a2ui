@@ -12,9 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:convert';
+
 import '../primitives/errors.dart';
 import '../primitives/protocol_version.dart';
 import '../primitives/semver.dart';
+import '../primitives/uax31.dart';
+import 'agent_to_renderer_schemas.g.dart';
 
 /// Base class for the messages an agent sends a renderer.
 ///
@@ -53,13 +57,12 @@ abstract class AgentToRendererMessage {
   static AgentToRendererMessagePayload parseAll(
     List<Map<String, Object?>> payload, {
     required A2uiProtocolVersion protocolVersion,
-  }) =>
-      AgentToRendererMessagePayload([
-        for (final Map<String, Object?> envelope in payload)
-          AgentToRendererMessage.fromJson(
-            _checkedEnvelope(envelope, protocolVersion),
-          ),
-      ]);
+  }) => AgentToRendererMessagePayload([
+    for (final Map<String, Object?> envelope in payload)
+      AgentToRendererMessage.fromJson(
+        _checkedEnvelope(envelope, protocolVersion),
+      ),
+  ]);
 
   /// Deserializes a JSON envelope into a typed [AgentToRendererMessage].
   ///
@@ -101,8 +104,9 @@ abstract class AgentToRendererMessage {
               : _required<String>(body, 'catalogId', key),
           theme: _optionalObject(body, 'theme', key),
           sendDataModel: _optional<bool>(body, 'sendDataModel', key) ?? false,
-          components:
-              body['components'] == null ? null : _components(body, key),
+          components: body['components'] == null
+              ? null
+              : _components(body, key),
           dataModel: _optionalObject(body, 'dataModel', key),
           metadata: _metadata(body, key),
         );
@@ -119,7 +123,6 @@ abstract class AgentToRendererMessage {
           throw A2uiValidationError(
             "Message '$key' is missing required field 'value'; from v1.0 a "
             'deletion sets it to null explicitly.',
-            details: body,
           );
         }
         return UpdateDataModelMessage(
@@ -136,9 +139,14 @@ abstract class AgentToRendererMessage {
           surfaceId: _required<String>(body, 'surfaceId', key),
         );
       case 'callRendererFunction':
-        _checkKeys(body, const {'functionCallId', 'callFunction'}, key);
+        _checkKeys(body, const {
+          'surfaceId',
+          'functionCallId',
+          'callFunction',
+        }, key);
         return CallRendererFunctionMessage(
           version: version,
+          surfaceId: _optional<String>(body, 'surfaceId', key),
           functionCallId: _required<String>(body, 'functionCallId', key),
           callFunction: _callFunction(body, key, requireCatalogId: true),
         );
@@ -151,6 +159,34 @@ abstract class AgentToRendererMessage {
   }
 
   Map<String, dynamic> toJson();
+
+  /// The message types an agent may send in [version], such as
+  /// `createSurface`, in the order the version's schema lists them.
+  ///
+  /// Each is the key of a message body on the wire, and the name
+  /// `ValidationConfig.allowedMessages` takes. v1.0 adds
+  /// `callRendererFunction` and `agentFunctionResponse` to the four of v0.9.
+  static List<String> typesFor(A2uiProtocolVersion version) => [
+    ..._agentToRendererBodyKeys,
+    if (version.isAtLeast(A2uiProtocolVersion.v1_0))
+      ..._agentToRendererV1BodyKeys,
+  ];
+
+  /// The JSON schema of the messages an agent may send in [version], as the
+  /// specification publishes it: `server_to_client.json` before v1.0 and
+  /// `agent_to_renderer.json` from v1.0.
+  ///
+  /// A copy of the specification document, embedded at build time by
+  /// `tool/generate_protocol_schemas.dart` so that a package installed from
+  /// pub.dev can show a model the message schema without reading the
+  /// specification repository. Each call returns a fresh document, so a
+  /// caller may edit the result.
+  static Map<String, Object?> schemaFor(A2uiProtocolVersion version) =>
+      jsonDecode(switch (version) {
+        A2uiProtocolVersion.v0_9 => agentToRendererV0_9Json,
+        A2uiProtocolVersion.v0_9_1 => agentToRendererV0_9_1Json,
+        A2uiProtocolVersion.v1_0 => agentToRendererV1_0Json,
+      }) as Map<String, Object?>;
 }
 
 /// The message bodies an agent-to-renderer envelope may carry in every
@@ -216,7 +252,6 @@ _Envelope _readEnvelope(
 }) {
   final A2uiProtocolVersion version = A2uiProtocolVersion.fromJson(
     json['version'],
-    details: json,
   );
   final bool isV1 = version.isAtLeast(A2uiProtocolVersion.v1_0);
   final allowed = <String>{...bodyKeys, if (isV1) ...v1BodyKeys};
@@ -230,27 +265,30 @@ _Envelope _readEnvelope(
         "Message type '$key' requires protocol version "
         "'${A2uiProtocolVersion.v1_0.jsonValue}'; this message declares "
         "'${version.jsonValue}'.",
-        details: json,
+      );
+    } else if (key == 'beginRendering') {
+      throw A2uiValidationError(
+        "Unknown A2UI message type: action 'beginRendering' is not supported "
+        'in protocol version ${version.jsonValue}.',
       );
     } else {
       throw A2uiValidationError(
         "Unknown A2UI message type or envelope key '$key'. Expected "
         "'version' and one of: ${allowed.join(', ')}.",
-        details: json,
+        path: "/${key.replaceAll('~', '~0').replaceAll('/', '~1')}",
       );
     }
   }
   if (present.isEmpty) {
     throw A2uiValidationError(
       'Unknown A2UI message type. Expected one of: ${allowed.join(', ')}.',
-      details: json,
     );
   }
   if (present.length > 1) {
     throw A2uiValidationError(
+      'Message contains multiple conflicting update actions: '
       'A2UI message must contain exactly one of '
       '${allowed.join(', ')}; got ${present.join(', ')}.',
-      details: json,
     );
   }
   final String key = present.single;
@@ -268,7 +306,6 @@ void _checkKeys(
       throw A2uiValidationError(
         "Unknown field '$messageType.$key'. Expected only: "
         '${allowed.join(', ')}.',
-        details: body,
       );
     }
   }
@@ -290,7 +327,6 @@ Map<String, dynamic> _checkedEnvelope(
 ) {
   final A2uiProtocolVersion version = A2uiProtocolVersion.fromJson(
     envelope['version'],
-    details: envelope,
   );
   if (!isCatalogVersionCompatible(
     version.jsonValue,
@@ -299,7 +335,6 @@ Map<String, dynamic> _checkedEnvelope(
     throw A2uiValidationError(
       "Payload declares version '${version.jsonValue}' but this parser "
       "accepts only versions compatible with '${protocolVersion.jsonValue}'.",
-      details: envelope,
     );
   }
   return Map<String, dynamic>.from(envelope);
@@ -332,7 +367,6 @@ List<Map<String, Object?>> _envelopesOf(Object? payload) {
       throw A2uiValidationError(
         'A payload object must have string keys; got '
         '${payload.keys.map((Object? k) => k.runtimeType).toSet().join(', ')}.',
-        details: payload,
       );
     }
     if (!payload.containsKey('messages')) {
@@ -343,7 +377,6 @@ List<Map<String, Object?>> _envelopesOf(Object? payload) {
       throw A2uiValidationError(
         "A payload wrapper's 'messages' must be a list, got "
         '${wrapped.runtimeType}.',
-        details: payload,
       );
     }
     return _envelopesOf(wrapped);
@@ -351,7 +384,6 @@ List<Map<String, Object?>> _envelopesOf(Object? payload) {
   throw A2uiValidationError(
     'A payload must be a message, a list of messages, or an object wrapping a '
     "list of messages under a 'messages' key; got ${payload.runtimeType}.",
-    details: payload,
   );
 }
 
@@ -359,10 +391,7 @@ List<Map<String, Object?>> _envelopesOf(Object? payload) {
 Map<String, dynamic> _body(Map<String, dynamic> json, String key) {
   final Object? body = json[key];
   if (body is! Map) {
-    throw A2uiValidationError(
-      "Message body '$key' must be an object.",
-      details: json,
-    );
+    throw A2uiValidationError("Message body '$key' must be an object.");
   }
   return body.cast<String, dynamic>();
 }
@@ -380,14 +409,13 @@ T _required<T extends Object>(
   if (value == null) {
     throw A2uiValidationError(
       "Message '$messageType' is missing required field '$field'.",
-      details: body,
     );
   }
   if (value is! T) {
+    final typeHint = T == String ? ' ($field must be a string)' : '';
     throw A2uiValidationError(
       "Field '$messageType.$field' must be a $T, got "
-      '${value.runtimeType}.',
-      details: body,
+      '${value.runtimeType}$typeHint.',
     );
   }
   return value;
@@ -402,10 +430,10 @@ T? _optional<T extends Object>(
   final Object? value = body[field];
   if (value == null) return null;
   if (value is! T) {
+    final typeHint = T == String ? ' ($field must be a string)' : '';
     throw A2uiValidationError(
       "Field '$messageType.$field' must be a $T, got "
-      '${value.runtimeType}.',
-      details: body,
+      '${value.runtimeType}$typeHint.',
     );
   }
   return value;
@@ -422,13 +450,11 @@ Map<String, dynamic> _object(
     throw A2uiValidationError(
       "Field '$messageType.$field' must be an object, got "
       '${value.runtimeType}.',
-      details: body,
     );
   }
   if (value.keys.any((key) => key is! String)) {
     throw A2uiValidationError(
       "Field '$messageType.$field' must have string keys.",
-      details: body,
     );
   }
   return value.cast<String, dynamic>();
@@ -450,7 +476,6 @@ DateTime _timestamp(
     throw A2uiValidationError(
       "Field '$messageType.$field' must be an ISO 8601 timestamp, got "
       "'$raw'.",
-      details: body,
     );
   }
   return parsed;
@@ -461,11 +486,10 @@ Map<String, dynamic>? _optionalObject(
   Map<String, dynamic> body,
   String field,
   String messageType,
-) =>
-    body[field] == null ? null : _object(body, field, messageType);
+) => body[field] == null ? null : _object(body, field, messageType);
 
 /// Reads an optional v1.0 `metadata` object, which may hold only an
-/// `extensions` object.
+/// `extensions` object whose keys are valid UAX #31 identifiers.
 Map<String, dynamic>? _metadata(Map<String, dynamic> body, String messageType) {
   final Map<String, dynamic>? metadata = _optionalObject(
     body,
@@ -474,7 +498,21 @@ Map<String, dynamic>? _metadata(Map<String, dynamic> body, String messageType) {
   );
   if (metadata == null) return null;
   _checkKeys(metadata, const {'extensions'}, '$messageType.metadata');
-  _optionalObject(metadata, 'extensions', '$messageType.metadata');
+  final Map<String, dynamic>? extensions = _optionalObject(
+    metadata,
+    'extensions',
+    '$messageType.metadata',
+  );
+  if (extensions != null) {
+    for (final String key in extensions.keys) {
+      if (!isValidUax31Identifier(key)) {
+        throw A2uiValidationError(
+          "Extension key '$key' in '$messageType.metadata.extensions' is not "
+          'a valid UAX #31 identifier.',
+        );
+      }
+    }
+  }
   return metadata;
 }
 
@@ -487,13 +525,11 @@ List<Map<String, dynamic>> _components(
   if (raw is! List) {
     throw A2uiValidationError(
       "Field '$messageType.components' must be a list.",
-      details: body,
     );
   }
   if (raw.isEmpty) {
     throw A2uiValidationError(
       "Field '$messageType.components' must hold at least one component.",
-      details: body,
     );
   }
   return [
@@ -504,7 +540,6 @@ List<Map<String, dynamic>> _components(
         throw A2uiValidationError(
           "Field '$messageType.components' must hold objects with string "
           'keys, got ${entry.runtimeType}.',
-          details: body,
         ),
   ];
 }
@@ -549,7 +584,6 @@ A2uiFunctionResponse _functionResponse(
   if (hasValue == hasError) {
     throw A2uiValidationError(
       "Message '$messageType' must carry exactly one of 'value' and 'error'.",
-      details: body,
     );
   }
   if (hasValue) {
@@ -609,17 +643,17 @@ class CreateSurfaceMessage extends AgentToRendererMessage {
 
   @override
   Map<String, dynamic> toJson() => {
-        'version': version,
-        'createSurface': {
-          'surfaceId': surfaceId,
-          if (catalogId != null) 'catalogId': catalogId,
-          if (theme != null) 'theme': theme,
-          'sendDataModel': sendDataModel,
-          if (components != null) 'components': components,
-          if (dataModel != null) 'dataModel': dataModel,
-          if (metadata != null) 'metadata': metadata,
-        },
-      };
+    'version': version,
+    'createSurface': {
+      'surfaceId': surfaceId,
+      if (catalogId != null) 'catalogId': catalogId,
+      if (theme != null) 'theme': theme,
+      'sendDataModel': sendDataModel,
+      if (components != null) 'components': components,
+      if (dataModel != null) 'dataModel': dataModel,
+      if (metadata != null) 'metadata': metadata,
+    },
+  };
 }
 
 /// Updates a surface with a new set of components.
@@ -635,9 +669,9 @@ class UpdateComponentsMessage extends AgentToRendererMessage {
 
   @override
   Map<String, dynamic> toJson() => {
-        'version': version,
-        'updateComponents': {'surfaceId': surfaceId, 'components': components},
-      };
+    'version': version,
+    'updateComponents': {'surfaceId': surfaceId, 'components': components},
+  };
 }
 
 /// Updates the data model for an existing surface.
@@ -676,13 +710,13 @@ class UpdateDataModelMessage extends AgentToRendererMessage {
 
   @override
   Map<String, dynamic> toJson() => {
-        'version': version,
-        'updateDataModel': {
-          'surfaceId': surfaceId,
-          if (path != null) 'path': path,
-          if (hasValue || _isV1(version)) 'value': value,
-        },
-      };
+    'version': version,
+    'updateDataModel': {
+      'surfaceId': surfaceId,
+      if (path != null) 'path': path,
+      if (hasValue || _isV1(version)) 'value': value,
+    },
+  };
 }
 
 /// Signals the client to delete a surface.
@@ -693,9 +727,9 @@ class DeleteSurfaceMessage extends AgentToRendererMessage {
 
   @override
   Map<String, dynamic> toJson() => {
-        'version': version,
-        'deleteSurface': {'surfaceId': surfaceId},
-      };
+    'version': version,
+    'deleteSurface': {'surfaceId': surfaceId},
+  };
 }
 
 /// Asks the renderer to run a function on the agent's behalf. Defined from
@@ -704,6 +738,11 @@ class DeleteSurfaceMessage extends AgentToRendererMessage {
 /// The renderer answers with a [RendererFunctionResponseMessage] carrying the
 /// same [functionCallId].
 class CallRendererFunctionMessage extends AgentToRendererMessage {
+  /// Optional ID of the surface whose data model provides the evaluation
+  /// context for this call. If null, the function executes in a
+  /// surface-independent root context with an empty data model.
+  final String? surfaceId;
+
   /// Identifies this call; the renderer copies it into its response.
   final String functionCallId;
 
@@ -713,18 +752,20 @@ class CallRendererFunctionMessage extends AgentToRendererMessage {
 
   CallRendererFunctionMessage({
     required super.version,
+    this.surfaceId,
     required this.functionCallId,
     required this.callFunction,
   });
 
   @override
   Map<String, dynamic> toJson() => {
-        'version': version,
-        'callRendererFunction': {
-          'functionCallId': functionCallId,
-          'callFunction': callFunction,
-        },
-      };
+    'version': version,
+    'callRendererFunction': {
+      if (surfaceId != null) 'surfaceId': surfaceId,
+      'functionCallId': functionCallId,
+      'callFunction': callFunction,
+    },
+  };
 }
 
 /// Answers a [CallAgentFunctionMessage] the renderer sent. Defined from v1.0
@@ -740,9 +781,9 @@ class AgentFunctionResponseMessage extends AgentToRendererMessage {
 
   @override
   Map<String, dynamic> toJson() => {
-        'version': version,
-        'agentFunctionResponse': response.toJson(),
-      };
+    'version': version,
+    'agentFunctionResponse': response.toJson(),
+  };
 }
 
 /// The answer to a function call made across the wire, in either direction:
@@ -761,7 +802,7 @@ class A2uiFunctionResponse {
 
   /// A successful response returning [value].
   const A2uiFunctionResponse.value(this.functionCallId, this.value)
-      : error = null;
+    : error = null;
 
   /// A failed response reporting [error].
   const A2uiFunctionResponse.error(
@@ -770,12 +811,12 @@ class A2uiFunctionResponse {
   ) : value = null;
 
   Map<String, Object?> toJson() => {
-        'functionCallId': functionCallId,
-        if (error case final A2uiFunctionResponseError error)
-          'error': error.toJson()
-        else
-          'value': value,
-      };
+    'functionCallId': functionCallId,
+    if (error case final A2uiFunctionResponseError error)
+      'error': error.toJson()
+    else
+      'value': value,
+  };
 }
 
 /// Why a function call failed, as reported in an [A2uiFunctionResponse].
@@ -820,11 +861,11 @@ class AgentToRendererMessagePayload {
 
   /// A payload of already parsed [messages].
   AgentToRendererMessagePayload(Iterable<AgentToRendererMessage> messages)
-      : messages = List<AgentToRendererMessage>.unmodifiable(messages);
+    : messages = List<AgentToRendererMessage>.unmodifiable(messages);
 
   /// A payload carrying [message] alone.
   AgentToRendererMessagePayload.of(AgentToRendererMessage message)
-      : messages = List<AgentToRendererMessage>.unmodifiable([message]);
+    : messages = List<AgentToRendererMessage>.unmodifiable([message]);
 
   /// Parses decoded JSON into a payload.
   ///
@@ -837,11 +878,10 @@ class AgentToRendererMessagePayload {
   factory AgentToRendererMessagePayload.fromJson(
     Object? payload, {
     required A2uiProtocolVersion protocolVersion,
-  }) =>
-      AgentToRendererMessage.parseAll(
-        _envelopesOf(payload),
-        protocolVersion: protocolVersion,
-      );
+  }) => AgentToRendererMessage.parseAll(
+    _envelopesOf(payload),
+    protocolVersion: protocolVersion,
+  );
 
   /// The payload as the `{messages: [...]}` wrapper, matching
   /// `server_to_client_list_wrapper.json`.
@@ -850,8 +890,8 @@ class AgentToRendererMessagePayload {
   /// The payload as a bare list of envelopes, matching
   /// `server_to_client_list.json`.
   List<Map<String, dynamic>> toJsonList() => [
-        for (final AgentToRendererMessage message in messages) message.toJson(),
-      ];
+    for (final AgentToRendererMessage message in messages) message.toJson(),
+  ];
 }
 
 /// Reports a user-initiated action from a component.
@@ -859,7 +899,7 @@ class AgentToRendererMessagePayload {
 /// The body of the renderer-to-agent `action`, and what a surface's
 /// `onAction` emits. [ActionMessage] is the envelope that carries it to the
 /// agent.
-class A2uiClientAction {
+class A2uiRendererAction {
   final String name;
   final String surfaceId;
   final String sourceComponentId;
@@ -874,7 +914,7 @@ class A2uiClientAction {
   /// object.
   final Map<String, Object?>? metadata;
 
-  A2uiClientAction({
+  A2uiRendererAction({
     required this.name,
     required this.surfaceId,
     required this.sourceComponentId,
@@ -893,41 +933,36 @@ class A2uiClientAction {
   /// Throws [A2uiValidationError] for a missing or mistyped field, including a
   /// `timestamp` that is not an ISO 8601 instant, and, from v1.0, for a
   /// `metadata` object holding anything but `extensions`.
-  factory A2uiClientAction.fromJson(
+  factory A2uiRendererAction.fromJson(
     Map<String, dynamic> json, {
     required A2uiProtocolVersion protocolVersion,
-  }) =>
-      A2uiClientAction(
-        name: _required<String>(json, 'name', 'action'),
-        surfaceId: _required<String>(json, 'surfaceId', 'action'),
-        sourceComponentId: _required<String>(
-          json,
-          'sourceComponentId',
-          'action',
-        ),
-        timestamp: _timestamp(json, 'timestamp', 'action'),
-        context: _object(json, 'context', 'action'),
-        userMessage: _optional<String>(json, 'userMessage', 'action'),
-        catalogId: _optional<String>(json, 'catalogId', 'action'),
-        metadata: protocolVersion.isAtLeast(A2uiProtocolVersion.v1_0)
-            ? _metadata(json, 'action')
-            : _optionalObject(json, 'metadata', 'action'),
-      );
+  }) => A2uiRendererAction(
+    name: _required<String>(json, 'name', 'action'),
+    surfaceId: _required<String>(json, 'surfaceId', 'action'),
+    sourceComponentId: _required<String>(json, 'sourceComponentId', 'action'),
+    timestamp: _timestamp(json, 'timestamp', 'action'),
+    context: _object(json, 'context', 'action'),
+    userMessage: _optional<String>(json, 'userMessage', 'action'),
+    catalogId: _optional<String>(json, 'catalogId', 'action'),
+    metadata: protocolVersion.isAtLeast(A2uiProtocolVersion.v1_0)
+        ? _metadata(json, 'action')
+        : _optionalObject(json, 'metadata', 'action'),
+  );
 
   Map<String, dynamic> toJson() => {
-        'name': name,
-        'surfaceId': surfaceId,
-        'sourceComponentId': sourceComponentId,
-        'timestamp': timestamp.toUtc().toIso8601String(),
-        'context': context,
-        if (userMessage != null && userMessage!.isNotEmpty)
-          'userMessage': userMessage,
-        if (catalogId != null) 'catalogId': catalogId,
-        if (metadata != null) 'metadata': metadata,
-      };
+    'name': name,
+    'surfaceId': surfaceId,
+    'sourceComponentId': sourceComponentId,
+    'timestamp': timestamp.toUtc().toIso8601String(),
+    'context': context,
+    if (userMessage != null && userMessage!.isNotEmpty)
+      'userMessage': userMessage,
+    if (catalogId != null) 'catalogId': catalogId,
+    if (metadata != null) 'metadata': metadata,
+  };
 }
 
-/// Reports a client-side error.
+/// Reports a renderer-side error.
 ///
 /// The body of the renderer-to-agent `error`, and what a surface's `onError`
 /// emits. [ErrorMessage] is the envelope that carries it to the agent.
@@ -938,7 +973,7 @@ class A2uiClientAction {
 /// a generic error: before v1.0 it names a [surfaceId]; from v1.0 it names
 /// exactly one of [surfaceId] and [functionCallId]. A generic error may carry
 /// further fields, kept in [details] and [additionalProperties].
-class A2uiClientError {
+class A2uiRendererError {
   final String code;
 
   /// The surface the error concerns. Null only for a v1.0 generic error that
@@ -952,7 +987,7 @@ class A2uiClientError {
   ///
   /// Required of the path errors, so it is carried rather than folded into
   /// [details]: an agent reading a validation failure needs the field it
-  /// names, and a round trip through [toJson] and [A2uiClientError.fromJson]
+  /// names, and a round trip through [toJson] and [A2uiRendererError.fromJson]
   /// would otherwise lose it.
   final String? path;
 
@@ -966,12 +1001,12 @@ class A2uiClientError {
   /// round trip does not lose them.
   final Map<String, Object?> additionalProperties;
 
-  /// Creates a client-side error report.
+  /// Creates a renderer-side error report.
   ///
   /// Throws [A2uiValidationError] when [code] is [validationFailedCode] and
   /// the error names no non-empty [path] or no [surfaceId], or carries
   /// [details] or [additionalProperties].
-  A2uiClientError({
+  A2uiRendererError({
     required this.code,
     this.surfaceId,
     required this.message,
@@ -980,8 +1015,8 @@ class A2uiClientError {
     this.details,
     Map<String, Object?>? additionalProperties,
   }) : additionalProperties = Map<String, Object?>.unmodifiable(
-          additionalProperties ?? const <String, Object?>{},
-        ) {
+         additionalProperties ?? const <String, Object?>{},
+       ) {
     if (code != validationFailedCode) return;
     final String? path = this.path;
     if (path == null || path.isEmpty) {
@@ -1032,24 +1067,24 @@ class A2uiClientError {
   /// error that names no `surfaceId` or non-empty `path` or carries any other
   /// field, and for a generic error that names no `surfaceId` before v1.0, or
   /// not exactly one of `surfaceId` and `functionCallId` from v1.0.
-  factory A2uiClientError.fromJson(
+  factory A2uiRendererError.fromJson(
     Map<String, dynamic> json, {
     required A2uiProtocolVersion protocolVersion,
   }) {
     final String code = _required<String>(json, 'code', 'error');
     final bool isV1 = protocolVersion.isAtLeast(A2uiProtocolVersion.v1_0);
-    final bool isPathError =
-        isV1 ? pathErrorCodes.contains(code) : code == validationFailedCode;
+    final bool isPathError = isV1
+        ? pathErrorCodes.contains(code)
+        : code == validationFailedCode;
     if (isPathError) {
       final String? path = _optional<String>(json, 'path', 'error');
       if (path == null || path.isEmpty) {
         throw A2uiValidationError(
           "Field 'error.path' is required of a '$code' error.",
-          details: json,
         );
       }
       _checkKeys(json, _pathErrorKeys, 'error');
-      return A2uiClientError(
+      return A2uiRendererError(
         code: code,
         surfaceId: _required<String>(json, 'surfaceId', 'error'),
         message: _required<String>(json, 'message', 'error'),
@@ -1066,7 +1101,6 @@ class A2uiClientError {
         throw A2uiValidationError(
           "A '$code' error must name exactly one of 'error.surfaceId' and "
           "'error.functionCallId'.",
-          details: json,
         );
       }
     } else {
@@ -1081,7 +1115,7 @@ class A2uiClientError {
       'details',
       if (isV1) 'functionCallId',
     };
-    return A2uiClientError(
+    return A2uiRendererError(
       code: code,
       surfaceId: surfaceId,
       message: _required<String>(json, 'message', 'error'),
@@ -1096,24 +1130,24 @@ class A2uiClientError {
   }
 
   Map<String, dynamic> toJson() => {
-        ...additionalProperties,
-        'code': code,
-        if (surfaceId != null) 'surfaceId': surfaceId,
-        if (functionCallId != null) 'functionCallId': functionCallId,
-        'message': message,
-        if (path != null) 'path': path,
-        if (details != null) 'details': details,
-      };
+    ...additionalProperties,
+    'code': code,
+    if (surfaceId != null) 'surfaceId': surfaceId,
+    if (functionCallId != null) 'functionCallId': functionCallId,
+    'message': message,
+    if (path != null) 'path': path,
+    if (details != null) 'details': details,
+  };
 }
 
 /// Base class for the messages a renderer sends an agent.
 ///
 /// The `action` and `error` envelopes, and, from v1.0, the
 /// `callAgentFunction` and `rendererFunctionResponse` envelopes. A renderer
-/// reports a user-initiated action as an [ActionMessage] and a client-side
+/// reports a user-initiated action as an [ActionMessage] and a renderer-side
 /// failure as an [ErrorMessage]. Each wraps the body a surface's event source
-/// already emits, [A2uiClientAction] or [A2uiClientError], so an envelope is
-/// built around the value a listener received rather than from a second
+/// already emits, [A2uiRendererAction] or [A2uiRendererError], so an envelope
+/// is built around the value a listener received rather than from a second
 /// representation of it.
 ///
 /// A whole payload of them is a [RendererToAgentMessagePayload]; the other
@@ -1137,21 +1171,20 @@ abstract class RendererToAgentMessage {
   static RendererToAgentMessagePayload parseAll(
     List<Map<String, Object?>> payload, {
     required A2uiProtocolVersion protocolVersion,
-  }) =>
-      RendererToAgentMessagePayload([
-        for (final Map<String, Object?> envelope in payload)
-          RendererToAgentMessage.fromJson(
-            _checkedEnvelope(envelope, protocolVersion),
-          ),
-      ]);
+  }) => RendererToAgentMessagePayload([
+    for (final Map<String, Object?> envelope in payload)
+      RendererToAgentMessage.fromJson(
+        _checkedEnvelope(envelope, protocolVersion),
+      ),
+  ]);
 
   /// Deserializes a JSON envelope into a typed [RendererToAgentMessage].
   ///
   /// Throws [A2uiValidationError] if `version` is missing or unsupported, if
   /// the envelope does not carry exactly one message body its version
   /// defines, if it carries any other key, or if the body breaks its
-  /// version's rules (see [A2uiClientAction.fromJson] and
-  /// [A2uiClientError.fromJson]).
+  /// version's rules (see [A2uiRendererAction.fromJson] and
+  /// [A2uiRendererError.fromJson]).
   factory RendererToAgentMessage.fromJson(Map<String, dynamic> json) {
     final _Envelope envelope = _readEnvelope(
       json,
@@ -1166,7 +1199,7 @@ abstract class RendererToAgentMessage {
       case 'action':
         return ActionMessage(
           version: version,
-          action: A2uiClientAction.fromJson(
+          action: A2uiRendererAction.fromJson(
             body,
             protocolVersion: protocolVersion,
           ),
@@ -1174,17 +1207,17 @@ abstract class RendererToAgentMessage {
       case 'error':
         return ErrorMessage(
           version: version,
-          error: A2uiClientError.fromJson(
+          error: A2uiRendererError.fromJson(
             body,
             protocolVersion: protocolVersion,
           ),
         );
       case 'callAgentFunction':
-        _checkKeys(
-          body,
-          const {'surfaceId', 'functionCallId', 'callFunction'},
-          key,
-        );
+        _checkKeys(body, const {
+          'surfaceId',
+          'functionCallId',
+          'callFunction',
+        }, key);
         return CallAgentFunctionMessage(
           version: version,
           surfaceId: _required<String>(body, 'surfaceId', key),
@@ -1205,29 +1238,29 @@ abstract class RendererToAgentMessage {
 /// Carries a user-initiated action to the agent.
 class ActionMessage extends RendererToAgentMessage {
   /// The action, as a surface's `onAction` emitted it.
-  final A2uiClientAction action;
+  final A2uiRendererAction action;
 
   ActionMessage({required super.version, required this.action});
 
   @override
   Map<String, dynamic> toJson() => {
-        'version': version,
-        'action': action.toJson(),
-      };
+    'version': version,
+    'action': action.toJson(),
+  };
 }
 
-/// Carries a client-side error to the agent.
+/// Carries a renderer-side error to the agent.
 class ErrorMessage extends RendererToAgentMessage {
   /// The error, as a surface's `onError` emitted it.
-  final A2uiClientError error;
+  final A2uiRendererError error;
 
   ErrorMessage({required super.version, required this.error});
 
   @override
   Map<String, dynamic> toJson() => {
-        'version': version,
-        'error': error.toJson(),
-      };
+    'version': version,
+    'error': error.toJson(),
+  };
 }
 
 /// Asks the agent to run a function on the renderer's behalf. Defined from
@@ -1255,13 +1288,13 @@ class CallAgentFunctionMessage extends RendererToAgentMessage {
 
   @override
   Map<String, dynamic> toJson() => {
-        'version': version,
-        'callAgentFunction': {
-          'surfaceId': surfaceId,
-          'functionCallId': functionCallId,
-          'callFunction': callFunction,
-        },
-      };
+    'version': version,
+    'callAgentFunction': {
+      'surfaceId': surfaceId,
+      'functionCallId': functionCallId,
+      'callFunction': callFunction,
+    },
+  };
 }
 
 /// Answers a [CallRendererFunctionMessage] the agent sent. Defined from v1.0
@@ -1277,9 +1310,9 @@ class RendererFunctionResponseMessage extends RendererToAgentMessage {
 
   @override
   Map<String, dynamic> toJson() => {
-        'version': version,
-        'rendererFunctionResponse': response.toJson(),
-      };
+    'version': version,
+    'rendererFunctionResponse': response.toJson(),
+  };
 }
 
 /// A whole renderer-to-agent payload, normalized to the messages it carries.
@@ -1302,11 +1335,11 @@ class RendererToAgentMessagePayload {
 
   /// A payload of already built [messages].
   RendererToAgentMessagePayload(Iterable<RendererToAgentMessage> messages)
-      : messages = List<RendererToAgentMessage>.unmodifiable(messages);
+    : messages = List<RendererToAgentMessage>.unmodifiable(messages);
 
   /// A payload carrying [message] alone.
   RendererToAgentMessagePayload.of(RendererToAgentMessage message)
-      : messages = List<RendererToAgentMessage>.unmodifiable([message]);
+    : messages = List<RendererToAgentMessage>.unmodifiable([message]);
 
   /// Parses decoded JSON into a payload.
   ///
@@ -1319,11 +1352,10 @@ class RendererToAgentMessagePayload {
   factory RendererToAgentMessagePayload.fromJson(
     Object? payload, {
     required A2uiProtocolVersion protocolVersion,
-  }) =>
-      RendererToAgentMessage.parseAll(
-        _envelopesOf(payload),
-        protocolVersion: protocolVersion,
-      );
+  }) => RendererToAgentMessage.parseAll(
+    _envelopesOf(payload),
+    protocolVersion: protocolVersion,
+  );
 
   /// The payload as the `{messages: [...]}` wrapper, matching
   /// `client_to_server_list_wrapper.json`.
@@ -1332,6 +1364,6 @@ class RendererToAgentMessagePayload {
   /// The payload as a bare list of envelopes, matching
   /// `client_to_server_list.json`.
   List<Map<String, dynamic>> toJsonList() => [
-        for (final RendererToAgentMessage message in messages) message.toJson(),
-      ];
+    for (final RendererToAgentMessage message in messages) message.toJson(),
+  ];
 }

@@ -22,6 +22,7 @@ from a2ui.core.catalog import (
     FunctionImplementation,
     ModelComponentApi,
 )
+from a2ui.core.exceptions import A2uiCatalogError, A2uiValidationError
 from a2ui.core.processing import (
     CapabilitiesOptions,
     MessageProcessor,
@@ -32,10 +33,12 @@ from a2ui.core.resolution import (
     DataContext,
     GenericBinder,
     MissingDataBindingWarning,
+    NodeResolver,
 )
 from a2ui.core.rpc import CallOptions
 from a2ui.core.schema.v0_9.constants import PROTOCOL_VERSION
 from a2ui.core.schema.v1_0.common_types import FunctionCall
+from a2ui.core.state import SurfaceModel
 from a2ui.core.validation import STRICT_VALIDATION
 
 
@@ -47,7 +50,7 @@ def mock_catalog():
             self.protocol_version = PROTOCOL_VERSION
             self.version = PROTOCOL_VERSION
             self.catalog_id = "https://a2ui.org/mock.json"
-            self.catalog_schema = {"components": {}}
+            self.validation_schema = {"components": {}}
             self.single_refs = set()
             self.list_refs = set()
 
@@ -65,12 +68,12 @@ def mock_catalog():
 
 
 def test_message_processor_multi_catalog_surface_propagation():
-    cat1 = Catalog(catalog_id="cat1", protocol_version="v1.0", components=[])
-    cat2 = Catalog(catalog_id="cat2", protocol_version="v1.0", components=[])
+    cat1 = Catalog(catalog_id="cat1", protocol_version="1.0", components=[])
+    cat2 = Catalog(catalog_id="cat2", protocol_version="1.0", components=[])
     processor = MessageProcessor(catalogs=[cat1, cat2])
 
     create_msg = {
-        "version": "v1.0",
+        "version": "1.0",
         "createSurface": {
             "surfaceId": "surface_multi",
             "catalogId": "cat1",
@@ -172,7 +175,10 @@ def test_message_processor_custom_catalog_component_validation():
 
     processor.process_messages([{
         "version": PROTOCOL_VERSION,
-        "createSurface": {"surfaceId": "s1", "catalogId": catalog.catalog_id},
+        "createSurface": {
+            "surfaceId": "s1",
+            "catalogId": catalog.catalog_id,
+        },
     }])
 
     processor.process_messages([{
@@ -206,7 +212,11 @@ def test_message_processor_custom_catalog_component_validation():
             "version": PROTOCOL_VERSION,
             "updateComponents": {
                 "surfaceId": "s1",
-                "components": [{"id": "root", "component": "Chart", "title": "Sales"}],
+                "components": [{
+                    "id": "root",
+                    "component": "Chart",
+                    "title": "Sales",
+                }],
             },
         }])
 
@@ -214,6 +224,119 @@ def test_message_processor_custom_catalog_component_validation():
 def test_message_processor_empty_catalogs_throws():
     with pytest.raises(ValueError, match="At least one catalog must be provided"):
         MessageProcessor(catalogs=[])
+
+
+def test_message_processor_add_catalog_resolves_later_create_surface():
+    processor = MessageProcessor(
+        catalogs=[Catalog(catalog_id="cat1", protocol_version="1.0", components=[])]
+    )
+    create_msg = {
+        "version": "1.0",
+        "createSurface": {"surfaceId": "s1", "catalogId": "late"},
+    }
+    with pytest.raises(A2uiCatalogError):
+        processor.process_messages([create_msg])
+
+    processor.add_catalog(
+        Catalog(catalog_id="late", protocol_version="1.0", components=[])
+    )
+    processor.process_messages([create_msg])
+
+    surface = processor.model.get_surface("s1")
+    assert surface is not None
+    assert surface.default_catalog.catalog_id == "late"
+
+
+def test_message_processor_add_catalog_rejects_held_catalog_id():
+    processor = MessageProcessor(
+        catalogs=[Catalog(catalog_id="cat1", protocol_version="1.0", components=[])]
+    )
+
+    with pytest.raises(A2uiCatalogError):
+        processor.add_catalog(
+            Catalog(catalog_id="cat1", protocol_version="1.0", components=[])
+        )
+
+
+def test_message_processor_add_catalog_lists_it_in_renderer_capabilities():
+    processor = MessageProcessor(
+        catalogs=[Catalog(catalog_id="cat1", protocol_version="1.0", components=[])]
+    )
+    processor.add_catalog(
+        Catalog(catalog_id="late", protocol_version="1.0", components=[])
+    )
+
+    caps = processor.get_renderer_capabilities(CapabilitiesOptions(versions=["1.0"]))
+
+    assert caps["1.0"]["supportedCatalogIds"] == ["cat1", "late"]
+
+
+@pytest.mark.asyncio
+async def test_message_processor_add_catalog_resolves_call_renderer_function():
+    class GreetArgs(BaseModel):
+        user: str
+
+    processor = MessageProcessor(
+        catalogs=[Catalog(catalog_id="cat1", protocol_version="1.0", components=[])]
+    )
+    processor.add_catalog(
+        Catalog(
+            catalog_id="late",
+            protocol_version="1.0",
+            components=[],
+            functions=[
+                FunctionImplementation(
+                    name="greet",
+                    schema=GreetArgs,
+                    execute=lambda args, context=None, abort_signal=None: (
+                        f"Hi {args['user']}"
+                    ),
+                    allowed_callers="rendererOrAgent",
+                )
+            ],
+        )
+    )
+
+    resp = await processor.process_messages_async([{
+        "version": "1.0",
+        "callRendererFunction": {
+            "functionCallId": "rpc-1",
+            "callFunction": {
+                "@call": "greet",
+                "catalogId": "late",
+                "args": {"user": "Alice"},
+            },
+        },
+    }])
+
+    assert len(resp) == 1
+    assert resp[0]["rendererFunctionResponse"]["value"] == "Hi Alice"
+
+
+def test_message_processor_add_catalog_call_on_earlier_surface_not_found():
+    processor = MessageProcessor(
+        catalogs=[Catalog(catalog_id="cat1", protocol_version="1.0", components=[])]
+    )
+    processor.process_messages([{
+        "version": "1.0",
+        "createSurface": {"surfaceId": "s1", "catalogId": "cat1"},
+    }])
+    processor.add_catalog(
+        Catalog(catalog_id="late", protocol_version="1.0", components=[])
+    )
+
+    with pytest.raises(A2uiCatalogError, match="Catalog not found: late"):
+        processor.process_messages([{
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s1",
+                "components": [{
+                    "id": "root",
+                    "component": "Text",
+                    "text": {"@call": "fn", "catalogId": "late", "args": {}},
+                }],
+            },
+        }])
 
 
 def test_message_processor_pydantic_model_payload(mock_catalog):
@@ -266,10 +389,13 @@ def test_message_processor_rpc_error_handling(mock_catalog):
         options=CallOptions(function_call_id="call_123"),
     )
     processor.process_messages([{
-        "version": "v1.0",
+        "version": "1.0",
         "agentFunctionResponse": {
             "functionCallId": "call_123",
-            "error": {"code": "INVALID_PARAMS", "message": "Missing param"},
+            "error": {
+                "code": "INVALID_PARAMS",
+                "message": "Missing param",
+            },
         },
     }])
     assert fut.done()
@@ -300,17 +426,21 @@ async def test_message_processor_call_renderer_function_async_coroutine():
 
     processor = MessageProcessor(catalogs=[cat])
     resp = await processor.process_messages_async([{
-        "version": "v1.0",
+        "version": "1.0",
         "callRendererFunction": {
             "functionCallId": "async_call_1",
-            "callFunction": {"call": "asyncUrl", "args": {}},
+            "callFunction": {
+                "call": "asyncUrl",
+                "catalogId": cat.id,
+                "args": {},
+            },
         },
     }])
     assert len(resp) == 1
     assert resp[0]["rendererFunctionResponse"]["functionCallId"] == "async_call_1"
 
 
-def test_message_processor_disposal_cancels_pending_calls(mock_catalog):
+def test_rpc_handler_disposal_cancels_pending_calls(mock_catalog):
     from a2ui.core.exceptions import A2uiRpcError, RpcErrorCode
 
     options = MessageProcessorOptions(outbound_listener=lambda msg: None)
@@ -372,7 +502,7 @@ async def test_message_processor_call_agent_function(mock_catalog):
     assert outbound_msgs[0]["callAgentFunction"]["functionCallId"] == "call_proc_1"
 
     processor.process_messages([{
-        "version": "v1.0",
+        "version": "1.0",
         "agentFunctionResponse": {
             "functionCallId": "call_proc_1",
             "value": {"status": "ok"},
@@ -426,7 +556,7 @@ async def test_message_processor_process_operation_async():
 
     # 2. RPC op returns response dictionary
     rpc_op = InternalCallRendererFunctionOp(
-        version="v1.0",
+        version="1.0",
         function_call_id="call_async_1",
         call="testFunc",
         catalog_id=cat.catalog_id,
@@ -441,17 +571,17 @@ async def test_message_processor_process_operation_async():
 def test_message_processor_component_catalog_change_recreates():
     cat_a = Catalog(
         catalog_id="cat_a",
-        protocol_version="v1.0",
+        protocol_version="1.0",
         components=[ComponentApi(name="Box", schema={"type": "object"})],
     )
     cat_b = Catalog(
         catalog_id="cat_b",
-        protocol_version="v1.0",
+        protocol_version="1.0",
         components=[ComponentApi(name="Box", schema={"type": "object"})],
     )
     processor = MessageProcessor(catalogs=[cat_a, cat_b])
     processor.process_messages([{
-        "version": "v1.0",
+        "version": "1.0",
         "createSurface": {
             "surfaceId": "s1",
             "catalogId": "cat_a",
@@ -474,7 +604,7 @@ def test_message_processor_component_catalog_change_recreates():
 
     # Update component with different catalogId
     processor.process_messages([{
-        "version": "v1.0",
+        "version": "1.0",
         "updateComponents": {
             "surfaceId": "s1",
             "components": [{"id": "c1", "component": "Box", "catalogId": "cat_b"}],
@@ -495,9 +625,10 @@ def test_create_surface_data_model_before_components_avoids_warning():
     with warnings.catch_warnings(record=True) as recorded_warnings:
         warnings.simplefilter("always")
         processor.process_messages([{
-            "version": "v1.0",
+            "version": "1.0",
             "createSurface": {
                 "surfaceId": "s_ordered",
+                "catalogId": BasicCatalogV10().catalog_id,
                 "dataModel": {"userName": "Alice"},
                 "components": [{
                     "id": "root",
@@ -525,7 +656,7 @@ def test_v1_0_adapter_drops_theme_from_create_surface():
 
     adapter = V1Point0Adapter()
     ops = adapter.extract_operations({
-        "version": "v1.0",
+        "version": "1.0",
         "createSurface": {
             "surfaceId": "s_v1",
             "catalogId": "basic",
@@ -551,20 +682,79 @@ def test_v1_0_adapter_drops_theme_from_create_surface():
     assert raw_ops[0].theme is None
 
 
-def test_message_processor_component_partial_update_preserves_catalog_when_omitted():
+def test_message_processor_component_partial_update_preserves_catalog_when_omitted_before_v1_0():
     cat_a = Catalog(
         catalog_id="cat_a",
-        protocol_version="v1.0",
+        protocol_version="v0.9",
         components=[ComponentApi(name="Box", schema={"type": "object"})],
     )
     cat_b = Catalog(
         catalog_id="cat_b",
-        protocol_version="v1.0",
+        protocol_version="v0.9",
+        components=[ComponentApi(name="Box", schema={"type": "object"})],
+    )
+    processor = MessageProcessor(catalogs=[cat_a, cat_b])
+    processor.process_messages([
+        {
+            "version": "v0.9",
+            "createSurface": {"surfaceId": "s1", "catalogId": "cat_a"},
+        },
+        {
+            "version": "v0.9",
+            "updateComponents": {
+                "surfaceId": "s1",
+                "components": [{"id": "c1", "component": "Box", "catalogId": "cat_b"}],
+            },
+        },
+    ])
+    surface = processor.model.get_surface("s1")
+    assert surface is not None
+    original_comp = surface.components_model.get("c1")
+    assert original_comp is not None
+    # Before v1.0, catalogId on a component is an ordinary custom property (#4012).
+    assert original_comp.catalog is cat_a
+    assert original_comp.properties.get("catalogId") == "cat_b"
+    original_comp.catalog = cat_b
+
+    events: list[str] = []
+    surface.components_model.on_deleted.subscribe(
+        lambda cid: events.append(f"del_{cid}")
+    )
+    surface.components_model.on_created.subscribe(
+        lambda c: events.append(f"create_{c.id}")
+    )
+
+    # Before v1.0, a partial update without catalogId keeps the existing
+    # catalog and does not recreate the component.
+    processor.process_messages([{
+        "version": "v0.9",
+        "updateComponents": {
+            "surfaceId": "s1",
+            "components": [{"id": "c1", "title": "Updated Title"}],
+        },
+    }])
+    updated_comp = surface.components_model.get("c1")
+    assert updated_comp is not None
+    assert updated_comp.catalog is cat_b
+    assert updated_comp is original_comp
+    assert updated_comp.properties.get("title") == "Updated Title"
+    assert events == []
+
+
+def test_message_processor_v10_component_update_without_catalog_id_uses_surface_default():
+    cat_a = Catalog(
+        catalog_id="cat_a",
+        protocol_version="1.0",
+        components=[ComponentApi(name="Box", schema={"type": "object"})],
+    )
+    cat_b = Catalog(
+        catalog_id="cat_b",
+        protocol_version="1.0",
         components=[ComponentApi(name="Box", schema={"type": "object"})],
     )
     processor = MessageProcessor(catalogs=[cat_a, cat_b])
     processor.process_messages([{
-        "version": "v1.0",
+        "version": "1.0",
         "createSurface": {
             "surfaceId": "s1",
             "catalogId": "cat_a",
@@ -577,25 +767,1080 @@ def test_message_processor_component_partial_update_preserves_catalog_when_omitt
     assert original_comp is not None
     assert original_comp.catalog is cat_b
 
-    events: list[str] = []
-    surface.components_model.on_deleted.subscribe(
-        lambda cid: events.append(f"del_{cid}")
-    )
-    surface.components_model.on_created.subscribe(
-        lambda c: events.append(f"create_{c.id}")
-    )
-
-    # Partial update without catalogId should preserve existing catalog and NOT recreate component
+    # From v1.0 an update that names no catalogId resolves to the surface
+    # default, not to the catalog of the component it replaces.
     processor.process_messages([{
-        "version": "v1.0",
+        "version": "1.0",
         "updateComponents": {
             "surfaceId": "s1",
-            "components": [{"id": "c1", "title": "Updated Title"}],
+            "components": [{"id": "c1", "component": "Box", "title": "Updated"}],
         },
     }])
     updated_comp = surface.components_model.get("c1")
     assert updated_comp is not None
-    assert updated_comp.catalog is cat_b
-    assert updated_comp is original_comp
-    assert updated_comp.properties.get("title") == "Updated Title"
-    assert events == []
+    assert updated_comp.catalog is cat_a
+    assert updated_comp is not original_comp
+    assert updated_comp.properties.get("title") == "Updated"
+
+
+def test_get_renderer_data_model_without_version_rejects_mixed_versions():
+    from a2ui.core.basic_catalog import v0_9, v1_0
+
+    processor = MessageProcessor(
+        catalogs=[v1_0.BasicCatalog(), v0_9.BasicCatalog()],
+        options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
+    )
+    processor.process_messages([{
+        "version": "1.0",
+        "createSurface": {"surfaceId": "s", "sendDataModel": True},
+    }])
+    processor.process_messages([{
+        "version": "v0.9",
+        "createSurface": {
+            "surfaceId": "t",
+            "catalogId": v0_9.BasicCatalog().catalog_id,
+            "sendDataModel": True,
+        },
+    }])
+
+    # A v1.0 surface without a default catalog still counts as a v1.0 surface.
+    with pytest.raises(
+        A2uiValidationError, match="Multiple protocol versions detected"
+    ):
+        processor.get_renderer_data_model()
+
+
+def test_message_processor_v10_call_args_unchecked_without_validation_config():
+    from a2ui.core.basic_catalog import v1_0
+
+    shout_catalog = Catalog.from_json({
+        "catalogId": "shout-v10",
+        "protocolVersion": "1.0",
+        "components": {},
+        "functions": {
+            "shout": {
+                "type": "object",
+                "returnType": "string",
+                "properties": {
+                    "@call": {"const": "shout"},
+                    "args": {
+                        "type": "object",
+                        "properties": {"value": {"type": "string"}},
+                        "required": ["value"],
+                        "additionalProperties": False,
+                    },
+                },
+                "required": ["@call", "args"],
+            }
+        },
+    })
+    processor = MessageProcessor(catalogs=[v1_0.BasicCatalog(), shout_catalog])
+    processor.process_messages([{
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "s",
+            "catalogId": v1_0.BasicCatalog().catalog_id,
+        },
+    }])
+
+    # Without a validation config, a call's catalog is still resolved, but
+    # its arguments are not checked against it.
+    processor.process_messages([{
+        "version": "1.0",
+        "updateComponents": {
+            "surfaceId": "s",
+            "components": [{
+                "id": "root",
+                "component": "Text",
+                "text": {
+                    "@call": "shout",
+                    "catalogId": "shout-v10",
+                    "args": {"value": 3},
+                },
+            }],
+        },
+    }])
+    surface = processor.model.get_surface("s")
+    assert surface is not None
+    assert surface.components_model.get("root") is not None
+
+
+_V10_SHOUT_CATALOG_ID = "https://example.com/v10/shout_catalog.json"
+
+
+def _v10_generated_basic_and_custom_processor() -> tuple[MessageProcessor, str]:
+    """A strict processor with the generated basic catalog plus a custom one.
+
+    The basic catalog is built with `Catalog.from_json` from the generated
+    v1.0 basic schema, which embeds the published `FunctionCall` def. The
+    custom catalog declares a `Badge` component, a `shout` function, and a
+    `formatString` whose args differ from basic's.
+    """
+    from a2ui.core.basic_catalog import BasicCatalog
+
+    basic_schema = BasicCatalog("1.0").catalog_schema
+    basic = Catalog.from_json(basic_schema, protocol_version="1.0")
+
+    def fn_schema(name: str, arg: str) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "returnType": "string",
+            "properties": {
+                "@call": {"const": name},
+                "args": {
+                    "type": "object",
+                    "properties": {arg: {"type": "string"}},
+                    "required": [arg],
+                    "additionalProperties": False,
+                },
+            },
+            "required": ["@call", "args"],
+        }
+
+    custom = Catalog.from_json(
+        {
+            "catalogId": _V10_SHOUT_CATALOG_ID,
+            "components": {
+                "Badge": {
+                    "type": "object",
+                    "properties": {
+                        "component": {"const": "Badge"},
+                        "label": {"$ref": "common_types.json#/$defs/DynamicString"},
+                    },
+                    "required": ["component", "label"],
+                }
+            },
+            "functions": {
+                "shout": fn_schema("shout", "value"),
+                "formatString": fn_schema("formatString", "phrase"),
+            },
+        },
+        catalog_id=_V10_SHOUT_CATALOG_ID,
+        protocol_version="1.0",
+    )
+    processor = MessageProcessor(
+        catalogs=[basic, custom],
+        options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
+    )
+    processor.process_messages([{
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "s",
+            "catalogId": basic.catalog_id,
+        },
+    }])
+    return processor, basic.catalog_id
+
+
+def _v10_update(processor: MessageProcessor, *components: dict[str, Any]) -> None:
+    processor.process_messages([{
+        "version": "1.0",
+        "updateComponents": {
+            "surfaceId": "s",
+            "components": list(components),
+        },
+    }])
+
+
+def test_v10_generated_basic_catalog_accepts_call_naming_another_catalog():
+    processor, _ = _v10_generated_basic_and_custom_processor()
+
+    _v10_update(
+        processor,
+        {
+            "id": "root",
+            "component": "Text",
+            "text": {
+                "@call": "shout",
+                "catalogId": _V10_SHOUT_CATALOG_ID,
+                "args": {"value": "hi"},
+            },
+        },
+    )
+
+    with pytest.raises(A2uiValidationError, match="'shout'") as excinfo:
+        _v10_update(
+            processor,
+            {
+                "id": "root",
+                "component": "Text",
+                "text": {
+                    "@call": "shout",
+                    "catalogId": _V10_SHOUT_CATALOG_ID,
+                    "args": {"value": 3},
+                },
+            },
+        )
+    assert [(d.path, d.code) for d in excinfo.value.details] == [
+        ("components.root.text.args.value", "type_mismatch")
+    ]
+
+
+def test_v10_catalogless_call_is_checked_against_surface_default_not_component():
+    # The component's own catalog would reject each call; the surface default
+    # (basic) accepts it. Since the component's catalog isn't the surface
+    # default, component validation leaves the call to the processor's pass.
+    processor, _ = _v10_generated_basic_and_custom_processor()
+
+    _v10_update(
+        processor,
+        {
+            "id": "root",
+            "component": "Badge",
+            "catalogId": _V10_SHOUT_CATALOG_ID,
+            # custom's formatString takes `phrase`; basic's takes `value`.
+            "label": {"@call": "formatString", "args": {"value": "hi"}},
+        },
+    )
+    _v10_update(
+        processor,
+        {
+            "id": "root",
+            "component": "Badge",
+            "catalogId": _V10_SHOUT_CATALOG_ID,
+            # Only basic declares `pluralize`.
+            "label": {
+                "@call": "pluralize",
+                "args": {"value": 1, "one": "item", "other": "items"},
+            },
+        },
+    )
+
+    with pytest.raises(A2uiValidationError) as excinfo:
+        _v10_update(
+            processor,
+            {
+                "id": "root",
+                "component": "Badge",
+                "catalogId": _V10_SHOUT_CATALOG_ID,
+                "label": {"@call": "formatString", "args": {"phrase": "hi"}},
+            },
+        )
+    codes = [(d.path, d.code) for d in excinfo.value.details]
+    assert ("components.root.label", "missing_field") in codes
+
+
+def test_v10_unknown_function_does_not_hide_schema_error_in_other_component():
+    processor, _ = _v10_generated_basic_and_custom_processor()
+
+    with pytest.raises(A2uiValidationError) as excinfo:
+        _v10_update(
+            processor,
+            {"id": "root", "component": "Column", "children": ["t2"]},
+            {"id": "t1", "component": "Text", "text": {"@call": "noSuchFn"}},
+            {"id": "t2", "component": "Text"},
+        )
+    codes = [(d.path, d.code) for d in excinfo.value.details]
+    assert ("components.t1.text", "unrecognized_function") in codes
+    assert any(
+        path.startswith("components.t2") and code == "missing_field"
+        for path, code in codes
+    )
+    assert "noSuchFn" in str(excinfo.value)
+    assert "'text' is a required property" in str(excinfo.value)
+
+
+def test_v10_component_naming_default_catalog_checks_catalogless_calls_once():
+    # A component that names the surface default catalog is in the catalog
+    # its catalogless calls run in, so component validation checks them, and
+    # the processor's pass doesn't report them a second time.
+    processor, basic_id = _v10_generated_basic_and_custom_processor()
+
+    with pytest.raises(A2uiValidationError) as excinfo:
+        _v10_update(
+            processor,
+            {
+                "id": "root",
+                "component": "Text",
+                "catalogId": basic_id,
+                "text": {"@call": "noSuchFn"},
+            },
+        )
+    codes = [(d.path, d.code) for d in excinfo.value.details]
+    assert codes.count(("components.root.text", "unrecognized_function")) == 1
+
+
+def test_v10_calls_in_unknown_component_type_are_checked_by_processor():
+    # With unknown component types allowed, component validation can't check
+    # the component's properties, but it still checks the calls in them, so
+    # the calls the processor leaves to it are not skipped.
+    from a2ui.core.basic_catalog import BasicCatalog
+    from a2ui.core.validation import ValidationConfig
+
+    basic = Catalog.from_json(
+        BasicCatalog("1.0").catalog_schema, protocol_version="1.0"
+    )
+    processor = MessageProcessor(
+        catalogs=[basic],
+        options=MessageProcessorOptions(
+            validation_config=ValidationConfig(allow_unknown_elements=True)
+        ),
+    )
+    processor.process_messages([{
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "s",
+            "catalogId": basic.catalog_id,
+        },
+    }])
+
+    def details(call: dict[str, Any]) -> list[tuple[str, str]]:
+        try:
+            _v10_update(processor, {"id": "root", "component": "Widget", "text": call})
+        except A2uiValidationError as e:
+            return [(d.path, d.code) for d in e.details]
+        return []
+
+    assert not details({"@call": "formatString", "args": {"value": "hi"}})
+    assert details({"@call": "@index", "catalogId": basic.catalog_id}) == [
+        ("components.root.text.catalogId", "extra_field")
+    ]
+    assert details({"@call": "formatString"}) == [
+        ("components.root.text", "missing_field")
+    ]
+
+
+def test_v10_index_call_naming_a_catalog_is_rejected_by_processor():
+    processor, basic_id = _v10_generated_basic_and_custom_processor()
+
+    with pytest.raises(A2uiValidationError) as excinfo:
+        _v10_update(
+            processor,
+            {
+                "id": "root",
+                "component": "Text",
+                "text": {"@call": "@index", "catalogId": basic_id},
+            },
+        )
+    assert ("components.root.text.catalogId", "extra_field") in [
+        (d.path, d.code) for d in excinfo.value.details
+    ]
+
+
+def test_v10_empty_catalog_id_names_a_catalog():
+    from a2ui.core.exceptions import A2uiCatalogError
+
+    processor, _ = _v10_generated_basic_and_custom_processor()
+
+    with pytest.raises(A2uiCatalogError, match="^Catalog not found: $"):
+        _v10_update(
+            processor,
+            {
+                "id": "root",
+                "component": "Text",
+                "text": {
+                    "@call": "formatString",
+                    "catalogId": "",
+                    "args": {"value": "hi"},
+                },
+            },
+        )
+    with pytest.raises(A2uiCatalogError, match="^Catalog not found: $"):
+        _v10_update(
+            processor,
+            {"id": "root", "component": "Text", "catalogId": "", "text": "x"},
+        )
+
+
+def test_v10_update_of_existing_component_must_name_its_type():
+    processor, _ = _v10_generated_basic_and_custom_processor()
+    _v10_update(processor, {"id": "root", "component": "Text", "text": "a"})
+
+    with pytest.raises(
+        A2uiValidationError,
+        match="Component root is missing the required 'component'",
+    ):
+        _v10_update(processor, {"id": "root", "text": "b"})
+
+
+def test_v10_component_from_named_closed_catalog_is_accepted():
+    # The component's catalogId reaches component validation (it names a
+    # catalog that isn't the surface default); a closed schema that doesn't
+    # declare it must still accept the component.
+    closed = Catalog.from_json(
+        {
+            "catalogId": "https://a2ui.org/closed-tags",
+            "components": {
+                "Tag": {
+                    "type": "object",
+                    "properties": {"label": {"type": "string"}},
+                    "additionalProperties": False,
+                }
+            },
+            "functions": {},
+        },
+        protocol_version="1.0",
+    )
+    processor = MessageProcessor(
+        catalogs=[closed],
+        options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
+    )
+    processor.process_messages([
+        {"version": "1.0", "createSurface": {"surfaceId": "s"}},
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s",
+                "components": [{
+                    "id": "root",
+                    "component": "Tag",
+                    "catalogId": closed.catalog_id,
+                    "label": "x",
+                }],
+            },
+        },
+    ])
+
+    root = processor.model.get_surface("s").components_model.get("root")
+    assert root.catalog is closed
+    assert root.properties == {"label": "x"}
+
+
+def test_v10_call_with_empty_name_is_rejected_by_strict_processor():
+    processor, _ = _v10_generated_basic_and_custom_processor()
+
+    with pytest.raises(A2uiValidationError) as excinfo:
+        _v10_update(
+            processor,
+            {"id": "root", "component": "Text", "text": {"@call": ""}},
+        )
+    assert [(d.path, d.code) for d in excinfo.value.details] == [
+        ("components.root.text", "invalid_identifier")
+    ]
+
+
+def test_v10_cross_catalog_identifier_error_is_reported_once():
+    # Both the processor's nested-call pass and component validation check
+    # the identifiers of a call that runs in another catalog.
+    processor, _ = _v10_generated_basic_and_custom_processor()
+
+    with pytest.raises(A2uiValidationError) as excinfo:
+        _v10_update(
+            processor,
+            {
+                "id": "root",
+                "component": "Text",
+                "text": {
+                    "@call": "shout",
+                    "catalogId": _V10_SHOUT_CATALOG_ID,
+                    "args": {"1bad": "v"},
+                },
+            },
+        )
+    assert [(d.path, d.code) for d in excinfo.value.details] == [
+        ("components.root.text.args.1bad", "invalid_identifier")
+    ]
+    assert str(excinfo.value).count("'1bad'") == 1
+
+
+def test_v10_merged_errors_keep_distinct_component_errors():
+    processor, _ = _v10_generated_basic_and_custom_processor()
+
+    with pytest.raises(A2uiValidationError) as excinfo:
+        _v10_update(
+            processor,
+            {"id": "root", "component": "Column", "children": ["t2"]},
+            {
+                "id": "t1",
+                "component": "Text",
+                "text": {
+                    "@call": "shout",
+                    "catalogId": _V10_SHOUT_CATALOG_ID,
+                    "args": {"1bad": "v"},
+                },
+            },
+            {"id": "t2", "component": "Text"},
+        )
+    codes = [(d.path, d.code) for d in excinfo.value.details]
+    assert codes.count(("components.t1.text.args.1bad", "invalid_identifier")) == 1
+    assert any(
+        path.startswith("components.t2") and code == "missing_field"
+        for path, code in codes
+    )
+    message = str(excinfo.value)
+    assert message.count("'1bad'") == 1
+    assert "'text' is a required property" in message
+
+
+def test_v10_message_processor_surface_and_component_metadata():
+    processor, _ = _v10_generated_basic_and_custom_processor()
+    processor.process_messages([{
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "s_meta",
+            "catalogId": (
+                "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+            ),
+            "metadata": {"extensions": {"surfaceExt": {"v": 1}}},
+            "components": [{
+                "id": "root",
+                "component": "Text",
+                "text": "Hello",
+                "metadata": {"extensions": {"compExt": True}},
+            }],
+        },
+    }])
+    surface = processor.model.get_surface("s_meta")
+    assert surface is not None
+    assert surface.metadata == {"extensions": {"surfaceExt": {"v": 1}}}
+    root = surface.components_model.get("root")
+    assert root is not None
+    assert root.metadata == {"extensions": {"compExt": True}}
+    assert "metadata" not in root.properties
+
+    meta_events: list[Any] = []
+    root.on_metadata_changed.subscribe(lambda m: meta_events.append(m))
+
+    processor.process_messages([{
+        "version": "1.0",
+        "updateComponents": {
+            "surfaceId": "s_meta",
+            "components": [{
+                "id": "root",
+                "component": "Text",
+                "text": "Hello",
+                "metadata": {"extensions": {"compExt": False}},
+            }],
+        },
+    }])
+    assert root.metadata == {"extensions": {"compExt": False}}
+    assert meta_events == [{"extensions": {"compExt": False}}]
+
+    with pytest.raises(A2uiValidationError):
+        processor.process_messages([{
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s_meta",
+                "components": [{
+                    "id": "root",
+                    "component": "Text",
+                    "text": "Hello",
+                    "metadata": {"extensions": {"invalid-key": 1}},
+                }],
+            },
+        }])
+
+
+def test_create_surface_writes_data_model_per_top_level_key():
+    catalog = Catalog.from_json(
+        {
+            "catalogId": "https://a2ui.org/test-inline-data",
+            "components": {
+                "Counter": {
+                    "type": "object",
+                    "properties": {
+                        "count": {
+                            "$ref": "common_types.json#/$defs/DynamicNumber",
+                        }
+                    },
+                    "required": ["count"],
+                }
+            },
+            "functions": {},
+        },
+        protocol_version="1.0",
+    )
+    processor = MessageProcessor(
+        catalogs=[catalog],
+        options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
+    )
+
+    root_notifications: list[Any] = []
+    surface_errors: list[Any] = []
+    resolvers: list[NodeResolver] = []
+
+    def on_surface_created(surface: SurfaceModel) -> None:
+        surface.data_model.subscribe("/", root_notifications.append)
+        surface.on_error.subscribe(surface_errors.append)
+        resolvers.append(NodeResolver(surface, catalog))
+
+    processor.model.on_surface_created.subscribe(on_surface_created)
+
+    processor.process_messages([{
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "s1",
+            "catalogId": catalog.catalog_id,
+            "dataModel": {"a": 1, "x/y~z": {"c": 2}},
+            "components": [{
+                "id": "root",
+                "component": "Counter",
+                "count": {"@path": "/x~1y~0z/c"},
+            }],
+        },
+    }])
+
+    surface = processor.model.get_surface("s1")
+    assert surface is not None
+    assert len(root_notifications) == 2
+    assert surface.data_model.get("/x~1y~0z/c") == 2
+    assert surface_errors == []
+    assert resolvers[0].root is not None
+    assert resolvers[0].root.props["count"].value == 2
+
+
+def test_v09_preserves_custom_metadata_and_catalog_id_properties_and_rejects_at_mixins():
+    cat = Catalog.from_json(
+        {
+            "catalogId": "https://a2ui.org/test-v09-gcbp",
+            "components": {
+                "GcbpTable": {
+                    "type": "object",
+                    "properties": {
+                        "component": {"const": "GcbpTable"},
+                        "metadata": {
+                            "type": "object",
+                            "properties": {"pageNumber": {"type": "number"}},
+                            "additionalProperties": False,
+                        },
+                        "catalogId": {"type": "string"},
+                    },
+                    "required": ["component", "metadata"],
+                    "additionalProperties": False,
+                }
+            },
+            "functions": {},
+        },
+        protocol_version="v0.9",
+    )
+    processor = MessageProcessor(
+        catalogs=[cat],
+        options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
+    )
+    processor.process_messages([
+        {
+            "version": "v0.9",
+            "createSurface": {"surfaceId": "s09", "catalogId": cat.catalog_id},
+        },
+        {
+            "version": "v0.9",
+            "updateComponents": {
+                "surfaceId": "s09",
+                "components": [{
+                    "id": "root",
+                    "component": "GcbpTable",
+                    "metadata": {"pageNumber": 0},
+                    "catalogId": "custom-cat",
+                }],
+            },
+        },
+    ])
+    surface = processor.model.get_surface("s09")
+    assert surface is not None
+    comp = surface.components_model.get("root")
+    assert comp is not None
+    assert comp.metadata is None
+    assert comp.properties["metadata"] == {"pageNumber": 0}
+    assert comp.properties["catalogId"] == "custom-cat"
+
+    for at_key, at_val in [
+        ("@metadata", {"extensions": {"ext": 1}}),
+        ("@catalogId", cat.catalog_id),
+        ("@accessibility", {"label": "Table"}),
+        ("@checks", []),
+    ]:
+        with pytest.raises(A2uiValidationError):
+            processor.process_messages([{
+                "version": "v0.9",
+                "updateComponents": {
+                    "surfaceId": "s09",
+                    "components": [{
+                        "id": "root",
+                        "component": "GcbpTable",
+                        "metadata": {"pageNumber": 1},
+                        at_key: at_val,
+                    }],
+                },
+            }])
+
+
+def test_v10_legacy_catalog_id_routes_by_default_catalog_schema():
+    """A bare `catalogId` the default catalog's schema doesn't declare routes the
+    component, and is not kept as a property even if the target catalog's
+    schema declares a `catalogId` of its own."""
+
+    def text_catalog(catalog_id: str, declares_catalog_id: bool) -> Catalog:
+        props: dict[str, Any] = {
+            "component": {"const": "Text"},
+            "text": {"type": "string"},
+        }
+        if declares_catalog_id:
+            props["catalogId"] = {"type": "string"}
+        return Catalog.from_json(
+            {
+                "catalogId": catalog_id,
+                "components": {
+                    "Text": {
+                        "type": "object",
+                        "properties": props,
+                        "required": ["component"],
+                        "additionalProperties": False,
+                    }
+                },
+                "functions": {},
+            },
+            protocol_version="1.0",
+        )
+
+    main = text_catalog("https://a2ui.org/test-main", declares_catalog_id=False)
+    other = text_catalog("https://a2ui.org/test-other", declares_catalog_id=True)
+    processor = MessageProcessor(catalogs=[main, other])
+    processor.process_messages([
+        {
+            "version": "1.0",
+            "createSurface": {"surfaceId": "s", "catalogId": main.catalog_id},
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s",
+                "components": [{
+                    "id": "root",
+                    "component": "Text",
+                    "text": "Hi",
+                    "catalogId": other.catalog_id,
+                }],
+            },
+        },
+    ])
+    surface = processor.model.get_surface("s")
+    assert surface is not None
+    comp = surface.components_model.get("root")
+    assert comp is not None
+    assert comp.catalog.catalog_id == other.catalog_id
+    assert comp.properties == {"text": "Hi"}
+
+
+def test_v10_legacy_bare_checks_is_stored_as_at_checks_on_checkable_components():
+    cat = Catalog.from_json(
+        {
+            "catalogId": "https://a2ui.org/test-v10-legacy-checks",
+            "components": {
+                "Input": {
+                    "type": "object",
+                    "allOf": [
+                        {"$ref": "common_types.json#/$defs/Checkable"},
+                        {
+                            "properties": {
+                                "component": {"const": "Input"},
+                                "value": {"type": "string"},
+                            },
+                            "required": ["component"],
+                        },
+                    ],
+                },
+                "Tagged": {
+                    "type": "object",
+                    "properties": {
+                        "component": {"const": "Tagged"},
+                        "checks": {"type": "array", "items": {"type": "string"}},
+                    },
+                    "required": ["component"],
+                },
+            },
+            "functions": {},
+        },
+        protocol_version="1.0",
+    )
+    processor = MessageProcessor(catalogs=[cat])
+    checks = [{"condition": {"@path": "/accepted"}, "message": "Required"}]
+    processor.process_messages([
+        {
+            "version": "1.0",
+            "createSurface": {"surfaceId": "s10", "catalogId": cat.catalog_id},
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s10",
+                "components": [
+                    {"id": "root", "component": "Input", "checks": checks},
+                    {"id": "tags", "component": "Tagged", "checks": ["a", "b"]},
+                ],
+            },
+        },
+    ])
+    surface = processor.model.get_surface("s10")
+    assert surface is not None
+
+    # On a checkable component, the legacy bare `checks` is the Checkable mixin.
+    root = surface.components_model.get("root")
+    assert root is not None
+    assert root.properties["@checks"] == checks
+    assert "checks" not in root.properties
+
+    # A component that declares its own `checks` keeps it as a property.
+    tags = surface.components_model.get("tags")
+    assert tags is not None
+    assert tags.properties["checks"] == ["a", "b"]
+    assert "@checks" not in tags.properties
+
+
+def test_v10_at_prefixed_mixins_coexistence_and_conflict_detection():
+    cat = Catalog.from_json(
+        {
+            "catalogId": "https://a2ui.org/test-v10-coexist",
+            "components": {
+                "CustomTable": {
+                    "type": "object",
+                    "properties": {
+                        "component": {"const": "CustomTable"},
+                        "metadata": {
+                            "type": "object",
+                            "properties": {"pageNumber": {"type": "number"}},
+                            "additionalProperties": False,
+                        },
+                        "catalogId": {"type": "string"},
+                        "accessibility": {"type": "string"},
+                        "checks": {"type": "array", "items": {"type": "string"}},
+                    },
+                    "required": ["component", "metadata"],
+                },
+                "PlainBox": {
+                    "type": "object",
+                    "properties": {
+                        "component": {"const": "PlainBox"},
+                        "title": {"type": "string"},
+                    },
+                    "required": ["component"],
+                },
+            },
+            "functions": {},
+        },
+        protocol_version="1.0",
+    )
+    processor = MessageProcessor(
+        catalogs=[cat],
+        options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
+    )
+    processor.process_messages([
+        {
+            "version": "1.0",
+            "createSurface": {"surfaceId": "s10", "catalogId": cat.catalog_id},
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s10",
+                "components": [{
+                    "id": "root",
+                    "component": "CustomTable",
+                    "metadata": {"pageNumber": 2},
+                    "catalogId": "custom-prop-cat",
+                    "accessibility": "compact",
+                    "checks": ["rule_a"],
+                    "@metadata": {"extensions": {"vendor_ext": "ok"}},
+                    "@accessibility": {"label": "Revenue Table"},
+                }],
+            },
+        },
+    ])
+    surface = processor.model.get_surface("s10")
+    assert surface is not None
+    comp = surface.components_model.get("root")
+    assert comp is not None
+    assert comp.metadata == {"extensions": {"vendor_ext": "ok"}}
+    assert comp.properties["metadata"] == {"pageNumber": 2}
+    assert comp.properties["catalogId"] == "custom-prop-cat"
+    assert comp.properties["accessibility"] == "compact"
+    assert comp.properties["@accessibility"] == {"label": "Revenue Table"}
+    assert comp.properties["checks"] == ["rule_a"]
+
+    resolver = NodeResolver(surface, cat)
+    assert resolver.root is not None
+    assert resolver.root.props["metadata"] == {"pageNumber": 2}
+    assert resolver.root.props["catalogId"] == "custom-prop-cat"
+    assert resolver.root.props["accessibility"] == "compact"
+    assert resolver.root.props["checks"] == ["rule_a"]
+    resolver.dispose()
+
+    with pytest.raises(A2uiValidationError):
+        processor.process_messages([{
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s10",
+                "components": [{
+                    "id": "b1",
+                    "component": "PlainBox",
+                    "metadata": {"extensions": {"a": 1}},
+                    "@metadata": {"extensions": {"b": 2}},
+                }],
+            },
+        }])
+
+
+def _resolve_root(
+    components: dict[str, Any],
+    root: dict[str, Any],
+    *,
+    protocol_version: str = "1.0",
+    data_model: dict[str, Any] | None = None,
+) -> tuple[NodeResolver, Any]:
+    """Processes `root` on a new surface of an inline catalog and resolves it."""
+    cat = Catalog.from_json(
+        {
+            "catalogId": "https://a2ui.org/test-envelope-binding",
+            "components": components,
+            "functions": {},
+        },
+        protocol_version=protocol_version,
+    )
+    version = "1.0" if protocol_version == "1.0" else PROTOCOL_VERSION
+    create: dict[str, Any] = {"surfaceId": "s_bind", "catalogId": cat.catalog_id}
+    if data_model is not None and protocol_version == "1.0":
+        create["dataModel"] = data_model
+    processor = MessageProcessor(catalogs=[cat])
+    processor.process_messages([
+        {"version": version, "createSurface": create},
+        {
+            "version": version,
+            "updateComponents": {"surfaceId": "s_bind", "components": [root]},
+        },
+    ])
+    surface = processor.model.get_surface("s_bind")
+    assert surface is not None
+    if data_model is not None and protocol_version != "1.0":
+        for key, value in data_model.items():
+            surface.data_model.set(f"/{key}", value)
+    return NodeResolver(surface, cat), surface
+
+
+_PANEL_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "component": {"const": "Panel"},
+        "title": {"$ref": "common_types.json#/$defs/DynamicString"},
+    },
+    "required": ["component"],
+}
+
+
+@pytest.mark.parametrize("a11y_key", ["@accessibility", "accessibility"])
+def test_v10_accessibility_binds_without_component_common_ref(a11y_key: str):
+    from a2ui.core.resolution import WritableBinding
+
+    resolver, _ = _resolve_root(
+        {"Panel": _PANEL_SCHEMA},
+        {
+            "id": "root",
+            "component": "Panel",
+            "title": "Totals",
+            a11y_key: {
+                "label": {"@path": "/a11y/label"},
+                "hidden": {"@path": "/a11y/hidden"},
+            },
+        },
+        data_model={"a11y": {"label": "Totals table", "hidden": True}},
+    )
+    assert resolver.root is not None
+    # A legacy bare `accessibility` is stored as `@accessibility` on v1.0.
+    a11y = resolver.root.props["@accessibility"]
+    assert isinstance(a11y["label"], WritableBinding)
+    assert a11y["label"].value == "Totals table"
+    assert isinstance(a11y["hidden"], WritableBinding)
+    assert a11y["hidden"].value is True
+    resolver.dispose()
+
+
+def test_v10_custom_accessibility_property_stays_static_beside_at_accessibility():
+    from a2ui.core.resolution import WritableBinding
+
+    schema = {
+        "type": "object",
+        "properties": {
+            "component": {"const": "Panel"},
+            "accessibility": {"type": "string"},
+        },
+        "required": ["component"],
+    }
+    resolver, _ = _resolve_root(
+        {"Panel": schema},
+        {
+            "id": "root",
+            "component": "Panel",
+            "accessibility": "compact",
+            "@accessibility": {"label": {"@path": "/a11y/label"}},
+        },
+        data_model={"a11y": {"label": "Totals table"}},
+    )
+    assert resolver.root is not None
+    assert resolver.root.props["accessibility"] == "compact"
+    label = resolver.root.props["@accessibility"]["label"]
+    assert isinstance(label, WritableBinding)
+    assert label.value == "Totals table"
+    resolver.dispose()
+
+
+def test_v10_nested_checks_key_not_declared_as_check_rules_is_kept():
+    schema = {
+        "type": "object",
+        "properties": {
+            "component": {"const": "Box"},
+            "opts": {"type": "object", "properties": {"x": {"type": "number"}}},
+        },
+        "required": ["component"],
+    }
+    resolver, _ = _resolve_root(
+        {"Box": schema},
+        {"id": "root", "component": "Box", "opts": {"x": 1, "checks": ["keep"]}},
+    )
+    assert resolver.root is not None
+    assert resolver.root.props["opts"]["checks"] == ["keep"]
+    resolver.dispose()
+
+
+def test_v09_checkable_component_checks_stay_out_of_node_props():
+    schema = {
+        "type": "object",
+        "allOf": [{"$ref": "common_types.json#/$defs/Checkable"}],
+        "properties": {
+            "component": {"const": "Field"},
+            "value": {"$ref": "common_types.json#/$defs/DynamicString"},
+        },
+        "required": ["component"],
+    }
+    resolver, _ = _resolve_root(
+        {"Field": schema},
+        {
+            "id": "root",
+            "component": "Field",
+            "value": {"path": "/name"},
+            "checks": [{
+                "condition": {"call": "required", "args": {"value": {"path": "/name"}}},
+                "message": "Name is required",
+            }],
+        },
+        protocol_version=PROTOCOL_VERSION,
+        data_model={"name": ""},
+    )
+    assert resolver.root is not None
+    assert "checks" not in resolver.root.props
+    assert resolver.root.is_valid is False
+    assert resolver.root.validation_errors == ["Name is required"]
+    resolver.dispose()
+
+
+@pytest.mark.parametrize(
+    ("protocol_version", "keeps_bare_checks"),
+    [("1.0", True), (PROTOCOL_VERSION, False)],
+)
+def test_wrap_and_stabilize_props_fallback_drops_bare_checks_only_below_v10(
+    protocol_version: str, keeps_bare_checks: bool
+):
+    resolver, _ = _resolve_root(
+        {"Panel": _PANEL_SCHEMA},
+        {"id": "root", "component": "Panel", "title": "Totals"},
+        protocol_version=protocol_version,
+    )
+    record = resolver._root_record
+    assert record is not None
+    # Without a behavior tree the props are copied by the fallback filter.
+    record.behavior = None
+    wrapped = resolver._wrap_and_stabilize_props(
+        record, {"title": "Totals", "checks": ["keep"], "@checks": [], "weight": 1}
+    )
+    expected: dict[str, Any] = {"title": "Totals"}
+    if keeps_bare_checks:
+        expected["checks"] = ["keep"]
+    assert wrapped == expected
+    resolver.dispose()

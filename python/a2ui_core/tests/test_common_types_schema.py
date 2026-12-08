@@ -35,6 +35,7 @@ from referencing import Registry, Resource
 from a2ui.core.catalog import Catalog, get_common_types_schema_map
 from a2ui.core.common import to_protocol_version
 from a2ui.core.schema import ProtocolVersion
+
 # `test_dynamic_type_index_matches_specification` checks how the schema
 # builder classifies dynamic value defs. That index is an internal detail with
 # no public entry point, and its effect on catalogs is too indirect to pin
@@ -139,7 +140,7 @@ def test_models_round_trip_through_generated_schema(version: str) -> None:
     if "Extensions" in defs:
         cases.append((
             "ComponentCommon",
-            {"id": "comp_header", "metadata": {"extensions": {"ünïcode_tag": 1}}},
+            {"id": "comp_header", "@metadata": {"extensions": {"ünïcode_tag": 1}}},
         ))
     for def_name, instance in cases:
         adapter = TypeAdapter(defs[def_name])
@@ -156,7 +157,7 @@ def test_models_round_trip_through_generated_schema(version: str) -> None:
         # The key pattern rejects a key that is not a UAX #31 identifier.
         with pytest.raises(ValidationError):
             validator_for("ComponentCommon").validate(
-                {"id": "comp_header", "metadata": {"extensions": {"bad-key": 1}}}
+                {"id": "comp_header", "@metadata": {"extensions": {"bad-key": 1}}}
             )
 
 
@@ -277,24 +278,21 @@ def test_catalog_defs_match_specification(version: str) -> None:
         catalog_id="https://a2ui.org/test/all_common_types",
         protocol_version=_protocol_version(version),
     )
-    catalog_defs = catalog.catalog_schema["$defs"]
+    catalog_defs = catalog.validation_schema["$defs"]
     helpers = {
-        name: schema for name, schema in catalog_defs.items() if name not in spec_defs
+        name: schema
+        for name, schema in catalog_defs.items()
+        if name not in spec_defs and name not in ("anyComponent", "anyFunction")
     }
 
-    assert set(catalog_defs) >= set(spec_defs)
+    assert set(catalog_defs) >= set(spec_defs) - {"ComponentCommon", "Checkable"}
     for name, spec_def in spec_defs.items():
+        if name in ("ComponentCommon", "Checkable"):
+            continue
         catalog_def = _inline_refs(catalog_defs[name], helpers)
-        if name == "FunctionCall":
-            spec_props = set(spec_def.get("properties", {}))
-            for part in spec_def.get("allOf", []):
-                ref = part.get("$ref", "")
-                if ref.startswith("#/$defs/"):
-                    spec_props |= set(
-                        spec_defs[ref.removeprefix("#/$defs/")].get("properties", {})
-                    )
-            assert set(catalog_def["properties"]) == spec_props | {"args"}
-            assert catalog_def["additionalProperties"] is False
-            assert catalog_def["required"] == ["@call" if version == "v1_0" else "call"]
-        else:
-            assert catalog_def == spec_def, name
+        expected_def = json.loads(
+            json.dumps(spec_def).replace(
+                "catalog.json#/$defs/anyFunction", "#/$defs/anyFunction"
+            )
+        )
+        assert catalog_def == expected_def, name

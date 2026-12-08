@@ -20,16 +20,20 @@ from a2a.types import AgentCapabilities, AgentCard, AgentSkill
 from a2ui.a2a import get_a2ui_agent_extension
 from a2ui.adk import SendA2uiToClientToolset
 from a2ui.core.basic_catalog import BasicCatalog
-from a2ui.inference_formats.direct_json import DirectJsonFormat
-from a2ui.schema import CatalogConfig, VERSION_0_8, VERSION_0_9
-from a2ui.utils import resolve_catalogs
+from a2ui.core.schema import ProtocolVersion
+from a2ui.inference_formats.direct_json import (
+    DEFAULT_WORKFLOW_RULES,
+    DirectJsonFormatFactory,
+)
+from a2ui.processor import A2uiGenerator, A2uiRequestProcessor, CatalogConfig
+from a2ui.utils import to_version_number
 from google.adk.agents.llm_agent import LlmAgent
 from google.adk.planners.built_in_planner import BuiltInPlanner
 from google.genai import types
 from google.adk.sessions.in_memory_session_service import InMemorySessionService
 from google.adk.artifacts import InMemoryArtifactService
 from google.adk.memory.in_memory_memory_service import InMemoryMemoryService
-from agent_executor import get_a2ui_enabled, get_a2ui_catalog, get_a2ui_examples
+from agent_executor import get_a2ui_enabled, get_a2ui_processor
 from google.adk.runners import Runner
 
 try:
@@ -42,7 +46,7 @@ logger = logging.getLogger(__name__)
 RIZZCHARTS_CATALOG_URI = "https://github.com/a2ui-project/a2ui/blob/main/samples/agent/adk/rizzcharts/rizzcharts_catalog_definition.json"
 
 ROLE_DESCRIPTION = """
-You are an expert A2UI Ecommerce Dashboard analyst. Your primary function is to translate user requests for ecommerce data into A2UI JSON payloads to display charts and visualizations. You MUST use the `send_a2ui_json_to_client` tool with the `a2ui_json` argument set to the A2UI JSON payload to send to the client.
+You are an expert A2UI Ecommerce Dashboard analyst. Your primary function is to translate user requests for ecommerce data into A2UI JSON payloads to display charts and visualizations. You MUST use the `send_a2ui_json_to_client` tool with the `a2ui_payload` argument set to the A2UI JSON payload to send to the client.
 """
 
 WORKFLOW_DESCRIPTION = """
@@ -57,18 +61,18 @@ Your task is to analyze the user's request, fetch the necessary data, select the
     * Use **`get_sales_data`** for general sales, revenue, and product category trends (typically for Charts).
     * Use **`get_store_sales`** for regional performance, store locations, and geospatial outliers (typically for Maps).
 
-3.  **Select Example:** Based on the intent, choose the correct example block to use as your template.
-    * **Intent** (Chart/Data Viz) -> Use `---BEGIN CHART EXAMPLE---`.
-    * **Intent** (Map/Geospatial) -> Use `---BEGIN MAP EXAMPLE---`.
+3.  **Select Example:** Based on the intent, choose the matching example block from the `### Examples:` section to use as your template.
+    * **Intent** (Chart/Data Viz) -> Use the Chart example (`surfaceId: "sales-dashboard"`).
+    * **Intent** (Map/Geospatial) -> Use the Map example (`surfaceId: "la-map-view"`).
 
 4.  **Construct the JSON Payload:**
-    * Use the **entire** JSON array from the chosen example as the base value for the `a2ui_json` argument.
+    * Use the **entire** JSON array from the chosen example as the base value for the `a2ui_payload` argument.
     * **Generate a new `surfaceId`:** You MUST generate a new, unique `surfaceId` for this request (e.g., `sales_breakdown_q3_surface`, `regional_outliers_northeast_surface`). This new ID must be used for the `surfaceId` in all three messages within the JSON array (`createSurface`, `updateComponents`, `updateDataModel`).
-    * **Update the title Text:** You MUST update the `text` property of the `Text` component (the component with `id: "page_header"`) to accurately reflect the specific user query. For example, if the user asks for "Q3" sales, update the generic template text to "Q3 2025 Sales by Product Category".
+    * **Update the title:** You MUST update the chart title (`chart.title` in the data model) or header `Text` component (`id: "map-header"` or `id: "chart-title"`) to accurately reflect the specific user query. For example, if the user asks for "Q3" sales, update the generic template title to "Q3 2025 Sales by Product Category".
     * Ensure the generated JSON perfectly matches the A2UI specification. It will be validated against the json_schema and rejected if it does not conform.  
     * If you get an error in the tool response apologize to the user and let them know they should try again.
 
-5.  **Call the Tool:** Call the `send_a2ui_json_to_client` tool with the fully constructed `a2ui_json` payload.
+5.  **Call the Tool:** Call the `send_a2ui_json_to_client` tool with the fully constructed `a2ui_payload` payload.
 """
 
 UI_DESCRIPTION = """
@@ -79,9 +83,9 @@ UI_DESCRIPTION = """
 You will be provided a schema that defines the A2UI message structure and two key generic component templates for displaying data.
 
 1.  **Charts:** Used for requests about sales breakdowns, revenue performance, comparisons, or trends.
-    * **Template:** Use the JSON from `---BEGIN CHART EXAMPLE---`.
+    * **Template:** Use the JSON from the Chart example (`surfaceId: "sales-dashboard"`).
 2.  **Maps:** Used for requests about regional data, store locations, geography-based performance, or regional outliers.
-    * **Template:** Use the JSON from `---BEGIN MAP EXAMPLE---`.
+    * **Template:** Use the JSON from the Map example (`surfaceId: "la-map-view"`).
 
 You will also use layout components like `Column` (as the `root`) and `Text` (to provide a title).
 """
@@ -91,7 +95,7 @@ def _renderer_capabilities(
     version: str,
     client_ui_capabilities: Mapping[str, Any] | None,
     catalog_ids: Sequence[str],
-) -> dict[str, Any] | None:
+) -> dict[str, Any]:
     """Returns the client's capabilities keyed by protocol version.
 
     Clients may send the bare capabilities entry, and may leave out
@@ -105,19 +109,18 @@ def _renderer_capabilities(
         catalog_ids: The ids of the agent's catalogs.
 
     Returns:
-        The capabilities for `a2ui.utils.resolve_catalogs`, or `None` if the
-        client sent none for the negotiated version.
+        The capabilities for `A2uiGenerator.create_processor`.
     """
+    key = f"v{to_version_number(version)}"
     if not client_ui_capabilities:
-        return None
-    key = f"v{version}"
+        return {key: {"supportedCatalogIds": list(catalog_ids)}}
     raw: Any = client_ui_capabilities
     if any(_is_version_key(k) for k in client_ui_capabilities):
         raw = client_ui_capabilities.get(key)
         if raw is None:
-            return None
+            return {key: {"supportedCatalogIds": list(catalog_ids)}}
         if not isinstance(raw, Mapping):
-            # Left for `resolve_catalogs` to reject with a validation error.
+            # Left for `create_processor` to reject with a validation error.
             return {key: raw}
     entry = dict(raw)
     if "supportedCatalogIds" not in entry and "supported_catalog_ids" not in entry:
@@ -148,8 +151,7 @@ class RizzchartsAgent:
         self._model = model
 
         self._a2ui_enabled_provider = get_a2ui_enabled
-        self._a2ui_catalog_provider = get_a2ui_catalog
-        self._a2ui_examples_provider = get_a2ui_examples
+        self._a2ui_processor_provider = get_a2ui_processor
 
         self._agent_name = "mcp_app_proxy_agent"
         self._user_id = "remote_agent"
@@ -161,15 +163,17 @@ class RizzchartsAgent:
         self._text_runner: Runner | None = self._build_runner(self._build_llm_agent())
 
         self._accepts_inline_catalogs = True
-        self._catalog_configs: dict[str, list[CatalogConfig]] = {}
         self._examples_paths: dict[str, dict[str, str | None]] = {}
-        self._inference_formats: dict[str, DirectJsonFormat] = {}
+        self._generators: dict[str, A2uiGenerator] = {}
+        self._processors: dict[str, A2uiRequestProcessor] = {}
         self._ui_runners: dict[str, Runner] = {}
 
-        for version in [VERSION_0_8, VERSION_0_9]:
-            inference_format = self._build_inference_format(version)
-            self._inference_formats[version] = inference_format
-            agent = self._build_llm_agent(inference_format)
+        for version in [ProtocolVersion.V0_8, ProtocolVersion.V0_9]:
+            generator = self._build_generator(version)
+            processor = self._build_default_processor(version, generator)
+            self._generators[version] = generator
+            self._processors[version] = processor
+            agent = self._build_llm_agent(processor)
             self._ui_runners[version] = self._build_runner(agent)
 
         self._agent_card = self._build_agent_card()
@@ -183,65 +187,55 @@ class RizzchartsAgent:
             return self._text_runner
         return self._ui_runners[version]
 
-    def get_inference_format(self, version: str | None) -> DirectJsonFormat | None:
+    def get_processor(self, version: str | None) -> A2uiRequestProcessor | None:
         if version is None:
             return None
-        return self._inference_formats[version]
+        return self._processors[version]
 
-    def resolve_inference_format(
+    def create_processor(
         self, version: str, client_ui_capabilities: Mapping[str, Any] | None
-    ) -> DirectJsonFormat:
-        """Returns a format with the catalogs active for the client's capabilities.
+    ) -> A2uiRequestProcessor:
+        """Creates an A2uiRequestProcessor negotiated for the client's capabilities."""
+        catalog_ids = [c.catalog_id for c in self._processors[version].active_catalogs]
+        return self._generators[version].create_processor(
+            _renderer_capabilities(version, client_ui_capabilities, catalog_ids)
+        )
 
-        Args:
-            version: The negotiated A2UI protocol version.
-            client_ui_capabilities: The capabilities that the client sent.
+    def get_examples_path(self, version: str, catalog_id: str) -> str | None:
+        """Returns the examples directory path for the given version and catalog."""
+        return self._examples_paths.get(version, {}).get(catalog_id)
 
-        Returns:
-            A format whose first catalog is the client's preferred one, with the
-            examples of that catalog.
-        """
-        catalogs = resolve_catalogs(
-            self._catalog_configs[version],
-            _renderer_capabilities(
-                version,
-                client_ui_capabilities,
-                [c.catalog_id for c in self._inference_formats[version].catalogs],
+    def _build_generator(self, version: str) -> A2uiGenerator:
+        rizzcharts_config = CatalogConfig.from_path(
+            catalog_path=(
+                f"../catalog_schemas/{to_version_number(version)}/rizzcharts_catalog_definition.json"
             ),
+            protocol_version=version,
+        )
+        basic_config = CatalogConfig(BasicCatalog(version))
+        configs = [rizzcharts_config, basic_config]
+        catalogs = [config.transformed_catalog for config in configs]
+        self._examples_paths[version] = {
+            catalogs[0].catalog_id: (
+                f"../examples/rizzcharts_catalog/{to_version_number(version)}"
+            ),
+            catalogs[
+                1
+            ].catalog_id: f"../examples/standard_catalog/{to_version_number(version)}",
+        }
+        return A2uiGenerator(
+            configs,
+            inference_format_factory=DirectJsonFormatFactory(),
             accepts_inline_catalogs=self._accepts_inline_catalogs,
         )
-        return DirectJsonFormat(
-            catalogs,
-            examples_path=self._examples_paths[version].get(catalogs[0].catalog_id),
-        )
 
-    def _build_inference_format(self, version: str) -> DirectJsonFormat:
-        configs = [
-            CatalogConfig.from_path(
-                name="rizzcharts",
-                catalog_path=(
-                    f"../catalog_schemas/{version}/rizzcharts_catalog_definition.json"
-                ),
-                examples_path=f"../examples/rizzcharts_catalog/{version}",
-            ),
-            CatalogConfig.from_catalog(
-                "basic",
-                BasicCatalog(version),
-                examples_path=f"../examples/standard_catalog/{version}",
-            ),
-        ]
-        catalogs = [config.to_catalog(protocol_version=version) for config in configs]
-        # Build the catalogs once with the version fixed, so that per-request
-        # resolution reuses them as they are.
-        self._catalog_configs[version] = [
-            CatalogConfig.from_catalog(config.name, catalog)
-            for config, catalog in zip(configs, catalogs)
-        ]
-        self._examples_paths[version] = {
-            catalog.catalog_id: config.examples_path
-            for config, catalog in zip(configs, catalogs)
-        }
-        return DirectJsonFormat(catalogs, examples_path=configs[0].examples_path)
+    def _build_default_processor(
+        self, version: str, generator: A2uiGenerator
+    ) -> A2uiRequestProcessor:
+        catalog_ids = [c.transformed_catalog.catalog_id for c in generator.catalogs]
+        return generator.create_processor(
+            _renderer_capabilities(version, None, catalog_ids)
+        )
 
     def _build_agent_card(self) -> AgentCard:
         """Returns the AgentCard defining this agent's metadata and skills.
@@ -250,12 +244,12 @@ class RizzchartsAgent:
             An AgentCard object.
         """
         extensions = []
-        if self._inference_formats:
-            for version, fmt in self._inference_formats.items():
+        if self._processors:
+            for version, processor in self._processors.items():
                 ext = get_a2ui_agent_extension(
                     version,
                     self._accepts_inline_catalogs,
-                    [c.catalog_id for c in fmt.catalogs],
+                    [c.catalog_id for c in processor.active_catalogs],
                 )
                 extensions.append(ext)
 
@@ -322,21 +316,18 @@ class RizzchartsAgent:
         )
 
     def _build_llm_agent(
-        self, inference_format: DirectJsonFormat | None = None
+        self, processor: A2uiRequestProcessor | None = None
     ) -> LlmAgent:
         """Builds the LLM agent for the contact agent."""
-        instruction = (
-            inference_format.generate_system_prompt(
-                role_description=ROLE_DESCRIPTION,
-                workflow_description=WORKFLOW_DESCRIPTION,
-                ui_description=UI_DESCRIPTION,
-                include_schema=False,
-                include_examples=False,
-                validate_examples=False,
-            )
-            if inference_format
-            else ""
-        )
+        if processor:
+            instruction = "\n\n".join([
+                ROLE_DESCRIPTION,
+                DEFAULT_WORKFLOW_RULES,
+                WORKFLOW_DESCRIPTION,
+                f"## UI Description:\n{UI_DESCRIPTION}",
+            ])
+        else:
+            instruction = ""
 
         return LlmAgent(
             model=self._model,
@@ -347,9 +338,8 @@ class RizzchartsAgent:
                 get_store_sales,
                 get_sales_data,
                 SendA2uiToClientToolset(
-                    a2ui_catalog=self._a2ui_catalog_provider,
                     a2ui_enabled=self._a2ui_enabled_provider,
-                    a2ui_examples=self._a2ui_examples_provider,
+                    a2ui_processor=self._a2ui_processor_provider,
                 ),
             ],
             planner=BuiltInPlanner(

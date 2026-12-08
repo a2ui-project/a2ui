@@ -14,10 +14,16 @@
 
 """Version arithmetic and release preflight checks for the Python SDKs.
 
-Each package's version lives in its own git tag series rather than in a file,
-so this module reads the latest tag, computes the next version, cuts the
-changelog and validates that the release will not break the dependency between
-a2ui-agent-sdk and a2ui-core.
+Package paths, changelogs, dependency order, and tag patterns are loaded from
+`.github/release_packages.json` via `release_notes.load_manifest()`.
+
+Releases follow release-PR-first order: a release pull request adds the new
+`## X.Y.Z` section to each released package's `CHANGELOG.md` and merges to
+`main` before `.github/workflows/release-pypi.yml` runs. `plan` derives each
+target version from the newest `## X.Y.Z` heading above the latest release tag
+(with `--bump` as an optional cross-check) and reads release notes through
+`release_notes.read_section()`. `check` validates the merged changelog through
+`release_notes.verify_release()` alongside cross-package dependency pins.
 
 Used by .github/workflows/release-pypi.yml. Runs on the standard library only,
 so it can be invoked with a bare `python3` before any dependency sync.
@@ -27,8 +33,8 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
-import datetime
 import json
+import operator
 import os
 import re
 import shutil
@@ -46,6 +52,12 @@ if sys.version_info < (3, 11):
 import tomllib
 from typing import Callable, Iterable, Sequence
 
+_SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+import release_notes  # noqa: E402
+
 BumpLevel = str
 VALID_BUMPS = ("major", "minor", "patch")
 
@@ -58,47 +70,101 @@ _VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 # ">=0.1.1" and "<0.2.0" in "a2ui-core>=0.1.1,<0.2.0".
 _CLAUSE_RE = re.compile(r"(?P<op>[<>=!~]=?)\s*(?P<version>[0-9][^,\s]*)")
 
-UNRELEASED_HEADING = "## Unreleased"
+_OPERATORS: dict[str, Callable[[tuple[int, int, int], tuple[int, int, int]], bool]] = {
+    ">=": operator.ge,
+    ">": operator.gt,
+    "<=": operator.le,
+    "<": operator.lt,
+    "==": operator.eq,
+    "!=": operator.ne,
+}
+
+_DEFAULT_MANIFEST = os.path.normpath(
+    os.path.join(_SCRIPTS_DIR, "..", "release_packages.json")
+)
 
 
 @dataclasses.dataclass(frozen=True)
 class Package:
-    """A releasable Python package in this repository."""
+    """A releasable Python package loaded from `.github/release_packages.json`."""
 
-    pypi_name: str
-    directory: str
-    tag_prefix: str
-    # Version to assume when no tag exists yet, used only for the first release
-    # after the migration to tag-derived versions.
-    bootstrap_version: str
+    spec: release_notes.PackageSpec
+
+    @property
+    def pypi_name(self) -> str:
+        return self.spec.name
+
+    @property
+    def directory(self) -> str:
+        return self.spec.paths[0].rstrip("/")
+
+    @property
+    def tag_prefix(self) -> str:
+        return self.spec.tag_prefix
 
     @property
     def changelog_path(self) -> str:
-        return os.path.join(self.directory, "CHANGELOG.md")
+        return self.spec.changelog
 
     @property
     def pyproject_path(self) -> str:
         return os.path.join(self.directory, "pyproject.toml")
 
     def tag_for(self, version: str) -> str:
-        return f"{self.tag_prefix}{version}"
+        return self.spec.tag_for(version)
 
 
-CORE = Package(
-    pypi_name="a2ui-core",
-    directory="python/a2ui_core",
-    tag_prefix="python/a2ui-core/v",
-    bootstrap_version="0.1.1",
-)
+def load_packages(manifest_path: str | None = None) -> tuple[Package, ...]:
+    """Loads Python packages from the manifest in dependency order."""
+    specs = release_notes.load_manifest(manifest_path or _DEFAULT_MANIFEST)
+    python_specs = [spec for spec in specs if spec.ecosystem == "python"]
+    return tuple(
+        Package(spec) for spec in release_notes.topological_order(python_specs)
+    )
 
-AGENT = Package(
-    pypi_name="a2ui-agent-sdk",
-    directory="python/a2ui_agent",
-    tag_prefix="python/a2ui-agent-sdk/v",
-    bootstrap_version="0.6.0",
-)
 
-PACKAGES = {p.pypi_name: p for p in (CORE, AGENT)}
+# Dependency order: every package depends only on packages that come before it,
+# so releasing in this order puts each dependency on PyPI before its dependents.
+RELEASE_ORDER: tuple[Package, ...] = load_packages()
+
+PACKAGES: dict[str, Package] = {p.pypi_name: p for p in RELEASE_ORDER}
+
+# Selects every package. Any other selection is a comma-separated list of
+# package names, such as "a2ui-core,a2ui-agent-sdk".
+ALL = "all"
+
+
+def parse_selection(selection: str) -> list[Package]:
+    """Returns the packages a selection names, in `RELEASE_ORDER`.
+
+    Args:
+      selection: `all`, or a comma-separated list of package names, for example
+        "a2ui-a2a" or "a2ui-a2a,a2ui-adk". Whitespace around names is ignored.
+
+    Raises:
+      ValueError: If the selection is empty or names an unknown package.
+    """
+    if selection.strip() == ALL:
+        return list(RELEASE_ORDER)
+    names = [name.strip() for name in selection.split(",") if name.strip()]
+    if not names:
+        raise ValueError("no package selected")
+    unknown = [name for name in names if name not in PACKAGES]
+    if unknown:
+        raise ValueError(
+            f"unknown package(s) {', '.join(unknown)}. Choose from"
+            f" {', '.join(PACKAGES)}, or {ALL}."
+        )
+    return [package for package in RELEASE_ORDER if package.pypi_name in names]
+
+
+def _selection(value: str) -> str:
+    """argparse type that validates a selection and returns it unchanged."""
+    try:
+        parse_selection(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
+    return value
 
 
 def parse_version(version: str) -> tuple[int, int, int]:
@@ -166,88 +232,132 @@ def versions_from_tags(package: Package, tags: Iterable[str]) -> list[str]:
     return versions
 
 
-def current_version(package: Package, repo_root: str) -> str:
-    """Returns the latest released version, or the bootstrap version.
-
-    Falling back to the bootstrap version covers the first release after the
-    migration, when a package may not have a tag yet.
-    """
+def released_version(package: Package, repo_root: str) -> str | None:
+    """Returns the latest released version, or None if there is no tag yet."""
     output = _git(["tag", "--list", f"{package.tag_prefix}*"], repo_root)
     versions = versions_from_tags(package, output.splitlines())
     if not versions:
-        return package.bootstrap_version
+        return None
     return format_version(max(parse_version(v) for v in versions))
 
 
-def read_unreleased(changelog: str) -> str:
-    """Returns the body of the `## Unreleased` section, stripped.
+def _read_changelog(package: Package, repo_root: str) -> str:
+    path = os.path.join(repo_root, package.changelog_path)
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
 
-    Raises ValueError if the section is missing, so a malformed changelog stops
-    the release rather than producing empty release notes.
-    """
-    lines = changelog.splitlines()
-    try:
-        start = next(
-            i for i, line in enumerate(lines) if line.strip() == UNRELEASED_HEADING
-        )
-    except StopIteration:
-        raise ValueError(f"changelog has no {UNRELEASED_HEADING!r} heading") from None
 
-    body: list[str] = []
-    for line in lines[start + 1 :]:
-        if line.startswith("## "):
+def current_version(package: Package, repo_root: str) -> str:
+    """Returns the current version from git tags, newest heading, or '0.0.0'."""
+    released = released_version(package, repo_root)
+    if released is not None:
+        return released
+    changelog_path = os.path.join(repo_root, package.changelog_path)
+    if os.path.isfile(changelog_path):
+        newest = release_notes.newest_heading(_read_changelog(package, repo_root))
+        if newest:
+            return newest
+    return "0.0.0"
+
+
+def _prior_version(changelog: str, target: str) -> str:
+    """Returns the `## X.Y.Z` heading immediately below `target`, or '0.0.0'."""
+    seen_target = False
+    for line in changelog.splitlines():
+        match = release_notes.HEADING_RE.match(line.rstrip())
+        if not match:
+            continue
+        heading = match.group("version")
+        if seen_target:
+            return heading
+        if heading == target:
+            seen_target = True
+    return "0.0.0"
+
+
+def _pending_headings(changelog: str, released: str | None) -> list[str]:
+    """Returns all `## X.Y.Z` headings strictly newer than `released`, in order."""
+    released_tuple = parse_version(released) if released is not None else None
+    pending: list[str] = []
+    for line in changelog.splitlines():
+        match = release_notes.HEADING_RE.match(line.rstrip())
+        if not match:
+            continue
+        version = match.group("version")
+        if released_tuple is not None and parse_version(version) <= released_tuple:
             break
-        body.append(line)
-    return "\n".join(body).strip()
+        pending.append(version)
+    return pending
 
 
-def cut_changelog(changelog: str, version: str, today: datetime.date) -> str:
-    """Moves the `## Unreleased` body under a new version heading.
-
-    An empty `## Unreleased` section is left in place at the top so the next
-    change has somewhere to go.
-    """
-    body = read_unreleased(changelog)
-    if not body:
+def _ensure_single_pending_heading(
+    package: Package, changelog: str, released: str | None
+) -> None:
+    pending = _pending_headings(changelog, released)
+    if len(pending) > 1:
+        anchor = released or "the first release"
         raise ValueError(
-            f"{UNRELEASED_HEADING} section is empty, there is nothing to release"
+            f"{package.pypi_name} ({package.changelog_path}): multiple"
+            f" headings newer than {anchor} ({', '.join(pending)}); consolidate"
+            " into one release section above the latest tag"
         )
 
-    lines = changelog.splitlines()
-    start = next(
-        i for i, line in enumerate(lines) if line.strip() == UNRELEASED_HEADING
-    )
-    end = len(lines)
-    for i, line in enumerate(lines[start + 1 :], start=start + 1):
-        if line.startswith("## "):
-            end = i
-            break
 
-    replacement = [
-        UNRELEASED_HEADING,
-        "",
-        f"## {version} ({today.isoformat()})",
-        "",
-        body,
-        "",
-    ]
-    return "\n".join([*lines[:start], *replacement, *lines[end:]]).rstrip() + "\n"
+def target_version(
+    package: Package, repo_root: str, bump: BumpLevel | None = None
+) -> str:
+    """Derives the release version from the changelog heading above the latest tag.
 
-
-def core_specifier(agent_pyproject: str) -> str:
-    """Returns a2ui-agent-sdk's version specifier for a2ui-core.
-
-    For example "a2ui-core>=0.1.1,<0.2.0" yields ">=0.1.1,<0.2.0".
+    When `bump` is given, cross-checks that the heading matches applying `bump`
+    to the latest released version (or the prior heading / '0.0.0' when no tag
+    exists yet) and raises ValueError on mismatch.
     """
-    data = tomllib.loads(agent_pyproject)
-    for dependency in data["project"]["dependencies"]:
-        match = re.match(r"^\s*([A-Za-z0-9._-]+)\s*(.*)$", dependency)
+    changelog = _read_changelog(package, repo_root)
+    released = released_version(package, repo_root)
+    try:
+        version = release_notes.heading_version(changelog, released)
+    except release_notes.ReleaseNotesError as error:
+        raise ValueError(
+            f"{package.pypi_name} ({package.changelog_path}): {error}"
+        ) from error
+    _ensure_single_pending_heading(package, changelog, released)
+    if bump is not None:
+        base = released if released is not None else _prior_version(changelog, version)
+        expected = bump_version(base, bump)
+        if version != expected:
+            raise ValueError(
+                f"{package.pypi_name}: {package.changelog_path} heading"
+                f" {version} does not match --bump {bump} from {base}"
+                f" (expected {expected})"
+            )
+    return version
+
+
+def dependency_specifiers(pyproject: str, dependency: str) -> list[str]:
+    """Returns every version specifier a pyproject declares for a dependency.
+
+    Both `project.dependencies` and every `project.optional-dependencies` extra
+    are searched. Extras and environment markers are dropped, so
+    "a2ui-a2a[x]>=0.1.0; python_version>='3.10'" yields ">=0.1.0". A dependency
+    without a version yields an empty string.
+    """
+    project = tomllib.loads(pyproject).get("project", {})
+    requirements = list(project.get("dependencies", []))
+    for extra in project.get("optional-dependencies", {}).values():
+        requirements.extend(extra)
+
+    specifiers = []
+    for requirement in requirements:
+        requirement = requirement.split(";", 1)[0]
+        match = re.match(
+            r"^\s*([A-Za-z0-9._-]+)\s*(?:\[[^\]]*\])?\s*(.*)$", requirement
+        )
         if not match:
             continue
         name = match[1].lower().replace("_", "-")
-        if name == CORE.pypi_name:
-            return match[2].strip()
-    raise ValueError(f"{AGENT.pypi_name} does not depend on {CORE.pypi_name}")
+        if name == dependency:
+            specifiers.append(match[2].strip())
+    return specifiers
 
 
 def satisfies(version: str, specifier: str) -> bool:
@@ -257,54 +367,136 @@ def satisfies(version: str, specifier: str) -> bool:
     An unrecognised operator raises rather than silently passing.
     """
     target = parse_version(version)
+    if not specifier.strip():
+        # A dependency without a version accepts any version.
+        return True
     clauses = _CLAUSE_RE.findall(specifier)
     if not clauses:
         raise ValueError(f"could not parse version specifier: {specifier!r}")
 
     for op, bound_text in clauses:
-        bound = parse_version(bound_text)
-        if op == ">=" and not target >= bound:
-            return False
-        if op == ">" and not target > bound:
-            return False
-        if op == "<=" and not target <= bound:
-            return False
-        if op == "<" and not target < bound:
-            return False
-        if op == "==" and target != bound:
-            return False
-        if op == "!=" and target == bound:
-            return False
-        if op not in (">=", ">", "<=", "<", "==", "!="):
+        comparator = _OPERATORS.get(op)
+        if comparator is None:
             raise ValueError(f"unsupported operator {op!r} in {specifier!r}")
+        if not comparator(target, parse_version(bound_text)):
+            return False
     return True
 
 
-def check_core_constraint(
-    proposed_core_version: str, agent_pyproject: str
+def check_dependent_constraint(
+    package: Package,
+    proposed_version: str,
+    dependent: Package,
+    dependent_pyproject: str,
 ) -> str | None:
-    """Returns an error message if releasing this a2ui-core version is unsafe.
+    """Returns an error message if a dependent does not accept a new version.
 
-    a2ui-agent-sdk pins a2ui-core to a range. Publishing a core version outside
-    that range would leave the latest agent-sdk unable to resolve against the
-    latest core, so the release is stopped instead.
+    A dependent pins this package to a range. Publishing a version outside that
+    range would leave the latest dependent unable to resolve against the latest
+    release of this package, so the release is stopped instead.
     """
-    specifier = core_specifier(agent_pyproject)
-    if satisfies(proposed_core_version, specifier):
-        return None
-    return (
-        f"{CORE.pypi_name} {proposed_core_version} falls outside the"
-        f" {CORE.pypi_name}{specifier} range that {AGENT.pypi_name} declares in"
-        f" {AGENT.pyproject_path}. Action needed: update the pin in"
-        f" {AGENT.pyproject_path} (e.g. to"
-        f" '{CORE.pypi_name}>={proposed_core_version},<...') and merge a PR to main"
-        " before dispatching the release."
+    for specifier in dependency_specifiers(dependent_pyproject, package.pypi_name):
+        if satisfies(proposed_version, specifier):
+            continue
+        return (
+            f"{package.pypi_name} {proposed_version} falls outside the"
+            f" {package.pypi_name}{specifier} range that {dependent.pypi_name}"
+            f" declares in {dependent.pyproject_path}. Action needed: update the"
+            f" pin in {dependent.pyproject_path} (e.g. to"
+            f" '{package.pypi_name}>={proposed_version},<...') and merge a PR to"
+            " main before dispatching the release."
+        )
+    return None
+
+
+def check_dependencies_released(
+    package: Package,
+    pyproject: str,
+    co_released: Iterable[str],
+    released: Callable[[Package], str | None],
+) -> list[str]:
+    """Returns problems with the in-repo dependencies a release would need.
+
+    Each dependency of `package` on another package of this repository must be
+    satisfiable from PyPI once the release is out. A dependency released in the
+    same run is skipped here, because the dependent checks of that dependency
+    already compare its new version against this package's pins. Any other
+    dependency must already have a released version inside the pinned range.
+
+    Args:
+      package: The package being released.
+      pyproject: The contents of the package's pyproject.toml.
+      co_released: PyPI names of the packages released in the same run.
+      released: Returns a package's latest released version, or None.
+    """
+    co_released = set(co_released)
+    problems = []
+    for dependency in RELEASE_ORDER:
+        if dependency is package or dependency.pypi_name in co_released:
+            continue
+        for specifier in dependency_specifiers(pyproject, dependency.pypi_name):
+            version = released(dependency)
+            if version is None:
+                problems.append(
+                    f"{package.pypi_name} depends on {dependency.pypi_name}, which has"
+                    " not been released yet. Action needed: release"
+                    f" {dependency.pypi_name} first, or in the same run (add it to the"
+                    " package list, or use all)."
+                )
+            elif not satisfies(version, specifier):
+                problems.append(
+                    f"{package.pypi_name} requires"
+                    f" {dependency.pypi_name}{specifier}, but the latest release of"
+                    f" {dependency.pypi_name} is {version}. Action needed: release"
+                    f" a matching {dependency.pypi_name} first, or in the same run"
+                    " (add it to the package list, or use all)."
+                )
+    return problems
+
+
+def check_package(
+    package: Package,
+    version: str,
+    repo_root: str,
+    co_released: Iterable[str] = (),
+) -> list[str]:
+    """Returns the dependency problems found for releasing one package version.
+
+    Args:
+      package: The package being released.
+      version: The version it would be released as.
+      repo_root: Root of the a2ui checkout.
+      co_released: PyPI names of the other packages released in the same run.
+    """
+
+    def read(path: str) -> str:
+        with open(os.path.join(repo_root, path), encoding="utf-8") as handle:
+            return handle.read()
+
+    problems = []
+    for dependent in RELEASE_ORDER:
+        if dependent is package:
+            continue
+        error = check_dependent_constraint(
+            package, version, dependent, read(dependent.pyproject_path)
+        )
+        if error:
+            problems.append(error)
+
+    problems.extend(
+        check_dependencies_released(
+            package,
+            read(package.pyproject_path),
+            co_released,
+            lambda dependency: released_version(dependency, repo_root),
+        )
     )
+    return problems
 
 
 CANONICAL_REPO = "a2ui-project/a2ui"
 RELEASE_BRANCH = "main"
-RELEASE_PATHS = ("python/a2ui_core", "python/a2ui_agent")
+RELEASE_PATHS = tuple(p.directory for p in RELEASE_ORDER)
 
 # Matches the owner/repo at the end of a remote URL in any of its usual forms:
 # git@github.com:a2ui-project/a2ui.git, https://github.com/a2ui-project/a2ui,
@@ -357,24 +549,10 @@ def find_canonical_remote(repo_root: str, run: Runner = subprocess.run) -> str |
     return None
 
 
-def check_environment(
-    repo_root: str,
-    *,
-    cwd: str | None = None,
-    run: Runner = subprocess.run,
-    which: Callable[[str], str | None] = shutil.which,
-) -> EnvironmentReport:
-    """Validates the local prerequisites for dispatching a release.
-
-    The release itself runs in GitHub Actions against the canonical `main`, so
-    these checks make sure the local preview describes that same tree and that
-    the tools the release steps need are ready.
-    """
-    report = EnvironmentReport()
-
-    # 1. The checkout must be a git repository containing the a2ui packages.
-    #    Every later check, and the package checks that read tags, changelogs
-    #    and pyproject files, rely on it.
+def _check_repo_checkout(
+    repo_root: str, run: Runner, report: EnvironmentReport
+) -> bool:
+    """Validates that `repo_root` is an a2ui git checkout; returns False if fatal."""
     inside_git = _run(run, ["git", "rev-parse", "--is-inside-work-tree"], repo_root)
     if inside_git.returncode != 0:
         report.errors.append(
@@ -382,11 +560,11 @@ def check_environment(
             f" your clone of {CANONICAL_REPO} and run the command again."
         )
         report.fatal = True
-        return report
+        return False
 
     missing = [
         pkg.pyproject_path
-        for pkg in (CORE, AGENT)
+        for pkg in RELEASE_ORDER
         if not os.path.isfile(os.path.join(repo_root, pkg.pyproject_path))
     ]
     if missing:
@@ -396,19 +574,11 @@ def check_environment(
             " command again."
         )
         report.fatal = True
-        return report
+        return False
+    return True
 
-    # 2. The script resolves the repository root itself, so running it from a
-    #    subdirectory works. It is only worth a note, because the commands in
-    #    the release skill use paths relative to the root.
-    if cwd is not None and os.path.realpath(cwd) != os.path.realpath(repo_root):
-        report.warnings.append(
-            f"running from {cwd}, not the repository root {repo_root}. The checks"
-            " use the repository root, but the release skill's commands expect to"
-            f" run from it: cd {repo_root}"
-        )
 
-    # 3. Git identity, which the workflow uses to author the changelog commit.
+def _check_git_identity(repo_root: str, run: Runner, report: EnvironmentReport) -> None:
     for key, placeholder in (
         ("user.name", "Your Name"),
         ("user.email", "you@example.com"),
@@ -417,59 +587,49 @@ def check_environment(
         if proc.returncode != 0 or not proc.stdout.strip():
             report.errors.append(
                 f"git config {key} is unset. Action needed: run"
-                f" 'git config {key} \"{placeholder}\"' so the changelog commit and"
-                " pull request pass CLA verification."
+                f" 'git config {key} \"{placeholder}\"' so release commits"
+                " pass CLA verification."
             )
 
-    # 4. GitHub CLI, which dispatches and watches the workflow and opens the
-    #    changelog pull request.
+
+def _check_gh_cli(
+    repo_root: str,
+    run: Runner,
+    which: Callable[[str], str | None],
+    report: EnvironmentReport,
+) -> None:
     if not which("gh"):
         report.errors.append(
             "'gh' (GitHub CLI) is not installed or not on PATH. Action needed:"
             " install it from https://cli.github.com and run 'gh auth login'."
         )
-    else:
-        auth = _run(
-            run, ["gh", "auth", "status", "--hostname", "github.com"], repo_root
+        return
+    auth = _run(run, ["gh", "auth", "status", "--hostname", "github.com"], repo_root)
+    if auth.returncode != 0:
+        report.errors.append(
+            "'gh' is not authenticated with github.com. Action needed: run"
+            " 'gh auth login --hostname github.com'."
         )
-        if auth.returncode != 0:
-            report.errors.append(
-                "'gh' is not authenticated with github.com. Action needed: run"
-                " 'gh auth login --hostname github.com'."
-            )
-        else:
-            perm = _run(
-                run,
-                ["gh", "api", f"repos/{CANONICAL_REPO}", "--jq", ".permissions.push"],
-                repo_root,
-            )
-            if perm.returncode != 0:
-                report.warnings.append(
-                    f"could not read your permissions on {CANONICAL_REPO} with 'gh"
-                    " api'. Dispatching the workflow needs write access."
-                )
-            elif perm.stdout.strip() != "true":
-                report.errors.append(
-                    f"your GitHub account has no write access to {CANONICAL_REPO}."
-                    " Action needed: ask a maintainer to dispatch the release, or"
-                    " to grant you access."
-                )
-
-    # 5. Uncommitted edits to tracked files in the released packages. Untracked
-    #    files (local virtualenvs, scratch files) do not affect the release.
-    status = _run(
+        return
+    perm = _run(
         run,
-        ["git", "status", "--porcelain", "--untracked-files=no", "--", *RELEASE_PATHS],
+        ["gh", "api", f"repos/{CANONICAL_REPO}", "--jq", ".permissions.push"],
         repo_root,
     )
-    if status.returncode == 0 and status.stdout.strip():
+    if perm.returncode != 0:
+        report.warnings.append(
+            f"could not read your permissions on {CANONICAL_REPO} with 'gh"
+            " api'. Dispatching the workflow needs write access."
+        )
+    elif perm.stdout.strip() != "true":
         report.errors.append(
-            f"uncommitted changes in {' or '.join(RELEASE_PATHS)}. Action needed:"
-            " commit or stash them ('git stash'). The workflow releases the"
-            f" canonical {RELEASE_BRANCH}, not your working tree."
+            f"your GitHub account has no write access to {CANONICAL_REPO}."
+            " Action needed: ask a maintainer to dispatch the release, or"
+            " to grant you access."
         )
 
-    # 6. The remote that points at the canonical repository.
+
+def _check_remote_sync(repo_root: str, run: Runner, report: EnvironmentReport) -> None:
     remote = find_canonical_remote(repo_root, run)
     report.remote = remote
     if remote is None:
@@ -477,10 +637,8 @@ def check_environment(
             f"no git remote points at {CANONICAL_REPO}. Action needed: run 'git"
             f" remote add upstream https://github.com/{CANONICAL_REPO}.git'."
         )
-        return report
+        return
 
-    # 7. Refresh the remote branch and tags, so the comparison below and the
-    #    tag-derived versions are current rather than as old as the last fetch.
     fetch = _run(
         run, ["git", "fetch", "--quiet", "--tags", remote, RELEASE_BRANCH], repo_root
     )
@@ -490,12 +648,8 @@ def check_environment(
             " Action needed: check your network and access to the remote, then"
             " run the command again."
         )
-        return report
+        return
 
-    # 8. Committed changes in the released packages must match the canonical
-    #    main. (Uncommitted working-tree edits are already reported by check 5.)
-    #    The workflow builds from main, so a local commit that is not merged yet
-    #    (say, a widened dependency pin) would pass here and fail there.
     diff = _run(
         run,
         [
@@ -524,55 +678,72 @@ def check_environment(
             f" {RELEASE_BRANCH} --tags'."
         )
 
-    # 9. A changelog branch left by the previous release means its entries are
-    #    still under `## Unreleased` and would be released twice.
-    heads = _run(
-        run, ["git", "ls-remote", "--heads", remote, "release/changelog-*"], repo_root
-    )
-    if heads.returncode != 0:
-        report.errors.append(
-            f"could not list release/changelog-* branches on {remote}:"
-            f" {heads.stderr.strip()}. Action needed: check your network and"
-            " access to the remote, then run the command again."
-        )
-    elif heads.stdout.strip():
-        branches = [
-            line.split()[-1].removeprefix("refs/heads/")
-            for line in heads.stdout.splitlines()
-            if line.strip()
-        ]
-        report.errors.append(
-            f"changelog branch(es) from a previous release are still on {remote}:"
-            f" {', '.join(branches)}. Action needed: open, review and merge that"
-            " changelog pull request before starting a new release."
+
+def check_environment(
+    repo_root: str,
+    *,
+    cwd: str | None = None,
+    run: Runner = subprocess.run,
+    which: Callable[[str], str | None] = shutil.which,
+) -> EnvironmentReport:
+    """Validates the local prerequisites for dispatching a release.
+
+    The release itself runs in GitHub Actions against the canonical `main`, so
+    these checks verify that the local preview describes that same tree and that
+    the tools the release steps need are ready.
+    """
+    report = EnvironmentReport()
+    if not _check_repo_checkout(repo_root, run, report):
+        return report
+
+    if cwd is not None and os.path.realpath(cwd) != os.path.realpath(repo_root):
+        report.warnings.append(
+            f"running from {cwd}, not the repository root {repo_root}. The checks"
+            " use the repository root, but the release skill's commands expect to"
+            f" run from it: cd {repo_root}"
         )
 
+    _check_git_identity(repo_root, run, report)
+    _check_gh_cli(repo_root, run, which, report)
+
+    status = _run(
+        run,
+        ["git", "status", "--porcelain", "--untracked-files=no", "--", *RELEASE_PATHS],
+        repo_root,
+    )
+    if status.returncode == 0 and status.stdout.strip():
+        report.errors.append(
+            f"uncommitted changes in {' or '.join(RELEASE_PATHS)}. Action needed:"
+            " commit or stash them ('git stash'). The workflow releases the"
+            f" canonical {RELEASE_BRANCH}, not your working tree."
+        )
+
+    _check_remote_sync(repo_root, run, report)
     return report
 
 
 def target_versions(
-    selection: str, bump: BumpLevel, repo_root: str
+    selection: str, repo_root: str, bump: BumpLevel | None = None
 ) -> list[tuple[Package, str]]:
-    """Returns each selected package with the version a bump would release.
+    """Returns each selected package with its changelog-derived target version.
 
-    a2ui-core is always ordered before a2ui-agent-sdk. When both are released
-    together the agent-sdk depends on the core version going out in the same
-    run, so the core artifact has to be staged and published first.
+    Packages are always in `RELEASE_ORDER` (a2ui-core, a2ui-agent-sdk,
+    a2ui-a2a, a2ui-adk). When several are released together a later one may
+    depend on the version of an earlier one going out in the same run, so the
+    earlier artifact has to be staged and published first.
     """
-    selected = [CORE, AGENT] if selection == "both" else [PACKAGES[selection]]
-    return [
-        (package, bump_version(current_version(package, repo_root), bump))
-        for package in selected
-    ]
+    selected = parse_selection(selection)
+    return [(package, target_version(package, repo_root, bump)) for package in selected]
 
 
-def build_plan(selection: str, bump: BumpLevel, repo_root: str) -> list[dict[str, str]]:
-    """Returns the packages to release, with their new versions and notes."""
+def build_plan(
+    selection: str, repo_root: str, bump: BumpLevel | None = None
+) -> list[dict[str, str]]:
+    """Returns the packages to release, with heading-derived versions and notes."""
     plan = []
-    for package, version in target_versions(selection, bump, repo_root):
-        changelog = os.path.join(repo_root, package.changelog_path)
-        with open(changelog, encoding="utf-8") as handle:
-            notes = read_unreleased(handle.read())
+    for package, version in target_versions(selection, repo_root, bump):
+        changelog = _read_changelog(package, repo_root)
+        notes = release_notes.read_section(changelog, version)
         plan.append({
             "pypi_name": package.pypi_name,
             "directory": package.directory,
@@ -603,7 +774,7 @@ def _emit(name: str, value: str) -> None:
             handle.write(f"{name}={value}\n")
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def _build_parser() -> argparse.ArgumentParser:
     # --repo-root is attached to both the top level and every subcommand, so it
     # works on either side of the subcommand name. SUPPRESS keeps the
     # subcommand's copy from overwriting a value given before it.
@@ -630,201 +801,221 @@ def main(argv: Sequence[str] | None = None) -> int:
     tag.add_argument("--package", required=True, choices=sorted(PACKAGES))
     tag.add_argument("--version", required=True)
 
-    notes = subparsers.add_parser(
-        "notes", help="Print the Unreleased changelog body", parents=[common]
-    )
-    notes.add_argument("--package", required=True, choices=sorted(PACKAGES))
-
-    cut = subparsers.add_parser(
-        "cut-changelog", help="Move Unreleased under a version", parents=[common]
-    )
-    cut.add_argument("--package", required=True, choices=sorted(PACKAGES))
-    cut.add_argument("--version", required=True)
-    cut.add_argument("--write", action="store_true")
-
     check = subparsers.add_parser(
         "check", help="Run release preflight checks", parents=[common]
     )
-    check.add_argument("--package", required=True, choices=[*sorted(PACKAGES), "both"])
+    check.add_argument(
+        "--package",
+        required=True,
+        type=_selection,
+        help=f"Package name, comma-separated package names, or {ALL}",
+    )
     check.add_argument("--version", default=None, help="Explicit version to check")
+    check.add_argument(
+        "--plan",
+        default=None,
+        help=(
+            "Release plan JSON (from the `plan` command). The other packages in"
+            " it count as released in the same run when checking dependencies."
+        ),
+    )
     check.add_argument(
         "--bump",
         default=None,
         choices=VALID_BUMPS,
-        help="Bump level to compute version from tags",
+        help="Optional bump level cross-check against the changelog heading",
     )
     check.add_argument(
         "--skip-env-checks",
         action="store_true",
         help=(
             "Skip the local environment checks (a2ui checkout, git identity, gh"
-            " auth and write access, sync with the canonical main, pending"
-            " changelog branches). They are always skipped in GitHub Actions."
+            " auth and write access, sync with the canonical main). They are"
+            " always skipped in GitHub Actions."
         ),
     )
 
     plan = subparsers.add_parser(
         "plan", help="Emit the release plan as JSON", parents=[common]
     )
-    plan.add_argument("--package", required=True, choices=[*sorted(PACKAGES), "both"])
-    plan.add_argument("--bump", required=True, choices=VALID_BUMPS)
+    plan.add_argument(
+        "--package",
+        required=True,
+        type=_selection,
+        help=f"Package name, comma-separated package names, or {ALL}",
+    )
+    plan.add_argument(
+        "--bump",
+        default=None,
+        choices=VALID_BUMPS,
+        help="Optional bump level cross-check against the changelog heading",
+    )
     plan.add_argument("--output", default=None)
+    return parser
 
-    args = parser.parse_args(argv)
-    custom_root = getattr(args, "repo_root", None)
-    # Pure file/string subcommands (`tag`, `notes`, `cut-changelog`) do not run
-    # git, so an explicit --repo-root can point at a plain directory in tests.
-    if custom_root and args.command in ("tag", "notes", "cut-changelog"):
-        repo_root = custom_root
-    else:
+
+def _cmd_plan(args: argparse.Namespace, repo_root: str) -> int:
+    try:
+        entries = build_plan(args.package, repo_root, bump=args.bump)
+    except (ValueError, OSError, release_notes.ReleaseNotesError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    rendered = json.dumps(entries, indent=2)
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as handle:
+            handle.write(rendered + "\n")
+    print(rendered)
+    return 0
+
+
+def _resolve_check_version(
+    pkg: Package,
+    explicit_version: str | None,
+    bump: BumpLevel | None,
+    repo_root: str,
+) -> tuple[str | None, list[str]]:
+    if explicit_version is None:
         try:
-            repo_root = _repo_root(custom_root)
-        except NotInRepositoryError as error:
-            print(f"error: {error}", file=sys.stderr)
+            return target_version(pkg, repo_root, bump=bump), []
+        except (ValueError, OSError, release_notes.ReleaseNotesError) as error:
+            msg = str(error)
+            return None, [
+                msg if pkg.changelog_path in msg else f"{pkg.changelog_path}: {msg}"
+            ]
+    if not explicit_version:
+        return None, ["version is empty or None"]
+    try:
+        parse_version(explicit_version)
+    except ValueError as error:
+        return None, [f"invalid version {explicit_version!r}: {error}"]
+    return explicit_version, []
+
+
+def _check_single_package(
+    pkg: Package,
+    explicit_version: str | None,
+    bump: BumpLevel | None,
+    repo_root: str,
+    co_released: set[str],
+    git: release_notes.Git,
+) -> list[str]:
+    """Validates one package's changelog, tags, and dependency pins."""
+    ver, resolution_errors = _resolve_check_version(
+        pkg, explicit_version, bump, repo_root
+    )
+    if ver is None:
+        return resolution_errors
+
+    problems: list[str] = []
+    try:
+        changelog = _read_changelog(pkg, repo_root)
+    except OSError as error:
+        return [f"{pkg.changelog_path}: {error}"]
+
+    if explicit_version is not None:
+        try:
+            _ensure_single_pending_heading(
+                pkg, changelog, released_version(pkg, repo_root)
+            )
+        except ValueError as error:
+            problems.append(str(error))
+
+    errors, warnings = release_notes.verify_release(pkg.spec, ver, changelog, git)
+    for warning in warnings:
+        print(f"warning: {pkg.changelog_path}: {warning}", file=sys.stderr)
+    problems.extend(f"{pkg.changelog_path}: {error}" for error in errors)
+    problems.extend(check_package(pkg, ver, repo_root, co_released - {pkg.pypi_name}))
+
+    if not problems:
+        print(f"Preflight checks passed for {pkg.pypi_name} {ver}")
+    return problems
+
+
+def _run_env_checks(repo_root: str, custom_root: str | None) -> tuple[bool, list[str]]:
+    """Runs local environment checks; returns (fatal, errors)."""
+    report = check_environment(repo_root, cwd=None if custom_root else os.getcwd())
+    for warning in report.warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+    for problem in report.errors:
+        print(f"error: {problem}", file=sys.stderr)
+    return report.fatal, report.errors
+
+
+def _co_released_names(selected: Sequence[Package], plan_path: str | None) -> set[str]:
+    names = {pkg.pypi_name for pkg in selected}
+    if plan_path:
+        with open(plan_path, encoding="utf-8") as handle:
+            names.update(entry["pypi_name"] for entry in json.load(handle))
+    return names
+
+
+def _cmd_check(
+    args: argparse.Namespace, repo_root: str, custom_root: str | None
+) -> int:
+    selected = parse_selection(args.package)
+    if len(selected) > 1 and args.version is not None:
+        print(
+            "error: --version cannot be used with more than one package,"
+            " because each package has its own version.",
+            file=sys.stderr,
+        )
+        return 2
+    if args.version is not None and args.bump is not None:
+        print("error: specify either --version or --bump, not both", file=sys.stderr)
+        return 2
+
+    all_problems: list[str] = []
+    if not os.environ.get("GITHUB_ACTIONS") and not args.skip_env_checks:
+        fatal, env_errors = _run_env_checks(repo_root, custom_root)
+        if fatal:
             return 1
+        all_problems.extend(env_errors)
+
+    co_released = _co_released_names(selected, args.plan)
+    git = release_notes.Git(repo_root)
+    for pkg in selected:
+        problems = _check_single_package(
+            pkg, args.version, args.bump, repo_root, co_released, git
+        )
+        for problem in problems:
+            print(f"error: {problem}", file=sys.stderr)
+        all_problems.extend(problems)
+
+    if all_problems:
+        print(
+            f"error: {len(all_problems)} problem(s) found, see above.",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
+    if args.command == "tag":
+        _emit("tag", PACKAGES[args.package].tag_for(args.version))
+        return 0
+
+    custom_root = getattr(args, "repo_root", None)
+    try:
+        repo_root = _repo_root(custom_root)
+    except NotInRepositoryError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
 
     if args.command == "plan":
-        entries = build_plan(args.package, args.bump, repo_root)
-        rendered = json.dumps(entries, indent=2)
-        if args.output:
-            with open(args.output, "w", encoding="utf-8") as handle:
-                handle.write(rendered + "\n")
-        print(rendered)
-        return 0
-
+        return _cmd_plan(args, repo_root)
     if args.command == "check":
-        # Usage errors come first, so a typo is reported without waiting on
-        # the network calls the environment checks make.
-        if args.package == "both" and args.version:
-            print(
-                "error: --version cannot be used with --package both, because"
-                " each package has its own version. Use --bump instead.",
-                file=sys.stderr,
-            )
-            return 2
-        if args.version and args.bump:
-            print(
-                "error: specify either --version or --bump, not both", file=sys.stderr
-            )
-            return 2
-        if not args.version and not args.bump:
-            print("error: either --version or --bump is required", file=sys.stderr)
-            return 2
-
-        all_problems = []
-
-        if not os.environ.get("GITHUB_ACTIONS") and not args.skip_env_checks:
-            # With an explicit --repo-root the caller chose the checkout, so
-            # where they run from is irrelevant.
-            report = check_environment(
-                repo_root, cwd=None if custom_root else os.getcwd()
-            )
-            for warning in report.warnings:
-                print(f"warning: {warning}", file=sys.stderr)
-            for problem in report.errors:
-                print(f"error: {problem}", file=sys.stderr)
-            if report.fatal:
-                return 1
-            all_problems.extend(report.errors)
-
-        if args.bump:
-            packages_to_check = target_versions(args.package, args.bump, repo_root)
-        else:
-            packages_to_check = [(PACKAGES[args.package], args.version)]
-
-        for pkg, ver in packages_to_check:
-            problems = []
-            if not ver:
-                problems.append("version is empty or None")
-            else:
-                try:
-                    parse_version(ver)
-                except ValueError as error:
-                    problems.append(f"invalid version {ver!r}: {error}")
-
-            if not problems:
-                changelog_path = os.path.join(repo_root, pkg.changelog_path)
-                with open(changelog_path, encoding="utf-8") as handle:
-                    try:
-                        if not read_unreleased(handle.read()):
-                            problems.append(
-                                f"{pkg.changelog_path} has an empty"
-                                f" {UNRELEASED_HEADING} section, there is nothing to"
-                                " release."
-                            )
-                    except ValueError as error:
-                        problems.append(f"{pkg.changelog_path}: {error}")
-
-                existing = versions_from_tags(pkg, list_tags(pkg, repo_root))
-                if ver in existing:
-                    problems.append(
-                        f"{pkg.tag_for(ver)} already exists. Releasing it "
-                        "again would be rejected by PyPI."
-                    )
-
-                if pkg is CORE:
-                    agent_pyproject = os.path.join(repo_root, AGENT.pyproject_path)
-                    with open(agent_pyproject, encoding="utf-8") as handle:
-                        error = check_core_constraint(ver, handle.read())
-                    if error:
-                        problems.append(error)
-
-            if problems:
-                for problem in problems:
-                    print(f"error: {problem}", file=sys.stderr)
-                all_problems.extend(problems)
-            else:
-                print(f"Preflight checks passed for {pkg.pypi_name} {ver}")
-
-        if all_problems:
-            print(
-                f"error: {len(all_problems)} problem(s) found, see above.",
-                file=sys.stderr,
-            )
-            return 1
-        return 0
+        return _cmd_check(args, repo_root, custom_root)
 
     package = PACKAGES[args.package]
-
     if args.command == "current":
         _emit("current_version", current_version(package, repo_root))
         return 0
-
     if args.command == "next":
         version = bump_version(current_version(package, repo_root), args.bump)
         _emit("next_version", version)
         _emit("next_tag", package.tag_for(version))
-        return 0
-
-    if args.command == "tag":
-        _emit("tag", package.tag_for(args.version))
-        return 0
-
-    changelog_path = os.path.join(repo_root, package.changelog_path)
-
-    if args.command == "notes":
-        # A missing heading is a malformed changelog, which is a different
-        # answer from "nothing to release" and has to be distinguishable from
-        # it. Callers read empty stdout as the latter, so this reports on
-        # stderr and exits non-zero rather than raising.
-        with open(changelog_path, encoding="utf-8") as handle:
-            try:
-                print(read_unreleased(handle.read()))
-            except ValueError as error:
-                print(f"error: {package.changelog_path}: {error}", file=sys.stderr)
-                return 1
-        return 0
-
-    if args.command == "cut-changelog":
-        with open(changelog_path, encoding="utf-8") as handle:
-            original = handle.read()
-        updated = cut_changelog(original, args.version, datetime.date.today())
-        if args.write:
-            with open(changelog_path, "w", encoding="utf-8") as handle:
-                handle.write(updated)
-            print(f"Updated {package.changelog_path} for {args.version}")
-        else:
-            print(updated)
         return 0
 
     raise AssertionError(f"unhandled command {args.command!r}")

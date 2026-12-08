@@ -23,20 +23,30 @@ import SwiftUI
 /// the SwiftUI environment.
 public struct Surface: View {
   @ObservedObject public var viewModel: SurfaceViewModel
+  @Environment(\.a2uiProvidedCatalogs) private var providedCatalogs
 
-  public let catalogs: [String: Catalog<ComponentImplementation>]
+  private let localCatalogRegistry: CatalogRegistry
+
+  /// Component catalogs passed directly to this surface's initializer.
+  ///
+  /// When rendered, catalogs provided by ancestor views via ``SwiftUI/View/a2uiCatalog(_:)`` or
+  /// ``SwiftUI/View/a2uiCatalogs(_:)`` are merged beneath these, with initializer catalogs winning
+  /// on catalog ID collisions.
+  public var catalogs: [String: Catalog<ComponentImplementation>] {
+    localCatalogRegistry.catalogs
+  }
+
   public let defaultCatalogID: String?
   public let surfaceID: String
 
   public init(
     viewModel: SurfaceViewModel,
-    catalogs: [Catalog<ComponentImplementation>] = [],
+    catalogs: [Catalog<ComponentImplementation>],
     defaultCatalogID: String? = nil
   ) {
     self.viewModel = viewModel
-    let dict = Dictionary(catalogs.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-    self.catalogs = dict
-    self.defaultCatalogID = defaultCatalogID ?? catalogs.first?.id
+    self.localCatalogRegistry = CatalogRegistry(catalogs: catalogs)
+    self.defaultCatalogID = defaultCatalogID ?? viewModel.defaultCatalogID ?? catalogs.first?.id
     self.surfaceID = viewModel.surfaceID
   }
 
@@ -46,8 +56,9 @@ public struct Surface: View {
     defaultCatalogID: String? = nil
   ) {
     self.viewModel = viewModel
-    self.catalogs = catalogs
-    self.defaultCatalogID = defaultCatalogID ?? catalogs.keys.sorted().first
+    self.localCatalogRegistry = CatalogRegistry(catalogs: catalogs)
+    self.defaultCatalogID =
+      defaultCatalogID ?? viewModel.defaultCatalogID ?? catalogs.keys.sorted().first
     self.surfaceID = viewModel.surfaceID
   }
 
@@ -60,12 +71,15 @@ public struct Surface: View {
 
   public var body: some View {
     if let rootNode = viewModel.rootNode {
+      let activeCatalogs = providedCatalogs.merging(localCatalogRegistry)
       ComponentNodeView(node: rootNode)
         .environment(\.a2uiTheme, viewModel.theme)
-        .environment(\.a2uiCatalogs, catalogs)
+        .environment(\.a2uiSurfaceMetadata, viewModel.metadata)
+        .environment(\.a2uiActiveCatalogRegistry, activeCatalogs)
         .environment(\.a2uiDefaultCatalogID, defaultCatalogID)
     } else {
-      ProgressView()
+      // Nothing to show until the root component arrives.
+      EmptyView()
     }
   }
 }
@@ -76,27 +90,50 @@ extension Surface {
   /// - Parameters:
   ///   - node: The resolved engine node to render.
   ///   - catalogs: The dictionary of available component catalogs.
-  ///   - defaultCatalogID: The fallback default catalog ID if the node has no catalog ID.
-  /// - Returns: The rendered `AnyView`, or `nil` if no corresponding view builder was found.
+  ///   - defaultCatalogID: The fallback default catalog ID.
+  /// - Returns: The rendered `AnyView`, or `nil` if no corresponding view builder was found or
+  ///   the node is a placeholder (its state is not `resolved`).
   public static func render(
     node: Node,
     using catalogs: [String: Catalog<ComponentImplementation>],
     defaultCatalogID: String? = nil
   ) -> AnyView? {
-    if let catalogID = node.catalogID, let catalog = catalogs[catalogID],
-      let component = catalog.components[node.type]
-    {
-      return component.builder(node)
+    implementation(for: node, using: catalogs, defaultCatalogID: defaultCatalogID)?.builder(node)
+  }
+
+  /// Finds the component implementation that `render(node:using:defaultCatalogID:)` uses for a
+  /// node.
+  ///
+  /// Looks in the node's own catalog, then in `defaultCatalogID`, then in any catalog (in sorted
+  /// catalog-ID order) that has the node's type.
+  ///
+  /// - Parameters:
+  ///   - node: The resolved engine node.
+  ///   - catalogs: The dictionary of available component catalogs.
+  ///   - defaultCatalogID: The fallback default catalog ID.
+  /// - Returns: The implementation, or `nil` if no catalog has the node's type or the node is a
+  ///   placeholder (its state is not `resolved`).
+  public static func implementation(
+    for node: Node,
+    using catalogs: [String: Catalog<ComponentImplementation>],
+    defaultCatalogID: String? = nil
+  ) -> ComponentImplementation? {
+    if node.state != .resolved || node.type == "Placeholder" {
+      return nil
     }
-    let targetCatalogID = node.catalogID ?? defaultCatalogID
-    if let targetCatalogID, let catalog = catalogs[targetCatalogID],
-      let component = catalog.components[node.type]
+    if let catalogID = node.catalogID,
+      let component = catalogs[catalogID]?.components[node.type]
     {
-      return component.builder(node)
+      return component
     }
-    for catalog in catalogs.values {
-      if let component = catalog.components[node.type] {
-        return component.builder(node)
+    if let defaultCatalogID,
+      let component = catalogs[defaultCatalogID]?.components[node.type]
+    {
+      return component
+    }
+    for key in catalogs.keys.sorted() {
+      if let component = catalogs[key]?.components[node.type] {
+        return component
       }
     }
     return nil

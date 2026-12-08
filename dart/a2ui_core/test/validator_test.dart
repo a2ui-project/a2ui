@@ -12,11 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:a2ui_core/a2ui_core.dart';
-import 'package:a2ui_core/src/validation/component_graph.dart';
+import 'package:a2ui_core/src/validation/component_graph.dart'
+    show maxComponentDepth, maxFunctionCallArgs;
 import 'package:a2ui_core/src/validation/component_refs.dart';
-import 'package:json_schema_builder/json_schema_builder.dart'
-    hide ValidationResult;
+import 'package:json_schema_builder/json_schema_builder.dart';
 import 'package:test/test.dart';
 
 import 'support/renderer_catalog.dart';
@@ -31,9 +34,9 @@ const String childListRef =
     'https://a2ui.org/specification/v0_9/common_types.json#/\$defs/ChildList';
 
 Map<String, Object?> createSurface({String version = 'v0.9'}) => {
-      'version': version,
-      'createSurface': {'surfaceId': 's1', 'catalogId': catalogId},
-    };
+  'version': version,
+  'createSurface': {'surfaceId': 's1', 'catalogId': catalogId},
+};
 
 Map<String, Object?> updateComponents(List<Map<String, Object?>> components) =>
     {
@@ -44,91 +47,57 @@ Map<String, Object?> updateComponents(List<Map<String, Object?>> components) =>
 /// A catalog exercising every way a component can reference another: a single
 /// id, a `ChildList`, and an array of objects with id-bearing keys.
 Map<String, Object?> testCatalogDocument() => {
-      'catalogId': catalogId,
-      'components': {
-        'Card': {
-          'type': 'object',
-          'properties': {
-            'component': {'const': 'Card'},
-            'child': {r'$ref': componentIdRef},
-          },
-          'required': ['component'],
-        },
-        'Text': {
-          'type': 'object',
-          'properties': {
-            'component': {'const': 'Text'},
-            'text': {'type': 'string'},
-          },
-          'required': ['component', 'text'],
-        },
-        'Column': {
-          'type': 'object',
-          'properties': {
-            'component': {'const': 'Column'},
-            'children': {r'$ref': childListRef},
-          },
-          'required': ['component', 'children'],
-        },
-        'Tabs': {
-          'type': 'object',
-          'properties': {
-            'component': {'const': 'Tabs'},
-            'items': {
-              'type': 'array',
-              'items': {
-                'type': 'object',
-                'properties': {
-                  'label': {'type': 'string'},
-                  'child': {r'$ref': componentIdRef},
-                },
-              },
+  'catalogId': catalogId,
+  'components': {
+    'Card': {
+      'type': 'object',
+      'properties': {
+        'component': {'const': 'Card'},
+        'child': {r'$ref': componentIdRef},
+      },
+      'required': ['component'],
+    },
+    'Text': {
+      'type': 'object',
+      'properties': {
+        'component': {'const': 'Text'},
+        'text': {'type': 'string'},
+      },
+      'required': ['component', 'text'],
+    },
+    'Column': {
+      'type': 'object',
+      'properties': {
+        'component': {'const': 'Column'},
+        'children': {r'$ref': childListRef},
+      },
+      'required': ['component', 'children'],
+    },
+    'Tabs': {
+      'type': 'object',
+      'properties': {
+        'component': {'const': 'Tabs'},
+        'items': {
+          'type': 'array',
+          'items': {
+            'type': 'object',
+            'properties': {
+              'label': {'type': 'string'},
+              'child': {r'$ref': componentIdRef},
             },
           },
-          'required': ['component'],
         },
       },
-    };
+      'required': ['component'],
+    },
+  },
+};
 
 CatalogApi testCatalog() => Catalog.fromJson(testCatalogDocument());
 
-/// The parts of `common_types.json` this catalog references.
-Map<String, Object?> commonTypes() => {
-      r'$defs': {
-        'ComponentId': {'type': 'string'},
-        'ChildList': {
-          'oneOf': [
-            {
-              'type': 'array',
-              'items': {r'$ref': '#/\$defs/ComponentId'},
-            },
-            {
-              'type': 'object',
-              'properties': {
-                'componentId': {r'$ref': '#/\$defs/ComponentId'},
-                'path': {'type': 'string'},
-              },
-              'required': ['componentId', 'path'],
-              'additionalProperties': false,
-            },
-          ],
-        },
-      },
-    };
-
 /// A validator over [testCatalog].
-///
-/// Overrides the shared types rather than taking the published document, so
-/// these tests exercise the definitions above: an empty map leaves them
-/// unresolvable, which is the case the SDK skips rather than rejects.
-PayloadValidator<ComponentApi, FunctionApi> newValidator({
-  bool withCommonTypes = false,
-}) =>
-    PayloadValidator(
-      catalog: testCatalog(),
-      protocolVersion: A2uiProtocolVersion.v0_9,
-      commonTypesSchema: withCommonTypes ? commonTypes() : const {},
-    );
+PayloadValidator<ComponentApi, FunctionApi> newValidator() =>
+    PayloadValidator(catalog: testCatalog());
 
 /// A processor over [testCatalog], for the payload-level checks.
 ///
@@ -136,15 +105,12 @@ PayloadValidator<ComponentApi, FunctionApi> newValidator({
 /// several catalogs, so they run on the processor rather than on a validator
 /// scoped to one catalog.
 MessageProcessor<ComponentApi> newProcessor({
-  bool withCommonTypes = false,
   ValidationConfig validationConfig = ValidationConfig.strict,
-}) =>
-    MessageProcessor<ComponentApi>(
-      catalogs: [rendererCatalog(testCatalogDocument())],
-      defaultVersion: A2uiProtocolVersion.v0_9,
-      validationConfig: validationConfig,
-      commonTypesSchema: withCommonTypes ? commonTypes() : const {},
-    );
+}) => MessageProcessor<ComponentApi>(
+  catalogs: [rendererCatalog(testCatalogDocument())],
+  defaultVersion: A2uiProtocolVersion.v0_9,
+  validationConfig: validationConfig,
+);
 
 /// A processor for a surface that arrives across several payloads.
 ///
@@ -173,30 +139,22 @@ AgentToRendererMessagePayload parse(List<Map<String, Object?>> payload) =>
     );
 
 Map<String, Object?> text(String id, [String value = 'x']) => {
-      'id': id,
-      'component': 'Text',
-      'text': value,
-    };
+  'id': id,
+  'component': 'Text',
+  'text': value,
+};
 
 Map<String, Object?> card(String id, String child) => {
-      'id': id,
-      'component': 'Card',
-      'child': child,
-    };
+  'id': id,
+  'component': 'Card',
+  'child': child,
+};
 
 void main() {
   v1RulesTests();
 
   group('PayloadValidator version gating', () {
     test('accepts payloads declaring the supported version', () {
-      final PayloadValidator<ComponentApi, FunctionApi> validator =
-          newValidator();
-
-      expect(validator.checkVersion(createSurface()), A2uiProtocolVersion.v0_9);
-      expect(
-        validator.checkVersion(createSurface(version: 'v0.9.1')),
-        A2uiProtocolVersion.v0_9,
-      );
       expect(parse([createSurface()]).messages, hasLength(1));
       expect(
         parse([createSurface()]).messages.single,
@@ -205,15 +163,7 @@ void main() {
     });
 
     test('rejects payloads declaring another protocol version', () {
-      final PayloadValidator<ComponentApi, FunctionApi> validator =
-          newValidator();
-
-      for (final version in ['v0.8', 'v1.0']) {
-        expect(
-          () => validator.checkVersion(createSurface(version: version)),
-          throwsA(isA<A2uiValidationError>()),
-          reason: version,
-        );
+      for (final version in ['v0.8', 'v1.0', '1.0']) {
         expect(
           () => parse([createSurface(version: version)]),
           throwsA(isA<A2uiValidationError>()),
@@ -223,16 +173,10 @@ void main() {
     });
 
     test('rejects payloads that omit the version', () {
-      final PayloadValidator<ComponentApi, FunctionApi> validator =
-          newValidator();
       final Map<String, Map<String, String>> message = {
         'createSurface': {'surfaceId': 's1', 'catalogId': catalogId},
       };
 
-      expect(
-        () => validator.checkVersion(message),
-        throwsA(isA<A2uiValidationError>()),
-      );
       expect(() => parse([message]), throwsA(isA<A2uiValidationError>()));
     });
 
@@ -241,27 +185,6 @@ void main() {
         () => parse([
           {'version': 'v0.9', 'notAMessage': <String, Object?>{}},
         ]),
-        throwsA(isA<A2uiValidationError>()),
-      );
-    });
-
-    test('is constructed for a supported version by name', () {
-      expect(
-        PayloadValidator.forVersion(
-          'v0.9',
-          catalog: testCatalog(),
-        ).protocolVersion,
-        A2uiProtocolVersion.v0_9,
-      );
-    });
-
-    test('cannot be constructed for an unsupported version', () {
-      expect(
-        () => PayloadValidator.forVersion('v0.8', catalog: testCatalog()),
-        throwsA(isA<A2uiValidationError>()),
-      );
-      expect(
-        () => PayloadValidator.forVersion(null, catalog: testCatalog()),
         throwsA(isA<A2uiValidationError>()),
       );
     });
@@ -278,8 +201,6 @@ void main() {
     /// three per-item entry points has something to check against.
     PayloadValidator<ComponentApi, FunctionApi> validator() =>
         PayloadValidator<ComponentApi, FunctionApi>(
-          protocolVersion: A2uiProtocolVersion.v0_9,
-          commonTypesSchema: const {},
           catalog: Catalog.fromJson({
             'catalogId': catalogId,
             'components': {
@@ -417,7 +338,7 @@ void main() {
               updateComponents([card('root', 'root')]),
             ]),
           ),
-          throwsA(isA<A2uiRecursionError>()),
+          throwsA(isA<A2uiIntegrityError>()),
         );
       });
 
@@ -501,11 +422,11 @@ void main() {
       );
     });
 
-    test('rejects function calls nested past the cap', () {
+    test('rejects function calls nested past the global depth limit', () {
       final MessageProcessor<ComponentApi> processor =
           newProcessorWithSurface();
       Map<String, Object?> call = {'call': 'f', 'args': <String, Object?>{}};
-      for (var i = 0; i < maxFunctionCallDepth + 1; i++) {
+      for (var i = 0; i < maxComponentDepth; i++) {
         call = {
           'call': 'f',
           'args': {'inner': call},
@@ -523,16 +444,14 @@ void main() {
           isA<A2uiRecursionError>().having(
             (e) => e.message,
             'message',
-            contains('functionCall depth'),
+            contains('Global recursion limit exceeded'),
           ),
         ),
       );
     });
 
     test('enforces common_types definitions when they are supplied', () {
-      final MessageProcessor<ComponentApi> processor = newProcessor(
-        withCommonTypes: true,
-      );
+      final MessageProcessor<ComponentApi> processor = newProcessor();
       final AgentToRendererMessagePayload messages = parse([
         createSurface(),
         updateComponents([
@@ -550,54 +469,32 @@ void main() {
         throwsA(isA<A2uiValidationError>()),
       );
     });
-
-    test('treats an unresolvable reference as unconstrained', () {
-      // Given shared types that define no `ChildList`, the reference to it
-      // cannot be resolved. The surrounding constraints still apply, but the
-      // reference itself is skipped rather than failing the payload. The
-      // component `row` it names is never declared, so the graph checks are
-      // relaxed to leave the schema question on its own.
-      final MessageProcessor<ComponentApi> processor = newStreamingProcessor();
-      final AgentToRendererMessagePayload messages = parse([
-        createSurface(),
-        updateComponents([
-          {
-            'id': 'root',
-            'component': 'Column',
-            'children': {'componentId': 'row'},
-          },
-        ]),
-      ]);
-
-      expect(() => processor.processMessages(messages), returnsNormally);
-    });
   });
 
   group('MessageProcessor catalog resolution', () {
     Map<String, Object?> namedCatalogDocument(String id, String component) => {
-          'catalogId': id,
-          'components': {
-            component: {
-              'type': 'object',
-              'properties': {
-                'id': {'type': 'string'},
-                'component': {'const': component},
-                // v1.0 lets a component name a catalog of its own,
-                // overriding the surface-level default.
-                'catalogId': {'type': 'string'},
-                'a': {'type': 'string'},
-              },
-              'required': ['component', 'a'],
-              'additionalProperties': false,
-            },
+      'catalogId': id,
+      'components': {
+        component: {
+          'type': 'object',
+          'properties': {
+            'id': {'type': 'string'},
+            'component': {'const': component},
+            // v1.0 lets a component name a catalog of its own,
+            // overriding the surface-level default.
+            'catalogId': {'type': 'string'},
+            'a': {'type': 'string'},
           },
-        };
+          'required': ['component', 'a'],
+          'additionalProperties': false,
+        },
+      },
+    };
 
     Catalog<ComponentApi, FunctionImplementation> namedCatalog(
       String id,
       String component,
-    ) =>
-        rendererCatalog(namedCatalogDocument(id, component));
+    ) => rendererCatalog(namedCatalogDocument(id, component));
 
     /// A processor supporting [ids], each with one component named after it.
     // Strict, so that a type the catalog does not declare is rejected rather
@@ -634,14 +531,14 @@ void main() {
     /// An incremental payload: v0.9 declares `catalogId` on `createSurface`
     /// only, so this carries none.
     List<Map<String, Object?>> incremental(Map<String, Object?> component) => [
-          {
-            'version': 'v0.9',
-            'updateComponents': {
-              'surfaceId': 's1',
-              'components': [component],
-            },
-          },
-        ];
+      {
+        'version': 'v0.9',
+        'updateComponents': {
+          'surfaceId': 's1',
+          'components': [component],
+        },
+      },
+    ];
 
     /// A payload creating [surfaceId] against [catalogId] and putting
     /// [component] on it.
@@ -649,33 +546,32 @@ void main() {
       String surfaceId,
       String catalogId,
       Map<String, Object?> component,
-    ) =>
-        [
-          {
-            'version': 'v0.9',
-            'createSurface': {'surfaceId': surfaceId, 'catalogId': catalogId},
-          },
-          {
-            'version': 'v0.9',
-            'updateComponents': {
-              'surfaceId': surfaceId,
-              'components': [component],
-            },
-          },
-        ];
+    ) => [
+      {
+        'version': 'v0.9',
+        'createSurface': {'surfaceId': surfaceId, 'catalogId': catalogId},
+      },
+      {
+        'version': 'v0.9',
+        'updateComponents': {
+          'surfaceId': surfaceId,
+          'components': [component],
+        },
+      },
+    ];
 
     Map<String, Object?> alpha({String? catalogId}) => {
-          'id': 'root',
-          'component': 'Alpha',
-          if (catalogId != null) 'catalogId': catalogId,
-          'a': 'x',
-        };
+      'id': 'root',
+      'component': 'Alpha',
+      'catalogId': ?catalogId,
+      'a': 'x',
+    };
     Map<String, Object?> beta({String? catalogId}) => {
-          'id': 'root',
-          'component': 'Beta',
-          if (catalogId != null) 'catalogId': catalogId,
-          'a': 'x',
-        };
+      'id': 'root',
+      'component': 'Beta',
+      'catalogId': ?catalogId,
+      'a': 'x',
+    };
     final Map<String, Object?> bogus = {
       'id': 'root',
       'component': 'Nonexistent',
@@ -720,7 +616,7 @@ void main() {
         ),
         throwsA(isA<A2uiValidationError>()),
       );
-      expect(processor.groupModel.getSurface('s1'), isNull);
+      expect(processor.model.getSurface('s1'), isNull);
     });
 
     test('rejects a component belonging to another catalog', () {
@@ -757,25 +653,65 @@ void main() {
       );
     });
 
+    MessageProcessor<ComponentApi> overV1(List<String> ids) =>
+        MessageProcessor<ComponentApi>(
+          catalogs: [
+            for (final String id in ids)
+              rendererCatalog({
+                ...namedCatalogDocument(id, id == 'cat1' ? 'Alpha' : 'Beta'),
+                'protocolVersion': '1.0',
+              }),
+          ],
+          defaultVersion: A2uiProtocolVersion.v1_0,
+          validationConfig: ValidationConfig.strict,
+        );
+
+    List<Map<String, Object?>> renderV1(
+      String surfaceId,
+      String catalogId,
+      Map<String, Object?> component,
+    ) => [
+      {
+        'version': '1.0',
+        'createSurface': {'surfaceId': surfaceId, 'catalogId': catalogId},
+      },
+      {
+        'version': '1.0',
+        'updateComponents': {
+          'surfaceId': surfaceId,
+          'components': [component],
+        },
+      },
+    ];
+
     test('checks a component against the catalog it names for itself', () {
       // v1.0 lets one surface mix catalogs: a component may override the
-      // surface-level default with a `catalogId` of its own. The component
-      // below is not in the surface's catalog, and passes only because it
-      // names the catalog it does belong to.
+      // surface-level default with a `catalogId` or `@catalogId` of its own.
+      // The component below is not in the surface's catalog, and passes only
+      // because it names the catalog it does belong to.
       expect(
-        () => over(['cat1', 'cat2']).processMessages(
+        () => overV1(['cat1', 'cat2']).processMessages(
           AgentToRendererMessage.parseAll(
-            render('s1', 'cat1', beta(catalogId: 'cat2')),
-            protocolVersion: A2uiProtocolVersion.v0_9,
+            renderV1('s1', 'cat1', beta(catalogId: 'cat2')),
+            protocolVersion: A2uiProtocolVersion.v1_0,
           ),
         ),
         returnsNormally,
       );
       expect(
-        () => over(['cat1', 'cat2']).processMessages(
+        () => overV1(['cat1', 'cat2']).processMessages(
           AgentToRendererMessage.parseAll(
-            render('s1', 'cat1', beta()),
-            protocolVersion: A2uiProtocolVersion.v0_9,
+            renderV1('s1', 'cat1', {...beta(), '@catalogId': 'cat2'}),
+            protocolVersion: A2uiProtocolVersion.v1_0,
+          ),
+        ),
+        returnsNormally,
+      );
+      expect(
+        () => overV1(['cat1', 'cat2']).processMessages(
+          AgentToRendererMessage.parseAll(
+            renderV1('s1', 'cat1', beta()),
+            protocolVersion: A2uiProtocolVersion.v1_0,
           ),
         ),
         throwsA(isA<A2uiValidationError>()),
@@ -799,10 +735,10 @@ void main() {
         ),
       );
       expect(
-        () => over(['cat1']).processMessages(
+        () => overV1(['cat1']).processMessages(
           AgentToRendererMessage.parseAll(
-            render('s1', 'cat1', alpha(catalogId: 'cat2')),
-            protocolVersion: A2uiProtocolVersion.v0_9,
+            renderV1('s1', 'cat1', alpha(catalogId: 'cat2')),
+            protocolVersion: A2uiProtocolVersion.v1_0,
           ),
         ),
         throwsA(isA<A2uiCatalogError>()),
@@ -832,30 +768,30 @@ const String _v0_9CommonTypes =
 /// A function document shaped as a protocol version spells a call: `@call` from
 /// v1.0, `call` before it.
 Map<String, Object?> _functionDocument(String name, {required bool v1}) => {
+  'type': 'object',
+  'properties': {
+    if (v1) '@call': {'const': name} else 'call': {'const': name},
+    'args': {
       'type': 'object',
       'properties': {
-        if (v1) '@call': {'const': name} else 'call': {'const': name},
-        'args': {
-          'type': 'object',
-          'properties': {
-            'value': {'type': 'string'},
-          },
-          'required': ['value'],
-          'additionalProperties': false,
-        },
+        'value': {'type': 'string'},
       },
-      'required': [if (v1) '@call' else 'call', 'args'],
-    };
+      'required': ['value'],
+      'additionalProperties': false,
+    },
+  },
+  'required': [if (v1) '@call' else 'call', 'args'],
+};
 
 /// A catalog with one `Box` component whose `value` is a `DynamicValue` (v1.0)
 /// or `DynamicString` (v0.9), one `Loose` component whose `value` is
 /// unconstrained, and one function `f` taking a string `value`.
 CatalogApi _versionedCatalog(String? protocolVersion) {
-  final bool v1 = protocolVersion == 'v1.0' || protocolVersion == '1.0';
+  final bool v1 = protocolVersion == '1.0' || protocolVersion == '1.0';
   final String common = v1 ? _v1CommonTypes : _v0_9CommonTypes;
   return Catalog.fromJson({
     'catalogId': 'versioned',
-    if (protocolVersion != null) 'protocolVersion': protocolVersion,
+    'protocolVersion': ?protocolVersion,
     'components': {
       'Box': {
         'type': 'object',
@@ -881,17 +817,16 @@ CatalogApi _versionedCatalog(String? protocolVersion) {
 PayloadValidator<ComponentApi, FunctionApi> _versionedValidator(
   String? protocolVersion, {
   ValidationConfig config = ValidationConfig.strict,
-}) =>
-    PayloadValidator(
-      catalog: _versionedCatalog(protocolVersion),
-      config: config,
-    );
+}) => PayloadValidator(
+  catalog: _versionedCatalog(protocolVersion),
+  config: config,
+);
 
 Map<String, Object?> _box(Object? value, {String type = 'Box'}) => {
-      'id': 'b',
-      'component': type,
-      'value': value,
-    };
+  'id': 'b',
+  'component': type,
+  'value': value,
+};
 
 Matcher _validationError({String? code, String? path, Object? message}) =>
     isA<A2uiValidationError>()
@@ -901,41 +836,12 @@ Matcher _validationError({String? code, String? path, Object? message}) =>
 
 void v1RulesTests() {
   group('PayloadValidator catalog-driven versioning', () {
-    test('resolves against the common types of the catalog version', () {
-      expect(
-        _versionedValidator('v1.0').commonTypesSchema[r'$id'],
-        'https://a2ui.org/specification/v1_0/common_types.json',
-      );
-      expect(
-        _versionedValidator('1.0').commonTypesSchema[r'$id'],
-        'https://a2ui.org/specification/v1_0/common_types.json',
-      );
-      expect(
-        _versionedValidator('v0.9').commonTypesSchema[r'$id'],
-        'https://a2ui.org/specification/v0_9/common_types.json',
-      );
-      expect(
-        _versionedValidator(null).commonTypesSchema[r'$id'],
-        'https://a2ui.org/specification/v0_9/common_types.json',
-      );
-    });
-
-    test('lets an explicit common types document override the default', () {
-      expect(
-        PayloadValidator<ComponentApi, FunctionApi>(
-          catalog: _versionedCatalog('v1.0'),
-          commonTypesSchema: const {},
-        ).commonTypesSchema,
-        isEmpty,
-      );
-    });
-
     test('Catalog.fromJson keeps the declared protocolVersion', () {
-      final CatalogApi catalog = _versionedCatalog('v1.0');
+      final CatalogApi catalog = _versionedCatalog('1.0');
 
       expect(catalog.protocolVersion, A2uiProtocolVersion.v1_0);
       expect(catalog.copyWith().protocolVersion, A2uiProtocolVersion.v1_0);
-      expect(catalog.catalogSchema['protocolVersion'], '1.0');
+      expect(catalog.validationSchema['protocolVersion'], '1.0');
       expect(_versionedCatalog(null).protocolVersion, isNull);
     });
   });
@@ -944,6 +850,7 @@ void v1RulesTests() {
     test('validates an allOf schema that forbids additional properties', () {
       final CatalogApi catalog = Catalog.fromJson({
         'catalogId': 'strict',
+        'protocolVersion': '1.0',
         'components': {
           'Strict': {
             'type': 'object',
@@ -987,70 +894,72 @@ void v1RulesTests() {
       );
     });
 
-    test('recognizes accessibility declared within anyOf and oneOf branches',
-        () {
-      final anyOfComponent = ComponentApi(
-        name: 'AnyOfButton',
-        schema: Schema.fromMap({
-          'type': 'object',
-          'anyOf': [
-            {
-              'properties': {
-                'accessibility': {'type': 'string'},
+    test(
+      'recognizes accessibility declared within anyOf and oneOf branches',
+      () {
+        final anyOfComponent = ComponentApi(
+          name: 'AnyOfButton',
+          schema: Schema.fromMap({
+            'type': 'object',
+            'anyOf': [
+              {
+                'properties': {
+                  'accessibility': {'type': 'string'},
+                },
               },
+            ],
+            'properties': {
+              'component': {'const': 'AnyOfButton'},
             },
-          ],
-          'properties': {
-            'component': {'const': 'AnyOfButton'},
-          },
-        }),
-      );
-      final oneOfComponent = ComponentApi(
-        name: 'OneOfButton',
-        schema: Schema.fromMap({
-          'type': 'object',
-          'oneOf': [
-            {
-              'properties': {
-                'accessibility': {'type': 'string'},
+          }),
+        );
+        final oneOfComponent = ComponentApi(
+          name: 'OneOfButton',
+          schema: Schema.fromMap({
+            'type': 'object',
+            'oneOf': [
+              {
+                'properties': {
+                  'accessibility': {'type': 'string'},
+                },
               },
+            ],
+            'properties': {
+              'component': {'const': 'OneOfButton'},
             },
-          ],
-          'properties': {
-            'component': {'const': 'OneOfButton'},
-          },
-        }),
-      );
-      final catalog = Catalog<ComponentApi, FunctionApi>(
-        id: 'custom_a11y',
-        protocolVersion: A2uiProtocolVersion.v1_0,
-        components: [anyOfComponent, oneOfComponent],
-      );
-      final validator = PayloadValidator<ComponentApi, FunctionApi>(
-        catalog: catalog,
-      );
+          }),
+        );
+        final catalog = Catalog<ComponentApi, FunctionApi>(
+          id: 'custom_a11y',
+          protocolVersion: A2uiProtocolVersion.v1_0,
+          components: [anyOfComponent, oneOfComponent],
+        );
+        final validator = PayloadValidator<ComponentApi, FunctionApi>(
+          catalog: catalog,
+        );
 
-      expect(
-        () => validator.validateComponent({
-          'id': 'b1',
-          'component': 'AnyOfButton',
-          'accessibility': 'Custom label string',
-        }),
-        returnsNormally,
-      );
-      expect(
-        () => validator.validateComponent({
-          'id': 'b2',
-          'component': 'OneOfButton',
-          'accessibility': 'Custom label string',
-        }),
-        returnsNormally,
-      );
-    });
+        expect(
+          () => validator.validateComponent({
+            'id': 'b1',
+            'component': 'AnyOfButton',
+            'accessibility': 'Custom label string',
+          }),
+          returnsNormally,
+        );
+        expect(
+          () => validator.validateComponent({
+            'id': 'b2',
+            'component': 'OneOfButton',
+            'accessibility': 'Custom label string',
+          }),
+          returnsNormally,
+        );
+      },
+    );
 
     test('accepts v1.0 metadata and accessibility on a closed schema', () {
       expect(
-        () => _versionedValidator('v1.0').validateComponent({
+        () => _versionedValidator('1.0').validateComponent({
           ..._box('x'),
           'metadata': {'extensions': <String, Object?>{}},
           'accessibility': {'label': 'Box'},
@@ -1061,7 +970,7 @@ void v1RulesTests() {
 
     test('does not walk v1.0 metadata extensions for directives', () {
       expect(
-        () => _versionedValidator('v1.0').validateComponent({
+        () => _versionedValidator('1.0').validateComponent({
           ..._box('x'),
           'metadata': {
             'extensions': {
@@ -1072,7 +981,7 @@ void v1RulesTests() {
         returnsNormally,
       );
       expect(
-        () => _versionedValidator('v1.0').validateComponent({
+        () => _versionedValidator('1.0').validateComponent({
           ..._box('x'),
           'metadata': {
             'extensions': {'bad-key': 1},
@@ -1084,11 +993,73 @@ void v1RulesTests() {
 
     test('still checks v1.0 accessibility against the common types', () {
       expect(
-        () => _versionedValidator('v1.0').validateComponent({
+        () => _versionedValidator('1.0').validateComponent({
           ..._box('x'),
           'accessibility': {'live': 'loudly'},
         }),
         throwsA(isA<A2uiValidationError>()),
+      );
+      expect(
+        () => _versionedValidator('1.0').validateComponent({
+          ..._box('x'),
+          '@accessibility': {'live': 'loudly'},
+        }),
+        throwsA(_validationError(path: '/@accessibility/live')),
+      );
+    });
+
+    test('validates @metadata and rejects conflict with bare metadata', () {
+      expect(
+        () => _versionedValidator('1.0').validateComponent({
+          ..._box('x'),
+          '@metadata': {
+            'extensions': {'valid_key': 1},
+          },
+          '@accessibility': {'label': 'Box'},
+        }),
+        returnsNormally,
+      );
+      expect(
+        () => _versionedValidator('1.0').validateComponent({
+          ..._box('x'),
+          '@metadata': {
+            'extensions': {'bad-key': 1},
+          },
+        }),
+        throwsA(_validationError(path: '/@metadata/extensions/bad-key')),
+      );
+      expect(
+        () => _versionedValidator('1.0').validateComponent({
+          ..._box('x'),
+          '@metadata': {
+            'extensions': {'k': 1},
+          },
+          'metadata': {
+            'extensions': {'k': 1},
+          },
+        }),
+        throwsA(_validationError(path: '/@metadata')),
+      );
+      expect(
+        () =>
+            _versionedValidator('1.0')
+                .validateComponent({..._box('x'), '@checks': <Object?>[]}),
+        throwsA(_validationError(path: '/@checks')),
+      );
+    });
+
+    test('rejects a null @catalogId or legacy bare catalogId on v1.0', () {
+      expect(
+        () =>
+            _versionedValidator('1.0')
+                .validateComponent({..._box('x'), 'catalogId': null}),
+        throwsA(_validationError(path: '/catalogId')),
+      );
+      expect(
+        () =>
+            _versionedValidator('1.0')
+                .validateComponent({..._box('x'), '@catalogId': null}),
+        throwsA(_validationError(path: '/@catalogId')),
       );
     });
   });
@@ -1096,17 +1067,15 @@ void v1RulesTests() {
   group('PayloadValidator v1.0 identifiers', () {
     test('rejects a component id that is not a UAX #31 identifier', () {
       expect(
-        () => _versionedValidator('v1.0').validateComponent({
-          ..._box('x'),
-          'id': 'bad-id',
-        }),
+        () =>
+            _versionedValidator('1.0')
+                .validateComponent({..._box('x'), 'id': 'bad-id'}),
         throwsA(_validationError(path: '/id')),
       );
       expect(
-        () => _versionedValidator('v0.9').validateComponent({
-          ..._box('x'),
-          'id': 'bad-id',
-        }),
+        () =>
+            _versionedValidator('v0.9')
+                .validateComponent({..._box('x'), 'id': 'bad-id'}),
         returnsNormally,
       );
     });
@@ -1115,7 +1084,7 @@ void v1RulesTests() {
       expect(
         () => Catalog.fromJson({
           'catalogId': 'c',
-          'protocolVersion': 'v1.0',
+          'protocolVersion': '1.0',
           'components': {
             'my-box': {'type': 'object'},
           },
@@ -1125,7 +1094,7 @@ void v1RulesTests() {
       expect(
         () => Catalog.fromJson({
           'catalogId': 'c',
-          'protocolVersion': 'v1.0',
+          'protocolVersion': '1.0',
           'components': {
             '@Box': {'type': 'object'},
           },
@@ -1135,17 +1104,15 @@ void v1RulesTests() {
       expect(
         () => Catalog.fromJson({
           'catalogId': 'c',
-          'protocolVersion': 'v1.0',
-          'functions': {
-            'bad-fn': _functionDocument('bad-fn', v1: true),
-          },
+          'protocolVersion': '1.0',
+          'functions': {'bad-fn': _functionDocument('bad-fn', v1: true)},
         }),
         throwsA(isA<A2uiCatalogError>()),
       );
       expect(
         () => Catalog.fromJson({
           'catalogId': 'c',
-          'protocolVersion': 'v1.0',
+          'protocolVersion': '1.0',
           'functions': {
             'f': {
               'type': 'object',
@@ -1171,7 +1138,7 @@ void v1RulesTests() {
       expect(
         () => Catalog.fromJson({
           'catalogId': 'c',
-          'protocolVersion': 'v1.0',
+          'protocolVersion': '1.0',
           r'$defs': {
             'Mixin': {
               'type': 'object',
@@ -1201,7 +1168,7 @@ void v1RulesTests() {
       expect(
         Catalog.fromJson({
           'catalogId': 'c',
-          'protocolVersion': 'v1.0',
+          'protocolVersion': '1.0',
           r'$defs': {
             'Mixin': {
               'type': 'object',
@@ -1218,14 +1185,14 @@ void v1RulesTests() {
               ],
             },
           },
-        }).components['Box']!.schema.value['properties'],
+        }).resolvedComponentSchemas['Box']!.value['properties'],
         containsPair('label', anything),
       );
     });
 
     test('rejects a call argument name that is not an identifier', () {
       expect(
-        () => _versionedValidator('v1.0').validateComponent(
+        () => _versionedValidator('1.0').validateComponent(
           _box({
             '@call': 'unknownFn',
             'args': {'bad-arg': 1},
@@ -1239,7 +1206,7 @@ void v1RulesTests() {
   group('PayloadValidator nested function calls', () {
     test('validates a nested v1.0 call against its function schema', () {
       final PayloadValidator<ComponentApi, FunctionApi> validator =
-          _versionedValidator('v1.0');
+          _versionedValidator('1.0');
 
       expect(
         () => validator.validateComponent(
@@ -1287,6 +1254,247 @@ void v1RulesTests() {
       );
     });
 
+    test('code-defined v0.9 function closes object argumentSchema against '
+        'undeclared arguments unless additionalProperties is true', () {
+      final CatalogApi catalog = CatalogApi(
+        id: 'code-v09',
+        protocolVersion: A2uiProtocolVersion.v0_9,
+        components: [
+          ComponentApi(
+            name: 'Box',
+            schema: Schema.fromMap({
+              'type': 'object',
+              'properties': {
+                'value': {
+                  r'$ref': r'https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicString',
+                },
+              },
+            }),
+          ),
+        ],
+        functions: [
+          FunctionApi(
+            name: 'greet',
+            returnType: A2uiReturnType.string,
+            argumentSchema: Schema.object(
+              properties: {'name': Schema.string()},
+              required: ['name'],
+            ),
+          ),
+          FunctionApi(
+            name: 'ping',
+            returnType: A2uiReturnType.string,
+            argumentSchema: Schema.object(),
+          ),
+          FunctionApi(
+            name: 'openEcho',
+            returnType: A2uiReturnType.string,
+            argumentSchema: Schema.fromMap(const {
+              'type': 'object',
+              'additionalProperties': true,
+            }),
+          ),
+          FunctionApi(
+            name: 'unevaluatedEcho',
+            returnType: A2uiReturnType.string,
+            argumentSchema: Schema.fromMap(const {
+              'type': 'object',
+              'unevaluatedProperties': true,
+            }),
+          ),
+        ],
+      );
+      final PayloadValidator<ComponentApi, FunctionApi> validator =
+          PayloadValidator(catalog: catalog);
+
+      expect(
+        () => validator.validateComponent(
+          _box({
+            'call': 'greet',
+            'args': {'name': 'Ada'},
+          }),
+        ),
+        returnsNormally,
+      );
+      expect(
+        () => validator.validateComponent(
+          _box({
+            'call': 'greet',
+            'args': {'name': 'Ada', 'undeclared': 1},
+          }),
+        ),
+        throwsA(_validationError(message: contains("Call to 'greet'"))),
+      );
+      expect(
+        () => validator.validateComponent(
+          _box({'call': 'ping', 'args': <String, Object?>{}}),
+        ),
+        returnsNormally,
+      );
+      expect(
+        () => validator.validateComponent(
+          _box({
+            'call': 'ping',
+            'args': {'undeclared': 1},
+          }),
+        ),
+        throwsA(isA<A2uiValidationError>()),
+      );
+      expect(
+        () => validator.validateComponent(
+          _box({
+            'call': 'openEcho',
+            'args': {'anyKey': 123},
+          }),
+        ),
+        returnsNormally,
+      );
+
+      // Direct validateFunction & validateFunctionArgs share closure rules.
+      expect(
+        () => validator.validateFunction('greet', {'name': 'Ada'}),
+        returnsNormally,
+      );
+      expect(
+        () => validator.validateFunctionArgs('greet', {'name': 'Ada'}),
+        returnsNormally,
+      );
+      expect(
+        () => validator.validateFunction('greet', {
+          'name': 'Ada',
+          'undeclared': 1,
+        }),
+        throwsA(_validationError(message: contains("Call to 'greet'"))),
+      );
+      expect(
+        () => validator.validateFunctionArgs('greet', {
+          'name': 'Ada',
+          'undeclared': 1,
+        }),
+        throwsA(_validationError(message: contains("Call to 'greet'"))),
+      );
+
+      expect(
+        () => validator.validateFunction('ping', const {}),
+        returnsNormally,
+      );
+      expect(
+        () => validator.validateFunctionArgs('ping', const {}),
+        returnsNormally,
+      );
+      expect(
+        () => validator.validateFunction('ping', {'undeclared': 1}),
+        throwsA(isA<A2uiValidationError>()),
+      );
+      expect(
+        () => validator.validateFunctionArgs('ping', {'undeclared': 1}),
+        throwsA(isA<A2uiValidationError>()),
+      );
+
+      expect(
+        () => validator.validateFunction('openEcho', {'anyKey': 123}),
+        returnsNormally,
+      );
+      expect(
+        () => validator.validateFunctionArgs('openEcho', {'anyKey': 123}),
+        returnsNormally,
+      );
+      expect(
+        () => validator.validateFunction('unevaluatedEcho', {'anyKey': 123}),
+        returnsNormally,
+      );
+      expect(
+        () =>
+            validator.validateFunctionArgs('unevaluatedEcho', {'anyKey': 123}),
+        returnsNormally,
+      );
+    });
+
+    test('JSON-loaded v0.9 function closes object args against undeclared '
+        'arguments unless the document opens them', () {
+      Map<String, Object?> function(String name, Map<String, Object?> args) => {
+        'type': 'object',
+        'properties': {
+          'call': {'const': name},
+          'args': args,
+        },
+        'required': ['call'],
+      };
+      final CatalogApi catalog = Catalog.fromJson({
+        'catalogId': 'json-v09',
+        'protocolVersion': 'v0.9',
+        'components': {
+          'Box': {
+            'type': 'object',
+            'properties': {
+              'value': {r'$ref': '$_v0_9CommonTypes#/\$defs/DynamicString'},
+            },
+          },
+        },
+        'functions': {
+          'greet': function('greet', {
+            'type': 'object',
+            'properties': {
+              'name': {'type': 'string'},
+            },
+          }),
+          'ping': function('ping', {'type': 'object'}),
+          'openEcho': function('openEcho', {
+            'type': 'object',
+            'additionalProperties': true,
+          }),
+        },
+      });
+      final PayloadValidator<ComponentApi, FunctionApi> validator =
+          PayloadValidator(catalog: catalog);
+
+      const accepted = <String, Map<String, Object?>>{
+        'greet': {'name': 'Ada'},
+        'ping': {},
+        'openEcho': {'anyKey': 123},
+      };
+      const rejected = <String, Map<String, Object?>>{
+        'greet': {'name': 'Ada', 'undeclared': 1},
+        'ping': {'undeclared': 1},
+      };
+
+      // validateComponent, validateFunction and validateFunctionArgs agree.
+      for (final MapEntry(key: name, value: args) in accepted.entries) {
+        expect(
+          () => validator.validateComponent(_box({'call': name, 'args': args})),
+          returnsNormally,
+          reason: name,
+        );
+        expect(
+          () => validator.validateFunction(name, args),
+          returnsNormally,
+          reason: name,
+        );
+        expect(
+          () => validator.validateFunctionArgs(name, args),
+          returnsNormally,
+          reason: name,
+        );
+      }
+      for (final MapEntry(key: name, value: args) in rejected.entries) {
+        expect(
+          () => validator.validateComponent(_box({'call': name, 'args': args})),
+          throwsA(isA<A2uiValidationError>()),
+          reason: name,
+        );
+        expect(
+          () => validator.validateFunction(name, args),
+          throwsA(isA<A2uiValidationError>()),
+          reason: name,
+        );
+        expect(
+          () => validator.validateFunctionArgs(name, args),
+          throwsA(isA<A2uiValidationError>()),
+          reason: name,
+        );
+      }
+    });
+
     test('rejects an unknown nested function in a v0.9 catalog', () {
       expect(
         () => _versionedValidator('v0.9').validateComponent(
@@ -1298,35 +1506,71 @@ void v1RulesTests() {
 
     test('allowUnknownElements admits an unknown v0.9 function', () {
       expect(
-        () => _versionedValidator(
-          'v0.9',
-          config: const ValidationConfig(allowUnknownElements: true),
-        ).validateComponent(
-          _box({'call': 'nope', 'args': <String, Object?>{}}, type: 'Loose'),
-        ),
+        () =>
+            _versionedValidator(
+              'v0.9',
+              config: const ValidationConfig(allowUnknownElements: true),
+            ).validateComponent(
+              _box({
+                'call': 'nope',
+                'args': <String, Object?>{},
+              }, type: 'Loose'),
+            ),
         returnsNormally,
       );
     });
 
-    test('accepts an unknown nested function in a v1.0 catalog', () {
+    test('accepts an unknown nested function naming another catalog in a v1.0 '
+        'catalog', () {
       expect(
-        () => _versionedValidator('v1.0').validateComponent(
+        () => _versionedValidator('1.0').validateComponent(
           _box({
             '@call': 'nope',
+            'catalogId': 'other',
             'args': {'anything': 1},
           }),
         ),
         returnsNormally,
       );
+      expect(
+        () =>
+            _versionedValidator(
+              '1.0',
+              config: const ValidationConfig(allowUnknownElements: true),
+            ).validateComponent(
+              _box({
+                '@call': 'nope',
+                'args': {'anything': 1},
+              }),
+            ),
+        returnsNormally,
+      );
+    });
+
+    test('rejects an unknown nested function that runs in this catalog in a '
+        'v1.0 catalog', () {
+      expect(
+        () => _versionedValidator('1.0').validateComponent(
+          _box({
+            '@call': 'nope',
+            'args': {'anything': 1},
+          }),
+        ),
+        throwsA(_validationError(message: contains("'nope'"))),
+      );
     });
 
     test('rejects a call with more than maxFunctionCallArgs arguments', () {
       Map<String, Object?> call(int count) => {
-            '@call': 'nope',
-            'args': {for (var i = 0; i < count; i++) 'a$i': i},
-          };
+        '@call': 'nope',
+        'catalogId': 'other',
+        'args': {for (var i = 0; i < count; i++) 'a$i': i},
+      };
       final PayloadValidator<ComponentApi, FunctionApi> validator =
-          _versionedValidator('v1.0');
+          _versionedValidator(
+            '1.0',
+            config: const ValidationConfig(allowUnknownElements: true),
+          );
 
       expect(maxFunctionCallArgs, 1000);
       expect(
@@ -1338,9 +1582,8 @@ void v1RulesTests() {
         throwsA(_validationError(message: contains('1000'))),
       );
       expect(
-        () => _versionedValidator('v0.9').validateFunction('f', {
-          for (var i = 0; i < 1001; i++) 'a$i': 'x',
-        }),
+        () => _versionedValidator('v0.9')
+            .validateFunction('f', {for (var i = 0; i < 1001; i++) 'a$i': 'x'}),
         throwsA(_validationError(message: contains('1000'))),
       );
     });
@@ -1351,39 +1594,39 @@ void v1RulesTests() {
       // unconstrained `inner`.
       final PayloadValidator<ComponentApi, FunctionApi> validator =
           PayloadValidator(
-        catalog: Catalog.fromJson({
-          'catalogId': 'caller',
-          'protocolVersion': '0.9',
-          'components': {
-            'Caller': {
-              'type': 'object',
-              'properties': {
-                'call': {'type': 'string'},
-                'value': <String, Object?>{},
-              },
-              'additionalProperties': false,
-            },
-          },
-          'functions': {
-            'g': {
-              'type': 'object',
-              'properties': {
-                'call': {'const': 'g'},
-                'args': {
+            catalog: Catalog.fromJson({
+              'catalogId': 'caller',
+              'protocolVersion': '0.9',
+              'components': {
+                'Caller': {
                   'type': 'object',
                   'properties': {
                     'call': {'type': 'string'},
-                    'inner': <String, Object?>{},
+                    'value': <String, Object?>{},
                   },
                   'additionalProperties': false,
                 },
               },
-              'required': ['call', 'args'],
-            },
-          },
-        }),
-        config: ValidationConfig.strict,
-      );
+              'functions': {
+                'g': {
+                  'type': 'object',
+                  'properties': {
+                    'call': {'const': 'g'},
+                    'args': {
+                      'type': 'object',
+                      'properties': {
+                        'call': {'type': 'string'},
+                        'inner': <String, Object?>{},
+                      },
+                      'additionalProperties': false,
+                    },
+                  },
+                  'required': ['call', 'args'],
+                },
+              },
+            }),
+            config: ValidationConfig.strict,
+          );
 
       test('a component property named call is a property', () {
         expect(
@@ -1434,6 +1677,72 @@ void v1RulesTests() {
     });
   });
 
+  group('PayloadValidator cross-catalog function calls', () {
+    test('accepts foreign catalog call even when function name collides '
+        'with local function', () {
+      final PayloadValidator<ComponentApi, FunctionApi> validator =
+          _versionedValidator('1.0');
+      // Local 'f' requires {'value': <string>}.
+      // A foreign call to 'f' on 'catB' taking different args must pass.
+      expect(
+        () => validator.validateComponent(
+          _box({
+            '@call': 'f',
+            'catalogId': 'catB',
+            'args': {'other': 123},
+          }),
+        ),
+        returnsNormally,
+      );
+
+      // Even if foreign call's args match local 'f' schema, it must not fail
+      // oneOf.
+      expect(
+        () => validator.validateComponent(
+          _box({
+            '@call': 'f',
+            'catalogId': 'catB',
+            'args': {'value': 'ok'},
+          }),
+        ),
+        returnsNormally,
+      );
+    });
+
+    test('accepts foreign catalog call under allowUnknownElements', () {
+      final PayloadValidator<ComponentApi, FunctionApi> validator =
+          _versionedValidator('1.0', config: ValidationConfig.relaxed);
+      expect(
+        () => validator.validateComponent(
+          _box({
+            '@call': 'f',
+            'catalogId': 'catB',
+            'args': {'other': 123},
+          }),
+        ),
+        returnsNormally,
+      );
+    });
+
+    test(
+      'rejects foreign-shaped call when catalogId matches local catalog.id',
+      () {
+        final PayloadValidator<ComponentApi, FunctionApi> validator =
+            _versionedValidator('1.0');
+        expect(
+          () => validator.validateComponent(
+            _box({
+              '@call': 'f',
+              'catalogId': 'versioned',
+              'args': {'other': 123},
+            }),
+          ),
+          throwsA(isA<A2uiValidationError>()),
+        );
+      },
+    );
+  });
+
   group('PayloadValidator v1.0 reserved keys', () {
     test('rejects unknown single-@ directives', () {
       for (final Map<String, Object?> value in [
@@ -1441,7 +1750,7 @@ void v1RulesTests() {
         {'@': 'x'},
       ]) {
         expect(
-          () => _versionedValidator('v1.0').validateComponent(_box(value)),
+          () => _versionedValidator('1.0').validateComponent(_box(value)),
           throwsA(_validationError(code: 'INVALID_RESERVED_KEY')),
           reason: '$value',
         );
@@ -1454,7 +1763,7 @@ void v1RulesTests() {
         {'path': 'a', 'call': 'b'},
       ]) {
         expect(
-          () => _versionedValidator('v1.0').validateComponent(_box(value)),
+          () => _versionedValidator('1.0').validateComponent(_box(value)),
           returnsNormally,
           reason: '$value',
         );
@@ -1463,9 +1772,9 @@ void v1RulesTests() {
 
     test('ignores @ keys in v0.9 catalogs', () {
       expect(
-        () => _versionedValidator('v0.9').validateComponent(
-          _box({'@if': true}, type: 'Loose'),
-        ),
+        () =>
+            _versionedValidator('v0.9')
+                .validateComponent(_box({'@if': true}, type: 'Loose')),
         returnsNormally,
       );
     });
@@ -1604,5 +1913,45 @@ void v1RulesTests() {
         throwsA(isA<A2uiValidationError>()),
       );
     });
+  });
+
+  group('v0.9 function_catalog_validation.json specification suite', () {
+    final suiteJson = jsonDecode(
+      File(
+        '../../specification/v0_9/test/cases/function_catalog_validation.json',
+      ).readAsStringSync(),
+    ) as Map<String, Object?>;
+    final List<Map<String, Object?>> tests =
+        (suiteJson['tests'] as List<Object?>).cast<Map<String, Object?>>();
+
+    for (final testCase in tests) {
+      final description = testCase['description']! as String;
+      final expectedValid = testCase['valid']! as bool;
+      final data = testCase['data']! as Map<String, Object?>;
+      final update = data['updateComponents']! as Map<String, Object?>;
+      final List<Map<String, Object?>> components =
+          (update['components'] as List<Object?>).cast<Map<String, Object?>>();
+
+      test(description, () {
+        final validator = PayloadValidator<ComponentApi, FunctionApi>(
+          catalog: BasicCatalog.v0_9(),
+          config: ValidationConfig.strict,
+        );
+        if (expectedValid) {
+          for (final component in components) {
+            expect(
+              () => validator.validateComponent(component),
+              returnsNormally,
+            );
+          }
+        } else {
+          expect(() {
+            for (final component in components) {
+              validator.validateComponent(component);
+            }
+          }, throwsA(isA<A2uiValidationError>()));
+        }
+      });
+    }
   });
 }

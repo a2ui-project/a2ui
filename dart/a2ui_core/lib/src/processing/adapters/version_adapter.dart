@@ -46,10 +46,7 @@ abstract class VersionAdapter {
   /// Throws [A2uiValidationError] if the envelope declares a version this
   /// adapter does not serve or is not a well-formed message of its version.
   List<InternalOperation> toOperations(Map<String, Object?> rawMessage) {
-    checkServes(
-      A2uiProtocolVersion.fromJson(rawMessage['version'], details: rawMessage),
-      details: rawMessage,
-    );
+    checkServes(A2uiProtocolVersion.fromJson(rawMessage['version']));
     return operationsFor(
       AgentToRendererMessage.fromJson(Map<String, dynamic>.from(rawMessage)),
     );
@@ -68,19 +65,19 @@ abstract class VersionAdapter {
   Map<String, Object?> fromRendererMessage(RendererToAgentMessage message);
 
   /// Throws [A2uiValidationError] unless this adapter serves [declared].
-  void checkServes(A2uiProtocolVersion declared, {Object? details}) {
+  void checkServes(A2uiProtocolVersion declared) {
     if (versions.contains(declared)) return;
     throw A2uiValidationError(
       'Invalid ${version.jsonValue} message: it declares version '
       "'${declared.jsonValue}', which this adapter does not serve.",
-      details: details,
     );
   }
 
   /// The release [message] declares, checked to be one this adapter serves.
   A2uiProtocolVersion servedVersionOf(AgentToRendererMessage message) {
-    final A2uiProtocolVersion declared =
-        A2uiProtocolVersion.fromJson(message.version);
+    final A2uiProtocolVersion declared = A2uiProtocolVersion.fromJson(
+      message.version,
+    );
     checkServes(declared);
     return declared;
   }
@@ -88,9 +85,9 @@ abstract class VersionAdapter {
   /// Throws [A2uiValidationError] for a [messageType] this adapter's version
   /// does not define.
   Never rejectMessage(String messageType) => throw A2uiValidationError(
-        "Invalid ${version.jsonValue} message: '$messageType' is not defined "
-        'in this version.',
-      );
+    "Invalid ${version.jsonValue} message: '$messageType' is not defined "
+    'in this version.',
+  );
 }
 
 /// The [VersionAdapter]s a `MessageProcessor` routes messages through, one
@@ -105,7 +102,7 @@ class VersionAdapterRegistry {
   ///
   /// Throws [ArgumentError] if two adapters serve the same release.
   VersionAdapterRegistry(Iterable<VersionAdapter> adapters)
-      : _adapters = _index(adapters);
+    : _adapters = _index(adapters);
 
   /// The registry a `MessageProcessor` uses by default: [V0_9Adapter] for
   /// v0.9 and v0.9.1, and [V1_0Adapter] for v1.0.
@@ -137,23 +134,19 @@ class VersionAdapterRegistry {
   /// The adapter serving [version].
   ///
   /// Throws [A2uiValidationError] if no adapter serves it.
-  VersionAdapter adapterFor(A2uiProtocolVersion version, {Object? details}) =>
+  VersionAdapter adapterFor(A2uiProtocolVersion version) =>
       _adapters[version] ??
       (throw A2uiValidationError(
         "Unsupported protocol version '${version.jsonValue}'. Supported "
         'versions: ${_adapters.keys.map((v) => v.jsonValue).join(', ')}.',
-        details: details,
       ));
 
   /// The adapter for the version [rawMessage] declares.
   ///
   /// Throws [A2uiValidationError] if [rawMessage] declares no version, one
   /// this SDK does not know, or one no adapter here serves.
-  VersionAdapter resolve(Map<String, Object?> rawMessage) => adapterFor(
-        A2uiProtocolVersion.fromJson(rawMessage['version'],
-            details: rawMessage),
-        details: rawMessage,
-      );
+  VersionAdapter resolve(Map<String, Object?> rawMessage) =>
+      adapterFor(A2uiProtocolVersion.fromJson(rawMessage['version']));
 
   /// The adapter for the version [message] declares.
   ///

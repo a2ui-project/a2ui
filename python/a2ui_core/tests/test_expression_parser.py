@@ -14,7 +14,7 @@
 
 import pytest
 from a2ui.core.exceptions import A2uiExpressionError
-from a2ui.core.expressions.expression_parser import ExpressionParser
+from a2ui.core.expressions.expression_parser import ExpressionParser, Scanner
 
 
 @pytest.fixture
@@ -87,6 +87,31 @@ def test_rejects_expression_parts_exceeding_max_limit(parser):
         parser.parse(too_many_parts)
 
 
+def test_parses_system_function_calls_and_rejects_bare_or_mid_path_at(parser):
+    assert parser.parse("${@index()}: ${name}") == [
+        {"call": "@index", "args": {}, "returnType": "any"},
+        ": ",
+        {"path": "name"},
+    ]
+    assert parser.parse_expression("@index(offset: 1)") == {
+        "call": "@index",
+        "args": {"offset": 1},
+        "returnType": "any",
+    }
+    with pytest.raises(A2uiExpressionError, match=r"Expected '\(' after function name"):
+        parser.parse("${@index}")
+    with pytest.raises(
+        A2uiExpressionError, match="Invalid identifier starting with '@'"
+    ):
+        parser.parse("${@}")
+    with pytest.raises(
+        A2uiExpressionError, match="Invalid identifier starting with '@'"
+    ):
+        parser.parse("${@índex()}")
+    with pytest.raises(A2uiExpressionError, match="Unexpected characters at end"):
+        parser.parse("${a@b}")
+
+
 def test_parses_non_ascii_identifiers_and_paths(parser):
     assert parser.parse("${señor}") == [{"path": "señor"}]
     assert parser.parse("${café/precio}") == [{"path": "café/precio"}]
@@ -113,3 +138,13 @@ def test_parses_non_ascii_identifiers_and_paths(parser):
         "args": {"número": 10, "日本": 20},
         "returnType": "any",
     }
+
+
+def test_scan_identifier_preserves_xid_continue_starts(parser):
+    # Public helper used by subclasses such as ElementalExpressionParser.
+    assert parser.scan_identifier(Scanner("0a: 1")) == "0a"
+    assert parser.scan_identifier(Scanner("1: 2")) == "1"
+    with pytest.raises(A2uiExpressionError, match="after argument name"):
+        parser.parse_expression("add(0a: 1)")
+    with pytest.raises(A2uiExpressionError, match="after argument name"):
+        parser.parse_expression("add(1: 2)")

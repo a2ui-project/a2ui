@@ -19,7 +19,8 @@ import OrderedJSON
 ///
 /// Supports `createSurface`, `updateComponents`, `updateDataModel`, `deleteSurface`,
 /// `callRendererFunction`, and `agentFunctionResponse`. Per the v1.0 specification and
-/// core blueprint rule 6, `theme` is not extracted on `createSurface`.
+/// core blueprint rule 6, `theme` is not extracted on `createSurface`: a `createSurface` that
+/// carries it is rejected, unless unknown elements are allowed, in which case `theme` is dropped.
 public final class V10VersionAdapter: BaseVersionAdapter, @unchecked Sendable {
   private static let supportedActions: Set<String> = Set(InternalOperation.allOperationTypes)
   private static let supportedCatalogVersions: Set<String> = ["1.0"]
@@ -36,75 +37,23 @@ public final class V10VersionAdapter: BaseVersionAdapter, @unchecked Sendable {
     Self.supportedCatalogVersions
   }
 
-  public override func adaptMessage(
-    _ message: AgentToRendererMessage
-  ) throws -> [InternalOperation] {
-    switch message {
-    case .createSurface(let msg):
-      return [
-        .createSurface(
-          InternalCreateSurfaceOp(
-            surfaceID: msg.surfaceID,
-            catalogID: msg.catalogID,
-            theme: nil,
-            sendDataModel: msg.shouldSendDataModel,
-            components: msg.components,
-            dataModel: msg.dataModel,
-            metadata: msg.metadata,
-            version: msg.version
-          )
-        )
-      ]
-    case .updateComponents(let msg):
-      return [
-        .updateComponents(
-          InternalUpdateComponentsOp(
-            surfaceID: msg.surfaceID,
-            components: msg.components
-          )
-        )
-      ]
-    case .updateDataModel(let msg):
-      return [
-        .updateDataModel(
-          InternalUpdateDataModelOp(
-            surfaceID: msg.surfaceID,
-            path: msg.path,
-            value: msg.value
-          )
-        )
-      ]
-    case .deleteSurface(let msg):
-      return [
-        .deleteSurface(
-          InternalDeleteSurfaceOp(surfaceID: msg.surfaceID)
-        )
-      ]
-    case .callRendererFunction(let msg):
-      return [
-        .callRendererFunction(
-          InternalCallRendererFunctionOp(
-            functionCallID: msg.functionCallID,
-            call: msg.callFunction.call,
-            version: msg.version,
-            catalogID: msg.callFunction.catalogID,
-            args: msg.callFunction.args,
-            returnType: msg.callFunction.returnType
-          )
-        )
-      ]
-    case .agentFunctionResponse(let msg):
-      return [
-        .agentFunctionResponse(
-          InternalAgentFunctionResponseOp(
-            functionCallID: msg.functionCallID,
-            version: msg.version,
-            value: msg.value,
-            error: msg.error
-          )
-        )
-      ]
+  /// Drops `theme` from a `createSurface` before validation when `allowUnknownElements` is set,
+  /// as relaxed renderers do; otherwise `theme` is rejected as an unrecognized property.
+  public override func preparePayloadForValidation(
+    _ message: OrderedDictionary<String, JSONValue>,
+    action: String,
+    allowUnknownElements: Bool
+  ) -> OrderedDictionary<String, JSONValue> {
+    guard allowUnknownElements,
+      action == "createSurface",
+      var createSurface = message["createSurface"]?.objectValue,
+      createSurface.removeValue(forKey: "theme") != nil
+    else {
+      return message
     }
+    var updatedMessage = message
+    updatedMessage["createSurface"] = .object(createSurface)
+    return updatedMessage
   }
 
   public override func extractOperationsFromObject(
@@ -114,266 +63,472 @@ public final class V10VersionAdapter: BaseVersionAdapter, @unchecked Sendable {
   ) throws -> [InternalOperation] {
     switch action {
     case "createSurface":
-      let surfaceID = try requireSurfaceID(in: actionObject, action: action)
-      var catalogID: String?
-      if let rawCatalogID = actionObject["catalogId"], rawCatalogID != .null {
-        guard let str = rawCatalogID.stringValue, !str.isEmpty else {
-          throw A2UIValidationError(
-            "Invalid v1.0 message: createSurface.catalogId must be a non-empty string",
-            details: [
-              A2UIErrorDetail(
-                path: "messages.0.createSurface.catalogId",
-                code: rawCatalogID.stringValue == nil ? "type_mismatch" : "invalid_value",
-                message: "Field 'catalogId' must be a string"
-              )
-            ]
-          )
-        }
-        catalogID = str
-      }
-      let sendDataModel = actionObject["sendDataModel"]?.boolValue ?? false
-      let components = try parseComponentsArray(actionObject["components"], action: action)
-      let dataModel: [String: JSONValue]? = actionObject["dataModel"]?.objectValue.map {
-        Dictionary(uniqueKeysWithValues: $0.map { ($0.key, $0.value) })
-      }
-      let metadata: [String: JSONValue]? = actionObject["metadata"]?.objectValue.map {
-        Dictionary(uniqueKeysWithValues: $0.map { ($0.key, $0.value) })
-      }
-      // Per blueprint rule 6, v1.0 removed `theme` and must NOT extract it.
-      return [
-        .createSurface(
-          InternalCreateSurfaceOp(
-            surfaceID: surfaceID,
-            catalogID: catalogID,
-            theme: nil,
-            sendDataModel: sendDataModel,
-            components: components,
-            dataModel: dataModel,
-            metadata: metadata,
-            version: .v10
-          )
-        )
-      ]
-
+      return try extractCreateSurfaceOp(actionObject, action: action)
     case "updateComponents":
-      let surfaceID = try requireSurfaceID(in: actionObject, action: action)
-      guard let componentsValue = actionObject["components"] else {
-        throw A2UIValidationError(
-          "Invalid v1.0 message: updateComponents.components is required",
-          details: [
-            A2UIErrorDetail(
-              path: "messages.0.updateComponents.components",
-              code: "missing_field",
-              message: "Missing required property 'components'"
-            )
-          ]
-        )
-      }
-      let components = try parseComponentsArray(componentsValue, action: action) ?? []
-      return [
-        .updateComponents(
-          InternalUpdateComponentsOp(
-            surfaceID: surfaceID,
-            components: components
-          )
-        )
-      ]
-
+      return try extractUpdateComponentsOp(actionObject, action: action)
     case "updateDataModel":
-      let surfaceID = try requireSurfaceID(in: actionObject, action: action)
-      let path: String
-      if let rawPath = actionObject["path"], rawPath != .null {
-        guard let pathStr = rawPath.stringValue else {
-          throw A2UIValidationError(
-            "Invalid v1.0 message: updateDataModel.path must be a string",
-            details: [
-              A2UIErrorDetail(
-                path: "messages.0.updateDataModel.path",
-                code: "type_mismatch",
-                message: "Field 'path' must be a string"
-              )
-            ]
-          )
-        }
-        if !pathStr.isEmpty && !pathStr.hasPrefix("/") {
-          throw A2UIValidationError(
-            "Invalid v1.0 message: updateDataModel.path must start with '/'",
-            details: [
-              A2UIErrorDetail(
-                path: "messages.0.updateDataModel.path",
-                code: "invalid_value",
-                message: "Field 'path' must be a valid JSON Pointer starting with '/'"
-              )
-            ]
-          )
-        }
-        path = pathStr.isEmpty ? "/" : pathStr
-      } else {
-        path = "/"
-      }
-      guard let value = actionObject["value"] else {
-        throw A2UIValidationError(
-          "Invalid v1.0 message: updateDataModel.value is required",
-          details: [
-            A2UIErrorDetail(
-              path: "messages.0.updateDataModel.value",
-              code: "missing_field",
-              message: "Missing required property 'value'"
-            )
-          ]
-        )
-      }
-      return [
-        .updateDataModel(
-          InternalUpdateDataModelOp(
-            surfaceID: surfaceID,
-            path: path,
-            value: value
-          )
-        )
-      ]
-
+      return try extractUpdateDataModelOp(actionObject, action: action)
     case "deleteSurface":
-      let surfaceID = try requireSurfaceID(in: actionObject, action: action)
-      return [
-        .deleteSurface(
-          InternalDeleteSurfaceOp(surfaceID: surfaceID)
-        )
-      ]
-
+      return try extractDeleteSurfaceOp(actionObject, action: action)
     case "callRendererFunction":
-      guard let functionCallID = actionObject["functionCallId"]?.stringValue,
-        !functionCallID.isEmpty
-      else {
-        throw A2UIValidationError(
-          "Invalid v1.0 message: callRendererFunction.functionCallId is required",
-          details: [
-            A2UIErrorDetail(
-              path: "messages.0.callRendererFunction.functionCallId",
-              code: actionObject["functionCallId"] == nil ? "missing_field" : "type_mismatch",
-              message: "Field 'functionCallId' is required"
-            )
-          ]
-        )
-      }
-      guard let callFunctionObj = actionObject["callFunction"]?.objectValue,
-        let call = (callFunctionObj["@call"] ?? callFunctionObj["call"])?.stringValue,
-        !call.isEmpty
-      else {
-        throw A2UIValidationError(
-          "Invalid v1.0 message: callRendererFunction.callFunction.call is required",
-          details: [
-            A2UIErrorDetail(
-              path: "messages.0.callRendererFunction.callFunction.call",
-              code: "missing_field",
-              message: "Field 'call' is required"
-            )
-          ]
-        )
-      }
-      guard let catalogID = callFunctionObj["catalogId"]?.stringValue, !catalogID.isEmpty else {
-        throw A2UIValidationError(
-          "Invalid v1.0 message: callRendererFunction.callFunction.catalogId is required",
-          details: [
-            A2UIErrorDetail(
-              path: "messages.0.callRendererFunction.callFunction.catalogId",
-              code: callFunctionObj["catalogId"] == nil ? "missing_field" : "type_mismatch",
-              message: "Field 'catalogId' is required"
-            )
-          ]
-        )
-      }
-      let args: [String: JSONValue]? = callFunctionObj["args"]?.objectValue.map {
-        Dictionary(uniqueKeysWithValues: $0.map { ($0.key, $0.value) })
-      }
-      let returnType = callFunctionObj["returnType"]?.stringValue
-      return [
-        .callRendererFunction(
-          InternalCallRendererFunctionOp(
-            functionCallID: functionCallID,
-            call: call,
-            version: .v10,
-            catalogID: catalogID,
-            args: args,
-            returnType: returnType
-          )
-        )
-      ]
-
+      return try extractCallRendererFunctionOp(actionObject, action: action)
     case "agentFunctionResponse":
-      guard let functionCallID = actionObject["functionCallId"]?.stringValue,
-        !functionCallID.isEmpty
-      else {
-        throw A2UIValidationError(
-          "Invalid v1.0 message: agentFunctionResponse.functionCallId is required",
-          details: [
-            A2UIErrorDetail(
-              path: "messages.0.agentFunctionResponse.functionCallId",
-              code: actionObject["functionCallId"] == nil ? "missing_field" : "type_mismatch",
-              message: "Field 'functionCallId' is required"
-            )
-          ]
-        )
-      }
-      let hasValue = actionObject["value"] != nil
-      let hasError = actionObject["error"] != nil
-      if !hasValue && !hasError {
-        throw A2UIValidationError(
-          "Invalid v1.0 message: agentFunctionResponse must contain either 'value' or 'error'",
-          details: [
-            A2UIErrorDetail(
-              path: "messages.0.agentFunctionResponse",
-              code: "missing_field",
-              message: "FunctionResponse must contain either 'value' or 'error'"
-            )
-          ]
-        )
-      }
-      if hasValue && hasError {
-        throw A2UIValidationError(
-          "Invalid v1.0 message: agentFunctionResponse cannot contain both 'value' and 'error'",
-          details: [
-            A2UIErrorDetail(
-              path: "messages.0.agentFunctionResponse",
-              code: "invalid_value",
-              message: "FunctionResponse cannot contain both 'value' and 'error'"
-            )
-          ]
-        )
-      }
-      let value = actionObject["value"]
-      var errorPayload: FunctionErrorPayload?
-      if let rawError = actionObject["error"] {
-        guard let errObj = rawError.objectValue,
-          let code = errObj["code"]?.stringValue,
-          let errMessage = errObj["message"]?.stringValue
-        else {
-          throw A2UIValidationError(
-            "Invalid v1.0 message: agentFunctionResponse.error must be an object with 'code' and 'message'",
-            details: [
-              A2UIErrorDetail(
-                path: "messages.0.agentFunctionResponse.error",
-                code: rawError.objectValue == nil ? "type_mismatch" : "missing_field",
-                message: "Field 'error' must be an object with 'code' and 'message'"
-              )
-            ]
-          )
-        }
-        errorPayload = FunctionErrorPayload(code: code, message: errMessage)
-      }
-      return [
-        .agentFunctionResponse(
-          InternalAgentFunctionResponseOp(
-            functionCallID: functionCallID,
-            version: .v10,
-            value: value,
-            error: errorPayload
-          )
-        )
-      ]
-
+      return try extractAgentFunctionResponseOp(actionObject, action: action)
     default:
       return []
     }
+  }
+
+  private func extractCreateSurfaceOp(
+    _ actionObject: OrderedDictionary<String, JSONValue>,
+    action: String
+  ) throws -> [InternalOperation] {
+    try validateAllowedKeys(
+      in: actionObject,
+      action: action,
+      allowed: ["surfaceId", "catalogId", "sendDataModel", "components", "dataModel", "metadata"]
+    )
+    let surfaceID = try requireSurfaceID(in: actionObject, action: action)
+    let catalogID = try parseOptionalCatalogID(actionObject["catalogId"])
+    let sendDataModel = try parseSendDataModel(actionObject["sendDataModel"])
+    let components = try parseV10ComponentsArray(actionObject["components"], action: action)
+    let dataModel = try parseCreateSurfaceDataModel(actionObject["dataModel"])
+    var metadata: [String: JSONValue]?
+    if let rawMetadata = actionObject["metadata"] {
+      metadata = try MetadataValidator.validate(
+        rawMetadata,
+        pathPrefix: "messages.0.createSurface.metadata"
+      )
+    }
+    return [
+      .createSurface(
+        InternalCreateSurfaceOp(
+          surfaceID: surfaceID,
+          catalogID: catalogID,
+          theme: nil,
+          sendDataModel: sendDataModel,
+          components: components,
+          dataModel: dataModel,
+          metadata: metadata,
+          version: .v10
+        )
+      )
+    ]
+  }
+
+  private func parseOptionalCatalogID(_ rawCatalogID: JSONValue?) throws -> String? {
+    guard let rawCatalogID, rawCatalogID != .null else { return nil }
+    guard let str = rawCatalogID.stringValue, !str.isEmpty else {
+      throw A2UIValidationError(
+        "Invalid v1.0 message: createSurface.catalogId must be a non-empty string",
+        details: [
+          A2UIErrorDetail(
+            path: "messages.0.createSurface.catalogId",
+            code: rawCatalogID.stringValue == nil ? "type_mismatch" : "invalid_value",
+            message: "Field 'catalogId' must be a string"
+          )
+        ]
+      )
+    }
+    return str
+  }
+
+  private func parseSendDataModel(_ rawSend: JSONValue?) throws -> Bool {
+    guard let rawSend, rawSend != .null else { return false }
+    guard let booleanValue = rawSend.boolValue else {
+      throw A2UIValidationError(
+        "Invalid v1.0 message: createSurface.sendDataModel must be a boolean",
+        details: [
+          A2UIErrorDetail(
+            path: "messages.0.createSurface.sendDataModel",
+            code: "type_mismatch",
+            message: "Field 'sendDataModel' must be a boolean"
+          )
+        ]
+      )
+    }
+    return booleanValue
+  }
+
+  private func parseCreateSurfaceDataModel(
+    _ rawDataModel: JSONValue?
+  ) throws -> [String: JSONValue]? {
+    guard let rawDataModel, rawDataModel != .null else { return nil }
+    guard let dataModel = rawDataModel.dictionaryValue else {
+      throw A2UIValidationError(
+        "Invalid v1.0 message: createSurface.dataModel must be an object",
+        details: [
+          A2UIErrorDetail(
+            path: "messages.0.createSurface.dataModel",
+            code: "type_mismatch",
+            message: "Field 'dataModel' must be an object"
+          )
+        ]
+      )
+    }
+    return dataModel
+  }
+
+  private func extractUpdateComponentsOp(
+    _ actionObject: OrderedDictionary<String, JSONValue>,
+    action: String
+  ) throws -> [InternalOperation] {
+    try validateAllowedKeys(
+      in: actionObject,
+      action: action,
+      allowed: ["surfaceId", "components"]
+    )
+    let surfaceID = try requireSurfaceID(in: actionObject, action: action)
+    guard let componentsValue = actionObject["components"] else {
+      throw A2UIValidationError(
+        "Invalid v1.0 message: updateComponents.components is required",
+        details: [
+          A2UIErrorDetail(
+            path: "messages.0.updateComponents.components",
+            code: "missing_field",
+            message: "Missing required property 'components'"
+          )
+        ]
+      )
+    }
+    let components = try parseV10ComponentsArray(componentsValue, action: action) ?? []
+    return [
+      .updateComponents(
+        InternalUpdateComponentsOp(
+          surfaceID: surfaceID,
+          components: components
+        )
+      )
+    ]
+  }
+
+  private func extractUpdateDataModelOp(
+    _ actionObject: OrderedDictionary<String, JSONValue>,
+    action: String
+  ) throws -> [InternalOperation] {
+    try validateAllowedKeys(
+      in: actionObject,
+      action: action,
+      allowed: ["surfaceId", "path", "value"]
+    )
+    let surfaceID = try requireSurfaceID(in: actionObject, action: action)
+    let path = try parseUpdateDataModelPath(actionObject["path"])
+    guard let value = actionObject["value"] else {
+      throw A2UIValidationError(
+        "Invalid v1.0 message: updateDataModel.value is required",
+        details: [
+          A2UIErrorDetail(
+            path: "messages.0.updateDataModel.value",
+            code: "missing_field",
+            message: "Missing required property 'value'"
+          )
+        ]
+      )
+    }
+    return [
+      .updateDataModel(
+        InternalUpdateDataModelOp(
+          surfaceID: surfaceID,
+          path: path,
+          value: value
+        )
+      )
+    ]
+  }
+
+  private func parseUpdateDataModelPath(_ rawPath: JSONValue?) throws -> String {
+    guard let rawPath, rawPath != .null else { return "/" }
+    guard let path = rawPath.stringValue else {
+      throw A2UIValidationError(
+        "Invalid v1.0 message: updateDataModel.path must be a string",
+        details: [
+          A2UIErrorDetail(
+            path: "messages.0.updateDataModel.path",
+            code: "type_mismatch",
+            message: "Field 'path' must be a string"
+          )
+        ]
+      )
+    }
+    guard path.isEmpty || path.hasPrefix("/") else {
+      throw A2UIValidationError(
+        "Invalid v1.0 message: updateDataModel.path must start with '/'",
+        details: [
+          A2UIErrorDetail(
+            path: "messages.0.updateDataModel.path",
+            code: "invalid_value",
+            message: "Field 'path' must be a valid JSON Pointer starting with '/'"
+          )
+        ]
+      )
+    }
+    return path.isEmpty ? "/" : path
+  }
+
+  private func extractDeleteSurfaceOp(
+    _ actionObject: OrderedDictionary<String, JSONValue>,
+    action: String
+  ) throws -> [InternalOperation] {
+    try validateAllowedKeys(
+      in: actionObject,
+      action: action,
+      allowed: ["surfaceId"]
+    )
+    let surfaceID = try requireSurfaceID(in: actionObject, action: action)
+    return [.deleteSurface(InternalDeleteSurfaceOp(surfaceID: surfaceID))]
+  }
+
+  private func extractCallRendererFunctionOp(
+    _ actionObject: OrderedDictionary<String, JSONValue>,
+    action: String
+  ) throws -> [InternalOperation] {
+    try validateAllowedKeys(
+      in: actionObject,
+      action: action,
+      allowed: ["surfaceId", "functionCallId", "callFunction"]
+    )
+    let surfaceID = try parseOptionalCallSurfaceID(actionObject["surfaceId"])
+    let functionCallID = try requireFunctionCallID(
+      actionObject["functionCallId"],
+      action: "callRendererFunction"
+    )
+    let (call, catalogID, args) = try parseCallFunctionObject(
+      actionObject["callFunction"]
+    )
+    return [
+      .callRendererFunction(
+        InternalCallRendererFunctionOp(
+          surfaceID: surfaceID,
+          functionCallID: functionCallID,
+          call: call,
+          version: .v10,
+          catalogID: catalogID,
+          args: args
+        )
+      )
+    ]
+  }
+
+  private func parseOptionalCallSurfaceID(_ rawSurfaceID: JSONValue?) throws -> String? {
+    guard let rawSurfaceID else { return nil }
+    guard let str = rawSurfaceID.stringValue else {
+      throw A2UIValidationError(
+        "Invalid v1.0 message: callRendererFunction.surfaceId must be a string",
+        details: [
+          A2UIErrorDetail(
+            path: "messages.0.callRendererFunction.surfaceId",
+            code: "type_mismatch",
+            message: "Field 'surfaceId' must be a string"
+          )
+        ]
+      )
+    }
+    return str
+  }
+
+  private func requireFunctionCallID(
+    _ rawFunctionCallID: JSONValue?,
+    action: String
+  ) throws -> String {
+    guard let functionCallID = rawFunctionCallID?.stringValue, !functionCallID.isEmpty else {
+      throw A2UIValidationError(
+        "Invalid v1.0 message: \(action).functionCallId is required",
+        details: [
+          A2UIErrorDetail(
+            path: "messages.0.\(action).functionCallId",
+            code: rawFunctionCallID == nil ? "missing_field" : "type_mismatch",
+            message: "Field 'functionCallId' is required"
+          )
+        ]
+      )
+    }
+    return functionCallID
+  }
+
+  private func parseCallFunctionObject(
+    _ rawCallFunction: JSONValue?
+  ) throws -> (call: String, catalogID: String, args: [String: JSONValue]?) {
+    guard let callFunctionObj = rawCallFunction?.objectValue,
+      let call = (callFunctionObj["@call"] ?? callFunctionObj["call"])?.stringValue,
+      !call.isEmpty
+    else {
+      let msg = "Invalid v1.0 message: callRendererFunction.callFunction.call is required"
+      throw A2UIValidationError(
+        msg,
+        details: [
+          A2UIErrorDetail(
+            path: "messages.0.callRendererFunction.callFunction.call",
+            code: "missing_field",
+            message: msg
+          )
+        ]
+      )
+    }
+    guard let rawCatalogID = callFunctionObj["catalogId"],
+      let catalogID = rawCatalogID.stringValue,
+      !catalogID.isEmpty
+    else {
+      let msg = "Invalid v1.0 message: callRendererFunction.callFunction.catalogId is required"
+      let code =
+        callFunctionObj["catalogId"] == nil
+        ? "missing_field"
+        : (callFunctionObj["catalogId"]?.stringValue == nil ? "type_mismatch" : "invalid_value")
+      throw A2UIValidationError(
+        msg,
+        details: [
+          A2UIErrorDetail(
+            path: "messages.0.callRendererFunction.callFunction.catalogId",
+            code: code,
+            message: msg
+          )
+        ]
+      )
+    }
+    var args: [String: JSONValue]?
+    if let rawArgs = callFunctionObj["args"], rawArgs != .null {
+      guard let argsDictionary = rawArgs.dictionaryValue else {
+        let msg =
+          "Invalid v1.0 message: callRendererFunction.callFunction.args must be an object"
+        throw A2UIValidationError(
+          msg,
+          details: [
+            A2UIErrorDetail(
+              path: "messages.0.callRendererFunction.callFunction.args",
+              code: "type_mismatch",
+              message: msg
+            )
+          ]
+        )
+      }
+      args = argsDictionary
+    }
+    return (call, catalogID, args)
+  }
+
+  private func extractAgentFunctionResponseOp(
+    _ actionObject: OrderedDictionary<String, JSONValue>,
+    action: String
+  ) throws -> [InternalOperation] {
+    try validateAllowedKeys(
+      in: actionObject,
+      action: action,
+      allowed: ["functionCallId", "value", "error"]
+    )
+    let functionCallID = try requireFunctionCallID(
+      actionObject["functionCallId"],
+      action: "agentFunctionResponse"
+    )
+    let hasValue = actionObject["value"] != nil
+    let hasError = actionObject["error"] != nil
+    guard hasValue || hasError else {
+      throw A2UIValidationError(
+        "Invalid v1.0 message: agentFunctionResponse must contain either 'value' or 'error'",
+        details: [
+          A2UIErrorDetail(
+            path: "messages.0.agentFunctionResponse",
+            code: "missing_field",
+            message: "FunctionResponse must contain either 'value' or 'error'"
+          )
+        ]
+      )
+    }
+    guard !(hasValue && hasError) else {
+      throw A2UIValidationError(
+        "Invalid v1.0 message: agentFunctionResponse cannot contain both 'value' and 'error'",
+        details: [
+          A2UIErrorDetail(
+            path: "messages.0.agentFunctionResponse",
+            code: "invalid_value",
+            message: "FunctionResponse cannot contain both 'value' and 'error'"
+          )
+        ]
+      )
+    }
+    let value = actionObject["value"]
+    let errorPayload = try parseAgentFunctionErrorPayload(actionObject["error"])
+    return [
+      .agentFunctionResponse(
+        InternalAgentFunctionResponseOp(
+          functionCallID: functionCallID,
+          version: .v10,
+          value: value,
+          error: errorPayload
+        )
+      )
+    ]
+  }
+
+  private func parseAgentFunctionErrorPayload(
+    _ rawError: JSONValue?
+  ) throws -> FunctionErrorPayload? {
+    guard let rawError else { return nil }
+    guard let errorObject = rawError.objectValue,
+      errorObject.keys.allSatisfy({ $0 == "code" || $0 == "message" }),
+      let code = errorObject["code"]?.stringValue,
+      let errorMessage = errorObject["message"]?.stringValue
+    else {
+      let message =
+        "Invalid v1.0 message: agentFunctionResponse.error must be an object "
+        + "with 'code' and 'message'"
+      throw A2UIValidationError(
+        message,
+        details: [
+          A2UIErrorDetail(
+            path: "messages.0.agentFunctionResponse.error",
+            code: rawError.objectValue == nil ? "type_mismatch" : "missing_field",
+            message: "Field 'error' must be an object with 'code' and 'message'"
+          )
+        ]
+      )
+    }
+    return FunctionErrorPayload(code: code, message: errorMessage)
+  }
+
+  private func parseV10ComponentsArray(
+    _ value: JSONValue?,
+    action: String
+  ) throws -> [[String: JSONValue]]? {
+    guard let components = try parseComponentsArray(value, action: action) else {
+      return nil
+    }
+    guard !components.isEmpty else {
+      throw A2UIValidationError(
+        "Invalid 1.0 message: \(action).components must contain at least 1 item",
+        details: [
+          A2UIErrorDetail(
+            path: "messages.0.\(action).components",
+            code: "invalid_value",
+            message: "Components array must contain at least 1 item"
+          )
+        ]
+      )
+    }
+    for (index, comp) in components.enumerated() {
+      if comp["component"]?.stringValue == "Surface" {
+        let msg =
+          "Component type cannot be \"Surface\". \"Surface\" is a top-level protocol "
+          + "container defined in createSurface, not a child component."
+        throw A2UIValidationError(
+          msg,
+          details: [
+            A2UIErrorDetail(
+              path: "messages.0.\(action).components.\(index).component",
+              code: "invalid_value",
+              message: msg
+            )
+          ]
+        )
+      }
+      // `@metadata` is always the metadata mixin. Legacy bare `metadata` may instead be a
+      // property that the component's schema declares, so the message processor checks it once
+      // the component's catalog is known.
+      if let rawMetadata = comp["@metadata"] {
+        _ = try MetadataValidator.validate(
+          rawMetadata,
+          pathPrefix: "messages.0.\(action).components.\(index).@metadata"
+        )
+      }
+    }
+    return components
   }
 }

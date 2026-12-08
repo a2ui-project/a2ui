@@ -15,16 +15,16 @@
 import 'dart:async';
 
 import 'package:a2ui_core/a2ui_core.dart';
-import 'package:a2ui_core/src/core/contexts.dart';
-import 'package:a2ui_core/src/rendering/binder.dart';
 import 'package:json_schema_builder/json_schema_builder.dart'
     hide ValidationResult;
 import 'package:test/test.dart';
 
+import 'support/test_catalog.dart';
+
 /// A catalog function that hands its resolved arguments to [onExecute].
 class _SpyFunction extends FunctionImplementation {
   _SpyFunction(String name, this.onExecute)
-      : super(name: name, argumentSchema: Schema.object());
+    : super(name: name, argumentSchema: Schema.object());
 
   final Object? Function(Map<String, dynamic> args) onExecute;
 
@@ -33,17 +33,16 @@ class _SpyFunction extends FunctionImplementation {
     Map<String, dynamic> args,
     DataContext context, [
     CancellationSignal? cancellationSignal,
-  ]) =>
-      onExecute(args);
+  ]) => onExecute(args);
 }
 
 void main() {
   group('GenericBinder', () {
-    late MinimalCatalog catalog;
+    late TestCatalog catalog;
     late SurfaceModel surface;
 
     setUp(() {
-      catalog = MinimalCatalog();
+      catalog = TestCatalog();
       surface = SurfaceModel('s1', defaultCatalog: catalog);
     });
 
@@ -55,7 +54,7 @@ void main() {
       surface.dataModel.set('/val', 'initial');
 
       final context = ComponentContext(surface, comp);
-      final binder = GenericBinder(context, MinimalTextApi().schema);
+      final binder = GenericBinder(context, TestTextApi().schema);
 
       expect(
         (binder.resolvedProps.value['text'] as ResolvedBinding<Object?>).value,
@@ -71,7 +70,7 @@ void main() {
 
     test('resolves actions into callbacks', () async {
       String? actionName;
-      surface.onAction.addListener((action) {
+      surface.onAction.subscribe((action) {
         actionName = action.name;
       });
 
@@ -84,7 +83,7 @@ void main() {
       surface.componentsModel.addComponent(comp);
 
       final context = ComponentContext(surface, comp);
-      final binder = GenericBinder(context, MinimalButtonApi().schema);
+      final binder = GenericBinder(context, TestButtonApi().schema);
 
       final Object? action = binder.resolvedProps.value['action'];
       expect(action, isA<Function>());
@@ -96,8 +95,8 @@ void main() {
     group('local function actions', () {
       final calls = <Map<String, dynamic>>[];
       late SurfaceModel spySurface;
-      final actions = <A2uiClientAction>[];
-      final errors = <A2uiClientError>[];
+      final actions = <A2uiRendererAction>[];
+      final errors = <A2uiRendererError>[];
 
       setUp(() {
         calls.clear();
@@ -107,7 +106,7 @@ void main() {
           's2',
           defaultCatalog: Catalog<ComponentApi, FunctionImplementation>(
             id: 'test',
-            components: [MinimalButtonApi()],
+            components: [TestButtonApi()],
             functions: [
               _SpyFunction('spy', (args) {
                 calls.add(args);
@@ -125,8 +124,8 @@ void main() {
             ],
           ),
         );
-        spySurface.onAction.addListener(actions.add);
-        spySurface.onError.addListener(errors.add);
+        spySurface.onAction.subscribe(actions.add);
+        spySurface.onError.subscribe(errors.add);
         spySurface.dataModel.set('/items', [
           {'label': 'first'},
           {'label': 'second'},
@@ -143,7 +142,7 @@ void main() {
         });
         spySurface.componentsModel.addComponent(comp);
         final context = ComponentContext(spySurface, comp, basePath: basePath);
-        final binder = GenericBinder(context, MinimalButtonApi().schema);
+        final binder = GenericBinder(context, TestButtonApi().schema);
         final Object? callback = binder.resolvedProps.value['action'];
         expect(callback, isA<Future<void> Function()>());
         await (callback as Future<void> Function())();
@@ -219,8 +218,8 @@ void main() {
     });
 
     test('resolves each context entry as a separate dynamic value', () async {
-      A2uiClientAction? dispatchedAction;
-      surface.onAction.addListener((action) {
+      A2uiRendererAction? dispatchedAction;
+      surface.onAction.subscribe((action) {
         dispatchedAction = action;
       });
       surface.dataModel.set('/tab', 'general');
@@ -241,7 +240,7 @@ void main() {
       surface.componentsModel.addComponent(comp);
 
       final context = ComponentContext(surface, comp);
-      final binder = GenericBinder(context, MinimalButtonApi().schema);
+      final binder = GenericBinder(context, TestButtonApi().schema);
       await (binder.resolvedProps.value['action'] as Future<void> Function())();
 
       expect(dispatchedAction, isNotNull);
@@ -253,8 +252,8 @@ void main() {
     });
 
     test('resolves direct name action with userMessage and context', () async {
-      A2uiClientAction? dispatchedAction;
-      surface.onAction.addListener((action) {
+      A2uiRendererAction? dispatchedAction;
+      surface.onAction.subscribe((action) {
         dispatchedAction = action;
       });
 
@@ -274,7 +273,7 @@ void main() {
       surface.componentsModel.addComponent(comp);
 
       final context = ComponentContext(surface, comp);
-      final binder = GenericBinder(context, MinimalButtonApi().schema);
+      final binder = GenericBinder(context, TestButtonApi().schema);
 
       final Object? action = binder.resolvedProps.value['action'];
       expect(action, isA<Function>());
@@ -293,7 +292,7 @@ void main() {
       surface.componentsModel.addComponent(comp);
 
       final context = ComponentContext(surface, comp);
-      final binder = GenericBinder(context, MinimalTextApi().schema);
+      final binder = GenericBinder(context, TestTextApi().schema);
       final binding =
           binder.resolvedProps.value['text'] as WritableBinding<Object?>;
 
@@ -317,7 +316,7 @@ void main() {
       surface.componentsModel.addComponent(comp);
 
       final context = ComponentContext(surface, comp);
-      final binder = GenericBinder(context, MinimalTextApi().schema);
+      final binder = GenericBinder(context, TestTextApi().schema);
       final binding =
           binder.resolvedProps.value['text'] as WritableBinding<Object?>;
 
@@ -335,7 +334,7 @@ void main() {
       surface.componentsModel.addComponent(comp);
 
       final context = ComponentContext(surface, comp);
-      final binder = GenericBinder(context, MinimalRowApi().schema);
+      final binder = GenericBinder(context, TestRowApi().schema);
 
       final children =
           binder.resolvedProps.value['children'] as List<ChildNode>;
@@ -353,7 +352,7 @@ void main() {
       surface.componentsModel.addComponent(comp);
 
       final context = ComponentContext(surface, comp);
-      final binder = GenericBinder(context, MinimalRowApi().schema);
+      final binder = GenericBinder(context, TestRowApi().schema);
 
       final children =
           binder.resolvedProps.value['children'] as List<ChildNode>;
@@ -406,7 +405,7 @@ void main() {
       surface.dataModel.set('/valid', false);
 
       final context = ComponentContext(surface, comp);
-      final binder = GenericBinder(context, MinimalTextFieldApi().schema);
+      final binder = GenericBinder(context, TestTextFieldApi().schema);
 
       expect(binder.resolvedProps.value['isValid'], false);
       expect(binder.resolvedProps.value['validationErrors'], ['Must be valid']);
@@ -428,13 +427,13 @@ void main() {
     test('evaluates checks returning ValidationResult maps and instances', () {
       final customCatalog = Catalog<ComponentApi, FunctionImplementation>(
         id: 'validation-test',
-        components: [MinimalTextFieldApi()],
-        functions: [
-          _SpyFunction('checkResult', (args) => args['result']),
-        ],
+        components: [TestTextFieldApi()],
+        functions: [_SpyFunction('checkResult', (args) => args['result'])],
       );
-      final SurfaceModel<ComponentApi> customSurface =
-          SurfaceModel('s-val', defaultCatalog: customCatalog);
+      final SurfaceModel<ComponentApi> customSurface = SurfaceModel(
+        's-val',
+        defaultCatalog: customCatalog,
+      );
       customSurface.dataModel.set('/r1', {'valid': true});
       customSurface.dataModel.set('/r2', {
         'valid': false,
@@ -475,7 +474,6 @@ void main() {
                 'result': {'path': '/r2'},
               },
             },
-            'message': 'Fallback 2',
           },
           {
             'condition': {
@@ -484,7 +482,6 @@ void main() {
                 'result': {'path': '/r3'},
               },
             },
-            'message': 'Fallback 3',
           },
           {
             'condition': {
@@ -493,7 +490,6 @@ void main() {
                 'result': {'path': '/r4'},
               },
             },
-            'message': 'Fallback 4',
           },
           {
             'condition': {
@@ -504,17 +500,32 @@ void main() {
             },
             'message': 'Fallback 5',
           },
+          {
+            'condition': {
+              'call': 'checkResult',
+              'args': {
+                'result': {'path': '/r2'},
+              },
+            },
+            'message': 'Explicit rule override',
+          },
+          {
+            'condition': {'path': '/r2'},
+            'message': 'Path fallback ignored when message present',
+          },
         ],
       });
       customSurface.componentsModel.addComponent(comp);
 
       final context = ComponentContext(customSurface, comp);
-      final binder = GenericBinder(context, MinimalTextFieldApi().schema);
+      final binder = GenericBinder(context, TestTextFieldApi().schema);
 
       expect(binder.resolvedProps.value['isValid'], isFalse);
       expect(binder.resolvedProps.value['validationErrors'], [
         'Function error message',
         'Fallback 5',
+        'Explicit rule override',
+        'Function error message',
       ]);
       expect(binder.resolvedProps.value['validationResults'], [
         const ValidationResult(
@@ -540,15 +551,24 @@ void main() {
           message: 'Fallback 5',
           severity: 'error',
         ),
+        const ValidationResult(
+          valid: false,
+          message: 'Explicit rule override',
+          code: 'ERR_CUSTOM',
+          severity: 'error',
+        ),
+        const ValidationResult(
+          valid: false,
+          message: 'Function error message',
+          code: 'ERR_CUSTOM',
+          severity: 'error',
+        ),
       ]);
 
       // Resolve errors while keeping warning and info active: isValid becomes
       // true.
       customSurface.dataModel.set('/r2', {'valid': true});
-      customSurface.dataModel.set(
-        '/r5',
-        const ValidationResult(valid: true),
-      );
+      customSurface.dataModel.set('/r5', const ValidationResult(valid: true));
       expect(binder.resolvedProps.value['isValid'], isTrue);
       expect(binder.resolvedProps.value['validationErrors'], isEmpty);
       expect(binder.resolvedProps.value['validationResults'], [
@@ -570,45 +590,51 @@ void main() {
       customSurface.dispose();
     });
 
-    test('reports validation error for non-map rule entries in checks', () {
-      final errors = <A2uiClientError>[];
-      surface.onError.addListener(errors.add);
-      surface.dataModel.set('/valid', false);
+    test(
+      'reports validation error for non-map rule entries in checks',
+      () async {
+        final errors = <A2uiRendererError>[];
+        surface.onError.subscribe(errors.add);
+        surface.dataModel.set('/valid', false);
 
-      final comp = ComponentModel('c1', 'TextField', {
-        'label': 'Name',
-        'checks': [
-          42,
-          'not-a-rule-map',
-          {
-            'condition': {'path': '/valid'},
-            'message': 'Must be valid',
-          },
-        ],
-      });
-      surface.componentsModel.addComponent(comp);
+        final comp = ComponentModel('c1', 'TextField', {
+          'label': 'Name',
+          'checks': [
+            42,
+            'not-a-rule-map',
+            {
+              'condition': {'path': '/valid'},
+              'message': 'Must be valid',
+            },
+          ],
+        });
+        surface.componentsModel.addComponent(comp);
 
-      final context = ComponentContext(surface, comp);
-      final binder = GenericBinder(context, MinimalTextFieldApi().schema);
+        final context = ComponentContext(surface, comp);
+        final binder = GenericBinder(context, TestTextFieldApi().schema);
+        await Future<void>.delayed(Duration.zero);
 
-      expect(errors, hasLength(2));
-      expect(errors[0].code, 'VALIDATION_FAILED');
-      expect(errors[0].path, '/checks/0');
-      expect(errors[1].code, 'VALIDATION_FAILED');
-      expect(errors[1].path, '/checks/1');
+        expect(errors, hasLength(2));
+        expect(errors[0].code, 'VALIDATION_FAILED');
+        expect(errors[0].path, '/checks/0');
+        expect(errors[1].code, 'VALIDATION_FAILED');
+        expect(errors[1].path, '/checks/1');
 
-      expect(binder.resolvedProps.value['isValid'], isFalse);
-      expect(binder.resolvedProps.value['validationErrors'], ['Must be valid']);
-      expect(binder.resolvedProps.value['validationResults'], [
-        const ValidationResult(
-          valid: false,
-          message: 'Must be valid',
-          severity: 'error',
-        ),
-      ]);
+        expect(binder.resolvedProps.value['isValid'], isFalse);
+        expect(binder.resolvedProps.value['validationErrors'], [
+          'Must be valid',
+        ]);
+        expect(binder.resolvedProps.value['validationResults'], [
+          const ValidationResult(
+            valid: false,
+            message: 'Must be valid',
+            severity: 'error',
+          ),
+        ]);
 
-      binder.dispose();
-    });
+        binder.dispose();
+      },
+    );
 
     test('ValidationResult serializes and compares by value', () {
       final parsed = ValidationResult.fromJson({
@@ -631,19 +657,11 @@ void main() {
         'code': 'ERR_INVALID',
         'severity': 'warning',
       });
+      expect(const ValidationResult(valid: true).toJson(), {'valid': true});
+      expect(ValidationResult.fromEvaluation(true).toJson(), {'valid': true});
       expect(
-        const ValidationResult(valid: true).toJson(),
-        {'valid': true},
-      );
-      expect(
-        ValidationResult.fromEvaluation(true).toJson(),
-        {'valid': true},
-      );
-      expect(
-        ValidationResult.fromJson({
-          'valid': true,
-          'severity': 'error',
-        }).severity,
+        ValidationResult.fromJson({'valid': true, 'severity': 'error'})
+            .severity,
         isNull,
       );
       expect(
@@ -656,9 +674,9 @@ void main() {
       );
     });
 
-    test('treats non-list checks as no rules, like web_core and Python', () {
-      final errors = <A2uiClientError>[];
-      surface.onError.addListener(errors.add);
+    test('treats non-list checks as no rules', () {
+      final errors = <A2uiRendererError>[];
+      surface.onError.subscribe(errors.add);
 
       final comp = ComponentModel('c1', 'TextField', {
         'label': 'Name',
@@ -667,7 +685,7 @@ void main() {
       surface.componentsModel.addComponent(comp);
 
       final context = ComponentContext(surface, comp);
-      final binder = GenericBinder(context, MinimalTextFieldApi().schema);
+      final binder = GenericBinder(context, TestTextFieldApi().schema);
 
       expect(binder.resolvedProps.value['isValid'], isTrue);
       expect(binder.resolvedProps.value['validationErrors'], isEmpty);
@@ -675,101 +693,101 @@ void main() {
       expect(errors, isEmpty);
     });
 
-    test('handles non-map and untyped map entries in checks without TypeError',
-        () async {
-      final errors = <A2uiClientError>[];
-      surface.onError.addListener(errors.add);
-
-      final comp = ComponentModel('c1', 'TextField', {
-        'label': 'Name',
-        'checks': <Object?>[
-          'not-a-map',
-          <Object?, Object?>{
-            'condition': <Object?, Object?>{'path': '/valid'},
-            'message': 'Must be valid',
-          },
-        ],
-      });
-      surface.componentsModel.addComponent(comp);
-      surface.dataModel.set('/valid', false);
-
-      final context = ComponentContext(surface, comp);
-      final binder = GenericBinder(context, MinimalTextFieldApi().schema);
-
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-
-      expect(binder.resolvedProps.value['isValid'], isFalse);
-      expect(
-        binder.resolvedProps.value['validationErrors'],
-        ['Must be valid'],
-      );
-      expect(errors, isNotEmpty);
-      expect(errors.first.code, 'VALIDATION_FAILED');
-
-      surface.dataModel.set('/valid', true);
-      expect(binder.resolvedProps.value['isValid'], isTrue);
-      expect(binder.resolvedProps.value['validationErrors'], isEmpty);
-    });
-
     test(
-      'v1.0 @path produces WritableBinding while plain path is read-only',
-      () {
-        final v1Surface = SurfaceModel<ComponentApi>(
-          's-v1',
-          defaultCatalog:
-              catalog.copyWith(protocolVersion: A2uiProtocolVersion.v1_0),
-          protocolVersion: 'v1.0',
-        );
-        addTearDown(v1Surface.dispose);
-        v1Surface.dataModel.set('/val', 'initial');
+      'handles non-map and untyped map entries in checks without TypeError',
+      () async {
+        final errors = <A2uiRendererError>[];
+        surface.onError.subscribe(errors.add);
 
-        final comp = ComponentModel('c1', 'Text', {
-          'text': {'@path': '/val'},
+        final comp = ComponentModel('c1', 'TextField', {
+          'label': 'Name',
+          'checks': <Object?>[
+            'not-a-map',
+            <Object?, Object?>{
+              'condition': <Object?, Object?>{'path': '/valid'},
+              'message': 'Must be valid',
+            },
+          ],
         });
-        v1Surface.componentsModel.addComponent(comp);
+        surface.componentsModel.addComponent(comp);
+        surface.dataModel.set('/valid', false);
 
-        final context = ComponentContext(v1Surface, comp);
-        final binder = GenericBinder(context, MinimalTextApi().schema);
+        final context = ComponentContext(surface, comp);
+        final binder = GenericBinder(context, TestTextFieldApi().schema);
 
-        final Object? binding = binder.resolvedProps.value['text'];
-        expect(binding, isA<WritableBinding<Object?>>());
-        final writable = binding as WritableBinding<Object?>;
-        expect(writable.value, 'initial');
-        expect(writable.path, '/val');
+        await Future<void>.delayed(const Duration(milliseconds: 10));
 
-        writable.set('updated-v1');
-        expect(v1Surface.dataModel.get('/val'), 'updated-v1');
+        expect(binder.resolvedProps.value['isValid'], isFalse);
+        expect(binder.resolvedProps.value['validationErrors'], [
+          'Must be valid',
+        ]);
+        expect(errors, isNotEmpty);
+        expect(errors.first.code, 'VALIDATION_FAILED');
 
-        // Plain {'path': '/val'} in v1.0 is a literal map, not a WritableBinding.
-        final comp2 = ComponentModel('c2', 'Text', {
-          'text': {'path': '/val'},
-        });
-        v1Surface.componentsModel.addComponent(comp2);
-        final binder2 = GenericBinder(
-          ComponentContext(v1Surface, comp2),
-          MinimalTextApi().schema,
-        );
-        final Object? plainBinding = binder2.resolvedProps.value['text'];
-        expect(plainBinding, isNot(isA<WritableBinding<Object?>>()));
-        expect((plainBinding as ResolvedBinding<Object?>).value, {
-          'path': '/val',
-        });
+        surface.dataModel.set('/valid', true);
+        expect(binder.resolvedProps.value['isValid'], isTrue);
+        expect(binder.resolvedProps.value['validationErrors'], isEmpty);
       },
     );
+
+    test('v1.0 @path produces WritableBinding while plain path is '
+        'read-only', () {
+      final v1Surface = SurfaceModel<ComponentApi>(
+        's-v1',
+        defaultCatalog: catalog.copyWith(
+          protocolVersion: A2uiProtocolVersion.v1_0,
+        ),
+        protocolVersion: '1.0',
+      );
+      addTearDown(v1Surface.dispose);
+      v1Surface.dataModel.set('/val', 'initial');
+
+      final comp = ComponentModel('c1', 'Text', {
+        'text': {'@path': '/val'},
+      });
+      v1Surface.componentsModel.addComponent(comp);
+
+      final context = ComponentContext(v1Surface, comp);
+      final binder = GenericBinder(context, TestTextApi().schema);
+
+      final Object? binding = binder.resolvedProps.value['text'];
+      expect(binding, isA<WritableBinding<Object?>>());
+      final writable = binding as WritableBinding<Object?>;
+      expect(writable.value, 'initial');
+      expect(writable.path, '/val');
+
+      writable.set('updated-v1');
+      expect(v1Surface.dataModel.get('/val'), 'updated-v1');
+
+      // Plain {'path': '/val'} in v1.0 is a literal map, not a WritableBinding.
+      final comp2 = ComponentModel('c2', 'Text', {
+        'text': {'path': '/val'},
+      });
+      v1Surface.componentsModel.addComponent(comp2);
+      final binder2 = GenericBinder(
+        ComponentContext(v1Surface, comp2),
+        TestTextApi().schema,
+      );
+      final Object? plainBinding = binder2.resolvedProps.value['text'];
+      expect(plainBinding, isNot(isA<WritableBinding<Object?>>()));
+      expect((plainBinding as ResolvedBinding<Object?>).value, {
+        'path': '/val',
+      });
+    });
 
     test(
       'v1.0 local function actions execute @call and reject plain call',
       () async {
         final calls = <Map<String, dynamic>>[];
-        final actions = <A2uiClientAction>[];
-        final errors = <A2uiClientError>[];
+        final actions = <A2uiRendererAction>[];
+        final errors = <A2uiRendererError>[];
         final v1Surface = SurfaceModel<ComponentApi>(
           's-v1-fn',
-          protocolVersion: 'v1.0',
+          protocolVersion: '1.0',
           defaultCatalog: Catalog<ComponentApi, FunctionImplementation>(
             id: 'test-v1',
             protocolVersion: A2uiProtocolVersion.v1_0,
-            components: [MinimalButtonApi()],
+            components: [TestButtonApi()],
             functions: [
               _SpyFunction('spy', (args) {
                 calls.add(args);
@@ -783,8 +801,8 @@ void main() {
           ),
         );
         addTearDown(v1Surface.dispose);
-        v1Surface.onAction.addListener(actions.add);
-        v1Surface.onError.addListener(errors.add);
+        v1Surface.onAction.subscribe(actions.add);
+        v1Surface.onError.subscribe(errors.add);
         v1Surface.dataModel.set('/items/0/label', 'v1-item');
 
         Future<void> invokeV1Action(
@@ -798,7 +816,7 @@ void main() {
           v1Surface.componentsModel.removeComponent('c1');
           v1Surface.componentsModel.addComponent(comp);
           final ctx = ComponentContext(v1Surface, comp, basePath: basePath);
-          final binder = GenericBinder(ctx, MinimalButtonApi().schema);
+          final binder = GenericBinder(ctx, TestButtonApi().schema);
           final callback =
               binder.resolvedProps.value['action'] as Future<void> Function();
           await callback();
@@ -853,9 +871,10 @@ void main() {
     test('v1.0 ChildListTemplate expands items using bindingFor', () {
       final v1Surface = SurfaceModel<ComponentApi>(
         's-v1-tpl',
-        defaultCatalog:
-            catalog.copyWith(protocolVersion: A2uiProtocolVersion.v1_0),
-        protocolVersion: 'v1.0',
+        defaultCatalog: catalog.copyWith(
+          protocolVersion: A2uiProtocolVersion.v1_0,
+        ),
+        protocolVersion: '1.0',
       );
       addTearDown(v1Surface.dispose);
       v1Surface.dataModel.set('/todos', [
@@ -869,13 +888,13 @@ void main() {
       v1Surface.componentsModel.addComponent(comp);
 
       final context = ComponentContext(v1Surface, comp);
-      final binder = GenericBinder(context, MinimalRowApi().schema);
+      final binder = GenericBinder(context, TestRowApi().schema);
 
       final children =
           binder.resolvedProps.value['children'] as List<ChildNode>;
       expect(children, [
-        ChildNode('todo-item', '/todos/0'),
-        ChildNode('todo-item', '/todos/1'),
+        ChildNode('todo-item', '/todos/0', index: 0),
+        ChildNode('todo-item', '/todos/1', index: 1),
       ]);
 
       v1Surface.dataModel.set('/todos', [
@@ -885,65 +904,273 @@ void main() {
       ]);
       final updated = binder.resolvedProps.value['children'] as List<ChildNode>;
       expect(updated, hasLength(3));
-      expect(updated[2], ChildNode('todo-item', '/todos/2'));
+      expect(updated[2], ChildNode('todo-item', '/todos/2', index: 2));
     });
 
-    test(
-      'reports unrecognized action payloads via onError',
-      () async {
-        final actions = <A2uiClientAction>[];
-        final errors = <A2uiClientError>[];
-        surface.onAction.addListener(actions.add);
-        surface.onError.addListener(errors.add);
-
-        final comp = ComponentModel('c1', 'Button', {
-          'child': 'c2',
-          'action': {'unexpected': 'payload'},
-        });
-        surface.componentsModel.addComponent(comp);
-
-        final context = ComponentContext(surface, comp);
-        final binder = GenericBinder(context, MinimalButtonApi().schema);
-        final callback =
-            binder.resolvedProps.value['action'] as Future<void> Function();
-        await callback();
-
-        expect(actions, isEmpty);
-        expect(errors, hasLength(1));
-        expect(errors.single.code, 'INVALID_ACTION');
-        expect(errors.single.surfaceId, 's1');
-      },
-    );
-
-    test('resolves dynamic binding to an action payload before dispatching',
-        () async {
-      final actions = <A2uiClientAction>[];
-      final errors = <A2uiClientError>[];
-      surface.onAction.addListener(actions.add);
-      surface.onError.addListener(errors.add);
-      surface.dataModel.set('/boundAction', {
-        'event': {
-          'name': 'bound_submit',
-          'context': {'from': 'binding'},
-        },
-      });
+    test('reports unrecognized action payloads via onError', () async {
+      final actions = <A2uiRendererAction>[];
+      final errors = <A2uiRendererError>[];
+      surface.onAction.subscribe(actions.add);
+      surface.onError.subscribe(errors.add);
 
       final comp = ComponentModel('c1', 'Button', {
         'child': 'c2',
-        'action': {'path': '/boundAction'},
+        'action': {'unexpected': 'payload'},
       });
       surface.componentsModel.addComponent(comp);
 
       final context = ComponentContext(surface, comp);
-      final binder = GenericBinder(context, MinimalButtonApi().schema);
+      final binder = GenericBinder(context, TestButtonApi().schema);
       final callback =
           binder.resolvedProps.value['action'] as Future<void> Function();
       await callback();
 
-      expect(errors, isEmpty);
-      expect(actions, hasLength(1));
-      expect(actions.single.name, 'bound_submit');
-      expect(actions.single.context, {'from': 'binding'});
+      expect(actions, isEmpty);
+      expect(errors, hasLength(1));
+      expect(errors.single.code, 'INVALID_ACTION');
+      expect(errors.single.surfaceId, 's1');
     });
+
+    test(
+      'resolves dynamic binding to an action payload before dispatching',
+      () async {
+        final actions = <A2uiRendererAction>[];
+        final errors = <A2uiRendererError>[];
+        surface.onAction.subscribe(actions.add);
+        surface.onError.subscribe(errors.add);
+        surface.dataModel.set('/boundAction', {
+          'event': {
+            'name': 'bound_submit',
+            'context': {'from': 'binding'},
+          },
+        });
+
+        final comp = ComponentModel('c1', 'Button', {
+          'child': 'c2',
+          'action': {'path': '/boundAction'},
+        });
+        surface.componentsModel.addComponent(comp);
+
+        final context = ComponentContext(surface, comp);
+        final binder = GenericBinder(context, TestButtonApi().schema);
+        final callback =
+            binder.resolvedProps.value['action'] as Future<void> Function();
+        await callback();
+
+        expect(errors, isEmpty);
+        expect(actions, hasLength(1));
+        expect(actions.single.name, 'bound_submit');
+        expect(actions.single.context, {'from': 'binding'});
+      },
+    );
+
+    group('inline actions', () {
+      Map<String, dynamic> bind(
+        Map<String, Schema> properties,
+        Map<String, dynamic> props,
+      ) {
+        final comp = ComponentModel('c1', 'Select', props);
+        surface.componentsModel.addComponent(comp);
+        final binder = GenericBinder(
+          ComponentContext(surface, comp),
+          Schema.object(properties: properties),
+        );
+        return binder.resolvedProps.value;
+      }
+
+      test('keeps top-level event and functionCall strings as literals', () {
+        final Map<String, dynamic> props = bind(
+          {
+            'label': Schema.string(),
+            'event': Schema.string(),
+            'functionCall': Schema.string(),
+          },
+          {'label': 'Pick', 'event': 'picked', 'functionCall': 'pick'},
+        );
+
+        expect(props['label'], 'Pick');
+        expect(props['event'], 'picked');
+        expect(props['functionCall'], 'pick');
+      });
+
+      test('does not bind a component whose only property is event', () {
+        final Map<String, dynamic> props = bind(
+          {'event': Schema.string()},
+          {'event': 'picked'},
+        );
+
+        expect(props['event'], 'picked');
+      });
+
+      test('keeps list items that declare event as plain maps', () {
+        final Map<String, dynamic> props = bind(
+          {
+            'options': Schema.list(
+              items: Schema.object(
+                properties: {
+                  'label': Schema.string(),
+                  'event': Schema.string(),
+                },
+              ),
+            ),
+          },
+          {
+            'options': [
+              {'label': 'Red', 'event': 'red'},
+              {'label': 'Blue', 'event': 'blue'},
+            ],
+          },
+        );
+
+        expect(props['options'], [
+          {'label': 'Red', 'event': 'red'},
+          {'label': 'Blue', 'event': 'blue'},
+        ]);
+      });
+
+      test(
+        'binds a schema whose only property is event or functionCall',
+        () async {
+          final actions = <A2uiRendererAction>[];
+          surface.onAction.subscribe(actions.add);
+
+          final Map<String, dynamic> props = bind(
+            {
+              'onPick': Schema.object(
+                properties: {
+                  'event': Schema.object(properties: {'name': Schema.string()}),
+                },
+              ),
+              'onRun': Schema.object(
+                properties: {'functionCall': Schema.object()},
+              ),
+            },
+            {
+              'onPick': {
+                'event': {'name': 'picked'},
+              },
+              'onRun': {
+                'functionCall': {'call': 'capitalize'},
+              },
+            },
+          );
+
+          expect(props['onRun'], isA<Future<void> Function()>());
+          final Object? onPick = props['onPick'];
+          expect(onPick, isA<Future<void> Function()>());
+          await (onPick as Future<void> Function())();
+          expect(actions.single.name, 'picked');
+        },
+      );
+    });
+
+    test(
+      'resolves direct DataBinding/FunctionCall schemas and boolean unions',
+      () {
+        final CatalogApi parsed = Catalog.fromJson({
+          r'$schema': 'https://json-schema.org/draft/2020-12/schema',
+          'protocolVersion': '1.0',
+          'catalogId': 'test/direct_dynamic',
+          'components': {
+            'Probe': {
+              'type': 'object',
+              'properties': {
+                'component': {'const': 'Probe'},
+                'binding': {r'$ref': r'common_types.json#/$defs/DataBinding'},
+                'computed': {r'$ref': r'common_types.json#/$defs/FunctionCall'},
+                'flag': {
+                  'oneOf': [
+                    {'type': 'boolean'},
+                    {r'$ref': r'common_types.json#/$defs/DataBinding'},
+                    {r'$ref': r'common_types.json#/$defs/FunctionCall'},
+                  ],
+                },
+                'constrainedFlag': {
+                  'oneOf': [
+                    {'type': 'boolean'},
+                    {r'$ref': r'common_types.json#/$defs/DataBinding'},
+                    {
+                      'allOf': [
+                        {r'$ref': r'common_types.json#/$defs/FunctionCall'},
+                        {
+                          'type': 'object',
+                          'properties': {
+                            'returnType': {'const': 'boolean'},
+                          },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        });
+        final customCatalog = Catalog<ComponentApi, FunctionImplementation>(
+          id: parsed.id,
+          protocolVersion: parsed.protocolVersion,
+          components: parsed.components.values.toList(),
+          functions: [_SpyFunction('shout', (args) => '${args['label']}!')],
+        );
+        final v1Surface = SurfaceModel<ComponentApi>(
+          's_v1',
+          defaultCatalog: customCatalog,
+          protocolVersion: '1.0',
+        );
+        v1Surface.dataModel.set('/name', 'Ada');
+        v1Surface.dataModel.set('/flag', {'valid': false, 'message': 'No'});
+        final comp = ComponentModel('c_probe', 'Probe', {
+          'binding': {'@path': '/name'},
+          'computed': {
+            '@call': 'shout',
+            'args': {
+              'label': {'@path': '/name'},
+            },
+          },
+          'flag': {'@path': '/flag'},
+          'constrainedFlag': {'@path': '/flag'},
+        });
+        v1Surface.componentsModel.addComponent(comp);
+
+        final binder = GenericBinder(
+          ComponentContext(v1Surface, comp),
+          customCatalog.components['Probe']!.schema,
+        );
+        final initialBinding =
+            binder.resolvedProps.value['binding']! as WritableBinding<Object?>;
+        expect(initialBinding.value, 'Ada');
+        expect(
+          (binder.resolvedProps.value['computed']! as ResolvedBinding<Object?>)
+              .value,
+          'Ada!',
+        );
+        expect(
+          (binder.resolvedProps.value['flag']! as ResolvedBinding<Object?>)
+              .value,
+          isFalse,
+        );
+        expect(
+          (binder.resolvedProps.value['constrainedFlag']!
+                  as ResolvedBinding<Object?>)
+              .value,
+          isFalse,
+        );
+
+        initialBinding.set('Grace');
+        expect(v1Surface.dataModel.get('/name'), 'Grace');
+        expect(
+          (binder.resolvedProps.value['binding']! as WritableBinding<Object?>)
+              .value,
+          'Grace',
+        );
+        expect(
+          (binder.resolvedProps.value['computed']! as ResolvedBinding<Object?>)
+              .value,
+          'Grace!',
+        );
+        binder.dispose();
+        v1Surface.dispose();
+      },
+    );
   });
 }

@@ -72,7 +72,7 @@ public final class VersionAdapterFactory: @unchecked Sendable {
     }
   }
 
-  /// Resolves the version adapter for the specified version string (e.g. `"v1.0"` or `"v0.9.1"`).
+  /// Resolves the version adapter for the specified version string (e.g. `"1.0"` or `"v0.9.1"`).
   public func getAdapter(for version: String) throws -> any VersionAdapter {
     let key = canonicalizeVersionString(version)
     lock.lock()
@@ -83,7 +83,10 @@ public final class VersionAdapterFactory: @unchecked Sendable {
     guard let adapter = found else {
       let supported =
         supportedKeys
-        .map { $0.hasPrefix("v") ? $0 : "v\($0)" }
+        .map {
+          $0.compare("1.0", options: .numeric) != .orderedAscending || $0.hasPrefix("v")
+            ? $0 : "v\($0)"
+        }
         .sorted()
         .joined(separator: ", ")
       throw A2UIValidationError(
@@ -170,32 +173,5 @@ public final class VersionAdapterFactory: @unchecked Sendable {
         )
       ]
     )
-  }
-
-  // MARK: - Static Convenience API
-
-  /// Returns the union of all action keys supported across all registered adapters on `.shared`.
-  public static func allKnownActions() -> Set<String> {
-    shared.allKnownActions()
-  }
-
-  /// Registers a version adapter on the shared factory instance.
-  public static func registerAdapter(_ adapter: any VersionAdapter) {
-    shared.registerAdapter(adapter)
-  }
-
-  /// Resolves the version adapter for a typed ``A2UIProtocolVersion`` on `.shared`.
-  public static func getAdapter(for version: A2UIProtocolVersion) -> any VersionAdapter {
-    shared.getAdapter(for: version)
-  }
-
-  /// Resolves the version adapter for the specified version string on `.shared`.
-  public static func getAdapter(for version: String) throws -> any VersionAdapter {
-    try shared.getAdapter(for: version)
-  }
-
-  /// Resolves the version adapter directly from a raw JSON payload on `.shared`.
-  public static func resolveFromPayload(_ payload: JSONValue) throws -> any VersionAdapter {
-    try shared.resolveFromPayload(payload)
   }
 }

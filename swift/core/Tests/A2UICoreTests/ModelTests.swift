@@ -17,6 +17,7 @@ import JSONSchema
 import OrderedJSON
 import Testing
 
+@MainActor
 struct NodeTests {
 
   // MARK: - Initialization
@@ -228,6 +229,27 @@ struct NodeTests {
     #expect(missingNode.string(for: "text") == nil)
   }
 
+  @Test func stringAccessorWritesNumbersLikeJavaScript() {
+    let node = Node(
+      id: "n1",
+      type: "text",
+      properties: [
+        "double": 3.0,
+        "small": 0.00001,
+        "json": JSONValue.number(1e20),
+        "jsonInteger": JSONValue.integer(42),
+        "binding": DataBinding<JSONValue>(identity: .path("/n"), value: .number(1e-7)),
+        "array": JSONValue.array([.number(1)]),
+      ]
+    )
+    #expect(node.string(for: "double") == "3")
+    #expect(node.string(for: "small") == "0.00001")
+    #expect(node.string(for: "json") == "100000000000000000000")
+    #expect(node.string(for: "jsonInteger") == "42")
+    #expect(node.string(for: "binding") == "1e-7")
+    #expect(node.string(for: "array") == nil)
+  }
+
   @Test func doubleAccessorUnwrapsLiteralAndBinding() {
     let doubleNode = Node(id: "n1", type: "slider", properties: ["max": 100.5])
     #expect(doubleNode.double(for: "max") == 100.5)
@@ -285,6 +307,58 @@ struct NodeTests {
     #expect(parent.child(for: "child")?.id == "c1")
     #expect(parent.children(for: "children").count == 2)
     #expect(parent.children(for: "children").map(\.id) == ["c1", "c2"])
+  }
+
+  // MARK: - Accessibility
+
+  @Test func explicitAccessibilityAttributesIgnoreVisibleText() {
+    let node = Node(id: "t", type: "Text", properties: ["text": "Hello"])
+
+    #expect(node.explicitAccessibilityAttributes == nil)
+    #expect(node.accessibilityAttributes?.label == "Hello")
+  }
+
+  @Test func explicitAccessibilityAttributesReadResolvedDictionary() {
+    let node = Node(
+      id: "b",
+      type: "Button",
+      properties: [
+        "accessibility": ResolvedDictionary([
+          "label": DataBinding<String>(identity: .path("/label"), value: "Mute Notifications"),
+          "description": "Silences notifications",
+          "live": "polite",
+          "hidden": false,
+        ])
+      ]
+    )
+
+    #expect(
+      node.explicitAccessibilityAttributes
+        == AccessibilityAttributes(
+          label: "Mute Notifications",
+          description: "Silences notifications",
+          live: "polite",
+          hidden: false
+        )
+    )
+  }
+
+  @Test func explicitAccessibilityAttributesReadRawJSON() {
+    let node = Node(
+      id: "t",
+      type: "Text",
+      properties: [
+        "text": "Connection Lost!",
+        "accessibility": JSONValue.object([
+          "label": .string("Critical Alert"),
+          "live": .string("assertive"),
+        ]),
+      ]
+    )
+
+    #expect(node.explicitAccessibilityAttributes?.label == "Critical Alert")
+    #expect(node.explicitAccessibilityAttributes?.live == "assertive")
+    #expect(node.accessibilityAttributes?.label == "Critical Alert")
   }
 }
 
@@ -390,6 +464,28 @@ struct DataBindingTests {
       value: "name"
     )
     #expect(a != b)
+  }
+}
+
+struct ResolvedActionTests {
+
+  private let identity = ResolvedAction.Identity.event(
+    name: "delete",
+    context: ["id": .object(["path": .string("id")])]
+  )
+
+  @Test func resolvedActionsEqualByIdentityAndDataContextPath() {
+    let a = ResolvedAction(identity: identity, dataContextPath: "/items/0", trigger: {})
+    let b = ResolvedAction(identity: identity, dataContextPath: "/items/0", trigger: {})
+    #expect(a == b)
+  }
+
+  @Test func resolvedActionsNotEqualByDifferentDataContextPath() {
+    let a = ResolvedAction(identity: identity, dataContextPath: "/inbox/0", trigger: {})
+    let b = ResolvedAction(identity: identity, dataContextPath: "/archive/0", trigger: {})
+    let root = ResolvedAction(identity: identity, trigger: {})
+    #expect(a != b)
+    #expect(a != root)
   }
 }
 
