@@ -61,7 +61,7 @@ When a standalone v1.0 macro uses only version-neutral annotations (such as `str
 | Python annotation                                                                                      | Synthesized JSON Schema                                                        | Runtime coercion                                                                                                                                                                                |
 | :----------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `str`, `int`, `float`, `bool`                                                                          | `string`, `integer`, `number`, `boolean`                                       | Passed through as primitives (dict bindings rejected).                                                                                                                                          |
-| `Literal[...]` or `Enum`                                                                               | `enum` schema                                                                  | Passed through.                                                                                                                                                                                 |
+| `Literal[...]` or `Enum`                                                                               | `enum` schema (with inferred JSON Schema type)                                 | Validated against declared values (invalid values and bool-as-int are rejected); `Enum` and `Literal[EnumMember, ...]` wire values are coerced into `Enum` members.                             |
 | `Child`, `ComponentBuilderNode`, or component subclass                                                 | `common_types.json#/$defs/Child` (v1.0) or `ComponentId` (v0.9)                | Component ID string coerced to `ComponentRef(id=...)`.                                                                                                                                          |
 | `ChildList`, `DynamicChildList`, or `Sequence[Child]`                                                  | `common_types.json#/$defs/ChildList`                                           | ID lists coerced to `list[ComponentRef]`; `{"path": ..., "componentId": ...}` coerced to `DynamicChildList` when typed as `ChildList` or `DynamicChildList`.                                    |
 | `Action`                                                                                               | `common_types.json#/$defs/Action`                                              | Coerces `"event_name"`, `{"event": "name", ...}`, `{"name": ..., "userMessage": ..., "context": ...}`, `{"@call": ...}` (v1.0) / `{"call": ...}` (v0.9), and full `Action` dicts into `Action`. |
@@ -72,7 +72,7 @@ When a standalone v1.0 macro uses only version-neutral annotations (such as `str
 | `Extensions` (v1.0)                                                                                    | `common_types.json#/$defs/Extensions`                                          | Passed through as an extension map without directive coercion.                                                                                                                                  |
 | `dict[str, V]` or `Mapping[str, V]`                                                                    | `object` (with `additionalProperties` schema when `V` is not `Any`)            | Recursively coerces dictionary values against `V` when `V` is not `Any`.                                                                                                                        |
 | Catalog sub-models (`TabItem`, `ChoicePickerOption`, `IconNameSvgPath`, `ActionEvent`, `BaseModel`)    | Object schema from `model_fields` (or `array` when wrapped in `Sequence[...]`) | Nested wire fields (`Child` IDs, `@path`, `@call`, and aliases) are coerced before validating the Pydantic model.                                                                               |
-| Non-canonical unions (`Literal[...] \| DataBinding`, `IconName \| IconNameSvgPath`)                    | `oneOf` across member schemas                                                  | Coerced against matching union branches.                                                                                                                                                        |
+| Non-canonical unions (`Literal[...] \| DataBinding`, `IconName \| IconNameSvgPath`)                    | `anyOf` across deduplicated member schemas                                     | Coerced against matching union branches.                                                                                                                                                        |
 
 ### Envelope fields on macro instances
 
@@ -236,13 +236,21 @@ expander = MacroExpander([ProductCard], passthrough_components=[])
 
 ### Error handling (`on_error`)
 
-By default (`on_error="passthrough"`), if a macro fails argument coercion or raises a runtime exception during `transform_to_transport`, `MacroExpander` logs the error and retains the unexpanded component so valid sibling components in the message still expand. Pass `on_error="raise"` when running inside an agent retry or validation loop so invalid macro invocations raise `A2uiValidationError` immediately:
+By default (`on_error="raise"`), if a macro fails argument coercion or raises a runtime exception during `transform_to_transport`, `MacroExpander` raises `A2uiValidationError` immediately so agent validation and retry loops can recover cleanly. Pass `on_error="passthrough"` to log the error and retain the unexpanded component instead:
 
 ```python
-expander = MacroExpander([ProductCard], on_error="raise")
+expander = MacroExpander([ProductCard], on_error="passthrough")
 ```
 
 Structural errors (`A2uiRecursionError`, `A2uiCatalogError`, and protocol-version or reserved-name `A2uiValidationError`) always raise regardless of `on_error`.
+
+### Inspecting and expanding individual macros
+
+`MacroExpander` also exposes public inspection and direct-expansion helpers for tooling and tests:
+
+- `expander.macro_names`: tuple of registered macro names in registration order.
+- `expander.has_macro(name)`: returns whether `name` is registered.
+- `expander.expand_macro(name, args, *, instance_id=None, protocol_version=None)`: expands a single registered macro (and any nested macros it emits) into flat component dicts, raising `A2uiValidationError` on unknown macros, protocol mismatches, argument coercion errors, or runtime failures.
 
 ### Stateless sharing across sessions
 
