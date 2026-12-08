@@ -140,6 +140,23 @@ export type ResolvedDynamic<T> = T extends (infer U)[]
  */
 export type ResolvedFunctionArgs<Schema extends z.ZodTypeAny> = z.infer<Schema>;
 
+const runtimeArgumentSchemas = new WeakMap<FunctionApi, z.ZodTypeAny>();
+
+/**
+ * Package-internal helper that attaches a runtime-only argument schema to a
+ * `FunctionImplementation` (used by `createCatalogInvoker`), leaving
+ * `fn.schema` untouched for static wire validation and `Catalog.toJson()`.
+ *
+ * @internal
+ */
+export function registerRuntimeArgumentSchema(fn: FunctionApi, runtimeSchema: z.ZodTypeAny): void {
+  runtimeArgumentSchemas.set(fn, runtimeSchema);
+}
+
+function getRuntimeArgumentSchema(fn: FunctionApi): z.ZodTypeAny {
+  return runtimeArgumentSchemas.get(fn) ?? fn.schema;
+}
+
 /**
  * Creates a typed FunctionImplementation from an API definition and an execution callback.
  *
@@ -1227,8 +1244,9 @@ function createCatalogInvoker<F extends FunctionApi>(
 
     return whenArgumentsSettle(rawArgs, abortSignal, resolvedArgs => {
       try {
-        const args = coerceDynamicBooleans(fn.schema, resolvedArgs);
-        const safeArgs = parseSettledArguments(fn.schema, args);
+        const runtimeSchema = getRuntimeArgumentSchema(fn);
+        const args = coerceDynamicBooleans(runtimeSchema, resolvedArgs);
+        const safeArgs = parseSettledArguments(runtimeSchema, args);
         return execute.call(fn, safeArgs, callCtx, abortSignal);
       } catch (e: any) {
         if (e?.name === 'ZodError' || e instanceof z.ZodError) {

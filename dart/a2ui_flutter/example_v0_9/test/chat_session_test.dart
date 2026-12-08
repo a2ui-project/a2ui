@@ -167,7 +167,9 @@ void main() {
       [
         block([
           createSurface('s'),
-          updateDataModel('s', {'amount': 'abc'}),
+          updateDataModel('s', {
+            'amount': <Object?>['bad'],
+          }),
           {
             'version': 'v0.9',
             'updateComponents': {
