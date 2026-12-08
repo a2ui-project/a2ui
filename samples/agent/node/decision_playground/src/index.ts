@@ -32,6 +32,7 @@ import {
   type FetchLike,
   GeminiDecisionAdapter,
   JevDecisionAdapter,
+  type PlaygroundBackendLike,
   PlaygroundMockBackend,
   RecordingBackend,
   StepZeroLogprobAdapter,
@@ -46,6 +47,10 @@ import {
 } from './agent.js';
 
 const DEFAULT_PORT = 10004;
+const DEFAULT_HOST = '127.0.0.1';
+const ALLOWED_CORS_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+const ALLOWED_CORS_METHODS = 'GET, POST, OPTIONS';
+const ALLOWED_CORS_HEADERS = 'Content-Type, Accept, Authorization';
 
 export function buildAgentCard(port: number): AgentCard {
   return {
@@ -82,7 +87,7 @@ export function buildAgentCard(port: number): AgentCard {
 export interface CreateAppOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly port?: number;
-  readonly backend?: RecordingBackend;
+  readonly backend?: PlaygroundBackendLike;
   readonly fetchImpl?: FetchLike;
 }
 
@@ -112,21 +117,39 @@ export function createApp(options: CreateAppOptions = {}): {
   const app = express();
   app.use((req, res, next) => {
     const origin = req.headers.origin;
-    if (origin && /^http:\/\/localhost:\d+$/.test(origin)) {
+    const isAllowedOrigin = typeof origin === 'string' && ALLOWED_CORS_ORIGIN.test(origin);
+    if (isAllowedOrigin) {
       res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Credentials', 'true');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, PUT, DELETE, PATCH');
-      const reqHeaders = req.headers['access-control-request-headers'];
-      res.setHeader('Access-Control-Allow-Headers', reqHeaders || '*');
+      res.setHeader('Access-Control-Allow-Methods', ALLOWED_CORS_METHODS);
+      res.setHeader('Access-Control-Allow-Headers', ALLOWED_CORS_HEADERS);
     }
     if (req.method === 'OPTIONS') {
-      res.status(204).end();
+      res.status(origin && !isAllowedOrigin ? 403 : 204).end();
       return;
     }
     next();
   });
 
   app.use(express.json());
+  app.use(
+    (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+      if (
+        err instanceof SyntaxError &&
+        'status' in err &&
+        (err as {status?: number}).status === 400
+      ) {
+        res.status(400).json({
+          jsonrpc: '2.0',
+          id: null,
+          error: {code: -32700, message: 'Parse error: invalid JSON.'},
+        });
+        return;
+      }
+      next(err);
+    },
+  );
   app.use(
     '/.well-known/agent-card.json',
     agentCardHandler({agentCardProvider: async () => agentCard}),
@@ -142,11 +165,12 @@ export function createApp(options: CreateAppOptions = {}): {
 export function main() {
   const rawPort = process.env.PORT ? parseInt(process.env.PORT, 10) : DEFAULT_PORT;
   const port = Number.isNaN(rawPort) ? DEFAULT_PORT : rawPort;
+  const host = process.env.HOST ?? DEFAULT_HOST;
   const {app, agent} = createApp({port});
-  return app.listen(port, '0.0.0.0', () => {
-    console.log(`A2UI Node Decision Playground listening on port ${port}`);
+  return app.listen(port, host, () => {
+    console.log(`A2UI Node Decision Playground listening on http://${host}:${port}`);
     console.log(`Backend: ${agent.backend.backendKind} (${agent.backend.modelId})`);
-    console.log(`JSON-RPC endpoint: http://localhost:${port}/a2a/json-rpc`);
+    console.log(`JSON-RPC endpoint: http://${host}:${port}/a2a/json-rpc`);
   });
 }
 
@@ -165,6 +189,7 @@ export {
   JevDecisionAdapter,
   parseCommand,
   PLAYGROUND_TRACE_MIME_TYPE,
+  type PlaygroundBackendLike,
   PlaygroundMockBackend,
   RecordingBackend,
   RenderMode,

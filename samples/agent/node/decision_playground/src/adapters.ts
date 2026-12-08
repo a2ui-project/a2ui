@@ -40,6 +40,89 @@ const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_GEMINI_DECISIONS_URL = 'https://generativelanguage.googleapis.com/v1beta/decisions';
 const DEFAULT_GEMINI_MODEL = 'gemini-decision-1';
 const DEFAULT_JEV_MODEL = 'jev-1.14.0';
+const DEFAULT_TIMEOUT_MS = 30_000;
+
+function validateEndpointUrl(endpointUrl: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(endpointUrl);
+  } catch {
+    throw new RangeError(`Invalid endpointUrl '${endpointUrl}': must be a valid http(s) URL.`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new RangeError(
+      `Invalid endpointUrl '${endpointUrl}': only http: and https: protocols are allowed.`,
+    );
+  }
+  return endpointUrl;
+}
+
+function validateTimeoutMs(timeoutMs: number | undefined): number {
+  const resolved = timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  if (!Number.isFinite(resolved) || resolved <= 0) {
+    throw new RangeError(`timeoutMs must be a positive finite number, got ${String(resolved)}.`);
+  }
+  return resolved;
+}
+
+function isTimeoutError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  return err.name === 'TimeoutError' || err.name === 'AbortError';
+}
+
+async function postJsonObject(params: {
+  fetchImpl: FetchLike;
+  endpointUrl: string;
+  headers: Record<string, string>;
+  body: Record<string, unknown>;
+  timeoutMs: number;
+  backendKind: BackendKind;
+}): Promise<Record<string, unknown>> {
+  let response: Response;
+  try {
+    response = await params.fetchImpl(params.endpointUrl, {
+      method: 'POST',
+      headers: params.headers,
+      body: JSON.stringify(params.body),
+      signal: AbortSignal.timeout(params.timeoutMs),
+    });
+  } catch (err) {
+    if (err instanceof DecisionModelError) throw err;
+    const isTimeout = isTimeoutError(err);
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new DecisionModelError(
+      isTimeout
+        ? `${params.backendKind} request timed out after ${params.timeoutMs}ms.`
+        : `${params.backendKind} request failed: ${detail}`,
+      {
+        code: isTimeout ? 'DECISION_TIMEOUT' : 'DECISION_BACKEND_ERROR',
+        cause: err,
+      },
+    );
+  }
+  if (!response.ok) {
+    throw new DecisionModelError(
+      `${params.backendKind} request failed with HTTP ${response.status}.`,
+      {code: 'DECISION_BACKEND_ERROR'},
+    );
+  }
+  let parsed: unknown;
+  try {
+    parsed = await response.json();
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new DecisionModelError(`${params.backendKind} returned invalid JSON: ${detail}`, {
+      code: 'DECISION_CONTRACT_ERROR',
+      cause: err,
+    });
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new DecisionModelError(`${params.backendKind} response body must be a JSON object.`, {
+      code: 'DECISION_CONTRACT_ERROR',
+    });
+  }
+  return parsed as Record<string, unknown>;
+}
 
 export type DecisionWireFormat = 'native' | 'gemini_decisions' | 'systemone';
 export type BackendKind = 'mock' | 'gemini' | 'jev' | 'step0';
@@ -111,21 +194,65 @@ function serializeNativeQuestion(question: DecisionQuestion): Record<string, unk
   return entry;
 }
 
-function serializeGeminiQuestion(question: DecisionQuestion): Record<string, unknown> {
-  const base: Record<string, unknown> = {
-    id: question.id,
-    prompt: question.prompt,
-  };
-  if (question.kind === QuestionKind.BOOLEAN) {
-    base.type = 'BOOLEAN';
-    return base;
+function serializeSystemoneChoiceCriteria(question: DecisionQuestion): Record<string, string> {
+  const descMap = new Map<string, string>();
+  for (let i = 0; i < question.options.length; i++) {
+    const txt = question.optionTexts[i];
+    if (txt) descMap.set(question.options[i], txt);
   }
-  base.type = question.kind === QuestionKind.SCORE ? 'SCORE' : 'CHOICE';
-  base.options = question.candidates().map((label, idx) => ({
-    id: label,
-    description: question.optionTexts[idx] ?? '',
-  }));
-  return base;
+  const candDescs = question.context.candidate_descriptions;
+  if (candDescs && typeof candDescs === 'object' && !Array.isArray(candDescs)) {
+    for (const [k, v] of Object.entries(candDescs as Record<string, unknown>)) {
+      if (v) descMap.set(k, String(v));
+    }
+  }
+  const criteria: Record<string, string> = {};
+  for (const c of question.candidates()) {
+    criteria[c] = descMap.get(c) ?? (c === 'none' ? 'None of the above' : `Candidate option: ${c}`);
+  }
+  return criteria;
+}
+
+function serializeSystemoneScoreCriteria(question: DecisionQuestion): string[] {
+  if (question.optionTexts.length > 0 && question.optionTexts.length === question.options.length) {
+    return question.options.map((lvl, i) =>
+      question.optionTexts[i] ? `${lvl}: ${question.optionTexts[i]}` : String(lvl),
+    );
+  }
+  return question.options.map(String);
+}
+
+function serializeGeminiQuestion(
+  question: DecisionQuestion,
+  geminiDecisions = true,
+): Record<string, unknown> {
+  if (question.kind === QuestionKind.BOOLEAN) {
+    const spec: Record<string, unknown> = {
+      type: 'noul',
+      instructions: question.prompt,
+    };
+    const trueKey = geminiDecisions ? 'true_description' : 'true';
+    const falseKey = geminiDecisions ? 'false_description' : 'false';
+    const criteria: Record<string, string> = {};
+    if (question.context.yes) criteria[trueKey] = String(question.context.yes);
+    if (question.context.no) criteria[falseKey] = String(question.context.no);
+    if (Object.keys(criteria).length > 0) {
+      spec.criteria = criteria;
+    }
+    return spec;
+  }
+  if (question.kind === QuestionKind.SCORE) {
+    return {
+      type: 'score',
+      instructions: question.prompt,
+      criteria: serializeSystemoneScoreCriteria(question),
+    };
+  }
+  return {
+    type: 'choice',
+    instructions: question.prompt,
+    criteria: serializeSystemoneChoiceCriteria(question),
+  };
 }
 
 function normalizeCandidateProbs(
@@ -153,28 +280,45 @@ function normalizeCandidateProbs(
   return probs;
 }
 
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 function extractAnswerEntry(
   rawAnswers: unknown,
   questionId: string,
   index: number,
+  options: {wireId?: string; allowFallbackQ?: boolean} = {},
 ): Record<string, unknown> | null {
-  if (rawAnswers && typeof rawAnswers === 'object' && !Array.isArray(rawAnswers)) {
-    const item = (rawAnswers as Record<string, unknown>)[questionId];
-    return item && typeof item === 'object' ? (item as Record<string, unknown>) : null;
+  if (isRecordObject(rawAnswers)) {
+    if (options.wireId && isRecordObject(rawAnswers[options.wireId])) {
+      return rawAnswers[options.wireId] as Record<string, unknown>;
+    }
+    if (isRecordObject(rawAnswers[questionId])) {
+      return rawAnswers[questionId] as Record<string, unknown>;
+    }
+    if (options.allowFallbackQ && isRecordObject(rawAnswers.q)) {
+      return rawAnswers.q as Record<string, unknown>;
+    }
+    return null;
   }
   if (!Array.isArray(rawAnswers)) return null;
   for (const elem of rawAnswers) {
     if (
-      elem &&
-      typeof elem === 'object' &&
-      ((elem as Record<string, unknown>).id === questionId ||
-        (elem as Record<string, unknown>).question_id === questionId)
+      isRecordObject(elem) &&
+      (elem.id === questionId ||
+        elem.question_id === questionId ||
+        (options.wireId !== undefined &&
+          (elem.id === options.wireId || elem.question_id === options.wireId)))
     ) {
-      return elem as Record<string, unknown>;
+      return elem;
     }
   }
   const indexed = rawAnswers[index];
-  return indexed && typeof indexed === 'object' ? (indexed as Record<string, unknown>) : null;
+  if (isRecordObject(indexed) && indexed.id == null && indexed.question_id == null) {
+    return indexed;
+  }
+  return null;
 }
 
 function parseAnswerEntry(
@@ -183,10 +327,40 @@ function parseAnswerEntry(
   calibration: Calibration,
 ): DecisionAnswer {
   let rawProbs: Record<string, unknown> = {};
-  if (entry.probabilities && typeof entry.probabilities === 'object') {
-    rawProbs = entry.probabilities as Record<string, unknown>;
-  } else if (typeof entry.yes === 'number') {
-    rawProbs = {yes: entry.yes, no: Math.max(0, 1 - entry.yes)};
+  if (question.kind === QuestionKind.BOOLEAN) {
+    for (const key of ['noul', 'probability', 'yes'] as const) {
+      const val = entry[key];
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        const pYes = Math.min(1, Math.max(0, val));
+        rawProbs = {yes: pYes, no: Math.max(0, 1 - pYes)};
+        break;
+      }
+    }
+    if (Object.keys(rawProbs).length === 0 && isRecordObject(entry.probabilities)) {
+      rawProbs = {
+        yes: entry.probabilities.yes ?? entry.probabilities.true ?? 0,
+        no: entry.probabilities.no ?? entry.probabilities.false ?? 0,
+      };
+    }
+  } else if (question.kind === QuestionKind.SCORE) {
+    if (isRecordObject(entry.probabilities)) {
+      for (let i = 0; i < question.options.length; i++) {
+        const level = question.options[i];
+        if (level in entry.probabilities) {
+          rawProbs[level] = entry.probabilities[level];
+        } else if (String(i) in entry.probabilities) {
+          rawProbs[level] = entry.probabilities[String(i)];
+        }
+      }
+    } else if (Array.isArray(entry.probabilities)) {
+      for (let i = 0; i < question.options.length; i++) {
+        if (i < entry.probabilities.length) {
+          rawProbs[question.options[i]] = entry.probabilities[i];
+        }
+      }
+    }
+  } else if (isRecordObject(entry.probabilities)) {
+    rawProbs = entry.probabilities;
   }
   const normalized = normalizeCandidateProbs(rawProbs, question.candidates());
   const calibrated = calibration.apply(normalized);
@@ -200,6 +374,29 @@ function parseAnswerEntry(
   );
 }
 
+function singleCandidateAnswer(question: DecisionQuestion): DecisionAnswer {
+  const cands = question.candidates();
+  const probs: Record<string, number> = cands.length > 0 ? {[cands[0]]: 1.0} : {};
+  return answerFromDistribution(
+    question,
+    new DecisionDistribution(probs, {calibrated: true, topLogitMargin: cands.length > 0 ? 10 : 0}),
+  );
+}
+
+function extractServerLatencyMs(envelope: Record<string, unknown>): number | null {
+  const raw = envelope.ms ?? envelope.model_ms;
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return raw;
+  }
+  return null;
+}
+
+export interface DecisionCallResult {
+  readonly answers: readonly DecisionAnswer[];
+  readonly latencyMs: number;
+  readonly wireRequest: Record<string, unknown> | null;
+}
+
 export interface JevDecisionAdapterOptions {
   readonly endpointUrl: string;
   readonly model?: string;
@@ -207,6 +404,7 @@ export interface JevDecisionAdapterOptions {
   readonly apiKey?: string;
   readonly calibration?: Calibration;
   readonly fetchImpl?: FetchLike;
+  readonly timeoutMs?: number;
 }
 
 /**
@@ -218,27 +416,39 @@ export class JevDecisionAdapter {
   readonly modelId: string;
   readonly wireFormat: DecisionWireFormat;
   readonly calibration: Calibration;
+  readonly timeoutMs: number;
   protected readonly apiKey?: string;
   protected readonly fetchImpl: FetchLike;
-  lastCallLatencyMs: number | null = null;
 
   constructor(options: JevDecisionAdapterOptions) {
     this.wireFormat = options.wireFormat ?? 'native';
     this.backendKind = this.wireFormat === 'gemini_decisions' ? 'gemini' : 'jev';
-    this.endpointUrl = options.endpointUrl;
+    this.endpointUrl = validateEndpointUrl(options.endpointUrl);
     this.modelId = options.model ?? DEFAULT_JEV_MODEL;
     this.apiKey = options.apiKey;
     this.calibration =
       options.calibration ?? loadCalibrationProfile(`${this.backendKind}/${this.modelId}`);
     this.fetchImpl = options.fetchImpl ?? fetch;
+    this.timeoutMs = validateTimeoutMs(options.timeoutMs);
   }
 
   serializeBatch(batch: DecisionBatch): Record<string, unknown> {
-    if (this.wireFormat === 'gemini_decisions') {
+    if (this.wireFormat === 'gemini_decisions' || this.wireFormat === 'systemone') {
+      const isGemini = this.wireFormat === 'gemini_decisions';
+      const wireQuestions: Record<string, Record<string, unknown>> = {};
+      for (let idx = 0; idx < batch.questions.length; idx++) {
+        const q = batch.questions[idx];
+        if (q.kind === QuestionKind.CHOICE && q.candidates().length < 2) {
+          continue;
+        }
+        const wireId = isGemini ? `q_${idx}` : q.id;
+        wireQuestions[wireId] = serializeGeminiQuestion(q, isGemini);
+      }
+      const contextKey = isGemini ? 'input' : 'state';
       return {
         model: this.modelId,
-        state: formatBatchState(batch),
-        questions: batch.questions.map(serializeGeminiQuestion),
+        [contextKey]: formatBatchState(batch),
+        questions: wireQuestions,
       };
     }
     return {
@@ -261,25 +471,44 @@ export class JevDecisionAdapter {
     return headers;
   }
 
-  async answer(batch: DecisionBatch): Promise<DecisionAnswer[]> {
+  async answerWithMetadata(batch: DecisionBatch): Promise<DecisionCallResult> {
     const start = performance.now();
+    const isGeminiOrSystemone =
+      this.wireFormat === 'gemini_decisions' || this.wireFormat === 'systemone';
+    const isGemini = this.wireFormat === 'gemini_decisions';
     const payload = this.serializeBatch(batch);
-    const response = await this.fetchImpl(this.endpointUrl, {
-      method: 'POST',
-      headers: this.buildHeaders(),
-      body: JSON.stringify(payload),
-    });
-    if (!response.ok) {
-      throw new DecisionModelError(
-        `${this.backendKind} request failed with HTTP ${response.status}.`,
-        {code: 'DECISION_BACKEND_ERROR'},
-      );
+
+    if (
+      isGeminiOrSystemone &&
+      isRecordObject(payload.questions) &&
+      Object.keys(payload.questions).length === 0
+    ) {
+      return {
+        answers: batch.questions.map(singleCandidateAnswer),
+        latencyMs: performance.now() - start,
+        wireRequest: payload,
+      };
     }
-    const envelope = (await response.json()) as Record<string, unknown>;
-    this.lastCallLatencyMs = performance.now() - start;
+
+    const envelope = await postJsonObject({
+      fetchImpl: this.fetchImpl,
+      endpointUrl: this.endpointUrl,
+      headers: this.buildHeaders(),
+      body: payload,
+      timeoutMs: this.timeoutMs,
+      backendKind: this.backendKind,
+    });
+    const elapsedMs = performance.now() - start;
+    const latencyMs = extractServerLatencyMs(envelope) ?? elapsedMs;
     const rawAnswers = envelope.answers ?? envelope.results ?? envelope;
-    return batch.questions.map((q, idx) => {
-      const entry = extractAnswerEntry(rawAnswers, q.id, idx);
+    const allowFallbackQ = isGeminiOrSystemone && batch.questions.length === 1;
+
+    const answers = batch.questions.map((q, idx) => {
+      if (isGeminiOrSystemone && q.kind === QuestionKind.CHOICE && q.candidates().length < 2) {
+        return singleCandidateAnswer(q);
+      }
+      const wireId = isGemini ? `q_${idx}` : undefined;
+      const entry = extractAnswerEntry(rawAnswers, q.id, idx, {wireId, allowFallbackQ});
       if (!entry) {
         throw new DecisionModelError(
           `Missing answer for question '${q.id}' in ${this.backendKind} response.`,
@@ -288,6 +517,12 @@ export class JevDecisionAdapter {
       }
       return parseAnswerEntry(q, entry, this.calibration);
     });
+    return {answers, latencyMs, wireRequest: payload};
+  }
+
+  async answer(batch: DecisionBatch): Promise<DecisionAnswer[]> {
+    const result = await this.answerWithMetadata(batch);
+    return [...result.answers];
   }
 
   asModel(): DecisionModel {
@@ -301,6 +536,7 @@ export interface GeminiDecisionAdapterOptions {
   readonly apiKey?: string;
   readonly calibration?: Calibration;
   readonly fetchImpl?: FetchLike;
+  readonly timeoutMs?: number;
 }
 
 /**
@@ -315,6 +551,7 @@ export class GeminiDecisionAdapter extends JevDecisionAdapter {
       apiKey: options.apiKey,
       calibration: options.calibration,
       fetchImpl: options.fetchImpl,
+      timeoutMs: options.timeoutMs,
     });
   }
 }
@@ -378,6 +615,7 @@ export interface StepZeroLogprobAdapterOptions {
   readonly maxLogprobs?: number;
   readonly calibration?: Calibration;
   readonly fetchImpl?: FetchLike;
+  readonly timeoutMs?: number;
 }
 
 /**
@@ -388,22 +626,23 @@ export class StepZeroLogprobAdapter {
   readonly endpointUrl: string;
   readonly modelId: string;
   readonly calibration: Calibration;
+  readonly timeoutMs: number;
   private readonly _apiKey?: string;
   private readonly _maxLogprobs: number;
   private readonly _fetchImpl: FetchLike;
-  lastCallLatencyMs: number | null = null;
 
   constructor(options: StepZeroLogprobAdapterOptions) {
     const maxLogprobs = options.maxLogprobs ?? 20;
     if (!Number.isInteger(maxLogprobs) || maxLogprobs < 1 || maxLogprobs > 20) {
       throw new RangeError(`maxLogprobs must be in [1, 20], got ${maxLogprobs}.`);
     }
-    this.endpointUrl = options.endpointUrl;
+    this.endpointUrl = validateEndpointUrl(options.endpointUrl);
     this.modelId = options.model;
     this._apiKey = options.apiKey;
     this._maxLogprobs = maxLogprobs;
     this.calibration = options.calibration ?? loadCalibrationProfile(`step0/${options.model}`);
     this._fetchImpl = options.fetchImpl ?? fetch;
+    this.timeoutMs = validateTimeoutMs(options.timeoutMs);
   }
 
   buildCompletionPayload(prompt: string, numLogprobs: number): Record<string, unknown> {
@@ -433,13 +672,14 @@ export class StepZeroLogprobAdapter {
     };
   }
 
-  async answer(batch: DecisionBatch): Promise<DecisionAnswer[]> {
+  async answerWithMetadata(batch: DecisionBatch): Promise<DecisionCallResult> {
     const start = performance.now();
     const stateText = formatBatchState(batch);
     const headers: Record<string, string> = {'Content-Type': 'application/json'};
     if (this._apiKey) headers.Authorization = `Bearer ${this._apiKey}`;
 
     const answers: DecisionAnswer[] = [];
+    let lastPayload: Record<string, unknown> | null = null;
     for (const q of batch.questions) {
       const candidates = q.candidates();
       if (candidates.length > STEP_ZERO_LETTERS.length) {
@@ -451,17 +691,15 @@ export class StepZeroLogprobAdapter {
       const optionLines = candidates.map((c, i) => `${STEP_ZERO_LETTERS[i]}. ${c}`).join('\n');
       const prompt = `Context:\n${stateText}\n\nQuestion: ${q.prompt}\nOptions:\n${optionLines}\nAnswer:`;
       const payload = this.buildCompletionPayload(prompt, this._maxLogprobs);
-      const response = await this._fetchImpl(this.endpointUrl, {
-        method: 'POST',
+      lastPayload = payload;
+      const data = await postJsonObject({
+        fetchImpl: this._fetchImpl,
+        endpointUrl: this.endpointUrl,
         headers,
-        body: JSON.stringify(payload),
+        body: payload,
+        timeoutMs: this.timeoutMs,
+        backendKind: this.backendKind,
       });
-      if (!response.ok) {
-        throw new DecisionModelError(`step0 request failed with HTTP ${response.status}.`, {
-          code: 'DECISION_BACKEND_ERROR',
-        });
-      }
-      const data = (await response.json()) as Record<string, unknown>;
       const topLogprobs = extractStepZeroLogprobs(data);
       const candLogits: Record<string, number> = {};
       for (let i = 0; i < candidates.length; i++) {
@@ -477,8 +715,12 @@ export class StepZeroLogprobAdapter {
         ),
       );
     }
-    this.lastCallLatencyMs = performance.now() - start;
-    return answers;
+    return {answers, latencyMs: performance.now() - start, wireRequest: lastPayload};
+  }
+
+  async answer(batch: DecisionBatch): Promise<DecisionAnswer[]> {
+    const result = await this.answerWithMetadata(batch);
+    return [...result.answers];
   }
 
   asModel(): DecisionModel {
@@ -594,14 +836,15 @@ export interface RecordedBatchCall {
   readonly batch: DecisionBatch;
   readonly answers: readonly DecisionAnswer[];
   readonly latencyMs: number;
+  readonly wireRequest: Record<string, unknown> | null;
 }
 
 export interface PlaygroundBackendLike {
   readonly backendKind: BackendKind;
   readonly modelId: string;
   readonly endpointUrl?: string | null;
-  readonly lastCallLatencyMs?: number | null;
   asModel(): DecisionModel;
+  answerWithMetadata?(batch: DecisionBatch): Promise<DecisionCallResult>;
 }
 
 /**
@@ -612,18 +855,26 @@ export class RecordingBackend {
   readonly modelId: string;
   readonly endpointUrl: string | null;
   readonly calls: RecordedBatchCall[] = [];
+  readonly inner: PlaygroundBackendLike | DecisionModel;
   private readonly _innerModel: DecisionModel;
   private readonly _innerRef?: PlaygroundBackendLike;
 
   constructor(inner: PlaygroundBackendLike | DecisionModel) {
     if (typeof inner === 'function') {
+      this.inner = inner;
       this._innerModel = inner;
       this.backendKind = 'mock';
       this.modelId = 'custom';
       this.endpointUrl = null;
     } else {
-      this._innerRef = inner;
-      this._innerModel = inner.asModel();
+      const unwrapped = inner instanceof RecordingBackend ? inner.inner : inner;
+      this.inner = unwrapped;
+      if (typeof unwrapped === 'function') {
+        this._innerModel = unwrapped;
+      } else {
+        this._innerRef = unwrapped;
+        this._innerModel = unwrapped.asModel();
+      }
       this.backendKind = inner.backendKind;
       this.modelId = inner.modelId;
       this.endpointUrl = inner.endpointUrl ?? null;
@@ -631,12 +882,29 @@ export class RecordingBackend {
   }
 
   async answer(batch: DecisionBatch): Promise<readonly DecisionAnswer[]> {
+    if (this._innerRef?.answerWithMetadata) {
+      const res = await this._innerRef.answerWithMetadata(batch);
+      this.calls.push(
+        Object.freeze({
+          batch,
+          answers: Object.freeze([...res.answers]),
+          latencyMs: res.latencyMs,
+          wireRequest: res.wireRequest,
+        }),
+      );
+      return res.answers;
+    }
     const start = performance.now();
     const answers = await this._innerModel(batch);
-    const elapsedMs = performance.now() - start;
-    const serverMs = this._innerRef?.lastCallLatencyMs;
-    const latencyMs = typeof serverMs === 'number' ? serverMs : elapsedMs;
-    this.calls.push(Object.freeze({batch, answers: Object.freeze([...answers]), latencyMs}));
+    const latencyMs = performance.now() - start;
+    this.calls.push(
+      Object.freeze({
+        batch,
+        answers: Object.freeze([...answers]),
+        latencyMs,
+        wireRequest: null,
+      }),
+    );
     return answers;
   }
 
