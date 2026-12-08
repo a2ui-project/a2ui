@@ -1,0 +1,123 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Model-free conformance suite for `a2ui.experimental.decision.gated`:
+# `GatedTemplateEvaluator`, `extract_gates_and_variants`, boolean region
+# pruning, and mutually exclusive variant selection.
+
+- name: test_gated_evaluates_boolean_gates_and_prunes_false_region
+  description: GatedTemplateEvaluator evaluates a2ui_gate regions in one batch, retains components whose gate passes, prunes components whose gate fails, and strips gate metadata from emitted components.
+  operation: evaluate_gated
+  template_id: "order_summary"
+  intent: "Show order status"
+  surface_id: "order_surface"
+  payload:
+    order_id: "ORD-100"
+    delayed: false
+  catalog:
+    catalogId: "https://example.com/cat/basic"
+    protocolVersion: "1.0"
+    components:
+      Column:
+        type: object
+        properties:
+          children:
+            $ref: "common_types.json#/$defs/ChildList"
+        required: ["children"]
+      Text:
+        type: object
+        properties:
+          text:
+            $ref: "common_types.json#/$defs/DynamicString"
+        required: ["text"]
+  components:
+    - id: "root"
+      component: "Column"
+      children: ["header", "delay_banner"]
+    - id: "header"
+      component: "Text"
+      text:
+        "@path": "/order_id"
+    - id: "delay_banner"
+      component: "Text"
+      text: "Shipment delayed"
+      "@metadata":
+        extensions:
+          a2ui_gate:
+            condition: "Is the shipment delayed?"
+            threshold: 0.5
+  scripted:
+    "gate:delay_banner": 0.15
+  expect:
+    abstained: false
+    kept_component_ids: ["root", "header"]
+    pruned_component_ids: ["delay_banner"]
+    root_children: ["header"]
+
+- name: test_gated_selects_mutually_exclusive_variant_and_prunes_loser
+  description: GatedTemplateEvaluator selects one winning option from an a2ui_variant group and prunes the losing variant from the surface tree.
+  operation: evaluate_gated
+  template_id: "alert_box"
+  intent: "Show urgent alert"
+  surface_id: "alert_surface"
+  payload:
+    message: "Server disk 98% full"
+  catalog:
+    catalogId: "https://example.com/cat/basic"
+    protocolVersion: "1.0"
+    components:
+      Column:
+        type: object
+        properties:
+          children:
+            $ref: "common_types.json#/$defs/ChildList"
+        required: ["children"]
+      Text:
+        type: object
+        properties:
+          text:
+            $ref: "common_types.json#/$defs/DynamicString"
+        required: ["text"]
+  components:
+    - id: "root"
+      component: "Column"
+      children: ["compact_view", "detailed_view"]
+    - id: "compact_view"
+      component: "Text"
+      text: "Compact alert"
+      "@metadata":
+        extensions:
+          a2ui_variant:
+            group: "density"
+            name: "compact"
+            prompt: "Choose alert layout density"
+            description: "Compact single-line view"
+    - id: "detailed_view"
+      component: "Text"
+      text:
+        "@path": "/message"
+      "@metadata":
+        extensions:
+          a2ui_variant:
+            group: "density"
+            name: "detailed"
+            prompt: "Choose alert layout density"
+            description: "Detailed view with full message"
+  scripted:
+    "variant:density": "detailed"
+  expect:
+    abstained: false
+    kept_component_ids: ["root", "detailed_view"]
+    pruned_component_ids: ["compact_view"]
+    root_children: ["detailed_view"]

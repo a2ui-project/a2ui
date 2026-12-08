@@ -1,0 +1,84 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Model-free conformance suite for `a2ui.experimental.decision.payload`:
+# `inspect_pointers`, `SemanticType` classification, `DefaultSecretFilter`,
+# and bounded `redact_payload`.
+
+- name: test_payload_inspect_pointers_classifies_semantic_types
+  description: inspect_pointers extracts RFC 6901 pointers with SemanticType classifications for email, url, currency, date, and count fields.
+  operation: inspect_pointers
+  payload:
+    contact_email: "alice@example.com"
+    homepage_url: "https://example.com/profile"
+    total_price: "$42.50"
+    departure_date: "2026-06-15"
+    item_count: 7
+  expect_pointers:
+    "/contact_email":
+      value_type: "string"
+      semantic_type: "email"
+    "/homepage_url":
+      value_type: "string"
+      semantic_type: "url"
+    "/total_price":
+      value_type: "string"
+      semantic_type: "currency"
+    "/departure_date":
+      value_type: "string"
+      semantic_type: "date"
+    "/item_count":
+      value_type: "number"
+      semantic_type: "count"
+
+- name: test_payload_secret_filter_redacts_secret_fields_and_preserves_safe_fields
+  description: inspect_pointers and redact_payload strip secret-named fields (api_key, password, access_token) and excluded path prefixes while retaining safe fields.
+  operation: redact_and_inspect
+  payload:
+    username: "alice"
+    api_key: "sk-live-secret-123"
+    credentials:
+      password: "hunter2"
+      access_token: "tok_999"
+    internal:
+      debug_note: "omit me"
+    status: "active"
+  exclude:
+    - "/internal"
+  expect_present_pointers:
+    - "/username"
+    - "/status"
+  expect_absent_pointers:
+    - "/api_key"
+    - "/credentials/password"
+    - "/credentials/access_token"
+    - "/internal/debug_note"
+  expect_redacted:
+    username: "alice"
+    status: "active"
+
+- name: test_payload_default_secret_filter_matches_extra_keys_and_allowlist
+  description: DefaultSecretFilter flags built-in secret tokens and caller-supplied extra_keys while honoring path-prefix allowlist overrides.
+  operation: secret_filter
+  extra_keys: ["ssn"]
+  allowlist: ["/public/token"]
+  checks:
+    - path: "/auth/bearer_token"
+      expect_secret: true
+    - path: "/user/ssn"
+      expect_secret: true
+    - path: "/public/token"
+      expect_secret: false
+    - path: "/user/display_name"
+      expect_secret: false

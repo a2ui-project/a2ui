@@ -1,0 +1,134 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Model-free conformance suite for `a2ui.experimental.decision.binder`:
+# `ToolPointerBinder` over `SurfaceTemplate` and `ExpressSurfaceTemplate`
+# (excluding macro targets per Wave 1 scope), slot binding, and `RendererState.commit`
+# atomic validation.
+
+- name: test_binder_binds_express_surface_template_and_commits_renderer_state
+  description: ToolPointerBinder selects an ExpressSurfaceTemplate, renders redacted tool output into validated v1.0 messages, and commits the surface into RendererState.
+  operation: bind_express_template
+  intent: "Show weather for Seattle"
+  tool_name: "get_weather"
+  surface_id: "weather_surface"
+  tool_output:
+    city: "Seattle"
+    temp_f: 62
+    api_key: "secret-should-be-redacted"
+  catalog:
+    catalogId: "https://example.com/cat/basic"
+    protocolVersion: "1.0"
+    components:
+      Column:
+        type: object
+        properties:
+          children:
+            $ref: "common_types.json#/$defs/ChildList"
+        required: ["children"]
+      Text:
+        type: object
+        properties:
+          text:
+            $ref: "common_types.json#/$defs/DynamicString"
+        required: ["text"]
+  template:
+    id: "weather_card"
+    description: "Displays current city weather"
+    catalog_id: "https://example.com/cat/basic"
+    required_paths: ["/city", "/temp_f"]
+    dsl: |
+      root = Column([title, temp])
+      title = Text($/city)
+      temp = Text($/temp_f)
+  scripted:
+    "select:target": "template:weather_card"
+  expect:
+    abstained: false
+    target_id: "template:weather_card"
+    surface_id: "weather_surface"
+    committed_surface_catalogs:
+      weather_surface: "https://example.com/cat/basic"
+    data_model_has_keys: ["city", "temp_f"]
+    data_model_absent_keys: ["api_key"]
+
+- name: test_binder_abstains_when_template_required_paths_missing
+  description: When the only registered SurfaceTemplate requires paths absent from tool_output, ToolPointerBinder abstains without mutating RendererState.
+  operation: bind_express_template
+  intent: "Show weather"
+  tool_name: "get_weather"
+  surface_id: "weather_surface"
+  tool_output:
+    city: "Seattle"
+  catalog:
+    catalogId: "https://example.com/cat/basic"
+    protocolVersion: "1.0"
+    components:
+      Text:
+        type: object
+        properties:
+          text:
+            $ref: "common_types.json#/$defs/DynamicString"
+        required: ["text"]
+  template:
+    id: "weather_card"
+    description: "Displays current city weather"
+    catalog_id: "https://example.com/cat/basic"
+    required_paths: ["/city", "/temp_f"]
+    dsl: |
+      root = Text($/city)
+  scripted:
+    "select:target": "template:weather_card"
+  expect:
+    abstained: true
+    committed_surface_catalogs: {}
+
+- name: test_binder_binds_component_slots_from_tool_output
+  description: ToolPointerBinder binds a flat component target's data_value and static_enum slots to tool output pointers and validates the resulting surface.
+  operation: bind_component_target
+  intent: "Show status banner"
+  tool_name: "get_status"
+  surface_id: "status_surface"
+  tool_output:
+    headline: "All systems operational"
+  catalog:
+    catalogId: "https://example.com/cat/basic"
+    protocolVersion: "1.0"
+    components:
+      StatusBanner:
+        type: object
+        description: "Displays a status headline and severity"
+        properties:
+          headline:
+            $ref: "common_types.json#/$defs/DynamicString"
+          severity:
+            type: string
+            enum: ["info", "warning", "error"]
+        required: ["headline", "severity"]
+  component_target: "StatusBanner"
+  scripted:
+    "select:target": "https://example.com/cat/basic:StatusBanner"
+    "slot:headline": "/headline"
+    "slot:severity": "info"
+  expect:
+    abstained: false
+    target_id: "https://example.com/cat/basic:StatusBanner"
+    surface_id: "status_surface"
+    committed_surface_catalogs:
+      status_surface: "https://example.com/cat/basic"
+    root_component: "StatusBanner"
+    root_props:
+      headline:
+        "@path": "/headline"
+      severity: "info"
