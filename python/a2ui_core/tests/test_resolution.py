@@ -417,6 +417,11 @@ def test_generic_binder_check_fails_on_non_boolean_valid():
 
     data_model.set("/check", {"valid": "yes"})
     assert binder.current_props["isValid"] is False
+    assert binder.current_props["validationErrors"] == ["Rule fallback message"]
+
+    data_model.set("/check", {"valid": 1})
+    assert binder.current_props["isValid"] is False
+    assert binder.current_props["validationErrors"] == ["Rule fallback message"]
 
     binder.dispose()
 

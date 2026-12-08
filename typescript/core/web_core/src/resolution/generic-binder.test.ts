@@ -1270,6 +1270,13 @@ describe('GenericBinder Checkable Trait', () => {
     surface.dataModel.set('/check', {valid: 'false'});
     await new Promise(resolve => setTimeout(resolve, 0));
     assert.strictEqual(binder.snapshot.isValid, false);
+    assert.deepStrictEqual(binder.snapshot.validationErrors, ['Rule fallback message']);
+
+    surface.dataModel.set('/check', {valid: 1});
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.strictEqual(binder.snapshot.isValid, false);
+    assert.deepStrictEqual(binder.snapshot.validationErrors, ['Rule fallback message']);
+    binder.dispose();
   });
 
   it('should not treat primitive fields or unannotated condition arrays as CHECKABLE', () => {
