@@ -1,13 +1,13 @@
 # Generated examples
 
 This document explains how an agent should generate A2UI examples based on
-the original [text-only simple chat](./text_only/README.md).
+[text-only simple chat](./text_only/README.md).
 
 ## Technologies
 
 The following technologies should be covered:
 
-| Name           | Agent      | Renderer      |
+| Directory      | Agent      | Renderer      |
 | -------------- | ---------- | ------------- |
 | dart_flutter   | Dart       | Flutter, web  |
 | ts_react       | TypeScript | React, js     |
@@ -37,10 +37,6 @@ The generated examples should be delivered as a pull request for this repository
 ## Context
 
 The agent that generates the examples should use the entire content of this repository, except previous versions of the generated examples.
-
-## Shared UI
-
-
 
 ## Quality of examples
 
