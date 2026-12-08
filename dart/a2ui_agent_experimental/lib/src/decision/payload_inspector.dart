@@ -434,6 +434,41 @@ class DefaultSecretFilter {
       for (final String entry in normalizedAllow)
         if (!entry.startsWith('/')) entry,
     };
+    final key = call.hashCode;
+    final List<WeakReference<DefaultSecretFilter>> bucket = _registeredFilters
+        .putIfAbsent(key, () => []);
+    bucket.removeWhere(
+      (WeakReference<DefaultSecretFilter> r) => r.target == null,
+    );
+    bucket.add(WeakReference<DefaultSecretFilter>(this));
+    _filterFinalizer.attach(this, key);
+  }
+
+  static final Map<int, List<WeakReference<DefaultSecretFilter>>>
+  _registeredFilters = {};
+  static final Finalizer<int> _filterFinalizer = Finalizer<int>((int key) {
+    final List<WeakReference<DefaultSecretFilter>>? bucket =
+        _registeredFilters[key];
+    if (bucket == null) return;
+    bucket.removeWhere(
+      (WeakReference<DefaultSecretFilter> r) => r.target == null,
+    );
+    if (bucket.isEmpty) _registeredFilters.remove(key);
+  });
+
+  static bool _isDefaultFilterCallback(bool Function(PointerSummary) fn) {
+    final List<WeakReference<DefaultSecretFilter>>? bucket =
+        _registeredFilters[fn.hashCode];
+    if (bucket == null) return false;
+    var found = false;
+    bucket.removeWhere((WeakReference<DefaultSecretFilter> r) {
+      final DefaultSecretFilter? target = r.target;
+      if (target == null) return true;
+      if (!found && target.call == fn) found = true;
+      return false;
+    });
+    if (bucket.isEmpty) _registeredFilters.remove(fn.hashCode);
+    return found;
   }
 
   late final List<List<String>> _extraTokenSeqs;
@@ -484,7 +519,7 @@ bool Function(PointerSummary)? composeSecretFilter(
   bool Function(PointerSummary)? isSecret,
 ) {
   if (isSecret == null) return null;
-  if (isSecret is DefaultSecretFilter) return isSecret;
+  if (DefaultSecretFilter._isDefaultFilterCallback(isSecret)) return isSecret;
   return (PointerSummary ptr) {
     if (isSecretPointer(ptr) || isSecret(ptr)) return true;
     String parent = splitPointer(ptr.path).$1;

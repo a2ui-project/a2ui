@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:a2ui_agent/a2ui_agent.dart';
 import 'package:a2ui_core/a2ui_core.dart';
@@ -73,6 +74,22 @@ final RegExp _boolStandaloneNoRe = RegExp(
   r'(?:^|[:?]\s*)\b(?:no|none|never)\b(?:\s*[.!?]?\s*$)',
   caseSensitive: false,
 );
+final RegExp _strictIsoDateRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
+final RegExp _strictIsoDateTimeRe = RegExp(
+  r'^(\d{4})-(\d{2})-(\d{2})'
+  r'(?:[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?'
+  r'(?:[Zz]|([+-])(\d{2}):?(\d{2}))?)?$',
+);
+final RegExp _durationJoinerRe = RegExp(
+  r'^(?:\s*,\s*|\s+and\s+|\s+)$',
+  caseSensitive: false,
+);
+final RegExp _distanceCueRe = RegExp(
+  r'\b(?:walk|walked|walking|drive|drove|driving|run|ran|running|distance|'
+  r'north|south|east|west|away|tall|high|wide|long|deep|elevation|altitude|'
+  r'meters?|metres?)\b',
+  caseSensitive: false,
+);
 final RegExp _isoDurationRe = RegExp(
   r'^P(?:(\d+(?:\.\d+)?)W)?(?:(\d+(?:\.\d+)?)D)?'
   r'(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$',
@@ -83,6 +100,32 @@ final RegExp _spanDurationRe = RegExp(
   r'mins?|seconds?|secs?)|([wdhms]))(?!\w)',
   caseSensitive: false,
 );
+
+const Map<String, double> _unitToSeconds = {
+  'w': 604800.0,
+  'wk': 604800.0,
+  'wks': 604800.0,
+  'week': 604800.0,
+  'weeks': 604800.0,
+  'd': 86400.0,
+  'day': 86400.0,
+  'days': 86400.0,
+  'h': 3600.0,
+  'hr': 3600.0,
+  'hrs': 3600.0,
+  'hour': 3600.0,
+  'hours': 3600.0,
+  'm': 60.0,
+  'min': 60.0,
+  'mins': 60.0,
+  'minute': 60.0,
+  'minutes': 60.0,
+  's': 1.0,
+  'sec': 1.0,
+  'secs': 1.0,
+  'second': 1.0,
+  'seconds': 1.0,
+};
 
 const Set<String> _negationWords = {
   'not',
@@ -663,15 +706,52 @@ bool _textGroundedWithoutNegation(
   return true;
 }
 
+(int, int, int)? _validatedDate(int year, int month, int day) {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  final dt = DateTime.utc(year, month, day);
+  if (dt.year != year || dt.month != month || dt.day != day) return null;
+  return (year, month, day);
+}
+
+(int, int, int)? _parseStrictIsoDate(String raw) {
+  final RegExpMatch? m = _strictIsoDateRe.firstMatch(raw);
+  if (m == null) return null;
+  return _validatedDate(
+    int.parse(m.group(1)!),
+    int.parse(m.group(2)!),
+    int.parse(m.group(3)!),
+  );
+}
+
+(int, int, int, int, int, int)? _parseStrictIsoDateTime(String raw) {
+  final RegExpMatch? m = _strictIsoDateTimeRe.firstMatch(raw);
+  if (m == null) return null;
+  final (int, int, int)? d = _validatedDate(
+    int.parse(m.group(1)!),
+    int.parse(m.group(2)!),
+    int.parse(m.group(3)!),
+  );
+  if (d == null) return null;
+  final int hour = m.group(4) != null ? int.parse(m.group(4)!) : 0;
+  final int minute = m.group(5) != null ? int.parse(m.group(5)!) : 0;
+  final int second = m.group(6) != null ? int.parse(m.group(6)!) : 0;
+  if (hour > 23 || minute > 59 || second > 59) return null;
+  if (m.group(8) != null) {
+    final int tzHour = int.parse(m.group(8)!);
+    final int tzMinute = int.parse(m.group(9)!);
+    if (tzHour > 23 || tzMinute > 59) return null;
+  }
+  return (d.$1, d.$2, d.$3, hour, minute, second);
+}
+
 void _addSlashDates(String span, Set<(int, int, int)> found) {
   for (final RegExpMatch m in _slashDateRe.allMatches(span)) {
     final int first = int.parse(m.group(1)!);
     final int second = int.parse(m.group(2)!);
     final int y = int.parse(m.group(3)!);
     final (int month, int day) = first > 12 ? (second, first) : (first, second);
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      found.add((y, month, day));
-    }
+    final (int, int, int)? valid = _validatedDate(y, month, day);
+    if (valid != null) found.add(valid);
   }
 }
 
@@ -682,15 +762,18 @@ void _addNamedDates(String span, Set<(int, int, int)> found) {
     final int? mon = _monthNames[monthName.toLowerCase()];
     final int day = int.parse((monthFirst ? m.group(2) : m.group(4))!);
     final int year = int.parse((monthFirst ? m.group(3) : m.group(6))!);
-    if (mon != null) found.add((year, mon, day));
+    if (mon != null) {
+      final (int, int, int)? valid = _validatedDate(year, mon, day);
+      if (valid != null) found.add(valid);
+    }
   }
 }
 
 Set<(int, int, int)> _extractDatesFromSpan(String span) {
   final found = <(int, int, int)>{};
   for (final RegExpMatch m in _isoDateRe.allMatches(span)) {
-    final DateTime? dt = DateTime.tryParse(m.group(1)!);
-    if (dt != null) found.add((dt.year, dt.month, dt.day));
+    final (int, int, int)? valid = _parseStrictIsoDate(m.group(1)!);
+    if (valid != null) found.add(valid);
   }
   _addSlashDates(span, found);
   _addNamedDates(span, found);
@@ -699,13 +782,188 @@ Set<(int, int, int)> _extractDatesFromSpan(String span) {
 
 bool _dateMatchesSpan(String value, String normSpan) {
   final String valNorm = _normalizeText(value);
-  final DateTime? target = DateTime.tryParse(valNorm);
+  final (int, int, int)? target = _parseStrictIsoDate(valNorm);
   if (target == null) return false;
   if (_tokenBoundarySearch(normSpan, valNorm, ignoreCase: true) != null) {
     return true;
   }
-  return _extractDatesFromSpan(normSpan)
-      .contains((target.year, target.month, target.day));
+  return _extractDatesFromSpan(normSpan).contains(target);
+}
+
+(int, int, int?)? _parseTimeMatch(RegExpMatch match) {
+  int h = int.parse(match.group(1)!);
+  final int m = int.parse(match.group(2)!);
+  final int? s = match.group(3) != null ? int.parse(match.group(3)!) : null;
+  final String ampm = (match.group(4) ?? '').toLowerCase();
+  if (ampm.isNotEmpty) {
+    if (h < 1 || h > 12) return null;
+    if (ampm == 'pm' && h < 12) {
+      h += 12;
+    } else if (ampm == 'am' && h == 12) {
+      h = 0;
+    }
+  } else if (h < 0 || h > 23) {
+    return null;
+  }
+  if (m < 0 || m > 59) return null;
+  if (s != null && (s < 0 || s > 59)) return null;
+  return (h, m, s);
+}
+
+bool _timeMatchesSpan(
+  String value,
+  String normSpan, {
+  String? normProse,
+  (int, int)? spanBounds,
+}) {
+  final String valNorm = _normalizeText(value);
+  final RegExpMatch? valMatch = _timeTokenRe.firstMatch(valNorm);
+  if (valMatch == null ||
+      valMatch.start != 0 ||
+      valMatch.end != valNorm.length) {
+    return false;
+  }
+  final (int, int, int?)? target = _parseTimeMatch(valMatch);
+  if (target == null) return false;
+  final (int targetH, int targetM, int? targetS) = target;
+  final List<RegExpMatch> candidates;
+  if (normProse != null && spanBounds != null) {
+    final (int start, int end) = spanBounds;
+    candidates = [
+      for (final RegExpMatch m in _timeTokenRe.allMatches(normProse))
+        if (m.start < end && m.end > start) m,
+    ];
+  } else {
+    candidates = _timeTokenRe.allMatches(normSpan).toList();
+  }
+  for (final match in candidates) {
+    final (int, int, int?)? parsed = _parseTimeMatch(match);
+    if (parsed == null) continue;
+    final (int h, int m, int? s) = parsed;
+    if (h != targetH || m != targetM) continue;
+    if (targetS != null && s != null) {
+      if (s == targetS) return true;
+    } else if (targetS != null) {
+      if (targetS == 0) return true;
+    } else if (s != null) {
+      if (s == 0) return true;
+    } else {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool _datetimeMatchesSpan(
+  String value,
+  String normSpan, {
+  String? normProse,
+  (int, int)? spanBounds,
+}) {
+  final (int, int, int, int, int, int)? parsed = _parseStrictIsoDateTime(
+    _normalizeText(value),
+  );
+  if (parsed == null) return false;
+  final (int year, int month, int day, int hour, int minute, int second) =
+      parsed;
+  if (!_extractDatesFromSpan(normSpan).contains((year, month, day))) {
+    return false;
+  }
+  final bool hasContextTime;
+  if (normProse != null && spanBounds != null) {
+    final (int start, int end) = spanBounds;
+    var clauseStart = 0;
+    for (final RegExpMatch punct in _clauseSplitRe.allMatches(
+      normProse.substring(0, start),
+    )) {
+      clauseStart = punct.end;
+    }
+    final RegExpMatch? nextPunct = _clauseSplitRe.firstMatch(
+      normProse.substring(end),
+    );
+    final int clauseEnd = nextPunct != null
+        ? end + nextPunct.start
+        : normProse.length;
+    final String clauseText = normProse.substring(clauseStart, clauseEnd);
+    hasContextTime = _timeTokenRe.hasMatch(clauseText);
+  } else {
+    hasContextTime = _timeTokenRe.hasMatch(normSpan);
+  }
+  if (hasContextTime || hour != 0 || minute != 0 || second != 0) {
+    final String hh = hour.toString().padLeft(2, '0');
+    final String mm = minute.toString().padLeft(2, '0');
+    final String ss = second.toString().padLeft(2, '0');
+    return _timeMatchesSpan(
+      '$hh:$mm:$ss',
+      normSpan,
+      normProse: normProse,
+      spanBounds: spanBounds,
+    );
+  }
+  return true;
+}
+
+bool _durationMatchesSpan(String value, String normSpan) {
+  final String valNorm = _normalizeText(value);
+  final RegExpMatch? iso = _isoDurationRe.firstMatch(valNorm);
+  final bool hasIsoGroup =
+      iso != null &&
+      (iso.group(1) != null ||
+          iso.group(2) != null ||
+          iso.group(3) != null ||
+          iso.group(4) != null ||
+          iso.group(5) != null);
+  final RegExpMatch? spanFull = _spanDurationRe.firstMatch(valNorm);
+  final bool isSpanFull =
+      spanFull != null && spanFull.start == 0 && spanFull.end == valNorm.length;
+  final bool isDurationShaped = hasIsoGroup || isSpanFull;
+  if (isDurationShaped &&
+      _tokenBoundarySearch(normSpan, valNorm, ignoreCase: true) != null) {
+    return true;
+  }
+  if (!hasIsoGroup) return false;
+  final double isoSeconds =
+      double.parse(iso.group(1) ?? '0') * 604800.0 +
+      double.parse(iso.group(2) ?? '0') * 86400.0 +
+      double.parse(iso.group(3) ?? '0') * 3600.0 +
+      double.parse(iso.group(4) ?? '0') * 60.0 +
+      double.parse(iso.group(5) ?? '0');
+  final bool hasDistanceCue = _distanceCueRe.hasMatch(normSpan);
+  final List<RegExpMatch> spanTokens = [
+    for (final RegExpMatch m in _spanDurationRe.allMatches(normSpan))
+      if (!(hasDistanceCue &&
+          m.group(3) != null &&
+          m.group(3)!.toLowerCase() == 'm'))
+        m,
+  ];
+  if (spanTokens.isEmpty) return false;
+  final groups = <List<RegExpMatch>>[
+    [spanTokens.first],
+  ];
+  for (final RegExpMatch match in spanTokens.skip(1)) {
+    final RegExpMatch prev = groups.last.last;
+    final String gap = normSpan.substring(prev.end, match.start);
+    if (_durationJoinerRe.hasMatch(gap)) {
+      groups.last.add(match);
+    } else {
+      groups.add([match]);
+    }
+  }
+  for (final group in groups) {
+    var phraseSeconds = 0.0;
+    for (final m in group) {
+      final String unit = (m.group(2) ?? m.group(3))!.toLowerCase();
+      phraseSeconds += double.parse(m.group(1)!) * (_unitToSeconds[unit] ?? 0);
+    }
+    final double tol = math.max(
+      1e-6 * math.max(isoSeconds.abs(), phraseSeconds.abs()),
+      1e-6,
+    );
+    if ((isoSeconds - phraseSeconds).abs() <= tol) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool _numberGroundedInMatch(String normProse, RegExpMatch match, num value) {
@@ -716,21 +974,6 @@ bool _numberGroundedInMatch(String normProse, RegExpMatch match, num value) {
     if (parsed != null && (parsed - target).abs() <= 1e-6) return true;
   }
   return false;
-}
-
-bool _durationGrounded(String value, String normSpan) {
-  final String v = _normalizeText(value);
-  if (!_isoDurationRe.hasMatch(v) && !_spanDurationRe.hasMatch(v)) {
-    return false;
-  }
-  return _tokenBoundarySearch(normSpan, v, ignoreCase: true) != null ||
-      _spanDurationRe.hasMatch(normSpan);
-}
-
-bool _datetimeGrounded(String value, String normSpan) {
-  final DateTime? dt = DateTime.tryParse(_normalizeText(value));
-  return dt != null &&
-      _extractDatesFromSpan(normSpan).contains((dt.year, dt.month, dt.day));
 }
 
 bool _isGroundedInProse(
@@ -744,6 +987,7 @@ bool _isGroundedInProse(
   final String normProse = _normalizeText(prose);
   final RegExpMatch? proseMatch = _tokenBoundarySearch(normProse, normSpan);
   if (proseMatch == null) return false;
+  final (int, int) spanBounds = (proseMatch.start, proseMatch.end);
 
   return switch ((fieldType, value)) {
     (FieldType.text, final String v) => _textGroundedWithoutNegation(
@@ -780,11 +1024,19 @@ bool _isGroundedInProse(
             (Object? item) =>
                 item is String && _dateMatchesSpan(item, normSpan),
           ),
-    (FieldType.time, final String v) =>
-      _timeTokenRe.hasMatch(_normalizeText(v)) &&
-          _timeTokenRe.hasMatch(normSpan),
-    (FieldType.datetime, final String v) => _datetimeGrounded(v, normSpan),
-    (FieldType.duration, final String v) => _durationGrounded(v, normSpan),
+    (FieldType.time, final String v) => _timeMatchesSpan(
+      v,
+      normSpan,
+      normProse: normProse,
+      spanBounds: spanBounds,
+    ),
+    (FieldType.datetime, final String v) => _datetimeMatchesSpan(
+      v,
+      normSpan,
+      normProse: normProse,
+      spanBounds: spanBounds,
+    ),
+    (FieldType.duration, final String v) => _durationMatchesSpan(v, normSpan),
     _ => false,
   };
 }
@@ -798,7 +1050,21 @@ bool _booleanGrounded(
   if (value) {
     final RegExpMatch? m = _boolTrueRe.firstMatch(normSpan);
     if (m == null) return false;
-    if (_boolFalseRe.hasMatch(normSpan)) return false;
+    var clauseStart = 0;
+    for (final RegExpMatch punct in _clauseSplitRe.allMatches(
+      normSpan.substring(0, m.start),
+    )) {
+      clauseStart = punct.end;
+    }
+    final RegExpMatch? nextPunct = _clauseSplitRe.firstMatch(
+      normSpan.substring(m.end),
+    );
+    final int clauseEnd = nextPunct != null
+        ? m.end + nextPunct.start
+        : normSpan.length;
+    if (_boolFalseRe.hasMatch(normSpan.substring(clauseStart, clauseEnd))) {
+      return false;
+    }
     if (_hasPrecedingNegation(
       normSpan.substring(0, m.start),
       matchedText: m.group(0)!,
@@ -813,8 +1079,15 @@ bool _booleanGrounded(
     }
     return true;
   }
-  if (_boolExplicitFalseRe.hasMatch(normSpan) ||
-      _boolStandaloneNoRe.hasMatch(normSpan)) {
+  for (final RegExpMatch m in _boolExplicitFalseRe.allMatches(normSpan)) {
+    if (!_hasPrecedingNegation(
+      normSpan.substring(0, m.start),
+      matchedText: m.group(0)!,
+    )) {
+      return true;
+    }
+  }
+  if (_boolStandaloneNoRe.hasMatch(normSpan)) {
     return true;
   }
   for (final RegExpMatch m in _boolTrueRe.allMatches(normSpan)) {

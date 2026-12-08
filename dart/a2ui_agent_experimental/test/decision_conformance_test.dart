@@ -594,6 +594,27 @@ Future<void> _runGatedCase(Map<String, Object?> c) async {
   final ComponentModel? root = surface.componentsModel.get('root');
   expect(root, isNotNull);
   expect(root!.properties['children'], exp['root_children']);
+
+  // Verify a2ui_gate and a2ui_variant metadata are stripped from emitted
+  // components.
+  for (final AgentToRendererMessage msg in result.messages) {
+    final Map<String, Object?> json = msg.toJson();
+    for (final opKey in const ['createSurface', 'updateComponents']) {
+      final Object? op = json[opKey];
+      if (op is! Map) continue;
+      final Object? comps = op['components'];
+      if (comps is! List) continue;
+      for (final Object? comp in comps) {
+        if (comp is! Map) continue;
+        final Object? meta = comp['@metadata'];
+        if (meta is! Map) continue;
+        final Object? exts = meta['extensions'];
+        if (exts is! Map) continue;
+        expect(exts.containsKey(gateExtensionKey), isFalse);
+        expect(exts.containsKey(variantExtensionKey), isFalse);
+      }
+    }
+  }
 }
 
 Future<void> _runProseCase(Map<String, Object?> c) async {

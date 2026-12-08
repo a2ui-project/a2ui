@@ -96,6 +96,24 @@ final class VariantGroupSpec {
   final double minConfidence;
 }
 
+void _upsertMappingComponents(
+  Object? rawComps,
+  Map<String, Map<String, Object?>> byId,
+  List<Map<String, Object?>> anonymous,
+) {
+  if (rawComps is! List) return;
+  for (final Object? comp in rawComps) {
+    if (comp is! Map) continue;
+    final Map<String, Object?> map = comp.cast<String, Object?>();
+    final Object? cid = map['id'];
+    if (cid is String) {
+      byId[cid] = map;
+    } else {
+      anonymous.add(map);
+    }
+  }
+}
+
 /// Hand-authored A2UI v1.0 surface with optional gated regions and variants.
 @experimental
 @immutable
@@ -119,6 +137,80 @@ final class GatedTemplateSpec {
         "GatedTemplateSpec.id cannot be 'none' (reserved for abstention).",
       );
     }
+  }
+
+  /// Constructs a [GatedTemplateSpec] from v1.0 wire messages.
+  ///
+  /// Accepts [AgentToRendererMessage] instances or raw JSON message maps.
+  /// Collects component maps from both `createSurface.components` and
+  /// `updateComponents.components` (upserting by `id` in insertion order),
+  /// reads `catalogId`, `dataModel`, and `sendDataModel` from `createSurface`,
+  /// and rejects messages targeting mixed `surfaceId` values.
+  factory GatedTemplateSpec.fromMessages({
+    required String id,
+    required String description,
+    required Iterable<Object?> messages,
+    List<String> requiredPaths = const [],
+  }) {
+    String? catalogId;
+    final defaultData = <String, Object?>{};
+    var sendDataModel = false;
+    final seenSurfaceIds = <String>{};
+    final byId = <String, Map<String, Object?>>{};
+    final anonymous = <Map<String, Object?>>[];
+
+    for (final rawMsg in messages) {
+      final Map<String, Object?> msg;
+      if (rawMsg is AgentToRendererMessage) {
+        msg = rawMsg.toJson();
+      } else if (rawMsg is Map) {
+        msg = rawMsg.cast<String, Object?>();
+      } else {
+        throw A2uiValidationError(
+          "GatedTemplateSpec '$id': expected AgentToRendererMessage or Map, "
+          'got ${rawMsg.runtimeType}.',
+        );
+      }
+      for (final Object? opVal in msg.values) {
+        if (opVal is Map && opVal['surfaceId'] is String) {
+          seenSurfaceIds.add(opVal['surfaceId'] as String);
+        }
+      }
+      if (seenSurfaceIds.length > 1) {
+        final List<String> sorted = seenSurfaceIds.toList()..sort();
+        throw A2uiValidationError(
+          "GatedTemplateSpec '$id': messages target multiple surfaceIds "
+          '$sorted.',
+        );
+      }
+      final Object? createOp = msg['createSurface'];
+      if (createOp is Map) {
+        if (catalogId == null && createOp['catalogId'] is String) {
+          catalogId = createOp['catalogId'] as String;
+        }
+        final Object? dm = createOp['dataModel'];
+        if (dm is Map) {
+          defaultData.addAll(dm.cast<String, Object?>());
+        }
+        if (createOp['sendDataModel'] is bool) {
+          sendDataModel = createOp['sendDataModel'] as bool;
+        }
+        _upsertMappingComponents(createOp['components'], byId, anonymous);
+      }
+      final Object? updateOp = msg['updateComponents'];
+      if (updateOp is Map) {
+        _upsertMappingComponents(updateOp['components'], byId, anonymous);
+      }
+    }
+    return GatedTemplateSpec(
+      id: id,
+      description: description,
+      components: [...byId.values, ...anonymous],
+      catalogId: catalogId,
+      requiredPaths: requiredPaths,
+      defaultData: defaultData,
+      sendDataModel: sendDataModel,
+    );
   }
 
   final String id;
