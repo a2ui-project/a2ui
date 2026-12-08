@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add opt-out usage analytics for the CLI with an `a2ui analytics` command
+  (`status`, `enable`, `disable`) and `--suppress-analytics` to opt out.
+  Measurement identifiers are empty in this version, so nothing is sent until
+  they are configured
+  ([#3768](https://github.com/a2ui-project/a2ui/issues/3768)).
 - `a2ui lint` accepts the `@catalogId`, `@metadata`, `@accessibility` and
   `@checks` mixin keys as component property names in a v1.0 catalog, as
   `Catalog.fromJson` does, instead of reporting `invalid_identifier`
