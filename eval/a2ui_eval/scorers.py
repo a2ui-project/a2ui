@@ -822,20 +822,43 @@ def _parse_judge_json(
     return parsed
 
 
-def _format_judge_prompt(state: TaskState, criteria: list[dict[str, str]]) -> str:
-    """Builds the Stage 3 binary checklist user prompt."""
-    compiled = state.metadata.get("compiled_messages")
-    submission = (
-        json.dumps(compiled, indent=2)
-        if compiled
-        else (state.output.completion if state.output else "")
-    )
+def format_judge_submission(compiled_messages: Any, completion: str = "") -> str:
+    """Formats a model output identically for production and calibration judges.
+
+    Uses compiled A2UI JSON messages when available so format-specific syntax
+    wrappers do not leak to the judge; falls back to raw completion text
+    otherwise.
+    """
+    if compiled_messages:
+        return json.dumps(compiled_messages, indent=2)
+    return completion
+
+
+def format_judge_prompt(
+    prompt: str,
+    criteria: list[dict[str, str]],
+    *,
+    compiled_messages: Any = None,
+    completion: str = "",
+) -> str:
+    """Builds the Stage 3 binary checklist user prompt from raw fields."""
+    submission = format_judge_submission(compiled_messages, completion)
     criteria_lines = "\n".join(f"- [{c['id']}] {c['check']}" for c in criteria)
     return (
-        f"## User Request\n{state.input_text}\n\n"
+        f"## User Request\n{prompt}\n\n"
         f"## Submitted Output\n{submission}\n\n"
         f"## Binary Checklist Criteria\n{criteria_lines}\n\n"
         "Return JSON only."
+    )
+
+
+def _format_judge_prompt(state: TaskState, criteria: list[dict[str, str]]) -> str:
+    """Builds the Stage 3 binary checklist user prompt."""
+    return format_judge_prompt(
+        state.input_text,
+        criteria,
+        compiled_messages=state.metadata.get("compiled_messages"),
+        completion=state.output.completion if state.output else "",
     )
 
 

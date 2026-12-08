@@ -99,12 +99,19 @@ jobs:
         working-directory: eval
         run: uv run python -m pytest
 
-      - name: Run Evals
+      - name: Run Evals (PR Smoke)
         working-directory: eval
-        if: ${{ steps.secrets.outputs.evals == 'true' }}
+        if: ${{ steps.secrets.outputs.evals == 'true' && github.event_name == 'pull_request' }}
         env:
           GEMINI_API_KEY: ${{ secrets.REPO_GEMINI_API_KEY }}
-        run: ./bin/run_ci_evals.py --strategies direct,subagent_tool,express --threshold 90 --max-samples 100
+        run: ./bin/run_ci_evals.py --track cuj --tier smoke --epochs 3 --strategies direct,subagent_tool,express --stage1-threshold 92 --threshold 85
+
+      - name: Run Evals (Full Suite)
+        working-directory: eval
+        if: ${{ steps.secrets.outputs.evals == 'true' && github.event_name != 'pull_request' }}
+        env:
+          GEMINI_API_KEY: ${{ secrets.REPO_GEMINI_API_KEY }}
+        run: ./bin/run_ci_evals.py --track all --epochs 1 --strategies direct,subagent_tool,express --stage1-threshold 95 --threshold 85
 
       - name: Encrypt eval logs on failure
         if: failure() && steps.secrets.outputs.evals == 'true'

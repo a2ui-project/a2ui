@@ -17,7 +17,7 @@
 
 Usage (from the `eval/` directory):
 
-    uv run ./bin/expand_cases.py --input datasets/core_v1_0.yaml \\
+    uv run ./bin/expand_cases.py --input datasets/cuj_v1_0.yaml \\
         --output datasets/expanded_v1_0.yaml \\
         --mutations multi_catalog,pruned,stateful_update,mutated_catalog [--names a,b] [--dry-run]
 
