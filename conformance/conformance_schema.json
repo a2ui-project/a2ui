@@ -1041,12 +1041,23 @@
       },
       "additionalProperties": false
     },
+    "UrlPolicyResolutionComponentsExpect": {
+      "type": "object",
+      "properties": {
+        "components": {
+          "type": "object",
+          "description": "Component ID on surface 'main' to the resolved props to check. Only named props are checked, each compared in full. An expected null, at any depth, matches an absent key or a null value.",
+          "additionalProperties": {"type": "object"}
+        }
+      },
+      "additionalProperties": false
+    },
     "UrlPolicyResolutionExpect": {
       "type": "object",
       "properties": {
         "components": {
           "type": "object",
-          "description": "Component ID to the resolved props to check. Only named props are checked, each compared in full. An expected null, at any depth, matches an absent key or a null value.",
+          "description": "Component ID on surface 'main' to the resolved props to check. Only named props are checked, each compared in full. An expected null, at any depth, matches an absent key or a null value.",
           "additionalProperties": {"type": "object"}
         },
         "openedUrls": {
@@ -1097,7 +1108,7 @@
           "items": {"type": "object"},
           "description": "v1.0 messages processed in order before the first expectation."
         },
-        "expect": {"$ref": "#/$defs/UrlPolicyResolutionExpect"},
+        "expect": {"$ref": "#/$defs/UrlPolicyResolutionComponentsExpect"},
         "steps": {
           "type": "array",
           "items": {
@@ -1123,9 +1134,16 @@
                 },
                 "additionalProperties": false
               },
-              "expect": {"$ref": "#/$defs/UrlPolicyResolutionExpect"}
+              "expect": {"type": "object"}
             },
             "oneOf": [{"required": ["messages"]}, {"required": ["dispatchAction"]}],
+            "if": {"required": ["dispatchAction"]},
+            "then": {
+              "properties": {"expect": {"$ref": "#/$defs/UrlPolicyResolutionExpect"}}
+            },
+            "else": {
+              "properties": {"expect": {"$ref": "#/$defs/UrlPolicyResolutionComponentsExpect"}}
+            },
             "additionalProperties": false
           }
         }
