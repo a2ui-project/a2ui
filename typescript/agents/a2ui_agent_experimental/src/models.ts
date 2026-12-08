@@ -188,7 +188,11 @@ function validateInlineBase64(dataB64: string, maxInlineBytes: number): void {
   if (!BASE64_RE.test(dataB64)) {
     throw new A2uiValidationError('MediaInputPart.dataB64 must be valid base64.');
   }
-  const decodedBytes = Buffer.from(dataB64, 'base64').byteLength;
+  const len = dataB64.length;
+  let padding = 0;
+  if (dataB64.endsWith('==')) padding = 2;
+  else if (dataB64.endsWith('=')) padding = 1;
+  const decodedBytes = (len * 3) / 4 - padding;
   if (decodedBytes > maxInlineBytes) {
     throw new A2uiValidationError(
       `MediaInputPart inline payload (${decodedBytes} bytes) exceeds maxInlineBytes (${maxInlineBytes}).`,

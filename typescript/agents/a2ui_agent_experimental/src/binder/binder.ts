@@ -193,6 +193,7 @@ function isCompatiblePointer(slot: ComponentSlot, ptr: PointerSummary): boolean 
   if (slot.valueType === 'number') return ptr.valueType === 'number';
   if (slot.valueType === 'boolean') return ptr.valueType === 'boolean';
   if (slot.valueType === 'array') return ptr.valueType === 'array';
+  if (slot.valueType === 'object') return ptr.valueType === 'object';
   return true;
 }
 

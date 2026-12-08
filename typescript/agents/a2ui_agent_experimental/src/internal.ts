@@ -31,7 +31,9 @@ const RFC6901_POINTER_RE = /^(\/([^~/\r\n]|~[01])*)*$/;
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (value === null || typeof value !== 'object') return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === null || proto === Object.prototype;
 }
 
 export function validateUnitInterval(value: number, name: string): number {
