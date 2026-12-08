@@ -49,6 +49,8 @@ const RENDERER_STATE_TURN_KEYS = new Set([
   'payload',
   'response',
   'expect_surfaces',
+  'expect_touched',
+  'expect_surface_catalogs',
   'expectError',
   'expect_error',
 ]);
@@ -96,13 +98,6 @@ function assertExpectedSurfaces(
   }
 }
 
-const PENDING_COMMIT_CASES: ReadonlySet<string> = new Set([
-  'test_renderer_state_commit_returns_touched_and_tracks_surface_catalogs',
-  'test_renderer_state_commit_empty_payload_is_noop',
-  'test_renderer_state_commit_rolls_back_surface_catalogs_on_topology_error',
-  'test_renderer_state_surface_catalogs_tracks_defaultless_v1_surface',
-]);
-
 forEachSuiteVersion(
   'RendererState Conformance (agent/renderer_state.yaml)',
   loadCases([conformancePath('agent/renderer_state.yaml')]),
@@ -133,6 +128,7 @@ forEachSuiteVersion(
         | string
         | undefined;
 
+      let touched: string[] | undefined;
       let applyTurn: () => void;
       if (turn.payload !== undefined) {
         const rawPayload = turn.payload as Array<Record<string, unknown>>;
@@ -140,9 +136,7 @@ forEachSuiteVersion(
           ? lowerMessages(rawPayload, injId)
           : (rawPayload as unknown as AgentToRendererMessage[]);
         applyTurn = () => {
-          state.transaction(() => {
-            state.checkTopology(state.apply(messages));
-          });
+          touched = state.commit(messages);
         };
       } else {
         const formatName = turn.format ?? 'direct_json';
@@ -164,15 +158,15 @@ forEachSuiteVersion(
       }
 
       applyTurn();
+      if (turn.expect_touched !== undefined) {
+        expect(touched).toEqual(turn.expect_touched);
+      }
+      if (turn.expect_surface_catalogs !== undefined) {
+        expect(state.surfaceCatalogs).toEqual(turn.expect_surface_catalogs);
+      }
       if (turn.expect_surfaces !== undefined) {
         assertExpectedSurfaces(state, turn.expect_surfaces as Record<string, unknown>, isLowered);
       }
     }
-  },
-  {
-    skipReason: testCase =>
-      PENDING_COMMIT_CASES.has(testCase.name)
-        ? 'RendererState.commit and surfaceCatalogs are not yet implemented in TypeScript.'
-        : undefined,
   },
 );

@@ -42,6 +42,7 @@ export const ACTIVE_SUITES: ReadonlySet<string> = new Set([
   'agent/direct_json/prompt_generator.yaml',
   'agent/direct_json/response_parser.yaml',
   'agent/direct_json/response_streaming.yaml',
+  'agent/experimental/catalog_inspector.yaml',
   'agent/express/compiler.yaml',
   'agent/express/decompiler.yaml',
   'agent/express/prompt_generator.yaml',
@@ -68,8 +69,6 @@ export const UNSUPPORTED_SUITES: Readonly<Record<string, string>> = {
   'agent/builder/builder.yaml':
     'the fluent builder API is a Python-only helper not implemented in TypeScript',
   'agent/elemental/compiler.yaml': 'Elemental and Atom are experimental and Python-only',
-  'agent/experimental/catalog_inspector.yaml':
-    'experimental CatalogSchemaInspector is not yet implemented in TypeScript',
   'agent/macros/macros.yaml':
     'the composite macro API is a Python-only helper not implemented in TypeScript',
   'agent/legacy/streaming_parser.yaml':
