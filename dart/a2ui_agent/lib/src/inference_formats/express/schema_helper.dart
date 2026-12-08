@@ -60,6 +60,11 @@ class CatalogSchemaHelper {
   /// Whether the component accepts a `checks` list.
   bool isCheckable(String component) => _signature(component).isCheckable;
 
+  /// The envelope mixin names (`catalogId`, `metadata`, `accessibility`,
+  /// `checks`) that [component] overrides as custom catalog properties.
+  Set<String> customEnvelopeProperties(String component) =>
+      _signature(component).customEnvelopeProperties;
+
   /// The schema of one of [properties].
   Map<String, Object?>? propertySchema(String component, String property) =>
       _signature(component).schemas[property];
@@ -272,6 +277,11 @@ class CatalogSchemaHelper {
           isCheckable = true;
         }
       }
+      final ComponentApi? rawComponent = catalog.components[component];
+      if (rawComponent != null) {
+        _restoreCustomCatalogId(rawComponent.schema.value, schemas, required);
+      }
+      final Set<String> customEnvelope = _findCustomEnvelopeProperties(schemas);
       final bool v1 =
           catalog.protocolVersion?.isAtLeast(A2uiProtocolVersion.v1_0) ?? false;
       const structural = {
@@ -285,12 +295,13 @@ class CatalogSchemaHelper {
       schemas.removeWhere(
         (name, propSchema) =>
             structural.contains(name) ||
+            (name == 'catalogId' && !customEnvelope.contains('catalogId')) ||
             (name == 'checks' &&
                 (isCheckable || !v1) &&
-                _isStandardChecksSchema(propSchema)) ||
+                !customEnvelope.contains('checks')) ||
             (name == 'accessibility' &&
-                (!v1 || _isStandardAccessibilitySchema(propSchema))) ||
-            (name == 'metadata' && v1 && _isStandardMetadataSchema(propSchema)),
+                (!v1 || !customEnvelope.contains('accessibility'))) ||
+            (name == 'metadata' && v1 && !customEnvelope.contains('metadata')),
       );
       final List<String> specificProperties = [
         for (final key in schemas.keys)
@@ -309,9 +320,96 @@ class CatalogSchemaHelper {
         ],
         schemas: schemas,
         isCheckable: isCheckable,
+        customEnvelopeProperties: Set<String>.unmodifiable(customEnvelope),
       );
     },
   );
+}
+
+const String _standardCatalogIdDescription =
+    'The catalog ID for this component, overriding any surface-level default '
+    'catalogId.';
+
+const Set<String> _envelopeMixinNames = {
+  'catalogId',
+  'metadata',
+  'accessibility',
+  'checks',
+};
+
+bool _isStandardCatalogIdSchema(Map<String, Object?> propSchema) =>
+    propSchema['description'] == _standardCatalogIdDescription;
+
+void _restoreCustomCatalogId(
+  Map<String, Object?> rawSchema,
+  Map<String, Map<String, Object?>> schemas,
+  List<String> required,
+) {
+  if (schemas.containsKey('catalogId')) return;
+  for (final Map<String, Object?> sub in _subschemas(rawSchema)) {
+    final Map<String, Object?> rawProps = _properties(sub);
+    final Object? rawCatalogId = rawProps['catalogId'];
+    if (rawCatalogId is! Map) continue;
+    final Map<String, Object?> catSchema = rawCatalogId.cast<String, Object?>();
+    if (_isStandardCatalogIdSchema(catSchema)) return;
+
+    final List<String> rawKeys = rawProps.keys.toList();
+    final int catIndex = rawKeys.indexOf('catalogId');
+    String? insertBefore;
+    for (int i = catIndex + 1; i < rawKeys.length; i++) {
+      if (schemas.containsKey(rawKeys[i])) {
+        insertBefore = rawKeys[i];
+        break;
+      }
+    }
+    final reordered = <String, Map<String, Object?>>{};
+    var inserted = false;
+    for (final MapEntry<String, Map<String, Object?>> entry
+        in schemas.entries) {
+      if (!inserted && entry.key == insertBefore) {
+        reordered['catalogId'] = catSchema;
+        inserted = true;
+      }
+      reordered[entry.key] = entry.value;
+    }
+    if (!inserted) reordered['catalogId'] = catSchema;
+    schemas
+      ..clear()
+      ..addAll(reordered);
+
+    final Object? rawReq = sub['required'];
+    if (rawReq is List &&
+        rawReq.contains('catalogId') &&
+        !required.contains('catalogId')) {
+      required.add('catalogId');
+    }
+    return;
+  }
+}
+
+Set<String> _findCustomEnvelopeProperties(
+  Map<String, Map<String, Object?>> schemas,
+) {
+  final custom = <String>{
+    for (final String name in _envelopeMixinNames)
+      if (schemas.containsKey(name)) name,
+  };
+  if (custom.contains('checks') && _isStandardChecksSchema(schemas['checks'])) {
+    custom.remove('checks');
+  }
+  if (custom.contains('catalogId') &&
+      _isStandardCatalogIdSchema(schemas['catalogId']!)) {
+    custom.remove('catalogId');
+  }
+  if (custom.contains('metadata') &&
+      _isStandardMetadataSchema(schemas['metadata']!)) {
+    custom.remove('metadata');
+  }
+  if (custom.contains('accessibility') &&
+      _isStandardAccessibilitySchema(schemas['accessibility']!)) {
+    custom.remove('accessibility');
+  }
+  return custom;
 }
 
 bool _isStandardChecksSchema(Object? propSchema) {
@@ -348,6 +446,10 @@ bool _isStandardAccessibilitySchema(Map<String, Object?> propSchema) {
 }
 
 bool _isStandardMetadataSchema(Map<String, Object?> propSchema) {
+  if (propSchema['description'] ==
+      'Optional component-level metadata for vendor extensions.') {
+    return true;
+  }
   final Object? ref = propSchema[r'$ref'] ?? propSchema['commonTypesRef'];
   if (ref is String && ref.endsWith('/ComponentCommonMetadata')) return true;
   final Map<String, Object?> props = _properties(propSchema);
@@ -361,12 +463,14 @@ class _ComponentSignature {
   final List<String> required;
   final Map<String, Map<String, Object?>> schemas;
   final bool isCheckable;
+  final Set<String> customEnvelopeProperties;
 
   _ComponentSignature({
     required this.properties,
     required this.required,
     required this.schemas,
     required this.isCheckable,
+    required this.customEnvelopeProperties,
   });
 }
 
