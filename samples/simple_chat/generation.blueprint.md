@@ -61,23 +61,29 @@ Steps to generate samples:
 
 0. Create draft PR 'Refresh Samples'.
 
-1. Generate samples with very simple generic prompt:
+1. If language is different, create packages `shared` and `text_only` in needed
+langauge(s). It is ok to reuse them if they already exist.
+
+2. Generate samples with very simple generic prompt, extended with
+references to prototype and other concrete details:
 
 ```
+Inhance the text-only chat with generated UI using [A2UI Protocol and SDKs](https://github.com/a2ui-project/a2ui).
 
+In addition to components from A2UI SDKs, also use MdCarusel component, from shared_ui, adapted to A2UI as needed.
 ```
 
-2. Verify quality aganst these criteria:
+3. Verify quality aganst these criteria:
 
-    a. The samples should not use full catalog 
-    b. The samples should use express format, not JSON
-    c. The latest version of A2UI protocol should be used
-    d. A2UI complexity should not increase significantly
+    a. The samples should not use full catalog, but should select only components that make sense for the application.
+    b. The samples should use express format, not JSON.
+    c. The samples should use the latest version of A2UI protocol.
+    d. A2UI complexity should not increase significantly.
 
-3. In addition, use common sense to detect issues of A2UI SDKs or protocol specifications that impacted quality of the examples, or made it hard to create the examples of good quality. 
+4. In addition, use common sense to detect issues of A2UI SDKs or protocol specifications that impacted quality of the examples, or made it hard to create the examples of good quality. 
 
-4. File the issues on GitHub, and cross-link with the 'Refresh Samples' PR.
+5. File the issues on GitHub, and cross-link with the 'Refresh Samples' PR.
 
-5. Re-generate samples, improving their quality if needed.
+6. Re-generate samples, improving their quality if needed.
 
-6. Make the PR ready for review.
+7. Make the PR ready for review.
