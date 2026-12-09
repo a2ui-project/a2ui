@@ -261,13 +261,13 @@ Future<PingRun> pingStaleItems(
     final String text = directMessageText(entries);
     if (dryRun) {
       log.writeln('Would message $to:\n$text');
-      continue;
-    }
-    try {
-      await outbox!.add((login: login, to: to, text: text));
-    } on Object catch (e) {
-      failed += 1;
-      errorLog.writeln('Failed to add the direct message to $to: $e');
+    } else if (outbox != null) {
+      try {
+        await outbox.add((login: login, to: to, text: text));
+      } on Object catch (e) {
+        failed += 1;
+        errorLog.writeln('Failed to add the direct message to $to: $e');
+      }
     }
   }
 
