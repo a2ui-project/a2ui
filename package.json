@@ -21,6 +21,7 @@
     "samples/client/lit",
     "samples/client/lit/*",
     "samples/client/react/*",
+    "samples/simple_chat/generated/ts_react/*",
     "samples/vegachart",
     "specification/*/test",
     "tools/*",
