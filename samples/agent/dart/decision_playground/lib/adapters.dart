@@ -80,6 +80,32 @@ const List<String> _vagueComplaintCues = [
 
 final RegExp _camelBoundaryRe = RegExp(r'(?<=[a-z0-9])(?=[A-Z])');
 
+final RegExp _urlInTextRe = RegExp(r'''https?://[^\s'"<>]+''');
+
+/// Maximum number of concurrent requests [StepZeroLogprobAdapter] issues for
+/// one batch.
+const int stepZeroMaxConcurrency = 16;
+
+/// Returns [url] with userinfo, query parameters, and fragment removed,
+/// keeping only the scheme, host, port, and path.
+String sanitizeEndpointUrl(String url) {
+  final Uri? uri = Uri.tryParse(url);
+  if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
+    return url.split('?').first.split('#').first;
+  }
+  return Uri(
+    scheme: uri.scheme,
+    host: uri.host,
+    port: uri.hasPort ? uri.port : null,
+    path: uri.path,
+  ).toString();
+}
+
+String _sanitizeUrlsInText(String text) => text.replaceAllMapped(
+  _urlInTextRe,
+  (Match m) => sanitizeEndpointUrl(m[0]!),
+);
+
 /// Result of one [PlaygroundBackend.callWithMetadata] invocation.
 final class BackendCallResult {
   const BackendCallResult({required this.answers, this.serverLatencyMs});
@@ -164,8 +190,10 @@ class RecordingBackend implements PlaygroundBackend {
   Future<List<DecisionAnswer>> call(DecisionBatch batch) async =>
       (await callWithMetadata(batch)).answers;
 
+  /// Does nothing: the wrapped backend is shared across turns and owned by
+  /// the caller that created this proxy.
   @override
-  void close() => _inner.close();
+  void close() {}
 }
 
 Uri _validateEndpointUri(String rawUrl, String adapterName) {
@@ -208,6 +236,99 @@ double? _safeOptionalDouble(Object? value) {
   }
   return null;
 }
+
+/// Posts [payload] as JSON to [uri] and decodes the JSON object response,
+/// wrapping transport, HTTP status, and decoding failures in
+/// [DecisionModelError]. [label] prefixes every error message.
+Future<Map<String, Object?>> _postDecisionJson(
+  http.Client client,
+  Uri uri, {
+  required Map<String, String> headers,
+  required Map<String, Object?> payload,
+  required double timeoutSeconds,
+  required String label,
+}) async {
+  final http.Response response;
+  try {
+    response = await client
+        .post(uri, headers: headers, body: jsonEncode(payload))
+        .timeout(Duration(microseconds: (timeoutSeconds * 1e6).round()));
+  } on TimeoutException catch (e) {
+    throw DecisionModelError(
+      '$label timed out after ${timeoutSeconds}s.',
+      errorCode: DecisionErrorCode.decisionTimeout,
+      cause: e,
+    );
+  } catch (e) {
+    throw DecisionModelError(
+      '$label request failed: ${_sanitizeUrlsInText('$e')}',
+      errorCode: DecisionErrorCode.decisionBackendError,
+    );
+  }
+  if (response.statusCode < 200 || response.statusCode >= 300) {
+    throw DecisionModelError(
+      '$label returned HTTP ${response.statusCode}.',
+      errorCode: DecisionErrorCode.decisionBackendError,
+    );
+  }
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(response.body);
+  } on FormatException catch (e) {
+    throw DecisionModelError(
+      '$label returned invalid JSON: $e',
+      errorCode: DecisionErrorCode.decisionContractError,
+      cause: e,
+    );
+  }
+  if (decoded is! Map) {
+    throw DecisionModelError(
+      '$label returned non-object JSON.',
+      errorCode: DecisionErrorCode.decisionContractError,
+    );
+  }
+  return decoded.cast<String, Object?>();
+}
+
+/// Joins the non-empty [TextInputPart] texts of [batch] with newlines.
+String _inputPartsText(DecisionBatch batch) => [
+  for (final InputPart part in batch.inputParts)
+    if (part is TextInputPart && part.text.isNotEmpty) part.text,
+].join('\n');
+
+/// Appends [extra] to [base] on a new line, ignoring empty parts.
+String _appendText(String base, String extra) =>
+    extra.isEmpty ? base : '$base\n$extra'.trim();
+
+String _mediaResolutionWireValue(MediaResolution resolution) =>
+    switch (resolution) {
+      MediaResolution.low => 'low',
+      MediaResolution.medium => 'medium',
+      MediaResolution.high => 'high',
+      MediaResolution.ultraHigh => 'ultra_high',
+    };
+
+/// Serializes [stateText] and the [InputPart]s of a `/v1beta/decisions` batch
+/// as Interactions `Content` JSON parts.
+List<Map<String, Object?>> _serializeGeminiInputParts(
+  String stateText,
+  List<InputPart> parts,
+) => [
+  if (stateText.isNotEmpty) {'type': 'text', 'text': stateText},
+  for (final InputPart part in parts)
+    switch (part) {
+      TextInputPart(:final String text) => {'type': 'text', 'text': text},
+      MediaInputPart() => {
+        'type': part.modality.name,
+        'mime_type': part.mimeType,
+        if (part.uri != null) 'uri': part.uri else 'data': part.dataB64,
+        if (part.resolution != null &&
+            (part.modality == MediaModality.image ||
+                part.modality == MediaModality.video))
+          'resolution': _mediaResolutionWireValue(part.resolution!),
+      },
+    },
+];
 
 Map<String, double> _normalizeCandidateProbs(
   Map<String, Object?> rawProbs,
@@ -291,6 +412,16 @@ Map<String, String> _serializeSystemOneChoiceCriteria(
   };
 }
 
+List<String> _serializeSystemOneScoreCriteria(DecisionQuestion question) {
+  final List<String> levels = question.options;
+  final List<String> texts = question.optionTexts;
+  if (texts.isEmpty || texts.length != levels.length) return [...levels];
+  return [
+    for (var i = 0; i < levels.length; i++)
+      texts[i].isNotEmpty ? '${levels[i]}: ${texts[i]}' : levels[i],
+  ];
+}
+
 Map<String, Object?> _serializeSystemOneQuestion(
   DecisionQuestion question, {
   required bool geminiDecisions,
@@ -314,7 +445,7 @@ Map<String, Object?> _serializeSystemOneQuestion(
     return <String, Object?>{
       'type': 'score',
       'instructions': question.prompt,
-      'criteria': question.options,
+      'criteria': _serializeSystemOneScoreCriteria(question),
     };
   }
   return <String, Object?>{
@@ -355,6 +486,30 @@ DecisionAnswer _parseNativeAnswer(
   Map<String, Object?> envelope,
   Calibration calibration,
 ) {
+  final bool calibrated =
+      (entry['calibrated'] as bool?) ??
+      (envelope['calibrated'] as bool?) ??
+      false;
+  final double? margin = _safeOptionalDouble(
+    entry['top_logit_margin'] ?? envelope['top_logit_margin'],
+  );
+  if (question.kind == QuestionKind.score) {
+    final double? expected = _safeOptionalDouble(entry['expected']);
+    final DecisionAnswer answer = _buildScoreAnswer(
+      question,
+      _mapScoreProbs(question, entry['probabilities']),
+      expected,
+      calibration,
+      calibrated: calibrated,
+      topLogitMargin: margin,
+    );
+    if (expected == null) return answer;
+    return DecisionAnswer(
+      questionId: question.id,
+      distribution: answer.distribution,
+      expected: expected,
+    );
+  }
   Map<String, Object?> rawProbs = const {};
   if (entry['probabilities'] is Map) {
     rawProbs = (entry['probabilities']! as Map).cast<String, Object?>();
@@ -362,17 +517,9 @@ DecisionAnswer _parseNativeAnswer(
     final double pYes = _safeNonnegDouble(entry['yes']);
     rawProbs = {'yes': pYes, 'no': math.max(0.0, 1.0 - pYes)};
   }
-  final List<String> candidates = question.candidates();
   final Map<String, double> probs = _normalizeCandidateProbs(
     rawProbs,
-    candidates,
-  );
-  final bool calibrated =
-      (entry['calibrated'] as bool?) ??
-      (envelope['calibrated'] as bool?) ??
-      false;
-  final double? margin = _safeOptionalDouble(
-    entry['top_logit_margin'] ?? envelope['top_logit_margin'],
+    question.candidates(),
   );
   final Map<String, double> scaled = calibration.apply(probs);
   return answerFromDistribution(
@@ -381,6 +528,76 @@ DecisionAnswer _parseNativeAnswer(
       scaled,
       calibrated: calibrated || calibration.temperature != 1.0,
       topLogitMargin: margin,
+    ),
+  );
+}
+
+/// Maps score-level probabilities keyed by level name, by stringified level
+/// index, or listed in level order onto the levels of [question].
+Map<String, Object?> _mapScoreProbs(DecisionQuestion question, Object? raw) {
+  final List<String> levels = question.options;
+  final mapped = <String, Object?>{};
+  if (raw is Map) {
+    for (var i = 0; i < levels.length; i++) {
+      final String level = levels[i];
+      if (raw.containsKey(level)) {
+        mapped[level] = raw[level];
+      } else if (raw.containsKey('$i')) {
+        mapped[level] = raw['$i'];
+      } else if (raw.containsKey(i)) {
+        mapped[level] = raw[i];
+      }
+    }
+  } else if (raw is List) {
+    for (var i = 0; i < levels.length && i < raw.length; i++) {
+      mapped[levels[i]] = raw[i];
+    }
+  }
+  return mapped;
+}
+
+/// Spreads a scalar level-index [score] across the two adjacent levels in
+/// [levels] so that the expected level index equals the clamped score.
+Map<String, double> _scalarScoreDistribution(
+  List<String> levels,
+  double score,
+) {
+  final double clamped = score.clamp(0.0, (levels.length - 1).toDouble());
+  final int lower = clamped.floor();
+  final double fraction = clamped - lower;
+  if (fraction == 0.0) return {levels[lower]: 1.0};
+  return {levels[lower]: 1.0 - fraction, levels[lower + 1]: fraction};
+}
+
+/// Builds a score [DecisionAnswer] from level probabilities in [mapped],
+/// falling back to a distribution derived from the scalar [score] when the
+/// probabilities carry no mass.
+DecisionAnswer _buildScoreAnswer(
+  DecisionQuestion question,
+  Map<String, Object?> mapped,
+  double? score,
+  Calibration calibration, {
+  required bool calibrated,
+  double? topLogitMargin,
+}) {
+  final double mass = mapped.values.fold(
+    0.0,
+    (double sum, Object? v) => sum + _safeNonnegDouble(v),
+  );
+  final Map<String, double> probs;
+  if (mass <= 0.0 && score != null && question.options.isNotEmpty) {
+    probs = _scalarScoreDistribution(question.options, score);
+  } else {
+    probs = calibration.apply(
+      _normalizeCandidateProbs(mapped, question.options),
+    );
+  }
+  return answerFromDistribution(
+    question,
+    DecisionDistribution(
+      probs,
+      calibrated: calibrated || calibration.temperature != 1.0,
+      topLogitMargin: topLogitMargin,
     ),
   );
 }
@@ -406,6 +623,17 @@ DecisionAnswer _parseSystemOneAnswer(
   Map<String, Object?> entry,
   Calibration calibration,
 ) {
+  if (question.kind == QuestionKind.score) {
+    final Object? rawProbs =
+        entry['probabilities'] ?? entry['scores'] ?? entry['choice'];
+    return _buildScoreAnswer(
+      question,
+      _mapScoreProbs(question, rawProbs),
+      _safeOptionalDouble(entry['score'] ?? entry['expected']),
+      calibration,
+      calibrated: false,
+    );
+  }
   final Map<String, double> rawProbs;
   if (question.kind == QuestionKind.boolean) {
     rawProbs = _parseSystemOneBooleanProbs(entry);
@@ -437,7 +665,7 @@ class JevDecisionAdapter implements PlaygroundBackend {
     Calibration? calibration,
     http.Client? client,
   }) : _endpointUri = _validateEndpointUri(endpointUrl, 'JevDecisionAdapter'),
-       endpointUrl = endpointUrl.trim(),
+       endpointUrl = sanitizeEndpointUrl(endpointUrl.trim()),
        calibration = calibration ?? Calibration(),
        _client = client ?? http.Client(),
        _ownsClient = client == null {
@@ -446,6 +674,8 @@ class JevDecisionAdapter implements PlaygroundBackend {
 
   final Uri _endpointUri;
 
+  /// Endpoint URL without userinfo, query parameters, or fragment, safe to
+  /// show in traces and error messages.
   @override
   final String endpointUrl;
 
@@ -480,19 +710,7 @@ class JevDecisionAdapter implements PlaygroundBackend {
   /// Builds the JSON wire payload for [batch] in this adapter's [wireFormat].
   Map<String, Object?> buildWirePayload(DecisionBatch batch) {
     if (wireFormat == DecisionWireFormat.native) {
-      final sharedContext = <String, Object?>{
-        if (batch.state != null)
-          'state': batch.state
-        else
-          ...batch.sharedContext,
-      };
-      return <String, Object?>{
-        'shared_context': sharedContext,
-        'questions': [
-          for (final DecisionQuestion q in batch.questions)
-            _serializeNativeQuestion(q),
-        ],
-      };
+      return _buildNativePayload(batch);
     }
     final isGemini = wireFormat == DecisionWireFormat.geminiDecisions;
     final wireQuestions = <String, Object?>{};
@@ -507,9 +725,48 @@ class JevDecisionAdapter implements PlaygroundBackend {
     }
     return <String, Object?>{
       'model': modelId,
-      isGemini ? 'input' : 'state': _formatBatchState(batch),
+      isGemini ? 'input' : 'state': _buildSystemOneInput(batch, isGemini),
       'questions': wireQuestions,
     };
+  }
+
+  Map<String, Object?> _buildNativePayload(DecisionBatch batch) {
+    final sharedContext = <String, Object?>{
+      if (batch.state != null) 'state': batch.state else ...batch.sharedContext,
+    };
+    final String extraText = _inputPartsText(batch);
+    if (extraText.isNotEmpty) {
+      sharedContext['state'] = _appendText(
+        (sharedContext['state'] ?? '').toString(),
+        extraText,
+      );
+    }
+    return <String, Object?>{
+      'shared_context': sharedContext,
+      'questions': [
+        for (final DecisionQuestion q in batch.questions)
+          _serializeNativeQuestion(q),
+      ],
+    };
+  }
+
+  /// Builds the `input` (Gemini) or `state` (SystemOne) payload value,
+  /// folding [DecisionBatch.inputParts] into it.
+  Object _buildSystemOneInput(DecisionBatch batch, bool isGemini) {
+    final String stateText = _formatBatchState(batch);
+    if (batch.inputParts.isEmpty) return stateText;
+    if (!isGemini) return _appendText(stateText, _inputPartsText(batch));
+    return _serializeGeminiInputParts(stateText, batch.inputParts);
+  }
+
+  void _checkMediaSupport(DecisionBatch batch) {
+    if (wireFormat == DecisionWireFormat.geminiDecisions) return;
+    if (batch.inputParts.any((InputPart p) => p is MediaInputPart)) {
+      throw DecisionModelError(
+        "Decision adapter '$backendKind' (model '$modelId') does not support "
+        'MediaInputPart inputs.',
+      );
+    }
   }
 
   Map<String, String> _buildHeaders() => <String, String>{
@@ -519,53 +776,15 @@ class JevDecisionAdapter implements PlaygroundBackend {
       'authorization': 'Bearer $bearerToken',
   };
 
-  Future<Map<String, Object?>> _postJson(Map<String, Object?> payload) async {
-    final http.Response response;
-    try {
-      response = await _client
-          .post(
-            _endpointUri,
-            headers: _buildHeaders(),
-            body: jsonEncode(payload),
-          )
-          .timeout(Duration(microseconds: (timeoutSeconds * 1e6).round()));
-    } on TimeoutException catch (e) {
-      throw DecisionModelError(
-        'Decision backend $backendKind timed out after ${timeoutSeconds}s.',
-        errorCode: DecisionErrorCode.decisionTimeout,
-        cause: e,
+  Future<Map<String, Object?>> _postJson(Map<String, Object?> payload) =>
+      _postDecisionJson(
+        _client,
+        _endpointUri,
+        headers: _buildHeaders(),
+        payload: payload,
+        timeoutSeconds: timeoutSeconds,
+        label: 'Decision backend $backendKind',
       );
-    } catch (e) {
-      throw DecisionModelError(
-        'Decision backend $backendKind request failed: $e',
-        errorCode: DecisionErrorCode.decisionBackendError,
-        cause: e,
-      );
-    }
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw DecisionModelError(
-        'Decision backend $backendKind returned HTTP ${response.statusCode}.',
-        errorCode: DecisionErrorCode.decisionBackendError,
-      );
-    }
-    final Object? decoded;
-    try {
-      decoded = jsonDecode(response.body);
-    } catch (e) {
-      throw DecisionModelError(
-        'Decision backend $backendKind returned invalid JSON: $e',
-        errorCode: DecisionErrorCode.decisionContractError,
-        cause: e,
-      );
-    }
-    if (decoded is! Map) {
-      throw DecisionModelError(
-        'Decision backend $backendKind returned non-object JSON.',
-        errorCode: DecisionErrorCode.decisionContractError,
-      );
-    }
-    return decoded.cast<String, Object?>();
-  }
 
   List<DecisionAnswer> _parseSystemOneResponses(
     DecisionBatch batch,
@@ -637,6 +856,7 @@ class JevDecisionAdapter implements PlaygroundBackend {
     if (batch.questions.isEmpty) {
       return const BackendCallResult(answers: []);
     }
+    _checkMediaSupport(batch);
     final Map<String, Object?> payload = buildWirePayload(batch);
     if (wireFormat != DecisionWireFormat.native) {
       final wireQuestions = payload['questions']! as Map<Object?, Object?>;
@@ -647,7 +867,9 @@ class JevDecisionAdapter implements PlaygroundBackend {
       }
     }
     final Map<String, Object?> data = await _postJson(payload);
-    final double? serverLatencyMs = _safeOptionalDouble(data['latency_ms']);
+    final double? serverLatencyMs = _safeOptionalDouble(
+      data['ms'] ?? data['model_ms'] ?? data['latency_ms'],
+    );
     final List<DecisionAnswer> answers = wireFormat == DecisionWireFormat.native
         ? _parseNativeResponses(batch, data)
         : _parseSystemOneResponses(batch, data);
@@ -771,7 +993,7 @@ class StepZeroLogprobAdapter implements PlaygroundBackend {
          endpointUrl,
          'StepZeroLogprobAdapter',
        ),
-       endpointUrl = endpointUrl.trim(),
+       endpointUrl = sanitizeEndpointUrl(endpointUrl.trim()),
        calibration = calibration ?? Calibration(),
        _client = client ?? http.Client(),
        _ownsClient = client == null {
@@ -787,6 +1009,8 @@ class StepZeroLogprobAdapter implements PlaygroundBackend {
 
   final Uri _endpointUri;
 
+  /// Endpoint URL without userinfo, query parameters, or fragment, safe to
+  /// show in traces and error messages.
   @override
   final String endpointUrl;
 
@@ -804,7 +1028,7 @@ class StepZeroLogprobAdapter implements PlaygroundBackend {
   @override
   String get backendKind => 'step0';
 
-  bool get _isChatEndpoint => endpointUrl.contains('/chat/completions');
+  bool get _isChatEndpoint => _endpointUri.path.contains('/chat/completions');
 
   /// Builds the single-token completion payload for [question].
   Map<String, Object?> buildCompletionPayload(
@@ -862,55 +1086,14 @@ class StepZeroLogprobAdapter implements PlaygroundBackend {
       if (bearerToken != null && bearerToken!.isNotEmpty)
         'authorization': 'Bearer $bearerToken',
     };
-    final http.Response response;
-    try {
-      response = await _client
-          .post(
-            _endpointUri,
-            headers: headers,
-            body: jsonEncode(buildCompletionPayload(question, stateText)),
-          )
-          .timeout(Duration(microseconds: (timeoutSeconds * 1e6).round()));
-    } on TimeoutException catch (e) {
-      throw DecisionModelError(
-        'StepZeroLogprobAdapter timed out after ${timeoutSeconds}s.',
-        errorCode: DecisionErrorCode.decisionTimeout,
-        cause: e,
-      );
-    } catch (e) {
-      throw DecisionModelError(
-        'StepZeroLogprobAdapter request failed: $e',
-        errorCode: DecisionErrorCode.decisionBackendError,
-        cause: e,
-      );
-    }
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw DecisionModelError(
-        'StepZeroLogprobAdapter returned HTTP ${response.statusCode}.',
-        errorCode: DecisionErrorCode.decisionBackendError,
-      );
-    }
-    final Map<String, Object?> data;
-    try {
-      final Object? decoded = jsonDecode(response.body);
-      if (decoded is Map<String, Object?>) {
-        data = decoded;
-      } else if (decoded is Map) {
-        data = decoded.cast<String, Object?>();
-      } else {
-        throw DecisionModelError(
-          'StepZeroLogprobAdapter returned non-object JSON.',
-          errorCode: DecisionErrorCode.decisionContractError,
-        );
-      }
-    } catch (e) {
-      if (e is DecisionModelError) rethrow;
-      throw DecisionModelError(
-        'StepZeroLogprobAdapter returned invalid JSON: $e',
-        errorCode: DecisionErrorCode.decisionContractError,
-        cause: e,
-      );
-    }
+    final Map<String, Object?> data = await _postDecisionJson(
+      _client,
+      _endpointUri,
+      headers: headers,
+      payload: buildCompletionPayload(question, stateText),
+      timeoutSeconds: timeoutSeconds,
+      label: 'StepZeroLogprobAdapter',
+    );
     final Map<String, double>? topLogprobs = _extractStepZeroTopLogprobs(data);
     if (topLogprobs == null) {
       throw DecisionModelError(
@@ -958,11 +1141,29 @@ class StepZeroLogprobAdapter implements PlaygroundBackend {
       );
     }
     if (batch.questions.isEmpty) return const [];
-    final String stateText = _formatBatchState(batch);
-    return Future.wait([
-      for (final DecisionQuestion q in batch.questions)
-        _scoreQuestion(q, stateText),
+    final String stateText = _appendText(
+      _formatBatchState(batch),
+      _inputPartsText(batch),
+    );
+    final List<DecisionQuestion> questions = batch.questions;
+    final results = List<DecisionAnswer?>.filled(questions.length, null);
+    var next = 0;
+    Future<void> worker() async {
+      while (next < questions.length) {
+        final int index = next++;
+        results[index] = await _scoreQuestion(questions[index], stateText);
+      }
+    }
+
+    await Future.wait([
+      for (
+        var i = 0;
+        i < math.min(stepZeroMaxConcurrency, questions.length);
+        i++
+      )
+        worker(),
     ]);
+    return [for (final DecisionAnswer? a in results) a!];
   }
 
   @override

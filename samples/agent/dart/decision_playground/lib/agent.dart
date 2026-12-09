@@ -268,7 +268,6 @@ final class _ContextSession {
     required this.contextId,
     required this.mode,
     required this.backendKind,
-    required this.rendererState,
   });
 
   final String contextId;
@@ -277,8 +276,45 @@ final class _ContextSession {
   _ManagedBackend? customBackend;
   double? budgetMs;
   int turn = 0;
-  final RendererState rendererState;
   Map<String, Object?>? lastTrace;
+}
+
+/// How the Stage 1 block of a turn was produced (inspector `stage1.source`).
+enum _Stage1Source {
+  llm('llm'),
+  directTool('direct_tool'),
+  toolCall('tool_call'),
+  pastedJson('pasted_json');
+
+  const _Stage1Source(this.wireValue);
+
+  final String wireValue;
+}
+
+/// Terminal synthesis stage of a turn (inspector `decisionOutput.stage`).
+enum _DecisionStage {
+  templateSelect('template_select'),
+  archetype('archetype'),
+  abstainFallback('abstain_fallback');
+
+  const _DecisionStage(this.wireValue);
+
+  final String wireValue;
+}
+
+/// Applies [redactPayload] to a map or list trace payload so pasted or tool
+/// secrets never reach inspector traces.
+Object? _redactTracePayload(Object? payload) {
+  if (payload is Map) {
+    return redactPayload({
+      for (final MapEntry<Object?, Object?> e in payload.entries)
+        '${e.key}': e.value,
+    });
+  }
+  if (payload is List) {
+    return redactPayload({'items': payload})['items'];
+  }
+  return payload;
 }
 
 List<Map<String, Object?>> _textCardMessages(
@@ -445,7 +481,7 @@ Map<String, Object?> _serializeRawAnswer(
 Map<String, Object?> _buildDecisionOutputStage(
   List<DecisionQuestion> questions,
   List<DecisionAnswer> answers, {
-  required String stage,
+  required _DecisionStage stage,
   required double confidence,
   required String? selectedTemplateId,
 }) {
@@ -456,7 +492,7 @@ Map<String, Object?> _buildDecisionOutputStage(
     for (final DecisionQuestion q in questions) q.id: q,
   };
   return <String, Object?>{
-    'stage': stage,
+    'stage': stage.wireValue,
     'confidence': double.parse(confidence.toStringAsFixed(4)),
     'fitScore': null,
     'selectedTemplateId': selectedTemplateId,
@@ -481,16 +517,17 @@ Map<String, Object?> _buildTurnTrace({
   required String query,
   required PlaygroundMode mode,
   required String surfaceId,
-  required String stage,
+  required _DecisionStage stage,
   required double confidence,
   required String? selectedTemplateId,
   required List<Map<String, Object?>> messages,
   required RecordingBackend backend,
   required double totalLatencyMs,
-  String stage1Source = 'prompt',
+  required _Stage1Source stage1Source,
   String? toolName,
   Object? payload,
 }) {
+  final Object? safePayload = _redactTracePayload(payload);
   final (
     List<DecisionQuestion> questions,
     List<DecisionAnswer> answers,
@@ -551,18 +588,18 @@ Map<String, Object?> _buildTurnTrace({
     'compare': false,
     'activeMode': mode.wireValue,
     'stage1': {
-      'source': stage1Source,
+      'source': stage1Source.wireValue,
       'model': null,
       'llmCalls': 0,
       'latencyMs': 0.0,
       'promptTokens': 0,
       'outputTokens': 0,
-      'rawText': payload != null ? jsonEncode(payload) : query,
+      'rawText': safePayload != null ? jsonEncode(safePayload) : query,
       'toolName': toolName,
       'toolArgs': null,
       'block': {
         'intent': query,
-        'payload': payload,
+        'payload': safePayload,
         'surfaceId': surfaceId,
         'title': null,
         'summary': null,
@@ -809,7 +846,6 @@ class PlaygroundAgent {
       contextId: contextId,
       mode: initialMode,
       backendKind: _defaultBackend.backend.backendKind,
-      rendererState: RendererState([_catalog]),
     );
     _sessions[contextId] = session;
     return session;
@@ -867,13 +903,13 @@ class PlaygroundAgent {
             query: 'action:$actionName',
             mode: session.mode,
             surfaceId: surfaceId,
-            stage: 'client_action',
+            stage: _DecisionStage.templateSelect,
             confidence: 1.0,
             selectedTemplateId: null,
             messages: messages,
             backend: RecordingBackend(activeBackend),
             totalLatencyMs: 0.0,
-            stage1Source: 'direct_tool',
+            stage1Source: _Stage1Source.directTool,
             payload: {'action': safeAction},
           )
         : null;
@@ -939,13 +975,13 @@ class PlaygroundAgent {
               query: 'callAgentFunction',
               mode: PlaygroundMode.rpc,
               surfaceId: 'rpc_form',
-              stage: 'rpc_predicate',
+              stage: _DecisionStage.templateSelect,
               confidence: 1.0,
               selectedTemplateId: null,
               messages: outMessages,
               backend: turnBackend,
               totalLatencyMs: stopwatch.elapsedMicroseconds / 1000.0,
-              stage1Source: 'rpc',
+              stage1Source: _Stage1Source.directTool,
             )
           : null;
       session.lastTrace = trace;
@@ -1146,7 +1182,12 @@ class PlaygroundAgent {
       );
     }
     session.turn++;
-    return _bindTool(tool, session, includeTrace: includeTrace);
+    return _bindTool(
+      tool,
+      session,
+      source: _Stage1Source.directTool,
+      includeTrace: includeTrace,
+    );
   }
 
   PlaygroundTurnResult _statusCard(
@@ -1181,6 +1222,75 @@ class PlaygroundAgent {
     ].join('\n');
   }
 
+  /// Records the inspector trace of a finished turn on [session] (when
+  /// [includeTrace] is set) and wraps [messages] in a [PlaygroundTurnResult].
+  PlaygroundTurnResult _finishTurn(
+    _ContextSession session,
+    RecordingBackend backend, {
+    required PlaygroundMode mode,
+    required String query,
+    required String surfaceId,
+    required List<Map<String, Object?>> messages,
+    required _DecisionStage stage,
+    required double confidence,
+    required String? selectedTemplateId,
+    required double totalLatencyMs,
+    required bool includeTrace,
+    required String text,
+    _Stage1Source source = _Stage1Source.llm,
+    String? toolName,
+    Object? payload,
+  }) {
+    final Map<String, Object?>? trace = includeTrace
+        ? _buildTurnTrace(
+            turn: session.turn,
+            query: query,
+            mode: mode,
+            surfaceId: surfaceId,
+            stage: stage,
+            confidence: confidence,
+            selectedTemplateId: selectedTemplateId,
+            messages: messages,
+            backend: backend,
+            totalLatencyMs: totalLatencyMs,
+            stage1Source: source,
+            toolName: toolName,
+            payload: payload,
+          )
+        : null;
+    session.lastTrace = trace;
+    return PlaygroundTurnResult(
+      messages: messages,
+      mode: mode,
+      backendKind: backend.backendKind,
+      text: text,
+      trace: trace,
+    );
+  }
+
+  /// Returns a text card explaining [reason] when [abstained], otherwise the
+  /// JSON form of [rendered].
+  List<Map<String, Object?>> _renderedOrAbstainCard(
+    String surfaceId, {
+    required bool abstained,
+    required String title,
+    required String reason,
+    required List<AgentToRendererMessage> rendered,
+  }) => abstained
+      ? _textCardMessages(surfaceId, _catalog.id, title, reason)
+      : [for (final AgentToRendererMessage m in rendered) m.toJson()];
+
+  static _DecisionStage _cascadeStage(CascadeTier tier) => switch (tier) {
+    CascadeTier.template => _DecisionStage.templateSelect,
+    CascadeTier.textOnly => _DecisionStage.abstainFallback,
+    CascadeTier.prunedCatalog ||
+    CascadeTier.fullCatalog ||
+    CascadeTier.sandboxApp => _DecisionStage.archetype,
+  };
+
+  static double _elapsedMs(Stopwatch stopwatch) =>
+      stopwatch.elapsedMicroseconds / 1000.0;
+
   Future<PlaygroundTurnResult> _runCascadeTurn(
     String prompt,
     _ContextSession session, {
@@ -1198,17 +1308,20 @@ class PlaygroundAgent {
     );
     stopwatch.stop();
     final surfaceId = 'cascade_${session.turn}';
+    final ExpressSurfaceTemplate? template =
+        decision.tier == CascadeTier.template ? decision.template : null;
     final List<Map<String, Object?>> messages;
-    if (decision.tier == CascadeTier.template && decision.template != null) {
+    if (template != null) {
       final PlaygroundToolEntry? matchingTool = _matchToolForTemplate(
-        decision.template!.id,
+        template.id,
       );
-      final Map<String, Object?> data = matchingTool?.run() ?? const {};
-      final List<AgentToRendererMessage> rendered = decision.template!.render(
-        surfaceId,
-        data,
-      );
-      messages = [for (final AgentToRendererMessage m in rendered) m.toJson()];
+      final Map<String, Object?> data = matchingTool != null
+          ? redactPayload(matchingTool.run())
+          : const {};
+      messages = [
+        for (final AgentToRendererMessage m in template.render(surfaceId, data))
+          m.toJson(),
+      ];
     } else {
       messages = _textCardMessages(
         surfaceId,
@@ -1218,27 +1331,19 @@ class PlaygroundAgent {
             '(needs_ui=${decision.needsUiProbability.toStringAsFixed(2)})',
       );
     }
-    final Map<String, Object?>? trace = includeTrace
-        ? _buildTurnTrace(
-            turn: session.turn,
-            query: prompt,
-            mode: PlaygroundMode.cascade,
-            surfaceId: surfaceId,
-            stage: decision.tier.wireValue,
-            confidence: decision.tierConfidence,
-            selectedTemplateId: decision.template?.id,
-            messages: messages,
-            backend: turnBackend,
-            totalLatencyMs: stopwatch.elapsedMicroseconds / 1000.0,
-          )
-        : null;
-    session.lastTrace = trace;
-    return PlaygroundTurnResult(
-      messages: messages,
+    return _finishTurn(
+      session,
+      turnBackend,
       mode: PlaygroundMode.cascade,
-      backendKind: turnBackend.backendKind,
+      query: prompt,
+      surfaceId: surfaceId,
+      messages: messages,
+      stage: _cascadeStage(decision.tier),
+      confidence: decision.tierConfidence,
+      selectedTemplateId: decision.template?.id,
+      totalLatencyMs: _elapsedMs(stopwatch),
+      includeTrace: includeTrace,
       text: decision.reason,
-      trace: trace,
     );
   });
 
@@ -1262,6 +1367,7 @@ class PlaygroundAgent {
     PlaygroundToolEntry tool,
     _ContextSession session, {
     Object? payloadOverride,
+    required _Stage1Source source,
     required bool includeTrace,
   }) => _withTurnBackend(session, (RecordingBackend turnBackend) async {
     final binder = ToolPointerBinder(
@@ -1278,43 +1384,37 @@ class PlaygroundAgent {
       payload,
       actions: tool.actions,
       surfaceId: surfaceId,
-      rendererState: session.rendererState,
+      rendererState: RendererState([_catalog]),
     );
     stopwatch.stop();
-    final List<Map<String, Object?>> messages = result.abstained
-        ? _textCardMessages(
-            surfaceId,
-            _catalog.id,
-            'Binder Abstained',
-            result.reason.isNotEmpty ? result.reason : 'No eligible target.',
-          )
-        : [for (final AgentToRendererMessage m in result.messages) m.toJson()];
-    final Map<String, Object?>? trace = includeTrace
-        ? _buildTurnTrace(
-            turn: session.turn,
-            query: tool.intent,
-            mode: PlaygroundMode.binder,
-            surfaceId: surfaceId,
-            stage: result.abstained ? 'abstain' : 'template_bind',
-            confidence: result.confidence,
-            selectedTemplateId: result.targetId,
-            messages: messages,
-            backend: turnBackend,
-            totalLatencyMs: stopwatch.elapsedMicroseconds / 1000.0,
-            stage1Source: 'tool',
-            toolName: tool.name,
-            payload: payload,
-          )
-        : null;
-    session.lastTrace = trace;
-    return PlaygroundTurnResult(
-      messages: messages,
+    return _finishTurn(
+      session,
+      turnBackend,
       mode: PlaygroundMode.binder,
-      backendKind: turnBackend.backendKind,
+      query: tool.intent,
+      surfaceId: surfaceId,
+      messages: _renderedOrAbstainCard(
+        surfaceId,
+        abstained: result.abstained,
+        title: 'Binder Abstained',
+        reason: result.reason.isNotEmpty
+            ? result.reason
+            : 'No eligible target.',
+        rendered: result.messages,
+      ),
+      stage: result.abstained
+          ? _DecisionStage.abstainFallback
+          : _DecisionStage.templateSelect,
+      confidence: result.confidence,
+      selectedTemplateId: result.targetId,
+      totalLatencyMs: _elapsedMs(stopwatch),
+      includeTrace: includeTrace,
       text: result.reason.isNotEmpty
           ? result.reason
           : 'Bound ${result.targetId}',
-      trace: trace,
+      source: source,
+      toolName: tool.name,
+      payload: payload,
     );
   });
 
@@ -1327,6 +1427,9 @@ class PlaygroundAgent {
     _pickToolForPrompt(prompt),
     session,
     payloadOverride: pastedPayload,
+    source: pastedPayload != null
+        ? _Stage1Source.pastedJson
+        : _Stage1Source.toolCall,
     includeTrace: includeTrace,
   );
 
@@ -1362,10 +1465,11 @@ class PlaygroundAgent {
               'component': 'TextField',
               'label': 'Bug description',
               'value': {'@path': '/description'},
-              'checks': [
+              '@checks': [
                 {
                   'condition': {
                     '@call': 'is_actionable_bug_report',
+                    'catalogId': _catalog.id,
                     'args': {
                       'value': {'@path': '/description'},
                     },
@@ -1386,27 +1490,21 @@ class PlaygroundAgent {
         },
       },
     ];
-    final Map<String, Object?>? trace = includeTrace
-        ? _buildTurnTrace(
-            turn: session.turn,
-            query: prompt,
-            mode: PlaygroundMode.rpc,
-            surfaceId: surfaceId,
-            stage: 'rpc_form',
-            confidence: 1.0,
-            selectedTemplateId: 'bug_report_form',
-            messages: messages,
-            backend: RecordingBackend(activeBackend),
-            totalLatencyMs: 0.0,
-          )
-        : null;
-    session.lastTrace = trace;
-    return PlaygroundTurnResult(
-      messages: messages,
+    return _finishTurn(
+      session,
+      RecordingBackend(activeBackend),
       mode: PlaygroundMode.rpc,
-      backendKind: activeBackend.backendKind,
+      query: prompt,
+      surfaceId: surfaceId,
+      messages: messages,
+      stage: _DecisionStage.templateSelect,
+      confidence: 1.0,
+      selectedTemplateId: 'bug_report_form',
+      totalLatencyMs: 0.0,
+      includeTrace: includeTrace,
       text: 'Rendered RPC predicate form.',
-      trace: trace,
+      source: _Stage1Source.directTool,
+      toolName: 'is_actionable_bug_report',
     );
   }
 
@@ -1436,39 +1534,34 @@ class PlaygroundAgent {
       prompt.isEmpty ? 'Show host status' : prompt,
       payload,
       surfaceId: surfaceId,
-      rendererState: session.rendererState,
+      rendererState: RendererState([_catalog]),
     );
     stopwatch.stop();
-    final List<Map<String, Object?>> messages = result.abstained
-        ? _textCardMessages(
-            surfaceId,
-            _catalog.id,
-            'Gated Abstained',
-            result.reason.isNotEmpty ? result.reason : 'Abstained.',
-          )
-        : [for (final AgentToRendererMessage m in result.messages) m.toJson()];
-    final Map<String, Object?>? trace = includeTrace
-        ? _buildTurnTrace(
-            turn: session.turn,
-            query: prompt,
-            mode: PlaygroundMode.gated,
-            surfaceId: surfaceId,
-            stage: result.abstained ? 'abstain' : 'gated_evaluate',
-            confidence: 1.0,
-            selectedTemplateId: result.templateId,
-            messages: messages,
-            backend: turnBackend,
-            totalLatencyMs: stopwatch.elapsedMicroseconds / 1000.0,
-            payload: payload,
-          )
-        : null;
-    session.lastTrace = trace;
-    return PlaygroundTurnResult(
-      messages: messages,
+    return _finishTurn(
+      session,
+      turnBackend,
       mode: PlaygroundMode.gated,
-      backendKind: turnBackend.backendKind,
+      query: prompt,
+      surfaceId: surfaceId,
+      messages: _renderedOrAbstainCard(
+        surfaceId,
+        abstained: result.abstained,
+        title: 'Gated Abstained',
+        reason: result.reason.isNotEmpty ? result.reason : 'Abstained.',
+        rendered: result.messages,
+      ),
+      stage: result.abstained
+          ? _DecisionStage.abstainFallback
+          : _DecisionStage.templateSelect,
+      confidence: 1.0,
+      selectedTemplateId: result.templateId,
+      totalLatencyMs: _elapsedMs(stopwatch),
+      includeTrace: includeTrace,
       text: 'Kept: ${result.keptComponentIds.join(', ')}',
-      trace: trace,
+      source: pastedPayload != null
+          ? _Stage1Source.pastedJson
+          : _Stage1Source.directTool,
+      payload: payload,
     );
   });
 
@@ -1510,40 +1603,32 @@ class PlaygroundAgent {
     final ProseUpgradeResult result = await proseUpgrader.upgrade(
       prose,
       surfaceId: surfaceId,
-      rendererState: session.rendererState,
+      rendererState: RendererState([_catalog]),
     );
     stopwatch.stop();
-    final List<Map<String, Object?>> messages = result.abstained
-        ? _textCardMessages(
-            surfaceId,
-            _catalog.id,
-            'Prose Abstained',
-            result.reason.isNotEmpty
-                ? result.reason
-                : 'No concrete record detected.',
-          )
-        : [for (final AgentToRendererMessage m in result.messages) m.toJson()];
-    final Map<String, Object?>? trace = includeTrace
-        ? _buildTurnTrace(
-            turn: session.turn,
-            query: prose,
-            mode: PlaygroundMode.prose,
-            surfaceId: surfaceId,
-            stage: result.abstained ? 'abstain' : 'prose_upgrade',
-            confidence: result.templateConfidence,
-            selectedTemplateId: result.templateId,
-            messages: messages,
-            backend: turnBackend,
-            totalLatencyMs: stopwatch.elapsedMicroseconds / 1000.0,
-          )
-        : null;
-    session.lastTrace = trace;
-    return PlaygroundTurnResult(
-      messages: messages,
+    return _finishTurn(
+      session,
+      turnBackend,
       mode: PlaygroundMode.prose,
-      backendKind: turnBackend.backendKind,
+      query: prose,
+      surfaceId: surfaceId,
+      messages: _renderedOrAbstainCard(
+        surfaceId,
+        abstained: result.abstained,
+        title: 'Prose Abstained',
+        reason: result.reason.isNotEmpty
+            ? result.reason
+            : 'No concrete record detected.',
+        rendered: result.messages,
+      ),
+      stage: result.abstained
+          ? _DecisionStage.abstainFallback
+          : _DecisionStage.templateSelect,
+      confidence: result.templateConfidence,
+      selectedTemplateId: result.templateId,
+      totalLatencyMs: _elapsedMs(stopwatch),
+      includeTrace: includeTrace,
       text: result.abstained ? result.reason : 'Upgraded prose',
-      trace: trace,
     );
   });
 }

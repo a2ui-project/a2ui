@@ -236,19 +236,16 @@ class PlaygroundServer {
     stderr.writeln('PlaygroundServer $context: $error\n$stackTrace');
   }
 
-  void _applyCors(HttpRequest request, HttpResponse response) {
-    final String? origin = request.headers.value('origin');
-    if (origin != null && _allowedCorsOriginRe.hasMatch(origin)) {
-      response.headers
-        ..set('access-control-allow-origin', origin)
-        ..set('access-control-allow-credentials', 'true')
-        ..set('access-control-allow-methods', 'GET, POST, OPTIONS')
-        ..set(
-          'access-control-allow-headers',
-          'content-type, authorization, x-a2a-extensions',
-        )
-        ..set('vary', 'Origin');
-    }
+  void _applyCors(String? origin, HttpResponse response) {
+    if (origin == null) return;
+    response.headers
+      ..set('access-control-allow-origin', origin)
+      ..set('access-control-allow-methods', 'GET, POST, OPTIONS')
+      ..set(
+        'access-control-allow-headers',
+        'content-type, authorization, x-a2a-extensions',
+      )
+      ..set('vary', 'Origin');
   }
 
   Future<String> _readRequestBody(HttpRequest request) async {
@@ -268,7 +265,17 @@ class PlaygroundServer {
   Future<void> _handleRequest(HttpRequest request) async {
     final HttpResponse response = request.response;
     try {
-      _applyCors(request, response);
+      // Browsers send simple cross-origin POSTs without a preflight, so CORS
+      // headers alone cannot stop a foreign page from driving the agent (and
+      // spending the developer's API key). Reject disallowed origins outright.
+      final String? origin = request.headers.value('origin');
+      if (origin != null && !_allowedCorsOriginRe.hasMatch(origin)) {
+        await _writeJson(response, HttpStatus.forbidden, {
+          'error': 'Origin not allowed.',
+        });
+        return;
+      }
+      _applyCors(origin, response);
       if (request.method == 'OPTIONS') {
         response.statusCode = HttpStatus.noContent;
         await response.close();
