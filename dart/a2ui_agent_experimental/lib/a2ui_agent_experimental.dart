@@ -26,6 +26,7 @@ export 'src/decision/binder/binder.dart'
         BindResult,
         BinderConfig,
         BindingState,
+        ComponentTarget,
         ExpressSurfaceTemplate,
         PointerInspector,
         StateFormatter,
@@ -44,6 +45,7 @@ export 'src/decision/cascade/router.dart'
 export 'src/decision/catalog_graph.dart' show CatalogDecisionGraph;
 export 'src/decision/gated/evaluator.dart'
     show
+        GateDecisionKind,
         GateDecisionRecord,
         GateSpec,
         GatedTemplateEvaluator,
@@ -84,9 +86,12 @@ export 'src/decision/models.dart'
         coerceDecisionPayload;
 export 'src/decision/payload_inspector.dart'
     show
+        BudgetExhaustedPolicy,
         DefaultSecretFilter,
+        FunctionSecretFilter,
         PointerSummary,
         PointerValueType,
+        SecretFilter,
         inspectPointers,
         isSecretPointer,
         redactPayload,
@@ -97,6 +102,7 @@ export 'src/decision/prose/upgrader.dart'
         ExtractedField,
         ExtractionResult,
         ExtractionThresholds,
+        ExtractorErrorPolicy,
         FieldExtractionError,
         FieldExtractor,
         FieldType,

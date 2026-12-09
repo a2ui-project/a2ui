@@ -52,6 +52,11 @@ List<Map<String, Object?>> _loadSuite(String filename) {
   return [for (final Object? item in list) item! as Map<String, Object?>];
 }
 
+/// Converts YAML float seconds into a [Duration].
+Duration _seconds(Object? value) => Duration(
+  microseconds: ((value! as num) * Duration.microsecondsPerSecond).round(),
+);
+
 final class _SimpleTemplateSpec implements SurfaceTemplateSpec {
   const _SimpleTemplateSpec({
     required this.id,
@@ -421,7 +426,7 @@ Future<void> _runBinderCase(Map<String, Object?> c) async {
     binder = ToolPointerBinder(
       model.call,
       transportCatalogs: [catalog],
-      componentTargets: [c['component_target']! as String],
+      componentTargets: [ComponentTarget(c['component_target']! as String)],
     );
   } else {
     fail('Unknown binder operation: $op');
@@ -498,7 +503,7 @@ Future<void> _runRpcCase(Map<String, Object?> c) async {
     final model = MockDecisionModel(
       scriptedAnswers: (c['scripted']! as Map).cast<String, Object?>(),
     );
-    final limiter = SessionRateLimiter(maxCalls: 10, windowSeconds: 60.0);
+    final limiter = SessionRateLimiter(maxCalls: 10);
     final List<AgentFunction> fns = buildPredicateAgentFunctions(
       model.call,
       [spec],
@@ -518,15 +523,15 @@ Future<void> _runRpcCase(Map<String, Object?> c) async {
     return;
   }
   if (op == 'rate_limiter') {
-    var currentTime = 0.0;
+    Duration currentTime = Duration.zero;
     final limiter = SessionRateLimiter(
       maxCalls: c['max_calls']! as int,
-      windowSeconds: (c['window_seconds']! as num).toDouble(),
+      window: _seconds(c['window_seconds']),
       clock: () => currentTime,
     );
     for (final rawStep in c['steps']! as List<Object?>) {
       final step = rawStep! as Map<String, Object?>;
-      currentTime = (step['now']! as num).toDouble();
+      currentTime = _seconds(step['now']);
       final sid = step['session_id']! as String;
       if (step['expect_allowed'] == true) {
         limiter.acquire(sid);
@@ -642,7 +647,7 @@ Future<void> _runProseCase(Map<String, Object?> c) async {
   final template = ProseTemplateSpec(
     id: t['id']! as String,
     description: t['description']! as String,
-    surface: surfaceSpec,
+    surface: ExpressSurfaceTemplate(surfaceSpec, catalogs: [catalog]),
     fields: fields,
   );
   final Map<String, Object?> rawExtracted =
@@ -680,7 +685,11 @@ Future<void> _runProseCase(Map<String, Object?> c) async {
   );
   final exp = c['expect']! as Map<String, Object?>;
   expect(result.abstained, exp['abstained']);
+  if (exp['extractor_calls'] case final int calls) {
+    expect(extractor.calls, calls);
+  }
   if (exp['abstained'] == true) {
+    expect(state.surfaceCatalogs, isEmpty);
     if (exp['reason_contains'] case final String needle) {
       expect(result.reason.toLowerCase(), contains(needle));
     }

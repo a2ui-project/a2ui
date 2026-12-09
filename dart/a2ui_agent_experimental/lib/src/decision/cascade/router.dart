@@ -32,7 +32,47 @@ const String _noParentSentinel = '\x00__no_parent__';
 
 /// Machine-readable explanation for a [RouteDecision].
 @experimental
-typedef RouteReason = String;
+enum RouteReason {
+  /// The `gate:needs_ui` probability fell below the threshold.
+  needsUiBelowThreshold('needs_ui_below_threshold'),
+
+  /// A tight latency budget left no registered template to use.
+  tightBudgetNoTemplates('tight_budget_no_templates'),
+
+  /// A tight latency budget routed straight to a confident template.
+  tightBudgetTemplate('tight_budget_template'),
+
+  /// A tight latency budget found no template above the threshold.
+  tightBudgetBelowTemplateThreshold('tight_budget_below_template_threshold'),
+
+  /// The catalogs hold more components than `maxComponents` allows pruning.
+  catalogExceedsMaxComponents('catalog_exceeds_max_components'),
+
+  /// Pruning questions would exceed `maxQuestions`.
+  batchExceedsMaxQuestions('batch_exceeds_max_questions'),
+
+  /// Pruning kept no component that can root a surface.
+  prunedCatalogEmpty('pruned_catalog_empty'),
+
+  /// The pruned catalog tier was selected.
+  selectedPrunedCatalog('selected_pruned_catalog'),
+
+  /// The tier distribution had no positive mass.
+  tierDistributionEmpty('tier_distribution_empty'),
+
+  /// A registered template was selected.
+  selectedTemplate('selected_template'),
+
+  /// The sandbox app tier was selected.
+  selectedSandboxApp('selected_sandbox_app'),
+
+  /// The full catalog tier was selected.
+  selectedFullCatalog('selected_full_catalog');
+
+  const RouteReason(this.wireValue);
+
+  final String wireValue;
+}
 
 /// Minimal interface for templates registered with [DecisionCascadeRouter].
 @experimental
@@ -124,13 +164,13 @@ final class CascadeConfig {
 final class RouteDecision<T extends SurfaceTemplateSpec> {
   RouteDecision({
     required this.tier,
+    required this.reason,
     List<CatalogApi> catalogs = const [],
     this.templateId,
     this.template,
     this.needsUiProbability = 0.0,
     this.tierConfidence = 0.0,
     this.templateConfidence = 0.0,
-    this.reason = '',
     List<DecisionAnswer> answers = const [],
   }) : catalogs = List<CatalogApi>.unmodifiable(catalogs),
        answers = List<DecisionAnswer>.unmodifiable(answers);
@@ -532,11 +572,12 @@ ComponentNodeSpec? _effectiveNodeSpec(
     catalog.id,
     compName,
   ));
-  if (spec == null ||
-      api.allowedParents == null ||
-      api.allowedParents!.isNotEmpty) {
-    return spec;
-  }
+  if (spec == null) return null;
+  final bool noParents =
+      api.allowedParents != null && api.allowedParents!.isEmpty;
+  final bool noChildren =
+      api.allowedChildren != null && api.allowedChildren!.isEmpty;
+  if (!noParents && !noChildren) return spec;
   return ComponentNodeSpec(
     name: spec.name,
     catalogId: spec.catalogId,
@@ -544,8 +585,10 @@ ComponentNodeSpec? _effectiveNodeSpec(
     slots: spec.slots,
     isContainer: spec.isContainer,
     hasActionSlot: spec.hasActionSlot,
-    allowedParents: const [_noParentSentinel],
-    allowedChildren: spec.allowedChildren,
+    allowedParents: noParents ? const [_noParentSentinel] : spec.allowedParents,
+    allowedChildren: noChildren
+        ? const [_noParentSentinel]
+        : spec.allowedChildren,
   );
 }
 
@@ -884,6 +927,11 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
   }
 
   /// Evaluates UI gating, tier routing, and component pruning in one batch.
+  ///
+  /// Throws [A2uiCatalogError] when [catalogs] mix protocol versions or
+  /// combine several catalogs before v1.0. Deprecated v0.8
+  /// catalogs never reach the router: `Catalog.fromJson` rejects a document
+  /// that declares `protocolVersion` 0.8 with [A2uiCatalogError].
   Future<RouteDecision<T>> route(
     String prompt,
     List<CatalogApi> catalogs, {
@@ -892,7 +940,7 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
     Map<String, Object?>? context,
     List<ConversationTurn> conversation = const [],
     List<InputPart> inputParts = const [],
-    double? timeoutSeconds,
+    Duration? timeout,
   }) async {
     _validateRouteInputs(catalogs, latencyBudgetMs);
     final Set<String> activeCatalogIds = {
@@ -942,7 +990,7 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
     final List<DecisionAnswer> answers = await invokeDecisionModel(
       _decisionModel,
       batch,
-      timeoutSeconds: timeoutSeconds,
+      timeout: timeout,
     );
     final answerMap = <String, DecisionAnswer>{
       for (final DecisionAnswer a in answers) a.questionId: a,
@@ -954,7 +1002,7 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
         tier: CascadeTier.textOnly,
         needsUiProbability: safeProb,
         tierConfidence: 1.0 - safeProb,
-        reason: 'needs_ui_below_threshold',
+        reason: RouteReason.needsUiBelowThreshold,
         answers: answers,
       );
     }
@@ -992,7 +1040,7 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
         tier: CascadeTier.textOnly,
         needsUiProbability: needsUiProb,
         tierConfidence: 1.0,
-        reason: 'tight_budget_no_templates',
+        reason: RouteReason.tightBudgetNoTemplates,
         answers: answers,
       );
     }
@@ -1009,7 +1057,7 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
         needsUiProbability: needsUiProb,
         tierConfidence: tmplProb,
         templateConfidence: tmplProb,
-        reason: 'tight_budget_template',
+        reason: RouteReason.tightBudgetTemplate,
         answers: answers,
       );
     }
@@ -1017,7 +1065,7 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
       tier: CascadeTier.textOnly,
       needsUiProbability: needsUiProb,
       tierConfidence: 1.0 - (tmpl != null ? tmplProb : 0.0),
-      reason: 'tight_budget_below_template_threshold',
+      reason: RouteReason.tightBudgetBelowTemplateThreshold,
       answers: answers,
     );
   }
@@ -1050,7 +1098,7 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
         tier: CascadeTier.fullCatalog,
         catalogs: catalogs,
         needsUiProbability: needsUiProb,
-        reason: 'tier_distribution_empty',
+        reason: RouteReason.tierDistributionEmpty,
         answers: answers,
       );
     }
@@ -1068,7 +1116,7 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
           needsUiProbability: needsUiProb,
           tierConfidence: tierProb,
           templateConfidence: tmplProb,
-          reason: 'selected_template',
+          reason: RouteReason.selectedTemplate,
           answers: answers,
         );
       }
@@ -1089,7 +1137,7 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
           tier: CascadeTier.fullCatalog,
           catalogs: catalogs,
           needsUiProbability: needsUiProb,
-          reason: 'tier_distribution_empty',
+          reason: RouteReason.tierDistributionEmpty,
           answers: answers,
         );
       }
@@ -1112,7 +1160,7 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
         catalogs: catalogs,
         needsUiProbability: needsUiProb,
         tierConfidence: tierProb,
-        reason: 'selected_sandbox_app',
+        reason: RouteReason.selectedSandboxApp,
         answers: answers,
       );
     }
@@ -1121,7 +1169,7 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
       catalogs: catalogs,
       needsUiProbability: needsUiProb,
       tierConfidence: tierProb,
-      reason: 'selected_full_catalog',
+      reason: RouteReason.selectedFullCatalog,
       answers: answers,
     );
   }
@@ -1142,7 +1190,7 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
         catalogs: catalogs,
         needsUiProbability: needsUiProb,
         tierConfidence: tierProb,
-        reason: 'catalog_exceeds_max_components',
+        reason: RouteReason.catalogExceedsMaxComponents,
         answers: answers,
       );
     }
@@ -1152,7 +1200,7 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
         catalogs: catalogs,
         needsUiProbability: needsUiProb,
         tierConfidence: tierProb,
-        reason: 'batch_exceeds_max_questions',
+        reason: RouteReason.batchExceedsMaxQuestions,
         answers: answers,
       );
     }
@@ -1169,7 +1217,7 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
         catalogs: catalogs,
         needsUiProbability: needsUiProb,
         tierConfidence: tierProb,
-        reason: 'pruned_catalog_empty',
+        reason: RouteReason.prunedCatalogEmpty,
         answers: answers,
       );
     }
@@ -1178,7 +1226,7 @@ class DecisionCascadeRouter<T extends SurfaceTemplateSpec> {
       catalogs: pruned,
       needsUiProbability: needsUiProb,
       tierConfidence: tierProb,
-      reason: 'selected_pruned_catalog',
+      reason: RouteReason.selectedPrunedCatalog,
       answers: answers,
     );
   }

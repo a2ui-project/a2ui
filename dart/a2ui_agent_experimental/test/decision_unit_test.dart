@@ -16,8 +16,6 @@
 
 import 'package:a2ui_agent/a2ui_agent.dart';
 import 'package:a2ui_agent_experimental/a2ui_agent_experimental.dart';
-import 'package:a2ui_agent_experimental/src/decision/payload_inspector.dart'
-    show composeSecretFilter;
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:test/test.dart';
 
@@ -51,7 +49,11 @@ ProseSurfaceUpgrader _singleFieldUpgrader({
   required FieldType fieldType,
   required Object value,
   required String sourceSpan,
-  bool Function(PointerSummary)? isSecret,
+  SecretFilter? isSecret,
+  SurfaceTemplate? surface,
+  FieldExtractor? extractor,
+  DecisionModel? model,
+  ExtractorErrorPolicy onExtractorError = ExtractorErrorPolicy.raise,
 }) {
   final surfaceSpec = ExpressSurfaceSpec(
     id: 'card',
@@ -62,7 +64,8 @@ ProseSurfaceUpgrader _singleFieldUpgrader({
   final template = ProseTemplateSpec(
     id: 'card',
     description: 'Single-field card',
-    surface: surfaceSpec,
+    surface:
+        surface ?? ExpressSurfaceTemplate(surfaceSpec, catalogs: [catalog]),
     fields: [
       TypedFieldSpec(
         path: '/val',
@@ -71,76 +74,196 @@ ProseSurfaceUpgrader _singleFieldUpgrader({
       ),
     ],
   );
-  final extractor = DeterministicMockExtractor({
-    '/val': ExtractedField(
-      path: '/val',
-      value: value,
-      found: true,
-      confidence: 0.99,
-      pNull: 0.01,
-      sourceSpan: sourceSpan,
-    ),
-  });
-  final model = MockDecisionModel(
-    scriptedAnswers: const {
-      'gate:has_structured_content': 0.95,
-      'select:template': 'card',
-    },
-  );
+  final FieldExtractor activeExtractor =
+      extractor ??
+      DeterministicMockExtractor({
+        '/val': ExtractedField(
+          path: '/val',
+          value: value,
+          found: true,
+          confidence: 0.99,
+          pNull: 0.01,
+          sourceSpan: sourceSpan,
+        ),
+      });
   return ProseSurfaceUpgrader(
-    model.call,
-    extractor,
+    model ?? _proseGateModel().call,
+    activeExtractor,
     transportCatalogs: [catalog],
     templates: [template],
     isSecret: isSecret,
+    onExtractorError: onExtractorError,
   );
 }
 
+MockDecisionModel _proseGateModel() => MockDecisionModel(
+  scriptedAnswers: const {
+    'gate:has_structured_content': 0.95,
+    'select:template': 'card',
+  },
+);
+
+/// Delays each call to [inner] by the next entry of [delays] (the last entry
+/// repeats).
+DecisionModel _delayedModel(DecisionModel inner, List<Duration> delays) {
+  var call = 0;
+  return (DecisionBatch batch) async {
+    final int index = call < delays.length ? call : delays.length - 1;
+    call++;
+    await Future<void>.delayed(delays[index]);
+    return inner(batch);
+  };
+}
+
+int _batchPairs(DecisionBatch batch) => batch.questions.fold(
+  0,
+  (int sum, DecisionQuestion q) => sum + q.candidates().length,
+);
+
+/// A [FieldExtractor] that records its timeouts and answers after [delay],
+/// ignoring the timeout it is given.
+final class _SlowExtractor implements FieldExtractor {
+  _SlowExtractor(this.delay, this.fields);
+
+  final Duration delay;
+  final Map<String, ExtractedField> fields;
+  final List<Duration?> timeouts = [];
+
+  @override
+  String get modelId => 'slow';
+
+  @override
+  Future<ExtractionResult> extract(
+    String text,
+    List<TypedFieldSpec> specs, {
+    Duration? timeout,
+  }) async {
+    timeouts.add(timeout);
+    await Future<void>.delayed(delay);
+    return ExtractionResult(fields: fields);
+  }
+}
+
+/// A [SurfaceTemplate] that renders onto a fixed surface, ignoring the one
+/// it is asked for.
+final class _WrongSurfaceTemplate implements SurfaceTemplate {
+  const _WrongSurfaceTemplate(this.catalogId);
+
+  @override
+  final String? catalogId;
+
+  @override
+  String get id => 'card';
+
+  @override
+  String get description => 'Renders onto another surface';
+
+  @override
+  List<String> get requiredPaths => const [];
+
+  @override
+  List<AgentToRendererMessage> render(
+    String surfaceId,
+    Map<String, Object?> dataModel,
+  ) => [
+    AgentToRendererMessage.fromJson({
+      'version': '1.0',
+      'createSurface': {'surfaceId': 'elsewhere', 'catalogId': catalogId},
+    }),
+  ];
+}
+
+const Map<String, Object?> _badgeComponent = {
+  'Badge': {
+    'type': 'object',
+    'properties': {
+      'label': {r'$ref': r'common_types.json#/$defs/DynamicString'},
+      'title': {r'$ref': r'common_types.json#/$defs/DynamicString'},
+      'subtitle': {r'$ref': r'common_types.json#/$defs/DynamicString'},
+    },
+    'required': ['label', 'title', 'subtitle'],
+  },
+};
+
+/// A template whose `root` column shows `/name` and one gated extra line.
+GatedTemplateSpec _gatedSpec(String id, CatalogApi catalog) =>
+    GatedTemplateSpec(
+      id: id,
+      description: 'Gated $id',
+      catalogId: catalog.id,
+      components: const [
+        {
+          'id': 'root',
+          'component': 'Column',
+          'children': ['t', 'g'],
+        },
+        {
+          'id': 't',
+          'component': 'Text',
+          'text': {'@path': '/name'},
+        },
+        {
+          'id': 'g',
+          'component': 'Text',
+          'text': 'Extra',
+          '@metadata': {
+            'extensions': {
+              gateExtensionKey: {'condition': 'Show the extra line?'},
+            },
+          },
+        },
+      ],
+    );
+
 void main() {
   group('DefaultSecretFilter composition', () {
-    test('composeSecretFilter honors DefaultSecretFilter allowlist', () {
-      final filter = DefaultSecretFilter(allowlist: ['/token']);
-      final bool Function(PointerSummary)? composed = composeSecretFilter(
-        filter.call,
-      );
-      expect(composed, isNotNull);
+    test('redactPayload honors DefaultSecretFilter allowlist', () {
       expect(
-        composed!(
-          PointerSummary(path: '/token', valueType: PointerValueType.string),
-        ),
-        isFalse,
-      );
-      expect(
-        composed(
-          PointerSummary(path: '/password', valueType: PointerValueType.string),
-        ),
-        isTrue,
+        redactPayload({
+          'token': 'T',
+          'password': 'p',
+        }, isSecret: DefaultSecretFilter(allowlist: ['/token'])),
+        {'token': 'T'},
       );
     });
 
-    test('composeSecretFilter still composes custom predicates additively', () {
-      final bool Function(PointerSummary)? composed = composeSecretFilter(
-        (PointerSummary p) => p.key == 'ssn',
-      );
-      expect(composed, isNotNull);
+    test('custom filters compose additively with the built-in keys', () {
+      final filter = SecretFilter.from((PointerSummary p) => p.key == 'ssn');
       expect(
-        composed!(
-          PointerSummary(path: '/ssn', valueType: PointerValueType.string),
-        ),
-        isTrue,
+        redactPayload({
+          'ssn': '1',
+          'password': 'p',
+          'name': 'n',
+        }, isSecret: filter),
+        {'name': 'n'},
       );
-      expect(
-        composed(
-          PointerSummary(path: '/password', valueType: PointerValueType.string),
-        ),
-        isTrue,
-      );
-      expect(
-        composed(
-          PointerSummary(path: '/name', valueType: PointerValueType.string),
-        ),
-        isFalse,
-      );
+      final Set<String> paths = {
+        for (final PointerSummary p in inspectPointers({
+          'ssn': '1',
+          'password': 'p',
+          'name': 'n',
+        }, isSecret: filter))
+          p.path,
+      };
+      expect(paths, {'/name'});
+    });
+
+    test('key-only custom filters hide children of secret maps', () {
+      final filter = SecretFilter.from((PointerSummary p) => p.key == 'vault');
+      final payload = <String, Object?>{
+        'vault': {'pin': '1234', 'label': 'home'},
+        'title': 'Hi',
+      };
+      expect(redactPayload(payload, isSecret: filter), {'title': 'Hi'});
+      final Set<String> paths = {
+        for (final PointerSummary p in inspectPointers(
+          payload,
+          isSecret: filter,
+        ))
+          p.path,
+      };
+      expect(paths, isNot(contains('/vault/label')));
+      expect(paths, contains('/title'));
     });
 
     test('ToolPointerBinder honors DefaultSecretFilter allowlist', () async {
@@ -163,7 +286,7 @@ void main() {
         transportCatalogs: [catalog],
         surfaceTemplates: [template],
         config: BinderConfig(
-          isSecret: DefaultSecretFilter(allowlist: ['/token']).call,
+          isSecret: DefaultSecretFilter(allowlist: ['/token']),
         ),
       );
       final state = RendererState([catalog]);
@@ -202,7 +325,7 @@ void main() {
           MockDecisionModel().call,
           transportCatalogs: [catalog],
           templates: [spec],
-          isSecret: DefaultSecretFilter(allowlist: ['/token']).call,
+          isSecret: DefaultSecretFilter(allowlist: ['/token']),
         );
         final state = RendererState([catalog]);
         final GatedTemplateResult res = await evaluator.evaluate(
@@ -232,7 +355,7 @@ void main() {
       final template = ProseTemplateSpec(
         id: 'tok_prose',
         description: 'Token summary',
-        surface: surfaceSpec,
+        surface: ExpressSurfaceTemplate(surfaceSpec, catalogs: [catalog]),
         fields: [
           TypedFieldSpec(
             path: '/token',
@@ -262,7 +385,7 @@ void main() {
         extractor,
         transportCatalogs: [catalog],
         templates: [template],
-        isSecret: DefaultSecretFilter(allowlist: ['/token']).call,
+        isSecret: DefaultSecretFilter(allowlist: ['/token']),
       );
       final state = RendererState([catalog]);
       final ProseUpgradeResult res = await upgrader.upgrade(
@@ -780,7 +903,7 @@ void main() {
       final spec = GatedTemplateSpec.fromMessages(
         id: 'my_tpl',
         description: 'Built from messages',
-        messages: [createMsg, updateMap],
+        messages: [createMsg, AgentToRendererMessage.fromJson(updateMap)],
         requiredPaths: const ['/title'],
       );
       expect(spec.id, 'my_tpl');
@@ -801,25 +924,752 @@ void main() {
         () => GatedTemplateSpec.fromMessages(
           id: 'bad_tpl',
           description: 'Mixed surfaces',
-          messages: const [
-            {
+          messages: [
+            AgentToRendererMessage.fromJson(const {
               'version': '1.0',
               'createSurface': {
                 'surfaceId': 's1',
                 'catalogId': 'https://example.com/cat/basic',
               },
-            },
-            {
+            }),
+            AgentToRendererMessage.fromJson(const {
               'version': '1.0',
               'updateComponents': {
                 'surfaceId': 's2',
                 'components': <Object?>[],
               },
-            },
+            }),
           ],
         ),
         throwsA(isA<A2uiValidationError>()),
       );
+    });
+  });
+
+  _timeoutTests();
+  _extractorTests();
+  _kernelApiTests();
+  _binderTests();
+  _gatedTests();
+  _routerTests();
+  _proseGroundingAndGuardTests();
+  _rpcTests();
+}
+
+void _timeoutTests() {
+  group('Duration timeouts', () {
+    final batch = DecisionBatch(
+      state: 'test',
+      questions: [
+        DecisionQuestion(
+          id: 'q1',
+          kind: QuestionKind.boolean,
+          prompt: 'Yes?',
+          allowNone: false,
+        ),
+      ],
+    );
+
+    test('invokeDecisionModel maps an overrun to DECISION_TIMEOUT', () async {
+      final DecisionModel slow = _delayedModel(MockDecisionModel().call, const [
+        Duration(seconds: 5),
+      ]);
+      await expectLater(
+        invokeDecisionModel(
+          slow,
+          batch,
+          timeout: const Duration(milliseconds: 20),
+        ),
+        throwsA(
+          isA<DecisionModelError>().having(
+            (DecisionModelError e) => e.errorCode,
+            'errorCode',
+            DecisionErrorCode.decisionTimeout,
+          ),
+        ),
+      );
+    });
+
+    test('invokeDecisionModel rejects a non-positive timeout', () async {
+      await expectLater(
+        invokeDecisionModel(
+          MockDecisionModel().call,
+          batch,
+          timeout: Duration.zero,
+        ),
+        throwsA(isA<A2uiValidationError>()),
+      );
+    });
+
+    test('ProseSurfaceUpgrader enforces the timeout on the extractor and '
+        'raises FIELD_EXTRACTION_TIMEOUT', () async {
+      final ProseSurfaceUpgrader upgrader = _singleFieldUpgrader(
+        catalog: _basicCatalog(),
+        fieldType: FieldType.text,
+        value: 'Ada',
+        sourceSpan: 'Ada',
+        extractor: _SlowExtractor(const Duration(seconds: 5), const {}),
+      );
+      await expectLater(
+        upgrader.upgrade(
+          'Name: Ada.',
+          surfaceId: 'p1',
+          timeout: const Duration(milliseconds: 50),
+        ),
+        throwsA(
+          isA<FieldExtractionError>().having(
+            (FieldExtractionError e) => e.code,
+            'code',
+            'FIELD_EXTRACTION_TIMEOUT',
+          ),
+        ),
+      );
+    });
+
+    test('ExtractorErrorPolicy.abstain turns an extractor timeout into an '
+        'abstention', () async {
+      final ProseSurfaceUpgrader upgrader = _singleFieldUpgrader(
+        catalog: _basicCatalog(),
+        fieldType: FieldType.text,
+        value: 'Ada',
+        sourceSpan: 'Ada',
+        extractor: _SlowExtractor(const Duration(seconds: 5), const {}),
+        onExtractorError: ExtractorErrorPolicy.abstain,
+      );
+      final ProseUpgradeResult res = await upgrader.upgrade(
+        'Name: Ada.',
+        surfaceId: 'p2',
+        timeout: const Duration(milliseconds: 50),
+      );
+      expect(res.abstained, isTrue);
+      expect(res.reason, contains('timed out'));
+    });
+
+    test('ProseSurfaceUpgrader gives the extractor only the unspent '
+        'budget', () async {
+      final extractor = _SlowExtractor(Duration.zero, const {
+        '/val': ExtractedField(
+          path: '/val',
+          value: 'Ada',
+          confidence: 0.99,
+          pNull: 0.01,
+          sourceSpan: 'Ada',
+        ),
+      });
+      const total = Duration(seconds: 10);
+      const modelDelay = Duration(milliseconds: 40);
+      final ProseSurfaceUpgrader upgrader = _singleFieldUpgrader(
+        catalog: _basicCatalog(),
+        fieldType: FieldType.text,
+        value: 'Ada',
+        sourceSpan: 'Ada',
+        extractor: extractor,
+        model: _delayedModel(_proseGateModel().call, const [modelDelay]),
+      );
+      final ProseUpgradeResult res = await upgrader.upgrade(
+        'Name: Ada.',
+        surfaceId: 'p3',
+        timeout: total,
+      );
+      expect(res.abstained, isFalse);
+      expect(extractor.timeouts.single, isNotNull);
+      expect(extractor.timeouts.single!, lessThanOrEqualTo(total - modelDelay));
+    });
+
+    test('GatedTemplateEvaluator spends one budget across split '
+        'calls', () async {
+      final CatalogApi catalog = _basicCatalog();
+      final evaluator = GatedTemplateEvaluator(
+        _delayedModel(
+          MockDecisionModel(scriptedAnswers: const {'select:template': 'a'})
+              .call,
+          const [Duration(milliseconds: 60), Duration(milliseconds: 200)],
+        ),
+        transportCatalogs: [catalog],
+        templates: [_gatedSpec('a', catalog), _gatedSpec('b', catalog)],
+        maxPairs: 2,
+      );
+      await expectLater(
+        evaluator.selectAndEvaluate(
+          'Show name',
+          {'name': 'Ada'},
+          surfaceId: 'g1',
+          timeout: const Duration(milliseconds: 230),
+        ),
+        throwsA(
+          isA<DecisionModelError>().having(
+            (DecisionModelError e) => e.errorCode,
+            'errorCode',
+            DecisionErrorCode.decisionTimeout,
+          ),
+        ),
+      );
+    });
+  });
+}
+
+void _extractorTests() {
+  group('StructuredOutputExtractor', () {
+    final fields = [
+      TypedFieldSpec(
+        path: '/name',
+        fieldType: FieldType.text,
+        description: 'N',
+      ),
+    ];
+
+    test('parses the fields object of a valid response', () async {
+      final extractor = StructuredOutputExtractor(
+        (String prompt, Map<String, Object?> schema, Duration? timeout) async =>
+            {
+              'fields': {
+                'name': {
+                  'found': true,
+                  'value': 'Ada',
+                  'source_span': 'Ada',
+                  'confidence': 0.9,
+                  'p_null': 0.1,
+                },
+              },
+            },
+      );
+      final ExtractionResult res = await extractor.extract('Ada', fields);
+      expect(res.fields['/name']!.value, 'Ada');
+      expect(res.fields['/name']!.confidence, 0.9);
+    });
+
+    test("rejects {'fields': null} instead of reading the top level", () async {
+      final extractor = StructuredOutputExtractor(
+        (String prompt, Map<String, Object?> schema, Duration? timeout) async =>
+            {'fields': null},
+      );
+      await expectLater(
+        extractor.extract('Ada', fields),
+        throwsA(isA<FieldExtractionError>()),
+      );
+    });
+
+    test('rejects a non-object fields value', () async {
+      final extractor = StructuredOutputExtractor(
+        (String prompt, Map<String, Object?> schema, Duration? timeout) async =>
+            {'fields': 'oops'},
+      );
+      await expectLater(
+        extractor.extract('Ada', fields),
+        throwsA(isA<FieldExtractionError>()),
+      );
+    });
+
+    test('wraps caller failures in FIELD_EXTRACTION_ERROR', () async {
+      final extractor = StructuredOutputExtractor(
+        (String prompt, Map<String, Object?> schema, Duration? timeout) =>
+            Future<Map<String, Object?>>.error(StateError('backend down')),
+      );
+      await expectLater(
+        extractor.extract('Ada', fields),
+        throwsA(
+          isA<FieldExtractionError>().having(
+            (FieldExtractionError e) => e.code,
+            'code',
+            'FIELD_EXTRACTION_ERROR',
+          ),
+        ),
+      );
+    });
+
+    test('maps a slow caller to FIELD_EXTRACTION_TIMEOUT', () async {
+      Duration? passed;
+      final extractor = StructuredOutputExtractor((
+        String prompt,
+        Map<String, Object?> schema,
+        Duration? timeout,
+      ) async {
+        passed = timeout;
+        await Future<void>.delayed(const Duration(seconds: 5));
+        return const {};
+      });
+      await expectLater(
+        extractor.extract(
+          'Ada',
+          fields,
+          timeout: const Duration(milliseconds: 20),
+        ),
+        throwsA(
+          isA<FieldExtractionError>().having(
+            (FieldExtractionError e) => e.code,
+            'code',
+            'FIELD_EXTRACTION_TIMEOUT',
+          ),
+        ),
+      );
+      expect(passed, const Duration(milliseconds: 20));
+    });
+
+    test('rejects a non-positive timeout', () async {
+      final extractor = StructuredOutputExtractor(
+        (String prompt, Map<String, Object?> schema, Duration? timeout) async =>
+            const {},
+      );
+      await expectLater(
+        extractor.extract('Ada', fields, timeout: Duration.zero),
+        throwsArgumentError,
+      );
+    });
+  });
+}
+
+void _kernelApiTests() {
+  group('DecisionAnswer.pick', () {
+    DecisionAnswer answer(Map<String, double> probs) => DecisionAnswer(
+      questionId: 'q',
+      distribution: DecisionDistribution(probs),
+    );
+
+    test('returns the top label when it clears the bounds', () {
+      expect(answer({'a': 0.8, 'b': 0.2}).pick(minProbability: 0.5), 'a');
+    });
+
+    test('returns null below minProbability or minMargin', () {
+      expect(answer({'a': 0.4, 'b': 0.35}).pick(minProbability: 0.5), isNull);
+      expect(answer({'a': 0.5, 'b': 0.45}).pick(minMargin: 0.1), isNull);
+    });
+
+    test('returns null when the abstain label wins', () {
+      expect(answer({'none': 0.9, 'a': 0.1}).pick(), isNull);
+      expect(answer({'none': 0.9, 'a': 0.1}).pick(abstainLabel: null), 'none');
+    });
+
+    test('rejects out-of-range bounds', () {
+      expect(
+        () => answer({'a': 1.0}).pick(minProbability: 1.5),
+        throwsA(anything),
+      );
+    });
+  });
+
+  group('Payload policies and filters', () {
+    test('BudgetExhaustedPolicy.raise throws once shared references run '
+        'out', () {
+      final shared = <String, Object?>{'k': 'v'};
+      final payload = <String, Object?>{'items': List.filled(5000, shared)};
+      expect(
+        () => redactPayload(
+          payload,
+          onBudgetExhausted: BudgetExhaustedPolicy.raise,
+        ),
+        throwsA(isA<A2uiValidationError>()),
+      );
+      expect(redactPayload(payload), contains('items'));
+    });
+
+    test('policy enums expose their wire values', () {
+      expect(BudgetExhaustedPolicy.truncate.wireValue, 'truncate');
+      expect(ExtractorErrorPolicy.abstain.wireValue, 'abstain');
+      expect(GateDecisionKind.variant.wireValue, 'variant');
+      expect(
+        RouteReason.needsUiBelowThreshold.wireValue,
+        'needs_ui_below_threshold',
+      );
+    });
+
+    test('FunctionSecretFilter delegates to its predicate', () {
+      const filter = FunctionSecretFilter(_isPin);
+      expect(
+        filter(
+          PointerSummary(path: '/pin', valueType: PointerValueType.string),
+        ),
+        isTrue,
+      );
+      expect(
+        filter(
+          PointerSummary(path: '/name', valueType: PointerValueType.string),
+        ),
+        isFalse,
+      );
+    });
+
+    test('formatBindingState escapes control characters in element keys', () {
+      final String text = formatBindingState(
+        BindingState(
+          intent: 'Show',
+          sourceName: 'tool',
+          pointers: [
+            PointerSummary(
+              path: '/items',
+              valueType: PointerValueType.array,
+              elementKeys: const ['a\u2028b'],
+            ),
+          ],
+        ),
+      );
+      expect(text, contains(r'a\u2028b'));
+      expect(text, isNot(contains('\u2028')));
+    });
+  });
+}
+
+bool _isPin(PointerSummary ptr) => ptr.key == 'pin';
+
+void _binderTests() {
+  group('ToolPointerBinder', () {
+    test('splits winner slot questions so no batch exceeds maxPairs', () async {
+      final CatalogApi catalog = _basicCatalog(
+        extraComponents: _badgeComponent,
+      );
+      final model = MockDecisionModel(
+        scriptedAnswers: {'select:target': '${catalog.id}:Badge'},
+      );
+      final binder = ToolPointerBinder(
+        model.call,
+        transportCatalogs: [catalog],
+        componentTargets: const [ComponentTarget('Badge')],
+        config: BinderConfig(maxPairs: 4),
+      );
+      final BindResult res = await binder.bindToolOutput(
+        'Show badge',
+        'get_badge',
+        {'a': 'x', 'b': 'y', 'c': 'z'},
+        surfaceId: 'b1',
+      );
+      expect(res.abstained, isFalse);
+      expect(model.batches, hasLength(greaterThan(2)));
+      for (final DecisionBatch batch in model.batches) {
+        expect(_batchPairs(batch), lessThanOrEqualTo(4));
+      }
+      expect(res.decisionCalls, model.batches.length);
+    });
+
+    test('resolves a catalog-qualified ComponentTarget', () async {
+      final CatalogApi catalog = _basicCatalog(
+        extraComponents: _badgeComponent,
+      );
+      final binder = ToolPointerBinder(
+        MockDecisionModel().call,
+        transportCatalogs: [catalog],
+        componentTargets: [ComponentTarget('Badge', catalogId: catalog.id)],
+      );
+      expect(binder.targetKeys(), ['${catalog.id}:Badge']);
+      expect(
+        () => ToolPointerBinder(
+          MockDecisionModel().call,
+          transportCatalogs: [catalog],
+          componentTargets: const [ComponentTarget('Missing')],
+        ),
+        throwsA(isA<A2uiCatalogError>()),
+      );
+    });
+
+    test('rejects a custom template that renders another surface', () async {
+      final CatalogApi catalog = _basicCatalog();
+      final binder = ToolPointerBinder(
+        MockDecisionModel(
+          scriptedAnswers: const {'select:target': 'template:card'},
+        ).call,
+        transportCatalogs: [catalog],
+        surfaceTemplates: [_WrongSurfaceTemplate(catalog.id)],
+      );
+      await expectLater(
+        binder.bindToolOutput('Show', 'tool', {'name': 'Ada'}, surfaceId: 'b2'),
+        throwsA(isA<A2uiValidationError>()),
+      );
+    });
+  });
+}
+
+void _gatedTests() {
+  group('GatedTemplateEvaluator.selectAndEvaluate', () {
+    test('selects a template and shows only redacted values', () async {
+      final CatalogApi catalog = _basicCatalog();
+      final model = MockDecisionModel(
+        scriptedAnswers: const {'select:template': 'a', 'gate:0:0': 0.9},
+      );
+      final evaluator = GatedTemplateEvaluator(
+        model.call,
+        transportCatalogs: [catalog],
+        templates: [_gatedSpec('a', catalog), _gatedSpec('b', catalog)],
+      );
+      final state = RendererState([catalog]);
+      final GatedTemplateResult res = await evaluator.selectAndEvaluate(
+        'Show name',
+        {'name': 'Ada', 'password': 'hunter2'},
+        surfaceId: 'g2',
+        rendererState: state,
+      );
+      expect(res.abstained, isFalse);
+      expect(res.templateId, 'a');
+      expect(res.decisionCalls, 1);
+      expect(res.decisions.single.kind, GateDecisionKind.gate);
+      final String stateText = model.batches.single.state!;
+      expect(stateText, contains('Ada'));
+      expect(stateText, isNot(contains('hunter2')));
+      final Map<String, Object?> data =
+          (state.getSurface('g2')!.dataModel.get('/')! as Map)
+              .cast<String, Object?>();
+      expect(data.containsKey('password'), isFalse);
+    });
+
+    test('splits into a second call above maxPairs', () async {
+      final CatalogApi catalog = _basicCatalog();
+      final evaluator = GatedTemplateEvaluator(
+        MockDecisionModel(scriptedAnswers: const {'select:template': 'b'}).call,
+        transportCatalogs: [catalog],
+        templates: [_gatedSpec('a', catalog), _gatedSpec('b', catalog)],
+        maxPairs: 2,
+      );
+      final GatedTemplateResult res = await evaluator.selectAndEvaluate(
+        'Show name',
+        {'name': 'Ada'},
+        surfaceId: 'g3',
+      );
+      expect(res.abstained, isFalse);
+      expect(res.templateId, 'b');
+      expect(res.decisionCalls, 2);
+    });
+
+    test('abstains when the model picks none', () async {
+      final CatalogApi catalog = _basicCatalog();
+      final evaluator = GatedTemplateEvaluator(
+        MockDecisionModel(scriptedAnswers: const {'select:template': 'none'})
+            .call,
+        transportCatalogs: [catalog],
+        templates: [_gatedSpec('a', catalog)],
+      );
+      final GatedTemplateResult res = await evaluator.selectAndEvaluate(
+        'Show name',
+        {'name': 'Ada'},
+      );
+      expect(res.abstained, isTrue);
+      expect(res.reason, contains('none'));
+    });
+  });
+}
+
+void _routerTests() {
+  group('DecisionCascadeRouter catalog hints', () {
+    test('allowedChildren: [] forbids every child of a container', () async {
+      final CatalogApi catalog = Catalog.fromJson({
+        'catalogId': 'https://example.com/cat/hints',
+        'protocolVersion': '1.0',
+        'components': {
+          'Column': {
+            'type': 'object',
+            'allowedChildren': <Object?>[],
+            'properties': {
+              'children': {r'$ref': r'common_types.json#/$defs/ChildList'},
+            },
+            'required': ['children'],
+          },
+          'Card': {
+            'type': 'object',
+            'properties': {
+              'child': {r'$ref': r'common_types.json#/$defs/ComponentId'},
+            },
+            'required': ['child'],
+          },
+          'Text': {
+            'type': 'object',
+            'allowedParents': ['Column', 'Card'],
+            'properties': {
+              'text': {r'$ref': r'common_types.json#/$defs/DynamicString'},
+            },
+            'required': ['text'],
+          },
+        },
+      });
+      final router = DecisionCascadeRouter<SurfaceTemplateSpec>(
+        MockDecisionModel(
+          scriptedAnswers: const {
+            'gate:needs_ui': 0.95,
+            'route:tier': 'pruned_catalog',
+            'prune:0:Column': 0.9,
+            'prune:0:Card': 0.1,
+            'prune:0:Text': 0.9,
+          },
+        ).call,
+        config: CascadeConfig(layoutFloor: const ['Column']),
+      );
+      final RouteDecision<SurfaceTemplateSpec> decision = await router.route(
+        'Show text',
+        [catalog],
+      );
+      expect(decision.tier, CascadeTier.prunedCatalog);
+      expect(decision.reason, RouteReason.selectedPrunedCatalog);
+      expect(decision.catalogs.single.components.keys, contains('Card'));
+    });
+
+    test('a v0.8 catalog cannot be built for the router', () {
+      expect(
+        () => Catalog.fromJson({
+          'catalogId': 'https://example.com/cat/old',
+          'protocolVersion': '0.8',
+          'components': <String, Object?>{},
+        }),
+        throwsA(isA<A2uiCatalogError>()),
+      );
+    });
+
+    test('reports RouteReason.needsUiBelowThreshold', () async {
+      final router = DecisionCascadeRouter<SurfaceTemplateSpec>(
+        MockDecisionModel(scriptedAnswers: const {'gate:needs_ui': 0.1}).call,
+      );
+      final RouteDecision<SurfaceTemplateSpec> decision = await router.route(
+        'Hi',
+        [_basicCatalog()],
+      );
+      expect(decision.tier, CascadeTier.textOnly);
+      expect(decision.reason, RouteReason.needsUiBelowThreshold);
+    });
+  });
+}
+
+void _proseGroundingAndGuardTests() {
+  group('Prose boolean negation in surrounding prose', () {
+    final CatalogApi catalog = _basicCatalog();
+
+    test('an explicit false token negated in prose does not ground '
+        'false', () async {
+      final ProseSurfaceUpgrader upgrader = _singleFieldUpgrader(
+        catalog: catalog,
+        fieldType: FieldType.boolean,
+        value: false,
+        sourceSpan: 'cancelled',
+      );
+      expect(
+        (await upgrader.upgrade(
+          'The order was not cancelled.',
+          surfaceId: 'n1',
+        )).abstained,
+        isTrue,
+      );
+    });
+
+    test('a true token negated in prose grounds false', () async {
+      final ProseSurfaceUpgrader upgrader = _singleFieldUpgrader(
+        catalog: catalog,
+        fieldType: FieldType.boolean,
+        value: false,
+        sourceSpan: 'completed',
+      );
+      expect(
+        (await upgrader.upgrade(
+          'The payment is not completed.',
+          surfaceId: 'n2',
+        )).abstained,
+        isFalse,
+      );
+    });
+  });
+
+  group('ProseSurfaceUpgrader guards', () {
+    test('rejects a custom template that renders another surface', () async {
+      final CatalogApi catalog = _basicCatalog();
+      final ProseSurfaceUpgrader upgrader = _singleFieldUpgrader(
+        catalog: catalog,
+        fieldType: FieldType.text,
+        value: 'Ada',
+        sourceSpan: 'Ada',
+        surface: _WrongSurfaceTemplate(catalog.id),
+      );
+      await expectLater(
+        upgrader.upgrade('Name: Ada.', surfaceId: 'w1'),
+        throwsA(isA<A2uiValidationError>()),
+      );
+    });
+
+    test('rejects a surface template for an unknown catalog', () {
+      expect(
+        () => _singleFieldUpgrader(
+          catalog: _basicCatalog(),
+          fieldType: FieldType.text,
+          value: 'Ada',
+          sourceSpan: 'Ada',
+          surface: const _WrongSurfaceTemplate('https://example.com/other'),
+        ),
+        throwsA(isA<A2uiCatalogError>()),
+      );
+    });
+  });
+}
+
+void _rpcTests() {
+  group('Decision predicates', () {
+    const ctx = AgentFunctionContext(
+      catalogId: 'cat',
+      surfaceId: 'surf',
+      functionCallId: 'fc1',
+    );
+
+    Future<Object?> invoke(
+      DecisionModel model,
+      NamedPredicateSpec spec,
+    ) async => await buildPredicateAgentFunctions(
+      model,
+      [spec],
+      sessionId: 'sess',
+      rateLimiter: SessionRateLimiter(),
+    ).single.handler({'value': 'input'}, ctx);
+
+    test('scrubs model failure details from the RPC error', () async {
+      final spec = NamedPredicateSpec(
+        name: 'is_refund_request',
+        questionPrompt: 'Is this a refund request?',
+      );
+      await expectLater(
+        invoke((_) async => throw StateError('db password leaked'), spec),
+        throwsA(
+          isA<A2uiRpcError>().having(
+            (A2uiRpcError e) => e.message,
+            'message',
+            allOf(
+              'Decision predicate evaluation failed.',
+              isNot(contains('leaked')),
+            ),
+          ),
+        ),
+      );
+    });
+
+    test('applies NamedPredicateSpec.timeout with a generic error', () async {
+      final spec = NamedPredicateSpec(
+        name: 'is_refund_request',
+        questionPrompt: 'Is this a refund request?',
+        timeout: const Duration(milliseconds: 20),
+      );
+      await expectLater(
+        invoke(
+          _delayedModel(MockDecisionModel().call, const [Duration(seconds: 5)]),
+          spec,
+        ),
+        throwsA(
+          isA<A2uiRpcError>().having(
+            (A2uiRpcError e) => e.message,
+            'message',
+            'Decision predicate evaluation failed.',
+          ),
+        ),
+      );
+    });
+
+    test('reject non-positive Duration settings', () {
+      expect(
+        () => NamedPredicateSpec(
+          name: 'is_refund_request',
+          questionPrompt: 'Is this a refund request?',
+          timeout: Duration.zero,
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => SessionRateLimiter(window: Duration.zero),
+        throwsArgumentError,
+      );
+    });
+
+    test('the default monotonic clock enforces maxCalls', () {
+      final limiter = SessionRateLimiter(maxCalls: 2);
+      expect(limiter.tryAcquire('s'), isTrue);
+      expect(limiter.tryAcquire('s'), isTrue);
+      expect(limiter.tryAcquire('s'), isFalse);
     });
   });
 }
