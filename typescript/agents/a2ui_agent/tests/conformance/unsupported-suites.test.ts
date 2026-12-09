@@ -68,6 +68,8 @@ export const UNSUPPORTED_SUITES: Readonly<Record<string, string>> = {
   'agent/builder/builder.yaml':
     'the fluent builder API is a Python-only helper not implemented in TypeScript',
   'agent/elemental/compiler.yaml': 'Elemental and Atom are experimental and Python-only',
+  'agent/experimental/catalog_inspector.yaml':
+    'experimental CatalogSchemaInspector is not yet implemented in TypeScript',
   'agent/macros/macros.yaml':
     'the composite macro API is a Python-only helper not implemented in TypeScript',
   'agent/legacy/streaming_parser.yaml':

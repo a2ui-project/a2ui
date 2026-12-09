@@ -96,6 +96,13 @@ function assertExpectedSurfaces(
   }
 }
 
+const PENDING_COMMIT_CASES: ReadonlySet<string> = new Set([
+  'test_renderer_state_commit_returns_touched_and_tracks_surface_catalogs',
+  'test_renderer_state_commit_empty_payload_is_noop',
+  'test_renderer_state_commit_rolls_back_surface_catalogs_on_topology_error',
+  'test_renderer_state_surface_catalogs_tracks_defaultless_v1_surface',
+]);
+
 forEachSuiteVersion(
   'RendererState Conformance (agent/renderer_state.yaml)',
   loadCases([conformancePath('agent/renderer_state.yaml')]),
@@ -161,5 +168,11 @@ forEachSuiteVersion(
         assertExpectedSurfaces(state, turn.expect_surfaces as Record<string, unknown>, isLowered);
       }
     }
+  },
+  {
+    skipReason: testCase =>
+      PENDING_COMMIT_CASES.has(testCase.name)
+        ? 'RendererState.commit and surfaceCatalogs are not yet implemented in TypeScript.'
+        : undefined,
   },
 );

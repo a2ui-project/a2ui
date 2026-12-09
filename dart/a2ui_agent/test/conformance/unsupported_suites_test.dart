@@ -68,6 +68,8 @@ const Map<String, String> unsupportedAgentSuites = {
       'superseded by the current agent suites.',
   'agent/elemental/compiler.yaml':
       'Elemental and Atom are experimental and Python-only',
+  'agent/experimental/catalog_inspector.yaml':
+      'Experimental CatalogSchemaInspector is not yet implemented in Dart.',
   'agent/legacy/streaming_parser.yaml':
       'Pre-blueprint legacy suite retained only for backward compatibility; '
       'superseded by the current agent suites.',

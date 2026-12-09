@@ -303,6 +303,7 @@ const UNIMPLEMENTED_ACTIONS = new Map([
   ['transform_catalog', 'catalog transformers are agent-side only'],
   ['provide_catalog', 'catalog providers are agent-side only'],
   ['resolve_catalogs', 'catalog resolution is agent-side only'],
+  ['catalog_inspector', 'catalog schema inspection is agent-side only'],
   [
     'read_renderer_capabilities',
     'reading renderer capabilities from transport metadata is agent-side only',
