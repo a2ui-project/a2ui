@@ -255,6 +255,29 @@ function serializeGeminiQuestion(
   };
 }
 
+function finiteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function clampUnit(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
+function positiveMass(value: unknown): number {
+  const num = finiteNumber(value);
+  return num !== null && num > 0 ? num : 0;
+}
+
+function hasPositiveMass(raw: Record<string, unknown>, candidates: readonly string[]): boolean {
+  return candidates.some(c => positiveMass(raw[c]) > 0);
+}
+
+/**
+ * Normalizes `raw` over `candidates`, throwing when no candidate carries positive mass.
+ *
+ * Fabricating a uniform distribution here would silently pass `0.5` boolean gates, so an
+ * empty or zero-sum response is a contract violation rather than an uninformative answer.
+ */
 function normalizeCandidateProbs(
   raw: Record<string, unknown>,
   candidates: readonly string[],
@@ -262,20 +285,18 @@ function normalizeCandidateProbs(
   const probs: Record<string, number> = {};
   let total = 0;
   for (const c of candidates) {
-    const val = raw[c];
-    const num = typeof val === 'number' && Number.isFinite(val) && val > 0 ? val : 0;
+    const num = positiveMass(raw[c]);
     probs[c] = num;
     total += num;
   }
   if (total === 0 && candidates.length > 0) {
-    const uniform = 1.0 / candidates.length;
-    for (const c of candidates) {
-      probs[c] = uniform;
-    }
-  } else if (total > 0) {
-    for (const c of candidates) {
-      probs[c] = probs[c] / total;
-    }
+    throw new DecisionModelError(
+      'Decision response contained no usable positive candidate probabilities.',
+      {code: 'DECISION_CONTRACT_ERROR'},
+    );
+  }
+  for (const c of candidates) {
+    probs[c] = probs[c] / total;
   }
   return probs;
 }
@@ -321,56 +342,102 @@ function extractAnswerEntry(
   return null;
 }
 
+function booleanProbsFromYes(pYes: number): Record<string, number> {
+  const clamped = clampUnit(pYes);
+  return {yes: clamped, no: 1 - clamped};
+}
+
+/**
+ * Reads a boolean `probabilities` map, deriving the complement when only one side is present.
+ */
+function booleanProbsFromMap(probabilities: Record<string, unknown>): Record<string, unknown> {
+  const pYes = finiteNumber(probabilities.yes ?? probabilities.true);
+  const pNo = finiteNumber(probabilities.no ?? probabilities.false);
+  if (pYes !== null && pNo === null) return booleanProbsFromYes(pYes);
+  if (pNo !== null && pYes === null) return booleanProbsFromYes(1 - pNo);
+  return {yes: pYes ?? 0, no: pNo ?? 0};
+}
+
+function booleanRawProbs(entry: Record<string, unknown>): Record<string, unknown> {
+  for (const key of ['noul', 'probability', 'yes'] as const) {
+    const val = finiteNumber(entry[key]);
+    if (val !== null) return booleanProbsFromYes(val);
+  }
+  return isRecordObject(entry.probabilities) ? booleanProbsFromMap(entry.probabilities) : {};
+}
+
+function scoreRawProbs(
+  question: DecisionQuestion,
+  probabilities: unknown,
+): Record<string, unknown> {
+  const rawProbs: Record<string, unknown> = {};
+  if (Array.isArray(probabilities)) {
+    question.options.forEach((level, i) => {
+      if (i < probabilities.length) rawProbs[level] = probabilities[i];
+    });
+  } else if (isRecordObject(probabilities)) {
+    question.options.forEach((level, i) => {
+      const val = level in probabilities ? probabilities[level] : probabilities[String(i)];
+      if (val !== undefined) rawProbs[level] = val;
+    });
+  }
+  return rawProbs;
+}
+
+/**
+ * Builds a `SCORE` distribution whose expected level index equals the scalar `score` or
+ * `expected` field, splitting mass linearly between the two nearest levels.
+ *
+ * The runtime recomputes `expected` from the distribution, so the scalar has to be encoded in
+ * the distribution itself to survive validation.
+ */
+function scoreProbsFromScalar(
+  question: DecisionQuestion,
+  entry: Record<string, unknown>,
+): Record<string, number> | null {
+  const scalar = finiteNumber(entry.score) ?? finiteNumber(entry.expected);
+  const levels = question.options;
+  if (scalar === null || levels.length === 0) return null;
+  const position = Math.min(levels.length - 1, Math.max(0, scalar));
+  const lower = Math.floor(position);
+  const upper = Math.ceil(position);
+  const probs: Record<string, number> = Object.fromEntries(levels.map(level => [level, 0]));
+  if (lower === upper) {
+    probs[levels[lower]] = 1;
+  } else {
+    probs[levels[lower]] = upper - position;
+    probs[levels[upper]] = position - lower;
+  }
+  return probs;
+}
+
+function rawProbsForQuestion(
+  question: DecisionQuestion,
+  entry: Record<string, unknown>,
+): Record<string, unknown> {
+  if (question.kind === QuestionKind.BOOLEAN) return booleanRawProbs(entry);
+  if (question.kind === QuestionKind.SCORE) return scoreRawProbs(question, entry.probabilities);
+  return isRecordObject(entry.probabilities) ? entry.probabilities : {};
+}
+
 function parseAnswerEntry(
   question: DecisionQuestion,
   entry: Record<string, unknown>,
   calibration: Calibration,
 ): DecisionAnswer {
-  let rawProbs: Record<string, unknown> = {};
-  if (question.kind === QuestionKind.BOOLEAN) {
-    for (const key of ['noul', 'probability', 'yes'] as const) {
-      const val = entry[key];
-      if (typeof val === 'number' && Number.isFinite(val)) {
-        const pYes = Math.min(1, Math.max(0, val));
-        rawProbs = {yes: pYes, no: Math.max(0, 1 - pYes)};
-        break;
-      }
-    }
-    if (Object.keys(rawProbs).length === 0 && isRecordObject(entry.probabilities)) {
-      rawProbs = {
-        yes: entry.probabilities.yes ?? entry.probabilities.true ?? 0,
-        no: entry.probabilities.no ?? entry.probabilities.false ?? 0,
-      };
-    }
-  } else if (question.kind === QuestionKind.SCORE) {
-    if (isRecordObject(entry.probabilities)) {
-      for (let i = 0; i < question.options.length; i++) {
-        const level = question.options[i];
-        if (level in entry.probabilities) {
-          rawProbs[level] = entry.probabilities[level];
-        } else if (String(i) in entry.probabilities) {
-          rawProbs[level] = entry.probabilities[String(i)];
-        }
-      }
-    } else if (Array.isArray(entry.probabilities)) {
-      for (let i = 0; i < question.options.length; i++) {
-        if (i < entry.probabilities.length) {
-          rawProbs[question.options[i]] = entry.probabilities[i];
-        }
-      }
-    }
-  } else if (isRecordObject(entry.probabilities)) {
-    rawProbs = entry.probabilities;
-  }
-  const normalized = normalizeCandidateProbs(rawProbs, question.candidates());
-  const calibrated = calibration.apply(normalized);
-  const margin =
-    typeof entry.top_logit_margin === 'number' && Number.isFinite(entry.top_logit_margin)
-      ? entry.top_logit_margin
+  const candidates = question.candidates();
+  const rawProbs = rawProbsForQuestion(question, entry);
+  const scalarProbs =
+    question.kind === QuestionKind.SCORE && !hasPositiveMass(rawProbs, candidates)
+      ? scoreProbsFromScalar(question, entry)
       : null;
+  const probs = scalarProbs ?? calibration.apply(normalizeCandidateProbs(rawProbs, candidates));
   return answerFromDistribution(
     question,
-    new DecisionDistribution(calibrated, {calibrated: true, topLogitMargin: margin}),
+    new DecisionDistribution(probs, {
+      calibrated: true,
+      topLogitMargin: finiteNumber(entry.top_logit_margin),
+    }),
   );
 }
 
@@ -608,6 +675,33 @@ function softmaxLogprobs(logits: Record<string, number>): {
   return {probs, margin};
 }
 
+const STEP_ZERO_MISSING_LOGIT = -20.0;
+
+/**
+ * Maps each candidate to the logprob of its `A`-`J` letter, throwing when none of the letters
+ * appear in `topLogprobs` so a missing `logprobs` block is never scored as a uniform answer.
+ */
+function candidateLogits(
+  questionId: string,
+  candidates: readonly string[],
+  topLogprobs: Record<string, number>,
+): Record<string, number> {
+  const logits: Record<string, number> = {};
+  let matchedCount = 0;
+  candidates.forEach((candidate, i) => {
+    const logprob = topLogprobs[STEP_ZERO_LETTERS[i]];
+    if (logprob !== undefined) matchedCount++;
+    logits[candidate] = logprob ?? STEP_ZERO_MISSING_LOGIT;
+  });
+  if (candidates.length > 0 && matchedCount === 0) {
+    throw new DecisionModelError(
+      `step0 response contained no logprobs for any candidate letter of question '${questionId}'.`,
+      {code: 'DECISION_CONTRACT_ERROR'},
+    );
+  }
+  return logits;
+}
+
 export interface StepZeroLogprobAdapterOptions {
   readonly endpointUrl: string;
   readonly model: string;
@@ -700,12 +794,7 @@ export class StepZeroLogprobAdapter {
         timeoutMs: this.timeoutMs,
         backendKind: this.backendKind,
       });
-      const topLogprobs = extractStepZeroLogprobs(data);
-      const candLogits: Record<string, number> = {};
-      for (let i = 0; i < candidates.length; i++) {
-        const letter = STEP_ZERO_LETTERS[i];
-        candLogits[candidates[i]] = topLogprobs[letter] ?? -20.0;
-      }
+      const candLogits = candidateLogits(q.id, candidates, extractStepZeroLogprobs(data));
       const {probs, margin} = softmaxLogprobs(candLogits);
       const calibrated = this.calibration.apply(probs);
       answers.push(
@@ -917,6 +1006,22 @@ export class RecordingBackend {
   }
 }
 
+/**
+ * Infers the Jev wire format from the endpoint path (`/v1/systemone`, `/v1beta/decisions`).
+ */
+export function detectJevWireFormat(endpointUrl: string): DecisionWireFormat {
+  let path: string;
+  try {
+    path = new URL(endpointUrl).pathname;
+  } catch {
+    return 'native';
+  }
+  const normalized = path.toLowerCase().replace(/\/+$/, '');
+  if (normalized.endsWith('/v1/systemone')) return 'systemone';
+  if (normalized.endsWith('/v1beta/decisions')) return 'gemini_decisions';
+  return 'native';
+}
+
 export interface CreatePlaygroundModelOptions {
   readonly backend?: BackendKind;
   readonly env?: NodeJS.ProcessEnv;
@@ -953,6 +1058,7 @@ export function createPlaygroundModel(
     return new RecordingBackend(
       new JevDecisionAdapter({
         endpointUrl: url,
+        wireFormat: detectJevWireFormat(url),
         model: env.JEV_MODEL ?? DEFAULT_JEV_MODEL,
         apiKey: env.JEV_API_KEY,
         fetchImpl: options.fetchImpl,
