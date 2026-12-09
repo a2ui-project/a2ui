@@ -2,6 +2,82 @@
 
 ## Unreleased
 
+- **BREAKING CHANGE**: `ExpressionParser` now validates non-empty, non-`@`-prefixed function names
+  and named-argument identifiers as UAX #31 identifiers (`XID_Start` or `_`, followed by
+  `XID_Continue`), throwing `FunctionError.executionFailed` for path characters (`/`, `.`, `-`),
+  digits or non-`XID_Start` starts, and empty argument names before `:`. Recommended migration:
+  rename custom expression function and argument names to start with `XID_Start` or `_` and drop
+  `/`, `.`, and `-` from function names
+  ([#2838](https://github.com/a2ui-project/a2ui/issues/2838),
+  [#4448](https://github.com/a2ui-project/a2ui/pull/4448)).
+- **BREAKING CHANGE**: `NodeResolver` now creates an independent `Node` (with its own
+  `Node.identity`) for each mounted position rather than sharing one instance across parents,
+  escapes delimiter characters (`~`, `#`, `[`, `]`, `>`, `@`) in `Node.id`, and suffixes repeated
+  sibling `Node.id` values with `#2`, `#3`, etc., so dropping one parent disposes only its own
+  child nodes. Recommended migration: do not rely on shared `Node.identity` across multiple parents
+  or match raw component IDs directly against `Node.id` when IDs contain delimiter characters or
+  when a parent mounts the same component more than once
+  ([#3842](https://github.com/a2ui-project/a2ui/issues/3842),
+  [#4468](https://github.com/a2ui-project/a2ui/pull/4468)).
+- Allow `numeric` and `formatNumber` in `BasicCatalog` to accept resolved `string` values (such as
+  values bound from `TextField(variant: "number")`) during v1.0 runtime evaluation without widening
+  static wire validation, and trim whitespace and reject non-finite values when parsing numeric
+  strings in `numeric`, `formatNumber`, `formatCurrency`, and `pluralize`
+  ([#4460](https://github.com/a2ui-project/a2ui/issues/4460)).
+- Add a `validationConfig` parameter to `MessageProcessor.processMessages`, `process(payload:)`,
+  `process(message:)` and `process(messages:)` in `A2UICore`. It replaces the processor's own
+  `validationConfig` for that call only, so a caller such as an agent can check messages by its
+  own rules against a processor it did not create. Add `MessageProcessor.catalogs`, the catalogs
+  the processor holds in priority order: the ones it was created with, then the ones `addCatalog`
+  added ([#4585](https://github.com/a2ui-project/a2ui/pull/4585)).
+- Add `SurfaceViewModel.dispatchAction(_:sourceComponentID:scope:index:metadata:userActivation:)`
+  in `A2UICore` to resolve and execute `event` or `functionCall` action payloads directly on a
+  surface, report `INVALID_ACTION` for malformed or nameless event payloads, and expose existing
+  `userActivation` gating (defaulting to `false`)
+  ([#3842](https://github.com/a2ui-project/a2ui/issues/3842),
+  [#4467](https://github.com/a2ui-project/a2ui/pull/4467)).
+- Write numbers in `formatString`, in strings bound to a number, and in `Node.string(for:)` the way
+  JavaScript's `String(number)` does, as the web renderers do: `0.00001` instead of `1e-05`, `1e-7`
+  instead of `1e-07`, `100000000000000000000` instead of `1e+20`, and `9223372036854776000` instead
+  of `9.223372036854776e+18`. [#4362](https://github.com/a2ui-project/a2ui/pull/4362)
+
+## 0.13.0
+
+- **BREAKING CHANGE**: (v1_0) `RPCHandler` evaluates nested `@call` objects and `${...}` template
+  expressions inside `callRendererFunction.callFunction.args` under the agent's caller boundary
+  instead of the renderer's, rejecting `rendererOnly` functions and unactivated
+  `requiresUserActivation` functions with `INVALID_FUNCTION_CALL` while permitting `agentOnly` and
+  `rendererOrAgent` functions, and checking nested `@call` objects before any sibling argument runs.
+  Recommended migration: set `allowedCallers` to `.rendererOrAgent` or `.agentOnly` on functions
+  nested inside `callRendererFunction` arguments.
+  [#3774](https://github.com/a2ui-project/a2ui/issues/3774),
+  [#4336](https://github.com/a2ui-project/a2ui/pull/4336)
+- **BREAKING CHANGE**: Remove the limit of 5 on nested function calls from message validation in
+  `A2UICore`. Function call nesting is bounded only by the global depth limit of 50, so payloads
+  that failed with `functionCall depth > 5` are now accepted
+  ([#4296](https://github.com/a2ui-project/a2ui/pull/4296)).
+- Add `A2UITextFieldStyle` (`.automatic`), `A2UITextFieldStyleConfiguration`, and
+  `View.a2uiTextFieldStyle(_:)` in `BasicCatalogSwiftUI` to restyle the Basic Catalog `TextField`. A
+  style lays out the whole field. The configuration has the label, the input control, the check
+  message view, the variant, the first failing error check message, and whether the field is
+  disabled. The input keeps its data binding and accessibility properties under any style.
+  [#3257](https://github.com/a2ui-project/a2ui/issues/3257),
+  [#4361](https://github.com/a2ui-project/a2ui/pull/4361)
+- Report `INCOMPATIBLE_CATALOG_VERSION` (`A2UICatalogError`) when a component or function call
+  names a catalog registered on `MessageProcessor` whose protocol version is incompatible with
+  the surface, rather than reporting `CATALOG_NOT_FOUND`.
+  [#3842](https://github.com/a2ui-project/a2ui/issues/3842),
+  [#4470](https://github.com/a2ui-project/a2ui/pull/4470)
+- Add `View.a2uiCatalog(_:)` and `View.a2uiCatalogs(_:)` modifiers in `A2UISwiftUI` so ancestor
+  views can provide shared component catalogs to descendant `Surface` views through the SwiftUI
+  environment while keeping initializer catalogs highest-precedence and `EnvironmentValues`
+  read-only, and resolve `Surface.init(viewModel:catalogs:defaultCatalogID:)` via
+  `viewModel.defaultCatalogID` before falling back to local catalog IDs.
+  [#4195](https://github.com/a2ui-project/a2ui/issues/4195),
+  [#4293](https://github.com/a2ui-project/a2ui/pull/4293)
+
+## 0.12.0
+
 - **BREAKING CHANGE**: Make `EnvironmentValues.a2uiCatalogs`,
   `EnvironmentValues.a2uiDefaultCatalogID`, and `EnvironmentValues.a2uiSurfaceMetadata` read-only
   (`public internal(set)`) in `A2UISwiftUI`, and remove `A2UICatalogsKey` and
@@ -31,6 +107,22 @@
   is handled within a user gesture so a v1.0 `callRendererFunction` may run functions that set
   `requiresUserActivation`, such as a nested call in its arguments.
   [#4311](https://github.com/a2ui-project/a2ui/pull/4311)
+- Add `MessageProcessor.addCatalog(_:)` to register a catalog after initialization.
+  `createSurface` messages, renderer function calls, and `getRendererCapabilities(options:)` see
+  the added catalog, while existing surfaces keep their original catalogs; duplicate catalog IDs
+  throw `A2UICatalogError`. [#3303](https://github.com/a2ui-project/a2ui/issues/3303),
+  [#3304](https://github.com/a2ui-project/a2ui/pull/3304)
+- Generalize direct `DataBinding` properties to `DataBinding<JSONValue>`, resolve direct
+  `FunctionCall` properties, and preserve typed resolution for inline dynamic unions in
+  `NodeResolver`. [#3809](https://github.com/a2ui-project/a2ui/issues/3809)
+- Report a two-way binding write that the data model rejects, such as writing `/name/first` while
+  `/name` is a string, as a `DATA_ERROR` to the surface's `ActionHandling` and the
+  `MessageProcessor` outbound listener instead of dropping it silently. The data model stays
+  unchanged. [#4257](https://github.com/a2ui-project/a2ui/pull/4257)
+- Draw SVG elliptical arc commands (`A` and `a`) in `SVGPathParser`, so `Icon` `svgPath` values
+  with arcs render circles and rounded shapes instead of dropping those segments. Arc flags written
+  without separators (for example `a1 1 0 011 1`) are also accepted.
+  [#4260](https://github.com/a2ui-project/a2ui/pull/4260)
 
 ## 0.11.0
 
@@ -72,9 +164,6 @@
   (or pass `catalogs: []`). Recommended migration: pass `BasicCatalogImplementation.allCatalogs`,
   use `Surface.makeWithBasicCatalogs(viewModel:)`, or pass `catalogs: []` explicitly.
   [#4024](https://github.com/a2ui-project/a2ui/pull/4024)
-- Generalize direct `DataBinding` properties to `DataBinding<JSONValue>`, resolve direct
-  `FunctionCall` properties, and preserve typed resolution for inline dynamic unions in
-  `NodeResolver`. [#3809](https://github.com/a2ui-project/a2ui/issues/3809)
 - Add `A2UICardStyle` (`.automatic`, `.elevated`, `.outlined`), `A2UIButtonStyle` (`.automatic`),
   `View.a2uiCardStyle(_:)`, `View.a2uiButtonStyle(_:)`, and
   `Surface.makeWithBasicCatalogs(viewModel:)` in `BasicCatalogSwiftUI`.
@@ -118,14 +207,6 @@
   modifier (collected through `A2UIAccessibleTextKey`). `A2UIText` reports its text without
   Markdown syntax, and custom components that render text can call the modifier too.
   [#4021](https://github.com/a2ui-project/a2ui/pull/4021)
-- Report a two-way binding write that the data model rejects, such as writing `/name/first` while
-  `/name` is a string, as a `DATA_ERROR` to the surface's `ActionHandling` and the
-  `MessageProcessor` outbound listener instead of dropping it silently. The data model stays
-  unchanged. [#4257](https://github.com/a2ui-project/a2ui/pull/4257)
-- Draw SVG elliptical arc commands (`A` and `a`) in `SVGPathParser`, so `Icon` `svgPath` values
-  with arcs render circles and rounded shapes instead of dropping those segments. Arc flags written
-  without separators (for example `a1 1 0 011 1`) are also accepted.
-  [#4260](https://github.com/a2ui-project/a2ui/pull/4260)
 
 ## 0.10.0
 

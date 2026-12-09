@@ -41,17 +41,18 @@ import {
   type LoggingMessageNotification,
 } from '@modelcontextprotocol/sdk/types.js';
 import {z} from 'zod';
-import {DataModelSync, type DataModelUpdate} from '../shared/sandbox/data_model_sync.js';
-import type {FrameHost} from '../shared/sandbox/frame_host.js';
+
 import {
+  DataModelSync,
+  FORBIDDEN_PROTOTYPE_KEYS,
   measureHostContext,
   observeHostContext,
-  type FrameHostContext,
-} from '../shared/sandbox/frame_sizing.js';
-import {
-  FORBIDDEN_PROTOTYPE_KEYS,
   validateMessagePayload,
-} from '../shared/sandbox/payload_validation.js';
+  type DataModelUpdate,
+  type FrameHost,
+  type FrameHostContext,
+} from '@a2ui/sandbox';
+
 import {PayloadValidator} from './payload_validation.js';
 
 const LOG_PREFIX = '[McpApp]';
