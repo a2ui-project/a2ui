@@ -25,11 +25,13 @@ from ..models import ActionSpec
 from ..payload import PointerSummary
 
 
+_UNSET: object = object()
+
+
 def shape_signature(
     pointers: Sequence[PointerSummary],
     *,
     actions: Sequence[ActionSpec] = (),
-    action_ids: Sequence[str] = (),
     mutable_paths: Sequence[str] = (),
     layout: Sequence[str] = (),
 ) -> tuple[Any, ...]:
@@ -40,6 +42,11 @@ def shape_signature(
     and layout hints share the same signature, allowing a data-only
     `updateDataModel` without re-running decision models.
     """
+    for name, seq in (("mutable_paths", mutable_paths), ("layout", layout)):
+        if isinstance(seq, (str, bytes, bytearray)):
+            raise TypeError(
+                f"{name} must be a sequence of strings, not a single string."
+            )
     ptr_sig = tuple(
         sorted(
             (
@@ -59,7 +66,6 @@ def shape_signature(
     return (
         ptr_sig,
         action_sig,
-        tuple(action_ids),
         tuple(sorted(set(mutable_paths))),
         tuple(layout),
     )
@@ -96,13 +102,13 @@ class PlanCache:
         surface_id: str,
         signature: tuple[Any, ...],
         *,
-        catalog_id: str | None = None,
+        catalog_id: str | None | object = _UNSET,
     ) -> CachedPlan | None:
         """Returns the cached plan if `surface_id` exists and matches `signature` and `catalog_id`."""
         entry = self._entries.get(surface_id)
         if entry is None or entry.signature != signature:
             return None
-        if catalog_id is not None and entry.catalog_id != catalog_id:
+        if catalog_id is not _UNSET and entry.catalog_id != catalog_id:
             return None
         self._entries.move_to_end(surface_id)
         return entry

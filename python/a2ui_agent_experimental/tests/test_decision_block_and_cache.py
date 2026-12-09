@@ -98,9 +98,9 @@ def test_plan_cache_hit_miss_and_eviction() -> None:
     p1 = inspect_pointers({"a": "hello", "n": 1})
     p2 = inspect_pointers({"a": "world", "n": 2})
     p3 = inspect_pointers({"a": "world", "n": 2, "extra": True})
-    sig1 = shape_signature(p1, action_ids=("ok",))
-    sig2 = shape_signature(p2, action_ids=("ok",))
-    sig3 = shape_signature(p3, action_ids=("ok",))
+    sig1 = shape_signature(p1, actions=(ActionSpec(id="ok", label="OK"),))
+    sig2 = shape_signature(p2, actions=(ActionSpec(id="ok", label="OK"),))
+    sig3 = shape_signature(p3, actions=(ActionSpec(id="ok", label="OK"),))
     assert sig1 == sig2
     assert sig1 != sig3
 
@@ -411,3 +411,66 @@ async def test_mcp_app_end_to_end_bind_tool_output_skips_optional_structured() -
         "permissions",
     ):
         assert structured_prop not in root
+
+
+def test_shape_signature_rejects_bare_string_sequences() -> None:
+    ptrs = inspect_pointers({"ab": 1})
+    with pytest.raises(TypeError, match="mutable_paths"):
+        shape_signature(ptrs, mutable_paths="/ab")
+    with pytest.raises(TypeError, match="layout"):
+        shape_signature(ptrs, layout="facts")
+
+
+def test_plan_cache_matches_distinguishes_explicit_none_catalog_id() -> None:
+    cache = PlanCache()
+    sig = shape_signature(inspect_pointers({"a": 1}))
+    single_cat = CachedPlan(
+        "s1", catalog_id="urn:cat:a", template_id="t1", signature=sig
+    )
+    cache.put(single_cat)
+
+    assert cache.matches("s1", sig) == single_cat
+    assert cache.matches("s1", sig, catalog_id="urn:cat:a") == single_cat
+    assert cache.matches("s1", sig, catalog_id=None) is None
+
+    multi_cat = CachedPlan("s2", catalog_id=None, template_id="t2", signature=sig)
+    cache.put(multi_cat)
+    assert cache.matches("s2", sig) == multi_cat
+    assert cache.matches("s2", sig, catalog_id=None) == multi_cat
+    assert cache.matches("s2", sig, catalog_id="urn:cat:a") is None
+
+
+def test_binder_skips_optional_structured_slot_with_empty_enum_branch() -> None:
+    custom_catalog = Catalog.from_json(
+        {
+            "catalogId": "urn:test:opt-structured-enum",
+            "protocolVersion": "1.0",
+            "components": {
+                "Widget": {
+                    "type": "object",
+                    "properties": {
+                        "component": {"const": "Widget"},
+                        "title": {"$ref": "common_types.json#/$defs/DynamicString"},
+                        "mode": {
+                            "enum": ["", "auto"],
+                            "oneOf": [
+                                {"enum": ["", "auto"]},
+                                {
+                                    "type": "object",
+                                    "properties": {"custom": {"type": "string"}},
+                                },
+                            ],
+                        },
+                    },
+                    "required": ["component", "title"],
+                }
+            },
+        },
+        protocol_version="1.0",
+    )
+    binder = ToolPointerBinder(
+        MockDecisionModel(),
+        transport_catalogs=[custom_catalog],
+        template_catalogs=[custom_catalog.catalog_id],
+    )
+    assert f"{custom_catalog.catalog_id}:Widget" in binder.target_keys()

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import pytest
 
+from a2ui.experimental.decision import MockDecisionModel
 from a2ui_decision_adapters import (
     DEFAULT_GEMINI_DECISION_MODEL,
     DEFAULT_TIMEOUT_SECONDS,
@@ -25,7 +26,6 @@ from a2ui_decision_adapters import (
     DecisionWireFormat,
     GeminiDecisionAdapter,
     JevDecisionAdapter,
-    MockDecisionModel,
     StepZeroLogprobAdapter,
     create_decision_model,
     create_playground_model,

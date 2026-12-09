@@ -207,6 +207,8 @@ def _extract_slot_schema_hints(
     integer_slots: set[str] = set()
     enum_value_map: dict[str, dict[str, Any]] = {}
     for slot in node.slots:
+        if slot.kind not in SUPPORTED_SLOT_KINDS:
+            continue
         if slot.kind is SlotKind.LITERAL_PRIMITIVE and slot.is_integer:
             integer_slots.add(slot.name)
         if slot.enum_values:
