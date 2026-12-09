@@ -42,7 +42,6 @@
     "build:tsc": {
       "command": "tsc -b --pretty",
       "dependencies": [
-        "../../core/web_core:build",
         "../a2ui_agent:build"
       ],
       "files": [
@@ -101,7 +100,6 @@
     "wireit": "^0.15.0-pre.2"
   },
   "dependencies": {
-    "@a2ui/agent": "workspace:*",
-    "@a2ui/web_core": "workspace:*"
+    "@a2ui/agent": "workspace:*"
   }
 }

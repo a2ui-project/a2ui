@@ -20,6 +20,7 @@
 
 import {A2uiValidationError} from '@a2ui/agent';
 
+import {raceWithAbortingTimeout} from './internal.js';
 import {
   DecisionAnswer,
   type DecisionBatch,
@@ -271,36 +272,11 @@ function validateAndNormalizeAnswer(
   }
 }
 
-async function awaitWithOptionalTimeout<T>(
-  promise: Promise<T>,
-  timeoutSeconds: number | null,
-): Promise<T> {
-  if (timeoutSeconds === null) {
-    return await promise;
-  }
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => {
-          reject(
-            new DecisionModelError(`Decision model timed out after ${timeoutSeconds}s.`, {
-              code: 'DECISION_TIMEOUT',
-            }),
-          );
-        }, timeoutSeconds * 1000);
-      }),
-    ]);
-  } finally {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
-  }
-}
-
 /**
  * Invokes a `DecisionModel` callable with optional timeout and contract validation.
+ *
+ * The model receives an `AbortSignal` that is aborted when the timeout fires,
+ * so implementations can cancel in-flight backend requests.
  */
 export async function invokeDecisionModel(
   decisionModel: DecisionModel,
@@ -308,11 +284,17 @@ export async function invokeDecisionModel(
   options: {timeoutSeconds?: number | null} = {},
 ): Promise<readonly DecisionAnswer[]> {
   const effectiveTimeout = validateTimeout(options.timeoutSeconds);
+  const controller = new AbortController();
   let rawAnswers: readonly DecisionAnswer[];
   try {
-    rawAnswers = await awaitWithOptionalTimeout(
-      Promise.resolve(decisionModel(batch)),
+    rawAnswers = await raceWithAbortingTimeout(
+      Promise.resolve().then(() => decisionModel(batch, {signal: controller.signal})),
       effectiveTimeout,
+      controller,
+      () =>
+        new DecisionModelError(`Decision model timed out after ${effectiveTimeout}s.`, {
+          code: 'DECISION_TIMEOUT',
+        }),
     );
   } catch (err) {
     if (err instanceof DecisionModelError) {

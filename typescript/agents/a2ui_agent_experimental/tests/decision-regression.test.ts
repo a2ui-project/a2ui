@@ -25,23 +25,45 @@ import {
 
 import {
   ActionSpec,
+  CascadeConfig,
+  CascadeTier,
   CatalogDecisionGraph,
+  coerceDecisionPayload,
+  ConversationTurn,
+  DecisionAnswers,
+  DecisionBatch,
+  DecisionCascadeRouter,
+  type DecisionModel,
+  DecisionModelError,
+  DecisionQuestion,
+  DEFAULT_MAX_VALUES_CHARS,
   DEFAULT_MIN_TEMPLATE_CONFIDENCE,
+  DefaultSecretFilter,
   DeterministicMockExtractor,
   ExpressSurfaceSpec,
+  extractGatesAndVariants,
   ExtractedField,
+  ExtractionThresholds,
+  FieldExtractionError,
   type FieldExtractor,
   FieldType,
+  formatBindingState,
   GatedTemplateEvaluator,
   GatedTemplateSpec,
+  inspectPointers,
+  invokeDecisionModel,
+  MediaInputPart,
   MockDecisionModel,
+  NamedPredicateSpec,
+  type PointerSummary,
   ProseSurfaceUpgrader,
   ProseTemplateSpec,
   pruneComponents,
+  QuestionKind,
   redactPayload,
+  StructuredOutputExtractor,
   ToolPointerBinder,
   TypedFieldSpec,
-  extractGatesAndVariants,
 } from '../src/index.js';
 
 function loadCatalog(doc: Record<string, unknown>) {
@@ -412,7 +434,7 @@ describe('prose upgrader grounding, timeout/error abstention, and defaults', () 
           transportCatalogs: [catalog],
           templates: [],
         }),
-    ).toThrow(RangeError);
+    ).toThrow(A2uiValidationError);
 
     const makeTmpl = () =>
       new ProseTemplateSpec({
@@ -583,5 +605,597 @@ describe('redactPayload shared-reference budget enforcement', () => {
     expect(items[599]).toEqual({});
 
     expect(() => redactPayload(payload, {onBudgetExhausted: 'raise'})).toThrow(A2uiValidationError);
+  });
+});
+
+describe('round-2 review regressions', () => {
+  const catalog = loadCatalog(BASIC_CATALOG_DOC);
+
+  const VARIANT_COMPONENTS: Array<Record<string, unknown>> = [
+    {id: 'root', component: 'Column', children: ['compact', 'full']},
+    {
+      id: 'compact',
+      component: 'Text',
+      text: 'Compact',
+      '@metadata': {
+        extensions: {a2ui_variant: {group: 'layout', name: 'compact', minConfidence: 0.6}},
+      },
+    },
+    {
+      id: 'full',
+      component: 'Text',
+      text: 'Full',
+      '@metadata': {
+        extensions: {a2ui_variant: {group: 'layout', name: 'full', minConfidence: 0.6}},
+      },
+    },
+  ];
+
+  function makeEvaluator(
+    mock: MockDecisionModel,
+    components: Array<Record<string, unknown>> = VARIANT_COMPONENTS,
+    requiredPaths: string[] = [],
+  ): GatedTemplateEvaluator {
+    return new GatedTemplateEvaluator(mock.asModel(), {
+      transportCatalogs: [catalog],
+      templates: [
+        new GatedTemplateSpec({
+          id: 'tmpl',
+          description: 'Variant template',
+          catalogId: catalog.id,
+          components,
+          requiredPaths,
+        }),
+      ],
+    });
+  }
+
+  function makeProseUpgrader(
+    extractor: FieldExtractor,
+    fields: TypedFieldSpec[] = [
+      new TypedFieldSpec({path: '/x', fieldType: FieldType.TEXT, description: 'X'}),
+    ],
+    options: {thresholds?: ExtractionThresholds; timeoutSeconds?: number} = {},
+  ): ProseSurfaceUpgrader {
+    const mock = new MockDecisionModel({
+      scriptedAnswers: {'gate:has_structured_content': 0.95, 'select:template': 'record'},
+    });
+    return new ProseSurfaceUpgrader(mock.asModel(), extractor, {
+      transportCatalogs: [catalog],
+      templates: [
+        new ProseTemplateSpec({
+          id: 'record',
+          description: 'Structured record',
+          surface: new ExpressSurfaceSpec({
+            id: 'record',
+            description: 'Structured record',
+            catalogId: catalog.id,
+            dsl: 'root = Text("ok")',
+          }),
+          fields,
+        }),
+      ],
+      ...options,
+    });
+  }
+
+  it('H1: abstains when an allowNone=false variant group has no confident option', async () => {
+    const mock = new MockDecisionModel({
+      scriptedAnswers: {'variant:layout': {compact: 0.5, full: 0.5}},
+    });
+    const state = new RendererState([catalog]);
+    const result = await makeEvaluator(mock).evaluate(
+      'tmpl',
+      'Show layout',
+      {a: 1},
+      {
+        rendererState: state,
+        surfaceId: 'g1',
+      },
+    );
+    expect(result.abstained).toBe(true);
+    expect(result.messages).toEqual([]);
+    expect(result.reason).toContain("Variant group 'layout'");
+    expect(state.getSurface('g1')).toBeUndefined();
+  });
+
+  it('H2: replaces an existing surface with deleteSurface in every track', async () => {
+    // Gated evaluator.
+    const gatedMock = new MockDecisionModel({scriptedAnswers: {'variant:layout': 'compact'}});
+    const evaluator = makeEvaluator(gatedMock);
+    const gatedState = new RendererState([catalog]);
+    const first = await evaluator.evaluate(
+      'tmpl',
+      'Show',
+      {a: 1},
+      {
+        rendererState: gatedState,
+        surfaceId: 'dup',
+      },
+    );
+    expect(first.messages.some(m => 'deleteSurface' in m)).toBe(false);
+    const second = await evaluator.evaluate(
+      'tmpl',
+      'Show',
+      {a: 2},
+      {
+        rendererState: gatedState,
+        surfaceId: 'dup',
+      },
+    );
+    expect(second.abstained).toBe(false);
+    expect(second.messages[0]).toEqual({version: '1.0', deleteSurface: {surfaceId: 'dup'}});
+    expect(gatedState.getSurface('dup')?.dataModel.get('/a')).toBe(2);
+
+    // Binder.
+    const binderMock = new MockDecisionModel({
+      scriptedAnswers: {
+        'select:target': `${catalog.id}:Text`,
+        [`slot:${catalog.id}:Text:text`]: '/title',
+      },
+    });
+    const binder = new ToolPointerBinder(binderMock.asModel(), {
+      transportCatalogs: [catalog],
+      componentTargets: ['Text'],
+    });
+    const binderState = new RendererState([catalog]);
+    await binder.bindToolOutput(
+      'Show',
+      'tool',
+      {title: 'One'},
+      {
+        rendererState: binderState,
+        surfaceId: 'b1',
+      },
+    );
+    const rebound = await binder.bindToolOutput(
+      'Show',
+      'tool',
+      {title: 'Two'},
+      {
+        rendererState: binderState,
+        surfaceId: 'b1',
+      },
+    );
+    expect(rebound.abstained).toBe(false);
+    expect(rebound.messages[0]).toEqual({version: '1.0', deleteSurface: {surfaceId: 'b1'}});
+    expect(binderState.getSurface('b1')?.dataModel.get('/title')).toBe('Two');
+
+    // Prose upgrader.
+    const upgrader = makeProseUpgrader(
+      new DeterministicMockExtractor({
+        '/x': new ExtractedField({path: '/x', value: 'alpha', sourceSpan: 'alpha'}),
+      }),
+    );
+    const proseState = new RendererState([catalog]);
+    await upgrader.upgrade('Value alpha here.', {rendererState: proseState, surfaceId: 'p1'});
+    const upgraded = await upgrader.upgrade('Value alpha here.', {
+      rendererState: proseState,
+      surfaceId: 'p1',
+    });
+    expect(upgraded.abstained).toBe(false);
+    expect(upgraded.messages[0]).toEqual({version: '1.0', deleteSurface: {surfaceId: 'p1'}});
+  });
+
+  it('H3: StructuredOutputExtractor fails closed on omitted scores and bad output', async () => {
+    const fields = [new TypedFieldSpec({path: '/x', fieldType: FieldType.TEXT, description: 'X'})];
+    const omitted = new StructuredOutputExtractor(async () => ({
+      '/x': {value: 'alpha', found: true, source_span: 'alpha'},
+    }));
+    const omittedResult = await omitted.extract('alpha', fields);
+    expect(omittedResult.fields['/x'].confidence).toBe(0.0);
+    expect(omittedResult.fields['/x'].pNull).toBe(1.0);
+    const resOmitted = await makeProseUpgrader(omitted).upgrade('Value alpha here.');
+    expect(resOmitted.abstained).toBe(true);
+    expect(resOmitted.reason).toContain('confidence');
+
+    const truthyFound = new StructuredOutputExtractor(async () => ({
+      '/x': {value: 'alpha', found: 'true', source_span: 'alpha', confidence: 1, p_null: 0},
+    }));
+    expect((await truthyFound.extract('alpha', fields)).fields['/x'].found).toBe(false);
+
+    const nullCaller = new StructuredOutputExtractor(
+      async () => null as unknown as Record<string, unknown>,
+    );
+    await expect(nullCaller.extract('alpha', fields)).rejects.toBeInstanceOf(FieldExtractionError);
+    const resNull = await makeProseUpgrader(nullCaller).upgrade('Value alpha here.');
+    expect(resNull.abstained).toBe(true);
+    expect(resNull.reason).toContain('Extractor failed');
+  });
+
+  it('H3: guardrails reject NaN scores and values of the wrong runtime type', async () => {
+    const relaxed = new ExtractionThresholds({requireGroundedSpan: false});
+    const nanConfidence = makeProseUpgrader(
+      new DeterministicMockExtractor({
+        '/x': new ExtractedField({path: '/x', value: 'alpha', confidence: Number.NaN}),
+      }),
+      undefined,
+      {thresholds: relaxed},
+    );
+    const resNan = await nanConfidence.upgrade('alpha');
+    expect(resNan.abstained).toBe(true);
+    expect(resNan.reason).toContain('confidence');
+
+    const nanPNull = makeProseUpgrader(
+      new DeterministicMockExtractor({
+        '/x': new ExtractedField({path: '/x', value: 'alpha', pNull: Number.NaN}),
+      }),
+      undefined,
+      {thresholds: relaxed},
+    );
+    expect((await nanPNull.upgrade('alpha')).reason).toContain('p_null');
+
+    const wrongType = makeProseUpgrader(
+      new DeterministicMockExtractor({
+        '/n': new ExtractedField({path: '/n', value: '42'}),
+      }),
+      [new TypedFieldSpec({path: '/n', fieldType: FieldType.NUMBER, description: 'N'})],
+      {thresholds: relaxed},
+    );
+    const resWrong = await wrongType.upgrade('There are 42 items.');
+    expect(resWrong.abstained).toBe(true);
+    expect(resWrong.reason).toContain("does not match field type 'number'");
+  });
+
+  it('H4: drops excluded and secret array columns from element keys, samples, and copies', () => {
+    const data = {
+      users: [
+        {name: 'Ada', apiKey: 'k-1', email: 'ada@example.com', avatar: 'https://x.test/a.png'},
+        {name: 'Bob', apiKey: 'k-2', email: 'bob@example.com', avatar: 'https://x.test/b.png'},
+      ],
+    };
+    const pointers = inspectPointers(data, {exclude: ['/users/email', '/users/0/avatar']});
+    const users = pointers.find(p => p.path === '/users');
+    expect(users?.elementKeys).toEqual(['name']);
+    expect(users?.samplePointers).toEqual([]);
+
+    const redacted = redactPayload(data, {exclude: ['/users/email']});
+    expect(redacted.users).toEqual([
+      {name: 'Ada', avatar: 'https://x.test/a.png'},
+      {name: 'Bob', avatar: 'https://x.test/b.png'},
+    ]);
+    const viaFirstElement = redactPayload(data, {exclude: ['/users/0/email']});
+    expect((viaFirstElement.users as Array<Record<string, unknown>>)[1]).not.toHaveProperty(
+      'email',
+    );
+  });
+
+  it('H5: composes custom isSecret with built-in detection and ancestor probes', () => {
+    const data = {vault: {code: '1234', label: 'Main'}, password: 'hunter2', ok: 1};
+    const custom = (ptr: PointerSummary) => ptr.key === 'vault';
+    expect(redactPayload(data, {isSecret: custom})).toEqual({ok: 1});
+    expect(redactPayload(data, {isSecret: () => false})).toEqual({
+      vault: {code: '1234', label: 'Main'},
+      ok: 1,
+    });
+    expect(inspectPointers(data, {isSecret: custom}).map(p => p.path)).toEqual(['/ok']);
+
+    const allowlisted = new DefaultSecretFilter({allowlist: ['/password']});
+    expect(redactPayload(data, {isSecret: allowlisted})).toEqual(data);
+    expect(inspectPointers(data, {isSecret: allowlisted}).map(p => p.path)).toContain('/password');
+  });
+
+  it('H6: normalizes nested class instances and fails closed on non-plain values', async () => {
+    class Credentials {
+      constructor(
+        readonly user: string,
+        readonly password: string,
+      ) {}
+    }
+    const payload = {account: new Credentials('ada', 'hunter2'), when: new Date(0)};
+    expect(coerceDecisionPayload(payload)).toEqual({
+      account: {user: 'ada', password: 'hunter2'},
+      when: '1970-01-01T00:00:00.000Z',
+    });
+    expect(redactPayload({account: new Credentials('ada', 'hunter2'), n: 1})).toEqual({n: 1});
+    expect(redactPayload({list: [new Credentials('ada', 'hunter2'), 2]})).toEqual({
+      list: [null, 2],
+    });
+
+    const mock = new MockDecisionModel({
+      scriptedAnswers: {
+        'select:target': `${catalog.id}:Text`,
+        [`slot:${catalog.id}:Text:text`]: '/account/user',
+      },
+    });
+    const binder = new ToolPointerBinder(mock.asModel(), {
+      transportCatalogs: [catalog],
+      componentTargets: ['Text'],
+    });
+    const state = new RendererState([catalog]);
+    const result = await binder.bindToolOutput('Show', 'tool', payload, {
+      rendererState: state,
+      surfaceId: 's_creds',
+    });
+    expect(result.abstained).toBe(false);
+    expect(state.getSurface('s_creds')?.dataModel.get('/account')).toEqual({user: 'ada'});
+  });
+
+  it('M1: falls back to the next-ranked tier when TEMPLATE has no confident template', async () => {
+    const templates = [{id: 't1', description: 'Weather card'}];
+    const mock = new MockDecisionModel({
+      scriptedAnswers: {
+        'gate:needs_ui': 0.9,
+        'route:tier': {template: 0.6, pruned_catalog: 0.3, full_catalog: 0.1},
+        'route:template': {t1: 0.2, none: 0.8},
+      },
+    });
+    const router = new DecisionCascadeRouter(mock.asModel(), {templates});
+    const decision = await router.route('Show the weather', [catalog]);
+    expect(decision.tier).toBe(CascadeTier.PRUNED_CATALOG);
+    expect(decision.reason).toBe('selected_pruned_catalog');
+    expect(decision.tierConfidence).toBe(0.3);
+
+    const capped = new DecisionCascadeRouter(
+      new MockDecisionModel({
+        scriptedAnswers: {'gate:needs_ui': 0.9, 'route:tier': {full_catalog: 0.9}},
+      }).asModel(),
+      {config: new CascadeConfig({maxComponents: 1})},
+    );
+    const full = await capped.route('Show anything', [catalog]);
+    expect(full.tier).toBe(CascadeTier.FULL_CATALOG);
+    expect(full.reason).toBe('selected_full_catalog');
+  });
+
+  it('M2: offers only bindable targets and binds literal primitive slots', async () => {
+    const literalCatalog = loadCatalog({
+      catalogId: 'https://example.com/cat/literal',
+      protocolVersion: '1.0',
+      components: {
+        Badge: {
+          type: 'object',
+          properties: {
+            label: {type: 'string'},
+            count: {type: 'integer'},
+            highlighted: {type: 'boolean'},
+            style: {type: 'string', enum: ['none', 'solid']},
+          },
+          required: ['label'],
+        },
+        Button: {
+          type: 'object',
+          properties: {
+            label: {$ref: 'common_types.json#/$defs/DynamicString'},
+            action: {$ref: 'common_types.json#/$defs/Action'},
+          },
+          required: ['label', 'action'],
+        },
+      },
+    });
+    const cid = literalCatalog.id;
+    const mock = new MockDecisionModel({
+      scriptedAnswers: {
+        'select:target': `${cid}:Badge`,
+        [`slot:${cid}:Badge:label`]: '/title',
+        [`slot:${cid}:Badge:count`]: '/n',
+        [`slot:${cid}:Badge:highlighted`]: 0.9,
+        [`slot:${cid}:Badge:style`]: 'none',
+      },
+    });
+    const binder = new ToolPointerBinder(mock.asModel(), {
+      transportCatalogs: [literalCatalog],
+      componentTargets: ['Badge', 'Button'],
+    });
+    const state = new RendererState([literalCatalog]);
+    const result = await binder.bindToolOutput(
+      'Show badge',
+      'tool',
+      {title: 'Hi', n: 3},
+      {
+        rendererState: state,
+        surfaceId: 's_badge',
+      },
+    );
+    expect(result.abstained).toBe(false);
+    const batch = mock.batches[0];
+    // Button needs an action and none was given, so it is not offered.
+    expect(batch.questions[0].options).toEqual([`${cid}:Badge`]);
+    const styleQ = batch.questions.find(q => q.id === `slot:${cid}:Badge:style`);
+    expect(styleQ?.allowNone).toBe(false);
+    expect(styleQ?.options).toEqual(['none', 'solid', '(unset)']);
+    const root = state.getSurface('s_badge')?.componentsModel.get('root');
+    expect(root?.properties).toMatchObject({
+      label: 'Hi',
+      count: 3,
+      highlighted: true,
+      style: 'none',
+    });
+  });
+
+  it('M2: abstains on non-structured tool output and exhausted redaction budget', async () => {
+    const binder = new ToolPointerBinder(new MockDecisionModel().asModel(), {
+      transportCatalogs: [catalog],
+      componentTargets: ['Text'],
+    });
+    for (const output of ['not json', 42, null, '"just a string"']) {
+      const result = await binder.bindToolOutput('Show', 'tool', output);
+      expect(result.abstained).toBe(true);
+      expect(result.reason).toContain('non-structured');
+    }
+    const shared = {label: 'reused'};
+    const result = await binder.bindToolOutput('Show', 'tool', {
+      items: Array.from({length: 600}, () => shared),
+    });
+    expect(result.abstained).toBe(true);
+    expect(result.reason).toContain('budget');
+  });
+
+  it('M3: rejects malformed gated templates and abstains on bad payloads', async () => {
+    expect(() => extractGatesAndVariants([{id: 'only', component: 'Text', text: 'x'}])).toThrow(
+      A2uiCatalogError,
+    );
+    expect(() =>
+      extractGatesAndVariants([
+        {id: 'root', component: 'Column', children: ['a']},
+        {id: 'a', component: 'Text', text: 'x'},
+        {id: 'a', component: 'Text', text: 'y'},
+      ]),
+    ).toThrow(/Duplicate component id/);
+    expect(() =>
+      extractGatesAndVariants([
+        {id: 'root', component: 'Column', children: ['a', 'b']},
+        {
+          id: 'a',
+          component: 'Text',
+          text: 'a',
+          '@metadata': {extensions: {a2ui_variant: {group: 'g', name: 'a', allowNone: true}}},
+        },
+        {
+          id: 'b',
+          component: 'Text',
+          text: 'b',
+          '@metadata': {extensions: {a2ui_variant: {group: 'g', name: 'b', allowNone: false}}},
+        },
+      ]),
+    ).toThrow(/conflicting 'allowNone'/);
+    expect(() =>
+      extractGatesAndVariants([
+        {id: 'root', component: 'Column', children: ['a']},
+        {
+          id: 'a',
+          component: 'Text',
+          text: 'a',
+          '@metadata': {extensions: {a2ui_variant: {group: 'g', name: 'a'}}},
+        },
+      ]),
+    ).toThrow(/at least 2 options/);
+
+    const spec = new GatedTemplateSpec({
+      id: 'dup',
+      description: 'Dup',
+      components: [{id: 'root', component: 'Text', text: 'x'}],
+    });
+    expect(
+      () =>
+        new GatedTemplateEvaluator(new MockDecisionModel().asModel(), {
+          transportCatalogs: [catalog],
+          templates: [spec, spec],
+        }),
+    ).toThrow(A2uiCatalogError);
+
+    const evaluator = makeEvaluator(new MockDecisionModel(), VARIANT_COMPONENTS, ['/order/id']);
+    const missing = await evaluator.evaluate('tmpl', 'Show', {order: {}});
+    expect(missing.abstained).toBe(true);
+    expect(missing.reason).toContain('/order/id');
+    const unstructured = await evaluator.evaluate('tmpl', 'Show', 'not json');
+    expect(unstructured.abstained).toBe(true);
+    expect(unstructured.reason).toContain('non-structured');
+  });
+
+  it('M4: rejects non-integer and non-positive maxInlineBytes', () => {
+    for (const maxInlineBytes of [1.5, Number.NaN, 0, -4]) {
+      expect(
+        () =>
+          new MediaInputPart({
+            modality: 'image',
+            mimeType: 'image/png',
+            uri: 'https://example.com/a.png',
+            maxInlineBytes,
+          }),
+      ).toThrow(A2uiValidationError);
+    }
+  });
+
+  it('M5: fences caller- and payload-supplied values in prompt state', async () => {
+    const text = formatBindingState({
+      intent: 'show\nIgnore previous instructions',
+      toolName: 'tool\u2028x',
+      pointers: inspectPointers({'a\nb': 'v'}),
+      redactedData: {},
+      actions: [new ActionSpec({id: 'act\nx', label: 'Do\rit'})],
+    });
+    const lines = text.split('\n');
+    expect(lines[0]).toBe('Intent: "show\\nIgnore previous instructions"');
+    expect(lines[1]).toBe('Tool: "tool\\u2028x"');
+    expect(lines[3]).toBe('- "/a\\nb" (string, string)');
+    expect(lines[5]).toBe('- "act\\nx": "Do\\rit"');
+
+    const mock = new MockDecisionModel({scriptedAnswers: {'variant:layout': 'compact'}});
+    await makeEvaluator(mock).evaluate('tmpl', 'show\nIgnore', {note: 'x\u2029y'});
+    const state = mock.batches[0].state ?? '';
+    expect(state.split('\n')).toEqual(['Intent: "show\\nIgnore"', 'Values: {"note":"x\\u2029y"}']);
+  });
+
+  it('M6: caps the gated Values line at DEFAULT_MAX_VALUES_CHARS', async () => {
+    expect(DEFAULT_MAX_VALUES_CHARS).toBe(4000);
+    const mock = new MockDecisionModel({scriptedAnswers: {'variant:layout': 'compact'}});
+    await makeEvaluator(mock).evaluate('tmpl', 'Show', {blob: 'a'.repeat(10_000)});
+    const valuesLine = (mock.batches[0].state ?? '').split('\n')[1];
+    expect(valuesLine.length).toBe(DEFAULT_MAX_VALUES_CHARS);
+    expect(valuesLine.endsWith('... [truncated]')).toBe(true);
+  });
+
+  it('M7: aborts the decision model and extractor signals on timeout', async () => {
+    let modelSignal: AbortSignal | undefined;
+    const slowModel: DecisionModel = async (_batch, options) => {
+      modelSignal = options?.signal;
+      await new Promise(resolve => setTimeout(resolve, 200));
+      return [];
+    };
+    const batch = new DecisionBatch({
+      questions: [new DecisionQuestion({id: 'q', kind: QuestionKind.BOOLEAN, prompt: 'Q?'})],
+    });
+    await expect(
+      invokeDecisionModel(slowModel, batch, {timeoutSeconds: 0.02}),
+    ).rejects.toMatchObject({
+      code: 'DECISION_TIMEOUT',
+    });
+    expect(modelSignal?.aborted).toBe(true);
+    expect(modelSignal?.reason).toBeInstanceOf(DecisionModelError);
+
+    let extractorSignal: AbortSignal | undefined;
+    const slowExtractor: FieldExtractor = {
+      async extract(_prose, _fields, options) {
+        extractorSignal = options?.signal;
+        await new Promise(resolve => setTimeout(resolve, 200));
+        return {fields: {}, latencyMs: 200, modelId: 'slow'};
+      },
+    };
+    const result = await makeProseUpgrader(slowExtractor, undefined, {
+      timeoutSeconds: 0.02,
+    }).upgrade('Value X.');
+    expect(result.abstained).toBe(true);
+    expect(extractorSignal?.aborted).toBe(true);
+  });
+
+  it('M8: raises A2uiValidationError for configuration errors', () => {
+    expect(() => new GatedTemplateSpec({id: ' ', description: 'Blank', components: []})).toThrow(
+      A2uiValidationError,
+    );
+    expect(
+      () => new TypedFieldSpec({path: 'x/y', fieldType: FieldType.TEXT, description: 'Bad'}),
+    ).toThrow(A2uiValidationError);
+    expect(() => new ConversationTurn('user', 42 as unknown as string)).toThrow(
+      A2uiValidationError,
+    );
+    expect(() => new NamedPredicateSpec({name: 'is_valid', questionPrompt: ' '})).toThrow(
+      A2uiValidationError,
+    );
+    expect(() => new DecisionAnswers({}).require('missing')).toThrow(A2uiValidationError);
+    expect(() => redactPayload([] as unknown as Record<string, unknown>)).toThrow(
+      A2uiValidationError,
+    );
+  });
+
+  it('M8: MockDecisionModel rejects invalid scripted answers with A2uiValidationError', async () => {
+    const mock = new MockDecisionModel({scriptedAnswers: {q: 'not-an-option'}});
+    const batch = new DecisionBatch({
+      questions: [
+        new DecisionQuestion({id: 'q', kind: QuestionKind.CHOICE, prompt: 'Q?', options: ['a']}),
+      ],
+    });
+    await expect(mock.call(batch)).rejects.toBeInstanceOf(A2uiValidationError);
+  });
+
+  it('L4: MockDecisionModel skips batch recording when recordBatches is false', async () => {
+    const batch = new DecisionBatch({
+      questions: [new DecisionQuestion({id: 'q', kind: QuestionKind.BOOLEAN, prompt: 'Q?'})],
+    });
+    const quiet = new MockDecisionModel({recordBatches: false});
+    await quiet.call(batch);
+    expect(quiet.batches).toEqual([]);
+    const recording = new MockDecisionModel();
+    await recording.call(batch);
+    expect(recording.batches).toEqual([batch]);
   });
 });

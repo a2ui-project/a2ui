@@ -37,8 +37,7 @@ export default [
                 '@a2ui/web_core/src/*',
                 '@a2ui/web_core/dist/*',
               ],
-              message:
-                'Import only from public facades (@a2ui/agent, @a2ui/agent/experimental, @a2ui/web_core).',
+              message: 'Import only from public facades (@a2ui/agent, @a2ui/agent/experimental).',
             },
           ],
         },

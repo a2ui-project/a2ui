@@ -32,6 +32,7 @@ export {
   DecisionDistribution,
   type DecisionErrorCode,
   type DecisionModel,
+  type DecisionModelCallOptions,
   DecisionModelError,
   type DecisionPickOptions,
   DecisionQuestion,
@@ -72,6 +73,7 @@ export {
   type PointerValueType,
   redactPayload,
   type RedactPayloadOptions,
+  type SecretPredicate,
   splitPointer,
 } from './payload-inspector.js';
 
@@ -118,6 +120,7 @@ export {
 // Track 4: Gated templates
 export {
   DEFAULT_MAX_PAIRS,
+  DEFAULT_MAX_VALUES_CHARS,
   DEFAULT_MIN_CONFIDENCE,
   type EvaluateGatedOptions,
   extractGatesAndVariants,
@@ -148,6 +151,7 @@ export {
   type ExtractionResult,
   ExtractionThresholds,
   FieldExtractionError,
+  type FieldExtractOptions,
   type FieldExtractor,
   FieldType,
   ProseSurfaceUpgrader,

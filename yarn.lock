@@ -42,7 +42,6 @@ __metadata:
   resolution: "@a2ui/agent-experimental@workspace:typescript/agents/a2ui_agent_experimental"
   dependencies:
     "@a2ui/agent": "workspace:*"
-    "@a2ui/web_core": "workspace:*"
     "@types/js-yaml": "npm:^4.0.9"
     "@types/node": "npm:^25.9.3"
     eslint: "npm:^10.4.1"

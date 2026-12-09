@@ -20,8 +20,8 @@
 
 import {A2uiValidationError} from '@a2ui/agent';
 
-import {isPlainObject} from './internal.js';
-import {SemanticType} from './models.js';
+import {isJsonPrimitive, isPlainObject} from './internal.js';
+import {coerceDecisionPayload, SemanticType} from './models.js';
 
 export type PointerValueType = 'string' | 'number' | 'boolean' | 'array' | 'object';
 
@@ -615,6 +615,41 @@ export class DefaultSecretFilter {
   }
 }
 
+/**
+ * A secret predicate accepted by `inspectPointers`, `redactPayload`, and the tracks.
+ *
+ * A `DefaultSecretFilter` is used as-is, so its allowlist can expose fields
+ * that `isSecretPointer` would hide. Any other function adds to
+ * `isSecretPointer` and never replaces it: a pointer is secret when either
+ * reports it, or when the function reports one of the pointer's ancestors.
+ */
+export type SecretPredicate = DefaultSecretFilter | ((ptr: PointerSummary) => boolean);
+
+/**
+ * Resolves an optional `SecretPredicate` into the predicate the inspector and
+ * redactor apply.
+ */
+export function composeSecretFilter(isSecret?: SecretPredicate): (ptr: PointerSummary) => boolean {
+  if (isSecret === undefined) return isSecretPointer;
+  if (isSecret instanceof DefaultSecretFilter) return ptr => isSecret.isSecret(ptr);
+  return ptr => {
+    if (isSecretPointer(ptr) || isSecret(ptr)) return true;
+    let [parent] = splitPointer(ptr.path);
+    while (parent) {
+      const [grandparent, key] = splitPointer(parent);
+      const probe = new PointerSummary({
+        path: parent,
+        valueType: 'object',
+        semanticType: SemanticType.OBJECT,
+        key,
+      });
+      if (isSecret(probe)) return true;
+      parent = grandparent;
+    }
+    return false;
+  };
+}
+
 function classifyValueType(value: unknown): PointerValueType | null {
   if (typeof value === 'boolean') return 'boolean';
   if (typeof value === 'number') return 'number';
@@ -624,44 +659,107 @@ function classifyValueType(value: unknown): PointerValueType | null {
   return null;
 }
 
+function isJsonValue(value: unknown): boolean {
+  return isJsonPrimitive(value) || Array.isArray(value) || isPlainObject(value);
+}
+
+function containerSemanticType(value: object): SemanticType {
+  if (Array.isArray(value)) {
+    return value.length > 0 ? SemanticType.ARRAY : SemanticType.EMPTY;
+  }
+  return Object.keys(value).length > 0 ? SemanticType.OBJECT : SemanticType.EMPTY;
+}
+
+/**
+ * Returns whether `exclude` names `elementKey` as a column of `arrayPath`.
+ *
+ * A column is named as `<array>/<key>` or through its first element,
+ * `<array>/0/<key>`. Excluding the first element itself (`<array>/0`) names
+ * no column: the other elements keep their fields.
+ */
+function isExcludedArrayColumn(
+  arrayPath: string,
+  elementKey: string,
+  exclude: ReadonlySet<string>,
+): boolean {
+  if (isExcludedPath(`${arrayPath}/${elementKey}`, exclude)) return true;
+  const firstElement = `${arrayPath}/0/`;
+  const scoped = new Set([...exclude].filter(ex => ex.startsWith(firstElement)));
+  return scoped.size > 0 && isExcludedPath(`${firstElement}${elementKey}`, scoped);
+}
+
+function isMutableArrayColumn(
+  arrayPath: string,
+  elementKey: string,
+  mutable: ReadonlySet<string>,
+): boolean {
+  return mutable.has(`${arrayPath}/${elementKey}`) || mutable.has(`${arrayPath}/0/${elementKey}`);
+}
+
 export interface InspectPointersOptions {
   readonly exclude?: readonly string[];
   readonly mutablePaths?: readonly string[];
   readonly labels?: Readonly<Record<string, string>>;
   readonly classifier?: PointerTypeClassifier;
-  readonly isSecret?: (ptr: PointerSummary) => boolean;
+  readonly isSecret?: SecretPredicate;
 }
 
-function summarizeArray(
-  path: string,
-  items: readonly unknown[],
-  classifier: PointerTypeClassifier,
-): PointerSummary {
-  const seenKeys = new Set<string>();
-  const elementKeys: string[] = [];
-  const valuesByKey = new Map<string, unknown[]>();
+interface ArrayColumnMeta {
+  readonly valueTypes: ReadonlyMap<string, PointerValueType>;
+  readonly semanticTypes: ReadonlyMap<string, SemanticType | string>;
+}
+
+interface WalkContext {
+  readonly out: PointerSummary[];
+  readonly seen: Set<unknown>;
+  readonly classifier: PointerTypeClassifier;
+  readonly arrayMeta: Map<string, ArrayColumnMeta>;
+}
+
+interface ArrayColumns {
+  readonly elementKeys: string[];
+  readonly valuesByKey: Map<string, unknown[]>;
+  readonly valueTypes: Map<string, PointerValueType>;
+}
+
+function collectArrayColumns(items: readonly unknown[]): ArrayColumns {
+  const columns: ArrayColumns = {elementKeys: [], valuesByKey: new Map(), valueTypes: new Map()};
   for (const item of items) {
     if (!isPlainObject(item)) continue;
     for (const [rawKey, rawVal] of Object.entries(item)) {
-      if (!rawKey || FORBIDDEN_POINTER_KEYS.has(rawKey)) continue;
-      const esc = escapePointerSegment(rawKey);
-      if (!seenKeys.has(esc)) {
-        seenKeys.add(esc);
-        elementKeys.push(esc);
+      if (rawKey && !FORBIDDEN_POINTER_KEYS.has(rawKey)) {
+        addArrayColumnValue(columns, escapePointerSegment(rawKey), rawVal);
       }
-      const list = valuesByKey.get(esc) ?? [];
-      list.push(rawVal);
-      valuesByKey.set(esc, list);
     }
   }
+  return columns;
+}
+
+function addArrayColumnValue(columns: ArrayColumns, esc: string, value: unknown): void {
+  let list = columns.valuesByKey.get(esc);
+  if (!list) {
+    list = [];
+    columns.valuesByKey.set(esc, list);
+    columns.elementKeys.push(esc);
+  }
+  list.push(value);
+  const vt = classifyValueType(value);
+  if (vt !== null && !columns.valueTypes.has(esc)) columns.valueTypes.set(esc, vt);
+}
+
+function summarizeArray(path: string, items: readonly unknown[], ctx: WalkContext): PointerSummary {
+  const {elementKeys, valuesByKey, valueTypes} = collectArrayColumns(items);
   const samplePointers: string[] = [];
+  const semanticTypes = new Map<string, SemanticType | string>();
   for (const key of elementKeys) {
     const rawField = unescapePointerSegment(key);
-    const sem = classifier.classifyArrayField(valuesByKey.get(key) ?? [], rawField);
+    const sem = ctx.classifier.classifyArrayField(valuesByKey.get(key) ?? [], rawField);
+    semanticTypes.set(key, sem);
     if (sem === SemanticType.IMAGE_URL) {
       samplePointers.push(`${path}/0/${key}`);
     }
   }
+  ctx.arrayMeta.set(path, {valueTypes, semanticTypes});
   return new PointerSummary({
     path,
     valueType: 'array',
@@ -675,10 +773,9 @@ function walkPayload(
   obj: Record<string, unknown>,
   prefix: string,
   depth: number,
-  out: PointerSummary[],
-  seen: Set<unknown>,
-  classifier: PointerTypeClassifier,
+  ctx: WalkContext,
 ): void {
+  const {out, seen} = ctx;
   if (depth >= MAX_INSPECT_DEPTH || seen.has(obj) || out.length >= MAX_INSPECT_POINTERS) {
     return;
   }
@@ -695,18 +792,18 @@ function walkPayload(
         new PointerSummary({
           path: childPath,
           valueType: 'object',
-          semanticType: Object.keys(childObj).length > 0 ? SemanticType.OBJECT : SemanticType.EMPTY,
+          semanticType: containerSemanticType(childObj),
         }),
       );
-      walkPayload(childObj, childPath, depth + 1, out, seen, classifier);
+      walkPayload(childObj, childPath, depth + 1, ctx);
     } else if (valueType === 'array') {
-      out.push(summarizeArray(childPath, value as unknown[], classifier));
+      out.push(summarizeArray(childPath, value as unknown[], ctx));
     } else {
       out.push(
         new PointerSummary({
           path: childPath,
           valueType,
-          semanticType: classifier.classifyScalar(value, key, obj),
+          semanticType: ctx.classifier.classifyScalar(value, key, obj),
         }),
       );
     }
@@ -714,43 +811,128 @@ function walkPayload(
   seen.delete(obj);
 }
 
+interface PointerFilterRules {
+  readonly exclude: ReadonlySet<string>;
+  readonly mutable: ReadonlySet<string>;
+  readonly checkSecret: (ptr: PointerSummary) => boolean;
+}
+
+function sampleColumnKey(arrayPath: string, samplePointer: string): string | null {
+  const prefix = `${arrayPath}/`;
+  if (!samplePointer.startsWith(prefix)) return null;
+  const rest = samplePointer.slice(prefix.length);
+  const slash = rest.indexOf('/');
+  if (slash <= 0 || !/^\d+$/.test(rest.slice(0, slash)) || slash === rest.length - 1) {
+    return null;
+  }
+  return rest.slice(slash + 1);
+}
+
+function isSecretArrayColumn(
+  arrayPath: string,
+  elementKey: string,
+  rules: PointerFilterRules,
+  meta: ArrayColumnMeta | undefined,
+): boolean {
+  if (isMutableArrayColumn(arrayPath, elementKey, rules.mutable)) return false;
+  const probe = new PointerSummary({
+    path: `${arrayPath}/0/${elementKey}`,
+    valueType: meta?.valueTypes.get(elementKey) ?? 'string',
+    semanticType: meta?.semanticTypes.get(elementKey) ?? SemanticType.STRING,
+    key: unescapePointerSegment(elementKey),
+  });
+  return rules.checkSecret(probe);
+}
+
+/**
+ * Drops excluded and secret columns from an array pointer's `elementKeys` and
+ * `samplePointers`.
+ */
+function filterArrayColumns(
+  ptr: PointerSummary,
+  rules: PointerFilterRules,
+  meta: ArrayColumnMeta | undefined,
+): PointerSummary {
+  if (ptr.elementKeys.length === 0 && ptr.samplePointers.length === 0) return ptr;
+  const keptKeys = ptr.elementKeys.filter(
+    key =>
+      !isExcludedArrayColumn(ptr.path, key, rules.exclude) &&
+      !isSecretArrayColumn(ptr.path, key, rules, meta),
+  );
+  const keptKeySet = new Set(keptKeys);
+  const keptSamples = ptr.samplePointers.filter(sp => {
+    if (isExcludedPath(sp, rules.exclude)) return false;
+    const col = sampleColumnKey(ptr.path, sp);
+    if (col !== null) return keptKeySet.has(col);
+    return (
+      rules.mutable.has(sp) ||
+      !rules.checkSecret(new PointerSummary({path: sp, valueType: 'string'}))
+    );
+  });
+  if (
+    keptKeys.length === ptr.elementKeys.length &&
+    keptSamples.length === ptr.samplePointers.length
+  ) {
+    return ptr;
+  }
+  return new PointerSummary({
+    path: ptr.path,
+    valueType: ptr.valueType,
+    elementKeys: keptKeys,
+    semanticType: ptr.semanticType,
+    key: ptr.key,
+    label: ptr.label,
+    samplePointers: keptSamples,
+  });
+}
+
+function withLabel(ptr: PointerSummary, label: string | undefined): PointerSummary {
+  if (label === undefined) return ptr;
+  return new PointerSummary({
+    path: ptr.path,
+    valueType: ptr.valueType,
+    elementKeys: ptr.elementKeys,
+    semanticType: ptr.semanticType,
+    key: ptr.key,
+    label,
+    samplePointers: ptr.samplePointers,
+  });
+}
+
 /**
  * Inspects `data` into filtered, labeled, secret-redacted `PointerSummary` entries.
+ *
+ * Excluded and secret paths are dropped, and so are excluded and secret
+ * columns of array pointers (from `elementKeys` and `samplePointers`).
  */
 export function inspectPointers(
   data: Readonly<Record<string, unknown>>,
   options: InspectPointersOptions = {},
 ): readonly PointerSummary[] {
   if (!isPlainObject(data)) {
-    throw new TypeError('data must be a plain object.');
+    throw new A2uiValidationError('data must be a plain object.');
   }
-  const excludeSet = new Set(options.exclude ?? []);
-  const mutableSet = new Set(options.mutablePaths ?? []);
-  const classifier = options.classifier ?? DEFAULT_CLASSIFIER;
-  const checkSecret = options.isSecret ?? isSecretPointer;
+  const rules: PointerFilterRules = {
+    exclude: new Set(options.exclude ?? []),
+    mutable: new Set(options.mutablePaths ?? []),
+    checkSecret: composeSecretFilter(options.isSecret),
+  };
   const labels = options.labels ?? {};
-
-  const raw: PointerSummary[] = [];
-  walkPayload(data as Record<string, unknown>, '', 0, raw, new Set(), classifier);
+  const ctx: WalkContext = {
+    out: [],
+    seen: new Set(),
+    classifier: options.classifier ?? DEFAULT_CLASSIFIER,
+    arrayMeta: new Map(),
+  };
+  walkPayload(data as Record<string, unknown>, '', 0, ctx);
 
   const result: PointerSummary[] = [];
-  for (const ptr of raw) {
-    if (isExcludedPath(ptr.path, excludeSet)) continue;
-    if (!mutableSet.has(ptr.path) && checkSecret(ptr)) continue;
-    const label = labels[ptr.path];
-    result.push(
-      label !== undefined
-        ? new PointerSummary({
-            path: ptr.path,
-            valueType: ptr.valueType,
-            elementKeys: ptr.elementKeys,
-            semanticType: ptr.semanticType,
-            key: ptr.key,
-            label,
-            samplePointers: ptr.samplePointers,
-          })
-        : ptr,
-    );
+  for (const ptr of ctx.out) {
+    if (isExcludedPath(ptr.path, rules.exclude)) continue;
+    if (!rules.mutable.has(ptr.path) && rules.checkSecret(ptr)) continue;
+    const filtered =
+      ptr.valueType === 'array' ? filterArrayColumns(ptr, rules, ctx.arrayMeta.get(ptr.path)) : ptr;
+    result.push(withLabel(filtered, labels[ptr.path]));
   }
   return Object.freeze(result);
 }
@@ -758,7 +940,7 @@ export function inspectPointers(
 export interface RedactPayloadOptions {
   readonly exclude?: readonly string[];
   readonly mutablePaths?: readonly string[];
-  readonly isSecret?: (ptr: PointerSummary) => boolean;
+  readonly isSecret?: SecretPredicate;
   readonly classifier?: PointerTypeClassifier;
   readonly onBudgetExhausted?: 'truncate' | 'raise';
 }
@@ -772,135 +954,218 @@ interface RedactionBudget {
   truncated: boolean;
 }
 
+interface RedactionRules extends PointerFilterRules {
+  readonly classifier: PointerTypeClassifier;
+}
+
+interface RedactionContext {
+  readonly rules: RedactionRules;
+  readonly budget: RedactionBudget;
+  readonly seen: Set<unknown>;
+}
+
+/**
+ * Charges one visit of `value` to the shared-reference budget. Returns false,
+ * and marks the budget truncated, when a repeated reference finds it spent.
+ */
+function chargeBudget(value: object, budget: RedactionBudget): boolean {
+  if (!budget.everSeen.has(value)) {
+    budget.everSeen.add(value);
+    return true;
+  }
+  if (budget.sharedBudget <= 0) {
+    budget.truncated = true;
+    return false;
+  }
+  budget.sharedBudget -= 1;
+  return true;
+}
+
+function dropsField(
+  childPath: string,
+  key: string,
+  child: unknown,
+  arrayPath: string | undefined,
+  rules: RedactionRules,
+): boolean {
+  if (!key || FORBIDDEN_POINTER_KEYS.has(key) || !isJsonValue(child)) return true;
+  if (isExcludedPath(childPath, rules.exclude)) return true;
+  return (
+    arrayPath !== undefined &&
+    isExcludedArrayColumn(arrayPath, escapePointerSegment(key), rules.exclude)
+  );
+}
+
+function isSecretField(
+  childPath: string,
+  key: string,
+  child: unknown,
+  siblings: Readonly<Record<string, unknown>>,
+  arrayPath: string | undefined,
+  rules: RedactionRules,
+): boolean {
+  if (rules.mutable.has(childPath)) return false;
+  if (
+    arrayPath !== undefined &&
+    isMutableArrayColumn(arrayPath, escapePointerSegment(key), rules.mutable)
+  ) {
+    return false;
+  }
+  const valueType = classifyValueType(child);
+  const semanticType =
+    valueType === 'object' || valueType === 'array'
+      ? containerSemanticType(child as object)
+      : rules.classifier.classifyScalar(child, key, siblings);
+  const probe = new PointerSummary({
+    path: childPath,
+    valueType: valueType ?? 'string',
+    semanticType,
+    key,
+  });
+  return rules.checkSecret(probe);
+}
+
+function redactObject(
+  value: Readonly<Record<string, unknown>>,
+  path: string,
+  depth: number,
+  seqDepth: number,
+  ctx: RedactionContext,
+  arrayPath?: string,
+): Record<string, unknown> {
+  if (depth >= MAX_INSPECT_DEPTH || ctx.seen.has(value) || !chargeBudget(value, ctx.budget)) {
+    return {};
+  }
+  ctx.seen.add(value);
+  const kept: Record<string, unknown> = {};
+  for (const [key, child] of Object.entries(value)) {
+    const childPath = `${path}/${escapePointerSegment(key)}`;
+    if (dropsField(childPath, key, child, arrayPath, ctx.rules)) continue;
+    const secret = isSecretField(childPath, key, child, value, arrayPath, ctx.rules);
+    if (!isPlainObject(child)) {
+      if (!secret) kept[key] = redactNode(child, childPath, depth + 1, seqDepth, ctx);
+      continue;
+    }
+    // A secret object keeps only the descendants `mutablePaths` exposes; an
+    // object emptied by redaction is dropped unless it was empty to begin with.
+    const nested = redactObject(child, childPath, depth + 1, seqDepth, ctx);
+    const keepEmpty = !secret && Object.keys(child).length === 0;
+    if (Object.keys(nested).length > 0 || keepEmpty) kept[key] = nested;
+  }
+  ctx.seen.delete(value);
+  return kept;
+}
+
+function redactArray(
+  value: readonly unknown[],
+  path: string,
+  depth: number,
+  seqDepth: number,
+  ctx: RedactionContext,
+): unknown[] {
+  if (
+    depth >= MAX_INSPECT_DEPTH ||
+    seqDepth >= MAX_REDACT_SEQUENCE_DEPTH ||
+    ctx.seen.has(value) ||
+    !chargeBudget(value, ctx.budget)
+  ) {
+    return [];
+  }
+  ctx.seen.add(value);
+  // An excluded or non-JSON element becomes null rather than being removed,
+  // so the indices of the elements after it stay the same.
+  const out = Array.from(value, (item, idx) => {
+    const itemPath = `${path}/${idx}`;
+    if (isExcludedPath(itemPath, ctx.rules.exclude) || !isJsonValue(item)) return null;
+    return redactNode(item, itemPath, depth, seqDepth + 1, ctx, path);
+  });
+  ctx.seen.delete(value);
+  return out;
+}
+
 function redactNode(
   value: unknown,
   path: string,
   depth: number,
   seqDepth: number,
-  seen: Set<unknown>,
-  budget: RedactionBudget,
-  rules: {
-    exclude: ReadonlySet<string>;
-    mutable: ReadonlySet<string>;
-    checkSecret: (ptr: PointerSummary) => boolean;
-    classifier: PointerTypeClassifier;
-  },
+  ctx: RedactionContext,
+  arrayPath?: string,
 ): unknown {
-  if (isPlainObject(value)) {
-    if (depth >= MAX_INSPECT_DEPTH || seen.has(value)) return {};
-    if (budget.everSeen.has(value)) {
-      if (budget.sharedBudget <= 0) {
-        budget.truncated = true;
-        return {};
-      }
-      budget.sharedBudget -= 1;
-    } else {
-      budget.everSeen.add(value);
-    }
-    seen.add(value);
-    const kept: Record<string, unknown> = {};
-    for (const [key, child] of Object.entries(value)) {
-      if (!key || FORBIDDEN_POINTER_KEYS.has(key)) continue;
-      const childPath = `${path}/${escapePointerSegment(key)}`;
-      if (isExcludedPath(childPath, rules.exclude)) continue;
-      const vt = classifyValueType(child);
-      const probe = new PointerSummary({
-        path: childPath,
-        valueType: vt ?? 'string',
-        semanticType:
-          vt === 'object'
-            ? SemanticType.OBJECT
-            : vt === 'array'
-              ? SemanticType.ARRAY
-              : rules.classifier.classifyScalar(child, key, value),
-        key,
-      });
-      if (!rules.mutable.has(childPath) && rules.checkSecret(probe)) {
-        if (isPlainObject(child)) {
-          const nested = redactNode(
-            child,
-            childPath,
-            depth + 1,
-            seqDepth,
-            seen,
-            budget,
-            rules,
-          ) as Record<string, unknown>;
-          if (Object.keys(nested).length > 0) kept[key] = nested;
-        }
-        continue;
-      }
-      if (isPlainObject(child)) {
-        const nested = redactNode(
-          child,
-          childPath,
-          depth + 1,
-          seqDepth,
-          seen,
-          budget,
-          rules,
-        ) as Record<string, unknown>;
-        if (Object.keys(nested).length > 0 || Object.keys(child).length === 0) {
-          kept[key] = nested;
-        }
-      } else {
-        kept[key] = redactNode(child, childPath, depth + 1, seqDepth, seen, budget, rules);
-      }
-    }
-    seen.delete(value);
-    return kept;
-  }
-  if (Array.isArray(value)) {
-    if (depth >= MAX_INSPECT_DEPTH || seqDepth >= MAX_REDACT_SEQUENCE_DEPTH || seen.has(value)) {
-      return [];
-    }
-    if (budget.everSeen.has(value)) {
-      if (budget.sharedBudget <= 0) {
-        budget.truncated = true;
-        return [];
-      }
-      budget.sharedBudget -= 1;
-    } else {
-      budget.everSeen.add(value);
-    }
-    seen.add(value);
-    const out = value.map((item, idx) => {
-      const itemPath = `${path}/${idx}`;
-      if (isExcludedPath(itemPath, rules.exclude)) return null;
-      return redactNode(item, itemPath, depth, seqDepth + 1, seen, budget, rules);
-    });
-    seen.delete(value);
-    return out;
-  }
-  return value;
+  if (isPlainObject(value)) return redactObject(value, path, depth, seqDepth, ctx, arrayPath);
+  if (Array.isArray(value)) return redactArray(value, path, depth, seqDepth, ctx);
+  return isJsonPrimitive(value) ? value : null;
 }
 
 /**
- * Returns a redacted deep copy of `data` omitting excluded and secret fields.
+ * Returns the redacted copy of `data` and whether the shared-reference budget
+ * ran out (in which case repeated references were truncated).
+ */
+export function redactPayloadWithStatus(
+  data: Readonly<Record<string, unknown>>,
+  options: Omit<RedactPayloadOptions, 'onBudgetExhausted'> = {},
+): {readonly redacted: Record<string, unknown>; readonly truncated: boolean} {
+  if (!isPlainObject(data)) {
+    throw new A2uiValidationError('data must be a plain object.');
+  }
+  const ctx: RedactionContext = {
+    rules: {
+      exclude: new Set(options.exclude ?? []),
+      mutable: new Set(options.mutablePaths ?? []),
+      checkSecret: composeSecretFilter(options.isSecret),
+      classifier: options.classifier ?? DEFAULT_CLASSIFIER,
+    },
+    budget: {everSeen: new Set<unknown>(), sharedBudget: MAX_REDACT_CONTAINERS, truncated: false},
+    seen: new Set(),
+  };
+  const redacted = redactObject(data, '', 0, 0, ctx);
+  return {redacted, truncated: ctx.budget.truncated};
+}
+
+/**
+ * Coerces `payload` into a root object (wrapping a root array as `{items}`)
+ * and redacts it, or returns the reason a track should abstain: a payload
+ * that is not structured JSON, or a shared-reference budget that ran out.
+ */
+export function coerceAndRedactPayload(
+  payload: unknown,
+  options: Omit<RedactPayloadOptions, 'onBudgetExhausted'> = {},
+):
+  | {readonly ok: true; readonly data: Record<string, unknown>}
+  | {readonly ok: false; readonly reason: string} {
+  let coerced: Record<string, unknown> | unknown[];
+  try {
+    coerced = coerceDecisionPayload(payload);
+  } catch (err) {
+    if (err instanceof A2uiValidationError) {
+      return {ok: false, reason: `Empty or non-structured payload: ${err.message}`};
+    }
+    throw err;
+  }
+  const root: Record<string, unknown> = Array.isArray(coerced) ? {items: coerced} : coerced;
+  const {redacted, truncated} = redactPayloadWithStatus(root, options);
+  if (truncated) {
+    return {ok: false, reason: 'Payload shared-reference redaction budget exhausted.'};
+  }
+  return {ok: true, data: redacted};
+}
+
+/**
+ * Returns a redacted deep copy of `data` omitting excluded, secret, and non-JSON fields.
+ *
+ * An excluded column of an array (`/items/email` or `/items/0/email`) is
+ * removed from every element. Values that are not JSON scalars, arrays, or
+ * plain objects are dropped from objects and become `null` in arrays.
  */
 export function redactPayload(
   data: Readonly<Record<string, unknown>>,
   options: RedactPayloadOptions = {},
 ): Record<string, unknown> {
-  if (!isPlainObject(data)) {
-    throw new TypeError('data must be a plain object.');
-  }
   const onBudget = options.onBudgetExhausted ?? 'truncate';
   if (onBudget !== 'truncate' && onBudget !== 'raise') {
     throw new A2uiValidationError(`onBudgetExhausted must be 'truncate' or 'raise'.`);
   }
-  const budget: RedactionBudget = {
-    everSeen: new Set<unknown>(),
-    sharedBudget: MAX_REDACT_CONTAINERS,
-    truncated: false,
-  };
-  const redacted = redactNode(data, '', 0, 0, new Set(), budget, {
-    exclude: new Set(options.exclude ?? []),
-    mutable: new Set(options.mutablePaths ?? []),
-    checkSecret: options.isSecret ?? isSecretPointer,
-    classifier: options.classifier ?? DEFAULT_CLASSIFIER,
-  }) as Record<string, unknown>;
-  if (budget.truncated && onBudget === 'raise') {
+  const {redacted, truncated} = redactPayloadWithStatus(data, options);
+  if (truncated && onBudget === 'raise') {
     throw new A2uiValidationError('Payload shared-reference redaction budget exhausted.');
   }
   return redacted;

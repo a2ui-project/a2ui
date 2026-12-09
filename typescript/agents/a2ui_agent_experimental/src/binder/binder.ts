@@ -31,14 +31,16 @@ import {resolveDefaultCatalogId} from '@a2ui/agent/experimental';
 import {CatalogDecisionGraph} from '../catalog-graph.js';
 import {
   compileSingleSurfaceExpress,
-  isPlainObject,
+  escapeControlChars,
+  quotePromptValue,
   renderSingleSurfaceExpress,
   requireV10Catalogs,
+  resolveJsonPointer,
   validateUnitInterval,
+  withSurfaceReplacement,
 } from '../internal.js';
 import {
   ActionSpec,
-  coerceDecisionPayload,
   type ComponentKey,
   type ComponentNodeSpec,
   type ComponentSlot,
@@ -51,10 +53,11 @@ import {
   SlotKind,
 } from '../models.js';
 import {
+  coerceAndRedactPayload,
   inspectPointers,
   type PointerSummary,
   type PointerTypeClassifier,
-  redactPayload,
+  type SecretPredicate,
 } from '../payload-inspector.js';
 import {invokeDecisionModel} from '../runtime.js';
 
@@ -117,7 +120,7 @@ export interface BinderConfigInit {
   readonly minSlotConfidence?: number;
   readonly exclude?: readonly string[];
   readonly mutablePaths?: readonly string[];
-  readonly isSecret?: (ptr: PointerSummary) => boolean;
+  readonly isSecret?: SecretPredicate;
   readonly classifier?: PointerTypeClassifier;
   readonly timeoutSeconds?: number | null;
 }
@@ -127,7 +130,7 @@ export class BinderConfig {
   readonly minSlotConfidence: number;
   readonly exclude: readonly string[];
   readonly mutablePaths: readonly string[];
-  readonly isSecret?: (ptr: PointerSummary) => boolean;
+  readonly isSecret?: SecretPredicate;
   readonly classifier?: PointerTypeClassifier;
   readonly timeoutSeconds: number | null;
 
@@ -163,14 +166,27 @@ export type PointerInspector = (
 
 export type StateFormatter = (state: BindingState) => string;
 
+/**
+ * Formats the default `DecisionBatch.state` text, quoting every caller- or
+ * payload-supplied value so it cannot inject prompt lines.
+ */
 export function formatBindingState(state: BindingState): string {
-  const ptrLines = state.pointers.map(p => `- ${p.path} (${p.valueType}, ${p.semanticType})`);
-  const base = `Intent: ${state.intent}\nTool: ${state.toolName}\nPointers:\n${ptrLines.join('\n')}`;
+  const lines = [
+    `Intent: ${quotePromptValue(state.intent)}`,
+    `Tool: ${quotePromptValue(state.toolName)}`,
+    'Pointers:',
+    ...state.pointers.map(
+      p =>
+        `- ${quotePromptValue(p.path)} (${p.valueType}, ${escapeControlChars(String(p.semanticType))})`,
+    ),
+  ];
   if (state.actions && state.actions.length > 0) {
-    const actionLines = state.actions.map(a => `- ${a.id}: ${a.label}`);
-    return `${base}\nActions:\n${actionLines.join('\n')}`;
+    lines.push('Actions:');
+    for (const a of state.actions) {
+      lines.push(`- ${quotePromptValue(a.id)}: ${quotePromptValue(a.label)}`);
+    }
   }
-  return base;
+  return lines.join('\n');
 }
 
 export interface BindResult {
@@ -235,87 +251,218 @@ function buildActionWireValue(action: ActionSpec): Record<string, unknown> {
   return {event};
 }
 
-function buildSlotQuestions(
+// The option that leaves an optional slot unset when one of its real options
+// is "none", so the question's implicit "none" cannot be used.
+const OMIT_OPTION = '(unset)';
+const OMIT_OPTION_TEXT = 'leave this property unset';
+const BOOLEAN_TRUE_THRESHOLD = 0.5;
+const UNSET: unique symbol = Symbol('unset');
+
+interface SlotQuestion {
+  readonly slot: ComponentSlot;
+  readonly question: DecisionQuestion;
+  /** The option, other than the implicit "none", that leaves the slot unset. */
+  readonly omitOption: string | null;
+}
+
+interface TargetPlan {
+  readonly node: ComponentNodeSpec;
+  readonly slotQuestions: readonly SlotQuestion[];
+}
+
+interface SlotDecodeContext {
+  readonly minSlotConfidence: number;
+  readonly actionById: ReadonlyMap<string, ActionSpec>;
+  readonly data: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * Builds a `CHOICE` slot question. When an option is literally "none", the
+ * implicit "none" is turned off and an optional slot gets a separate option
+ * that leaves it unset.
+ */
+function choiceSlotQuestion(
+  slot: ComponentSlot,
+  init: {id: string; prompt: string; options: readonly string[]; optionTexts?: readonly string[]},
+): SlotQuestion {
+  const optionTexts = init.optionTexts ?? [];
+  const base = {id: init.id, kind: QuestionKind.CHOICE, prompt: init.prompt};
+  if (!init.options.includes('none') || slot.required) {
+    const question = new DecisionQuestion({
+      ...base,
+      options: init.options,
+      optionTexts,
+      allowNone: !slot.required && !init.options.includes('none'),
+    });
+    return {slot, question, omitOption: null};
+  }
+  let omit = OMIT_OPTION;
+  while (init.options.includes(omit)) omit += '_';
+  const texts = optionTexts.length > 0 ? optionTexts : init.options;
+  const question = new DecisionQuestion({
+    ...base,
+    options: [...init.options, omit],
+    optionTexts: [...texts, OMIT_OPTION_TEXT],
+    allowNone: false,
+  });
+  return {slot, question, omitOption: omit};
+}
+
+function readLiteral(
+  slot: ComponentSlot,
+  pointer: string,
+  data: Readonly<Record<string, unknown>>,
+): unknown {
+  const {found, value} = resolveJsonPointer(data, pointer);
+  if (!found) return UNSET;
+  if (slot.enumValues.length > 0 && !slot.enumValues.includes(value)) return UNSET;
+  if (slot.valueType === 'string') return typeof value === 'string' ? value : UNSET;
+  if (slot.valueType === 'number') {
+    const ok =
+      typeof value === 'number' &&
+      Number.isFinite(value) &&
+      (!slot.isInteger || Number.isInteger(value));
+    return ok ? value : UNSET;
+  }
+  return UNSET;
+}
+
+function literalSlotQuestion(
+  id: string,
+  label: string,
+  slot: ComponentSlot,
+  pointers: readonly PointerSummary[],
+  data: Readonly<Record<string, unknown>>,
+): SlotQuestion | null {
+  if (slot.valueType === 'boolean') {
+    const question = new DecisionQuestion({
+      id,
+      kind: QuestionKind.BOOLEAN,
+      prompt: `Should boolean property '${label}' be true?`,
+    });
+    return {slot, question, omitOption: null};
+  }
+  const candidates = pointers.filter(p => readLiteral(slot, p.path, data) !== UNSET);
+  if (candidates.length === 0) return null;
+  return choiceSlotQuestion(slot, {
+    id,
+    prompt: `Which payload pointer supplies the literal value of '${label}'?`,
+    options: candidates.map(p => p.path),
+    optionTexts: candidates.map(p => `${p.label} (${p.semanticType})`),
+  });
+}
+
+/**
+ * Builds the question that binds `slot`, or returns null when the slot has
+ * no candidate value (or is a kind the binder does not bind).
+ */
+function buildSlotQuestion(
+  node: ComponentNodeSpec,
+  slot: ComponentSlot,
+  pointers: readonly PointerSummary[],
+  actions: readonly ActionSpec[],
+  data: Readonly<Record<string, unknown>>,
+): SlotQuestion | null {
+  const id = slotQuestionId(node, slot.name);
+  const label = `${node.name}.${slot.name}`;
+  switch (slot.kind) {
+    case SlotKind.DATA_VALUE: {
+      const compatible = pointers.filter(p => isCompatiblePointer(slot, p));
+      if (compatible.length === 0) return null;
+      return choiceSlotQuestion(slot, {
+        id,
+        prompt: `Which payload pointer binds to '${label}'?`,
+        options: compatible.map(p => p.path),
+        optionTexts: compatible.map(p => `${p.label} (${p.semanticType})`),
+      });
+    }
+    case SlotKind.LITERAL_PRIMITIVE:
+      return literalSlotQuestion(id, label, slot, pointers, data);
+    case SlotKind.STATIC_ENUM:
+      if (slot.enumValues.length === 0) return null;
+      return choiceSlotQuestion(slot, {
+        id,
+        prompt: `Which enum value fits '${label}'?`,
+        options: [...new Set(slot.enumValues.map(String))],
+      });
+    case SlotKind.ACTION:
+      if (actions.length === 0) return null;
+      return choiceSlotQuestion(slot, {
+        id,
+        prompt: `Which action binds to '${label}'?`,
+        options: actions.map(a => a.id),
+        optionTexts: actions.map(a => `${a.id}: ${a.label}`),
+      });
+    default:
+      return null;
+  }
+}
+
+/**
+ * Plans the slot questions of a component target, or returns null when a
+ * required slot has no candidate, so the target cannot be bound.
+ */
+function planTarget(
   node: ComponentNodeSpec,
   pointers: readonly PointerSummary[],
   actions: readonly ActionSpec[],
-): DecisionQuestion[] {
-  const questions: DecisionQuestion[] = [];
+  data: Readonly<Record<string, unknown>>,
+): TargetPlan | null {
+  const slotQuestions: SlotQuestion[] = [];
   for (const slot of node.slots) {
-    const qid = slotQuestionId(node, slot.name);
-    if (slot.kind === SlotKind.DATA_VALUE) {
-      const compatible = pointers.filter(p => isCompatiblePointer(slot, p));
-      if (compatible.length === 0) continue;
-      questions.push(
-        new DecisionQuestion({
-          id: qid,
-          kind: QuestionKind.CHOICE,
-          prompt: `Which payload pointer binds to '${node.name}.${slot.name}'?`,
-          options: compatible.map(p => p.path),
-          optionTexts: compatible.map(p => `${p.label} (${p.semanticType})`),
-          allowNone: !slot.required,
-        }),
-      );
-    } else if (slot.kind === SlotKind.STATIC_ENUM && slot.enumValues.length > 0) {
-      questions.push(
-        new DecisionQuestion({
-          id: qid,
-          kind: QuestionKind.CHOICE,
-          prompt: `Which enum value fits '${node.name}.${slot.name}'?`,
-          options: slot.enumValues.map(String),
-          allowNone: !slot.required,
-        }),
-      );
-    } else if (slot.kind === SlotKind.ACTION && actions.length > 0) {
-      questions.push(
-        new DecisionQuestion({
-          id: qid,
-          kind: QuestionKind.CHOICE,
-          prompt: `Which action binds to '${node.name}.${slot.name}'?`,
-          options: actions.map(a => a.id),
-          optionTexts: actions.map(a => `${a.id}: ${a.label}`),
-          allowNone: !slot.required,
-        }),
-      );
+    const sq = buildSlotQuestion(node, slot, pointers, actions, data);
+    if (sq !== null) {
+      slotQuestions.push(sq);
+    } else if (slot.required) {
+      return null;
     }
   }
-  return questions;
+  return {node, slotQuestions};
+}
+
+function decodeChoice(slot: ComponentSlot, chosen: string, ctx: SlotDecodeContext): unknown {
+  switch (slot.kind) {
+    case SlotKind.DATA_VALUE:
+      return {'@path': chosen};
+    case SlotKind.LITERAL_PRIMITIVE:
+      return readLiteral(slot, chosen, ctx.data);
+    case SlotKind.STATIC_ENUM:
+      return slot.enumValues.find(v => String(v) === chosen) ?? chosen;
+    case SlotKind.ACTION: {
+      const action = ctx.actionById.get(chosen);
+      return action ? buildActionWireValue(action) : UNSET;
+    }
+    default:
+      return UNSET;
+  }
+}
+
+function decodeSlot(sq: SlotQuestion, answer: DecisionAnswer, ctx: SlotDecodeContext): unknown {
+  if (sq.question.kind === QuestionKind.BOOLEAN) {
+    return answer.yes >= BOOLEAN_TRUE_THRESHOLD;
+  }
+  const chosen = answer.pick({
+    minProbability: ctx.minSlotConfidence,
+    abstainLabel: sq.question.allowNone ? 'none' : null,
+  });
+  if (chosen === null || chosen === sq.omitOption) return UNSET;
+  return decodeChoice(sq.slot, chosen, ctx);
 }
 
 function resolveComponentProps(
-  node: ComponentNodeSpec,
+  plan: TargetPlan,
   byId: ReadonlyMap<string, DecisionAnswer>,
-  minSlotConfidence: number,
-  actionById: ReadonlyMap<string, ActionSpec>,
+  ctx: SlotDecodeContext,
 ): Record<string, unknown> | null {
   const props: Record<string, unknown> = {};
-  for (const slot of node.slots) {
-    const ans = byId.get(slotQuestionId(node, slot.name));
-    if (!ans) {
-      if (slot.required) return null;
+  for (const sq of plan.slotQuestions) {
+    const answer = byId.get(sq.question.id);
+    const value = answer ? decodeSlot(sq, answer, ctx) : UNSET;
+    if (value === UNSET) {
+      if (sq.slot.required) return null;
       continue;
     }
-    const chosen = ans.pick({
-      minProbability: minSlotConfidence,
-      abstainLabel: slot.required ? null : 'none',
-    });
-    if (chosen === null) {
-      if (slot.required) return null;
-      continue;
-    }
-    if (slot.kind === SlotKind.DATA_VALUE) {
-      props[slot.name] = {'@path': chosen};
-    } else if (slot.kind === SlotKind.STATIC_ENUM) {
-      const match = slot.enumValues.find(v => String(v) === chosen);
-      props[slot.name] = match !== undefined ? match : chosen;
-    } else if (slot.kind === SlotKind.ACTION) {
-      const action = actionById.get(chosen);
-      if (!action) {
-        if (slot.required) return null;
-        continue;
-      }
-      props[slot.name] = buildActionWireValue(action);
-    }
+    props[sq.slot.name] = value;
   }
   return props;
 }
@@ -333,6 +480,13 @@ export interface BindToolOutputOptions {
   readonly surfaceId?: string;
   readonly rendererState?: RendererState;
   readonly actions?: readonly (ActionSpec | string)[];
+}
+
+interface TargetChoices {
+  readonly options: string[];
+  readonly descriptions: string[];
+  readonly templates: Map<string, SurfaceTemplate>;
+  readonly components: Map<string, TargetPlan>;
 }
 
 /**
@@ -366,31 +520,74 @@ export class ToolPointerBinder {
       }
     }
     this._templates = Object.freeze([...templates]);
+    this._componentTargets = Object.freeze(
+      (options.componentTargets ?? []).map(targetKey => this.resolveTarget(targetKey)),
+    );
+  }
 
-    const targets: ComponentNodeSpec[] = [];
-    for (const targetKey of options.componentTargets ?? []) {
-      let node = this._graph.getComponent(targetKey);
-      if (!node && typeof targetKey === 'string') {
-        const defining = this._catalogs
-          .filter(cat => cat.components.has(targetKey))
-          .map(cat => cat.id);
-        if (defining.length === 1) {
-          node = this._graph.getComponentByKey([defining[0], targetKey]);
-        } else if (defining.length > 1) {
-          throw new A2uiCatalogError(
-            `Component target '${targetKey}' is ambiguous: catalogs ${JSON.stringify(defining)} each define it. Use a [catalogId, name] key.`,
-          );
-        }
-      }
-      if (!node) {
-        const label = Array.isArray(targetKey) ? `${targetKey[0]}:${targetKey[1]}` : targetKey;
-        throw new A2uiValidationError(
-          `Component target '${label}' not found in transportCatalogs.`,
+  private resolveTarget(targetKey: ComponentKey | string): ComponentNodeSpec {
+    let node = this._graph.getComponent(targetKey);
+    if (!node && typeof targetKey === 'string') {
+      const defining = this._catalogs
+        .filter(cat => cat.components.has(targetKey))
+        .map(cat => cat.id);
+      if (defining.length > 1) {
+        throw new A2uiCatalogError(
+          `Component target '${targetKey}' is ambiguous: catalogs ${JSON.stringify(defining)} each define it. Use a [catalogId, name] key.`,
         );
       }
-      targets.push(node);
+      if (defining.length === 1) {
+        node = this._graph.getComponentByKey([defining[0], targetKey]);
+      }
     }
-    this._componentTargets = Object.freeze(targets);
+    if (!node) {
+      const label = Array.isArray(targetKey) ? `${targetKey[0]}:${targetKey[1]}` : targetKey;
+      throw new A2uiValidationError(`Component target '${label}' not found in transportCatalogs.`);
+    }
+    return node;
+  }
+
+  /**
+   * Coerces and redacts `toolOutput`, or returns the reason to abstain.
+   */
+  private preparePayload(toolOutput: unknown): Record<string, unknown> | string {
+    const prepared = coerceAndRedactPayload(toolOutput, {
+      exclude: this._config.exclude,
+      mutablePaths: this._config.mutablePaths,
+      isSecret: this._config.isSecret,
+      classifier: this._config.classifier,
+    });
+    return prepared.ok ? prepared.data : prepared.reason;
+  }
+
+  private collectTargets(
+    pointers: readonly PointerSummary[],
+    redactedData: Readonly<Record<string, unknown>>,
+    actions: readonly ActionSpec[],
+  ): TargetChoices {
+    const choices: TargetChoices = {
+      options: [],
+      descriptions: [],
+      templates: new Map(),
+      components: new Map(),
+    };
+    const pointerPaths = new Set(pointers.map(p => p.path));
+    for (const tmpl of this._templates) {
+      if (!(tmpl.requiredPaths ?? []).every(req => pointerPaths.has(req))) continue;
+      const cid = `template:${tmpl.id}`;
+      choices.options.push(cid);
+      choices.descriptions.push(tmpl.description);
+      choices.templates.set(cid, tmpl);
+    }
+    for (const node of this._componentTargets) {
+      const plan = planTarget(node, pointers, actions, redactedData);
+      if (plan === null) continue;
+      const cid = `${node.catalogId}:${node.name}`;
+      choices.options.push(cid);
+      choices.descriptions.push(node.description || node.name);
+      choices.components.set(cid, plan);
+    }
+    return choices;
   }
 
   async bindToolOutput(
@@ -399,14 +596,10 @@ export class ToolPointerBinder {
     toolOutput: unknown,
     options: BindToolOutputOptions = {},
   ): Promise<BindResult> {
-    const coerced = coerceDecisionPayload(toolOutput);
-    const rootObj: Record<string, unknown> = Array.isArray(coerced) ? {items: coerced} : coerced;
-    const redactedData = redactPayload(rootObj, {
-      exclude: this._config.exclude,
-      mutablePaths: this._config.mutablePaths,
-      isSecret: this._config.isSecret,
-      classifier: this._config.classifier,
-    });
+    const redactedData = this.preparePayload(toolOutput);
+    if (typeof redactedData === 'string') {
+      return abstainedResult(redactedData);
+    }
     const pointers = this._pointerInspector
       ? this._pointerInspector(redactedData)
       : inspectPointers(redactedData, {
@@ -415,48 +608,24 @@ export class ToolPointerBinder {
           isSecret: this._config.isSecret,
           classifier: this._config.classifier,
         });
-    const pointerPaths = new Set(pointers.map(p => p.path));
-
-    const eligibleTemplates = this._templates.filter(t =>
-      (t.requiredPaths ?? []).every(req => pointerPaths.has(req)),
-    );
-    const targetOptions: string[] = [];
-    const targetDescriptions: string[] = [];
-    const templateById = new Map<string, SurfaceTemplate>();
-    const componentById = new Map<string, ComponentNodeSpec>();
-
-    for (const tmpl of eligibleTemplates) {
-      const cid = `template:${tmpl.id}`;
-      targetOptions.push(cid);
-      targetDescriptions.push(tmpl.description);
-      templateById.set(cid, tmpl);
-    }
-    for (const node of this._componentTargets) {
-      const cid = `${node.catalogId}:${node.name}`;
-      targetOptions.push(cid);
-      targetDescriptions.push(node.description || node.name);
-      componentById.set(cid, node);
-    }
-
-    if (targetOptions.length === 0) {
+    const normalizedActions = normalizeActions(options.actions ?? []);
+    const targets = this.collectTargets(pointers, redactedData, normalizedActions);
+    if (targets.options.length === 0) {
       return abstainedResult('No eligible templates or component targets match the payload.');
     }
-
-    const normalizedActions = normalizeActions(options.actions ?? []);
-    const actionById = new Map(normalizedActions.map(a => [a.id, a]));
 
     const questions: DecisionQuestion[] = [
       new DecisionQuestion({
         id: 'select:target',
         kind: QuestionKind.CHOICE,
         prompt: 'Which target template or component best renders this tool output?',
-        options: targetOptions,
-        optionTexts: targetDescriptions,
+        options: targets.options,
+        optionTexts: targets.descriptions,
         allowNone: true,
       }),
     ];
-    for (const node of this._componentTargets) {
-      questions.push(...buildSlotQuestions(node, pointers, normalizedActions));
+    for (const plan of targets.components.values()) {
+      questions.push(...plan.slotQuestions.map(sq => sq.question));
     }
 
     const stateText = this._stateFormatter({
@@ -486,34 +655,42 @@ export class ToolPointerBinder {
 
     const surfaceId = options.surfaceId ?? `surface_${toolName}`;
     const state = options.rendererState ?? new RendererState([...this._catalogs]);
-    const tmpl = templateById.get(chosenTarget);
+    const tmpl = targets.templates.get(chosenTarget);
     if (tmpl) {
-      const messages = tmpl.render(surfaceId, redactedData);
-      state.commit(messages);
-      return Object.freeze({
-        messages,
-        targetId: chosenTarget,
-        surfaceId,
-        abstained: false,
-        reason: 'bound_template',
-        targetConfidence: targetConf,
-        decisionCalls: 1,
-      });
+      const messages = commitMessages(state, surfaceId, tmpl.render(surfaceId, redactedData));
+      return boundResult(messages, chosenTarget, surfaceId, 'bound_template', targetConf);
     }
 
-    const node = componentById.get(chosenTarget);
-    if (!node) {
+    const plan = targets.components.get(chosenTarget);
+    if (!plan) {
       return abstainedResult(`Selected unknown target '${chosenTarget}'.`, 1, targetConf);
     }
-    const props = resolveComponentProps(node, byId, this._config.minSlotConfidence, actionById);
+    const props = resolveComponentProps(plan, byId, {
+      minSlotConfidence: this._config.minSlotConfidence,
+      actionById: new Map(normalizedActions.map(a => [a.id, a])),
+      data: redactedData,
+    });
     if (props === null) {
       return abstainedResult(
-        `Could not bind all required slots for '${node.name}'.`,
+        `Could not bind all required slots for '${plan.node.name}'.`,
         1,
         targetConf,
       );
     }
+    const messages = commitMessages(
+      state,
+      surfaceId,
+      this.componentMessages(plan.node, props, surfaceId, redactedData),
+    );
+    return boundResult(messages, chosenTarget, surfaceId, 'bound_component', targetConf);
+  }
 
+  private componentMessages(
+    node: ComponentNodeSpec,
+    props: Readonly<Record<string, unknown>>,
+    surfaceId: string,
+    dataModel: Readonly<Record<string, unknown>>,
+  ): AgentToRendererMessage[] {
     const defaultCatalogId = resolveDefaultCatalogId(this._catalogs);
     const rootComp: Record<string, unknown> = {
       id: 'root',
@@ -526,23 +703,39 @@ export class ToolPointerBinder {
     const createSurface: Record<string, unknown> = {
       surfaceId,
       components: [rootComp],
-      dataModel: redactedData,
+      dataModel,
     };
     if (defaultCatalogId !== null) {
       createSurface.catalogId = defaultCatalogId;
     }
-    const messages = [{version: '1.0', createSurface}] as unknown as AgentToRendererMessage[];
-    state.commit(messages);
-    return Object.freeze({
-      messages,
-      targetId: chosenTarget,
-      surfaceId,
-      abstained: false,
-      reason: 'bound_component',
-      targetConfidence: targetConf,
-      decisionCalls: 1,
-    });
+    return [{version: '1.0', createSurface}] as unknown as AgentToRendererMessage[];
   }
 }
 
-export {isPlainObject};
+function commitMessages(
+  state: RendererState,
+  surfaceId: string,
+  messages: readonly AgentToRendererMessage[],
+): AgentToRendererMessage[] {
+  const out = withSurfaceReplacement(state, surfaceId, messages);
+  state.commit(out);
+  return out;
+}
+
+function boundResult(
+  messages: readonly AgentToRendererMessage[],
+  targetId: string,
+  surfaceId: string,
+  reason: string,
+  targetConfidence: number,
+): BindResult {
+  return Object.freeze({
+    messages,
+    targetId,
+    surfaceId,
+    abstained: false,
+    reason,
+    targetConfidence,
+    decisionCalls: 1,
+  });
+}
