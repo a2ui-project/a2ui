@@ -84,7 +84,7 @@ class _SignInGateState extends State<SignInGate> {
     ),
     SignInState.signedOut => SignInPage(access: widget.access),
     SignInState.serverUnavailable => Scaffold(
-      appBar: AppBar(title: const Text('go/a2ui-triage-ui')),
+      appBar: AppBar(title: const SelectionArea(child: Text('go/a2ui-triage-ui'))),
       body: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
