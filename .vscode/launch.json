@@ -38,7 +38,7 @@
       "type": "dart",
       "request": "launch",
       "program": "lib/main.dart",
-      "cwd": "${workspaceFolder}/samples/simple_chat/text_only/pkgs/app",
+      "cwd": "${workspaceFolder}/samples/simple_chat/prototype/pkgs/text_only",
       "toolArgs": ["--dart-define=GEMINI_API_KEY=${env:GEMINI_API_KEY}"]
     },
     {
