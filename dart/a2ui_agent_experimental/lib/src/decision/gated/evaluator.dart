@@ -1047,7 +1047,12 @@ class GatedTemplateEvaluator {
     return (questions, idMap);
   }
 
-  /// Evaluates all gates and variants on a named [templateId] in one batch.
+  /// Evaluates all gates and variants on a named [templateId].
+  ///
+  /// Asks the questions in batches of at most `maxPairs` question-candidate
+  /// pairs, sharing one [timeout] budget across the batches. Throws
+  /// [DecisionModelError] with [DecisionErrorCode.decisionTimeout] when the
+  /// budget runs out.
   Future<GatedTemplateResult> evaluate(
     String templateId,
     String intent,
@@ -1100,19 +1105,13 @@ class GatedTemplateEvaluator {
       prepared,
     );
     final answerMap = <String, DecisionAnswer>{};
-    var calls = 0;
-    if (questions.isNotEmpty) {
-      final String stateText = _formatStateText(intent, pointers, redactedData);
-      final List<DecisionAnswer> answers = await invokeDecisionModel(
-        _decisionModel,
-        DecisionBatch(state: stateText, questions: questions),
-        timeout: timeout,
-      );
-      for (final a in answers) {
-        answerMap[a.questionId] = a;
-      }
-      calls = 1;
-    }
+    final int calls = await _answerInChunks(
+      questions,
+      stateText: _formatStateText(intent, pointers, redactedData),
+      budget: TimeoutBudget(timeout),
+      templateId: templateId,
+      answerMap: answerMap,
+    );
     return _applyAnswers(
       prepared,
       answerMap: answerMap,
@@ -1289,26 +1288,14 @@ class GatedTemplateEvaluator {
         _resolveSelectedTemplate(answerMap['select:template']!, eligibleById);
     if (abstained != null || winner == null) return abstained!;
     var calls = 1;
-    if (splitCalls && questionsByTid[winner.spec.id]!.isNotEmpty) {
-      if (budget.isExhausted) {
-        throw DecisionModelError(
-          'Decision timeout exhausted before evaluating winning template '
-          "'${winner.spec.id}'.",
-          errorCode: DecisionErrorCode.decisionTimeout,
-        );
-      }
-      final List<DecisionAnswer> secondAnswers = await invokeDecisionModel(
-        _decisionModel,
-        DecisionBatch(
-          state: stateText,
-          questions: questionsByTid[winner.spec.id]!,
-        ),
-        timeout: budget.remaining,
+    if (splitCalls) {
+      calls += await _answerInChunks(
+        questionsByTid[winner.spec.id]!,
+        stateText: stateText,
+        budget: budget,
+        templateId: winner.spec.id,
+        answerMap: answerMap,
       );
-      for (final a in secondAnswers) {
-        answerMap[a.questionId] = a;
-      }
-      calls = 2;
     }
     return _applyAnswers(
       winner,
@@ -1319,6 +1306,44 @@ class GatedTemplateEvaluator {
       decisionCalls: calls,
       rendererState: rendererState,
     );
+  }
+
+  /// Asks [questions] in batches of at most [_maxPairs] pairs, recording the
+  /// answers in [answerMap], and returns the number of model calls made.
+  ///
+  /// Throws [DecisionModelError] with [DecisionErrorCode.decisionTimeout]
+  /// when [budget] is spent before a batch starts.
+  Future<int> _answerInChunks(
+    List<DecisionQuestion> questions, {
+    required String stateText,
+    required TimeoutBudget budget,
+    required String templateId,
+    required Map<String, DecisionAnswer> answerMap,
+  }) async {
+    validateTimeout(budget.total);
+    var calls = 0;
+    for (final List<DecisionQuestion> chunk in chunkByPairs(
+      questions,
+      _maxPairs,
+    )) {
+      if (budget.isExhausted) {
+        throw DecisionModelError(
+          'Decision timeout exhausted before evaluating template '
+          "'$templateId'.",
+          errorCode: DecisionErrorCode.decisionTimeout,
+        );
+      }
+      final List<DecisionAnswer> answers = await invokeDecisionModel(
+        _decisionModel,
+        DecisionBatch(state: stateText, questions: chunk),
+        timeout: budget.remaining,
+      );
+      for (final a in answers) {
+        answerMap[a.questionId] = a;
+      }
+      calls++;
+    }
+    return calls;
   }
 
   void _evaluateBooleanGates(

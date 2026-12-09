@@ -600,8 +600,14 @@ Future<void> _runGatedCase(Map<String, Object?> c) async {
   expect(root, isNotNull);
   expect(root!.properties['children'], exp['root_children']);
 
-  // Verify a2ui_gate and a2ui_variant metadata are stripped from emitted
-  // components.
+  // Verify the gate and variant metadata (or the extensions the case names in
+  // `stripped_extensions`) are stripped from emitted components.
+  final List<String> stripped = [
+    for (final Object? key
+        in (exp['stripped_extensions'] as List<Object?>?) ??
+            const [gateExtensionKey, variantExtensionKey])
+      key! as String,
+  ];
   for (final AgentToRendererMessage msg in result.messages) {
     final Map<String, Object?> json = msg.toJson();
     for (final opKey in const ['createSurface', 'updateComponents']) {
@@ -615,8 +621,9 @@ Future<void> _runGatedCase(Map<String, Object?> c) async {
         if (meta is! Map) continue;
         final Object? exts = meta['extensions'];
         if (exts is! Map) continue;
-        expect(exts.containsKey(gateExtensionKey), isFalse);
-        expect(exts.containsKey(variantExtensionKey), isFalse);
+        for (final key in stripped) {
+          expect(exts.containsKey(key), isFalse, reason: key);
+        }
       }
     }
   }

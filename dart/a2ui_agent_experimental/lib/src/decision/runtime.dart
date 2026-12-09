@@ -308,11 +308,7 @@ Future<List<DecisionAnswer>> invokeDecisionModel(
   DecisionBatch batch, {
   Duration? timeout,
 }) async {
-  if (timeout != null && timeout <= Duration.zero) {
-    throw A2uiValidationError(
-      'timeout must be a positive Duration, got $timeout.',
-    );
-  }
+  validateTimeout(timeout);
   final List<DecisionAnswer> items = await _callModelWithErrors(
     decisionModel,
     batch,

@@ -83,9 +83,13 @@ String formatSeconds(Duration duration) =>
     '${duration.inMicroseconds / Duration.microsecondsPerSecond}s';
 
 /// Validates that [timeout] is `null` or strictly positive.
+///
+/// Throws [A2uiValidationError] otherwise.
 Duration? validateTimeout(Duration? timeout, {String name = 'timeout'}) {
   if (timeout != null && timeout <= Duration.zero) {
-    throw ArgumentError('$name must be a positive Duration, got $timeout.');
+    throw A2uiValidationError(
+      '$name must be a positive Duration, got $timeout.',
+    );
   }
   return timeout;
 }

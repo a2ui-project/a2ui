@@ -215,6 +215,40 @@ GatedTemplateSpec _gatedSpec(String id, CatalogApi catalog) =>
       ],
     );
 
+/// A template whose `root` column shows `/name` and [gateCount] gated lines.
+GatedTemplateSpec _multiGateSpec(
+  String id,
+  CatalogApi catalog, {
+  required int gateCount,
+}) => GatedTemplateSpec(
+  id: id,
+  description: 'Gated $id',
+  catalogId: catalog.id,
+  components: [
+    {
+      'id': 'root',
+      'component': 'Column',
+      'children': ['t', for (var i = 0; i < gateCount; i++) 'g$i'],
+    },
+    {
+      'id': 't',
+      'component': 'Text',
+      'text': {'@path': '/name'},
+    },
+    for (var i = 0; i < gateCount; i++)
+      {
+        'id': 'g$i',
+        'component': 'Text',
+        'text': 'Extra $i',
+        '@metadata': {
+          'extensions': {
+            gateExtensionKey: {'condition': 'Show extra line $i?'},
+          },
+        },
+      },
+  ],
+);
+
 void main() {
   group('DefaultSecretFilter composition', () {
     test('redactPayload honors DefaultSecretFilter allowlist', () {
@@ -1212,7 +1246,7 @@ void _extractorTests() {
       );
       await expectLater(
         extractor.extract('Ada', fields, timeout: Duration.zero),
-        throwsArgumentError,
+        throwsA(isA<A2uiValidationError>()),
       );
     });
   });
@@ -1339,6 +1373,39 @@ void _binderTests() {
       expect(res.decisionCalls, model.batches.length);
     });
 
+    test('spends one timeout budget across chunked slot calls', () async {
+      final CatalogApi catalog = _basicCatalog(
+        extraComponents: _badgeComponent,
+      );
+      final binder = ToolPointerBinder(
+        _delayedModel(
+          MockDecisionModel(
+            scriptedAnswers: {'select:target': '${catalog.id}:Badge'},
+          ).call,
+          const [Duration(milliseconds: 20), Duration(milliseconds: 200)],
+        ),
+        transportCatalogs: [catalog],
+        componentTargets: const [ComponentTarget('Badge')],
+        config: BinderConfig(maxPairs: 4),
+      );
+      await expectLater(
+        binder.bindToolOutput(
+          'Show badge',
+          'get_badge',
+          {'a': 'x', 'b': 'y', 'c': 'z'},
+          surfaceId: 'b3',
+          timeout: const Duration(milliseconds: 150),
+        ),
+        throwsA(
+          isA<DecisionModelError>().having(
+            (DecisionModelError e) => e.errorCode,
+            'errorCode',
+            DecisionErrorCode.decisionTimeout,
+          ),
+        ),
+      );
+    });
+
     test('resolves a catalog-qualified ComponentTarget', () async {
       final CatalogApi catalog = _basicCatalog(
         extraComponents: _badgeComponent,
@@ -1426,6 +1493,35 @@ void _gatedTests() {
       expect(res.decisionCalls, 2);
     });
 
+    test('chunks the winning template questions by maxPairs', () async {
+      final CatalogApi catalog = _basicCatalog();
+      final model = MockDecisionModel(
+        scriptedAnswers: const {'select:template': 'a'},
+      );
+      final evaluator = GatedTemplateEvaluator(
+        model.call,
+        transportCatalogs: [catalog],
+        templates: [
+          _multiGateSpec('a', catalog, gateCount: 3),
+          _gatedSpec('b', catalog),
+        ],
+        maxPairs: 4,
+      );
+      final GatedTemplateResult res = await evaluator.selectAndEvaluate(
+        'Show name',
+        {'name': 'Ada'},
+        surfaceId: 'g4',
+      );
+      expect(res.abstained, isFalse);
+      expect(res.templateId, 'a');
+      expect(model.batches, hasLength(3));
+      for (final DecisionBatch batch in model.batches) {
+        expect(_batchPairs(batch), lessThanOrEqualTo(4));
+      }
+      expect(res.decisionCalls, 3);
+      expect(res.decisions, hasLength(3));
+    });
+
     test('abstains when the model picks none', () async {
       final CatalogApi catalog = _basicCatalog();
       final evaluator = GatedTemplateEvaluator(
@@ -1440,6 +1536,76 @@ void _gatedTests() {
       );
       expect(res.abstained, isTrue);
       expect(res.reason, contains('none'));
+    });
+  });
+
+  group('GatedTemplateEvaluator.evaluate', () {
+    test('chunks questions so no batch exceeds maxPairs', () async {
+      final CatalogApi catalog = _basicCatalog();
+      final model = MockDecisionModel();
+      final evaluator = GatedTemplateEvaluator(
+        model.call,
+        transportCatalogs: [catalog],
+        templates: [_multiGateSpec('a', catalog, gateCount: 3)],
+        maxPairs: 4,
+      );
+      final GatedTemplateResult res = await evaluator.evaluate(
+        'a',
+        'Show name',
+        {'name': 'Ada'},
+        surfaceId: 'g5',
+      );
+      expect(res.abstained, isFalse);
+      expect(model.batches, hasLength(2));
+      for (final DecisionBatch batch in model.batches) {
+        expect(_batchPairs(batch), lessThanOrEqualTo(4));
+      }
+      expect(res.decisionCalls, 2);
+      expect(res.decisions, hasLength(3));
+    });
+
+    test('spends one timeout budget across chunked calls', () async {
+      final CatalogApi catalog = _basicCatalog();
+      final evaluator = GatedTemplateEvaluator(
+        _delayedModel(MockDecisionModel().call, const [
+          Duration(milliseconds: 20),
+          Duration(milliseconds: 200),
+        ]),
+        transportCatalogs: [catalog],
+        templates: [_multiGateSpec('a', catalog, gateCount: 3)],
+        maxPairs: 2,
+      );
+      await expectLater(
+        evaluator.evaluate(
+          'a',
+          'Show name',
+          {'name': 'Ada'},
+          surfaceId: 'g6',
+          timeout: const Duration(milliseconds: 150),
+        ),
+        throwsA(
+          isA<DecisionModelError>().having(
+            (DecisionModelError e) => e.errorCode,
+            'errorCode',
+            DecisionErrorCode.decisionTimeout,
+          ),
+        ),
+      );
+    });
+
+    test('rejects a non-positive timeout', () async {
+      final CatalogApi catalog = _basicCatalog();
+      final evaluator = GatedTemplateEvaluator(
+        MockDecisionModel().call,
+        transportCatalogs: [catalog],
+        templates: [_gatedSpec('a', catalog)],
+      );
+      await expectLater(
+        evaluator.evaluate('a', 'Show name', {
+          'name': 'Ada',
+        }, timeout: Duration.zero),
+        throwsA(isA<A2uiValidationError>()),
+      );
     });
   });
 }
