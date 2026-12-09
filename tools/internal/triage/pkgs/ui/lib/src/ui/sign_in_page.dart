@@ -132,7 +132,7 @@ class _SignInPageState extends State<SignInPage> {
     final GitHubAccess access = widget.access;
     final TextTheme text = Theme.of(context).textTheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('go/a2ui-triage-ui')),
+      appBar: AppBar(title: const SelectionArea(child: Text('go/a2ui-triage-ui'))),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 480),
