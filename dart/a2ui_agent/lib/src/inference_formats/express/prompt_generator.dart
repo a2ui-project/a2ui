@@ -790,15 +790,14 @@ String _rules(
     if (allowed.contains('callRendererFunction') && callable.isNotEmpty)
       _rendererCallRule(callable),
     if (components) ..._argumentRules,
-    if (components || data)
-      if (creates && updates)
-        _createAndUpdateSurfaceRule
-      else if (creates)
-        _createSurfaceRule
-      else if (components)
-        _updateSurfaceRule
-      else
-        _dataSurfaceRule,
+    if (creates && updates)
+      _createAndUpdateSurfaceRule
+    else if (creates)
+      _createSurfaceRule
+    else if (updates)
+      _updateSurfaceRule
+    else if (data)
+      _dataSurfaceRule,
   ];
   final buffer = StringBuffer(_contract);
   for (final (int i, String rule) in rules.indexed) {

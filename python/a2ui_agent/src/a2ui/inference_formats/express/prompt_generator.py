@@ -687,15 +687,14 @@ def _filter_express_rules(
         selected.append(_renderer_call_rule(callable_fns))
     if components:
         selected.extend(rule_bodies[12:14])
-    if components or data:
-        if creates and updates:
-            selected.append(rule_bodies[14])
-        elif creates:
-            selected.append(_CREATE_SURFACE_RULE)
-        elif components:
-            selected.append(_UPDATE_SURFACE_RULE)
-        else:
-            selected.append(_DATA_SURFACE_RULE)
+    if creates and updates:
+        selected.append(rule_bodies[14])
+    elif creates:
+        selected.append(_CREATE_SURFACE_RULE)
+    elif updates:
+        selected.append(_UPDATE_SURFACE_RULE)
+    elif data:
+        selected.append(_DATA_SURFACE_RULE)
 
     out = [f"{contract}## Grammar Rules"]
     for idx, body in enumerate(selected, start=1):

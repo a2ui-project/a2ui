@@ -124,6 +124,30 @@ const SURFACE_RULE_DATA_ONLY =
   '\n\n15. Surface targeting: Output `surface(surfaceId)` to specify or target a user interface surface:\n' +
   '    surface("dashboard-surface-1")';
 
+/**
+ * Selects the replacement text for rule 15 (`SURFACE_RULE_FULL_PATTERN`), or
+ * `undefined` when both surface creation and component updates are allowed.
+ */
+function selectSurfaceRuleReplacement(
+  creates: boolean,
+  updates: boolean,
+  writesData: boolean,
+): string | undefined {
+  if (creates && updates) {
+    return undefined;
+  }
+  if (creates) {
+    return SURFACE_RULE_CREATE_ONLY;
+  }
+  if (updates) {
+    return SURFACE_RULE_UPDATE_ONLY;
+  }
+  if (writesData) {
+    return SURFACE_RULE_DATA_ONLY;
+  }
+  return '';
+}
+
 export const EXPRESS_RULES = `${EXPRESS_RULES_PREFIX}\n\n${EVENT_RULE_V10}\n\n${EXPRESS_RULES_SUFFIX}`;
 
 const EXPRESS_RULES_PRE_V10 = `${EXPRESS_RULES_PREFIX}\n\n${EVENT_RULE_PRE_V10}\n\n${EXPRESS_RULES_SUFFIX}`;
@@ -685,14 +709,16 @@ export class ExpressPromptGenerator extends PromptGenerator {
           '',
         );
       }
-      if (!writesComponents && !writesData) {
-        rules = rules.replace(SURFACE_RULE_FULL_PATTERN, '');
-      } else if (!writesComponents) {
-        rules = rules.replace(SURFACE_RULE_FULL_PATTERN, SURFACE_RULE_DATA_ONLY);
-      } else if (!creates) {
-        rules = rules.replace(SURFACE_RULE_FULL_PATTERN, SURFACE_RULE_UPDATE_ONLY);
-      } else if (!updates) {
-        rules = rules.replace(SURFACE_RULE_FULL_PATTERN, SURFACE_RULE_CREATE_ONLY);
+      const surfaceRuleReplacement = selectSurfaceRuleReplacement(
+        creates,
+        updates,
+        writesData,
+      );
+      if (surfaceRuleReplacement !== undefined) {
+        rules = rules.replace(
+          SURFACE_RULE_FULL_PATTERN,
+          surfaceRuleReplacement,
+        );
       }
     }
 
