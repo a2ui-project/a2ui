@@ -1,0 +1,15 @@
+{
+  "name": "@a2ui-samples/simple-chat-renderer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Angular A2UI renderer of the chat, talking to the Python A2UI agent.",
+  "scripts": {
+    "start": "yarn workspace @a2ui-samples/simple-chat-angular ng serve renderer",
+    "build": "yarn workspace @a2ui-samples/simple-chat-angular ng build renderer",
+    "test": "yarn workspace @a2ui-samples/simple-chat-angular ng test renderer --watch=false --browsers=ChromeHeadless",
+    "lint": "yarn workspace @a2ui-samples/simple-chat-angular eslint renderer",
+    "lint:fix": "yarn workspace @a2ui-samples/simple-chat-angular eslint renderer --fix",
+    "format": "yarn workspace @a2ui-samples/simple-chat-angular prettier --write renderer",
+    "format:check": "yarn workspace @a2ui-samples/simple-chat-angular prettier --check renderer"
+  }
+}

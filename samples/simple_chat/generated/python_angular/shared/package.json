@@ -1,0 +1,14 @@
+{
+  "name": "@a2ui-samples/simple-chat-shared",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Angular UI components shared by the simple chat clients, and the chat logic behind them.",
+  "scripts": {
+    "build": "echo \"Workspace has no build: the apps that use it compile it from source.\"",
+    "test": "yarn workspace @a2ui-samples/simple-chat-angular ng test shared --watch=false --browsers=ChromeHeadless",
+    "lint": "yarn workspace @a2ui-samples/simple-chat-angular eslint shared",
+    "lint:fix": "yarn workspace @a2ui-samples/simple-chat-angular eslint shared --fix",
+    "format": "yarn workspace @a2ui-samples/simple-chat-angular prettier --write shared",
+    "format:check": "yarn workspace @a2ui-samples/simple-chat-angular prettier --check shared"
+  }
+}

@@ -41,10 +41,10 @@ flutter test
 
 ## How it differs from the prototype
 
-| | Prototype `text_only` | `app` |
-| --- | --- | --- |
-| Lines in `lib` | 480 | 804 |
-| Lines in `test` | 481 | 670 |
+|                 | Prototype `text_only` | `app` |
+| --------------- | --------------------- | ----- |
+| Lines in `lib`  | 480                   | 804   |
+| Lines in `test` | 481                   | 670   |
 
 The 324 added lines are [a2ui.dart](app/lib/a2ui.dart) (194 lines: catalog,
 component, instructions, `AnswerUi`) and the wiring in `chat_controller.dart`,

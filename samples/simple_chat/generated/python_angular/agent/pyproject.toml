@@ -1,0 +1,28 @@
+[project]
+name = "simple-chat-a2ui-agent"
+version = "0.1.0"
+description = "Chat agent that adds A2UI to the text-only chat server, for the Angular renderer."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "a2ui-agent-sdk",
+    "a2ui-core",
+    "python-dotenv>=1.1.0",
+    "simple-chat-text-only",
+    "uvicorn>=0.40.0",
+]
+
+[project.scripts]
+simple-chat-a2ui-agent = "simple_chat_a2ui_agent.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["simple_chat_a2ui_agent"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.uv.sources]
+a2ui-agent-sdk = { workspace = true }
+a2ui-core = { workspace = true }
+simple-chat-text-only = { workspace = true }

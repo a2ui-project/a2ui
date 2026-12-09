@@ -38,6 +38,8 @@ members = [
   "samples/agent/adk/custom-components-example",
   "samples/agent/adk/decision_playground",
   "samples/agent/adk/restaurant_finder",
+  "samples/simple_chat/generated/python_angular/agent",
+  "samples/simple_chat/generated/python_angular/text_only/server",
   "samples/community/agent/adk/mcp-apps-in-a2ui-sample",
   "samples/community/agent/adk/mcp_app_proxy",
   "samples/community/agent/adk/file_upload_summarizer",
@@ -86,6 +88,8 @@ testpaths = [
     "samples/community/agent/adk/file_upload_summarizer/tests",
     "samples/community/agent/adk/personalized_learning/tests",
     "samples/community/mcp/a2ui-over-mcp-recipe/tests",
+    "samples/simple_chat/generated/python_angular/agent/tests",
+    "samples/simple_chat/generated/python_angular/text_only/server/tests",
     "tools/build_catalog/tests",
     "tools/decision_adapters/tests",
 ]

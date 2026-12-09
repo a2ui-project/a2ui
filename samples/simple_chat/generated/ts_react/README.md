@@ -6,11 +6,11 @@ same chat with UI the model generates through A2UI. One Vite app,
 Express, reads the answer with `@a2ui/agent` as it streams, and renders the
 surfaces with `@a2ui/react`.
 
-| Package                                 | What                                                              |
-| --------------------------------------- | ----------------------------------------------------------------- |
-| [shared](shared/README.md)              | The prototype's `shared_ui` in React: input pane, bubbles, carousel, thinking box. |
-| [text_only](text_only/README.md)        | The prototype in React: Markdown answers, pause, resume and cancel. |
-| [app](app/README.md)                    | `text_only` with A2UI.                                            |
+| Package                          | What                                                                               |
+| -------------------------------- | ---------------------------------------------------------------------------------- |
+| [shared](shared/README.md)       | The prototype's `shared_ui` in React: input pane, bubbles, carousel, thinking box. |
+| [text_only](text_only/README.md) | The prototype in React: Markdown answers, pause, resume and cancel.                |
+| [app](app/README.md)             | `text_only` with A2UI.                                                             |
 
 The prompt documents are read from `prototype/blueprints` and
 `prototype/domain` at build time, never copied.
@@ -44,10 +44,10 @@ with `yarn workspace <package> <script>`.
 
 ## How `app` differs from `text_only`
 
-|                            | `text_only` | `app` |
-| -------------------------- | ----------- | ----- |
-| Lines in `src`             | 567         | 884   |
-| Tests                      | 32          | 42    |
+|                | `text_only` | `app` |
+| -------------- | ----------- | ----- |
+| Lines in `src` | 567         | 884   |
+| Tests          | 32          | 42    |
 
 The 317 added lines are [a2ui.tsx](app/src/a2ui.tsx) (221 lines: catalog,
 component, instructions, `AnswerUi`) and 96 net lines of wiring in

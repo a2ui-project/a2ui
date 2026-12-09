@@ -51,6 +51,67 @@
       "toolArgs": ["--dart-define=GEMINI_API_KEY=${env:GEMINI_API_KEY}"]
     },
     {
+      // The text-only chat ported to React. Vite exposes GEMINI_API_KEY from
+      // the environment to the app.
+      "name": "simple_chat-ts_react-text_only",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "yarn workspace @a2ui/simple-chat-react-text-only dev",
+      "cwd": "${workspaceFolder}/samples/simple_chat/generated/ts_react/text_only",
+      "env": {
+        "GEMINI_API_KEY": "${env:GEMINI_API_KEY}"
+      }
+    },
+    {
+      // The same chat with UI the model generates through A2UI.
+      "name": "simple_chat-ts_react-app",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "yarn workspace @a2ui/simple-chat-react-app dev",
+      "cwd": "${workspaceFolder}/samples/simple_chat/generated/ts_react/app",
+      "env": {
+        "GEMINI_API_KEY": "${env:GEMINI_API_KEY}"
+      }
+    },
+    {
+      // The text-only chat as a Python server and an Angular client. Start
+      // the server first; the client proxies /chat to it on port 8001.
+      "name": "simple_chat-python_angular-text_only-server",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "uv run simple-chat-text-only",
+      "cwd": "${workspaceFolder}",
+      "env": {
+        "GEMINI_API_KEY": "${env:GEMINI_API_KEY}"
+      }
+    },
+    {
+      "name": "simple_chat-python_angular-text_only-client",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "yarn workspace @a2ui-samples/simple-chat-text-only-client start",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      // The same chat with UI the model generates through A2UI: a Python
+      // agent and an Angular renderer, which proxies /chat to port 8002.
+      "name": "simple_chat-python_angular-agent",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "uv run simple-chat-a2ui-agent",
+      "cwd": "${workspaceFolder}",
+      "env": {
+        "GEMINI_API_KEY": "${env:GEMINI_API_KEY}"
+      }
+    },
+    {
+      "name": "simple_chat-python_angular-renderer",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "yarn workspace @a2ui-samples/simple-chat-renderer start",
+      "cwd": "${workspaceFolder}"
+    },
+    {
       "name": "restaurant finder, Python agent",
       "type": "node-terminal",
       "request": "launch",

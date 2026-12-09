@@ -1,0 +1,82 @@
+import json
+
+from starlette.testclient import TestClient
+
+from simple_chat_text_only import ChatMessage, create_app, parse_history
+
+
+class FakeAssistant:
+    """Answers every conversation with the same thought and text."""
+
+    def __init__(self, fail=False):
+        self.requests = []
+        self.fail = fail
+
+    async def answer(self, history):
+        self.requests.append(list(history))
+        yield {"type": "thought", "text": "Let me see"}
+        if self.fail:
+            raise RuntimeError("Gemini returned 503")
+        yield {"type": "text", "text": "Hello"}
+
+
+def events(response):
+    return [
+        json.loads(line[len("data: ") :])
+        for line in response.text.split("\n\n")
+        if line.startswith("data: ")
+    ]
+
+
+def test_streams_the_answer_as_server_sent_events():
+    assistant = FakeAssistant()
+    client = TestClient(create_app(assistant))
+
+    response = client.post("/chat", json={"history": [{"role": "user", "text": "hi"}]})
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert events(response) == [
+        {"type": "thought", "text": "Let me see"},
+        {"type": "text", "text": "Hello"},
+    ]
+    assert assistant.requests == [[ChatMessage("user", "hi")]]
+
+
+def test_sends_a_failure_as_an_event():
+    client = TestClient(create_app(FakeAssistant(fail=True)))
+
+    response = client.post("/chat", json={"history": [{"role": "user", "text": "hi"}]})
+
+    assert events(response)[-1]["type"] == "error"
+    assert "503" in events(response)[-1]["message"]
+
+
+def test_tells_whether_it_has_a_key():
+    assert TestClient(create_app(FakeAssistant())).get("/chat").json() == {
+        "ready": True
+    }
+    without_key = TestClient(create_app(None))
+    assert without_key.get("/chat").json() == {"ready": False}
+    assert without_key.post("/chat", json={"history": []}).status_code == 503
+
+
+def test_rejects_a_request_without_history():
+    client = TestClient(create_app(FakeAssistant()))
+
+    assert client.post("/chat", json={}).status_code == 400
+    assert client.post("/chat", json={"history": []}).status_code == 400
+
+
+def test_parses_the_history_the_client_sends():
+    history = parse_history({
+        "history": [
+            {"role": "user", "text": "hi"},
+            {"role": "model", "text": "Hel", "interrupted": True},
+        ]
+    })
+
+    assert history == [
+        ChatMessage("user", "hi"),
+        ChatMessage("model", "Hel", interrupted=True),
+    ]
