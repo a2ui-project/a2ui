@@ -1,11 +1,3 @@
-## Unreleased
-
-- Express finds a property declared through `$ref`, `allOf`, `oneOf` or `anyOf`
-  before falling back to `additionalProperties`, so an action declared in a
-  mixin next to `additionalProperties` compiles to a `functionCall` action
-  ([#3724](https://github.com/a2ui-project/a2ui/issues/3724),
-  [#4600](https://github.com/a2ui-project/a2ui/pull/4600)).
-
 ## 0.14.0
 
 <!-- release-notes: a2ui-agent-sdk 0.14.0 range python/a2ui-agent-sdk/v0.13.0..e832da6f4c03324164b0ce31fb73533c7ebb428d -->
