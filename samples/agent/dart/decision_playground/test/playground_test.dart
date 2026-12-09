@@ -896,7 +896,10 @@ void main() {
 
     test('RPC predicate rate limiting is isolated per contextId', () async {
       final limitedAgent = PlaygroundAgent(
-        rateLimiter: SessionRateLimiter(maxCalls: 1, windowSeconds: 60.0),
+        rateLimiter: SessionRateLimiter(
+          maxCalls: 1,
+          window: const Duration(seconds: 60),
+        ),
       );
       addTearDown(limitedAgent.close);
 

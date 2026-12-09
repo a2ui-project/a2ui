@@ -629,7 +629,11 @@ class PlaygroundAgent {
            backendFactory ??
            ((String kind) => createPlaygroundModel(backendKind: kind)),
        _rateLimiter =
-           rateLimiter ?? SessionRateLimiter(maxCalls: 30, windowSeconds: 60.0),
+           rateLimiter ??
+           SessionRateLimiter(
+             maxCalls: 30,
+             window: const Duration(seconds: 60),
+           ),
        _catalog = Catalog.fromJson(BasicCatalog.v1_0().toJson()),
        _defaultBackend = _ManagedBackend(backend ?? createPlaygroundModel()) {
     if (maxSessions < 1) {
@@ -785,14 +789,17 @@ class PlaygroundAgent {
     ProseTemplateSpec(
       id: 'order_summary',
       description: 'Concrete order status record (orderId, carrier, status)',
-      surface: ExpressSurfaceSpec(
-        id: 'order_summary',
-        description: 'Order summary card',
-        catalogId: catalog.id,
-        dsl:
-            'root = Card(child=Column(children=['
-            r'Text($/orderId), Text($/carrier), Text($/status)'
-            ']))',
+      surface: ExpressSurfaceTemplate(
+        ExpressSurfaceSpec(
+          id: 'order_summary',
+          description: 'Order summary card',
+          catalogId: catalog.id,
+          dsl:
+              'root = Card(child=Column(children=['
+              r'Text($/orderId), Text($/carrier), Text($/status)'
+              ']))',
+        ),
+        catalogs: [catalog],
       ),
       fields: [
         TypedFieldSpec(
@@ -1327,7 +1334,7 @@ class PlaygroundAgent {
         surfaceId,
         _catalog.id,
         'Cascade: ${decision.tier.wireValue}',
-        'Reason: ${decision.reason} '
+        'Reason: ${decision.reason.wireValue} '
             '(needs_ui=${decision.needsUiProbability.toStringAsFixed(2)})',
       );
     }
@@ -1343,7 +1350,7 @@ class PlaygroundAgent {
       selectedTemplateId: decision.template?.id,
       totalLatencyMs: _elapsedMs(stopwatch),
       includeTrace: includeTrace,
-      text: decision.reason,
+      text: decision.reason.wireValue,
     );
   });
 
