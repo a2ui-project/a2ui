@@ -749,6 +749,7 @@ describe('ComponentHostComponent', () => {
         fixture.detectChanges();
 
         const host: HTMLElement = fixture.nativeElement;
+        expect(host.querySelector('mock-host-wc')).not.toBeNull();
         expect(host.getAttribute('data-a2ui-surface-id')).toBe('surf1');
         expect(host.getAttribute('data-a2ui-component-id')).toBe('root');
       });
