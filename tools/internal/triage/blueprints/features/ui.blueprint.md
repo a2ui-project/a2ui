@@ -88,7 +88,7 @@ To the right of **Copy context**, **Remove from the list**, with an X icon, take
 Each tab shows its item in two columns, on the page background, without a card frame:
 
 1. On the left, what the triager should know about the item, in this order:
-   1. What GitHub says: its title, age, author, labels, assignees and milestone, notices about its state, and why the flagger flagged it, which the analysis's `reason` copies.
+   1. What GitHub says: its title, age, author, labels, assignees and milestone, notices about its state, and why the flagger flagged it, which the analysis's `reason` copies. For a PR, two more lines follow the author: the lines that the PR adds and removes, as in "Lines: +25 / -11", and how many files of each extension it changes, the most frequent extension first, as in "Files: 25 ts, 11 json". A file without an extension, such as `LICENSE`, counts under "without extension".
    2. The triage bot's `tldr`, `summary` and `suggestion`, in a box of their own under the heading "Triage bot analysis (agent-generated)", with a "Current" or "Outdated" label and a link to the analysis comment, so that the triager can tell the agent's text from the facts. A long summary or suggestion shows only its start, with **Show more**.
    3. The comment for the team, and the related items.
    4. The item's description and comments, oldest first, as GitHub shows them, each with its author, age and a link to it, so that the triager can check the analysis without opening GitHub. The triager can collapse them.
