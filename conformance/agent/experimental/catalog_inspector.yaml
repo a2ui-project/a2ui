@@ -237,12 +237,6 @@
   catalog:
     catalogId: "https://example.com/cat/unions/v1"
     protocolVersion: "1.0"
-    "$defs":
-      CustomToken:
-        type: object
-        properties:
-          key:
-            type: string
     components:
       Widget:
         type: object
@@ -634,3 +628,92 @@
           properties: {}
   expect:
     default_catalog_id: null
+
+- name: test_catalog_inspector_local_defs_ref_and_allof_mixin
+  description: Inspecting a component composed with allOf referencing a local #/$defs mixin and local #/$defs property schemas resolves inherited properties, required fields, and property kinds.
+  action: catalog_inspector
+  protocolVersion: "1.0"
+  operation: inspect
+  catalog:
+    catalogId: "https://example.com/cat/local-defs/v1"
+    protocolVersion: "1.0"
+    "$defs":
+      LabeledMixin:
+        type: object
+        properties:
+          heading:
+            $ref: "common_types.json#/$defs/DynamicString"
+          emphasis:
+            $ref: "#/$defs/EmphasisLevel"
+        required: ["heading"]
+      EmphasisLevel:
+        type: string
+        enum: ["subtle", "strong"]
+    components:
+      Banner:
+        allOf:
+          - type: object
+            properties:
+              id:
+                type: string
+              component:
+                const: "Banner"
+              dismissible:
+                type: boolean
+            required: ["id", "component"]
+          - $ref: "#/$defs/LabeledMixin"
+  expect:
+    catalog_id: "https://example.com/cat/local-defs/v1"
+    protocol_version: "1.0"
+    component_names: ["Banner"]
+    components:
+      Banner:
+        properties: ["dismissible", "heading", "emphasis"]
+        required: ["heading"]
+        property_infos:
+          heading:
+            required: true
+            kind: "data_value"
+            value_type: "string"
+            is_integer: false
+          emphasis:
+            required: false
+            kind: "enum"
+            value_type: null
+            is_integer: false
+            enum_values: ["subtle", "strong"]
+          dismissible:
+            required: false
+            kind: "literal"
+            value_type: "boolean"
+            is_integer: false
+
+- name: test_catalog_inspector_resolve_default_catalog_id_rejects_empty
+  description: resolveDefaultCatalogId rejects an empty catalog list with CatalogError.
+  action: catalog_inspector
+  protocolVersion: "1.0"
+  operation: resolve_default_catalog_id
+  catalogs: []
+  expect_error:
+    category: "CatalogError"
+
+- name: test_catalog_inspector_resolve_default_catalog_id_rejects_mixed_release_lines
+  description: resolveDefaultCatalogId rejects mixing v1.0 and v0.9 catalogs with CatalogError.
+  action: catalog_inspector
+  protocolVersion: "1.0"
+  operation: resolve_default_catalog_id
+  catalogs:
+    - catalogId: "https://example.com/cat/v1"
+      protocolVersion: "1.0"
+      components:
+        A:
+          type: object
+          properties: {}
+    - catalogId: "https://example.com/cat/v09"
+      protocolVersion: "v0.9"
+      components:
+        B:
+          type: object
+          properties: {}
+  expect_error:
+    category: "CatalogError"

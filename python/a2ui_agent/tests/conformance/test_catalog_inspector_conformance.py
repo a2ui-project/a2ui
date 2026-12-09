@@ -148,8 +148,8 @@ def _assert_component_expectations(
             assert inspector.property_info(comp_name, prop_name) == by_name[prop_name]
 
 
-def _run_lookup_component(
-    inspector: CatalogSchemaInspector, method: str, component: str
+def _resolve_lookup_component_method(
+    inspector: CatalogSchemaInspector, method: str
 ) -> Any:
     dispatch = {
         "component_description": inspector.component_description,
@@ -161,7 +161,7 @@ def _run_lookup_component(
         "allowed_parents": inspector.allowed_parents,
         "allowed_children": inspector.allowed_children,
     }
-    return dispatch[method](component)
+    return dispatch[method]
 
 
 @pytest.mark.parametrize("suite, test_case", case_params(SUITE, CASES))
@@ -219,20 +219,22 @@ def test_catalog_inspector_conformance(suite: str, test_case: dict[str, Any]) ->
     if op == "lookup_component":
         catalog = setup_catalog_from_document(test_case["catalog"])
         inspector = CatalogSchemaInspector(catalog)
+        method_fn = _resolve_lookup_component_method(inspector, test_case["method"])
+        component = test_case["component"]
         if expect_err is not None:
             with assert_raises(expect_err):
-                _run_lookup_component(
-                    inspector, test_case["method"], test_case["component"]
-                )
+                method_fn(component)
             return
         pytest.fail("lookup_component expects expect_error")
 
     if op == "lookup_property":
         catalog = setup_catalog_from_document(test_case["catalog"])
         inspector = CatalogSchemaInspector(catalog)
+        component = test_case["component"]
+        prop = test_case["property"]
         if expect_err is not None:
             with assert_raises(expect_err):
-                inspector.property_info(test_case["component"], test_case["property"])
+                inspector.property_info(component, prop)
             return
         pytest.fail("lookup_property expects expect_error")
 

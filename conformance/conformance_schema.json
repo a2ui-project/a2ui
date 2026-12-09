@@ -3385,7 +3385,8 @@
                     ]
                   }
                 ]
-              }
+              },
+              {"not": {"required": ["response", "expect_touched"]}}
             ],
             "additionalProperties": false
           }
@@ -3705,6 +3706,28 @@
         "expectError": {"$ref": "#/$defs/ExpectError"},
         "expect_error": {"$ref": "#/$defs/ExpectError"}
       },
+      "allOf": [
+        {
+          "if": {"properties": {"operation": {"const": "inspect"}}},
+          "then": {"required": ["catalog"]}
+        },
+        {
+          "if": {"properties": {"operation": {"const": "for_catalogs"}}},
+          "then": {"required": ["catalogs"]}
+        },
+        {
+          "if": {"properties": {"operation": {"const": "resolve_default_catalog_id"}}},
+          "then": {"required": ["catalogs"]}
+        },
+        {
+          "if": {"properties": {"operation": {"const": "lookup_component"}}},
+          "then": {"required": ["catalog", "method", "component"]}
+        },
+        {
+          "if": {"properties": {"operation": {"const": "lookup_property"}}},
+          "then": {"required": ["catalog", "component", "property"]}
+        }
+      ],
       "oneOf": [
         {"required": ["expect"]},
         {"required": ["expectError"]},
