@@ -279,7 +279,12 @@ class CatalogSchemaHelper {
       }
       final ComponentApi? rawComponent = catalog.components[component];
       if (rawComponent != null) {
-        _restoreCustomCatalogId(rawComponent.schema.value, schemas, required);
+        _restoreCustomCatalogId(
+          rawComponent.schema.value,
+          catalog.toJson(),
+          schemas,
+          required,
+        );
       }
       final Set<String> customEnvelope = _findCustomEnvelopeProperties(schemas);
       final bool v1 =
@@ -340,13 +345,80 @@ const Set<String> _envelopeMixinNames = {
 bool _isStandardCatalogIdSchema(Map<String, Object?> propSchema) =>
     propSchema['description'] == _standardCatalogIdDescription;
 
+Map<String, Object?>? _resolveLocalJsonPointer(
+  Map<String, Object?> doc,
+  String ref,
+) {
+  if (!ref.startsWith('#/')) return null;
+  Object? current = doc;
+  for (final String rawSegment in ref.substring(2).split('/')) {
+    if (current is! Map) return null;
+    final String segment = rawSegment
+        .replaceAll('~1', '/')
+        .replaceAll('~0', '~');
+    if (!current.containsKey(segment)) return null;
+    current = current[segment];
+  }
+  return current is Map ? current.cast<String, Object?>() : null;
+}
+
+void _collectAllOfAndLocalRefSubschemas(
+  Map<String, Object?> schema,
+  Map<String, Object?> catalogDoc,
+  List<Map<String, Object?>> out,
+  Set<Object?> visitedObjects,
+  Set<String> visitedRefs,
+) {
+  if (!visitedObjects.add(schema)) return;
+  out.add(schema);
+  final Object? ref = schema[r'$ref'];
+  if (ref is String && ref.startsWith('#/') && visitedRefs.add(ref)) {
+    final Map<String, Object?>? target = _resolveLocalJsonPointer(
+      catalogDoc,
+      ref,
+    );
+    if (target != null) {
+      _collectAllOfAndLocalRefSubschemas(
+        target,
+        catalogDoc,
+        out,
+        visitedObjects,
+        visitedRefs,
+      );
+    }
+  }
+  final Object? allOf = schema['allOf'];
+  if (allOf is List<Object?>) {
+    for (final Object? sub in allOf) {
+      if (sub is Map) {
+        _collectAllOfAndLocalRefSubschemas(
+          sub.cast<String, Object?>(),
+          catalogDoc,
+          out,
+          visitedObjects,
+          visitedRefs,
+        );
+      }
+    }
+  }
+}
+
 void _restoreCustomCatalogId(
   Map<String, Object?> rawSchema,
+  Map<String, Object?> catalogDoc,
   Map<String, Map<String, Object?>> schemas,
   List<String> required,
 ) {
   if (schemas.containsKey('catalogId')) return;
-  for (final Map<String, Object?> sub in _subschemas(rawSchema)) {
+  final subschemas = <Map<String, Object?>>[];
+  _collectAllOfAndLocalRefSubschemas(
+    rawSchema,
+    catalogDoc,
+    subschemas,
+    Set<Object?>.identity(),
+    <String>{},
+  );
+  for (final sub in subschemas) {
     final Map<String, Object?> rawProps = _properties(sub);
     final Object? rawCatalogId = rawProps['catalogId'];
     if (rawCatalogId is! Map) continue;

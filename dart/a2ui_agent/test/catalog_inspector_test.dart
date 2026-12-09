@@ -60,5 +60,61 @@ void main() {
       expect(info.valueType, PropertyValueType.string);
       expect(info.description, 'Custom accessibility tier');
     });
+
+    test('preserves custom catalogId from a local \$defs mixin via allOf', () {
+      final CatalogApi catalog = const InMemoryCatalogProvider({
+        'catalogId': 'https://example.com/cat/custom-catid-mixin',
+        'protocolVersion': '1.0',
+        r'$defs': {
+          'CatalogScopedMixin': {
+            'type': 'object',
+            'properties': {
+              'catalogId': {
+                'type': 'string',
+                'description': 'Custom product catalog SKU identifier',
+              },
+              'label': {'type': 'string'},
+            },
+            'required': ['catalogId'],
+          },
+        },
+        'components': {
+          'ProductCard': {
+            'allOf': [
+              {
+                'type': 'object',
+                'properties': {
+                  'id': {'type': 'string'},
+                  'component': {'const': 'ProductCard'},
+                },
+                'required': ['id', 'component'],
+              },
+              {r'$ref': r'#/$defs/CatalogScopedMixin'},
+            ],
+          },
+        },
+      }).load();
+
+      final inspector = CatalogSchemaInspector(catalog);
+
+      expect(
+        inspector.customEnvelopeProperties('ProductCard'),
+        contains('catalogId'),
+      );
+      expect(
+        inspector.componentProperties('ProductCard'),
+        containsAll(['catalogId', 'label']),
+      );
+      expect(inspector.componentRequired('ProductCard'), contains('catalogId'));
+      final PropertyInfo info = inspector.propertyInfo(
+        'ProductCard',
+        'catalogId',
+      );
+      expect(info.name, 'catalogId');
+      expect(info.required, isTrue);
+      expect(info.kind, PropertyKind.literal);
+      expect(info.valueType, PropertyValueType.string);
+      expect(info.description, 'Custom product catalog SKU identifier');
+    });
   });
 }
