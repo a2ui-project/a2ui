@@ -97,7 +97,6 @@
     "@a2a-js/sdk": "^0.3.13",
     "@a2ui/agent": "workspace:*",
     "@a2ui/agent-experimental": "workspace:*",
-    "@a2ui/web_core": "workspace:*",
     "express": "^5.2.1"
   },
   "devDependencies": {

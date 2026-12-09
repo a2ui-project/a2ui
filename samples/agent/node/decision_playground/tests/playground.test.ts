@@ -16,9 +16,10 @@
 
 import type {AddressInfo} from 'net';
 
-import {afterEach, describe, expect, it} from 'vitest';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 
 import {
+  Calibration,
   DecisionBatch,
   DecisionModelError,
   DecisionQuestion,
@@ -26,6 +27,7 @@ import {
 } from '@a2ui/agent-experimental';
 
 import {
+  BoundedTaskStore,
   createApp,
   createPlaygroundModel,
   DecisionPlaygroundAgent,
@@ -395,6 +397,108 @@ describe('HTTP decision adapters and RecordingBackend', () => {
     expect(r1.latencyMs).toBe(100);
     expect(r2.latencyMs).toBe(10);
   });
+
+  const booleanBatch = new DecisionBatch({
+    state: 'Contract test',
+    questions: [new DecisionQuestion({id: 'q1', kind: QuestionKind.BOOLEAN, prompt: 'Q?'})],
+  });
+
+  function jevReturning(body: unknown, status = 200): JevDecisionAdapter {
+    return new JevDecisionAdapter({
+      endpointUrl: 'https://jev.example.com/v1/decisions',
+      calibration: new Calibration(1.0),
+      fetchImpl: async () => jsonResponse(body, status),
+    });
+  }
+
+  it('maps HTTP 500 responses to DECISION_BACKEND_ERROR', async () => {
+    await expect(
+      jevReturning({error: 'overloaded'}, 500).answer(booleanBatch),
+    ).rejects.toMatchObject({name: 'DecisionModelError', code: 'DECISION_BACKEND_ERROR'});
+  });
+
+  it('rejects zero-sum and empty probability answers instead of fabricating uniform probabilities', async () => {
+    for (const entry of [{probabilities: {yes: 0, no: 0}}, {probabilities: {}}, {}]) {
+      await expect(jevReturning({answers: {q1: entry}}).answer(booleanBatch)).rejects.toMatchObject(
+        {
+          name: 'DecisionModelError',
+          code: 'DECISION_CONTRACT_ERROR',
+        },
+      );
+    }
+  });
+
+  it('derives the complement for single-key boolean probability maps', async () => {
+    const [fromYes] = await jevReturning({answers: {q1: {probabilities: {yes: 0.2}}}}).answer(
+      booleanBatch,
+    );
+    expect(fromYes.yes).toBeCloseTo(0.2, 6);
+    expect(fromYes.distribution.probabilities.no).toBeCloseTo(0.8, 6);
+
+    const [fromNo] = await jevReturning({answers: {q1: {probabilities: {no: 0.7}}}}).answer(
+      booleanBatch,
+    );
+    expect(fromNo.yes).toBeCloseTo(0.3, 6);
+  });
+
+  it('reads scalar score and expected fields for SCORE questions without probabilities', async () => {
+    const scoreBatch = new DecisionBatch({
+      state: 'Rate fit',
+      questions: [
+        new DecisionQuestion({
+          id: 'fit',
+          kind: QuestionKind.SCORE,
+          prompt: 'Rate fit',
+          options: ['low', 'mid', 'high'],
+        }),
+      ],
+    });
+    const [fromScore] = await jevReturning({answers: {fit: {score: 1.5}}}).answer(scoreBatch);
+    expect(fromScore.expected).toBeCloseTo(1.5, 6);
+    expect(fromScore.distribution.probabilities).toEqual({low: 0, mid: 0.5, high: 0.5});
+
+    const [fromExpected] = await jevReturning({answers: {fit: {expected: 2}}}).answer(scoreBatch);
+    expect(fromExpected.expected).toBe(2);
+    expect(fromExpected.top()).toEqual(['high', 1]);
+
+    // Usable probabilities take precedence over the scalar.
+    const [fromProbs] = await jevReturning({
+      answers: {fit: {probabilities: {low: 1, mid: 0, high: 0}, score: 2}},
+    }).answer(scoreBatch);
+    expect(fromProbs.top()[0]).toBe('low');
+  });
+
+  it('rejects step0 completions that lack logprobs for every candidate letter', async () => {
+    const responses = [
+      {choices: [{text: 'A'}]},
+      {choices: [{logprobs: {content: [{top_logprobs: [{token: 'Z', logprob: -0.1}]}]}}]},
+    ];
+    for (const body of responses) {
+      const adapter = new StepZeroLogprobAdapter({
+        endpointUrl: 'https://llm.example.com/v1/chat/completions',
+        model: 'qwen-test',
+        fetchImpl: async () => jsonResponse(body),
+      });
+      await expect(adapter.answer(booleanBatch)).rejects.toMatchObject({
+        name: 'DecisionModelError',
+        code: 'DECISION_CONTRACT_ERROR',
+      });
+    }
+  });
+
+  it('auto-detects the Jev wire format from JEV_ENDPOINT_URL', () => {
+    const cases = [
+      ['https://jev.example.com/v1/systemone', 'systemone'],
+      ['https://jev.example.com/v1/systemone/', 'systemone'],
+      ['https://jev.example.com/v1beta/decisions', 'gemini_decisions'],
+      ['https://jev.example.com/v1/decisions', 'native'],
+    ] as const;
+    for (const [url, wireFormat] of cases) {
+      const recorder = createPlaygroundModel({backend: 'jev', env: {JEV_ENDPOINT_URL: url}});
+      expect(recorder.inner).toBeInstanceOf(JevDecisionAdapter);
+      expect((recorder.inner as JevDecisionAdapter).wireFormat).toBe(wireFormat);
+    }
+  });
 });
 
 describe('DecisionPlaygroundAgent slash commands and all 5 modes', () => {
@@ -427,7 +531,9 @@ describe('DecisionPlaygroundAgent slash commands and all 5 modes', () => {
     const gatedRes = await agent.handleTurn(session, 'Order ORD-100 is delayed');
     expect(gatedRes.mode).toBe(RenderMode.GATED);
     expect(gatedRes.messages.length).toBeGreaterThan(0);
-    expect(gatedRes.text).toContain('delay_notice');
+    expect(gatedRes.text).toBe('Gated template kept [root, header, delay_notice] and pruned [].');
+    const onTimeRes = await agent.handleTurn(session, 'Order ORD-100 is on time');
+    expect(onTimeRes.text).toBe('Gated template kept [root, header] and pruned [delay_notice].');
 
     // Mode 4: prose
     await agent.handleTurn(session, '/mode prose');
@@ -565,39 +671,158 @@ describe('DecisionPlaygroundAgent slash commands and all 5 modes', () => {
     expect(resB.mode).toBe(RenderMode.GATED);
   });
 
-  it('calls eventBus.finished() in finally even when execution throws', async () => {
+  it('handles /budget values, clearing, and invalid input', async () => {
+    const agent = new DecisionPlaygroundAgent({backend: new PlaygroundMockBackend()});
+    expect((await agent.handleTurn('budget', '/budget 250')).text).toBe(
+      'Set latency budget to 250 ms.',
+    );
+    expect((await agent.handleTurn('budget', '/budget abc')).text).toContain(
+      "Invalid budget 'abc'",
+    );
+    expect((await agent.handleTurn('budget', '/budget -5')).text).toContain('Invalid budget');
+    expect((await agent.handleTurn('budget', '/budget off')).text).toBe('Cleared latency budget.');
+    expect((await agent.handleTurn('budget', '/budget')).text).toBe('Cleared latency budget.');
+  });
+
+  it('redacts secret-looking fields from trace payloads', async () => {
+    const agent = new DecisionPlaygroundAgent({backend: new PlaygroundMockBackend()});
+    await agent.handleTurn('redact', '/mode binder');
+    const res = await agent.handleTurn('redact', 'Show weather for Seattle');
+    const stage1 = res.trace.stage1 as {source: string; block: {payload: Record<string, unknown>}};
+    expect(stage1.source).toBe('direct_tool');
+    expect(stage1.block.payload).toEqual({city: 'Seattle', summary: 'Light rain, 62°F'});
+    expect(JSON.stringify(res.trace)).not.toContain('redacted-secret');
+
+    const actionRes = agent.handleClientAction('redact', {
+      name: 'refresh',
+      context: {city: 'Seattle', access_token: 'tok-123'},
+    });
+    expect(JSON.stringify(actionRes.trace)).not.toContain('tok-123');
+  });
+
+  it('emits Lit DecisionOutputStage stage values', async () => {
+    const agent = new DecisionPlaygroundAgent({backend: new PlaygroundMockBackend()});
+    const stageOf = (res: {trace: Record<string, unknown>}) =>
+      (res.trace.candidates as Array<{decisionOutput: {stage: string}}>)[0].decisionOutput.stage;
+
+    await agent.handleTurn('stage', '/mode binder');
+    expect(stageOf(await agent.handleTurn('stage', 'Show weather for Seattle'))).toBe(
+      'template_select',
+    );
+    await agent.handleTurn('stage', '/mode rpc');
+    expect(
+      stageOf(
+        await agent.handleTurn('stage', 'The checkout button returns HTTP 500 for coupon SAVE20.'),
+      ),
+    ).toBe('archetype');
+    expect(stageOf(await agent.handleTurn('stage', 'broken'))).toBe('abstain_fallback');
+  });
+
+  it('returns structured error results with error traces for decision backend failures', async () => {
     const failingBackend = {
       backendKind: 'mock' as const,
       modelId: 'failing-mock',
       asModel: () => async () => {
-        throw new Error('boom');
+        throw new DecisionModelError('backend unavailable', {code: 'DECISION_BACKEND_ERROR'});
       },
     };
     const agent = new DecisionPlaygroundAgent({backend: failingBackend});
-    const executor = new DecisionPlaygroundExecutor(agent);
-    let finishedCalled = false;
-    const eventBus = {
-      publish: () => {},
-      finished: () => {
-        finishedCalled = true;
+
+    const cascadeRes = await agent.handleTurn('err', 'Show weather forecast');
+    expect(cascadeRes.text).toContain('Decision turn failed in `cascade` mode');
+    expect(cascadeRes.text).toContain('DECISION_BACKEND_ERROR');
+    const [candidate] = cascadeRes.trace.candidates as Array<{ok: boolean; error: string | null}>;
+    expect(candidate.ok).toBe(false);
+    expect(candidate.error).toContain('backend unavailable');
+    expect((await agent.handleTurn('err', '/trace')).text).toContain('"ok": false');
+
+    // RPC predicates surface model failures as A2uiRpcError, which is also reported structurally.
+    await agent.handleTurn('err', '/mode rpc');
+    const rpcRes = await agent.handleTurn('err', 'The checkout button returns HTTP 500.');
+    expect(rpcRes.text).toContain('Decision turn failed in `rpc` mode');
+    expect(rpcRes.text).toContain('EXECUTION_ERROR');
+  });
+
+  it('validates RPC function names and args and keeps per-call answers in the trace', async () => {
+    const agent = new DecisionPlaygroundAgent({backend: new PlaygroundMockBackend()});
+    const rpcCall = (functionCallId: string, name: string, args: unknown) => ({
+      version: '1.0',
+      callAgentFunction: {
+        surfaceId: 's1',
+        functionCallId,
+        callFunction: {'@call': name, args},
       },
+    });
+    const res = await agent.handleRpcMessages('rpc', [
+      rpcCall('ok-1', 'is_actionable_report', {value: 'Checkout fails with HTTP 500 on SAVE20.'}),
+      rpcCall('ok-2', 'is_actionable_report', {value: 'broken'}),
+      rpcCall('bad-name', 'delete_everything', {value: 'x'}),
+      rpcCall('bad-args', 'is_actionable_report', {value: 42}),
+    ]);
+    const responses = res.messages.map(
+      m => (m as unknown as {agentFunctionResponse: Record<string, unknown>}).agentFunctionResponse,
+    );
+    expect(responses).toEqual([
+      {surfaceId: 's1', functionCallId: 'ok-1', value: true},
+      {surfaceId: 's1', functionCallId: 'ok-2', value: false},
+      {
+        surfaceId: 's1',
+        functionCallId: 'bad-name',
+        error: expect.objectContaining({code: 'UNKNOWN_FUNCTION'}),
+      },
+      {
+        surfaceId: 's1',
+        functionCallId: 'bad-args',
+        error: expect.objectContaining({code: 'INVALID_FUNCTION_CALL'}),
+      },
+    ]);
+
+    const [candidate] = res.trace.candidates as Array<{
+      decisionOutput: {records: Array<{questionId: string; outcome: string}>};
+    }>;
+    expect(candidate.decisionOutput.records.map(r => r.outcome)).toEqual(['pass', 'fail']);
+  });
+
+  it('publishes a terminal failed status before eventBus.finished() when execution throws', async () => {
+    class ExplodingAgent extends DecisionPlaygroundAgent {
+      override async handleTurn(): Promise<never> {
+        throw new Error('boom');
+      }
+    }
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const executor = new DecisionPlaygroundExecutor(new ExplodingAgent());
+    const events: Array<Record<string, unknown> | 'finished'> = [];
+    const eventBus = {
+      publish: (event: Record<string, unknown>) => events.push(event),
+      finished: () => events.push('finished'),
     };
-    await expect(
-      executor.execute(
-        {
-          taskId: 't1',
-          contextId: 'c1',
-          userMessage: {
-            kind: 'message',
-            messageId: 'm1',
-            role: 'user',
-            parts: [{kind: 'text', text: 'Trigger failure'}],
-          },
-        } as never,
-        eventBus as never,
-      ),
-    ).rejects.toThrow('boom');
-    expect(finishedCalled).toBe(true);
+    await executor.execute(
+      {
+        taskId: 't1',
+        contextId: 'c1',
+        userMessage: {
+          kind: 'message',
+          messageId: 'm1',
+          role: 'user',
+          parts: [{kind: 'text', text: 'Trigger failure'}],
+        },
+      } as never,
+      eventBus as never,
+    );
+    consoleError.mockRestore();
+
+    expect(events).toHaveLength(3);
+    expect(events[0]).toMatchObject({kind: 'task', id: 't1'});
+    expect(events[1]).toMatchObject({
+      kind: 'status-update',
+      taskId: 't1',
+      final: true,
+      status: {
+        state: 'failed',
+        message: {parts: [{kind: 'text', text: 'Agent execution error: boom'}]},
+      },
+    });
+    expect(events[2]).toBe('finished');
   });
 });
 
@@ -878,5 +1103,100 @@ describe('Node Decision Playground A2A HTTP + SSE server', () => {
     expect(badJson.jsonrpc).toBe('2.0');
     expect(badJson.id).toBeNull();
     expect(badJson.error.code).toBe(-32700);
+
+    // Disallowed origins are rejected on every method, so POSTs never reach the agent.
+    const rejectedPost = await fetch(`${baseUrl}/a2a/json-rpc`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', Origin: 'https://evil.example.com'},
+      body: JSON.stringify({jsonrpc: '2.0', id: '1', method: 'message/send', params: {}}),
+    });
+    expect(rejectedPost.status).toBe(403);
+    expect(rejectedPost.headers.get('access-control-allow-origin')).toBeNull();
+
+    const rejectedGet = await fetch(`${baseUrl}/.well-known/agent-card.json`, {
+      headers: {Origin: 'https://evil.example.com'},
+    });
+    expect(rejectedGet.status).toBe(403);
+
+    const allowedGet = await fetch(`${baseUrl}/.well-known/agent-card.json`, {
+      headers: {Origin: 'http://localhost:5173'},
+    });
+    expect(allowedGet.status).toBe(200);
+    expect(allowedGet.headers.get('access-control-allow-origin')).toBe('http://localhost:5173');
+    expect(allowedGet.headers.get('access-control-allow-credentials')).toBeNull();
+  });
+
+  it('reports a failed task over HTTP when a turn throws unexpectedly', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const explodingBackend = {
+      backendKind: 'mock' as const,
+      modelId: 'exploding-mock',
+      asModel: () => {
+        throw new Error('boom');
+      },
+    };
+    const {app} = createApp({port: 0, backend: explodingBackend});
+    const server = await new Promise<ReturnType<typeof app.listen>>(resolve => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    servers.push(server);
+    const {port} = server.address() as AddressInfo;
+
+    const resp = await fetch(`http://127.0.0.1:${port}/a2a/json-rpc`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'fail-1',
+        method: 'message/send',
+        params: {
+          message: {
+            kind: 'message',
+            messageId: 'm-fail',
+            role: 'user',
+            contextId: 'ctx-fail',
+            parts: [{kind: 'text', text: 'Show weather forecast'}],
+          },
+        },
+      }),
+    });
+    consoleError.mockRestore();
+
+    expect(resp.status).toBe(200);
+    const json = (await resp.json()) as {
+      result: {kind: string; status: {state: string; message: {parts: Array<{text?: string}>}}};
+    };
+    expect(json.result.kind).toBe('task');
+    expect(json.result.status.state).toBe('failed');
+    expect(json.result.status.message.parts[0].text).toBe('Agent execution error: boom');
+  });
+});
+
+describe('BoundedTaskStore', () => {
+  const task = (id: string) =>
+    ({
+      kind: 'task',
+      id,
+      contextId: 'ctx',
+      status: {state: 'submitted'},
+    }) as const;
+
+  it('evicts the least recently used task once maxTasks is exceeded', async () => {
+    const store = new BoundedTaskStore(2);
+    await store.save(task('a'));
+    await store.save(task('b'));
+    // Loading `a` refreshes its recency, so `b` becomes the eviction candidate.
+    expect(await store.load('a')).toMatchObject({id: 'a'});
+    await store.save(task('c'));
+    expect(store.size).toBe(2);
+    expect(await store.load('b')).toBeUndefined();
+    expect(await store.load('a')).toMatchObject({id: 'a'});
+    expect(await store.load('c')).toMatchObject({id: 'c'});
+  });
+
+  it('defaults to 1000 tasks and rejects invalid caps', () => {
+    expect(new BoundedTaskStore().maxTasks).toBe(1000);
+    expect(() => new BoundedTaskStore(0)).toThrow(RangeError);
+    expect(() => new BoundedTaskStore(1.5)).toThrow(RangeError);
   });
 });

@@ -21,8 +21,8 @@
 import fs from 'fs';
 import {pathToFileURL} from 'url';
 
-import type {AgentCard} from '@a2a-js/sdk';
-import {DefaultRequestHandler, InMemoryTaskStore} from '@a2a-js/sdk/server';
+import type {AgentCard, Task} from '@a2a-js/sdk';
+import {DefaultRequestHandler, type TaskStore} from '@a2a-js/sdk/server';
 import {agentCardHandler, jsonRpcHandler, UserBuilder} from '@a2a-js/sdk/server/express';
 import express from 'express';
 
@@ -39,6 +39,7 @@ import {
 } from './adapters.js';
 import {
   A2UI_MIME_TYPE,
+  DEFAULT_MAX_SESSIONS,
   DecisionPlaygroundAgent,
   DecisionPlaygroundExecutor,
   parseCommand,
@@ -84,6 +85,73 @@ export function buildAgentCard(port: number): AgentCard {
   };
 }
 
+/**
+ * LRU-bounded `TaskStore` so a long-running playground server cannot accumulate tasks forever.
+ *
+ * Mirrors `InMemoryTaskStore` (shallow copies on load and save) but evicts the least recently
+ * used task once `maxTasks` is exceeded.
+ */
+export class BoundedTaskStore implements TaskStore {
+  readonly maxTasks: number;
+  private readonly _tasks = new Map<string, Task>();
+
+  constructor(maxTasks: number = DEFAULT_MAX_SESSIONS) {
+    if (!Number.isInteger(maxTasks) || maxTasks < 1) {
+      throw new RangeError(`maxTasks must be a positive integer, got ${String(maxTasks)}.`);
+    }
+    this.maxTasks = maxTasks;
+  }
+
+  get size(): number {
+    return this._tasks.size;
+  }
+
+  async load(taskId: string): Promise<Task | undefined> {
+    const task = this._tasks.get(taskId);
+    if (!task) return undefined;
+    this._tasks.delete(taskId);
+    this._tasks.set(taskId, task);
+    return {...task};
+  }
+
+  async save(task: Task): Promise<void> {
+    this._tasks.delete(task.id);
+    this._tasks.set(task.id, {...task});
+    while (this._tasks.size > this.maxTasks) {
+      const oldest = this._tasks.keys().next().value;
+      if (oldest === undefined) break;
+      this._tasks.delete(oldest);
+    }
+  }
+}
+
+/**
+ * Applies the localhost CORS allowlist, rejecting any request whose `Origin` is not allowed
+ * with HTTP 403 before it can reach a paid decision backend.
+ */
+function corsAllowlist(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction,
+): void {
+  const origin = req.headers.origin;
+  if (origin && !ALLOWED_CORS_ORIGIN.test(origin)) {
+    res.status(403).end();
+    return;
+  }
+  if (origin) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', ALLOWED_CORS_METHODS);
+    res.setHeader('Access-Control-Allow-Headers', ALLOWED_CORS_HEADERS);
+  }
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+  next();
+}
+
 export interface CreateAppOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly port?: number;
@@ -110,46 +178,13 @@ export function createApp(options: CreateAppOptions = {}): {
   const agentCard = buildAgentCard(port);
   const requestHandler = new DefaultRequestHandler(
     agentCard,
-    new InMemoryTaskStore(),
+    new BoundedTaskStore(),
     new DecisionPlaygroundExecutor(agent),
   );
 
   const app = express();
-  app.use((req, res, next) => {
-    const origin = req.headers.origin;
-    const isAllowedOrigin = typeof origin === 'string' && ALLOWED_CORS_ORIGIN.test(origin);
-    if (isAllowedOrigin) {
-      res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Credentials', 'true');
-      res.setHeader('Access-Control-Allow-Methods', ALLOWED_CORS_METHODS);
-      res.setHeader('Access-Control-Allow-Headers', ALLOWED_CORS_HEADERS);
-    }
-    if (req.method === 'OPTIONS') {
-      res.status(origin && !isAllowedOrigin ? 403 : 204).end();
-      return;
-    }
-    next();
-  });
-
-  app.use(express.json());
-  app.use(
-    (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
-      if (
-        err instanceof SyntaxError &&
-        'status' in err &&
-        (err as {status?: number}).status === 400
-      ) {
-        res.status(400).json({
-          jsonrpc: '2.0',
-          id: null,
-          error: {code: -32700, message: 'Parse error: invalid JSON.'},
-        });
-        return;
-      }
-      next(err);
-    },
-  );
+  app.use(corsAllowlist);
+  // `jsonRpcHandler` parses JSON bodies itself and maps malformed JSON to JSON-RPC -32700.
   app.use(
     '/.well-known/agent-card.json',
     agentCardHandler({agentCardProvider: async () => agentCard}),

@@ -25,15 +25,21 @@ import {randomUUID} from 'crypto';
 import type {DataPart, Message, Task, TaskStatusUpdateEvent, TextPart} from '@a2a-js/sdk';
 import type {AgentExecutor, ExecutionEventBus, RequestContext} from '@a2a-js/sdk/server';
 import {
+  A2uiRpcError,
   type AgentToRendererMessage,
   type CatalogApi,
   InMemoryCatalogProvider,
   RendererState,
+  RpcErrorCode,
 } from '@a2ui/agent';
 import {
   buildPredicateAgentFunctions,
   CascadeConfig,
+  CascadeTier,
   DecisionCascadeRouter,
+  type DecisionAnswer,
+  DecisionModelError,
+  type DecisionQuestion,
   DeterministicMockExtractor,
   ExpressSurfaceSpec,
   ExpressSurfaceTemplate,
@@ -45,6 +51,7 @@ import {
   ProseSurfaceUpgrader,
   ProseTemplateSpec,
   QuestionKind,
+  redactPayload,
   SessionRateLimiter,
   ToolPointerBinder,
   TypedFieldSpec,
@@ -146,7 +153,7 @@ export interface PlaygroundTurnResult {
   readonly trace: Record<string, unknown>;
 }
 
-const DEFAULT_MAX_SESSIONS = 1000;
+export const DEFAULT_MAX_SESSIONS = 1000;
 
 interface SessionState {
   mode: RenderMode;
@@ -170,165 +177,247 @@ function deriveOperation(messageKinds: readonly string[]): string {
   return 'none';
 }
 
-function buildTurnTrace(params: {
-  turn: number;
-  query: string;
-  mode: RenderMode;
-  surfaceId: string;
-  messages: readonly AgentToRendererMessage[];
-  calls: readonly RecordedBatchCall[];
-  backend: PlaygroundBackendLike;
-  stage: string;
-  selectedTemplateId?: string | null;
-  toolName?: string | null;
-  payload?: unknown;
-  stage1Source?: 'llm' | 'direct_tool' | 'tool_call' | 'pasted_json';
-}): Record<string, unknown> {
-  const questions = params.calls.flatMap(c => c.batch.questions);
-  const answers = params.calls.flatMap(c => c.answers);
-  const answerById = new Map(answers.map(a => [a.questionId, a]));
+/** Terminal synthesis stage values accepted by the Lit inspector's `DecisionOutputStage`. */
+export type DecisionOutputStageName = 'template_select' | 'archetype' | 'abstain_fallback';
+
+type Stage1Source = 'llm' | 'direct_tool' | 'tool_call' | 'pasted_json';
+
+interface TurnTraceParams {
+  readonly turn: number;
+  readonly query: string;
+  readonly mode: RenderMode;
+  readonly surfaceId: string;
+  readonly messages: readonly AgentToRendererMessage[];
+  readonly calls: readonly RecordedBatchCall[];
+  readonly backend: PlaygroundBackendLike;
+  readonly stage?: DecisionOutputStageName;
+  readonly fallbackReason?: string | null;
+  readonly selectedTemplateId?: string | null;
+  readonly toolName?: string | null;
+  readonly payload?: unknown;
+  readonly stage1Source?: Stage1Source;
+  readonly error?: string | null;
+}
+
+interface AnsweredQuestion {
+  readonly question: DecisionQuestion;
+  readonly answer: DecisionAnswer;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * Applies `redactPayload` to an object or array trace payload so inspector clients never see
+ * secret-looking fields. Arrays are wrapped as `{items}` because `redactPayload` takes objects.
+ */
+function redactTracePayload(payload: unknown): unknown {
+  if (Array.isArray(payload)) {
+    return redactPayload({items: payload}).items;
+  }
+  if (isRecord(payload)) {
+    return redactPayload(payload);
+  }
+  return payload;
+}
+
+function roundProb(value: number): number {
+  return Number(value.toFixed(4));
+}
+
+function matchAnswer(
+  answers: readonly DecisionAnswer[],
+  questionId: string,
+  index: number,
+): DecisionAnswer | undefined {
+  const indexed = answers[index];
+  if (indexed?.questionId === questionId) return indexed;
+  return answers.find(a => a.questionId === questionId);
+}
+
+/**
+ * Pairs each question with its answer within the same recorded call, so repeated question IDs
+ * across calls (for example, several RPC predicate calls in one batch) keep their own answers.
+ */
+function pairAnswers(calls: readonly RecordedBatchCall[]): AnsweredQuestion[] {
+  const pairs: AnsweredQuestion[] = [];
+  for (const call of calls) {
+    call.batch.questions.forEach((question, index) => {
+      const answer = matchAnswer(call.answers, question.id, index);
+      if (answer) pairs.push({question, answer});
+    });
+  }
+  return pairs;
+}
+
+function collectMessageKinds(messages: readonly AgentToRendererMessage[]): string[] {
+  return messages.flatMap(msg =>
+    Object.keys(msg as unknown as Record<string, unknown>).filter(key => key !== 'version'),
+  );
+}
+
+function wireFormatFor(backendKind: string): string {
+  if (backendKind === 'gemini') return 'gemini_decisions';
+  if (backendKind === 'mock') return 'in_process';
+  return backendKind;
+}
+
+function hasPayload(params: TurnTraceParams): boolean {
+  return params.payload !== undefined && params.payload !== null;
+}
+
+function describeQuestion(q: DecisionQuestion): Record<string, unknown> {
+  const isBool = q.kind === QuestionKind.BOOLEAN;
+  const optMap = new Map(q.options.map((opt, idx) => [opt, q.optionTexts[idx] ?? '']));
+  return {
+    id: q.id,
+    kind: isBool ? 'boolean' : 'categorical',
+    prompt: q.prompt,
+    options: isBool
+      ? []
+      : q.candidates().map(opt => ({value: opt, description: optMap.get(opt) ?? ''})),
+    trueDescription: String(q.context.yes ?? ''),
+    falseDescription: String(q.context.no ?? ''),
+    pruned: false,
+  };
+}
+
+function buildDecisionInput(params: TurnTraceParams): Record<string, unknown> | null {
+  const {calls, backend} = params;
+  if (calls.length === 0) return null;
+  const questions = calls.flatMap(c => c.batch.questions);
+  const contextJson = hasPayload(params)
+    ? JSON.stringify(params.payload, null, 2)
+    : (calls[0]?.batch.state ?? params.query);
+  return {
+    backendKind: backend.backendKind,
+    modelId: backend.modelId,
+    endpointUrl: backend.endpointUrl ?? null,
+    wireFormat: wireFormatFor(backend.backendKind),
+    decisionCalls: calls.length,
+    cacheHit: false,
+    shapeSignature: null,
+    contextJson,
+    questionCount: questions.length,
+    questions: questions.map(describeQuestion),
+    wireRequest: calls[calls.length - 1]?.wireRequest ?? null,
+  };
+}
+
+function buildDecisionRecord({question, answer}: AnsweredQuestion): Record<string, unknown> {
+  const isBool = question.kind === QuestionKind.BOOLEAN;
+  const [winner, winnerProb] = answer.top();
+  const passed = winner === 'yes' && winnerProb >= 0.5;
+  const ranked = Object.entries(answer.distribution.probabilities).sort((a, b) => b[1] - a[1]);
+  return {
+    questionId: question.id,
+    kind: isBool ? 'boolean' : 'categorical',
+    winner,
+    winnerProb: roundProb(winnerProb),
+    threshold: isBool ? 0.5 : null,
+    outcome: isBool ? (passed ? 'pass' : 'fail') : 'selected',
+    pruned: false,
+    probabilities: ranked.map(([option, prob]) => ({option, prob: roundProb(prob)})),
+  };
+}
+
+function buildRawAnswer({question, answer}: AnsweredQuestion): Record<string, unknown> {
+  const probs = answer.distribution.probabilities;
+  if (question.kind === QuestionKind.BOOLEAN) {
+    return {
+      id: question.id,
+      kind: 'boolean',
+      yes: roundProb(probs.yes ?? 0),
+      no: roundProb(probs.no ?? 0),
+    };
+  }
+  const probabilities = Object.fromEntries(
+    Object.entries(probs).map(([k, v]) => [k, roundProb(v)]),
+  );
+  return {id: question.id, kind: 'categorical', probabilities};
+}
+
+function buildDecisionRecords(pairs: readonly AnsweredQuestion[]): {
+  records: Array<Record<string, unknown>>;
+  rawAnswers: Array<Record<string, unknown>>;
+  confidence: number;
+} {
+  const records = pairs.map(buildDecisionRecord);
+  const totalProb = pairs.reduce((sum, p) => sum + roundProb(p.answer.top()[1]), 0);
+  return {
+    records,
+    rawAnswers: pairs.map(buildRawAnswer),
+    confidence: records.length > 0 ? roundProb(totalProb / records.length) : 0,
+  };
+}
+
+function buildDecisionOutput(
+  params: TurnTraceParams,
+  operation: string,
+): Record<string, unknown> | null {
+  if (params.calls.length === 0) return null;
+  const {records, rawAnswers, confidence} = buildDecisionRecords(pairAnswers(params.calls));
+  const stage = params.stage ?? 'archetype';
+  const isFallback = stage === 'abstain_fallback';
+  return {
+    stage,
+    confidence,
+    fitScore: null,
+    selectedTemplateId: params.selectedTemplateId ?? null,
+    fallbackSource: isFallback ? params.mode : null,
+    fallbackReason: isFallback ? (params.fallbackReason ?? params.error ?? null) : null,
+    operation,
+    records,
+    layoutPlan: null,
+    rawAnswers,
+  };
+}
+
+function resolveStage1Source(params: TurnTraceParams): Stage1Source {
+  if (params.stage1Source) return params.stage1Source;
+  if (params.toolName) return 'direct_tool';
+  return params.payload !== undefined ? 'pasted_json' : 'direct_tool';
+}
+
+function buildStage1(params: TurnTraceParams, operation: string): Record<string, unknown> {
+  const block = hasPayload(params)
+    ? {
+        intent: params.query,
+        payload: params.payload,
+        surfaceId: params.surfaceId,
+        title: null,
+        summary: null,
+        layout: null,
+        region: null,
+        operation,
+        mutablePaths: [],
+        actions: [],
+      }
+    : null;
+  return {
+    source: resolveStage1Source(params),
+    model: null,
+    llmCalls: 0,
+    latencyMs: 0,
+    promptTokens: 0,
+    outputTokens: 0,
+    rawText: params.query || null,
+    toolName: params.toolName ?? null,
+    toolArgs: null,
+    block,
+    error: null,
+  };
+}
+
+/**
+ * Builds a Lit-compatible `schemaVersion: 1` inspector trace for one playground turn.
+ */
+function buildTurnTrace(params: TurnTraceParams): Record<string, unknown> {
   const totalDecisionMs = params.calls.reduce((sum, c) => sum + c.latencyMs, 0);
   const roundedDecisionMs = Number(totalDecisionMs.toFixed(2));
-
-  const messageKinds: string[] = [];
-  for (const msg of params.messages) {
-    for (const key of Object.keys(msg as unknown as Record<string, unknown>)) {
-      if (key !== 'version') messageKinds.push(key);
-    }
-  }
+  const messageKinds = collectMessageKinds(params.messages);
   const operation = deriveOperation(messageKinds);
-
-  const wireRequest =
-    params.calls.length > 0 ? (params.calls[params.calls.length - 1]?.wireRequest ?? null) : null;
-  const contextJson =
-    params.payload !== undefined && params.payload !== null
-      ? JSON.stringify(params.payload, null, 2)
-      : (params.calls[0]?.batch.state ?? params.query);
-
-  const decisionInput =
-    params.calls.length > 0
-      ? {
-          backendKind: params.backend.backendKind,
-          modelId: params.backend.modelId,
-          endpointUrl: params.backend.endpointUrl ?? null,
-          wireFormat:
-            params.backend.backendKind === 'gemini'
-              ? 'gemini_decisions'
-              : params.backend.backendKind === 'mock'
-                ? 'in_process'
-                : params.backend.backendKind,
-          decisionCalls: params.calls.length,
-          cacheHit: false,
-          shapeSignature: null,
-          contextJson,
-          questionCount: questions.length,
-          questions: questions.map(q => {
-            const isBool = q.kind === QuestionKind.BOOLEAN;
-            const optMap = new Map(q.options.map((opt, idx) => [opt, q.optionTexts[idx] ?? '']));
-            return {
-              id: q.id,
-              kind: isBool ? 'boolean' : 'categorical',
-              prompt: q.prompt,
-              options: isBool
-                ? []
-                : q.candidates().map(opt => ({value: opt, description: optMap.get(opt) ?? ''})),
-              trueDescription: String(q.context.yes ?? ''),
-              falseDescription: String(q.context.no ?? ''),
-              pruned: false,
-            };
-          }),
-          wireRequest,
-        }
-      : null;
-
-  const answeredQuestions = questions.filter(q => answerById.has(q.id));
-  const records = answeredQuestions.map(q => {
-    const isBool = q.kind === QuestionKind.BOOLEAN;
-    const ans = answerById.get(q.id)!;
-    const [winner, winnerProb] = ans.top();
-    const passed = isBool ? winner === 'yes' && winnerProb >= 0.5 : true;
-    const ranked = Object.entries(ans.distribution.probabilities).sort((a, b) => b[1] - a[1]);
-    return {
-      questionId: q.id,
-      kind: isBool ? 'boolean' : 'categorical',
-      winner,
-      winnerProb: Number(winnerProb.toFixed(4)),
-      threshold: isBool ? 0.5 : null,
-      outcome: isBool ? (passed ? 'pass' : 'fail') : 'selected',
-      pruned: false,
-      probabilities: ranked.map(([option, prob]) => ({
-        option,
-        prob: Number(prob.toFixed(4)),
-      })),
-    };
-  });
-
-  const rawAnswers = answeredQuestions.map(q => {
-    const isBool = q.kind === QuestionKind.BOOLEAN;
-    const ans = answerById.get(q.id)!;
-    const probs = ans.distribution.probabilities;
-    if (isBool) {
-      return {
-        id: q.id,
-        kind: 'boolean' as const,
-        yes: Number((probs.yes ?? 0).toFixed(4)),
-        no: Number((probs.no ?? 0).toFixed(4)),
-      };
-    }
-    const roundedProbs: Record<string, number> = {};
-    for (const [k, v] of Object.entries(probs)) {
-      roundedProbs[k] = Number(v.toFixed(4));
-    }
-    return {
-      id: q.id,
-      kind: 'categorical' as const,
-      probabilities: roundedProbs,
-    };
-  });
-
-  const confidence =
-    records.length > 0
-      ? Number((records.reduce((sum, r) => sum + r.winnerProb, 0) / records.length).toFixed(4))
-      : 0;
-
-  const decisionOutput =
-    params.calls.length > 0
-      ? {
-          stage: params.stage,
-          confidence,
-          fitScore: null,
-          selectedTemplateId: params.selectedTemplateId ?? null,
-          fallbackSource: null,
-          fallbackReason: null,
-          operation,
-          records,
-          layoutPlan: null,
-          rawAnswers,
-        }
-      : null;
-
-  const stage1Source =
-    params.stage1Source ??
-    (params.toolName
-      ? 'direct_tool'
-      : params.payload !== undefined
-        ? 'pasted_json'
-        : 'direct_tool');
-  const stage1Block =
-    params.payload !== undefined && params.payload !== null
-      ? {
-          intent: params.query,
-          payload: params.payload,
-          surfaceId: params.surfaceId,
-          title: null,
-          summary: null,
-          layout: null,
-          region: null,
-          operation,
-          mutablePaths: [],
-          actions: [],
-        }
-      : null;
 
   return {
     schemaVersion: 1,
@@ -336,25 +425,13 @@ function buildTurnTrace(params: {
     query: params.query,
     compare: false,
     activeMode: params.mode,
-    stage1: {
-      source: stage1Source,
-      model: null,
-      llmCalls: 0,
-      latencyMs: 0,
-      promptTokens: 0,
-      outputTokens: 0,
-      rawText: params.query || null,
-      toolName: params.toolName ?? null,
-      toolArgs: null,
-      block: stage1Block,
-      error: null,
-    },
+    stage1: buildStage1(params, operation),
     candidates: [
       {
         mode: params.mode,
         surfaceId: params.surfaceId,
-        ok: true,
-        error: null,
+        ok: !params.error,
+        error: params.error ?? null,
         metrics: {
           backend: params.backend.backendKind,
           modelId: params.backend.modelId,
@@ -366,8 +443,8 @@ function buildTurnTrace(params: {
           outputTokens: 0,
           cacheHit: false,
         },
-        decisionInput,
-        decisionOutput,
+        decisionInput: buildDecisionInput(params),
+        decisionOutput: buildDecisionOutput(params, operation),
         llmStage2: null,
         wireOutput: {
           surfaceId: params.surfaceId,
@@ -380,6 +457,81 @@ function buildTurnTrace(params: {
       },
     ],
   };
+}
+
+/** Errors a decision turn reports as a structured result instead of failing the A2A task. */
+type DecisionTurnError = DecisionModelError | A2uiRpcError;
+
+function isDecisionTurnError(err: unknown): err is DecisionTurnError {
+  return err instanceof DecisionModelError || err instanceof A2uiRpcError;
+}
+
+function describeTurnError(err: DecisionTurnError): string {
+  const message = err instanceof A2uiRpcError ? err.rawMessage : err.message;
+  return `${err.code}: ${message}`;
+}
+
+const ACTIONABLE_REPORT_PREDICATE = new NamedPredicateSpec({
+  name: 'is_actionable_report',
+  questionPrompt: 'Is this user report specific and actionable?',
+  maxInputLength: 500,
+});
+
+type PredicateAgentFunction = ReturnType<typeof buildPredicateAgentFunctions>[number];
+
+function agentFunctionResponse(
+  surfaceId: string,
+  functionCallId: string,
+  body: {value: unknown} | {error: {code: string; message: string}},
+): AgentToRendererMessage {
+  return {
+    version: '1.0',
+    agentFunctionResponse: {surfaceId, functionCallId, ...body},
+  } as unknown as AgentToRendererMessage;
+}
+
+/**
+ * Evaluates one `callAgentFunction` message against the actionable-report predicate, returning
+ * an `agentFunctionResponse` carrying either the boolean result or a structured `error`.
+ */
+async function evaluateRpcCall(
+  fn: PredicateAgentFunction,
+  msg: Record<string, unknown>,
+): Promise<AgentToRendererMessage> {
+  const call = isRecord(msg.callAgentFunction) ? msg.callAgentFunction : {};
+  const surfaceId = typeof call.surfaceId === 'string' ? call.surfaceId : 'main';
+  const functionCallId =
+    typeof call.functionCallId === 'string' ? call.functionCallId : randomUUID();
+  const callFn = isRecord(call.callFunction) ? call.callFunction : {};
+  const fnName = callFn['@call'];
+  if (fnName !== ACTIONABLE_REPORT_PREDICATE.name) {
+    return agentFunctionResponse(surfaceId, functionCallId, {
+      error: {
+        code: RpcErrorCode.UNKNOWN_FUNCTION,
+        message: `Unknown agent function '${String(fnName)}'; expected '${ACTIONABLE_REPORT_PREDICATE.name}'.`,
+      },
+    });
+  }
+  try {
+    // The predicate handler validates `args` (a single string `value`) and throws
+    // `A2uiRpcError(INVALID_FUNCTION_CALL)` otherwise.
+    const passed = await fn.handler(callFn.args ?? {}, undefined as never);
+    return agentFunctionResponse(surfaceId, functionCallId, {value: passed});
+  } catch (err) {
+    if (!isDecisionTurnError(err)) throw err;
+    const code = err instanceof A2uiRpcError ? err.code : RpcErrorCode.EXECUTION_ERROR;
+    const message = err instanceof A2uiRpcError ? err.rawMessage : err.message;
+    return agentFunctionResponse(surfaceId, functionCallId, {error: {code, message}});
+  }
+}
+
+function cascadeStage(tier: string, templateId: string | null): DecisionOutputStageName {
+  if (tier === CascadeTier.TEXT_ONLY) return 'abstain_fallback';
+  return tier === CascadeTier.TEMPLATE && templateId ? 'template_select' : 'archetype';
+}
+
+function boundStage(abstained: boolean): DecisionOutputStageName {
+  return abstained ? 'abstain_fallback' : 'template_select';
 }
 
 export class DecisionPlaygroundAgent {
@@ -447,64 +599,15 @@ export class DecisionPlaygroundAgent {
   }
 
   private handleCommand(session: SessionState, cmd: ParsedCommand): PlaygroundTurnResult {
-    let text: string;
-    if (cmd.kind === 'mode') {
-      const target = cmd.arg.toLowerCase();
-      if (!VALID_MODES.has(target)) {
-        text = `Unknown mode '${cmd.arg}'. Valid modes: cascade, binder, gated, prose, rpc.`;
-      } else {
-        session.mode = target as RenderMode;
-        text = `Switched active mode to \`${session.mode}\`.`;
-      }
-    } else if (cmd.kind === 'backend') {
-      const target = cmd.arg.toLowerCase();
-      if (!VALID_BACKENDS.has(target)) {
-        text = `Unknown backend '${cmd.arg}'. Valid backends: mock, gemini, jev, step0.`;
-      } else {
-        try {
-          const nextBackend = unwrapRawBackend(
-            createPlaygroundModel({
-              backend: target as BackendKind,
-              env: this._env,
-              fetchImpl: this._fetchImpl,
-            }),
-          );
-          session.backend = nextBackend;
-          session.backendKind = nextBackend.backendKind;
-          text = `Switched decision backend to \`${session.backendKind}\` (\`${nextBackend.modelId}\`).`;
-        } catch (err) {
-          const reason = err instanceof Error ? err.message : String(err);
-          text = `Failed to switch decision backend to \`${target}\`: ${reason}`;
-        }
-      }
-    } else if (cmd.kind === 'budget') {
-      const low = cmd.arg.toLowerCase();
-      if (!low || low === 'off' || low === 'none') {
-        session.budgetMs = null;
-        text = 'Cleared latency budget.';
-      } else {
-        const parsed = Number(low);
-        if (!Number.isFinite(parsed) || parsed <= 0) {
-          text = `Invalid budget '${cmd.arg}'. Pass a positive number in ms or 'off'.`;
-        } else {
-          session.budgetMs = parsed;
-          text = `Set latency budget to ${parsed} ms.`;
-        }
-      }
-    } else if (cmd.kind === 'trace') {
-      text = session.lastTrace
-        ? `Last trace:\n\`\`\`json\n${JSON.stringify(session.lastTrace, null, 2)}\n\`\`\``
-        : 'No decision trace recorded yet.';
-    } else if (cmd.kind === 'help') {
-      text = [
-        '### A2UI Node Decision Playground',
-        `- Active mode: \`${session.mode}\``,
-        `- Decision backend: \`${session.backendKind}\` (\`${session.backend.modelId}\`)`,
-        '- Commands: `/mode <cascade|binder|gated|prose|rpc>`, `/backend <mock|gemini|jev|step0>`, `/budget <ms|off>`, `/trace`, `/help`',
-      ].join('\n');
-    } else {
-      text = `Unknown command '${cmd.raw}'. Try /help.`;
-    }
+    const handlers: Record<ParsedCommand['kind'], () => string> = {
+      mode: () => applyModeCommand(session, cmd.arg),
+      backend: () => this.applyBackendCommand(session, cmd.arg),
+      budget: () => applyBudgetCommand(session, cmd.arg),
+      trace: () => describeLastTrace(session),
+      help: () => describeHelp(session),
+      unknown: () => `Unknown command '${cmd.raw}'. Try /help.`,
+    };
+    const text = handlers[cmd.kind]();
     const trace = buildTurnTrace({
       turn: session.turn,
       query: cmd.raw,
@@ -513,9 +616,30 @@ export class DecisionPlaygroundAgent {
       messages: [],
       calls: [],
       backend: session.backend,
-      stage: 'command',
     });
     return {mode: session.mode, text, messages: [], trace};
+  }
+
+  private applyBackendCommand(session: SessionState, arg: string): string {
+    const target = arg.toLowerCase();
+    if (!VALID_BACKENDS.has(target)) {
+      return `Unknown backend '${arg}'. Valid backends: mock, gemini, jev, step0.`;
+    }
+    try {
+      const nextBackend = unwrapRawBackend(
+        createPlaygroundModel({
+          backend: target as BackendKind,
+          env: this._env,
+          fetchImpl: this._fetchImpl,
+        }),
+      );
+      session.backend = nextBackend;
+      session.backendKind = nextBackend.backendKind;
+      return `Switched decision backend to \`${session.backendKind}\` (\`${nextBackend.modelId}\`).`;
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      return `Failed to switch decision backend to \`${target}\`: ${reason}`;
+    }
   }
 
   handleClientAction(sessionId: string, action: Record<string, unknown>): PlaygroundTurnResult {
@@ -523,10 +647,7 @@ export class DecisionPlaygroundAgent {
     session.turn += 1;
     const actionName = typeof action.name === 'string' ? action.name : 'unknown';
     const surfaceId = typeof action.surfaceId === 'string' ? action.surfaceId : 'action';
-    const context =
-      action.context && typeof action.context === 'object' && !Array.isArray(action.context)
-        ? (action.context as Record<string, unknown>)
-        : null;
+    const context = isRecord(action.context) ? action.context : null;
     const contextText = context ? ` with context ${JSON.stringify(context)}` : '';
     const trace = buildTurnTrace({
       turn: session.turn,
@@ -536,8 +657,7 @@ export class DecisionPlaygroundAgent {
       messages: [],
       calls: [],
       backend: session.backend,
-      stage: 'client_action',
-      payload: action,
+      payload: redactTracePayload(action),
       stage1Source: 'pasted_json',
     });
     session.lastTrace = trace;
@@ -549,6 +669,12 @@ export class DecisionPlaygroundAgent {
     };
   }
 
+  /**
+   * Runs one prompt turn (or slash command) for `sessionId`.
+   *
+   * Decision backend and RPC failures (`DecisionModelError`, `A2uiRpcError`) are returned as a
+   * structured result whose trace has `ok: false`; other errors propagate to the caller.
+   */
   async handleTurn(
     sessionId: string,
     prompt: string,
@@ -561,23 +687,13 @@ export class DecisionPlaygroundAgent {
     }
     session.turn += 1;
 
+    const turnBackend = new RecordingBackend(session.backend);
     let result: PlaygroundTurnResult;
-    switch (session.mode) {
-      case RenderMode.CASCADE:
-        result = await this.runCascade(session, prompt);
-        break;
-      case RenderMode.BINDER:
-        result = await this.runBinder(session, prompt, options.pastedPayload);
-        break;
-      case RenderMode.GATED:
-        result = await this.runGated(session, prompt, options.pastedPayload);
-        break;
-      case RenderMode.PROSE:
-        result = await this.runProse(session, prompt);
-        break;
-      case RenderMode.RPC:
-        result = await this.runRpc(session, sessionId, prompt);
-        break;
+    try {
+      result = await this.runMode(session, sessionId, prompt, turnBackend, options.pastedPayload);
+    } catch (err) {
+      if (!isDecisionTurnError(err)) throw err;
+      result = buildTurnErrorResult(session, prompt, turnBackend, err);
     }
     session.lastTrace = result.trace;
     return result;
@@ -590,35 +706,15 @@ export class DecisionPlaygroundAgent {
     const session = this.getSession(sessionId);
     session.turn += 1;
     const turnBackend = new RecordingBackend(session.backend);
-
-    const spec = new NamedPredicateSpec({
-      name: 'is_actionable_report',
-      questionPrompt: 'Is this user report specific and actionable?',
-      maxInputLength: 500,
-    });
-    const [fn] = buildPredicateAgentFunctions(turnBackend.asModel(), [spec], {
-      sessionId,
-      rateLimiter: this._rateLimiter,
-    });
+    const [fn] = buildPredicateAgentFunctions(
+      turnBackend.asModel(),
+      [ACTIONABLE_REPORT_PREDICATE],
+      {sessionId, rateLimiter: this._rateLimiter},
+    );
 
     const responses: AgentToRendererMessage[] = [];
     for (const msg of rpcMessages) {
-      const call = msg.callAgentFunction as Record<string, unknown> | undefined;
-      const surfaceId = typeof call?.surfaceId === 'string' ? call.surfaceId : 'main';
-      const functionCallId =
-        typeof call?.functionCallId === 'string' ? call.functionCallId : randomUUID();
-      const callFn = call?.callFunction as Record<string, unknown> | undefined;
-      const args = (callFn?.args ?? {}) as Record<string, unknown>;
-      const value = typeof args.value === 'string' ? args.value : '';
-      const passed = (await fn.handler({value}, undefined as never)) as boolean;
-      responses.push({
-        version: '1.0',
-        agentFunctionResponse: {
-          surfaceId,
-          functionCallId,
-          value: passed,
-        },
-      } as unknown as AgentToRendererMessage);
+      responses.push(await evaluateRpcCall(fn, msg));
     }
 
     const trace = buildTurnTrace({
@@ -629,7 +725,9 @@ export class DecisionPlaygroundAgent {
       messages: responses,
       calls: turnBackend.calls,
       backend: turnBackend,
-      stage: 'rpc_response',
+      stage: 'archetype',
+      payload: redactTracePayload(rpcMessages),
+      stage1Source: 'pasted_json',
     });
     session.lastTrace = trace;
     return {
@@ -640,7 +738,32 @@ export class DecisionPlaygroundAgent {
     };
   }
 
-  private async runCascade(session: SessionState, prompt: string): Promise<PlaygroundTurnResult> {
+  private runMode(
+    session: SessionState,
+    sessionId: string,
+    prompt: string,
+    turnBackend: RecordingBackend,
+    pastedPayload: Record<string, unknown> | undefined,
+  ): Promise<PlaygroundTurnResult> {
+    switch (session.mode) {
+      case RenderMode.CASCADE:
+        return this.runCascade(session, prompt, turnBackend);
+      case RenderMode.BINDER:
+        return this.runBinder(session, prompt, turnBackend, pastedPayload);
+      case RenderMode.GATED:
+        return this.runGated(session, prompt, turnBackend, pastedPayload);
+      case RenderMode.PROSE:
+        return this.runProse(session, prompt, turnBackend);
+      case RenderMode.RPC:
+        return this.runRpc(session, sessionId, prompt, turnBackend);
+    }
+  }
+
+  private async runCascade(
+    session: SessionState,
+    prompt: string,
+    turnBackend: RecordingBackend,
+  ): Promise<PlaygroundTurnResult> {
     const templates = [
       {
         id: 'weather_card',
@@ -653,7 +776,6 @@ export class DecisionPlaygroundAgent {
         catalogId: this._catalog.id,
       },
     ];
-    const turnBackend = new RecordingBackend(session.backend);
     const router = new DecisionCascadeRouter(turnBackend.asModel(), {
       templates,
       config: new CascadeConfig(),
@@ -670,7 +792,8 @@ export class DecisionPlaygroundAgent {
       messages: [],
       calls: turnBackend.calls,
       backend: turnBackend,
-      stage: decision.tier,
+      stage: cascadeStage(decision.tier, decision.templateId),
+      fallbackReason: `cascade tier ${decision.tier}`,
       selectedTemplateId: decision.templateId,
     });
     return {
@@ -684,6 +807,7 @@ export class DecisionPlaygroundAgent {
   private async runBinder(
     session: SessionState,
     prompt: string,
+    turnBackend: RecordingBackend,
     pastedPayload?: Record<string, unknown>,
   ): Promise<PlaygroundTurnResult> {
     const toolOutput = pastedPayload ?? {
@@ -698,7 +822,6 @@ export class DecisionPlaygroundAgent {
       requiredPaths: ['/city', '/summary'],
       dsl: 'root = Column([title, body])\ntitle = Text($/city)\nbody = Text($/summary)',
     });
-    const turnBackend = new RecordingBackend(session.backend);
     const template = new ExpressSurfaceTemplate(spec, {catalogs: [this._catalog]});
     const binder = new ToolPointerBinder(turnBackend.asModel(), {
       transportCatalogs: [this._catalog],
@@ -718,10 +841,11 @@ export class DecisionPlaygroundAgent {
       messages: res.messages,
       calls: turnBackend.calls,
       backend: turnBackend,
-      stage: res.abstained ? 'abstained' : 'bound',
+      stage: boundStage(res.abstained),
+      fallbackReason: res.reason,
       selectedTemplateId: res.targetId,
       toolName: 'get_weather',
-      payload: toolOutput,
+      payload: redactTracePayload(toolOutput),
       stage1Source: pastedPayload !== undefined ? 'pasted_json' : 'direct_tool',
     });
     return {
@@ -737,6 +861,7 @@ export class DecisionPlaygroundAgent {
   private async runGated(
     session: SessionState,
     prompt: string,
+    turnBackend: RecordingBackend,
     pastedPayload?: Record<string, unknown>,
   ): Promise<PlaygroundTurnResult> {
     const payload = pastedPayload ?? {
@@ -762,7 +887,6 @@ export class DecisionPlaygroundAgent {
         },
       ],
     });
-    const turnBackend = new RecordingBackend(session.backend);
     const evaluator = new GatedTemplateEvaluator(turnBackend.asModel(), {
       transportCatalogs: [this._catalog],
       templates: [spec],
@@ -781,9 +905,9 @@ export class DecisionPlaygroundAgent {
       messages: res.messages,
       calls: turnBackend.calls,
       backend: turnBackend,
-      stage: 'gated',
+      stage: boundStage(res.abstained),
       selectedTemplateId: res.templateId,
-      payload,
+      payload: redactTracePayload(payload),
       stage1Source: pastedPayload !== undefined ? 'pasted_json' : 'direct_tool',
     });
     return {
@@ -794,7 +918,11 @@ export class DecisionPlaygroundAgent {
     };
   }
 
-  private async runProse(session: SessionState, prompt: string): Promise<PlaygroundTurnResult> {
+  private async runProse(
+    session: SessionState,
+    prompt: string,
+    turnBackend: RecordingBackend,
+  ): Promise<PlaygroundTurnResult> {
     const orderMatch = /ORD-\d+/i.exec(prompt);
     const extracted: Record<string, ExtractedField> = orderMatch
       ? {
@@ -825,7 +953,6 @@ export class DecisionPlaygroundAgent {
         }),
       ],
     });
-    const turnBackend = new RecordingBackend(session.backend);
     const extractor = new DeterministicMockExtractor(extracted);
     const upgrader = new ProseSurfaceUpgrader(turnBackend.asModel(), extractor, {
       transportCatalogs: [this._catalog],
@@ -846,7 +973,8 @@ export class DecisionPlaygroundAgent {
       messages: res.messages,
       calls: turnBackend.calls,
       backend: turnBackend,
-      stage: res.abstained ? 'abstained' : 'upgraded',
+      stage: boundStage(res.abstained),
+      fallbackReason: res.reason,
       selectedTemplateId: res.templateId,
     });
     return {
@@ -863,17 +991,13 @@ export class DecisionPlaygroundAgent {
     session: SessionState,
     sessionId: string,
     prompt: string,
+    turnBackend: RecordingBackend,
   ): Promise<PlaygroundTurnResult> {
-    const spec = new NamedPredicateSpec({
-      name: 'is_actionable_report',
-      questionPrompt: 'Is this user report specific and actionable?',
-      maxInputLength: 500,
-    });
-    const turnBackend = new RecordingBackend(session.backend);
-    const [fn] = buildPredicateAgentFunctions(turnBackend.asModel(), [spec], {
-      sessionId,
-      rateLimiter: this._rateLimiter,
-    });
+    const [fn] = buildPredicateAgentFunctions(
+      turnBackend.asModel(),
+      [ACTIONABLE_REPORT_PREDICATE],
+      {sessionId, rateLimiter: this._rateLimiter},
+    );
     const passed = (await fn.handler({value: prompt}, undefined as never)) as boolean;
     const surfaceId = `rpc_${session.turn}`;
     const trace = buildTurnTrace({
@@ -884,26 +1008,162 @@ export class DecisionPlaygroundAgent {
       messages: [],
       calls: turnBackend.calls,
       backend: turnBackend,
-      stage: passed ? 'predicate_pass' : 'predicate_fail',
+      stage: passed ? 'archetype' : 'abstain_fallback',
+      fallbackReason: 'predicate evaluated to false',
     });
     return {
       mode: RenderMode.RPC,
-      text: `RPC predicate \`${spec.name}\` evaluated to \`${String(passed)}\`.`,
+      text: `RPC predicate \`${ACTIONABLE_REPORT_PREDICATE.name}\` evaluated to \`${String(passed)}\`.`,
       messages: [],
       trace,
     };
   }
 }
 
+function applyModeCommand(session: SessionState, arg: string): string {
+  const target = arg.toLowerCase();
+  if (!VALID_MODES.has(target)) {
+    return `Unknown mode '${arg}'. Valid modes: cascade, binder, gated, prose, rpc.`;
+  }
+  session.mode = target as RenderMode;
+  return `Switched active mode to \`${session.mode}\`.`;
+}
+
+function applyBudgetCommand(session: SessionState, arg: string): string {
+  const low = arg.toLowerCase();
+  if (!low || low === 'off' || low === 'none') {
+    session.budgetMs = null;
+    return 'Cleared latency budget.';
+  }
+  const parsed = Number(low);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return `Invalid budget '${arg}'. Pass a positive number in ms or 'off'.`;
+  }
+  session.budgetMs = parsed;
+  return `Set latency budget to ${parsed} ms.`;
+}
+
+function describeLastTrace(session: SessionState): string {
+  return session.lastTrace
+    ? `Last trace:\n\`\`\`json\n${JSON.stringify(session.lastTrace, null, 2)}\n\`\`\``
+    : 'No decision trace recorded yet.';
+}
+
+function describeHelp(session: SessionState): string {
+  return [
+    '### A2UI Node Decision Playground',
+    `- Active mode: \`${session.mode}\``,
+    `- Decision backend: \`${session.backendKind}\` (\`${session.backend.modelId}\`)`,
+    '- Commands: `/mode <cascade|binder|gated|prose|rpc>`, `/backend <mock|gemini|jev|step0>`, `/budget <ms|off>`, `/trace`, `/help`',
+  ].join('\n');
+}
+
+function buildTurnErrorResult(
+  session: SessionState,
+  prompt: string,
+  turnBackend: RecordingBackend,
+  err: DecisionTurnError,
+): PlaygroundTurnResult {
+  const error = describeTurnError(err);
+  const trace = buildTurnTrace({
+    turn: session.turn,
+    query: prompt,
+    mode: session.mode,
+    surfaceId: `${session.mode}_${session.turn}`,
+    messages: [],
+    calls: turnBackend.calls,
+    backend: turnBackend,
+    stage: 'abstain_fallback',
+    error,
+  });
+  return {
+    mode: session.mode,
+    text: `Decision turn failed in \`${session.mode}\` mode: ${error}`,
+    messages: [],
+    trace,
+  };
+}
+
 function isClientAction(data: Record<string, unknown>): boolean {
-  const action = data.action;
-  return (
-    data.version === '1.0' &&
-    action !== null &&
-    typeof action === 'object' &&
-    !Array.isArray(action) &&
-    typeof (action as Record<string, unknown>).name === 'string'
-  );
+  return data.version === '1.0' && isRecord(data.action) && typeof data.action.name === 'string';
+}
+
+interface ParsedUserMessage {
+  readonly prompt: string;
+  readonly rpcMessages: Record<string, unknown>[];
+  readonly clientActions: Record<string, unknown>[];
+  readonly pastedPayload?: Record<string, unknown>;
+}
+
+function parseUserMessage(userMessage: Message): ParsedUserMessage {
+  const texts: string[] = [];
+  const rpcMessages: Record<string, unknown>[] = [];
+  const clientActions: Record<string, unknown>[] = [];
+  let pastedPayload: Record<string, unknown> | undefined;
+  for (const part of userMessage.parts ?? []) {
+    if (part.kind === 'text') {
+      if (part.text.trim()) texts.push(part.text.trim());
+      continue;
+    }
+    if (part.kind !== 'data' || !isRecord(part.data) || 'useStreaming' in part.data) continue;
+    const data = part.data;
+    if ('callAgentFunction' in data) {
+      rpcMessages.push(data);
+    } else if (isClientAction(data)) {
+      clientActions.push(data.action as Record<string, unknown>);
+    } else {
+      pastedPayload = data;
+    }
+  }
+  return {prompt: texts.join('\n').trim(), rpcMessages, clientActions, pastedPayload};
+}
+
+function buildResponseParts(
+  result: PlaygroundTurnResult,
+  includeTrace: boolean,
+): Array<TextPart | DataPart> {
+  const parts: Array<TextPart | DataPart> = [{kind: 'text', text: result.text}];
+  for (const msg of result.messages) {
+    parts.push({
+      kind: 'data',
+      data: msg as unknown as Record<string, unknown>,
+      metadata: {mimeType: A2UI_MIME_TYPE},
+    });
+  }
+  if (includeTrace) {
+    parts.push({
+      kind: 'data',
+      data: result.trace,
+      metadata: {mimeType: PLAYGROUND_TRACE_MIME_TYPE},
+    });
+  }
+  return parts;
+}
+
+function buildStatusUpdate(
+  taskId: string,
+  contextId: string,
+  state: 'input-required' | 'failed',
+  parts: Array<TextPart | DataPart>,
+): TaskStatusUpdateEvent {
+  return {
+    kind: 'status-update',
+    taskId,
+    contextId,
+    status: {
+      state,
+      timestamp: new Date().toISOString(),
+      message: {
+        kind: 'message',
+        messageId: randomUUID(),
+        role: 'agent',
+        taskId,
+        contextId,
+        parts,
+      },
+    },
+    final: true,
+  };
 }
 
 /**
@@ -916,9 +1176,16 @@ export class DecisionPlaygroundExecutor implements AgentExecutor {
     this._agent = agent;
   }
 
+  /**
+   * Runs one turn and publishes its terminal status update.
+   *
+   * Unexpected errors are published as a terminal `failed` status update here, because
+   * `eventBus.finished()` runs in `finally` and would otherwise close the bus before
+   * `DefaultRequestHandler` could publish its own failure event.
+   */
   async execute(requestContext: RequestContext, eventBus: ExecutionEventBus): Promise<void> {
+    const {taskId, contextId, userMessage, task} = requestContext;
     try {
-      const {taskId, contextId, userMessage, task} = requestContext;
       if (!task) {
         const initialTask: Task = {
           kind: 'task',
@@ -929,80 +1196,32 @@ export class DecisionPlaygroundExecutor implements AgentExecutor {
         };
         eventBus.publish(initialTask);
       }
-
-      const texts: string[] = [];
-      const rpcMessages: Record<string, unknown>[] = [];
-      const clientActions: Record<string, unknown>[] = [];
-      let pastedPayload: Record<string, unknown> | undefined;
-
-      for (const part of userMessage.parts ?? []) {
-        if (part.kind === 'text' && part.text.trim()) {
-          texts.push(part.text.trim());
-        } else if (part.kind === 'data' && part.data && typeof part.data === 'object') {
-          const data = part.data as Record<string, unknown>;
-          if ('useStreaming' in data) continue;
-          if ('callAgentFunction' in data) {
-            rpcMessages.push(data);
-          } else if (isClientAction(data)) {
-            clientActions.push(data.action as Record<string, unknown>);
-          } else {
-            pastedPayload = data;
-          }
-        }
-      }
-
+      const result = await this.dispatch(contextId, parseUserMessage(userMessage));
       const meta = userMessage.metadata as Record<string, unknown> | undefined;
-      const includeTrace = Boolean(meta?.a2uiPlaygroundInspector);
-
-      const prompt = texts.join('\n').trim();
-      let result: PlaygroundTurnResult;
-      if (rpcMessages.length > 0) {
-        result = await this._agent.handleRpcMessages(contextId, rpcMessages);
-      } else if (clientActions.length > 0) {
-        result = this._agent.handleClientAction(contextId, clientActions[clientActions.length - 1]);
-      } else {
-        result = await this._agent.handleTurn(contextId, prompt, {pastedPayload});
-      }
-
-      const parts: Array<TextPart | DataPart> = [{kind: 'text', text: result.text}];
-      for (const msg of result.messages) {
-        parts.push({
-          kind: 'data',
-          data: msg as unknown as Record<string, unknown>,
-          metadata: {mimeType: A2UI_MIME_TYPE},
-        });
-      }
-      if (includeTrace) {
-        parts.push({
-          kind: 'data',
-          data: result.trace,
-          metadata: {mimeType: PLAYGROUND_TRACE_MIME_TYPE},
-        });
-      }
-
-      const responseMessage: Message = {
-        kind: 'message',
-        messageId: randomUUID(),
-        role: 'agent',
-        taskId,
-        contextId,
-        parts,
-      };
-      const statusUpdate: TaskStatusUpdateEvent = {
-        kind: 'status-update',
-        taskId,
-        contextId,
-        status: {
-          state: 'input-required',
-          timestamp: new Date().toISOString(),
-          message: responseMessage,
-        },
-        final: true,
-      };
-      eventBus.publish(statusUpdate);
+      const parts = buildResponseParts(result, Boolean(meta?.a2uiPlaygroundInspector));
+      eventBus.publish(buildStatusUpdate(taskId, contextId, 'input-required', parts));
+    } catch (err) {
+      console.error(`Decision Playground turn failed for task ${taskId}:`, err);
+      const reason = err instanceof Error ? err.message : String(err);
+      eventBus.publish(
+        buildStatusUpdate(taskId, contextId, 'failed', [
+          {kind: 'text', text: `Agent execution error: ${reason}`},
+        ]),
+      );
     } finally {
       eventBus.finished();
     }
+  }
+
+  private dispatch(contextId: string, input: ParsedUserMessage): Promise<PlaygroundTurnResult> {
+    if (input.rpcMessages.length > 0) {
+      return this._agent.handleRpcMessages(contextId, input.rpcMessages);
+    }
+    const lastAction = input.clientActions[input.clientActions.length - 1];
+    if (lastAction) {
+      return Promise.resolve(this._agent.handleClientAction(contextId, lastAction));
+    }
+    return this._agent.handleTurn(contextId, input.prompt, {pastedPayload: input.pastedPayload});
   }
 
   async cancelTask(_taskId: string, eventBus: ExecutionEventBus): Promise<void> {
