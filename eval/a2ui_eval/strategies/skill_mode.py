@@ -106,7 +106,9 @@ def _skill_index_prompt(
             " not in this prompt. Before writing any UI, call `read_a2ui_skill`"
             " with the name of each skill you need, starting with"
             f" `{CORE_SKILL_NAME}`, and follow the loaded instructions exactly."
-            f" Then reply with the UI enclosed in {tag}."
+            " When a user interface is appropriate for the request, reply with"
+            f" the UI enclosed in {tag}. If the request is best answered in"
+            " plain text without a UI, reply directly in plain text."
         ),
         "",
         "Available skills:",

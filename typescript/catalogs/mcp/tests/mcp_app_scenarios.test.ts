@@ -280,7 +280,8 @@ describe('McpApp with the real sandbox proxy and an App SDK application', () => 
 
     command({kind: 'resize', height: 320});
     await waitFor(() => frame.style.height === '320px', 'frame resized');
-    expect(element.style.height).toBe('320px');
+    expect(element.style.height).toBe('322px');
+    expect(frame.getBoundingClientRect().height).toBe(320);
 
     command({kind: 'resize', height: 99999});
     await waitFor(() => frame.style.height === '2000px', 'height clamped');
