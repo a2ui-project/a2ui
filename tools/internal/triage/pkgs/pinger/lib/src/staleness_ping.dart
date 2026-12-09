@@ -159,10 +159,11 @@ Future<PingRun> pingStaleItems(
   void addEntries(List<String> assignees, String entry) {
     for (final login in assignees) {
       if (chatUsers[login.toLowerCase()] case final String to) {
-        messages
+        final List<String> entries = messages
             .putIfAbsent(to, () => (login: login, entries: []))
-            .entries
-            .add(entry);
+            .entries;
+        // Two assignees can map to one Google account: list the item once.
+        if (!entries.contains(entry)) entries.add(entry);
       }
     }
   }

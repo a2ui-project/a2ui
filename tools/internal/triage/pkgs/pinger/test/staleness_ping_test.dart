@@ -522,6 +522,29 @@ void main() {
       );
     });
 
+    test('lists an item once for assignees of one Google account', () async {
+      final github = FakeGitHub([
+        issue(number: 1, assignees: ['dev', 'dev-alt']),
+      ]);
+      final outbox = FakeOutbox();
+      await run(
+        github,
+        outbox: outbox,
+        chatUsers: {'dev': 'dev@google.com', 'dev-alt': 'dev@google.com'},
+      );
+
+      expect(outbox.messages.map((m) => (m.login, m.to)), [
+        ('dev', 'dev@google.com'),
+      ]);
+      expect(
+        outbox.messages.single.text,
+        startsWith(
+          '*From triage bot, ping:* '
+          '<https://github.com/a2ui-project/a2ui/issues/1|#1: Crash on start>',
+        ),
+      );
+    });
+
     test('finds Google accounts whatever the case of the login', () async {
       final github = FakeGitHub([
         issue(assignees: ['Dev']),
