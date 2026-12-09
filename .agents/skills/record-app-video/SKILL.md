@@ -43,26 +43,14 @@ drives the app. The context, documented at `Context` in
 6. `shot()` saves a numbered screenshot to the folder given with `--shots`.
 7. `args` holds the arguments given to `record.mjs` after `--`.
 
-The scenarios in [tools/scenarios](tools/scenarios):
+The default scenario, [tools/scenarios/tour.mjs](tools/scenarios/tour.mjs),
+works for any app. It waits for the app to load, then scrolls down through it
+and back up.
 
-1. [tour.mjs](tools/scenarios/tour.mjs), the default, works for any app. It
-   waits for the app to load, then scrolls down through it and back up.
-2. [simple-chat.mjs](tools/scenarios/simple-chat.mjs) takes a chat app under
-   `samples/simple_chat` through its main flow. Jane, described in
-   [simple-chat-persona.mjs](tools/scenarios/simple-chat-persona.mjs), sends
-   the default prompt and answers the assistant's questions. She presses the
-   options the assistant offers, types one answer next to them to show that
-   typing still works, and types every answer when there are no options.
-   After answering how many people eat at home, she pauses the answer, adds
-   that the kitchen is open to the living room, and resumes. The run ends on
-   the recommendation. To show more after it, pass `-- --then <message>`, once
-   per message.
-
-When the user asks to show something these scenarios do not cover, write a
-scenario for it in the scratchpad, and pass it with `--scenario`. A scenario
-outside this folder needs no imports: everything it uses comes in the
-context. Add it to [tools/scenarios](tools/scenarios), and list it here, only
-when it is likely to be recorded again.
+A scenario for a specific app lives next to what uses it, such as the skill
+that records that app, and is passed with `--scenario`. When the user asks to
+show something no scenario covers, write one in the scratchpad. A scenario
+needs no imports from this skill: everything it uses comes in the context.
 
 ## Steps
 
@@ -91,7 +79,7 @@ when it is likely to be recorded again.
       `http://localhost:4200` unless the project sets another port.
 5. Pick a scenario, or write one, and a size: `phone` (390x844, the default),
    `tablet` (820x1180), `desktop` (1280x800), or `<width>x<height>`. Use the
-   size the app is designed for: phone for the chat samples, desktop for
+   size the app is designed for: phone for apps laid out for a phone, desktop for
    pages laid out for a wide screen.
 6. Record into the scratchpad, from the root of the repo:
 

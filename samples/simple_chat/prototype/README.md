@@ -7,7 +7,7 @@ buttons in each state.
 
 ## Prompt
 
-Build the Flutter app in [pkgs/app](pkgs/app), as described in
+Build the Flutter app in [pkgs/text_only](pkgs/text_only), as described in
 [blueprints/text-only-chat.md](blueprints/text-only-chat.md).
 
 Reuse components from [shared_ui](pkgs/shared).
@@ -18,7 +18,7 @@ Write a short README: what the app does, how to run and test it, what prompt was
 
 ## Run it
 
-From [pkgs/app](pkgs/app):
+From [pkgs/text_only](pkgs/text_only):
 
 ```bash
 flutter run -d chrome --dart-define=GEMINI_API_KEY=$GEMINI_API_KEY

@@ -31,7 +31,7 @@ import {CONTROLS, LANDING, PERSONA, choose} from './simple-chat-persona.mjs';
  * Needs the chat's buttons: Send, Pause, Resume, and "Send and resume".
  * Takes a screenshot after each answer.
  *
- * @param {import('../record.mjs').Context} ctx
+ * @param {import('../../record-app-video/tools/record.mjs').Context} ctx
  */
 export default async function simpleChat({
   page,
