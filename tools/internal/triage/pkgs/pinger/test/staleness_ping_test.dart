@@ -678,6 +678,12 @@ void main() {
     });
   });
 
+  group('directMessageText', () {
+    test('rejects an empty list', () {
+      expect(() => directMessageText([]), throwsArgumentError);
+    });
+  });
+
   group('RestPingerGitHub', () {
     test('posts and deletes comments', () async {
       final requests = <http.Request>[];

@@ -71,7 +71,12 @@ PingText pingText(Item item, Staleness staleness, DateTime now) {
 ///
 /// One entry follows the prefix directly. More entries go in a list under a
 /// line that counts them.
+///
+/// Throws an [ArgumentError] if [entries] is empty.
 String directMessageText(List<String> entries) {
+  if (entries.isEmpty) {
+    throw ArgumentError.value(entries, 'entries', 'Must not be empty.');
+  }
   const prefix = '*From triage bot, ping:*';
   if (entries.length == 1) return '$prefix ${entries.single}';
   return '$prefix ${entries.length} items need your action:\n\n'
