@@ -38,8 +38,12 @@ abstract interface class ExpertsGitHub {
   /// The item with [number], read now.
   Future<Item> item(int number);
 
-  /// The open issues and pull requests with the label [label].
-  Future<List<Item>> openItemsWithLabel(String label);
+  /// Every open issue and pull request of the repository.
+  ///
+  /// It is read whole, and filtered by label here, rather than searched or
+  /// filtered by label on GitHub, because GitHub can be late to index a
+  /// change of labels.
+  Future<List<Item>> openItems();
 
   /// The top-level comments on the item with [number].
   Future<List<Contribution>> comments(int number);
@@ -246,12 +250,18 @@ Future<TriageExperts> triageExperts(
     return (commits: authors.length, experts: const <TriageExpert>[]);
   }
 
-  // Every triage job ignores draft pull requests.
-  final (List<Item> needsTriage, List<Item> assignedForTriage) = await _both(
-    github.openItemsWithLabel(needsTriageLabel),
-    github.openItemsWithLabel(assignedForTriageLabel),
+  // The open items are read once, for both labels. Every triage job ignores
+  // draft pull requests.
+  final List<Item> open = [
+    for (final Item other in await github.openItems())
+      if (other.number != item && !other.isDraft) other,
+  ];
+  final Iterable<Item> needsTriage = open.where(
+    (other) => other.labels.contains(needsTriageLabel),
   );
-  bool isOther(Item other) => other.number != item && !other.isDraft;
+  final Iterable<Item> assignedForTriage = open.where(
+    (other) => other.labels.contains(assignedForTriageLabel),
+  );
 
   final Set<int> decidedInRun = {
     for (final suggestion in suggestedInRun) suggestion.item,
@@ -260,8 +270,7 @@ Future<TriageExperts> triageExperts(
   // while it still has `needsTriageLabel`, so it does not count here too.
   final List<Item> queue = [
     for (final Item other in needsTriage)
-      if (isOther(other) &&
-          !(other.labels.contains(assignedForTriageLabel) &&
+      if (!(other.labels.contains(assignedForTriageLabel) &&
               other.assignees.isNotEmpty) &&
           !decidedInRun.contains(other.number))
         other,
@@ -292,8 +301,7 @@ Future<TriageExperts> triageExperts(
           if (suggestion.item != item) suggestion.login,
       ]),
       assigned: _count([
-        for (final Item other in assignedForTriage)
-          if (isOther(other)) ...other.assignees,
+        for (final Item other in assignedForTriage) ...other.assignees,
       ]),
     ),
   );

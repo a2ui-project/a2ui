@@ -76,16 +76,8 @@ class RestItemReader implements ItemReader {
   ];
 
   @override
-  Future<List<Item>> openItems() => _openItems({});
-
-  /// The open issues and pull requests with the label [label]. GitHub
-  /// filters them, so it reads only their pages.
-  Future<List<Item>> openItemsWithLabel(String label) =>
-      _openItems({'labels': label});
-
-  Future<List<Item>> _openItems(Map<String, String> query) async => [
+  Future<List<Item>> openItems() async => [
     for (final Map<String, Object?> json in await _list(issuesPath, {
-      ...query,
       'state': 'open',
     }))
       _itemFromJson(json),

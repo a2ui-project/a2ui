@@ -94,8 +94,8 @@ final class FakeGitHub implements ExpertsGitHub {
   /// The paths whose commit authors were read.
   final List<String> paths = [];
 
-  /// The labels whose open items were read.
-  final List<String> labels = [];
+  /// How many times the open items were read.
+  int openReads = 0;
 
   /// The items whose comments were read.
   final List<int> commented = [];
@@ -105,12 +105,9 @@ final class FakeGitHub implements ExpertsGitHub {
       items.keys.firstWhere((i) => i.number == number);
 
   @override
-  Future<List<Item>> openItemsWithLabel(String label) async {
-    labels.add(label);
-    return [
-      for (final Item item in items.keys)
-        if (item.labels.contains(label)) item,
-    ];
+  Future<List<Item>> openItems() async {
+    openReads++;
+    return items.keys.toList();
   }
 
   @override
@@ -326,12 +323,12 @@ void main() {
         expect(result.commits, 3);
         expect(result.experts, isEmpty);
         expect(github.checked, ['eve']);
-        expect(github.labels, isEmpty);
+        expect(github.openReads, 0);
       },
     );
 
-    test('reads the open items with the triage labels, and the comments of '
-        'the ones that have comments', () async {
+    test('reads the open items once, and the comments of the ones in the '
+        'queue that have comments', () async {
       final github = FakeGitHub(
         {
           item(1): [],
@@ -351,10 +348,7 @@ void main() {
         errorLog: log,
       );
 
-      expect(
-        github.labels,
-        unorderedEquals([needsTriageLabel, assignedForTriageLabel]),
-      );
+      expect(github.openReads, 1);
       expect(github.commented, [2]);
     });
 
@@ -557,7 +551,8 @@ void main() {
       });
     });
 
-    test('reads the open items with a label, from all their pages', () async {
+    test('reads every open item, without filtering them by label on '
+        'GitHub', () async {
       final List<Item> items = await github(
         (_) => http.Response(
           jsonEncode([
@@ -574,12 +569,11 @@ void main() {
           ]),
           200,
         ),
-      ).openItemsWithLabel(needsTriageLabel);
+      ).openItems();
 
       expect([for (final i in items) (i.number, i.commentCount)], [(7, 2)]);
       expect(requests.single.url.path, '/repos/a2ui-project/a2ui/issues');
       expect(requests.single.url.queryParameters, {
-        'labels': needsTriageLabel,
         'state': 'open',
         'per_page': '100',
       });
