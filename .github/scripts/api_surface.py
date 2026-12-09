@@ -2720,6 +2720,133 @@ def _cleanup_worktree(repo_root: Path, wt_path: Path) -> None:
             pass
 
 
+class _TsBuildSession:
+    """Reuses per-ref git worktrees, Yarn installs, and built targets across packages."""
+
+    def __init__(self, repo_root: Path, timeout: int) -> None:
+        self._repo_root = repo_root
+        self._timeout = timeout
+        self._worktrees: dict[str, tuple[tempfile.TemporaryDirectory[str], Path]] = {}
+        self._failed_refs: set[str] = set()
+        self._built_targets: dict[Path, set[str]] = {}
+        self._failed_targets: dict[Path, set[str]] = {}
+
+    def __enter__(self) -> _TsBuildSession:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def _teardown_worktree(
+        self, tmp_dir: tempfile.TemporaryDirectory[str], wt_path: Path
+    ) -> None:
+        try:
+            _cleanup_worktree(self._repo_root, wt_path)
+        except Exception:
+            pass
+        try:
+            tmp_dir.cleanup()
+        except OSError:
+            pass
+
+    def close(self) -> None:
+        """Removes all cached worktrees and temp directories, ignoring cleanup errors."""
+        for tmp_dir, wt_path in list(self._worktrees.values()):
+            self._teardown_worktree(tmp_dir, wt_path)
+        self._worktrees.clear()
+
+    def _ensure_worktree(self, ref: str) -> Path | None:
+        if ref in self._failed_refs:
+            return None
+        cached = self._worktrees.get(ref)
+        if cached is not None:
+            return cached[1]
+        tmp_dir = tempfile.TemporaryDirectory(prefix="a2ui-api-wt-")
+        wt_path = Path(tmp_dir.name) / "wt"
+        try:
+            subprocess.run(
+                ["git", "worktree", "add", "--detach", str(wt_path), ref],
+                cwd=self._repo_root,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=WORKTREE_TIMEOUT_SECONDS,
+            )
+            if not _run_yarn_build(wt_path, (), install=True, timeout=self._timeout):
+                raise RuntimeError("yarn install failed")
+        except (
+            subprocess.CalledProcessError,
+            subprocess.TimeoutExpired,
+            OSError,
+            RuntimeError,
+        ):
+            self._teardown_worktree(tmp_dir, wt_path)
+            self._failed_refs.add(ref)
+            return None
+        self._worktrees[ref] = (tmp_dir, wt_path)
+        return wt_path
+
+    def _build_targets(
+        self, work_root: Path, targets: Sequence[rn.PackageSpec]
+    ) -> bool:
+        built = self._built_targets.setdefault(work_root, set())
+        failed = self._failed_targets.setdefault(work_root, set())
+        for target in targets:
+            if target.name in built:
+                continue
+            if target.name in failed:
+                return False
+            if not _run_yarn_build(
+                work_root, (target,), install=False, timeout=self._timeout
+            ):
+                failed.add(target.name)
+                return False
+            built.add(target.name)
+        return True
+
+    def build_in_worktree(
+        self,
+        spec: rn.PackageSpec,
+        ref: str,
+        specs: Sequence[rn.PackageSpec],
+        *,
+        on_built: TsWorktreeHook | None = None,
+    ) -> dict[str, str] | None:
+        """Builds `spec` and its transitive internal deps in a cached worktree for `ref`.
+
+        Reuses one detached worktree and `yarn install --immutable` per `ref`, and skips
+        targets already built or known to fail in that worktree. If `on_built` is given
+        and `.d.ts` files are produced, invokes `on_built(dts, wt_path)` before returning.
+        Returns `None` if worktree setup, installation, build, or `.d.ts` collection fails.
+        """
+        wt_path = self._ensure_worktree(ref)
+        if wt_path is None:
+            return None
+        targets = _transitive_dep_specs(spec, specs)
+        if not self._build_targets(wt_path, targets):
+            return None
+        dts = _collect_dist_dts(wt_path / _primary_package_dir(spec))
+        if not dts:
+            return None
+        if on_built is not None:
+            on_built(dts, wt_path)
+        return dts
+
+    def build_in_root(
+        self, spec: rn.PackageSpec, specs: Sequence[rn.PackageSpec]
+    ) -> dict[str, str] | None:
+        """Builds `spec` and its transitive internal deps in `repo_root` without installing.
+
+        Skips targets already built or known to fail in `repo_root` during this session.
+        Returns the collected `.d.ts` map, or `None` if any build fails or yields no `.d.ts`.
+        """
+        targets = _transitive_dep_specs(spec, specs)
+        if not self._build_targets(self._repo_root, targets):
+            return None
+        dts = _collect_dist_dts(self._repo_root / _primary_package_dir(spec))
+        return dts if dts else None
+
+
 def _build_ts_in_worktree(
     spec: rn.PackageSpec,
     ref: str,
@@ -2763,6 +2890,7 @@ def _resolve_ts_until_dts(
     git: rn.Git,
     specs: Sequence[rn.PackageSpec],
     timeout: int,
+    build_session: _TsBuildSession | None = None,
 ) -> dict[str, str] | None:
     pkg_root = repo_root / _primary_package_dir(spec)
     try:
@@ -2772,11 +2900,18 @@ def _resolve_ts_until_dts(
         head_sha = ""
         until_sha = ""
     if head_sha and until_sha == head_sha:
-        targets = _transitive_dep_specs(spec, specs)
-        if _run_yarn_build(repo_root, targets, install=False, timeout=timeout):
-            dts = _collect_dist_dts(pkg_root)
+        if build_session is not None:
+            dts = build_session.build_in_root(spec, specs)
             if dts:
                 return dts
+        else:
+            targets = _transitive_dep_specs(spec, specs)
+            if _run_yarn_build(repo_root, targets, install=False, timeout=timeout):
+                dts = _collect_dist_dts(pkg_root)
+                if dts:
+                    return dts
+    if build_session is not None:
+        return build_session.build_in_worktree(spec, until, specs)
     return _build_ts_in_worktree(spec, until, repo_root, specs, timeout)
 
 
@@ -2808,6 +2943,7 @@ def _diff_typescript_surface(
     fetch: Fetch,
     build_timeout: int,
     dts_provider: TsDtsFetcher | None = None,
+    build_session: _TsBuildSession | None = None,
 ) -> dict[str, object]:
     changed_files = _git_changed_files(spec, since, until, git)
     approx = _ts_approx_public_files(changed_files)
@@ -2825,9 +2961,12 @@ def _diff_typescript_surface(
                 fetch_npm_tarball_dts(spec, pub_version, fetch) if pub_version else None
             )
             if before_dts is None:
-                before_dts = _build_ts_in_worktree(
-                    spec, since, repo_root, specs, build_timeout
-                )
+                if build_session is not None:
+                    before_dts = build_session.build_in_worktree(spec, since, specs)
+                else:
+                    before_dts = _build_ts_in_worktree(
+                        spec, since, repo_root, specs, build_timeout
+                    )
             if before_dts is None:
                 return _unavailable_result(
                     spec, since, until, "anchor_build_failed", approx
@@ -2840,7 +2979,20 @@ def _diff_typescript_surface(
 
             if repo_has_ts:
                 after_dts = _resolve_ts_until_dts(
-                    spec, until, repo_root, git, specs, build_timeout
+                    spec,
+                    until,
+                    repo_root,
+                    git,
+                    specs,
+                    build_timeout,
+                    build_session=build_session,
+                )
+            elif build_session is not None:
+                after_dts = build_session.build_in_worktree(
+                    spec,
+                    until,
+                    specs,
+                    on_built=_parse_both_in_wt,
                 )
             else:
                 after_dts = _build_ts_in_worktree(
@@ -2946,6 +3098,7 @@ def diff_package_surface(
     fetch: Fetch | None = None,
     build_timeout: int = DEFAULT_BUILD_TIMEOUT_SECONDS,
     dts_provider: TsDtsFetcher | None = None,
+    build_session: _TsBuildSession | None = None,
 ) -> dict[str, object]:
     """Computes the static public API diff for `spec` between `since` and `until`."""
     rn._validate_ref(since, "since")
@@ -2964,6 +3117,7 @@ def diff_package_surface(
             fetch or _default_fetch,
             build_timeout,
             dts_provider=dts_provider,
+            build_session=build_session,
         )
     if spec.ecosystem == "pub":
         return _diff_dart_surface(spec, since, until, git)
@@ -3104,17 +3258,19 @@ def _run_pr_mode(
             args.output,
         )
         return rn.EXIT_OK
-    reports = [
-        diff_package_surface(
-            spec,
-            effective_base,
-            until,
-            root,
-            specs=specs,
-            build_timeout=args.build_timeout,
-        )
-        for spec in touched
-    ]
+    with _TsBuildSession(root, args.build_timeout) as build_session:
+        reports = [
+            diff_package_surface(
+                spec,
+                effective_base,
+                until,
+                root,
+                specs=specs,
+                build_timeout=args.build_timeout,
+                build_session=build_session,
+            )
+            for spec in touched
+        ]
     payload: dict[str, object] = {
         "schema_version": 1,
         "base": effective_base,
