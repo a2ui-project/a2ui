@@ -11,11 +11,11 @@ was generated from: lines of source outside tests, as the example's README
 breaks down. For python_angular the agent reuses the text-only server, which
 counts on both sides.
 
-| Directory                        | Video | README                             | A2UI complexity         | Previous | Delta |
-| -------------------------------- | ----- | ---------------------------------- | ----------------------- | -------- | ----- |
-| [dart_flutter](dart_flutter)     | TODO  | [README](dart_flutter/README.md)   | 480 → 804 lines (+324)  | none     |       |
-| [ts_react](ts_react)             | TODO  | [README](ts_react/README.md)       | 567 → 884 lines (+317)  | none     |       |
-| [python_angular](python_angular) | TODO  | [README](python_angular/README.md) | 702 → 1245 lines (+543) | none     |       |
+| Directory                        | Video                                                                           | README                             | A2UI complexity         | Previous | Delta |
+| -------------------------------- | ------------------------------------------------------------------------------- | ---------------------------------- | ----------------------- | -------- | ----- |
+| [dart_flutter](dart_flutter)     | [video](https://github.com/a2ui-project/a2ui/pull/4693#issuecomment-7569883704) | [README](dart_flutter/README.md)   | 480 → 804 lines (+324)  | none     |       |
+| [ts_react](ts_react)             | [video](https://github.com/a2ui-project/a2ui/pull/4693#issuecomment-7569883971) | [README](ts_react/README.md)       | 567 → 884 lines (+317)  | none     |       |
+| [python_angular](python_angular) | [video](https://github.com/a2ui-project/a2ui/pull/4693#issuecomment-7569884251) | [README](python_angular/README.md) | 702 → 1245 lines (+543) | none     |       |
 
 ## TODO
 
