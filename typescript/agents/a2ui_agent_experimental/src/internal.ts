@@ -24,6 +24,7 @@ import {
   type AgentToRendererMessage,
   type CatalogApi,
   type ExpressCompiler,
+  type RendererState,
 } from '@a2ui/agent';
 
 const RFC6901_POINTER_RE = /^(\/([^~/\r\n]|~[01])*)*$/;
@@ -74,6 +75,161 @@ export function escapeControlChars(text: string): string {
 
 export function quotePromptValue(value: unknown): string {
   return escapeControlChars(JSON.stringify(String(value)));
+}
+
+/**
+ * Returns whether `value` is a JSON scalar: null, a boolean, a string, or a finite number.
+ */
+export function isJsonPrimitive(value: unknown): value is null | boolean | string | number {
+  return (
+    value === null ||
+    typeof value === 'boolean' ||
+    typeof value === 'string' ||
+    (typeof value === 'number' && Number.isFinite(value))
+  );
+}
+
+function hasToJson(value: object): value is {toJSON: () => unknown} {
+  return typeof (value as {toJSON?: unknown}).toJSON === 'function';
+}
+
+function normalizeViaToJson(value: {toJSON: () => unknown}, memo: Map<unknown, unknown>): unknown {
+  memo.set(value, undefined);
+  let result: unknown;
+  try {
+    result = value.toJSON();
+  } catch {
+    return undefined;
+  }
+  const normalized = result === value ? undefined : toJsonable(result, memo);
+  memo.set(value, normalized);
+  return normalized;
+}
+
+function normalizeList(
+  items: Iterable<unknown>,
+  memo: Map<unknown, unknown>,
+  source: object,
+): unknown[] {
+  const out: unknown[] = [];
+  memo.set(source, out);
+  for (const item of items) {
+    out.push(toJsonable(item, memo) ?? null);
+  }
+  return out;
+}
+
+function normalizeEntries(
+  entries: Iterable<readonly [unknown, unknown]>,
+  memo: Map<unknown, unknown>,
+  source: object,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  memo.set(source, out);
+  for (const [key, child] of entries) {
+    const normalized = toJsonable(child, memo);
+    if (normalized !== undefined) out[String(key)] = normalized;
+  }
+  return out;
+}
+
+/**
+ * Copies `value` into JSON-compatible plain objects, arrays, and scalars.
+ *
+ * Class instances become plain objects of their own enumerable properties,
+ * values with a `toJSON()` method are replaced by its result (a throwing
+ * `toJSON()` drops the value), `Map`s become plain objects, and `Set`s become
+ * arrays. Functions, symbols, `bigint`s, `undefined`, and non-finite numbers
+ * are dropped from objects and become `null` in arrays. Shared references and
+ * cycles are preserved, so the redactor's cycle and shared-reference budget
+ * still applies to the copy.
+ */
+export function toJsonable(value: unknown, memo: Map<unknown, unknown> = new Map()): unknown {
+  if (isJsonPrimitive(value)) return value;
+  if (value === null || typeof value !== 'object') return undefined;
+  if (memo.has(value)) return memo.get(value);
+  if (Array.isArray(value) || value instanceof Set) return normalizeList(value, memo, value);
+  if (value instanceof Map) return normalizeEntries(value.entries(), memo, value);
+  if (!isPlainObject(value) && hasToJson(value)) return normalizeViaToJson(value, memo);
+  return normalizeEntries(Object.entries(value), memo, value);
+}
+
+/**
+ * Prepends a `deleteSurface` for `surfaceId` when `state` already has that
+ * surface and `messages` would recreate it without deleting it first.
+ */
+export function withSurfaceReplacement(
+  state: RendererState,
+  surfaceId: string,
+  messages: readonly AgentToRendererMessage[],
+): AgentToRendererMessage[] {
+  const list = [...messages];
+  if (state.getSurface(surfaceId) === undefined) return list;
+  const records = list as unknown as readonly Record<string, unknown>[];
+  const creates = records.some(m => isPlainObject(m.createSurface));
+  const deletes = records.some(m => isPlainObject(m.deleteSurface));
+  if (!creates || deletes) return list;
+  const deleteMessage = {version: '1.0', deleteSurface: {surfaceId}};
+  return [deleteMessage as unknown as AgentToRendererMessage, ...list];
+}
+
+/**
+ * Races `promise` against `timeoutSeconds`, aborting `controller` with the
+ * timeout error when the timer fires.
+ */
+export async function raceWithAbortingTimeout<T>(
+  promise: Promise<T>,
+  timeoutSeconds: number | null,
+  controller: AbortController,
+  makeTimeoutError: () => Error,
+): Promise<T> {
+  if (timeoutSeconds === null) {
+    return await promise;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          const error = makeTimeoutError();
+          controller.abort(error);
+          reject(error);
+        }, timeoutSeconds * 1000);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+const ARRAY_INDEX_RE = /^(?:0|[1-9][0-9]*)$/;
+
+/**
+ * Resolves an RFC 6901 JSON Pointer against plain objects and arrays.
+ */
+export function resolveJsonPointer(
+  data: unknown,
+  pointer: string,
+): {readonly found: boolean; readonly value: unknown} {
+  if (pointer === '') return {found: true, value: data};
+  if (!pointer.startsWith('/')) return {found: false, value: undefined};
+  let current: unknown = data;
+  for (const rawSegment of pointer.slice(1).split('/')) {
+    const segment = rawSegment.replace(/~1/g, '/').replace(/~0/g, '~');
+    if (Array.isArray(current) && ARRAY_INDEX_RE.test(segment)) {
+      const idx = Number(segment);
+      if (idx >= current.length) return {found: false, value: undefined};
+      current = current[idx];
+    } else if (isPlainObject(current) && Object.hasOwn(current, segment)) {
+      current = current[segment];
+    } else {
+      return {found: false, value: undefined};
+    }
+  }
+  return {found: true, value: current};
 }
 
 export function mergeOverDefaults(

@@ -18,6 +18,8 @@
  * Deterministic offline `MockDecisionModel` for tests and local evaluation.
  */
 
+import {A2uiValidationError} from '@a2ui/agent';
+
 import {isPlainObject} from './internal.js';
 import {
   DecisionAnswer,
@@ -118,10 +120,14 @@ function choiceOptionProbabilities(
   candidates: readonly string[],
 ): Record<string, number> {
   if (!candidates.includes(chosen)) {
-    throw new Error(`Scripted option '${chosen}' is not among ${JSON.stringify(candidates)}.`);
+    throw new A2uiValidationError(
+      `Scripted option '${chosen}' is not among ${JSON.stringify(candidates)}.`,
+    );
   }
   if (!Number.isFinite(probability) || probability < 0.0 || probability > 1.0) {
-    throw new Error(`Scripted option probability must be in [0.0, 1.0], got ${probability}.`);
+    throw new A2uiValidationError(
+      `Scripted option probability must be in [0.0, 1.0], got ${probability}.`,
+    );
   }
   const others = candidates.filter(c => c !== chosen);
   if (others.length === 0) {
@@ -140,7 +146,7 @@ function scoreExpectedProbabilities(
   levels: readonly string[],
 ): Record<string, number> {
   if (!Number.isFinite(expected)) {
-    throw new Error(`Scripted score expected value must be finite, got ${expected}.`);
+    throw new A2uiValidationError(`Scripted score expected value must be finite, got ${expected}.`);
   }
   const top = levels.length - 1;
   const clamped = Math.min(Math.max(expected, 0.0), top);
@@ -161,6 +167,8 @@ export interface MockDecisionModelOptions {
   readonly calibrated?: boolean;
   readonly defaultLogitMargin?: number;
   readonly modelId?: string;
+  /** Whether `call` appends each batch to `batches`. Defaults to true. */
+  readonly recordBatches?: boolean;
 }
 
 /**
@@ -174,6 +182,7 @@ export class MockDecisionModel {
   private readonly _defaultLogitMargin: number;
   readonly modelId: string;
   readonly batches: DecisionBatch[] = [];
+  private readonly _recordBatches: boolean;
 
   constructor(options: MockDecisionModelOptions = {}) {
     this._scripted = options.scripted ?? {};
@@ -182,6 +191,7 @@ export class MockDecisionModel {
     this._calibrated = options.calibrated ?? true;
     this._defaultLogitMargin = options.defaultLogitMargin ?? 2.5;
     this.modelId = options.modelId ?? 'mock';
+    this._recordBatches = options.recordBatches ?? true;
   }
 
   /** Returns a `DecisionModel` callable bound to this mock instance. */
@@ -190,7 +200,7 @@ export class MockDecisionModel {
   }
 
   async call(batch: DecisionBatch): Promise<DecisionAnswer[]> {
-    this.batches.push(batch);
+    if (this._recordBatches) this.batches.push(batch);
     const effectiveContext: Record<string, unknown> = {...batch.sharedContext};
     if (batch.state !== null) effectiveContext.state = batch.state;
     if (batch.instructions !== null) effectiveContext.instructions = batch.instructions;
@@ -240,11 +250,11 @@ export class MockDecisionModel {
       if (question.kind === QuestionKind.SCORE) {
         return scoreExpectedProbabilities(spec, question.options);
       }
-      throw new Error(
+      throw new A2uiValidationError(
         `Numeric scriptedAnswers value ${spec} requires boolean or score question, got ${question.kind}.`,
       );
     }
-    throw new Error(`Unsupported scriptedAnswers spec for '${question.id}'.`);
+    throw new A2uiValidationError(`Unsupported scriptedAnswers spec for '${question.id}'.`);
   }
 
   private answerQuestion(
@@ -254,7 +264,7 @@ export class MockDecisionModel {
     const spec = this._scriptedAnswers[question.id];
     if (spec instanceof DecisionAnswer) {
       if (spec.questionId !== question.id) {
-        throw new Error(
+        throw new A2uiValidationError(
           `Scripted DecisionAnswer.questionId '${spec.questionId}' does not match '${question.id}'.`,
         );
       }

@@ -437,79 +437,106 @@ export class DecisionCascadeRouter<T extends SurfaceTemplateSpec = SurfaceTempla
       });
     }
 
-    const tierAns = byId.get('route:tier');
-    const [topTier, tierConf] = tierAns ? tierAns.top() : ['', 0.0];
-    if (topTier === CascadeTier.TEMPLATE && matchedTemplate) {
-      return Object.freeze({
-        tier: CascadeTier.TEMPLATE,
-        catalogs: [...ctx.catalogs],
-        templateId: matchedTemplate.id,
-        template: matchedTemplate,
-        needsUiProbability: needsUiProb,
-        tierConfidence: tierConf,
-        templateConfidence: topTemplateProb,
-        reason: 'selected_template',
-        answers,
-      });
-    }
-    if (topTier === CascadeTier.SANDBOX_APP) {
-      return Object.freeze({
-        tier: CascadeTier.SANDBOX_APP,
-        catalogs: [...ctx.catalogs],
-        templateId: null,
-        template: null,
-        needsUiProbability: needsUiProb,
-        tierConfidence: tierConf,
-        templateConfidence: 0.0,
-        reason: 'selected_sandbox_app',
-        answers,
-      });
-    }
-    if (topTier === CascadeTier.PRUNED_CATALOG && ctx.includePrune && ctx.graph) {
-      const pruned = pruneCatalogs(ctx.catalogs, ctx.graph, byId, this._config);
-      if (pruned.length > 0) {
-        return Object.freeze({
-          tier: CascadeTier.PRUNED_CATALOG,
-          catalogs: pruned,
-          templateId: null,
-          template: null,
-          needsUiProbability: needsUiProb,
-          tierConfidence: tierConf,
-          templateConfidence: 0.0,
-          reason: 'selected_pruned_catalog',
-          answers,
-        });
-      }
-      return Object.freeze({
-        tier: CascadeTier.FULL_CATALOG,
-        catalogs: [...ctx.catalogs],
-        templateId: null,
-        template: null,
-        needsUiProbability: needsUiProb,
-        tierConfidence: tierConf,
-        templateConfidence: 0.0,
-        reason: 'pruned_catalog_empty',
-        answers,
-      });
-    }
-
-    const fallbackReason: RouteReason = !ctx.fitsMaxComponents
-      ? 'catalog_exceeds_max_components'
-      : !ctx.fitsMaxQuestions
-        ? 'batch_exceeds_max_questions'
-        : topTier
-          ? 'selected_full_catalog'
-          : 'tier_distribution_empty';
-    return Object.freeze({
-      tier: CascadeTier.FULL_CATALOG,
+    const ranked = rankTiers(byId.get('route:tier'));
+    // When the model ranks TEMPLATE first but no template clears the
+    // threshold, fall back to its next-ranked tier instead of FULL_CATALOG.
+    const [topTier, tierConf] =
+      ranked.find(([tier]) => tier !== CascadeTier.TEMPLATE || matchedTemplate !== null) ??
+      (['', 0.0] as const);
+    const base = {
       catalogs: [...ctx.catalogs],
       templateId: null,
       template: null,
       needsUiProbability: needsUiProb,
       tierConfidence: tierConf,
       templateConfidence: 0.0,
-      reason: fallbackReason,
       answers,
+    };
+    if (!(Number.isFinite(tierConf) && tierConf > 0.0)) {
+      return Object.freeze({
+        ...base,
+        tier: CascadeTier.FULL_CATALOG,
+        tierConfidence: 0.0,
+        reason: 'tier_distribution_empty',
+      });
+    }
+    if (topTier === CascadeTier.TEMPLATE && matchedTemplate) {
+      return Object.freeze({
+        ...base,
+        tier: CascadeTier.TEMPLATE,
+        templateId: matchedTemplate.id,
+        template: matchedTemplate,
+        templateConfidence: topTemplateProb,
+        reason: 'selected_template',
+      });
+    }
+    if (topTier === CascadeTier.SANDBOX_APP) {
+      return Object.freeze({
+        ...base,
+        tier: CascadeTier.SANDBOX_APP,
+        reason: 'selected_sandbox_app',
+      });
+    }
+    if (topTier === CascadeTier.PRUNED_CATALOG) {
+      return Object.freeze({...base, ...this.resolvePrunedTier(byId, ctx)});
+    }
+    return Object.freeze({
+      ...base,
+      tier: CascadeTier.FULL_CATALOG,
+      reason: 'selected_full_catalog',
     });
   }
+
+  /**
+   * Prunes the catalogs for `PRUNED_CATALOG`, or falls back to `FULL_CATALOG`
+   * with the reason pruning was not possible.
+   */
+  private resolvePrunedTier(
+    byId: ReadonlyMap<string, DecisionAnswer>,
+    ctx: {
+      catalogs: readonly CatalogApi[];
+      graph: CatalogDecisionGraph | null;
+      includePrune: boolean;
+      fitsMaxComponents: boolean;
+      fitsMaxQuestions: boolean;
+    },
+  ): {tier: CascadeTier; catalogs: CatalogApi[]; reason: RouteReason} {
+    const full = [...ctx.catalogs];
+    if (!ctx.fitsMaxComponents) {
+      return {
+        tier: CascadeTier.FULL_CATALOG,
+        catalogs: full,
+        reason: 'catalog_exceeds_max_components',
+      };
+    }
+    if (!ctx.fitsMaxQuestions || !ctx.includePrune || !ctx.graph) {
+      return {
+        tier: CascadeTier.FULL_CATALOG,
+        catalogs: full,
+        reason: 'batch_exceeds_max_questions',
+      };
+    }
+    const pruned = pruneCatalogs(ctx.catalogs, ctx.graph, byId, this._config);
+    if (pruned.length === 0) {
+      return {tier: CascadeTier.FULL_CATALOG, catalogs: full, reason: 'pruned_catalog_empty'};
+    }
+    return {tier: CascadeTier.PRUNED_CATALOG, catalogs: pruned, reason: 'selected_pruned_catalog'};
+  }
+}
+
+/**
+ * Ranks the tier answer's options by descending finite probability, keeping
+ * the option order for ties.
+ */
+function rankTiers(answer: DecisionAnswer | undefined): (readonly [string, number])[] {
+  if (!answer) return [];
+  const entries = Object.entries(answer.distribution.probabilities).map(
+    ([tier, prob], idx) => [tier, prob, idx] as const,
+  );
+  entries.sort((a, b) => {
+    const pa = Number.isFinite(a[1]) ? a[1] : -Infinity;
+    const pb = Number.isFinite(b[1]) ? b[1] : -Infinity;
+    return pb - pa || a[2] - b[2];
+  });
+  return entries.map(([tier, prob]) => [tier, prob] as const);
 }

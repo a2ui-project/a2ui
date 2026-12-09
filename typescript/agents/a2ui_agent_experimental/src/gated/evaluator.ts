@@ -28,29 +28,36 @@ import {
 
 import {CatalogDecisionGraph} from '../catalog-graph.js';
 import {
+  escapeControlChars,
   isPlainObject,
   mergeOverDefaults,
+  quotePromptValue,
   requireV10Catalogs,
+  resolveJsonPointer,
   validateUnitInterval,
+  withSurfaceReplacement,
 } from '../internal.js';
 import {
-  coerceDecisionPayload,
   type ComponentNodeSpec,
+  type ComponentSlot,
+  type DecisionAnswer,
   DecisionBatch,
   type DecisionModel,
   DecisionQuestion,
   QuestionKind,
   SlotKind,
 } from '../models.js';
-import {redactPayload} from '../payload-inspector.js';
+import {coerceAndRedactPayload} from '../payload-inspector.js';
 import {invokeDecisionModel} from '../runtime.js';
 
 export const GATE_EXTENSION_KEY = 'a2ui_gate';
 export const VARIANT_EXTENSION_KEY = 'a2ui_variant';
 export const DEFAULT_MAX_PAIRS = 32;
 export const DEFAULT_MIN_CONFIDENCE = 0.0;
+export const DEFAULT_MAX_VALUES_CHARS = 4000;
 
 const ROOT_ID = 'root';
+const TRUNCATED_SUFFIX = '... [truncated]';
 const REQUIRED_SINGLE_CHILD_KEYS = ['child', 'trigger', 'content'] as const;
 
 export interface GateSpec {
@@ -94,10 +101,12 @@ export class GatedTemplateSpec {
 
   constructor(init: GatedTemplateSpecInit) {
     if (typeof init.id !== 'string' || !init.id.trim()) {
-      throw new RangeError('GatedTemplateSpec.id must be a non-empty string.');
+      throw new A2uiValidationError('GatedTemplateSpec.id must be a non-empty string.');
     }
     if (init.id.trim() === 'none') {
-      throw new RangeError("GatedTemplateSpec.id cannot be 'none' (reserved for abstention).");
+      throw new A2uiValidationError(
+        "GatedTemplateSpec.id cannot be 'none' (reserved for abstention).",
+      );
     }
     this.id = init.id;
     this.description = init.description;
@@ -115,57 +124,78 @@ export class GatedTemplateSpec {
     messages: readonly Readonly<Record<string, unknown>>[],
     options: {requiredPaths?: readonly string[]} = {},
   ): GatedTemplateSpec {
-    let catalogId: string | null = null;
-    const defaultData: Record<string, unknown> = {};
-    let sendDataModel = false;
-    const seenSurfaces = new Set<string>();
-    const byId = new Map<string, Record<string, unknown>>();
-    const anonymous: Record<string, unknown>[] = [];
-
-    const upsert = (rawComps: unknown) => {
-      if (!Array.isArray(rawComps)) return;
-      for (const comp of rawComps) {
-        if (!isPlainObject(comp)) continue;
-        if (typeof comp.id === 'string') {
-          byId.set(comp.id, comp);
-        } else {
-          anonymous.push(comp);
-        }
-      }
-    };
-
+    const acc = new TemplateMessageAccumulator(id);
     for (const msg of messages) {
-      for (const opVal of Object.values(msg)) {
-        if (isPlainObject(opVal) && typeof opVal.surfaceId === 'string') {
-          seenSurfaces.add(opVal.surfaceId);
-        }
-      }
-      if (seenSurfaces.size > 1) {
-        throw new A2uiValidationError(
-          `GatedTemplateSpec '${id}': messages target multiple surfaceIds ${JSON.stringify([...seenSurfaces].sort())}.`,
-        );
-      }
-      if (isPlainObject(msg.createSurface)) {
-        const op = msg.createSurface;
-        if (catalogId === null && typeof op.catalogId === 'string') catalogId = op.catalogId;
-        if (isPlainObject(op.dataModel)) Object.assign(defaultData, op.dataModel);
-        if (typeof op.sendDataModel === 'boolean') sendDataModel = op.sendDataModel;
-        upsert(op.components);
-      }
-      if (isPlainObject(msg.updateComponents)) {
-        upsert(msg.updateComponents.components);
-      }
+      acc.add(msg);
     }
-
     return new GatedTemplateSpec({
       id,
       description,
-      components: [...byId.values(), ...anonymous],
-      catalogId,
+      components: [...acc.byId.values(), ...acc.anonymous],
+      catalogId: acc.catalogId,
       requiredPaths: options.requiredPaths,
-      defaultData,
-      sendDataModel,
+      defaultData: acc.defaultData,
+      sendDataModel: acc.sendDataModel,
     });
+  }
+}
+
+/**
+ * Folds `createSurface` and `updateComponents` messages for one surface into
+ * the fields of a `GatedTemplateSpec`.
+ */
+class TemplateMessageAccumulator {
+  catalogId: string | null = null;
+  sendDataModel = false;
+  readonly defaultData: Record<string, unknown> = {};
+  readonly byId = new Map<string, Record<string, unknown>>();
+  readonly anonymous: Record<string, unknown>[] = [];
+  private readonly _surfaces = new Set<string>();
+  private readonly _templateId: string;
+
+  constructor(templateId: string) {
+    this._templateId = templateId;
+  }
+
+  add(msg: Readonly<Record<string, unknown>>): void {
+    this.trackSurfaces(msg);
+    if (isPlainObject(msg.createSurface)) {
+      const op = msg.createSurface;
+      if (this.catalogId === null && typeof op.catalogId === 'string') {
+        this.catalogId = op.catalogId;
+      }
+      if (isPlainObject(op.dataModel)) Object.assign(this.defaultData, op.dataModel);
+      if (typeof op.sendDataModel === 'boolean') this.sendDataModel = op.sendDataModel;
+      this.upsert(op.components);
+    }
+    if (isPlainObject(msg.updateComponents)) {
+      this.upsert(msg.updateComponents.components);
+    }
+  }
+
+  private trackSurfaces(msg: Readonly<Record<string, unknown>>): void {
+    for (const opVal of Object.values(msg)) {
+      if (isPlainObject(opVal) && typeof opVal.surfaceId === 'string') {
+        this._surfaces.add(opVal.surfaceId);
+      }
+    }
+    if (this._surfaces.size > 1) {
+      throw new A2uiValidationError(
+        `GatedTemplateSpec '${this._templateId}': messages target multiple surfaceIds ${JSON.stringify([...this._surfaces].sort())}.`,
+      );
+    }
+  }
+
+  private upsert(rawComps: unknown): void {
+    if (!Array.isArray(rawComps)) return;
+    for (const comp of rawComps) {
+      if (!isPlainObject(comp)) continue;
+      if (typeof comp.id === 'string') {
+        this.byId.set(comp.id, comp);
+      } else {
+        this.anonymous.push(comp);
+      }
+    }
   }
 }
 
@@ -196,110 +226,196 @@ function readExtensions(comp: Readonly<Record<string, unknown>>): Record<string,
   return isPlainObject(exts) ? exts : null;
 }
 
-/**
- * Extracts `a2ui_gate` and `a2ui_variant` declarations from template components.
- */
-export function extractGatesAndVariants(components: readonly Readonly<Record<string, unknown>>[]): {
-  readonly gates: readonly GateSpec[];
-  readonly variants: readonly VariantGroupSpec[];
-} {
-  const gates: GateSpec[] = [];
-  const variantBuilders = new Map<
-    string,
-    {prompt: string; allowNone: boolean; minConfidence: number; options: VariantOption[]}
-  >();
+interface ParsedVariant {
+  readonly group: string;
+  readonly option: VariantOption;
+  readonly prompt: string | null;
+  readonly allowNone: boolean;
+  readonly minConfidence: number;
+}
 
-  for (const comp of components) {
-    const cid = typeof comp.id === 'string' ? comp.id : '';
-    const exts = readExtensions(comp);
-    if (!cid || !exts) continue;
+interface VariantGroupBuilder {
+  prompt: string | null;
+  readonly allowNone: boolean;
+  readonly minConfidence: number;
+  readonly options: VariantOption[];
+}
 
-    const hasGate = Object.hasOwn(exts, GATE_EXTENSION_KEY);
-    const hasVariant = Object.hasOwn(exts, VARIANT_EXTENSION_KEY);
-    if (!hasGate && !hasVariant) continue;
-
-    if (cid === ROOT_ID) {
-      throw new A2uiCatalogError(
-        `Root component '${ROOT_ID}' cannot carry '${GATE_EXTENSION_KEY}' or '${VARIANT_EXTENSION_KEY}'.`,
-      );
-    }
-    if (hasGate && hasVariant) {
-      throw new A2uiCatalogError(
-        `Component '${cid}' cannot declare both '${GATE_EXTENSION_KEY}' and '${VARIANT_EXTENSION_KEY}'.`,
-      );
-    }
-
-    if (hasGate) {
-      const gateRaw = exts[GATE_EXTENSION_KEY];
-      if (
-        !isPlainObject(gateRaw) ||
-        typeof gateRaw.condition !== 'string' ||
-        !gateRaw.condition.trim()
-      ) {
-        throw new A2uiCatalogError(
-          `Component '${cid}' has invalid '${GATE_EXTENSION_KEY}' extension: expected a non-empty 'condition'.`,
-        );
-      }
-      const threshold =
-        gateRaw.threshold !== undefined
-          ? validateUnitInterval(gateRaw.threshold as number, `gate:${cid}.threshold`)
-          : 0.5;
-      gates.push(Object.freeze({componentId: cid, condition: gateRaw.condition, threshold}));
-      continue;
-    }
-
-    const varRaw = exts[VARIANT_EXTENSION_KEY];
-    if (
-      !isPlainObject(varRaw) ||
-      typeof varRaw.group !== 'string' ||
-      !varRaw.group.trim() ||
-      typeof varRaw.name !== 'string' ||
-      !varRaw.name.trim()
-    ) {
-      throw new A2uiCatalogError(
-        `Component '${cid}' has invalid '${VARIANT_EXTENSION_KEY}' extension: expected non-empty 'group' and 'name'.`,
-      );
-    }
-    const rawMinConf = varRaw.min_confidence ?? varRaw.minConfidence;
-    const minConfidence =
-      rawMinConf !== undefined
-        ? validateUnitInterval(rawMinConf as number, `variant:${varRaw.group}.minConfidence`)
-        : 0.0;
-    let builder = variantBuilders.get(varRaw.group);
-    if (!builder) {
-      builder = {
-        prompt:
-          typeof varRaw.prompt === 'string' && varRaw.prompt
-            ? varRaw.prompt
-            : `Choose variant for '${varRaw.group}'.`,
-        allowNone: Boolean(varRaw.allow_none ?? varRaw.allowNone ?? false),
-        minConfidence,
-        options: [],
-      };
-      variantBuilders.set(varRaw.group, builder);
-    }
-    builder.options.push(
-      Object.freeze({
-        componentId: cid,
-        name: varRaw.name,
-        description: typeof varRaw.description === 'string' ? varRaw.description : varRaw.name,
-      }),
+function parseGate(cid: string, gateRaw: unknown): GateSpec {
+  if (
+    !isPlainObject(gateRaw) ||
+    typeof gateRaw.condition !== 'string' ||
+    !gateRaw.condition.trim()
+  ) {
+    throw new A2uiCatalogError(
+      `Component '${cid}' has invalid '${GATE_EXTENSION_KEY}' extension: expected a non-empty 'condition'.`,
     );
   }
+  const threshold =
+    gateRaw.threshold !== undefined
+      ? validateUnitInterval(gateRaw.threshold as number, `gate:${cid}.threshold`)
+      : 0.5;
+  return Object.freeze({componentId: cid, condition: gateRaw.condition, threshold});
+}
 
+function parseVariant(cid: string, varRaw: unknown): ParsedVariant {
+  if (
+    !isPlainObject(varRaw) ||
+    typeof varRaw.group !== 'string' ||
+    !varRaw.group.trim() ||
+    typeof varRaw.name !== 'string' ||
+    !varRaw.name.trim()
+  ) {
+    throw new A2uiCatalogError(
+      `Component '${cid}' has invalid '${VARIANT_EXTENSION_KEY}' extension: expected non-empty 'group' and 'name'.`,
+    );
+  }
+  if (varRaw.name === 'none') {
+    throw new A2uiCatalogError(
+      `Component '${cid}': variant name 'none' in group '${varRaw.group}' is reserved.`,
+    );
+  }
+  const rawAllowNone = varRaw.allow_none ?? varRaw.allowNone ?? false;
+  if (typeof rawAllowNone !== 'boolean') {
+    throw new A2uiCatalogError(
+      `Component '${cid}' '${VARIANT_EXTENSION_KEY}.allowNone' must be a boolean.`,
+    );
+  }
+  const rawMinConf = varRaw.min_confidence ?? varRaw.minConfidence;
+  return {
+    group: varRaw.group,
+    option: Object.freeze({
+      componentId: cid,
+      name: varRaw.name,
+      description: typeof varRaw.description === 'string' ? varRaw.description : varRaw.name,
+    }),
+    prompt: typeof varRaw.prompt === 'string' && varRaw.prompt ? varRaw.prompt : null,
+    allowNone: rawAllowNone,
+    minConfidence:
+      rawMinConf !== undefined
+        ? validateUnitInterval(rawMinConf as number, `variant:${varRaw.group}.minConfidence`)
+        : 0.0,
+  };
+}
+
+function addVariant(builders: Map<string, VariantGroupBuilder>, parsed: ParsedVariant): void {
+  const {group} = parsed;
+  const builder = builders.get(group);
+  if (!builder) {
+    builders.set(group, {
+      prompt: parsed.prompt,
+      allowNone: parsed.allowNone,
+      minConfidence: parsed.minConfidence,
+      options: [parsed.option],
+    });
+    return;
+  }
+  if (builder.allowNone !== parsed.allowNone) {
+    throw new A2uiCatalogError(`Variant group '${group}' has conflicting 'allowNone' settings.`);
+  }
+  if (builder.minConfidence !== parsed.minConfidence) {
+    throw new A2uiCatalogError(
+      `Variant group '${group}' has conflicting 'minConfidence' settings.`,
+    );
+  }
+  if (builder.prompt !== null && parsed.prompt !== null && builder.prompt !== parsed.prompt) {
+    throw new A2uiCatalogError(`Variant group '${group}' has conflicting 'prompt' settings.`);
+  }
+  if (builder.options.some(o => o.name === parsed.option.name)) {
+    throw new A2uiCatalogError(
+      `Duplicate variant name '${parsed.option.name}' in variant group '${group}'.`,
+    );
+  }
+  builder.prompt ??= parsed.prompt;
+  builder.options.push(parsed.option);
+}
+
+function buildVariantGroups(
+  builders: ReadonlyMap<string, VariantGroupBuilder>,
+): VariantGroupSpec[] {
   const variants: VariantGroupSpec[] = [];
-  for (const [group, b] of variantBuilders.entries()) {
+  for (const [group, b] of builders.entries()) {
+    if (b.options.length < 2 && !b.allowNone) {
+      throw new A2uiCatalogError(
+        `Variant group '${group}' must define at least 2 options unless allowNone=true.`,
+      );
+    }
     variants.push(
       Object.freeze({
         group,
-        prompt: b.prompt,
+        prompt: b.prompt ?? `Choose variant for '${group}'.`,
         options: Object.freeze(b.options),
         allowNone: b.allowNone,
         minConfidence: b.minConfidence,
       }),
     );
   }
-  return {gates: Object.freeze(gates), variants: Object.freeze(variants)};
+  return variants;
+}
+
+function registerComponentId(
+  comp: Readonly<Record<string, unknown>>,
+  seenIds: Set<string>,
+): string {
+  const cid = typeof comp.id === 'string' ? comp.id : '';
+  if (!cid) return cid;
+  if (seenIds.has(cid)) {
+    throw new A2uiCatalogError(`Duplicate component id '${cid}' in template.`);
+  }
+  seenIds.add(cid);
+  return cid;
+}
+
+function collectExtension(
+  cid: string,
+  exts: Readonly<Record<string, unknown>>,
+  gates: GateSpec[],
+  builders: Map<string, VariantGroupBuilder>,
+): void {
+  const hasGate = Object.hasOwn(exts, GATE_EXTENSION_KEY);
+  const hasVariant = Object.hasOwn(exts, VARIANT_EXTENSION_KEY);
+  if (!hasGate && !hasVariant) return;
+  if (cid === ROOT_ID) {
+    throw new A2uiCatalogError(
+      `Root component '${ROOT_ID}' cannot carry '${GATE_EXTENSION_KEY}' or '${VARIANT_EXTENSION_KEY}'.`,
+    );
+  }
+  if (hasGate && hasVariant) {
+    throw new A2uiCatalogError(
+      `Component '${cid}' cannot declare both '${GATE_EXTENSION_KEY}' and '${VARIANT_EXTENSION_KEY}'.`,
+    );
+  }
+  if (hasGate) {
+    gates.push(parseGate(cid, exts[GATE_EXTENSION_KEY]));
+  } else {
+    addVariant(builders, parseVariant(cid, exts[VARIANT_EXTENSION_KEY]));
+  }
+}
+
+/**
+ * Extracts `a2ui_gate` and `a2ui_variant` declarations from template components.
+ *
+ * @throws A2uiCatalogError When the template has no `root` component, repeats a
+ *   component ID, gates or varies `root`, declares both extensions on one
+ *   component, gives one variant group conflicting settings or repeated names,
+ *   or has a variant group with a single option and `allowNone: false`.
+ */
+export function extractGatesAndVariants(components: readonly Readonly<Record<string, unknown>>[]): {
+  readonly gates: readonly GateSpec[];
+  readonly variants: readonly VariantGroupSpec[];
+} {
+  const gates: GateSpec[] = [];
+  const builders = new Map<string, VariantGroupBuilder>();
+  const seenIds = new Set<string>();
+  for (const comp of components) {
+    const cid = registerComponentId(comp, seenIds);
+    const exts = readExtensions(comp);
+    if (cid && exts) collectExtension(cid, exts, gates, builders);
+  }
+  if (!seenIds.has(ROOT_ID)) {
+    throw new A2uiCatalogError(`Gated template must contain a '${ROOT_ID}' component.`);
+  }
+  return {gates: Object.freeze(gates), variants: Object.freeze(buildVariantGroups(builders))};
 }
 
 function stripGateMetadata(comp: Record<string, unknown>): Record<string, unknown> {
@@ -437,6 +553,37 @@ function cleanNamedChildArraySlot(
   return false;
 }
 
+/**
+ * Removes pruned references from one catalog-described slot. Returns true
+ * when a required slot lost its child, so the component must be pruned too.
+ */
+function cleanSlotReferences(
+  comp: Record<string, unknown>,
+  pruned: ReadonlySet<string>,
+  slot: ComponentSlot,
+): boolean {
+  if (slot.kind === SlotKind.CHILD) {
+    const val = comp[slot.name];
+    if (typeof val !== 'string' || !pruned.has(val)) return false;
+    if (slot.required) return true;
+    delete comp[slot.name];
+    return false;
+  }
+  if (slot.kind === SlotKind.CHILD_LIST) {
+    return cleanChildrenSlot(comp, pruned, slot.name, slot.required);
+  }
+  if (slot.kind === SlotKind.NAMED_CHILD_ARRAY) {
+    return cleanNamedChildArraySlot(
+      comp,
+      pruned,
+      slot.name,
+      slot.childIdKey ?? 'child',
+      slot.required,
+    );
+  }
+  return false;
+}
+
 function cleanParentReferences(
   comp: Record<string, unknown>,
   pruned: ReadonlySet<string>,
@@ -445,44 +592,15 @@ function cleanParentReferences(
 ): boolean {
   const spec = lookupNodeSpec(comp, graph, surfaceCatalogId);
   if (spec) {
-    for (const slot of spec.slots) {
-      if (slot.kind === SlotKind.CHILD) {
-        const val = comp[slot.name];
-        if (typeof val === 'string' && pruned.has(val)) {
-          if (slot.required) return true;
-          delete comp[slot.name];
-        }
-      } else if (slot.kind === SlotKind.CHILD_LIST) {
-        if (cleanChildrenSlot(comp, pruned, slot.name, slot.required)) {
-          return true;
-        }
-      } else if (slot.kind === SlotKind.NAMED_CHILD_ARRAY) {
-        if (
-          cleanNamedChildArraySlot(
-            comp,
-            pruned,
-            slot.name,
-            slot.childIdKey ?? 'child',
-            slot.required,
-          )
-        ) {
-          return true;
-        }
-      }
-    }
-    return false;
+    return spec.slots.some(slot => cleanSlotReferences(comp, pruned, slot));
   }
-
-  for (const key of REQUIRED_SINGLE_CHILD_KEYS) {
+  const lostSingleChild = REQUIRED_SINGLE_CHILD_KEYS.some(key => {
     const val = comp[key];
-    if (typeof val === 'string' && pruned.has(val)) {
-      return true;
-    }
-  }
-  if (cleanChildrenSlot(comp, pruned)) {
-    return true;
-  }
-  return cleanNamedChildArraySlot(comp, pruned);
+    return typeof val === 'string' && pruned.has(val);
+  });
+  return (
+    lostSingleChild || cleanChildrenSlot(comp, pruned) || cleanNamedChildArraySlot(comp, pruned)
+  );
 }
 
 function cascadePrunedIds(
@@ -574,11 +692,152 @@ export interface GatedTemplateEvaluatorOptions {
   readonly maxPairs?: number;
   readonly minConfidence?: number;
   readonly timeoutSeconds?: number | null;
+  /** Maximum length of the redacted `Values:` line in the decision state. */
+  readonly maxValuesChars?: number;
 }
 
 export interface EvaluateGatedOptions {
   readonly surfaceId?: string;
   readonly rendererState?: RendererState;
+}
+
+interface PreparedTemplate {
+  readonly spec: GatedTemplateSpec;
+  readonly gates: readonly GateSpec[];
+  readonly variants: readonly VariantGroupSpec[];
+}
+
+function validatePositiveInteger(value: number, name: string): number {
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new A2uiValidationError(`${name} must be a positive integer, got ${String(value)}.`);
+  }
+  return value;
+}
+
+function capLine(line: string, maxChars: number): string {
+  if (line.length <= maxChars) return line;
+  if (maxChars > TRUNCATED_SUFFIX.length) {
+    return `${line.slice(0, maxChars - TRUNCATED_SUFFIX.length)}${TRUNCATED_SUFFIX}`;
+  }
+  return TRUNCATED_SUFFIX.slice(0, maxChars);
+}
+
+/**
+ * Formats the gated decision state: the quoted intent and the redacted
+ * payload values, escaped and capped at `maxValuesChars`.
+ */
+function formatGatedState(
+  intent: string,
+  data: Readonly<Record<string, unknown>>,
+  maxValuesChars: number,
+): string {
+  const lines = [`Intent: ${quotePromptValue(intent.trim())}`];
+  if (Object.keys(data).length > 0) {
+    const valuesLine = `Values: ${escapeControlChars(JSON.stringify(data))}`;
+    lines.push(capLine(valuesLine, maxValuesChars));
+  }
+  return lines.join('\n');
+}
+
+function buildTemplateQuestions(prepared: PreparedTemplate): DecisionQuestion[] {
+  const questions: DecisionQuestion[] = prepared.gates.map(
+    gate =>
+      new DecisionQuestion({
+        id: `gate:${gate.componentId}`,
+        kind: QuestionKind.BOOLEAN,
+        prompt: gate.condition,
+      }),
+  );
+  for (const group of prepared.variants) {
+    questions.push(
+      new DecisionQuestion({
+        id: `variant:${group.group}`,
+        kind: QuestionKind.CHOICE,
+        prompt: group.prompt,
+        options: group.options.map(o => o.name),
+        optionTexts: group.options.map(o => o.description),
+        allowNone: group.allowNone,
+      }),
+    );
+  }
+  return questions;
+}
+
+function applyGateAnswers(
+  gates: readonly GateSpec[],
+  byId: ReadonlyMap<string, DecisionAnswer>,
+  prunedIds: Set<string>,
+  decisions: GateDecisionRecord[],
+): void {
+  for (const gate of gates) {
+    const yesProb = byId.get(`gate:${gate.componentId}`)?.yes ?? 0.0;
+    const keep = yesProb >= gate.threshold;
+    if (!keep) prunedIds.add(gate.componentId);
+    decisions.push(
+      Object.freeze({
+        kind: 'gate',
+        target: gate.componentId,
+        chosen: keep ? 'yes' : 'no',
+        probability: keep ? yesProb : 1.0 - yesProb,
+        keptComponentIds: keep ? [gate.componentId] : [],
+        prunedComponentIds: keep ? [] : [gate.componentId],
+      }),
+    );
+  }
+}
+
+/**
+ * Keeps the chosen option of each variant group and prunes the others.
+ * Returns the reason to abstain when a group with `allowNone: false` has no
+ * option above its confidence threshold, or null when every group resolved.
+ */
+function applyVariantAnswers(
+  variants: readonly VariantGroupSpec[],
+  byId: ReadonlyMap<string, DecisionAnswer>,
+  globalMinConfidence: number,
+  prunedIds: Set<string>,
+  decisions: GateDecisionRecord[],
+): string | null {
+  for (const group of variants) {
+    const ans = byId.get(`variant:${group.group}`);
+    const minConf = Math.max(group.minConfidence, globalMinConfidence);
+    const chosen =
+      ans?.pick({minProbability: minConf, abstainLabel: group.allowNone ? 'none' : null}) ?? null;
+    const prob = ans ? ans.top()[1] : 0.0;
+    if (chosen === null && !group.allowNone) {
+      return `Variant group '${group.group}' has no selected option at or above minConfidence ${minConf} (top probability ${prob}).`;
+    }
+    const kept = group.options.filter(o => o.name === chosen).map(o => o.componentId);
+    const pruned = group.options.filter(o => o.name !== chosen).map(o => o.componentId);
+    for (const id of pruned) prunedIds.add(id);
+    decisions.push(
+      Object.freeze({
+        kind: 'variant',
+        target: group.group,
+        chosen: chosen ?? 'none',
+        probability: prob,
+        keptComponentIds: Object.freeze(kept),
+        prunedComponentIds: Object.freeze(pruned),
+      }),
+    );
+  }
+  return null;
+}
+
+function gatedResult(
+  templateId: string,
+  fields: Partial<Omit<GatedTemplateResult, 'templateId'>> & {reason: string},
+): GatedTemplateResult {
+  return Object.freeze({
+    messages: Object.freeze(fields.messages ?? []),
+    templateId,
+    keptComponentIds: Object.freeze(fields.keptComponentIds ?? []),
+    prunedComponentIds: Object.freeze(fields.prunedComponentIds ?? []),
+    decisions: Object.freeze(fields.decisions ?? []),
+    decisionCalls: fields.decisionCalls ?? 0,
+    abstained: fields.abstained ?? true,
+    reason: fields.reason,
+  });
 }
 
 /**
@@ -588,27 +847,35 @@ export class GatedTemplateEvaluator {
   private readonly _model: DecisionModel;
   private readonly _catalogs: readonly CatalogApi[];
   private readonly _graph: CatalogDecisionGraph;
-  private readonly _templatesById: ReadonlyMap<string, GatedTemplateSpec>;
+  private readonly _templatesById: ReadonlyMap<string, PreparedTemplate>;
   private readonly _maxPairs: number;
   private readonly _minConfidence: number;
   private readonly _timeoutSeconds: number | null;
+  private readonly _maxValuesChars: number;
 
   constructor(decisionModel: DecisionModel, options: GatedTemplateEvaluatorOptions) {
     requireV10Catalogs(options.transportCatalogs, 'GatedTemplateEvaluator');
     this._model = decisionModel;
     this._catalogs = Object.freeze([...options.transportCatalogs]);
     this._graph = new CatalogDecisionGraph(this._catalogs);
-    const map = new Map<string, GatedTemplateSpec>();
-    for (const t of options.templates) {
-      map.set(t.id, t);
+    const map = new Map<string, PreparedTemplate>();
+    for (const spec of options.templates) {
+      if (map.has(spec.id)) {
+        throw new A2uiCatalogError(`Duplicate gated template id '${spec.id}'.`);
+      }
+      map.set(spec.id, {spec, ...extractGatesAndVariants(spec.components)});
     }
     this._templatesById = map;
-    this._maxPairs = options.maxPairs ?? DEFAULT_MAX_PAIRS;
+    this._maxPairs = validatePositiveInteger(options.maxPairs ?? DEFAULT_MAX_PAIRS, 'maxPairs');
     this._minConfidence = validateUnitInterval(
       options.minConfidence ?? DEFAULT_MIN_CONFIDENCE,
       'minConfidence',
     );
     this._timeoutSeconds = options.timeoutSeconds ?? null;
+    this._maxValuesChars = validatePositiveInteger(
+      options.maxValuesChars ?? DEFAULT_MAX_VALUES_CHARS,
+      'maxValuesChars',
+    );
   }
 
   async evaluate(
@@ -617,108 +884,66 @@ export class GatedTemplateEvaluator {
     payload: unknown,
     options: EvaluateGatedOptions = {},
   ): Promise<GatedTemplateResult> {
-    const spec = this._templatesById.get(templateId);
-    if (!spec) {
-      throw new RangeError(`Unknown gated template '${templateId}'.`);
+    const prepared = this._templatesById.get(templateId);
+    if (!prepared) {
+      throw new A2uiValidationError(`Unknown gated template '${templateId}'.`);
     }
-    const coerced = coerceDecisionPayload(payload);
-    const rootObj: Record<string, unknown> = Array.isArray(coerced) ? {items: coerced} : coerced;
-    const redacted = redactPayload(rootObj);
-    const {gates, variants} = extractGatesAndVariants(spec.components);
-
-    const questions: DecisionQuestion[] = [];
-    for (const gate of gates) {
-      questions.push(
-        new DecisionQuestion({
-          id: `gate:${gate.componentId}`,
-          kind: QuestionKind.BOOLEAN,
-          prompt: gate.condition,
-        }),
-      );
+    const {spec} = prepared;
+    const payloadResult = coerceAndRedactPayload(payload);
+    if (!payloadResult.ok) {
+      return gatedResult(spec.id, {reason: payloadResult.reason});
     }
-    for (const group of variants) {
-      questions.push(
-        new DecisionQuestion({
-          id: `variant:${group.group}`,
-          kind: QuestionKind.CHOICE,
-          prompt: group.prompt,
-          options: group.options.map(o => o.name),
-          optionTexts: group.options.map(o => o.description),
-          allowNone: group.allowNone,
-        }),
-      );
+    const redacted = payloadResult.data;
+    const missing = spec.requiredPaths.filter(path => !resolveJsonPointer(redacted, path).found);
+    if (missing.length > 0) {
+      return gatedResult(spec.id, {
+        reason: `Payload is missing required paths ${JSON.stringify(missing)}.`,
+      });
     }
 
+    const questions = buildTemplateQuestions(prepared);
     if (questions.length > this._maxPairs) {
       throw new A2uiValidationError(
         `GatedTemplateSpec '${templateId}' has ${questions.length} decisions, exceeding maxPairs (${this._maxPairs}).`,
       );
     }
-
-    const prunedIds = new Set<string>();
-    const decisions: GateDecisionRecord[] = [];
+    let byId = new Map<string, DecisionAnswer>();
     let decisionCalls = 0;
-
     if (questions.length > 0) {
       const batch = new DecisionBatch({
-        state: `${intent}\n${JSON.stringify(redacted)}`,
+        state: formatGatedState(intent, redacted, this._maxValuesChars),
         questions,
       });
       const answers = await invokeDecisionModel(this._model, batch, {
         timeoutSeconds: this._timeoutSeconds,
       });
+      byId = new Map(answers.map(a => [a.questionId, a]));
       decisionCalls = 1;
-      const byId = new Map(answers.map(a => [a.questionId, a]));
-
-      for (const gate of gates) {
-        const ans = byId.get(`gate:${gate.componentId}`);
-        const yesProb = ans?.yes ?? 0.0;
-        const keep = yesProb >= gate.threshold;
-        if (!keep) prunedIds.add(gate.componentId);
-        decisions.push(
-          Object.freeze({
-            kind: 'gate',
-            target: gate.componentId,
-            chosen: keep ? 'yes' : 'no',
-            probability: keep ? yesProb : 1.0 - yesProb,
-            keptComponentIds: keep ? [gate.componentId] : [],
-            prunedComponentIds: keep ? [] : [gate.componentId],
-          }),
-        );
-      }
-
-      for (const group of variants) {
-        const ans = byId.get(`variant:${group.group}`);
-        const minConf = Math.max(group.minConfidence, this._minConfidence);
-        const chosen =
-          ans?.pick({
-            minProbability: minConf,
-            abstainLabel: group.allowNone ? 'none' : null,
-          }) ?? null;
-        const prob = ans ? ans.top()[1] : 0.0;
-        const keptForGroup: string[] = [];
-        const prunedForGroup: string[] = [];
-        for (const opt of group.options) {
-          if (chosen !== null && opt.name === chosen) {
-            keptForGroup.push(opt.componentId);
-          } else {
-            prunedIds.add(opt.componentId);
-            prunedForGroup.push(opt.componentId);
-          }
-        }
-        decisions.push(
-          Object.freeze({
-            kind: 'variant',
-            target: group.group,
-            chosen: chosen ?? 'none',
-            probability: prob,
-            keptComponentIds: Object.freeze(keptForGroup),
-            prunedComponentIds: Object.freeze(prunedForGroup),
-          }),
-        );
-      }
     }
 
+    const prunedIds = new Set<string>();
+    const decisions: GateDecisionRecord[] = [];
+    applyGateAnswers(prepared.gates, byId, prunedIds, decisions);
+    const abstainReason = applyVariantAnswers(
+      prepared.variants,
+      byId,
+      this._minConfidence,
+      prunedIds,
+      decisions,
+    );
+    if (abstainReason !== null) {
+      return gatedResult(spec.id, {reason: abstainReason, decisions, decisionCalls});
+    }
+    return this.renderPruned(spec, prunedIds, redacted, {decisions, decisionCalls}, options);
+  }
+
+  private renderPruned(
+    spec: GatedTemplateSpec,
+    prunedIds: ReadonlySet<string>,
+    redacted: Readonly<Record<string, unknown>>,
+    record: {decisions: readonly GateDecisionRecord[]; decisionCalls: number},
+    options: EvaluateGatedOptions,
+  ): GatedTemplateResult {
     const keptComps = pruneComponents(spec.components, prunedIds, {
       graph: this._graph,
       surfaceCatalogId: spec.catalogId ?? this._graph.surfaceCatalogId,
@@ -729,14 +954,9 @@ export class GatedTemplateEvaluator {
       .map(c => (typeof c.id === 'string' ? c.id : ''))
       .filter(id => id && !keptIdSet.has(id));
     if (keptComps.length === 0) {
-      return Object.freeze({
-        messages: [],
-        templateId: spec.id,
-        keptComponentIds: Object.freeze([]),
-        prunedComponentIds: Object.freeze(allPrunedIds),
-        decisions: Object.freeze(decisions),
-        decisionCalls,
-        abstained: true,
+      return gatedResult(spec.id, {
+        ...record,
+        prunedComponentIds: allPrunedIds,
         reason: "Root component 'root' was pruned after required child removal.",
       });
     }
@@ -752,17 +972,16 @@ export class GatedTemplateEvaluator {
     if (spec.sendDataModel) {
       createSurface.sendDataModel = true;
     }
-    const messages = [{version: '1.0', createSurface}] as unknown as AgentToRendererMessage[];
     const state = options.rendererState ?? new RendererState([...this._catalogs]);
+    const messages = withSurfaceReplacement(state, surfaceId, [
+      {version: '1.0', createSurface} as unknown as AgentToRendererMessage,
+    ]);
     state.commit(messages);
-
-    return Object.freeze({
+    return gatedResult(spec.id, {
+      ...record,
       messages,
-      templateId: spec.id,
-      keptComponentIds: Object.freeze(keptIds),
-      prunedComponentIds: Object.freeze(allPrunedIds),
-      decisions: Object.freeze(decisions),
-      decisionCalls,
+      keptComponentIds: keptIds,
+      prunedComponentIds: allPrunedIds,
       abstained: false,
       reason: 'evaluated',
     });

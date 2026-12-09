@@ -21,6 +21,7 @@
 import {
   A2uiCatalogError,
   A2uiRpcError,
+  A2uiValidationError,
   AgentFunction,
   type AgentFunctionContext,
   RpcErrorCode,
@@ -40,21 +41,23 @@ const YES_PROBABILITY_THRESHOLD = 0.5;
 
 function validateNonEmptyString(fieldName: string, value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) {
-    throw new RangeError(`${fieldName} must be a non-empty string.`);
+    throw new A2uiValidationError(`${fieldName} must be a non-empty string.`);
   }
   return value;
 }
 
 function validatePositiveInt(fieldName: string, value: unknown): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
-    throw new RangeError(`${fieldName} must be a positive integer, got ${String(value)}.`);
+    throw new A2uiValidationError(`${fieldName} must be a positive integer, got ${String(value)}.`);
   }
   return value;
 }
 
 function validatePositiveFiniteNumber(fieldName: string, value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0.0) {
-    throw new RangeError(`${fieldName} must be a finite positive number, got ${String(value)}.`);
+    throw new A2uiValidationError(
+      `${fieldName} must be a finite positive number, got ${String(value)}.`,
+    );
   }
   return value;
 }
@@ -78,10 +81,12 @@ export class NamedPredicateSpec {
   constructor(init: NamedPredicateSpecInit) {
     const name = validateNonEmptyString('NamedPredicateSpec.name', init.name);
     if (!UAX31_IDENTIFIER_RE.test(name)) {
-      throw new RangeError(`NamedPredicateSpec.name '${name}' must be a valid UAX #31 identifier.`);
+      throw new A2uiValidationError(
+        `NamedPredicateSpec.name '${name}' must be a valid UAX #31 identifier.`,
+      );
     }
     if (FORBIDDEN_GENERIC_NAMES.has(name)) {
-      throw new RangeError(
+      throw new A2uiValidationError(
         `Generic predicate name '${name}' is forbidden; register a domain-specific server-owned predicate instead.`,
       );
     }
@@ -263,17 +268,21 @@ export function buildPredicateAgentFunctions(
   options: {sessionId: string; rateLimiter: SessionRateLimiter},
 ): AgentFunction[] {
   if (typeof decisionModel !== 'function') {
-    throw new TypeError('buildPredicateAgentFunctions requires a callable DecisionModel.');
+    throw new A2uiValidationError(
+      'buildPredicateAgentFunctions requires a callable DecisionModel.',
+    );
   }
   const sessionId = validateNonEmptyString('sessionId', options.sessionId);
   if (!(options.rateLimiter instanceof SessionRateLimiter)) {
-    throw new TypeError('buildPredicateAgentFunctions requires a SessionRateLimiter instance.');
+    throw new A2uiValidationError(
+      'buildPredicateAgentFunctions requires a SessionRateLimiter instance.',
+    );
   }
   const seen = new Set<string>();
   const functions: AgentFunction[] = [];
   for (const spec of specs) {
     if (!(spec instanceof NamedPredicateSpec)) {
-      throw new TypeError('Expected NamedPredicateSpec instances in specs.');
+      throw new A2uiValidationError('Expected NamedPredicateSpec instances in specs.');
     }
     if (seen.has(spec.name)) {
       throw new A2uiCatalogError(`Duplicate decision predicate name: '${spec.name}'.`);

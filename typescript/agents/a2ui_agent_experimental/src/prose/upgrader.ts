@@ -21,6 +21,7 @@
 import {
   A2uiCatalogError,
   A2uiError,
+  A2uiValidationError,
   type AgentToRendererMessage,
   type CatalogApi,
   ExpressCompiler,
@@ -30,9 +31,11 @@ import {
 import {type SurfaceTemplate} from '../binder/binder.js';
 import {
   isPlainObject,
+  raceWithAbortingTimeout,
   renderSingleSurfaceExpress,
   requireV10Catalogs,
   validateUnitInterval,
+  withSurfaceReplacement,
 } from '../internal.js';
 import {
   DecisionBatch,
@@ -179,12 +182,14 @@ export class TypedFieldSpec {
 
   constructor(init: {path: string; fieldType: FieldType; description: string; required?: boolean}) {
     if (!FLAT_POINTER_RE.test(init.path)) {
-      throw new RangeError(
+      throw new A2uiValidationError(
         `TypedFieldSpec.path must be a single-segment JSON Pointer (e.g. '/field'), got '${init.path}'.`,
       );
     }
     if (!init.description.trim()) {
-      throw new RangeError(`TypedFieldSpec '${init.path}' requires a non-empty description.`);
+      throw new A2uiValidationError(
+        `TypedFieldSpec '${init.path}' requires a non-empty description.`,
+      );
     }
     this.path = init.path;
     this.fieldType = init.fieldType;
@@ -211,18 +216,24 @@ export class ProseTemplateSpec {
     fields: readonly TypedFieldSpec[];
   }) {
     if (typeof init.id !== 'string' || !init.id.trim()) {
-      throw new RangeError('ProseTemplateSpec.id must be non-empty.');
+      throw new A2uiValidationError('ProseTemplateSpec.id must be non-empty.');
     }
     if (init.id.trim() === 'none') {
-      throw new RangeError("ProseTemplateSpec.id cannot be 'none' (reserved for abstention).");
+      throw new A2uiValidationError(
+        "ProseTemplateSpec.id cannot be 'none' (reserved for abstention).",
+      );
     }
     if (init.fields.length === 0) {
-      throw new RangeError(`ProseTemplateSpec '${init.id}' must declare at least one field.`);
+      throw new A2uiValidationError(
+        `ProseTemplateSpec '${init.id}' must declare at least one field.`,
+      );
     }
     const seen = new Set<string>();
     for (const f of init.fields) {
       if (seen.has(f.path)) {
-        throw new RangeError(`Duplicate field path '${f.path}' in ProseTemplateSpec '${init.id}'.`);
+        throw new A2uiValidationError(
+          `Duplicate field path '${f.path}' in ProseTemplateSpec '${init.id}'.`,
+        );
       }
       seen.add(f.path);
     }
@@ -311,17 +322,27 @@ export class FieldExtractionError extends A2uiError {
   }
 }
 
+/**
+ * Per-call options a `FieldExtractor` receives.
+ */
+export interface FieldExtractOptions {
+  readonly userQuery?: string;
+  /** Aborted when the upgrader stops waiting, for example on timeout. */
+  readonly signal?: AbortSignal;
+}
+
 export interface FieldExtractor {
   extract(
     prose: string,
     fields: readonly TypedFieldSpec[],
-    options?: {userQuery?: string},
+    options?: FieldExtractOptions,
   ): Promise<ExtractionResult>;
 }
 
 export type StructuredJsonCaller = (
   prompt: string,
   jsonSchema: Readonly<Record<string, unknown>>,
+  options?: {readonly signal?: AbortSignal},
 ) => Promise<Record<string, unknown>>;
 
 function fieldJsonSchema(fieldType: FieldType): Record<string, unknown> {
@@ -383,6 +404,28 @@ export function buildExtractionPrompt(
   );
 }
 
+/**
+ * Converts one raw structured-output entry into an `ExtractedField`, failing
+ * closed: a missing `confidence` reads as 0.0, a missing `p_null` as 1.0,
+ * only `found: true` counts as found, and any truthy `truncated` or
+ * `needs_review` counts as set.
+ */
+function extractedFieldFromEntry(path: string, entry: unknown): ExtractedField {
+  if (!isPlainObject(entry)) {
+    return new ExtractedField({path, found: false, value: null});
+  }
+  return new ExtractedField({
+    path,
+    value: entry.value ?? null,
+    found: entry.found === true,
+    confidence: typeof entry.confidence === 'number' ? entry.confidence : 0.0,
+    pNull: typeof entry.p_null === 'number' ? entry.p_null : 1.0,
+    truncated: Boolean(entry.truncated),
+    needsReview: Boolean(entry.needs_review),
+    sourceSpan: typeof entry.source_span === 'string' ? entry.source_span : null,
+  });
+}
+
 export class StructuredOutputExtractor implements FieldExtractor {
   private readonly _caller: StructuredJsonCaller;
   readonly modelId: string;
@@ -395,34 +438,26 @@ export class StructuredOutputExtractor implements FieldExtractor {
   async extract(
     prose: string,
     fields: readonly TypedFieldSpec[],
-    options: {userQuery?: string} = {},
+    options: FieldExtractOptions = {},
   ): Promise<ExtractionResult> {
     const start = performance.now();
     const schema = buildExtractionJsonSchema(fields);
     const prompt = buildExtractionPrompt(prose, fields, options.userQuery ?? '');
-    let raw: Record<string, unknown>;
+    let raw: unknown;
     try {
-      raw = await this._caller(prompt, schema);
+      raw = await this._caller(prompt, schema, {signal: options.signal});
     } catch (err) {
       throw new FieldExtractionError(`Structured extractor call failed: ${String(err)}`);
     }
+    if (!isPlainObject(raw)) {
+      throw new FieldExtractionError(
+        `Structured extractor must return a JSON object, got ${raw === null ? 'null' : Array.isArray(raw) ? 'array' : typeof raw}.`,
+        'FIELD_EXTRACTION_CONTRACT_ERROR',
+      );
+    }
     const extracted: Record<string, ExtractedField> = {};
     for (const field of fields) {
-      const entry = raw[field.path];
-      if (!isPlainObject(entry)) {
-        extracted[field.path] = new ExtractedField({path: field.path, found: false, value: null});
-        continue;
-      }
-      extracted[field.path] = new ExtractedField({
-        path: field.path,
-        value: entry.value ?? null,
-        found: Boolean(entry.found),
-        confidence: typeof entry.confidence === 'number' ? entry.confidence : 1.0,
-        pNull: typeof entry.p_null === 'number' ? entry.p_null : 0.0,
-        truncated: Boolean(entry.truncated),
-        needsReview: Boolean(entry.needs_review),
-        sourceSpan: typeof entry.source_span === 'string' ? entry.source_span : null,
-      });
+      extracted[field.path] = extractedFieldFromEntry(field.path, raw[field.path]);
     }
     return Object.freeze({
       fields: Object.freeze(extracted),
@@ -592,47 +627,52 @@ function parseTimeMatch(
   return [h, m, s];
 }
 
+/**
+ * Returns the time tokens to compare: those overlapping the span inside the
+ * prose when its bounds are known, or those inside the span text otherwise.
+ */
+function timeCandidates(
+  normSpan: string,
+  normProse?: string,
+  spanBounds?: readonly [number, number],
+): RegExpMatchArray[] {
+  if (normProse === undefined || spanBounds === undefined) {
+    return [...normSpan.matchAll(TIME_TOKEN_RE)];
+  }
+  const [start, end] = spanBounds;
+  return [...normProse.matchAll(TIME_TOKEN_RE)].filter(m => {
+    const mStart = m.index ?? 0;
+    return mStart < end && mStart + m[0].length > start;
+  });
+}
+
+/** Seconds match when both are equal, or when the one given is zero. */
+function secondsCompatible(targetS: number | null, s: number | null): boolean {
+  if (targetS !== null && s !== null) return s === targetS;
+  if (targetS !== null) return targetS === 0;
+  return s === null || s === 0;
+}
+
 function timeMatchesSpan(
   value: string,
   normSpan: string,
   normProse?: string,
   spanBounds?: readonly [number, number],
 ): boolean {
-  const valNorm = normalizeText(value);
-  const valMatch = TIME_TOKEN_FULL_RE.exec(valNorm);
+  const valMatch = TIME_TOKEN_FULL_RE.exec(normalizeText(value));
   if (!valMatch) return false;
   const target = parseTimeMatch(valMatch[1], valMatch[2], valMatch[3], valMatch[4]);
   if (!target) return false;
   const [targetH, targetM, targetS] = target;
-
-  const candidates: RegExpMatchArray[] = [];
-  if (normProse !== undefined && spanBounds !== undefined) {
-    const [start, end] = spanBounds;
-    for (const m of normProse.matchAll(TIME_TOKEN_RE)) {
-      const mStart = m.index ?? 0;
-      const mEnd = mStart + m[0].length;
-      if (mStart < end && mEnd > start) candidates.push(m);
-    }
-  } else {
-    candidates.push(...normSpan.matchAll(TIME_TOKEN_RE));
-  }
-
-  for (const m of candidates) {
+  return timeCandidates(normSpan, normProse, spanBounds).some(m => {
     const parsed = parseTimeMatch(m[1], m[2], m[3], m[4]);
-    if (!parsed) continue;
-    const [h, min, s] = parsed;
-    if (h !== targetH || min !== targetM) continue;
-    if (targetS !== null && s !== null) {
-      if (s === targetS) return true;
-    } else if (targetS !== null) {
-      if (targetS === 0) return true;
-    } else if (s !== null) {
-      if (s === 0) return true;
-    } else {
-      return true;
-    }
-  }
-  return false;
+    return (
+      parsed !== null &&
+      parsed[0] === targetH &&
+      parsed[1] === targetM &&
+      secondsCompatible(targetS, parsed[2])
+    );
+  });
 }
 
 function clauseBoundsIn(text: string, start: number, end: number): readonly [number, number] {
@@ -770,6 +810,77 @@ function booleanFalseGrounded(normSpan: string): boolean {
   return false;
 }
 
+interface GroundingContext {
+  readonly normProse: string;
+  readonly normSpan: string;
+  /** Start and end of the span inside `normProse`. */
+  readonly spanBounds: readonly [number, number];
+}
+
+function numberGrounded(value: number, ctx: GroundingContext): boolean {
+  if (!Number.isFinite(value)) return false;
+  for (const match of ctx.normProse.matchAll(NUMBER_TOKEN_RE)) {
+    const mStart = match.index ?? 0;
+    const mEnd = mStart + match[0].length;
+    if (mStart < ctx.spanBounds[0] || mEnd > ctx.spanBounds[1]) continue;
+    const parsed = Number(match[0].replace(/,/g, ''));
+    const tol = Math.max(1e-6 * Math.max(Math.abs(parsed), Math.abs(value)), 1e-9);
+    if (Number.isFinite(parsed) && Math.abs(parsed - value) <= tol) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function booleanTrueGrounded(ctx: GroundingContext): boolean {
+  const {normProse, normSpan} = ctx;
+  const trueMatch = BOOL_TRUE_RE.exec(normSpan);
+  if (!trueMatch) return false;
+  const [clauseStart, clauseEnd] = clauseBoundsIn(
+    normSpan,
+    trueMatch.index,
+    trueMatch.index + trueMatch[0].length,
+  );
+  if (BOOL_FALSE_RE.test(normSpan.slice(clauseStart, clauseEnd))) return false;
+  if (hasPrecedingNegation(normSpan.slice(0, trueMatch.index), trueMatch[0], 3)) return false;
+  const valStartInProse = ctx.spanBounds[0] + trueMatch.index;
+  return !hasPrecedingNegation(normProse.slice(0, valStartInProse), trueMatch[0], 3);
+}
+
+function everyStringItem(value: unknown, check: (item: string) => boolean): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every(item => typeof item === 'string' && check(item))
+  );
+}
+
+/**
+ * Per-type grounding checks. Each assumes `field.value` already has the
+ * runtime type its `FieldType` requires (see `valueMatchesFieldType`).
+ */
+const GROUNDING_CHECKS: Readonly<
+  Record<FieldType, (value: unknown, ctx: GroundingContext) => boolean>
+> = {
+  [FieldType.TEXT]: (value, ctx) =>
+    textGroundedWithoutNegation(ctx.normProse, ctx.normSpan, normalizeText(value as string)),
+  [FieldType.LIST_TEXT]: (value, ctx) =>
+    everyStringItem(value, item =>
+      textGroundedWithoutNegation(ctx.normProse, ctx.normSpan, normalizeText(item)),
+    ),
+  [FieldType.NUMBER]: (value, ctx) => numberGrounded(value as number, ctx),
+  [FieldType.BOOLEAN]: (value, ctx) =>
+    value ? booleanTrueGrounded(ctx) : booleanFalseGrounded(ctx.normSpan),
+  [FieldType.DATE]: (value, ctx) => dateMatchesSpan(value as string, ctx.normSpan),
+  [FieldType.LIST_DATE]: (value, ctx) =>
+    everyStringItem(value, item => dateMatchesSpan(item, ctx.normSpan)),
+  [FieldType.TIME]: (value, ctx) =>
+    timeMatchesSpan(value as string, ctx.normSpan, ctx.normProse, ctx.spanBounds),
+  [FieldType.DATETIME]: (value, ctx) =>
+    datetimeMatchesSpan(value as string, ctx.normSpan, ctx.normProse, ctx.spanBounds),
+  [FieldType.DURATION]: (value, ctx) => durationMatchesSpan(value as string, ctx.normSpan),
+};
+
 function isFieldValueGrounded(spec: TypedFieldSpec, field: ExtractedField, prose: string): boolean {
   const span = field.sourceSpan;
   if (!span || !span.trim()) return false;
@@ -777,109 +888,77 @@ function isFieldValueGrounded(spec: TypedFieldSpec, field: ExtractedField, prose
   const normSpan = normalizeText(span);
   const proseSpanMatch = tokenBoundarySearch(normProse, normSpan);
   if (!proseSpanMatch) return false;
-  const spanBounds: readonly [number, number] = [
-    proseSpanMatch.index,
-    proseSpanMatch.index + proseSpanMatch[0].length,
-  ];
+  const check = GROUNDING_CHECKS[spec.fieldType];
+  if (!check || !valueMatchesFieldType(spec.fieldType, field.value)) return false;
+  return check(field.value, {
+    normProse,
+    normSpan,
+    spanBounds: [proseSpanMatch.index, proseSpanMatch.index + proseSpanMatch[0].length],
+  });
+}
 
-  if (spec.fieldType === FieldType.TEXT && typeof field.value === 'string') {
-    return textGroundedWithoutNegation(normProse, normSpan, normalizeText(field.value));
+/**
+ * Returns whether `value` has the runtime type `fieldType` requires.
+ */
+function valueMatchesFieldType(fieldType: FieldType, value: unknown): boolean {
+  switch (fieldType) {
+    case FieldType.NUMBER:
+      return typeof value === 'number' && Number.isFinite(value);
+    case FieldType.BOOLEAN:
+      return typeof value === 'boolean';
+    case FieldType.LIST_TEXT:
+    case FieldType.LIST_DATE:
+      return Array.isArray(value) && value.every(item => typeof item === 'string');
+    case FieldType.TEXT:
+    case FieldType.DATE:
+    case FieldType.TIME:
+    case FieldType.DATETIME:
+    case FieldType.DURATION:
+      return typeof value === 'string';
+    default:
+      return false;
   }
-  if (spec.fieldType === FieldType.LIST_TEXT && Array.isArray(field.value)) {
-    return (
-      field.value.length > 0 &&
-      field.value.every(
-        item =>
-          typeof item === 'string' &&
-          textGroundedWithoutNegation(normProse, normSpan, normalizeText(item)),
-      )
-    );
-  }
-  if (spec.fieldType === FieldType.NUMBER && typeof field.value === 'number') {
-    if (!Number.isFinite(field.value)) return false;
-    for (const match of normProse.matchAll(NUMBER_TOKEN_RE)) {
-      const mStart = match.index ?? 0;
-      const mEnd = mStart + match[0].length;
-      if (mStart < spanBounds[0] || mEnd > spanBounds[1]) continue;
-      const parsed = Number(match[0].replace(/,/g, ''));
-      const tol = Math.max(1e-6 * Math.max(Math.abs(parsed), Math.abs(field.value)), 1e-9);
-      if (Number.isFinite(parsed) && Math.abs(parsed - field.value) <= tol) {
-        return true;
-      }
-    }
-    return false;
-  }
-  if (spec.fieldType === FieldType.BOOLEAN && typeof field.value === 'boolean') {
-    if (field.value) {
-      const trueMatch = BOOL_TRUE_RE.exec(normSpan);
-      if (!trueMatch) return false;
-      const [clauseStart, clauseEnd] = clauseBoundsIn(
-        normSpan,
-        trueMatch.index,
-        trueMatch.index + trueMatch[0].length,
-      );
-      if (BOOL_FALSE_RE.test(normSpan.slice(clauseStart, clauseEnd))) {
-        return false;
-      }
-      if (hasPrecedingNegation(normSpan.slice(0, trueMatch.index), trueMatch[0], 3)) {
-        return false;
-      }
-      const valStartInProse = proseSpanMatch.index + trueMatch.index;
-      if (hasPrecedingNegation(normProse.slice(0, valStartInProse), trueMatch[0], 3)) {
-        return false;
-      }
-      return true;
-    }
-    return booleanFalseGrounded(normSpan);
-  }
-  if (spec.fieldType === FieldType.DATE && typeof field.value === 'string') {
-    return dateMatchesSpan(field.value, normSpan);
-  }
-  if (spec.fieldType === FieldType.LIST_DATE && Array.isArray(field.value)) {
-    return (
-      field.value.length > 0 &&
-      field.value.every(item => typeof item === 'string' && dateMatchesSpan(item, normSpan))
-    );
-  }
-  if (spec.fieldType === FieldType.TIME && typeof field.value === 'string') {
-    return timeMatchesSpan(field.value, normSpan, normProse, spanBounds);
-  }
-  if (spec.fieldType === FieldType.DATETIME && typeof field.value === 'string') {
-    return datetimeMatchesSpan(field.value, normSpan, normProse, spanBounds);
-  }
-  if (spec.fieldType === FieldType.DURATION && typeof field.value === 'string') {
-    return durationMatchesSpan(field.value, normSpan);
-  }
-  return false;
 }
 
 async function awaitExtractorWithTimeout(
-  promise: Promise<ExtractionResult>,
+  run: (signal: AbortSignal) => Promise<ExtractionResult>,
   timeoutSeconds: number | null,
 ): Promise<ExtractionResult> {
-  if (timeoutSeconds === null) {
-    return await promise;
+  const controller = new AbortController();
+  return await raceWithAbortingTimeout(
+    Promise.resolve().then(() => run(controller.signal)),
+    timeoutSeconds,
+    controller,
+    () =>
+      new FieldExtractionError(
+        `Field extractor timed out after ${timeoutSeconds}s.`,
+        'FIELD_EXTRACTION_TIMEOUT',
+      ),
+  );
+}
+
+/**
+ * Checks the extractor's flags and scores, treating a non-finite
+ * `confidence` or `pNull` as a failure.
+ */
+function scoreFailure(
+  spec: TypedFieldSpec,
+  field: ExtractedField,
+  thresholds: ExtractionThresholds,
+): string | null {
+  if (thresholds.rejectTruncated && field.truncated) {
+    return `Field '${spec.path}' was truncated.`;
   }
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => {
-          reject(
-            new FieldExtractionError(
-              `Field extractor timed out after ${timeoutSeconds}s.`,
-              'FIELD_EXTRACTION_TIMEOUT',
-            ),
-          );
-        }, timeoutSeconds * 1000);
-      }),
-    ]);
-  } finally {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
+  if (thresholds.rejectNeedsReview && field.needsReview) {
+    return `Field '${spec.path}' flagged needs_review.`;
   }
+  if (!Number.isFinite(field.confidence) || field.confidence < thresholds.minFieldConfidence) {
+    return `Field '${spec.path}' confidence ${field.confidence} below threshold.`;
+  }
+  if (!Number.isFinite(field.pNull) || field.pNull > thresholds.maxPNull) {
+    return `Field '${spec.path}' p_null ${field.pNull} exceeds threshold.`;
+  }
+  return null;
 }
 
 function checkFieldGuardrails(
@@ -891,18 +970,11 @@ function checkFieldGuardrails(
   if (!field || !field.found || field.value === null || field.value === undefined) {
     return spec.required ? `Missing required field '${spec.path}'.` : null;
   }
-  if (thresholds.rejectTruncated && field.truncated) {
-    return `Field '${spec.path}' was truncated.`;
+  if (!valueMatchesFieldType(spec.fieldType, field.value)) {
+    return `Field '${spec.path}' value does not match field type '${spec.fieldType}'.`;
   }
-  if (thresholds.rejectNeedsReview && field.needsReview) {
-    return `Field '${spec.path}' flagged needs_review.`;
-  }
-  if (field.confidence < thresholds.minFieldConfidence) {
-    return `Field '${spec.path}' confidence ${field.confidence} below threshold.`;
-  }
-  if (field.pNull > thresholds.maxPNull) {
-    return `Field '${spec.path}' p_null ${field.pNull} exceeds threshold.`;
-  }
+  const failure = scoreFailure(spec, field, thresholds);
+  if (failure !== null) return failure;
   if (thresholds.requireGroundedSpan && !isFieldValueGrounded(spec, field, prose)) {
     return `Field '${spec.path}' failed grounding check against prose.`;
   }
@@ -942,7 +1014,7 @@ export class ProseSurfaceUpgrader {
   ) {
     requireV10Catalogs(options.transportCatalogs, 'ProseSurfaceUpgrader');
     if (options.templates.length === 0) {
-      throw new RangeError('ProseSurfaceUpgrader requires at least one template.');
+      throw new A2uiValidationError('ProseSurfaceUpgrader requires at least one template.');
     }
     const seenIds = new Set<string>();
     for (const tmpl of options.templates) {
@@ -970,6 +1042,69 @@ export class ProseSurfaceUpgrader {
 
   async upgrade(prose: string, options: UpgradeProseOptions = {}): Promise<ProseUpgradeResult> {
     const userQuery = options.userQuery ?? '';
+    const selection = await this.selectTemplate(prose, userQuery);
+    if (typeof selection.outcome === 'string') {
+      return proseResult({...selection.scores, reason: selection.outcome});
+    }
+    const template = selection.outcome;
+    const scores = {...selection.scores, templateId: template.id};
+
+    const extractStart = performance.now();
+    let extraction: ExtractionResult;
+    try {
+      extraction = await awaitExtractorWithTimeout(
+        signal => this._extractor.extract(prose, template.fields, {userQuery, signal}),
+        this._timeoutSeconds,
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return proseResult({
+        ...scores,
+        reason: `Extractor failed: ${message}`,
+        extractionLatencyMs: performance.now() - extractStart,
+      });
+    }
+    const extractionLatencyMs = extraction.latencyMs;
+    const dataModel = this.validatedDataModel(template, extraction, prose);
+    if (typeof dataModel === 'string') {
+      return proseResult({...scores, reason: dataModel, extractionLatencyMs});
+    }
+
+    const surfaceId = options.surfaceId ?? `prose_${template.id}`;
+    const rendered =
+      template.surface instanceof ExpressSurfaceSpec
+        ? renderSingleSurfaceExpress(this._compiler, template.surface.dsl, {
+            surfaceId,
+            dataModel,
+            templateId: template.id,
+            label: 'Prose surface template',
+          })
+        : template.surface.render(surfaceId, dataModel);
+    const state = options.rendererState ?? new RendererState([...this._catalogs]);
+    const messages = withSurfaceReplacement(state, surfaceId, rendered);
+    state.commit(messages);
+
+    return proseResult({
+      ...scores,
+      messages,
+      extractedData: Object.freeze(dataModel),
+      abstained: false,
+      reason: 'upgraded',
+      extractionLatencyMs,
+    });
+  }
+
+  /**
+   * Scores the prose gate and template selector, returning the chosen
+   * template or the reason to abstain.
+   */
+  private async selectTemplate(
+    prose: string,
+    userQuery: string,
+  ): Promise<{
+    readonly outcome: ProseTemplateSpec | string;
+    readonly scores: {gateProbability: number; templateConfidence: number};
+  }> {
     const batch = new DecisionBatch({
       state: userQuery ? `Query: ${userQuery}\nProse: ${prose}` : prose,
       questions: [
@@ -992,107 +1127,60 @@ export class ProseSurfaceUpgrader {
       timeoutSeconds: this._timeoutSeconds,
     });
     const byId = new Map(answers.map(a => [a.questionId, a]));
-    const gateProb = byId.get('gate:has_structured_content')?.yes ?? 0.0;
+    const gateProbability = byId.get('gate:has_structured_content')?.yes ?? 0.0;
     const tmplAns = byId.get('select:template');
-    const tmplConf = tmplAns ? tmplAns.top()[1] : 0.0;
-
-    if (gateProb < this._gateThreshold) {
-      return Object.freeze({
-        messages: [],
-        templateId: null,
-        extractedData: {},
-        abstained: true,
-        reason: `Prose gate rejected content (p=${gateProb.toFixed(2)} < ${this._gateThreshold}).`,
-        gateProbability: gateProb,
-        templateConfidence: tmplConf,
-        decisionCalls: 1,
-        extractionLatencyMs: 0.0,
-      });
+    const scores = {gateProbability, templateConfidence: tmplAns ? tmplAns.top()[1] : 0.0};
+    if (gateProbability < this._gateThreshold) {
+      return {
+        outcome: `Prose gate rejected content (p=${gateProbability.toFixed(2)} < ${this._gateThreshold}).`,
+        scores,
+      };
     }
-
     const chosenId = tmplAns?.pick({minProbability: this._minTemplateConfidence}) ?? null;
-    const template = chosenId ? (this._templates.find(t => t.id === chosenId) ?? null) : null;
-    if (!template) {
-      return Object.freeze({
-        messages: [],
-        templateId: null,
-        extractedData: {},
-        abstained: true,
-        reason: 'Template selector abstained or below confidence threshold.',
-        gateProbability: gateProb,
-        templateConfidence: tmplConf,
-        decisionCalls: 1,
-        extractionLatencyMs: 0.0,
-      });
-    }
+    const template = chosenId ? this._templates.find(t => t.id === chosenId) : undefined;
+    return {
+      outcome: template ?? 'Template selector abstained or below confidence threshold.',
+      scores,
+    };
+  }
 
-    const extractStart = performance.now();
-    let extraction: ExtractionResult;
-    try {
-      extraction = await awaitExtractorWithTimeout(
-        Promise.resolve().then(() => this._extractor.extract(prose, template.fields, {userQuery})),
-        this._timeoutSeconds,
-      );
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      return Object.freeze({
-        messages: [],
-        templateId: template.id,
-        extractedData: {},
-        abstained: true,
-        reason: `Extractor failed: ${message}`,
-        gateProbability: gateProb,
-        templateConfidence: tmplConf,
-        decisionCalls: 1,
-        extractionLatencyMs: performance.now() - extractStart,
-      });
-    }
+  /**
+   * Applies the field guardrails, returning the data model or the first failure.
+   */
+  private validatedDataModel(
+    template: ProseTemplateSpec,
+    extraction: ExtractionResult,
+    prose: string,
+  ): Record<string, unknown> | string {
     const dataModel: Record<string, unknown> = {};
     for (const spec of template.fields) {
       const field = extraction.fields[spec.path];
       const failure = checkFieldGuardrails(spec, field, prose, this._thresholds);
-      if (failure !== null) {
-        return Object.freeze({
-          messages: [],
-          templateId: template.id,
-          extractedData: {},
-          abstained: true,
-          reason: failure,
-          gateProbability: gateProb,
-          templateConfidence: tmplConf,
-          decisionCalls: 1,
-          extractionLatencyMs: extraction.latencyMs,
-        });
-      }
+      if (failure !== null) return failure;
       if (field && field.found && field.value !== null && field.value !== undefined) {
         dataModel[spec.key] = field.value;
       }
     }
-
-    const surfaceId = options.surfaceId ?? `prose_${template.id}`;
-    const messages =
-      template.surface instanceof ExpressSurfaceSpec
-        ? renderSingleSurfaceExpress(this._compiler, template.surface.dsl, {
-            surfaceId,
-            dataModel,
-            templateId: template.id,
-            label: 'Prose surface template',
-          })
-        : template.surface.render(surfaceId, dataModel);
-
-    const state = options.rendererState ?? new RendererState([...this._catalogs]);
-    state.commit(messages);
-
-    return Object.freeze({
-      messages,
-      templateId: template.id,
-      extractedData: Object.freeze(dataModel),
-      abstained: false,
-      reason: 'upgraded',
-      gateProbability: gateProb,
-      templateConfidence: tmplConf,
-      decisionCalls: 1,
-      extractionLatencyMs: extraction.latencyMs,
-    });
+    return dataModel;
   }
+}
+
+function proseResult(
+  fields: Partial<ProseUpgradeResult> & {
+    reason: string;
+    gateProbability: number;
+    templateConfidence: number;
+  },
+): ProseUpgradeResult {
+  return Object.freeze({
+    messages: fields.messages ?? [],
+    templateId: fields.templateId ?? null,
+    extractedData: fields.extractedData ?? {},
+    abstained: fields.abstained ?? true,
+    reason: fields.reason,
+    gateProbability: fields.gateProbability,
+    templateConfidence: fields.templateConfidence,
+    decisionCalls: fields.decisionCalls ?? 1,
+    extractionLatencyMs: fields.extractionLatencyMs ?? 0.0,
+  });
 }

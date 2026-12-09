@@ -150,7 +150,7 @@ export class DecisionAnswers {
   require(name: string): DecisionAnswer {
     const ans = this._answers.get(name);
     if (!ans) {
-      throw new RangeError(`Unknown decision answer '${name}'.`);
+      throw new A2uiValidationError(`Unknown decision answer '${name}'.`);
     }
     return ans;
   }

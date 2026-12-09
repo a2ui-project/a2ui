@@ -71,7 +71,7 @@ describe('@a2ui/agent-experimental public API boundary', () => {
     };
     expect(pkg.private).toBe(true);
     const deps = Object.keys(pkg.dependencies ?? {});
-    expect(deps.sort()).toEqual(['@a2ui/agent', '@a2ui/web_core']);
+    expect(deps.sort()).toEqual(['@a2ui/agent']);
     for (const dep of deps) {
       expect(FORBIDDEN_FRAMEWORK_DEPS.has(dep)).toBe(false);
     }

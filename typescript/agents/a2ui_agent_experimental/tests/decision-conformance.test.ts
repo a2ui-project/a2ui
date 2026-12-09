@@ -541,6 +541,9 @@ describe('conformance/experimental/decision/prose.yaml', () => {
 
       const exp = tc.expect as Record<string, unknown>;
       expect(result.abstained).toBe(exp.abstained);
+      if ('extractor_calls' in exp) {
+        expect(extractor.callCount).toBe(exp.extractor_calls);
+      }
       if (exp.abstained) {
         if ('reason_contains' in exp) {
           expect(result.reason.toLowerCase()).toContain(exp.reason_contains as string);

@@ -21,7 +21,7 @@
 import {A2uiError, A2uiValidationError} from '@a2ui/agent';
 import {type PropertyValueType} from '@a2ui/agent/experimental';
 
-import {isPlainObject, validateRfc6901Pointer} from './internal.js';
+import {isPlainObject, toJsonable, validateRfc6901Pointer} from './internal.js';
 
 export const QuestionKind = {
   CHOICE: 'choice',
@@ -97,6 +97,10 @@ const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=
 
 /**
  * Coerces a plain object, array, or JSON-encoded string into a structured decision payload.
+ *
+ * Nested values are copied into JSON-compatible plain data (see `toJsonable`),
+ * so class instances, `Date`s, and other non-plain values cannot carry fields
+ * past redaction.
  */
 export function coerceDecisionPayload(payload: unknown): Record<string, unknown> | unknown[] {
   if (typeof payload === 'string') {
@@ -112,10 +116,10 @@ export function coerceDecisionPayload(payload: unknown): Record<string, unknown>
     return coerceDecisionPayload(decoded);
   }
   if (Array.isArray(payload)) {
-    return payload;
+    return toJsonable(payload) as unknown[];
   }
   if (isPlainObject(payload)) {
-    return payload;
+    return toJsonable(payload) as Record<string, unknown>;
   }
   throw new A2uiValidationError(
     `Payload must be a JSON object or array, got ${payload === null ? 'null' : typeof payload}.`,
@@ -162,6 +166,11 @@ export class MediaInputPart {
       throw new A2uiValidationError('MediaInputPart.uri must use an https:// or gs:// scheme.');
     }
     const maxInlineBytes = init.maxInlineBytes ?? DEFAULT_MAX_INLINE_BYTES;
+    if (!Number.isInteger(maxInlineBytes) || maxInlineBytes <= 0) {
+      throw new A2uiValidationError(
+        `MediaInputPart.maxInlineBytes must be a positive integer, got ${String(maxInlineBytes)}.`,
+      );
+    }
     if (dataB64 !== null) {
       validateInlineBase64(dataB64, maxInlineBytes);
     }
@@ -176,9 +185,6 @@ export class MediaInputPart {
 }
 
 function validateInlineBase64(dataB64: string, maxInlineBytes: number): void {
-  if (maxInlineBytes <= 0) {
-    throw new A2uiValidationError('MediaInputPart.maxInlineBytes must be positive.');
-  }
   const maxB64Chars = Math.ceil(maxInlineBytes / 3) * 4;
   if (dataB64.length > maxB64Chars) {
     throw new A2uiValidationError(
@@ -470,7 +476,7 @@ export class ConversationTurn {
       throw new A2uiValidationError('ConversationTurn.role must be a non-empty string.');
     }
     if (typeof content !== 'string') {
-      throw new TypeError('ConversationTurn.content must be a string.');
+      throw new A2uiValidationError('ConversationTurn.content must be a string.');
     }
     this.role = role;
     this.content = content;
@@ -514,7 +520,22 @@ export class DecisionBatch {
   }
 }
 
-export type DecisionModel = (batch: DecisionBatch) => Promise<readonly DecisionAnswer[]>;
+/**
+ * Per-call options a `DecisionModel` receives.
+ */
+export interface DecisionModelCallOptions {
+  /** Aborted when the caller stops waiting, for example on timeout. */
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * Scores every question in a batch. Implementations that ignore `options`
+ * remain assignable.
+ */
+export type DecisionModel = (
+  batch: DecisionBatch,
+  options?: DecisionModelCallOptions,
+) => Promise<readonly DecisionAnswer[]>;
 
 export class ActionSpec {
   readonly id: string;
