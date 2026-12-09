@@ -96,6 +96,7 @@ FlexJustify = Annotated[
 FlexAlign = Annotated[Literal["center", "end", "start", "stretch"], OPEN_ENUM]
 ListDirection = Annotated[Literal["vertical", "horizontal"], OPEN_ENUM]
 ListAlign = Annotated[Literal["start", "center", "end", "stretch"], OPEN_ENUM]
+ListListStyle = Annotated[Literal["ordered", "unordered", "none"], OPEN_ENUM]
 DividerAxis = Annotated[Literal["horizontal", "vertical"], OPEN_ENUM]
 ButtonVariant = Annotated[Literal["default", "primary", "borderless"], OPEN_ENUM]
 TextFieldVariant = Annotated[
@@ -217,6 +218,7 @@ class List(ComponentBuilderNode):
     children: ChildList
     direction: Optional[ListDirection] = "vertical"
     align: Optional[ListAlign] = "stretch"
+    list_style: Optional[ListListStyle] = Field(default=None, alias="listStyle")
     accessibility: Optional[AccessibilityAttributes] = None
 
 
@@ -555,6 +557,7 @@ __all__ = [
     "FlexAlign",
     "ListDirection",
     "ListAlign",
+    "ListListStyle",
     "DividerAxis",
     "ButtonVariant",
     "TextFieldVariant",
