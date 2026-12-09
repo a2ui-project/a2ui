@@ -119,8 +119,8 @@
   component_target: "StatusBanner"
   scripted:
     "select:target": "https://example.com/cat/basic:StatusBanner"
-    "slot:headline": "/headline"
-    "slot:severity": "info"
+    "bind:https://example.com/cat/basic:StatusBanner:headline": "/headline"
+    "bind:https://example.com/cat/basic:StatusBanner:severity": "warning"
   expect:
     abstained: false
     target_id: "https://example.com/cat/basic:StatusBanner"
@@ -131,4 +131,4 @@
     root_props:
       headline:
         "@path": "/headline"
-      severity: "info"
+      severity: "warning"

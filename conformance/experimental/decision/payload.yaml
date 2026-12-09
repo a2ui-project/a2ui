@@ -71,12 +71,12 @@
 - name: test_payload_default_secret_filter_matches_extra_keys_and_allowlist
   description: DefaultSecretFilter flags built-in secret tokens and caller-supplied extra_keys while honoring path-prefix allowlist overrides.
   operation: secret_filter
-  extra_keys: ["ssn"]
+  extra_keys: ["tax_id"]
   allowlist: ["/public/token"]
   checks:
     - path: "/auth/bearer_token"
       expect_secret: true
-    - path: "/user/ssn"
+    - path: "/user/tax_id"
       expect_secret: true
     - path: "/public/token"
       expect_secret: false

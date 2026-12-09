@@ -73,6 +73,7 @@
     kept_component_ids: ["root", "header", "tracking_badge"]
     pruned_component_ids: ["delay_banner"]
     root_children: ["header", "tracking_badge"]
+    stripped_extensions: ["a2ui_gate", "a2ui_variant"]
 
 - name: test_gated_selects_mutually_exclusive_variant_and_prunes_loser
   description: GatedTemplateEvaluator selects one winning option from an a2ui_variant group and prunes the losing variant from the surface tree.
@@ -130,3 +131,4 @@
     kept_component_ids: ["root", "detailed_view"]
     pruned_component_ids: ["compact_view"]
     root_children: ["detailed_view"]
+    stripped_extensions: ["a2ui_gate", "a2ui_variant"]

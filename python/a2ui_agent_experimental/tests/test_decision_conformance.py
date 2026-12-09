@@ -435,8 +435,8 @@ async def test_decision_gated_conformance(case: dict[str, Any]) -> None:
         comp = surface.components_model.get(cid)
         assert comp is not None
         extensions = (comp.metadata or {}).get("extensions") or {}
-        assert "a2ui_gate" not in extensions
-        assert "a2ui_variant" not in extensions
+        for ext_name in exp.get("stripped_extensions", ()):
+            assert ext_name not in extensions
     for cid in exp["pruned_component_ids"]:
         assert cid not in actual_ids
     root = surface.components_model.get("root")
