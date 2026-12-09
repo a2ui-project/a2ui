@@ -154,4 +154,92 @@ describe('experimental warnings and facade exports', () => {
     expect(info.kind).toBe('structured');
     expect(info.valueType).toBe('object');
   });
+
+  it('expands nested local #/$defs $refs inside combinators, array items, and cyclic schemas', () => {
+    process.env[SUPPRESS_EXPERIMENTAL_WARNINGS_ENV_VAR] = '1';
+    const catalog = new InMemoryCatalogProvider({
+      catalogId: 'https://example.com/cat/nested-refs/v1',
+      protocolVersion: '1.0',
+      $defs: {
+        StatusEnum: {
+          type: 'string',
+          enum: ['open', 'closed'],
+        },
+        PositiveInt: {
+          type: 'integer',
+          minimum: 1,
+        },
+        TabPanelId: {
+          $ref: 'common_types.json#/$defs/ComponentId',
+        },
+        TabItem: {
+          type: 'object',
+          properties: {
+            title: {type: 'string'},
+            panel: {$ref: '#/$defs/TabPanelId'},
+          },
+          required: ['title', 'panel'],
+        },
+        ClickAction: {
+          $ref: 'common_types.json#/$defs/Action',
+        },
+        CyclicNode: {
+          type: 'object',
+          properties: {
+            next: {$ref: '#/$defs/CyclicNode'},
+          },
+          oneOf: [{$ref: '#/$defs/CyclicNode'}, {type: 'null'}],
+        },
+      },
+      components: {
+        Widget: {
+          type: 'object',
+          properties: {
+            id: {type: 'string'},
+            component: {const: 'Widget'},
+            status: {
+              oneOf: [{$ref: '#/$defs/StatusEnum'}, {type: 'null'}],
+            },
+            count: {
+              allOf: [{$ref: '#/$defs/PositiveInt'}],
+            },
+            tabs: {
+              type: 'array',
+              items: {$ref: '#/$defs/TabItem'},
+            },
+            onPress: {
+              oneOf: [{$ref: '#/$defs/ClickAction'}, {type: 'null'}],
+            },
+            cyclic: {
+              $ref: '#/$defs/CyclicNode',
+            },
+          },
+          required: ['id', 'component'],
+        },
+      },
+    }).load();
+
+    const inspector = new CatalogSchemaInspector(catalog);
+
+    const status = inspector.propertyInfo('Widget', 'status');
+    expect(status.kind).toBe('enum');
+    expect(status.enumValues).toEqual(['open', 'closed']);
+
+    const count = inspector.propertyInfo('Widget', 'count');
+    expect(count.kind).toBe('literal');
+    expect(count.valueType).toBe('number');
+    expect(count.isInteger).toBe(true);
+
+    const tabs = inspector.propertyInfo('Widget', 'tabs');
+    expect(tabs.kind).toBe('named_child_array');
+    expect(tabs.childIdKey).toBe('panel');
+    expect(tabs.labelKey).toBe('title');
+
+    const onPress = inspector.propertyInfo('Widget', 'onPress');
+    expect(onPress.kind).toBe('action');
+
+    const cyclic = inspector.propertyInfo('Widget', 'cyclic');
+    expect(cyclic.kind).toBe('structured');
+    expect(cyclic.valueType).toBe('object');
+  });
 });

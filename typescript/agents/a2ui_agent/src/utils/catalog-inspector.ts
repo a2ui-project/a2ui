@@ -162,8 +162,56 @@ function isChildListSchema(propSchema: Record<string, unknown>, refs: readonly s
   return false;
 }
 
-function isActionSchema(propSchema: Record<string, unknown>, refs: readonly string[]): boolean {
-  return refMatches(refs, ['Action']) || isActionSlot(propSchema);
+function dereferenceNestedLocalRefs(
+  schema: Record<string, unknown>,
+  helper: CatalogSchemaHelper,
+  visited: ReadonlySet<string> = new Set(),
+): Record<string, unknown> {
+  const ref = typeof schema.$ref === 'string' && schema.$ref.startsWith('#/') ? schema.$ref : null;
+  let nextVisited = visited;
+  let resolved = schema;
+  if (ref !== null) {
+    if (visited.has(ref)) {
+      return schema;
+    }
+    const derefed = helper.dereferenceLocalSchema(schema);
+    if (derefed !== undefined) {
+      resolved = derefed;
+      nextVisited = new Set([...visited, ref]);
+    }
+  }
+  const out: Record<string, unknown> = {...resolved};
+  for (const combinator of ALL_COMBINATORS) {
+    const subList = out[combinator];
+    if (Array.isArray(subList)) {
+      out[combinator] = subList.map(sub =>
+        isPlainObject(sub) ? dereferenceNestedLocalRefs(sub, helper, nextVisited) : sub,
+      );
+    }
+  }
+  if (isPlainObject(out.items)) {
+    const expandedItems = dereferenceNestedLocalRefs(out.items, helper, nextVisited);
+    if (isPlainObject(expandedItems.properties)) {
+      const expandedProps: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(expandedItems.properties)) {
+        expandedProps[key] = isPlainObject(value)
+          ? dereferenceNestedLocalRefs(value, helper, nextVisited)
+          : value;
+      }
+      out.items = {...expandedItems, properties: expandedProps};
+    } else {
+      out.items = expandedItems;
+    }
+  }
+  return out;
+}
+
+function isActionSchema(
+  propSchema: Record<string, unknown>,
+  refs: readonly string[],
+  helper?: CatalogSchemaHelper,
+): boolean {
+  return refMatches(refs, ['Action']) || isActionSlot(propSchema, helper);
 }
 
 function findLabelKey(
@@ -370,6 +418,11 @@ function extractEnumValues(
   if (Array.isArray(propSchema.enum) && propSchema.enum.length > 0) {
     return propSchema.enum;
   }
+  for (const sub of combinatorObjects(propSchema)) {
+    if (Array.isArray(sub.enum) && sub.enum.length > 0) {
+      return sub.enum;
+    }
+  }
   return null;
 }
 
@@ -396,6 +449,7 @@ function classifyStructuralProperty(
   refs: readonly string[],
   required: boolean,
   description: string | null,
+  helper?: CatalogSchemaHelper,
 ): PropertyInfo | null {
   if (isChildListSchema(propSchema, refs)) {
     return makePropertyInfo({name: propName, required, kind: 'child_list', description});
@@ -407,7 +461,7 @@ function classifyStructuralProperty(
   if (refMatches(refs, ['ComponentId', 'Child'])) {
     return makePropertyInfo({name: propName, required, kind: 'child', description});
   }
-  if (isActionSchema(propSchema, refs)) {
+  if (isActionSchema(propSchema, refs, helper)) {
     return makePropertyInfo({name: propName, required, kind: 'action', description});
   }
   return null;
@@ -418,13 +472,21 @@ function classifyPropertySchema(
   propSchema: Record<string, unknown>,
   required: boolean,
   helperEnum?: readonly unknown[],
+  helper?: CatalogSchemaHelper,
 ): PropertyInfo {
   const description =
     typeof propSchema.description === 'string' && propSchema.description
       ? propSchema.description
       : null;
   const refs = collectRefs(propSchema);
-  const structural = classifyStructuralProperty(propName, propSchema, refs, required, description);
+  const structural = classifyStructuralProperty(
+    propName,
+    propSchema,
+    refs,
+    required,
+    description,
+    helper,
+  );
   if (structural !== null) {
     return structural;
   }
@@ -600,16 +662,18 @@ export class CatalogSchemaInspector {
     const requiredSet = this.componentRequired(componentName);
     const infos: PropertyInfo[] = [];
     for (const propName of rawProps) {
-      const propSchema = this._helper.getPropertySchema(componentName, propName);
-      if (!isPlainObject(propSchema)) {
+      const rawPropSchema = this._helper.getPropertySchema(componentName, propName);
+      if (!isPlainObject(rawPropSchema)) {
         continue;
       }
+      const propSchema = dereferenceNestedLocalRefs(rawPropSchema, this._helper);
       infos.push(
         classifyPropertySchema(
           propName,
           propSchema,
           requiredSet.has(propName),
           this._helper.getPropertyEnum(componentName, propName),
+          this._helper,
         ),
       );
     }
