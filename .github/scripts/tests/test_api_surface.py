@@ -531,6 +531,223 @@ class NpmTarballAndFallbackTest(unittest.TestCase):
         for _, timeout in calls:
             self.assertEqual(timeout, apis.WORKTREE_TIMEOUT_SECONDS)
 
+    def test_build_session_reuses_worktree_install_and_shared_deps(self):
+        core = _spec(
+            id="web_core",
+            name="@a2ui/web_core",
+            paths=("typescript/core/web_core/",),
+        )
+        lit = _spec(
+            id="lit",
+            name="@a2ui/lit",
+            paths=("typescript/renderers/lit/",),
+            internal_deps=("web_core",),
+        )
+        react = _spec(
+            id="react",
+            name="@a2ui/react",
+            paths=("typescript/renderers/react/",),
+            internal_deps=("web_core",),
+        )
+        specs = (core, lit, react)
+
+        wt_adds: list[tuple[Path, str]] = []
+        wt_removes: list[Path] = []
+        yarn_calls: list[tuple[Path, tuple[str, ...], bool]] = []
+
+        def fake_subprocess_run(cmd, **kwargs):
+            if cmd[:3] == ["git", "worktree", "add"]:
+                wt_path = Path(cmd[4])
+                wt_adds.append((wt_path, cmd[5]))
+                for pkg in specs:
+                    dist = wt_path / pkg.paths[0] / "dist"
+                    dist.mkdir(parents=True, exist_ok=True)
+                    (dist / "index.d.ts").write_text(
+                        f"export declare const name: '{pkg.id}';\n",
+                        encoding="utf-8",
+                    )
+            elif cmd[:3] == ["git", "worktree", "remove"]:
+                wt_removes.append(Path(cmd[4]))
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        def fake_yarn_build(work_root, targets, *, install, timeout):
+            yarn_calls.append((work_root, tuple(t.name for t in targets), install))
+            return True
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(apis.subprocess, "run", side_effect=fake_subprocess_run),
+            mock.patch.object(apis, "_run_yarn_build", side_effect=fake_yarn_build),
+        ):
+            repo_root = Path(tmp)
+            for pkg in specs:
+                dist = repo_root / pkg.paths[0] / "dist"
+                dist.mkdir(parents=True, exist_ok=True)
+                (dist / "index.d.ts").write_text(
+                    f"export declare const name: '{pkg.id}';\n",
+                    encoding="utf-8",
+                )
+
+            with apis._TsBuildSession(repo_root, 30) as session:
+                lit_before = session.build_in_worktree(lit, "base-sha", specs)
+                react_before = session.build_in_worktree(react, "base-sha", specs)
+                lit_after = session.build_in_root(lit, specs)
+                react_after = session.build_in_root(react, specs)
+
+        self.assertIsNotNone(lit_before)
+        self.assertIsNotNone(react_before)
+        self.assertIsNotNone(lit_after)
+        self.assertIsNotNone(react_after)
+        # Only one worktree created and cleaned up for base-sha.
+        self.assertEqual(len(wt_adds), 1)
+        self.assertEqual(wt_adds[0][1], "base-sha")
+        self.assertEqual(wt_removes, [wt_adds[0][0]])
+        wt_path = wt_adds[0][0]
+        # yarn install runs once; @a2ui/web_core builds once per root.
+        self.assertEqual(
+            yarn_calls,
+            [
+                (wt_path, (), True),
+                (wt_path, ("@a2ui/web_core",), False),
+                (wt_path, ("@a2ui/lit",), False),
+                (wt_path, ("@a2ui/react",), False),
+                (repo_root, ("@a2ui/web_core",), False),
+                (repo_root, ("@a2ui/lit",), False),
+                (repo_root, ("@a2ui/react",), False),
+            ],
+        )
+
+    def test_build_session_caches_failed_ref_and_failed_target(self):
+        core = _spec(
+            id="web_core",
+            name="@a2ui/web_core",
+            paths=("typescript/core/web_core/",),
+        )
+        lit = _spec(
+            id="lit",
+            name="@a2ui/lit",
+            paths=("typescript/renderers/lit/",),
+            internal_deps=("web_core",),
+        )
+        react = _spec(
+            id="react",
+            name="@a2ui/react",
+            paths=("typescript/renderers/react/",),
+            internal_deps=("web_core",),
+        )
+        specs = (core, lit, react)
+
+        wt_add_count = 0
+        wt_remove_count = 0
+        install_calls = 0
+        target_calls: list[str] = []
+
+        def fake_subprocess_run(cmd, **kwargs):
+            nonlocal wt_add_count, wt_remove_count
+            if cmd[:3] == ["git", "worktree", "add"]:
+                wt_add_count += 1
+            elif cmd[:3] == ["git", "worktree", "remove"]:
+                wt_remove_count += 1
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        def fake_yarn_build(work_root, targets, *, install, timeout):
+            nonlocal install_calls
+            if install:
+                install_calls += 1
+                return False
+            for t in targets:
+                target_calls.append(t.name)
+            return False
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(apis.subprocess, "run", side_effect=fake_subprocess_run),
+            mock.patch.object(apis, "_run_yarn_build", side_effect=fake_yarn_build),
+        ):
+            repo_root = Path(tmp)
+            with apis._TsBuildSession(repo_root, 30) as session:
+                self.assertIsNone(session.build_in_worktree(lit, "bad-ref", specs))
+                self.assertIsNone(session.build_in_worktree(react, "bad-ref", specs))
+                self.assertIsNone(session.build_in_root(lit, specs))
+                self.assertIsNone(session.build_in_root(react, specs))
+
+        # Failed ref is cleaned up immediately and not retried.
+        self.assertEqual(wt_add_count, 1)
+        self.assertEqual(wt_remove_count, 1)
+        self.assertEqual(install_calls, 1)
+        # Failed shared dependency is not retried for the second package.
+        self.assertEqual(target_calls, ["@a2ui/web_core"])
+
+    def test_build_session_cleanup_errors_do_not_leak_or_skip_failed_ref_cache(
+        self,
+    ):
+        cleaned_paths: list[Path] = []
+        tmp_cleanup_calls: list[str] = []
+
+        class _FakeTempDir:
+
+            def __init__(self, name: str, *, fail_cleanup: bool) -> None:
+                self.name = name
+                self._fail_cleanup = fail_cleanup
+
+            def cleanup(self) -> None:
+                tmp_cleanup_calls.append(self.name)
+                if self._fail_cleanup:
+                    raise OSError("locked")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo_root = Path(tmp)
+            fake_dirs = iter([
+                _FakeTempDir(str(repo_root / "wt1"), fail_cleanup=True),
+                _FakeTempDir(str(repo_root / "wt2"), fail_cleanup=False),
+                _FakeTempDir(str(repo_root / "wt3"), fail_cleanup=True),
+            ])
+
+            def fake_subprocess_run(cmd, **kwargs):
+                if cmd[:3] == ["git", "worktree", "add"] and cmd[5] == "bad-ref":
+                    raise subprocess.CalledProcessError(1, cmd)
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with (
+                mock.patch.object(
+                    apis.tempfile,
+                    "TemporaryDirectory",
+                    side_effect=lambda **_kw: next(fake_dirs),
+                ),
+                mock.patch.object(
+                    apis.subprocess, "run", side_effect=fake_subprocess_run
+                ),
+                mock.patch.object(apis, "_run_yarn_build", return_value=True),
+                mock.patch.object(
+                    apis,
+                    "_cleanup_worktree",
+                    side_effect=lambda _root, wt: cleaned_paths.append(wt),
+                ),
+            ):
+                with apis._TsBuildSession(repo_root, 30) as session:
+                    self.assertIsNotNone(session._ensure_worktree("ref-1"))
+                    self.assertIsNotNone(session._ensure_worktree("ref-2"))
+                    self.assertIsNone(session._ensure_worktree("bad-ref"))
+                    # Second attempt on bad-ref must hit _failed_refs cache.
+                    self.assertIsNone(session._ensure_worktree("bad-ref"))
+
+        self.assertEqual(
+            cleaned_paths,
+            [
+                repo_root / "wt3" / "wt",
+                repo_root / "wt1" / "wt",
+                repo_root / "wt2" / "wt",
+            ],
+        )
+        self.assertEqual(
+            tmp_cleanup_calls,
+            [
+                str(repo_root / "wt3"),
+                str(repo_root / "wt1"),
+                str(repo_root / "wt2"),
+            ],
+        )
+
     def test_worktree_build_parses_both_sides_with_single_until_worktree_compiler(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = _TempGitRepo(tmp)
