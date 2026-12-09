@@ -16,7 +16,7 @@
 
 import {TestBed, ComponentFixture} from '@angular/core/testing';
 import {By} from '@angular/platform-browser';
-import {ComponentHostComponent} from './component-host.component';
+import {ComponentHostComponent, type ComponentKey} from './component-host.component';
 import {A2uiRendererService} from './a2ui-renderer.service';
 import {
   A2uiMetadata,
@@ -639,9 +639,17 @@ describe('ComponentHostComponent', () => {
     });
 
     describe('Host identity attributes', () => {
+      const resolvers: Array<{dispose(): void}> = [];
+
       beforeAll(() => {
         if (!customElements.get('mock-host-wc')) {
           customElements.define('mock-host-wc', MockWcElement);
+        }
+      });
+
+      afterEach(() => {
+        for (const resolver of resolvers.splice(0)) {
+          resolver.dispose();
         }
       });
 
@@ -675,11 +683,13 @@ describe('ComponentHostComponent', () => {
         fixture.componentRef.setInput('surfaceId', 'surf1');
         fixture.componentRef.setInput('componentKey', {id: 'root', basePath: '/'});
         fixture.detectChanges();
+        const host: HTMLElement = fixture.nativeElement;
+        expect(host.getAttribute('data-a2ui-surface-id')).toBeNull();
+        expect(host.getAttribute('data-a2ui-component-id')).toBeNull();
 
         addRoot('TestType', {text: 'Added later'});
         fixture.detectChanges();
 
-        const host: HTMLElement = fixture.nativeElement;
         expect(host.getAttribute('data-a2ui-surface-id')).toBe('surf1');
         expect(host.getAttribute('data-a2ui-component-id')).toBe('root');
       });
@@ -689,11 +699,131 @@ describe('ComponentHostComponent', () => {
         fixture.componentRef.setInput('surfaceId', 'surf1');
         fixture.componentRef.setInput('componentKey', {id: 'root', basePath: '/'});
         fixture.detectChanges();
+        const host: HTMLElement = fixture.nativeElement;
+        expect(host.getAttribute('data-a2ui-surface-id')).toBe('surf1');
+        expect(host.getAttribute('data-a2ui-component-id')).toBe('root');
 
         surface.componentsModel.removeComponent('root');
         fixture.detectChanges();
 
+        expect(host.getAttribute('data-a2ui-surface-id')).toBeNull();
+        expect(host.getAttribute('data-a2ui-component-id')).toBeNull();
+      });
+
+      it('updates data-a2ui-component-id when componentKey switches to a non-root component', () => {
+        const parentCatalog = useCatalog([
+          createComponentImplementation(
+            {name: 'Parent', schema: z.object({child: ComponentIdSchema})},
+            TestOtherChildComponent as unknown as Type<CatalogComponentInstance>,
+          ),
+          createComponentImplementation(
+            TestTypeApi,
+            TestChildComponent as unknown as Type<CatalogComponentInstance>,
+          ),
+        ]);
+        surface.componentsModel.addComponent(
+          new ComponentModel('root', 'Parent', {child: 'child-1'}, parentCatalog),
+        );
+        surface.componentsModel.addComponent(
+          new ComponentModel('child-1', 'TestType', {text: 'Nested'}, parentCatalog),
+        );
+        fixture.componentRef.setInput('surfaceId', 'surf1');
+        fixture.componentRef.setInput('componentKey', 'root');
+        fixture.detectChanges();
         const host: HTMLElement = fixture.nativeElement;
+        expect(host.getAttribute('data-a2ui-surface-id')).toBe('surf1');
+        expect(host.getAttribute('data-a2ui-component-id')).toBe('root');
+
+        fixture.componentRef.setInput('componentKey', 'child-1');
+        fixture.detectChanges();
+
+        expect(host.getAttribute('data-a2ui-surface-id')).toBe('surf1');
+        expect(host.getAttribute('data-a2ui-component-id')).toBe('child-1');
+      });
+
+      it('updates data-a2ui-surface-id when surfaceId switches to another surface', () => {
+        const surface2 = new SurfaceModel('surf2', catalog);
+        surface2.componentsModel.addComponent(
+          new ComponentModel('root', 'TestType', {text: 'Second'}, catalog),
+        );
+        mockSurfaceGroup.getSurface.and.callFake((id: string) =>
+          id === 'surf2' ? surface2 : surface,
+        );
+        fixture.componentRef.setInput('surfaceId', 'surf1');
+        fixture.componentRef.setInput('componentKey', 'root');
+        fixture.detectChanges();
+        const host: HTMLElement = fixture.nativeElement;
+        expect(host.getAttribute('data-a2ui-surface-id')).toBe('surf1');
+        expect(host.getAttribute('data-a2ui-component-id')).toBe('root');
+
+        fixture.componentRef.setInput('surfaceId', 'surf2');
+        fixture.detectChanges();
+
+        expect(host.getAttribute('data-a2ui-surface-id')).toBe('surf2');
+        expect(host.getAttribute('data-a2ui-component-id')).toBe('root');
+      });
+
+      it('clears identity attributes when surfaceId switches to a missing surface', () => {
+        spyOn(console, 'warn');
+        mockSurfaceGroup.getSurface.and.callFake((id: string) => (id === 'surf1' ? surface : null));
+        fixture.componentRef.setInput('surfaceId', 'surf1');
+        fixture.componentRef.setInput('componentKey', 'root');
+        fixture.detectChanges();
+        const host: HTMLElement = fixture.nativeElement;
+        expect(host.getAttribute('data-a2ui-surface-id')).toBe('surf1');
+        expect(host.getAttribute('data-a2ui-component-id')).toBe('root');
+
+        fixture.componentRef.setInput('surfaceId', 'missing-surf');
+        fixture.detectChanges();
+
+        expect(host.getAttribute('data-a2ui-surface-id')).toBeNull();
+        expect(host.getAttribute('data-a2ui-component-id')).toBeNull();
+        expect(fixture.debugElement.query(By.directive(TestChildComponent))).toBeNull();
+      });
+
+      it('omits identity attributes for unknown-type placeholder nodes', () => {
+        const consoleErrorSpy = spyOn(console, 'error');
+        surface.componentsModel.removeComponent('root');
+        addRoot('UnknownType', {});
+        fixture.componentRef.setInput('surfaceId', 'surf1');
+        fixture.componentRef.setInput('componentKey', 'root');
+
+        fixture.detectChanges();
+
+        const host: HTMLElement = fixture.nativeElement;
+        expect(consoleErrorSpy).toHaveBeenCalledWith(
+          'Component type "UnknownType" not found in catalog "test-catalog"',
+        );
+        expect(host.getAttribute('data-a2ui-surface-id')).toBeNull();
+        expect(host.getAttribute('data-a2ui-component-id')).toBeNull();
+      });
+
+      it('omits identity attributes for cyclic placeholder nodes', () => {
+        const consoleErrorSpy = spyOn(console, 'error');
+        const cyclicCatalog = useCatalog([
+          createComponentImplementation(
+            {name: 'Parent', schema: z.object({child: ComponentIdSchema})},
+            TestOtherChildComponent as unknown as Type<CatalogComponentInstance>,
+          ),
+        ]);
+        surface.componentsModel.addComponent(
+          new ComponentModel('root', 'Parent', {child: 'root'}, cyclicCatalog),
+        );
+        const resolver = new NodeResolver(surface);
+        resolvers.push(resolver);
+        const rootNode = getValue(resolver.rootNode)!;
+        const cyclicRef = TestBed.inject(ComponentBinder)
+          .bindNode(rootNode)
+          ['child'].value() as ComponentKey;
+        fixture.componentRef.setInput('surfaceId', 'surf1');
+        fixture.componentRef.setInput('componentKey', cyclicRef);
+
+        fixture.detectChanges();
+
+        const host: HTMLElement = fixture.nativeElement;
+        expect(consoleErrorSpy).toHaveBeenCalledWith(
+          'Component root references one of its own ancestors in surface surf1',
+        );
         expect(host.getAttribute('data-a2ui-surface-id')).toBeNull();
         expect(host.getAttribute('data-a2ui-component-id')).toBeNull();
       });
