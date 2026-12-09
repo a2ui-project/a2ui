@@ -264,15 +264,10 @@ final class _ManagedBackend {
 }
 
 final class _ContextSession {
-  _ContextSession({
-    required this.contextId,
-    required this.mode,
-    required this.backendKind,
-  });
+  _ContextSession({required this.contextId, required this.mode});
 
   final String contextId;
   PlaygroundMode mode;
-  String backendKind;
   _ManagedBackend? customBackend;
   double? budgetMs;
   int turn = 0;
@@ -849,11 +844,7 @@ class PlaygroundAgent {
       final _ContextSession? evicted = _sessions.remove(oldestKey);
       evicted?.customBackend?.retire();
     }
-    final session = _ContextSession(
-      contextId: contextId,
-      mode: initialMode,
-      backendKind: _defaultBackend.backend.backendKind,
-    );
+    final session = _ContextSession(contextId: contextId, mode: initialMode);
     _sessions[contextId] = session;
     return session;
   }
@@ -869,7 +860,6 @@ class PlaygroundAgent {
       final _ContextSession session = _sessionFor(contextId);
       final _ManagedBackend? previous = session.customBackend;
       session.customBackend = next;
-      session.backendKind = next.backend.backendKind;
       previous?.retire();
       return;
     }
@@ -1135,7 +1125,8 @@ class PlaygroundAgent {
       return _statusCard(
         session,
         'Backend Switch Failed',
-        'Could not switch backend to `$normalized`: $e',
+        'Could not switch backend to `$normalized`: '
+            '${e is ArgumentError ? e.message : e}',
       );
     }
   }

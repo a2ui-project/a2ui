@@ -375,7 +375,10 @@ class PlaygroundServer {
       });
       return;
     }
-    final String contextId = (rawContextId as String?) ?? 'ctx-${++_idCounter}';
+    final String contextId =
+        rawContextId is String && rawContextId.trim().isNotEmpty
+        ? rawContextId
+        : 'ctx-${++_idCounter}';
     final taskId = 'task-${++_idCounter}';
     final msgId = 'msg-${++_idCounter}';
     final Map<String, Object?> meta = message['metadata'] is Map

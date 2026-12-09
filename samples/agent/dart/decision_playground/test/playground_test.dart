@@ -777,6 +777,23 @@ void main() {
         final PlaygroundTurnResult switchFail = await failingAgent
             .handleTextTurn('/backend jev', contextId: 'ctx-fail');
         expect(switchFail.text, contains('Could not switch backend'));
+
+        final misconfiguredAgent = PlaygroundAgent(
+          backendFactory: (String kind) => createPlaygroundModel(
+            backendKind: kind,
+            endpointUrl: 'ftp://jev.example/v1/decide?key=SECRET',
+          ),
+        );
+        addTearDown(misconfiguredAgent.close);
+        final PlaygroundTurnResult secretFail = await misconfiguredAgent
+            .handleTextTurn('/backend jev', contextId: 'ctx-secret-fail');
+        expect(secretFail.text, contains('Could not switch backend to `jev`:'));
+        expect(
+          secretFail.text,
+          contains('requires an http or https URL with a non-empty host'),
+        );
+        expect(secretFail.text, isNot(contains('SECRET')));
+        expect(secretFail.text, isNot(contains('ftp://jev.example')));
       },
     );
 
@@ -1201,6 +1218,38 @@ void main() {
           ((jsonDecode(invalidCtxRes.body) as Map)['error']! as Map)
               .cast<String, Object?>();
       expect(ctxErr['code'], -32602);
+    });
+
+    test('treats blank or empty contextId as absent on RPC turns', () async {
+      for (final blankCtx in ['', '   ']) {
+        final http.Response res = await http.post(
+          Uri.parse('${server.baseUrl}/'),
+          headers: {'content-type': 'application/json'},
+          body: jsonEncode({
+            'jsonrpc': '2.0',
+            'id': 'blank-ctx',
+            'method': 'message/send',
+            'params': {
+              'message': {
+                'kind': 'message',
+                'messageId': 'm-blank',
+                'role': 'user',
+                'contextId': blankCtx,
+                'parts': [
+                  {'kind': 'text', 'text': '/help'},
+                ],
+              },
+            },
+          }),
+        );
+        expect(res.statusCode, 200);
+        final Map<String, Object?> body = (jsonDecode(res.body) as Map)
+            .cast<String, Object?>();
+        expect(body['error'], isNull);
+        final Map<String, Object?> task = (body['result']! as Map)
+            .cast<String, Object?>();
+        expect(task['contextId'], startsWith('ctx-'));
+      }
     });
 
     test('rejects double start() and brackets IPv6 hosts in baseUrl', () async {
