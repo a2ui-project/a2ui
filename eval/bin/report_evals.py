@@ -19,10 +19,20 @@ import argparse
 import json
 import math
 import os
+from pathlib import Path
 import statistics
 import subprocess
 import sys
 from typing import Any
+
+EVAL_DIR = Path(__file__).resolve().parents[1]
+if str(EVAL_DIR) not in sys.path:
+    sys.path.insert(0, str(EVAL_DIR))
+
+from a2ui_eval.report_hooks import (  # noqa: E402
+    collect_sample_columns,
+    collect_strategy_summary,
+)
 
 STAGE1_SCORER = "stage1_schema_scorer"
 STAGE2_SCORER = "stage2_assertions_scorer"
@@ -94,6 +104,7 @@ def _has_stage3_score(sample: dict[str, Any]) -> bool:
 
 
 def _has_both_scores(sample: dict[str, Any]) -> bool:
+    """Returns True when `sample` carries both `a2ui_scorer` and judge scores."""
     scores = sample.get("scores", {}) or {}
     has_3stage = (
         STAGE1_SCORER in scores and STAGE2_SCORER in scores and STAGE3_SCORER in scores
@@ -543,6 +554,98 @@ def print_results_summary(
     print("==================================")
 
 
+def _numeric_metadata_values(samples: list[dict[str, Any]], key: str) -> list[float]:
+    """Collects non-null numeric metadata values for `key` across `samples`."""
+    values: list[float] = []
+    for sample in samples:
+        raw = (sample.get("metadata") or {}).get(key)
+        if raw is not None:
+            values.append(float(raw))
+    return values
+
+
+def _median_unless_cached(values: list[float], cached: bool) -> float | None:
+    """Returns `statistics.median(values)` when non-empty and not `cached`."""
+    if not values or cached:
+        return None
+    return statistics.median(values)
+
+
+def _empty_strategy_summary() -> dict[str, Any]:
+    """Returns the zeroed `strategy_summary` dictionary for an empty log."""
+    return {
+        "total_samples": 0,
+        "algorithmic_pass_rate": 0.0,
+        "judge_pass_rate": 0.0,
+        "combined_pass_rate": 0.0,
+        "median_input_tokens": None,
+        "median_output_tokens": None,
+        "median_duration_seconds": None,
+        "cached": False,
+    }
+
+
+def strategy_summary(log_data: dict[str, Any]) -> dict[str, Any]:
+    """Computes aggregate performance metrics for a strategy run.
+
+    Args:
+        log_data: Parsed Inspect AI evaluation log dictionary.
+
+    Returns:
+        Dictionary of pass rates, median token counts, latencies, and any
+        strategy-contributed summary fields.
+    """
+    samples = log_data.get("samples") or []
+    total = len(samples)
+    if not total:
+        return _empty_strategy_summary()
+
+    labels = extract_run_labels(log_data)
+    a2ui_pass_cnt = sum(1 for s in samples if a2ui_scorer_passed(s))
+    judge_pass_cnt = sum(1 for s in samples if judge_passed(s))
+    both_pass_cnt = sum(1 for s in samples if sample_passed(s))
+
+    inputs = _numeric_metadata_values(samples, "inference_input_tokens")
+    cached = bool(inputs and any(tok == 0.0 for tok in inputs))
+    uncached_samples = (
+        [
+            s
+            for s in samples
+            if (s.get("metadata") or {}).get("inference_input_tokens") not in (0, 0.0)
+        ]
+        if cached
+        else samples
+    )
+    uncached_inputs = _numeric_metadata_values(
+        uncached_samples, "inference_input_tokens"
+    )
+    uncached_outputs = _numeric_metadata_values(
+        uncached_samples, "inference_output_tokens"
+    )
+    uncached_durations = _numeric_metadata_values(
+        uncached_samples, "inference_duration_seconds"
+    )
+
+    summary: dict[str, Any] = {
+        "total_samples": total,
+        "algorithmic_pass_rate": a2ui_pass_cnt / total,
+        "judge_pass_rate": judge_pass_cnt / total,
+        "combined_pass_rate": both_pass_cnt / total,
+        "median_input_tokens": (
+            statistics.median(uncached_inputs) if uncached_inputs else None
+        ),
+        "median_output_tokens": (
+            statistics.median(uncached_outputs) if uncached_outputs else None
+        ),
+        "median_duration_seconds": (
+            statistics.median(uncached_durations) if uncached_durations else None
+        ),
+        "cached": cached,
+    }
+    summary.update(collect_strategy_summary(samples, strategy=labels.get("strategy")))
+    return summary
+
+
 def generate_markdown_summary(
     log_data: dict[str, Any],
     accuracy_percentage: float,
@@ -693,9 +796,20 @@ def generate_markdown_summary(
                 )
         lines.append("")
 
+    extra_columns = collect_sample_columns(samples, strategy=labels.get("strategy"))
+
     lines.append("#### Sample Results")
-    lines.append("| Sample / Task | Algorithmic | Judging | Inference Time | Status |")
-    lines.append("| :--- | :---: | :---: | :---: | :---: |")
+    headers = [
+        "Sample / Task",
+        "Algorithmic",
+        "Judging",
+        "Inference Time",
+        *(header for header, _ in extra_columns),
+        "Status",
+    ]
+    alignments = [":---", *(":---:" for _ in headers[1:])]
+    lines.append("| " + " | ".join(headers) + " |")
+    lines.append("| " + " | ".join(alignments) + " |")
 
     failures = []
 
@@ -728,10 +842,15 @@ def generate_markdown_summary(
         passed_sample = sample_passed(sample)
         sample_status_str = "PASS" if passed_sample else "FAIL"
 
-        lines.append(
-            f"| {name} | {a2ui_str} | {qa_val} | {inference_time_str} |"
-            f" {sample_status_str} |"
-        )
+        cells = [
+            name,
+            a2ui_str,
+            str(qa_val),
+            inference_time_str,
+            *(formatter(sample) for _, formatter in extra_columns),
+            sample_status_str,
+        ]
+        lines.append("| " + " | ".join(cells) + " |")
 
         if not passed_sample:
             failures.append((

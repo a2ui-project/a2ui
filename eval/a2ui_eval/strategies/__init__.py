@@ -16,11 +16,24 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from inspect_ai.solver import Solver
 
+from ..report_hooks import (
+    STRATEGY_REPORT_HOOKS,
+    SampleColumn,
+    StrategyReportHooks,
+    collect_group_variant,
+    collect_sample_columns,
+    collect_strategy_summary,
+    decision_group_variant,
+    decision_sample_columns,
+    decision_summarize_samples,
+)
 from ..runner import validate_strategy
+from .decision import decision_solver
 from .format import (
     compile_format_payload,
     format_solver,
@@ -39,6 +52,8 @@ from .subagent_tool import (
 STRATEGY_OPTION_KEYS: tuple[str, ...] = (
     "max_validation_retries",
     "subagent_format",
+    "cache_generations",
+    "strategy_options",
 )
 
 
@@ -46,28 +61,48 @@ def _format_strategy(format_name: str) -> Callable[..., list[Solver]]:
     """Builds the factory for a strategy that is one inference format."""
 
     def build(version: str, **options: Any) -> list[Solver]:
+        """Constructs the solver chain for `format_name` at `version`."""
         return format_solver(
             format_name,
             version,
             max_validation_retries=options.get("max_validation_retries", 0),
+            cache=options.get("cache_generations") or None,
         )
 
     return build
 
 
 def _subagent_strategy(version: str, **options: Any) -> list[Solver]:
+    """Constructs the subagent tool strategy solver chain."""
     return subagent_tool_strategy(
         version,
         subagent_format=options.get("subagent_format") or "direct_json",
         max_validation_retries=options.get("max_validation_retries", 0),
+        cache=options.get("cache_generations") or None,
     )
 
 
 def _skill_mode(version: str, **options: Any) -> list[Solver]:
+    """Constructs the skill mode strategy solver chain."""
     return skill_mode_strategy(
         "express",
         version,
         max_validation_retries=options.get("max_validation_retries", 0),
+        cache=options.get("cache_generations") or None,
+    )
+
+
+def _decision_strategy(version: str, **options: Any) -> list[Solver]:
+    """Constructs the decision strategy solver chain."""
+    strategy_options = options.get("strategy_options") or {}
+    unknown = sorted(set(strategy_options) - {"decision_backend"})
+    if unknown:
+        raise ValueError(f"Unknown decision strategy option(s): {', '.join(unknown)}")
+    return decision_solver(
+        version,
+        decision_backend=strategy_options.get("decision_backend"),
+        max_validation_retries=options.get("max_validation_retries", 0),
+        cache=options.get("cache_generations") or None,
     )
 
 
@@ -78,6 +113,7 @@ STRATEGIES: dict[str, Callable[..., list[Solver]]] = {
     "skill_mode": _skill_mode,
     "elemental": _format_strategy("elemental"),
     "atom": _format_strategy("atom"),
+    "decision": _decision_strategy,
 }
 
 
@@ -108,7 +144,13 @@ __all__ = [
     "PAYLOAD_STORE_KEY",
     "STRATEGIES",
     "STRATEGY_OPTION_KEYS",
+    "STRATEGY_REPORT_HOOKS",
+    "SampleColumn",
+    "StrategyReportHooks",
     "a2ui_specialist",
+    "collect_group_variant",
+    "collect_sample_columns",
+    "collect_strategy_summary",
     "compile_format_payload",
     "extract_subagent_payload",
     "format_solver",

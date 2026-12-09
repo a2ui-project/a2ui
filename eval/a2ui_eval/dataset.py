@@ -42,6 +42,7 @@ from datasets.defaults import (
 
 SCHEMA_PATH = GIT_ROOT / "eval" / "datasets" / "dataset_schema.json"
 DATASETS_DIR = GIT_ROOT / "eval" / "datasets"
+OPT_IN_DATASETS: frozenset[str] = frozenset({"decision_v1_0"})
 
 
 def _version_to_dir_name(version: str) -> str:
@@ -51,7 +52,7 @@ def _version_to_dir_name(version: str) -> str:
 
 # Catalogs that moved from `specification/<version>/catalogs/` to the top-level
 # `catalogs/` directory. Dataset entries (including the encrypted ones) may still
-# use the old location, so both spellings resolve to the same file.
+# use the old location, so both paths resolve to the same file.
 _MOVED_CATALOG_PREFIXES = {
     "specification/v0_9/catalogs/basic/": "catalogs/basic/v0_9/",
     "specification/v0_9/catalogs/minimal/": "catalogs/minimal/v0_9/",
@@ -112,7 +113,7 @@ def _normalize_catalog_specs(
 
 
 def _matches_tags(item: dict[str, Any], tags: list[str] | None) -> bool:
-    """True when no tag filter is set or the item carries one of the tags."""
+    """Returns True when no tag filter is set or the item carries one of `tags`."""
     if not tags:
         return True
     return bool(set(item.get("tags") or ()) & set(tags))
@@ -254,6 +255,12 @@ def load_a2ui_dataset(
             'decision' and `track` is 'all', protocol datasets are excluded
             unless explicitly named in `dataset`.
         strategy: Optional strategy name (e.g. 'decision') for track routing.
+
+    Returns:
+        An Inspect AI `MemoryDataset` containing the loaded `Sample` objects.
+
+    Raises:
+        FileNotFoundError: If `file_path` does not exist.
     """
     if split not in VALID_SPLITS:
         raise ValueError(
@@ -284,6 +291,9 @@ def load_a2ui_dataset(
             target_files.append(yaml_file)
 
     is_json = format_name is None or format_name == "direct_json"
+    default_datasets = (
+        OPT_IN_DATASETS if (format_name == "decision" and not file_path) else None
+    )
     samples: list[Sample] = []
 
     for target_file in target_files:
@@ -295,7 +305,13 @@ def load_a2ui_dataset(
 
         for item in data:
             item_dataset = item.get("dataset") or inferred_dataset
-            if filter_names and item_dataset not in filter_names:
+            if filter_names:
+                if item_dataset not in filter_names:
+                    continue
+            elif default_datasets is not None:
+                if item_dataset not in default_datasets:
+                    continue
+            elif not file_path and item_dataset in OPT_IN_DATASETS:
                 continue
 
             # Skip datasets specifically targeted at another protocol version if version is set
@@ -332,9 +348,13 @@ def load_a2ui_dataset(
                 else FORMAT_AGNOSTIC_ROLE_DESCRIPTION
             )
             default_workflow = (
-                DEFAULT_WORKFLOW_DESCRIPTION
-                if is_json
-                else FORMAT_AGNOSTIC_WORKFLOW_DESCRIPTION
+                ""
+                if format_name == "decision"
+                else (
+                    DEFAULT_WORKFLOW_DESCRIPTION
+                    if is_json
+                    else FORMAT_AGNOSTIC_WORKFLOW_DESCRIPTION
+                )
             )
 
             protocol_role = (
