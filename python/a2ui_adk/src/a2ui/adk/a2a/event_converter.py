@@ -134,8 +134,8 @@ class A2uiEventConverter:
               to it, since every conversation would share that state.
             stream_idle_timeout: The seconds after which a stream that gets no
               event is dropped.
-            assume_unknown_surfaces: If True, check each event or streamed
-              response against a fresh
+            assume_unknown_surfaces: If True, check each non-streamed part or
+              streamed response against a fresh
               `RendererState(..., assume_unknown_surfaces=True)` so stateless
               converters accept incremental updates to surfaces created in
               earlier turns without retaining state across requests. Cannot be
