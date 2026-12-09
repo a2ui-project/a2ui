@@ -1,89 +1,100 @@
-# Generated examples
+# Generating the A2UI examples
 
-This document explains how an agent should generate A2UI examples based on
-[text-only prototype](./prototype/README.md).
+This document explains how an agent generates the A2UI examples under
+[generated](./generated/) from the [text-only prototype](./prototype/README.md).
+The [a2ui-refresh-samples](../../.agents/skills/a2ui-refresh-samples/SKILL.md)
+skill does the work this document describes.
 
 ## Glossary
 
-**A2UI complexity**: in this process, number of lines of code, added to text-only prototype, to enable A2UI.
+A2UI complexity: in this process, the number of lines of code added to the
+text-only prototype to enable A2UI.
 
 ## Deliverables
 
-The generated examples should be delivered as a pull request, named 'Refresh samples' for this repository, that:
+The generated examples are delivered as a pull request named 'Refresh samples'
+for this repository, that:
 
-1. Refreshes content of the folder 'generated'.
-2. Makes sure [launch.json](../../.vscode/launch.json) contains configuration to run every A2UI app in this folder.
-3. Links issues that were created to report the problems, noticed in the process.
-4. Links video demos for each generated A2UI application as comments on the PR.
-5. Links to the previous auto-generated PR and all other PRs that cshanged the ciontent of the directory `generated`.
-6. Table that compare A2UI complexity with numbers from previous PR, for each example.
+1. Refreshes the content of the folder `generated`.
+2. Makes sure [launch.json](../../.vscode/launch.json) contains a configuration
+   to run every A2UI app in this folder.
+3. Links the issues that were created to report the problems noticed in the
+   process.
+4. Links a video demo of each generated A2UI application, posted as a comment
+   on the PR.
+5. Links the previous auto-generated PR and all other PRs that changed the
+   content of the directory `generated`.
+6. Contains a table that compares the A2UI complexity of each example with the
+   number from the previous PR.
 
 ## Technologies and packages
 
 The following technologies should be covered:
 
-| Directory      | Agent      | Renderer      |
-| -------------- | ---------- | ------------- |
-| dart_flutter   | Dart       | Flutter, web  |
-| ts_react       | TypeScript | React, js     |
-| python_angular | Python     | Angular       |
+| Directory      | Agent      | Renderer     |
+| -------------- | ---------- | ------------ |
+| dart_flutter   | Dart       | Flutter, web |
+| ts_react       | TypeScript | React, js    |
+| python_angular | Python     | Angular      |
 
 Each technology directory should contain:
 
-1. Packages `shared` and `text_only` if those from prototype cannot be used, because of
-language difference.
-2. Package `app` for the-same-process agent and renderer or `agent` and `renderer` when they are in different processes.
-3. README.md that explains the steps to run the app.
+1. Packages `shared` and `text_only`, if those of the prototype cannot be used
+   because of the language difference.
+2. Package `app`, when the agent and the renderer run in the same process, or
+   packages `agent` and `renderer`, when they run in different processes.
+3. A README.md that explains the steps to run the app.
 
 ## Central README
 
 The README.md in the directory `generated` should contain:
 
-1. Link to the pull request that generated the examples.
-2. List of examples with the following information:
-  a. Name of the directory
-  b. Link to video comment on PR
-  c. Link to the example's README.md
-  d. New A2UI complexity, A2UI complexity from previous PR, and delta
-  c. Section `TODO` with list of issues found during generation
-
-## Context
-
-The agent that generates the examples should use the entire content of this repository, except previous versions of the generated examples.
+1. A link to the pull request that generated the examples.
+2. A list of the examples, with the following information for each:
+   1. The name of the directory.
+   2. A link to the video comment on the PR.
+   3. A link to the example's README.md.
+   4. The new A2UI complexity, the A2UI complexity from the previous PR, and
+      the delta.
+   5. A section `TODO` with the list of issues found during generation.
 
 ## Videos
 
-The videos should be sized as vertical phone, smaller than GitHub limit for a video in a comment.
+The videos should be sized as a vertical phone, and smaller than the GitHub
+limit for a video in a comment, 10 MB. They are recorded with the
+[record-app-video](../../.agents/skills/record-app-video/SKILL.md) skill, all
+with the same scenario, so the examples can be compared by watching.
 
-## Prompt and quality of the generated examples
+## Context
 
-Steps to generate samples:
+The agent that generates the examples should use the entire content of this
+repository, except previous versions of the generated examples.
 
-0. Create draft PR 'Refresh Samples'.
+## Steps and quality of the generated examples
 
-1. If language is different, create packages `shared` and `text_only` in needed
-langauge(s). It is ok to reuse them if they already exist.
+1. Create a draft PR named 'Refresh samples'.
+2. If the language differs, create packages `shared` and `text_only` in the
+   needed language(s). It is fine to reuse them if they already exist.
+3. Generate the samples with a very simple generic prompt, extended with
+   references to the prototype and other concrete details:
 
-2. Generate samples with very simple generic prompt, extended with
-references to prototype and other concrete details:
+   ```
+   Enhance the text-only chat with generated UI using [A2UI Protocol and SDKs](https://github.com/a2ui-project/a2ui).
 
-```
-Inhance the text-only chat with generated UI using [A2UI Protocol and SDKs](https://github.com/a2ui-project/a2ui).
+   In addition to components from A2UI SDKs, also use the MdCarouselView component from the prototype's shared package, adapted to A2UI as needed.
+   ```
 
-In addition to components from A2UI SDKs, also use MdCarusel component, from shared_ui, adapted to A2UI as needed.
-```
-
-3. Verify quality aganst these criteria:
-
-    a. The samples should not use full catalog, but should select only components that make sense for the application.
-    b. The samples should use express format, not JSON.
-    c. The samples should use the latest version of A2UI protocol.
-    d. A2UI complexity should not increase significantly.
-
-4. In addition, use common sense to detect issues of A2UI SDKs or protocol specifications that impacted quality of the examples, or made it hard to create the examples of good quality. 
-
-5. File the issues on GitHub, and cross-link with the 'Refresh Samples' PR.
-
-6. Re-generate samples, improving their quality if needed.
-
-7. Make the PR ready for review.
+4. Verify the quality against these criteria:
+   1. The samples should not use the full catalog, but select only the
+      components that make sense for the application.
+   2. The samples should use the express format, not JSON.
+   3. The samples should use the protocol version marked `current` in
+      [specification/versions.json](../../specification/versions.json).
+   4. A2UI complexity should not increase significantly.
+5. In addition, use common sense to detect issues of the A2UI SDKs or the
+   protocol specification that lowered the quality of the examples, or made
+   it hard to create examples of good quality.
+6. File the issues on GitHub, and cross-link them with the 'Refresh samples'
+   PR.
+7. Re-generate the samples, improving their quality if needed.
+8. Make the PR ready for review.
