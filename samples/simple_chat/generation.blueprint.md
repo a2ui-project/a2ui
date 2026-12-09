@@ -72,11 +72,10 @@ repository, except previous versions of the generated examples.
 
 ## Steps and quality of the generated examples
 
-1. Create a temp change and a draft PR named 'Refresh samples'.
-
+1. Create a draft PR named 'Refresh samples' from a temporary change (a
+   PR cannot be opened without a commit).
 2. If the language differs, create packages `shared` and `text_only` in the
    needed language(s). It is fine to reuse them if they already exist.
-
 3. Generate the samples with a very simple generic prompt, extended with
    references to the prototype and other concrete details:
 
