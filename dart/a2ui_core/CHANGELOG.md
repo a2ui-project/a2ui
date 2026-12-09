@@ -13,13 +13,6 @@
   creates the surface as if it had none, instead of rejecting the message.
   Strict validation still rejects it
   ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
-- **Breaking:** `SurfaceComponentsModel.detectCycles`, and the
-  `MessageProcessor` and `validateTopology` checks that run it, throw
-  `A2uiRecursionError` for a self-reference or a cycle, as the other SDKs do,
-  instead of `A2uiIntegrityError`. Catch `A2uiRecursionError`, or
-  `A2uiValidationError` for both. Agents still get `RECURSION_LIMIT_EXCEEDED`
-  ([#4505](https://github.com/a2ui-project/a2ui/issues/4505),
-  [#4599](https://github.com/a2ui-project/a2ui/pull/4599)).
 - Allow the basic catalog's `numeric`, `pluralize`, `formatNumber`, and
   `formatCurrency` functions to accept resolved `String` values (such as values
   written by `TextField(variant: "number")`) at runtime without altering
