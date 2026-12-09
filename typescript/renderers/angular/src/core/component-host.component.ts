@@ -197,7 +197,7 @@ export class ComponentHostComponent {
       // Quoted to prevent property renaming under Closure Compiler.
       'props': this.props(),
       'surfaceId': this.surfaceId(),
-      'componentId': this.resolvedComponentId,
+      'componentId': this.hostComponentId() ?? '',
       'dataContextPath': this.resolvedDataContextPath,
     };
     if (this.acceptsMetadata()) {
@@ -212,7 +212,6 @@ export class ComponentHostComponent {
   private activeSurface?: SurfaceModel<AngularComponentImplementation>;
   private mountedWcEl: UniversalComponentHostElement | null = null;
 
-  protected resolvedComponentId: string = '';
   protected resolvedDataContextPath: string = '/';
 
   /** The id of the component rendered by this host, once resolved. */
@@ -345,7 +344,6 @@ export class ComponentHostComponent {
     }
     this.resetState();
     this.activeSurface = surface;
-    this.resolvedComponentId = id;
     this.resolvedDataContextPath = basePath;
 
     if (!node || node.isPlaceholder || !node.impl || !node.context) {
