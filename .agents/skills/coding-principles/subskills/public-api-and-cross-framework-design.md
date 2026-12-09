@@ -39,7 +39,7 @@ Activate this subskill when:
 - **Reviewer Checklist**:
   - [ ] Reject `export * from '...'` in any `index.ts` or `public-api.ts` file, and reject wildcard imports/exports in Python `__init__.py` facades.
   - [ ] Require explicit named export lists (`export { SymbolA, type SymbolB } from '...'` in TypeScript; explicit `__all__` in Python).
-  - [ ] Verify that every newly exported symbol is documented in `CHANGELOG.md`.
+  - [ ] Verify that every newly exported symbol is documented in the PR description (do not edit `CHANGELOG.md` in feature PRs).
 
 ```typescript
 // BAD: Wildcard export leaks internal helpers and implementation details
@@ -152,16 +152,13 @@ registerCatalog({ name: 'main', isDefault: true, version: 'v0.9' });
 
 ---
 
-### 9. Scope `CHANGELOG.md` Strictly to Public Package Consumers
+### 9. Reserve `CHANGELOG.md` Updates for Release PRs
 
-- **Problem & Rationale**: Package changelogs are published in package releases (`npm`, `PyPI`, `pub.dev`) for end users. Including internal refactorings, sample application changes, private types, or formatting sweeps creates noise for library consumers.
-- **Actionable Guidance**: Follow [`update-changelog`](../../update-changelog/SKILL.md) (and [`dart/versioning-and-releases.md`](dart/versioning-and-releases.md) for `dart/` packages).
+- **Problem & Rationale**: Package changelogs are published in package releases (`npm`, `PyPI`, `pub.dev`) for end users, and per-PR `CHANGELOG.md` edits cause constant merge conflicts and stale entries. Changelogs are generated at release time from the release range's net diff, API diff, and PR descriptions.
 - **Reviewer Checklist**:
-  - [ ] Only document changes that alter published APIs, consumer-observable behavior, or dependencies.
-  - [ ] Never add changelog entries for internal demo/explorer apps in library package changelogs.
-  - [ ] Add the changelog entry to the specific package modified, under `## Unreleased`.
-  - [ ] Never delete a `## <version>` header or an already-released entry when resolving merge conflicts or inserting under `## Unreleased`.
-  - [ ] Prefix breaking API or behavioral changes with `**BREAKING CHANGE**:` (or `Breaking:` in `dart/` packages) and include a concise migration note.
+  - [ ] Do not edit package `CHANGELOG.md` files in feature or bugfix PRs (reserve `CHANGELOG.md` edits for release PRs or PRs labeled `changelog-edit`).
+  - [ ] Document consumer-facing and breaking API changes clearly in the PR description instead of `CHANGELOG.md`.
+  - [ ] Use `!` in the conventional PR title (`<type>(<scope>)!: <subject>`) whenever introducing a breaking change, paired with the `breaking-change` label or a `BREAKING CHANGE:` migration footer.
 
 ---
 

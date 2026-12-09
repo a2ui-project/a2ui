@@ -4,8 +4,8 @@ associated_module: a2ui_agent
 module_blueprint_commit: 24d1bf9c830071f74c9c908433e73cc6cbe0aa33
 implemented_features:
   agent_functions: 87b945802660c507bc84f7f47a25199b4939efbe
-  agent_renderer_app: 5f2245c530f72fbdd25002b0fe3f252595b1c4c3
-  skill_generator: 6330c2171384c33561b871286da7f5204a8a29f4
+  agent_renderer_app: 4d31a5b452d1f1d32fc31306d9135e9acd96847f
+  skill_generator: e4caa7cf1fa29590bcb75783e790f4d82214b6cb
 local_development:
   test_command: 'dart test'
   lint_command: 'dart analyze --fatal-infos'
@@ -29,7 +29,7 @@ The official Dart implementation of the A2UI Agent SDK (`a2ui_agent`), targeting
 ## **Local Technical Decisions & Overrides**
 
 - **Protocol Version Selection from Active Catalogs**: Emitted message envelopes take their protocol version from the active `Catalog` instances negotiated for the request rather than a hardcoded default.
-- **Skill API in Dart terms**: `Skill` is immutable, including `metadata`. `SkillSet` takes an `Iterable<Skill>` rather than a filename-keyed map, so a key always equals its skill's `filename`; it exposes the skills as an unmodifiable `skills` map and serializes with `toMap()`. `generateCatalogInstructions` and `generateExamples` take no `include_schema` or `validate` flag, since nothing in the package uses them. The frontmatter writer double-quotes every string value and every key below the top level, as the TypeScript SDK does, and does not wrap lines, where the Python SDK's PyYAML quotes only the values that need it and wraps after column 80; `agent/skill.yaml` compares the parsed header, so both pass.
+- **Skill API in Dart terms**: `Skill` is immutable, including `metadata`. `SkillSet` takes an `Iterable<Skill>` rather than a filename-keyed map, so a key always equals its skill's `filename`; it exposes the skills as an unmodifiable `skills` map and serializes with `toMap()`. `generateCatalogInstructions` and `generateExamples` take no `include_schema` or `validate` flag, since nothing in the package uses them. The frontmatter writer double-quotes every string value and every key below the top level and does not wrap lines, as the TypeScript and Python SDKs do; `agent/skill.yaml` compares the parsed header.
 - **Skill export without `dart:io`**: `SkillSet.exportToDirectory` writes through a conditional import (`skill_files_io.dart`), so the package still compiles for the web, where the export throws `UnsupportedError`.
 - **ANTLR-Generated Express Grammar**: The Express lexer and parser under `lib/src/inference_formats/express/generated/` are generated from the canonical `specification/inference_formats/express/Express.g4` grammar.
 - **Prompt Generators Exported from the Package**: `lib/a2ui_agent.dart` exports `DirectJsonPromptGenerator` and `ExpressPromptGenerator` directly rather than keeping them internal to their format directories.

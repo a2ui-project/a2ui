@@ -1,4 +1,6 @@
-## Unreleased
+## 0.9.0
+
+<!-- release-notes: a2ui-core 0.9.0 range python/a2ui-core/v0.8.0..e832da6f4c03324164b0ce31fb73533c7ebb428d -->
 
 - **BREAKING CHANGE**: `MessageProcessor.catalogs` is now a read-only property that returns a copy of the processor's catalogs in priority order, so changing the list no longer changes the processor. Recommended migration: add a catalog with `add_catalog` instead of assigning to or mutating `catalogs` ([#4584](https://github.com/a2ui-project/a2ui/pull/4584)).
 - **BREAKING CHANGE**: `ValidationConfig.root_id` is now `str | None = None` instead of `str = "root"` (so `STRICT_VALIDATION.root_id` and `RELAXED_VALIDATION.root_id` are `None`), and `SurfaceComponentsModel.validate_components_update` overrides `surface.root_id` whenever `config.root_id is not None`. Recommended migration: callers that read `ValidationConfig().root_id` or `STRICT_VALIDATION.root_id` as the default root component ID should use `ROOT_ID` from `a2ui.core.schema`, `"root"`, or `surface.root_id` instead ([#4507](https://github.com/a2ui-project/a2ui/issues/4507), [#4556](https://github.com/a2ui-project/a2ui/pull/4556)).
