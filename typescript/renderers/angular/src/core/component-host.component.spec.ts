@@ -656,7 +656,7 @@ describe('ComponentHostComponent', () => {
         expect(host.getAttribute('data-a2ui-component-id')).toBe('root');
       });
 
-      it('omits data-a2ui-component-id while the component is unresolved', () => {
+      it('omits data-a2ui-surface-id and data-a2ui-component-id while the component is unresolved', () => {
         spyOn(console, 'warn');
         surface.componentsModel.removeComponent('root');
         fixture.componentRef.setInput('surfaceId', 'surf1');
@@ -665,11 +665,11 @@ describe('ComponentHostComponent', () => {
         fixture.detectChanges();
 
         const host: HTMLElement = fixture.nativeElement;
-        expect(host.getAttribute('data-a2ui-surface-id')).toBe('surf1');
+        expect(host.getAttribute('data-a2ui-surface-id')).toBeNull();
         expect(host.getAttribute('data-a2ui-component-id')).toBeNull();
       });
 
-      it('sets data-a2ui-component-id once an unresolved component is added', () => {
+      it('sets data-a2ui-surface-id and data-a2ui-component-id once an unresolved component is added', () => {
         spyOn(console, 'warn');
         surface.componentsModel.removeComponent('root');
         fixture.componentRef.setInput('surfaceId', 'surf1');
@@ -680,10 +680,11 @@ describe('ComponentHostComponent', () => {
         fixture.detectChanges();
 
         const host: HTMLElement = fixture.nativeElement;
+        expect(host.getAttribute('data-a2ui-surface-id')).toBe('surf1');
         expect(host.getAttribute('data-a2ui-component-id')).toBe('root');
       });
 
-      it('clears data-a2ui-component-id when the component is removed', () => {
+      it('clears data-a2ui-surface-id and data-a2ui-component-id when the component is removed', () => {
         spyOn(console, 'warn');
         fixture.componentRef.setInput('surfaceId', 'surf1');
         fixture.componentRef.setInput('componentKey', {id: 'root', basePath: '/'});
@@ -693,7 +694,47 @@ describe('ComponentHostComponent', () => {
         fixture.detectChanges();
 
         const host: HTMLElement = fixture.nativeElement;
+        expect(host.getAttribute('data-a2ui-surface-id')).toBeNull();
         expect(host.getAttribute('data-a2ui-component-id')).toBeNull();
+      });
+
+      it('omits both attributes when surfaceId is empty', () => {
+        fixture.componentRef.setInput('surfaceId', '');
+        fixture.componentRef.setInput('componentKey', 'root');
+
+        fixture.detectChanges();
+
+        const host: HTMLElement = fixture.nativeElement;
+        expect(host.getAttribute('data-a2ui-surface-id')).toBeNull();
+        expect(host.getAttribute('data-a2ui-component-id')).toBeNull();
+      });
+
+      it('resets state and clears identity attributes when surfaceId clears to empty', () => {
+        fixture.componentRef.setInput('surfaceId', 'surf1');
+        fixture.componentRef.setInput('componentKey', 'root');
+        fixture.detectChanges();
+
+        fixture.componentRef.setInput('surfaceId', '');
+        fixture.detectChanges();
+
+        const host: HTMLElement = fixture.nativeElement;
+        expect(host.getAttribute('data-a2ui-surface-id')).toBeNull();
+        expect(host.getAttribute('data-a2ui-component-id')).toBeNull();
+        expect(fixture.debugElement.query(By.directive(TestChildComponent))).toBeNull();
+      });
+
+      it('resets state and clears identity attributes when componentKey clears to empty', () => {
+        fixture.componentRef.setInput('surfaceId', 'surf1');
+        fixture.componentRef.setInput('componentKey', 'root');
+        fixture.detectChanges();
+
+        fixture.componentRef.setInput('componentKey', '');
+        fixture.detectChanges();
+
+        const host: HTMLElement = fixture.nativeElement;
+        expect(host.getAttribute('data-a2ui-surface-id')).toBeNull();
+        expect(host.getAttribute('data-a2ui-component-id')).toBeNull();
+        expect(fixture.debugElement.query(By.directive(TestChildComponent))).toBeNull();
       });
 
       it('sets data-a2ui-surface-id and data-a2ui-component-id for universal Web Component hosts', () => {

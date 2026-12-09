@@ -133,6 +133,10 @@ function findNodeInList(
  * directly, while a bare id (or a child reference without a node) is resolved from
  * the surface's `NodeResolver` root tree and tracked until it appears.
  *
+ * Once a component resolves, this host sets `data-a2ui-surface-id` and
+ * `data-a2ui-component-id` on `<a2ui-v09-component-host>` (and omits both while
+ * unresolved or when `surfaceId` or `componentKey` is empty).
+ *
  * Usually, you'll use the higher-level {@link SurfaceComponent} which automatically
  * sets up a host for the 'root' component.
  */
@@ -148,8 +152,8 @@ function findNodeInList(
     '[attr.data-a2ui-empty]': 'componentType() ? null : ""',
     // Identify the rendered A2UI component in the DOM, for developer tooling
     // (e.g. mapping rendered elements back to components in A2UI Composer).
-    '[attr.data-a2ui-surface-id]': 'surfaceId()',
-    '[attr.data-a2ui-component-id]': 'hostComponentId()',
+    '[attr.data-a2ui-surface-id]': 'hostComponentId() && surfaceId() ? surfaceId() : null',
+    '[attr.data-a2ui-component-id]': 'hostComponentId() && surfaceId() ? hostComponentId() : null',
   },
   // The quotes around the input keys passed to *ngComponentOutlet are critical to survive Closure
   // minification. Prettier keeps them (`quoteProps: "preserve"` in the root `.prettierrc`).
@@ -230,7 +234,10 @@ export class ComponentHostComponent {
       const key = this.componentKey();
       const surfaceId = this.surfaceId();
       this.surfaceRetry();
-      if (!key || !surfaceId) return;
+      if (!key || !surfaceId) {
+        untracked(() => this.resetState());
+        return;
+      }
 
       const surface = untracked(() => this.rendererService.surfaceGroup?.getSurface(surfaceId));
       if (!surface) {
