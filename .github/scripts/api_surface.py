@@ -2750,6 +2750,7 @@ class _TsBuildSession:
             pass
 
     def close(self) -> None:
+        """Removes all cached worktrees and temp directories, ignoring cleanup errors."""
         for tmp_dir, wt_path in list(self._worktrees.values()):
             self._teardown_worktree(tmp_dir, wt_path)
         self._worktrees.clear()
@@ -2811,6 +2812,13 @@ class _TsBuildSession:
         *,
         on_built: TsWorktreeHook | None = None,
     ) -> dict[str, str] | None:
+        """Builds `spec` and its transitive internal deps in a cached worktree for `ref`.
+
+        Reuses one detached worktree and `yarn install --immutable` per `ref`, and skips
+        targets already built or known to fail in that worktree. If `on_built` is given
+        and `.d.ts` files are produced, invokes `on_built(dts, wt_path)` before returning.
+        Returns `None` if worktree setup, installation, build, or `.d.ts` collection fails.
+        """
         wt_path = self._ensure_worktree(ref)
         if wt_path is None:
             return None
@@ -2827,6 +2835,11 @@ class _TsBuildSession:
     def build_in_root(
         self, spec: rn.PackageSpec, specs: Sequence[rn.PackageSpec]
     ) -> dict[str, str] | None:
+        """Builds `spec` and its transitive internal deps in `repo_root` without installing.
+
+        Skips targets already built or known to fail in `repo_root` during this session.
+        Returns the collected `.d.ts` map, or `None` if any build fails or yields no `.d.ts`.
+        """
         targets = _transitive_dep_specs(spec, specs)
         if not self._build_targets(self._repo_root, targets):
             return None
