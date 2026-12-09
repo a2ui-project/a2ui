@@ -18,6 +18,7 @@ import 'dart:math' as math;
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:meta/meta.dart';
 
+import 'internal.dart';
 import 'models.dart';
 
 /// Filters candidate probabilities and normalizes weights when sum > 1.0.
@@ -266,19 +267,15 @@ DecisionAnswer _validateAndNormalizeAnswer(
 Future<List<DecisionAnswer>> _callModelWithErrors(
   DecisionModel decisionModel,
   DecisionBatch batch,
-  double? timeoutSeconds,
+  Duration? timeout,
 ) async {
   try {
     final Future<List<DecisionAnswer>> future = decisionModel(batch);
-    return timeoutSeconds != null
-        ? await future.timeout(
-            Duration(microseconds: (timeoutSeconds * 1e6).round()),
-          )
-        : await future;
+    return timeout != null ? await future.timeout(timeout) : await future;
   } on TimeoutException catch (e) {
     throw DecisionModelError(
-      timeoutSeconds != null
-          ? 'Decision model timed out after ${timeoutSeconds}s.'
+      timeout != null
+          ? 'Decision model timed out after ${formatSeconds(timeout)}.'
           : 'Decision model timed out.',
       errorCode: DecisionErrorCode.decisionTimeout,
       cause: e,
@@ -300,23 +297,26 @@ Future<List<DecisionAnswer>> _callModelWithErrors(
   }
 }
 
-/// Invokes a [DecisionModel] callable with optional timeout and validation.
+/// Invokes a [DecisionModel] callable with optional [timeout] and validation.
+///
+/// Throws [A2uiValidationError] if [timeout] is not positive, and
+/// [DecisionModelError] with [DecisionErrorCode.decisionTimeout] when the
+/// model does not answer within [timeout].
 @experimental
 Future<List<DecisionAnswer>> invokeDecisionModel(
   DecisionModel decisionModel,
   DecisionBatch batch, {
-  double? timeoutSeconds,
+  Duration? timeout,
 }) async {
-  if (timeoutSeconds != null &&
-      (!timeoutSeconds.isFinite || timeoutSeconds <= 0.0)) {
+  if (timeout != null && timeout <= Duration.zero) {
     throw A2uiValidationError(
-      'timeoutSeconds must be a finite positive number, got $timeoutSeconds.',
+      'timeout must be a positive Duration, got $timeout.',
     );
   }
   final List<DecisionAnswer> items = await _callModelWithErrors(
     decisionModel,
     batch,
-    timeoutSeconds,
+    timeout,
   );
 
   final questionsById = <String, DecisionQuestion>{

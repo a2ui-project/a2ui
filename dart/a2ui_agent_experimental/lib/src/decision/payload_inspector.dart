@@ -410,9 +410,39 @@ bool _hasTokenSubsequence(List<String> tokens, List<String> seq) {
   return false;
 }
 
+/// Decides whether a [PointerSummary] names a secret that must not be shown.
+///
+/// The decision tracks pass a custom filter additively with
+/// [isSecretPointer], except for a [DefaultSecretFilter], whose allowlist
+/// takes precedence over the built-in key list.
+@experimental
+abstract interface class SecretFilter {
+  /// Wraps [predicate] as a [SecretFilter].
+  const factory SecretFilter.from(bool Function(PointerSummary ptr) predicate) =
+      FunctionSecretFilter;
+
+  /// Returns `true` if [ptr] should be treated as secret.
+  bool call(PointerSummary ptr);
+}
+
+/// A [SecretFilter] backed by a predicate function.
+@experimental
+final class FunctionSecretFilter implements SecretFilter {
+  /// Creates a filter that delegates to [predicate].
+  const FunctionSecretFilter(this.predicate);
+
+  /// The predicate that decides whether a pointer is secret.
+  final bool Function(PointerSummary ptr) predicate;
+
+  @override
+  bool call(PointerSummary ptr) => predicate(ptr);
+}
+
+const SecretFilter _builtInSecretFilter = FunctionSecretFilter(isSecretPointer);
+
 /// Token-based secret pointer filter with optional extra keys and allowlist.
 @experimental
-class DefaultSecretFilter {
+final class DefaultSecretFilter implements SecretFilter {
   DefaultSecretFilter({
     Iterable<String> extraKeys = const [],
     Iterable<String> allowlist = const [],
@@ -434,41 +464,6 @@ class DefaultSecretFilter {
       for (final String entry in normalizedAllow)
         if (!entry.startsWith('/')) entry,
     };
-    final key = call.hashCode;
-    final List<WeakReference<DefaultSecretFilter>> bucket = _registeredFilters
-        .putIfAbsent(key, () => []);
-    bucket.removeWhere(
-      (WeakReference<DefaultSecretFilter> r) => r.target == null,
-    );
-    bucket.add(WeakReference<DefaultSecretFilter>(this));
-    _filterFinalizer.attach(this, key);
-  }
-
-  static final Map<int, List<WeakReference<DefaultSecretFilter>>>
-  _registeredFilters = {};
-  static final Finalizer<int> _filterFinalizer = Finalizer<int>((int key) {
-    final List<WeakReference<DefaultSecretFilter>>? bucket =
-        _registeredFilters[key];
-    if (bucket == null) return;
-    bucket.removeWhere(
-      (WeakReference<DefaultSecretFilter> r) => r.target == null,
-    );
-    if (bucket.isEmpty) _registeredFilters.remove(key);
-  });
-
-  static bool _isDefaultFilterCallback(bool Function(PointerSummary) fn) {
-    final List<WeakReference<DefaultSecretFilter>>? bucket =
-        _registeredFilters[fn.hashCode];
-    if (bucket == null) return false;
-    var found = false;
-    bucket.removeWhere((WeakReference<DefaultSecretFilter> r) {
-      final DefaultSecretFilter? target = r.target;
-      if (target == null) return true;
-      if (!found && target.call == fn) found = true;
-      return false;
-    });
-    if (bucket.isEmpty) _registeredFilters.remove(fn.hashCode);
-    return found;
   }
 
   late final List<List<String>> _extraTokenSeqs;
@@ -502,6 +497,7 @@ class DefaultSecretFilter {
   }
 
   /// Returns `true` if [ptr] should be treated as secret.
+  @override
   bool call(PointerSummary ptr) {
     if (_allowlistPaths.contains(ptr.path)) return false;
     if (ptr.path.isEmpty || ptr.path == '/') return _segmentIsSecret(ptr.key);
@@ -514,18 +510,20 @@ class DefaultSecretFilter {
   }
 }
 
-/// Composes a custom [isSecret] predicate additively with [isSecretPointer].
-bool Function(PointerSummary)? composeSecretFilter(
-  bool Function(PointerSummary)? isSecret,
-) {
-  if (isSecret == null) return null;
-  if (DefaultSecretFilter._isDefaultFilterCallback(isSecret)) return isSecret;
-  return (PointerSummary ptr) {
-    if (isSecretPointer(ptr) || isSecret(ptr)) return true;
+/// A custom [SecretFilter] composed additively with [isSecretPointer], which
+/// also hides every descendant of a map the custom filter marks secret.
+final class _ComposedSecretFilter implements SecretFilter {
+  const _ComposedSecretFilter(this._custom);
+
+  final SecretFilter _custom;
+
+  @override
+  bool call(PointerSummary ptr) {
+    if (isSecretPointer(ptr) || _custom(ptr)) return true;
     String parent = splitPointer(ptr.path).$1;
     while (parent.isNotEmpty) {
       final (String grandparent, String segKey) = splitPointer(parent);
-      if (isSecret(
+      if (_custom(
         PointerSummary(
           path: parent,
           valueType: PointerValueType.object,
@@ -537,8 +535,23 @@ bool Function(PointerSummary)? composeSecretFilter(
       parent = grandparent;
     }
     return false;
-  };
+  }
 }
+
+/// Composes a custom [isSecret] filter additively with [isSecretPointer].
+///
+/// Returns `null` for a `null` filter, and a [DefaultSecretFilter] or an
+/// already composed filter unchanged.
+SecretFilter? composeSecretFilter(SecretFilter? isSecret) => switch (isSecret) {
+  null => null,
+  DefaultSecretFilter() || _ComposedSecretFilter() => isSecret,
+  _ => _ComposedSecretFilter(isSecret),
+};
+
+/// The effective predicate for [isSecret]: the composed filter, or
+/// [isSecretPointer] when [isSecret] is `null`.
+bool Function(PointerSummary) _effectiveSecretCheck(SecretFilter? isSecret) =>
+    (composeSecretFilter(isSecret) ?? _builtInSecretFilter).call;
 
 bool _isExcludedPath(String path, Set<String> exclude) {
   final String normPath = _normalizePointerPath(path);
@@ -765,6 +778,9 @@ void _traverseMapping(
 
 /// Inspects [data] into filtered, labeled, secret-redacted [PointerSummary]
 /// entries.
+///
+/// A custom [isSecret] filter adds to [isSecretPointer] and also hides every
+/// descendant of a map it marks secret.
 @experimental
 List<PointerSummary> inspectPointers(
   Map<String, Object?> data, {
@@ -772,7 +788,7 @@ List<PointerSummary> inspectPointers(
   Iterable<String> mutablePaths = const [],
   Map<String, String>? labels,
   PointerTypeClassifier? classifier,
-  bool Function(PointerSummary)? isSecret,
+  SecretFilter? isSecret,
 }) {
   final Set<String> excludeSet = {
     for (final String p in exclude) _normalizePointerPath(p),
@@ -782,7 +798,9 @@ List<PointerSummary> inspectPointers(
   };
   final PointerTypeClassifier activeClassifier =
       classifier ?? _defaultClassifier;
-  final bool Function(PointerSummary) checkSecret = isSecret ?? isSecretPointer;
+  final bool Function(PointerSummary) checkSecret = _effectiveSecretCheck(
+    isSecret,
+  );
   final raw = <PointerSummary>[];
   final arrayMeta =
       <String, (Map<String, PointerValueType>, Map<String, String>)>{};
@@ -1119,7 +1137,7 @@ Object? _redactValue(
   Map<String, Object?> data, {
   Iterable<String> exclude = const [],
   Iterable<String> mutablePaths = const [],
-  bool Function(PointerSummary)? isSecret,
+  SecretFilter? isSecret,
   PointerTypeClassifier? classifier,
 }) {
   final state = _RedactionState(
@@ -1127,7 +1145,7 @@ Object? _redactValue(
     mutablePaths: {
       for (final String p in mutablePaths) _normalizePointerPath(p),
     },
-    isSecret: isSecret ?? isSecretPointer,
+    isSecret: _effectiveSecretCheck(isSecret),
     classifier: classifier ?? _defaultClassifier,
   );
   final redacted =
@@ -1136,22 +1154,33 @@ Object? _redactValue(
   return (redacted, state.truncated);
 }
 
+/// What [redactPayload] does when its shared-reference budget runs out.
+@experimental
+enum BudgetExhaustedPolicy {
+  /// Returns the partial copy with the over-budget references emptied.
+  truncate('truncate'),
+
+  /// Throws an [A2uiValidationError].
+  raise('raise');
+
+  const BudgetExhaustedPolicy(this.wireValue);
+
+  final String wireValue;
+}
+
 /// Copies [data] without excluded or secret fields.
+///
+/// A custom [isSecret] filter adds to [isSecretPointer] and also hides every
+/// descendant of a map it marks secret.
 @experimental
 Map<String, Object?> redactPayload(
   Map<String, Object?> data, {
   Iterable<String> exclude = const [],
   Iterable<String> mutablePaths = const [],
-  bool Function(PointerSummary)? isSecret,
+  SecretFilter? isSecret,
   PointerTypeClassifier? classifier,
-  String onBudgetExhausted = 'truncate',
+  BudgetExhaustedPolicy onBudgetExhausted = BudgetExhaustedPolicy.truncate,
 }) {
-  if (onBudgetExhausted != 'truncate' && onBudgetExhausted != 'raise') {
-    throw ArgumentError(
-      "onBudgetExhausted must be 'truncate' or 'raise', "
-      "got '$onBudgetExhausted'.",
-    );
-  }
   final (
     Map<String, Object?> redacted,
     bool truncated,
@@ -1162,7 +1191,7 @@ Map<String, Object?> redactPayload(
     isSecret: isSecret,
     classifier: classifier,
   );
-  if (truncated && onBudgetExhausted == 'raise') {
+  if (truncated && onBudgetExhausted == BudgetExhaustedPolicy.raise) {
     throw A2uiValidationError(
       'Payload shared-reference redaction budget exhausted.',
     );

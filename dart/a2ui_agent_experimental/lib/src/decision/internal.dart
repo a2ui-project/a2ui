@@ -17,6 +17,8 @@ import 'dart:convert';
 import 'package:a2ui_agent/a2ui_agent.dart';
 import 'package:a2ui_core/a2ui_core.dart';
 
+import 'models.dart';
+
 final RegExp _rfc6901PointerRe = RegExp(r'^(/([^~/\r\n]|~[01])*)*$');
 final RegExp _controlCharRe = RegExp(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]');
 final RegExp _arrayIndexRe = RegExp(r'^(?:0|[1-9][0-9]*)$');
@@ -74,6 +76,85 @@ Map<String, Object?> mergeOverDefaults(
     }
   }
   return merged;
+}
+
+/// Formats [duration] as fractional seconds, such as `2.5s`.
+String formatSeconds(Duration duration) =>
+    '${duration.inMicroseconds / Duration.microsecondsPerSecond}s';
+
+/// Validates that [timeout] is `null` or strictly positive.
+Duration? validateTimeout(Duration? timeout, {String name = 'timeout'}) {
+  if (timeout != null && timeout <= Duration.zero) {
+    throw ArgumentError('$name must be a positive Duration, got $timeout.');
+  }
+  return timeout;
+}
+
+/// Tracks what is left of one timeout budget across several awaited calls.
+final class TimeoutBudget {
+  /// Starts measuring against [total]; a `null` [total] is unbounded.
+  TimeoutBudget(this.total)
+    : _stopwatch = total == null ? null : (Stopwatch()..start());
+
+  /// The whole budget, or `null` when unbounded.
+  final Duration? total;
+  final Stopwatch? _stopwatch;
+
+  /// The unspent budget, or `null` when unbounded. May be zero or negative
+  /// once the budget is spent.
+  Duration? get remaining =>
+      total == null ? null : total! - _stopwatch!.elapsed;
+
+  /// Whether a bounded budget is fully spent.
+  bool get isExhausted {
+    final Duration? left = remaining;
+    return left != null && left <= Duration.zero;
+  }
+}
+
+/// Splits [questions] into batches of at most [maxPairs] question-candidate
+/// pairs. A question with more candidates than [maxPairs] gets its own batch.
+List<List<DecisionQuestion>> chunkByPairs(
+  List<DecisionQuestion> questions,
+  int maxPairs,
+) {
+  final chunks = <List<DecisionQuestion>>[];
+  var current = <DecisionQuestion>[];
+  var pairs = 0;
+  for (final question in questions) {
+    final int count = question.candidates().length;
+    if (current.isNotEmpty && pairs + count > maxPairs) {
+      chunks.add(current);
+      current = <DecisionQuestion>[];
+      pairs = 0;
+    }
+    current.add(question);
+    pairs += count;
+  }
+  if (current.isNotEmpty) chunks.add(current);
+  return chunks;
+}
+
+/// Checks that every operation in [messages] targets [surfaceId].
+///
+/// Throws [A2uiValidationError] naming [templateId] when a rendered message
+/// targets another surface.
+void checkRenderedSurfaceIds(
+  String templateId,
+  List<AgentToRendererMessage> messages,
+  String surfaceId,
+) {
+  for (final msg in messages) {
+    for (final Map<String, Object?> op in _surfaceOperations(msg.toJson())) {
+      final Object? target = op['surfaceId'];
+      if (target != surfaceId) {
+        throw A2uiValidationError(
+          "Surface template '$templateId' rendered a message for surface "
+          "'$target' instead of '$surfaceId'.",
+        );
+      }
+    }
+  }
 }
 
 /// Ensures every catalog in [catalogs] targets A2UI v1.0.

@@ -33,6 +33,8 @@ const double defaultGateThreshold = 0.5;
 @experimental
 const double defaultMinTemplateConfidence = 0.65;
 
+const String _fieldExtractionTimeoutCode = 'FIELD_EXTRACTION_TIMEOUT';
+
 final RegExp _flatPointerRe = RegExp(r'^/[^/]+$');
 final RegExp _numberTokenRe = RegExp(
   r'(?<![\w.,-])(?:-(?=\d|\.\d))?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)'
@@ -237,8 +239,10 @@ final class TypedFieldSpec {
       path.substring(1).replaceAll('~1', '/').replaceAll('~0', '~');
 }
 
-/// Pairs a surface template ([ExpressSurfaceSpec] or [SurfaceTemplate]) with
-/// its flat typed extraction schema.
+/// Pairs a [SurfaceTemplate] with its flat typed extraction schema.
+///
+/// Wrap an [ExpressSurfaceSpec] in an [ExpressSurfaceTemplate] to use it
+/// here.
 @experimental
 @immutable
 final class ProseTemplateSpec {
@@ -254,12 +258,6 @@ final class ProseTemplateSpec {
     if (id.trim() == 'none') {
       throw ArgumentError(
         "ProseTemplateSpec.id cannot be 'none' (reserved for abstention).",
-      );
-    }
-    if (surface is! ExpressSurfaceSpec && surface is! SurfaceTemplate) {
-      throw A2uiValidationError(
-        'ProseTemplateSpec.surface must be ExpressSurfaceSpec or '
-        'SurfaceTemplate, got ${surface.runtimeType}.',
       );
     }
     if (this.fields.isEmpty) {
@@ -279,7 +277,7 @@ final class ProseTemplateSpec {
 
   final String id;
   final String description;
-  final Object surface;
+  final SurfaceTemplate surface;
   final List<TypedFieldSpec> fields;
 }
 
@@ -347,9 +345,25 @@ final class ExtractionThresholds {
 }
 
 /// Raised when a [FieldExtractor] fails or returns malformed output.
+///
+/// [code] is `FIELD_EXTRACTION_TIMEOUT` when the extractor ran out of time.
 @experimental
 class FieldExtractionError extends A2uiError {
   FieldExtractionError(super.message, {super.code = 'FIELD_EXTRACTION_ERROR'});
+}
+
+/// What [ProseSurfaceUpgrader] does when its [FieldExtractor] fails.
+@experimental
+enum ExtractorErrorPolicy {
+  /// Returns an abstaining [ProseUpgradeResult].
+  abstain('abstain'),
+
+  /// Throws the [FieldExtractionError].
+  raise('raise');
+
+  const ExtractorErrorPolicy(this.wireValue);
+
+  final String wireValue;
 }
 
 /// Outcome of upgrading a plain prose response into a companion A2UI surface.
@@ -385,7 +399,7 @@ final class ProseUpgradeResult {
 typedef StructuredJsonCaller = Future<Map<String, Object?>> Function(
   String prompt,
   Map<String, Object?> responseSchema,
-  double? timeoutSeconds,
+  Duration? timeout,
 );
 
 /// Interface for lifting flat typed field values out of plain prose.
@@ -396,7 +410,7 @@ abstract interface class FieldExtractor {
   Future<ExtractionResult> extract(
     String text,
     List<TypedFieldSpec> fields, {
-    double? timeoutSeconds,
+    Duration? timeout,
   });
 }
 
@@ -484,6 +498,10 @@ class DeterministicMockExtractor implements FieldExtractor {
 
   final Map<String, Object?> _scripted;
 
+  /// Number of [extract] calls made so far.
+  int get calls => _calls;
+  var _calls = 0;
+
   @override
   final String modelId;
 
@@ -491,8 +509,9 @@ class DeterministicMockExtractor implements FieldExtractor {
   Future<ExtractionResult> extract(
     String text,
     List<TypedFieldSpec> fields, {
-    double? timeoutSeconds,
+    Duration? timeout,
   }) async {
+    _calls++;
     final out = <String, ExtractedField>{};
     for (final spec in fields) {
       final Object? raw = _scripted[spec.path] ?? _scripted[spec.key];
@@ -537,14 +556,9 @@ class StructuredOutputExtractor implements FieldExtractor {
   Future<ExtractionResult> extract(
     String text,
     List<TypedFieldSpec> fields, {
-    double? timeoutSeconds,
+    Duration? timeout,
   }) async {
-    if (timeoutSeconds != null &&
-        (!timeoutSeconds.isFinite || timeoutSeconds <= 0.0)) {
-      throw ArgumentError(
-        'timeoutSeconds must be positive, got $timeoutSeconds.',
-      );
-    }
+    validateTimeout(timeout);
     final Map<String, Object?> schema = buildExtractionJsonSchema(fields);
     final String prompt = buildExtractionPrompt(text, fields);
     final sw = Stopwatch()..start();
@@ -553,18 +567,14 @@ class StructuredOutputExtractor implements FieldExtractor {
       final Future<Map<String, Object?>> future = _jsonCaller(
         prompt,
         schema,
-        timeoutSeconds,
+        timeout,
       );
-      raw = timeoutSeconds != null
-          ? await future.timeout(
-              Duration(microseconds: (timeoutSeconds * 1e6).round()),
-            )
-          : await future;
+      raw = timeout != null ? await future.timeout(timeout) : await future;
     } on TimeoutException {
       throw FieldExtractionError(
         "StructuredOutputExtractor '$modelId' timed out after "
-        '${timeoutSeconds}s.',
-        code: 'FIELD_EXTRACTION_TIMEOUT',
+        '${formatSeconds(timeout!)}.',
+        code: _fieldExtractionTimeoutCode,
       );
     } on FieldExtractionError {
       rethrow;
@@ -574,7 +584,9 @@ class StructuredOutputExtractor implements FieldExtractor {
       );
     }
     sw.stop();
-    final Object rawFieldsObj = raw['fields'] ?? raw;
+    final Object? rawFieldsObj = raw.containsKey('fields')
+        ? raw['fields']
+        : raw;
     if (rawFieldsObj is! Map) {
       throw FieldExtractionError(
         "StructuredOutputExtractor response 'fields' must be a JSON object.",
@@ -790,24 +802,51 @@ bool _dateMatchesSpan(String value, String normSpan) {
   return _extractDatesFromSpan(normSpan).contains(target);
 }
 
+int? _to24Hour(int hour, String ampm) {
+  if (ampm.isEmpty) return hour <= 23 ? hour : null;
+  if (hour < 1 || hour > 12) return null;
+  if (ampm == 'pm') return hour == 12 ? 12 : hour + 12;
+  return hour == 12 ? 0 : hour;
+}
+
 (int, int, int?)? _parseTimeMatch(RegExpMatch match) {
-  int h = int.parse(match.group(1)!);
+  final int? h = _to24Hour(
+    int.parse(match.group(1)!),
+    (match.group(4) ?? '').toLowerCase(),
+  );
   final int m = int.parse(match.group(2)!);
   final int? s = match.group(3) != null ? int.parse(match.group(3)!) : null;
-  final String ampm = (match.group(4) ?? '').toLowerCase();
-  if (ampm.isNotEmpty) {
-    if (h < 1 || h > 12) return null;
-    if (ampm == 'pm' && h < 12) {
-      h += 12;
-    } else if (ampm == 'am' && h == 12) {
-      h = 0;
-    }
-  } else if (h < 0 || h > 23) {
+  if (h == null || m > 59 || (s != null && s > 59)) return null;
+  return (h, m, s);
+}
+
+/// Parses [valNorm] as a time only when the whole string is one time token.
+(int, int, int?)? _parseWholeTime(String valNorm) {
+  final RegExpMatch? match = _timeTokenRe.firstMatch(valNorm);
+  if (match == null || match.start != 0 || match.end != valNorm.length) {
     return null;
   }
-  if (m < 0 || m > 59) return null;
-  if (s != null && (s < 0 || s > 59)) return null;
-  return (h, m, s);
+  return _parseTimeMatch(match);
+}
+
+/// Whether optional seconds agree, treating a missing side as `:00`.
+bool _secondsCompatible(int? target, int? actual) {
+  if (target != null && actual != null) return target == actual;
+  return (target ?? actual ?? 0) == 0;
+}
+
+Iterable<RegExpMatch> _timeCandidates(
+  String normSpan,
+  String? normProse,
+  (int, int)? spanBounds,
+) {
+  if (normProse == null || spanBounds == null) {
+    return _timeTokenRe.allMatches(normSpan);
+  }
+  final (int start, int end) = spanBounds;
+  return _timeTokenRe
+      .allMatches(normProse)
+      .where((RegExpMatch m) => m.start < end && m.end > start);
 }
 
 bool _timeMatchesSpan(
@@ -816,42 +855,18 @@ bool _timeMatchesSpan(
   String? normProse,
   (int, int)? spanBounds,
 }) {
-  final String valNorm = _normalizeText(value);
-  final RegExpMatch? valMatch = _timeTokenRe.firstMatch(valNorm);
-  if (valMatch == null ||
-      valMatch.start != 0 ||
-      valMatch.end != valNorm.length) {
-    return false;
-  }
-  final (int, int, int?)? target = _parseTimeMatch(valMatch);
+  final (int, int, int?)? target = _parseWholeTime(_normalizeText(value));
   if (target == null) return false;
   final (int targetH, int targetM, int? targetS) = target;
-  final List<RegExpMatch> candidates;
-  if (normProse != null && spanBounds != null) {
-    final (int start, int end) = spanBounds;
-    candidates = [
-      for (final RegExpMatch m in _timeTokenRe.allMatches(normProse))
-        if (m.start < end && m.end > start) m,
-    ];
-  } else {
-    candidates = _timeTokenRe.allMatches(normSpan).toList();
-  }
-  for (final match in candidates) {
+  return _timeCandidates(normSpan, normProse, spanBounds).any((
+    RegExpMatch match,
+  ) {
     final (int, int, int?)? parsed = _parseTimeMatch(match);
-    if (parsed == null) continue;
-    final (int h, int m, int? s) = parsed;
-    if (h != targetH || m != targetM) continue;
-    if (targetS != null && s != null) {
-      if (s == targetS) return true;
-    } else if (targetS != null) {
-      if (targetS == 0) return true;
-    } else if (s != null) {
-      if (s == 0) return true;
-    } else {
-      return true;
-    }
-  }
-  return false;
+    return parsed != null &&
+        parsed.$1 == targetH &&
+        parsed.$2 == targetM &&
+        _secondsCompatible(targetS, parsed.$3);
+  });
 }
 
 bool _datetimeMatchesSpan(
@@ -903,67 +918,72 @@ bool _datetimeMatchesSpan(
   return true;
 }
 
-bool _durationMatchesSpan(String value, String normSpan) {
-  final String valNorm = _normalizeText(value);
-  final RegExpMatch? iso = _isoDurationRe.firstMatch(valNorm);
-  final bool hasIsoGroup =
-      iso != null &&
-      (iso.group(1) != null ||
-          iso.group(2) != null ||
-          iso.group(3) != null ||
-          iso.group(4) != null ||
-          iso.group(5) != null);
-  final RegExpMatch? spanFull = _spanDurationRe.firstMatch(valNorm);
-  final bool isSpanFull =
-      spanFull != null && spanFull.start == 0 && spanFull.end == valNorm.length;
-  final bool isDurationShaped = hasIsoGroup || isSpanFull;
-  if (isDurationShaped &&
-      _tokenBoundarySearch(normSpan, valNorm, ignoreCase: true) != null) {
-    return true;
+/// Total seconds of an ISO-8601 duration match, or `null` when [iso] is
+/// absent or names no component (bare `P` or `PT`).
+double? _isoDurationSeconds(RegExpMatch? iso) {
+  if (iso == null) return null;
+  const unitSeconds = <double>[604800.0, 86400.0, 3600.0, 60.0, 1.0];
+  var total = 0.0;
+  var hasComponent = false;
+  for (var i = 0; i < unitSeconds.length; i++) {
+    final String? raw = iso.group(i + 1);
+    if (raw == null) continue;
+    hasComponent = true;
+    total += double.parse(raw) * unitSeconds[i];
   }
-  if (!hasIsoGroup) return false;
-  final double isoSeconds =
-      double.parse(iso.group(1) ?? '0') * 604800.0 +
-      double.parse(iso.group(2) ?? '0') * 86400.0 +
-      double.parse(iso.group(3) ?? '0') * 3600.0 +
-      double.parse(iso.group(4) ?? '0') * 60.0 +
-      double.parse(iso.group(5) ?? '0');
+  return hasComponent ? total : null;
+}
+
+/// Groups the duration tokens of [normSpan] into joined phrases such as
+/// `2 hours 30 minutes`, skipping a bare `m` when the span reads as distance.
+List<List<RegExpMatch>> _durationPhrases(String normSpan) {
   final bool hasDistanceCue = _distanceCueRe.hasMatch(normSpan);
-  final List<RegExpMatch> spanTokens = [
-    for (final RegExpMatch m in _spanDurationRe.allMatches(normSpan))
-      if (!(hasDistanceCue &&
-          m.group(3) != null &&
-          m.group(3)!.toLowerCase() == 'm'))
-        m,
-  ];
-  if (spanTokens.isEmpty) return false;
-  final groups = <List<RegExpMatch>>[
-    [spanTokens.first],
-  ];
-  for (final RegExpMatch match in spanTokens.skip(1)) {
-    final RegExpMatch prev = groups.last.last;
-    final String gap = normSpan.substring(prev.end, match.start);
-    if (_durationJoinerRe.hasMatch(gap)) {
+  final groups = <List<RegExpMatch>>[];
+  for (final RegExpMatch match in _spanDurationRe.allMatches(normSpan)) {
+    if (hasDistanceCue && match.group(3)?.toLowerCase() == 'm') continue;
+    final bool joins =
+        groups.isNotEmpty &&
+        _durationJoinerRe.hasMatch(
+          normSpan.substring(groups.last.last.end, match.start),
+        );
+    if (joins) {
       groups.last.add(match);
     } else {
       groups.add([match]);
     }
   }
-  for (final group in groups) {
-    var phraseSeconds = 0.0;
-    for (final m in group) {
-      final String unit = (m.group(2) ?? m.group(3))!.toLowerCase();
-      phraseSeconds += double.parse(m.group(1)!) * (_unitToSeconds[unit] ?? 0);
-    }
+  return groups;
+}
+
+double _phraseSeconds(List<RegExpMatch> phrase) => phrase.fold(
+  0.0,
+  (double sum, RegExpMatch m) =>
+      sum +
+      double.parse(m.group(1)!) *
+          (_unitToSeconds[(m.group(2) ?? m.group(3))!.toLowerCase()] ?? 0),
+);
+
+bool _durationMatchesSpan(String value, String normSpan) {
+  final String valNorm = _normalizeText(value);
+  final double? isoSeconds = _isoDurationSeconds(
+    _isoDurationRe.firstMatch(valNorm),
+  );
+  final RegExpMatch? spanFull = _spanDurationRe.firstMatch(valNorm);
+  final bool isSpanFull =
+      spanFull != null && spanFull.start == 0 && spanFull.end == valNorm.length;
+  if ((isoSeconds != null || isSpanFull) &&
+      _tokenBoundarySearch(normSpan, valNorm, ignoreCase: true) != null) {
+    return true;
+  }
+  if (isoSeconds == null) return false;
+  return _durationPhrases(normSpan).any((List<RegExpMatch> phrase) {
+    final double phraseSeconds = _phraseSeconds(phrase);
     final double tol = math.max(
       1e-6 * math.max(isoSeconds.abs(), phraseSeconds.abs()),
       1e-6,
     );
-    if ((isoSeconds - phraseSeconds).abs() <= tol) {
-      return true;
-    }
-  }
-  return false;
+    return (isoSeconds - phraseSeconds).abs() <= tol;
+  });
 }
 
 bool _numberGroundedInMatch(String normProse, RegExpMatch match, num value) {
@@ -1046,59 +1066,62 @@ bool _booleanGrounded(
   String normSpan,
   int spanStart,
   bool value,
-) {
-  if (value) {
-    final RegExpMatch? m = _boolTrueRe.firstMatch(normSpan);
-    if (m == null) return false;
-    var clauseStart = 0;
-    for (final RegExpMatch punct in _clauseSplitRe.allMatches(
-      normSpan.substring(0, m.start),
-    )) {
-      clauseStart = punct.end;
-    }
-    final RegExpMatch? nextPunct = _clauseSplitRe.firstMatch(
-      normSpan.substring(m.end),
-    );
-    final int clauseEnd = nextPunct != null
-        ? m.end + nextPunct.start
-        : normSpan.length;
-    if (_boolFalseRe.hasMatch(normSpan.substring(clauseStart, clauseEnd))) {
-      return false;
-    }
-    if (_hasPrecedingNegation(
+) => value
+    ? _booleanTrueGrounded(normProse, normSpan, spanStart)
+    : _booleanFalseGrounded(normProse, normSpan, spanStart);
+
+/// Whether the token [m] of [normSpan] is negated within the span or within
+/// the prose that precedes it (the span starts at [spanStart]).
+bool _negatedInSpanOrProse(
+  String normProse,
+  String normSpan,
+  int spanStart,
+  RegExpMatch m,
+) =>
+    _hasPrecedingNegation(
       normSpan.substring(0, m.start),
       matchedText: m.group(0)!,
-    )) {
-      return false;
-    }
-    if (_hasPrecedingNegation(
+    ) ||
+    _hasPrecedingNegation(
       normProse.substring(0, spanStart + m.start),
       matchedText: m.group(0)!,
-    )) {
-      return false;
-    }
-    return true;
+    );
+
+/// The bounds of the clause of [text] that contains [m].
+(int, int) _clauseAround(String text, RegExpMatch m) {
+  var clauseStart = 0;
+  for (final RegExpMatch punct in _clauseSplitRe.allMatches(
+    text.substring(0, m.start),
+  )) {
+    clauseStart = punct.end;
   }
-  for (final RegExpMatch m in _boolExplicitFalseRe.allMatches(normSpan)) {
-    if (!_hasPrecedingNegation(
-      normSpan.substring(0, m.start),
-      matchedText: m.group(0)!,
-    )) {
-      return true;
-    }
+  final RegExpMatch? nextPunct = _clauseSplitRe.firstMatch(
+    text.substring(m.end),
+  );
+  return (
+    clauseStart,
+    nextPunct != null ? m.end + nextPunct.start : text.length,
+  );
+}
+
+bool _booleanTrueGrounded(String normProse, String normSpan, int spanStart) {
+  final RegExpMatch? m = _boolTrueRe.firstMatch(normSpan);
+  if (m == null) return false;
+  final (int clauseStart, int clauseEnd) = _clauseAround(normSpan, m);
+  if (_boolFalseRe.hasMatch(normSpan.substring(clauseStart, clauseEnd))) {
+    return false;
   }
-  if (_boolStandaloneNoRe.hasMatch(normSpan)) {
-    return true;
-  }
-  for (final RegExpMatch m in _boolTrueRe.allMatches(normSpan)) {
-    if (_hasPrecedingNegation(
-      normSpan.substring(0, m.start),
-      matchedText: m.group(0)!,
-    )) {
-      return true;
-    }
-  }
-  return false;
+  return !_negatedInSpanOrProse(normProse, normSpan, spanStart, m);
+}
+
+bool _booleanFalseGrounded(String normProse, String normSpan, int spanStart) {
+  bool negated(RegExpMatch m) =>
+      _negatedInSpanOrProse(normProse, normSpan, spanStart, m);
+  return _boolExplicitFalseRe
+          .allMatches(normSpan)
+          .any((RegExpMatch m) => !negated(m)) ||
+      _boolStandaloneNoRe.hasMatch(normSpan) ||
+      _boolTrueRe.allMatches(normSpan).any(negated);
 }
 
 bool _matchesFieldType(FieldType fieldType, Object? value) {
@@ -1164,8 +1187,8 @@ class ProseSurfaceUpgrader {
     double gateThreshold = defaultGateThreshold,
     double minTemplateConfidence = defaultMinTemplateConfidence,
     ExtractionThresholds? extractionThresholds,
-    String onExtractorError = 'raise',
-    bool Function(PointerSummary)? isSecret,
+    this._onExtractorError = ExtractorErrorPolicy.raise,
+    SecretFilter? isSecret,
   }) : _transportCatalogs = List<CatalogApi>.unmodifiable(transportCatalogs),
        _gateThreshold = validateUnitInterval(
          gateThreshold,
@@ -1176,7 +1199,6 @@ class ProseSurfaceUpgrader {
          name: 'minTemplateConfidence',
        ),
        _thresholds = extractionThresholds ?? ExtractionThresholds(),
-       _onExtractorError = onExtractorError,
        _isSecret = composeSecretFilter(isSecret) {
     if (_transportCatalogs.isEmpty) {
       throw ArgumentError('transportCatalogs must be non-empty.');
@@ -1184,25 +1206,21 @@ class ProseSurfaceUpgrader {
     if (templates.isEmpty) {
       throw ArgumentError('templates must be non-empty.');
     }
-    if (onExtractorError != 'abstain' && onExtractorError != 'raise') {
-      throw ArgumentError(
-        "onExtractorError must be 'abstain' or 'raise', "
-        "got '$onExtractorError'.",
-      );
-    }
     requireV1Catalogs(_transportCatalogs, owner: 'ProseSurfaceUpgrader');
+    final Set<String> transportIds = {
+      for (final CatalogApi c in _transportCatalogs) c.id,
+    };
     for (final tmpl in templates) {
       if (_templates.containsKey(tmpl.id)) {
         throw A2uiCatalogError("Duplicate ProseTemplateSpec id '${tmpl.id}'.");
       }
-      _surfaceTemplates[tmpl.id] = switch (tmpl.surface) {
-        final ExpressSurfaceSpec spec => ExpressSurfaceTemplate(
-          spec,
-          catalogs: _transportCatalogs,
-        ),
-        final SurfaceTemplate st => st,
-        _ => throw A2uiValidationError('Unsupported surface template type.'),
-      };
+      if (tmpl.surface.catalogId case final String catalogId
+          when !transportIds.contains(catalogId)) {
+        throw A2uiCatalogError(
+          "ProseTemplateSpec '${tmpl.id}' surface targets unknown catalogId "
+          "'$catalogId'.",
+        );
+      }
       _templates[tmpl.id] = tmpl;
     }
   }
@@ -1213,23 +1231,25 @@ class ProseSurfaceUpgrader {
   final double _gateThreshold;
   final double _minTemplateConfidence;
   final ExtractionThresholds _thresholds;
-  final String _onExtractorError;
-  final bool Function(PointerSummary)? _isSecret;
+  final ExtractorErrorPolicy _onExtractorError;
+  final SecretFilter? _isSecret;
   final Map<String, ProseTemplateSpec> _templates = {};
-  final Map<String, SurfaceTemplate> _surfaceTemplates = {};
   var _surfaceCounter = 0;
 
   /// Registered prose template IDs in registration order.
   List<String> templateIds() => List<String>.unmodifiable(_templates.keys);
 
   /// Evaluates [prose] and emits a validated A2UI v1.0 surface or abstains.
+  ///
+  /// [timeout] bounds the whole upgrade: the field extractor gets only what
+  /// the decision model call left of it.
   Future<ProseUpgradeResult> upgrade(
     String prose, {
     String userQuery = '',
     String? surfaceId,
     Iterable<String> exclude = const [],
     RendererState? rendererState,
-    double? timeoutSeconds,
+    Duration? timeout,
   }) async {
     final String cleanedProse = prose.trim();
     if (cleanedProse.isEmpty) {
@@ -1240,6 +1260,7 @@ class ProseSurfaceUpgrader {
     }
     final String resolvedSurfaceId =
         surfaceId?.trim() ?? 'prose_${++_surfaceCounter}';
+    final budget = TimeoutBudget(timeout);
 
     final stateText = userQuery.trim().isNotEmpty
         ? 'User Query: ${userQuery.trim()}\nResponse:\n$cleanedProse'
@@ -1274,7 +1295,7 @@ class ProseSurfaceUpgrader {
           ),
         ],
       ),
-      timeoutSeconds: timeoutSeconds,
+      timeout: timeout,
     );
     final answerMap = <String, DecisionAnswer>{
       for (final DecisionAnswer a in answers) a.questionId: a,
@@ -1298,7 +1319,7 @@ class ProseSurfaceUpgrader {
       cleanedProse,
       gateProb: gateProb,
       tmplProb: tmplProb,
-      timeoutSeconds: timeoutSeconds,
+      budget: budget,
     );
     if (extractAbstain != null || extraction == null) {
       return extractAbstain!;
@@ -1319,7 +1340,7 @@ class ProseSurfaceUpgrader {
     }
 
     final List<AgentToRendererMessage> compiled = _compileAndCommitSurface(
-      template.id,
+      template,
       resolvedSurfaceId,
       safeData,
       rendererState,
@@ -1341,20 +1362,15 @@ class ProseSurfaceUpgrader {
     String cleanedProse, {
     required double gateProb,
     required double tmplProb,
-    double? timeoutSeconds,
+    required TimeoutBudget budget,
   }) async {
     try {
-      final ExtractionResult result = await _extractor.extract(
-        cleanedProse,
-        template.fields,
-        timeoutSeconds: timeoutSeconds,
-      );
-      return (result, null);
+      return (await _extractWithin(template, cleanedProse, budget), null);
     } catch (e) {
       final FieldExtractionError err = e is FieldExtractionError
           ? e
           : FieldExtractionError('Field extractor failed: $e');
-      if (_onExtractorError == 'abstain') {
+      if (_onExtractorError == ExtractorErrorPolicy.abstain) {
         return (
           null,
           ProseUpgradeResult(
@@ -1371,15 +1387,47 @@ class ProseSurfaceUpgrader {
     }
   }
 
+  /// Runs the extractor within what is left of [budget], mapping an overrun
+  /// to a `FIELD_EXTRACTION_TIMEOUT` [FieldExtractionError].
+  Future<ExtractionResult> _extractWithin(
+    ProseTemplateSpec template,
+    String cleanedProse,
+    TimeoutBudget budget,
+  ) async {
+    final Duration? remaining = budget.remaining;
+    if (remaining == null) {
+      return _extractor.extract(cleanedProse, template.fields);
+    }
+    final String total = formatSeconds(budget.total!);
+    if (remaining <= Duration.zero) {
+      throw FieldExtractionError(
+        'ProseSurfaceUpgrader timed out after $total before field '
+        'extraction.',
+        code: _fieldExtractionTimeoutCode,
+      );
+    }
+    try {
+      return await _extractor
+          .extract(cleanedProse, template.fields, timeout: remaining)
+          .timeout(remaining);
+    } on TimeoutException {
+      throw FieldExtractionError(
+        'Field extractor timed out after $total.',
+        code: _fieldExtractionTimeoutCode,
+      );
+    }
+  }
+
   List<AgentToRendererMessage> _compileAndCommitSurface(
-    String templateId,
+    ProseTemplateSpec template,
     String resolvedSurfaceId,
     Map<String, Object?> safeData,
     RendererState? rendererState,
   ) {
     var compiled = List<AgentToRendererMessage>.of(
-      _surfaceTemplates[templateId]!.render(resolvedSurfaceId, safeData),
+      template.surface.render(resolvedSurfaceId, safeData),
     );
+    checkRenderedSurfaceIds(template.surface.id, compiled, resolvedSurfaceId);
     if (rendererState != null &&
         rendererState.getSurface(resolvedSurfaceId) != null &&
         !compiled.any(
@@ -1481,15 +1529,10 @@ class ProseSurfaceUpgrader {
       for (final String k in safeData.keys)
         '/${k.replaceAll('~', '~0').replaceAll('/', '~1')}',
     };
-    final List<String> requiredSurfacePaths = switch (template.surface) {
-      final ExpressSurfaceSpec s => s.requiredPaths,
-      final SurfaceTemplate st => st.requiredPaths,
-      _ => const [],
-    };
     for (final String path in [
       for (final TypedFieldSpec s in template.fields)
         if (s.required) s.path,
-      ...requiredSurfacePaths,
+      ...template.surface.requiredPaths,
     ]) {
       if (!safePaths.contains(path)) {
         return (null, "required field redacted or missing: '$path'");

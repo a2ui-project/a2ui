@@ -167,7 +167,7 @@ Future<DecisionAnswers> ask(
   String? instructions,
   List<ConversationTurn> conversation = const [],
   List<InputPart> inputParts = const [],
-  double? timeoutSeconds,
+  Duration? timeout,
 }) async {
   if (questions.isEmpty) {
     throw A2uiValidationError('ask() requires at least one question.');
@@ -187,7 +187,7 @@ Future<DecisionAnswers> ask(
   final List<DecisionAnswer> answers = await invokeDecisionModel(
     model,
     batch,
-    timeoutSeconds: timeoutSeconds,
+    timeout: timeout,
   );
   return DecisionAnswers({
     for (final DecisionAnswer ans in answers) ans.questionId: ans,

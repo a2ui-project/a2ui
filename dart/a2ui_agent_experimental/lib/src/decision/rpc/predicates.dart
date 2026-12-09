@@ -38,7 +38,7 @@ final class NamedPredicateSpec {
     required this.name,
     required this.questionPrompt,
     this.maxInputLength = 2000,
-    this.timeoutSeconds = 5.0,
+    this.timeout = const Duration(seconds: 5),
   }) {
     if (name.trim().isEmpty) {
       throw ArgumentError(
@@ -67,10 +67,10 @@ final class NamedPredicateSpec {
         'got $maxInputLength.',
       );
     }
-    if (!timeoutSeconds.isFinite || timeoutSeconds <= 0.0) {
+    if (timeout <= Duration.zero) {
       throw ArgumentError(
-        'NamedPredicateSpec.timeoutSeconds must be a finite positive number, '
-        'got $timeoutSeconds.',
+        'NamedPredicateSpec.timeout must be a positive Duration, '
+        'got $timeout.',
       );
     }
   }
@@ -78,19 +78,24 @@ final class NamedPredicateSpec {
   final String name;
   final String questionPrompt;
   final int maxInputLength;
-  final double timeoutSeconds;
+  final Duration timeout;
 }
 
-double _defaultClock() =>
-    DateTime.now().microsecondsSinceEpoch / Duration.microsecondsPerSecond;
+/// Monotonic process clock, so wall-clock adjustments cannot shift windows.
+final Stopwatch _monotonicClock = Stopwatch()..start();
+
+Duration _defaultClock() => _monotonicClock.elapsed;
 
 /// Per-session sliding-window rate limiter for decision agent functions.
+///
+/// The optional `clock` returns the current time as an offset from any fixed
+/// origin; it defaults to a monotonic process clock.
 @experimental
 class SessionRateLimiter {
   SessionRateLimiter({
     this.maxCalls = 10,
-    this.windowSeconds = 60.0,
-    double Function()? clock,
+    this.window = const Duration(seconds: 60),
+    Duration Function()? clock,
     this._maxSessions = 4096,
   }) : _clock = clock ?? _defaultClock {
     if (maxCalls < 1) {
@@ -98,10 +103,8 @@ class SessionRateLimiter {
         'maxCalls must be a positive integer, got $maxCalls.',
       );
     }
-    if (!windowSeconds.isFinite || windowSeconds <= 0.0) {
-      throw ArgumentError(
-        'windowSeconds must be a finite positive number, got $windowSeconds.',
-      );
+    if (window <= Duration.zero) {
+      throw ArgumentError('window must be a positive Duration, got $window.');
     }
     if (_maxSessions < 1) {
       throw ArgumentError(
@@ -111,14 +114,14 @@ class SessionRateLimiter {
   }
 
   final int maxCalls;
-  final double windowSeconds;
-  final double Function() _clock;
+  final Duration window;
+  final Duration Function() _clock;
   final int _maxSessions;
-  final Map<String, Queue<double>> _buckets = {};
+  final Map<String, Queue<Duration>> _buckets = {};
 
-  void _evictStale(double cutoff) {
+  void _evictStale(Duration cutoff) {
     _buckets.removeWhere(
-      (String _, Queue<double> bucket) =>
+      (String _, Queue<Duration> bucket) =>
           bucket.isEmpty || bucket.last <= cutoff,
     );
   }
@@ -128,15 +131,15 @@ class SessionRateLimiter {
     if (sessionId.trim().isEmpty) {
       throw ArgumentError('sessionId must be a non-empty string.');
     }
-    final double now = _clock();
-    final double cutoff = now - windowSeconds;
-    Queue<double>? bucket = _buckets[sessionId];
+    final Duration now = _clock();
+    final Duration cutoff = now - window;
+    Queue<Duration>? bucket = _buckets[sessionId];
     if (bucket == null) {
       if (_buckets.length >= _maxSessions) {
         _evictStale(cutoff);
         if (_buckets.length >= _maxSessions) return false;
       }
-      bucket = Queue<double>();
+      bucket = Queue<Duration>();
       _buckets[sessionId] = bucket;
     }
     while (bucket.isNotEmpty && bucket.first <= cutoff) {
@@ -237,7 +240,7 @@ AgentFunction _buildSinglePredicateFunction(
       answers = await invokeDecisionModel(
         decisionModel,
         batch,
-        timeoutSeconds: spec.timeoutSeconds,
+        timeout: spec.timeout,
       );
     } catch (_) {
       throw A2uiRpcError(

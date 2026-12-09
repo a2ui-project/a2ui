@@ -45,6 +45,8 @@ const int _defaultMaxValuesChars = 4000;
 const String _arrayPayloadKey = 'items';
 const String _truncatedSuffix = '... [truncated]';
 const String _rootId = 'root';
+const String _budgetExhaustedReason =
+    'payload shared-reference redaction budget exhausted';
 const List<String> _requiredSingleChildKeys = ['child', 'trigger', 'content'];
 
 /// Boolean visibility gate attached to one template component.
@@ -141,75 +143,29 @@ final class GatedTemplateSpec {
 
   /// Constructs a [GatedTemplateSpec] from v1.0 wire messages.
   ///
-  /// Accepts [AgentToRendererMessage] instances or raw JSON message maps.
   /// Collects component maps from both `createSurface.components` and
   /// `updateComponents.components` (upserting by `id` in insertion order),
   /// reads `catalogId`, `dataModel`, and `sendDataModel` from `createSurface`,
-  /// and rejects messages targeting mixed `surfaceId` values.
+  /// and rejects messages targeting mixed `surfaceId` values. Parse raw JSON
+  /// messages with [AgentToRendererMessage.fromJson] first.
   factory GatedTemplateSpec.fromMessages({
     required String id,
     required String description,
-    required Iterable<Object?> messages,
+    required Iterable<AgentToRendererMessage> messages,
     List<String> requiredPaths = const [],
   }) {
-    String? catalogId;
-    final defaultData = <String, Object?>{};
-    var sendDataModel = false;
-    final seenSurfaceIds = <String>{};
-    final byId = <String, Map<String, Object?>>{};
-    final anonymous = <Map<String, Object?>>[];
-
-    for (final rawMsg in messages) {
-      final Map<String, Object?> msg;
-      if (rawMsg is AgentToRendererMessage) {
-        msg = rawMsg.toJson();
-      } else if (rawMsg is Map) {
-        msg = rawMsg.cast<String, Object?>();
-      } else {
-        throw A2uiValidationError(
-          "GatedTemplateSpec '$id': expected AgentToRendererMessage or Map, "
-          'got ${rawMsg.runtimeType}.',
-        );
-      }
-      for (final Object? opVal in msg.values) {
-        if (opVal is Map && opVal['surfaceId'] is String) {
-          seenSurfaceIds.add(opVal['surfaceId'] as String);
-        }
-      }
-      if (seenSurfaceIds.length > 1) {
-        final List<String> sorted = seenSurfaceIds.toList()..sort();
-        throw A2uiValidationError(
-          "GatedTemplateSpec '$id': messages target multiple surfaceIds "
-          '$sorted.',
-        );
-      }
-      final Object? createOp = msg['createSurface'];
-      if (createOp is Map) {
-        if (catalogId == null && createOp['catalogId'] is String) {
-          catalogId = createOp['catalogId'] as String;
-        }
-        final Object? dm = createOp['dataModel'];
-        if (dm is Map) {
-          defaultData.addAll(dm.cast<String, Object?>());
-        }
-        if (createOp['sendDataModel'] is bool) {
-          sendDataModel = createOp['sendDataModel'] as bool;
-        }
-        _upsertMappingComponents(createOp['components'], byId, anonymous);
-      }
-      final Object? updateOp = msg['updateComponents'];
-      if (updateOp is Map) {
-        _upsertMappingComponents(updateOp['components'], byId, anonymous);
-      }
+    final collector = _TemplateMessageCollector(id);
+    for (final message in messages) {
+      collector.add(message.toJson());
     }
     return GatedTemplateSpec(
       id: id,
       description: description,
-      components: [...byId.values, ...anonymous],
-      catalogId: catalogId,
+      components: [...collector.byId.values, ...collector.anonymous],
+      catalogId: collector.catalogId,
       requiredPaths: requiredPaths,
-      defaultData: defaultData,
-      sendDataModel: sendDataModel,
+      defaultData: collector.defaultData,
+      sendDataModel: collector.sendDataModel,
     );
   }
 
@@ -220,6 +176,70 @@ final class GatedTemplateSpec {
   final List<String> requiredPaths;
   final Map<String, Object?> defaultData;
   final bool sendDataModel;
+}
+
+/// Accumulates template state from the JSON form of v1.0 wire messages for
+/// [GatedTemplateSpec.fromMessages].
+final class _TemplateMessageCollector {
+  _TemplateMessageCollector(this.templateId);
+
+  final String templateId;
+  String? catalogId;
+  final Map<String, Object?> defaultData = {};
+  bool sendDataModel = false;
+  final Set<String> _surfaceIds = {};
+  final Map<String, Map<String, Object?>> byId = {};
+  final List<Map<String, Object?>> anonymous = [];
+
+  void add(Map<String, Object?> message) {
+    _trackSurfaceIds(message);
+    if (message['createSurface'] case final Map<Object?, Object?> create) {
+      _addCreateSurface(create);
+    }
+    if (message['updateComponents'] case final Map<Object?, Object?> update) {
+      _upsertMappingComponents(update['components'], byId, anonymous);
+    }
+  }
+
+  void _trackSurfaceIds(Map<String, Object?> message) {
+    for (final Object? op in message.values) {
+      if (op is Map && op['surfaceId'] is String) {
+        _surfaceIds.add(op['surfaceId']! as String);
+      }
+    }
+    if (_surfaceIds.length > 1) {
+      final List<String> sorted = _surfaceIds.toList()..sort();
+      throw A2uiValidationError(
+        "GatedTemplateSpec '$templateId': messages target multiple "
+        'surfaceIds $sorted.',
+      );
+    }
+  }
+
+  void _addCreateSurface(Map<Object?, Object?> create) {
+    if (create['catalogId'] case final String id when catalogId == null) {
+      catalogId = id;
+    }
+    if (create['dataModel'] case final Map<Object?, Object?> dm) {
+      defaultData.addAll(dm.cast<String, Object?>());
+    }
+    if (create['sendDataModel'] case final bool send) sendDataModel = send;
+    _upsertMappingComponents(create['components'], byId, anonymous);
+  }
+}
+
+/// Kind of decision recorded by a [GateDecisionRecord].
+@experimental
+enum GateDecisionKind {
+  /// A boolean visibility gate on one component.
+  gate('gate'),
+
+  /// A choice among the options of a variant group.
+  variant('variant');
+
+  const GateDecisionKind(this.wireValue);
+
+  final String wireValue;
 }
 
 /// Recorded outcome of one boolean gate or variant group decision.
@@ -236,7 +256,7 @@ final class GateDecisionRecord {
   }) : keptComponentIds = List<String>.unmodifiable(keptComponentIds),
        prunedComponentIds = List<String>.unmodifiable(prunedComponentIds);
 
-  final String kind;
+  final GateDecisionKind kind;
   final String target;
   final String chosen;
   final double probability;
@@ -847,7 +867,7 @@ class GatedTemplateEvaluator {
     double minConfidence = defaultMinConfidence,
     this._maxPairs = defaultMaxPairs,
     this._maxValuesChars = _defaultMaxValuesChars,
-    bool Function(PointerSummary)? isSecret,
+    SecretFilter? isSecret,
   }) : _transportCatalogs = List<CatalogApi>.unmodifiable(transportCatalogs),
        _minConfidence = validateUnitInterval(
          minConfidence,
@@ -927,7 +947,7 @@ class GatedTemplateEvaluator {
   final double _minConfidence;
   final int _maxPairs;
   final int _maxValuesChars;
-  final bool Function(PointerSummary)? _isSecret;
+  final SecretFilter? _isSecret;
   final Map<String, _PreparedTemplate> _templates = {};
   var _surfaceCounter = 0;
 
@@ -951,10 +971,8 @@ class GatedTemplateEvaluator {
   String _formatStateText(
     String intent,
     List<PointerSummary> pointers,
-    Map<String, Object?> dataModel, {
-    required Iterable<String> exclude,
-    required Iterable<String> mutablePaths,
-  }) {
+    Map<String, Object?> redactedData,
+  ) {
     final lines = <String>[
       'Intent: ${quotePromptValue(intent.trim())}',
       'Payload:',
@@ -969,14 +987,9 @@ class GatedTemplateEvaluator {
         'label=${quotePromptValue(ptr.label)}$extra)',
       );
     }
-    final Map<String, Object?> redacted = redactPayload(
-      dataModel,
-      exclude: exclude,
-      mutablePaths: mutablePaths,
-      isSecret: _isSecret,
-    );
-    if (redacted.isNotEmpty) {
-      var valuesLine = 'Values: ${escapeControlChars(jsonEncode(redacted))}';
+    if (redactedData.isNotEmpty) {
+      var valuesLine =
+          'Values: ${escapeControlChars(jsonEncode(redactedData))}';
       if (valuesLine.length > _maxValuesChars) {
         if (_maxValuesChars > _truncatedSuffix.length) {
           final int keep = _maxValuesChars - _truncatedSuffix.length;
@@ -1043,7 +1056,7 @@ class GatedTemplateEvaluator {
     Iterable<String> exclude = const [],
     Iterable<String> mutablePaths = const [],
     RendererState? rendererState,
-    double? timeoutSeconds,
+    Duration? timeout,
   }) async {
     final _PreparedTemplate? prepared = _templates[templateId];
     if (prepared == null) {
@@ -1058,6 +1071,22 @@ class GatedTemplateEvaluator {
       );
     }
     final String effectiveSurfaceId = surfaceId ?? 'gated_${++_surfaceCounter}';
+    final (
+      Map<String, Object?> redactedData,
+      bool truncated,
+    ) = redactPayloadWithStatus(
+      dataModel,
+      exclude: exclude,
+      mutablePaths: mutablePaths,
+      isSecret: _isSecret,
+    );
+    if (truncated) {
+      return GatedTemplateResult(
+        templateId: templateId,
+        abstained: true,
+        reason: _budgetExhaustedReason,
+      );
+    }
     final List<PointerSummary> pointers = inspectPointers(
       dataModel,
       exclude: exclude,
@@ -1073,17 +1102,11 @@ class GatedTemplateEvaluator {
     final answerMap = <String, DecisionAnswer>{};
     var calls = 0;
     if (questions.isNotEmpty) {
-      final String stateText = _formatStateText(
-        intent,
-        pointers,
-        dataModel,
-        exclude: exclude,
-        mutablePaths: mutablePaths,
-      );
+      final String stateText = _formatStateText(intent, pointers, redactedData);
       final List<DecisionAnswer> answers = await invokeDecisionModel(
         _decisionModel,
         DecisionBatch(state: stateText, questions: questions),
-        timeoutSeconds: timeoutSeconds,
+        timeout: timeout,
       );
       for (final a in answers) {
         answerMap[a.questionId] = a;
@@ -1094,10 +1117,8 @@ class GatedTemplateEvaluator {
       prepared,
       answerMap: answerMap,
       qidMap: qidMap,
-      dataModel: dataModel,
+      redactedData: redactedData,
       surfaceId: effectiveSurfaceId,
-      exclude: exclude,
-      mutablePaths: mutablePaths,
       decisionCalls: calls,
       rendererState: rendererState,
     );
@@ -1149,7 +1170,7 @@ class GatedTemplateEvaluator {
     Iterable<String> exclude = const [],
     Iterable<String> mutablePaths = const [],
     RendererState? rendererState,
-    double? timeoutSeconds,
+    Duration? timeout,
   }) async {
     if (_templates.isEmpty) {
       return GatedTemplateResult(
@@ -1177,7 +1198,7 @@ class GatedTemplateEvaluator {
     if (truncated) {
       return GatedTemplateResult(
         abstained: true,
-        reason: 'payload shared-reference redaction budget exhausted',
+        reason: _budgetExhaustedReason,
       );
     }
     final List<_PreparedTemplate> eligible = [
@@ -1201,32 +1222,27 @@ class GatedTemplateEvaluator {
         mutablePaths: mutablePaths,
         isSecret: _isSecret,
       ),
-      dataModel,
-      exclude: exclude,
-      mutablePaths: mutablePaths,
+      redactedData,
     );
     return _runSelectionAndEvaluation(
       eligible,
       stateText: stateText,
-      dataModel: dataModel,
+      redactedData: redactedData,
       surfaceId: effectiveSurfaceId,
-      exclude: exclude,
-      mutablePaths: mutablePaths,
       rendererState: rendererState,
-      timeoutSeconds: timeoutSeconds,
+      timeout: timeout,
     );
   }
 
   Future<GatedTemplateResult> _runSelectionAndEvaluation(
     List<_PreparedTemplate> eligible, {
     required String stateText,
-    required Map<String, Object?> dataModel,
+    required Map<String, Object?> redactedData,
     required String surfaceId,
-    required Iterable<String> exclude,
-    required Iterable<String> mutablePaths,
     required RendererState? rendererState,
-    required double? timeoutSeconds,
+    required Duration? timeout,
   }) async {
+    final budget = TimeoutBudget(timeout);
     final selectQ = DecisionQuestion(
       id: 'select:template',
       kind: QuestionKind.choice,
@@ -1264,7 +1280,7 @@ class GatedTemplateEvaluator {
         state: stateText,
         questions: splitCalls ? [selectQ] : [selectQ, ...allGateQuestions],
       ),
-      timeoutSeconds: timeoutSeconds,
+      timeout: timeout,
     );
     final answerMap = <String, DecisionAnswer>{
       for (final DecisionAnswer a in firstAnswers) a.questionId: a,
@@ -1274,13 +1290,20 @@ class GatedTemplateEvaluator {
     if (abstained != null || winner == null) return abstained!;
     var calls = 1;
     if (splitCalls && questionsByTid[winner.spec.id]!.isNotEmpty) {
+      if (budget.isExhausted) {
+        throw DecisionModelError(
+          'Decision timeout exhausted before evaluating winning template '
+          "'${winner.spec.id}'.",
+          errorCode: DecisionErrorCode.decisionTimeout,
+        );
+      }
       final List<DecisionAnswer> secondAnswers = await invokeDecisionModel(
         _decisionModel,
         DecisionBatch(
           state: stateText,
           questions: questionsByTid[winner.spec.id]!,
         ),
-        timeoutSeconds: timeoutSeconds,
+        timeout: budget.remaining,
       );
       for (final a in secondAnswers) {
         answerMap[a.questionId] = a;
@@ -1291,10 +1314,8 @@ class GatedTemplateEvaluator {
       winner,
       answerMap: answerMap,
       qidMap: qidMapsByTid[winner.spec.id]!,
-      dataModel: dataModel,
+      redactedData: redactedData,
       surfaceId: surfaceId,
-      exclude: exclude,
-      mutablePaths: mutablePaths,
       decisionCalls: calls,
       rendererState: rendererState,
     );
@@ -1314,7 +1335,7 @@ class GatedTemplateEvaluator {
       if (!keep) prunedIds.add(gate.componentId);
       records.add(
         GateDecisionRecord(
-          kind: 'gate',
+          kind: GateDecisionKind.gate,
           target: gate.componentId,
           chosen: keep ? 'keep' : 'prune',
           probability: yesProb,
@@ -1374,10 +1395,8 @@ class GatedTemplateEvaluator {
     _PreparedTemplate prepared, {
     required Map<String, DecisionAnswer> answerMap,
     required Map<(String, String), String> qidMap,
-    required Map<String, Object?> dataModel,
+    required Map<String, Object?> redactedData,
     required String surfaceId,
-    required Iterable<String> exclude,
-    required Iterable<String> mutablePaths,
     required int decisionCalls,
     required RendererState? rendererState,
   }) {
@@ -1425,25 +1444,6 @@ class GatedTemplateEvaluator {
       );
     }
 
-    final (
-      Map<String, Object?> redactedData,
-      bool truncated,
-    ) = redactPayloadWithStatus(
-      dataModel,
-      exclude: exclude,
-      mutablePaths: mutablePaths,
-      isSecret: _isSecret,
-    );
-    if (truncated) {
-      return GatedTemplateResult(
-        templateId: prepared.spec.id,
-        prunedComponentIds: finalPruned,
-        decisions: records,
-        decisionCalls: decisionCalls,
-        abstained: true,
-        reason: 'payload shared-reference redaction budget exhausted',
-      );
-    }
     final Map<String, Object?> safeData = prepared.spec.defaultData.isNotEmpty
         ? mergeOverDefaults(prepared.spec.defaultData, redactedData)
         : redactedData;
@@ -1488,7 +1488,7 @@ class GatedTemplateEvaluator {
     prunedIds.addAll(allIds);
     records.add(
       GateDecisionRecord(
-        kind: 'variant',
+        kind: GateDecisionKind.variant,
         target: group.group,
         chosen: 'none',
         probability: prob,
@@ -1533,7 +1533,7 @@ class GatedTemplateEvaluator {
     prunedIds.addAll(droppedIds);
     records.add(
       GateDecisionRecord(
-        kind: 'variant',
+        kind: GateDecisionKind.variant,
         target: group.group,
         chosen: chosen,
         probability: prob,

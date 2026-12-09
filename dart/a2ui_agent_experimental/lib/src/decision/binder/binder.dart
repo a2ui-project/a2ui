@@ -142,7 +142,7 @@ String formatBindingState(BindingState state) {
   ];
   for (final PointerSummary ptr in state.pointers) {
     final extra = ptr.elementKeys.isNotEmpty
-        ? ', keys=${jsonEncode(ptr.elementKeys)}'
+        ? ', keys=${escapeControlChars(jsonEncode(ptr.elementKeys))}'
         : '';
     lines.add(
       '- ${quotePromptValue(ptr.path)} '
@@ -200,7 +200,36 @@ final class BinderConfig {
   final String arrayWrapperKey;
   final StateFormatter? stateFormatter;
   final PointerInspector? pointerInspector;
-  final bool Function(PointerSummary)? isSecret;
+  final SecretFilter? isSecret;
+}
+
+/// A flat component that [ToolPointerBinder] may bind a payload onto.
+@experimental
+@immutable
+final class ComponentTarget {
+  /// Targets component [name], in catalog [catalogId] when given.
+  ///
+  /// Without [catalogId], [name] must be defined by exactly one transport
+  /// catalog (or by the surface catalog).
+  const ComponentTarget(this.name, {this.catalogId});
+
+  /// The component name.
+  final String name;
+
+  /// The catalog that defines [name], or `null` to resolve it by name.
+  final String? catalogId;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ComponentTarget &&
+      other.name == name &&
+      other.catalogId == catalogId;
+
+  @override
+  int get hashCode => Object.hash(name, catalogId);
+
+  @override
+  String toString() => catalogId == null ? name : '$catalogId:$name';
 }
 
 /// Outcome of binding a tool output onto a registered A2UI surface target.
@@ -520,7 +549,7 @@ class ToolPointerBinder {
     this._decisionModel, {
     required List<CatalogApi> transportCatalogs,
     List<SurfaceTemplate> surfaceTemplates = const [],
-    List<Object>? componentTargets,
+    List<ComponentTarget>? componentTargets,
     Iterable<String> templateCatalogs = const [],
     BinderConfig? config,
   }) : _transportCatalogs = List<CatalogApi>.unmodifiable(transportCatalogs),
@@ -559,7 +588,7 @@ class ToolPointerBinder {
   final DecisionModel _decisionModel;
   final List<CatalogApi> _transportCatalogs;
   final BinderConfig _config;
-  final bool Function(PointerSummary)? _isSecret;
+  final SecretFilter? _isSecret;
   late final CatalogDecisionGraph _graph;
   late final List<_TargetSpec> _targets;
 
@@ -570,7 +599,7 @@ class ToolPointerBinder {
 
   List<_TargetSpec> _buildTargets({
     required List<SurfaceTemplate> surfaceTemplates,
-    required List<Object>? componentTargets,
+    required List<ComponentTarget>? componentTargets,
     required Set<String> templateCatalogIds,
     required Set<String> transportIds,
   }) {
@@ -608,13 +637,10 @@ class ToolPointerBinder {
     return List<_TargetSpec>.unmodifiable(targets);
   }
 
-  ComponentNodeSpec? _resolveSingleComponentKey(Object key) {
-    if (key is (String, String)) return _graph.getComponentByKey(key);
-    if (key is! String) {
-      throw A2uiValidationError(
-        'Unsupported component target kind: ${key.runtimeType}. '
-        'Expected String or ComponentKey.',
-      );
+  ComponentNodeSpec? _resolveSingleComponentKey(ComponentTarget target) {
+    final String key = target.name;
+    if (target.catalogId case final String catalogId) {
+      return _graph.getComponentByKey((catalogId, key));
     }
     final ComponentNodeSpec? direct = _graph.getComponent(key);
     if (direct != null) return direct;
@@ -633,7 +659,9 @@ class ToolPointerBinder {
     return null;
   }
 
-  List<ComponentNodeSpec> _resolveExplicitComponentNodes(List<Object> keys) {
+  List<ComponentNodeSpec> _resolveExplicitComponentNodes(
+    List<ComponentTarget> keys,
+  ) {
     final resolved = <ComponentNodeSpec>[];
     for (final key in keys) {
       final ComponentNodeSpec? node = _resolveSingleComponentKey(key);
@@ -754,7 +782,7 @@ class ToolPointerBinder {
     Map<String, Object?>? context,
     List<ConversationTurn> conversation = const [],
     RendererState? rendererState,
-    double? timeoutSeconds,
+    Duration? timeout,
   }) async {
     final Map<String, Object?>? rawData = _normalizeToolOutput(toolOutput);
     if (rawData == null) {
@@ -828,7 +856,7 @@ class ToolPointerBinder {
       context: context ?? const {},
       conversation: conversation,
       rendererState: rendererState,
-      timeoutSeconds: timeoutSeconds,
+      timeout: timeout,
     );
   }
 
@@ -842,8 +870,9 @@ class ToolPointerBinder {
     required Map<String, Object?> context,
     required List<ConversationTurn> conversation,
     required RendererState? rendererState,
-    required double? timeoutSeconds,
+    required Duration? timeout,
   }) async {
+    final budget = TimeoutBudget(timeout);
     final selectQ = DecisionQuestion(
       id: _selectTargetId,
       kind: QuestionKind.choice,
@@ -871,7 +900,7 @@ class ToolPointerBinder {
         state: stateText,
         conversation: conversation,
       ),
-      timeoutSeconds: timeoutSeconds,
+      timeout: timeout,
     );
     final answerMap = <String, DecisionAnswer>{
       for (final DecisionAnswer a in firstAnswers) a.questionId: a,
@@ -887,20 +916,25 @@ class ToolPointerBinder {
     final List<DecisionQuestion> winnerQs =
         slotQuestionsByTarget[winner.targetKey]!;
     if (!combined && winnerQs.isNotEmpty) {
-      final List<DecisionAnswer> slotAnswers = await invokeDecisionModel(
-        _decisionModel,
-        DecisionBatch(
-          sharedContext: context,
-          questions: winnerQs,
-          state: stateText,
-          conversation: conversation,
-        ),
-        timeoutSeconds: timeoutSeconds,
-      );
-      for (final a in slotAnswers) {
-        answerMap[a.questionId] = a;
+      for (final List<DecisionQuestion> chunk in chunkByPairs(
+        winnerQs,
+        _config.maxPairs,
+      )) {
+        final List<DecisionAnswer> slotAnswers = await invokeDecisionModel(
+          _decisionModel,
+          DecisionBatch(
+            sharedContext: context,
+            questions: chunk,
+            state: stateText,
+            conversation: conversation,
+          ),
+          timeout: _remainingOrThrow(budget, winner.targetKey),
+        );
+        for (final a in slotAnswers) {
+          answerMap[a.questionId] = a;
+        }
+        calls++;
       }
-      calls++;
     }
     return _finalizeTarget(
       winner,
@@ -913,6 +947,17 @@ class ToolPointerBinder {
       decisionCalls: calls,
       rendererState: rendererState,
     );
+  }
+
+  static Duration? _remainingOrThrow(TimeoutBudget budget, String targetKey) {
+    if (budget.isExhausted) {
+      throw DecisionModelError(
+        'Decision timeout exhausted before binding the slots of '
+        "'$targetKey'.",
+        errorCode: DecisionErrorCode.decisionTimeout,
+      );
+    }
+    return budget.remaining;
   }
 
   List<PointerSummary> _inspectPointersForBinding(
@@ -1077,6 +1122,7 @@ class ToolPointerBinder {
       rawMessages = List<AgentToRendererMessage>.of(
         target.template!.render(surfaceId, dataModel),
       );
+      checkRenderedSurfaceIds(target.template!.id, rawMessages, surfaceId);
     } else {
       final (
         List<AgentToRendererMessage>? built,

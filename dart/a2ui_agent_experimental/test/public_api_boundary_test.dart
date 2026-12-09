@@ -53,6 +53,26 @@ void main() {
     );
   });
 
+  test('tests import only the public facade of this package', () {
+    final forbidden = RegExp(
+      r'''import\s+['"]package:a2ui_agent_experimental/src/''',
+    );
+    final violations = <String>[
+      for (final FileSystemEntity entity in Directory(
+        '${root.path}/test',
+      ).listSync(recursive: true))
+        if (entity is File &&
+            entity.path.endsWith('.dart') &&
+            forbidden.hasMatch(entity.readAsStringSync()))
+          entity.path,
+    ];
+    expect(
+      violations,
+      isEmpty,
+      reason: 'Tests must not deep-import a2ui_agent_experimental/src',
+    );
+  });
+
   test('pubspec.yaml has zero HTTP or framework dependencies', () {
     final pubspec = loadYaml(
       File('${root.path}/pubspec.yaml').readAsStringSync(),
