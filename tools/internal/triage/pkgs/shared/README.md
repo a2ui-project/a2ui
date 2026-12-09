@@ -15,10 +15,11 @@ Dart code for triaging GitHub items in the A2UI repository. The blueprints in
   for the triage bot, and the triage report that `bin/triage_report.dart`
   writes for the triage bot.
 
-The library `package:shared/shared.dart` exports the first feature, the
-analysis and the experts. The report has its own library,
-`package:shared/triage_report.dart`, so that the packages that do not write
-it do not import it.
+The library `package:shared/shared.dart` exports the first feature and the
+analysis. The experts and the report have their own libraries,
+`package:shared/triage_experts.dart` and
+`package:shared/triage_report.dart`, so that the packages that do not use
+them do not import them.
 
 ## Testing
 

@@ -81,8 +81,6 @@ void main() {
     expect(read(itemNode(14, pr: true, draft: true)).isDraft, isTrue);
   });
 
-  // Regression: a PR in flutter/genui that fixes an issue in a2ui was read
-  // as the a2ui item with the same number.
   test('reads the lines and the files that a pull request changes', () {
     final TriageItem item = read(
       itemNode(
@@ -147,6 +145,8 @@ void main() {
     });
   });
 
+  // Regression: a PR in flutter/genui that fixes an issue in a2ui was read
+  // as the a2ui item with the same number.
   test('reads linked items in other repositories by their repository', () {
     final TriageItem item = read(itemNode(4378, crossLinked: [genui(1086)]));
 

@@ -33,9 +33,17 @@ const int _commitsRead = 20;
 /// How many of those commits make their author a candidate.
 const int _candidateCommits = 2;
 
-/// The GitHub calls that the choice of an expert makes, besides reading the
-/// items of the repository.
-abstract interface class ExpertsGitHub implements ItemReader {
+/// The GitHub calls that the choice of an expert makes.
+abstract interface class ExpertsGitHub {
+  /// The item with [number], read now.
+  Future<Item> item(int number);
+
+  /// The open issues and pull requests with the label [label].
+  Future<List<Item>> openItemsWithLabel(String label);
+
+  /// The top-level comments on the item with [number].
+  Future<List<Contribution>> comments(int number);
+
   /// The GitHub login of the author of each of the latest commits to [path],
   /// the latest commit first, or null for a commit whose author has no
   /// GitHub account.
@@ -219,33 +227,49 @@ Future<TriageExperts> triageExperts(
   List<({int item, String login})> suggestedInRun = const [],
   required StringSink errorLog,
 }) async {
-  final Item current = await github.item(item);
-  final List<String?> authors = await github.commitAuthors(path);
-  final List<String> logins = authors.nonNulls.toSet().toList();
+  final (Item current, List<String?> authors) = await _both(
+    github.item(item),
+    github.commitAuthors(path),
+  );
+  final String? itemAuthor = current.user?.login?.toLowerCase();
+  // The author of the item does not triage it, so they need no check.
+  final List<String> logins = [
+    for (final String login in authors.nonNulls.toSet())
+      if (login.toLowerCase() != itemAuthor) login,
+  ];
   final List<bool> inTeam = await inBatches(logins, github.isTeamMember);
   final Set<String> team = {
     for (var i = 0; i < logins.length; i++)
       if (inTeam[i]) logins[i],
   };
+  if (team.isEmpty) {
+    return (commits: authors.length, experts: const <TriageExpert>[]);
+  }
+
+  // Every triage job ignores draft pull requests.
+  final (List<Item> needsTriage, List<Item> assignedForTriage) = await _both(
+    github.openItemsWithLabel(needsTriageLabel),
+    github.openItemsWithLabel(assignedForTriageLabel),
+  );
+  bool isOther(Item other) => other.number != item && !other.isDraft;
 
   final Set<int> decidedInRun = {
-    item,
     for (final suggestion in suggestedInRun) suggestion.item,
   };
-  final List<Item> open = [
-    for (final Item other in await github.openItems())
-      if (other.number != item) other,
-  ];
+  // An item that is assigned for triage already counts in `assigned`, even
+  // while it still has `needsTriageLabel`, so it does not count here too.
   final List<Item> queue = [
-    for (final Item other in open)
-      if (other.labels.contains(needsTriageLabel) &&
-          !other.isDraft &&
+    for (final Item other in needsTriage)
+      if (isOther(other) &&
+          !(other.labels.contains(assignedForTriageLabel) &&
+              other.assignees.isNotEmpty) &&
           !decidedInRun.contains(other.number))
         other,
   ];
   final List<List<String>> suggestedInQueue = await inBatches(queue, (
     Item other,
   ) async {
+    if (other.commentCount == 0) return const <String>[];
     final TriageAnalysis? analysis = _latestAnalysis(
       await github.comments(other.number),
       other,
@@ -261,18 +285,27 @@ Future<TriageExperts> triageExperts(
     experts: rankExperts(
       authors,
       isTeamMember: team.contains,
-      itemAuthor: current.user?.login,
+      itemAuthor: itemAuthor,
       suggested: _count([
         ...suggestedInQueue.expand((logins) => logins),
         for (final suggestion in suggestedInRun)
           if (suggestion.item != item) suggestion.login,
       ]),
       assigned: _count([
-        for (final Item other in open)
-          if (other.labels.contains(assignedForTriageLabel)) ...other.assignees,
+        for (final Item other in assignedForTriage)
+          if (isOther(other)) ...other.assignees,
       ]),
     ),
   );
+}
+
+/// The results of [a] and [b], awaited together. It fails with the first
+/// error, as awaiting them one at a time does, and not with the
+/// [ParallelWaitError] of a record's `wait`, so that the caller can catch a
+/// [GitHubException].
+Future<(A, B)> _both<A, B>(Future<A> a, Future<B> b) async {
+  await Future.wait([a, b]);
+  return (await a, await b);
 }
 
 /// How many times each of [logins] occurs, by the login in lower case.

@@ -48,6 +48,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:shared/shared.dart';
+import 'package:shared/triage_experts.dart';
 
 Future<void> main(List<String> arguments) async {
   final ExpertArgs args;
@@ -59,8 +60,9 @@ Future<void> main(List<String> arguments) async {
     return;
   }
 
-  final client = GitHubClient(token: await findGitHubToken());
+  GitHubClient? client;
   try {
+    client = GitHubClient(token: await findGitHubToken());
     final TriageExperts result = await triageExperts(
       RestExpertsGitHub(client, a2uiRepository),
       item: args.item,
@@ -79,6 +81,6 @@ Future<void> main(List<String> arguments) async {
     stderr.writeln(e.message);
     exitCode = 1;
   } finally {
-    client.close();
+    client?.close();
   }
 }

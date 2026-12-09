@@ -17,6 +17,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared/shared.dart';
+import 'package:shared/triage_experts.dart';
 import 'package:test/test.dart';
 
 Item item(
@@ -60,10 +61,31 @@ Contribution forTriage(List<String> logins) => analysis(
   'new_assignees=[${logins.map((l) => '"$l"').join(', ')}]',
 );
 
+/// [item] with [count] comments, as GitHub lists it.
+Item withCommentCount(Item item, int count) => Item(
+  number: item.number,
+  htmlUrl: item.htmlUrl,
+  createdAt: item.createdAt,
+  authorAssociation: item.authorAssociation,
+  user: item.user,
+  labels: item.labels,
+  assignees: item.assignees,
+  isPullRequest: item.isPullRequest,
+  isDraft: item.isDraft,
+  commentCount: count,
+);
+
 /// GitHub with the open [items], each with its comments, oldest first, the
 /// [authors] of the latest commits to every path, and the [team].
 final class FakeGitHub implements ExpertsGitHub {
-  FakeGitHub(this.items, {this.authors = const [], this.team = const {}});
+  FakeGitHub(
+    Map<Item, List<Contribution>> items, {
+    this.authors = const [],
+    this.team = const {},
+  }) : items = {
+         for (final MapEntry(key: item, value: comments) in items.entries)
+           withCommentCount(item, comments.length): comments,
+       };
 
   final Map<Item, List<Contribution>> items;
   final List<String?> authors;
@@ -72,16 +94,30 @@ final class FakeGitHub implements ExpertsGitHub {
   /// The paths whose commit authors were read.
   final List<String> paths = [];
 
-  @override
-  Future<List<Item>> openItems() async => items.keys.toList();
+  /// The labels whose open items were read.
+  final List<String> labels = [];
+
+  /// The items whose comments were read.
+  final List<int> commented = [];
 
   @override
   Future<Item> item(int number) async =>
       items.keys.firstWhere((i) => i.number == number);
 
   @override
-  Future<List<Contribution>> comments(int number) async =>
-      items.entries.firstWhere((e) => e.key.number == number).value;
+  Future<List<Item>> openItemsWithLabel(String label) async {
+    labels.add(label);
+    return [
+      for (final Item item in items.keys)
+        if (item.labels.contains(label)) item,
+    ];
+  }
+
+  @override
+  Future<List<Contribution>> comments(int number) async {
+    commented.add(number);
+    return items.entries.firstWhere((e) => e.key.number == number).value;
+  }
 
   @override
   Future<List<String?>> commitAuthors(String path) async {
@@ -89,11 +125,14 @@ final class FakeGitHub implements ExpertsGitHub {
     return authors;
   }
 
-  @override
-  Future<bool> isTeamMember(String login) async => team.contains(login);
+  /// The logins whose membership of the team was checked.
+  final List<String> checked = [];
 
   @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+  Future<bool> isTeamMember(String login) async {
+    checked.add(login);
+    return team.contains(login);
+  }
 }
 
 /// The experts as `(login, commits, suggested, assigned)`.
@@ -268,6 +307,57 @@ void main() {
       expect(await experts({item(1, author: 'ann'): []}), [('bob', 2, 0, 0)]);
     });
 
+    test(
+      'reads no items when no one else in the team wrote a commit',
+      () async {
+        final github = FakeGitHub(
+          {item(1, author: 'Ann'): []},
+          authors: ['ann', 'eve', 'ann'],
+          team: {'ann'},
+        );
+
+        final TriageExperts result = await triageExperts(
+          github,
+          item: 1,
+          path: 'dart/a2ui_core',
+          errorLog: log,
+        );
+
+        expect(result.commits, 3);
+        expect(result.experts, isEmpty);
+        expect(github.checked, ['eve']);
+        expect(github.labels, isEmpty);
+      },
+    );
+
+    test('reads the open items with the triage labels, and the comments of '
+        'the ones that have comments', () async {
+      final github = FakeGitHub(
+        {
+          item(1): [],
+          item(2): [
+            forTriage(['ann']),
+          ],
+          item(3): [],
+        },
+        authors: authors,
+        team: {'ann', 'bob'},
+      );
+
+      await triageExperts(
+        github,
+        item: 1,
+        path: 'dart/a2ui_core',
+        errorLog: log,
+      );
+
+      expect(
+        github.labels,
+        unorderedEquals([needsTriageLabel, assignedForTriageLabel]),
+      );
+      expect(github.commented, [2]);
+    });
+
     test('counts the items of the triage queue whose latest analysis '
         'suggests the expert for triage', () async {
       expect(
@@ -365,8 +455,36 @@ void main() {
           item(3, labels: [assignedForTriageLabel], assignees: ['ann']): [],
           // Assigned, but not for triage.
           item(4, labels: ['P1'], assignees: ['ann']): [],
+          // Draft pull requests have no triage.
+          item(
+            5,
+            labels: [assignedForTriageLabel],
+            assignees: ['ann'],
+            isDraft: true,
+          ): [],
         }),
         [('bob', 2, 0, 0), ('ann', 2, 0, 2)],
+      );
+    });
+
+    test('counts an item that is assigned for triage once, while it is still '
+        'in the triage queue', () async {
+      expect(
+        await experts({
+          item(1): [],
+          item(
+            2,
+            labels: [needsTriageLabel, assignedForTriageLabel],
+            assignees: ['ann'],
+          ): [
+            forTriage(['ann']),
+          ],
+          // Not assigned yet, so its suggestion counts.
+          item(3, labels: [needsTriageLabel, assignedForTriageLabel]): [
+            forTriage(['bob']),
+          ],
+        }),
+        [('ann', 2, 0, 1), ('bob', 2, 1, 0)],
       );
     });
 
@@ -436,6 +554,34 @@ void main() {
       expect(requests.single.url.queryParameters, {
         'path': 'dart/a2ui core',
         'per_page': '20',
+      });
+    });
+
+    test('reads the open items with a label, from all their pages', () async {
+      final List<Item> items = await github(
+        (_) => http.Response(
+          jsonEncode([
+            {
+              'number': 7,
+              'html_url': 'https://github.com/a2ui-project/a2ui/issues/7',
+              'created_at': '2026-11-01T00:00:00Z',
+              'author_association': 'NONE',
+              'labels': [
+                {'name': needsTriageLabel},
+              ],
+              'comments': 2,
+            },
+          ]),
+          200,
+        ),
+      ).openItemsWithLabel(needsTriageLabel);
+
+      expect([for (final i in items) (i.number, i.commentCount)], [(7, 2)]);
+      expect(requests.single.url.path, '/repos/a2ui-project/a2ui/issues');
+      expect(requests.single.url.queryParameters, {
+        'labels': needsTriageLabel,
+        'state': 'open',
+        'per_page': '100',
       });
     });
 

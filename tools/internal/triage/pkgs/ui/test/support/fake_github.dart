@@ -208,6 +208,10 @@ class FakeGitHub {
   /// How many requests [holdFiles] made wait.
   int filesRequestsOnHold = 0;
 
+  /// The numbers of the pull requests that are deleted once their first page
+  /// of files is read: GitHub finds no node for them.
+  Set<int> deletedAfterFirstPage = {};
+
   // Sorted by name, as GitHub returns them, so the priorities are not first.
   List<String> labels = [
     'area: docs',
@@ -393,14 +397,17 @@ class FakeGitHub {
       });
     }
     if (query.contains('node(id')) {
+      final Map<String, Object?> item = _itemWithId(variables['id']! as String);
       return _json({
         'data': {
-          'node': {
-            'files': _filesPage(
-              _itemWithId(variables['id']! as String),
-              int.parse(variables['cursor']! as String),
-            ),
-          },
+          'node': deletedAfterFirstPage.contains(item['number'])
+              ? null
+              : {
+                  'files': _filesPage(
+                    item,
+                    int.parse(variables['cursor']! as String),
+                  ),
+                },
         },
       });
     }

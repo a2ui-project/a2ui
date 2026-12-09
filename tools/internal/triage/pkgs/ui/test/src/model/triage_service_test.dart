@@ -63,6 +63,38 @@ void main() {
     );
   });
 
+  test('fetchQueue gives the further pages of files places in a batch only '
+      'to the pull requests that have them', () async {
+    final github = FakeGitHub([
+      itemNode(20, pr: true, files: files),
+      for (var n = 30; n < 40; n++) itemNode(n),
+      itemNode(22, pr: true, files: files),
+    ])..holdFiles = Completer<void>();
+
+    final Future<List<TriageItem>> queue = github.service().fetchQueue();
+    await pumpEventQueue();
+    expect(github.filesRequestsOnHold, 2);
+
+    github.holdFiles!.complete();
+    expect((await queue).length, 12);
+  });
+
+  test('fetchQueue keeps the files read of a pull request that is deleted '
+      'after its first page', () async {
+    final github = FakeGitHub([
+      itemNode(20, pr: true, files: files),
+      itemNode(10),
+    ])..deletedAfterFirstPage = {20};
+
+    expect(
+      {
+        for (final i in await github.service().fetchQueue())
+          i.number: i.changedFiles,
+      },
+      {10: isEmpty, 20: files.sublist(0, 100)},
+    );
+  });
+
   test('fetchItem reads the files of a pull request from every page', () async {
     expect((await service.fetchItem(a2ui(20)))!.changedFiles, files);
     expect(

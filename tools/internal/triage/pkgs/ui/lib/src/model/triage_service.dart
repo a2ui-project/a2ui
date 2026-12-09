@@ -96,10 +96,21 @@ class TriageService {
         }))['search'],
       );
       // Several pull requests of a page can have further pages of files.
-      final List<Map<String, Object?>> nodes = await inBatches(
-        nodesOf(search),
-        _withAllFiles,
+      // Only those take a place in a batch, so that they load together.
+      final List<Map<String, Object?>> nodes = nodesOf(search);
+      final List<int> paginated = [
+        for (var i = 0; i < nodes.length; i++)
+          if (nodes[i]['files'] != null &&
+              nextCursorOf(nodes[i]['files']) != null)
+            i,
+      ];
+      final List<Map<String, Object?>> expanded = await inBatches(
+        paginated,
+        (int i) => _withAllFiles(nodes[i]),
       );
+      for (var i = 0; i < paginated.length; i++) {
+        nodes[paginated[i]] = expanded[i];
+      }
       items.addAll(nodes.map(TriageItem.fromGraphQL));
       cursor = nextCursorOf(search);
     } while (cursor != null);
@@ -112,22 +123,31 @@ class TriageService {
   Future<Map<String, Object?>> _withAllFiles(Map<String, Object?> node) async {
     Object? page = node['files'];
     if (page == null) return node;
-    final List<Map<String, Object?>> files = nodesOf(page);
     String? cursor = nextCursorOf(page);
+    if (cursor == null) return node;
+    final List<Map<String, Object?>> files = nodesOf(page);
     while (cursor != null) {
-      page = asMap(
-        (await _client.graphql(pullRequestFilesQuery, {
-          'id': node['id'],
-          'cursor': cursor,
-        }))['node'],
-      )['files'];
+      // The pull request can be deleted or transferred after the first
+      // page, and then it has no further pages.
+      final Object? pr = (await _client.graphql(pullRequestFilesQuery, {
+        'id': node['id'],
+        'cursor': cursor,
+      }))['node'];
+      if (pr == null) break;
+      final Object? next = asMap(pr)['files'];
+      if (next == null) break;
+      page = next;
       files.addAll(nodesOf(page));
       cursor = nextCursorOf(page);
     }
-    // The last page, which says that no page follows, with every file.
+    // The files read, with no page to follow.
     return {
       ...node,
-      'files': {...asMap(page), 'nodes': files},
+      'files': {
+        ...asMap(page),
+        'nodes': files,
+        'pageInfo': const {'hasNextPage': false, 'endCursor': null},
+      },
     };
   }
 
