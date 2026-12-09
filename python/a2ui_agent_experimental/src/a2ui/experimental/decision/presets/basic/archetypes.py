@@ -19,7 +19,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from ...gated import GATE_EXTENSION_KEY, GatedTemplateSpec
+from ...gated import GATE_EXTENSION_KEY, VARIANT_EXTENSION_KEY, GatedTemplateSpec
 
 BASIC_CATALOG_ID = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
 
@@ -41,12 +41,15 @@ def _block(
     macro_name: str,
     *,
     gate: str | None = None,
+    variant_meta: Mapping[str, Any] | None = None,
     **props: Any,
 ) -> dict[str, Any]:
-    """Constructs one macro component dict with an optional `a2ui_gate`."""
+    """Constructs one macro component dict with an optional `a2ui_gate` or `a2ui_variant`."""
     comp: dict[str, Any] = {"id": comp_id, "component": macro_name, **props}
     if gate is not None:
         comp["@metadata"] = _gate_meta(gate)
+    elif variant_meta is not None:
+        comp["@metadata"] = {"extensions": {VARIANT_EXTENSION_KEY: dict(variant_meta)}}
     return comp
 
 
@@ -202,7 +205,48 @@ BASIC_ARCHETYPE_TEMPLATES: tuple[GatedTemplateSpec, ...] = (
         "Outcome summary displaying completion status, optional facts, prose notes, and"
         " actions.",
         (
-            _block("outcome", "Outcome", status="success"),
+            _block(
+                "outcome_success",
+                "Outcome",
+                status="success",
+                variant_meta={
+                    "group": "outcome_status",
+                    "name": "success",
+                    "description": "Positive completion or success outcome.",
+                    "prompt": "Which outcome status matches the result?",
+                    "allowNone": False,
+                },
+            ),
+            _block(
+                "outcome_warning",
+                "Outcome",
+                status="warning",
+                variant_meta={
+                    "group": "outcome_status",
+                    "name": "warning",
+                    "description": "Warning or partial completion needing attention.",
+                },
+            ),
+            _block(
+                "outcome_error",
+                "Outcome",
+                status="error",
+                variant_meta={
+                    "group": "outcome_status",
+                    "name": "error",
+                    "description": "Failure or error outcome.",
+                },
+            ),
+            _block(
+                "outcome_info",
+                "Outcome",
+                status="info",
+                variant_meta={
+                    "group": "outcome_status",
+                    "name": "info",
+                    "description": "Neutral informational outcome.",
+                },
+            ),
             _block(
                 "facts",
                 "Facts",

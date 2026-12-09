@@ -1332,17 +1332,12 @@ def build_cascade_batch(
     )
 
 
-@experimental
-def prune_catalogs_from_answers(
+def _prune_catalogs_from_answers(
     catalogs: Sequence[CatalogApi],
     answers: Sequence[DecisionAnswer],
     config: CascadeConfig | None = None,
 ) -> tuple[CatalogApi, ...] | None:
-    """Prunes `catalogs` using `prune:<cid_idx>:<comp_name>` answers in `answers`.
-
-    Returns `None` when `catalogs` is empty, any expected `prune:*` answer is
-    absent, or pruning leaves no `"Surface"`-eligible root.
-    """
+    """Internal undecorated helper for `prune_catalogs_from_answers`."""
     if not catalogs:
         return None
     _validate_route_catalogs(catalogs)
@@ -1354,3 +1349,17 @@ def prune_catalogs_from_answers(
     cfg = config if config is not None else CascadeConfig()
     graph = _build_catalog_decision_graph(catalogs)
     return _prune_catalogs(catalogs, graph, answer_map, cfg)
+
+
+@experimental
+def prune_catalogs_from_answers(
+    catalogs: Sequence[CatalogApi],
+    answers: Sequence[DecisionAnswer],
+    config: CascadeConfig | None = None,
+) -> tuple[CatalogApi, ...] | None:
+    """Prunes `catalogs` using `prune:<cid_idx>:<comp_name>` answers in `answers`.
+
+    Returns `None` when `catalogs` is empty, any expected `prune:*` answer is
+    absent, or pruning leaves no `"Surface"`-eligible root.
+    """
+    return _prune_catalogs_from_answers(catalogs, answers, config)

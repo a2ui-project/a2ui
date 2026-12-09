@@ -47,7 +47,7 @@ from a2ui.builder.v1_0 import (
     Text,
     TextField,
 )
-from a2ui.transformers.macros import macro
+from a2ui.agent import macro
 
 from ...format import ComponentSlotHints
 
@@ -234,7 +234,11 @@ def collection(
     children: list[ComponentBuilderNode] = []
     if title is not None:
         children.append(Text(text=title, variant="caption"))
-    field_list = list(template_fields or ())
+    field_list = [
+        f
+        for f in template_fields or ()
+        if isinstance(f, str) and f and not f.startswith("/")
+    ]
     if template_path and field_list:
         field_label_list = list(template_field_labels or ())
         template_children: list[ComponentBuilderNode] = []
@@ -620,7 +624,7 @@ def filters(
     if query is not None:
         children.append(TextField(label=query_label, value=query))
     opt_list = list(option_labels or ())
-    if opt_list or selected is not None:
+    if opt_list:
         picker_options = [ChoicePickerOption(label=opt, value=opt) for opt in opt_list]
         children.append(
             ChoicePicker(
@@ -782,9 +786,6 @@ BASIC_BLOCK_SLOT_HINTS: Mapping[str, ComponentSlotHints] = MappingProxyType({
     ),
     "Actions": ComponentSlotHints(
         derived_label_slots=MappingProxyType({"labels": "actions"}),
-    ),
-    "Filters": ComponentSlotHints(
-        derived_label_slots=MappingProxyType({"option_labels": "selected"}),
     ),
     "Conversation": ComponentSlotHints(
         derived_label_slots=MappingProxyType({"senders": "messages"}),

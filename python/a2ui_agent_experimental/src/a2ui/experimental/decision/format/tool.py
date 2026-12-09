@@ -22,8 +22,9 @@ from typing import Any
 
 from a2ui.agent import RendererState, to_message_dicts
 
+from .._warnings import experimental
 from .block import DecisionBlock
-from .pipeline import ComposedDecisionSynthesizer, SynthesisResult
+from .pipeline import ComposedDecisionSynthesizer, FallbackFn, SynthesisResult
 
 _DEFAULT_NAME = "render_ui"
 _DEFAULT_DESCRIPTION = (
@@ -77,6 +78,7 @@ _PARAMETERS: dict[str, Any] = {
 }
 
 
+@experimental
 class DecisionRenderTool:
     """Function-calling tool that renders a `DecisionBlock` as A2UI messages.
 
@@ -130,12 +132,14 @@ class DecisionRenderTool:
         arguments: Mapping[str, Any] | str,
         *,
         renderer_state: RendererState | None = None,
+        fallback_fn: FallbackFn | None = None,
     ) -> SynthesisResult:
         """Synthesizes the surface described by the tool call arguments.
 
         Args:
             arguments: The call arguments as a mapping or a JSON string.
             renderer_state: Optional state overriding the tool's default.
+            fallback_fn: Optional per-turn Tier 3 fallback override.
 
         Raises:
             ValueError: If the arguments are not a valid `DecisionBlock`.
@@ -145,13 +149,21 @@ class DecisionRenderTool:
             raise ValueError("DecisionRenderTool arguments must be a JSON object.")
         block = DecisionBlock.from_mapping(raw)
         state = renderer_state if renderer_state is not None else self._renderer_state
-        return await self._synthesizer.synthesize(block, renderer_state=state)
+        return await self._synthesizer.synthesize(
+            block, renderer_state=state, fallback_fn=fallback_fn
+        )
 
     async def __call__(self, **arguments: Any) -> dict[str, Any]:
         """Runs `invoke` and returns a JSON-serializable tool result."""
         result = await self.invoke(arguments)
+        raw_sid = (
+            arguments.get("surfaceId")
+            if "surfaceId" in arguments
+            else arguments.get("surface_id")
+        )
+        surface_id = raw_sid.strip() if isinstance(raw_sid, str) else raw_sid
         return {
-            "surfaceId": arguments.get("surfaceId") or arguments.get("surface_id"),
+            "surfaceId": surface_id,
             "tier": result.tier,
             "messages": to_message_dicts(list(result.messages)),
         }

@@ -40,8 +40,8 @@ from ..cascade import (
     CascadeTier,
     RouteDecision,
     SurfaceTemplateSpec,
-    build_cascade_batch,
 )
+from ..cascade.router import _build_cascade_batch
 from ..gated import GatedTemplateSpec
 from .block import ComponentSlotHints, DecisionBlock
 
@@ -111,8 +111,8 @@ def compute_template_supported(
     template: GatedTemplateSpec,
     presets: Mapping[str, ActivePreset],
     default_catalog_id: str,
-) -> frozenset[ComponentKey]:
-    """Returns `(catalog_id, component_name)` pairs supported by `template`."""
+) -> frozenset[ComponentKey] | None:
+    """Returns `(catalog_id, component_name)` pairs supported by `template`, or None when unknown."""
     target_cid = template.catalog_id or default_catalog_id
     preset = presets.get(target_cid)
     req_map = preset.required_primitives if preset is not None else {}
@@ -122,9 +122,10 @@ def compute_template_supported(
     for cid, comp_type in template_component_types(template, target_cid):
         comp_preset = presets.get(cid)
         if comp_preset is not None and comp_type in comp_preset.macro_names:
+            if comp_type not in comp_preset.required_primitives:
+                return None
             supported.update(
-                (cid, prim)
-                for prim in comp_preset.required_primitives.get(comp_type, frozenset())
+                (cid, prim) for prim in comp_preset.required_primitives[comp_type]
             )
         else:
             supported.add((cid, comp_type))
@@ -134,7 +135,7 @@ def compute_template_supported(
 def compute_uncovered_capabilities(
     catalogs: Sequence[CatalogApi],
     templates: Sequence[GatedTemplateSpec],
-    template_supported: Mapping[str, frozenset[ComponentKey]],
+    template_supported: Mapping[str, frozenset[ComponentKey] | None],
     default_catalog_id: str,
     max_questions: int,
 ) -> tuple[tuple[int, str, str], ...]:
@@ -142,13 +143,20 @@ def compute_uncovered_capabilities(
     if max_questions <= 0:
         return ()
     covered_by_cid: dict[str, set[str]] = {}
+    unknown_cids: set[str] = set()
     for tmpl in templates:
         cid = tmpl.catalog_id or default_catalog_id
+        supported = template_supported.get(tmpl.id)
+        if supported is None:
+            unknown_cids.add(cid)
+            continue
         covered_by_cid.setdefault(cid, set())
-        for supported_cid, comp_name in template_supported.get(tmpl.id, frozenset()):
+        for supported_cid, comp_name in supported:
             covered_by_cid.setdefault(supported_cid, set()).add(comp_name)
     uncovered: list[tuple[int, str, str]] = []
     for cid_idx, catalog in enumerate(catalogs):
+        if catalog.catalog_id in unknown_cids:
+            continue
         covered = covered_by_cid.get(catalog.catalog_id)
         if covered is None:
             continue
@@ -245,7 +253,7 @@ def wrap_batch_formatter(
     schemas: Mapping[ComponentKey, Any],
 ) -> CascadeBatchFormatter:
     """Wraps a `CascadeBatchFormatter` to append sufficiency and capability gates."""
-    inner = base_formatter or build_cascade_batch
+    inner = base_formatter or _build_cascade_batch
 
     def _formatter(
         *,
@@ -318,15 +326,17 @@ def missing_capabilities(
     best_template: GatedTemplateSpec | None,
     *,
     catalogs: Sequence[CatalogApi],
-    template_supported: Mapping[str, frozenset[ComponentKey]],
+    template_supported: Mapping[str, frozenset[ComponentKey] | None],
     uncovered_capabilities: Sequence[tuple[int, str, str]],
     threshold: float,
 ) -> tuple[ComponentKey, ...]:
     """Computes `(catalog_id, comp_name)` pairs needed but missing from Tier 1."""
+    if best_template is not None and template_supported.get(best_template.id) is None:
+        return ()
     has_prune = any(qid.startswith("prune:") for qid in answer_map)
     if has_prune:
         supported = (
-            template_supported.get(best_template.id, frozenset())
+            template_supported.get(best_template.id) or frozenset()
             if best_template is not None
             else frozenset()
         )
@@ -355,7 +365,7 @@ def resolve_call1_outcome(
     direct_sentinel_ids: frozenset[str],
     templates_by_id: Mapping[str, GatedTemplateSpec],
     catalogs: Sequence[CatalogApi],
-    template_supported: Mapping[str, frozenset[ComponentKey]],
+    template_supported: Mapping[str, frozenset[ComponentKey] | None],
     uncovered_capabilities: Sequence[tuple[int, str, str]],
     sufficiency_threshold: float,
     sufficient_template_floor: float,

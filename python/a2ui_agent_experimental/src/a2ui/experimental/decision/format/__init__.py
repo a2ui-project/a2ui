@@ -25,7 +25,13 @@ from __future__ import annotations
 from .block import CatalogPreset, ComponentSlotHints, DecisionBlock
 from .format import DecisionFormat, DecisionFormatFactory
 from .parser import DecisionParser
-from .pipeline import ComposedDecisionSynthesizer, DecisionFormatConfig, SynthesisResult
+from .pipeline import (
+    ComposedDecisionSynthesizer,
+    DecisionFormatConfig,
+    FallbackFn,
+    SynthesisResult,
+    default_cascade_config,
+)
 from .plan_cache import CachedPlan, PlanCache, shape_signature
 from .prompt import DecisionPromptGenerator
 from .tool import DecisionRenderTool
@@ -42,7 +48,9 @@ __all__ = [
     "DecisionParser",
     "DecisionPromptGenerator",
     "DecisionRenderTool",
+    "FallbackFn",
     "PlanCache",
     "SynthesisResult",
+    "default_cascade_config",
     "shape_signature",
 ]

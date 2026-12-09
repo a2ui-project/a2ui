@@ -38,6 +38,7 @@ from a2ui.core import A2uiError, CatalogApi
 from a2ui.core.schema import AgentToRendererMessage
 from a2ui.parser import JSON_PAYLOAD_START_RE, BlockLexer
 
+from .._warnings import experimental
 from .block import DecisionBlock
 
 if TYPE_CHECKING:
@@ -110,6 +111,26 @@ def decompile_to_blocks(
     return list(blocks.values())
 
 
+def _apply_pointer_update(payload: dict[str, Any], path: str, value: Any) -> None:
+    """Applies one non-root RFC 6901 `updateDataModel` path onto `payload`."""
+    raw_segments = path.lstrip("/").split("/")
+    segments = [seg.replace("~1", "/").replace("~0", "~") for seg in raw_segments]
+    if not segments:
+        return
+    cursor: dict[str, Any] = payload
+    for seg in segments[:-1]:
+        nxt = cursor.get(seg)
+        if not isinstance(nxt, dict):
+            nxt = {}
+            cursor[seg] = nxt
+        cursor = nxt
+    leaf = segments[-1]
+    if value is None:
+        cursor.pop(leaf, None)
+    else:
+        cursor[leaf] = value
+
+
 def _summarize_operation(
     blocks: dict[str, dict[str, Any]], op_name: str, body: Mapping[str, Any]
 ) -> None:
@@ -118,14 +139,31 @@ def _summarize_operation(
     if op_name == "deleteSurface":
         blocks[sid] = {"surfaceId": sid, "delete": True}
         return
+    if op_name == "createSurface":
+        replaced = bool(blocks.get(sid, {}).get("delete"))
+        raw_dm = body.get("dataModel")
+        entry: dict[str, Any] = {
+            "surfaceId": sid,
+            "intent": f"Show {sid}",
+            "payload": dict(raw_dm) if isinstance(raw_dm, Mapping) else {},
+        }
+        if replaced:
+            entry["replace"] = True
+        blocks[sid] = entry
+        return
     entry = blocks.setdefault(
         sid, {"surfaceId": sid, "intent": f"Show {sid}", "payload": {}}
     )
-    if op_name == "updateDataModel" and body.get("path", "/") in ("", "/"):
+    if op_name == "updateDataModel":
+        path = body.get("path")
         value = body.get("value")
-        entry["payload"] = dict(value) if isinstance(value, Mapping) else {}
+        if path in (None, "", "/"):
+            entry["payload"] = dict(value) if isinstance(value, Mapping) else {}
+        elif isinstance(path, str) and path.startswith("/"):
+            _apply_pointer_update(entry.setdefault("payload", {}), path, value)
 
 
+@experimental
 class DecisionParser(Parser):
     """Reads `<a2ui>` JSON `DecisionBlock`s and synthesizes A2UI v1.0 messages.
 
@@ -226,10 +264,10 @@ class DecisionParser(Parser):
 
     async def parse_response_async(
         self,
-        text: str,
-        *,
-        renderer_state: RendererState | None = None,
+        content: str,
         wrapped: bool = True,
+        *,
+        state: RendererState | None = None,
         fallback_fn: FallbackFn | None = None,
     ) -> list[ResponsePart]:
         """Parses a whole response, synthesizing each block in order.
@@ -238,9 +276,9 @@ class DecisionParser(Parser):
         the state is left as it was. Truncated blocks are skipped.
 
         Args:
-            text: The response text.
-            renderer_state: The state to commit to; a new one when None.
+            content: The response text.
             wrapped: False if the whole response is one untagged block.
+            state: The state to commit to; a new one when None.
             fallback_fn: Optional per-turn Tier 3 fallback override forwarded
                 to `compile_async`.
 
@@ -248,11 +286,11 @@ class DecisionParser(Parser):
             A2uiError: If a block cannot be read or synthesized. The error's
                 `partial_results` holds the parts before the failing block.
         """
-        target = renderer_state if renderer_state is not None else self._empty_state()
+        target = state if state is not None else self._empty_state()
         raw_parts = (
-            self.unwrap(text)
+            self.unwrap(content)
             if wrapped
-            else [RawResponsePart(part=RawA2uiPart(a2ui_raw=text), is_final=True)]
+            else [RawResponsePart(part=RawA2uiPart(a2ui_raw=content), is_final=True)]
         )
         parts: list[ResponsePart] = []
         with target.transaction(), self._synthesizer.transaction():
@@ -285,7 +323,7 @@ class DecisionParser(Parser):
             RuntimeError: If called inside a running event loop.
         """
         return _run_sync(
-            self.parse_response_async(content, renderer_state=state, wrapped=wrapped),
+            self.parse_response_async(content, wrapped, state=state),
             "parse_response",
         )
 

@@ -328,10 +328,17 @@ def test_archetype_templates_parse_prune_and_expand(template: Any) -> None:
     assert template.catalog_id == BASIC_CATALOG_PRESET.catalog_id
     gates, variants = extract_gates_and_variants(template.components)
     assert gates, f"Archetype {template.id!r} should expose optional gated blocks."
-    assert not variants
+    if template.id == "result":
+        assert [v.group for v in variants] == ["outcome_status"]
+    else:
+        assert not variants
 
     all_off_ids = [g.component_id for g in gates]
-    for mode, pruned_ids in (("all_gates_off", all_off_ids), ("all_gates_on", [])):
+    non_default_variants = [opt.component_id for v in variants for opt in v.options[1:]]
+    for mode, pruned_ids in (
+        ("all_gates_off", [*all_off_ids, *non_default_variants]),
+        ("all_gates_on", non_default_variants),
+    ):
         kept, pruned = prune_components(
             template.components,
             pruned_ids,
@@ -342,7 +349,7 @@ def test_archetype_templates_parse_prune_and_expand(template: Any) -> None:
         if mode == "all_gates_off":
             assert set(all_off_ids) <= set(pruned)
         else:
-            assert not pruned
+            assert set(pruned) == set(non_default_variants)
 
         main_col = next(c for c in kept if c["id"] == "main_col")
         assert main_col[

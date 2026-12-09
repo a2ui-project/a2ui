@@ -23,6 +23,7 @@ from a2ui.agent import PromptGenerator
 from a2ui.core import CatalogApi
 from a2ui.core.schema import AgentToRendererMessage
 
+from .._warnings import experimental
 from .parser import A2UI_CLOSE_TAG, A2UI_OPEN_TAG, decompile_to_blocks
 
 _BASE_RULES = f"""\
@@ -55,6 +56,7 @@ Rules:
 """
 
 
+@experimental
 class DecisionPromptGenerator(PromptGenerator):
     """Emits the compact `DecisionBlock` prompt contract for any catalogs.
 

@@ -63,8 +63,6 @@ from .. import (
     DecisionDistribution,
     DecisionModel,
     DecisionQuestion,
-    answer_from_distribution,
-    invoke_decision_model,
 )
 from .._internal import _compose_secret_filter, merge_over_defaults
 from .._warnings import experimental
@@ -75,14 +73,12 @@ from ..cascade import (
     CascadeTier,
     DecisionCascadeRouter,
     RouteDecision,
-    prune_catalogs_from_answers,
 )
-from ..gated import (
-    GatedTemplateSpec,
-    extract_gates_and_variants,
-    prune_components,
-)
-from ..payload import inspect_pointers, redact_payload
+from ..cascade.router import _prune_catalogs_from_answers
+from ..gated import GatedTemplateSpec
+from ..gated.pruner import _extract_gates_and_variants, _prune_components
+from ..payload_inspector import _inspect_pointers, _redact_payload
+from ..runtime import _answer_from_distribution, _invoke_decision_model
 from ._routing import (
     ActivePreset,
     Call1Resolution,
@@ -121,7 +117,7 @@ TIER_FALLBACK_PRUNED = "fallback_pruned_catalog"
 
 FallbackFn: TypeAlias = Callable[
     [DecisionBlock, Sequence[CatalogApi]],
-    Awaitable[Sequence[AgentToRendererMessage]],
+    Awaitable[Sequence[AgentToRendererMessage | Mapping[str, Any]]],
 ]
 
 
@@ -266,7 +262,7 @@ class _CalibratedModel:
                 continue
             dist = ans.distribution
             calibrated.append(
-                answer_from_distribution(
+                _answer_from_distribution(
                     question,
                     DecisionDistribution(
                         probabilities=self._calibration.apply(dist.probabilities),
@@ -510,7 +506,7 @@ class ComposedDecisionSynthesizer:
         self._route_template_ids = tuple(
             t.id for t in (*self._templates, *direct_sentinels)
         )
-        self._template_supported: dict[str, frozenset[ComponentKey]] = {
+        self._template_supported: dict[str, frozenset[ComponentKey] | None] = {
             t.id: compute_template_supported(t, self._presets, self._default_catalog_id)
             for t in self._templates
         }
@@ -676,25 +672,26 @@ class ComposedDecisionSynthesizer:
         cached = self._try_cache(ctx, renderer_state)
         if cached is not None:
             return cached
-        self._plan_cache.invalidate(block.surface_id)
-        run = _RunStats()
-        route: RouteDecision[GatedTemplateSpec] | None = None
-        if self._templates:
-            route = await self._route(ctx, run)
-            if self._config.enable_sufficiency_gate:
-                return await self._dispatch_gated_route(
-                    route, ctx, renderer_state, run, fallback_fn=fallback_fn
-                )
-            result = await self._try_template(route, ctx, renderer_state, run)
-            if result is not None:
-                return result
-        if run.calls < _MAX_DECISION_CALLS:
-            direct = await self._try_direct(ctx, renderer_state, run)
-            if direct is not None:
-                return direct
-        return await self._fallback(
-            ctx, route, renderer_state, run, fallback_fn=fallback_fn
-        )
+        with self._plan_cache.transaction():
+            self._plan_cache.invalidate(block.surface_id)
+            run = _RunStats()
+            route: RouteDecision[GatedTemplateSpec] | None = None
+            if self._templates:
+                route = await self._route(ctx, run)
+                if self._config.enable_sufficiency_gate:
+                    return await self._dispatch_gated_route(
+                        route, ctx, renderer_state, run, fallback_fn=fallback_fn
+                    )
+                result = await self._try_template(route, ctx, renderer_state, run)
+                if result is not None:
+                    return result
+            if run.calls < _MAX_DECISION_CALLS:
+                direct = await self._try_direct(ctx, renderer_state, run)
+                if direct is not None:
+                    return direct
+            return await self._fallback(
+                ctx, route, renderer_state, run, fallback_fn=fallback_fn
+            )
 
     def _has_tier3_handler(
         self, block: DecisionBlock, fallback_fn: FallbackFn | None = None
@@ -741,7 +738,7 @@ class ComposedDecisionSynthesizer:
             if bound is not None:
                 return bound
         if run.calls < _MAX_DECISION_CALLS and (
-            res.action in ("direct", "escalate")
+            res.action in ("template", "direct", "escalate")
             or any(cid in self._non_preset_ids for cid, _ in res.missing_keys)
         ):
             direct = await self._try_direct(
@@ -786,13 +783,13 @@ class ComposedDecisionSynthesizer:
             data["title"] = block.title
         if block.summary and "summary" not in data:
             data["summary"] = block.summary
-        safe = redact_payload(
+        safe = _redact_payload(
             data,
             exclude=block.exclude,
             mutable_paths=block.mutable_paths,
             is_secret=self._is_secret,
         )
-        pointers = inspect_pointers(
+        pointers = _inspect_pointers(
             data,
             exclude=block.exclude,
             mutable_paths=block.mutable_paths,
@@ -1014,7 +1011,7 @@ class ComposedDecisionSynthesizer:
                 if not found:
                     return None
         cid = template.catalog_id or self._default_catalog_id
-        gates, groups = extract_gates_and_variants(template.components)
+        gates, groups = _extract_gates_and_variants(template.components)
         plans = plan_template_slots(
             template,
             cid,
@@ -1031,7 +1028,7 @@ class ComposedDecisionSynthesizer:
         pruned_ids = gate_pruned_ids(gates, answers) | variant_pruned_ids(
             groups, answers
         )
-        surviving, _ = prune_components(
+        surviving, _ = _prune_components(
             template.components,
             pruned_ids | failed,
             graph=self._graph,
@@ -1054,7 +1051,7 @@ class ComposedDecisionSynthesizer:
     ) -> dict[str, DecisionAnswer]:
         """Runs Call 2: one combined gate, variant, and slot batch."""
         started = time.perf_counter()
-        answers = await invoke_decision_model(
+        answers = await _invoke_decision_model(
             self._model,
             DecisionBatch(questions=tuple(questions), state=ctx.state_text),
             timeout_seconds=self._config.timeout_seconds,
@@ -1188,7 +1185,7 @@ class ComposedDecisionSynthesizer:
                 active = route.catalogs
                 pruned = True
             elif route.tier is not CascadeTier.FULL_CATALOG:
-                diverted = prune_catalogs_from_answers(
+                diverted = _prune_catalogs_from_answers(
                     self._catalogs, route.answers, self._cascade_config
                 )
                 if diverted:

@@ -24,6 +24,7 @@ from a2ui.core import CatalogApi
 from a2ui.core.schema import AgentToRendererMessage
 
 from .. import ComponentKey, DecisionModel
+from .._warnings import experimental
 from ..gated import GatedTemplateSpec
 from .block import CatalogPreset
 from .parser import DecisionParser
@@ -32,6 +33,7 @@ from .plan_cache import PlanCache
 from .prompt import DecisionPromptGenerator
 
 
+@experimental
 class DecisionFormat(InferenceFormat):
     """Inference format in which the model writes `DecisionBlock` JSON.
 
@@ -90,6 +92,7 @@ class DecisionFormat(InferenceFormat):
         return DecisionParser(self._synthesizer)
 
 
+@experimental
 class DecisionFormatFactory(InferenceFormatFactory):
     """Creates a `DecisionFormat` for the catalogs of each request.
 

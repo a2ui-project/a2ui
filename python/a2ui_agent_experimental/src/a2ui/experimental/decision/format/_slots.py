@@ -35,7 +35,7 @@ from .. import (
     SlotKind,
 )
 from .._internal import _quote_prompt_value
-from ..binder._slots import resolve_json_pointer
+from ..binder._slots import _enum_omit_option, resolve_json_pointer
 from ..gated import GatedTemplateSpec, GateSpec, VariantGroupSpec
 from .block import ComponentSlotHints, DecisionBlock
 
@@ -96,6 +96,7 @@ class SlotPlan:
     integer: bool = False
     label_source_slot: str | None = None
     array_template_target: tuple[str, str, str | None] | None = None
+    omit_option: str | None = None
 
 
 @dataclass(frozen=True)
@@ -285,9 +286,10 @@ def _array_candidate_option(
     if not found or not isinstance(value, list) or not value:
         return None
     if ptr.element_keys:
-        keys = ", ".join(k for k in ptr.element_keys if k.lower() != "id") or ", ".join(
+        raw_keys = [k for k in ptr.element_keys if k.lower() != "id"] or list(
             ptr.element_keys
         )
+        keys = ", ".join(_quote_prompt_value(k) for k in raw_keys)
         desc = f"list of {len(value)} items ({keys})"
     else:
         desc = f"list of {len(value)} items"
@@ -332,7 +334,14 @@ def _list_items(
                 break
         return items[:_MAX_LIST_CANDIDATES]
     if kind == "action_list":
-        return [(a.id, a.label, f"{a.id}: {a.label}") for a in ctx.block.actions]
+        return [
+            (
+                a.id,
+                a.label,
+                f"{_quote_prompt_value(a.id)}: {_quote_prompt_value(a.label)}",
+            )
+            for a in ctx.block.actions
+        ]
     return []
 
 
@@ -377,15 +386,32 @@ def _action_plan(
     actions = ctx.block.actions
     if not actions:
         return _missing(idx, slot)
+    options = tuple(a.id for a in actions)
+    option_texts = tuple(
+        f"{_quote_prompt_value(a.id)}: {_quote_prompt_value(a.label)}" for a in actions
+    )
+    allow_none = not slot.required
+    omit_option: str | None = None
+    if allow_none and "none" in options:
+        omit_option = _enum_omit_option(options)
+        options = (*options, omit_option)
+        option_texts = (*option_texts, "Leave unset (no action)")
+        allow_none = False
     question = DecisionQuestion(
         id=qid,
         kind=QuestionKind.CHOICE,
         prompt=f"Which action fires from '{slot.name}'?{_desc(slot)}",
-        options=tuple(a.id for a in actions),
-        option_texts=tuple(f"{a.id}: {a.label}" for a in actions),
-        allow_none=not slot.required,
+        options=options,
+        option_texts=option_texts,
+        allow_none=allow_none,
     )
-    return SlotPlan(comp_index=idx, slot=slot, mode="action", questions=(question,))
+    return SlotPlan(
+        comp_index=idx,
+        slot=slot,
+        mode="action",
+        questions=(question,),
+        omit_option=omit_option,
+    )
 
 
 def _list_plan(
@@ -563,16 +589,22 @@ def _extract_object_array_fields(
     keys = non_id or scalar_keys
     if not keys:
         return None
+    escaped_keys: list[str] = []
     labels: list[str] = []
     for key in keys:
+        if not key:
+            continue
         escaped = key.replace("~", "~0").replace("/", "~1")
         lbl = (
             block_labels.get(f"{path}/0/{escaped}")
             or block_labels.get(f"{path}/{escaped}")
             or key.replace("_", " ").strip().title()
         )
+        escaped_keys.append(escaped)
         labels.append(lbl)
-    return keys, labels
+    if not escaped_keys:
+        return None
+    return escaped_keys, labels
 
 
 def _expand_array_candidate(
@@ -663,7 +695,7 @@ def _decode_slot(
     if plan.mode == "boolean":
         return BoundSlot(_included(question, answers))
     chosen = _choice(question, answers)
-    if not chosen:
+    if not chosen or (plan.omit_option is not None and chosen == plan.omit_option):
         return None
     if plan.mode == "pointer":
         return BoundSlot({"@path": chosen}, selected_paths=(chosen,))
@@ -716,6 +748,7 @@ def decode_components(
     """Decodes slot answers per component ID and lists unbindable components."""
     bound: dict[str, dict[str, BoundSlot]] = {}
     failed: set[str] = set()
+    array_template_satisfied: set[tuple[str, str]] = set()
     for plan in plans:
         comp_id = str(template.components[plan.comp_index].get("id"))
         value = _decode_slot(plan, answers, ctx)
@@ -734,6 +767,7 @@ def decode_components(
                 comp_slots[fields_slot] = BoundSlot(fields, reactive=True)
                 if labels_slot is not None:
                     comp_slots[labels_slot] = BoundSlot(field_labels, reactive=True)
+                array_template_satisfied.add((comp_id, plan.slot.name))
                 continue
         bound.setdefault(comp_id, {})[plan.slot.name] = value
     for plan in plans:
@@ -743,7 +777,11 @@ def decode_components(
             derived = _derive_labels(slots, plan.label_source_slot, ctx)
             if derived is not None:
                 slots[plan.slot.name] = derived
-        if plan.slot.required and plan.slot.name not in slots:
+        if (
+            plan.slot.required
+            and plan.slot.name not in slots
+            and (comp_id, plan.slot.name) not in array_template_satisfied
+        ):
             failed.add(comp_id)
     return bound, failed
 

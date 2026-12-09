@@ -591,7 +591,7 @@ async def test_parse_response_async_commits_blocks_and_keeps_text() -> None:
     block = {"surfaceId": "profile", "intent": "Show it", "payload": {"name": "Ada"}}
 
     parts = await parser.parse_response_async(
-        f"Here you go.\n<a2ui>\n{json.dumps(block)}\n</a2ui>", renderer_state=state
+        f"Here you go.\n<a2ui>\n{json.dumps(block)}\n</a2ui>", state=state
     )
 
     assert isinstance(parts[0], TextPart)
@@ -637,6 +637,9 @@ async def test_failed_commit_rolls_back_renderer_state_atomically() -> None:
     assert first.tier == "template"
     before = sorted(state.get_surface("profile").components_model.keys)  # type: ignore[union-attr]
 
+    before_plan = synth.plan_cache.get("profile")
+    assert before_plan is not None
+
     with pytest.raises(A2uiValidationError):
         await synth.synthesize(
             _profile_block(actions={"edit": "Edit"}, replace=True), renderer_state=state
@@ -645,7 +648,7 @@ async def test_failed_commit_rolls_back_renderer_state_atomically() -> None:
     surface = state.get_surface("profile")
     assert surface is not None
     assert sorted(surface.components_model.keys) == before
-    assert synth.plan_cache.get("profile") is None
+    assert synth.plan_cache.get("profile") == before_plan
     # The expander's surface tracking rolled back too, so the next turn succeeds.
     again = await synth.synthesize(_profile_block(replace=True), renderer_state=state)
     assert again.tier == "template"
@@ -1195,7 +1198,7 @@ async def test_parse_response_async_rolls_back_plan_cache_and_expander_atomicall
         '<a2ui>{"surfaceId": "s1", "intent": "Show user", "payload": {"name":'
         ' "Ada"}}</a2ui>'
     )
-    await parser.parse_response_async(turn0, renderer_state=state)
+    await parser.parse_response_async(turn0, state=state)
     plan_after_turn0 = fmt.synthesizer.plan_cache.get("s1")
     assert plan_after_turn0 is not None
 
@@ -1205,7 +1208,7 @@ async def test_parse_response_async_rolls_back_plan_cache_and_expander_atomicall
         ' "zip": "10001"}}</a2ui><a2ui>{not valid json</a2ui>'
     )
     with pytest.raises(A2uiCompilationError):
-        await parser.parse_response_async(turn1, renderer_state=state)
+        await parser.parse_response_async(turn1, state=state)
 
     # PlanCache and RendererState must both be rolled back to Turn 0 (shape A).
     assert fmt.synthesizer.plan_cache.get("s1") == plan_after_turn0
@@ -1605,7 +1608,6 @@ async def test_third_party_macro_list_str_binds_normally() -> None:
     from typing import Annotated
 
     from a2ui.builder.v1_0 import Column, Text
-    from a2ui.transformers.macros import macro
 
     @macro(allowed_parents=("Surface", "Column", "Card"))  # type: ignore[untyped-decorator]
     def tag_list(
@@ -1644,3 +1646,235 @@ async def test_third_party_macro_list_str_binds_normally() -> None:
     comps = to_message_dicts(res.messages)[1]["updateComponents"]["components"]
     texts = [c.get("text") for c in comps if c["component"] == "Text"]
     assert texts == ["alpha", "beta"]
+
+
+@pytest.mark.asyncio
+async def test_r2_object_array_special_keys_are_rfc6901_escaped() -> None:
+    from a2ui.experimental.decision.presets.basic import BASIC_CATALOG_PRESET
+
+    basic = _basic()
+    model = _model({
+        "route:tier": ("template", 0.95),
+        "route:template": ("feed", 0.95),
+        "fit:preset_sufficient": 0.95,
+        "gate:0": 0.05,
+        "gate:1": 0.05,
+        "gate:2": 0.05,
+        "slot:5:items:0": 0.95,
+    })
+    synth = ComposedDecisionSynthesizer(
+        model, catalogs=[basic], presets=[BASIC_CATALOG_PRESET]
+    )
+    res = await synth.synthesize(
+        DecisionBlock(
+            surface_id="s1",
+            intent="Show special-key items",
+            payload={"items": [{"price/month": 10, "/status": "ok", "~est": "5m"}]},
+        )
+    )
+    assert res.tier == "template"
+    dumped = to_message_dicts(res.messages)
+    update = [
+        m["updateComponents"]["components"] for m in dumped if "updateComponents" in m
+    ][0]
+    paths = [
+        c["text"]["@path"]
+        for c in update
+        if c.get("component") == "Text"
+        and isinstance(c.get("text"), dict)
+        and "@path" in c["text"]
+    ]
+    assert "price~1month" in paths
+    assert "~1status" in paths
+    assert "~0est" in paths
+
+
+def test_r2_decompile_handles_replacement_inline_data_and_non_root_updates() -> None:
+    from a2ui.agent import to_message_models
+    from a2ui.experimental.decision.presets.basic import BASIC_CATALOG_PRESET
+
+    basic = _basic()
+    parser = DecisionFormat(
+        [basic], _model(), presets=[BASIC_CATALOG_PRESET]
+    ).create_parser()
+    raw_json = parser.decompile(
+        to_message_models([
+            {"version": "1.0", "deleteSurface": {"surfaceId": "s1"}},
+            {
+                "version": "1.0",
+                "createSurface": {
+                    "surfaceId": "s1",
+                    "catalogId": BASIC_CATALOG_PRESET.catalog_id,
+                    "dataModel": {"inline": 1, "drop_me": "bye"},
+                },
+            },
+            {
+                "version": "1.0",
+                "updateDataModel": {
+                    "surfaceId": "s1",
+                    "path": "/user/name",
+                    "value": "Ada",
+                },
+            },
+            {
+                "version": "1.0",
+                "updateDataModel": {
+                    "surfaceId": "s1",
+                    "path": "/drop_me",
+                    "value": None,
+                },
+            },
+        ])
+    )
+    block = json.loads(raw_json)
+    assert block["surfaceId"] == "s1"
+    assert block.get("replace") is True
+    assert "delete" not in block
+    assert block["payload"] == {"inline": 1, "user": {"name": "Ada"}}
+
+
+@pytest.mark.asyncio
+async def test_r2_filters_binds_available_options_and_skips_empty_picker() -> None:
+    from a2ui.experimental.decision.presets.basic import BASIC_CATALOG_PRESET
+
+    basic = _basic()
+    model = _model({
+        "route:tier": ("template", 0.95),
+        "route:template": ("feed", 0.95),
+        "fit:preset_sufficient": 0.95,
+        "gate:0": 0.05,
+        "gate:1": 0.95,
+        "gate:2": 0.05,
+        "slot:4:selected": ("/selected", 0.95),
+        "slot:4:option_labels": ("/categories", 0.95),
+        "slot:5:items:0": 0.95,
+    })
+    synth = ComposedDecisionSynthesizer(
+        model, catalogs=[basic], presets=[BASIC_CATALOG_PRESET]
+    )
+    res = await synth.synthesize(
+        DecisionBlock(
+            surface_id="f1",
+            intent="Filter items by category",
+            payload={
+                "selected": [],
+                "categories": ["Open", "Closed", "Pending"],
+                "items": [{"name": "A"}],
+            },
+        )
+    )
+    dumped = to_message_dicts(res.messages)
+    update = [
+        m["updateComponents"]["components"] for m in dumped if "updateComponents" in m
+    ][0]
+    pickers = [c for c in update if c.get("component") == "ChoicePicker"]
+    assert len(pickers) == 1
+    assert [opt["value"] for opt in pickers[0]["options"]] == [
+        "Open",
+        "Closed",
+        "Pending",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_r2_action_named_none_on_optional_slot_and_result_error_variant() -> None:
+    from a2ui.experimental.decision.presets.basic import BASIC_CATALOG_PRESET
+
+    basic = _basic()
+    # Optional action slot with action ID 'none' must not crash DecisionQuestion.
+    form_model = _model({
+        "route:tier": ("template", 0.95),
+        "route:template": ("form", 0.95),
+        "fit:preset_sufficient": 0.95,
+    })
+    form_synth = ComposedDecisionSynthesizer(
+        form_model, catalogs=[basic], presets=[BASIC_CATALOG_PRESET]
+    )
+    form_res = await form_synth.synthesize(
+        DecisionBlock(
+            surface_id="form1",
+            intent="Edit profile",
+            payload={"name": "Ada"},
+            actions=(ActionSpec(id="none", label="Do nothing"),),
+        )
+    )
+    assert form_res.tier == "template"
+
+    # Result archetype must allow selecting 'error' status via a2ui_variant.
+    err_model = _model({
+        "route:tier": ("template", 0.95),
+        "route:template": ("result", 0.95),
+        "fit:preset_sufficient": 0.95,
+        "variant:0": ("error", 0.95),
+    })
+    err_synth = ComposedDecisionSynthesizer(
+        err_model, catalogs=[basic], presets=[BASIC_CATALOG_PRESET]
+    )
+    err_res = await err_synth.synthesize(
+        DecisionBlock(
+            surface_id="res1",
+            intent="Payment failed with error",
+            payload={"title": "Payment Failed", "message": "Card declined"},
+        )
+    )
+    assert err_res.tier == "template"
+    dumped = to_message_dicts(err_res.messages)
+    update = [
+        m["updateComponents"]["components"] for m in dumped if "updateComponents" in m
+    ][0]
+    icons = [c.get("name") for c in update if c.get("component") == "Icon"]
+    assert "error" in icons
+
+
+@pytest.mark.asyncio
+async def test_r2_unmet_required_paths_falls_through_to_tier2_with_sufficiency_gate() -> (
+    None
+):
+    basic = _basic()
+    tmpl = GatedTemplateSpec(
+        id="needs_metric",
+        description="Shows a metric",
+        catalog_id=basic.catalog_id,
+        components=({"id": "root", "component": "Text"},),
+        required_paths=("/metric",),
+    )
+    model = _model({
+        "route:tier": ("template", 0.95),
+        "route:template": ("needs_metric", 0.95),
+        "fit:preset_sufficient": 0.95,
+    })
+    synth = ComposedDecisionSynthesizer(
+        model,
+        catalogs=[basic],
+        templates=[tmpl],
+        config=DecisionFormatConfig(enable_sufficiency_gate=True),
+    )
+    res = await synth.synthesize(
+        DecisionBlock(
+            surface_id="m1",
+            intent="Show greeting",
+            payload={"other": "hello"},
+        )
+    )
+    assert res.tier == "direct_binding"
+
+
+@pytest.mark.asyncio
+async def test_r2_synthesize_hot_path_emits_zero_experimental_warnings() -> None:
+    import warnings
+
+    basic = _basic()
+    synth = ComposedDecisionSynthesizer(
+        _template_model(), catalogs=[basic], presets=[_preset(basic)]
+    )
+    block = _profile_block()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        res = await synth.synthesize(block)
+    assert res.tier == "template"
+    exp_warnings = [
+        f"{w.filename}:{w.lineno}: {w.message}"
+        for w in caught
+        if "[EXPERIMENTAL]" in str(w.message)
+    ]
+    assert exp_warnings == []
