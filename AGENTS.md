@@ -15,6 +15,8 @@ This document is the authoritative guide for AI agents working within the A2UI r
 - **For working with Spec-Driven Development (SDD) or repository blueprints:** Read [blueprints/README.md](blueprints/README.md)
 - **For implementing new SDKs in a client language:** Read [.agents/skills/a2ui-implement-new-sdks-for-client-language/SKILL.md](.agents/skills/a2ui-implement-new-sdks-for-client-language/SKILL.md)
 - **For migrating an app, renderer, catalog or agent to a newer A2UI SDK or protocol version (including from Flutter `genui`):** Read [.agents/skills/a2ui-migration/SKILL.md](.agents/skills/a2ui-migration/SKILL.md)
+- **For refreshing the auto-generated A2UI examples under `samples/simple_chat/generated/`:** Read [.agents/skills/a2ui-refresh-samples/SKILL.md](.agents/skills/a2ui-refresh-samples/SKILL.md)
+- **For recording a video of an app and attaching it to a GitHub issue or pull request:** Read [.agents/skills/record-app-video/SKILL.md](.agents/skills/record-app-video/SKILL.md)
 - **For developing in the TypeScript & Web codebases (`typescript/`, `samples/client/`, `tools/`):** Read [.agents/skills/coding-principles/subskills/typescript/INDEX.md](.agents/skills/coding-principles/subskills/typescript/INDEX.md)
 - **For developing Python code anywhere in the repository (libraries, agents, tools, scripts, best practices):** Read [.agents/skills/coding-principles/subskills/python/INDEX.md](.agents/skills/coding-principles/subskills/python/INDEX.md)
 - **For developing in the Swift codebase (core, SwiftUI, sample):** Read [.agents/skills/coding-principles/subskills/swift/INDEX.md](.agents/skills/coding-principles/subskills/swift/INDEX.md)
@@ -87,7 +89,7 @@ For a detailed explanation of the methodology, lifecycle, and workflows, read th
 - **`conformance/`**: Language-agnostic test suites (`core/`, `agent/`, `extensions/`) and test data (`test_data/`) for verifying behavioral parity across all SDK implementations.
 - **`dart/`**: Dart implementations including core state model (`a2ui_core/`), agent SDK (`a2ui_agent/`), and Flutter framework adapter (`a2ui_flutter/`).
 - **`typescript/`**: Framework-agnostic Web Core state and protocol logic (`core/web_core/`), web framework renderers (`renderers/lit/`, `renderers/angular/`, `renderers/react/`), Markdown renderer (`renderers/markdown-it/`), TypeScript agent SDK (`agents/a2ui_agent/`), TypeScript catalog packages (`catalogs/`), shared utilities (`utilities/sandbox/`), and release scripts (`scripts/`).
-- **`samples/`**: Ready-to-run demo agents utilizing Python ADK (`agent/adk/`), MCP server (`agent/mcp/`), and sample clients (`client/lit/`, `client/angular/`, `client/react/`, `client/flutter/`).
+- **`samples/`**: Ready-to-run demo agents utilizing Python ADK (`agent/adk/`), MCP server (`agent/mcp/`), sample clients (`client/lit/`, `client/angular/`, `client/react/`, `client/flutter/`), and the text-only chat prototype with the A2UI examples generated from it (`simple_chat/`).
 - **`swift/`**: Native Apple implementation including core state engine (`core/`), SwiftUI adapter (`swiftui/`), and sample iOS client (`sample/`).
 - **`tools/`**: Developer utility suite including visual Composer (`composer/`) and catalog builder (`build_catalog/`).
 

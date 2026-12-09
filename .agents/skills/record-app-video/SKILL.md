@@ -16,15 +16,15 @@ the app while the recorder captures it. The skill then uploads the video to
 GitHub as an attachment, and posts it in a comment on the issue or pull
 request the user named.
 
-Every app in the repository can run on the web, so the recorder covers all of
-them: Flutter apps through their web build, and the TypeScript apps through
-their dev or preview server. For a Flutter app, the recorder turns on the
-semantics tree, so its widgets can be found by role and name, the same way
-as HTML elements.
+The recorder covers every app that runs in a browser: Flutter apps through
+their web build, and the TypeScript apps through their dev or preview server.
+It does not cover native apps, such as the Swift iOS sample. For a Flutter
+app, the recorder turns on the semantics tree, so its widgets can be found by
+role and name, the same way as HTML elements.
 
-Videos are never stored in the repository. The recording is written to the
-scratchpad, outside the checkout, and `record.mjs` refuses a path inside a
-git checkout.
+Videos are never stored in the repository. The recording is written to a
+temporary folder outside the checkout, such as the session's scratchpad, and
+`record.mjs` refuses a path inside a git checkout.
 
 ## Scenarios
 
@@ -56,9 +56,10 @@ needs no imports from this skill: everything it uses comes in the context.
 
 1. Find out where the video goes. The user names an issue or a pull request,
    by number or link. Check that it exists:
-   `gh api repos/<owner>/<repo>/issues/<number> --jq .html_url` (this works
-   for pull requests too). If the user named none, record anyway, and at the
-   end give the path of the local file and ask where to attach it.
+   `gh api 'repos/{owner}/{repo}/issues/<number>' --jq .html_url` (`gh`
+   fills in the repository of the checkout, and the endpoint serves pull
+   requests too). If the user named none, record anyway, and at the end give
+   the path of the local file and ask where to attach it.
 2. Install the recorder once, in [tools](tools): `npm install`. The
    Playwright version is pinned to the browser in
    `~/Library/Caches/ms-playwright`. If that browser is missing,
@@ -109,14 +110,15 @@ needs no imports from this skill: everything it uses comes in the context.
    such as `build/web`: it holds the key.
 9. Upload the video to GitHub. The GitHub API has no endpoint for comment
    attachments, so the upload goes through the comment box of the issue or
-   pull request, in the browser driven by the Chrome DevTools MCP server:
+   pull request, in a browser the assistant controls through a browser
+   automation tool:
    1. Open the issue or pull request page.
    2. Check that the browser is signed in to GitHub: the
       `meta[name="user-login"]` tag holds a login. If it is empty, ask the user
       to sign in to GitHub in that browser window, and wait for them.
-   3. In a snapshot of the page, find the control of the new comment box that
-      adds files ("Paste, drop, or click to add files", or an "Attach files"
-      button), and pass it and the video to `upload_file`.
+   3. Find the control of the new comment box that adds files ("Paste, drop,
+      or click to add files", or an "Attach files" button), and upload the
+      video through it with the tool's file upload action.
    4. Wait until the comment box holds a line like
       `https://github.com/user-attachments/assets/<id>`, and copy that URL.
       GitHub accepts `.webm` videos up to 10 MB, or 100 MB on paid plans. If
@@ -126,7 +128,7 @@ needs no imports from this skill: everything it uses comes in the context.
     video player:
 
     ```bash
-    gh api repos/<owner>/<repo>/issues/<number>/comments \
+    gh api 'repos/{owner}/{repo}/issues/<number>/comments' \
       -F body=@<scratchpad>/comment.md --jq .html_url
     ```
 

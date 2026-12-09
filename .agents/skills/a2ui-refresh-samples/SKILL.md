@@ -1,19 +1,37 @@
 ---
 name: a2ui-refresh-samples
 description: >
-  Helps create PR that refresh auto-generated samples.
+  Creates the pull request that refreshes the auto-generated A2UI examples
+  under samples/simple_chat/generated: generates them from the text-only
+  prototype, records a video of each, files issues for the problems found,
+  and reports the A2UI complexity. Use when asked to refresh, regenerate or
+  add the generated samples.
 ---
 
-When this skill is invoked, it helps create a PR that refreshes auto-generated samples in the repository, following [requirements.md](requirements.md).
+# Refresh the generated samples
 
-Improve this skill when you see opportunities to do the work more efficiently, by adding details to [implementation_details.md](implementation_details.md), and maybe adding other relevant documentation or scripts/apps. If working in IDE, just change the skill, otherwise create a PR.
+This skill creates the 'Refresh samples' pull request described in
+[generation.blueprint.md](../../../samples/simple_chat/generation.blueprint.md).
+The blueprint is the requirement: what to generate, in which technologies, the
+quality criteria, and what the PR and the central README must contain. Read it
+in full before starting, and follow its steps in order.
+
+[implementation_details.md](implementation_details.md) holds what earlier runs
+learned: where packages are registered, how apps are launched, which checks
+run before the PR is ready, and what slowed the work down. Read it too, and
+add to it when you learn something the next run should know.
+
+Improve this skill when you see opportunities to do the work more
+efficiently, by adding details to `implementation_details.md`, and maybe
+adding other relevant documentation or scripts. If working in an IDE, just
+change the skill; otherwise create a PR.
 
 ## Videos
 
 Record a video of each refreshed app with the
 [record-app-video](../record-app-video/SKILL.md) skill, and attach it to the
-PR. Use the scenario in [video/simple-chat.mjs](video/simple-chat.mjs), at
-phone size:
+PR as a comment, the way that skill describes. Use the scenario in
+[video/simple-chat.mjs](video/simple-chat.mjs), at phone size:
 
 ```bash
 node .agents/skills/record-app-video/tools/record.mjs \
