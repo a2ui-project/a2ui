@@ -148,10 +148,10 @@ def _calls(mock_task) -> list[tuple[str, str | None]]:
     ]
 
 
-def test_main_auto_version_defaults_subagent_tool_to_v0_9_1() -> None:
+def test_main_auto_version_defaults_subagent_tool_to_v1_0() -> None:
     _, mock_v1_eval, mock_v09_eval = _run_main(["--strategies", "direct,subagent_tool"])
-    assert _calls(mock_v1_eval) == [("direct", None)]
-    assert _calls(mock_v09_eval) == [("subagent_tool", None)]
+    assert _calls(mock_v1_eval) == [("direct", None), ("subagent_tool", None)]
+    assert not mock_v09_eval.called
 
 
 @pytest.mark.parametrize("version_arg", ["0.9.1", "v0.9.1"])
@@ -182,11 +182,11 @@ def test_main_routes_each_dataset_to_its_pinned_version() -> None:
     ])
     assert _calls(mock_v1_eval) == [
         ("direct", "core_v1_0,multi_turn_conversation_dataset"),
-        ("subagent_tool", "core_v1_0"),
+        ("subagent_tool", "core_v1_0,multi_turn_conversation_dataset"),
     ]
     assert _calls(mock_v09_eval) == [
         ("direct", "core_v0_9_1"),
-        ("subagent_tool", "core_v0_9_1,multi_turn_conversation_dataset"),
+        ("subagent_tool", "core_v0_9_1"),
     ]
 
 
@@ -209,8 +209,8 @@ def test_main_rejects_version_that_conflicts_with_dataset() -> None:
 
 def test_plan_protocol_versions() -> None:
     assert plan_protocol_versions("direct", "auto", []) == [("1.0", [])]
-    assert plan_protocol_versions("subagent_tool", "auto", []) == [("0.9.1", [])]
-    assert plan_protocol_versions("subagent_tool", "1.0", []) == [("1.0", [])]
+    assert plan_protocol_versions("subagent_tool", "auto", []) == [("1.0", [])]
+    assert plan_protocol_versions("subagent_tool", "0.9.1", []) == [("0.9.1", [])]
     assert plan_protocol_versions("direct", "auto", ["core_v0_9_1", "custom"]) == [
         ("0.9.1", ["core_v0_9_1"]),
         ("1.0", ["custom"]),
@@ -220,6 +220,25 @@ def test_plan_protocol_versions() -> None:
     ]
     with pytest.raises(ValueError, match="core_v0_9_1"):
         plan_protocol_versions("direct", "1.0", ["custom", "core_v0_9_1"])
+
+
+def test_main_passes_split_and_track_and_logs_dir(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _, mock_v1_eval, _ = _run_main([
+        "--strategies",
+        "direct",
+        "--split",
+        "dev",
+        "--track",
+        "cuj",
+        "--log-dir",
+        "custom_logs",
+    ])
+    assert mock_v1_eval.call_args.kwargs["split"] == "dev"
+    assert mock_v1_eval.call_args.kwargs["track"] == "cuj"
+    out = capsys.readouterr().out
+    assert "custom_logs" in out
 
 
 def test_dataset_protocol_version() -> None:

@@ -160,14 +160,14 @@ Once a sample passes, `bin/expand_cases.py` can derive harder variants from it w
 
 ```bash
 cd eval
-uv run ./bin/expand_cases.py --input datasets/core_v1_0.yaml \
+uv run ./bin/expand_cases.py --input datasets/cuj_v1_0.yaml \
   --output datasets/expanded_v1_0.yaml \
-  --mutations multi_catalog,pruned,stateful_update --names booking_confirmation_card
+  --mutations multi_catalog,pruned,stateful_update,mutated_catalog --names cuj_entity_recipe_pasta
 ```
 
 Each variant is named `<name>__<mutation>` and tagged with the mutation. `multi_catalog` adds the MCP app catalog as a second catalog. `pruned` limits the catalog to `assertions.required_components` plus the layout set (`Column`, `Row`, `Card`, `Text`, `Button`), so it needs `required_components`.
 
-`stateful_update` seeds `initial_state` with a surface, appends a follow-up user turn, and limits `allowed_messages` to updates. Like `import_trace.py`, it writes only under `eval/datasets/`.
+`stateful_update` seeds `initial_state` with a surface, appends a follow-up user turn, and limits `allowed_messages` to updates. `mutated_catalog` re-targets single-catalog, non-stateful v1.0 samples onto `datasets/catalogs/mutated_basic_v1.json`. Like `import_trace.py`, it writes only under `eval/datasets/`.
 
 ## Working with dataset encryption
 
