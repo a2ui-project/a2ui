@@ -625,6 +625,19 @@ export class GeminiDecisionAdapter extends JevDecisionAdapter {
 
 const STEP_ZERO_LETTERS = 'ABCDEFGHIJ';
 
+function recordMaxLogprob(
+  result: Record<string, number>,
+  rawToken: string,
+  logprob: unknown,
+): void {
+  if (typeof logprob !== 'number' || !Number.isFinite(logprob)) return;
+  const key = rawToken.trim().toUpperCase();
+  const prev = result[key];
+  if (prev === undefined || logprob > prev) {
+    result[key] = logprob;
+  }
+}
+
 function extractStepZeroLogprobs(data: Record<string, unknown>): Record<string, number> {
   const choices = data.choices as Array<Record<string, unknown>> | undefined;
   const first = choices?.[0];
@@ -636,17 +649,17 @@ function extractStepZeroLogprobs(data: Record<string, unknown>): Record<string, 
   const content = logprobs.content as Array<Record<string, unknown>> | undefined;
   if (Array.isArray(content) && content[0] && Array.isArray(content[0].top_logprobs)) {
     for (const item of content[0].top_logprobs as Array<Record<string, unknown>>) {
-      if (typeof item.token === 'string' && typeof item.logprob === 'number') {
-        result[item.token.trim().toUpperCase()] = item.logprob;
+      if (typeof item.token === 'string') {
+        recordMaxLogprob(result, item.token, item.logprob);
       }
     }
     return result;
   }
   // Legacy completions shape: logprobs.top_logprobs[0]
-  const topList = logprobs.top_logprobs as Array<Record<string, number>> | undefined;
-  if (Array.isArray(topList) && topList[0]) {
+  const topList = logprobs.top_logprobs as Array<Record<string, unknown>> | undefined;
+  if (Array.isArray(topList) && isRecordObject(topList[0])) {
     for (const [tok, lp] of Object.entries(topList[0])) {
-      if (typeof lp === 'number') result[tok.trim().toUpperCase()] = lp;
+      recordMaxLogprob(result, tok, lp);
     }
   }
   return result;

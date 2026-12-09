@@ -27,6 +27,7 @@ import {
 } from '@a2ui/agent-experimental';
 
 import {
+  A2UI_MIME_TYPE,
   BoundedTaskStore,
   createApp,
   createPlaygroundModel,
@@ -499,6 +500,170 @@ describe('HTTP decision adapters and RecordingBackend', () => {
       expect((recorder.inner as JevDecisionAdapter).wireFormat).toBe(wireFormat);
     }
   });
+
+  it('JevDecisionAdapter systemone format sends state, true/false criteria, and skips single-candidate choices', async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const fakeFetch: FetchLike = async (_input, init) => {
+      capturedBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return jsonResponse({
+        answers: {
+          needs_ui: {noul: 0.9},
+        },
+      });
+    };
+
+    const adapter = new JevDecisionAdapter({
+      endpointUrl: 'https://jev.example.com/v1/systemone',
+      model: 'sysone-test',
+      wireFormat: 'systemone',
+      calibration: new Calibration(1.0),
+      fetchImpl: fakeFetch,
+    });
+
+    const mixedBatch = new DecisionBatch({
+      state: 'Show host metrics',
+      questions: [
+        new DecisionQuestion({
+          id: 'needs_ui',
+          kind: QuestionKind.BOOLEAN,
+          prompt: 'Render UI?',
+          context: {yes: 'Metrics dashboard helps', no: 'Plain text suffices'},
+        }),
+        new DecisionQuestion({
+          id: 'only_choice',
+          kind: QuestionKind.CHOICE,
+          prompt: 'Pick template',
+          options: ['host_health'],
+          allowNone: false,
+        }),
+      ],
+    });
+    const mixedAnswers = await adapter.answer(mixedBatch);
+
+    expect(capturedBodies).toHaveLength(1);
+    const body = capturedBodies[0];
+    expect(body.state).toBe('Show host metrics');
+    expect(body.input).toBeUndefined();
+    const wireQuestions = body.questions as Record<string, Record<string, unknown>>;
+    expect(Object.keys(wireQuestions)).toEqual(['needs_ui']);
+    expect(wireQuestions.needs_ui).toEqual({
+      type: 'noul',
+      instructions: 'Render UI?',
+      criteria: {
+        true: 'Metrics dashboard helps',
+        false: 'Plain text suffices',
+      },
+    });
+    expect(mixedAnswers).toHaveLength(2);
+    expect(mixedAnswers[0].yes).toBeCloseTo(0.9, 6);
+    expect(mixedAnswers[1].top()).toEqual(['host_health', 1]);
+
+    // When every question is a single-candidate choice, no HTTP request is sent at all.
+    const singleOnlyBatch = new DecisionBatch({
+      state: 'Single choice only',
+      questions: [
+        new DecisionQuestion({
+          id: 'only_choice',
+          kind: QuestionKind.CHOICE,
+          prompt: 'Pick template',
+          options: ['host_health'],
+          allowNone: false,
+        }),
+      ],
+    });
+    const singleAnswers = await adapter.answer(singleOnlyBatch);
+    expect(capturedBodies).toHaveLength(1);
+    expect(singleAnswers[0].top()).toEqual(['host_health', 1]);
+  });
+
+  it('StepZeroLogprobAdapter scores legacy /v1/completions top_logprobs[0], retains max logprob across cases, and ignores non-finite values', async () => {
+    let capturedBody: Record<string, unknown> = {};
+    let responsePayload: Record<string, unknown> = {};
+    const fakeFetch: FetchLike = async (_input, init) => {
+      capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => responsePayload,
+      } as Response;
+    };
+
+    const adapter = new StepZeroLogprobAdapter({
+      endpointUrl: 'https://llm.example.com/v1/completions',
+      model: 'qwen-base',
+      calibration: new Calibration(1.0),
+      fetchImpl: fakeFetch,
+    });
+    const batch = new DecisionBatch({
+      state: 'Pick layout',
+      questions: [
+        new DecisionQuestion({
+          id: 'layout',
+          kind: QuestionKind.CHOICE,
+          prompt: 'Pick layout',
+          options: ['card', 'table'],
+          allowNone: false,
+        }),
+      ],
+    });
+
+    // Lowercase 'a' following 'A' with a higher logprob must retain -0.05 rather than overwrite with -2.5 or vice versa.
+    responsePayload = {
+      choices: [
+        {
+          logprobs: {
+            top_logprobs: [
+              {
+                A: -2.5,
+                ' a ': -0.05,
+                B: -1.5,
+                C: Number.NaN,
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const answers = await adapter.answer(batch);
+    expect(typeof capturedBody.prompt).toBe('string');
+    expect(capturedBody.messages).toBeUndefined();
+    expect(capturedBody.logprobs).toBe(20);
+    expect(answers[0].top()[0]).toBe('card');
+    expect(answers[0].top()[1]).toBeGreaterThan(0.8);
+
+    // Non-finite logprobs in chat top_logprobs are ignored while finite max is kept.
+    const chatAdapter = new StepZeroLogprobAdapter({
+      endpointUrl: 'https://llm.example.com/v1/chat/completions',
+      model: 'qwen-chat',
+      calibration: new Calibration(1.0),
+      fetchImpl: async () =>
+        ({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            choices: [
+              {
+                logprobs: {
+                  content: [
+                    {
+                      top_logprobs: [
+                        {token: 'A', logprob: Number.POSITIVE_INFINITY},
+                        {token: 'A', logprob: -0.1},
+                        {token: 'a', logprob: -3.0},
+                        {token: 'B', logprob: -2.0},
+                      ],
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        }) as Response,
+    });
+    const chatAnswers = await chatAdapter.answer(batch);
+    expect(chatAnswers[0].top()[0]).toBe('card');
+    expect(chatAnswers[0].top()[1]).toBeGreaterThan(0.85);
+  });
 });
 
 describe('DecisionPlaygroundAgent slash commands and all 5 modes', () => {
@@ -783,6 +948,26 @@ describe('DecisionPlaygroundAgent slash commands and all 5 modes', () => {
     expect(candidate.decisionOutput.records.map(r => r.outcome)).toEqual(['pass', 'fail']);
   });
 
+  it('redacts secret keys in handleClientAction result.text as well as trace', () => {
+    const agent = new DecisionPlaygroundAgent({backend: new PlaygroundMockBackend()});
+    const res = agent.handleClientAction('action-redact', {
+      name: 'save_settings',
+      surfaceId: 'settings_card',
+      context: {
+        region: 'us-west-2',
+        apiKey: 'sk_live_super_secret_12345',
+        token: 'tok_secret_67890',
+      },
+    });
+    expect(res.text).toContain('save_settings');
+    expect(res.text).toContain('us-west-2');
+    expect(res.text).not.toContain('sk_live_super_secret_12345');
+    expect(res.text).not.toContain('tok_secret_67890');
+    const serializedTrace = JSON.stringify(res.trace);
+    expect(serializedTrace).not.toContain('sk_live_super_secret_12345');
+    expect(serializedTrace).not.toContain('tok_secret_67890');
+  });
+
   it('publishes a terminal failed status before eventBus.finished() when execution throws', async () => {
     class ExplodingAgent extends DecisionPlaygroundAgent {
       override async handleTurn(): Promise<never> {
@@ -932,6 +1117,8 @@ describe('Node Decision Playground A2A HTTP + SSE server', () => {
     expect(sseBody).toContain('data:');
     expect(sseBody).toContain('"kind":"status-update"');
     expect(sseBody).toContain('"final":true');
+    expect(A2UI_MIME_TYPE).toBe('application/a2ui+json');
+    expect(sseBody).toContain(A2UI_MIME_TYPE);
     expect(sseBody).toContain(PLAYGROUND_TRACE_MIME_TYPE);
     expect(sseBody).toContain('Portland');
     expect(sseBody).toContain('"messageKinds"');
@@ -1077,7 +1264,19 @@ describe('Node Decision Playground A2A HTTP + SSE server', () => {
     );
     expect(allowedPreflight.headers.get('access-control-allow-methods')).toBe('GET, POST, OPTIONS');
     expect(allowedPreflight.headers.get('access-control-allow-headers')).toBe(
-      'Content-Type, Accept, Authorization',
+      'Content-Type, Accept, Authorization, X-A2A-Extensions',
+    );
+
+    const a2aExtensionPreflight = await fetch(`${baseUrl}/a2a/json-rpc`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'http://localhost:5173',
+        'Access-Control-Request-Headers': 'Content-Type, X-A2A-Extensions',
+      },
+    });
+    expect(a2aExtensionPreflight.status).toBe(204);
+    expect(a2aExtensionPreflight.headers.get('access-control-allow-headers')).toContain(
+      'X-A2A-Extensions',
     );
 
     // Disallowed origin is rejected without CORS headers.

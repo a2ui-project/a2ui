@@ -51,7 +51,7 @@ const DEFAULT_PORT = 10004;
 const DEFAULT_HOST = '127.0.0.1';
 const ALLOWED_CORS_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const ALLOWED_CORS_METHODS = 'GET, POST, OPTIONS';
-const ALLOWED_CORS_HEADERS = 'Content-Type, Accept, Authorization';
+const ALLOWED_CORS_HEADERS = 'Content-Type, Accept, Authorization, X-A2A-Extensions';
 
 export function buildAgentCard(port: number): AgentCard {
   return {

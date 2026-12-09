@@ -67,7 +67,7 @@ import {
 } from './adapters.js';
 
 export const PLAYGROUND_TRACE_MIME_TYPE = 'application/x-a2ui-playground-trace+json';
-export const A2UI_MIME_TYPE = 'application/json+a2ui';
+export const A2UI_MIME_TYPE = 'application/a2ui+json';
 
 export const RenderMode = {
   CASCADE: 'cascade',
@@ -645,9 +645,11 @@ export class DecisionPlaygroundAgent {
   handleClientAction(sessionId: string, action: Record<string, unknown>): PlaygroundTurnResult {
     const session = this.getSession(sessionId);
     session.turn += 1;
-    const actionName = typeof action.name === 'string' ? action.name : 'unknown';
-    const surfaceId = typeof action.surfaceId === 'string' ? action.surfaceId : 'action';
-    const context = isRecord(action.context) ? action.context : null;
+    const redactedAction = redactTracePayload(action);
+    const safeAction = isRecord(redactedAction) ? redactedAction : {};
+    const actionName = typeof safeAction.name === 'string' ? safeAction.name : 'unknown';
+    const surfaceId = typeof safeAction.surfaceId === 'string' ? safeAction.surfaceId : 'action';
+    const context = isRecord(safeAction.context) ? safeAction.context : null;
     const contextText = context ? ` with context ${JSON.stringify(context)}` : '';
     const trace = buildTurnTrace({
       turn: session.turn,
@@ -657,7 +659,7 @@ export class DecisionPlaygroundAgent {
       messages: [],
       calls: [],
       backend: session.backend,
-      payload: redactTracePayload(action),
+      payload: redactedAction,
       stage1Source: 'pasted_json',
     });
     session.lastTrace = trace;
