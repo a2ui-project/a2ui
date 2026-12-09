@@ -35,7 +35,6 @@
   reported as "Validation failed for function '<name>' in catalog '<id>'", as
   in the TypeScript and Python SDKs
   ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
-- `formatCurrency` no longer shows two currencies the same way. In `en-US`, Mexican and Colombian pesos looked like US dollars, `$1,234.50`, and are now `MX$1,234.50` and `COP 1,234.50`, as in the other SDKs. A symbol that is text is separated from the amount, so rupiahs in `id` are `Rp 1.234,50` instead of `Rp1.234,50` ([#4538](https://github.com/a2ui-project/a2ui/issues/4538), [#4539](https://github.com/a2ui-project/a2ui/pull/4539)).
 
 ## 0.10.0
 
