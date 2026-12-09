@@ -31,9 +31,11 @@ import {
 import {type SurfaceTemplate} from '../binder/binder.js';
 import {
   isPlainObject,
+  quotePromptValue,
   raceWithAbortingTimeout,
   renderSingleSurfaceExpress,
   requireV10Catalogs,
+  resolveJsonPointer,
   validateUnitInterval,
   withSurfaceReplacement,
 } from '../internal.js';
@@ -44,6 +46,7 @@ import {
   ExpressSurfaceSpec,
   QuestionKind,
 } from '../models.js';
+import {redactPayload, type SecretPredicate} from '../payload-inspector.js';
 import {invokeDecisionModel} from '../runtime.js';
 
 export const DEFAULT_GATE_THRESHOLD = 0.5;
@@ -396,7 +399,7 @@ export function buildExtractionPrompt(
   const fieldLines = fields.map(
     f => `- ${f.path} (${f.fieldType}${f.required ? ', required' : ''}): ${f.description}`,
   );
-  const queryLine = userQuery ? `User query: ${userQuery}\n` : '';
+  const queryLine = userQuery ? `User query: ${quotePromptValue(userQuery)}\n` : '';
   return (
     `Extract the requested typed fields strictly from the prose below. ` +
     `Quote the exact verbatim source_span from the prose for each found field.\n` +
@@ -955,7 +958,7 @@ function scoreFailure(
   if (!Number.isFinite(field.confidence) || field.confidence < thresholds.minFieldConfidence) {
     return `Field '${spec.path}' confidence ${field.confidence} below threshold.`;
   }
-  if (!Number.isFinite(field.pNull) || field.pNull > thresholds.maxPNull) {
+  if (!Number.isFinite(field.pNull) || field.pNull >= thresholds.maxPNull) {
     return `Field '${spec.path}' p_null ${field.pNull} exceeds threshold.`;
   }
   return null;
@@ -988,12 +991,19 @@ export interface ProseSurfaceUpgraderOptions {
   readonly minTemplateConfidence?: number;
   readonly thresholds?: ExtractionThresholds;
   readonly timeoutSeconds?: number | null;
+  /**
+   * Optional secret predicate applied to the extracted data. A custom function
+   * adds to the built-in secret filter; a `DefaultSecretFilter` replaces it.
+   */
+  readonly isSecret?: SecretPredicate;
 }
 
 export interface UpgradeProseOptions {
   readonly userQuery?: string;
   readonly surfaceId?: string;
   readonly rendererState?: RendererState;
+  /** JSON Pointer paths to drop from the extracted data before rendering. */
+  readonly exclude?: readonly string[];
 }
 
 export class ProseSurfaceUpgrader {
@@ -1006,6 +1016,7 @@ export class ProseSurfaceUpgrader {
   private readonly _minTemplateConfidence: number;
   private readonly _thresholds: ExtractionThresholds;
   private readonly _timeoutSeconds: number | null;
+  private readonly _isSecret?: SecretPredicate;
 
   constructor(
     decisionModel: DecisionModel,
@@ -1038,6 +1049,7 @@ export class ProseSurfaceUpgrader {
     );
     this._thresholds = options.thresholds ?? new ExtractionThresholds();
     this._timeoutSeconds = options.timeoutSeconds ?? null;
+    this._isSecret = options.isSecret;
   }
 
   async upgrade(prose: string, options: UpgradeProseOptions = {}): Promise<ProseUpgradeResult> {
@@ -1065,7 +1077,7 @@ export class ProseSurfaceUpgrader {
       });
     }
     const extractionLatencyMs = extraction.latencyMs;
-    const dataModel = this.validatedDataModel(template, extraction, prose);
+    const dataModel = this.validatedDataModel(template, extraction, prose, options.exclude ?? []);
     if (typeof dataModel === 'string') {
       return proseResult({...scores, reason: dataModel, extractionLatencyMs});
     }
@@ -1106,7 +1118,7 @@ export class ProseSurfaceUpgrader {
     readonly scores: {gateProbability: number; templateConfidence: number};
   }> {
     const batch = new DecisionBatch({
-      state: userQuery ? `Query: ${userQuery}\nProse: ${prose}` : prose,
+      state: userQuery ? `Query: ${quotePromptValue(userQuery)}\nProse: ${prose}` : prose,
       questions: [
         new DecisionQuestion({
           id: 'gate:has_structured_content',
@@ -1145,21 +1157,38 @@ export class ProseSurfaceUpgrader {
   }
 
   /**
-   * Applies the field guardrails, returning the data model or the first failure.
+   * Applies the field guardrails and secret redaction, returning the data
+   * model or the first failure.
+   *
+   * A failing optional field is dropped; a failing required field, or a
+   * required field or surface path missing after redaction, abstains.
    */
   private validatedDataModel(
     template: ProseTemplateSpec,
     extraction: ExtractionResult,
     prose: string,
+    exclude: readonly string[],
   ): Record<string, unknown> | string {
-    const dataModel: Record<string, unknown> = {};
+    const extracted: Record<string, unknown> = {};
     for (const spec of template.fields) {
       const field = extraction.fields[spec.path];
       const failure = checkFieldGuardrails(spec, field, prose, this._thresholds);
-      if (failure !== null) return failure;
-      if (field && field.found && field.value !== null && field.value !== undefined) {
-        dataModel[spec.key] = field.value;
+      if (failure !== null) {
+        if (spec.required) return failure;
+        continue;
       }
+      if (field && field.found && field.value !== null && field.value !== undefined) {
+        extracted[spec.key] = field.value;
+      }
+    }
+    const dataModel = redactPayload(extracted, {exclude, isSecret: this._isSecret});
+    const requiredPaths = [
+      ...template.fields.filter(spec => spec.required).map(spec => spec.path),
+      ...(template.surface.requiredPaths ?? []),
+    ];
+    const missing = requiredPaths.find(path => !resolveJsonPointer(dataModel, path).found);
+    if (missing !== undefined) {
+      return `Required field redacted or missing: '${missing}'.`;
     }
     return dataModel;
   }

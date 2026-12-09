@@ -551,6 +551,36 @@ function isExcludedPath(path: string, exclude: ReadonlySet<string>): boolean {
   return false;
 }
 
+/**
+ * Returns how many leading `pathSegments` an allowlist entry covers, or -1
+ * when it does not cover a prefix of the path.
+ *
+ * Array indices follow the column rules of `isMutableArrayColumn`: an index
+ * segment in the path matches the same index, a `0` segment in the allowlist
+ * entry, or no segment at all, so `/items/password` and `/items/0/password`
+ * both cover `/items/3/password`.
+ */
+function allowlistMatchLength(
+  pathSegments: readonly string[],
+  allowSegments: readonly string[],
+  i = 0,
+  j = 0,
+): number {
+  if (j === allowSegments.length) return i;
+  if (i === pathSegments.length) return -1;
+  const seg = pathSegments[i];
+  if (!/^\d+$/.test(seg)) {
+    return seg === allowSegments[j]
+      ? allowlistMatchLength(pathSegments, allowSegments, i + 1, j + 1)
+      : -1;
+  }
+  let best = -1;
+  if (allowSegments[j] === seg || allowSegments[j] === '0') {
+    best = allowlistMatchLength(pathSegments, allowSegments, i + 1, j + 1);
+  }
+  return Math.max(best, allowlistMatchLength(pathSegments, allowSegments, i + 1, j));
+}
+
 export interface DefaultSecretFilterOptions {
   readonly extraKeys?: readonly string[];
   readonly allowlist?: readonly string[];
@@ -597,15 +627,18 @@ export class DefaultSecretFilter {
       return false;
     }
     if (normPath && normPath !== '/') {
-      const segments = normPath.slice(1).split('/').filter(Boolean).map(unescapePointerSegment);
+      const rawSegments = normPath.replace(/^\/+/, '').split('/').filter(Boolean);
       let start = 0;
       for (const allowPath of this._allowlistPaths) {
-        if (normPath.startsWith(`${allowPath}/`)) {
-          const allowSegCount = allowPath.slice(1).split('/').filter(Boolean).length;
-          if (allowSegCount > start) start = allowSegCount;
-        }
+        const allowSegments = allowPath.replace(/^\/+/, '').split('/').filter(Boolean);
+        const consumed = allowlistMatchLength(rawSegments, allowSegments);
+        if (consumed === rawSegments.length) return false;
+        if (consumed > start) start = consumed;
       }
-      return segments.slice(start).some(seg => this.segmentIsSecret(seg));
+      return rawSegments
+        .slice(start)
+        .map(unescapePointerSegment)
+        .some(seg => this.segmentIsSecret(seg));
     }
     return this.segmentIsSecret(ptr.key);
   }

@@ -55,6 +55,24 @@ export function validateRfc6901Pointer(ptr: unknown, label: string): string {
   return ptr;
 }
 
+/**
+ * Rejects template IDs that are duplicated or equal the reserved `'none'` choice.
+ */
+export function validateTemplateIds(ids: readonly string[], owner: string): void {
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (id === 'none') {
+      throw new A2uiValidationError(
+        `${owner}: template id 'none' is reserved for no-template selection.`,
+      );
+    }
+    if (seen.has(id)) {
+      throw new A2uiValidationError(`${owner}: duplicate template id ${JSON.stringify(id)}.`);
+    }
+    seen.add(id);
+  }
+}
+
 export function requireV10Catalogs(catalogs: readonly CatalogApi[], owner: string): void {
   for (const catalog of catalogs) {
     const ver = (catalog.protocolVersion ?? '').replace(/^v/i, '');

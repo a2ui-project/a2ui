@@ -36,6 +36,7 @@ import {
   renderSingleSurfaceExpress,
   requireV10Catalogs,
   resolveJsonPointer,
+  validateTemplateIds,
   validateUnitInterval,
   withSurfaceReplacement,
 } from '../internal.js';
@@ -222,7 +223,7 @@ function isCompatiblePointer(slot: ComponentSlot, ptr: PointerSummary): boolean 
 }
 
 function slotQuestionId(node: ComponentNodeSpec, slotName: string): string {
-  return `slot:${node.catalogId}:${node.name}:${slotName}`;
+  return `bind:${node.catalogId}:${node.name}:${slotName}`;
 }
 
 function normalizeActions(actions: readonly (ActionSpec | string)[]): ActionSpec[] {
@@ -519,10 +520,23 @@ export class ToolPointerBinder {
         );
       }
     }
-    this._templates = Object.freeze([...templates]);
-    this._componentTargets = Object.freeze(
-      (options.componentTargets ?? []).map(targetKey => this.resolveTarget(targetKey)),
+    validateTemplateIds(
+      templates.map(t => t.id),
+      'ToolPointerBinder',
     );
+    this._templates = Object.freeze([...templates]);
+    const componentTargets = (options.componentTargets ?? []).map(targetKey =>
+      this.resolveTarget(targetKey),
+    );
+    const seenTargets = new Set<string>();
+    for (const node of componentTargets) {
+      const key = `${node.catalogId}:${node.name}`;
+      if (seenTargets.has(key)) {
+        throw new A2uiValidationError(`ToolPointerBinder: duplicate component target '${key}'.`);
+      }
+      seenTargets.add(key);
+    }
+    this._componentTargets = Object.freeze(componentTargets);
   }
 
   private resolveTarget(targetKey: ComponentKey | string): ComponentNodeSpec {

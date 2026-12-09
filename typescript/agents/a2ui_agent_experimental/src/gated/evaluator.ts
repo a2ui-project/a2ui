@@ -47,7 +47,7 @@ import {
   QuestionKind,
   SlotKind,
 } from '../models.js';
-import {coerceAndRedactPayload} from '../payload-inspector.js';
+import {coerceAndRedactPayload, type SecretPredicate} from '../payload-inspector.js';
 import {invokeDecisionModel} from '../runtime.js';
 
 export const GATE_EXTENSION_KEY = 'a2ui_gate';
@@ -694,11 +694,20 @@ export interface GatedTemplateEvaluatorOptions {
   readonly timeoutSeconds?: number | null;
   /** Maximum length of the redacted `Values:` line in the decision state. */
   readonly maxValuesChars?: number;
+  /**
+   * Optional secret predicate. A custom function adds to the built-in secret
+   * filter; a `DefaultSecretFilter` replaces it.
+   */
+  readonly isSecret?: SecretPredicate;
 }
 
 export interface EvaluateGatedOptions {
   readonly surfaceId?: string;
   readonly rendererState?: RendererState;
+  /** JSON Pointer paths to drop from the payload before the model sees it. */
+  readonly exclude?: readonly string[];
+  /** JSON Pointer paths whose values the client may mutate. */
+  readonly mutablePaths?: readonly string[];
 }
 
 interface PreparedTemplate {
@@ -852,6 +861,7 @@ export class GatedTemplateEvaluator {
   private readonly _minConfidence: number;
   private readonly _timeoutSeconds: number | null;
   private readonly _maxValuesChars: number;
+  private readonly _isSecret?: SecretPredicate;
 
   constructor(decisionModel: DecisionModel, options: GatedTemplateEvaluatorOptions) {
     requireV10Catalogs(options.transportCatalogs, 'GatedTemplateEvaluator');
@@ -876,6 +886,7 @@ export class GatedTemplateEvaluator {
       options.maxValuesChars ?? DEFAULT_MAX_VALUES_CHARS,
       'maxValuesChars',
     );
+    this._isSecret = options.isSecret;
   }
 
   async evaluate(
@@ -889,7 +900,11 @@ export class GatedTemplateEvaluator {
       throw new A2uiValidationError(`Unknown gated template '${templateId}'.`);
     }
     const {spec} = prepared;
-    const payloadResult = coerceAndRedactPayload(payload);
+    const payloadResult = coerceAndRedactPayload(payload, {
+      exclude: options.exclude,
+      mutablePaths: options.mutablePaths,
+      isSecret: this._isSecret,
+    });
     if (!payloadResult.ok) {
       return gatedResult(spec.id, {reason: payloadResult.reason});
     }

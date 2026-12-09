@@ -474,12 +474,17 @@ describe('conformance/experimental/decision/gated.yaml', () => {
           createSurface?: {components?: Array<Record<string, unknown>>};
         }
       )?.createSurface;
+      const strippedExtensions = (exp.stripped_extensions as string[] | undefined) ?? [
+        'a2ui_gate',
+        'a2ui_variant',
+      ];
       for (const comp of createSurface?.components ?? []) {
         const meta = (comp['@metadata'] ?? comp.metadata) as
           | {extensions?: Record<string, unknown>}
           | undefined;
-        expect(meta?.extensions?.a2ui_gate).toBeUndefined();
-        expect(meta?.extensions?.a2ui_variant).toBeUndefined();
+        for (const extName of strippedExtensions) {
+          expect(meta?.extensions?.[extName]).toBeUndefined();
+        }
       }
     });
   }

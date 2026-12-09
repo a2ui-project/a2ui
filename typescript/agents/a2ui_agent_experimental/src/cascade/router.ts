@@ -21,7 +21,7 @@
 import {A2uiValidationError, type CatalogApi, ComponentPruningTransformer} from '@a2ui/agent';
 
 import {CatalogDecisionGraph} from '../catalog-graph.js';
-import {validateUnitInterval} from '../internal.js';
+import {validateTemplateIds, validateUnitInterval} from '../internal.js';
 import {
   type ComponentNodeSpec,
   type ConversationTurn,
@@ -301,8 +301,13 @@ export class DecisionCascadeRouter<T extends SurfaceTemplateSpec = SurfaceTempla
     model: DecisionModel,
     options: {templates?: readonly T[]; config?: CascadeConfig} = {},
   ) {
+    const templates = options.templates ?? [];
+    validateTemplateIds(
+      templates.map(t => t.id),
+      'DecisionCascadeRouter',
+    );
     this._model = model;
-    this._templates = Object.freeze([...(options.templates ?? [])]);
+    this._templates = Object.freeze([...templates]);
     this._config = options.config ?? new CascadeConfig();
   }
 
