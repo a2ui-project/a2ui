@@ -370,6 +370,52 @@ void main() {
           throwsA(isA<A2uiValidationError>()),
         );
       });
+
+      test(
+        'does not throw after commit when a same-frame deleteSurface removes '
+        'a held call target',
+        () async {
+          final errors = <A2uiRendererError>[];
+          final trackedProcessor = MessageProcessor<ComponentApi>(
+            catalogs: [
+              fnCatalog.withFunctions([ping]),
+            ],
+            onError: errors.add,
+          );
+          final trackedState = RendererState.of(trackedProcessor);
+          final createFnSurface = CreateSurfaceMessage(
+            version: '1.0',
+            surfaceId: 'ephemeral',
+            catalogId: fnCatalogId,
+          );
+          final callOnEphemeral = CallRendererFunctionMessage(
+            version: '1.0',
+            surfaceId: 'ephemeral',
+            functionCallId: 'c-deleted',
+            callFunction: {
+              '@call': 'ping',
+              'catalogId': fnCatalogId,
+              'args': <String, Object?>{},
+            },
+          );
+          final deleteEphemeral = DeleteSurfaceMessage(
+            version: '1.0',
+            surfaceId: 'ephemeral',
+          );
+
+          trackedState.apply([
+            createFnSurface,
+            callOnEphemeral,
+            deleteEphemeral,
+            call,
+          ]);
+          await pumpEventQueue();
+
+          expect(trackedProcessor.model.getSurface('ephemeral'), isNull);
+          expect(errors.any((e) => e.functionCallId == 'c-deleted'), isTrue);
+          expect(ping.runs, 1);
+        },
+      );
     });
   });
 }
