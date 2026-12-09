@@ -931,7 +931,7 @@ void main() {
       final Map<String, Object?> respA2 =
           (a2.messages.single['agentFunctionResponse']! as Map)
               .cast<String, Object?>();
-      expect(respA2['error'] != null || respA2['value'] == false, isTrue);
+      expect((respA2['error'] as Map?)?['code'], rateLimitedErrorCode);
 
       // Session B still has its own fresh quota and succeeds.
       final PlaygroundTurnResult b1 = await limitedAgent.handleRpcMessages([
@@ -993,7 +993,7 @@ void main() {
         res.headers['access-control-allow-origin'],
         'http://localhost:5173',
       );
-      expect(res.headers['access-control-allow-credentials'], 'true');
+      expect(res.headers['access-control-allow-credentials'], isNull);
       final Map<String, Object?> card = (jsonDecode(res.body) as Map)
           .cast<String, Object?>();
       expect(card['name'], 'A2UI Decision Playground');
@@ -1010,7 +1010,7 @@ void main() {
         'http://127.0.0.1:8080',
       );
 
-      // Untrusted origins must not be reflected.
+      // Untrusted origins are rejected outright and never reflected.
       for (final untrusted in [
         'https://evil.example',
         'http://localhost.evil.com:5173',
@@ -1021,13 +1021,43 @@ void main() {
           Uri.parse('${server.baseUrl}/.well-known/agent-card.json'),
           headers: {'origin': untrusted},
         );
-        expect(untrustedRes.statusCode, 200);
+        expect(untrustedRes.statusCode, 403);
         expect(untrustedRes.headers['access-control-allow-origin'], isNull);
         expect(
           untrustedRes.headers['access-control-allow-credentials'],
           isNull,
         );
       }
+    });
+
+    test('rejects simple cross-origin POSTs from disallowed origins with 403 '
+        'before dispatch', () async {
+      final http.Response res = await http.post(
+        Uri.parse('${server.baseUrl}/'),
+        headers: {
+          'content-type': 'text/plain',
+          'origin': 'https://evil.example',
+        },
+        body: jsonEncode({
+          'jsonrpc': '2.0',
+          'id': 1,
+          'method': 'message/send',
+          'params': {
+            'message': {
+              'role': 'user',
+              'messageId': 'm-evil',
+              'contextId': 'ctx-evil',
+              'parts': [
+                {'kind': 'text', 'text': '/backend gemini'},
+              ],
+            },
+          },
+        }),
+      );
+      expect(res.statusCode, 403);
+      expect(res.headers['access-control-allow-origin'], isNull);
+      expect(res.body, isNot(contains('Backend Updated')));
+      expect(server.agent.backendKind, 'mock');
     });
 
     test('handles OPTIONS preflight and 404 for unknown routes', () async {
@@ -1334,5 +1364,512 @@ void main() {
       expect(okBody['error'], isNull);
       expect((okBody['result']! as Map)['kind'], 'task');
     });
+  });
+
+  group('Adapter wire handling', () {
+    DecisionQuestion scoreQuestion(String id) => DecisionQuestion(
+      id: id,
+      kind: QuestionKind.score,
+      prompt: 'How urgent is it?',
+      options: const ['low', 'mid', 'high'],
+      optionTexts: const ['Barely', '', 'Very'],
+      allowNone: false,
+    );
+
+    test('SystemOne serializes score optionTexts and parses list, '
+        'index-keyed, and scalar score answers', () async {
+      Map<String, Object?>? capturedBody;
+      final client = MockClient((http.Request req) async {
+        capturedBody = (jsonDecode(req.body) as Map).cast<String, Object?>();
+        return http.Response(
+          jsonEncode({
+            'answers': {
+              's_list': {
+                'probabilities': [0.1, 0.2, 0.7],
+              },
+              's_index': {
+                'probabilities': {'0': 0.6, '1': 0.3, '2': 0.1},
+              },
+              's_scalar': {'score': 1.5},
+            },
+          }),
+          200,
+        );
+      });
+      final adapter = JevDecisionAdapter(
+        'https://sysone.example/v1/systemone',
+        modelId: 'sys-1',
+        wireFormat: DecisionWireFormat.systemOne,
+        client: client,
+      );
+      final List<DecisionAnswer> answers = await adapter(
+        DecisionBatch(
+          state: 'Pager went off',
+          questions: [
+            scoreQuestion('s_list'),
+            scoreQuestion('s_index'),
+            scoreQuestion('s_scalar'),
+          ],
+        ),
+      );
+
+      final Map<String, Object?> wireQs = (capturedBody!['questions']! as Map)
+          .cast<String, Object?>();
+      expect((wireQs['s_list']! as Map)['criteria'], [
+        'low: Barely',
+        'mid',
+        'high: Very',
+      ]);
+      expect(answers[0].top().$1, 'high');
+      expect(answers[0].distribution.probabilities['high'], closeTo(0.7, 1e-9));
+      expect(answers[1].top().$1, 'low');
+      expect(answers[1].distribution.probabilities['low'], closeTo(0.6, 1e-9));
+      expect(answers[2].expected, closeTo(1.5, 1e-9));
+      expect(answers[2].distribution.probabilities, {
+        'low': 0.0,
+        'mid': 0.5,
+        'high': 0.5,
+      });
+    });
+
+    test('native format uses a scalar expected score', () async {
+      final client = MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'answers': [
+              {'id': 's', 'expected': 2.0},
+            ],
+          }),
+          200,
+        ),
+      );
+      final adapter = JevDecisionAdapter(
+        'https://jev.example/v1',
+        modelId: 'jev',
+        client: client,
+      );
+      final List<DecisionAnswer> answers = await adapter(
+        DecisionBatch(state: 'ctx', questions: [scoreQuestion('s')]),
+      );
+      expect(answers.single.expected, 2.0);
+      expect(answers.single.top().$1, 'high');
+    });
+
+    final boolQuestion = DecisionQuestion(
+      id: 'q1',
+      kind: QuestionKind.boolean,
+      prompt: 'Needs UI?',
+      allowNone: false,
+    );
+
+    test(
+      'Gemini serializes text and media inputParts as Content parts',
+      () async {
+        Map<String, Object?>? capturedBody;
+        final client = MockClient((http.Request req) async {
+          capturedBody = (jsonDecode(req.body) as Map).cast<String, Object?>();
+          return http.Response(
+            jsonEncode({
+              'answers': {
+                'q_0': {'noul': 0.8},
+              },
+            }),
+            200,
+          );
+        });
+        final adapter = GeminiDecisionAdapter(client: client);
+        await adapter(
+          DecisionBatch(
+            state: 'Base state',
+            questions: [boolQuestion],
+            inputParts: [
+              const TextInputPart('Extra text'),
+              MediaInputPart(
+                modality: MediaModality.image,
+                mimeType: 'image/png',
+                uri: 'https://cdn.example/shot.png',
+                resolution: MediaResolution.ultraHigh,
+              ),
+            ],
+          ),
+        );
+        expect(capturedBody!['input'], [
+          {'type': 'text', 'text': 'Base state'},
+          {'type': 'text', 'text': 'Extra text'},
+          {
+            'type': 'image',
+            'mime_type': 'image/png',
+            'uri': 'https://cdn.example/shot.png',
+            'resolution': 'ultra_high',
+          },
+        ]);
+      },
+    );
+
+    test('SystemOne and native fold text inputParts into state and reject '
+        'MediaInputPart without an HTTP call', () async {
+      final bodies = <Map<String, Object?>>[];
+      final client = MockClient((http.Request req) async {
+        bodies.add((jsonDecode(req.body) as Map).cast<String, Object?>());
+        return http.Response(
+          jsonEncode({
+            'answers': {
+              'q1': {'noul': 0.8},
+            },
+          }),
+          200,
+        );
+      });
+      final sysOne = JevDecisionAdapter(
+        'https://sysone.example/v1/systemone',
+        modelId: 'sys-1',
+        wireFormat: DecisionWireFormat.systemOne,
+        client: client,
+      );
+      final native = JevDecisionAdapter(
+        'https://jev.example/v1',
+        modelId: 'jev',
+        client: client,
+      );
+      final textBatch = DecisionBatch(
+        state: 'Base state',
+        questions: [boolQuestion],
+        inputParts: const [TextInputPart('Extra text')],
+      );
+      await sysOne(textBatch);
+      expect(bodies.single['state'], 'Base state\nExtra text');
+      expect(
+        (native.buildWirePayload(textBatch)['shared_context']! as Map)['state'],
+        'Base state\nExtra text',
+      );
+
+      final mediaBatch = DecisionBatch(
+        state: 'Base state',
+        questions: [boolQuestion],
+        inputParts: [
+          MediaInputPart(
+            modality: MediaModality.image,
+            mimeType: 'image/png',
+            uri: 'https://cdn.example/shot.png',
+          ),
+        ],
+      );
+      for (final adapter in [sysOne, native]) {
+        await expectLater(
+          adapter(mediaBatch),
+          throwsA(
+            isA<DecisionModelError>().having(
+              (DecisionModelError e) => e.message,
+              'message',
+              contains('MediaInputPart'),
+            ),
+          ),
+        );
+      }
+      expect(bodies, hasLength(1));
+    });
+
+    test('server latency reads ms and model_ms before latency_ms', () async {
+      for (final (String key, double value) in [
+        ('ms', 7.0),
+        ('model_ms', 9.0),
+      ]) {
+        final client = MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              key: value,
+              'latency_ms': 99.0,
+              'answers': [
+                {'id': 'q1', 'yes': 0.8},
+              ],
+            }),
+            200,
+          ),
+        );
+        final adapter = JevDecisionAdapter(
+          'https://jev.example/v1',
+          modelId: 'jev',
+          client: client,
+        );
+        final BackendCallResult result = await adapter.callWithMetadata(
+          DecisionBatch(state: 'ctx', questions: [boolQuestion]),
+        );
+        expect(result.serverLatencyMs, value, reason: key);
+      }
+    });
+
+    test('endpointUrl strips userinfo, query, and fragment while requests '
+        'still use the full URL', () async {
+      const rawUrl =
+          'https://user:pass@jev.example:8443/v1/decide?key=secret#frag';
+      Uri? requested;
+      final client = MockClient((http.Request req) async {
+        requested = req.url;
+        return http.Response(
+          jsonEncode({
+            'answers': [
+              {'id': 'q1', 'yes': 0.8},
+            ],
+          }),
+          200,
+        );
+      });
+      final adapter = JevDecisionAdapter(
+        rawUrl,
+        modelId: 'jev',
+        client: client,
+      );
+      expect(adapter.endpointUrl, 'https://jev.example:8443/v1/decide');
+      expect(
+        RecordingBackend(adapter).endpointUrl,
+        'https://jev.example:8443/v1/decide',
+      );
+      expect(
+        StepZeroLogprobAdapter(rawUrl, modelId: 'gpt').endpointUrl,
+        'https://jev.example:8443/v1/decide',
+      );
+      await adapter(DecisionBatch(state: 'ctx', questions: [boolQuestion]));
+      expect(requested?.queryParameters['key'], 'secret');
+
+      final failing = JevDecisionAdapter(
+        rawUrl,
+        modelId: 'jev',
+        client: MockClient(
+          (http.Request req) async =>
+              throw http.ClientException('connection reset', req.url),
+        ),
+      );
+      await expectLater(
+        failing(DecisionBatch(state: 'ctx', questions: [boolQuestion])),
+        throwsA(
+          isA<DecisionModelError>().having(
+            (DecisionModelError e) => e.message,
+            'message',
+            allOf(
+              contains('connection reset'),
+              isNot(contains('secret')),
+              isNot(contains('user:pass')),
+            ),
+          ),
+        ),
+      );
+    });
+
+    test('StepZeroLogprobAdapter caps concurrent requests and preserves '
+        'answer order', () async {
+      var inFlight = 0;
+      var maxInFlight = 0;
+      var requestCount = 0;
+      final client = MockClient((http.Request req) async {
+        final int order = requestCount++;
+        inFlight++;
+        if (inFlight > maxInFlight) maxInFlight = inFlight;
+        // Later requests finish first to scramble completion order.
+        await Future<void>.delayed(Duration(milliseconds: 40 - order % 40));
+        inFlight--;
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {
+                'logprobs': {
+                  'top_logprobs': [
+                    {'A': -0.1, 'B': -2.5},
+                  ],
+                },
+              },
+            ],
+          }),
+          200,
+        );
+      });
+      final adapter = StepZeroLogprobAdapter(
+        'https://llm.example/v1/completions',
+        modelId: 'gpt',
+        client: client,
+      );
+      final List<DecisionQuestion> questions = [
+        for (var i = 0; i < 40; i++)
+          DecisionQuestion(
+            id: 'q$i',
+            kind: QuestionKind.boolean,
+            prompt: 'Question $i?',
+            allowNone: false,
+          ),
+      ];
+      final List<DecisionAnswer> answers = await adapter(
+        DecisionBatch(state: 'ctx', questions: questions),
+      );
+      expect(requestCount, 40);
+      expect(maxInFlight, stepZeroMaxConcurrency);
+      expect(
+        [for (final a in answers) a.questionId],
+        [for (final q in questions) q.id],
+      );
+    });
+
+    test('RecordingBackend.close does not close the shared inner backend', () {
+      final inner = _DelayedTrackingBackend(
+        'mock',
+        modelId: 'inner',
+        gate: Completer<void>()..complete(),
+      );
+      RecordingBackend(inner).close();
+      expect(inner.closed, isFalse);
+    });
+  });
+
+  group('PlaygroundAgent trace hygiene', () {
+    late PlaygroundAgent agent;
+
+    setUp(() {
+      agent = PlaygroundAgent();
+    });
+
+    tearDown(() {
+      agent.close();
+    });
+
+    Map<String, Object?> candidateOf(PlaygroundTurnResult res) =>
+        ((res.trace!['candidates']! as List).single! as Map)
+            .cast<String, Object?>();
+
+    String? stage1Source(PlaygroundTurnResult res) =>
+        (res.trace!['stage1']! as Map)['source'] as String?;
+
+    String? decisionStage(PlaygroundTurnResult res) =>
+        (candidateOf(res)['decisionOutput'] as Map?)?['stage'] as String?;
+
+    final secret = 'sk_demo_${'1' * 64}';
+
+    test(
+      'cascade host_health template redacts apiKey from the data model',
+      () async {
+        final PlaygroundTurnResult res = await agent.handleTextTurn(
+          'Show host_health dashboard for prod-1',
+          contextId: 'ctx-cascade-redact',
+          includeTrace: true,
+        );
+        final String encoded = jsonEncode(res.messages);
+        expect(encoded, contains('updateDataModel'));
+        expect(encoded, contains('prod-1'));
+        expect(encoded, isNot(contains('sk_demo_')));
+        expect(jsonEncode(res.trace), isNot(contains('sk_demo_')));
+      },
+    );
+
+    test('binder and gated traces redact tool and pasted secrets', () async {
+      final PlaygroundTurnResult tool = await agent.handleTextTurn(
+        '/tool host',
+        contextId: 'ctx-trace-redact',
+        includeTrace: true,
+      );
+      expect(jsonEncode(tool.trace), isNot(contains('sk_demo_')));
+
+      await agent.handleTextTurn('/mode binder', contextId: 'ctx-pasted');
+      final PlaygroundTurnResult pastedMap = await agent.handleTextTurn(
+        'render this host',
+        contextId: 'ctx-pasted',
+        pastedPayload: {'host': 'prod-9', 'status': 'ok', 'apiKey': secret},
+        includeTrace: true,
+      );
+      expect(jsonEncode(pastedMap.trace), isNot(contains('sk_demo_')));
+      expect(jsonEncode(pastedMap.trace), contains('prod-9'));
+
+      final PlaygroundTurnResult pastedList = await agent.handleTextTurn(
+        'render this host',
+        contextId: 'ctx-pasted',
+        pastedPayload: [
+          {'host': 'prod-9', 'apiKey': secret},
+        ],
+        includeTrace: true,
+      );
+      expect(jsonEncode(pastedList.trace), isNot(contains('sk_demo_')));
+
+      await agent.handleTextTurn('/mode gated', contextId: 'ctx-gated-paste');
+      final PlaygroundTurnResult gated = await agent.handleTextTurn(
+        'Show degraded host',
+        contextId: 'ctx-gated-paste',
+        pastedPayload: {
+          'host': 'prod-9',
+          'status': 'degraded',
+          'token': secret,
+        },
+        includeTrace: true,
+      );
+      expect(jsonEncode(gated.trace), isNot(contains('sk_demo_')));
+    });
+
+    test('rpc form uses v1.0 @checks with a catalogId on @call', () async {
+      final PlaygroundTurnResult res = await agent.handleTextTurn(
+        '/form App crashes on checkout',
+        contextId: 'ctx-form',
+      );
+      final Map<String, Object?> update =
+          (res.messages[1]['updateComponents']! as Map).cast<String, Object?>();
+      final Map<String, Object?> field = (update['components']! as List)
+          .cast<Map<String, Object?>>()
+          .singleWhere((Map<String, Object?> c) => c['id'] == 'desc_input');
+      expect(field.containsKey('checks'), isFalse);
+      final Map<String, Object?> condition =
+          (((field['@checks']! as List).single! as Map)['condition']! as Map)
+              .cast<String, Object?>();
+      expect(condition['@call'], 'is_actionable_bug_report');
+      expect(condition['catalogId'], agent.catalog.id);
+    });
+
+    test(
+      'traces emit schema stage1.source and decisionOutput.stage values',
+      () async {
+        final PlaygroundTurnResult textOnly = await agent.handleTextTurn(
+          'What is the capital of France?',
+          contextId: 'ctx-schema',
+          includeTrace: true,
+        );
+        expect(stage1Source(textOnly), 'llm');
+        expect(decisionStage(textOnly), 'abstain_fallback');
+
+        final PlaygroundTurnResult template = await agent.handleTextTurn(
+          'Show host_health dashboard for prod-1',
+          contextId: 'ctx-schema',
+          includeTrace: true,
+        );
+        expect(stage1Source(template), 'llm');
+        expect(decisionStage(template), 'template_select');
+
+        final PlaygroundTurnResult tool = await agent.handleTextTurn(
+          '/tool host',
+          contextId: 'ctx-schema',
+          includeTrace: true,
+        );
+        expect(stage1Source(tool), 'direct_tool');
+        expect(
+          decisionStage(tool),
+          anyOf('template_select', 'abstain_fallback'),
+        );
+
+        await agent.handleTextTurn('/mode binder', contextId: 'ctx-schema');
+        final PlaygroundTurnResult binder = await agent.handleTextTurn(
+          'show the order',
+          contextId: 'ctx-schema',
+          includeTrace: true,
+        );
+        expect(stage1Source(binder), 'tool_call');
+
+        final PlaygroundTurnResult gated = await agent.handleTextTurn(
+          '/gated Show degraded critical host status',
+          contextId: 'ctx-schema',
+          includeTrace: true,
+        );
+        expect(stage1Source(gated), 'direct_tool');
+        expect(decisionStage(gated), 'template_select');
+
+        final PlaygroundTurnResult form = await agent.handleTextTurn(
+          '/form crash',
+          contextId: 'ctx-schema',
+          includeTrace: true,
+        );
+        expect(stage1Source(form), 'direct_tool');
+      },
+    );
   });
 }
