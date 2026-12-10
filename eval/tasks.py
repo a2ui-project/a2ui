@@ -36,7 +36,7 @@ from a2ui_eval.scorers import (
     stage2_assertions_scorer,
     stage3_rubric_judge,
 )
-from a2ui_eval.strategies import get_solver
+from a2ui_eval.strategies import get_solver, validate_decision_url
 
 
 def dataset_protocol_version(dataset_name: str) -> str | None:
@@ -170,6 +170,9 @@ def build_task(
         format_name = "express"
     elif strategy == "subagent_tool":
         format_name = subagent_format
+
+    if strategy_options and strategy_options.get("decision_url"):
+        validate_decision_url(str(strategy_options["decision_url"]))
 
     dataset_obj = load_a2ui_dataset(
         dataset=dataset,

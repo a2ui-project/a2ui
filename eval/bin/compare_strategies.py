@@ -80,10 +80,31 @@ def _extract_model_and_dataset(
     return model, dataset
 
 
+def _extract_run_slice(
+    data: dict[str, Any],
+) -> tuple[str, str, str, int, bool]:
+    """Extracts `(split, track, tags, max_validation_retries, no_judge)` from metadata."""
+    eval_spec = data.get("eval", {}) or {}
+    meta = eval_spec.get("metadata", {}) or {}
+    split = str(meta.get("split") or "all")
+    track = str(meta.get("track") or "all")
+    raw_tags = meta.get("tags")
+    if isinstance(raw_tags, str):
+        tags_list = sorted({t.strip() for t in raw_tags.split(",") if t.strip()})
+    elif isinstance(raw_tags, Sequence):
+        tags_list = sorted({str(t).strip() for t in raw_tags if str(t).strip()})
+    else:
+        tags_list = []
+    tags = ",".join(tags_list)
+    max_validation_retries = int(meta.get("max_validation_retries") or 0)
+    no_judge = bool(meta.get("no_judge") or False)
+    return split, track, tags, max_validation_retries, no_judge
+
+
 def summarize_log_groups(
     log_paths: Sequence[str],
 ) -> list[dict[str, Any]]:
-    """Loads eval logs and groups summaries by `(version, strategy, variant, model, dataset)`.
+    """Loads eval logs and groups summaries by strategy, model, dataset, and run slice.
 
     Args:
         log_paths: Sequence of `.eval` log file paths to load and aggregate.
@@ -92,9 +113,22 @@ def summarize_log_groups(
         List of per-group summary dictionaries sorted by group key.
     """
     groups: dict[
-        tuple[str, str | None, str | None, str | None, str, str],
+        tuple[
+            str,
+            str | None,
+            str | None,
+            str | None,
+            str,
+            str,
+            str,
+            str,
+            str,
+            int,
+            bool,
+        ],
         list[dict[str, Any]],
     ] = {}
+    group_files: dict[tuple[Any, ...], list[str]] = {}
     for path in log_paths:
         try:
             data = load_log_data(path)
@@ -115,20 +149,27 @@ def summarize_log_groups(
             None,
         )
         model, dataset = _extract_model_and_dataset(data, samples)
-        key = (version, raw_strategy, variant, decision_model_id, model, dataset)
+        split, track, tags, max_validation_retries, no_judge = _extract_run_slice(data)
+        key = (
+            version,
+            raw_strategy,
+            variant,
+            decision_model_id,
+            model,
+            dataset,
+            split,
+            track,
+            tags,
+            max_validation_retries,
+            no_judge,
+        )
+        group_files.setdefault(key, []).append(path)
         groups.setdefault(key, []).extend(
             {"scores": s.get("scores"), "metadata": s.get("metadata")} for s in samples
         )
 
     rows: list[dict[str, Any]] = []
-    for (
-        version,
-        raw_strategy,
-        variant,
-        _decision_model_id,
-        model,
-        dataset,
-    ), samples in sorted(
+    for key, samples in sorted(
         groups.items(),
         key=lambda kv: (
             kv[0][0],
@@ -137,8 +178,35 @@ def summarize_log_groups(
             kv[0][3] or "",
             kv[0][4],
             kv[0][5],
+            kv[0][6],
+            kv[0][7],
+            kv[0][8],
+            kv[0][9],
+            kv[0][10],
         ),
     ):
+        (
+            version,
+            raw_strategy,
+            variant,
+            _decision_model_id,
+            model,
+            dataset,
+            split,
+            track,
+            tags,
+            max_validation_retries,
+            no_judge,
+        ) = key
+        matched_files = group_files[key]
+        if len(matched_files) > 1:
+            print(
+                f"Warning: aggregating {len(matched_files)} .eval files for"
+                f" strategy={raw_strategy or 'unknown'} model={model}"
+                f" dataset={dataset}; pass a dedicated --log-dir per"
+                " comparison to avoid folding repeated runs.",
+                file=sys.stderr,
+            )
         synthetic_log = {
             "eval": {
                 "model": model,
@@ -153,6 +221,11 @@ def summarize_log_groups(
             "strategy": raw_strategy or "unknown",
             "model": model,
             "dataset": dataset,
+            "split": split,
+            "track": track,
+            "tags": tags,
+            "max_validation_retries": max_validation_retries,
+            "no_judge": no_judge,
             "decision_backend": variant,
             "decision_model_id": summary.get("decision_model_id"),
             "total_samples": summary["total_samples"],
@@ -177,7 +250,14 @@ def _fmt_opt(value: float | None, fmt: str) -> str:
 
 def _format_table_row(r: dict[str, Any]) -> str:
     """Formats one summary dict into a Markdown table row."""
-    backend_str = f"`{r['decision_backend']}`" if r["decision_backend"] else "-"
+    backend = r["decision_backend"]
+    decision_model_id = r.get("decision_model_id")
+    if backend and decision_model_id and decision_model_id != backend:
+        backend_str = f"`{backend} ({decision_model_id})`"
+    elif backend:
+        backend_str = f"`{backend}`"
+    else:
+        backend_str = "-"
     model_str = f"`{r.get('model') or 'unknown'}`"
     dataset_str = f"`{r.get('dataset') or 'unknown'}`"
     in_tok_str = _fmt_opt(r["median_input_tokens"], "{:.0f}")

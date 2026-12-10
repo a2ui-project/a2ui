@@ -23,6 +23,7 @@ import os
 import re
 import time
 from typing import Any
+import urllib.parse
 
 from a2ui.agent import (
     A2uiPart,
@@ -71,6 +72,23 @@ from .format import (
 _SURFACE_ID_PATTERN = re.compile(
     r"['\"]surfaceId['\"]\s*:\s*['\"]([^'\"]+)['\"]", re.IGNORECASE
 )
+
+
+def validate_decision_url(url: str) -> str:
+    """Rejects decision endpoint URLs with embedded credentials, queries, or fragments."""
+    parsed = urllib.parse.urlsplit(url)
+    if (
+        parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError(
+            "decision_url must not contain credentials, query parameters, or"
+            " fragments; pass credentials via A2UI_DECISION_AUTH or vendor API"
+            " key environment variables instead."
+        )
+    return url
 
 
 def _find_surface_id(completion: str, allowed_surface_ids: list[str]) -> str:
@@ -242,10 +260,10 @@ def _record_decision_metadata(
         state.metadata["decision_calls"] = (
             int(state.metadata.get("decision_calls") or 0) + total_calls
         )
+        _record_result_outcome(state, results)
     state.metadata["decision_fallback"] = (
         bool(state.metadata.get("decision_fallback")) or used_fallback
     )
-    _record_result_outcome(state, results)
 
 
 def _seed_renderer_state(
@@ -365,7 +383,7 @@ def compile_decision_payload(
     if decision_model is not None:
         backend_kwargs["model"] = decision_model
     if decision_url is not None:
-        backend_kwargs["endpoint_url"] = decision_url
+        backend_kwargs["endpoint_url"] = validate_decision_url(decision_url)
     backend = create_decision_model(decision_backend, **backend_kwargs)
     backend_kind, model_id = _backend_info(backend, decision_backend)
 
@@ -477,4 +495,5 @@ def decision_solver(
 
 __all__ = [
     "decision_solver",
+    "validate_decision_url",
 ]

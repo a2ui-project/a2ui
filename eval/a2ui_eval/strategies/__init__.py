@@ -22,7 +22,7 @@ from typing import Any
 from inspect_ai.solver import Solver
 
 from ..runner import validate_strategy
-from .decision import decision_solver
+from .decision import decision_solver, validate_decision_url
 from .format import (
     compile_format_payload,
     format_solver,

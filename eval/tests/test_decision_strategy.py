@@ -795,7 +795,7 @@ def test_main_rejects_unpaired_decision_multi_strategy_without_dataset(
         "argv",
         ["main.py", "--strategies", "decision,express"],
     )
-    with pytest.raises(ValueError, match="requires an explicit --dataset"):
+    with pytest.raises(ValueError, match="requires an explicit --dataset.*cuj_v1_0"):
         eval_main.main()
 
 
@@ -816,7 +816,7 @@ def test_empty_express_fallback_raises_a2ui_error() -> None:
 
 
 def test_record_decision_metadata_skips_zero_stats_on_empty_results() -> None:
-    """M2: empty results do not stamp 0.0 latency / 0 calls and clear stale outcomes."""
+    """Empty results do not stamp 0.0 latency / 0 calls and preserve prior outcomes."""
     from types import SimpleNamespace
 
     from a2ui_eval.strategies.decision import _record_decision_metadata
@@ -825,20 +825,23 @@ def test_record_decision_metadata_skips_zero_stats_on_empty_results() -> None:
         metadata={
             "decision_tier": "template",
             "decision_template_id": "status_card",
+            "decision_fallback": True,
         }
     )
     _record_decision_metadata(state, "gemini", "gemini-decision-1", [])  # type: ignore[arg-type]
     assert state.metadata["decision_backend"] == "gemini"
     assert "decision_latency_ms" not in state.metadata
     assert "decision_calls" not in state.metadata
-    assert state.metadata["decision_tier"] is None
-    assert state.metadata["decision_template_id"] is None
+    assert state.metadata["decision_tier"] == "template"
+    assert state.metadata["decision_template_id"] == "status_card"
+    assert state.metadata["decision_fallback"] is True
 
 
 def test_summarize_log_groups_separates_decision_model_ids(
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """M3: logs with different decision_model_id on the same backend stay separate."""
+    """Logs with different decision_model_id or run slices stay separate and render cleanly."""
     import compare_strategies
 
     logs = {
@@ -872,11 +875,85 @@ def test_summarize_log_groups_separates_decision_model_ids(
                 },
             }],
         },
+        "m1_smoke.eval": {
+            "eval": {
+                "model": "google/gemini-3.6-flash",
+                "task_args": {"dataset": "decision_v1_0"},
+                "metadata": {
+                    "version": "1.0",
+                    "strategy": "decision",
+                    "tags": "smoke",
+                    "max_validation_retries": 2,
+                },
+            },
+            "samples": [{
+                "scores": {},
+                "metadata": {
+                    "decision_backend": "gemini",
+                    "decision_model_id": "decision-v1",
+                    "decision_latency_ms": 50.0,
+                },
+            }],
+        },
+        "m1_dup.eval": {
+            "eval": {
+                "model": "google/gemini-3.6-flash",
+                "task_args": {"dataset": "decision_v1_0"},
+                "metadata": {"version": "1.0", "strategy": "decision"},
+            },
+            "samples": [{
+                "scores": {},
+                "metadata": {
+                    "decision_backend": "gemini",
+                    "decision_model_id": "decision-v1",
+                    "decision_latency_ms": 60.0,
+                },
+            }],
+        },
     }
     monkeypatch.setattr(compare_strategies, "load_log_data", lambda p: logs[p])
-    rows = compare_strategies.summarize_log_groups(["m1.eval", "m2.eval"])
-    assert len(rows) == 2
+    rows = compare_strategies.summarize_log_groups(
+        ["m1.eval", "m2.eval", "m1_smoke.eval", "m1_dup.eval"]
+    )
+    assert len(rows) == 3
     assert {r["decision_model_id"] for r in rows} == {"decision-v1", "decision-v2"}
+    assert any(r["tags"] == "smoke" and r["max_validation_retries"] == 2 for r in rows)
+    captured = capsys.readouterr()
+    assert "aggregating 2 .eval files" in captured.err
+
+    table = compare_strategies.render_markdown_table(rows)
+    assert "`gemini (decision-v1)`" in table
+    assert "`gemini (decision-v2)`" in table
+
+
+def test_decision_url_rejects_credentials_query_and_fragment() -> None:
+    """decision_url rejects userinfo, query params, and fragments upfront."""
+    import main as eval_main
+    import tasks as eval_tasks
+    from a2ui_eval.strategies import validate_decision_url
+
+    assert (
+        validate_decision_url("https://decision.example.com:8443/v1/decide")
+        == "https://decision.example.com:8443/v1/decide"
+    )
+    for bad_url in (
+        "https://user:secret@decision.example.com/v1/decide",
+        "https://decision.example.com/v1/decide?api_key=secret",
+        "https://decision.example.com/v1/decide#token=secret",
+    ):
+        with pytest.raises(ValueError, match="A2UI_DECISION_AUTH"):
+            validate_decision_url(bad_url)
+        with pytest.raises(ValueError, match="A2UI_DECISION_AUTH"):
+            eval_main.parse_strategy_options([f"decision_url={bad_url}"])
+        with pytest.raises(ValueError, match="A2UI_DECISION_AUTH"):
+            eval_tasks.build_task(
+                active_version="1.0",
+                default_catalog_path="catalogs/basic/v1/catalog.json",
+                grading_model="google/gemini-3.6-flash",
+                strategy="decision",
+                dataset=None,
+                strategy_options={"decision_url": bad_url},
+            )
 
 
 def test_main_scopes_strategy_options_and_rejects_unknown_keys(

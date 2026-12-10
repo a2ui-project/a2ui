@@ -597,13 +597,19 @@ def test_decision_v1_0_dataset_is_default_for_decision_and_opt_in_for_others(
     assert [s.metadata["name"] for s in dev_ds if s.metadata] == ["decisionPrompt"]
     cuj_ds = load_a2ui_dataset(version="1.0", format_name="decision", track="cuj")
     assert [s.metadata["name"] for s in cuj_ds if s.metadata] == ["decisionPrompt"]
-    # M4: strategy="decision" without format_name omits Direct JSON workflow rules.
+    # strategy="decision" without format_name uses DECISION_WORKFLOW_DESCRIPTION
+    # (preserving the plain-text opt-out rule while omitting the conflicting root rule).
+    from datasets.defaults import DECISION_WORKFLOW_DESCRIPTION
+
     strategy_only_ds = load_a2ui_dataset(version="1.0", strategy="decision")
     assert [s.metadata["name"] for s in strategy_only_ds if s.metadata] == [
         "decisionPrompt"
     ]
     assert strategy_only_ds[0].metadata is not None
-    assert strategy_only_ds[0].metadata["generation_rules"] == ""
+    rules = strategy_only_ds[0].metadata["generation_rules"]
+    assert rules == DECISION_WORKFLOW_DESCRIPTION
+    assert "reply in plain text without A2UI tags" in rules
+    assert "id: 'root'" not in rules
 
     real_decision_file = GIT_ROOT / "eval" / "datasets" / "decision_v1_0.yaml"
     if real_decision_file.is_file() and not real_decision_file.read_bytes().startswith(

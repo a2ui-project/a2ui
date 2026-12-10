@@ -31,7 +31,11 @@ from a2ui_eval.runner import (
     validate_strategy,
     validate_version,
 )
-from a2ui_eval.strategies import STRATEGIES, STRATEGY_SPECIFIC_OPTIONS
+from a2ui_eval.strategies import (
+    STRATEGIES,
+    STRATEGY_SPECIFIC_OPTIONS,
+    validate_decision_url,
+)
 from tasks import (
     a2ui_v0_9_1_eval,
     a2ui_v1_0_eval,
@@ -242,7 +246,10 @@ def parse_strategy_options(raw: list[str] | None) -> dict[str, str]:
             raise ValueError(
                 f"Invalid --strategy-option '{item}': expected 'key=value'."
             )
-        options[key] = value.strip()
+        clean_value = value.strip()
+        if key == "decision_url" and clean_value:
+            validate_decision_url(clean_value)
+        options[key] = clean_value
     return options
 
 
@@ -685,7 +692,7 @@ def main() -> None:
     ):
         raise ValueError(
             "Pairing 'decision' with other strategies requires an explicit"
-            " --dataset (for example --dataset decision_v1_0 or --dataset core_v1_0)"
+            " --dataset (for example --dataset decision_v1_0 or --dataset cuj_v1_0)"
             " so strategies are evaluated on the same benchmark."
         )
     runtime = resolve_runtime_settings(args)

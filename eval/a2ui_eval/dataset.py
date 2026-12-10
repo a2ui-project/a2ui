@@ -33,6 +33,7 @@ from inspect_ai.tool import ToolCall
 
 from a2ui_eval.shared.utils import GIT_ROOT
 from datasets.defaults import (
+    DECISION_WORKFLOW_DESCRIPTION,
     DEFAULT_CATALOG_PATH,
     DEFAULT_ROLE_DESCRIPTION,
     DEFAULT_WORKFLOW_DESCRIPTION,
@@ -372,7 +373,7 @@ def load_a2ui_dataset(
                 else FORMAT_AGNOSTIC_ROLE_DESCRIPTION
             )
             default_workflow = (
-                ""
+                DECISION_WORKFLOW_DESCRIPTION
                 if is_decision
                 else (
                     DEFAULT_WORKFLOW_DESCRIPTION
