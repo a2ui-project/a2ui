@@ -585,8 +585,6 @@ def _build_single_task(
     strategy_options = parse_strategy_options(args.strategy_options)
     if strategy_options:
         task_kwargs["strategy_options"] = strategy_options
-    if args.cache_generations:
-        task_kwargs["cache_generations"] = True
 
     task_obj = task_func(**task_kwargs)
     _filter_task_prompts(task_obj, args.prompt)
@@ -635,6 +633,8 @@ def _build_eval_set_kwargs(
         kwargs["temperature"] = args.temperature
     if args.max_tasks is not None:
         kwargs["max_tasks"] = args.max_tasks
+    if args.cache_generations:
+        kwargs["cache"] = True
     return kwargs
 
 

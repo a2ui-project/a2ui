@@ -558,6 +558,45 @@ def test_decision_v1_0_dataset_is_default_for_decision_and_opt_in_for_others(
         sample.metadata["name"] for sample in express_explicit if sample.metadata
     ] == ["decisionPrompt"]
 
+    # M3: track/split filters bypass OPT_IN_DATASETS default restriction.
+    _write_dataset(
+        tmp_path,
+        "protocol_v1_0.yaml",
+        """
+- name: protoPrompt
+  description: Protocol v1.0 prompt.
+  catalog: "catalogs/basic/v1/catalog.json"
+  messages:
+    - role: user
+      content: "Send deleteSurface"
+""",
+    )
+    _write_dataset(
+        tmp_path,
+        "cuj_v1_0.yaml",
+        """
+- name: heldoutPrompt
+  description: Held-out CUJ prompt.
+  catalog: "catalogs/basic/v1/catalog.json"
+  split: held_out
+  messages:
+    - role: user
+      content: "Show heldout card"
+""",
+    )
+    proto_ds = load_a2ui_dataset(
+        version="1.0", format_name="decision", track="protocol"
+    )
+    assert [s.metadata["name"] for s in proto_ds if s.metadata] == ["protoPrompt"]
+    heldout_ds = load_a2ui_dataset(
+        version="1.0", format_name="decision", split="held_out"
+    )
+    assert [s.metadata["name"] for s in heldout_ds if s.metadata] == ["heldoutPrompt"]
+    strategy_only_ds = load_a2ui_dataset(version="1.0", strategy="decision")
+    assert [s.metadata["name"] for s in strategy_only_ds if s.metadata] == [
+        "decisionPrompt"
+    ]
+
     real_decision_file = GIT_ROOT / "eval" / "datasets" / "decision_v1_0.yaml"
     if real_decision_file.is_file() and not real_decision_file.read_bytes().startswith(
         (b"Salted__", b"U2FsdGVkX1")

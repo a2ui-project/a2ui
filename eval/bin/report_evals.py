@@ -564,11 +564,9 @@ def _numeric_metadata_values(samples: list[dict[str, Any]], key: str) -> list[fl
     return values
 
 
-def _median_unless_cached(values: list[float], cached: bool) -> float | None:
-    """Returns `statistics.median(values)` when non-empty and not `cached`."""
-    if not values or cached:
-        return None
-    return statistics.median(values)
+def _optional_median(values: list[float]) -> float | None:
+    """Returns `statistics.median(values)` when `values` is non-empty."""
+    return statistics.median(values) if values else None
 
 
 def _empty_strategy_summary() -> dict[str, Any]:
@@ -583,6 +581,22 @@ def _empty_strategy_summary() -> dict[str, Any]:
         "median_duration_seconds": None,
         "cached": False,
     }
+
+
+def _uncached_samples(
+    samples: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], bool]:
+    """Filters out cached 0-token samples and reports whether any sample was cached."""
+    inputs = _numeric_metadata_values(samples, "inference_input_tokens")
+    cached = any(tok == 0.0 for tok in inputs)
+    if not cached:
+        return samples, False
+    uncached = [
+        s
+        for s in samples
+        if (s.get("metadata") or {}).get("inference_input_tokens") not in (0, 0.0)
+    ]
+    return uncached, True
 
 
 def strategy_summary(log_data: dict[str, Any]) -> dict[str, Any]:
@@ -605,40 +619,20 @@ def strategy_summary(log_data: dict[str, Any]) -> dict[str, Any]:
     judge_pass_cnt = sum(1 for s in samples if judge_passed(s))
     both_pass_cnt = sum(1 for s in samples if sample_passed(s))
 
-    inputs = _numeric_metadata_values(samples, "inference_input_tokens")
-    cached = bool(inputs and any(tok == 0.0 for tok in inputs))
-    uncached_samples = (
-        [
-            s
-            for s in samples
-            if (s.get("metadata") or {}).get("inference_input_tokens") not in (0, 0.0)
-        ]
-        if cached
-        else samples
-    )
-    uncached_inputs = _numeric_metadata_values(
-        uncached_samples, "inference_input_tokens"
-    )
-    uncached_outputs = _numeric_metadata_values(
-        uncached_samples, "inference_output_tokens"
-    )
-    uncached_durations = _numeric_metadata_values(
-        uncached_samples, "inference_duration_seconds"
-    )
-
+    uncached, cached = _uncached_samples(samples)
     summary: dict[str, Any] = {
         "total_samples": total,
         "algorithmic_pass_rate": a2ui_pass_cnt / total,
         "judge_pass_rate": judge_pass_cnt / total,
         "combined_pass_rate": both_pass_cnt / total,
-        "median_input_tokens": (
-            statistics.median(uncached_inputs) if uncached_inputs else None
+        "median_input_tokens": _optional_median(
+            _numeric_metadata_values(uncached, "inference_input_tokens")
         ),
-        "median_output_tokens": (
-            statistics.median(uncached_outputs) if uncached_outputs else None
+        "median_output_tokens": _optional_median(
+            _numeric_metadata_values(uncached, "inference_output_tokens")
         ),
-        "median_duration_seconds": (
-            statistics.median(uncached_durations) if uncached_durations else None
+        "median_duration_seconds": _optional_median(
+            _numeric_metadata_values(uncached, "inference_duration_seconds")
         ),
         "cached": cached,
     }

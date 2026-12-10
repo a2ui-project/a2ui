@@ -43,13 +43,20 @@ def find_eval_logs(paths: Sequence[str]) -> list[str]:
     Returns:
         Sorted list of discovered `.eval` log file paths.
     """
+    seen: set[Path] = set()
     eval_files: list[str] = []
     for raw_path in paths:
         path = Path(raw_path)
-        if path.is_dir():
-            eval_files.extend(str(child) for child in sorted(path.rglob("*.eval")))
-        elif path.is_file() and path.suffix == ".eval":
-            eval_files.append(str(path))
+        candidates = (
+            sorted(path.rglob("*.eval"))
+            if path.is_dir()
+            else ([path] if path.is_file() and path.suffix == ".eval" else [])
+        )
+        for child in candidates:
+            resolved = child.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                eval_files.append(str(child))
     return sorted(eval_files)
 
 
@@ -100,7 +107,9 @@ def summarize_log_groups(
         variant = collect_group_variant(samples, strategy=raw_strategy)
         model, dataset = _extract_model_and_dataset(data, samples)
         key = (version, raw_strategy, variant, model, dataset)
-        groups.setdefault(key, []).extend(samples)
+        groups.setdefault(key, []).extend(
+            {"scores": s.get("scores"), "metadata": s.get("metadata")} for s in samples
+        )
 
     rows: list[dict[str, Any]] = []
     for (version, raw_strategy, variant, model, dataset), samples in sorted(
@@ -122,7 +131,6 @@ def summarize_log_groups(
             "model": model,
             "dataset": dataset,
             "decision_backend": variant,
-            "decision_backend_kind": summary.get("decision_backend_kind"),
             "decision_model_id": summary.get("decision_model_id"),
             "total_samples": summary["total_samples"],
             "algorithmic_pass_rate": summary["algorithmic_pass_rate"],
@@ -137,6 +145,31 @@ def summarize_log_groups(
             "cached": summary["cached"],
         })
     return rows
+
+
+def _fmt_opt(value: float | None, fmt: str) -> str:
+    """Formats an optional numeric value or returns `-` when None."""
+    return fmt.format(value) if value is not None else "-"
+
+
+def _format_table_row(r: dict[str, Any]) -> str:
+    """Formats one summary dict into a Markdown table row."""
+    backend_str = f"`{r['decision_backend']}`" if r["decision_backend"] else "-"
+    model_str = f"`{r.get('model') or 'unknown'}`"
+    dataset_str = f"`{r.get('dataset') or 'unknown'}`"
+    in_tok_str = _fmt_opt(r["median_input_tokens"], "{:.0f}")
+    out_tok_str = _fmt_opt(r["median_output_tokens"], "{:.0f}")
+    dur_str = _fmt_opt(r["median_duration_seconds"], "{:.2f}s")
+    dec_str = _fmt_opt(r["median_decision_latency_ms"], "{:.1f}ms")
+    cached_str = "yes" if r["cached"] else "no"
+    return (
+        f"| `{r['strategy']}` | `{r['version']}` | {model_str} |"
+        f" {dataset_str} | {backend_str} |"
+        f" {r['total_samples']} | {r['algorithmic_pass_rate'] * 100:.1f}% |"
+        f" {r['judge_pass_rate'] * 100:.1f}% |"
+        f" {r['combined_pass_rate'] * 100:.1f}% | {in_tok_str} |"
+        f" {out_tok_str} | {dur_str} | {dec_str} | {cached_str} |"
+    )
 
 
 def render_markdown_table(rows: Sequence[dict[str, Any]]) -> str:
@@ -162,39 +195,7 @@ def render_markdown_table(rows: Sequence[dict[str, Any]]) -> str:
             " :---: | :---: | :---: | :---: | :---: | :---: |"
         ),
     ]
-    for r in rows:
-        backend_str = f"`{r['decision_backend']}`" if r["decision_backend"] else "-"
-        model_str = f"`{r.get('model') or 'unknown'}`"
-        dataset_str = f"`{r.get('dataset') or 'unknown'}`"
-        in_tok_str = (
-            f"{int(r['median_input_tokens'])}"
-            if r["median_input_tokens"] is not None
-            else "-"
-        )
-        out_tok_str = (
-            f"{int(r['median_output_tokens'])}"
-            if r["median_output_tokens"] is not None
-            else "-"
-        )
-        dur_str = (
-            f"{r['median_duration_seconds']:.2f}s"
-            if r["median_duration_seconds"] is not None
-            else "-"
-        )
-        dec_str = (
-            f"{r['median_decision_latency_ms']:.1f}ms"
-            if r["median_decision_latency_ms"] is not None
-            else "-"
-        )
-        cached_str = "yes" if r["cached"] else "no"
-        lines.append(
-            f"| `{r['strategy']}` | `{r['version']}` | {model_str} |"
-            f" {dataset_str} | {backend_str} |"
-            f" {r['total_samples']} | {r['algorithmic_pass_rate'] * 100:.1f}% |"
-            f" {r['judge_pass_rate'] * 100:.1f}% |"
-            f" {r['combined_pass_rate'] * 100:.1f}% | {in_tok_str} |"
-            f" {out_tok_str} | {dur_str} | {dec_str} | {cached_str} |"
-        )
+    lines.extend(_format_table_row(r) for r in rows)
     return "\n".join(lines)
 
 
@@ -229,7 +230,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     log_files = find_eval_logs(args.paths)
     if not log_files:
         print(f"No .eval files found in {args.paths}", file=sys.stderr)
-        return 0
+        return 1
 
     rows = summarize_log_groups(log_files)
     table = render_markdown_table(rows)

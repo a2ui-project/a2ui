@@ -141,7 +141,6 @@ def build_task(
     track: str = "all",
     score_all_stage3: bool = False,
     strategy_options: Mapping[str, Any] | None = None,
-    cache_generations: bool = False,
 ) -> Task:
     """Builds the evaluation task for one protocol version.
 
@@ -160,7 +159,6 @@ def build_task(
         score_all_stage3: Run Stage 3 even on samples that failed Stage 1 or 2.
         strategy_options: Optional mapping of strategy-specific configuration
             forwarded to `get_solver`.
-        cache_generations: Whether to cache LLM generations across runs.
     """
     _check_task_inputs(active_version, dataset)
     format_name = (
@@ -192,7 +190,6 @@ def build_task(
             max_validation_retries=max_validation_retries,
             subagent_format=subagent_format,
             strategy_options=strategy_options,
-            cache_generations=cache_generations,
         ),
         scorer=[
             stage1_schema_scorer(version=active_version),
@@ -217,7 +214,6 @@ def build_task(
             "grader_version": GRADER_VERSION,
             "grading_model": grading_model,
             "strategy_options": dict(strategy_options) if strategy_options else None,
-            "cache_generations": cache_generations,
         },
     )
 
@@ -236,7 +232,6 @@ def a2ui_v0_9_1_eval(
     track: str = "all",
     score_all_stage3: bool = False,
     strategy_options: Mapping[str, Any] | None = None,
-    cache_generations: bool = False,
 ) -> Task:
     """Evaluation task for A2UI v0.9.1 protocol generation.
 
@@ -254,7 +249,6 @@ def a2ui_v0_9_1_eval(
         score_all_stage3: Run Stage 3 even on samples that failed Stage 1 or 2.
         strategy_options: Optional mapping of strategy-specific configuration
             forwarded to `get_solver`.
-        cache_generations: Whether to cache LLM generations across runs.
 
     Returns:
         An Inspect Task object configured for A2UI v0.9.1 evaluation.
@@ -275,7 +269,6 @@ def a2ui_v0_9_1_eval(
         track=track,
         score_all_stage3=score_all_stage3,
         strategy_options=strategy_options,
-        cache_generations=cache_generations,
     )
 
 
@@ -293,7 +286,6 @@ def a2ui_v1_0_eval(
     track: str = "all",
     score_all_stage3: bool = False,
     strategy_options: Mapping[str, Any] | None = None,
-    cache_generations: bool = False,
 ) -> Task:
     """Evaluation task for A2UI v1.0 protocol generation.
 
@@ -311,7 +303,6 @@ def a2ui_v1_0_eval(
         score_all_stage3: Run Stage 3 even on samples that failed Stage 1 or 2.
         strategy_options: Optional mapping of strategy-specific configuration
             forwarded to `get_solver`.
-        cache_generations: Whether to cache LLM generations across runs.
 
     Returns:
         An Inspect Task object configured for A2UI v1.0 evaluation.
@@ -332,5 +323,4 @@ def a2ui_v1_0_eval(
         track=track,
         score_all_stage3=score_all_stage3,
         strategy_options=strategy_options,
-        cache_generations=cache_generations,
     )

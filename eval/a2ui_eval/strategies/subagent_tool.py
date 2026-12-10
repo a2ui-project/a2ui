@@ -28,7 +28,6 @@ import json
 from typing import Any, Mapping
 
 from inspect_ai.model import (
-    CachePolicy,
     ChatCompletionChoice,
     ChatMessage,
     ChatMessageAssistant,
@@ -159,8 +158,6 @@ async def _ask_specialist(
     messages: list[ChatMessage],
     parse_args: dict[str, Any],
     max_validation_retries: int,
-    *,
-    cache: bool | CachePolicy | None = None,
 ) -> tuple[list[Any], int]:
     """Runs the specialist until its answer validates or the retries run out.
 
@@ -180,11 +177,7 @@ async def _ask_specialist(
     """
     retries_used = 0
     while True:
-        output = await (
-            model.generate(messages)
-            if cache is None
-            else model.generate(messages, cache=cache)
-        )
+        output = await model.generate(messages)
         completion = output.completion or ""
         try:
             res_dict = await asyncio.to_thread(
@@ -208,7 +201,6 @@ def a2ui_specialist(
     subagent_format: str = "direct_json",
     version: str | None = None,
     max_validation_retries: int = 0,
-    cache: bool | CachePolicy | None = None,
 ) -> Tool:
     """The UI-generation tool the outer agent delegates to.
 
@@ -272,7 +264,6 @@ def a2ui_specialist(
                 messages,
                 parse_args,
                 max_validation_retries,
-                cache=cache,
             )
         except ValueError as e:
             sample_meta["subagent_pass_at_1"] = False
@@ -363,7 +354,6 @@ def subagent_tool_strategy(
     version: str | None = None,
     subagent_format: str = "direct_json",
     max_validation_retries: int = 0,
-    cache: bool | CachePolicy | None = None,
 ) -> list[Solver]:
     """Returns the solver chain for the 'subagent_tool' evaluation strategy."""
     validate_format(subagent_format)
@@ -375,9 +365,8 @@ def subagent_tool_strategy(
                 subagent_format=subagent_format,
                 version=version,
                 max_validation_retries=max_validation_retries,
-                cache=cache,
             )
         ]),
-        measured_generate(cache=cache),
+        measured_generate(),
         extract_subagent_payload(),
     ]

@@ -75,7 +75,6 @@ def test_report_evals_strategy_summary_and_compare_table() -> None:
             },
             "metadata": {
                 "decision_backend": "gemini",
-                "decision_backend_kind": "gemini",
                 "decision_model_id": "gemini-decision-1",
                 "decision_latency_ms": 220.0,
                 "decision_calls": 2,
@@ -223,26 +222,31 @@ def test_express_fallback_includes_original_user_request(monkeypatch: Any) -> No
     assert '"origin": "SFO"' in user_content
 
 
-def test_measured_generate_omits_cache_when_none_and_forwards_when_set() -> None:
-    import asyncio
-    from types import SimpleNamespace
+def test_build_eval_set_kwargs_forwards_eval_wide_cache() -> None:
+    import main as eval_main
 
-    from a2ui_eval.shared.utils import measured_generate
+    parser = eval_main._build_arg_parser()
+    uncached_args = parser.parse_args([])
+    cached_args = parser.parse_args(["--cache-generations"])
 
-    seen_kwargs: list[dict[str, Any]] = []
+    uncached_kwargs = eval_main._build_eval_set_kwargs(
+        tasks=[],
+        model="google/gemini-3.6-flash",
+        args=uncached_args,
+        runtime=eval_main.resolve_runtime_settings(uncached_args),
+    )
+    cached_kwargs = eval_main._build_eval_set_kwargs(
+        tasks=[],
+        model="google/gemini-3.6-flash",
+        args=cached_args,
+        runtime=eval_main.resolve_runtime_settings(cached_args),
+    )
 
-    async def fake_generate(state: Any, **kwargs: Any) -> Any:
-        seen_kwargs.append(kwargs)
-        return state
-
-    state = SimpleNamespace(model="mock/model", metadata={}, output=None)
-    asyncio.run(measured_generate()(state, fake_generate))  # type: ignore[arg-type]
-    asyncio.run(measured_generate(cache=True)(state, fake_generate))  # type: ignore[arg-type]
-
-    assert seen_kwargs == [{}, {"cache": True}]
+    assert "cache" not in uncached_kwargs
+    assert cached_kwargs["cache"] is True
 
 
-def test_express_fallback_accumulates_usage_and_forwards_cache(
+def test_express_fallback_accumulates_usage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import asyncio
@@ -260,7 +264,6 @@ def test_express_fallback_accumulates_usage_and_forwards_cache(
         "cache_write": 0,
         "reasoning": 5,
     }
-    captured_cache: list[Any] = []
 
     def fake_sample_usage() -> dict[str, Any]:
         return {
@@ -276,8 +279,7 @@ def test_express_fallback_accumulates_usage_and_forwards_cache(
     class _FakeModel:
 
         async def generate(self, messages: list[Any], **kwargs: Any) -> Any:
-            del messages
-            captured_cache.append(kwargs.get("cache"))
+            del messages, kwargs
             usage_state["input"] += 250
             usage_state["output"] += 80
             usage_state["cache_read"] += 20
@@ -301,12 +303,11 @@ def test_express_fallback_accumulates_usage_and_forwards_cache(
     )
     basic = BasicCatalog("v1.0")
     fallback = decision_mod._make_express_fallback(
-        fake_state, [basic], cache=True  # type: ignore[arg-type]
+        fake_state, [basic]  # type: ignore[arg-type]
     )
     block = DecisionBlock(surface_id="main", intent="Dashboard", payload={"a": 1})
     asyncio.run(fallback(block, [basic]))
 
-    assert captured_cache == [True]
     assert fake_state.metadata["inference_input_tokens"] == 380
     assert fake_state.metadata["inference_output_tokens"] == 120
     assert fake_state.metadata["inference_cached_tokens"] == 30
@@ -624,3 +625,173 @@ def test_r2_partially_cached_summary_and_compare_grouping(monkeypatch: Any) -> N
     }
     assert all(r["decision_backend"] == "gemini" for r in rows)
     assert all(r["median_decision_latency_ms"] is not None for r in rows)
+
+
+def test_compile_decision_payload_skips_expect_no_ui_samples() -> None:
+    """H1: expect_no_ui samples return early without overwriting plain text."""
+    import asyncio
+
+    from inspect_ai.model import (
+        ChatCompletionChoice,
+        ChatMessageAssistant,
+        ChatMessageUser,
+        ModelName,
+        ModelOutput,
+    )
+    from inspect_ai.solver import TaskState
+
+    from a2ui_eval.strategies.decision import compile_decision_payload
+
+    solver_fn = compile_decision_payload("1.0", decision_backend="mock")
+    state = TaskState(
+        model=ModelName("google/gemini-3.6-flash"),
+        sample_id="no_ui",
+        epoch=1,
+        input="What is 2+2?",
+        messages=[ChatMessageUser(content="What is 2+2?")],
+        metadata={
+            "catalog": "catalogs/basic/v1/catalog.json",
+            "assertions": {"expect_no_ui": True},
+        },
+        output=ModelOutput(
+            model="google/gemini-3.6-flash",
+            choices=[
+                ChatCompletionChoice(
+                    message=ChatMessageAssistant(content="The answer is 4.")
+                )
+            ],
+        ),
+    )
+
+    async def unused_generate(s: TaskState, **kwargs: Any) -> TaskState:
+        raise AssertionError("generate should not be called for expect_no_ui")
+
+    result_state = asyncio.run(solver_fn(state, unused_generate))
+    assert result_state.output.completion == "The answer is 4."
+    assert result_state.metadata["validation_retries_used"] == 0
+    assert "compiled_messages" not in result_state.metadata
+
+
+def test_compile_fallback_express_allows_replacement_when_surface_exists() -> None:
+    """H2: Tier-3 Express fallback compiles raw blocks without pre-validating initial_state."""
+    from a2ui.agent import ExpressFormat, to_message_dicts
+    from a2ui_eval.runner import build_catalogs_and_examples
+    from a2ui_eval.strategies.decision import _compile_fallback_express
+
+    catalog_path = str(
+        Path(__file__).resolve().parents[2] / "catalogs/basic/v1/catalog.json"
+    )
+    catalogs, _ = build_catalogs_and_examples(catalog_path, "1.0", None)
+    fmt = ExpressFormat(catalogs, surface_id="main", version="1.0")
+    express_reply = '<a2ui>\nroot = Text("Updated")\n</a2ui>'
+    msgs = _compile_fallback_express(fmt, express_reply)
+    dicts = to_message_dicts(msgs)
+    assert len(dicts) >= 1
+    assert any("createSurface" in d for d in dicts)
+
+
+def test_decision_solver_builds_backend_once_and_normalizes_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """M2 & L1: backend is created once per solver and 'v1.0' normalizes to '1.0'."""
+    from a2ui.experimental.decision import MockDecisionModel
+    from a2ui_eval.strategies import decision as decision_mod
+
+    created: list[str | None] = []
+
+    def fake_create(kind: str | None = None) -> MockDecisionModel:
+        created.append(kind)
+        return MockDecisionModel()
+
+    monkeypatch.setattr(decision_mod, "create_decision_model", fake_create)
+    solvers = decision_mod.decision_solver("v1.0", decision_backend="mock")
+    assert len(solvers) == 3
+    assert created == ["mock"]
+
+    # L9: _backend_info normalizes env var casing.
+    monkeypatch.setenv("A2UI_DECISION_BACKEND", "  Mock  ")
+    kind, model_id = decision_mod._backend_info(MockDecisionModel(), None)
+    assert kind == "mock"
+    assert model_id
+
+
+def test_strategy_summary_and_compare_strategies_3_stage_and_cli_hygiene(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """M4, L2, L7: 3-stage scorers, log deduplication, and exit code 1 on empty paths."""
+    import compare_strategies
+    import report_evals
+
+    three_stage_log = {
+        "eval": {
+            "model": "google/gemini-3.6-flash",
+            "task_args": {"dataset": "cuj_v1_0"},
+            "metadata": {"version": "1.0", "strategy": "decision"},
+        },
+        "samples": [
+            {
+                "scores": {
+                    "stage1_schema_scorer": {"value": 1.0},
+                    "stage2_assertions_scorer": {"value": 1.0},
+                    "stage3_rubric_judge": {"value": 1.0},
+                },
+                "metadata": {
+                    "decision_backend": "gemini",
+                    "decision_latency_ms": 100.0,
+                    "decision_calls": 1,
+                    "inference_input_tokens": 800,
+                    "inference_output_tokens": 200,
+                    "inference_duration_seconds": 1.5,
+                },
+            },
+            {
+                "scores": {
+                    "stage1_schema_scorer": {"value": 1.0},
+                    "stage2_assertions_scorer": {"value": 0.0},
+                    "stage3_rubric_judge": {"value": 0.0},
+                },
+                "metadata": {
+                    "decision_backend": "gemini",
+                    "decision_latency_ms": 140.0,
+                    "decision_calls": 2,
+                    "inference_input_tokens": 900,
+                    "inference_output_tokens": 300,
+                    "inference_duration_seconds": 2.5,
+                },
+            },
+        ],
+    }
+    summary = report_evals.strategy_summary(three_stage_log)
+    assert summary["algorithmic_pass_rate"] == 0.5
+    assert summary["judge_pass_rate"] == 0.5
+    assert summary["combined_pass_rate"] == 0.5
+    assert summary["round_trips_per_surface"] == 1.5
+
+    # L2: overlapping directory + file paths are deduplicated.
+    sub = tmp_path / "logs"
+    sub.mkdir()
+    log_file = sub / "run.eval"
+    log_file.write_text("{}", encoding="utf-8")
+    found = compare_strategies.find_eval_logs([str(sub), str(log_file)])
+    assert len(found) == 1
+
+    # L7: exit code 1 when no .eval files match.
+    empty_dir = tmp_path / "empty"
+    empty_dir.mkdir()
+    assert compare_strategies.main([str(empty_dir)]) == 1
+
+
+def test_main_rejects_unpaired_decision_multi_strategy_without_dataset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """M4: main() rejects pairing decision with other strategies without --dataset."""
+    import main as eval_main
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["main.py", "--strategies", "decision,express"],
+    )
+    with pytest.raises(ValueError, match="requires an explicit --dataset"):
+        eval_main.main()

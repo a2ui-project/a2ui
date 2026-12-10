@@ -24,7 +24,6 @@ import re
 from typing import Any
 
 from inspect_ai.model import (
-    CachePolicy,
     ChatCompletionChoice,
     ChatMessageAssistant,
     ChatMessageSystem,
@@ -284,7 +283,6 @@ def compile_format_payload(
     format_name: str,
     version: str,
     max_validation_retries: int = 0,
-    cache: bool | CachePolicy | None = None,
 ) -> Solver:
     """Compiles format-specific output back to standard A2UI JSON.
 
@@ -298,13 +296,12 @@ def compile_format_payload(
         format_name: The name of the format to compile from.
         version: The target A2UI protocol version.
         max_validation_retries: Maximum number of validation retries.
-        cache: Optional Inspect AI generation cache policy forwarded to retries.
 
     Returns:
         A Solver step that compiles and validates the format payload.
     """
     validate_format(format_name)
-    measured = measured_generate(cache=cache)
+    measured = measured_generate()
 
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         """Compiles and validates the model completion with optional retries."""
@@ -358,7 +355,6 @@ def format_solver(
     version: str,
     *,
     max_validation_retries: int = 0,
-    cache: bool | CachePolicy | None = None,
 ) -> list[Solver]:
     """Assembles the solver chain for the specified evaluation strategy.
 
@@ -369,11 +365,10 @@ def format_solver(
     validate_format(format_name)
     return [
         format_system_prompt(format_name, version),
-        measured_generate(cache=cache),
+        measured_generate(),
         compile_format_payload(
             format_name,
             version,
             max_validation_retries=max_validation_retries,
-            cache=cache,
         ),
     ]

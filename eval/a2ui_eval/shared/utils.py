@@ -17,7 +17,6 @@ from pathlib import Path
 import time
 from typing import Any
 
-from inspect_ai.model import CachePolicy
 from inspect_ai.model._model import sample_model_usage
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 
@@ -67,8 +66,20 @@ def record_usage_delta(
             metadata[key] = delta
 
 
+def extract_working_time(output: Any, start_time: float) -> float:
+    """Returns pure model working time from `output`, falling back to wall time."""
+    working_time = getattr(output, "time", None)
+    if working_time is None:
+        output_call = getattr(output, "call", None)
+        if output_call and getattr(output_call, "time", None):
+            working_time = output_call.time
+    return (
+        float(working_time) if working_time is not None else (time.time() - start_time)
+    )
+
+
 @solver
-def measured_generate(cache: bool | CachePolicy | None = None) -> Solver:
+def measured_generate() -> Solver:
     """Solver that wraps generate() and records the duration in metadata."""
 
     async def solve(state: TaskState, generate: Generate) -> TaskState:
@@ -76,21 +87,9 @@ def measured_generate(cache: bool | CachePolicy | None = None) -> Solver:
         model_name = str(state.model)
         before = snapshot_model_usage(model_name)
 
-        state = await (
-            generate(state) if cache is None else generate(state, cache=cache)
-        )
+        state = await generate(state)
 
-        # Redefine inference_duration_seconds to measure pure working time of successful model call
-        working_time = None
-        output_call = (
-            getattr(state.output, "call", None) if hasattr(state, "output") else None
-        )
-        if output_call and getattr(output_call, "time", None):
-            working_time = output_call.time
-
-        duration = (
-            working_time if working_time is not None else (time.time() - start_time)
-        )
+        duration = extract_working_time(getattr(state, "output", None), start_time)
         record_usage_delta(state.metadata, model_name, before, duration)
 
         return state

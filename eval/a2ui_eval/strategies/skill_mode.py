@@ -27,7 +27,7 @@ import asyncio
 from typing import Any, Mapping
 
 from a2ui.skill import SkillGenerator
-from inspect_ai.model import CachePolicy, ChatMessageSystem
+from inspect_ai.model import ChatMessageSystem
 from inspect_ai.solver import Generate, Solver, TaskState, solver, use_tools
 from inspect_ai.tool import Tool, tool
 from inspect_ai.util import store
@@ -209,7 +209,6 @@ def skill_mode_strategy(
     format_name: str = "express",
     version: str = "1.0",
     max_validation_retries: int = 0,
-    cache: bool | CachePolicy | None = None,
 ) -> list[Solver]:
     """Returns the solver chain for the 'skill_mode' evaluation strategy.
 
@@ -217,7 +216,6 @@ def skill_mode_strategy(
         format_name: The inference format the model answers in.
         version: The protocol version.
         max_validation_retries: Self-retry budget for the compile step.
-        cache: Optional Inspect AI generation cache policy.
 
     Returns:
         The list of solvers for the `skill_mode` strategy.
@@ -226,12 +224,11 @@ def skill_mode_strategy(
     return [
         skill_mode_system_prompt(format_name, version),
         use_tools([read_a2ui_skill()]),
-        measured_generate(cache=cache),
+        measured_generate(),
         record_skills_read(),
         compile_format_payload(
             format_name,
             version,
             max_validation_retries=max_validation_retries,
-            cache=cache,
         ),
     ]

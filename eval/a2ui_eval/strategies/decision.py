@@ -27,9 +27,11 @@ from typing import Any
 from a2ui.agent import (
     A2uiPart,
     ExpressFormat,
+    RawA2uiPart,
     RendererState,
     TextPart,
     to_message_dicts,
+    to_message_models,
 )
 from a2ui.core import A2uiError, CatalogApi, to_protocol_version
 from a2ui.core.schema import AgentToRendererMessage, ProtocolVersion
@@ -43,7 +45,7 @@ from a2ui.experimental.decision.format import (
 )
 from a2ui.experimental.decision.presets.basic import BASIC_CATALOG_PRESET
 from a2ui_decision_adapters import create_decision_model
-from inspect_ai.model import CachePolicy, ChatMessageSystem, ChatMessageUser, get_model
+from inspect_ai.model import ChatMessageSystem, ChatMessageUser, get_model
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 
 from ..report_hooks import (
@@ -59,6 +61,7 @@ from ..runner import (
 )
 from ..shared.utils import (
     GIT_ROOT,
+    extract_working_time,
     measured_generate,
     record_usage_delta,
     snapshot_model_usage,
@@ -86,19 +89,44 @@ def _find_surface_id(completion: str, allowed_surface_ids: list[str]) -> str:
 
 def _backend_info(backend: Any, requested: str | None) -> tuple[str, str]:
     """Extracts `(backend_kind, model_id)` metadata for eval reporting."""
-    kind = (
+    raw_kind = requested or os.environ.get("A2UI_DECISION_BACKEND") or ""
+    kind = str(
         getattr(backend, "backend_kind", None)
-        or requested
-        or os.environ.get("A2UI_DECISION_BACKEND")
+        or raw_kind.strip().lower()
         or type(backend).__name__
     )
-    model_id = str(
-        getattr(backend, "model_id", None)
-        or getattr(backend, "model", None)
-        or getattr(backend, "_model", None)
-        or kind
+    return kind, str(getattr(backend, "model_id", None) or kind)
+
+
+def _format_fallback_user_prompt(state: TaskState, block: DecisionBlock) -> str:
+    """Builds the user message for Tier-3 Express fallback generation."""
+    original_request = (getattr(state, "input_text", "") or "").strip()
+    sections: list[str] = []
+    if original_request:
+        sections.append(f"Original user request:\n{original_request}")
+    sections.append(
+        f"Render surface '{block.surface_id}' for intent: {block.intent}.\n"
+        f"Data payload:\n{json.dumps(dict(block.payload), indent=2)}"
     )
-    return str(kind), model_id
+    return "\n\n".join(sections)
+
+
+def _compile_fallback_express(
+    fmt: ExpressFormat, completion: str
+) -> list[AgentToRendererMessage]:
+    """Compiles raw `<a2ui>` Express blocks without pre-validating against initial state.
+
+    `ComposedDecisionSynthesizer._finish_fallback` prepends any needed
+    replacement `deleteSurface` and validates against the full `RendererState`.
+    """
+    parser = fmt.create_parser()
+    msgs: list[AgentToRendererMessage] = []
+    for raw in parser.unwrap(completion):
+        if isinstance(raw.part, RawA2uiPart) and raw.is_final:
+            msgs.extend(
+                to_message_models(parser.compile(raw.part.a2ui_raw, is_final=True))
+            )
+    return msgs
 
 
 def _make_express_fallback(
@@ -107,8 +135,6 @@ def _make_express_fallback(
     *,
     version: str = "1.0",
     allowed_messages: Sequence[str] | None = None,
-    initial_state: Any = None,
-    cache: bool | CachePolicy | None = None,
 ) -> Any:
     """Builds an async Tier-3 ExpressFormat fallback calling the active eval LLM."""
 
@@ -126,15 +152,7 @@ def _make_express_fallback(
         sys_prompt = assemble_system_prompt(
             state, fmt.prompt_generator.generate(), "express"
         )
-        original_request = (getattr(state, "input_text", "") or "").strip()
-        sections: list[str] = []
-        if original_request:
-            sections.append(f"Original user request:\n{original_request}")
-        sections.append(
-            f"Render surface '{block.surface_id}' for intent: {block.intent}.\n"
-            f"Data payload:\n{json.dumps(dict(block.payload), indent=2)}"
-        )
-        user_msg = "\n\n".join(sections)
+        user_msg = _format_fallback_user_prompt(state, block)
         model = get_model()
         model_name = str(
             getattr(state, "model", None) or getattr(model, "name", "") or ""
@@ -145,21 +163,8 @@ def _make_express_fallback(
             ChatMessageSystem(content=sys_prompt),
             ChatMessageUser(content=user_msg),
         ]
-        out = await (
-            model.generate(messages)
-            if cache is None
-            else model.generate(messages, cache=cache)
-        )
-        working_time = getattr(out, "time", None)
-        if working_time is None:
-            output_call = getattr(out, "call", None)
-            if output_call and getattr(output_call, "time", None):
-                working_time = output_call.time
-        duration = (
-            float(working_time)
-            if working_time is not None
-            else (time.time() - start_time)
-        )
+        out = await model.generate(messages)
+        duration = extract_working_time(out, start_time)
         record_usage_delta(
             state.metadata,
             model_name,
@@ -167,14 +172,7 @@ def _make_express_fallback(
             duration,
             accumulate=True,
         )
-        parser = fmt.create_parser()
-        seeded = _seed_renderer_state(cats, initial_state)
-        parts = parser.parse_response(out.completion or "", state=seeded)
-        msgs: list[AgentToRendererMessage] = []
-        for part in parts:
-            if isinstance(part, A2uiPart):
-                msgs.extend(part.a2ui)
-        return msgs
+        return _compile_fallback_express(fmt, out.completion or "")
 
     return fallback
 
@@ -200,6 +198,30 @@ def decision_system_prompt(version: str) -> Solver:
     return solve
 
 
+def _record_result_outcome(
+    state: TaskState, results: Sequence[SynthesisResult]
+) -> None:
+    """Writes per-attempt tier, template, degradation, and sufficiency metadata."""
+    suff_probs = [
+        r.sufficiency_probability
+        for r in results
+        if r.sufficiency_probability is not None
+    ]
+    tiers = [r.tier for r in results if r.tier]
+    template_ids = [r.template_id for r in results if r.template_id]
+    state.metadata["decision_degraded"] = any(r.degraded for r in results)
+    state.metadata["decision_uncovered_capabilities"] = sorted(
+        {cap for r in results for cap in r.uncovered_capabilities}
+    )
+    state.metadata["decision_sufficiency_probability"] = (
+        min(suff_probs) if suff_probs else None
+    )
+    state.metadata["decision_tier"] = ", ".join(tiers) if tiers else None
+    state.metadata["decision_template_id"] = (
+        ", ".join(template_ids) if template_ids else None
+    )
+
+
 def _record_decision_metadata(
     state: TaskState,
     backend_kind: str,
@@ -210,38 +232,20 @@ def _record_decision_metadata(
     total_latency_ms = sum(r.decision_latency_ms for r in results)
     total_calls = sum(r.decision_calls for r in results)
     used_fallback = any(r.tier.startswith("fallback") for r in results)
-    degraded = any(r.degraded for r in results)
-    uncovered = sorted({cap for r in results for cap in r.uncovered_capabilities})
-    suff_probs = [
-        r.sufficiency_probability
-        for r in results
-        if r.sufficiency_probability is not None
-    ]
-    tiers = [r.tier for r in results if r.tier]
-    template_ids = [r.template_id for r in results if r.template_id]
 
     state.metadata["decision_backend"] = backend_kind
-    state.metadata["decision_backend_kind"] = backend_kind
     state.metadata["decision_model_id"] = model_id
     state.metadata["decision_latency_ms"] = (
         float(state.metadata.get("decision_latency_ms") or 0.0) + total_latency_ms
     )
-    accumulated_calls = int(state.metadata.get("decision_calls") or 0) + total_calls
-    state.metadata["decision_calls"] = accumulated_calls
-    state.metadata["decision_round_trips"] = accumulated_calls
+    state.metadata["decision_calls"] = (
+        int(state.metadata.get("decision_calls") or 0) + total_calls
+    )
     state.metadata["decision_fallback"] = (
         bool(state.metadata.get("decision_fallback")) or used_fallback
     )
     if results:
-        state.metadata["decision_degraded"] = degraded
-        state.metadata["decision_uncovered_capabilities"] = uncovered
-        state.metadata["decision_sufficiency_probability"] = (
-            min(suff_probs) if suff_probs else None
-        )
-        state.metadata["decision_tier"] = ", ".join(tiers) if tiers else None
-        state.metadata["decision_template_id"] = (
-            ", ".join(template_ids) if template_ids else None
-        )
+        _record_result_outcome(state, results)
 
 
 def _seed_renderer_state(
@@ -352,13 +356,19 @@ def compile_decision_payload(
     *,
     decision_backend: str | None = None,
     max_validation_retries: int = 0,
-    cache: bool | CachePolicy | None = None,
 ) -> Solver:
     """Synthesizes `<a2ui>` decision blocks into validated A2UI v1.0 messages."""
-    measured = measured_generate(cache=cache)
+    measured = measured_generate()
+    backend = create_decision_model(decision_backend)
+    backend_kind, model_id = _backend_info(backend, decision_backend)
 
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         if not state.output or not state.output.completion:
+            return state
+
+        assertions = state.metadata.get("assertions") or {}
+        if assertions.get("expect_no_ui"):
+            state.metadata["validation_retries_used"] = 0
             return state
 
         resolved_catalog_path = str(GIT_ROOT / state.metadata["catalog"])
@@ -369,16 +379,12 @@ def compile_decision_payload(
             version,
             options.to_dict() if options else None,
         )
-        backend = create_decision_model(decision_backend)
-        backend_kind, model_id = _backend_info(backend, decision_backend)
         initial_state = state.metadata.get("initial_state")
         turn_fallback = _make_express_fallback(
             state,
             catalogs,
             version=version,
             allowed_messages=options.allowed_messages if options else None,
-            initial_state=initial_state,
-            cache=cache,
         )
 
         async def attempt(completion: str) -> _CompileResult:
@@ -409,24 +415,19 @@ def compile_decision_payload(
                 fallback_fn=turn_fallback,
             )
 
-        try:
-            result, completion, _ = await retry_until_ok(
-                state,
-                generate,
-                attempt,
-                max_retries=max_validation_retries,
-                retry_prompt=lambda err: (
-                    f"Validation failed: {err}. Fix the <a2ui> DecisionBlock JSON"
-                    " and reply with the complete corrected block only."
-                ),
-                measured=measured,
-            )
-            _apply_compile_result(state, result, completion)
-            return state
-        finally:
-            aclose = getattr(backend, "aclose", None)
-            if callable(aclose):
-                await aclose()
+        result, completion, _ = await retry_until_ok(
+            state,
+            generate,
+            attempt,
+            max_retries=max_validation_retries,
+            retry_prompt=lambda err: (
+                f"Validation failed: {err}. Fix the <a2ui> DecisionBlock JSON"
+                " and reply with the complete corrected block only."
+            ),
+            measured=measured,
+        )
+        _apply_compile_result(state, result, completion)
+        return state
 
     return solve
 
@@ -436,7 +437,6 @@ def decision_solver(
     *,
     decision_backend: str | None = None,
     max_validation_retries: int = 0,
-    cache: bool | CachePolicy | None = None,
 ) -> list[Solver]:
     """Assembles the Inspect AI solver chain for the `decision` strategy."""
     if to_protocol_version(version) is not ProtocolVersion.V1_0:
@@ -444,17 +444,17 @@ def decision_solver(
             "The 'decision' strategy only supports A2UI protocol version 1.0, got"
             f" {version!r}."
         )
-    # Fail fast before any generator LLM call if backend config is invalid.
-    create_decision_model(decision_backend)
+    norm_version = ProtocolVersion.V1_0.value
+    # Build compile_decision_payload first so invalid backend config fails fast.
+    compile_step = compile_decision_payload(
+        norm_version,
+        decision_backend=decision_backend,
+        max_validation_retries=max_validation_retries,
+    )
     return [
-        decision_system_prompt(version),
-        measured_generate(cache=cache),
-        compile_decision_payload(
-            version,
-            decision_backend=decision_backend,
-            max_validation_retries=max_validation_retries,
-            cache=cache,
-        ),
+        decision_system_prompt(norm_version),
+        measured_generate(),
+        compile_step,
     ]
 
 

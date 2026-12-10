@@ -30,12 +30,10 @@ SampleColumn = tuple[str, Callable[[Mapping[str, Any]], str]]
 
 _DECISION_METADATA_KEYS: tuple[str, ...] = (
     "decision_backend",
-    "decision_backend_kind",
     "decision_model_id",
     "decision_latency_ms",
     "decision_calls",
     "decision_fallback",
-    "decision_fallback_source",
     "decision_tier",
     "decision_template_id",
 )
@@ -50,6 +48,25 @@ def _has_decision_metadata(samples: Sequence[Mapping[str, Any]]) -> bool:
     return False
 
 
+def _first_meta_str(samples: Sequence[Mapping[str, Any]], key: str) -> str | None:
+    """Returns the first truthy string value for `key` in sample metadata."""
+    for sample in samples:
+        val = (sample.get("metadata") or {}).get(key)
+        if val:
+            return str(val)
+    return None
+
+
+def _numeric_meta(samples: Sequence[Mapping[str, Any]], key: str) -> list[float]:
+    """Collects non-null numeric metadata values for `key` across `samples`."""
+    values: list[float] = []
+    for sample in samples:
+        val = (sample.get("metadata") or {}).get(key)
+        if val is not None:
+            values.append(float(val))
+    return values
+
+
 def decision_summarize_samples(
     samples: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
@@ -57,30 +74,11 @@ def decision_summarize_samples(
     if not samples or not _has_decision_metadata(samples):
         return {}
 
-    decision_lats: list[float] = []
-    decision_calls: list[float] = []
-    backend: str | None = None
-    backend_kind: str | None = None
-    model_id: str | None = None
-    fallback_count = 0
-
-    for sample in samples:
-        meta = sample.get("metadata") or {}
-        lat = meta.get("decision_latency_ms")
-        if lat is not None:
-            decision_lats.append(float(lat))
-        calls = meta.get("decision_calls")
-        if calls is not None:
-            decision_calls.append(float(calls))
-        if backend is None and meta.get("decision_backend"):
-            backend = str(meta["decision_backend"])
-        if backend_kind is None and meta.get("decision_backend_kind"):
-            backend_kind = str(meta["decision_backend_kind"])
-        if model_id is None and meta.get("decision_model_id"):
-            model_id = str(meta["decision_model_id"])
-        if meta.get("decision_fallback") or meta.get("decision_fallback_source"):
-            fallback_count += 1
-
+    decision_lats = _numeric_meta(samples, "decision_latency_ms")
+    decision_calls = _numeric_meta(samples, "decision_calls")
+    fallback_count = sum(
+        1 for s in samples if (s.get("metadata") or {}).get("decision_fallback")
+    )
     return {
         "median_decision_latency_ms": (
             statistics.median(decision_lats) if decision_lats else None
@@ -89,9 +87,8 @@ def decision_summarize_samples(
             statistics.mean(decision_calls) if decision_calls else None
         ),
         "fallback_rate": fallback_count / len(samples),
-        "decision_backend": backend,
-        "decision_backend_kind": backend_kind or backend,
-        "decision_model_id": model_id,
+        "decision_backend": _first_meta_str(samples, "decision_backend"),
+        "decision_model_id": _first_meta_str(samples, "decision_model_id"),
     }
 
 

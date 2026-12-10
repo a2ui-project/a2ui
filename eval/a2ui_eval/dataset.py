@@ -224,6 +224,21 @@ def _dataset_track(dataset_name: str) -> Literal["cuj", "protocol"]:
     return "cuj"
 
 
+def _should_include_dataset(
+    item_dataset: str,
+    *,
+    filter_names: Sequence[str] | None,
+    default_datasets: frozenset[str] | None,
+    file_path: str | Path | None,
+) -> bool:
+    """Returns True when `item_dataset` passes explicit, default, and opt-in filters."""
+    if filter_names:
+        return item_dataset in filter_names
+    if default_datasets is not None:
+        return item_dataset in default_datasets
+    return bool(file_path) or item_dataset not in OPT_IN_DATASETS
+
+
 def load_a2ui_dataset(
     file_path: str | Path | None = None,
     dataset: str | Sequence[str] | None = None,
@@ -291,8 +306,11 @@ def load_a2ui_dataset(
             target_files.append(yaml_file)
 
     is_json = format_name is None or format_name == "direct_json"
+    is_decision = format_name == "decision" or strategy == "decision"
     default_datasets = (
-        OPT_IN_DATASETS if (format_name == "decision" and not file_path) else None
+        OPT_IN_DATASETS
+        if (is_decision and not file_path and track == "all" and split == "all")
+        else None
     )
     samples: list[Sample] = []
 
@@ -305,13 +323,12 @@ def load_a2ui_dataset(
 
         for item in data:
             item_dataset = item.get("dataset") or inferred_dataset
-            if filter_names:
-                if item_dataset not in filter_names:
-                    continue
-            elif default_datasets is not None:
-                if item_dataset not in default_datasets:
-                    continue
-            elif not file_path and item_dataset in OPT_IN_DATASETS:
+            if not _should_include_dataset(
+                item_dataset,
+                filter_names=filter_names,
+                default_datasets=default_datasets,
+                file_path=file_path,
+            ):
                 continue
 
             # Skip datasets specifically targeted at another protocol version if version is set

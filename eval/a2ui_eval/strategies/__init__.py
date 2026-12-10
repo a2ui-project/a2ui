@@ -52,7 +52,6 @@ from .subagent_tool import (
 STRATEGY_OPTION_KEYS: tuple[str, ...] = (
     "max_validation_retries",
     "subagent_format",
-    "cache_generations",
     "strategy_options",
 )
 
@@ -66,7 +65,6 @@ def _format_strategy(format_name: str) -> Callable[..., list[Solver]]:
             format_name,
             version,
             max_validation_retries=options.get("max_validation_retries", 0),
-            cache=options.get("cache_generations") or None,
         )
 
     return build
@@ -78,7 +76,6 @@ def _subagent_strategy(version: str, **options: Any) -> list[Solver]:
         version,
         subagent_format=options.get("subagent_format") or "direct_json",
         max_validation_retries=options.get("max_validation_retries", 0),
-        cache=options.get("cache_generations") or None,
     )
 
 
@@ -88,7 +85,6 @@ def _skill_mode(version: str, **options: Any) -> list[Solver]:
         "express",
         version,
         max_validation_retries=options.get("max_validation_retries", 0),
-        cache=options.get("cache_generations") or None,
     )
 
 
@@ -102,7 +98,6 @@ def _decision_strategy(version: str, **options: Any) -> list[Solver]:
         version,
         decision_backend=strategy_options.get("decision_backend"),
         max_validation_retries=options.get("max_validation_retries", 0),
-        cache=options.get("cache_generations") or None,
     )
 
 
@@ -123,8 +118,8 @@ def get_solver(strategy: str, version: str, **options: Any) -> list[Solver]:
     Args:
         strategy: A key of `STRATEGIES`.
         version: The protocol version the solvers target.
-        **options: Any of `STRATEGY_OPTION_KEYS`: `max_validation_retries` and
-            `subagent_format`.
+        **options: Any of `STRATEGY_OPTION_KEYS`: `max_validation_retries`,
+            `subagent_format`, and `strategy_options`.
 
     Raises:
         ValueError: If the strategy is unknown or an option name is not
