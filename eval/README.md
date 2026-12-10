@@ -75,16 +75,16 @@ To run a specific dataset or multiple datasets:
 
 ```bash
 # Run a single dataset
-uv run main.py --dataset multi_turn_conversation_dataset
+uv run main.py --dataset cuj_v1_0
 
 # Run multiple datasets
-uv run main.py --datasets core_v0_9_1,multi_turn_conversation_dataset
+uv run main.py --datasets core_v0_9_1,cuj_v1_0
 ```
 
 By default `main.py` runs the production strategies: `direct`, `subagent_tool` and `express`. The experimental formats `elemental` and `atom`, and the `skill_mode` strategy, run only when you name them:
 
 ```bash
-uv run main.py --dataset multi_turn_conversation_dataset --strategies direct,express,elemental
+uv run main.py --dataset cuj_v1_0 --strategies direct,express,elemental
 uv run main.py --strategies skill_mode
 ```
 
@@ -146,17 +146,17 @@ uv run main.py --model ollama/gemma4:e4b --strategies express --no-judge
 
 `--version` selects the A2UI protocol version: `0.9.1`, `1.0` or `auto` (the default). A leading `v`, as in `v1.0`, is also accepted.
 
-With `auto`, a dataset whose name ends in a version suffix runs under that version: `core_v0_9_1` runs under 0.9.1 and `core_v1_0` under 1.0. Datasets without a suffix run under 1.0, except with the `subagent_tool` strategy, which runs under 0.9.1. When `--datasets` lists datasets for both versions, each version gets its own task.
+With `auto`, a dataset whose name ends in a version suffix runs under that version: `core_v0_9_1` runs under 0.9.1 and `cuj_v1_0` / `protocol_v1_0` under 1.0. Datasets without a suffix run under 1.0. When `--datasets` lists datasets for both versions, each version gets its own task.
 
 ```bash
 # Run every dataset that supports v0.9.1
 uv run main.py --version 0.9.1
 
-# Run each core dataset under its own version
-uv run main.py --datasets core_v0_9_1,core_v1_0 --strategies direct
+# Run datasets across protocol versions
+uv run main.py --datasets core_v0_9_1,cuj_v1_0 --strategies direct
 ```
 
-An explicit `--version` that conflicts with a requested dataset is an error. For example, `--version 0.9.1 --dataset core_v1_0` fails instead of running an empty dataset.
+An explicit `--version` that conflicts with a requested dataset is an error. For example, `--version 0.9.1 --dataset cuj_v1_0` fails instead of running an empty dataset.
 
 The eval report (`bin/report_evals.py`) shows the protocol version and strategy of each run.
 
@@ -231,7 +231,7 @@ uv run main.py --model openai-api/llamacpp/gemma-4-e4b-it --strategies express -
 
 ```bash
 uv run main.py --model gemma --strategies express
-uv run main.py --model gemma-e2b --strategies express --dataset core_v1_0 --limit 3 --profile local
+uv run main.py --model gemma-e2b --strategies express --dataset cuj_v1_0 --limit 3 --profile local
 ```
 
 > [!IMPORTANT]
@@ -241,11 +241,11 @@ uv run main.py --model gemma-e2b --strategies express --dataset core_v1_0 --limi
 
 Scoring is a gated funnel. A sample must pass each stage to reach the next:
 
-1. Stage 1, schema validation. The Python evaluation runner parses the completion and runs strict validation against the active catalogs. When the solver already compiled the payload, the scorer reuses `metadata["compiled_messages"]` instead of parsing again.
-2. Stage 2, deterministic assertions. The sample's `assertions` block is checked against the compiled messages. A sample without `assertions` passes this stage.
-3. Stage 3, LLM judge. `measured_model_graded_qa` asks the grading model for a grade of `C` (correct), `P` (partial) or `I` (incorrect) against the sample's `target`. The judge is skipped when Stage 1 or 2 failed (grade `I`) or when `--no-judge` is set (grade `C`).
+1. Stage 1, schema validation (`stage1_schema_scorer`). The Python evaluation runner parses the completion and runs strict validation against the active catalogs (or verifies plain-text replies on `expect_no_ui` samples). When the solver already compiled the payload, the scorer reuses `metadata["compiled_messages"]` instead of parsing again.
+2. Stage 2, deterministic assertions (`stage2_assertions_scorer`). The sample's `assertions` block is checked against the compiled messages. A sample without `assertions` passes this stage.
+3. Stage 3, LLM judge (`stage3_rubric_judge`). The grading model evaluates each atomic binary criterion in `rubric_criteria` (returning `1.0` when all pass, `0.0` when any fails, or `NOANSWER` on malformed judge JSON after retry). The judge is skipped when Stage 1 or 2 failed (`0.0`, unless `--score-all-stage3` is passed) or when `--no-judge` is set (`1.0` when Stage 1 and 2 passed).
 
-`bin/report_evals.py` counts a sample as passed only when Stage 1 and 2 passed and the judge returned `C`. This is the number the CI threshold is applied to. For logs written before Stage 2 existed, the report falls back to the accuracy metric of the first scorer.
+`bin/report_evals.py` counts a sample as passed only when Stage 1, Stage 2, and Stage 3 all pass (`1.0`). This is the number the CI threshold is applied to, alongside `--stage1-threshold` for Stage 1 schema validity. Dual-schema parsing is retained for archived 2-stage (`a2ui_scorer` / `measured_model_graded_qa` with `C`/`P`/`I` grades) logs.
 
 ## Dataset fields
 
@@ -282,13 +282,14 @@ The tool cuts the conversation after the final user turn before the golden A2UI 
 `bin/expand_cases.py` writes deterministic variants of existing samples without calling a model. Each variant is named `<name>__<mutation>` and tagged with the mutation name.
 
 ```bash
-uv run ./bin/expand_cases.py --input datasets/core_v1_0.yaml --output datasets/expanded_v1_0.yaml \
-  --mutations multi_catalog,pruned,stateful_update
+uv run ./bin/expand_cases.py --input datasets/cuj_v1_0.yaml --output datasets/expanded_v1_0.yaml \
+  --mutations multi_catalog,pruned,stateful_update,mutated_catalog
 ```
 
 - `multi_catalog` makes the sample's catalog the first of two `catalogs`; the second is the MCP app catalog for the sample's protocol version.
 - `pruned` limits the primary catalog to `assertions.required_components` plus `Column`, `Row`, `Card`, `Text` and `Button`. Samples without `required_components` are skipped.
 - `stateful_update` seeds `initial_state` with a surface, adds a follow-up user turn, and limits `allowed_messages` to `updateComponents` and `updateDataModel`.
+- `mutated_catalog` re-targets a non-stateful, single-catalog v1.0 sample onto `datasets/catalogs/mutated_basic_v1.json` and removes unmutated `examples`.
 
 `--names a,b` limits the expansion to the named samples. Like `import_trace.py`, this tool writes only under `datasets/`.
 

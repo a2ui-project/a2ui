@@ -256,13 +256,17 @@ internal enum ModelPayloadValidator {
   // MARK: - Function Argument Validation
 
   /// Validates a function's argument dictionary against its canonical ``FunctionDefinition``.
+  ///
+  /// When `acceptsStringValue` is `true`, a resolved string in `arguments["value"]` is also
+  /// allowed against a numeric `value` parameter without widening the static wire schema.
   internal static func validateFunctionArguments(
     _ arguments: [String: JSONValue],
     definition: FunctionDefinition,
     types: [String: TypeDefinition],
     protocolVersion: A2UIProtocolVersion,
     allowDynamicExpressions: Bool,
-    allowNullValues: Bool
+    allowNullValues: Bool,
+    acceptsStringValue: Bool = false
   ) -> [A2UIErrorDetail] {
     let basePath = "functions.\(definition.name)"
     let ordered = OrderedDictionary(
@@ -288,10 +292,20 @@ internal enum ModelPayloadValidator {
       allowNullValues: allowNullValues,
       pathSeparator: "."
     )
+    var parameters = definition.parameters
+    if acceptsStringValue, arguments["value"]?.stringValue != nil,
+      let valueIndex = parameters.firstIndex(where: { $0.name == "value" }),
+      isNumericType(parameters[valueIndex].type, types: types)
+    {
+      parameters[valueIndex].type = .union(
+        variants: [parameters[valueIndex].type, .string()],
+        exclusive: false
+      )
+    }
     var errors: [A2UIErrorDetail] = []
     validateObjectMembers(
       ordered,
-      properties: definition.parameters,
+      properties: parameters,
       additionalProperties: definition.additionalParameters,
       atLeastOneOf: definition.atLeastOneOf,
       allowUnknownHere: false,
@@ -301,6 +315,26 @@ internal enum ModelPayloadValidator {
       into: &errors
     )
     return errors
+  }
+
+  private static func isNumericType(
+    _ type: TypeDefinition,
+    types: [String: TypeDefinition],
+    visitedRefs: Set<String> = []
+  ) -> Bool {
+    switch type.kind {
+    case .number:
+      return true
+    case .union(let variants, _, _, _):
+      return variants.contains { isNumericType($0, types: types, visitedRefs: visitedRefs) }
+    case .ref(let name, _):
+      guard !visitedRefs.contains(name), let target = types[name] else { return false }
+      var next = visitedRefs
+      next.insert(name)
+      return isNumericType(target, types: types, visitedRefs: next)
+    default:
+      return false
+    }
   }
 
   // MARK: - Surface Properties / Theme Validation

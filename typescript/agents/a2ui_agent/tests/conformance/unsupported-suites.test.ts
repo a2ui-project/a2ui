@@ -42,6 +42,7 @@ export const ACTIVE_SUITES: ReadonlySet<string> = new Set([
   'agent/direct_json/prompt_generator.yaml',
   'agent/direct_json/response_parser.yaml',
   'agent/direct_json/response_streaming.yaml',
+  'agent/experimental/catalog_inspector.yaml',
   'agent/express/compiler.yaml',
   'agent/express/decompiler.yaml',
   'agent/express/prompt_generator.yaml',

@@ -275,7 +275,8 @@ public final class DataContext {
         types: catalogTypes,
         protocolVersion: protocolVersion ?? .v10,
         allowDynamicExpressions: false,
-        allowNullValues: true
+        allowNullValues: true,
+        acceptsStringValue: function is any StringNumericValueAcceptingFunction
       )
       guard argErrors.isEmpty else {
         functionHandler?.handleFunctionError(
@@ -451,6 +452,7 @@ public final class DataContext {
       return true
     }
   }
+
   /// Looks up the function a v1.0 call runs, reporting any failure to the function handler.
   ///
   /// A reserved `@` system function belongs to no catalog: a call to one that carries a

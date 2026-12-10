@@ -652,16 +652,20 @@ public enum CatalogJSONSchemaCodec {
         state.declaresID = true
         return
       }
-      if ref.hasPrefix("#"), !context.visitedRefs.contains(ref),
-        let target = resolveLocalPointer(ref, in: root) ?? context.localDefs[refName]
-      {
-        if refName == "CatalogComponentCommon", let props = target["properties"]?.objectValue {
-          for (k, v) in props { state.deferredCommonProperties[k] = v }
-          return
+      if ref.hasPrefix("#") {
+        if !context.visitedRefs.contains(ref),
+          let target = resolveLocalPointer(ref, in: root) ?? context.localDefs[refName]
+        {
+          if refName == "CatalogComponentCommon", let props = target["properties"]?.objectValue {
+            for (k, v) in props { state.deferredCommonProperties[k] = v }
+            return
+          }
+          var nextCtx = context
+          nextCtx.visitedRefs.insert(ref)
+          extractComponentSchema(target, root: root, context: nextCtx, into: &state)
         }
-        var nextCtx = context
-        nextCtx.visitedRefs.insert(ref)
-        extractComponentSchema(target, root: root, context: nextCtx, into: &state)
+      } else {
+        state.hasUntranslatableRoot = true
       }
       return
     }
@@ -2154,10 +2158,15 @@ public enum CatalogJSONSchemaCodec {
     componentName: String
   ) throws {
     if let props = schema["properties"]?.objectValue {
-      for propName in props.keys where !UnicodeIdentifierValidator.isValidIdentifier(propName) {
-        throw A2UICatalogError(
-          "Invalid UAX #31 property identifier '\(propName)' in component '\(componentName)'"
-        )
+      for propName in props.keys {
+        // A flattened validation schema declares the envelope mixins as properties under their wire
+        // names, which are not UAX #31 identifiers.
+        if ComponentEnvelope.prefixedKeys.contains(propName) { continue }
+        guard UnicodeIdentifierValidator.isValidIdentifier(propName) else {
+          throw A2UICatalogError(
+            "Invalid UAX #31 property identifier '\(propName)' in component '\(componentName)'"
+          )
+        }
       }
     }
     if let allOf = schema["allOf"]?.arrayValue {

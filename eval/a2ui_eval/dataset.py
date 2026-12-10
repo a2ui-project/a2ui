@@ -17,7 +17,7 @@
 from collections.abc import Sequence
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import jsonschema
 import yaml
@@ -68,11 +68,14 @@ def _resolve_catalog_path(catalog_path: str) -> str:
     return catalog_path
 
 
-def _interpolate_version(path: str, version: str | None) -> str:
+def interpolate_version(path: str, version: str | None) -> str:
     """Fills the '{version}' placeholder and maps moved catalog locations."""
     if version:
         path = path.replace("{version}", _version_to_dir_name(version))
     return _resolve_catalog_path(path)
+
+
+_interpolate_version = interpolate_version
 
 
 def _normalize_catalog_specs(
@@ -97,12 +100,12 @@ def _normalize_catalog_specs(
     specs: list[dict[str, Any]] = []
     for raw in raw_specs:
         specs.append({
-            "path": _interpolate_version(raw["path"], version),
+            "path": interpolate_version(raw["path"], version),
             "catalog_id": raw.get("catalog_id"),
             "allowed_components": raw.get("allowed_components"),
             "allowed_functions": raw.get("allowed_functions"),
             "examples": [
-                _interpolate_version(e, version) for e in raw.get("examples") or []
+                interpolate_version(e, version) for e in raw.get("examples") or []
             ],
         })
     return specs
@@ -208,6 +211,18 @@ def _parse_messages(item: dict[str, Any]) -> list[ChatMessage]:
         )
 
 
+VALID_SPLITS = frozenset({"dev", "held_out", "all"})
+VALID_TRACKS = frozenset({"cuj", "protocol", "all"})
+PROTOCOL_DATASET_PREFIXES = ("protocol_",)
+
+
+def _dataset_track(dataset_name: str) -> Literal["cuj", "protocol"]:
+    """Classifies a dataset name into Track 2 ('protocol') or Track 1 ('cuj')."""
+    if dataset_name.startswith(PROTOCOL_DATASET_PREFIXES):
+        return "protocol"
+    return "cuj"
+
+
 def load_a2ui_dataset(
     file_path: str | Path | None = None,
     dataset: str | Sequence[str] | None = None,
@@ -215,12 +230,16 @@ def load_a2ui_dataset(
     version: str | None = None,
     format_name: str | None = None,
     tags: str | Sequence[str] | None = None,
+    split: Literal["dev", "held_out", "all"] = "all",
+    track: Literal["cuj", "protocol", "all"] = "all",
+    strategy: str | None = None,
 ) -> MemoryDataset:
     """Loads A2UI evaluation samples from YAML dataset files.
 
     Args:
         file_path: One dataset file to load; defaults to every YAML file in
-            `eval/datasets/`.
+            `eval/datasets/` (non-recursive, so `eval/datasets/calibration/` is
+            excluded).
         dataset: Dataset name(s) to keep, as a list or comma-separated string.
         default_catalog_path: Catalog used by samples that name none.
         version: Protocol version that fills the '{version}' placeholder and
@@ -229,7 +248,23 @@ def load_a2ui_dataset(
             workflow descriptions.
         tags: Tag(s) a sample must carry to be kept, as a list or
             comma-separated string. None keeps every sample.
+        split: Partition filter ('dev', 'held_out', or 'all'). Missing `split`
+            on legacy samples defaults to 'dev'.
+        track: Track filter ('cuj', 'protocol', or 'all'). When `strategy` is
+            'decision' and `track` is 'all', protocol datasets are excluded
+            unless explicitly named in `dataset`.
+        strategy: Optional strategy name (e.g. 'decision') for track routing.
     """
+    if split not in VALID_SPLITS:
+        raise ValueError(
+            f"Unsupported split '{split}'. Valid choices:"
+            f" {', '.join(sorted(VALID_SPLITS))}"
+        )
+    if track not in VALID_TRACKS:
+        raise ValueError(
+            f"Unsupported track '{track}'. Valid choices:"
+            f" {', '.join(sorted(VALID_TRACKS))}"
+        )
     with open(SCHEMA_PATH, "r", encoding="utf-8") as f:
         schema = json.load(f)
 
@@ -264,13 +299,24 @@ def load_a2ui_dataset(
                 continue
 
             # Skip datasets specifically targeted at another protocol version if version is set
-            if version == "0.9.1" and (
-                item_dataset.endswith("v1_0") or item_dataset == "core_v1_0"
-            ):
+            if version == "0.9.1" and item_dataset.endswith("v1_0"):
                 continue
             if version == "1.0" and (
                 item_dataset.endswith("v0_9_1") or item_dataset == "core_v0_9_1"
             ):
+                continue
+            item_track = _dataset_track(item_dataset)
+            if track != "all" and item_track != track:
+                continue
+            if (
+                not filter_names
+                and track == "all"
+                and (strategy == "decision" or format_name == "decision")
+                and item_track == "protocol"
+            ):
+                continue
+            item_split = item.get("split") or "dev"
+            if split != "all" and item_split != split:
                 continue
             if not _matches_tags(item, filter_tags):
                 continue
@@ -334,6 +380,10 @@ def load_a2ui_dataset(
                         "initial_state": item.get("initial_state"),
                         "stream_chunk_size": item.get("stream_chunk_size"),
                         "tags": list(item.get("tags") or []),
+                        "split": item_split,
+                        "track": item_track,
+                        "cuj_category": item.get("cuj_category"),
+                        "rubric_criteria": list(item.get("rubric_criteria") or []),
                         "assertions": item.get("assertions") or {},
                     },
                 )

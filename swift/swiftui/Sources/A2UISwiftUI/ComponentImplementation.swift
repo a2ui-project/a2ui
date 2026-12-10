@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import A2UICore
+import Foundation
 import JSONSchema
 import OrderedJSON
 import SwiftUI
@@ -45,6 +46,10 @@ public struct ComponentImplementation: ComponentAPI, @unchecked Sendable {
   public let definition: ComponentDefinition
 
   private let storedSchema: Schema?
+
+  /// Per-instance identity used by ``CatalogRegistry`` to diff catalog maps without comparing
+  /// view builder closures.
+  let identity = UUID()
 
   /// The JSON Schema validating the component's properties.
   public var schema: Schema {
