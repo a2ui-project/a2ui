@@ -1545,7 +1545,9 @@ function createCatalogInvoker<F extends FunctionApiLike>(
 
     return whenArgumentsSettle(rawArgs, abortSignal, resolvedArgs => {
       const runtimeSchema = getRuntimeArgumentSchema(fn);
-      const effectiveFn = runtimeSchema ? {...fn, definition: undefined, schema: runtimeSchema} : fn;
+      const effectiveFn = runtimeSchema
+        ? {...fn, definition: undefined, schema: runtimeSchema}
+        : fn;
       const safeArgs = validateFunctionCallArgs(
         name,
         effectiveFn,

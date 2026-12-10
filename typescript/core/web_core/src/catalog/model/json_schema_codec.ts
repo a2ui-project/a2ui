@@ -528,7 +528,11 @@ function convertAllOf(raw: Obj, allowComp: boolean, ctx: ConvCtx, meta: TypeMeta
   if (!branches.length || extractAtLeastOneOf(raw)) return undefined;
   const resolveLocal = (t: TD, seen = new Set<string>()): TD | undefined => {
     let cur = t;
-    while (cur.type === 'ref') {
+    while (cur.type === 'ref' || (cur.type === 'union' && cur.variants.length === 1)) {
+      if (cur.type === 'union') {
+        cur = cur.variants[0];
+        continue;
+      }
       if (ctx.convertingDefs.has(cur.ref) || seen.has(cur.ref)) return undefined;
       seen.add(cur.ref);
       const target = ctx.localTypes.get(cur.ref);
@@ -659,7 +663,7 @@ function convertNode(raw: unknown, allowComp: boolean, ctx: ConvCtx): TD {
   const isObjAny = raw['type'] === 'object' || isPlainRecord(raw['properties']);
   let unionKey: 'oneOf' | 'anyOf' | undefined;
   if (!multiFmts) {
-    if (Array.isArray(raw['oneOf'])) unionKey = 'oneOf';
+    if (Array.isArray(raw['oneOf']) && !isPlainRecord(raw['properties'])) unionKey = 'oneOf';
     else if (Array.isArray(raw['anyOf']) && !isObjAny) unionKey = 'anyOf';
   }
   if (unionKey) {
@@ -793,7 +797,14 @@ function collectComponentParts(schema: Obj, rawDefs: Readonly<Obj>) {
         continue;
       }
       if (!isPlainRecord(ps)) continue;
-      if (hasId && key === 'catalogId' && ps['type'] === 'string') {
+      if (
+        hasId &&
+        key === 'catalogId' &&
+        ps['type'] === 'string' &&
+        (!Object.hasOwn(propsObj, 'component') ||
+          ps['description'] ===
+            'The catalog ID for this component, overriding any surface-level default catalogId.')
+      ) {
         inlineStdMixins.add('catalogId');
         continue;
       }

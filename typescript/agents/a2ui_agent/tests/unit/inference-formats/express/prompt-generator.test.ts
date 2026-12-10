@@ -17,7 +17,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import {fileURLToPath} from 'url';
-import {describe, it, expect, vi} from 'vitest';
+import {describe, it, expect} from 'vitest';
 import {AgentToRendererMessage} from '../../../../src/internal/web-core.js';
 import {loadBasicCatalog} from '../../../helpers/basic-catalogs.js';
 import {
@@ -28,7 +28,6 @@ import {
 import {compileSurfaces, surface, text} from '../../../helpers/express.js';
 import {A2uiCatalogError} from '../../../../src/errors.js';
 import {ExpressPromptGenerator} from '../../../../src/inference-formats/express/prompt-generator.js';
-import {CatalogSchemaHelper} from '../../../../src/inference-formats/express/schema-helper.js';
 
 const basicCatalogV10 = loadBasicCatalog('1.0');
 const basicCatalogV09 = loadBasicCatalog('v0.9');
@@ -1214,25 +1213,11 @@ describe('ExpressPromptGenerator', () => {
           });
         };
 
-        const dereference = vi.spyOn(CatalogSchemaHelper.prototype, 'dereferenceLocalSchema');
-        try {
-          const callsAt = (depth: number): number => {
-            const cat = chainCatalog(depth);
-            const generator = new ExpressPromptGenerator([cat]);
-            dereference.mockClear();
-            const instructions = generator.generateCatalogInstructions(cat);
-            expect(instructions).toContain(expected);
-            return dereference.mock.calls.length;
-          };
-          const shallow = callsAt(6);
-          const deep = callsAt(12);
-          // Doubling the depth doubles the definitions. Resolving a definition once per path
-          // instead of once per call multiplies the work by 58 or more.
-          expect(shallow).toBeGreaterThan(0);
-          expect(deep).toBeLessThanOrEqual(3 * shallow);
-        } finally {
-          dereference.mockRestore();
-        }
+        // Depth 25 creates 2^25 (>33M) paths if shared local $defs are expanded per path
+        // instead of resolved once onto CatalogModel / memoized during union traversal.
+        const cat = chainCatalog(25);
+        const instructions = new ExpressPromptGenerator([cat]).generateCatalogInstructions(cat);
+        expect(instructions).toContain(expected);
       },
     );
 
