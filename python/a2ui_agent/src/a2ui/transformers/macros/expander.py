@@ -16,7 +16,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Mapping, Sequence, Set as AbstractSet
+import contextlib
 import copy
 from dataclasses import dataclass
 import logging
@@ -24,6 +26,7 @@ from typing import Any, Literal
 
 from pydantic_core import PydanticSerializationError
 
+from a2ui.builder.core import ComponentBuilderNode
 from a2ui.catalog_transformers import ComponentPruningTransformer
 from a2ui.constants import CATALOG_COMPONENTS_KEY
 from a2ui.core import (
@@ -54,7 +57,21 @@ from a2ui.utils.component_envelope import (
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_MAX_CONCURRENCY = 16
+
 _DEFAULT_MACRO_CATALOG_ID = "https://a2ui.org/catalogs/macros"
+
+
+def _validate_max_concurrency(max_concurrency: int | None) -> None:
+    """Validates that ``max_concurrency`` is ``None`` or an ``int >= 1``."""
+    if max_concurrency is not None and not (
+        isinstance(max_concurrency, int)
+        and not isinstance(max_concurrency, bool)
+        and max_concurrency >= 1
+    ):
+        raise ValueError(
+            f"max_concurrency must be an int >= 1, got {max_concurrency!r}."
+        )
 
 
 def _instance_envelope_value(
@@ -202,12 +219,14 @@ class MacroExpander:
        augmenting the sole catalog in place in v0.9).
     2. ``transform_to_inference_catalog``: Purely augments a single base catalog
        in place with synthesized macro component schemas.
-    3. ``transform_to_transport``: Purely lowers outbound inference messages by
-       expanding macro components into flat primitive ASTs. In v1.0, generated
-       builders carry explicit ``@catalogId`` and function ``catalogId``
-       attributes, and ``createSurface.catalogId`` pointing at this expander's
-       macro catalog is stripped to produce a defaultless v1.0 surface.
-    4. ``transform_to_inference``: Identity pass-through.
+    3. ``transform_to_transport``: Asynchronously and purely lowers outbound
+       inference messages by expanding macro components into flat primitive
+       ASTs (supporting both sync and ``async def`` macros, running sibling
+       macros concurrently). In v1.0, generated builders carry explicit
+       ``@catalogId`` and function ``catalogId`` attributes, and
+       ``createSurface.catalogId`` pointing at this expander's macro catalog
+       is stripped to produce a defaultless v1.0 surface.
+    4. ``transform_to_inference``: Async identity pass-through.
     """
 
     def __init__(
@@ -218,6 +237,7 @@ class MacroExpander:
         catalog_id: str | None = None,
         protocol_version: str | ProtocolVersion | None = None,
         on_error: Literal["passthrough", "raise"] = "raise",
+        max_concurrency: int | None = DEFAULT_MAX_CONCURRENCY,
     ):
         """Initializes the stateless macro expander.
 
@@ -244,13 +264,20 @@ class MacroExpander:
                 runtime: ``"raise"`` (default) raises ``A2uiValidationError``;
                 ``"passthrough"`` logs the error and retains the unexpanded
                 component.
+            max_concurrency: Default upper bound on simultaneously executing
+                macro invocations per ``transform_to_transport`` call (must be
+                an ``int >= 1``, defaulting to ``DEFAULT_MAX_CONCURRENCY`` = 16).
+                Pass ``None`` to disable the concurrency cap. Can be overridden
+                per call on ``transform_to_transport``.
         """
         if on_error not in ("passthrough", "raise"):
             raise ValueError(
                 f"Invalid on_error policy {on_error!r}; expected 'passthrough' or"
                 " 'raise'."
             )
+        _validate_max_concurrency(max_concurrency)
         self.on_error: Literal["passthrough", "raise"] = on_error
+        self.max_concurrency: int | None = max_concurrency
         self.macros: list[_MacroMetadata] = []
         seen_names: set[str] = set()
         if macros:
@@ -325,7 +352,7 @@ class MacroExpander:
         """Returns whether a macro with ``name`` is registered on this expander."""
         return self.processor.has_macro(name)
 
-    def expand_macro(
+    async def expand_macro(
         self,
         name: str,
         args: Mapping[str, Any],
@@ -333,7 +360,7 @@ class MacroExpander:
         instance_id: str | None = None,
         protocol_version: str | ProtocolVersion | None = None,
     ) -> list[dict[str, Any]]:
-        """Expands a registered macro (and any nested macros it emits) into flat component dicts.
+        """Asynchronously expands a registered sync or async macro (and any nested macros) into flat component dicts.
 
         Args:
             name: Registered macro component name.
@@ -387,11 +414,16 @@ class MacroExpander:
             strict=True,
         )
         try:
-            expanded, emitted_family = self.processor._expand_with_family(
+            root_node, emitted_family = await self.processor.invoke(
                 name,
                 dict(args),
-                instance_id=instance_id,
                 protocol_version=ver_str,
+            )
+            expanded = self.processor.flatten_result(
+                name,
+                root_node,
+                check_v1_0_names=emitted_family == "1.0",
+                instance_id=instance_id,
             )
             if ver_family is None and emitted_family is not None:
                 ctx = _ExpansionContext(
@@ -406,7 +438,7 @@ class MacroExpander:
                     is_v1_0=emitted_family == "1.0",
                     strict=True,
                 )
-            return self._expand_component_list(expanded, ctx=ctx, depth=1)
+            return await self._expand_component_list(expanded, ctx=ctx, depth=1)
         except (A2uiRecursionError, A2uiCatalogError, A2uiValidationError):
             raise
         except RecursionError as exc:
@@ -764,22 +796,41 @@ class MacroExpander:
             )
         return msg_dict, prepared_bodies
 
-    def transform_to_transport(
+    async def transform_to_transport(
         self,
         messages: Sequence[AgentToRendererMessage],
+        *,
+        max_concurrency: int | None = None,
     ) -> list[AgentToRendererMessage]:
-        """Purely lowers outbound inference messages by expanding macro components into primitive subtrees.
+        """Purely and asynchronously lowers outbound messages, expanding sibling macros in parallel.
+
+        Supports both synchronous and ``async def`` ``@macro`` functions.
+        Synchronous macros run inline on the event loop without thread
+        offloading. Within each component list, independent macro invocations
+        execute concurrently (optionally bounded per call by
+        ``max_concurrency``) while preserving original component order.
 
         Args:
             messages: Sequence of strongly-typed AgentToRendererMessage envelopes.
+            max_concurrency: Optional per-call upper bound on simultaneously
+                executing macro invocations (must be an ``int >= 1``). Omitting
+                it or passing ``None`` uses ``self.max_concurrency``.
 
         Returns:
             List containing the lowered messages with expanded primitive components.
+
+        Raises:
+            ValueError: If ``max_concurrency`` is not ``None`` and is not an
+                ``int >= 1``.
         """
+        _validate_max_concurrency(max_concurrency)
         if not self.macros and self._target_family is None:
             return list(messages)
 
         batch_surfaces: dict[str, str | None] = {}
+        effective = self.max_concurrency if max_concurrency is None else max_concurrency
+        semaphore = asyncio.Semaphore(effective) if effective is not None else None
+
         result: list[AgentToRendererMessage] = []
         for msg in messages:
             prepared = self._prepare_message(msg, batch_surfaces=batch_surfaces)
@@ -789,8 +840,8 @@ class MacroExpander:
             msg_dict, bodies = prepared
             for item in bodies:
                 if item.components is not None:
-                    expanded = self._expand_component_list(
-                        item.components, ctx=item.ctx
+                    expanded = await self._expand_component_list(
+                        item.components, ctx=item.ctx, semaphore=semaphore
                     )
                     if expanded is not item.components:
                         item.body["components"] = expanded
@@ -798,7 +849,7 @@ class MacroExpander:
             result.append(self._assemble_message(msg, msg_dict, bodies))
         return result
 
-    def transform_to_inference(
+    async def transform_to_inference(
         self, messages: Sequence[AgentToRendererMessage]
     ) -> list[AgentToRendererMessage]:
         """Lifts transport messages to inference level (safe identity pass-through)."""
@@ -921,15 +972,40 @@ class MacroExpander:
         logger.error("Failed to expand macro %r: %s", inv.name, exc, exc_info=exc)
         return [comp]
 
-    def _expand_component_list(
+    async def _expand_component_list(
         self,
         components: list[dict[str, Any]],
         *,
         ctx: _ExpansionContext,
         depth: int = 0,
+        semaphore: asyncio.Semaphore | None = None,
         reserved_ids: AbstractSet[str] | None = None,
     ) -> list[dict[str, Any]]:
-        """Expands macro components in a flat component list."""
+        """Asynchronously expands macro components, running sibling I/O in parallel."""
+        slots, changed = await self._expand_component_list_slots(
+            components,
+            ctx=ctx,
+            depth=depth,
+            semaphore=semaphore,
+            reserved_ids=reserved_ids,
+        )
+        if not changed:
+            return components
+        expanded: list[dict[str, Any]] = []
+        for slot in slots:
+            expanded.extend(slot)
+        return expanded
+
+    async def _expand_component_list_slots(
+        self,
+        components: list[dict[str, Any]],
+        *,
+        ctx: _ExpansionContext,
+        depth: int = 0,
+        semaphore: asyncio.Semaphore | None = None,
+        reserved_ids: AbstractSet[str] | None = None,
+    ) -> tuple[list[list[dict[str, Any]]], bool]:
+        """Expands each component slot: parallel async invoke, sequential flattening with live ID reservation, then level-by-level recursion."""
         if depth > ctx.max_depth:
             raise A2uiRecursionError(
                 f"Macro expansion exceeded maximum recursion depth of {ctx.max_depth}."
@@ -940,34 +1016,142 @@ class MacroExpander:
             if isinstance(item, dict) and isinstance(item.get("id"), str):
                 known_ids.add(item["id"])
 
-        changed = False
-        expanded: list[dict[str, Any]] = []
-        for comp in components:
+        slots: list[list[dict[str, Any]]] = []
+        pending: list[tuple[int, dict[str, Any], _ResolvedInvocation]] = []
+        for idx, comp in enumerate(components):
             if not isinstance(comp, dict):
-                expanded.append(comp)
+                slots.append([comp])
                 continue
-
             inv = self._resolve_macro_invocation(
                 comp,
                 ctx=ctx,
                 depth=depth,
             )
             if inv is None:
-                expanded.append(comp)
+                slots.append([comp])
                 continue
+            slots.append([])
+            pending.append((idx, comp, inv))
 
+        if not pending:
+            return slots, False
+
+        # Set once a sibling fails or the caller cancels, so siblings queued on the
+        # semaphore do not start new macro work afterwards.
+        aborted = False
+
+        async def _invoke_resolved(
+            comp: dict[str, Any], inv: _ResolvedInvocation
+        ) -> (
+            tuple[ComponentBuilderNode, MacroVersionFamily | None]
+            | list[dict[str, Any]]
+        ):
+            nonlocal aborted
+            try:
+                # Acquire semaphore strictly around macro execution (not across recursive
+                # nested expansion) so max_concurrency=1 cannot deadlock on nested macros.
+                async with (
+                    semaphore if semaphore is not None else contextlib.nullcontext()
+                ):
+                    if aborted:
+                        return [comp]
+                    return await self.processor.invoke(
+                        inv.name,
+                        inv.params,
+                        protocol_version=ctx.protocol_version,
+                    )
+            except Exception as exc:
+                try:
+                    return self._handle_expansion_error(
+                        exc,
+                        inv=inv,
+                        max_depth=ctx.max_depth,
+                        comp=comp,
+                        strict=ctx.strict,
+                    )
+                except BaseException:
+                    aborted = True
+                    raise
+
+        async def _cancel_and_drain(tasks: list[asyncio.Task[Any]]) -> None:
+            """Cancels unfinished siblings once and waits for their cleanup to finish."""
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            outer_cancel: asyncio.CancelledError | None = None
+            while not_done := [task for task in tasks if not task.done()]:
+                try:
+                    # ``asyncio.wait`` never cancels its tasks, so siblings see one
+                    # cancellation per cancel request (like ``asyncio.TaskGroup``).
+                    await asyncio.wait(not_done)
+                except asyncio.CancelledError as cancel_exc:
+                    # A further cancel request of the caller is forwarded once.
+                    outer_cancel = cancel_exc
+                    for task in not_done:
+                        task.cancel()
+            for task in tasks:
+                if not task.cancelled():
+                    task.exception()  # Mark retrieved; the caller raises the first.
+            if outer_cancel is not None:
+                raise outer_cancel
+
+        # Phase 1: Run sibling macro invocations concurrently (with structured cancellation).
+        outcomes: list[
+            tuple[ComponentBuilderNode, MacroVersionFamily | None]
+            | list[dict[str, Any]]
+        ]
+        if len(pending) == 1:
+            _, comp0, inv0 = pending[0]
+            outcomes = [await _invoke_resolved(comp0, inv0)]
+        else:
+            tasks = [
+                asyncio.create_task(_invoke_resolved(comp, inv))
+                for _, comp, inv in pending
+            ]
+            try:
+                await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+            except BaseException:
+                aborted = True
+                await _cancel_and_drain(tasks)
+                raise
+            failed = next(
+                (
+                    task
+                    for task in tasks
+                    if task.done()
+                    and not task.cancelled()
+                    and task.exception() is not None
+                ),
+                None,
+            )
+            if failed is not None:
+                aborted = True
+                await _cancel_and_drain(tasks)
+                error = failed.exception()
+                assert error is not None
+                raise error
+            outcomes = [task.result() for task in tasks]
+
+        # Phase 2: Flatten returned trees sequentially in input slot order,
+        # accumulating emitted IDs in ``known_ids`` so later siblings never collide.
+        changed = False
+        nested_groups: list[tuple[int, list[dict[str, Any]]]] = []
+        for (idx, comp, inv), outcome in zip(pending, outcomes):
+            if isinstance(outcome, list):
+                slots[idx] = outcome
+                continue
+            root_node, resolved_family = outcome
             sibling_ids = (
                 known_ids - {inv.instance_id}
                 if inv.instance_id is not None
                 else set(known_ids)
             )
-
             try:
-                expanded_macro = self.processor.expand(
+                expanded_macro = self.processor.flatten_result(
                     inv.name,
-                    inv.params,
+                    root_node,
+                    check_v1_0_names=resolved_family == "1.0",
                     instance_id=inv.instance_id,
-                    protocol_version=ctx.protocol_version,
                     reserved_ids=sibling_ids,
                 )
                 _apply_envelope_fields(
@@ -977,30 +1161,48 @@ class MacroExpander:
                     instance_id=inv.instance_id,
                     protocol_version=ctx.protocol_version,
                 )
-                expanded_sub = self._expand_component_list(
-                    expanded_macro,
-                    ctx=ctx,
-                    depth=depth + 1,
-                    reserved_ids=sibling_ids,
-                )
             except Exception as exc:
-                expanded.extend(
-                    self._handle_expansion_error(
-                        exc,
-                        inv=inv,
-                        max_depth=ctx.max_depth,
-                        comp=comp,
-                        strict=ctx.strict,
-                    )
+                slots[idx] = self._handle_expansion_error(
+                    exc,
+                    inv=inv,
+                    max_depth=ctx.max_depth,
+                    comp=comp,
+                    strict=ctx.strict,
                 )
             else:
                 changed = True
-                for emitted in expanded_sub:
+                for emitted in expanded_macro:
                     if isinstance(emitted, dict) and isinstance(emitted.get("id"), str):
                         known_ids.add(emitted["id"])
-                expanded.extend(expanded_sub)
+                slots[idx] = expanded_macro
+                nested_groups.append((idx, expanded_macro))
 
-        return expanded if changed else components
+        # Phase 3: Expand nested macros level-by-level so nested siblings also run
+        # concurrently while sharing the full ``known_ids`` set.
+        if nested_groups:
+            flat_next: list[dict[str, Any]] = []
+            owner_slots: list[int] = []
+            for idx, group in nested_groups:
+                for item in group:
+                    flat_next.append(item)
+                    owner_slots.append(idx)
+            sub_slots, sub_changed = await self._expand_component_list_slots(
+                flat_next,
+                ctx=ctx,
+                depth=depth + 1,
+                semaphore=semaphore,
+                reserved_ids=known_ids,
+            )
+            if sub_changed:
+                rebuilt: dict[int, list[dict[str, Any]]] = {
+                    idx: [] for idx, _ in nested_groups
+                }
+                for owner_idx, sub_slot in zip(owner_slots, sub_slots):
+                    rebuilt[owner_idx].extend(sub_slot)
+                for idx, items in rebuilt.items():
+                    slots[idx] = items
+
+        return slots, changed
 
 
 __all__ = ["MacroExpander"]

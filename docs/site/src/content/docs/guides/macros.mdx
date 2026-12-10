@@ -287,7 +287,7 @@ for part in parts:
     if isinstance(part, TextPart):
         text_reply.append(part.text)
     elif isinstance(part, A2uiPart):
-        transport_messages.extend(expander.transform_to_transport(part.a2ui))
+        transport_messages.extend(await expander.transform_to_transport(part.a2ui))
 
 wire_payload = [
     msg.model_dump(by_alias=True, exclude_none=True)
@@ -443,7 +443,7 @@ parts = processor.parse_response(llm_output)
 inference_messages = [
     msg for part in parts if isinstance(part, A2uiPart) for msg in part.a2ui
 ]
-transport_messages = expander.transform_to_transport(inference_messages)
+transport_messages = await expander.transform_to_transport(inference_messages)
 ```
 
 In v1.0, `transform_catalogs` purely appends an inference-only sidecar catalog for your macros without mutating the expander. Because generated v1.0 builders self-stamp their own `CATALOG_ID`, expanding `TripSummary` emits `Card`, `Column`, `Text`, and `BoardingPass` components already tagged with their owning `@catalogId` and strips any macro-sidecar `createSurface.catalogId` to produce a defaultless v1.0 surface.

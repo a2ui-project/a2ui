@@ -1075,7 +1075,7 @@ class ToolPointerBinder:
             questions,
             timeout_seconds=timeout_seconds,
         )
-        return self._finalize_target(
+        return await self._finalize_target(
             selected_target,
             questions=questions,
             answer_map=answer_map,
@@ -1164,7 +1164,7 @@ class ToolPointerBinder:
                 decision_calls=calls,
             )
 
-        return self._finalize_target(
+        return await self._finalize_target(
             target,
             questions=slot_questions_by_target[target.target_key],
             answer_map=answer_map,
@@ -1244,7 +1244,7 @@ class ToolPointerBinder:
             timeout_seconds=timeout_seconds,
         )
 
-    def _finalize_target(
+    async def _finalize_target(
         self,
         target: TargetSpec,
         *,
@@ -1297,7 +1297,9 @@ class ToolPointerBinder:
 
         transformed: list[AgentToRendererMessage] = list(raw_messages)
         if self._macro_expander is not None:
-            transformed = list(self._macro_expander.transform_to_transport(transformed))
+            transformed = list(
+                await self._macro_expander.transform_to_transport(transformed)
+            )
         if renderer_state is not None:
             renderer_state.commit(transformed)
         else:
