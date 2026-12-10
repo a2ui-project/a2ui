@@ -523,6 +523,11 @@ A stateless check sees one outbound payload at a time, the agent-to-renderer mes
 
 An agent that keeps one `MessageProcessor` across a session and runs its own outbound messages through it holds that tree. References then resolve against the components the surface already has, and cycles are found across the whole surface instead of one payload at a time. The renderer runs these same checks when the payload arrives, so an agent that runs them first catches a bad payload before sending it rather than after.
 
+`RendererState` exposes two convenience APIs on top of `transaction`, `apply`, and `check_topology`:
+
+- **`RendererState.commit(payload)`**: Runs `apply(payload)` and `check_topology(touched)` atomically inside a `transaction`, returning the touched surface IDs in first-seen order. An empty payload (`[]`) returns `[]` without mutating state. If any message or resulting topology check fails, the entire turn is rolled back (including newly created surfaces, component edits, data model edits, and `surface_catalogs` tracking) and the validation error propagates.
+- **`RendererState.surface_catalogs` (TypeScript/Dart `surfaceCatalogs`)**: Read-only snapshot mapping each currently tracked surface ID to its default catalog ID, or `None`/`null` for a v1.0 surface created without a default catalog. Creating a surface adds its entry, deleting a surface removes it, and a rolled-back turn leaves the snapshot unchanged.
+
 #### Agent-callable functions
 
 A function is agent-callable when its catalog `allowedCallers` is `"agentOnly"` or `"rendererOrAgent"` (default `"rendererOnly"`). Prompt generators MUST list only agent-callable functions as targets of `callRendererFunction`. Parsers and `ResponseStream`, or the core `MessageProcessor` they delegate to, MUST reject a `callRendererFunction` that names a function that is not agent-callable in the negotiated catalogs with `A2uiValidationError`. `catalog_definition.json` already forbids `requiresUserActivation: true` on agent-callable functions; an SDK MAY also exclude activation-gated functions as a safeguard, as Dart does in [`prompt_generator.dart`](../../dart/a2ui_agent/lib/src/inference_formats/express/prompt_generator.dart).
@@ -859,6 +864,16 @@ def read_renderer_capabilities(
     pass
 ```
 
+#### Experimental Utilities (`a2ui.utils.experimental` / `@a2ui/agent/experimental` / `package:a2ui_agent/experimental.dart`)
+
+These interim read-only catalog schema inspection helpers are exported from each SDK's experimental entrypoint and are scheduled to be superseded by canonical `CatalogModel` and `ComponentDefinition` abstractions in `a2ui-core`:
+
+- **`PropertyKind`**: Classification of a non-structural component property: `"child"`, `"child_list"`, `"named_child_array"`, `"action"`, `"enum"`, `"data_value"`, `"literal"`, or `"structured"`.
+- **`PropertyValueType`**: Normalized JSON value type for a property: `"string"`, `"number"`, `"boolean"`, `"array"`, `"object"`, or `"any"`.
+- **`PropertyInfo`**: Immutable descriptor for a single component property carrying `name`, `required`, `kind`, `value_type` (`valueType`), `is_integer` (`isInteger`), `description`, `enum_values` (`enumValues`), `child_id_key` (`childIdKey`), and `label_key` (`labelKey`).
+- **`CatalogSchemaInspector`**: Read-only typed inspector over a single v0.9+ `CatalogApi` (rejecting deprecated v0.8 catalogs with `A2uiCatalogError`). Provides `for_catalogs` (`forCatalogs`) to validate and build an ordered read-only map of inspectors (rejecting empty lists, duplicate IDs, mixed release lines, and multi-catalog pre-v1.0 sets with `A2uiCatalogError`), plus `catalog_id` (`catalogId`), `protocol_version` (`protocolVersion`), `component_names()` (`componentNames()`), `component_description()` (`componentDescription()`), `component_properties()` (`componentProperties()`), `component_required()` (`componentRequired()`), `component_property_infos()` (`componentPropertyInfos()`), `property_info()` (`propertyInfo()`), `is_checkable()` (`isCheckable()`), `custom_envelope_properties()` (`customEnvelopeProperties()`), `allowed_parents()` (`allowedParents()`), and `allowed_children()` (`allowedChildren()`). Lookups for unknown components or properties raise a lookup error (`KeyError` in Python, `RangeError` in TypeScript, `ArgumentError` in Dart). Structural and standard envelope keys (`component`, `id`, `catalogId`, `checks`, `accessibility`, `metadata`, `@catalogId`, `@checks`, `@accessibility`, `@metadata`) are excluded from `component_properties()` and `component_required()` unless overridden as custom properties (`custom_envelope_properties()`).
+- **`resolve_default_catalog_id(catalogs)` (TypeScript/Dart `resolveDefaultCatalogId`)**: Validates `catalogs` with the same compatibility rules as `for_catalogs`, returning the sole catalog's ID when a single catalog is active, or `None`/`null` when multiple v1.0 catalogs are active.
+
 ---
 
 ## 4. Inference Format Strategy Implementations
@@ -1164,6 +1179,8 @@ The suites covering this document live under `conformance/agent/`:
 | `catalog_resolution.yaml`             | `resolve_catalogs`: capability matching, preference order, and inline catalog negotiation        |
 | `catalog_transformer.yaml`            | `ComponentPruningTransformer` and `FunctionPruningTransformer` allowlist filtering               |
 | `renderer_capabilities.yaml`          | `read_renderer_capabilities`: transport metadata extraction and entry validation across versions |
+| `renderer_state.yaml`                 | `RendererState`: multi-turn stateful validation, `commit`, `surface_catalogs`, and rollback      |
+| `experimental/catalog_inspector.yaml` | Experimental `CatalogSchemaInspector`, `PropertyInfo`, and `resolve_default_catalog_id`          |
 | `request_processor.yaml`              | `InferenceFormatFactory.create_format`, `A2uiGenerator.create_processor` and `resolve_catalogs`  |
 
 Suites under `conformance/agent/legacy/` describe the earlier interface of `kotlin/agent_sdk_legacy`, which runs them. `python/a2ui_agent` implements the current interface above and runs none of them. The TypeScript agent harness runs the subset of `legacy/parser.yaml` and `legacy/inference_format.yaml` that the current suites do not supersede ([`loader.ts`](../../typescript/agents/a2ui_agent/tests/conformance/loader.ts)).

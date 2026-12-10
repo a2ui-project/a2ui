@@ -96,22 +96,17 @@ def run_evaluation(
     thinking_budget: int | None = None,
     epochs: int | None = None,
     temperature: float | None = None,
+    split: str = "dev",
+    dataset: str | None = None,
 ) -> bool:
     """Runs the evaluation framework for a target format strategy.
 
-    Args:
-        format_name: The name of the target inference format strategy.
-        model: The evaluation model identifier.
-        prompts: Optional list of prompt names to filter evaluation.
-        sanity: Whether to execute a quick two-sample sanity run.
-        log_dir: The target output directory path for evaluation logs.
-        thinking_budget: Optional thinking budget constraint for reasoning models.
-        epochs: Optional number of evaluation epochs.
-        temperature: Optional generation temperature.
-
-    Returns:
-        Whether the evaluation command completed successfully.
+    Enforces `split == "dev"` so the optimizer never hillclimbs on `held_out`.
     """
+    if split != "dev":
+        raise ValueError(
+            f"Optimizer must run on split='dev' to prevent leakage; got '{split}'."
+        )
     print(f"Running evaluation for strategy '{format_name}' using model '{model}'...")
     curr = os.path.dirname(os.path.abspath(__file__))
     while curr and not os.path.exists(os.path.join(curr, "main.py")):
@@ -135,7 +130,11 @@ def run_evaluation(
         model,
         "--log-dir",
         log_dir,
+        "--split",
+        split,
     ]
+    if dataset:
+        cmd.extend(["--dataset", dataset])
 
     if thinking_budget is not None:
         cmd.extend(["--thinking-budget", str(thinking_budget)])

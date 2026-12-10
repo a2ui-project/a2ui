@@ -237,7 +237,8 @@ void main() {
           to: 'dev@google.com',
           text:
               '*From triage bot, ping:* '
-              '<https://github.com/a2ui-project/a2ui/issues/7|A &lt;b&gt; &amp; c>\n'
+              '<https://github.com/a2ui-project/a2ui/issues/7|'
+              '#7: A &lt;b&gt; &amp; c>\n'
               'This `P1` issue has had no update from the team for 31 days. '
               'Please post an update, or change the priority or assignee if '
               'the plan has changed. If nothing changes in 7 days, the issue '
@@ -449,7 +450,98 @@ void main() {
         outbox.messages.single.text.split('\n').first,
         '*From triage bot, ping:* '
         '<https://github.com/a2ui-project/a2ui/issues/1|'
-        'Crash ｜ *Fake* &lt;https://x.test｜link&gt; end>',
+        '#1: Crash ｜ *Fake* &lt;https://x.test｜link&gt; end>',
+      );
+    });
+
+    test('sends each assignee one message with all their items', () async {
+      final github = FakeGitHub([
+        issue(number: 3, assignees: ['dev', 'lead'], title: 'Third'),
+        issue(
+          number: 2,
+          pullRequest: true,
+          labels: [],
+          createdDaysAgo: 15,
+          title: 'Second',
+        ),
+        issue(number: 9, assignees: ['lead'], title: 'Ninth'),
+      ]);
+      final outbox = FakeOutbox();
+      final Run r = await run(
+        github,
+        outbox: outbox,
+        chatUsers: {'dev': 'dev@google.com', 'lead': 'lead@google.com'},
+      );
+
+      expect(github.posted.map((p) => p.number), [2, 3, 9]);
+      expect(outbox.messages.map((m) => (m.login, m.to)), [
+        ('dev', 'dev@google.com'),
+        ('lead', 'lead@google.com'),
+      ]);
+      expect(
+        outbox.messages.first.text,
+        '*From triage bot, ping:* 2 items need your action:\n'
+        '\n'
+        '• <https://github.com/a2ui-project/a2ui/pull/2|#2: Second>\n'
+        'This PR from an out-of-team contributor has had no response from the '
+        'team for 15 days. Please review it, or tell the author what is next. '
+        'If nothing changes in 7 days, the PR gets `status: needs-triage` and '
+        'goes back to the weekly triage.\n'
+        '\n'
+        '• <https://github.com/a2ui-project/a2ui/issues/3|#3: Third>\n'
+        'This `P1` issue has had no update from the team for 31 days. Please '
+        'post an update, or change the priority or assignee if the plan has '
+        'changed. If nothing changes in 7 days, the issue gets '
+        '`status: needs-triage` and goes back to the weekly triage.',
+      );
+      expect(
+        outbox.messages.last.text,
+        allOf(
+          startsWith('*From triage bot, ping:* 2 items need your action:\n'),
+          contains('• <https://github.com/a2ui-project/a2ui/issues/3|#3: '),
+          contains('• <https://github.com/a2ui-project/a2ui/issues/9|#9: '),
+        ),
+      );
+      expect(r.result, (due: 3, pinged: 3, failed: 0));
+    });
+
+    test('messages only about the items it pinged', () async {
+      final github = FakeGitHub(
+        [issue(number: 1), issue(number: 2)],
+        failing: {1},
+      );
+      final outbox = FakeOutbox();
+      await run(github, outbox: outbox, chatUsers: {'dev': 'dev@google.com'});
+
+      expect(
+        outbox.messages.single.text,
+        startsWith(
+          '*From triage bot, ping:* '
+          '<https://github.com/a2ui-project/a2ui/issues/2|#2: Crash on start>',
+        ),
+      );
+    });
+
+    test('lists an item once for assignees of one Google account', () async {
+      final github = FakeGitHub([
+        issue(number: 1, assignees: ['dev', 'dev-alt']),
+      ]);
+      final outbox = FakeOutbox();
+      await run(
+        github,
+        outbox: outbox,
+        chatUsers: {'dev': 'dev@google.com', 'dev-alt': 'dev@google.com'},
+      );
+
+      expect(outbox.messages.map((m) => (m.login, m.to)), [
+        ('dev', 'dev@google.com'),
+      ]);
+      expect(
+        outbox.messages.single.text,
+        startsWith(
+          '*From triage bot, ping:* '
+          '<https://github.com/a2ui-project/a2ui/issues/1|#1: Crash on start>',
+        ),
       );
     });
 
@@ -479,7 +571,7 @@ void main() {
     });
 
     test('prints the comments and posts nothing in a dry run', () async {
-      final github = FakeGitHub([issue()]);
+      final github = FakeGitHub([issue(number: 1), issue(number: 2)]);
       final outbox = FakeOutbox();
       final Run r = await run(
         github,
@@ -491,9 +583,10 @@ void main() {
       expect(github.posted, isEmpty);
       expect(outbox.messages, isEmpty);
       expect(r.log, contains('Would ping'));
-      expect(r.log, contains('Would message dev@google.com:'));
+      expect('Would message dev@google.com:'.allMatches(r.log), hasLength(1));
+      expect(r.log, contains('2 items need your action'));
       expect(r.log, contains('<!-- a2ui-triage-ping: p1-inactive -->'));
-      expect(r.result, (due: 1, pinged: 1, failed: 0));
+      expect(r.result, (due: 2, pinged: 2, failed: 0));
     });
 
     test('logs a failed ping and goes on', () async {
@@ -582,6 +675,12 @@ void main() {
         'the weekly triage.\n'
         '<!-- a2ui-triage-ping: p0-inactive -->\n',
       );
+    });
+  });
+
+  group('directMessageText', () {
+    test('rejects an empty list', () {
+      expect(() => directMessageText([]), throwsArgumentError);
     });
   });
 

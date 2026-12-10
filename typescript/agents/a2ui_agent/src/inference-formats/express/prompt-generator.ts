@@ -66,6 +66,10 @@ The host compiler will compile your A2UI Express output into the correct JSON en
 3. Primitives:
    - Strings: Quoted with \`"\` or \`"""\`. Support for \`\\n\`, \`\\t\`, \`\\\\\`, and \`\\"\` escapes.
      Raw Strings: Prefaced by \`r\` (e.g., \`r"..."\` or \`r"""..."""\`), with no escape processing.
+     For code or long multi-line text, write a raw triple-quoted string inline as the argument. Nothing inside it is escaped, and it must never contain \`"""\` or end with \`"\` (use a standard \`"""..."""\` string with \`\\"\` and \`\\\\\` escapes instead):
+     snippet = ComponentA(r"""if (ok) {
+       log("saved\\n");
+     }""")
    - Numbers: write as integers or decimals, e.g., 42
    - Booleans: write true or false
    - Null values: write null
@@ -105,6 +109,65 @@ export const EXPRESS_RULES = `${EXPRESS_RULES_PREFIX}\n\n${EVENT_RULE_V10}\n\n${
 
 const EXPRESS_RULES_PRE_V10 = `${EXPRESS_RULES_PREFIX}\n\n${EVENT_RULE_PRE_V10}\n\n${EXPRESS_RULES_SUFFIX}`;
 
+const COMMON_PROPERTIES_INTRO =
+  'Properties shared across components (listed in component signatures below when supported; component-specific notes override these):';
+
+interface ComponentSignatureEntry {
+  readonly name: string;
+  readonly description: string | undefined;
+  readonly orderedArgs: string[];
+  readonly propDetails: Array<readonly [propName: string, detail: string]>;
+  readonly undocumentedProps: ReadonlySet<string>;
+}
+
+/**
+ * Returns property details shared by a strict majority of components in a catalog.
+ *
+ * When a catalog has at least two components, any `(propName, detail)` pair emitted
+ * by strictly more than half of the components is promoted to the Common Component
+ * Properties section, unless another component declares `propName` without a detail
+ * (which would otherwise falsely inherit the common note). Because each component
+ * emits at most one detail per property name, at most one detail can reach strict
+ * majority for any property name.
+ */
+function selectCommonComponentPropertyDetails(
+  entries: readonly ComponentSignatureEntry[],
+): Map<string, string> {
+  const total = entries.length;
+  if (total < 2) {
+    return new Map();
+  }
+  const countsByProp = new Map<string, Map<string, number>>();
+  const undocumentedProps = new Set<string>();
+  for (const entry of entries) {
+    for (const propName of entry.undocumentedProps) {
+      undocumentedProps.add(propName);
+    }
+    for (const [propName, detail] of entry.propDetails) {
+      let detailCounts = countsByProp.get(propName);
+      if (!detailCounts) {
+        detailCounts = new Map();
+        countsByProp.set(propName, detailCounts);
+      }
+      detailCounts.set(detail, (detailCounts.get(detail) ?? 0) + 1);
+    }
+  }
+  const promoted: Array<readonly [string, string]> = [];
+  for (const [propName, detailCounts] of countsByProp) {
+    if (undocumentedProps.has(propName)) {
+      continue;
+    }
+    for (const [detail, count] of detailCounts) {
+      if (count * 2 > total) {
+        promoted.push([propName, detail]);
+        break;
+      }
+    }
+  }
+  promoted.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return new Map(promoted);
+}
+
 /**
  * Rule 15's example line. `generateBaseRules` replaces its placeholder name with a
  * component the active catalogs define, as Python's `_ROOT_EXAMPLE_LINE` does.
@@ -118,7 +181,7 @@ const ROOT_EXAMPLE_LINE = 'root = ComponentA(...)';
  * can't use. It is the first component that holds a single child reference, as a container
  * such as a card does, or else the first component.
  *
- * @returns The component name, or undefined if the catalogs define no component.
+ * @return The component name, or undefined if the catalogs define no component.
  */
 function exampleRootComponent(catalogs: readonly CatalogApi[]): string | undefined {
   for (const catalog of catalogs) {
@@ -208,86 +271,132 @@ function getSchemaEnum(
   return undefined;
 }
 
+/** The map keys a property takes: its own, or those of each item of its list. */
+type StructuredProperty = {kind: 'object' | 'array'; properties: Record<string, unknown>};
+
+/**
+ * The results of the schema traversals behind one set of component signatures.
+ *
+ * Each map is keyed by a schema node as the catalog document holds it, before its local
+ * `$ref` is followed. Two `$ref` nodes that name one definition are separate keys, so the
+ * keys beside each `$ref` still apply to that node alone, while the nodes inside the
+ * definition are resolved once instead of once per path to them. Without this, a chain of
+ * definitions that each reference the next one twice takes time exponential in its length.
+ *
+ * An entry is written when a traversal enters a node (`false` or `undefined`, which is what
+ * a node that refers back to itself gets) and overwritten when it leaves. Entries are never
+ * removed, so the result of a node inside a reference cycle depends on which node of the
+ * cycle the traversal entered first.
+ *
+ * A cache is valid for one catalog only. {@link createSchemaTraversalCache} makes one per
+ * call that formats component signatures.
+ */
+interface SchemaTraversalCache {
+  /** Whether the node is a protocol wire envelope. */
+  readonly envelope: Map<object, boolean>;
+  /** The property map of the node as an object schema, if it has one. */
+  readonly objectProperties: Map<object, Record<string, unknown> | undefined>;
+  /** The map keys of the node as a map or list of maps, if it is one. */
+  readonly structured: Map<object, StructuredProperty | undefined>;
+}
+
+/** Returns an empty {@link SchemaTraversalCache}. */
+function createSchemaTraversalCache(): SchemaTraversalCache {
+  return {envelope: new Map(), objectProperties: new Map(), structured: new Map()};
+}
+
 /**
  * Returns whether an object schema is an A2UI protocol wire envelope
  * (`DataBinding`, `FunctionCall`, `ChildList` template, or `Action` branch)
  * rather than a user-defined map property.
+ *
+ * @param node The schema as the catalog document holds it, before its local `$ref` is
+ *   followed.
+ * @param helper The helper of the catalog that holds `node`.
+ * @param cache The results so far. A node that is reached again while it is being
+ *   classified counts as not an envelope.
  */
 function isProtocolWireEnvelope(
+  node: Record<string, unknown>,
+  helper: CatalogSchemaHelper,
+  cache: SchemaTraversalCache,
+): boolean {
+  const cached = cache.envelope.get(node);
+  if (cached !== undefined) {
+    return cached;
+  }
+  cache.envelope.set(node, false);
+  const s = helper.dereferenceLocalSchema(node) ?? node;
+  const result =
+    (typeof s.$ref === 'string' && commonDefName(s.$ref) !== undefined) ||
+    (Array.isArray(s.allOf) &&
+      s.allOf.some(
+        sub =>
+          !!sub &&
+          typeof sub === 'object' &&
+          !Array.isArray(sub) &&
+          isProtocolWireEnvelope(sub as Record<string, unknown>, helper, cache),
+      )) ||
+    hasWireEnvelopeProperties(s, helper);
+  cache.envelope.set(node, result);
+  return result;
+}
+
+/** Returns whether the `properties` of `s` have the shape of a protocol wire envelope. */
+function hasWireEnvelopeProperties(
   s: Record<string, unknown>,
   helper: CatalogSchemaHelper,
-  visited: Set<unknown> = new Set(),
 ): boolean {
-  if (typeof s.$ref === 'string' && commonDefName(s.$ref) !== undefined) {
-    return true;
-  }
-  if (visited.has(s)) {
+  const props =
+    s.properties && typeof s.properties === 'object'
+      ? (s.properties as Record<string, unknown>)
+      : undefined;
+  const reqs = Array.isArray(s.required) ? s.required : undefined;
+  if (!props || !reqs) {
     return false;
   }
-  visited.add(s);
-  try {
-    if (
-      Array.isArray(s.allOf) &&
-      s.allOf.some(sub => {
-        if (!sub || typeof sub !== 'object' || Array.isArray(sub) || visited.has(sub)) {
-          return false;
-        }
-        const resolved = helper.dereferenceLocalSchema(sub) ?? (sub as Record<string, unknown>);
-        const dereferenced = resolved !== sub;
-        if (dereferenced) {
-          visited.add(sub);
-        }
-        try {
-          return isProtocolWireEnvelope(resolved, helper, visited);
-        } finally {
-          if (dereferenced) {
-            visited.delete(sub);
-          }
-        }
-      })
-    ) {
+  const keys = Object.keys(props);
+  if (keys.length === 1) {
+    const k = keys[0];
+    if (k === helper.keys.path && reqs.includes(k)) {
       return true;
     }
-    const props =
-      s.properties && typeof s.properties === 'object'
-        ? (s.properties as Record<string, unknown>)
-        : undefined;
-    const reqs = Array.isArray(s.required) ? s.required : undefined;
-    if (!props || !reqs) {
-      return false;
+    if ((k === 'event' || k === 'functionCall') && reqs.includes(k)) {
+      return isObjectOrRefSchema(props[k]);
     }
-    const keys = Object.keys(props);
-    if (keys.length === 1) {
-      const k = keys[0];
-      if (k === helper.keys.path && reqs.includes(k)) {
-        return true;
-      }
-      if ((k === 'event' || k === 'functionCall') && reqs.includes(k)) {
-        return isObjectOrRefSchema(props[k]);
-      }
-      return false;
-    }
-    if (helper.keys.call === '@call') {
-      if ('@call' in props && reqs.includes('@call')) {
-        return true;
-      }
-    } else if (
-      'call' in props &&
-      ('args' in props || 'returnType' in props) &&
-      reqs.includes('call')
-    ) {
-      return true;
-    }
-    return (
-      keys.length === 2 &&
-      'componentId' in props &&
-      'path' in props &&
-      reqs.includes('componentId') &&
-      reqs.includes('path')
-    );
-  } finally {
-    visited.delete(s);
+    return false;
   }
+  if (helper.keys.call === '@call') {
+    if ('@call' in props && reqs.includes('@call')) {
+      return true;
+    }
+  } else if (
+    'call' in props &&
+    ('args' in props || 'returnType' in props) &&
+    reqs.includes('call')
+  ) {
+    return true;
+  }
+  return (
+    keys.length === 2 &&
+    'componentId' in props &&
+    'path' in props &&
+    reqs.includes('componentId') &&
+    reqs.includes('path')
+  );
+}
+
+/** Returns the non-empty `properties` that `s` declares as an object schema, if any. */
+function directObjectProperties(s: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (
+    (s.type === 'object' || s.type === undefined) &&
+    s.properties &&
+    typeof s.properties === 'object' &&
+    Object.keys(s.properties as Record<string, unknown>).length > 0
+  ) {
+    return s.properties as Record<string, unknown>;
+  }
+  return undefined;
 }
 
 function applyDefaultCatalogToCalls(val: unknown, defaultCatalogId: string): unknown {
@@ -603,7 +712,7 @@ export class ExpressPromptGenerator extends PromptGenerator {
    * listed once, in the same signature format as catalog functions, and only for a
    * version that defines them.
    *
-   * @returns The section, or an empty string if the version defines none.
+   * @return The section, or an empty string if the version defines none.
    */
   private generateSystemFunctionSignatures(): string {
     const helper = this.catalogs.length > 0 ? this.getHelper(this.catalogs[0]) : undefined;
@@ -623,7 +732,12 @@ export class ExpressPromptGenerator extends PromptGenerator {
 
   protected renderCatalogInstructions(catalog: CatalogApi): string {
     const helper = this.getHelper(catalog);
-    const compSigs = this.generateComponentSignatures(helper);
+    const hasCustomSignatures =
+      this.generateComponentSignatures !==
+      ExpressPromptGenerator.prototype.generateComponentSignatures;
+    const {commonDetails, signatures: compSigs} = hasCustomSignatures
+      ? {commonDetails: [] as string[], signatures: this.generateComponentSignatures(helper)}
+      : this.buildComponentSignatures(helper, true);
     const funcSigs = this.generateFunctionSignatures(helper);
 
     const rawInstructions =
@@ -645,8 +759,14 @@ export class ExpressPromptGenerator extends PromptGenerator {
       header = `# Catalog: ${catalog.id}\n\n`;
     }
 
+    const commonPropsBlock =
+      commonDetails.length > 0
+        ? `## Common Component Properties\n\n${COMMON_PROPERTIES_INTRO}\n${commonDetails.join('\n')}\n\n`
+        : '';
+
     return (
       header +
+      commonPropsBlock +
       '## Positional Component Signatures\n\n' +
       'Use these exact positional signatures to instantiate components. Do not output property keys:\n' +
       compSigs +
@@ -752,118 +872,147 @@ export class ExpressPromptGenerator extends PromptGenerator {
       .join('\n');
   }
 
+  /**
+   * Resolves the property map of an object schema, merging the members of an `allOf` and
+   * taking the first member of a `oneOf` or `anyOf` that has one.
+   *
+   * @param schema The schema as the catalog document holds it.
+   * @param helper The helper of the catalog that holds `schema`.
+   * @param cache The results so far. A schema that is reached again while it is being
+   *   resolved has no property map.
+   * @return The property map, which callers must not modify, or undefined if `schema` is
+   *   a wire envelope or not an object schema.
+   */
   private resolveObjectProperties(
     schema: unknown,
     helper: CatalogSchemaHelper,
-    visited: Set<unknown> = new Set(),
+    cache: SchemaTraversalCache,
   ): Record<string, unknown> | undefined {
-    if (!schema || typeof schema !== 'object' || visited.has(schema)) {
+    if (!schema || typeof schema !== 'object') {
       return undefined;
     }
-    visited.add(schema);
-    try {
-      const s = helper.dereferenceLocalSchema(schema);
-      if (!s || isProtocolWireEnvelope(s, helper)) {
-        return undefined;
-      }
-      if (Array.isArray(s.allOf)) {
-        const mergedProps: Record<string, unknown> = {};
-        for (const sub of s.allOf) {
-          const subProps = this.resolveObjectProperties(sub, helper, visited);
-          if (subProps) {
-            Object.assign(mergedProps, subProps);
-          }
-        }
-        if (s.properties && typeof s.properties === 'object') {
-          Object.assign(mergedProps, s.properties as Record<string, unknown>);
-        }
-        if (Object.keys(mergedProps).length > 0) {
-          return mergedProps;
-        }
-      }
-      if (
-        (s.type === 'object' || s.type === undefined) &&
-        s.properties &&
-        typeof s.properties === 'object' &&
-        Object.keys(s.properties as Record<string, unknown>).length > 0
-      ) {
-        return s.properties as Record<string, unknown>;
-      }
-      for (const key of ['oneOf', 'anyOf'] as const) {
-        const list = s[key];
-        if (Array.isArray(list)) {
-          for (const sub of list) {
-            const props = this.resolveObjectProperties(sub, helper, visited);
-            if (props) {
-              return props;
-            }
-          }
-        }
-      }
-      return undefined;
-    } finally {
-      visited.delete(schema);
+    if (cache.objectProperties.has(schema)) {
+      return cache.objectProperties.get(schema);
     }
+    cache.objectProperties.set(schema, undefined);
+    const result = this.computeObjectProperties(schema, helper, cache);
+    cache.objectProperties.set(schema, result);
+    return result;
   }
 
-  private resolveStructuredProperty(
-    schema: unknown,
+  private computeObjectProperties(
+    schema: object,
     helper: CatalogSchemaHelper,
-    visited: Set<unknown> = new Set(),
-  ):
-    | {kind: 'object'; properties: Record<string, unknown>}
-    | {kind: 'array'; properties: Record<string, unknown>}
-    | undefined {
-    if (!schema || typeof schema !== 'object' || visited.has(schema)) {
-      return undefined;
-    }
+    cache: SchemaTraversalCache,
+  ): Record<string, unknown> | undefined {
     const s = helper.dereferenceLocalSchema(schema);
-    if (!s || isProtocolWireEnvelope(s, helper)) {
+    if (!s || isProtocolWireEnvelope(schema as Record<string, unknown>, helper, cache)) {
       return undefined;
     }
     if (Array.isArray(s.allOf)) {
-      const objProps = this.resolveObjectProperties(schema, helper);
+      const mergedProps: Record<string, unknown> = {};
+      for (const sub of s.allOf) {
+        const subProps = this.resolveObjectProperties(sub, helper, cache);
+        if (subProps) {
+          Object.assign(mergedProps, subProps);
+        }
+      }
+      if (s.properties && typeof s.properties === 'object') {
+        Object.assign(mergedProps, s.properties as Record<string, unknown>);
+      }
+      if (Object.keys(mergedProps).length > 0) {
+        return mergedProps;
+      }
+    }
+    const direct = directObjectProperties(s);
+    if (direct) {
+      return direct;
+    }
+    for (const key of ['oneOf', 'anyOf'] as const) {
+      const list = s[key];
+      if (Array.isArray(list)) {
+        for (const sub of list) {
+          const props = this.resolveObjectProperties(sub, helper, cache);
+          if (props) {
+            return props;
+          }
+        }
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Resolves whether a property schema is a map or a list of maps, and its map keys.
+   *
+   * @param schema The schema as the catalog document holds it.
+   * @param helper The helper of the catalog that holds `schema`.
+   * @param cache The results so far. A schema that is reached again while it is being
+   *   resolved is neither.
+   * @return The kind and the map keys, which callers must not modify, or undefined if
+   *   `schema` is a wire envelope or neither a map nor a list of maps.
+   */
+  private resolveStructuredProperty(
+    schema: unknown,
+    helper: CatalogSchemaHelper,
+    cache: SchemaTraversalCache,
+  ): StructuredProperty | undefined {
+    if (!schema || typeof schema !== 'object') {
+      return undefined;
+    }
+    if (cache.structured.has(schema)) {
+      return cache.structured.get(schema);
+    }
+    cache.structured.set(schema, undefined);
+    const result = this.computeStructuredProperty(schema, helper, cache);
+    cache.structured.set(schema, result);
+    return result;
+  }
+
+  private computeStructuredProperty(
+    schema: object,
+    helper: CatalogSchemaHelper,
+    cache: SchemaTraversalCache,
+  ): StructuredProperty | undefined {
+    const s = helper.dereferenceLocalSchema(schema);
+    if (!s || isProtocolWireEnvelope(schema as Record<string, unknown>, helper, cache)) {
+      return undefined;
+    }
+    if (Array.isArray(s.allOf)) {
+      const objProps = this.resolveObjectProperties(schema, helper, cache);
       if (objProps) {
         return {kind: 'object', properties: objProps};
       }
     }
-    visited.add(schema);
-    try {
-      if (
-        (s.type === 'object' || s.type === undefined) &&
-        s.properties &&
-        typeof s.properties === 'object' &&
-        Object.keys(s.properties as Record<string, unknown>).length > 0
-      ) {
-        return {kind: 'object', properties: s.properties as Record<string, unknown>};
+    const direct = directObjectProperties(s);
+    if (direct) {
+      return {kind: 'object', properties: direct};
+    }
+    if (s.type === 'array' && s.items && typeof s.items === 'object') {
+      const itemProps = this.resolveObjectProperties(s.items, helper, cache);
+      if (itemProps) {
+        return {kind: 'array', properties: itemProps};
       }
-      if (s.type === 'array' && s.items && typeof s.items === 'object') {
-        const itemProps = this.resolveObjectProperties(s.items, helper);
-        if (itemProps) {
-          return {kind: 'array', properties: itemProps};
-        }
-      }
-      for (const key of ['oneOf', 'anyOf', 'allOf'] as const) {
-        const list = s[key];
-        if (Array.isArray(list)) {
-          for (const sub of list) {
-            const resolved = this.resolveStructuredProperty(sub, helper, visited);
-            if (resolved) {
-              return resolved;
-            }
+    }
+    for (const key of ['oneOf', 'anyOf', 'allOf'] as const) {
+      const list = s[key];
+      if (Array.isArray(list)) {
+        for (const sub of list) {
+          const resolved = this.resolveStructuredProperty(sub, helper, cache);
+          if (resolved) {
+            return resolved;
           }
         }
       }
-      return undefined;
-    } finally {
-      visited.delete(schema);
     }
+    return undefined;
   }
 
   private formatComponentPropertyDetail(
     propName: string,
     pSchema: Record<string, unknown> | undefined,
     helper: CatalogSchemaHelper,
+    cache: SchemaTraversalCache,
   ): string | undefined {
     if (!pSchema || typeof pSchema !== 'object') {
       return undefined;
@@ -882,7 +1031,7 @@ export class ExpressPromptGenerator extends PromptGenerator {
     let detail = lineParts.length > 0 ? `  - ${propName}: ${lineParts.join(' ')}` : undefined;
 
     if (!enumVals) {
-      const structured = this.resolveStructuredProperty(pSchema, helper);
+      const structured = this.resolveStructuredProperty(pSchema, helper, cache);
       if (structured?.kind === 'object') {
         const subKeys = this.formatSubKeyLines(structured.properties, helper);
         detail = detail
@@ -899,32 +1048,64 @@ export class ExpressPromptGenerator extends PromptGenerator {
     return detail;
   }
 
-  generateComponentSignatures(helper: CatalogSchemaHelper): string {
+  private buildComponentSignatures(
+    helper: CatalogSchemaHelper,
+    deduplicateCommon: boolean,
+  ): {commonDetails: string[]; signatures: string} {
     const compNames = Array.from(helper.components.keys()).sort();
-    return compNames
-      .map(name => {
-        const props = helper.getComponentProperties(name);
-        const reqs = helper.getComponentRequired(name);
-        const orderedArgs: string[] = [];
-        const propDetails: string[] = [];
+    const cache = createSchemaTraversalCache();
+    const entries: ComponentSignatureEntry[] = compNames.map(name => {
+      const props = helper.getComponentProperties(name);
+      const reqs = helper.getComponentRequired(name);
+      const orderedArgs: string[] = [];
+      const propDetails: Array<readonly [propName: string, detail: string]> = [];
+      const undocumentedProps = new Set<string>();
 
-        for (const p of props) {
-          const pSchema = helper.getPropertySchema(name, p);
-          orderedArgs.push(this.formatComponentArgLabel(p, reqs.includes(p), pSchema, helper));
-          const detail = this.formatComponentPropertyDetail(p, pSchema, helper);
-          if (detail) {
-            propDetails.push(detail);
-          }
+      for (const p of props) {
+        const pSchema = helper.getPropertySchema(name, p);
+        orderedArgs.push(this.formatComponentArgLabel(p, reqs.includes(p), pSchema, helper));
+        const detail = this.formatComponentPropertyDetail(p, pSchema, helper, cache);
+        if (detail) {
+          propDetails.push([p, detail]);
+        } else {
+          undocumentedProps.add(p);
         }
+      }
 
+      return {
+        name,
+        description: helper.getComponentDescription(name),
+        orderedArgs,
+        propDetails,
+        undocumentedProps,
+      };
+    });
+
+    const commonMap = deduplicateCommon
+      ? selectCommonComponentPropertyDetails(entries)
+      : new Map<string, string>();
+    const signatures = entries
+      .map(entry => {
+        const keptDetails = entry.propDetails
+          .filter(([propName, detail]) => commonMap.get(propName) !== detail)
+          .map(([, detail]) => detail);
         return this.formatSignatureEntry(
-          name,
-          orderedArgs,
-          helper.getComponentDescription(name),
-          propDetails,
+          entry.name,
+          entry.orderedArgs,
+          entry.description,
+          keptDetails,
         );
       })
       .join('\n');
+
+    return {
+      commonDetails: Array.from(commonMap.values()),
+      signatures,
+    };
+  }
+
+  generateComponentSignatures(helper: CatalogSchemaHelper): string {
+    return this.buildComponentSignatures(helper, false).signatures;
   }
 
   generateFunctionSignatures(helper: CatalogSchemaHelper): string {
