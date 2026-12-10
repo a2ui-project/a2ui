@@ -316,7 +316,7 @@ irm https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public/inst
 
 Installs `a2ui.exe` into `%LOCALAPPDATA%\Programs\a2ui\bin` and adds it to your user `PATH`. Set `$env:A2UI_INSTALL_DIR` or `$env:A2UI_VERSION` to customize the directory or version.
 
-To update an existing installation later, re-run the same command. See [Updating the A2UI CLI](#updating-the-a2ui-cli) for version pinning, Dart SDK installs, and checking for duplicate copies on `PATH`.
+To update an existing installation later, re-run the same command. See [Updating the A2UI CLI](#updating-the-a2ui-cli) for version pinning and Dart SDK installs.
 
 ### Step 2: Generate builder classes for your catalog
 
@@ -494,7 +494,7 @@ When multiple registered v1.0 catalogs define a component with the same name, sp
 
 ### Updating the A2UI CLI
 
-Re-run the install script to update a standalone `a2ui` binary to the latest release (or reinstall your current version). The script downloads the release, verifies the SHA-256 checksum, and replaces the binary in place.
+Re-run the install script to update a standalone `a2ui` binary to the latest release (or reinstall your current version).
 
 Pass `A2UI_VERSION` to pin a release in CI or roll back to an earlier version (if you installed into a custom directory with `A2UI_INSTALL_DIR`, pass it here as well):
 
@@ -513,13 +513,6 @@ Remove-Item Env:A2UI_VERSION
 ```
 
 If you installed the CLI from [pub.dev](https://pub.dev/packages/a2ui_cli) with the Dart SDK instead of the install script, run `dart install a2ui_cli` (or `dart pub global activate a2ui_cli` if activated with `dart pub global`).
-
-If `a2ui --version` still reports an older release after updating, check for another copy earlier on your `PATH` and remove it:
-
-- macOS and Linux: `which -a a2ui`
-- Windows (PowerShell): `where.exe a2ui`
-
-After removing an older copy on macOS or Linux, run `hash -r` or open a new terminal so your shell clears its cached command path.
 
 ### Related resources
 
