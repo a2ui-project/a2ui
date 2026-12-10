@@ -130,7 +130,7 @@ describe('A2uiGenerator', () => {
 
     expect(() => generator.createProcessor(mockCapabilities)).toThrow(A2uiValidationError);
     expect(() => generator.createProcessor(mockCapabilities)).toThrow(
-      /Example 'dangling_turn' is invalid.*Dangling reference 'missing'/,
+      /The examples for catalog 'dangling_turn' are invalid.*Dangling reference 'missing'/,
     );
   });
 

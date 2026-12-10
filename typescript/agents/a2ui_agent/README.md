@@ -2,7 +2,7 @@
 
 A2UI Agent SDK for TypeScript and Node.js.
 
-This package targets A2UI protocol **v0.9** and **v1.0**, and supports the **Direct JSON** and **Express** inference formats.
+This package targets A2UI protocol **v0.9**, **v0.9.1** (a patch release that shares the v0.9 schemas) and **v1.0**, and supports the **Direct JSON** and **Express** inference formats.
 
 ## Getting started
 
@@ -94,6 +94,7 @@ In `wrapped: true` mode, `openStream` strips Markdown code fences and inline bac
 An app that calls the model and renders its answer itself, such as a chat in the browser, checks and renders each message once by giving the stream a state on the processor it renders from:
 
 ```ts
+import {RendererState} from '@a2ui/agent';
 import {MessageProcessor} from '@a2ui/web_core';
 
 const renderer = new MessageProcessor([catalog], undefined, {
