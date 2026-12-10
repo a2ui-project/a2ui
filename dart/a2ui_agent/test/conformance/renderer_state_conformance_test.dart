@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:convert';
+
 import 'package:a2ui_agent/a2ui_agent.dart';
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:test/test.dart';
@@ -22,12 +24,20 @@ const String _defaultCatalogPath =
     'test_data/catalogs/simplified_catalog_v1_0.json';
 
 const Map<String, Set<String>> _knownKeys = {
-  'case:renderer_state_turns': {...caseMetadataKeys, 'catalogs', 'turns'},
+  'case:renderer_state_turns': {
+    ...caseMetadataKeys,
+    'assumeUnknownSurfaces',
+    'catalogs',
+    'surfaceCatalogIds',
+    'turns',
+  },
   'turn:renderer_state_turns': {
     'format',
     'payload',
     'response',
     'expect_surfaces',
+    'expect_touched',
+    'expect_surface_catalogs',
     'expectError',
     'expect_error',
   },
@@ -47,6 +57,9 @@ const Map<String, String> _v1OnlyCases = {
   'test_renderer_state_template_and_nested_static_child_index_accepted_'
           'and_orphan_preserved':
       _noSystemFunctions,
+  'test_renderer_state_surface_catalogs_tracks_defaultless_v1_surface':
+      'v0.9 createSurface requires a catalogId, so defaultless surfaces run '
+      'in v1.0 only.',
 };
 
 void main() {
@@ -59,21 +72,22 @@ void main() {
       for (final testCase in cases) {
         final name = testCase['name']! as String;
         allCaseNames.add(name);
+        if (version == SuiteVersion.v0_9 &&
+            caseTargetsPreV1({
+              'catalogs': testCase['catalogs'] ?? const [_defaultCatalogPath],
+            })) {
+          continue;
+        }
         test(name, () {
           if (version == SuiteVersion.v0_9) {
             if (_v1OnlyCases[name] case final String reason) {
               markTestSkipped(reason);
               return;
             }
-            final args = <String, Object?>{
-              'catalogs': testCase['catalogs'] ?? const [_defaultCatalogPath],
-            };
-            if (caseCatalogVersion(args) case final String catVer
-                when catVer == '0.8' ||
-                    catVer == 'v0.8' ||
-                    catVer == '0.9' ||
-                    catVer == 'v0.9') {
-              markTestSkipped('Case already targets protocol version $catVer.');
+            if (jsonEncode(testCase).contains('"callRendererFunction"')) {
+              markTestSkipped(
+                'Protocol v0.9 has no callRendererFunction message.',
+              );
               return;
             }
           }
@@ -98,7 +112,14 @@ void _runCase(Map<String, Object?> testCase, SuiteVersion version) {
   final String? injectedId = version == SuiteVersion.v0_9
       ? catalogs.first.id
       : null;
-  final state = RendererState(catalogs);
+  final state = RendererState(
+    catalogs,
+    assumeUnknownSurfaces: testCase['assumeUnknownSurfaces'] == true,
+    surfaceCatalogIds:
+        (testCase['surfaceCatalogIds'] as Map<String, Object?>?)
+            ?.cast<String, String>() ??
+        const {},
+  );
 
   final turns = testCase['turns']! as List<Object?>;
   for (final rawTurn in turns) {
@@ -109,13 +130,15 @@ void _runCase(Map<String, Object?> testCase, SuiteVersion version) {
       'turn:renderer_state_turns',
     );
     final Object? error = turn['expect_error'] ?? turn['expectError'];
+    List<String>? touched;
     final void Function() applyTurn;
     if (turn['payload'] case final List<Object?> rawPayload) {
       final List<AgentToRendererMessage> messages = version.messages(
         rawPayload,
       );
-      applyTurn = () =>
-          state.transaction(() => state.checkTopology(state.apply(messages)));
+      applyTurn = () {
+        touched = state.commit(messages);
+      };
     } else {
       final formatName = (turn['format'] ?? 'direct_json') as String;
       final isExpress = formatName == 'express';
@@ -137,6 +160,13 @@ void _runCase(Map<String, Object?> testCase, SuiteVersion version) {
       continue;
     }
     applyTurn();
+    if (turn['expect_touched'] case final List<Object?> expectTouched) {
+      expect(touched, expectTouched);
+    }
+    if (turn['expect_surface_catalogs']
+        case final Map<String, Object?> expectSurfaceCatalogs) {
+      expect(state.surfaceCatalogs, expectSurfaceCatalogs);
+    }
     if (turn['expect_surfaces']
         case final Map<String, Object?> expectSurfaces) {
       _assertExpectedSurfaces(state, expectSurfaces, version);

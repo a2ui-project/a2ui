@@ -1867,8 +1867,11 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
 
     const path = op.path || '/';
     const value = op.value;
+    const preserveNull = Boolean(
+      surface.protocolVersion && !isAtLeastVersion(surface.protocolVersion, '1.0'),
+    );
     try {
-      surface.dataModel.set(path, value);
+      surface.dataModel.set(path, value, preserveNull);
     } catch (err: unknown) {
       if (err instanceof A2uiDataError && !err.surfaceId) {
         err.surfaceId = op.surfaceId;

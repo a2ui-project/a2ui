@@ -27,6 +27,7 @@ from a2ui.builder import v0_9 as builder_v0_9, v1_0 as builder_v1_0
 from a2ui.builder.core import ComponentRef, flatten_component_tree
 from a2ui.core import Catalog, CatalogApi, ValidationConfig
 from a2ui.core.basic_catalog import BasicCatalog
+from a2ui.core.common import to_canonical_version
 from a2ui.core.schema import ProtocolVersion
 from a2ui.core.schema import v0_9 as schema_v0_9, v1_0 as schema_v1_0
 
@@ -39,14 +40,15 @@ SUITE_PATH = os.path.join(CONFORMANCE_DIR, "builder.yaml")
 
 PROTOCOL_VERSION = ProtocolVersion.V0_9_1
 
+# Keyed by canonical protocol version (`to_canonical_version`).
 _BUILDER_MODULES = {
-    "v0.9": builder_v0_9,
-    "v1.0": builder_v1_0,
+    "0.9": builder_v0_9,
+    "1.0": builder_v1_0,
 }
 
 _SCHEMA_MODULES = {
-    "v0.9": schema_v0_9,
-    "v1.0": schema_v1_0,
+    "0.9": schema_v0_9,
+    "1.0": schema_v1_0,
 }
 
 # =============================================================================
@@ -128,7 +130,7 @@ def build_ast(value: Any, version: str = "v0.9") -> Any:
     constructs that have no natural JSON form. Everything else is matched on
     its discriminating field, so adding a catalog component needs no change here.
     """
-    b_mod = _BUILDER_MODULES.get(version, builder_v0_9)
+    b_mod = _BUILDER_MODULES.get(to_canonical_version(version), builder_v0_9)
     basic = b_mod.basic
 
     if isinstance(value, list):
@@ -188,7 +190,7 @@ def build_ast(value: Any, version: str = "v0.9") -> Any:
 
 
 def _build_action(spec: dict[str, Any], version: str = "v0.9") -> Any:
-    b_mod = _BUILDER_MODULES.get(version, builder_v0_9)
+    b_mod = _BUILDER_MODULES.get(to_canonical_version(version), builder_v0_9)
     if "event" in spec:
         event_spec = spec["event"]
         if isinstance(event_spec, str):
@@ -216,7 +218,7 @@ def _build_action(spec: dict[str, Any], version: str = "v0.9") -> Any:
 
 def run_case(case: Case) -> list[dict[str, Any]]:
     """Builds a case's AST and packages it into wire-format message envelopes."""
-    s_mod = _SCHEMA_MODULES.get(case.version, schema_v0_9)
+    s_mod = _SCHEMA_MODULES.get(to_canonical_version(case.version), schema_v0_9)
     root = build_ast(case.input, version=case.version)
     components = flatten_component_tree(root, root_id=case.root_id)
     if case.catalog_id:
@@ -268,7 +270,9 @@ def basic_catalog_schema(version: str = "v0.9") -> CatalogApi:
     """Loads the basic catalog for ``version``, memoized because schema loading is slow."""
     if version not in _catalogs_by_version:
         proto_ver = (
-            ProtocolVersion.V1_0 if version == "v1.0" else ProtocolVersion.V0_9_1
+            ProtocolVersion.V1_0
+            if to_canonical_version(version) == "1.0"
+            else ProtocolVersion.V0_9_1
         )
         basic = BasicCatalog(proto_ver)
         _catalogs_by_version[version] = Catalog.from_json(

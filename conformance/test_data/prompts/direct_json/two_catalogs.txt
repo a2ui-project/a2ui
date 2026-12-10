@@ -8,6 +8,7 @@ The generated response MUST follow these rules:
     - The 'root' component MUST be the FIRST element.
     - Parent components MUST appear before their child components.
     This specific ordering allows the streaming parser to yield and render the UI incrementally as it arrives.
+- Component IDs MUST be identifiers made of letters, digits and underscores, not starting with a digit (UAX #31): `price_label` or `priceLabel` are valid, `price-label` and `1st_item` are NOT.
 
 
 ---BEGIN A2UI JSON SCHEMA---
