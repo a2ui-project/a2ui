@@ -38,6 +38,7 @@ from a2ui.adk import (
 from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.inference_formats.direct_json import DirectJsonFormatFactory
 from a2ui.processor import A2uiRequestProcessor
+from a2ui.utils import RendererState
 
 # Loaded by path and registered under this name by ../conftest.py.
 from a2ui_core_tests_conformance_case_runner import (
@@ -130,7 +131,7 @@ def _run_execute_tool(test_case: dict[str, Any]) -> None:
     tool_context_mock.state = {}
     tool_context_mock.actions = MagicMock(skip_summarization=False)
 
-    with patch("a2ui.adk.send_a2ui_to_client_toolset.validate_payload"):
+    with patch.object(RendererState, "check_topology"):
         result = asyncio.run(
             tool.run_async(args=tool_args, tool_context=tool_context_mock)
         )
