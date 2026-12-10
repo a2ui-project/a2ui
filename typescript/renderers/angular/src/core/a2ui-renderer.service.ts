@@ -33,7 +33,7 @@ import {
   SurfaceGroupModel,
   ActionListener,
 } from '@a2ui/web_core';
-import {AngularComponentImplementation, AngularCatalog} from '../catalog/types';
+import {AngularCatalog, type AngularCatalogComponent} from '../catalog/types';
 import {
   clearDefaultUniversalInjector,
   registerSurfaceGroupInjector,
@@ -49,18 +49,6 @@ import {initializeAngularReactivity} from './reactivity';
 export interface RendererConfiguration {
   /** The catalogs containing the available components and functions. */
   catalogs: AngularCatalog[];
-  /**
-   * When true (default), `ComponentHostComponent` mounts catalog entries backed by a universal
-   * Web Component (plain `WebComponentImplementation` entries, and `createComponentImplementation`
-   * entries whose `componentApi` is a universal Web Component such as `@a2ui/web_core`'s basic
-   * catalog) as W3C Custom Elements. When false, dual entries render as native Angular components.
-   *
-   * Angular-backed entries wrapped with `toWebComponent` (`<a2ui-ng-*>`) always mount natively via
-   * `NgComponentOutlet` at `ComponentHostComponent`. Children of a universal container component
-   * are always rendered as Web Components (including `<a2ui-ng-*>` wrappers), because the
-   * container resolves them by tag name.
-   */
-  useUniversalComponents?: boolean;
   /**
    * Optional handler for actions dispatched from any surface.
    *
@@ -116,27 +104,23 @@ export function provideA2Ui(
  */
 @Injectable({providedIn: 'root'})
 export class A2uiRendererService implements OnDestroy {
-  private _messageProcessor: MessageProcessor<AngularComponentImplementation>;
+  private _messageProcessor: MessageProcessor<AngularCatalogComponent>;
   private _catalogs: AngularCatalog[] = [];
   private readonly _injector = inject(Injector);
   private readonly _config = inject(A2UI_RENDERER_CONFIG, {optional: true});
-  private readonly _useUniversalComponents = this._config?.useUniversalComponents ?? true;
 
   constructor() {
     initializeAngularReactivity(this._injector.get(EnvironmentInjector));
     // Angular components wrapped as Web Components need an injector when a universal container
     // creates them outside of ComponentHostComponent.
     setDefaultUniversalInjector(this._injector);
-    if (this._useUniversalComponents) {
-      // Universal basic catalog elements render markdown through web_core's global renderer;
-      // native Angular components inject `MarkdownRenderer` directly.
-      const markdownRenderer = this._injector.get(MarkdownRenderer, null);
-      if (markdownRenderer) {
-        setMarkdownRenderer((markdown, options) => markdownRenderer.render(markdown, options));
-      }
+    // Universal basic catalog elements render markdown through web_core's global renderer.
+    const markdownRenderer = this._injector.get(MarkdownRenderer, null);
+    if (markdownRenderer) {
+      setMarkdownRenderer((markdown, options) => markdownRenderer.render(markdown, options));
     }
     this._catalogs = this._config?.catalogs ?? [];
-    this._messageProcessor = new MessageProcessor<AngularComponentImplementation>(
+    this._messageProcessor = new MessageProcessor<AngularCatalogComponent>(
       this._catalogs,
       this._config?.actionHandler,
       this._config?.processorOptions,
@@ -197,7 +181,7 @@ export class A2uiRendererService implements OnDestroy {
   /**
    * The underlying MessageProcessor instance.
    */
-  get processor(): MessageProcessor<AngularComponentImplementation> {
+  get processor(): MessageProcessor<AngularCatalogComponent> {
     return this._messageProcessor;
   }
 
@@ -206,15 +190,8 @@ export class A2uiRendererService implements OnDestroy {
    *
    * Surfaces can be retrieved from this group using their `surfaceId`.
    */
-  get surfaceGroup(): SurfaceGroupModel<AngularComponentImplementation> {
+  get surfaceGroup(): SurfaceGroupModel<AngularCatalogComponent> {
     return this._messageProcessor.model;
-  }
-
-  /**
-   * Whether universal web components rendering is enabled application-wide.
-   */
-  get useUniversalComponents(): boolean {
-    return this._useUniversalComponents;
   }
 
   ngOnDestroy(): void {

@@ -15,11 +15,8 @@
  */
 
 import {Inject, Injectable, InjectionToken, Optional} from '@angular/core';
-import {
-  AngularCatalog,
-  AngularComponentImplementation,
-  createComponentImplementation,
-} from '@a2ui/angular';
+import {AngularCatalog, type AngularCatalogComponent} from '@a2ui/angular';
+import type {WebComponentImplementation} from '@a2ui/web_core/universal';
 import {
   BASIC_FUNCTIONS,
   createBasicCatalogFunctions,
@@ -47,49 +44,31 @@ import {
 import {FunctionImplementation} from '@a2ui/web_core/v0_9';
 import {z} from 'zod';
 
-import {TextComponent} from './text.component';
-import {RowComponent} from './row.component';
-import {ColumnComponent} from './column.component';
-import {ButtonComponent} from './button.component';
-import {TextFieldComponent} from './text-field.component';
-import {ImageComponent} from './image.component';
-import {IconComponent} from './icon.component';
-import {VideoComponent} from './video.component';
-import {AudioPlayerComponent} from './audio-player.component';
-import {ListComponent} from './list.component';
-import {CardComponent} from './card.component';
-import {TabsComponent} from './tabs.component';
-import {ModalComponent} from './modal.component';
-import {DividerComponent} from './divider.component';
-import {CheckBoxComponent} from './check-box.component';
-import {ChoicePickerComponent} from './choice-picker.component';
-import {SliderComponent} from './slider.component';
-import {DateTimeInputComponent} from './date-time-input.component';
 /**
- * The set of default Angular implementations for each component in the basic catalog.
+ * The set of default universal Web Component implementations for each component in the v0.9 basic catalog.
  * Using string literals as keys, to survive property renaming, as these names need to match the JSON payload.
  */
 // Ignore Prettier to preserve quoted keys, needed to survive property renaming.
 // prettier-ignore
-const DEFAULT_COMPONENT_IMPLEMENTATIONS: Record<string, AngularComponentImplementation> = {
-  'text': createComponentImplementation(A2uiText, TextComponent),
-  'row': createComponentImplementation(A2uiRow, RowComponent),
-  'column': createComponentImplementation(A2uiColumn, ColumnComponent),
-  'button': createComponentImplementation(A2uiButton, ButtonComponent),
-  'textField': createComponentImplementation(A2uiTextField, TextFieldComponent),
-  'image': createComponentImplementation(A2uiImage, ImageComponent),
-  'icon': createComponentImplementation(A2uiIcon, IconComponent),
-  'video': createComponentImplementation(A2uiVideo, VideoComponent),
-  'audioPlayer': createComponentImplementation(A2uiAudioPlayer, AudioPlayerComponent),
-  'list': createComponentImplementation(A2uiList, ListComponent),
-  'card': createComponentImplementation(A2uiCard, CardComponent),
-  'tabs': createComponentImplementation(A2uiTabs, TabsComponent),
-  'modal': createComponentImplementation(A2uiModal, ModalComponent),
-  'divider': createComponentImplementation(A2uiDivider, DividerComponent),
-  'checkBox': createComponentImplementation(A2uiCheckBox, CheckBoxComponent),
-  'choicePicker': createComponentImplementation(A2uiChoicePicker, ChoicePickerComponent),
-  'slider': createComponentImplementation(A2uiSlider, SliderComponent),
-  'dateTimeInput': createComponentImplementation(A2uiDateTimeInput, DateTimeInputComponent),
+const DEFAULT_COMPONENT_IMPLEMENTATIONS: Record<string, WebComponentImplementation> = {
+  'text': A2uiText,
+  'row': A2uiRow,
+  'column': A2uiColumn,
+  'button': A2uiButton,
+  'textField': A2uiTextField,
+  'image': A2uiImage,
+  'icon': A2uiIcon,
+  'video': A2uiVideo,
+  'audioPlayer': A2uiAudioPlayer,
+  'list': A2uiList,
+  'card': A2uiCard,
+  'tabs': A2uiTabs,
+  'modal': A2uiModal,
+  'divider': A2uiDivider,
+  'checkBox': A2uiCheckBox,
+  'choicePicker': A2uiChoicePicker,
+  'slider': A2uiSlider,
+  'dateTimeInput': A2uiDateTimeInput,
 } as const;
 
 /**
@@ -110,7 +89,7 @@ export interface BasicCatalogOptions {
    * Optional overrides for individual components in the catalog.
    */
   components?: Partial<{
-    [K in keyof typeof DEFAULT_COMPONENT_IMPLEMENTATIONS]: AngularComponentImplementation;
+    [K in keyof typeof DEFAULT_COMPONENT_IMPLEMENTATIONS]: AngularCatalogComponent;
   }>;
 
   /**
@@ -119,7 +98,7 @@ export interface BasicCatalogOptions {
    *
    * @deprecated Use AngularCatalog constructor directly to combine BASIC_COMPONENTS with custom ones.
    */
-  extraComponents?: AngularComponentImplementation[];
+  extraComponents?: AngularCatalogComponent[];
 
   /**
    * An optional set of function implementations to use instead of the defaults.
@@ -135,9 +114,9 @@ export interface BasicCatalogOptions {
 }
 
 /**
- * The set of Angular UI components provided by the basic catalog.
+ * The set of UI components provided by the v0.9 basic catalog.
  */
-export const BASIC_COMPONENTS: AngularComponentImplementation[] = Object.values(
+export const BASIC_COMPONENTS: WebComponentImplementation[] = Object.values(
   DEFAULT_COMPONENT_IMPLEMENTATIONS,
 );
 
@@ -155,10 +134,10 @@ export class BasicCatalogBase extends AngularCatalog {
     const functions = options.functions ?? createBasicCatalogFunctions({locale: options.locale});
 
     const overrides = options.components ?? {};
-    const components: AngularComponentImplementation[] = [
+    const components: AngularCatalogComponent[] = [
       ...Object.entries(DEFAULT_COMPONENT_IMPLEMENTATIONS).map(([key, defaultValue]) => {
-        const impl = (overrides as any)[key] ?? defaultValue;
-        return {...impl, name: impl.name || key};
+        const impl = overrides[key] ?? defaultValue;
+        return impl.name ? impl : {...impl, name: defaultValue.name || key};
       }),
       ...(options.extraComponents ?? []),
     ];

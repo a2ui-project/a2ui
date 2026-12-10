@@ -102,6 +102,10 @@ function AnyComponentExterns() {}
 /** @type {?} */ AnyComponentExterns.prototype.valid;
 /** @type {?} */ AnyComponentExterns.prototype.severity;
 /** @type {?} */ AnyComponentExterns.prototype.code;
+/** @type {?} */ AnyComponentExterns.prototype.displayStyle;
+/** @type {?} */ AnyComponentExterns.prototype.filterable;
+/** @type {?} */ AnyComponentExterns.prototype.setValue;
+/** @type {?} */ AnyComponentExterns.prototype.primaryColor;
 
 /**
  * Externs for `UpdateDataModelMessage` interface (`typescript/core/web_core/src/v0_9/schema/server-to-client.ts`).

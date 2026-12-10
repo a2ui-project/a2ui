@@ -85,11 +85,6 @@ describe('@a2ui/angular v1.0 & BasicCatalog', () => {
       });
     });
 
-    it('should default useUniversalComponents to true', () => {
-      const rendererService = TestBed.inject(A2uiRendererService);
-      expect(rendererService.useUniversalComponents).toBeTrue();
-    });
-
     it('should process v1.0 envelope messages and render SurfaceComponent with v1.0 components', async () => {
       const rendererService = TestBed.inject(A2uiRendererService);
 

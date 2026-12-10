@@ -34,7 +34,11 @@ import {
   bindHostAccessibility,
   createAccessibilityTargets,
 } from '@a2ui/web_core/universal';
-import type {AngularCatalog, AngularComponentImplementation} from './types';
+import {
+  isAngularComponentImplementation,
+  type AngularCatalog,
+  type AngularCatalogComponent,
+} from './types';
 
 import {A2UI_ACCESSIBILITY_TARGETS} from '../core/accessibility';
 import {ComponentBinder} from '../core/component-binder.service';
@@ -42,10 +46,7 @@ import type {BoundProperty} from '../core/types';
 
 const activeInjectors: Injector[] = [];
 const hostInjectors = new WeakMap<Node, Injector>();
-const surfaceGroupInjectors = new Map<
-  SurfaceGroupModel<AngularComponentImplementation>,
-  Injector
->();
+const surfaceGroupInjectors = new Map<SurfaceGroupModel<AngularCatalogComponent>, Injector>();
 
 /**
  * Sets the Angular `Injector` used by wrapped Angular components whose host element was not
@@ -105,7 +106,7 @@ export function registerUniversalHostInjector(host: Node, injector: Injector | u
  * @param injector The renderer's injector, or `undefined` to drop the association.
  */
 export function registerSurfaceGroupInjector(
-  group: SurfaceGroupModel<AngularComponentImplementation>,
+  group: SurfaceGroupModel<AngularCatalogComponent>,
   injector: Injector | undefined,
 ): void {
   if (injector) {
@@ -208,12 +209,12 @@ export class AngularWcHost extends HTMLElement {
       }
       // The catalog entry that owns this element pairs it with the Angular component to mount.
       const entry = node
-        ? (node.impl as AngularComponentImplementation | undefined)
-        : ((context!.componentModel.catalog as AngularCatalog).components.get(
+        ? (node.impl as AngularCatalogComponent | undefined)
+        : (context!.componentModel.catalog as AngularCatalog).components.get(
             context!.componentModel.type,
-          ) as AngularComponentImplementation | undefined);
+          );
       const type = node?.type ?? context!.componentModel.type;
-      if (typeof entry?.component !== 'function') {
+      if (!isAngularComponentImplementation(entry)) {
         throw new Error(
           `Cannot instantiate Web Component '${this.tagName.toLowerCase()}': catalog entry ` +
             `'${type}' has no Angular component.`,

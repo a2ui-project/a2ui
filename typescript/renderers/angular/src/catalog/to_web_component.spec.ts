@@ -19,7 +19,6 @@ import {Component, InjectionToken, Injector, OnDestroy, inject} from '@angular/c
 import {TestBed} from '@angular/core/testing';
 import {z} from 'zod';
 import {
-  Catalog,
   ComponentApi,
   ComponentContext,
   ComponentModel,
@@ -46,6 +45,7 @@ import {ComponentBinder} from '../core/component-binder.service';
 import {CatalogComponent} from '../core/catalog_component';
 import {
   AngularCatalog,
+  type AngularCatalogComponent,
   AngularComponentImplementation,
   createComponentImplementation,
 } from './types';
@@ -553,17 +553,13 @@ describe('toWebComponent', () => {
       schema: z.object({}),
       component: TestNoInputsComponent,
     });
-    // `AngularCatalog` would give this entry a placeholder component; use the base class to keep
-    // exercising the runtime guard.
     const wcOnlyEntry: WebComponentImplementation = {
       name: 'OwningEntryTest',
       schema: z.object({}),
       tagName: impl.tagName,
       element: impl.element,
     };
-    const catalog = new Catalog<AngularComponentImplementation>('test-catalog', '0.9', [
-      wcOnlyEntry as unknown as AngularComponentImplementation,
-    ]);
+    const catalog = new AngularCatalog('test-catalog', '0.9', [wcOnlyEntry]);
     const surface = new SurfaceModel('surface-1', catalog);
     surface.componentsModel.addComponent(
       new ComponentModel('comp-6', 'OwningEntryTest', {}, catalog),
@@ -682,8 +678,8 @@ describe('toWebComponent', () => {
       TestScopedInjectorComponent,
     );
     const catalog = new AngularCatalog('test-catalog', '0.9', [impl]);
-    const groupA = new SurfaceGroupModel<AngularComponentImplementation>();
-    const groupB = new SurfaceGroupModel<AngularComponentImplementation>();
+    const groupA = new SurfaceGroupModel<AngularCatalogComponent>();
+    const groupB = new SurfaceGroupModel<AngularCatalogComponent>();
     const surfaceA = new SurfaceModel('surf-a', catalog);
     const surfaceB = new SurfaceModel('surf-b', catalog);
     surfaceA.componentsModel.addComponent(
