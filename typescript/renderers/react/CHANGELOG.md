@@ -1,6 +1,5 @@
 ## Unreleased
 
-- Support canonical zero-dependency `ComponentDefinition` APIs (`ComponentApiLike`) in `createComponentImplementation` (with an optional catalog `Types` type parameter for resolving local `ref`s), `createBinderlessComponentImplementation`, `toWebComponent`, and `A2uiSurface` via `pickComponentApiFields`, `ResolveDefinitionProps`, `ReactComponentImplementationLike`, and `ReactCatalogComponentLike`, preserving `definition` on implementations and inferring typed React props without Zod while keeping existing `ReactComponentImplementation` and `ReactCatalogComponent` contracts unchanged ([#4431](https://github.com/a2ui-project/a2ui/pull/4431)).
 - Import Web Component host and Markdown registration helpers from `@a2ui/web_core/universal/host` so importing `@a2ui/react` or `@a2ui/react/v0_9` no longer loads Lit when the Basic Catalog is not imported ([#4488](https://github.com/a2ui-project/a2ui/issues/4488), [#4502](https://github.com/a2ui-project/a2ui/pull/4502)).
 
 ## 0.17.0

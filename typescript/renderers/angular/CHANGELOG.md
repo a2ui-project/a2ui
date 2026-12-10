@@ -1,7 +1,5 @@
 ## Unreleased
 
-- Support canonical zero-dependency `ComponentDefinition` APIs (`ComponentApiLike`) in `ComponentApiToProps` and `CatalogComponent` (with an optional catalog `Types` type parameter for resolving local `ref`s, mapping `child` and `childList` parameters directly without hardcoded property names, and preserving `CheckProps` for parameterless checkable components), `ComponentBinder.bindNode` (using `extractDefinitionRefFields` for both template extraction and child unwrapping), and `componentApiFields` (delegating to `pickComponentApiFields` from `@a2ui/web_core`) ([#4431](https://github.com/a2ui-project/a2ui/pull/4431)).
-
 ## 0.17.0
 
 - **BREAKING CHANGE**: With `useUniversalComponents: true`, `ComponentHostComponent` mounts Angular-backed catalog entries directly via `NgComponentOutlet` instead of wrapping them in `<a2ui-ng-<name>>`, and `AngularWcHost` (`<a2ui-ng-<name>>`) appends the Angular component's own selector element as a child when hosted inside a universal Web Component container instead of replacing it with `<a2ui-ng-<name>>`. Recommended migration: query custom Angular components by their `@Component` selector rather than `a2ui-ng-<name>` unless targeting the universal container wrapper. [#4396](https://github.com/a2ui-project/a2ui/pull/4396)
