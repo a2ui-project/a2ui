@@ -1001,10 +1001,10 @@ tests:
       id: "card_1"
       child: "child_1"
 
-  - id: "17_passthrough_components_selective"
-    description: "passthrough_components filters base catalog to only allowed primitives while retaining all macros"
+  - id: "17_prune_components_selective"
+    description: "Composing ComponentPruningTransformer before MacroExpander keeps only allowed base primitives while retaining all macros"
     action: "transform_to_inference_catalog"
-    passthrough_components: ["Text"]
+    prune_components: ["Text"]
     expect:
       augmented_components:
         - "StatusBadge"
@@ -1030,10 +1030,10 @@ tests:
         - "Card"
         - "Button"
 
-  - id: "18_passthrough_components_only_macros"
-    description: "passthrough_components=[] prunes all base catalog primitives leaving exclusively the macros"
+  - id: "18_prune_components_only_macros"
+    description: "Composing ComponentPruningTransformer([]) before MacroExpander prunes all base catalog primitives leaving exclusively the macros"
     action: "transform_to_inference_catalog"
-    passthrough_components: []
+    prune_components: []
     expect:
       augmented_components:
         - "StatusBadge"
@@ -1075,7 +1075,7 @@ tests:
         id: "btn_basic"
         label: "Submit"
         action: "submit_form"
-        "@catalogId": "https://a2ui.org/catalogs/macros"
+        "@catalogId": "macros"
         "@accessibility":
           label: "Submit form button"
           description: "Submits the current form"
@@ -1087,7 +1087,7 @@ tests:
         id: "btn_standalone"
         label: "Cancel"
         action: "cancel_form"
-        "@catalogId": "https://a2ui.org/catalogs/macros"
+        "@catalogId": "macros"
         "@accessibility":
           label: "Cancel form button"
 
@@ -1128,13 +1128,13 @@ tests:
           - "metric_call"
       - component: "BoundMetric"
         id: "metric_path"
-        "@catalogId": "https://a2ui.org/catalogs/macros"
+        "@catalogId": "macros"
         label: "CPU Usage"
         value:
           "@path": "/system/cpu"
       - component: "BoundMetric"
         id: "metric_call"
-        "@catalogId": "https://a2ui.org/catalogs/macros"
+        "@catalogId": "macros"
         label: "Formatted CPU"
         value:
           "@call": "formatString"
@@ -1150,7 +1150,7 @@ tests:
     input:
       component: "ActionButton"
       id: "root"
-      "@catalogId": "https://a2ui.org/catalogs/macros"
+      "@catalogId": "macros"
       label: "Ask Assistant"
       action:
         name: "submit_prompt"
@@ -1220,7 +1220,7 @@ tests:
     input:
       component: "PayloadButton"
       id: "root"
-      "@catalogId": "https://a2ui.org/catalogs/macros"
+      "@catalogId": "macros"
       label: "Run Command"
       event_name: "execute_command"
       payload:
@@ -1238,7 +1238,7 @@ tests:
     input:
       - component: "DynamicFormCard"
         id: "root"
-        "@catalogId": "https://a2ui.org/catalogs/macros"
+        "@catalogId": "macros"
         label: "Work Email"
         placeholder:
           "@path": "/form/emailPlaceholder"
@@ -1267,7 +1267,7 @@ tests:
     description: "Exporting v0.9 macros via to_catalog produces a standalone sidecar catalog with the default macro catalog ID and version 0.9.1"
     action: "to_catalog"
     expect:
-      catalog_id: "https://a2ui.org/catalogs/macros"
+      catalog_id: "macros"
       protocol_version: "0.9.1"
       augmented_components:
         - "StatusBadge"
@@ -1303,7 +1303,7 @@ tests:
     empty_macros: true
     expander_protocol_version: "1.0"
     expect:
-      catalog_id: "https://a2ui.org/catalogs/macros"
+      catalog_id: "macros"
       protocol_version: "1.0"
       component_count: 0
       has_any_function: true
@@ -1325,7 +1325,7 @@ tests:
         id: "ann_badge"
         status: "ok"
         title: "Primary"
-        "@catalogId": "https://a2ui.org/catalogs/macros"
+        "@catalogId": "macros"
         "@accessibility":
           label: "Server status badge"
         "@metadata":
@@ -1334,13 +1334,13 @@ tests:
               traceId: "t1"
       - component: "DeclaredA11yCard"
         id: "decl_a11y"
-        "@catalogId": "https://a2ui.org/catalogs/macros"
+        "@catalogId": "macros"
         title: "Explicit Param"
         accessibility:
           label: "Passed as param"
       - component: "WeightedCard"
         id: "weighted_card"
-        "@catalogId": "https://a2ui.org/catalogs/macros"
+        "@catalogId": "macros"
         label: "Weighted"
         weight: 2.0
 
@@ -1371,7 +1371,7 @@ tests:
     input:
       component: "ActionButton"
       id: "root"
-      "@catalogId": "https://a2ui.org/catalogs/macros"
+      "@catalogId": "macros"
       label: "Open Docs"
       action:
         "@call": "openUrl"
@@ -1670,7 +1670,7 @@ tests:
     input:
       id: "root"
       component: "Text"
-      "@catalogId": "https://a2ui.org/catalogs/macros"
+      "@catalogId": "macros"
     expect:
       component_types:
         - "Text"
@@ -1680,7 +1680,7 @@ tests:
     description: "A surface whose default catalogId is the standalone macro catalog expands nested macros and strips createSurface.catalogId to a defaultless v1.0 surface"
     surface_id: "s_macros"
     envelope_version: "1.0"
-    catalog_id: "https://a2ui.org/catalogs/macros"
+    catalog_id: "macros"
     validation_catalogs:
       - "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
     input:
@@ -2056,7 +2056,7 @@ tests:
     input:
       component: "StatusBadge"
       id: "root"
-      "@catalogId": "https://a2ui.org/catalogs/macros"
+      "@catalogId": "macros"
       status: "ready"
       title: "System"
 
