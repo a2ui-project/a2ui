@@ -1,0 +1,33 @@
+# Builds docs/site and deploys it to Firebase Hosting in a2ui-org-prod.
+# Runs in Cloud Build (GitHub trigger on push to main) because the /community
+# GCP folder blocks service account keys and GitHub Workload Identity Federation.
+# Substitutions:
+#   _CHANNEL: "live" for production; any other value deploys a preview channel.
+substitutions:
+  _CHANNEL: live
+steps:
+  - id: build
+    name: node:22
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        npm --prefix docs/site ci
+        npm --prefix docs/site run build
+  - id: deploy
+    name: node:22
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        npm install -g firebase-tools@15.30.2
+        if [ "$_CHANNEL" = "live" ]; then
+          firebase deploy --only hosting --config docs/site/firebase.hosting.json --project a2ui-org-prod --non-interactive
+        else
+          firebase hosting:channel:deploy "$_CHANNEL" --config docs/site/firebase.hosting.json --project a2ui-org-prod --expires 7d --non-interactive
+        fi
+options:
+  logging: CLOUD_LOGGING_ONLY
+timeout: 1800s
