@@ -27,7 +27,11 @@ from a2ui.core.schema import ProtocolVersion
 
 from ._catalogs import check_mixed_catalogs, surface_catalog_id
 from ._experimental import _warn, experimental
-from ._schema_helper import CatalogSchemaHelper, is_action_slot
+from ._schema_helper import (
+    CatalogSchemaHelper,
+    _ordered_component_sub_schemas,
+    is_action_slot,
+)
 
 __all__ = [
     "CatalogSchemaInspector",
@@ -69,6 +73,11 @@ _EXCLUDED_PROPERTIES = frozenset({
     "@accessibility",
     "@metadata",
 })
+
+
+_STANDARD_CATALOG_ID_DESCRIPTION = (
+    "The catalog ID for this component, overriding any surface-level default catalogId."
+)
 
 
 @dataclass(frozen=True)
@@ -268,8 +277,10 @@ def _type_is_integer(raw_type: Any) -> bool:
 
 def _is_null_branch(schema: Mapping[str, Any]) -> bool:
     """Returns whether `schema` represents only JSON `null`."""
-    return schema.get("type") == "null" and not any(
-        k in schema for k in ("$ref", "oneOf", "anyOf", "allOf", "enum", "const")
+    if any(k in schema for k in ("$ref", "oneOf", "anyOf", "allOf", "enum")):
+        return False
+    return (schema.get("type") == "null" and "const" not in schema) or (
+        "const" in schema and schema["const"] is None and "type" not in schema
     )
 
 
@@ -535,6 +546,27 @@ class CatalogSchemaInspector:
         self._require_component(component_name)
         return self._helper.get_component_description(component_name)
 
+    def _raw_property_map(self, component_name: str) -> dict[str, Mapping[str, Any]]:
+        """Returns ordered inlined JSON Schema properties with own-property precedence."""
+        if getattr(self._catalog, "_from_catalog_document", False):
+            return {}
+        comp_schema = self._helper.components.get(component_name)
+        if not isinstance(comp_schema, dict):
+            return {}
+        ordered: dict[str, Mapping[str, Any]] = {}
+        for sub in _ordered_component_sub_schemas(comp_schema):
+            sub_props = sub.get("properties")
+            if isinstance(sub_props, Mapping):
+                for key, val in sub_props.items():
+                    if key not in ordered and isinstance(val, Mapping):
+                        ordered[str(key)] = val
+        own_props = comp_schema.get("properties")
+        if isinstance(own_props, Mapping):
+            for key, val in own_props.items():
+                if isinstance(val, Mapping):
+                    ordered[str(key)] = val
+        return ordered
+
     def component_properties(self, component_name: str) -> tuple[str, ...]:
         """Returns ordered non-structural property names for `component_name`.
 
@@ -542,14 +574,30 @@ class CatalogSchemaInspector:
             KeyError: If `component_name` is not defined in this catalog.
         """
         self._require_component(component_name)
-        excluded = _EXCLUDED_PROPERTIES - self.custom_envelope_properties(
-            component_name
-        )
-        return tuple(
+        custom = self.custom_envelope_properties(component_name)
+        excluded = _EXCLUDED_PROPERTIES - custom
+        props = [
             prop
             for prop in self._helper.get_component_properties(component_name)
             if prop not in excluded
-        )
+        ]
+        if "catalogId" in custom and "catalogId" not in props:
+            raw_keys = list(self._raw_property_map(component_name))
+            after_catalog_id = set(raw_keys[raw_keys.index("catalogId") + 1 :])
+            default_pos = (
+                len(props) - 1
+                if self.is_checkable(component_name)
+                and "checks" not in custom
+                and props
+                and props[-1] == "checks"
+                else len(props)
+            )
+            insert_at = next(
+                (i for i, prop in enumerate(props) if prop in after_catalog_id),
+                default_pos,
+            )
+            props.insert(insert_at, "catalogId")
+        return tuple(props)
 
     def component_required(self, component_name: str) -> frozenset[str]:
         """Returns required non-structural property names for `component_name`.
@@ -583,9 +631,14 @@ class CatalogSchemaInspector:
             return cached
         raw_props = self.component_properties(component_name)
         required_set = self.component_required(component_name)
+        raw_map = self._raw_property_map(component_name)
         infos: list[PropertyInfo] = []
         for prop_name in raw_props:
-            prop_schema = self._helper.get_property_schema(component_name, prop_name)
+            prop_schema = (
+                raw_map[prop_name]
+                if prop_name in raw_map
+                else self._helper.get_property_schema(component_name, prop_name)
+            )
             if not isinstance(prop_schema, Mapping):
                 continue
             infos.append(
@@ -632,7 +685,14 @@ class CatalogSchemaInspector:
             KeyError: If `component_name` is not defined in this catalog.
         """
         self._require_component(component_name)
-        return self._helper.get_custom_envelope_properties(component_name)
+        custom = set(self._helper.get_custom_envelope_properties(component_name))
+        catalog_id_schema = self._raw_property_map(component_name).get("catalogId")
+        if (
+            catalog_id_schema is not None
+            and catalog_id_schema.get("description") != _STANDARD_CATALOG_ID_DESCRIPTION
+        ):
+            custom.add("catalogId")
+        return frozenset(custom)
 
     def allowed_parents(self, component_name: str) -> tuple[str, ...]:
         """Returns declared `allowedParents` hints for `component_name`, or `()` if unset.

@@ -404,14 +404,17 @@ def _type_contains_child_ref(
         return True, False, set()
     if isinstance(resolved, ChildListType):
         return False, True, set()
-    if isinstance(resolved, ArrayType) and resolved.items is not None:
+
+    def _collect_array_item_child_refs(
+        item_type: TypeDefinition, visited: frozenset[str]
+    ) -> tuple[bool, set[str]]:
         item, item_visited, item_cycle = resolve_type_ref_with_visited(
-            resolved.items, types_map, next_visited
+            item_type, types_map, visited
         )
         if item_cycle:
-            return False, False, set()
+            return False, set()
         if isinstance(item, (ChildType, ChildListType)):
-            return False, True, set()
+            return True, set()
         if isinstance(item, ObjectType):
             nested: set[str] = set()
             for sub in item.properties:
@@ -420,8 +423,26 @@ def _type_contains_child_ref(
                 )
                 if s_single or s_list:
                     nested.add(sub.name)
-            if nested:
-                return False, True, nested
+            return bool(nested), nested
+        if isinstance(item, UnionType):
+            has_ref = False
+            nested = set()
+            for variant in item.variants:
+                v_has_ref, v_nested = _collect_array_item_child_refs(
+                    variant, item_visited
+                )
+                if v_has_ref:
+                    has_ref = True
+                    nested.update(v_nested)
+            return has_ref, nested
+        return False, set()
+
+    if isinstance(resolved, ArrayType) and resolved.items is not None:
+        has_item_ref, nested = _collect_array_item_child_refs(
+            resolved.items, next_visited
+        )
+        if has_item_ref:
+            return False, True, nested
     if isinstance(resolved, UnionType):
         for variant in resolved.variants:
             v_single, v_list, v_nested = _type_contains_child_ref(
