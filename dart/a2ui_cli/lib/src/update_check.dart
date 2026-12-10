@@ -308,7 +308,7 @@ final class UpdateCheck {
         installDirectory: installDirectory,
       );
       return '\n'
-          'A2UI CLI $newest is available. You have $currentVersion.\n'
+          'A2UI CLI update available: $currentVersion \u2192 $newest\n'
           'To update, run:\n'
           '  $command\n'
           'To turn off this check, set $noUpdateCheckEnvVar=1.';

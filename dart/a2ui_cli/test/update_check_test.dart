@@ -292,7 +292,7 @@ void main() {
       expect(
         await run(newCheck()),
         '\n'
-        'A2UI CLI 0.7.0 is available. You have 0.6.0.\n'
+        'A2UI CLI update available: 0.6.0 \u2192 0.7.0\n'
         'To update, run:\n'
         '  curl -fsSL https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public/install_cli.sh | sh\n'
         'To turn off this check, set A2UI_NO_UPDATE_CHECK=1.',
@@ -365,7 +365,7 @@ void main() {
         ]),
       );
 
-      expect(await run(newCheck()), contains('A2UI CLI 0.10.0 is available.'));
+      expect(await run(newCheck()), contains('0.6.0 \u2192 0.10.0\n'));
     });
 
     test('returns nothing when no release is newer', () async {
@@ -399,7 +399,7 @@ void main() {
         status: HttpStatus.internalServerError,
         body: _tagList(['cli-v0.9.0']),
       );
-      expect(await run(newCheck()), contains('A2UI CLI 0.7.0 is available.'));
+      expect(await run(newCheck()), contains('0.6.0 \u2192 0.7.0\n'));
       expect(seen, hasLength(2));
     });
 
