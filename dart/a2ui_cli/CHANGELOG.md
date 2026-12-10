@@ -2,7 +2,16 @@
 
 ## Unreleased
 
-- With the updated `a2ui_core`, support Catalog Documents (`formatVersion: "1.0"`) alongside legacy JSON Schema catalogs in `a2ui codegen` and `a2ui lint`, emit typed `Mapping[str, <value>]` annotations for map properties declaring `additionalProperties`, and add `CodegenCatalog.model`, `CatalogComponentDefinition.componentDefinition`, and `CatalogFunctionDefinition.functionDefinition` ([#4430](https://github.com/a2ui-project/a2ui/pull/4430)).
+- `a2ui lint` accepts the `@catalogId`, `@metadata`, `@accessibility` and
+  `@checks` mixin keys as component property names in a v1.0 catalog, as
+  `Catalog.fromJson` does, instead of reporting `invalid_identifier`
+  ([#4555](https://github.com/a2ui-project/a2ui/issues/4555),
+  [#4558](https://github.com/a2ui-project/a2ui/pull/4558)).
+
+## 0.6.0
+
+- **Breaking:** Requires `a2ui_core` `^0.10.0` (`a2ui_cli` exposes `a2ui_core`
+  types in its public API).
 
 ## 0.5.0
 

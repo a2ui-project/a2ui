@@ -42,7 +42,6 @@ from inspect_ai.solver import (
     Solver,
     TaskState,
     solver,
-    system_message,
     use_tools,
 )
 from inspect_ai.tool import Tool, tool
@@ -68,6 +67,7 @@ SPECIALIST_RESULT_KEYS = (
     "compiled_messages",
     "subagent_pass_at_1",
     "subagent_validation_retries_used",
+    "subagent_tool_called",
 )
 
 
@@ -221,6 +221,7 @@ def a2ui_specialist(
             input: The UI layout request.
         """
         sample_meta: dict[str, Any] = store().get(SAMPLE_META_STORE_KEY) or {}
+        sample_meta["subagent_tool_called"] = True
         catalog_path = sample_meta.get("catalog")
         if not catalog_path:
             raise ValueError("Catalog path is missing from the store.")
@@ -327,30 +328,34 @@ def extract_subagent_payload() -> Solver:
     return solve
 
 
+@solver
+def _outer_system_prompt() -> Solver:
+    """Injects the outer agent prompt plus any domain system_prompt."""
+
+    async def solve(state: TaskState, generate: Generate) -> TaskState:  # pylint: disable=unused-argument
+        base = (
+            "You are a helpful assistant. When the user's request warrants a"
+            " user interface, delegate to the `a2ui_specialist` tool. When"
+            " plain text is sufficient and no UI is appropriate, reply directly"
+            " in plain text without calling `a2ui_specialist`."
+        )
+        domain = str(state.metadata.get("system_prompt") or "").strip()
+        full = f"## Domain Instructions\n{domain}\n\n{base}" if domain else base
+        state.messages.insert(0, ChatMessageSystem(content=full))
+        return state
+
+    return solve
+
+
 def subagent_tool_strategy(
     version: str | None = None,
     subagent_format: str = "direct_json",
     max_validation_retries: int = 0,
 ) -> list[Solver]:
-    """Returns the solver chain for the 'subagent_tool' evaluation strategy.
-
-    Args:
-        version: The protocol version the specialist targets. None uses each
-            sample's `version` metadata, then `0.9.1`.
-        subagent_format: The inference format the specialist writes in,
-            `direct_json` or `express`.
-        max_validation_retries: How many times a rejected specialist answer is
-            sent back with the validation error before the tool gives up.
-
-    Returns:
-        The list of solvers for the `subagent_tool` strategy.
-    """
+    """Returns the solver chain for the 'subagent_tool' evaluation strategy."""
     validate_format(subagent_format)
     return [
-        system_message(
-            "You are a helpful assistant. To fulfill UI requests, you MUST"
-            " delegate to the `a2ui_specialist` tool."
-        ),
+        _outer_system_prompt(),
         push_metadata_to_store(),
         use_tools([
             a2ui_specialist(

@@ -367,12 +367,62 @@ abstract class FunctionImplementation extends FunctionApi {
     super.deprecatedReason,
   }) : super.define();
 
-  /// Executes the function. Can return a static value or a [ReadonlySignal].
+  /// Executes the function. Can return a static value, a [Future], or a
+  /// [ReadonlySignal].
   Object? execute(
     Map<String, dynamic> args,
     DataContext context, [
     CancellationSignal? cancellationSignal,
   ]);
+}
+
+/// A function a renderer's catalog declares without implementing it: a
+/// schema-only declaration.
+///
+/// It lets a catalog of [FunctionImplementation]s, which is what a renderer's
+/// `MessageProcessor` holds, declare a function that runs on the agent. From
+/// v1.0, a call to it is checked against [allowedCallers],
+/// [requiresUserActivation] and [argumentSchema], and is then sent to the
+/// agent with `callAgentFunction`, its arguments carrying the schema's
+/// defaults. Without a way to reach the agent, such as before v1.0, the call
+/// fails with an `EXPRESSION_ERROR`. An agent's `callRendererFunction` naming
+/// it is refused, since the renderer cannot run it.
+class SchemaOnlyFunction extends FunctionImplementation {
+  /// Creates a schema-only declaration, with the parameters [FunctionApi]
+  /// takes.
+  const SchemaOnlyFunction({
+    required super.name,
+    required super.argumentSchema,
+    super.returnType,
+    super.description,
+    super.allowedCallers,
+    super.requiresUserActivation,
+    super.definition,
+  });
+
+  /// Declares [api], such as a function read by [Catalog.fromJson], without
+  /// an implementation, keeping its signature and [definition].
+  SchemaOnlyFunction.fromApi(FunctionApi api)
+    : super(
+        name: api.name,
+        argumentSchema: api.argumentSchema,
+        returnType: api.returnType,
+        description: api.description,
+        allowedCallers: api.declaredAllowedCallers,
+        requiresUserActivation: api.declaredRequiresUserActivation,
+        definition: api.definition,
+      );
+
+  /// Throws [UnsupportedError]: the function runs on the agent, not here.
+  @override
+  Object? execute(
+    Map<String, dynamic> args,
+    DataContext context, [
+    CancellationSignal? cancellationSignal,
+  ]) => throw UnsupportedError(
+    "Function '$name' is schema-only and has no implementation on this "
+    'renderer.',
+  );
 }
 
 /// Invocation metadata passed to an [AgentFunctionHandler].
@@ -634,10 +684,12 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
   });
 
   /// The functions that run on the renderer, keyed by name: every entry of
-  /// [functions] that is not an [AgentFunction].
+  /// [functions] that is neither an [AgentFunction] nor a
+  /// [SchemaOnlyFunction].
   late final Map<String, F> rendererFunctions = Map.unmodifiable({
     for (final MapEntry<String, F> entry in functions.entries)
-      if (entry.value is! AgentFunction) entry.key: entry.value,
+      if (entry.value is! AgentFunction && entry.value is! SchemaOnlyFunction)
+        entry.key: entry.value,
   });
 
   /// The document's shared named definitions: its `$defs`, except `theme`
@@ -2574,8 +2626,10 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
             final Object? target = _resolveJsonPointer(rootDoc, ref);
             if (target is Map) {
               if (visited.add(ref)) {
+                final Map<String, Object?> targetMap = target
+                    .cast<String, Object?>();
                 _collectComponentSubSchemas(
-                  target.cast<String, Object?>(),
+                  targetMap,
                   rootDoc,
                   keyOrder ? inlineSubs : localRefSubs,
                   visited,
@@ -2583,15 +2637,23 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
                   keyOrder: keyOrder,
                   unmerged: unmerged,
                 );
+                // A local definition's own constraining keywords, such as a
+                // `oneOf` beside its `properties`, are not merged either.
+                _keepUnmergedKeywords(targetMap, unmerged);
               }
             } else {
               unmerged?.add(subMap);
+              continue;
             }
           } else {
             // A reference this catalog cannot follow, such as one into the
             // schema's own `$defs`, stays an `allOf` member.
             unmerged?.add(subMap);
+            continue;
           }
+          // Draft 2020-12 lets keywords sit beside `$ref`; those that
+          // constrain the component stay an `allOf` member.
+          _keepUnmergedKeywords(subMap, unmerged);
           continue;
         }
         _collectComponentSubSchemas(
@@ -2603,6 +2665,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
           keyOrder: keyOrder,
           unmerged: unmerged,
         );
+        _keepUnmergedKeywords(subMap, unmerged);
       }
       if (keyOrder) {
         // [schema] first, then its `allOf` branches in authored order with
@@ -2620,6 +2683,48 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
     }
     if (contributes && !keyOrder) result.add(schema);
   }
+
+  /// Adds to [unmerged] the keywords of [member], an `allOf` member or the
+  /// local definition one refers to, that constrain the component but that
+  /// flattening does not fold into its `properties` and `required`, such as
+  /// a nested `oneOf` or `anyOf`, so they stay an `allOf` member of the
+  /// flattened schema.
+  ///
+  /// Only the keywords in [_unmergedMemberKeys] are kept: annotations such
+  /// as `title` and `$comment`, and the internal reference markers a catalog
+  /// defined in code carries, apply to the member alone.
+  static void _keepUnmergedKeywords(
+    Map<String, Object?> member,
+    List<Map<String, Object?>>? unmerged,
+  ) {
+    if (unmerged == null) return;
+    final Map<String, Object?> kept = {
+      for (final MapEntry<String, Object?> entry in member.entries)
+        if (_unmergedMemberKeys.contains(entry.key)) entry.key: entry.value,
+    };
+    if (kept.isNotEmpty) unmerged.add(kept);
+  }
+
+  /// The JSON Schema applicator and assertion keywords that constrain an
+  /// object beyond its `properties` and `required`, which flattening keeps
+  /// as an `allOf` member when an `allOf` member or local definition states
+  /// them.
+  static const Set<String> _unmergedMemberKeys = {
+    'oneOf',
+    'anyOf',
+    'not',
+    'if',
+    'then',
+    'else',
+    'dependentRequired',
+    'dependentSchemas',
+    'patternProperties',
+    'propertyNames',
+    'minProperties',
+    'maxProperties',
+    'const',
+    'enum',
+  };
 
   static bool _isComponentCommonRef(String ref) =>
       ref.endsWith('/ComponentCommon');

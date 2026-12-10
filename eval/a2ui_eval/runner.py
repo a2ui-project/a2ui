@@ -265,16 +265,40 @@ class Stage2Assertions:
     required_actions: tuple[str, ...] = ()
     message_types: tuple[str, ...] = ()
     catalog_ids: tuple[str, ...] = ()
+    requires_any_component: tuple[tuple[str, ...], ...] = ()
+    requires_action: bool = False
+    required_data_values: tuple[str, ...] = ()
+    expect_no_ui: bool = False
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any] | None) -> Stage2Assertions:
         """Builds assertions from a dataset `assertions` block; None gives none."""
         if not data:
             return cls()
-        return cls(**{
-            f.name: tuple(str(v) for v in data.get(f.name) or ())
-            for f in cls.__dataclass_fields__.values()
-        })
+        raw_any = data.get("requires_any_component") or ()
+        requires_any = tuple(
+            tuple(str(name) for name in group) for group in raw_any if group
+        )
+        return cls(
+            required_components=tuple(
+                str(v) for v in data.get("required_components") or ()
+            ),
+            forbidden_components=tuple(
+                str(v) for v in data.get("forbidden_components") or ()
+            ),
+            required_bindings=tuple(
+                str(v) for v in data.get("required_bindings") or ()
+            ),
+            required_actions=tuple(str(v) for v in data.get("required_actions") or ()),
+            message_types=tuple(str(v) for v in data.get("message_types") or ()),
+            catalog_ids=tuple(str(v) for v in data.get("catalog_ids") or ()),
+            requires_any_component=requires_any,
+            requires_action=bool(data.get("requires_action", False)),
+            required_data_values=tuple(
+                str(v) for v in data.get("required_data_values") or ()
+            ),
+            expect_no_ui=bool(data.get("expect_no_ui", False)),
+        )
 
     @property
     def is_empty(self) -> bool:

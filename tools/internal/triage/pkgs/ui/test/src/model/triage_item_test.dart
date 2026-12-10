@@ -81,6 +81,70 @@ void main() {
     expect(read(itemNode(14, pr: true, draft: true)).isDraft, isTrue);
   });
 
+  test('reads the lines and the files that a pull request changes', () {
+    final TriageItem item = read(
+      itemNode(
+        13,
+        pr: true,
+        additions: 25,
+        deletions: 11,
+        files: ['lib/a.dart', 'README.md'],
+      ),
+    );
+
+    expect(item.additions, 25);
+    expect(item.deletions, 11);
+    expect(item.changedFiles, ['lib/a.dart', 'README.md']);
+  });
+
+  test('an issue changes no lines and no files', () {
+    final TriageItem item = read(itemNode(12));
+
+    expect(item.additions, 0);
+    expect(item.deletions, 0);
+    expect(item.changedFiles, isEmpty);
+  });
+
+  group('changedFilesByExtension', () {
+    Map<String, int> count(List<String> files) =>
+        read(itemNode(13, pr: true, files: files)).changedFilesByExtension;
+
+    test('has the most frequent extension first, and extensions with as '
+        'many files in alphabetical order', () {
+      expect(
+        count([
+          'docs/guide.md',
+          'src/a.ts',
+          'package.json',
+          'src/b.ts',
+          'CHANGELOG.md',
+          'src/c.ts',
+          'pubspec.yaml',
+        ]).entries.map((e) => (e.key, e.value)),
+        [('ts', 3), ('md', 2), ('json', 1), ('yaml', 1)],
+      );
+    });
+
+    test('takes the extension after the last dot of the file name, in lower '
+        'case', () {
+      expect(
+        count(['a.test.ts', 'v1.0/b.d.ts', 'README.MD', '.eslintrc.json']),
+        {'ts': 2, 'md': 1, 'json': 1},
+      );
+    });
+
+    test('counts files without an extension under an empty one', () {
+      expect(count(['LICENSE', '.gitignore', 'v1.0/Makefile', 'a.ts']), {
+        '': 3,
+        'ts': 1,
+      });
+    });
+
+    test('is empty when the pull request changes no files', () {
+      expect(count([]), isEmpty);
+    });
+  });
+
   // Regression: a PR in flutter/genui that fixes an issue in a2ui was read
   // as the a2ui item with the same number.
   test('reads linked items in other repositories by their repository', () {

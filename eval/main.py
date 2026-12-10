@@ -39,9 +39,9 @@ from tasks import (
     split_dataset_names,
 )
 
-# Automatically limit Inspect AI's connection rate-limiter limit and cap model retry backoffs to prevent 503 errors
-os.environ["INSPECT_MAX_CONNECTIONS"] = "10"
-os.environ["INSPECT_MODEL_MAX_BACKOFF"] = "300"
+# Default connection and retry backoff limits unless already configured by caller (e.g. run_ci_evals.py).
+os.environ.setdefault("INSPECT_MAX_CONNECTIONS", "10")
+os.environ.setdefault("INSPECT_MODEL_MAX_BACKOFF", "300")
 
 MODEL_ALIASES: dict[str, str] = {
     # Cloud models
@@ -141,7 +141,8 @@ def _task_function(version: str) -> Callable[..., Task]:
 
 def default_protocol_version(strategy: str) -> str:
     """Returns the protocol version a strategy runs under when none is given."""
-    return "0.9.1" if strategy == "subagent_tool" else "1.0"
+    del strategy
+    return "1.0"
 
 
 def plan_protocol_versions(
@@ -151,7 +152,7 @@ def plan_protocol_versions(
 ) -> list[tuple[str, list[str]]]:
     """Groups the requested datasets by the protocol version they run under.
 
-    Datasets pinned to a version (e.g. 'core_v1_0') run under that version.
+    Datasets pinned to a version (e.g. 'cuj_v1_0') run under that version.
     Other datasets run under `version`, or under the strategy's default version
     when `version` is 'auto'.
 
@@ -395,6 +396,18 @@ def main() -> None:
         help="Alias for --tags with one tag, e.g. 'smoke'.",
     )
     parser.add_argument(
+        "--split",
+        choices=["dev", "held_out", "all"],
+        default="all",
+        help="Dataset split to evaluate ('dev', 'held_out', or 'all').",
+    )
+    parser.add_argument(
+        "--track",
+        choices=["cuj", "protocol", "all"],
+        default="all",
+        help="Dataset track to evaluate ('cuj', 'protocol', or 'all').",
+    )
+    parser.add_argument(
         "--version",
         type=_parse_version_arg,
         choices=[*PROTOCOL_VERSIONS, "auto"],
@@ -402,7 +415,7 @@ def main() -> None:
         help=(
             "Protocol version to evaluate ('0.9.1', '1.0', or 'auto'). With"
             " 'auto' (the default), datasets with a version suffix such as"
-            " 'core_v1_0' run under that version, and other datasets run under"
+            " 'cuj_v1_0' run under that version, and other datasets run under"
             " 1.0, or 0.9.1 for the subagent_tool strategy."
         ),
     )
@@ -417,6 +430,15 @@ def main() -> None:
         type=int,
         default=None,
         help="Number of epochs/repetitions to run for each evaluation sample",
+    )
+    parser.add_argument(
+        "--score-all-stage3",
+        action="store_true",
+        default=False,
+        help=(
+            "Run Stage 3 semantic rubric judge even when Stage 1 or Stage 2"
+            " fails (diagnostic mode for separating syntax from semantic errors)."
+        ),
     )
     args = parser.parse_args()
     if args.sanity:
@@ -475,6 +497,12 @@ def main() -> None:
             task_kwargs["max_validation_retries"] = args.max_validation_retries
         if args.subagent_format != "direct_json":
             task_kwargs["subagent_format"] = args.subagent_format
+        if args.split != "all":
+            task_kwargs["split"] = args.split
+        if args.track != "all":
+            task_kwargs["track"] = args.track
+        if args.score_all_stage3:
+            task_kwargs["score_all_stage3"] = True
 
         task_obj = task_func(**task_kwargs)
         if args.prompt and getattr(task_obj, "dataset", None) is not None:
@@ -523,7 +551,7 @@ def main() -> None:
         print("Evaluation returned failure status!")
         sys.exit(1)
 
-    print(f"\nEvaluations complete. Logs saved to: {os.path.abspath('logs')}")
+    print(f"\nEvaluations complete. Logs saved to: {os.path.abspath(args.log_dir)}")
 
 
 if __name__ == "__main__":

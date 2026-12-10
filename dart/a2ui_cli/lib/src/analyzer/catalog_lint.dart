@@ -99,6 +99,15 @@ const Set<String> _v1ComponentCommonProps = {
 
 const Set<String> _v09ComponentCommonProps = {'id', 'accessibility'};
 
+/// The v1.0 wire keys of the component envelope mixins, which a component may
+/// declare as properties.
+const Set<String> _v1ComponentEnvelopeKeys = {
+  '@catalogId',
+  '@accessibility',
+  '@metadata',
+  '@checks',
+};
+
 const Set<String> _v09CommonTypesDefs = {
   'AccessibilityAttributes',
   'Action',
@@ -733,6 +742,9 @@ void _lintSingleComponent({
   if (isV1) {
     final seenProps = <String>{};
     for (final String propName in _collectPropertyNames(effectiveSchema)) {
+      // A flattened validation schema declares the envelope mixins as
+      // properties under their wire names, which are not UAX 31 identifiers.
+      if (_v1ComponentEnvelopeKeys.contains(propName)) continue;
       if (seenProps.add(propName) && !isValidUax31Identifier(propName)) {
         findings.add(
           CatalogLintFinding(
