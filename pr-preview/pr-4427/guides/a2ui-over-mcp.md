@@ -13,7 +13,10 @@ Instead of repeating the component tree on every tool invocation, the server sen
   configure `@a2ui/catalog-mcp` and invoke MCP tools from Lit, React, or Angular surfaces, see [Call
   MCP Tools from A2UI](/guides/mcp-catalog/). If your MCP server ships a sandboxed HTML widget (`ui://`,
   `text/html;profile=mcp-app`) rather than A2UI JSON messages, see [Embed MCP Apps in A2UI
-  Surfaces](/guides/mcp-apps-in-a2ui/).
+  Surfaces](/guides/mcp-apps-in-a2ui/). For the normative v1.0 wire specification, see the [MCP Extension
+  Specification](/specification/v1.0-mcp-extension-specification/) (note: the runnable examples
+  below use `_meta.ui.resourceUri` for compatibility with current `@a2ui/catalog-mcp` releases,
+  while the v1.0 specification standardizes the vendor-prefixed `_meta["org.a2ui/ui"]` key).
 
 <video
   width="100%"
@@ -654,11 +657,11 @@ ui_resource = types.EmbeddedResource(
 )
 ```
 
-| `audience` value | Behavior                                                                   |
-| ---------------- | -------------------------------------------------------------------------- |
-| _(omitted)_      | Visible to both the user's renderer and the LLM.                           |
-| `["user"]`       | Rendered for the user and excluded from the LLM context window.            |
-| `["assistant"]`  | Passed to the LLM for follow-up reasoning without rendering on the client. |
+| `audience` value | Advisory host behavior                                                                                           |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------- |
+| _(omitted)_      | Visible to both the user's renderer and the LLM.                                                                 |
+| `["user"]`       | Rendered for the user; LLM-orchestrating hosts should exclude the raw JSON from the model context window (hint). |
+| `["assistant"]`  | Intended for LLM follow-up reasoning; host-level A2UI bridges should skip rendering on the client.               |
 
 ---
 
@@ -705,6 +708,8 @@ Because MCP sessions are stateful by default, declare A2UI capabilities once in 
 
 #### v0.9.1
 
+[`client_capabilities.json`](/specification/v0.9.1/schemas/#client_capabilities.json) requires the `"v0.9.1"` entry. The `"v0.9"` entry is optional, and repeats the same capabilities for MCP servers that read only `"v0.9"`.
+
 ```json
 {
   "jsonrpc": "2.0",
@@ -719,6 +724,11 @@ Because MCP sessions are stateful by default, declare A2UI capabilities once in 
     "capabilities": {
       "a2ui": {
         "clientCapabilities": {
+          "v0.9.1": {
+            "supportedCatalogIds": [
+              "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+            ]
+          },
           "v0.9": {
             "supportedCatalogIds": [
               "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
@@ -762,6 +772,8 @@ When an HTTP MCP server handles each request without session state, pass the sam
 
 #### v0.9.1
 
+As in the `initialize` request, the optional `"v0.9"` entry repeats the required `"v0.9.1"` entry for MCP servers that read only `"v0.9"`.
+
 ```json
 {
   "jsonrpc": "2.0",
@@ -773,6 +785,11 @@ When an HTTP MCP server handles each request without session state, pass the sam
     "_meta": {
       "a2ui": {
         "clientCapabilities": {
+          "v0.9.1": {
+            "supportedCatalogIds": [
+              "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+            ]
+          },
           "v0.9": {
             "supportedCatalogIds": [
               "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
@@ -854,7 +871,7 @@ When clicked, the renderer resolves `/dates/start` and `/dates/end` against the 
 }
 ```
 
-Declare all five parameters in the server's `a2ui_action` tool schema so schema-validating MCP SDKs do not strip `surfaceId`, `sourceComponentId`, or `timestamp`:
+Declare all five required parameters (plus optional `userMessage` and `metadata`) in the server's `a2ui_action` tool schema so schema-validating MCP SDKs do not strip fields, and mark `visibility: ['app']` so hosts keep it hidden from language models:
 
 #### TypeScript
 
@@ -872,6 +889,12 @@ server.registerTool(
       sourceComponentId: z.string(),
       timestamp: z.string(),
       context: z.record(z.string(), z.unknown()),
+      userMessage: z.string().optional(),
+      metadata: z.record(z.string(), z.unknown()).optional(),
+    },
+    _meta: {
+      'org.a2ui/ui': {visibility: ['app']},
+      ui: {visibility: ['app']},
     },
   },
   async ({name, surfaceId, context}) => {
@@ -893,8 +916,38 @@ server.registerTool(
 #### Python
 
 ```python
-# In @app.list_tools(), declare name, surfaceId, sourceComponentId, timestamp,
-# and context in the "a2ui_action" inputSchema, then handle it in @app.call_tool():
+# In @app.list_tools(), declare the tool with every action field and keep it
+# hidden from language models:
+types.Tool(
+    name="a2ui_action",
+    title="A2UI Action",
+    description="Handles user actions emitted by A2UI surfaces.",
+    inputSchema={
+        "type": "object",
+        "properties": {
+            "name": {"type": "string"},
+            "surfaceId": {"type": "string"},
+            "sourceComponentId": {"type": "string"},
+            "timestamp": {"type": "string"},
+            "context": {"type": "object"},
+            "userMessage": {"type": "string"},
+            "metadata": {"type": "object"},
+        },
+        "required": [
+            "name",
+            "surfaceId",
+            "sourceComponentId",
+            "timestamp",
+            "context",
+        ],
+    },
+    _meta={
+        "org.a2ui/ui": {"visibility": ["app"]},
+        "ui": {"visibility": ["app"]},
+    },
+)
+
+# Then handle it in @app.call_tool():
 if name == "a2ui_action":
     action_name = arguments["name"]
     surface_id = arguments["surfaceId"]
