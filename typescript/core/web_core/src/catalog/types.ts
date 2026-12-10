@@ -176,6 +176,28 @@ export type ResolvedDynamic<T> = T extends (infer U)[]
 /** Extracts and resolves execution-time argument types from a function's Zod validation schema. */
 export type ResolvedFunctionArgs<Schema extends z.ZodTypeAny> = z.infer<Schema>;
 
+const runtimeArgumentSchemas = new WeakMap<FunctionApiLike, z.ZodTypeAny>();
+
+/**
+ * Package-internal helper that attaches a runtime-only argument schema to a
+ * `FunctionImplementation` (used by `createCatalogInvoker`), leaving
+ * `fn.schema` untouched for static wire validation and `Catalog.toJson()`.
+ *
+ * @param fn Function implementation to register the runtime argument schema for.
+ * @param runtimeSchema Runtime-only Zod schema used during invocation validation.
+ * @internal
+ */
+export function registerRuntimeArgumentSchema(
+  fn: FunctionApiLike,
+  runtimeSchema: z.ZodTypeAny,
+): void {
+  runtimeArgumentSchemas.set(fn, runtimeSchema);
+}
+
+function getRuntimeArgumentSchema(fn: FunctionApiLike): z.ZodTypeAny | undefined {
+  return runtimeArgumentSchemas.get(fn);
+}
+
 /** Accepted inputs for {@link createFunctionImplementation}: Zod API, canonical API, or `FunctionDefinition`. */
 export type FunctionImplementationInput =
   | FunctionDefinition
@@ -740,7 +762,7 @@ export class Catalog<
    * filters out on load), and for a built-in basic catalog, the published
    * document.
    *
-   * @returns A fresh document that the caller may modify.
+   * @return A fresh document that the caller may modify.
    */
   toJson(): Record<string, unknown> {
     if (!this.cachedDocument) {
@@ -813,7 +835,7 @@ export class Catalog<
    *
    * @param components The components of the new catalog.
    * @param functions The functions of the new catalog.
-   * @returns A new catalog.
+   * @return A new catalog.
    */
   withEntries<U extends ComponentApiLike = T, G extends FunctionApiLike = F>(
     components: U[],
@@ -838,7 +860,7 @@ export class Catalog<
    * the new `agentFunctions` are merged in.
    *
    * @param options Fields and entries to override on the copied catalog.
-   * @returns A new `Catalog` instance.
+   * @return A new `Catalog` instance.
    * @throws {A2uiCatalogError} If an agent function's JSON Schema has a local
    *   `$defs` entry that the catalog's `$defs`, or another agent function's,
    *   defines differently.
@@ -896,7 +918,7 @@ export class Catalog<
    * ID and its components in their examples, so they would teach a model to
    * write messages for the wrong catalog.
    *
-   * @returns A new catalog.
+   * @return A new catalog.
    * @throws {A2uiCatalogError} If a name is not an entry of this catalog.
    */
   derive<U extends ComponentApiLike = T, G extends FunctionApiLike = F>(
@@ -1199,7 +1221,7 @@ export class Catalog<
    *   catalog. It becomes the catalog's `id`, and replaces the document's own
    *   `catalogId` in `toJson`; a document that declares none still has none
    *   in `toJson`.
-   * @returns A new Catalog populated with component and function schemas.
+   * @return A new Catalog populated with component and function schemas.
    * @throws {Error} If the catalog ID is missing or not a string.
    * @throws {A2uiCatalogError} If a v1.0 catalog has a `$ref` to a document
    *   other than itself or `common_types.json`, such as another catalog. Such
@@ -1241,7 +1263,7 @@ export class Catalog<
    * @param catalogSchema Raw catalog schema or client capabilities payload object.
    * @param protocolVersion Protocol version of the catalog, which takes
    *   precedence over the one the schema declares, as in `fromJson`.
-   * @returns A new Catalog populated with component and function schemas.
+   * @return A new Catalog populated with component and function schemas.
    * @throws {Error} If the catalog ID is missing or not a string.
    */
   static fromSchema(catalogSchema: Record<string, any>, protocolVersion?: string): CatalogApi {
@@ -1522,9 +1544,11 @@ function createCatalogInvoker<F extends FunctionApiLike>(
         : ctx;
 
     return whenArgumentsSettle(rawArgs, abortSignal, resolvedArgs => {
+      const runtimeSchema = getRuntimeArgumentSchema(fn);
+      const effectiveFn = runtimeSchema ? {...fn, definition: undefined, schema: runtimeSchema} : fn;
       const safeArgs = validateFunctionCallArgs(
         name,
-        fn,
+        effectiveFn,
         resolvedArgs,
         protocolVersion,
         catalog?.types,
@@ -1535,6 +1559,20 @@ function createCatalogInvoker<F extends FunctionApiLike>(
   };
 }
 
+/**
+ * Runs `run` with the settled arguments of a call.
+ *
+ * An argument produced by an asynchronous function arrives as a pending
+ * Promise. `run` waits for every such argument, while fully settled arguments
+ * keep the call synchronous. A failed argument is returned instead of running,
+ * even when the evaluation was aborted meanwhile, so the enclosing call stops.
+ * Otherwise an aborted evaluation resolves to `undefined` without running.
+ *
+ * @param rawArgs The resolved arguments, which may hold pending values.
+ * @param abortSignal Signal that marks the evaluation as stale.
+ * @param run Validates and runs the call with the settled arguments.
+ * @return The result of `run`, a Promise of it, or the failed argument.
+ */
 function whenArgumentsSettle(
   rawArgs: unknown,
   abortSignal: AbortSignal | undefined,

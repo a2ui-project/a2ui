@@ -35,7 +35,7 @@ import type {
 import type {
   WebComponentImplementation,
   WebComponentImplementationLike,
-} from '@a2ui/web_core/universal';
+} from '@a2ui/web_core/universal/host';
 
 /** Renders a resolved child node, or falls back for an unresolved id. */
 export type NodeBuildChild = (

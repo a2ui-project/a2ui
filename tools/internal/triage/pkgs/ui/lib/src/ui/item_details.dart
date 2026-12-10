@@ -218,10 +218,7 @@ class _ItemTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final TriageController controller = TriageScope.of(context);
     final AnalysisDraft draft = controller.draftFor(item);
-    final (String kind, IconData icon, Color color) = kindStyle(
-      context,
-      item.kind,
-    );
+    final (String kind, IconData icon, Color color) = itemStyle(context, item);
     return Tooltip(
       message: '${item.name}: ${item.title}',
       child: Tab(

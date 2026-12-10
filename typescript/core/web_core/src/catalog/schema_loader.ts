@@ -19,6 +19,7 @@ import {validateMetadata} from '../common/metadata.js';
 import {isAtLeastVersion} from '../common/semver.js';
 import {assertUax31Identifier} from '../common/uax31.js';
 import {A2uiCatalogError} from '../errors.js';
+import {AT_COMPONENT_MIXIN_KEYS} from './component_envelope.js';
 import {JsonComponentApi, JsonFunctionApi} from './json_entries.js';
 import {getLegacySchemaAdapter} from './legacy_schema_adapter.js';
 import type {
@@ -214,8 +215,13 @@ export function parseCatalogSchema(
     if (atLeastV10) {
       assertUax31Identifier(name, `component identifier: '${name}'`);
       if (isPlainRecord(rawComp['properties'])) {
-        for (const p of Object.keys(rawComp['properties']))
+        for (const p of Object.keys(rawComp['properties'])) {
+          // A flattened validation schema declares the envelope mixins as
+          // properties under their wire names, which are not UAX #31
+          // identifiers.
+          if (AT_COMPONENT_MIXIN_KEYS.has(p)) continue;
           assertUax31Identifier(p, `property identifier: '${p}' in component '${name}'`);
+        }
       }
       if (rawComp['metadata'] !== undefined) {
         try {

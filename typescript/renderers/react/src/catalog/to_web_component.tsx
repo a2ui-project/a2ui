@@ -19,7 +19,7 @@ import {
   isWebComponentImplementation,
   type WebComponentImplementation,
   type WebComponentImplementationLike,
-} from '@a2ui/web_core/universal';
+} from '@a2ui/web_core/universal/host';
 import type {
   ReactComponentImplementation,
   ReactComponentImplementationLike,

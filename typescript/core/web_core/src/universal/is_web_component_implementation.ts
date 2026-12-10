@@ -24,7 +24,7 @@ import type {
  * Type guard to check if a component API or implementation is a WebComponentImplementation.
  *
  * @param api The object to check
- * @returns true if the object implements WebComponentImplementation
+ * @return true if the object implements WebComponentImplementation
  */
 export function isWebComponentImplementation<T extends ComponentApiLike>(
   api: T,

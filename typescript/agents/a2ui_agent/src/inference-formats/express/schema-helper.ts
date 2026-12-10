@@ -178,14 +178,18 @@ function findVariant<R>(
   visit: (r: TD, vis: Set<string>) => R | undefined,
   skipDyn = false,
   vis = new Set<string>(),
+  seen = new WeakSet<object>(),
 ): R | undefined {
+  if (seen.has(t)) return undefined;
+  seen.add(t);
   const r = deref(t, types, vis);
-  if (!r) return undefined;
+  if (!r || (r !== t && seen.has(r))) return undefined;
+  seen.add(r);
   const hit = visit(r, vis);
   if (hit !== undefined) return hit;
   if (r.type === 'union' && !(skipDyn && r.dynamic)) {
     for (const v of r.variants) {
-      const sub = findVariant(v, types, visit, skipDyn, new Set(vis));
+      const sub = findVariant(v, types, visit, skipDyn, new Set(vis), seen);
       if (sub !== undefined) return sub;
     }
   }

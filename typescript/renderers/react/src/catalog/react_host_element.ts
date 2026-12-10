@@ -15,7 +15,7 @@
  */
 
 import type {ComponentContext, ComponentNode} from '@a2ui/web_core';
-import {type A2uiWebComponentElement, bindHostAccessibility} from '@a2ui/web_core/universal';
+import {type A2uiWebComponentElement, bindHostAccessibility} from '@a2ui/web_core/universal/host';
 import {HostRegistry, isReactRendered, ownerAbove} from '../host_registry';
 import type {ReactComponentImplementationLike} from '../react_component_implementation';
 import {hostRefsOf} from './host_accessibility';

@@ -31,6 +31,7 @@ const Set<String> activeAgentSuites = {
   'agent/direct_json/prompt_generator.yaml',
   'agent/direct_json/response_parser.yaml',
   'agent/direct_json/response_streaming.yaml',
+  'agent/experimental/catalog_inspector.yaml',
   'agent/express/compiler.yaml',
   'agent/express/decompiler.yaml',
   'agent/express/prompt_generator.yaml',
@@ -41,6 +42,7 @@ const Set<String> activeAgentSuites = {
   'agent/renderer_function_calls.yaml',
   'agent/renderer_state.yaml',
   'agent/request_processor.yaml',
+  'agent/skill.yaml',
   'agent/streamed_answer.yaml',
 };
 
@@ -73,8 +75,6 @@ const Map<String, String> unsupportedAgentSuites = {
   'agent/macros/macros.yaml':
       'The composite macro suite targets the Python macro API, which '
       'a2ui_agent for Dart does not implement.',
-  'agent/skill.yaml':
-      'a2ui_agent for Dart does not implement the skill generation API.',
 };
 
 Set<String> _discoverAgentSuites() {

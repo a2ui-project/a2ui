@@ -15,6 +15,7 @@
 import 'dart:async';
 
 import 'package:a2ui_core/a2ui_core.dart';
+import 'package:a2ui_core/src/core/catalog.dart' show SchemaOnlyFunction;
 import 'package:fake_async/fake_async.dart';
 import 'package:json_schema_builder/json_schema_builder.dart';
 import 'package:test/test.dart';
@@ -628,6 +629,54 @@ void main() {
         RpcErrorCode.invalidFunctionCall,
         'Function not found: nope',
       );
+    });
+
+    test('refuses a schema-only function', () async {
+      final h = RpcHandler(
+        catalogs: [
+          _catalog('basic', [
+            SchemaOnlyFunction(
+              name: 'remote',
+              argumentSchema: Schema.object(),
+              allowedCallers: AllowedCallers.rendererOrAgent,
+            ),
+          ]),
+        ],
+        outboundListener: sent.add,
+      );
+      addTearDown(h.dispose);
+      final A2uiFunctionResponse r = await run(
+        h,
+        _inbound('remote'),
+        withSurface: false,
+      );
+      expectError(
+        r,
+        RpcErrorCode.invalidFunctionCall,
+        "Function 'remote' in catalog 'basic' is schema-only",
+      );
+    });
+
+    test('runs the handler catalog function that the surface catalog of the '
+        'same id declares schema-only', () async {
+      final shared = SurfaceModel<ComponentApi>(
+        'shared',
+        defaultCatalog: _catalog('basic', [
+          SchemaOnlyFunction(
+            name: 'echo',
+            argumentSchema: Schema.object(),
+            allowedCallers: AllowedCallers.rendererOrAgent,
+          ),
+        ]),
+        protocolVersion: '1.0',
+      );
+      addTearDown(shared.dispose);
+      final RendererFunctionResponseMessage response = await handler()
+          .handleCallRendererFunction(
+            _inbound('echo', args: {'value': 'local'}),
+            surface: shared,
+          );
+      expect(response.response.value, 'local');
     });
 
     test('reports no catalog when catalogId is omitted', () async {
