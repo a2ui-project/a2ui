@@ -57,6 +57,7 @@ describe('v0.9 Angular Renderer Integration', () => {
           useFactory: (basicCatalog: BasicCatalog) => ({
             catalogs: [basicCatalog],
             actionHandler: actionSpy,
+            useUniversalComponents: false,
           }),
           deps: [BasicCatalog],
         },
@@ -308,6 +309,7 @@ describe('v0.9.1 Angular Renderer Integration', () => {
           useFactory: (basicCatalog: BasicCatalog) => ({
             catalogs: [basicCatalog],
             actionHandler: actionSpy,
+            useUniversalComponents: false,
           }),
           deps: [BasicCatalog],
         },
