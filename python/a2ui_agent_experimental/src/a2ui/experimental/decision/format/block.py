@@ -244,6 +244,33 @@ class DecisionBlock:
 
 
 @dataclass(frozen=True)
+class ComponentSlotHints:
+    """Declarative Tier-1 slot-binding hints for one preset component or macro.
+
+    Attributes:
+        derived_label_slots: Mapping of `label_slot_name -> source_slot_name`
+            for `list[str]` slots whose labels are derived from a paired bound
+            slot rather than bound as independent string-list pointers.
+        numeric_as_string_slots: Names of `list[DynamicString]` slots that may
+            also accept numeric payload pointers (for example, display-only
+            key-value rows).
+        array_template_slots: Mapping of
+            `items_slot_name -> (path_slot, fields_slot, field_labels_slot)`
+            indicating that selecting an object-array pointer for
+            `items_slot_name` populates native collection template slots
+            instead of statically unrolling per-index pointers.
+    """
+
+    derived_label_slots: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+    numeric_as_string_slots: frozenset[str] = frozenset()
+    array_template_slots: Mapping[str, tuple[str, str, str | None]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+
+
+@dataclass(frozen=True)
 class CatalogPreset:
     """Optional catalog-specific pack of `@macro` blocks and gated templates.
 
@@ -255,6 +282,9 @@ class CatalogPreset:
     macros: tuple[Callable[..., Any], ...] = ()
     templates: tuple[GatedTemplateSpec, ...] = ()
     required_primitives: Mapping[str, frozenset[str]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+    slot_hints: Mapping[str, ComponentSlotHints] = field(
         default_factory=lambda: MappingProxyType({})
     )
 

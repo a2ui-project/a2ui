@@ -17,7 +17,8 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -34,13 +35,14 @@ def shape_signature(
     actions: Sequence[ActionSpec] = (),
     mutable_paths: Sequence[str] = (),
     layout: Sequence[str] = (),
+    labels: Mapping[str, str] | None = None,
 ) -> tuple[Any, ...]:
     """Computes a stable structural signature for a payload and block hints.
 
     Two turns with identical pointer paths, value types, semantic types,
     display labels, sample pointers, element keys, actions, mutable paths,
-    and layout hints share the same signature, allowing a data-only
-    `updateDataModel` without re-running decision models.
+    layout hints, and label overrides share the same signature, allowing a
+    data-only `updateDataModel` without re-running decision models.
     """
     for name, seq in (("mutable_paths", mutable_paths), ("layout", layout)):
         if isinstance(seq, (str, bytes, bytearray)):
@@ -63,11 +65,13 @@ def shape_signature(
     action_sig = tuple(
         (a.id, a.label, tuple(sorted(a.context.items()))) for a in actions
     )
+    label_sig = tuple(sorted(labels.items())) if labels else ()
     return (
         ptr_sig,
         action_sig,
         tuple(sorted(set(mutable_paths))),
         tuple(layout),
+        label_sig,
     )
 
 
@@ -127,3 +131,17 @@ class PlanCache:
     def clear(self) -> None:
         """Clears all cached plans."""
         self._entries.clear()
+
+    @contextmanager
+    def transaction(self) -> Iterator[PlanCache]:
+        """Runs a block against cached plans, rolling back on error.
+
+        Transactions nest safely so multi-block parser commits can roll back
+        `PlanCache` atomically alongside `RendererState` and `MacroExpander`.
+        """
+        snapshot = OrderedDict(self._entries)
+        try:
+            yield self
+        except BaseException:
+            self._entries = snapshot
+            raise
