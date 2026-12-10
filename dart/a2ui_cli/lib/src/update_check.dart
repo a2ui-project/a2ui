@@ -41,30 +41,76 @@ enum InstallMethod {
 
 /// Detects the [InstallMethod] from where the running program lives.
 ///
-/// [script] is the program's script URI and [resolvedExecutable] the path of
-/// its executable with links resolved.
+/// [hasVersionDefine] says whether the program was compiled with the
+/// `CLI_VERSION` define. [script] is the program's script URI and
+/// [resolvedExecutable] the path of its executable with links resolved.
 InstallMethod detectInstallMethod({
-  required bool isReleaseBinary,
+  required bool hasVersionDefine,
   Uri? script,
   String? resolvedExecutable,
 }) {
-  if (isReleaseBinary) {
+  final List<String> executable =
+      resolvedExecutable?.split(RegExp(r'[/\\]')) ?? const [];
+  if (hasVersionDefine && !_isDartVm(executable)) {
     return InstallMethod.releaseBinary;
   }
-  if (script != null &&
-      _pathSegments(script.path).contains('global_packages')) {
+  if (script != null && _isHostedGlobalActivation(script)) {
     return InstallMethod.pubGlobalActivate;
   }
-  if (resolvedExecutable != null) {
-    final List<String> segments = _pathSegments(resolvedExecutable);
-    final int bundles = segments.indexOf('app-bundles');
-    if (bundles >= 0 &&
-        bundles + 2 < segments.length &&
-        segments[bundles + 2] == 'hosted') {
-      return InstallMethod.dartInstall;
-    }
+  final int bundles = executable.indexOf('app-bundles');
+  if (bundles >= 0 &&
+      bundles + 2 < executable.length &&
+      executable[bundles + 2] == 'hosted') {
+    return InstallMethod.dartInstall;
   }
   return InstallMethod.unknown;
+}
+
+/// Whether the last of [executableSegments] names the Dart VM, which runs
+/// the program from source and not as a compiled binary.
+bool _isDartVm(List<String> executableSegments) {
+  if (executableSegments.isEmpty) {
+    return false;
+  }
+  final String name = executableSegments.last.toLowerCase();
+  return name == 'dart' || name == 'dart.exe';
+}
+
+/// Whether [script] is the snapshot of a package that
+/// `dart pub global activate` installed from a package repository.
+///
+/// The snapshot is `<pub cache>/global_packages/<package>/bin/<name>`, and
+/// the `pubspec.lock` beside `bin` gives the package's source: `hosted` for
+/// a package repository, `git` or `path` otherwise.
+bool _isHostedGlobalActivation(Uri script) {
+  if (!script.isScheme('file')) {
+    return false;
+  }
+  try {
+    final String package = p.dirname(p.dirname(script.toFilePath()));
+    if (p.basename(p.dirname(package)) != 'global_packages') {
+      return false;
+    }
+    final List<String> lock = io.File(p.join(package, 'pubspec.lock'))
+        .readAsLinesSync();
+    final int entry = lock.indexWhere(
+      (String line) => line.trimRight() == '  ${p.basename(package)}:',
+    );
+    if (entry < 0) {
+      return false;
+    }
+    for (final String line in lock.skip(entry + 1)) {
+      if (!line.startsWith('    ')) {
+        break;
+      }
+      if (line.trimRight() == '    source: hosted') {
+        return true;
+      }
+    }
+    return false;
+  } catch (_) {
+    return false;
+  }
 }
 
 /// The command that updates an installation made with [method], or `null`
@@ -219,7 +265,7 @@ final class UpdateCheck {
   /// Creates a check for the running process.
   factory UpdateCheck.forCurrentProcess() {
     final InstallMethod installMethod = detectInstallMethod(
-      isReleaseBinary: const bool.hasEnvironment('CLI_VERSION'),
+      hasVersionDefine: const bool.hasEnvironment('CLI_VERSION'),
       script: io.Platform.script,
       resolvedExecutable: io.Platform.resolvedExecutable,
     );
@@ -413,9 +459,6 @@ bool _isSet(String? value) {
   final String normalized = (value ?? '').trim().toLowerCase();
   return normalized.isNotEmpty && normalized != '0' && normalized != 'false';
 }
-
-List<String> _pathSegments(String path) =>
-    Uri.decodeComponent(path).split(RegExp(r'[/\\]'));
 
 /// `~/.a2ui/cache/update_check.json`, or
 /// `%APPDATA%\a2ui\cache\update_check.json` on Windows. `null` when the home

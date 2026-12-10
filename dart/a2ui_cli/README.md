@@ -47,7 +47,7 @@ When a newer release is available, `a2ui` prints a notice to standard error afte
 
 To find the newest release, the CLI asks the GitHub API for this repository's `cli-v*` tags, at most once a day. When a tag is newer than your version, it also asks whether that tag's release is published. The requests do not include your CLI version, your platform, or any identifier. The answer is saved in `~/.a2ui/cache/update_check.json` (`%APPDATA%\a2ui\cache\update_check.json` on Windows).
 
-The check does not run when the `CI` environment variable is set, when standard error is not a terminal, or when the CLI runs from a source checkout. To turn it off, set `A2UI_NO_UPDATE_CHECK=1`.
+The check does not run when the `CI` environment variable is set, when standard error is not a terminal, or when the CLI was not installed by the install script or from pub.dev, for example when it runs from a source checkout. To turn it off, set `A2UI_NO_UPDATE_CHECK=1`.
 
 ## Regenerating Checked-In Python Builders
 
