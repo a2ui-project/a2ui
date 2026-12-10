@@ -988,7 +988,7 @@ for SH in $SHELLS_TO_TEST; do
     exit 1
   fi
 
-  # Subcase 17f: PATH holds a symlinked directory to INSTALL_DIR (no false Action Required or shadow)
+  # Subcase 17f: PATH holds a symlinked directory to INSTALL_DIR (no false PATH notice or shadow)
   MOCK_INSTALL_DIR_17F="$TEST_TMP/bin17f_${SH##*/}"
   MOCK_SYMDIR_17F="$TEST_TMP/symdir17f_${SH##*/}"
   mkdir -p "$MOCK_INSTALL_DIR_17F"
@@ -1001,8 +1001,8 @@ for SH in $SHELLS_TO_TEST; do
     A2UI_INSTALL_DIR="$MOCK_INSTALL_DIR_17F" \
     "$SH" "$INSTALLER"
 
-  if [[ "$RUN_OUTPUT" == *"Action Required"* ]] || [[ "$RUN_OUTPUT" == *"Another 'a2ui'"* ]]; then
-    echo "FAIL: Expected no Action Required or shadow warning for symlinked PATH dir with $SH, got:"
+  if [[ "$RUN_OUTPUT" == *"is not currently in your PATH"* ]] || [[ "$RUN_OUTPUT" == *"Another 'a2ui'"* ]]; then
+    echo "FAIL: Expected no PATH notice or shadow warning for symlinked PATH dir with $SH, got:"
     echo "$RUN_OUTPUT"
     exit 1
   fi
@@ -1018,7 +1018,7 @@ for SH in $SHELLS_TO_TEST; do
     A2UI_INSTALL_DIR="${MOCK_INSTALL_DIR_17G}//" \
     "$SH" "$INSTALLER"
 
-  if [[ "$RUN_OUTPUT" != *"is already in your PATH"* ]] || [[ "$RUN_OUTPUT" == *"Action Required"* ]]; then
+  if [[ "$RUN_OUTPUT" != *"is already in your PATH"* ]] || [[ "$RUN_OUTPUT" == *"is not currently in your PATH"* ]]; then
     echo "FAIL: Expected trailing-slash PATH match with $SH, got:"
     echo "$RUN_OUTPUT"
     exit 1
@@ -1054,7 +1054,7 @@ for SH in $SHELLS_TO_TEST; do
       A2UI_INSTALL_DIR="rel_bin" \
       "$SH" "$INSTALLER"
 
-    if [[ "$RUN_OUTPUT" == *"Action Required"* ]] || [[ "$RUN_OUTPUT" == *"Another 'a2ui'"* ]]; then
+    if [[ "$RUN_OUTPUT" == *"is not currently in your PATH"* ]] || [[ "$RUN_OUTPUT" == *"Another 'a2ui'"* ]]; then
       echo "FAIL: CDPATH corrupted relative A2UI_INSTALL_DIR check under $SH, got:"
       echo "$RUN_OUTPUT"
       exit 1

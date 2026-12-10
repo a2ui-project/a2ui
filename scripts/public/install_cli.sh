@@ -299,7 +299,7 @@ if [ "$ON_PATH" -eq 1 ]; then
   fi
 else
   echo ""
-  echo "⚠️  Action Required: $INSTALL_DIR is not currently in your PATH."
+  echo "ℹ️  $INSTALL_DIR is not currently in your PATH."
   echo "Add it to your shell configuration file to run 'a2ui' from anywhere:"
   echo ""
   CURRENT_SHELL="$(basename "${SHELL:-bash}")"
