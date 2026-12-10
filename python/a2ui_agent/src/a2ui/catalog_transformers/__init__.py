@@ -21,11 +21,13 @@ from .base import (
 )
 from .pipeline import TransformerPipeline, TransformerStage
 from .pruning import ComponentPruningTransformer, FunctionPruningTransformer
+from .simplifier import DefaultCatalogSimplifier
 
 __all__ = [
     "CatalogMessageTransformer",
     "CatalogTransformer",
     "ComponentPruningTransformer",
+    "DefaultCatalogSimplifier",
     "FunctionPruningTransformer",
     "MessageTransformer",
     "TransformerPipeline",
