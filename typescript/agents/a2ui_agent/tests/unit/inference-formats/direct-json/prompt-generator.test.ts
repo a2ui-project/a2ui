@@ -17,6 +17,7 @@
 import {describe, expect, it} from 'vitest';
 
 import {DirectJsonPromptGenerator} from '../../../../src/inference-formats/direct-json/prompt-generator.js';
+import {DEFAULT_WORKFLOW_RULES, V1_0_COMPONENT_ID_RULE} from '../../../../src/parser/constants.js';
 import {
   A2uiCatalogError,
   AgentToRendererMessage,
@@ -85,6 +86,21 @@ describe('DirectJsonPromptGenerator', () => {
       '"$id":"https://a2ui.org/specification/v0_9_1/server_to_client.json"',
     );
     expect(baseRules).toContain('"version":{"enum":["v0.9","v0.9.1"]}');
+  });
+
+  it.each([
+    ['0.9', false],
+    ['0.9.1', false],
+    ['1.0', true],
+  ] as const)('states the component ID rule only from v1.0 (%s)', (version, hasRule) => {
+    // v1.0 validators require UAX 31 component IDs; earlier versions allow hyphens.
+    const versionCatalog = Catalog.fromJson(
+      {catalogId: `https://example.com/v${version}.json`, components: {}},
+      version,
+    );
+    const baseRules = new DirectJsonPromptGenerator([versionCatalog]).generateBaseRules();
+    expect(baseRules.startsWith(DEFAULT_WORKFLOW_RULES)).toBe(true);
+    expect(baseRules.includes(V1_0_COMPONENT_ID_RULE)).toBe(hasRule);
   });
 
   it('describes multiple v0.9 catalogs and their examples in the prompt', () => {

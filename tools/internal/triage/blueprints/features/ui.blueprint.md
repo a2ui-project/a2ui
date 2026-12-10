@@ -69,6 +69,8 @@ Issues are green and PRs are orange, in every group. Each type of item has its o
 - PRs with issues
 - PRs without issues: a broken link, for the missing issue.
 
+The icon of a closed item has the color that GitHub gives its state instead, in the list and on the item's tab: purple for a closed issue or a merged PR, and red for a PR closed without merging. The icon's tooltip in the list names the state too, as in "PR with issues, merged". The tool sees that an item is closed when it loads the item again, as the **Refresh** of its tab does, or after **Apply** closes it.
+
 ### Details
 
 Tabs at the top: one for the selected item, and one for each open PR or issue that GitHub links to it, in any repository, whether or not it needs triage. An issue can have several linked PRs, and a PR several linked issues. A tab shows the item's icon and number, with the repository's name before the number for an item outside `a2ui-project/a2ui`, as in "genui #12", and a blue dot when the triager edited its analysis. A linked item's tab says how it is linked, as in "Linked PR · genui #1086". A closed issue that a PR closes gets no tab, only a link under the related items.
@@ -86,7 +88,7 @@ To the right of **Copy context**, **Remove from the list**, with an X icon, take
 Each tab shows its item in two columns, on the page background, without a card frame:
 
 1. On the left, what the triager should know about the item, in this order:
-   1. What GitHub says: its title, age, author, labels, assignees and milestone, notices about its state, and why the flagger flagged it, which the analysis's `reason` copies.
+   1. What GitHub says: its title, age, author, labels, assignees and milestone, notices about its state, and why the flagger flagged it, which the analysis's `reason` copies. For a PR, two more lines follow the author: the lines that the PR adds and removes, as in "Lines: +25 / -11", and how many files of each extension it changes, the most frequent extension first, as in "Files: 25 ts, 11 json". A file without an extension, such as `LICENSE`, counts under "without extension".
    2. The triage bot's `tldr`, `summary` and `suggestion`, in a box of their own under the heading "Triage bot analysis (agent-generated)", with a "Current" or "Outdated" label and a link to the analysis comment, so that the triager can tell the agent's text from the facts. A long summary or suggestion shows only its start, with **Show more**.
    3. The comment for the team, and the related items.
    4. The item's description and comments, oldest first, as GitHub shows them, each with its author, age and a link to it, so that the triager can check the analysis without opening GitHub. The triager can collapse them.

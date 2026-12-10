@@ -240,6 +240,18 @@
       - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
   expect_contains: ["Text(", "Button(", "Card(", "Column("]
 
+- name: test_express_snippet_teaches_raw_triple_quoted_strings_for_code
+  features: [F-AGT-04, F-AGT-21]
+  description: An Express snippet instructs the model to write code and long multi-line text as an inline raw triple-quoted string (`r"""..."""`), falling back to an escaped `"""..."""` string when the text contains `"""` or ends with `"`.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  expect_contains:
+    - 'For code or long multi-line text, write a raw triple-quoted string inline as the argument. Nothing inside it is escaped, and it must never contain `"""` or end with `"` (use a standard `"""..."""` string with `\"` and `\\` escapes instead):'
+    - 'snippet = ComponentA(r"""if (ok) {'
+
 - name: test_express_snippet_teaches_event_user_message_from_v1_0
   features: [F-AGT-04, F-AGT-21]
   description: From v1.0, Action.event carries an optional userMessage field, and the Express snippet teaches the userMessage= keyword argument on Event(...).
@@ -392,6 +404,30 @@
     - "svgPath"
     - "* @path"
     - "* path"
+
+- name: test_express_snippet_deduplicates_common_component_properties
+  features: [F-AGT-04, F-AGT-21]
+  description: Express prompt generation documents shared component property descriptions once in a Common Component Properties section while keeping each component's full positional signature and preserving per-component description overrides.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/common_props_catalog_v1_0.json"
+  expect_contains:
+    - |-
+      ## Common Component Properties
+
+      Properties shared across components (listed in component signatures below when supported; component-specific notes override these):
+        - hint: Short helper hint shown beside the component.
+        - weight: Relative layout weight within a container.
+    - |-
+      • Alpha(title, hint? (static), weight? (static))
+        - title: Alpha title.
+      • Beta(label, hint? (static), weight? (static))
+        - label: Beta label.
+      • Gamma(name, weight? (static))
+        - name: Gamma name.
+        - weight: Custom weight override for Gamma.
 
 # --- Errors ---
 

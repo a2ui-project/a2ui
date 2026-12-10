@@ -1,0 +1,159 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Unprivileged stage of the advisory PR API surface check.
+#
+# Runs with read-only permissions (safe for fork pull requests), diffs public
+# APIs for changed TypeScript and Python packages using `.github/scripts/api_surface.py`,
+# and uploads `api-surface.json` + `pr-number` as a workflow artifact.
+# `.github/workflows/api_surface_comment.yml` validates the artifact and posts
+# one advisory sticky comment on the pull request. This workflow never fails a PR.
+name: API Surface Check
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    paths:
+      - ".github/scripts/api_surface.py"
+      - ".github/workflows/api_surface.yml"
+      - ".github/workflows/api_surface_comment.yml"
+      - ".github/release_packages.json"
+      - "scripts/api_surface_comment.mjs"
+      - "typescript/scripts/api_surface.mjs"
+      - "typescript/core/web_core/**"
+      - "typescript/renderers/**"
+      - "typescript/agents/**"
+      - "typescript/catalogs/**"
+      - "typescript/utilities/sandbox/**"
+      - "python/a2ui_core/**"
+      - "python/a2ui_agent/**"
+      - "python/a2ui_a2a/**"
+      - "python/a2ui_adk/**"
+      - "python/a2ui_agent_experimental/**"
+      - "catalogs/mcp/**"
+
+permissions:
+  contents: read
+
+jobs:
+  api_surface:
+    if: >-
+      github.repository == 'a2ui-project/a2ui' &&
+      (github.event.action != 'edited' || github.event.changes.base != null)
+    # Job-level concurrency ensures skipped `edited` runs (title/body edits)
+    # do not cancel an in-flight `opened` or `synchronize` run.
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref_name || github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Checkout PR head commit
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: git checkout --detach "${HEAD_SHA}"
+
+      - name: Setup Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+
+      - name: Detect changed TypeScript packages
+        id: detect
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          out = subprocess.check_output(
+              [
+                  "python3",
+                  ".github/scripts/api_surface.py",
+                  "--pr-base",
+                  os.environ["BASE_SHA"],
+                  "--until",
+                  os.environ["HEAD_SHA"],
+                  "--ecosystems",
+                  "npm,python",
+                  "--list-packages",
+              ],
+              text=True,
+          )
+          pkgs = json.loads(out)
+          has_npm = "true" if any(p["ecosystem"] == "npm" for p in pkgs) else "false"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"has_npm={has_npm}\n")
+          PY
+
+      - name: Setup Node.js
+        if: steps.detect.outputs.has_npm == 'true'
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "22"
+
+      - name: Enable Corepack
+        if: steps.detect.outputs.has_npm == 'true'
+        continue-on-error: true
+        run: corepack enable
+
+      - name: Cache Yarn dependencies
+        if: steps.detect.outputs.has_npm == 'true'
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "22"
+          cache: "yarn"
+
+      - name: Install Yarn dependencies
+        if: steps.detect.outputs.has_npm == 'true'
+        continue-on-error: true
+        run: yarn install --immutable
+
+      - name: Compute API surface diff
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPORT_DIR: ${{ runner.temp }}/api-surface-report
+        run: |
+          mkdir -p "${REPORT_DIR}"
+          printf '%s\n' "${PR_NUMBER}" > "${REPORT_DIR}/pr-number"
+          python3 .github/scripts/api_surface.py \
+            --pr-base "${BASE_SHA}" \
+            --until "${HEAD_SHA}" \
+            --ecosystems npm,python \
+            --format json \
+            --output "${REPORT_DIR}/api-surface.json"
+
+      - name: Upload API surface report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: api-surface-report
+          path: ${{ runner.temp }}/api-surface-report
+          retention-days: 3
+          if-no-files-found: warn
