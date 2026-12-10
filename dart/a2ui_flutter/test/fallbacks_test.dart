@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:async';
+
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -252,6 +254,48 @@ void main() {
     });
   });
 
+  testWidgets('a fallback that waits returns null, and takes a slot once the '
+      'app rebuilds the surface', (tester) async {
+    // The README's delayed fallback: the app does its own timing per
+    // component id and rebuilds the surface with setState.
+    const delay = Duration(milliseconds: 300);
+    final firstSeen = <String, Duration>{};
+    Duration now = Duration.zero;
+    add('root', 'Column', {
+      'children': ['a', 'late'],
+    });
+    add('a', 'Text', {'text': 'A'});
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => A2uiSurface(
+              surface: surface,
+              fallbacks: A2uiFallbacks(
+                pending: (context, info) {
+                  final Duration seen = firstSeen.putIfAbsent(
+                    info.componentId,
+                    () {
+                      Timer(delay, () => setState(() => now += delay));
+                      return now;
+                    },
+                  );
+                  return now - seen < delay ? null : const Text('skeleton');
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('skeleton'), findsNothing);
+
+    await tester.pump(delay);
+
+    expect(find.text('skeleton'), findsOneWidget);
+  });
+
   testWidgets('follows fallbacks given to the surface later', (tester) async {
     add('root', 'Column', {
       'children': ['late'],
@@ -272,21 +316,50 @@ void main() {
       defaultCatalog: fixtureCatalog(),
     );
     addTearDown(inner.dispose);
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Column(
-            children: [
-              A2uiSurface(surface: surface, fallbacks: recording),
-              A2uiSurface(surface: inner),
-            ],
+    surface.dispose();
+    surface = SurfaceModel<ComponentImplementation>(
+      's',
+      defaultCatalog: CatalogImplementation(
+        id: fixtureCatalogId,
+        components: [
+          ...fixtureCatalog().components.values,
+          ComponentImplementation(
+            name: 'Nest',
+            schema: Schema.object(properties: {}),
+            builder: (context, node, props, buildChild) =>
+                A2uiSurface(surface: inner),
           ),
+        ],
+      ),
+    );
+    add('root', 'Nest', {});
+
+    // The inner surface's root has not arrived.
+    await pumpRoot(tester, recording);
+
+    expect(find.byType(A2uiSurface), findsNWidgets(2));
+    expect(find.text('pending root'), findsNothing);
+    expect(infos, isEmpty);
+  });
+
+  testWidgets('buildChildOrNull outside a component builder throws a '
+      'FlutterError', (tester) async {
+    add('root', 'Text', {'text': 'Root'});
+    await pumpRoot(tester, null);
+
+    expect(
+      () => buildChildOrNull(
+        tester.element(find.byType(Scaffold)),
+        log.nodes['root']!,
+      ),
+      throwsA(
+        isA<FlutterError>().having(
+          (error) => error.message,
+          'message',
+          contains('outside a component builder'),
         ),
       ),
     );
-
-    expect(find.text('pending root'), findsOneWidget);
   });
 
   group('buildChildOrNull', () {
@@ -294,6 +367,7 @@ void main() {
 
     setUp(() {
       built = [];
+      surface.dispose();
       surface = SurfaceModel<ComponentImplementation>(
         's',
         defaultCatalog: CatalogImplementation(
@@ -354,6 +428,25 @@ void main() {
           'LayoutSpy',
         ),
       );
+    });
+
+    testWidgets('returns null when the fallback throws, which is logged', (
+      tester,
+    ) async {
+      add('root', 'Spy', {
+        'children': ['text', 'late'],
+      });
+      add('text', 'Text', {'text': 'Text'});
+
+      await pumpRoot(
+        tester,
+        A2uiFallbacks(pending: (context, info) => throw StateError('broken')),
+      );
+
+      expect(tester.takeException(), isStateError);
+      expect(built, [isA<Widget>(), isNull]);
+      expect(find.byKey(const NodeKey('late')), findsNothing);
+      expect(errors, isEmpty);
     });
 
     testWidgets('builds a fallback once', (tester) async {

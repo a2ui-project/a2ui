@@ -756,6 +756,33 @@ void main() {
       );
     });
 
+    testWidgets('share the width like any other child in a Row, whatever '
+        'their declared type and weight', (tester) async {
+      final String long = List.filled(60, 'word').join(' ');
+      await pumpComponents(
+        tester,
+        [
+          _flex('root', 'Row', ['a', 'button']),
+          _text('a', long),
+          // Not in this catalog, so it renders the error fallback. Neither
+          // the own width of a Button nor a weight on a node with no props
+          // carries over to its fallback.
+          {'id': 'button', 'component': 'Button', 'weight': 3},
+        ],
+        catalog: basicTestCatalog([BasicComponents.row, BasicComponents.text]),
+        validationConfig: lenient,
+        fallbacks: skeleton,
+      );
+
+      final double half = (_width - flexGap) / 2;
+      expect(find.text('error button'), findsOneWidget);
+      expect(_size(tester, long).width, moreOrLessEquals(half, epsilon: 0.01));
+      expect(
+        tester.getTopLeft(find.text('error button')).dx,
+        moreOrLessEquals(half + flexGap, epsilon: 0.01),
+      );
+    });
+
     testWidgets('take part in justify', (tester) async {
       await pumpComponents(
         tester,

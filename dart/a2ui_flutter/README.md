@@ -245,10 +245,10 @@ A2uiSurface(
   fallbacks: A2uiFallbacks(
     pending: (context, info) => switch (info.parentComponentType) {
       null => const Center(child: CircularProgressIndicator()),
-      'List' || 'Column' => const SkeletonRow(),
+      'List' || 'Column' => const SkeletonRow(), // your own widget
       _ => null,
     },
-    error: (context, info) => null,
+    error: (context, info) => const Text('This part can’t be shown'),
   ),
 );
 ```
@@ -267,8 +267,30 @@ A Row, Column or List decides whether a child takes a slot when it builds,
 from what the child's builder returns. So a fallback that returns a widget
 holds its slot, with its gaps, from the start, even while that widget shows
 nothing, such as one that waits before appearing. To take no slot until it
-is ready, a fallback returns null, and its surface is rebuilt when it should
-appear.
+is ready, a fallback returns null, and the app builds the surface again when
+it should appear: a builder runs again only when the surface rebuilds, for
+example after a `setState` in the widget that builds the `A2uiSurface`, or
+when an `InheritedWidget` the builder reads from its `context` changes. The
+builder gets no timing, so the app tracks when it first saw each
+`componentId`:
+
+```dart
+static const _delay = Duration(milliseconds: 300);
+final Map<String, DateTime> _firstSeen = {};
+
+Widget? _pending(BuildContext context, A2uiPendingInfo info) {
+  final DateTime seen = _firstSeen.putIfAbsent(info.componentId, () {
+    // Build the surface again once the delay has passed.
+    Timer(_delay, () {
+      if (mounted) setState(() {});
+    });
+    return DateTime.now();
+  });
+  return DateTime.now().difference(seen) < _delay ? null : const SkeletonRow();
+}
+```
+
+Pass it as `A2uiFallbacks(pending: _pending)` from the same `State`.
 
 ## Defining Custom Components
 

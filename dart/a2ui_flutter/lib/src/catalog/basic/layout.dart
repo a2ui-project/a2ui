@@ -75,7 +75,11 @@ bool _ownWidth(String type, ComponentProps props) => switch (type) {
 };
 
 /// The flex factor of [child]'s weight, and whether it keeps its own width.
+///
+/// A placeholder shown as a fallback gets neither: it has no props, so no
+/// weight, and its fallback is not a component of its declared type.
 (int, bool) _slotOf(ComponentNode<ComponentImplementation> child) {
+  if (child.isPlaceholder) return (0, false);
   final props = ComponentProps(child.props.peek());
   return (_flexOf(props), _ownWidth(child.type, props));
 }

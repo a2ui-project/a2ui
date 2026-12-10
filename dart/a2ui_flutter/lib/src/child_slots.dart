@@ -68,9 +68,12 @@ Widget? buildChildOrNull(
 ) {
   final ChildSlotsScope? scope = context
       .getInheritedWidgetOfExactType<ChildSlotsScope>();
-  assert(
-    scope != null,
-    'buildChildOrNull was called outside a component builder.',
-  );
-  return scope!.buildChildOrNull(context, child);
+  if (scope == null) {
+    throw FlutterError(
+      'buildChildOrNull was called outside a component builder.\n'
+      'Call it with the context a ComponentWidgetBuilder receives, or a '
+      'context below it in the widgets the builder returns.',
+    );
+  }
+  return scope.buildChildOrNull(context, child);
 }

@@ -19,9 +19,19 @@ import 'a2ui_surface.dart';
 /// Builds the widget shown for an unresolved node described by [info], or
 /// returns null to show nothing.
 ///
-/// It runs once per build of the node's parent, with the context of the
-/// parent's widgets. An exception it throws is logged, and the node shows
-/// nothing.
+/// It runs once per build of the node's slot, with a context that depends on
+/// how the node is rendered:
+///
+/// - For a child its parent lays out with `buildChildOrNull`, the context the
+///   parent passed, which is outside the child's slot.
+/// - For a child its parent renders with `buildChild`, the context of the
+///   child's own view, inside whatever the parent wraps it in.
+/// - For the root, a context below the [A2uiSurface].
+///
+/// So an inherited lookup in the builder itself may resolve from outside the
+/// slot. A lookup that must be local to the slot belongs in a widget the
+/// builder returns, which always builds inside the slot. An exception the
+/// builder throws is logged, and the node shows nothing.
 typedef A2uiFallbackBuilder<I> = Widget? Function(BuildContext context, I info);
 
 /// The widgets an [A2uiSurface] shows for nodes that cannot render yet, or
