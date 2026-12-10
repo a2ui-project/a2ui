@@ -77,17 +77,6 @@ The native SwiftUI rendering adaptation layer for A2UI.
   `SurfaceViewModel` constructed directly with `theme:` still styles buttons
   ([a2ui_framework_adapter.blueprint.md](../../../modules/a2ui_framework_adapter.blueprint.md) §8
   `No theme on v1.0` in `a641e84f`).
-- **Unconditional `accessibility` property fallback in `Node.explicitAccessibilityAttributes`**:
-  While `MessageProcessor` (`ComponentEnvelope`) and `NodeResolver` keep `@accessibility` in
-  `node.properties["@accessibility"]` and leave a declared custom v1.0 `accessibility` property
-  in `node.properties["accessibility"]`, `A2UIAccessibilityModifier` and catalog views read
-  `A2UICore`'s `Node.explicitAccessibilityAttributes`, which checks
-  `properties["@accessibility"] ?? properties["accessibility"]` without inspecting
-  `protocolVersion` (which `Node` does not carry). On a v1.0 component that declares an object-valued `accessibility` property
-  and omits `@accessibility`, the adapter can misread that custom property as protocol
-  accessibility attributes
-  ([a2ui_framework_adapter.blueprint.md](../../../modules/a2ui_framework_adapter.blueprint.md) §3 in
-  `24d1bf9c`).
 
 ## **Validation & Execution Recipes**
 

@@ -18,6 +18,7 @@ import 'package:material_ui/material_ui.dart';
 import 'component_implementation.dart';
 import 'component_props.dart';
 import 'signal_state.dart';
+import 'surface_scope.dart';
 
 /// Renders one [ComponentNode] and rebuilds when the node's own props change.
 ///
@@ -58,17 +59,23 @@ class _NodeViewState extends State<NodeView> with SignalState {
 
   void _subscribeAccessibility() {
     _unsubscribeAccessibility();
-    final ComponentContext? context = widget.node.context;
+    final ComponentContext? componentContext = widget.node.context;
+    final SurfaceModel<ComponentImplementation>? surface = mounted
+        ? context.getInheritedWidgetOfExactType<SurfaceScope>()?.surface
+        : null;
     final props = ComponentProps(widget.node.props.peek());
-    final Object? attributes =
-        props.value('@accessibility') ?? props.value('accessibility');
-    if (context == null || attributes is! Map) return;
+    final Object? attributes = _readAccessibilityAttributes(
+      widget.node,
+      props,
+      surface: surface,
+    );
+    if (componentContext == null || attributes is! Map) return;
     for (final Object? raw in attributes.values) {
       final Object? unwrapped = ComponentProps.unwrap(raw);
       if (unwrapped is Map) {
         _accessibilityUnsubscribes.add(
           listenAfterFirst(
-            context.dataContext.resolveSignal(unwrapped),
+            componentContext.dataContext.resolveSignal(unwrapped),
             (_) => signalChanged(),
           ),
         );
@@ -139,8 +146,11 @@ Widget _buildResolved(
   ComponentNode<ComponentImplementation> node,
 ) {
   final props = ComponentProps(node.props.peek());
-  final Object? attributes =
-      props.value('@accessibility') ?? props.value('accessibility');
+  final Object? attributes = _readAccessibilityAttributes(
+    node,
+    props,
+    surface: SurfaceScope.maybeOf(context),
+  );
   final String? label = _readAccessibilityString(node, attributes, 'label');
   final String? description = _readAccessibilityString(
     node,
@@ -173,6 +183,37 @@ Widget _buildResolved(
       ),
     ),
   );
+}
+
+bool _isAtLeastV10(
+  ComponentNode<ComponentImplementation> node, {
+  SurfaceModel<ComponentImplementation>? surface,
+}) {
+  final SurfaceModel<ComponentApi>? effectiveSurface =
+      surface ?? node.context?.surface;
+  if (effectiveSurface != null) {
+    final String? rawVersion = effectiveSurface.protocolVersion;
+    if (rawVersion != null) {
+      return isVersionAtLeast(rawVersion, '1.0');
+    }
+    final A2uiProtocolVersion? version =
+        effectiveSurface.defaultCatalog?.protocolVersion;
+    if (version != null) {
+      return version.isAtLeast(A2uiProtocolVersion.v1_0);
+    }
+  }
+  return false;
+}
+
+Object? _readAccessibilityAttributes(
+  ComponentNode<ComponentImplementation> node,
+  ComponentProps props, {
+  SurfaceModel<ComponentImplementation>? surface,
+}) {
+  final Object? prefixed = props.value('@accessibility');
+  if (prefixed != null) return prefixed;
+  if (_isAtLeastV10(node, surface: surface)) return null;
+  return props.value('accessibility');
 }
 
 Object? _resolveAccessibilityValue(
