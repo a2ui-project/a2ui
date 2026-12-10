@@ -34,11 +34,8 @@ import {
   bindHostAccessibility,
   createAccessibilityTargets,
 } from '@a2ui/web_core/universal';
-import {
-  isAngularComponentImplementation,
-  type AngularCatalog,
-  type AngularCatalogComponent,
-} from './types';
+import {isAngularComponentImplementation} from './is_angular_component_implementation';
+import type {AngularCatalog, AngularCatalogComponent} from './types';
 
 import {A2UI_ACCESSIBILITY_TARGETS} from '../core/accessibility';
 import {ComponentBinder} from '../core/component-binder.service';

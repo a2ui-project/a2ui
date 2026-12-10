@@ -33,7 +33,8 @@ import {
   WebComponentImplementation,
 } from '@a2ui/web_core/universal';
 import {DynamicStringSchema} from '@a2ui/web_core/v0_9';
-import {toWebComponent} from './to_web_component';
+import {A2uiText} from '@a2ui/web_core/v0_9/basic_catalog';
+import {isAngularWcHostImplementation, toWebComponent} from './to_web_component';
 import {
   AngularWcHost,
   clearDefaultUniversalInjector,
@@ -148,6 +149,55 @@ describe('toWebComponent', () => {
     expect(impl.name).toBe('SimpleTest');
     expect(impl.tagName).toBe('a2ui-ng-simpletest');
     expect(typeof impl.element).toBe('function');
+  });
+
+  it('identifies AngularWcHost-backed Web Component implementations', () => {
+    class ForeignElement extends HTMLElement {}
+    // Own component classes: `toWebComponent` caches its element per class.
+    @Component({selector: 'test-wc-host-check', template: '', standalone: true})
+    class WcHostCheckComponent extends CatalogComponent<ComponentApi> {}
+    @Component({selector: 'test-wc-host-created', template: '', standalone: true})
+    class WcHostCreatedComponent extends CatalogComponent<ComponentApi> {}
+
+    const wrapped = toWebComponent({
+      name: 'WcHostCheck',
+      schema: z.object({}),
+      component: WcHostCheckComponent,
+    });
+    const created = createComponentImplementation(
+      {name: 'WcHostCreated', schema: z.object({})},
+      WcHostCreatedComponent,
+    );
+
+    expect(isAngularWcHostImplementation(wrapped)).toBeTrue();
+    expect(isAngularWcHostImplementation(created)).toBeTrue();
+    expect(
+      isAngularWcHostImplementation({
+        name: 'DirectHost',
+        schema: z.object({}),
+        tagName: 'a2ui-direct-host',
+        element: AngularWcHost,
+      }),
+    ).toBeTrue();
+
+    expect(isAngularWcHostImplementation(A2uiText)).toBeFalse();
+    expect(
+      isAngularWcHostImplementation({
+        name: 'Foreign',
+        schema: z.object({}),
+        tagName: 'foreign-element',
+        element: ForeignElement,
+      }),
+    ).toBeFalse();
+    expect(
+      isAngularWcHostImplementation({
+        name: 'PlainAngular',
+        schema: z.object({}),
+        component: WcHostCheckComponent,
+      }),
+    ).toBeFalse();
+    expect(isAngularWcHostImplementation(null)).toBeFalse();
+    expect(isAngularWcHostImplementation(undefined)).toBeFalse();
   });
 
   it('keeps allowedParents and allowedChildren', () => {

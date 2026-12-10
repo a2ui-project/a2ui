@@ -16,10 +16,15 @@
 
 import {Injector, Type} from '@angular/core';
 import {Catalog, ComponentApi, ComponentContext, FunctionImplementation} from '@a2ui/web_core';
-import {WebComponentImplementation, isWebComponentImplementation} from '@a2ui/web_core/universal';
+import type {WebComponentImplementation} from '@a2ui/web_core/universal';
 import {z} from 'zod';
 import {CatalogComponentInstance} from '../core/catalog_component_instance';
-import {componentApiFields, toWebComponent} from './to_web_component';
+import {isAngularComponentImplementation} from './is_angular_component_implementation';
+import {
+  componentApiFields,
+  isAngularWcHostImplementation,
+  toWebComponent,
+} from './to_web_component';
 
 /**
  * Temporary type used during basic catalog schema alignment to bypass strict type checking.
@@ -144,9 +149,11 @@ function toAngularComponentImplementation(entry: AngularCatalogComponent): Angul
   if (!isAngularComponentImplementation(entry)) {
     return entry;
   }
-  if (!isWebComponentImplementation(entry)) {
-    // Attach a lazy Web Component wrapper to plain `{...api, component}` entries so universal
-    // container elements (`a2ui-basic-column`, `a2ui-card`, etc.) can resolve them by `tagName`
+  if (!isAngularWcHostImplementation(entry)) {
+    // Attach a lazy Web Component wrapper to plain `{...api, component}` entries (and replace
+    // any foreign universal `tagName`/`element` carried over from spreading a
+    // `WebComponentImplementation` like `{...A2uiText, component: CustomText}`) so universal
+    // container elements (`a2ui-basic-column`, `a2ui-card`, etc.) resolve them to `AngularWcHost`
     // via `renderA2uiNode` without requiring callers to wrap with `createComponentImplementation`.
     // The fields are added to the entry itself so callers keep entry identity (for example
     // `catalog.components.get('X') === X_IMPL`); only non-extensible entries are copied.
@@ -155,21 +162,6 @@ function toAngularComponentImplementation(entry: AngularCatalogComponent): Angul
     return Object.isExtensible(entry) ? Object.assign(entry, fields) : {...entry, ...fields};
   }
   return entry;
-}
-
-/**
- * Duck-types a catalog entry as an {@link AngularComponentImplementation}
- * (`typeof api.component === 'function'`), so catalogs built from plain object
- * literals are recognized without class inheritance or brand symbols.
- */
-export function isAngularComponentImplementation(
-  api: unknown,
-): api is AngularComponentImplementation {
-  return (
-    typeof api === 'object' &&
-    api !== null &&
-    typeof (api as {component?: unknown}).component === 'function'
-  );
 }
 
 /**

@@ -744,6 +744,42 @@ describe('ComponentHostComponent', () => {
       testFixture.destroy();
     });
 
+    it('clears data-a2ui-empty when a universal Web Component mounts and restores it on reset', async () => {
+      const textCatalog = useCatalog([A2uiText]);
+      const consoleErrorSpy = spyOn(console, 'error');
+      const consoleWarnSpy = spyOn(console, 'warn');
+
+      const testFixture = TestBed.createComponent(ComponentHostComponent);
+      testFixture.componentRef.setInput('componentKey', 'root');
+      testFixture.componentRef.setInput('surfaceId', 'surf1');
+      testFixture.detectChanges();
+
+      // Before the component exists in the surface, the host is marked empty.
+      expect(testFixture.nativeElement.getAttribute('data-a2ui-empty')).toBe('');
+      expect(consoleWarnSpy).toHaveBeenCalled();
+
+      // Mounting a universal Web Component clears data-a2ui-empty.
+      surface.componentsModel.addComponent(
+        new ComponentModel('root', 'Text', {text: 'Visible'}, textCatalog),
+      );
+      flush(testFixture);
+      await settle();
+      flush(testFixture);
+
+      expect(testFixture.nativeElement.querySelector(A2uiText.tagName)).toBeTruthy();
+      expect(testFixture.nativeElement.getAttribute('data-a2ui-empty')).toBeNull();
+
+      // Replacing with an unknown component resets the host and restores data-a2ui-empty.
+      surface.componentsModel.removeComponent('root');
+      surface.componentsModel.addComponent(new ComponentModel('root', 'Missing', {}, textCatalog));
+      flush(testFixture);
+
+      expect(consoleErrorSpy).toHaveBeenCalled();
+      expect(testFixture.nativeElement.querySelector(A2uiText.tagName)).toBeNull();
+      expect(testFixture.nativeElement.getAttribute('data-a2ui-empty')).toBe('');
+      testFixture.destroy();
+    });
+
     it('should render an Angular component override even when created from a WebComponentImplementation API', () => {
       const overrideImpl = createComponentImplementation(
         A2uiText,
@@ -761,6 +797,95 @@ describe('ComponentHostComponent', () => {
       expect(testFixture.debugElement.query(By.directive(TestChildComponent))).toBeTruthy();
       expect(testFixture.nativeElement.querySelector(A2uiText.tagName)).toBeNull();
       testFixture.destroy();
+    });
+
+    it('renders plain-object Angular overrides spreading a universal entry both directly and inside universal containers', async () => {
+      @Component({
+        selector: 'test-spread-text-override',
+        template: '<span class="spread-override">{{ props()?.text?.value() }}</span>',
+      })
+      class SpreadTextOverrideComponent extends CatalogComponent<typeof A2uiText> {}
+
+      const overrideCatalog = new AngularCatalog('spread-override-catalog', '0.9', [
+        A2uiColumn,
+        {...A2uiText, component: SpreadTextOverrideComponent},
+      ]);
+
+      @Component({
+        selector: 'test-spread-override-host',
+        imports: [SurfaceComponent],
+        providers: [
+          {
+            provide: A2UI_RENDERER_CONFIG,
+            useValue: {catalogs: [overrideCatalog]},
+          },
+          A2uiRendererService,
+        ],
+        template:
+          '<a2ui-v09-surface class="direct-surface" surfaceId="s-spread-direct" />' +
+          '<a2ui-v09-surface class="nested-surface" surfaceId="s-spread-nested" />',
+      })
+      class TestSpreadOverrideHostComponent {
+        readonly renderer = inject(A2uiRendererService);
+      }
+
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({imports: [TestSpreadOverrideHostComponent]});
+
+      const hostFixture = TestBed.createComponent(TestSpreadOverrideHostComponent);
+      document.body.appendChild(hostFixture.nativeElement);
+
+      hostFixture.componentInstance.renderer.processMessages([
+        {
+          version: 'v0.9',
+          createSurface: {surfaceId: 's-spread-direct', catalogId: 'spread-override-catalog'},
+        },
+        {
+          version: 'v0.9',
+          updateComponents: {
+            surfaceId: 's-spread-direct',
+            components: [{id: 'root', component: 'Text', text: 'Direct override'}],
+          },
+        },
+        {
+          version: 'v0.9',
+          createSurface: {surfaceId: 's-spread-nested', catalogId: 'spread-override-catalog'},
+        },
+        {
+          version: 'v0.9',
+          updateComponents: {
+            surfaceId: 's-spread-nested',
+            components: [
+              {id: 'root', component: 'Column', children: ['leaf']},
+              {id: 'leaf', component: 'Text', text: 'Nested override'},
+            ],
+          },
+        },
+      ]);
+
+      flush(hostFixture);
+      await settle();
+      flush(hostFixture);
+
+      const directSurface = hostFixture.nativeElement.querySelector(
+        '.direct-surface',
+      ) as HTMLElement;
+      const nestedSurface = hostFixture.nativeElement.querySelector(
+        '.nested-surface',
+      ) as HTMLElement;
+
+      expect(directSurface.querySelector(A2uiText.tagName)).toBeNull();
+      expect(
+        directSurface.querySelector('test-spread-text-override .spread-override')?.textContent,
+      ).toBe('Direct override');
+
+      expect(nestedSurface.querySelector(A2uiText.tagName)).toBeNull();
+      expect(
+        nestedSurface.querySelector('test-spread-text-override .spread-override')?.textContent,
+      ).toBe('Nested override');
+
+      hostFixture.destroy();
+      hostFixture.nativeElement.remove();
     });
 
     it('renders plain object-literal Angular components inside universal containers and isolates multi-instance injectors', async () => {
