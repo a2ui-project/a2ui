@@ -19,6 +19,7 @@ import {describe, it} from 'node:test';
 import {promises as fsPromises, readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {z} from 'zod';
+import {basicCatalog as v10BasicCatalog} from '../catalogs/basic/v1/catalog.js';
 import {A2uiCatalogError, A2uiValidationError} from '../errors.js';
 import {Catalog} from './types.js';
 import {analyzeChildRefSchema} from './reference-map.js';
@@ -214,6 +215,19 @@ describe('Catalog.fromJson & schema_loader', () => {
     assert.ok(widget);
     const shape = (widget.schema as z.ZodObject<any>).shape;
     assert.deepStrictEqual(Object.keys(shape), ['label']);
+  });
+
+  it('loads a v1.0 validation schema that declares the @ mixin keys as properties', () => {
+    // A validation schema is flattened: its Checkable components declare
+    // `@checks` under `properties` instead of referencing the mixin.
+    const validationSchema = v10BasicCatalog.validationSchema;
+    const button = (validationSchema.components as Record<string, {properties: object}>).Button;
+    assert.ok(Object.hasOwn(button.properties, '@checks'));
+
+    const reloaded = Catalog.fromJson(validationSchema, '1.0');
+
+    assert.strictEqual(reloaded.components.size, v10BasicCatalog.components.size);
+    assert.deepStrictEqual(reloaded.validationSchema, validationSchema);
   });
 
   describe('v1.0 external $ref targets', () => {
@@ -1010,7 +1024,7 @@ describe('Catalog.fromJson & schema_loader', () => {
         count: 5,
         child: 'child_1',
         tone: 'info',
-        checks: [{condition: true, message: 'Valid'}],
+        checks: [{condition: {'@path': '/valid'}, message: 'Valid'}],
         accessibility: {label: 'Field label'},
       });
 
@@ -1099,7 +1113,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       id: 'score_1',
       component: 'ScoreInput',
       checks: 3,
-      '@checks': [{condition: true, message: 'Must pass'}],
+      '@checks': [{condition: {'@path': '/valid'}, message: 'Must pass'}],
     });
   });
 

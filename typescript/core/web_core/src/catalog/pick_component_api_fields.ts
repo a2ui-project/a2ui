@@ -16,6 +16,7 @@
 
 import type {A2uiMetadata} from '../common/metadata.js';
 import type {ComponentDefinition} from './model/catalog_model.js';
+import {pickDefined} from './model/json_schema_codec.js';
 
 /** Minimal structural shape of a `ComponentApi` entry (zero schema-library dependency). */
 export interface ComponentApiFieldsShape {
@@ -27,43 +28,21 @@ export interface ComponentApiFieldsShape {
   readonly metadata?: A2uiMetadata;
 }
 
-/**
- * Copies the canonical `ComponentApi` fields of `api`, preserving `definition`
- * and `schema` while stripping renderer-specific implementation fields (such as
- * `tagName`, `element`, `component`, `render`, or `view`).
- */
+type PickedApiKey =
+  | 'name'
+  | 'schema'
+  | 'definition'
+  | 'allowedParents'
+  | 'allowedChildren'
+  | 'metadata';
+
+/** Copies canonical `ComponentApi` fields of `api`, stripping renderer implementation fields. */
 export function pickComponentApiFields<T extends ComponentApiFieldsShape>(
   api: T,
-): Pick<
-  T,
-  Extract<
-    keyof T,
-    'name' | 'schema' | 'definition' | 'allowedParents' | 'allowedChildren' | 'metadata'
-  >
-> {
-  const result: Record<string, unknown> = {
-    name: api.name,
-  };
-  if ('schema' in api && api.schema !== undefined) {
-    result['schema'] = api.schema;
-  }
-  if (api.definition !== undefined) {
-    result['definition'] = api.definition;
-  }
-  if (api.allowedParents !== undefined) {
-    result['allowedParents'] = api.allowedParents;
-  }
-  if (api.allowedChildren !== undefined) {
-    result['allowedChildren'] = api.allowedChildren;
-  }
-  if (api.metadata !== undefined) {
-    result['metadata'] = api.metadata;
-  }
-  return result as Pick<
-    T,
-    Extract<
-      keyof T,
-      'name' | 'schema' | 'definition' | 'allowedParents' | 'allowedChildren' | 'metadata'
-    >
-  >;
+): Pick<T, Extract<keyof T, PickedApiKey>> {
+  const {name, schema, definition, allowedParents, allowedChildren, metadata} = api;
+  return {
+    name,
+    ...pickDefined({schema, definition, allowedParents, allowedChildren, metadata}),
+  } as Pick<T, Extract<keyof T, PickedApiKey>>;
 }

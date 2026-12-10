@@ -245,6 +245,11 @@ def compile_format_payload(
         if not state.output or not state.output.completion:
             return state
 
+        assertions = state.metadata.get("assertions") or {}
+        if assertions.get("expect_no_ui"):
+            state.metadata["validation_retries_used"] = 0
+            return state
+
         resolved_catalog_path = str(GIT_ROOT / state.metadata["catalog"])
         ctx = _CompileContext(
             format_name=format_name,
@@ -255,6 +260,10 @@ def compile_format_payload(
         )
 
         completion = state.output.completion.strip()
+        if "inference_input_tokens" in state.metadata:
+            state.metadata["first_attempt_input_tokens"] = state.metadata[
+                "inference_input_tokens"
+            ]
         result = await _attempt_compile(ctx, completion)
         state.metadata["pass_at_1"] = result.ok
 
@@ -272,8 +281,16 @@ def compile_format_payload(
             ).strip()
             result = await _attempt_compile(ctx, completion)
 
+        first_attempt_valid = bool(state.metadata["pass_at_1"])
         state.metadata["pass_at_k"] = result.ok
+        state.metadata["first_attempt_valid"] = first_attempt_valid
         state.metadata["validation_retries_used"] = retries_used
+        if first_attempt_valid:
+            state.metadata["compile_status"] = "clean"
+        elif result.ok:
+            state.metadata["compile_status"] = "repaired"
+        else:
+            state.metadata["compile_status"] = "failed"
         _apply_compile_result(state, result, completion)
         return state
 

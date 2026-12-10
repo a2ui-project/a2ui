@@ -16,111 +16,62 @@
 
 import type {z} from 'zod';
 
-import {componentMixinLayout} from '../../catalog/component_envelope.js';
 import {
   registerLegacySchemaAdapter,
-  type LegacyChildRefOptions,
   type LegacySchemaAdapter,
 } from '../../catalog/legacy_schema_adapter.js';
 import type {ValidationIssue, ValidationOutcome} from '../../catalog/model/model_validator.js';
-import {isZodSchema} from '../../catalog/schema_loader.js';
-import {extractRefFields} from '../../resolution/ref-fields.js';
-import {scrapeZodComponentBehavior, scrapeZodSchemaBehavior} from './zod_behavior_scraper.js';
-import {getKnownZodSchemaKeys} from './zod_known_keys.js';
 import {
-  allowedReturnTypesForZodSchema,
-  zodElementSchema,
-  zodNarrowRecordSchema,
-  zodPropertySchema,
-} from './zod_return_types.js';
+  componentDefinitionToZod,
+  functionDefinitionToZod,
+  rawJsonSchemaToZod,
+  surfacePropertiesToZod,
+} from './model_to_zod.js';
 import {
-  legacyZodToJsonSchema,
-  zodComponentToDefinition,
-  zodFunctionToDefinition,
+  getDeclaredZodKeys,
+  hasCustomZodEffects,
+  zodComponentToDefinitionWithTypes,
+  zodDefModelToTypeDef,
+  zodFunctionToDefinitionWithTypes,
   zodThemeToSurfaceProperties,
+  zodToComponentEnvelopeLayout,
+  zodToTypeDef,
 } from './zod_to_model.js';
 
-/**
- * Zod implementation of {@link LegacySchemaAdapter}, isolating all runtime
- * Zod and `zod-to-json-schema` compatibility behind the core adapter boundary.
- */
-export const zodSchemaAdapter: LegacySchemaAdapter = {
-  isLegacySchema(value: unknown): boolean {
-    return isZodSchema(value);
-  },
+const isZod = (value: unknown): value is z.ZodTypeAny =>
+  typeof value === 'object' &&
+  value !== null &&
+  typeof (value as {safeParse?: unknown}).safeParse === 'function';
 
-  validate(schema: unknown, value: unknown): ValidationOutcome {
-    const zodSchema = schema as z.ZodTypeAny;
-    const res = zodSchema.safeParse(value);
-    if (res.success) {
-      return {success: true, data: res.data};
-    }
-    return {
-      success: false,
-      issues: res.error.issues as unknown as readonly ValidationIssue[],
-    };
-  },
+function validateWithZod(schema: unknown, value: unknown): ValidationOutcome {
+  if (!isZod(schema)) return {success: true, data: value};
+  const r = schema.safeParse(value);
+  return r.success
+    ? {success: true, data: r.data}
+    : {success: false, issues: r.error.issues as ValidationIssue[]};
+}
 
-  scrapeComponentBehavior(schema: unknown, options?: LegacyChildRefOptions) {
-    return scrapeZodComponentBehavior(schema as z.ZodTypeAny | undefined, options);
-  },
+/** Zod-backed implementation of {@link LegacySchemaAdapter}. */
+export const zodSchemaAdapter: LegacySchemaAdapter = Object.freeze<LegacySchemaAdapter>({
+  isLegacySchema: isZod,
+  validate: validateWithZod,
+  hasCustomValidation: s => (isZod(s) ? hasCustomZodEffects(s) : false),
+  toTypeDefinition: (s, opts) => zodToTypeDef(s as z.ZodTypeAny, opts),
+  toComponentEnvelopeLayout: s => zodToComponentEnvelopeLayout(s as z.ZodTypeAny),
+  themeSchemaToSurfaceProperties: s => zodThemeToSurfaceProperties(s as z.ZodTypeAny),
+  getDeclaredKeys: s => getDeclaredZodKeys(s as z.ZodTypeAny),
+  defModelToTypeDef: m => zodDefModelToTypeDef(m as z.ZodTypeAny),
+  componentSchemaToDefinitionWithTypes: (n, s, m, o) =>
+    zodComponentToDefinitionWithTypes(n, s as z.ZodTypeAny, m, o),
+  functionSchemaToDefinitionWithTypes: (n, r, s, m) =>
+    zodFunctionToDefinitionWithTypes(n, r, s as z.ZodTypeAny, m),
+  componentDefinitionToLegacySchema: componentDefinitionToZod,
+  functionDefinitionToLegacySchema: functionDefinitionToZod,
+  surfacePropertiesToLegacySchema: surfacePropertiesToZod,
+  rawJsonSchemaToLegacySchema: rawJsonSchemaToZod,
+});
 
-  scrapeSchemaBehavior(schema: unknown, options?: LegacyChildRefOptions) {
-    return scrapeZodSchemaBehavior(schema as z.ZodTypeAny | undefined, options);
-  },
-
-  extractRefFields(schema: unknown, options?: LegacyChildRefOptions) {
-    return extractRefFields(schema as z.ZodTypeAny | undefined, options);
-  },
-
-  componentMixinLayout(schema: unknown) {
-    return componentMixinLayout(schema as z.ZodTypeAny | undefined);
-  },
-
-  getKnownSchemaKeys(schema: unknown): Set<string> | null {
-    return getKnownZodSchemaKeys(schema as z.ZodTypeAny);
-  },
-
-  allowedReturnTypesForSchema(schema: unknown): ReadonlySet<string> | undefined {
-    return allowedReturnTypesForZodSchema(schema as z.ZodTypeAny | undefined);
-  },
-
-  elementSchema(schema: unknown): unknown {
-    return zodElementSchema(schema as z.ZodTypeAny | undefined);
-  },
-
-  propertySchema(schema: unknown, key: string, record?: Record<string, unknown>): unknown {
-    return zodPropertySchema(schema as z.ZodTypeAny | undefined, key, record);
-  },
-
-  narrowRecordSchema(schema: unknown, record: Record<string, unknown>): unknown {
-    return zodNarrowRecordSchema(schema as z.ZodTypeAny | undefined, record);
-  },
-
-  schemaToJsonSchema(schema: unknown): Record<string, unknown> {
-    return legacyZodToJsonSchema(schema as z.ZodTypeAny);
-  },
-
-  componentSchemaToDefinition(name, schema, meta) {
-    return zodComponentToDefinition(name, schema as z.ZodTypeAny, meta);
-  },
-
-  functionSchemaToDefinition(name, returnType, schema, meta) {
-    return zodFunctionToDefinition(name, returnType, schema as z.ZodTypeAny, meta);
-  },
-
-  themeSchemaToSurfaceProperties(schema) {
-    return zodThemeToSurfaceProperties(schema as z.ZodTypeAny);
-  },
-};
-
-let registered = false;
-
-/**
- * Registers the Zod {@link LegacySchemaAdapter} with core (idempotent).
- */
+/** Registers {@link zodSchemaAdapter} as the active {@link LegacySchemaAdapter}. */
 export function registerZodSchemaAdapter(): void {
-  if (registered) return;
-  registered = true;
   registerLegacySchemaAdapter(zodSchemaAdapter);
 }

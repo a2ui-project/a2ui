@@ -15,19 +15,27 @@
  * limitations under the License.
  */
 
-import {zodToJsonSchema} from 'zod-to-json-schema';
-
 import {isAtLeastVersion, toCanonicalVersion} from '../common/semver.js';
-import {CommonSchemas} from '../types/common-types.js';
-import {exclusiveUnionOverride} from './exclusive_union.js';
+import {V09_STANDARD_DEFS} from '../v0_9/standard_defs.js';
+import {V10_STANDARD_DEFS} from '../v1_0/standard_defs.js';
+import {isPlainRecord} from './model/format_validators.js';
 import {
-  catalogDocumentModel,
-  deepCopyJson,
+  cloneJson,
+  extractFunctionArgsRaw,
+  jsonSchemaRequiresArgs,
+  pickDefined,
+  resolveJsonPointer,
+  standardDefsForVersion,
+} from './model/json_schema_codec.js';
+import {
+  buildComponentUnion,
+  buildFunctionUnion,
+  hasEagerSchema,
+  serializeCatalogDocument,
+  serializeThemeSchema,
   THEME_DOCUMENT_KEYS,
-  type CatalogDocumentModel,
+  walkJson,
 } from './schema_serializer.js';
-import {isShorthandParameterMap} from './schema_loader.js';
-import {schemaRequiresArgs, standardDefsForVersion} from './spec_shape.js';
 import type {
   CatalogInterface,
   ComponentApi,
@@ -36,1081 +44,382 @@ import type {
   FunctionApiLike,
 } from './types.js';
 
-/**
- * Resolves the appropriate standard $defs dictionary based on options or catalog configuration.
- *
- * An explicit `options.protocolVersion` wins over the catalog's own `protocolVersion`, so a
- * caller can serialize a catalog against another version's definitions. A version with no
- * entry of its own at or above 1.0, such as 1.0.1 or 1.1, gets the v1.0 definitions, as the
- * schema loader and payload validator already treat such versions as v1.0. Any other
- * version falls back to the v0.9 definitions.
- */
-function getStandardDefsForCatalog(
-  catalog: CatalogInterface<ComponentApiLike, FunctionApiLike>,
-  options?: GenerateValidationSchemaOptions,
-): Record<string, unknown> {
-  if (options?.standardDefs) {
-    return options.standardDefs;
-  }
-  return standardDefsForVersion(options?.protocolVersion ?? catalog.protocolVersion);
-}
+type Obj = Record<string, unknown>;
 
-/**
- * Matches a reference to a definition of another document, such as
- * `common_types.json#/$defs/DynamicString`, capturing the definition's name and
- * any deeper pointer into it (`/oneOf/0` in
- * `common_types.json#/$defs/DynamicString/oneOf/0`).
- */
-const EXTERNAL_DEF_REF = /^[^#]+#\/(?:\$defs|definitions)\/([^/]+)(\/.*)?$/;
+const EXT_REF = /^[^#]+#\/(?:\$defs|definitions)\/([^/]+)(\/.*)?$/;
+const COMMON_REF = /^(?:([^#]*common_types\.json))?#\/\$defs\/([^/]+)(\/.*)?$/;
+const MIXIN_REF = /\/(ComponentCommon|Checkable)$/;
+const REF_ANNOTS = new Set(
+  'description title default deprecated readOnly writeOnly examples'.split(' '),
+);
+const ENV_KEYS = new Set('id component catalogId @catalogId'.split(' '));
+const GEN_DEFS = new Set('anyComponent anyFunction theme'.split(' '));
+const stdPieces = new WeakSet<object>();
 
-/**
- * Rewrites a reference into another document's definitions as the local
- * reference to the bundled definition, keeping a deeper pointer into it whole:
- * `common_types.json#/$defs/DynamicString/oneOf/0` becomes
- * `#/$defs/DynamicString/oneOf/0`. A bare name, as a `REF:` marker may carry,
- * names the definition itself.
- */
-function localizeExternalDefRef(ref: string): string {
-  const match = EXTERNAL_DEF_REF.exec(ref);
-  if (match) return `#/$defs/${match[1]}${match[2] ?? ''}`;
-  return `#/$defs/${ref.split('/').pop()}`;
-}
+const localizeExternalRef = (ref: string): string => {
+  const m = EXT_REF.exec(ref);
+  return m ? `#/$defs/${m[1]}${m[2] ?? ''}` : `#/$defs/${ref.split('/').pop()}`;
+};
+const localDefName = (ref: string): string | undefined =>
+  ref.startsWith('#/$defs/')
+    ? ref.slice('#/$defs/'.length).split('/')[0].replace(/~1/g, '/').replace(/~0/g, '~')
+    : undefined;
 
-/**
- * Returns the name of the definition a local `#/$defs/...` reference reaches,
- * which is the first segment of the pointer, or `undefined` for any other
- * reference.
- */
-function localDefName(ref: string): string | undefined {
-  if (!ref.startsWith('#/$defs/')) return undefined;
-  return ref.substring('#/$defs/'.length).split('/')[0].replace(/~1/g, '/').replace(/~0/g, '~');
-}
-
-/**
- * Transforms a schema node with a REF description into a `$ref` definition node.
- */
-function transformRefDescriptionNode(obj: Record<string, unknown>): boolean {
-  if (typeof obj.description !== 'string' || !obj.description.startsWith('REF:')) {
-    return false;
-  }
-  const content = obj.description.substring(4);
-  const pipeIndex = content.indexOf('|');
-  const ref = pipeIndex === -1 ? content : content.substring(0, pipeIndex);
-  const desc = pipeIndex === -1 ? '' : content.substring(pipeIndex + 1);
-
-  const savedDefault = obj.default;
-  for (const key of Object.keys(obj)) {
-    delete obj[key];
-  }
-  obj['$ref'] = ref.startsWith('#') ? ref : localizeExternalDefRef(ref);
-  if (savedDefault !== undefined) {
-    obj['default'] = savedDefault;
-  }
-  if (desc) {
-    obj['description'] = desc;
-  }
-  return true;
-}
-
-/**
- * Normalizes property schema structures like allOf and additionalProperties.
- *
- * A `z.union` comes out as `anyOf`, and stays `anyOf`: a value may match more
- * than one branch. Only a union that requires exactly one match comes out as
- * `oneOf` (see `exclusiveUnionOverride`).
- */
-function cleanSchemaProperties(
-  obj: Record<string, unknown>,
-  options: {stripAdditionalProperties?: boolean} = {},
-): void {
-  // A Zod schema piped from `z.any()` comes out as `allOf: [{}, <schema>]`.
-  // The empty member constrains nothing.
-  if (Array.isArray(obj.allOf)) {
-    const members = obj.allOf.filter(
-      m => !(typeof m === 'object' && m !== null && Object.keys(m).length === 0),
-    );
-    const only = members.length === 1 ? members[0] : undefined;
-    if (
-      typeof only === 'object' &&
-      only !== null &&
-      !Array.isArray(only) &&
-      Object.keys(only).every(key => !(key in obj) || key === 'allOf')
-    ) {
-      delete obj.allOf;
-      Object.assign(obj, only);
-    } else if (members.length === 0) {
-      delete obj.allOf;
-    } else {
-      obj.allOf = members;
-    }
-  }
-
-  if (options.stripAdditionalProperties) {
-    delete obj['additionalProperties'];
-    delete obj['unevaluatedProperties'];
-  } else {
-    if (
-      obj.additionalProperties &&
-      typeof obj.additionalProperties === 'object' &&
-      Object.keys(obj.additionalProperties).length === 0
-    ) {
-      obj.additionalProperties = true;
-    }
-
-    if (
-      obj.unevaluatedProperties &&
-      typeof obj.unevaluatedProperties === 'object' &&
-      Object.keys(obj.unevaluatedProperties).length === 0
-    ) {
-      obj.unevaluatedProperties = true;
-    }
-  }
-
-  if ('$schema' in obj) {
-    delete obj['$schema'];
-  }
-}
-
-/**
- * Cleans auto-generated Zod schema artifacts and transforms REF markers into explicit `$ref` objects.
- *
- * Removes schema metadata and converts `REF:<url>|<desc>` description markers into `$ref` references.
- *
- * @param node The schema object or array node to sanitize in place.
- * @param visited Set of visited objects to prevent infinite recursion on cyclic structures.
- * @param options Sanitization options such as stripping additionalProperties.
- */
+/** Cleans auto-generated schema artifacts and rewrites `REF:<url>|<desc>` markers in place. */
 export function cleanSchemaNode(
   node: unknown,
-  visited = new Set<unknown>(),
-  options: {stripAdditionalProperties?: boolean} = {},
+  vis = new Set<unknown>(),
+  opts: {stripAdditionalProperties?: boolean} = {},
 ): void {
-  if (typeof node !== 'object' || node === null) return;
-  if (visited.has(node)) return;
-  visited.add(node);
-
-  if (Array.isArray(node)) {
-    for (const item of node) {
-      cleanSchemaNode(item, visited, options);
-    }
-    return;
-  }
-
-  const obj = node as Record<string, unknown>;
-  if (transformRefDescriptionNode(obj)) {
-    return;
-  }
-
-  cleanSchemaProperties(obj, options);
-
-  for (const key of Object.keys(obj)) {
-    cleanSchemaNode(obj[key], visited, options);
-  }
+  walkJson(
+    node,
+    obj => {
+      if (typeof obj['description'] === 'string' && obj['description'].startsWith('REF:')) {
+        const body = obj['description'].slice(4);
+        const pipe = body.indexOf('|');
+        const ref = pipe === -1 ? body : body.slice(0, pipe);
+        const desc = pipe === -1 ? '' : body.slice(pipe + 1);
+        const savedDef = obj['default'];
+        for (const k of Object.keys(obj)) delete obj[k];
+        obj['$ref'] = ref.startsWith('#') ? ref : localizeExternalRef(ref);
+        if (savedDef !== undefined) obj['default'] = savedDef;
+        if (desc) obj['description'] = desc;
+        return false;
+      }
+      if (Array.isArray(obj['allOf'])) {
+        const ms = obj['allOf'].filter(m => !(isPlainRecord(m) && !Object.keys(m).length));
+        const unwrap =
+          ms.length === 1 &&
+          isPlainRecord(ms[0]) &&
+          Object.keys(ms[0]).every(k => !Object.hasOwn(obj, k) || k === 'allOf');
+        if (unwrap) {
+          delete obj['allOf'];
+          Object.assign(obj, ms[0]);
+        } else if (!ms.length) delete obj['allOf'];
+        else obj['allOf'] = ms;
+      }
+      for (const k of ['additionalProperties', 'unevaluatedProperties'] as const) {
+        if (opts.stripAdditionalProperties) delete obj[k];
+        else if (isPlainRecord(obj[k]) && !Object.keys(obj[k]).length) obj[k] = true;
+      }
+      delete obj['$schema'];
+    },
+    vis,
+  );
 }
 
-/**
- * Configuration options for catalog JSON schema generation.
- */
+/** Configuration options for catalog JSON schema generation. */
 export interface GenerateValidationSchemaOptions {
-  /** Reference URI to a base component schema envelope (e.g. `common_types.json#/$defs/ComponentCommon`). */
   componentEnvelopeRef?: string;
-  /** Explicit standard $defs dictionary to use when serializing catalog components and functions. */
-  standardDefs?: Record<string, unknown>;
-  /** Explicit protocol version for standard $defs resolution ('v0.8' | 'v0.9' | 'v0.9.1' | '1.0'). */
+  standardDefs?: Obj;
   protocolVersion?: 'v0.8' | 'v0.9' | 'v0.9.1' | '1.0' | string;
 }
 
-type JsonObject = Record<string, unknown>;
-
-function isJsonObject(value: unknown): value is JsonObject {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+function isMirrorDesc(name: string, desc: unknown): boolean {
+  if (desc === undefined) return true;
+  if (typeof desc !== 'string') return false;
+  const unesc = desc.replace(/\\'/g, "'");
+  return [V10_STANDARD_DEFS, V09_STANDARD_DEFS].some(ds => {
+    const d = ds[name];
+    return isPlainRecord(d) && (d['description'] === desc || d['description'] === unesc);
+  });
 }
 
-/** Keywords a reference to a standard definition keeps besides `$ref`. */
-const REF_ANNOTATION_KEYWORDS = new Set([
-  'description',
-  'title',
-  'default',
-  'deprecated',
-  'readOnly',
-  'writeOnly',
-  'examples',
-]);
-
-/** Keys of the component envelope, which the validation schema declares itself. */
-const COMPONENT_ENVELOPE_KEYS = new Set(['id', 'component', 'catalogId', '@catalogId']);
-
-/**
- * The pieces {@link collectSourceSubSchemas} takes from a standard mixin such
- * as `ComponentCommon`, as opposed to the component's own definition.
- */
-const standardMixinPieces = new WeakSet<object>();
-
-/** Definitions of a catalog document that the validation schema generates itself. */
-const GENERATED_DEF_NAMES = new Set(['anyComponent', 'anyFunction', 'theme']);
-
-/**
- * Matches a reference to a common type, local or in `common_types.json`,
- * capturing the document, the definition's name and any deeper pointer into the
- * definition.
- */
-const COMMON_TYPE_REF = /^(?:([^#]*common_types\.json))?#\/\$defs\/([^/]+)(\/.*)?$/;
-
-/** Matches a reference to a definition of the standard mixins components inherit. */
-const STANDARD_MIXIN_REF = /\/(ComponentCommon|Checkable)$/;
-
-/**
- * Configuration the definition-backed builders share: the standard definitions
- * of the catalog's protocol version and the catalog's own `$defs`, which local
- * references resolve against.
- */
-interface SourceContext {
-  readonly standardDefs: Record<string, unknown>;
-  readonly model: CatalogDocumentModel;
-  readonly defs: Readonly<JsonObject>;
-  readonly rootDoc: JsonObject;
-  readonly isV10: boolean;
+function localizeStandardRef(node: Obj, name: string, stdDefs: Obj, ptr = ''): void {
+  node['$ref'] = `#/$defs/${name}${ptr}`;
+  if (ptr) return;
+  const def = stdDefs[name];
+  if (!isPlainRecord(def) || !isMirrorDesc(name, node['description'])) return;
+  if (typeof def['description'] === 'string') node['description'] = def['description'];
+  else delete node['description'];
 }
 
-/**
- * Points `node` at the standard definition `name`, or at `pointer` within it,
- * and, when `node` references the whole definition and has no description of
- * its own, gives it the definition's.
- */
-function localizeStandardRef(
-  node: JsonObject,
-  name: string,
-  standardDefs: Record<string, unknown>,
-  pointer = '',
-): void {
-  node['$ref'] = `#/$defs/${name}${pointer}`;
-  if (pointer || node['description'] !== undefined) return;
-  const definition = standardDefs[name];
-  if (isJsonObject(definition) && typeof definition['description'] === 'string') {
-    node['description'] = definition['description'];
-  }
+function restoreRefs(node: unknown, stdDefs: Obj, annOnly: boolean): void {
+  walkJson(node, obj => {
+    const m = typeof obj['$ref'] === 'string' ? COMMON_REF.exec(obj['$ref']) : null;
+    if (!m || (m[1] === undefined && !Object.hasOwn(stdDefs, m[2]))) return;
+    if (annOnly)
+      for (const k of Object.keys(obj)) if (k !== '$ref' && !REF_ANNOTS.has(k)) delete obj[k];
+    localizeStandardRef(obj, m[2], stdDefs, m[3]);
+    return annOnly ? false : undefined;
+  });
 }
 
-/**
- * Rewrites, in place, every reference in an authored schema to a common type
- * as a local reference to the bundled standard definition. A reference deeper
- * into a definition, such as `common_types.json#/$defs/DynamicString/oneOf/0`,
- * keeps its whole pointer.
- *
- * A reference to a whole definition without a description of its own takes the
- * description of the definition it names. With `annotationsOnly`, as for
- * component properties, the reference also drops every keyword other than
- * annotations, since the standard definition alone defines the value.
- */
-function restoreSourceRefs(
-  node: unknown,
-  standardDefs: Record<string, unknown>,
-  annotationsOnly: boolean,
-): void {
-  if (Array.isArray(node)) {
-    for (const item of node) restoreSourceRefs(item, standardDefs, annotationsOnly);
-    return;
-  }
-  if (!isJsonObject(node)) return;
-  const ref = node['$ref'];
-  const match = typeof ref === 'string' ? COMMON_TYPE_REF.exec(ref) : null;
-  if (match) {
-    const [, document, name, pointer] = match;
-    if (document !== undefined || name in standardDefs) {
-      if (annotationsOnly) {
-        for (const key of Object.keys(node)) {
-          if (key !== '$ref' && !REF_ANNOTATION_KEYWORDS.has(key)) delete node[key];
-        }
-        localizeStandardRef(node, name, standardDefs, pointer);
-        return;
-      }
-      localizeStandardRef(node, name, standardDefs, pointer);
+function localizeRefs(node: unknown, keep?: string): void {
+  walkJson(node, obj => {
+    const ref = obj['$ref'];
+    if (typeof ref === 'string' && !ref.startsWith('#') && ref !== keep) {
+      if (!EXT_REF.test(ref))
+        throw new Error(`Cannot bundle the external schema reference '${ref}'.`);
+      obj['$ref'] = localizeExternalRef(ref);
     }
-  }
-  for (const value of Object.values(node)) {
-    restoreSourceRefs(value, standardDefs, annotationsOnly);
-  }
+  });
 }
 
-/** Resolves a local JSON pointer such as `#/$defs/Base` against `rootDoc`. */
-function resolveLocalPointer(rootDoc: JsonObject, pointer: string): unknown {
-  if (!pointer.startsWith('#/')) return undefined;
-  let current: unknown = rootDoc;
-  for (const raw of pointer.substring(2).split('/')) {
-    const segment = raw.replace(/~([01])/g, (_: string, p1: string) => (p1 === '1' ? '/' : '~'));
-    if (!isJsonObject(current) || !(segment in current)) return undefined;
-    current = current[segment];
-  }
-  return current;
-}
-
-/**
- * Gathers the pieces of an authored component definition that declare its
- * properties, from the most generic to the most specific: the standard mixins
- * (`ComponentCommon`, `Checkable` and the like) its `allOf` references, the
- * local definitions it references, its inline `allOf` members and, last, the
- * definition itself.
- *
- * A standard mixin contributes its properties and `required` list but not its
- * description, which describes the mixin rather than the component.
- */
-function collectSourceSubSchemas(
-  schema: JsonObject,
-  context: SourceContext,
-  visited: Set<string>,
-): JsonObject[] {
-  const inline: JsonObject[] = [];
-  const local: JsonObject[] = [];
-  const mixins: JsonObject[] = [];
-  for (const sub of Array.isArray(schema['allOf']) ? schema['allOf'] : []) {
-    if (!isJsonObject(sub)) continue;
+function collectSubSchemas(schema: Obj, rootDoc: Obj, stdDefs: Obj, vis: Set<string>): Obj[] {
+  const inline: Obj[] = [];
+  const local: Obj[] = [];
+  const mixins: Obj[] = [];
+  for (const sub of Array.isArray(schema['allOf']) ? schema['allOf'].filter(isPlainRecord) : []) {
     const ref = sub['$ref'];
     if (typeof ref !== 'string') {
-      inline.push(...collectSourceSubSchemas(sub, context, visited));
+      inline.push(...collectSubSchemas(sub, rootDoc, stdDefs, vis));
       continue;
     }
-    const mixinName = STANDARD_MIXIN_REF.exec(ref)?.[1];
-    const target = ref.startsWith('#/') ? resolveLocalPointer(context.rootDoc, ref) : undefined;
-    if (mixinName === undefined && isJsonObject(target)) {
-      if (!visited.has(ref)) {
-        visited.add(ref);
-        local.push(...collectSourceSubSchemas(target, context, visited));
+    const mixinName = MIXIN_REF.exec(ref)?.[1];
+    const target = ref.startsWith('#/') ? resolveJsonPointer(rootDoc, ref) : undefined;
+    if (mixinName === undefined && target) {
+      if (!vis.has(ref)) {
+        vis.add(ref);
+        local.push(...collectSubSchemas(target, rootDoc, stdDefs, vis));
       }
       continue;
     }
-    const external = EXTERNAL_DEF_REF.exec(ref);
-    const name = mixinName ?? (external && !external[2] ? external[1] : undefined);
-    const mixin = name !== undefined ? context.standardDefs[name] : undefined;
-    if (isJsonObject(mixin) && isJsonObject(mixin['properties'])) {
-      const piece: JsonObject = {
-        properties: deepCopyJson(mixin['properties']),
-        ...(Array.isArray(mixin['required']) ? {required: mixin['required']} : {}),
-      };
-      standardMixinPieces.add(piece);
+    const ext = EXT_REF.exec(ref);
+    const name = mixinName ?? (ext && !ext[2] ? ext[1] : undefined);
+    const mixin = name !== undefined ? stdDefs[name] : undefined;
+    if (isPlainRecord(mixin) && isPlainRecord(mixin['properties'])) {
+      const req = Array.isArray(mixin['required']) ? {'required': mixin['required']} : {};
+      const piece: Obj = {'properties': cloneJson(mixin['properties']), ...req};
+      stdPieces.add(piece);
       mixins.push(piece);
     }
   }
   const pieces = [...mixins, ...local, ...inline];
-  if ('properties' in schema || 'description' in schema) pieces.push(schema);
+  if (Object.hasOwn(schema, 'properties') || Object.hasOwn(schema, 'description'))
+    pieces.push(schema);
   return pieces;
 }
 
-/**
- * Builds a component's properties, `required` list and description from its
- * authored definition, as the protocol reads it: the properties of every piece
- * {@link collectSourceSubSchemas} gathers, a more specific piece overriding a
- * property a more generic one declares, and the union of their `required`
- * lists, without the envelope keys. The description is the most specific one.
- */
-function sourceComponentSchema(
-  source: Readonly<JsonObject>,
-  context: SourceContext,
-): {props: JsonObject; required: string[]; description?: string} {
-  const pieces = collectSourceSubSchemas(source, context, new Set());
+function flattenComp(source: Readonly<Obj>, rootDoc: Obj, stdDefs: Obj) {
   let description: string | undefined;
-  const props: JsonObject = {};
-  // Envelope keys the component declares as its own properties, such as a
-  // custom `catalogId`, rather than inheriting from a standard mixin.
-  const ownEnvelopeKeys = new Set<string>();
+  const props: Obj = {};
+  const ownEnv = new Set<string>();
   const required = new Set<string>();
-  for (const piece of pieces) {
+  for (const piece of collectSubSchemas(source, rootDoc, stdDefs, new Set())) {
     if (typeof piece['description'] === 'string') description = piece['description'];
-    if (isJsonObject(piece['properties'])) {
+    if (isPlainRecord(piece['properties'])) {
       Object.assign(props, piece['properties']);
-      if (!standardMixinPieces.has(piece)) {
-        for (const name of Object.keys(piece['properties'])) ownEnvelopeKeys.add(name);
-      }
+      if (!stdPieces.has(piece)) for (const n of Object.keys(piece['properties'])) ownEnv.add(n);
     }
-    if (Array.isArray(piece['required'])) {
-      for (const name of piece['required']) {
-        if (typeof name === 'string') required.add(name);
-      }
-    }
+    if (Array.isArray(piece['required']))
+      for (const n of piece['required']) if (typeof n === 'string') required.add(n);
   }
-  // A bare `catalogId` the component declares itself is one of its own
-  // properties: below v1.0 the protocol has no per-component catalog, and
-  // from v1.0 the envelope field is `@catalogId`.
-  const isEnvelopeKey = (name: string) =>
-    COMPONENT_ENVELOPE_KEYS.has(name) && !(name === 'catalogId' && ownEnvelopeKeys.has(name));
-  const copied: JsonObject = {};
-  for (const [name, schema] of Object.entries(props)) {
-    if (isEnvelopeKey(name)) continue;
-    const copy = deepCopyJson(schema);
-    restoreSourceRefs(copy, context.standardDefs, true);
-    copied[name] = copy;
+  const isEnv = (n: string) => ENV_KEYS.has(n) && !(n === 'catalogId' && ownEnv.has(n));
+  const copied: Obj = {};
+  for (const [n, s] of Object.entries(props)) {
+    if (isEnv(n)) continue;
+    const copy = cloneJson(s);
+    restoreRefs(copy, stdDefs, true);
+    copied[n] = copy;
   }
-  return {
-    props: copied,
-    required: [...required].filter(name => !isEnvelopeKey(name)).sort(),
-    ...(description !== undefined ? {description} : {}),
+  return {props: copied, required: [...required].filter(n => !isEnv(n)).sort(), description};
+}
+
+/** Reconstructs a self-contained A2UI catalog validation JSON Schema document. */
+export function generateValidationSchema<
+  T extends ComponentApiLike = ComponentApi,
+  F extends FunctionApiLike = FunctionApi,
+>(catalog: CatalogInterface<T, F>, options?: GenerateValidationSchemaOptions): Obj {
+  const version = options?.protocolVersion ?? catalog.protocolVersion;
+  const isV10 = Boolean(version) && isAtLeastVersion(version, '1.0');
+  const isV08 = (toCanonicalVersion(version) ?? version) === '0.8' || /v0[._]8/.test(catalog.id);
+  const stdDefs = options?.standardDefs ?? standardDefsForVersion(version);
+  const doc = serializeCatalogDocument(
+    version !== catalog.protocolVersion ? {...catalog, protocolVersion: version} : catalog,
+  );
+  const docDefs = isPlainRecord(doc['$defs']) ? (doc['$defs'] as Obj) : {};
+  const rootDoc: Obj = {'$defs': docDefs};
+
+  const decl = catalog.declaredProtocolVersion;
+  const verField =
+    typeof decl === 'string' ? {'protocolVersion': decl.trim().replace(/^[vV](?=\d)/, '')} : {};
+  const schema: Obj = {
+    '$schema': 'https://json-schema.org/draft/2020-12/schema',
+    ...verField,
+    'catalogId': catalog.id,
+    ...(catalog.instructions ? {'instructions': catalog.instructions} : {}),
   };
-}
+  const defs: Obj = {};
 
-/**
- * Returns the `args` schema a function's definition declares, read as the
- * schema loader reads it, or `undefined` for a function without a usable
- * definition.
- */
-function authoredFunctionArgs(
-  name: string,
-  context: SourceContext,
-): Readonly<JsonObject> | undefined {
-  const source = context.model.functions.get(name);
-  if (!source) return undefined;
-  const props = isJsonObject(source.properties) ? source.properties : undefined;
-  const explicit = props?.args ?? source.args ?? source.parameters;
-  if (explicit !== undefined) {
-    if (!isJsonObject(explicit)) return {};
-    // A bare map of argument schemas, with the object keywords beside it.
-    if (isShorthandParameterMap(explicit)) {
-      return {
-        type: 'object',
-        properties: explicit,
-        ...(source.required !== undefined ? {required: source.required} : {}),
-        ...(source.additionalProperties !== undefined
-          ? {additionalProperties: source.additionalProperties}
-          : {}),
-      };
-    }
-    return explicit;
-  }
-  // A definition that is not a call schema is its own argument schema; its
-  // description, title and call metadata describe the function, not the
-  // arguments.
-  const isCallSchema = props && ('call' in props || '@call' in props || 'function' in props);
-  if (!props || isCallSchema) return {};
-  const {
-    description: _description,
-    title: _title,
-    name: _name,
-    returnType: _returnType,
-    allowedCallers: _allowedCallers,
-    requiresUserActivation: _requiresUserActivation,
-    ...args
-  } = source;
-  return args;
-}
-
-/**
- * Returns the theme schema a catalog declares: under one of the document's
- * top-level theme keys, or as `$defs.theme`.
- */
-function authoredTheme(model: CatalogDocumentModel): Readonly<JsonObject> | undefined {
-  const theme =
-    THEME_DOCUMENT_KEYS.map(key => model.extensionFields[key]).find(value => value !== undefined) ??
-    model.defs['theme'];
-  if (!isJsonObject(theme)) return undefined;
-  return 'properties' in theme || 'allOf' in theme || theme.type === 'object'
-    ? theme
-    : {type: 'object', properties: theme};
-}
-
-function isV08Catalog(catalog: CatalogInterface<ComponentApiLike, FunctionApiLike>): boolean {
-  const version = toCanonicalVersion(catalog.protocolVersion) ?? catalog.protocolVersion;
-  return version === '0.8' || catalog.id.includes('v0_8') || catalog.id.includes('v0.8');
-}
-
-/**
- * Builds the theme definition.
- *
- * A theme loaded from JSON is emitted as written; one defined in code is
- * generated from its Zod schema. From v0.9 a theme that declares neither
- * `additionalProperties` nor `unevaluatedProperties` gets
- * `additionalProperties: true`, as themes are open; a v0.8 theme stays as
- * written.
- */
-function processTheme(
-  catalog: CatalogInterface<ComponentApiLike, FunctionApiLike>,
-  defs: JsonObject,
-  generated: unknown[],
-  context: SourceContext,
-): void {
-  if (!catalog.themeSchema) return;
-  const isV08 = isV08Catalog(catalog);
-
-  const authored = authoredTheme(context.model);
-  if (authored) {
-    const theme: JsonObject = deepCopyJson({...authored});
+  const rawTheme =
+    THEME_DOCUMENT_KEYS.map(k => doc[k]).find(isPlainRecord) ??
+    (isPlainRecord(docDefs['theme']) ? docDefs['theme'] : undefined) ??
+    (catalog.themeSchema
+      ? serializeThemeSchema(catalog.themeSchema, {protocolVersion: version})
+      : undefined);
+  if (rawTheme) {
+    const isWrap =
+      Object.hasOwn(rawTheme, 'properties') ||
+      Object.hasOwn(rawTheme, 'allOf') ||
+      rawTheme['type'] === 'object';
+    const theme: Obj = cloneJson(isWrap ? rawTheme : {'type': 'object', 'properties': rawTheme});
+    restoreRefs(theme, stdDefs, false);
     if (
       !isV08 &&
       theme['additionalProperties'] === undefined &&
       theme['unevaluatedProperties'] === undefined
-    ) {
+    )
       theme['additionalProperties'] = true;
-    }
+    else if (
+      isV08 &&
+      catalog.themeSchema &&
+      !isPlainRecord(docDefs['theme']) &&
+      theme['additionalProperties'] === true
+    )
+      delete theme['additionalProperties'];
     defs['theme'] = theme;
-    return;
   }
 
-  const themeRaw = zodToJsonSchema(catalog.themeSchema, {
-    target: 'jsonSchema2019-09',
-    $refStrategy: 'none',
-    override: exclusiveUnionOverride,
-  }) as JsonObject;
-  cleanSchemaNode(themeRaw);
-  mergeGeneratedDefs(themeRaw, defs, generated);
-
-  const closed = themeRaw.additionalProperties === false;
-  const themeObj: JsonObject = {
-    type: 'object',
-    ...(typeof themeRaw.description === 'string' && !themeRaw.description.startsWith('REF:')
-      ? {description: themeRaw.description}
-      : {}),
-    properties: (themeRaw.properties as JsonObject) || {},
-    ...(Array.isArray(themeRaw.required) && themeRaw.required.length > 0
-      ? {required: themeRaw.required}
-      : {}),
-    ...(closed
-      ? {additionalProperties: false}
-      : isV08
-        ? {}
-        : {
-            additionalProperties:
-              themeRaw.additionalProperties !== undefined ? themeRaw.additionalProperties : true,
-          }),
-  };
-  generated.push(themeObj);
-  defs['theme'] = themeObj;
-}
-
-/**
- * Moves the definitions a Zod-generated schema carries into `defs`, recording
- * them as generated.
- */
-function mergeGeneratedDefs(raw: JsonObject, defs: JsonObject, generated: unknown[]): void {
-  const nested = isJsonObject(raw.definitions)
-    ? raw.definitions
-    : isJsonObject(raw.$defs)
-      ? raw.$defs
-      : undefined;
-  delete raw.definitions;
-  delete raw.$defs;
-  if (!nested) return;
-  Object.assign(defs, nested);
-  generated.push(nested);
-}
-
-/**
- * Extracts raw Zod properties, required fields, and definitions from a component API schema.
- */
-function extractZodComponentSchema(
-  comp: ComponentApiLike,
-  defs: JsonObject,
-  generated: unknown[],
-): {
-  props: JsonObject;
-  reqList: string[];
-  additionalProps: boolean | JsonObject | undefined;
-} {
-  if (!comp.schema || typeof comp.schema !== 'object' || !('safeParse' in comp.schema)) {
-    return {props: {}, reqList: [], additionalProps: undefined};
-  }
-  const rawZod = zodToJsonSchema(comp.schema, {
-    target: 'jsonSchema2019-09',
-    $refStrategy: 'none',
-    override: exclusiveUnionOverride,
-  }) as JsonObject;
-  cleanSchemaNode(rawZod);
-  mergeGeneratedDefs(rawZod, defs, generated);
-
-  const props = (rawZod.properties as JsonObject) || {};
-  const reqList = Array.isArray(rawZod.required)
-    ? (rawZod.required as string[]).filter(r => r !== 'component' && r !== 'id')
-    : [];
-  const rawExtra = rawZod.unevaluatedProperties ?? rawZod.additionalProperties;
-  const additionalProps =
-    typeof rawExtra === 'boolean' || isJsonObject(rawExtra)
-      ? (rawExtra as boolean | JsonObject)
-      : undefined;
-
-  return {props, reqList, additionalProps};
-}
-
-/**
- * Returns the description on a component's Zod schema, ignoring internal
- * `REF:` markers.
- */
-function zodComponentDescription(comp: ComponentApiLike): string | undefined {
-  const zodDescription = (comp.schema as {description?: unknown} | undefined)?.description;
-  return typeof zodDescription === 'string' && !zodDescription.startsWith('REF:')
-    ? zodDescription
-    : undefined;
-}
-
-/**
- * Returns the closure a component's source document declares
- * (`unevaluatedProperties`, else `additionalProperties`), if any. A component
- * defined in code declares none.
- */
-function authoredClosure(source: Readonly<JsonObject>): unknown {
-  return source['unevaluatedProperties'] ?? source['additionalProperties'];
-}
-
-/**
- * Builds the schema of one component with the component envelope: an `id`,
- * the `component` constant and the component's own properties.
- *
- * A component with a definition in the catalog's document model (one loaded
- * from JSON, or one whose definition is computed from its specification
- * model) is built from that definition, so every nested keyword survives; any
- * other component defined in code is generated from its Zod schema.
- */
-function processSingleComponent(
-  name: string,
-  comp: ComponentApiLike,
-  defs: JsonObject,
-  generated: unknown[],
-  context: SourceContext,
-  options?: GenerateValidationSchemaOptions,
-): JsonObject {
-  let props: JsonObject;
-  let reqList: string[];
-  let description: string | undefined;
-  let closure: unknown;
-  const source = context.model.components.get(name);
-  if (source) {
-    ({props, required: reqList, description} = sourceComponentSchema(source, context));
-    // From v1.0 the protocol's Component envelope combines the entry with
-    // ComponentCommon (accessibility, catalogId, metadata) under its own
-    // `unevaluatedProperties: false`, so the entry is closed only when its
-    // author closed it. Earlier versions close it unless it was declared open.
-    closure = authoredClosure(source) ?? (context.isV10 ? undefined : false);
-  } else {
-    const extracted = extractZodComponentSchema(comp, defs, generated);
-    const {component: _ignoredComp, id: _ignoredId, ...sanitized} = extracted.props;
-    generated.push(sanitized);
-    props = sanitized;
-    reqList = extracted.reqList;
-    description = zodComponentDescription(comp);
-    closure = context.isV10
-      ? extracted.additionalProps === true
-        ? true
-        : undefined
-      : (extracted.additionalProps ?? false);
-  }
-
-  const id: JsonObject = {};
-  localizeStandardRef(id, 'ComponentId', context.standardDefs);
-  const innerProperties = {id, ...props, component: {const: name}};
-  const innerRequired = ['id', ...reqList, 'component'];
-
-  const closureEntry = closure !== undefined ? {unevaluatedProperties: closure} : {};
-  let compSchemaObj: JsonObject;
-  if (options?.componentEnvelopeRef) {
-    compSchemaObj = {
-      ...(description !== undefined ? {description} : {}),
-      allOf: [
-        {$ref: options.componentEnvelopeRef},
-        {
-          type: 'object',
-          properties: innerProperties,
-          required: innerRequired,
-        },
-      ],
-      ...closureEntry,
-    };
-  } else {
-    compSchemaObj = {
-      type: 'object',
-      ...(description !== undefined ? {description} : {}),
-      properties: innerProperties,
-      required: innerRequired,
-      ...closureEntry,
-    };
-  }
-
-  if (comp.allowedParents && comp.allowedParents.length > 0) {
-    compSchemaObj['allowedParents'] = comp.allowedParents;
-  }
-  if (comp.allowedChildren && comp.allowedChildren.length > 0) {
-    compSchemaObj['allowedChildren'] = comp.allowedChildren;
-  }
-
-  return compSchemaObj;
-}
-
-function processComponents(
-  catalog: CatalogInterface<ComponentApiLike, FunctionApiLike>,
-  schema: JsonObject,
-  defs: JsonObject,
-  generated: unknown[],
-  context: SourceContext,
-  options?: GenerateValidationSchemaOptions,
-): void {
-  if (catalog.components.size === 0) {
-    schema['components'] = {};
-    return;
-  }
-
-  const componentsMap: JsonObject = {};
+  const docComps = isPlainRecord(doc['components']) ? (doc['components'] as Obj) : {};
+  const componentsMap: Obj = {};
   for (const [name, comp] of catalog.components.entries()) {
-    componentsMap[name] = processSingleComponent(name, comp, defs, generated, context, options);
+    const source = isPlainRecord(docComps[name])
+      ? (docComps[name] as Obj)
+      : {'type': 'object', 'properties': {}};
+    const flat = flattenComp(source, rootDoc, stdDefs);
+    const zd = hasEagerSchema(comp)
+      ? (comp.schema as {description?: unknown})?.description
+      : undefined;
+    const desc =
+      flat.description ??
+      comp.definition?.description ??
+      (typeof zd === 'string' && !zd.startsWith('REF:') ? zd : undefined);
+    const closure =
+      source['unevaluatedProperties'] ??
+      source['additionalProperties'] ??
+      (isV10 ? undefined : false);
+    const idNode: Obj = {};
+    localizeStandardRef(idNode, 'ComponentId', stdDefs);
+    const innerProps = {'id': idNode, ...flat.props, 'component': {'const': name}};
+    const innerReq = ['id', ...flat.required, 'component'];
+    const envRef = options?.componentEnvelopeRef;
+    const tail = pickDefined({'unevaluatedProperties': closure});
+    const compObj: Obj = envRef
+      ? {
+          ...pickDefined({'description': desc}),
+          'allOf': [
+            {'$ref': envRef},
+            {'type': 'object', 'properties': innerProps, 'required': innerReq},
+          ],
+          ...tail,
+        }
+      : {
+          'type': 'object',
+          ...pickDefined({'description': desc}),
+          'properties': innerProps,
+          'required': innerReq,
+          ...tail,
+        };
+    if (comp.allowedParents?.length) compObj['allowedParents'] = comp.allowedParents;
+    if (comp.allowedChildren?.length) compObj['allowedChildren'] = comp.allowedChildren;
+    componentsMap[name] = compObj;
   }
-
   schema['components'] = componentsMap;
+  if (catalog.components.size > 0)
+    defs['anyComponent'] = buildComponentUnion(catalog.components.keys());
 
-  defs['anyComponent'] = {
-    oneOf: Array.from(catalog.components.keys()).map(name => ({
-      $ref: `#/components/${name}`,
-    })),
-    discriminator: {
-      propertyName: 'component',
-    },
-  };
-}
-
-/**
- * Builds the JSON Schema of a function's `args` object, merging any nested
- * definitions into `defs`.
- *
- * Arguments loaded from JSON are copied as written; ones defined in code are
- * generated from their Zod schema. An object schema is closed with
- * `unevaluatedProperties`: the declared `unevaluatedProperties` or
- * `additionalProperties`, and `false` when it declares neither.
- */
-function buildFunctionArgsSchema(
-  name: string,
-  fn: FunctionApiLike,
-  defs: JsonObject,
-  generated: unknown[],
-  context: SourceContext,
-): JsonObject {
-  let paramSchemaObj: JsonObject;
-  const authored = authoredFunctionArgs(name, context);
-  if (authored) {
-    paramSchemaObj = deepCopyJson(authored);
-    restoreSourceRefs(paramSchemaObj, context.standardDefs, false);
-  } else if (fn.schema && typeof fn.schema === 'object' && 'safeParse' in fn.schema) {
-    const rawZod = zodToJsonSchema(fn.schema, {
-      target: 'jsonSchema2019-09',
-      $refStrategy: 'none',
-      override: exclusiveUnionOverride,
-    }) as JsonObject;
-    cleanSchemaNode(rawZod);
-    mergeGeneratedDefs(rawZod, defs, generated);
-    generated.push(rawZod);
-    paramSchemaObj = rawZod;
-  } else {
-    paramSchemaObj = {type: 'object', properties: {}};
-  }
-
-  if (paramSchemaObj.type === 'object') {
-    const additional = paramSchemaObj.additionalProperties;
-    delete paramSchemaObj.additionalProperties;
-    paramSchemaObj.unevaluatedProperties =
-      paramSchemaObj.unevaluatedProperties ?? additional ?? false;
-  }
-
-  return paramSchemaObj;
-}
-
-/**
- * Builds the schema that validates a wire `FunctionCall` of one function.
- *
- * The call names the function under `callKey` (`call` before v1.0, `@call` from
- * v1.0), passes its arguments under `args` and may restate its `returnType`. A
- * call to a function without required parameters may omit `args` altogether.
- */
-function processSingleFunction(
-  name: string,
-  fn: FunctionApiLike,
-  defs: JsonObject,
-  generated: unknown[],
-  context: SourceContext,
-): JsonObject {
-  const argsSchema = buildFunctionArgsSchema(name, fn, defs, generated, context);
-  const hasRequiredArgs = schemaRequiresArgs(argsSchema, {...context.defs, ...defs});
-  const callKey = context.isV10 ? '@call' : 'call';
-  const required = hasRequiredArgs ? [callKey, 'args'] : [callKey];
-  if (context.isV10) {
-    // The published v1.0 shape. The entry stays open: the bundled FunctionCall
-    // combines it with FunctionCommon (`catalogId` and the like) under its own
-    // `unevaluatedProperties: false`, which a closed entry would defeat.
-    return {
-      type: 'object',
-      ...(fn.description ? {description: fn.description} : {}),
-      returnType: fn.returnType,
-      ...(fn.allowedCallers !== undefined ? {allowedCallers: fn.allowedCallers} : {}),
-      ...(fn.requiresUserActivation !== undefined
-        ? {requiresUserActivation: fn.requiresUserActivation}
-        : {}),
-      properties: {
-        '@call': {const: name},
-        args: argsSchema,
-      },
-      required,
-    };
-  }
-  return {
-    type: 'object',
-    ...(fn.description ? {description: fn.description} : {}),
-    properties: {
-      call: {const: name},
-      args: argsSchema,
-      returnType: {const: fn.returnType},
-    },
-    required,
-    unevaluatedProperties: false,
-  };
-}
-
-function processFunctions(
-  catalog: CatalogInterface<ComponentApiLike, FunctionApiLike>,
-  schema: JsonObject,
-  defs: JsonObject,
-  generated: unknown[],
-  context: SourceContext,
-): void {
-  // System functions such as `@index` are defined by the protocol itself, not
-  // by the catalog.
-  const names = Array.from(catalog.functions.keys()).filter(name => !name.startsWith('@'));
-  if (names.length === 0) return;
-
-  const functionsMap: JsonObject = {};
-  for (const name of names) {
-    functionsMap[name] = processSingleFunction(
-      name,
-      catalog.functions.get(name)!,
-      defs,
-      generated,
-      context,
-    );
-  }
-
-  schema['functions'] = functionsMap;
-
-  defs['anyFunction'] = {
-    oneOf: names.map(name => ({
-      $ref: `#/functions/${name}`,
-    })),
-  };
-}
-
-/**
- * Descriptions the shared Zod mirrors of the common types carry on their
- * `REF:` markers, by definition name.
- *
- * The mirrors are shared by every protocol version, so their text is one
- * version's. A reference that carries exactly this text did not get it from
- * its author.
- */
-const MIRROR_REF_DESCRIPTIONS: ReadonlyMap<string, string> = new Map(
-  Object.values(CommonSchemas).flatMap(mirror => {
-    const description = (mirror as {description?: unknown}).description;
-    if (typeof description !== 'string' || !description.startsWith('REF:')) return [];
-    const content = description.substring(4);
-    const pipeIndex = content.indexOf('|');
-    if (pipeIndex === -1) return [];
-    const name = content.substring(0, pipeIndex).split('/').pop()!;
-    return [[name, content.substring(pipeIndex + 1)] as [string, string]];
-  }),
-);
-
-/**
- * Rewrites every reference to a definition of another document, such as
- * `common_types.json#/$defs/DynamicString` or `catalog.json#/$defs/anyFunction`,
- * to the bundled `#/$defs/<name>`. A reference deeper into the definition keeps
- * its whole pointer: `common_types.json#/$defs/DynamicString/oneOf/0` becomes
- * `#/$defs/DynamicString/oneOf/0`.
- *
- * @param node The schema to rewrite in place.
- * @param keep A reference to leave as it is: the caller's `componentEnvelopeRef`,
- *     which names a document the caller resolves itself.
- * @throws {Error} If a reference points into another document but not into one
- *     of its definitions, which the bundle cannot carry.
- */
-function localizeRefs(node: unknown, keep?: string, visited = new Set<unknown>()): void {
-  if (typeof node !== 'object' || node === null || visited.has(node)) return;
-  visited.add(node);
-  if (Array.isArray(node)) {
-    for (const item of node) localizeRefs(item, keep, visited);
-    return;
-  }
-  const obj = node as JsonObject;
-  const ref = obj['$ref'];
-  if (typeof ref === 'string' && !ref.startsWith('#') && ref !== keep) {
-    if (!EXTERNAL_DEF_REF.test(ref)) {
-      throw new Error(`Cannot bundle the external schema reference '${ref}'.`);
-    }
-    obj['$ref'] = localizeExternalDefRef(ref);
-  }
-  for (const value of Object.values(obj)) localizeRefs(value, keep, visited);
-}
-
-/**
- * Gives each reference to a whole standard definition in a Zod-generated schema
- * the description of the definition it names, from the catalog's own protocol
- * version, unless the reference has a description of its own. A reference
- * deeper into a definition names no definition and is left as it is.
- */
-function describeStandardRefs(
-  node: unknown,
-  standardDefs: Record<string, unknown>,
-  visited = new Set<unknown>(),
-): void {
-  if (typeof node !== 'object' || node === null || visited.has(node)) return;
-  visited.add(node);
-  if (Array.isArray(node)) {
-    for (const item of node) describeStandardRefs(item, standardDefs, visited);
-    return;
-  }
-  const obj = node as JsonObject;
-  const ref = obj['$ref'];
-  if (typeof ref === 'string' && ref.startsWith('#/$defs/')) {
-    const name = ref.substring('#/$defs/'.length);
-    const definition = name.includes('/')
-      ? undefined
-      : (standardDefs[name] as JsonObject | undefined);
-    const inherited =
-      obj['description'] === undefined || obj['description'] === MIRROR_REF_DESCRIPTIONS.get(name);
-    if (definition && inherited) {
-      if (typeof definition['description'] === 'string') {
-        obj['description'] = definition['description'];
-      } else {
-        delete obj['description'];
+  const rawDocFns = doc['functions'];
+  const docFns: Obj = Array.isArray(rawDocFns)
+    ? Object.fromEntries(rawDocFns.filter(isPlainRecord).map(f => [String(f['name']), f]))
+    : isPlainRecord(rawDocFns)
+      ? rawDocFns
+      : {};
+  const fnNames = [...catalog.functions.keys()].filter(n => !n.startsWith('@'));
+  if (fnNames.length > 0) {
+    const fnsMap: Obj = {};
+    const callKey = isV10 ? '@call' : 'call';
+    for (const name of fnNames) {
+      const fn = catalog.functions.get(name)!;
+      const src = isPlainRecord(docFns[name]) ? (docFns[name] as Obj) : undefined;
+      const ext = src ? extractFunctionArgsRaw(src) : undefined;
+      let args: Obj;
+      if (src && ext === src) {
+        const {
+          'description': _d,
+          'title': _t,
+          'name': _n,
+          'returnType': _r,
+          'allowedCallers': _a,
+          'requiresUserActivation': _u,
+          ...rest
+        } = src;
+        args = cloneJson(rest);
+      } else args = ext ? cloneJson(ext) : {'type': 'object', 'properties': {}};
+      restoreRefs(args, stdDefs, false);
+      if (args['type'] === 'object') {
+        const addl = args['additionalProperties'];
+        delete args['additionalProperties'];
+        args['unevaluatedProperties'] = args['unevaluatedProperties'] ?? addl ?? false;
       }
+      const req = jsonSchemaRequiresArgs(args, {...docDefs, ...defs})
+        ? [callKey, 'args']
+        : [callKey];
+      const header = pickDefined({
+        'description': fn.description || undefined,
+        'returnType': isV10 ? fn.returnType : undefined,
+        'allowedCallers': isV10 ? fn.allowedCallers : undefined,
+        'requiresUserActivation': isV10 ? fn.requiresUserActivation : undefined,
+      });
+      const props: Obj = {
+        [callKey]: {'const': name},
+        'args': args,
+        ...(!isV10 ? {'returnType': {'const': fn.returnType}} : {}),
+      };
+      fnsMap[name] = {
+        'type': 'object',
+        ...header,
+        'properties': props,
+        'required': req,
+        ...(!isV10 ? {'unevaluatedProperties': false} : {}),
+      };
     }
-  }
-  for (const value of Object.values(obj)) describeStandardRefs(value, standardDefs, visited);
-}
-
-/**
- * Adds to `referenced` the name of every definition a local `#/$defs/...`
- * reference in `node` reaches: the first segment of its pointer, so that
- * `#/$defs/DynamicString/oneOf/0` bundles `DynamicString`.
- */
-function collectReferencedDefs(
-  node: unknown,
-  referenced: Set<string>,
-  visited = new Set<unknown>(),
-): void {
-  if (typeof node !== 'object' || node === null) return;
-  if (visited.has(node)) return;
-  visited.add(node);
-
-  if (typeof (node as JsonObject)['$ref'] === 'string') {
-    const name = localDefName((node as JsonObject)['$ref'] as string);
-    if (name !== undefined) referenced.add(name);
+    schema['functions'] = fnsMap;
+    defs['anyFunction'] = buildFunctionUnion(fnNames);
   }
 
-  if (Array.isArray(node)) {
-    for (const item of node) {
-      collectReferencedDefs(item, referenced, visited);
-    }
-  } else {
-    for (const val of Object.values(node as JsonObject)) {
-      collectReferencedDefs(val, referenced, visited);
-    }
-  }
-}
-
-/**
- * Reconstructs a specification-compliant A2UI catalog JSON Schema document from a Catalog instance.
- *
- * Components, functions and a theme with a definition in the catalog's
- * document model (see `catalogDocumentModel`) are built from it; other ones
- * defined in code are generated from their Zod schemas. References to common types become local references, and the
- * standard definitions and authored local definitions they reach are copied
- * into `$defs`, alongside the component and function unions.
- *
- * @param catalog The catalog instance to serialize.
- * @param options Optional configuration options such as component envelope wrapping.
- * @returns Specification-compliant A2UI Catalog JSON Schema object.
- */
-export function generateValidationSchema<
-  T extends ComponentApiLike = ComponentApi,
-  F extends FunctionApiLike = FunctionApi,
->(catalog: CatalogInterface<T, F>, options?: GenerateValidationSchemaOptions): JsonObject {
-  const schema: JsonObject = {
-    $schema: 'https://json-schema.org/draft/2020-12/schema',
-    // The declared version, in the bare semantic version form
-    // catalog_definition.json requires: `v0.9.1` becomes `0.9.1`.
-    ...(typeof catalog.declaredProtocolVersion === 'string'
-      ? {protocolVersion: catalog.declaredProtocolVersion.trim().replace(/^[vV](?=\d)/, '')}
-      : {}),
-    catalogId: catalog.id,
-  };
-
-  if (catalog.instructions) {
-    schema['instructions'] = catalog.instructions;
-  }
-
-  const standardDefs = getStandardDefsForCatalog(catalog, options);
-  const version = options?.protocolVersion ?? catalog.protocolVersion;
-  const model = catalogDocumentModel(catalog);
-  const authoredDefs: Readonly<JsonObject> = model.defs;
-  const context: SourceContext = {
-    standardDefs,
-    model,
-    defs: authoredDefs,
-    rootDoc: {$defs: authoredDefs},
-    isV10: Boolean(version) && isAtLeastVersion(version, '1.0'),
-  };
-
-  const defs: JsonObject = {};
-  // The parts generated from Zod schemas, whose references to standard
-  // definitions take those definitions' descriptions.
-  const generated: unknown[] = [];
-
-  processTheme(catalog, defs, generated, context);
-  processComponents(catalog, schema, defs, generated, context, options);
-  processFunctions(catalog, schema, defs, generated, context);
-
-  // Everything generated so far is the catalog's own content; standard
-  // definitions are copied in below and left as their version defines them.
   localizeRefs(schema, options?.componentEnvelopeRef);
   localizeRefs(defs);
-  for (const node of generated) describeStandardRefs(node, standardDefs);
 
-  // Fixed-point iteration to discover all transitive $defs references
-  let defsCountBefore: number;
+  let before: number;
   do {
-    defsCountBefore = Object.keys(defs).length;
-    const referenced = new Set<string>();
-    collectReferencedDefs(schema, referenced);
-    collectReferencedDefs(defs, referenced);
-
+    before = Object.keys(defs).length;
+    const refs = new Set<string>();
+    const collect = (n: unknown) =>
+      walkJson(n, o => {
+        const r = typeof o['$ref'] === 'string' ? localDefName(o['$ref']) : undefined;
+        if (r !== undefined) refs.add(r);
+      });
+    collect(schema);
+    collect(defs);
     if (
-      referenced.has('DynamicString') ||
-      referenced.has('DynamicNumber') ||
-      referenced.has('DynamicBoolean') ||
-      referenced.has('DynamicValue')
+      ['DynamicString', 'DynamicNumber', 'DynamicBoolean', 'DynamicValue'].some(k => refs.has(k))
     ) {
-      referenced.add('DataBinding');
-      referenced.add('FunctionCall');
+      refs.add('DataBinding');
+      refs.add('FunctionCall');
     }
-
-    for (const refName of referenced) {
-      if (refName in defs) continue;
-      if (refName in standardDefs) {
-        const copied = deepCopyJson(standardDefs[refName]);
-        localizeRefs(copied);
-        defs[refName] = copied;
-      } else if (!GENERATED_DEF_NAMES.has(refName) && refName in authoredDefs) {
-        // A definition of the catalog's own, which an authored entry names.
-        const copied = deepCopyJson(authoredDefs[refName]);
-        restoreSourceRefs(copied, standardDefs, false);
-        localizeRefs(copied);
-        defs[refName] = copied;
+    for (const rn of refs) {
+      if (Object.hasOwn(defs, rn)) continue;
+      if (Object.hasOwn(stdDefs, rn)) {
+        const c = cloneJson(stdDefs[rn]);
+        localizeRefs(c);
+        defs[rn] = c;
+      } else if (!GEN_DEFS.has(rn) && Object.hasOwn(docDefs, rn)) {
+        const c = cloneJson(docDefs[rn]);
+        restoreRefs(c, stdDefs, false);
+        localizeRefs(c);
+        defs[rn] = c;
       }
     }
+    if (refs.has('anyFunction') && !Object.hasOwn(defs, 'anyFunction'))
+      defs['anyFunction'] = {'not': {}};
+  } while (Object.keys(defs).length > before);
 
-    // FunctionCall names the catalog's function union. A catalog without
-    // functions gets the empty union, so the reference still resolves.
-    if (referenced.has('anyFunction') && !('anyFunction' in defs)) {
-      defs['anyFunction'] = {not: {}};
-    }
-  } while (Object.keys(defs).length > defsCountBefore);
-
-  if (Object.keys(defs).length > 0) {
-    schema['$defs'] = defs;
-  }
-
+  if (Object.keys(defs).length > 0) schema['$defs'] = defs;
   return schema;
 }
 
 /** @deprecated Use {@link GenerateValidationSchemaOptions} instead. */
 export type GenerateCatalogSchemaOptions = GenerateValidationSchemaOptions;
-
 /** @deprecated Use {@link generateValidationSchema} instead. */
 export const generateCatalogSchema = generateValidationSchema;

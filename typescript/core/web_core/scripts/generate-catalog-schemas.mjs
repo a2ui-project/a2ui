@@ -30,7 +30,8 @@ import {readFileSync, writeFileSync} from 'node:fs';
  *
  * The generated models also carry what the catalog document writes that Zod
  * does not express, so that `Catalog.toJson` can compute the published
- * document from them (see src/catalog/spec_shape.ts): `spec()` annotations
+ * document from them (via `src/compat/zod/zod_to_model.ts` +
+ * `src/catalog/model/json_schema_codec.ts`): `spec()` annotations
  * with the mixins each component composes, object closures, `required` order
  * and keywords such as `format`, descriptions on the component schemas,
  * `specDef()` models of the catalog's own definitions (such as
@@ -193,7 +194,7 @@ function primitivePrediction(propSchema) {
  * @param {GenContext} ctx Generation context.
  * @param {boolean} [isRequired] Whether the node is a required property, which
  *     a schema that accepts anything must refine to reject `undefined`.
- * @returns {{code: string, prediction: object}}
+ * @return {{code: string, prediction: object}}
  */
 function generateNode(schema, ctx, isRequired = true) {
   const {commonDefs, usedImports} = ctx;

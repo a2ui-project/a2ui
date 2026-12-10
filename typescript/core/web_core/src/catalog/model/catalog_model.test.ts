@@ -17,6 +17,7 @@
 import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
+import {A2uiCatalogError} from '../../errors.js';
 import {
   a2uiType,
   allowedReturnTypesForDefinition,
@@ -53,7 +54,12 @@ import {
   type ResolveDefinitionProps,
   type ResolveFunctionDefinitionArgs,
 } from './index.js';
-import {A2uiCatalogError} from '../../errors.js';
+
+const {param: p, string: s, number: n, boolean: b} = t;
+const REQ = {required: true} as const;
+const DYN = {dynamic: true} as const;
+const is: typeof assert.strictEqual = assert.strictEqual;
+const eq: typeof assert.deepStrictEqual = assert.deepStrictEqual;
 
 describe('Canonical zero-dependency CatalogModel', () => {
   it('authors a typed catalog purely with builders and preserves compile-time literal inference', () => {
@@ -64,50 +70,41 @@ describe('Canonical zero-dependency CatalogModel', () => {
       allowedParents: ['Row', 'Column', 'Surface'],
       allowedChildren: ['Icon'],
       parameters: [
-        t.param('label', t.string({dynamic: true, minLength: 1}), {required: true}),
-        t.param('tone', t.enum(['info', 'warning', 'error'], {default: 'info'})),
-        t.param('count', t.integer({min: 0, max: 99, dynamic: true})),
-        t.param('leading', t.child()),
-        t.param('actions', t.childList()),
-        t.param('onTap', t.action()),
+        p('label', s({dynamic: true, minLength: 1}), REQ),
+        p('tone', t.enum(['info', 'warning', 'error'], {default: 'info'})),
+        p('count', t.integer({min: 0, max: 99, dynamic: true})),
+        p('leading', t.child()),
+        p('actions', t.childList()),
+        p('onTap', t.action()),
       ],
     });
-
     const ClampFnDef = defineFunction({
       name: 'clamp',
       description: 'Clamps a number between optional bounds.',
       returnType: 'number',
-      parameters: [
-        t.param('value', t.number(), {required: true}),
-        t.param('min', t.number()),
-        t.param('max', t.number()),
-      ],
+      parameters: [p('value', n(), REQ), p('min', n()), p('max', n())],
       atLeastOneOf: [['min', 'max']],
     });
-
     const SurfacePropsDef = defineSurfaceProperties({
       description: 'Theme configuration.',
       properties: [
-        t.param('primaryColor', t.string({pattern: '^#[0-9a-fA-F]{6}$'})),
-        t.param('density', t.enum(['compact', 'comfortable'])),
+        p('primaryColor', s({pattern: '^#[0-9a-fA-F]{6}$'})),
+        p('density', t.enum(['compact', 'comfortable'])),
       ],
     });
-
     const catalogModel = defineCatalog({
       catalogId: 'https://example.com/catalogs/badges/v1',
       protocolVersion: '1.0',
       title: 'Badge Catalog',
-      types: {
-        Weight: a2uiType.number({min: 0, description: 'Flex weight.'}),
-      },
+      types: {Weight: a2uiType.number({min: 0, description: 'Flex weight.'})},
       surfaceProperties: SurfacePropsDef,
       components: [BadgeDef],
       functions: [ClampFnDef],
     });
 
-    assert.strictEqual(catalogModel.formatVersion, CATALOG_DOCUMENT_FORMAT_VERSION);
-    assert.strictEqual(catalogModel.components?.length, 1);
-    assert.strictEqual(catalogModel.functions?.length, 1);
+    is(catalogModel.formatVersion, CATALOG_DOCUMENT_FORMAT_VERSION);
+    is(catalogModel.components?.length, 1);
+    is(catalogModel.functions?.length, 1);
 
     // Compile-time type assertions verifying literal inference without Zod.
     type BadgeProps = ResolveDefinitionProps<typeof BadgeDef>;
@@ -123,12 +120,12 @@ describe('Canonical zero-dependency CatalogModel', () => {
       isValid: true,
       validationErrors: [],
     };
-    assert.strictEqual(sampleBadgeProps.label, 'Active');
-    assert.strictEqual(sampleBadgeProps.tone, 'warning');
+    is(sampleBadgeProps.label, 'Active');
+    is(sampleBadgeProps.tone, 'warning');
 
     type ClampArgs = ResolveFunctionDefinitionArgs<typeof ClampFnDef>;
     const sampleClampArgs: ClampArgs = {value: 10, min: 0, max: 5};
-    assert.strictEqual(sampleClampArgs.value, 10);
+    is(sampleClampArgs.value, 10);
   });
 
   describe('Catalog Document parsing and serialization rules', () => {
@@ -137,12 +134,8 @@ describe('Canonical zero-dependency CatalogModel', () => {
       catalogId: 'https://example.com/cat/v1',
       protocolVersion: '1.0',
       title: 'Test Catalog',
-      types: {
-        Weight: {type: 'number', min: 0},
-      },
-      surfaceProperties: {
-        properties: [{name: 'accent', type: 'string'}],
-      },
+      types: {Weight: {type: 'number', min: 0}},
+      surfaceProperties: {properties: [{name: 'accent', type: 'string'}]},
       components: [
         {
           name: 'Card',
@@ -166,250 +159,121 @@ describe('Canonical zero-dependency CatalogModel', () => {
     };
 
     it('detects Catalog Documents via isCatalogDocument', () => {
-      assert.strictEqual(isCatalogDocument(validDoc), true);
-      assert.strictEqual(isCatalogDocument({catalogId: 'legacy', components: {}}), false);
-      assert.strictEqual(isCatalogDocument(null), false);
-      assert.strictEqual(isCatalogDocument([]), false);
+      is(isCatalogDocument(validDoc), true);
+      for (const x of [{catalogId: 'legacy', components: {}}, null, []]) {
+        is(isCatalogDocument(x), false);
+      }
     });
 
     it('round-trips a valid Catalog Document losslessly', () => {
       const model = parseCatalogDocument(validDoc);
       const serialized = serializeCatalogDocument(model);
-      const reparsed = parseCatalogDocument(serialized);
-      assert.deepStrictEqual(reparsed, model);
-      assert.strictEqual(serialized['formatVersion'], '1.0');
+      eq(parseCatalogDocument(serialized), model);
+      is(serialized['formatVersion'], '1.0');
     });
 
-    it('rejects unsupported formatVersion values', () => {
-      assert.throws(
-        () => parseCatalogDocument({...validDoc, formatVersion: '2.0'}),
-        err => err instanceof A2uiCatalogError && /formatVersion/.test(err.message),
-      );
-      assert.throws(
-        () => parseCatalogDocument({...validDoc, formatVersion: '0.9'}),
-        err => err instanceof A2uiCatalogError && /formatVersion/.test(err.message),
-      );
-    });
-
-    it('rejects reserved component name Surface and invalid UAX #31 identifiers', () => {
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            formatVersion: '1.0',
-            catalogId: 'https://example.com/bad',
-            components: [{name: 'Surface'}],
-          }),
-        err => err instanceof A2uiCatalogError && /Surface/.test(err.message),
-      );
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            formatVersion: '1.0',
-            catalogId: 'https://example.com/bad',
-            components: [{name: '123Invalid'}],
-          }),
-        err => err instanceof A2uiCatalogError && /UAX #31/.test(err.message),
-      );
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            formatVersion: '1.0',
-            catalogId: 'https://example.com/bad',
-            components: [{name: 'Card', parameters: [{name: 'bad-param', type: 'string'}]}],
-          }),
-        err => err instanceof A2uiCatalogError && /UAX #31/.test(err.message),
-      );
-    });
-
-    it('rejects forbidden envelope parameter names on components', () => {
-      for (const forbidden of [
-        'id',
-        'component',
-        '@metadata',
-        '@catalogId',
-        '@accessibility',
-        '@checks',
-      ]) {
+    it('rejects unsupported formatVersion, invalid identifiers, duplicates, unresolved refs, component-only leaks, and bad atLeastOneOf', () => {
+      const bad = {formatVersion: '1.0', catalogId: 'https://example.com/bad'} as const;
+      const withC = (components: unknown[]) => ({...bad, components});
+      const withF = (functions: unknown[]) => ({...bad, functions});
+      const dupFns = [
+        {name: 'dupFn', returnType: 'string'},
+        {name: 'dupFn', returnType: 'number'},
+      ];
+      const badRangeFn = {
+        name: 'range',
+        returnType: 'boolean',
+        parameters: [{name: 'min', type: 'number'}],
+        atLeastOneOf: [['min', 'missingParam']],
+      };
+      const cases: ReadonlyArray<readonly [string, Record<string, unknown>, RegExp]> = [
+        ['formatVersion 2.0', {...validDoc, formatVersion: '2.0'}, /formatVersion/],
+        ['formatVersion 0.9', {...validDoc, formatVersion: '0.9'}, /formatVersion/],
+        ['reserved Surface', withC([{name: 'Surface'}]), /Surface/],
+        ['non-UAX31 component', withC([{name: '123Invalid'}]), /UAX #31/],
+        [
+          'non-UAX31 param',
+          withC([{name: 'Card', parameters: [{name: 'bad-param', type: 'string'}]}]),
+          /UAX #31/,
+        ],
+        ['duplicate component', withC([{name: 'Dup'}, {name: 'Dup'}]), /Duplicate component/],
+        ['duplicate function', withF(dupFns), /Duplicate function/],
+        [
+          'unresolved ref',
+          withC([{name: 'Box', parameters: [{name: 'w', type: 'ref', ref: 'DoesNotExist'}]}]),
+          /local type reference 'DoesNotExist'/,
+        ],
+        [
+          'comp-only in fn',
+          withF([{name: 'badFn', returnType: 'void', parameters: [{name: 'slot', type: 'child'}]}]),
+          /component-only type/i,
+        ],
+        [
+          'comp-only in types',
+          {...bad, types: {BadAlias: {type: 'action'}}},
+          /component-only type/i,
+        ],
+        [
+          'comp-only in surfaceProps',
+          {...bad, surfaceProperties: {properties: [{name: 'badSlot', type: 'childList'}]}},
+          /component-only type/i,
+        ],
+        ['undeclared atLeastOneOf', withF([badRangeFn]), /atLeastOneOf/],
+      ];
+      for (const [label, doc, pattern] of cases) {
         assert.throws(
-          () =>
-            parseCatalogDocument({
-              formatVersion: '1.0',
-              catalogId: 'https://example.com/bad',
-              components: [{name: 'Widget', parameters: [{name: forbidden, type: 'string'}]}],
-            }),
-          A2uiCatalogError,
-          `expected '${forbidden}' to be rejected`,
+          () => parseCatalogDocument(doc),
+          err => err instanceof A2uiCatalogError && pattern.test(err.message),
+          `expected rejection for ${label}`,
         );
       }
-    });
 
-    it('enforces requiresUserActivation compatibility with allowedCallers', () => {
-      for (const disallowed of ['agentOnly', 'rendererOrAgent']) {
+      for (const k of ['id', 'component', '@metadata', '@catalogId', '@accessibility', '@checks']) {
+        const doc = withC([{name: 'Widget', parameters: [{name: k, type: 'string'}]}]);
         assert.throws(
-          () =>
-            parseCatalogDocument({
-              formatVersion: '1.0',
-              catalogId: 'https://example.com/bad',
-              functions: [
-                {
-                  name: 'risky',
-                  returnType: 'void',
-                  allowedCallers: disallowed,
-                  requiresUserActivation: true,
-                },
-              ],
-            }),
+          () => parseCatalogDocument(doc),
+          A2uiCatalogError,
+          `expected '${k}' rejected`,
+        );
+      }
+
+      for (const disallowed of ['agentOnly', 'rendererOrAgent']) {
+        const fn = {
+          name: 'risky',
+          returnType: 'void',
+          allowedCallers: disallowed,
+          requiresUserActivation: true,
+        };
+        assert.throws(
+          () => parseCatalogDocument(withF([fn])),
           err => err instanceof A2uiCatalogError && /requiresUserActivation/.test(err.message),
         );
       }
-
-      // Allowed with rendererOnly or omitted allowedCallers
+      const okFns = [
+        {name: 'clickA', returnType: 'void', requiresUserActivation: true},
+        {
+          name: 'clickB',
+          returnType: 'void',
+          allowedCallers: 'rendererOnly',
+          requiresUserActivation: true,
+        },
+      ];
       assert.doesNotThrow(() =>
         parseCatalogDocument({
           formatVersion: '1.0',
           catalogId: 'https://example.com/ok',
-          functions: [
-            {name: 'clickA', returnType: 'void', requiresUserActivation: true},
-            {
-              name: 'clickB',
-              returnType: 'void',
-              allowedCallers: 'rendererOnly',
-              requiresUserActivation: true,
-            },
-          ],
+          functions: okFns,
         }),
       );
-    });
 
-    it('rejects duplicate names and unresolved local refs', () => {
+      const rawComp = {
+        name: 'Raw',
+        parameters: [{name: 'x', type: 'rawJsonSchema' as const, schema: {type: 'string'}}],
+      };
+      assert.throws(() => parseCatalogDocument(withC([rawComp])), A2uiCatalogError);
       assert.throws(
-        () =>
-          parseCatalogDocument({
-            formatVersion: '1.0',
-            catalogId: 'https://example.com/dup',
-            components: [{name: 'Dup'}, {name: 'Dup'}],
-          }),
-        err => err instanceof A2uiCatalogError && /Duplicate component/.test(err.message),
-      );
-
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            formatVersion: '1.0',
-            catalogId: 'https://example.com/dup',
-            functions: [
-              {name: 'dupFn', returnType: 'string'},
-              {name: 'dupFn', returnType: 'number'},
-            ],
-          }),
-        err => err instanceof A2uiCatalogError && /Duplicate function/.test(err.message),
-      );
-
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            formatVersion: '1.0',
-            catalogId: 'https://example.com/ref',
-            components: [
-              {name: 'Box', parameters: [{name: 'w', type: 'ref', ref: 'DoesNotExist'}]},
-            ],
-          }),
-        err =>
-          err instanceof A2uiCatalogError &&
-          /local type reference 'DoesNotExist'/.test(err.message),
-      );
-    });
-
-    it('rejects component-only types inside functions, types, and surfaceProperties', () => {
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            formatVersion: '1.0',
-            catalogId: 'https://example.com/bad',
-            functions: [
-              {
-                name: 'badFn',
-                returnType: 'void',
-                parameters: [{name: 'slot', type: 'child'}],
-              },
-            ],
-          }),
-        err => err instanceof A2uiCatalogError && /component-only type/i.test(err.message),
-      );
-
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            formatVersion: '1.0',
-            catalogId: 'https://example.com/bad',
-            types: {
-              BadAlias: {type: 'action'},
-            },
-          }),
-        err => err instanceof A2uiCatalogError && /component-only type/i.test(err.message),
-      );
-
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            formatVersion: '1.0',
-            catalogId: 'https://example.com/bad',
-            surfaceProperties: {
-              properties: [{name: 'badSlot', type: 'childList'}],
-            },
-          }),
-        err => err instanceof A2uiCatalogError && /component-only type/i.test(err.message),
-      );
-    });
-
-    it('forbids rawJsonSchema in serialized Catalog Documents', () => {
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            formatVersion: '1.0',
-            catalogId: 'https://example.com/bad',
-            components: [
-              {
-                name: 'Raw',
-                parameters: [{name: 'x', type: 'rawJsonSchema', schema: {type: 'string'}}],
-              },
-            ],
-          }),
-        A2uiCatalogError,
-      );
-
-      assert.throws(
-        () =>
-          serializeCatalogDocument({
-            formatVersion: '1.0',
-            catalogId: 'https://example.com/bad',
-            components: [
-              {
-                name: 'Raw',
-                parameters: [{name: 'x', type: 'rawJsonSchema', schema: {type: 'string'}}],
-              },
-            ],
-          }),
+        () => serializeCatalogDocument({...bad, components: [rawComp]}),
         err => err instanceof A2uiCatalogError && /rawJsonSchema/.test(err.message),
-      );
-    });
-
-    it('rejects atLeastOneOf referencing an undeclared parameter', () => {
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            formatVersion: '1.0',
-            catalogId: 'https://example.com/bad',
-            functions: [
-              {
-                name: 'range',
-                returnType: 'boolean',
-                parameters: [{name: 'min', type: 'number'}],
-                atLeastOneOf: [['min', 'missingParam']],
-              },
-            ],
-          }),
-        err => err instanceof A2uiCatalogError && /atLeastOneOf/.test(err.message),
       );
     });
   });
@@ -419,18 +283,16 @@ describe('Canonical zero-dependency CatalogModel', () => {
       const def = defineComponent({
         name: 'Input',
         parameters: [
-          t.param('label', t.string({dynamic: true, minLength: 2, maxLength: 20}), {
-            required: true,
-          }),
-          t.param('email', t.string({format: 'email'})),
-          t.param('when', t.string({dynamic: true, format: ['date', 'time', 'date-time']})),
-          t.param('step', t.integer({min: 1, max: 10, default: 1})),
-          t.param('tags', t.array(t.string(), {minItems: 1, maxItems: 3, uniqueItems: true})),
-          t.param('mode', t.enum(['a', 'b'])),
+          p('label', s({dynamic: true, minLength: 2, maxLength: 20}), REQ),
+          p('email', s({format: 'email'})),
+          p('when', s({dynamic: true, format: ['date', 'time', 'date-time']})),
+          p('step', t.integer({min: 1, max: 10, default: 1})),
+          p('tags', t.array(s(), {minItems: 1, maxItems: 3, uniqueItems: true})),
+          p('mode', t.enum(['a', 'b'])),
         ],
       });
 
-      const ok = validateComponentProperties(
+      const okVal = validateComponentProperties(
         def,
         {
           label: {'@path': '/form/label'},
@@ -441,53 +303,27 @@ describe('Canonical zero-dependency CatalogModel', () => {
         },
         {protocolVersion: '1.0', applyDefaults: true},
       );
-      assert.strictEqual(ok.success, true);
-      if (ok.success) {
-        assert.strictEqual(ok.data['step'], 1);
-      }
+      is(okVal.success, true);
+      if (okVal.success) is(okVal.data['step'], 1);
 
-      // Dynamic binding rejected on static parameter
-      const badDynamicOnStatic = validateComponentProperties(
-        def,
+      const badPayloads = [
         {label: 'Name', email: {'@path': '/email'}},
-        {protocolVersion: '1.0'},
-      );
-      assert.strictEqual(badDynamicOnStatic.success, false);
-
-      // Invalid email format
-      const badEmail = validateComponentProperties(
-        def,
         {label: 'Name', email: 'not-an-email'},
-        {protocolVersion: '1.0'},
-      );
-      assert.strictEqual(badEmail.success, false);
-
-      // Duplicate items violate uniqueItems
-      const badUnique = validateComponentProperties(
-        def,
         {label: 'Name', tags: ['dup', 'dup']},
-        {protocolVersion: '1.0'},
-      );
-      assert.strictEqual(badUnique.success, false);
-
-      // Float rejected by integer
-      const badInt = validateComponentProperties(
-        def,
         {label: 'Name', step: 2.5},
-        {protocolVersion: '1.0'},
-      );
-      assert.strictEqual(badInt.success, false);
+      ];
+      for (const badProps of badPayloads) {
+        is(validateComponentProperties(def, badProps, {protocolVersion: '1.0'}).success, false);
+      }
     });
 
     it('enforces exclusive (oneOf) vs inclusive (anyOf) union semantics', () => {
-      const exclusiveUnion = t.union([t.enum(['md', 'lg']), t.string()], {exclusive: true});
-      // 'md' matches BOTH branches -> fails exclusive union
-      assert.strictEqual(validateCatalogValue(exclusiveUnion, 'md').success, false);
-      // '12px' matches only string -> passes exclusive union
-      assert.strictEqual(validateCatalogValue(exclusiveUnion, '12px').success, true);
-
-      const inclusiveUnion = t.union([t.enum(['md', 'lg']), t.string()], {exclusive: false});
-      assert.strictEqual(validateCatalogValue(inclusiveUnion, 'md').success, true);
+      const excl = t.union([t.enum(['md', 'lg']), s()], {exclusive: true});
+      // 'md' matches BOTH branches -> fails exclusive union; '12px' matches only string -> passes.
+      is(validateCatalogValue(excl, 'md').success, false);
+      is(validateCatalogValue(excl, '12px').success, true);
+      const incl = t.union([t.enum(['md', 'lg']), s()], {exclusive: false});
+      is(validateCatalogValue(incl, 'md').success, true);
     });
 
     it('validates function arguments with atLeastOneOf and DynamicBoolean ValidationResult coercion', () => {
@@ -495,177 +331,136 @@ describe('Canonical zero-dependency CatalogModel', () => {
         name: 'length',
         returnType: 'validationResult',
         parameters: [
-          t.param('value', t.string({dynamic: true}), {required: true}),
-          t.param('min', t.integer({min: 0})),
-          t.param('max', t.integer({min: 0})),
+          p('value', s(DYN), REQ),
+          p('min', t.integer({min: 0})),
+          p('max', t.integer({min: 0})),
         ],
         atLeastOneOf: [['min', 'max']],
       });
-
-      assert.strictEqual(validateFunctionArguments(lengthFn, {value: 'hi', min: 1}).success, true);
-      assert.strictEqual(validateFunctionArguments(lengthFn, {value: 'hi'}).success, false);
+      is(validateFunctionArguments(lengthFn, {value: 'hi', min: 1}).success, true);
+      is(validateFunctionArguments(lengthFn, {value: 'hi'}).success, false);
 
       const andFn = defineFunction({
         name: 'and',
         returnType: 'boolean',
-        parameters: [t.param('values', t.array(t.boolean({dynamic: true})), {required: true})],
+        parameters: [p('values', t.array(b(DYN)), REQ)],
       });
-
+      const vals = [
+        {valid: true, message: 'ok', severity: 'error'},
+        {valid: false, message: 'just a warning', severity: 'warning'},
+        {valid: false, message: 'blocking error', severity: 'error'},
+      ];
       const coerced = validateFunctionArguments(
         andFn,
-        {
-          values: [
-            {valid: true, message: 'ok', severity: 'error'},
-            {valid: false, message: 'just a warning', severity: 'warning'},
-            {valid: false, message: 'blocking error', severity: 'error'},
-          ],
-        },
+        {values: vals},
         {protocolVersion: '1.0', coerceDynamicBoolean: true},
       );
-      assert.strictEqual(coerced.success, true);
-      if (coerced.success) {
-        // ValidationResult objects coerce to their boolean `.valid` field.
-        assert.deepStrictEqual(coerced.data['values'], [true, false, false]);
-      }
+      is(coerced.success, true);
+      if (coerced.success) eq(coerced.data['values'], [true, false, false]);
     });
 
     it('validates surfaceProperties with additionalProperties semantics', () => {
       const sp = defineSurfaceProperties({
-        properties: [t.param('primaryColor', t.string({pattern: '^#[0-9a-fA-F]{6}$'}))],
+        properties: [p('primaryColor', s({pattern: '^#[0-9a-fA-F]{6}$'}))],
         additionalProperties: false,
       });
-      assert.strictEqual(validateSurfaceProperties(sp, {primaryColor: '#112233'}).success, true);
-      assert.strictEqual(validateSurfaceProperties(sp, {primaryColor: 'red'}).success, false);
-      assert.strictEqual(
-        validateSurfaceProperties(sp, {primaryColor: '#112233', unknown: true}).success,
-        false,
-      );
+      is(validateSurfaceProperties(sp, {primaryColor: '#112233'}).success, true);
+      is(validateSurfaceProperties(sp, {primaryColor: 'red'}).success, false);
+      is(validateSurfaceProperties(sp, {primaryColor: '#112233', unknown: true}).success, false);
     });
   });
 
   describe('Direct zero-dep semantic helpers', () => {
     it('derives GenericBinder BehaviorNode, RefFields, EnvelopeLayout, and ReturnTypes directly', () => {
+      const tabObj = t.object([p('title', s(DYN), REQ), p('panel', t.child(), REQ)]);
       const tabsDef = defineComponent({
         name: 'Tabs',
         checkable: true,
         parameters: [
-          t.param('header', t.child()),
-          t.param('children', t.childList()),
-          t.param('onChange', t.action()),
-          t.param('disabled', t.boolean({dynamic: true})),
-          t.param('metadata', t.string({dynamic: true})), // custom bare 'metadata' property!
-          t.param(
-            'tabs',
-            t.array(
-              t.object([
-                t.param('title', t.string({dynamic: true}), {required: true}),
-                t.param('panel', t.child(), {required: true}),
-              ]),
-            ),
-          ),
+          p('header', t.child()),
+          p('children', t.childList()),
+          p('onChange', t.action()),
+          p('disabled', b(DYN)),
+          p('metadata', s(DYN)), // custom bare 'metadata' property!
+          p('tabs', t.array(tabObj)),
         ],
       });
 
       const behavior = definitionToBehavior(tabsDef);
-      assert.strictEqual(behavior.type, 'OBJECT');
+      is(behavior.type, 'OBJECT');
       if (behavior.type === 'OBJECT') {
-        assert.deepStrictEqual(behavior.shape['header'], {type: 'STATIC'});
-        assert.deepStrictEqual(behavior.shape['children'], {type: 'STRUCTURAL'});
-        assert.deepStrictEqual(behavior.shape['onChange'], {type: 'ACTION'});
-        assert.deepStrictEqual(behavior.shape['disabled'], {type: 'DYNAMIC', isBoolean: true});
-        assert.deepStrictEqual(behavior.shape['@checks'], {type: 'CHECKABLE'});
-        assert.deepStrictEqual(behavior.shape['checks'], {type: 'CHECKABLE'});
-        assert.strictEqual(behavior.shape['tabs'].type, 'ARRAY');
+        eq(behavior.shape['header'], {type: 'STATIC'});
+        eq(behavior.shape['children'], {type: 'STRUCTURAL'});
+        eq(behavior.shape['onChange'], {type: 'ACTION'});
+        eq(behavior.shape['disabled'], {type: 'DYNAMIC', isBoolean: true});
+        eq(behavior.shape['@checks'], {type: 'CHECKABLE'});
+        eq(behavior.shape['checks'], {type: 'CHECKABLE'});
+        is(behavior.shape['tabs'].type, 'ARRAY');
       }
 
       const refFields = extractDefinitionRefFields(tabsDef);
-      assert.deepStrictEqual(refFields.get('header'), {kind: 'single'});
-      assert.deepStrictEqual(refFields.get('children'), {kind: 'list'});
+      eq(refFields.get('header'), {kind: 'single'});
+      eq(refFields.get('children'), {kind: 'list'});
       const tabsRef = refFields.get('tabs');
       assert.ok(tabsRef && tabsRef.kind === 'nested');
-      assert.deepStrictEqual([...tabsRef.keys], ['panel']);
+      eq([...tabsRef.keys], ['panel']);
 
       const refMap = buildModelReferenceMap([tabsDef]);
-      assert.deepStrictEqual([...refMap['Tabs'].singleRefs], ['header']);
-      assert.deepStrictEqual([...refMap['Tabs'].listRefs].sort(), ['children', 'tabs']);
-      assert.deepStrictEqual([...(refMap['Tabs'].nestedRefs?.['tabs'] ?? [])], ['panel']);
+      eq([...refMap['Tabs'].singleRefs], ['header']);
+      eq([...refMap['Tabs'].listRefs].sort(), ['children', 'tabs']);
+      eq([...(refMap['Tabs'].nestedRefs?.['tabs'] ?? [])], ['panel']);
 
       const layout = definitionEnvelopeLayout(tabsDef);
-      assert.strictEqual(layout.customKeys.has('metadata'), true);
-      assert.strictEqual(layout.customKeys.has('checks'), false);
-      assert.strictEqual(layout.schemaKeys.get('checks'), '@checks');
+      is(layout.customKeys.has('metadata'), true);
+      is(layout.customKeys.has('checks'), false);
+      is(layout.schemaKeys.get('checks'), '@checks');
 
       const fnDef = defineFunction({
         name: 'gate',
         returnType: 'boolean',
-        parameters: [
-          t.param('flag', t.boolean({dynamic: true}), {required: true}),
-          t.param('label', t.string({dynamic: true})),
-        ],
+        parameters: [p('flag', b(DYN), REQ), p('label', s(DYN))],
       });
-      assert.deepStrictEqual([...findDynamicBooleanParamNames(fnDef)], ['flag']);
-      assert.deepStrictEqual(
-        [...(getFunctionDefinitionParameterNames(fnDef) ?? [])],
-        ['flag', 'label'],
-      );
-      assert.deepStrictEqual(
-        [...(allowedReturnTypesForDefinition(t.string({dynamic: true})) ?? [])],
-        ['string'],
-      );
-      assert.deepStrictEqual(
-        [...(allowedReturnTypesForDefinition(t.boolean({dynamic: true})) ?? [])],
-        ['boolean'],
-      );
-      assert.strictEqual(allowedReturnTypesForDefinition(t.any({dynamic: true})), undefined);
+      eq([...findDynamicBooleanParamNames(fnDef)], ['flag']);
+      eq([...(getFunctionDefinitionParameterNames(fnDef) ?? [])], ['flag', 'label']);
+      eq([...(allowedReturnTypesForDefinition(s(DYN)) ?? [])], ['string']);
+      eq([...(allowedReturnTypesForDefinition(b(DYN)) ?? [])], ['boolean']);
+      is(allowedReturnTypesForDefinition(t.any(DYN)), undefined);
     });
   });
 
   describe('Refinement regression tests (cycles, strict formats, codec, and type inference)', () => {
     it('handles cyclic structural refs across all semantic helpers without stack overflow', () => {
       const cyclicTypes: Record<string, DataTypeDefinition> = {
-        Node: t.object([
-          t.param('label', t.string({dynamic: true}), {required: true}),
-          t.param('enabled', t.boolean({dynamic: true})),
-          t.param('next', t.ref('Node')),
-        ]),
+        Node: t.object([p('label', s(DYN), REQ), p('enabled', b(DYN)), p('next', t.ref('Node'))]),
         RecArr: t.array(t.ref('RecArr')),
-        ArrObj: t.array(t.object([t.param('nested', t.ref('ArrObj'))])),
-        RecU: t.union([t.ref('RecU'), t.string({dynamic: true})]),
-        NonExclU: t.union(
-          [t.ref('NonExclU'), t.object([t.param('a', t.string())], {dynamic: true})],
-          {exclusive: false},
-        ),
+        ArrObj: t.array(t.object([p('nested', t.ref('ArrObj'))])),
+        RecU: t.union([t.ref('RecU'), s(DYN)]),
+        NonExclU: t.union([t.ref('NonExclU'), t.object([p('a', s())], DYN)], {exclusive: false}),
       };
-
       const treeComp = defineComponent({
         name: 'Tree',
         parameters: [
-          t.param('root', t.ref('Node'), {required: true}),
-          t.param('matrix', t.ref('RecArr')),
-          t.param('nestedList', t.ref('ArrObj')),
-          t.param('recUnion', t.ref('RecU')),
-          t.param('openUnion', t.ref('NonExclU')),
+          p('root', t.ref('Node'), REQ),
+          p('matrix', t.ref('RecArr')),
+          p('nestedList', t.ref('ArrObj')),
+          p('recUnion', t.ref('RecU')),
+          p('openUnion', t.ref('NonExclU')),
         ],
       });
 
       const behavior = definitionToBehavior(treeComp, cyclicTypes);
-      assert.strictEqual(behavior.type, 'OBJECT');
+      is(behavior.type, 'OBJECT');
       if (behavior.type === 'OBJECT') {
-        assert.strictEqual(behavior.shape['root'].type, 'OBJECT');
-        if (behavior.shape['root'].type === 'OBJECT') {
-          assert.deepStrictEqual(behavior.shape['root'].shape['label'], {
-            type: 'DYNAMIC',
-          });
-          assert.deepStrictEqual(behavior.shape['root'].shape['enabled'], {
-            type: 'DYNAMIC',
-            isBoolean: true,
-          });
+        const rootB = behavior.shape['root'];
+        is(rootB.type, 'OBJECT');
+        if (rootB.type === 'OBJECT') {
+          eq(rootB.shape['label'], {type: 'DYNAMIC'});
+          eq(rootB.shape['enabled'], {type: 'DYNAMIC', isBoolean: true});
         }
       }
 
-      const refs = extractDefinitionRefFields(treeComp, cyclicTypes);
-      assert.strictEqual(refs.size, 0);
-      assert.deepStrictEqual(buildModelReferenceMap([treeComp], cyclicTypes)['Tree'], {
+      is(extractDefinitionRefFields(treeComp, cyclicTypes).size, 0);
+      eq(buildModelReferenceMap([treeComp], cyclicTypes)['Tree'], {
         singleRefs: new Set(),
         listRefs: new Set(),
         nestedRefs: {},
@@ -674,105 +469,62 @@ describe('Canonical zero-dependency CatalogModel', () => {
       const fnDef = defineFunction({
         name: 'walkNode',
         returnType: 'boolean',
-        parameters: [t.param('node', t.ref('Node')), t.param('rec', t.ref('RecArr'))],
+        parameters: [p('node', t.ref('Node')), p('rec', t.ref('RecArr'))],
       });
-      assert.deepStrictEqual([...findDynamicBooleanParamNames(fnDef, cyclicTypes)], ['node']);
-      assert.deepStrictEqual(
-        [...(allowedReturnTypesForDefinition(t.ref('RecU'), cyclicTypes) ?? [])],
-        ['string'],
-      );
-      assert.deepStrictEqual(
-        [...(allowedReturnTypesForDefinition(t.ref('NonExclU'), cyclicTypes) ?? [])],
-        ['object'],
-      );
+      eq([...findDynamicBooleanParamNames(fnDef, cyclicTypes)], ['node']);
+      eq([...(allowedReturnTypesForDefinition(t.ref('RecU'), cyclicTypes) ?? [])], ['string']);
+      eq([...(allowedReturnTypesForDefinition(t.ref('NonExclU'), cyclicTypes) ?? [])], ['object']);
     });
 
     it('validates and coerces recursive ref values at arbitrary depth and errors on unguarded cycles', () => {
       const types: Record<string, DataTypeDefinition> = {
-        Node: t.object([
-          t.param('label', t.string(), {required: true}),
-          t.param('flag', t.boolean({dynamic: true})),
-          t.param('next', t.ref('Node')),
-        ]),
+        Node: t.object([p('label', s(), REQ), p('flag', b(DYN)), p('next', t.ref('Node'))]),
       };
-
-      const validRes = validateCatalogValue(
-        t.ref('Node'),
-        {label: 'root', next: {label: 'child', next: {label: 'leaf'}}},
-        {types},
-      );
-      assert.strictEqual(validRes.success, true);
+      const deep = {label: 'root', next: {label: 'child', next: {label: 'leaf'}}};
+      is(validateCatalogValue(t.ref('Node'), deep, {types}).success, true);
 
       const invalidNested = validateCatalogValue(
         t.ref('Node'),
         {label: 'root', next: {label: 12345, bogusKey: true}},
         {types},
       );
-      assert.strictEqual(invalidNested.success, false);
+      is(invalidNested.success, false);
       if (!invalidNested.success) {
-        assert.ok(
-          invalidNested.issues.some(i => i.path.join('.') === 'next.label'),
-          'expected error on nested next.label',
-        );
-        assert.ok(
-          invalidNested.issues.some(i => i.code === 'unrecognized_keys'),
-          'expected unrecognized_keys error on nested bogusKey',
-        );
+        assert.ok(invalidNested.issues.some(i => i.path.join('.') === 'next.label'));
+        assert.ok(invalidNested.issues.some(i => i.code === 'unrecognized_keys'));
       }
 
       const fnDef = defineFunction({
         name: 'process',
         returnType: 'void',
         parameters: [
-          t.param('node', t.ref('Node')),
-          t.param('flagsMap', t.object([], {additionalProperties: t.boolean({dynamic: true})})),
-          t.param('either', t.union([t.boolean({dynamic: true}), t.string()])),
+          p('node', t.ref('Node')),
+          p('flagsMap', t.object([], {additionalProperties: b(DYN)})),
+          p('either', t.union([b(DYN), s()])),
         ],
       });
-      const coerced = coerceModelDynamicBooleans(
-        fnDef,
-        {
-          node: {
-            label: 'root',
-            flag: {valid: false, message: 'bad'},
-            next: {label: 'child', flag: 'true'},
-          },
-          flagsMap: {a: {valid: true}, b: 0},
-          either: {valid: false, message: 'nope'},
-        },
-        types,
-      ) as Record<string, unknown>;
-      assert.deepStrictEqual(coerced, {
+      const rawArgs = {
         node: {
           label: 'root',
-          flag: false,
-          next: {label: 'child', flag: true},
+          flag: {valid: false, message: 'bad'},
+          next: {label: 'child', flag: 'true'},
         },
+        flagsMap: {a: {valid: true}, b: 0},
+        either: {valid: false, message: 'nope'},
+      };
+      eq(coerceModelDynamicBooleans(fnDef, rawArgs, types), {
+        node: {label: 'root', flag: false, next: {label: 'child', flag: true}},
         flagsMap: {a: true, b: false},
         either: false,
       });
 
-      // Unguarded alias cycle constructed programmatically must emit a real error,
-      // never returning 0 issues (so union validation never false-positives).
-      const cyclicAlias: Record<string, DataTypeDefinition> = {
-        Loop: t.ref('Loop'),
-      };
-      const loopDirect = validateCatalogValue(t.ref('Loop'), 'anything', {types: cyclicAlias});
-      assert.strictEqual(loopDirect.success, false);
-
-      const loopInExclusiveUnion = validateCatalogValue(
-        t.union([t.ref('Loop'), t.string()], {exclusive: true}),
-        'hello',
-        {types: cyclicAlias},
-      );
-      assert.strictEqual(loopInExclusiveUnion.success, true);
-
-      const loopInUnionRejectsMismatch = validateCatalogValue(
-        t.union([t.ref('Loop'), t.string()], {exclusive: false}),
-        42,
-        {types: cyclicAlias},
-      );
-      assert.strictEqual(loopInUnionRejectsMismatch.success, false);
+      // Unguarded alias cycle constructed programmatically must emit a real error.
+      const cyclicAlias: Record<string, DataTypeDefinition> = {Loop: t.ref('Loop')};
+      is(validateCatalogValue(t.ref('Loop'), 'anything', {types: cyclicAlias}).success, false);
+      const exclLoop = t.union([t.ref('Loop'), s()], {exclusive: true});
+      const inclLoop = t.union([t.ref('Loop'), s()], {exclusive: false});
+      is(validateCatalogValue(exclLoop, 'hello', {types: cyclicAlias}).success, true);
+      is(validateCatalogValue(inclLoop, 42, {types: cyclicAlias}).success, false);
     });
 
     it('enforces compile-time ResolveDefinitionProps and ResolveFunctionDefinitionArgs accuracy', () => {
@@ -789,62 +541,36 @@ describe('Canonical zero-dependency CatalogModel', () => {
       // Zero-parameter checkable component preserves CheckProps.
       const CheckOnly = defineComponent({name: 'CheckOnly', checkable: true});
       type CheckOnlyProps = ResolveDefinitionProps<typeof CheckOnly>;
-      const assertCheckOnlyValid: AssertExact<CheckOnlyProps['isValid'], boolean | undefined> =
-        true;
-      const assertCheckOnlyErrors: AssertExact<
-        CheckOnlyProps['validationErrors'],
-        string[] | undefined
-      > = true;
-      const assertCheckOnlyResults: AssertExact<
-        CheckOnlyProps['validationResults'],
-        ModelValidationResult[] | undefined
-      > = true;
-      assert.strictEqual(
-        assertCheckOnlyValid && assertCheckOnlyErrors && assertCheckOnlyResults,
-        true,
-      );
+      const checkExact: [
+        AssertExact<CheckOnlyProps['isValid'], boolean | undefined>,
+        AssertExact<CheckOnlyProps['validationErrors'], string[] | undefined>,
+        AssertExact<CheckOnlyProps['validationResults'], ModelValidationResult[] | undefined>,
+      ] = [true, true, true];
+      assert.ok(checkExact.every(Boolean));
 
       // t.object without additionalProperties must NOT widen into a 12-member union,
       // and must synthesize required (-?) nested setters for dynamic fields.
+      const headerObj = t.object([p('title', s(DYN), REQ), p('count', t.integer())]);
       const CardDef = defineComponent({
         name: 'Card',
         parameters: [
-          t.param(
-            'header',
-            t.object([
-              t.param('title', t.string({dynamic: true}), {required: true}),
-              t.param('count', t.integer()),
-            ]),
-            {required: true},
-          ),
-          t.param('tags', t.array(t.string())),
-          t.param('bound', t.dataBinding()),
-          t.param('refLabel', t.ref('DynLabel'), {required: true}),
+          p('header', headerObj, REQ),
+          p('tags', t.array(s())),
+          p('bound', t.dataBinding()),
+          p('refLabel', t.ref('DynLabel'), REQ),
         ],
       });
-      const CardTypes = {
-        DynLabel: t.string({dynamic: true}),
-      } as const;
+      const CardTypes = {DynLabel: s(DYN)} as const;
       type CardProps = ResolveDefinitionProps<typeof CardDef, typeof CardTypes>;
-
-      const assertHeaderTitle: AssertExact<CardProps['header']['title'], string> = true;
-      const assertHeaderCount: AssertExact<CardProps['header']['count'], number | undefined> = true;
-      const assertNestedSetter: AssertExact<
-        CardProps['header']['setTitle'],
-        (value: string) => void
-      > = true;
-      const assertTags: AssertExact<CardProps['tags'], string[] | undefined> = true;
-      const assertRefSetter: AssertExact<CardProps['setRefLabel'], (value: string) => void> = true;
-      const assertBoundSetter: AssertExact<CardProps['setBound'], (value: unknown) => void> = true;
-      assert.strictEqual(
-        assertHeaderTitle &&
-          assertHeaderCount &&
-          assertNestedSetter &&
-          assertTags &&
-          assertRefSetter &&
-          assertBoundSetter,
-        true,
-      );
+      const cardExact: [
+        AssertExact<CardProps['header']['title'], string>,
+        AssertExact<CardProps['header']['count'], number | undefined>,
+        AssertExact<CardProps['header']['setTitle'], (value: string) => void>,
+        AssertExact<CardProps['tags'], string[] | undefined>,
+        AssertExact<CardProps['setRefLabel'], (value: string) => void>,
+        AssertExact<CardProps['setBound'], (value: unknown) => void>,
+      ] = [true, true, true, true, true, true];
+      assert.ok(cardExact.every(Boolean));
 
       // @ts-expect-error header is an object, not a string (proves no TypeDefinition widening)
       const _badHeader: CardProps['header'] = 'not-an-object';
@@ -854,69 +580,48 @@ describe('Canonical zero-dependency CatalogModel', () => {
       const AddFn = defineFunction({
         name: 'add',
         returnType: 'number',
-        parameters: [t.param('a', t.number(), {required: true}), t.param('b', t.number())],
+        parameters: [p('a', n(), REQ), p('b', n())],
       });
       type AddArgs = ResolveFunctionDefinitionArgs<typeof AddFn>;
-      const assertAddA: AssertExact<AddArgs['a'], number> = true;
-      const assertAddB: AssertExact<AddArgs['b'], number | undefined> = true;
-      assert.strictEqual(assertAddA && assertAddB, true);
-      assert.strictEqual(Divider.name, 'Divider');
-      assert.strictEqual(CheckOnly.checkable, true);
-      assert.strictEqual(CardDef.name, 'Card');
-      assert.strictEqual(CardTypes.DynLabel.type, 'string');
-      assert.strictEqual(AddFn.name, 'add');
+      const addExact: [
+        AssertExact<AddArgs['a'], number>,
+        AssertExact<AddArgs['b'], number | undefined>,
+      ] = [true, true];
+      assert.ok(addExact.every(Boolean));
+      eq(
+        [Divider.name, CheckOnly.checkable, CardDef.name, CardTypes.DynLabel.type, AddFn.name],
+        ['Divider', true, 'Card', 'string', 'add'],
+      );
     });
 
     it('round-trips multi-group atLeastOneOf through JSON Schema as allOf of anyOf groups', () => {
+      const nums = (ks: string[]) => ks.map(k => p(k, n()));
+      const xyGroups = [
+        ['minX', 'maxX'],
+        ['minY', 'maxY'],
+      ];
+      const boxGroups = [
+        ['left', 'right'],
+        ['top', 'bottom'],
+      ];
+      const bounds = t.object(nums(['left', 'right', 'top', 'bottom']), {atLeastOneOf: boxGroups});
+      const xyParams = nums(['minX', 'maxX', 'minY', 'maxY']);
       const model = defineCatalog({
         catalogId: 'https://example.com/multi-group',
         protocolVersion: '1.0',
         components: [
           defineComponent({
             name: 'RangeBox',
-            parameters: [
-              t.param('minX', t.number()),
-              t.param('maxX', t.number()),
-              t.param('minY', t.number()),
-              t.param('maxY', t.number()),
-              t.param(
-                'bounds',
-                t.object(
-                  [
-                    t.param('left', t.number()),
-                    t.param('right', t.number()),
-                    t.param('top', t.number()),
-                    t.param('bottom', t.number()),
-                  ],
-                  {
-                    atLeastOneOf: [
-                      ['left', 'right'],
-                      ['top', 'bottom'],
-                    ],
-                  },
-                ),
-              ),
-            ],
-            atLeastOneOf: [
-              ['minX', 'maxX'],
-              ['minY', 'maxY'],
-            ],
+            parameters: [...xyParams, p('bounds', bounds)],
+            atLeastOneOf: xyGroups,
           }),
         ],
         functions: [
           defineFunction({
             name: 'clamp2d',
             returnType: 'boolean',
-            parameters: [
-              t.param('minX', t.number()),
-              t.param('maxX', t.number()),
-              t.param('minY', t.number()),
-              t.param('maxY', t.number()),
-            ],
-            atLeastOneOf: [
-              ['minX', 'maxX'],
-              ['minY', 'maxY'],
-            ],
+            parameters: xyParams,
+            atLeastOneOf: xyGroups,
           }),
         ],
       });
@@ -927,100 +632,44 @@ describe('Canonical zero-dependency CatalogModel', () => {
       ];
       const innerAllOf = compSchema['allOf'] as Array<Record<string, unknown>>;
       assert.ok(Array.isArray(innerAllOf) && innerAllOf.length === 2);
-      assert.strictEqual(compSchema['anyOf'], undefined);
+      is(compSchema['anyOf'], undefined);
 
-      const roundTripped = jsonSchemaToModel(jsonSchema);
-      const rtComp = roundTripped.components?.find(c => c.name === 'RangeBox');
-      assert.deepStrictEqual(rtComp?.atLeastOneOf, [
-        ['minX', 'maxX'],
-        ['minY', 'maxY'],
-      ]);
-      const boundsParam = rtComp?.parameters?.find(p => p.name === 'bounds');
+      const rt = jsonSchemaToModel(jsonSchema);
+      const rtComp = rt.components?.find(c => c.name === 'RangeBox');
+      eq(rtComp?.atLeastOneOf, xyGroups);
+      const boundsParam = rtComp?.parameters?.find(pr => pr.name === 'bounds');
       assert.ok(boundsParam && boundsParam.type === 'object');
-      assert.deepStrictEqual(boundsParam.atLeastOneOf, [
-        ['left', 'right'],
-        ['top', 'bottom'],
-      ]);
-      const rtFn = roundTripped.functions?.find(f => f.name === 'clamp2d');
-      assert.deepStrictEqual(rtFn?.atLeastOneOf, [
-        ['minX', 'maxX'],
-        ['minY', 'maxY'],
-      ]);
+      eq(boundsParam.atLeastOneOf, boxGroups);
+      eq(rt.functions?.find(f => f.name === 'clamp2d')?.atLeastOneOf, xyGroups);
     });
 
     it('strictly validates RFC 3339 date/time/date-time, URI schemes, and Unicode code-point lengths', () => {
-      assert.strictEqual(
-        validateCatalogValue(t.string({format: 'date'}), '2024-02-29').success,
-        true,
-      );
-      assert.strictEqual(
-        validateCatalogValue(t.string({format: 'date'}), '2024-02-31').success,
-        false,
-      );
-      assert.strictEqual(
-        validateCatalogValue(t.string({format: 'date'}), '2023-02-29').success,
-        false,
-      );
-      assert.strictEqual(
-        validateCatalogValue(t.string({format: 'date'}), '2024-13-01').success,
-        false,
-      );
-
-      assert.strictEqual(
-        validateCatalogValue(t.string({format: 'time'}), '12:30:45Z').success,
-        true,
-      );
-      assert.strictEqual(
-        validateCatalogValue(t.string({format: 'time'}), '23:59:59.123+05:30').success,
-        true,
-      );
-      assert.strictEqual(
-        validateCatalogValue(t.string({format: 'time'}), '99:99:99Z').success,
-        false,
-      );
-      assert.strictEqual(
-        validateCatalogValue(t.string({format: 'time'}), '12:00:00').success,
-        false,
-      );
-
-      assert.strictEqual(
-        validateCatalogValue(t.string({format: 'date-time'}), '2024-02-29t12:00:00z').success,
-        true,
-      );
-      assert.strictEqual(
-        validateCatalogValue(t.string({format: 'date-time'}), '2024-02-31T12:00:00Z').success,
-        false,
-      );
-      assert.strictEqual(
-        validateCatalogValue(t.string({format: 'date-time'}), '2024-02-29T12:00:00').success,
-        false,
-      );
-
-      assert.strictEqual(
-        validateCatalogValue(t.string({format: 'uri'}), 'https://example.com/a?b=1').success,
-        true,
-      );
-      assert.strictEqual(validateCatalogValue(t.string({format: 'uri'}), 'hello').success, false);
-      assert.strictEqual(
-        validateCatalogValue(t.string({format: 'uri'}), '  https://example.com  ').success,
-        false,
-      );
-      assert.strictEqual(
-        validateCatalogValue(t.string({format: 'uri'}), '123://invalid-scheme').success,
-        false,
-      );
-
-      // Unicode code points (emoji is 1 code point, 2 UTF-16 code units).
-      assert.strictEqual(validateCatalogValue(t.string({maxLength: 1}), '😀').success, true);
-      assert.strictEqual(validateCatalogValue(t.string({minLength: 2}), '😀').success, false);
-      assert.strictEqual(
-        validateCatalogValue(t.string({minLength: 2, maxLength: 2}), '😀🎉').success,
-        true,
-      );
-
-      // Invalid regex pattern constructed programmatically fails validation cleanly.
-      const invalidPatternRes = validateCatalogValue(t.string({pattern: '[unclosed'}), 'abc');
-      assert.strictEqual(invalidPatternRes.success, false);
+      const cases: ReadonlyArray<readonly [string, ReturnType<typeof t.string>, string, boolean]> =
+        [
+          ['date leap day', t.string({format: 'date'}), '2024-02-29', true],
+          ['date Feb 31 rollover', t.string({format: 'date'}), '2024-02-31', false],
+          ['date non-leap Feb 29', t.string({format: 'date'}), '2023-02-29', false],
+          ['date month 13', t.string({format: 'date'}), '2024-13-01', false],
+          ['time Z', t.string({format: 'time'}), '12:30:45Z', true],
+          ['time offset frac', t.string({format: 'time'}), '23:59:59.123+05:30', true],
+          ['time 99:99:99Z', t.string({format: 'time'}), '99:99:99Z', false],
+          ['time missing tz', t.string({format: 'time'}), '12:00:00', false],
+          ['date-time lowercase', t.string({format: 'date-time'}), '2024-02-29t12:00:00z', true],
+          ['date-time Feb 31', t.string({format: 'date-time'}), '2024-02-31T12:00:00Z', false],
+          ['date-time missing tz', t.string({format: 'date-time'}), '2024-02-29T12:00:00', false],
+          ['uri https', t.string({format: 'uri'}), 'https://example.com/a?b=1', true],
+          ['uri schemeless', t.string({format: 'uri'}), 'hello', false],
+          ['uri whitespace', t.string({format: 'uri'}), '  https://example.com  ', false],
+          ['uri digit scheme', t.string({format: 'uri'}), '123://invalid-scheme', false],
+          // Unicode code points (emoji is 1 code point, 2 UTF-16 code units).
+          ['emoji maxLength 1', t.string({maxLength: 1}), '😀', true],
+          ['emoji minLength 2', t.string({minLength: 2}), '😀', false],
+          ['two emoji exact 2', t.string({minLength: 2, maxLength: 2}), '😀🎉', true],
+          ['invalid regex pattern', t.string({pattern: '[unclosed'}), 'abc', false],
+        ];
+      for (const [label, def, val, expected] of cases) {
+        assert.strictEqual(validateCatalogValue(def, val).success, expected, label);
+      }
     });
 
     it('rejects unknown keys, inverted bounds, bad enums, bad regex, bad SemVer, and unguarded ref cycles in parseCatalogDocument', () => {
@@ -1029,365 +678,199 @@ describe('Canonical zero-dependency CatalogModel', () => {
         catalogId: 'https://example.com/strict',
         protocolVersion: '1.0',
       };
+      const cardP = (p: Record<string, unknown>) => ({
+        components: [{name: 'Card', parameters: [p]}],
+      });
+      const invalidCases: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
+        ['unknown root key', {bogusRoot: true}],
+        ['invalid SemVer', {protocolVersion: 'not-a-semver'}],
+        ['typo on component', {components: [{name: 'Card', checkabel: true}]}],
+        ['typo on param', cardP({name: 'title', type: 'string', requried: true})],
+        ['dynamic on child', cardP({name: 'slot', type: 'child', dynamic: true})],
+        ['inverted string length', {types: {BadStr: {type: 'string', minLength: 5, maxLength: 2}}}],
+        ['inverted number bounds', {types: {BadNum: {type: 'number', min: 10, max: 5}}}],
+        ['inverted array items', {types: {BadArr: {type: 'array', minItems: 3, maxItems: 1}}}],
+        ['invalid regex', {types: {BadRe: {type: 'string', pattern: '[unclosed'}}}],
+        ['mixed enum values', {types: {Mixed: {type: 'enum', values: ['a', 1]}}}],
+        ['numeric enum without valueType', {types: {WrongDef: {type: 'enum', values: [1, 2]}}}],
+        ['duplicate enum values', {types: {Dup: {type: 'enum', values: ['a', 'a']}}}],
+        [
+          'enum default not in values',
+          {types: {BadDef: {type: 'enum', values: ['a', 'b'], default: 'c'}}},
+        ],
+        [
+          'non-finite enum value',
+          {types: {NonFinite: {type: 'enum', valueType: 'number', values: [1, Number.NaN]}}},
+        ],
+        ['non-finite const', {types: {BadConst: {type: 'const', value: Number.POSITIVE_INFINITY}}}],
+        [
+          'non-nullable any default null',
+          {types: {BadAny: {type: 'any', nullable: false, default: null}}},
+        ],
+        ['direct self-ref cycle', {types: {A: {type: 'ref', ref: 'A'}}}],
+        ['mutual alias cycle', {types: {A: {type: 'ref', ref: 'B'}, B: {type: 'ref', ref: 'A'}}}],
+        [
+          'unguarded union ref cycle',
+          {types: {A: {type: 'union', variants: [{type: 'ref', ref: 'A'}, {type: 'string'}]}}},
+        ],
+      ];
+      for (const [label, patch] of invalidCases) {
+        assert.throws(() => parseCatalogDocument({...base, ...patch}), A2uiCatalogError, label);
+      }
 
-      assert.throws(() => parseCatalogDocument({...base, bogusRoot: true}), A2uiCatalogError);
-      assert.throws(
-        () => parseCatalogDocument({...base, protocolVersion: 'not-a-semver'}),
-        A2uiCatalogError,
-      );
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            ...base,
-            components: [{name: 'Card', checkabel: true}],
-          }),
-        A2uiCatalogError,
-      );
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            ...base,
-            components: [
-              {
-                name: 'Card',
-                parameters: [{name: 'title', type: 'string', requried: true}],
-              },
-            ],
-          }),
-        A2uiCatalogError,
-      );
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            ...base,
-            components: [
-              {
-                name: 'Card',
-                parameters: [{name: 'slot', type: 'child', dynamic: true}],
-              },
-            ],
-          }),
-        A2uiCatalogError,
-      );
-      // Inverted bounds
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            ...base,
-            types: {BadStr: {type: 'string', minLength: 5, maxLength: 2}},
-          }),
-        A2uiCatalogError,
-      );
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            ...base,
-            types: {BadNum: {type: 'number', min: 10, max: 5}},
-          }),
-        A2uiCatalogError,
-      );
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            ...base,
-            types: {BadArr: {type: 'array', minItems: 3, maxItems: 1}},
-          }),
-        A2uiCatalogError,
-      );
-      // Invalid regex pattern
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            ...base,
-            types: {BadRe: {type: 'string', pattern: '[unclosed'}},
-          }),
-        A2uiCatalogError,
-      );
-      // Enum invariants
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            ...base,
-            types: {Mixed: {type: 'enum', values: ['a', 1]}},
-          }),
-        A2uiCatalogError,
-      );
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            ...base,
-            types: {WrongDefaultType: {type: 'enum', values: [1, 2]}},
-          }),
-        A2uiCatalogError,
-      );
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            ...base,
-            types: {Dup: {type: 'enum', values: ['a', 'a']}},
-          }),
-        A2uiCatalogError,
-      );
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            ...base,
-            types: {BadDef: {type: 'enum', values: ['a', 'b'], default: 'c'}},
-          }),
-        A2uiCatalogError,
-      );
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            ...base,
-            types: {NonFinite: {type: 'enum', valueType: 'number', values: [1, Number.NaN]}},
-          }),
-        A2uiCatalogError,
-      );
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            ...base,
-            types: {BadConst: {type: 'const', value: Number.POSITIVE_INFINITY}},
-          }),
-        A2uiCatalogError,
-      );
-      // any(nullable: false, default: null)
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            ...base,
-            types: {BadAny: {type: 'any', nullable: false, default: null}},
-          }),
-        A2uiCatalogError,
-      );
-      // Unguarded alias and union ref cycles rejected, structural recursion accepted
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            ...base,
-            types: {A: {type: 'ref', ref: 'A'}},
-          }),
-        A2uiCatalogError,
-      );
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            ...base,
-            types: {
-              A: {type: 'ref', ref: 'B'},
-              B: {type: 'ref', ref: 'A'},
-            },
-          }),
-        A2uiCatalogError,
-      );
-      assert.throws(
-        () =>
-          parseCatalogDocument({
-            ...base,
-            types: {
-              A: {type: 'union', variants: [{type: 'ref', ref: 'A'}, {type: 'string'}]},
-            },
-          }),
-        A2uiCatalogError,
-      );
+      const recProps = [
+        {name: 'label', type: 'string', required: true},
+        {name: 'next', type: 'ref', ref: 'Node'},
+      ];
       const recursiveDoc = parseCatalogDocument({
         ...base,
-        types: {
-          Node: {
-            type: 'object',
-            properties: [
-              {name: 'label', type: 'string', required: true},
-              {name: 'next', type: 'ref', ref: 'Node'},
-            ],
-          },
-        },
+        types: {Node: {type: 'object', properties: recProps}},
       });
       assert.ok(recursiveDoc.types?.['Node']);
     });
 
     it('round-trips cyclic $defs, non-dynamic multi-format strings, reversed allOf, v0.9 FunctionCall, and constrained DynamicStringList in jsonSchemaToModel', () => {
-      // 1. Cyclic local $defs -> {type: 'ref', ref: 'Node'}
-      const cyclicSchema = {
+      const common = {$ref: 'common_types.json#/$defs/ComponentCommon'};
+      const wrapComp = (properties: Record<string, unknown>, required: string[]) => ({
+        type: 'object',
+        allOf: [common, {type: 'object', properties, required}],
+      });
+      const nodeSchema = {
+        type: 'object',
+        properties: {label: {type: 'string'}, next: {$ref: '#/$defs/Node'}},
+        required: ['label'],
+        additionalProperties: false,
+      };
+      const cyclicModel = jsonSchemaToModel({
         catalogId: 'https://example.com/cyclic-json-schema',
         protocolVersion: '1.0',
-        $defs: {
-          Node: {
-            type: 'object',
-            properties: {
-              label: {type: 'string'},
-              next: {$ref: '#/$defs/Node'},
-            },
-            required: ['label'],
-            additionalProperties: false,
-          },
-        },
+        $defs: {Node: nodeSchema},
         components: {
-          Tree: {
-            type: 'object',
-            allOf: [
-              {$ref: 'common_types.json#/$defs/ComponentCommon'},
-              {
-                type: 'object',
-                properties: {
-                  component: {const: 'Tree'},
-                  root: {$ref: '#/$defs/Node'},
-                },
-                required: ['component', 'root'],
-              },
-            ],
-          },
+          Tree: wrapComp({component: {const: 'Tree'}, root: {$ref: '#/$defs/Node'}}, [
+            'component',
+            'root',
+          ]),
         },
-      };
-      const cyclicModel = jsonSchemaToModel(cyclicSchema);
+      });
       const nodeType = cyclicModel.types?.['Node'];
       assert.ok(nodeType && nodeType.type === 'object');
-      const nextProp = nodeType.properties?.find(p => p.name === 'next');
-      assert.deepStrictEqual(nextProp, {name: 'next', type: 'ref', ref: 'Node'});
+      assert.deepStrictEqual(
+        nodeType.properties?.find(p => p.name === 'next'),
+        {
+          name: 'next',
+          type: 'ref',
+          ref: 'Node',
+        },
+      );
 
-      // 2. Non-dynamic multi-format StringType round-trip
-      const multiFmtModel = defineCatalog({
-        catalogId: 'https://example.com/multi-fmt',
-        protocolVersion: '1.0',
-        components: [
-          defineComponent({
-            name: 'Picker',
-            parameters: [
-              t.param('when', t.string({format: ['date', 'time']})),
-              t.param('tags', t.array(t.string({minLength: 3}), {dynamic: true})),
-            ],
-          }),
+      // 2. Non-dynamic multi-format StringType & dynamic constrained string array round-trip
+      const pickerComp = defineComponent({
+        name: 'Picker',
+        parameters: [
+          t.param('when', t.string({format: ['date', 'time']})),
+          t.param('tags', t.array(t.string({minLength: 3}), {dynamic: true})),
         ],
       });
-      const emitted = modelToJsonSchema(multiFmtModel);
-      const reparsed = jsonSchemaToModel(emitted);
-      const picker = reparsed.components?.find(c => c.name === 'Picker');
+      const multiCat = defineCatalog({
+        catalogId: 'https://example.com/multi-fmt',
+        protocolVersion: '1.0',
+        components: [pickerComp],
+      });
+      const picker = jsonSchemaToModel(modelToJsonSchema(multiCat)).components?.find(
+        c => c.name === 'Picker',
+      );
       const whenParam = picker?.parameters?.find(p => p.name === 'when');
-      assert.ok(whenParam && whenParam.type === 'string');
+      assert.ok(whenParam?.type === 'string' && whenParam.dynamic === undefined);
       assert.deepStrictEqual(whenParam.format, ['date', 'time']);
-      assert.strictEqual(whenParam.dynamic, undefined);
-
-      // Dynamic array of constrained strings must NOT collapse to DynamicStringList
       const tagsParam = picker?.parameters?.find(p => p.name === 'tags');
-      assert.ok(tagsParam && tagsParam.type === 'array' && tagsParam.dynamic === true);
-      assert.ok(tagsParam.items && tagsParam.items.type === 'string');
+      assert.ok(
+        tagsParam?.type === 'array' && tagsParam.dynamic && tagsParam.items?.type === 'string',
+      );
       assert.strictEqual(tagsParam.items.minLength, 3);
 
       // 3. Reversed allOf ([if/then, DynamicString]) and v0.9 FunctionCall allOf
-      const reversedAllOfModel = jsonSchemaToModel({
+      const dateValSchema = {
+        allOf: [
+          {if: {type: 'string'}, then: {format: 'date'}},
+          {$ref: 'common_types.json#/$defs/DynamicString'},
+        ],
+      };
+      const v09Call = {
+        allOf: [
+          {$ref: 'common_types.json#/$defs/FunctionCall'},
+          {properties: {returnType: {const: 'string'}}},
+        ],
+      };
+      const v09DynSchema = {
+        oneOf: [{type: 'string'}, {$ref: 'common_types.json#/$defs/DataBinding'}, v09Call],
+      };
+      const inputProps = {
+        component: {const: 'Input'},
+        dateVal: dateValSchema,
+        v09DynStr: v09DynSchema,
+      };
+      const revModel = jsonSchemaToModel({
         catalogId: 'https://example.com/reversed-allof',
         protocolVersion: '0.9',
-        components: {
-          Input: {
-            type: 'object',
-            allOf: [
-              {$ref: 'common_types.json#/$defs/ComponentCommon'},
-              {
-                type: 'object',
-                properties: {
-                  component: {const: 'Input'},
-                  dateVal: {
-                    allOf: [
-                      {if: {type: 'string'}, then: {format: 'date'}},
-                      {$ref: 'common_types.json#/$defs/DynamicString'},
-                    ],
-                  },
-                  v09DynStr: {
-                    oneOf: [
-                      {type: 'string'},
-                      {$ref: 'common_types.json#/$defs/DataBinding'},
-                      {
-                        allOf: [
-                          {$ref: 'common_types.json#/$defs/FunctionCall'},
-                          {properties: {returnType: {const: 'string'}}},
-                        ],
-                      },
-                    ],
-                  },
-                },
-                required: ['component'],
-              },
-            ],
-          },
-        },
+        components: {Input: wrapComp(inputProps, ['component'])},
       });
-      const inputComp = reversedAllOfModel.components?.find(c => c.name === 'Input');
+      const inputComp = revModel.components?.find(c => c.name === 'Input');
       const dateVal = inputComp?.parameters?.find(p => p.name === 'dateVal');
-      assert.ok(dateVal && dateVal.type === 'string' && dateVal.dynamic === true);
-      assert.strictEqual(dateVal.format, 'date');
+      assert.ok(dateVal?.type === 'string' && dateVal.dynamic && dateVal.format === 'date');
       const v09DynStr = inputComp?.parameters?.find(p => p.name === 'v09DynStr');
-      assert.ok(v09DynStr && v09DynStr.type === 'string' && v09DynStr.dynamic === true);
+      assert.ok(v09DynStr?.type === 'string' && v09DynStr.dynamic === true);
 
       // 4. v0.9 component and map-layout function schema alignment
-      const v09CompSchema = componentDefinitionToJsonSchema(
-        defineComponent({name: 'Pill', parameters: [t.param('label', t.string())]}),
-        {protocolVersion: '0.9'},
+      const pill = defineComponent({name: 'Pill', parameters: [t.param('label', t.string())]});
+      const fmt = defineFunction({
+        name: 'fmt',
+        returnType: 'string',
+        parameters: [t.param('v', t.string())],
+      });
+      assert.strictEqual(
+        componentDefinitionToJsonSchema(pill, {protocolVersion: '0.9'})['unevaluatedProperties'],
+        false,
       );
-      assert.strictEqual(v09CompSchema['unevaluatedProperties'], false);
-      const v09FnSchema = functionDefinitionToJsonSchema(
-        defineFunction({name: 'fmt', returnType: 'string', parameters: [t.param('v', t.string())]}),
-        {protocolVersion: '0.9', functionsLayout: 'map'},
-      );
-      assert.strictEqual(v09FnSchema['unevaluatedProperties'], false);
-      const fnProps = v09FnSchema['properties'] as Record<string, unknown>;
-      assert.deepStrictEqual(fnProps['returnType'], {const: 'string'});
+      const v09Fn = functionDefinitionToJsonSchema(fmt, {
+        protocolVersion: '0.9',
+        functionsLayout: 'map',
+      });
+      assert.strictEqual(v09Fn['unevaluatedProperties'], false);
+      assert.deepStrictEqual((v09Fn['properties'] as Record<string, unknown>)['returnType'], {
+        const: 'string',
+      });
     });
 
     it('enforces v0.9 vs v1.0 CheckRule/Action rules, tightened binding/call guards, and catalog_model helpers', () => {
-      // v0.9 CheckRule allows literal boolean condition and requires message.
-      assert.strictEqual(
-        validateCatalogValue(
-          t.checkRule(),
-          {condition: true, message: 'ok'},
-          {protocolVersion: '0.9'},
-        ).success,
-        true,
-      );
-      assert.strictEqual(
-        validateCatalogValue(t.checkRule(), {condition: {path: '/ok'}}, {protocolVersion: '0.9'})
-          .success,
-        false,
-      );
-      // v1.0 CheckRule rejects literal boolean condition and allows omitted message.
-      assert.strictEqual(
-        validateCatalogValue(t.checkRule(), {condition: true}, {protocolVersion: '1.0'}).success,
-        false,
-      );
-      assert.strictEqual(
-        validateCatalogValue(t.checkRule(), {condition: {'@path': '/ok'}}, {protocolVersion: '1.0'})
-          .success,
-        true,
-      );
+      const ck = t.checkRule();
+      const act = t.action();
+      const um = {event: {name: 'go', userMessage: 'Going'}};
+      const nnAny = t.any({dynamic: false, nullable: false});
+      type VC = readonly [
+        string,
+        Parameters<typeof validateCatalogValue>[0],
+        unknown,
+        string | undefined,
+        boolean,
+      ];
+      const valueCases: readonly VC[] = [
+        ['v0.9 checkRule literal bool + msg', ck, {condition: true, message: 'ok'}, '0.9', true],
+        ['v0.9 checkRule missing message', ck, {condition: {path: '/ok'}}, '0.9', false],
+        ['v1.0 checkRule rejects literal bool', ck, {condition: true}, '1.0', false],
+        ['v1.0 checkRule binding no msg', ck, {condition: {'@path': '/ok'}}, '1.0', true],
+        ['v0.9 action rejects userMessage', act, um, '0.9', false],
+        ['v1.0 action allows userMessage', act, um, '1.0', true],
+        ['non-dynamic any accepts {path: 42}', nnAny, {path: 42}, undefined, true],
+      ];
+      for (const [label, def, val, ver, expected] of valueCases) {
+        const res = validateCatalogValue(def, val, ver ? {protocolVersion: ver} : undefined);
+        assert.strictEqual(res.success, expected, label);
+      }
 
-      // v0.9 Action.event rejects userMessage; v1.0 allows it.
-      assert.strictEqual(
-        validateCatalogValue(
-          t.action(),
-          {event: {name: 'go', userMessage: 'Going'}},
-          {protocolVersion: '0.9'},
-        ).success,
-        false,
-      );
-      assert.strictEqual(
-        validateCatalogValue(
-          t.action(),
-          {event: {name: 'go', userMessage: 'Going'}},
-          {protocolVersion: '1.0'},
-        ).success,
-        true,
-      );
-
-      // Tightened dataBinding / functionCall guards and non-dynamic any.
       assert.strictEqual(isDataBindingValue({'@path': '/a', path: '/b'}), false);
-      assert.strictEqual(isFunctionCallValue({'@call': ''}), false);
-      assert.strictEqual(isFunctionCallValue({'@call': 'f', call: 'f'}), false);
-      assert.strictEqual(isFunctionCallValue({'@call': 'f', bogus: 1}), false);
-      assert.strictEqual(
-        validateCatalogValue(t.any({dynamic: false, nullable: false}), {path: 42}).success,
-        true,
-      );
-
-      // catalog_model helper consistency
+      for (const badCall of [{'@call': ''}, {'@call': 'f', call: 'f'}, {'@call': 'f', bogus: 1}]) {
+        assert.strictEqual(isFunctionCallValue(badCall), false);
+      }
       assert.strictEqual(functionReturnTypeName('integer'), 'number');
       assert.strictEqual(functionReturnTypeName(t.integer()), 'number');
       assert.strictEqual(functionReturnTypeName(t.enum([1, 2], {valueType: 'number'})), 'number');

@@ -18,6 +18,7 @@ import json
 from unittest.mock import patch
 
 from google.genai import types as genai_types
+import pytest
 
 from a2ui.a2a import create_a2ui_part
 from a2ui.adk import SendA2uiToClientToolset
@@ -48,6 +49,7 @@ def _converter(
     *,
     state: RendererState | None = None,
     fallback_text: str | None = None,
+    assume_unknown_surfaces: bool = False,
 ) -> A2uiPartConverter:
     """A converter for one catalog, reading the Direct JSON these tests write."""
     processor = A2uiRequestProcessor(
@@ -55,7 +57,11 @@ def _converter(
         format_factory=DirectJsonFormatFactory(),
         state=state,
     )
-    return A2uiPartConverter(processor, fallback_text=fallback_text)
+    return A2uiPartConverter(
+        processor,
+        fallback_text=fallback_text,
+        assume_unknown_surfaces=assume_unknown_surfaces,
+    )
 
 
 def test_converter_class_convert_valid_tool_response():
@@ -495,3 +501,143 @@ def test_converter_leaves_thought_parts_to_adk():
     assert len(a2a_parts) == 1
     assert is_text_part(a2a_parts[0])
     assert part_metadata(a2a_parts[0]) == {"adk_thought": True}
+
+
+def test_converter_assume_unknown_surfaces_accepts_incremental_updates():
+    catalog = BasicCatalog(ProtocolVersion.V0_9)
+    incremental = [
+        {
+            "version": "v0.9",
+            "updateComponents": {
+                "surfaceId": "existing",
+                "components": [
+                    {"id": "banner", "component": "Text", "text": "Updated"}
+                ],
+            },
+        },
+        {
+            "version": "v0.9",
+            "updateDataModel": {
+                "surfaceId": "existing",
+                "path": "/status",
+                "value": "sent",
+            },
+        },
+    ]
+    content = f"{A2UI_OPEN_TAG}\n{json.dumps(incremental)}\n{A2UI_CLOSE_TAG}\nDone."
+
+    # Without assume_unknown_surfaces, updates to an unseen surface are dropped.
+    strict_converter = _converter(catalog)
+    assert strict_converter.convert(genai_types.Part(text=content)) == []
+
+    stateless_converter = _converter(catalog, assume_unknown_surfaces=True)
+    text_parts = stateless_converter.convert(genai_types.Part(text=content))
+    expected = [
+        create_a2ui_part(incremental[0], version=ProtocolVersion.V0_9),
+        create_a2ui_part(incremental[1], version=ProtocolVersion.V0_9),
+    ]
+    assert len(text_parts) == 3
+    assert text_parts[:2] == expected
+    assert part_text(text_parts[2]) == "Done."
+
+    tool_part = genai_types.Part(
+        function_response=genai_types.FunctionResponse(
+            name="render_confirmation",
+            response={"result": content},
+        )
+    )
+    tool_parts = stateless_converter.convert(tool_part)
+    assert len(tool_parts) == 3
+    assert tool_parts[:2] == expected
+    assert part_text(tool_parts[2]) == "Done."
+
+
+def test_converter_assume_unknown_surfaces_validates_components_and_new_surfaces():
+    catalog = BasicCatalog(ProtocolVersion.V0_9)
+    converter = _converter(catalog, assume_unknown_surfaces=True)
+
+    unknown_component = [{
+        "version": "v0.9",
+        "updateComponents": {
+            "surfaceId": "existing",
+            "components": [{"id": "bad", "component": "NonExistent"}],
+        },
+    }]
+    assert (
+        converter.convert(
+            genai_types.Part(
+                text=(
+                    f"{A2UI_OPEN_TAG}\n{json.dumps(unknown_component)}\n"
+                    f"{A2UI_CLOSE_TAG}"
+                )
+            )
+        )
+        == []
+    )
+
+    missing_root = [
+        {
+            "version": "v0.9",
+            "createSurface": {
+                "surfaceId": "new-surface",
+                "catalogId": catalog.catalog_id,
+            },
+        },
+        {
+            "version": "v0.9",
+            "updateComponents": {
+                "surfaceId": "new-surface",
+                "components": [
+                    {"id": "orphan", "component": "Text", "text": "No root"}
+                ],
+            },
+        },
+    ]
+    assert (
+        converter.convert(
+            genai_types.Part(
+                text=f"{A2UI_OPEN_TAG}\n{json.dumps(missing_root)}\n{A2UI_CLOSE_TAG}"
+            )
+        )
+        == []
+    )
+
+
+def test_converter_assume_unknown_surfaces_does_not_retain_state_across_calls():
+    catalog = BasicCatalog(ProtocolVersion.V0_9)
+    converter = _converter(catalog, assume_unknown_surfaces=True)
+    create_turn = [
+        {
+            "version": "v0.9",
+            "createSurface": {
+                "surfaceId": "main",
+                "catalogId": catalog.catalog_id,
+            },
+        },
+        {
+            "version": "v0.9",
+            "updateComponents": {
+                "surfaceId": "main",
+                "components": [{"id": "root", "component": "Text", "text": "Hello"}],
+            },
+        },
+    ]
+    part = genai_types.Part(
+        text=f"{A2UI_OPEN_TAG}\n{json.dumps(create_turn)}\n{A2UI_CLOSE_TAG}"
+    )
+
+    first = converter.convert(part)
+    second = converter.convert(part)
+
+    assert len(first) == 2
+    assert second == first
+
+
+def test_converter_rejects_assume_unknown_surfaces_with_bound_state():
+    catalog = BasicCatalog(ProtocolVersion.V0_9)
+    with pytest.raises(ValueError, match="assume_unknown_surfaces"):
+        _converter(
+            catalog,
+            state=RendererState([catalog]),
+            assume_unknown_surfaces=True,
+        )

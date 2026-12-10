@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {getLegacySchemaAdapter} from '../catalog/legacy_schema_adapter.js';
+import {childRefOptionsForVersion} from '../catalog/model/json_schema_codec.js';
 import {
   definitionToBehavior,
   extractDefinitionRefFields,
@@ -29,14 +29,10 @@ import {
   FunctionImplementation,
 } from '../catalog/types.js';
 import {Subscription} from '../common/events.js';
-import {isAtLeastVersion} from '../common/semver.js';
 import {A2uiStateError, A2uiValidationError} from '../errors.js';
 import {computed, getValue, peekValue, setValue, Signal, signal} from '../reactivity/signals.js';
 import {ComponentModel} from '../state/component-model.js';
 import {SurfaceModel} from '../state/surface-model.js';
-import {V08_CHILD_REF_OPTIONS} from '../v0_8/standard_defs.js';
-import {V09_CHILD_REF_OPTIONS} from '../v0_9/standard_defs.js';
-import {V10_CHILD_REF_OPTIONS} from '../v1_0/standard_defs.js';
 import {ComponentContext} from './component-context.js';
 import {
   ComponentNode,
@@ -52,6 +48,7 @@ import {
   getSafeChildList,
   scrapeComponentBehavior,
 } from './generic-binder.js';
+import {extractRefFields} from './ref-fields.js';
 import {ResolvedBinding, sameBinding, WritableBinding} from './resolved-binding.js';
 
 const ROOT_COMPONENT_ID = 'root';
@@ -379,18 +376,16 @@ export class NodeResolver<
       dataPath,
       parent?.context?.dataContext,
     );
-    const refOptions = isAtLeastVersion(compCatalog?.protocolVersion, '1.0')
-      ? V10_CHILD_REF_OPTIONS
-      : isAtLeastVersion(compCatalog?.protocolVersion, '0.9')
-        ? V09_CHILD_REF_OPTIONS
-        : V08_CHILD_REF_OPTIONS;
+    const refOptions = childRefOptionsForVersion(compCatalog?.protocolVersion);
     const binderTarget = api.definition
       ? {definition: api.definition, types: compCatalog?.types}
       : api.schema;
     const binder = new GenericBinder<NodeProps>(context, binderTarget, refOptions);
     const refFields = api.definition
-      ? extractDefinitionRefFields(api.definition, compCatalog?.types)
-      : (getLegacySchemaAdapter()?.extractRefFields(api.schema, refOptions) ?? EMPTY_REF_FIELDS);
+      ? extractDefinitionRefFields(api.definition, compCatalog?.types, {
+          childPropertyNames: refOptions.childPropertyNames,
+        })
+      : extractRefFields(api.schema, refOptions);
     const behavior = api.definition
       ? definitionToBehavior(api.definition, compCatalog?.types)
       : scrapeComponentBehavior(api.schema, refOptions);
@@ -438,7 +433,7 @@ export class NodeResolver<
    * the pre-1.0 3-argument `ComponentModel` overload or partial test stand-ins).
    *
    * @param model Component model to resolve.
-   * @returns The catalog to look up `model.type` in, or `undefined` when neither
+   * @return The catalog to look up `model.type` in, or `undefined` when neither
    *   the component nor the surface defines one.
    */
   private catalogFor(model: ComponentModel): Catalog<C, F> | undefined {

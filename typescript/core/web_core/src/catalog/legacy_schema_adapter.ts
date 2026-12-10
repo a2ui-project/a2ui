@@ -16,111 +16,94 @@
 
 import type {
   ComponentDefinition,
+  DataTypeDefinition,
   FunctionDefinition,
   SurfacePropertiesDefinition,
+  TypeDefinition,
 } from './model/catalog_model.js';
-import type {
-  ModelBehaviorNode,
-  ModelEnvelopeLayout,
-  ModelRefFields,
-} from './model/model_semantics.js';
+import type {ModelEnvelopeLayout} from './model/model_semantics.js';
 import type {ValidationOutcome} from './model/model_validator.js';
 
 /** Minimal child-reference options structural type (avoids importing versioned schema files). */
 export interface LegacyChildRefOptions {
-  readonly childRefNames: ReadonlySet<string>;
-  readonly childListRefNames: ReadonlySet<string>;
+  readonly childRefNames?: ReadonlySet<string>;
+  readonly childListRefNames?: ReadonlySet<string>;
   readonly childPropertyNames?: ReadonlySet<string>;
+  readonly lenientIntersection?: boolean;
+  readonly catchallDynamic?: boolean;
+  readonly protocolVersion?: string;
 }
 
-/**
- * Pluggable compatibility adapter bridging legacy schema-library entries (such as
- * Zod schemas and `zod-to-json-schema`) into the zero-dependency core runtime.
- *
- * Registered automatically by the compatibility entrypoints (`@a2ui/web_core`,
- * `@a2ui/web_core/zod`, `@a2ui/web_core/v0_9`, `@a2ui/web_core/v1_0`). Core
- * modules (`src/catalog/model/*`, `src/processing/*`, `src/validation/*`,
- * `src/resolution/*`) depend ONLY on this interface, establishing a strict
- * one-way boundary ready for extracting `@a2ui/zod`.
- */
+/** Options when deriving a legacy runtime schema from canonical `CatalogModel` IR. */
+export interface LegacyModelToSchemaOptions {
+  readonly protocolVersion?: string;
+  readonly rootDoc?: Readonly<Record<string, unknown>>;
+  readonly defaultClosed?: boolean;
+}
+
+/** Result of converting a legacy schema into canonical {@link TypeDefinition} IR. */
+export interface LegacyConvertedTypeModel {
+  readonly type: TypeDefinition;
+  readonly types?: Readonly<Record<string, DataTypeDefinition>>;
+  readonly openEmptyStub?: boolean;
+  readonly stripUnknown?: boolean;
+}
+
+type CompMeta = Pick<ComponentDefinition, 'allowedParents' | 'allowedChildren' | 'metadata'>;
+type FnMeta = Pick<FunctionDefinition, 'description' | 'allowedCallers' | 'requiresUserActivation'>;
+type Types = Readonly<Record<string, DataTypeDefinition>>;
+type Opts = LegacyModelToSchemaOptions;
+type Raw = Readonly<Record<string, unknown>>;
+type DefRes = {readonly name: string; readonly type: DataTypeDefinition; readonly types?: Types};
+type CompRes = {
+  readonly definition: ComponentDefinition;
+  readonly types?: Types;
+  readonly mixinTypes?: Types;
+};
+type FnRes = {readonly definition: FunctionDefinition; readonly types?: Types};
+
+/** Pluggable compatibility adapter bridging legacy schema-library entries into `CatalogModel` core. */
 export interface LegacySchemaAdapter {
-  /** Returns whether `value` is a legacy schema instance managed by this adapter. */
   isLegacySchema(value: unknown): boolean;
-
-  /** Validates `value` against a legacy schema. */
   validate(schema: unknown, value: unknown): ValidationOutcome;
-
-  /** Scrapes a legacy component schema into a `BehaviorNode` tree. */
-  scrapeComponentBehavior(schema: unknown, options?: LegacyChildRefOptions): ModelBehaviorNode;
-
-  /** Scrapes an arbitrary legacy schema into a `BehaviorNode` tree. */
-  scrapeSchemaBehavior(schema: unknown, options?: LegacyChildRefOptions): ModelBehaviorNode;
-
-  /** Extracts child reference fields from a legacy component schema. */
-  extractRefFields(schema: unknown, options?: LegacyChildRefOptions): ModelRefFields;
-
-  /** Computes the envelope mixin layout of a legacy component schema. */
-  componentMixinLayout(schema: unknown): ModelEnvelopeLayout;
-
-  /** Returns the known declared object keys of a legacy schema, or `null` if open. */
-  getKnownSchemaKeys(schema: unknown): Set<string> | null;
-
-  /** Returns allowed pre-1.0 function return types for a legacy slot schema. */
-  allowedReturnTypesForSchema(schema: unknown): ReadonlySet<string> | undefined;
-
-  /** Resolves an array element schema from a legacy schema (for pre-1.0 return-type checking). */
-  elementSchema(schema: unknown): unknown;
-
-  /** Resolves a record property schema from a legacy schema (for pre-1.0 return-type checking). */
-  propertySchema(schema: unknown, key: string, record?: Record<string, unknown>): unknown;
-
-  /** Narrows a union record schema from a legacy schema (for pre-1.0 return-type checking). */
-  narrowRecordSchema(schema: unknown, record: Record<string, unknown>): unknown;
-
-  /** Serializes a legacy schema to a raw JSON Schema fragment (used for v0.9 inline catalogs). */
-  schemaToJsonSchema(schema: unknown): Record<string, unknown>;
-
-  /** Converts a legacy Zod component schema into a canonical {@link ComponentDefinition}. */
-  componentSchemaToDefinition(
+  hasCustomValidation(schema: unknown): boolean;
+  toTypeDefinition(schema: unknown, options?: LegacyChildRefOptions): LegacyConvertedTypeModel;
+  toComponentEnvelopeLayout(schema: unknown): ModelEnvelopeLayout;
+  themeSchemaToSurfaceProperties(schema: unknown): SurfacePropertiesDefinition | undefined;
+  getDeclaredKeys(schema: unknown): Set<string>;
+  defModelToTypeDef(defModel: unknown): DefRes;
+  componentSchemaToDefinitionWithTypes(
     name: string,
     schema: unknown,
-    meta?: {
-      allowedParents?: readonly string[];
-      allowedChildren?: readonly string[];
-      metadata?: Record<string, unknown>;
-    },
-  ): ComponentDefinition;
-
-  /** Converts a legacy Zod function schema into a canonical {@link FunctionDefinition}. */
-  functionSchemaToDefinition(
+    meta?: CompMeta,
+    options?: LegacyChildRefOptions,
+  ): CompRes;
+  functionSchemaToDefinitionWithTypes(
     name: string,
     returnType: string,
     schema: unknown,
-    meta?: {
-      description?: string;
-      allowedCallers?: 'rendererOnly' | 'agentOnly' | 'rendererOrAgent';
-      requiresUserActivation?: boolean;
-    },
-  ): FunctionDefinition;
-
-  /** Converts a legacy theme schema into a canonical {@link SurfacePropertiesDefinition}. */
-  themeSchemaToSurfaceProperties(schema: unknown): SurfacePropertiesDefinition | undefined;
+    meta?: FnMeta,
+  ): FnRes;
+  componentDefinitionToLegacySchema(
+    def: ComponentDefinition,
+    types?: Types,
+    options?: Opts,
+  ): unknown;
+  functionDefinitionToLegacySchema(def: FunctionDefinition, types?: Types, options?: Opts): unknown;
+  surfacePropertiesToLegacySchema(
+    sp: SurfacePropertiesDefinition,
+    types?: Types,
+    options?: Opts,
+  ): unknown;
+  rawJsonSchemaToLegacySchema(raw: Raw, rootDoc?: Raw, options?: Opts): unknown;
 }
 
 let activeAdapter: LegacySchemaAdapter | undefined;
 
-/**
- * Registers the active {@link LegacySchemaAdapter} used when core encounters a
- * legacy schema-backed component, function, or theme without a canonical `definition`.
- */
+/** Registers the active {@link LegacySchemaAdapter} for legacy schema-backed entries. */
 export function registerLegacySchemaAdapter(adapter: LegacySchemaAdapter): void {
   activeAdapter = adapter;
 }
 
-/**
- * Returns the currently registered {@link LegacySchemaAdapter}, or `undefined`
- * when running in pure zero-dependency mode.
- */
-export function getLegacySchemaAdapter(): LegacySchemaAdapter | undefined {
-  return activeAdapter;
-}
+/** Returns the currently registered {@link LegacySchemaAdapter}, or `undefined` in zero-dep mode. */
+export const getLegacySchemaAdapter = (): LegacySchemaAdapter | undefined => activeAdapter;

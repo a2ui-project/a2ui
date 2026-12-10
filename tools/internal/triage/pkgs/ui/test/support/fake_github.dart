@@ -14,6 +14,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -78,7 +79,8 @@ Map<String, Object?> labeledEvent(String label, DateTime at) => {
 };
 
 /// A GraphQL node of an issue, or of a pull request if [pr], in
-/// [repository].
+/// [repository]. A pull request has all its [files], which [FakeGitHub]
+/// returns a page at a time.
 Map<String, Object?> itemNode(
   int number, {
   String repository = a2uiRepository,
@@ -90,6 +92,9 @@ Map<String, Object?> itemNode(
   DateTime? lastEditedAt,
   String state = 'OPEN',
   bool draft = false,
+  int additions = 0,
+  int deletions = 0,
+  List<String> files = const [],
   List<String> labels = const [needsTriageLabel],
   List<String> assignees = const [],
   List<Map<String, Object?>> comments = const [],
@@ -113,7 +118,14 @@ Map<String, Object?> itemNode(
     'updatedAt': (updatedAt ?? createdAt ?? day(1)).toIso8601String(),
     'lastEditedAt': lastEditedAt?.toIso8601String(),
     'state': state,
-    if (pr) 'isDraft': draft,
+    if (pr) ...{
+      'isDraft': draft,
+      'additions': additions,
+      'deletions': deletions,
+      'files': nodes([
+        for (final f in files) {'path': f},
+      ]),
+    },
     'author': {'login': 'author$number'},
     'labels': nodes([
       for (final l in labels) {'name': l},
@@ -189,6 +201,17 @@ class FakeGitHub {
   /// queue going.
   Completer<void>? holdSearch;
 
+  /// While set, the requests for a further page of the files of a pull
+  /// request wait for it to complete, and [filesRequestsOnHold] counts them.
+  Completer<void>? holdFiles;
+
+  /// How many requests [holdFiles] made wait.
+  int filesRequestsOnHold = 0;
+
+  /// The numbers of the pull requests that are deleted once their first page
+  /// of files is read: GitHub finds no node for them.
+  Set<int> deletedAfterFirstPage = {};
+
   // Sorted by name, as GitHub returns them, so the priorities are not first.
   List<String> labels = [
     'area: docs',
@@ -234,6 +257,10 @@ class FakeGitHub {
       final json = body! as Map<String, Object?>;
       if ((json['query']! as String).contains('search(')) {
         await holdSearch?.future;
+      }
+      if ((json['query']! as String).contains('node(id') && holdFiles != null) {
+        filesRequestsOnHold++;
+        await holdFiles!.future;
       }
       return _graphql(
         json['query']! as String,
@@ -351,18 +378,36 @@ class FakeGitHub {
                         item['isDraft'] == true) &&
                     _names(item, 'labels', 'name').contains(label) &&
                     item['__typename'] == kind)
-                  item,
+                  _served(item),
             ],
           },
         },
       });
     }
     if (query.contains('issueOrPullRequest')) {
+      final Map<String, Object?>? item = _itemsOf(
+        repository,
+      )[variables['number']];
       return _json({
         'data': {
           'repository': {
-            'issueOrPullRequest': _itemsOf(repository)[variables['number']],
+            'issueOrPullRequest': item == null ? null : _served(item),
           },
+        },
+      });
+    }
+    if (query.contains('node(id')) {
+      final Map<String, Object?> item = _itemWithId(variables['id']! as String);
+      return _json({
+        'data': {
+          'node': deletedAfterFirstPage.contains(item['number'])
+              ? null
+              : {
+                  'files': _filesPage(
+                    item,
+                    int.parse(variables['cursor']! as String),
+                  ),
+                },
         },
       });
     }
@@ -406,16 +451,32 @@ class FakeGitHub {
     }
     if (query.contains('closeIssue') || query.contains('closePullRequest')) {
       calls.add('close ${jsonEncode(variables)}');
-      final id = variables['id']! as String;
-      final Map<String, Object?> item = [
-        ...items.values,
-        ...genuiItems.values,
-      ].firstWhere((i) => i['id'] == id);
+      final Map<String, Object?> item = _itemWithId(variables['id']! as String);
       _touch(item);
       item['state'] = 'CLOSED';
       return _json({'data': <String, Object?>{}});
     }
     throw StateError('Unexpected query: $query');
+  }
+
+  Map<String, Object?> _itemWithId(String id) =>
+      [...items.values, ...genuiItems.values].firstWhere((i) => i['id'] == id);
+
+  /// [item] as GitHub returns it: with the first page of the files of a
+  /// pull request.
+  static Map<String, Object?> _served(Map<String, Object?> item) =>
+      item['files'] == null ? item : {...item, 'files': _filesPage(item, 0)};
+
+  /// The files of [item] from the one at [start], 100 a page as on GitHub.
+  /// The end cursor is where the next page starts.
+  static Map<String, Object?> _filesPage(Map<String, Object?> item, int start) {
+    final files =
+        (item['files']! as Map<String, Object?>)['nodes']! as List<Object?>;
+    final int end = min(start + 100, files.length);
+    return {
+      'pageInfo': {'hasNextPage': end < files.length, 'endCursor': '$end'},
+      'nodes': files.sublist(start, end),
+    };
   }
 
   /// Marks [item] as changed on GitHub.

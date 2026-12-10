@@ -29,6 +29,10 @@ export {
   definitionEnvelopeLayout,
   formatValidationIssue,
   isAgentFunction,
+  jsonSchemaToModel,
+  jsonSchemaToTypeDef,
+  modelElementType,
+  modelPropertyType,
   typeDefinitionToJsonSchema,
 } from '@a2ui/web_core/catalog';
 export type {
@@ -38,6 +42,7 @@ export type {
   AnyCatalogApi,
   CatalogApi,
   CatalogInterface,
+  CatalogModel,
   ComponentApi,
   ComponentDefinition,
   CopyWithCatalogOptions,

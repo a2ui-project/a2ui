@@ -14,22 +14,27 @@
  * limitations under the License.
  */
 
-import {getLegacySchemaAdapter} from '../catalog/legacy_schema_adapter.js';
+import {
+  getLegacySchemaAdapter,
+  type LegacyChildRefOptions,
+} from '../catalog/legacy_schema_adapter.js';
 import {
   isComponentDefinition,
   type ComponentDefinition,
   type DataTypeDefinition,
 } from '../catalog/model/catalog_model.js';
 import type {ResolveDefinitionProps} from '../catalog/model/infer_definition_props.js';
+import {childRefOptionsForVersion} from '../catalog/model/json_schema_codec.js';
 import {
+  componentTypeToBehavior,
   definitionEnvelopeLayout,
   definitionToBehavior,
+  schemaTypeToBehavior,
   type ModelBehaviorNode,
 } from '../catalog/model/model_semantics.js';
 import {coerceModelDynamicBoolean} from '../catalog/model/model_validator.js';
 import {type OpaqueTypeSpec, resolveStrictOpaqueSpecs} from '../catalog/model/opaque_types.js';
 import {ActionDispatchOptions} from '../common/metadata.js';
-import {isAtLeastVersion} from '../common/semver.js';
 import {findFailedArgument, isPlainObject, isThenable, settleDeep} from '../common/settle_deep.js';
 import {A2uiValidationError} from '../errors.js';
 import {effect, getValue, peekValue} from '../reactivity/signals.js';
@@ -40,13 +45,9 @@ import type {
   DataBinding,
   FunctionCall,
 } from '../types/common-types.js';
-import {V08_CHILD_REF_OPTIONS} from '../v0_8/standard_defs.js';
-import {V09_CHILD_REF_OPTIONS} from '../v0_9/standard_defs.js';
 import type {Action as V1Action, CheckRule as V1CheckRule} from '../v1_0/schema/common-types.js';
-import {V10_CHILD_REF_OPTIONS} from '../v1_0/standard_defs.js';
-import {ComponentContext} from './component-context.js';
-import {MAX_DYNAMIC_VALUE_DEPTH} from './data-context.js';
-import {resolveSignalKeepingPending} from './data-context-internal.js';
+import type {ComponentContext} from './component-context.js';
+import {MAX_DYNAMIC_VALUE_DEPTH, resolveSignalKeepingPending} from './data-context-internal.js';
 import type {ChildRefAnalysisOptions} from './ref-fields.js';
 
 export type {ResolveDefinitionProps};
@@ -71,26 +72,17 @@ export type BehaviorNode = ModelBehaviorNode;
 const AT_ACCESSIBILITY = '@accessibility';
 const AT_CHECKS = '@checks';
 
-const BEHAVIOR_NODE_TYPES = new Set([
-  'DYNAMIC',
-  'ACTION',
-  'STRUCTURAL',
-  'CHECKABLE',
-  'STATIC',
-  'OBJECT',
-  'ARRAY',
-]);
+const BEHAVIOR_NODE_TYPES = new Set(
+  'DYNAMIC ACTION STRUCTURAL CHECKABLE STATIC OBJECT ARRAY'.split(' '),
+);
 
-function isBehaviorNode(value: unknown): value is BehaviorNode {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    !Array.isArray(value) &&
-    typeof (value as {type?: unknown}).type === 'string' &&
-    BEHAVIOR_NODE_TYPES.has((value as {type: string}).type) &&
-    !('_def' in value)
-  );
-}
+const isBehaviorNode = (value: unknown): value is BehaviorNode =>
+  typeof value === 'object' &&
+  value !== null &&
+  !Array.isArray(value) &&
+  typeof (value as {type?: unknown}).type === 'string' &&
+  BEHAVIOR_NODE_TYPES.has((value as {type: string}).type) &&
+  !('_def' in value);
 
 /** Input accepted by the {@link GenericBinder} constructor. */
 export type GenericBinderTarget =
@@ -103,69 +95,75 @@ export type GenericBinderTarget =
   | BehaviorNode
   | unknown;
 
-function resolveChildRefOptions(
-  protocolVersion: string | undefined,
-): ChildRefAnalysisOptions | undefined {
-  if (!protocolVersion) {
-    return undefined;
+const resolveChildRefOptions = (ver?: string): ChildRefAnalysisOptions | undefined =>
+  ver ? childRefOptionsForVersion(ver) : undefined;
+
+const DEFAULT_OPTS_KEY = {};
+const DEFAULT_ADAPTER_OPTS: LegacyChildRefOptions = {catchallDynamic: true};
+const adapterOptsCache = new WeakMap<object, LegacyChildRefOptions>();
+const schemaBehaviorCache = new WeakMap<object, WeakMap<object, BehaviorNode>>();
+const componentBehaviorCache = new WeakMap<object, WeakMap<object, BehaviorNode>>();
+
+function toBehaviorAdapterOpts(options?: ChildRefAnalysisOptions): LegacyChildRefOptions {
+  if (!options) return DEFAULT_ADAPTER_OPTS;
+  let wrapped = adapterOptsCache.get(options);
+  if (!wrapped) {
+    wrapped = {...options, catchallDynamic: true};
+    adapterOptsCache.set(options, wrapped);
   }
-  if (isAtLeastVersion(protocolVersion, '1.0')) {
-    return V10_CHILD_REF_OPTIONS;
-  }
-  if (isAtLeastVersion(protocolVersion, '0.9')) {
-    return V09_CHILD_REF_OPTIONS;
-  }
-  return V08_CHILD_REF_OPTIONS;
+  return wrapped;
 }
 
-/**
- * Traverses a legacy Zod schema tree to build a `BehaviorNode` map.
- *
- * Delegates to the registered {@link LegacySchemaAdapter} so `generic-binder`
- * has no direct runtime dependency on Zod. For canonical definitions, call
- * `definitionToBehavior(def)` directly.
- */
-export function scrapeSchemaBehavior(
+function scrapeBehaviorCached(
   schema: unknown,
-  options?: ChildRefAnalysisOptions,
+  options: ChildRefAnalysisOptions | undefined,
+  compRoot: boolean,
 ): BehaviorNode {
-  if (!schema) {
-    return {type: 'STATIC'};
+  const fb = (): BehaviorNode =>
+    compRoot
+      ? componentTypeToBehavior({type: 'object', additionalProperties: false})
+      : {type: 'STATIC'};
+  if (!schema || typeof schema !== 'object') return fb();
+  const root = compRoot ? componentBehaviorCache : schemaBehaviorCache;
+  const optKey = options ?? DEFAULT_OPTS_KEY;
+  let cache = root.get(optKey);
+  if (!cache) {
+    cache = new WeakMap();
+    root.set(optKey, cache);
   }
-  if (isComponentDefinition(schema)) {
-    return definitionToBehavior(schema);
-  }
-  const adapter = getLegacySchemaAdapter();
-  if (!adapter) {
-    return {type: 'STATIC'};
-  }
-  return adapter.scrapeSchemaBehavior(schema, options);
-}
-
-/**
- * Builds the root object `BehaviorNode` for a component's property map.
- *
- * Accepts either a canonical {@link ComponentDefinition} (resolved directly
- * without Zod) or a legacy Zod schema (delegated to {@link LegacySchemaAdapter}).
- */
-export function scrapeComponentBehavior(
-  schema: unknown,
-  options?: ChildRefAnalysisOptions,
-): BehaviorNode {
-  if (isComponentDefinition(schema)) {
-    return definitionToBehavior(schema);
-  }
-  const adapter = getLegacySchemaAdapter();
-  if (!adapter) {
-    return {
-      type: 'OBJECT',
-      shape: {
-        '@checks': {type: 'CHECKABLE'},
-      },
+  const hit = cache.get(schema);
+  if (hit) return hit;
+  let result: BehaviorNode;
+  if (isComponentDefinition(schema)) result = definitionToBehavior(schema);
+  else {
+    const adapter = getLegacySchemaAdapter();
+    if (!adapter?.isLegacySchema(schema)) return fb();
+    const conv = adapter.toTypeDefinition(schema, toBehaviorAdapterOpts(options));
+    const refOpts = {
+      childPropertyNames: options?.childPropertyNames,
+      openEmptyStub: conv.openEmptyStub,
     };
+    const checkable =
+      compRoot && adapter.toComponentEnvelopeLayout(schema).schemaKeys.has('checks');
+    result = compRoot
+      ? componentTypeToBehavior(conv.type, conv.types, refOpts, checkable)
+      : schemaTypeToBehavior(conv.type, conv.types, refOpts);
   }
-  return adapter.scrapeComponentBehavior(schema, options);
+  cache.set(schema, result);
+  return result;
 }
+
+/** Traverses a canonical definition or legacy schema to build a `BehaviorNode` map. */
+export const scrapeSchemaBehavior = (
+  schema: unknown,
+  options?: ChildRefAnalysisOptions,
+): BehaviorNode => scrapeBehaviorCached(schema, options, false);
+
+/** Builds the root object `BehaviorNode` for a component's property map. */
+export const scrapeComponentBehavior = (
+  schema: unknown,
+  options?: ChildRefAnalysisOptions,
+): BehaviorNode => scrapeBehaviorCached(schema, options, true);
 
 /** Types recognized as dynamic data bindings or expression function calls. */
 type DynamicTypes =
@@ -358,7 +356,7 @@ export interface ResolvedAccessibility {
  * @param mirrorsAccessibility Whether the component's schema leaves
  *   `accessibility` free for the mirror, by declaring no custom property of
  *   that name.
- * @returns The finalized resolved props.
+ * @return The finalized resolved props.
  */
 function finalizeResolvedProps(
   resolved: unknown,
@@ -451,8 +449,7 @@ export class GenericBinder<T> {
     } else if (
       typeof schema === 'object' &&
       schema !== null &&
-      'definition' in schema &&
-      (schema as {definition?: ComponentDefinition}).definition
+      (schema as {definition?: ComponentDefinition}).definition !== undefined
     ) {
       const wrapper = schema as {
         definition: ComponentDefinition;
@@ -466,10 +463,11 @@ export class GenericBinder<T> {
         'accessibility',
       );
     } else {
-      const legacySchema =
-        typeof schema === 'object' && schema !== null && 'schema' in schema && !('_def' in schema)
+      const maybeSchema =
+        typeof schema === 'object' && schema !== null && !(schema as {_def?: unknown})._def
           ? (schema as {schema?: unknown}).schema
-          : schema;
+          : undefined;
+      const legacySchema = maybeSchema !== undefined ? maybeSchema : schema;
       const resolvedOptions =
         options ??
         resolveChildRefOptions(
@@ -478,7 +476,11 @@ export class GenericBinder<T> {
             context.dataContext?.surface?.defaultCatalog?.protocolVersion,
         );
       this.behaviorTree = scrapeComponentBehavior(legacySchema, resolvedOptions);
-      const layout = getLegacySchemaAdapter()?.componentMixinLayout(legacySchema);
+      const adapter = getLegacySchemaAdapter();
+      const layout =
+        legacySchema && adapter?.isLegacySchema(legacySchema)
+          ? adapter.toComponentEnvelopeLayout(legacySchema)
+          : undefined;
       this.mirrorsAccessibility = !(layout?.customKeys.has('accessibility') ?? false);
     }
     this.resolveInitialProps();
@@ -590,7 +592,7 @@ export class GenericBinder<T> {
    *
    * @param val Raw value, nested object, or dynamic expression to evaluate.
    * @param depth Current recursion depth, bounded by MAX_DYNAMIC_VALUE_DEPTH.
-   * @returns Evaluated data structure with dynamic expressions resolved.
+   * @return Evaluated data structure with dynamic expressions resolved.
    */
   private resolveDeepSync(val: unknown, depth = 0): unknown {
     if (typeof val !== 'object' || val === null) return val;
@@ -718,7 +720,7 @@ export class GenericBinder<T> {
             ? String(customMessage)
             : fallbackMessage;
       return {
-        valid: Boolean(rec.valid),
+        valid: rec.valid === true,
         message,
         ...(code !== undefined ? {code} : {}),
         severity,
@@ -1120,7 +1122,7 @@ export class GenericBinder<T> {
    * Subscribes to prop change notifications.
    *
    * @param listener Callback invoked whenever resolved properties update.
-   * @returns A subscription object to unsubscribe.
+   * @return A subscription object to unsubscribe.
    */
   subscribe(listener: (props: T) => void) {
     if (this.propsListeners.length === 0) {
@@ -1151,7 +1153,7 @@ export class GenericBinder<T> {
  *
  * @param a First value to compare.
  * @param b Second value to compare.
- * @returns Whether the two values are structurally equal.
+ * @return Whether the two values are structurally equal.
  */
 function jsonEquals(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
