@@ -233,6 +233,8 @@ void main() {
     late HttpServer server;
     late List<_SeenRequest> seen;
     late Future<void> Function(HttpRequest request) respond;
+    late List<_SeenRequest> releasesSeen;
+    late Future<void> Function(HttpRequest request) respondRelease;
     late DateTime now;
 
     File stateFile() =>
@@ -256,7 +258,7 @@ void main() {
       environment: environment ?? {'HOME': home.path},
       stderrHasTerminal: stderrHasTerminal,
       isWindows: isWindows,
-      endpoint: Uri.parse('http://127.0.0.1:${server.port}/tags'),
+      repositoryApi: Uri.parse('http://127.0.0.1:${server.port}/repo'),
       timeout: timeout,
       clock: () => now,
     );
@@ -272,14 +274,27 @@ void main() {
       seen = [];
       respond = (request) =>
           _reply(request, body: _tagList(['cli-v0.6.0', 'cli-v0.7.0']));
+      releasesSeen = [];
+      respondRelease = (request) =>
+          _reply(request, body: '{"draft":false,"prerelease":false}');
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((HttpRequest request) async {
         final headers = <String, List<String>>{};
         request.headers.forEach((String name, List<String> values) {
           headers[name] = values;
         });
-        seen.add((method: request.method, uri: request.uri, headers: headers));
-        await respond(request);
+        final _SeenRequest record = (
+          method: request.method,
+          uri: request.uri,
+          headers: headers,
+        );
+        if (request.uri.path.contains('/releases/tags/')) {
+          releasesSeen.add(record);
+          await respondRelease(request);
+        } else {
+          seen.add(record);
+          await respond(request);
+        }
       });
     });
 
@@ -310,7 +325,7 @@ void main() {
 
       final _SeenRequest request = seen.single;
       expect(request.method, 'GET');
-      expect(request.uri.path, '/tags');
+      expect(request.uri.path, '/repo/git/matching-refs/tags/cli-v');
       expect(request.uri.query, isEmpty);
       expect(request.headers['user-agent'], ['a2ui-cli']);
       expect(request.headers['accept'], ['application/vnd.github+json']);
@@ -366,6 +381,53 @@ void main() {
       );
 
       expect(await run(newCheck()), contains('0.6.0 \u2192 0.10.0\n'));
+    });
+
+    test('asks for the release of a newer tag', () async {
+      await run(newCheck());
+
+      final _SeenRequest request = releasesSeen.single;
+      expect(request.method, 'GET');
+      expect(request.uri.path, '/repo/releases/tags/cli-v0.7.0');
+      expect(request.uri.query, isEmpty);
+      expect(request.headers['user-agent'], ['a2ui-cli']);
+      expect(request.headers['accept'], ['application/vnd.github+json']);
+    });
+
+    test('does not ask for a release when no tag is newer', () async {
+      await run(newCheck(currentVersion: '0.7.0'));
+
+      expect(seen, hasLength(1));
+      expect(releasesSeen, isEmpty);
+    });
+
+    test('returns nothing while the newest tag has no published '
+        'release', () async {
+      final unpublished = <Future<void> Function(HttpRequest)>[
+        (request) => _reply(request, status: HttpStatus.notFound, body: '{}'),
+        (request) => _reply(request, body: '{"draft":true,"prerelease":false}'),
+        (request) => _reply(request, body: '{"draft":false,"prerelease":true}'),
+        (request) => _reply(request, body: '[]'),
+      ];
+      for (final response in unpublished) {
+        respondRelease = response;
+        expect(await run(newCheck()), isNull);
+        expect(readState().containsKey('latest_version'), isFalse);
+        now = now.add(const Duration(days: 1));
+      }
+      expect(releasesSeen, hasLength(4));
+    });
+
+    test('keeps naming the last published release while a newer tag has '
+        'none', () async {
+      expect(await run(newCheck()), contains('0.6.0 \u2192 0.7.0'));
+
+      now = now.add(const Duration(days: 1));
+      respond = (request) =>
+          _reply(request, body: _tagList(['cli-v0.7.0', 'cli-v0.8.0']));
+      respondRelease = (request) =>
+          _reply(request, status: HttpStatus.notFound, body: '{}');
+      expect(await run(newCheck()), contains('0.6.0 \u2192 0.7.0'));
     });
 
     test('returns nothing when no release is newer', () async {

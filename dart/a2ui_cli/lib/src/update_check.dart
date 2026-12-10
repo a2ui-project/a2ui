@@ -155,9 +155,9 @@ String _resolveLinks(String directory) {
 /// Call [start] before running the command and [finish] after it. Neither
 /// throws.
 final class UpdateCheck {
-  /// Lists every tag of the repository that starts with `cli-v`.
-  static final Uri defaultEndpoint = Uri.parse(
-    'https://api.github.com/repos/a2ui-project/a2ui/git/matching-refs/tags/cli-v',
+  /// GitHub API root of the repository whose `cli-v*` tags name the releases.
+  static final Uri defaultRepositoryApi = Uri.parse(
+    'https://api.github.com/repos/a2ui-project/a2ui',
   );
 
   /// Minimum time between two requests, and between two notices.
@@ -177,10 +177,11 @@ final class UpdateCheck {
   /// file lives under `%APPDATA%`.
   final bool isWindows;
 
-  /// URL that returns the tag list.
-  final Uri endpoint;
+  /// GitHub API root of the repository that is asked.
+  final Uri repositoryApi;
 
-  /// Upper bound on the request, including connecting and reading the body.
+  /// Upper bound on the requests of one check together, including connecting
+  /// and reading the bodies.
   final Duration timeout;
 
   final bool _allowed;
@@ -202,10 +203,10 @@ final class UpdateCheck {
     required Map<String, String> environment,
     required bool stderrHasTerminal,
     required this.isWindows,
-    Uri? endpoint,
+    Uri? repositoryApi,
     this.timeout = const Duration(milliseconds: 1500),
     DateTime Function()? clock,
-  }) : endpoint = endpoint ?? defaultEndpoint,
+  }) : repositoryApi = repositoryApi ?? defaultRepositoryApi,
        _clock = clock ?? DateTime.now,
        _stateFile = _resolveStateFile(environment, isWindows: isWindows),
        _allowed =
@@ -333,7 +334,29 @@ final class UpdateCheck {
   }
 
   Future<String?> _requestNewestRelease(io.HttpClient client) async {
-    final io.HttpClientRequest request = await client.getUrl(endpoint);
+    final String? newestTag = _newestRelease(
+      await _getJson(client, '$repositoryApi/git/matching-refs/tags/cli-v'),
+    );
+    if (newestTag == null || !_isNewer(newestTag, currentVersion)) {
+      return newestTag;
+    }
+    // A tag is pushed before its release is published, and the update
+    // commands install published releases.
+    final Object? release = await _getJson(
+      client,
+      '$repositoryApi/releases/tags/cli-v$newestTag',
+    );
+    final bool isPublished =
+        release is Map<String, Object?> &&
+        release['draft'] == false &&
+        release['prerelease'] == false;
+    return isPublished ? newestTag : null;
+  }
+
+  /// The decoded JSON body of a GET to [url], or `null` when the status is
+  /// not 200.
+  Future<Object?> _getJson(io.HttpClient client, String url) async {
+    final io.HttpClientRequest request = await client.getUrl(Uri.parse(url));
     request.headers.set(
       io.HttpHeaders.acceptHeader,
       'application/vnd.github+json',
@@ -342,8 +365,7 @@ final class UpdateCheck {
     if (response.statusCode != io.HttpStatus.ok) {
       return null;
     }
-    final String body = await response.transform(utf8.decoder).join();
-    return _newestRelease(jsonDecode(body));
+    return jsonDecode(await response.transform(utf8.decoder).join());
   }
 }
 
