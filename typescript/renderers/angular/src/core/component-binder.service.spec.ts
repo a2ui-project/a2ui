@@ -738,6 +738,7 @@ describe('ComponentBinder', () => {
           tabs: [{title: 'First', pane: 'pane-1'}],
         }),
         metadata: signal(undefined),
+        rawPayloadSignal: signal(undefined),
         onDestroyed: {subscribe: () => ({unsubscribe: () => {}})},
         disposed: false,
         isPlaceholder: false,
