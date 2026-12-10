@@ -2082,12 +2082,17 @@ class ExpressCompiler:
                 continue
             pos_args.append(arg)
 
+        checks_key = (
+            "checks"
+            if has_custom_check_rules and not is_checkable
+            else envelope_key("checks", ctx.at_least_v10)
+        )
         # A custom `checks` property takes a positional slot, unless `?check(...)`
-        # expressions fill it, which are written anywhere in the call.
+        # expressions target bare `checks`, which are written anywhere in the call.
         non_check_properties = (
             properties
             if "checks" in custom_envelope
-            and not (raw_checks and has_custom_check_rules)
+            and not (raw_checks and has_custom_check_rules and checks_key == "checks")
             else [p for p in properties if p != "checks"]
         )
 
@@ -2240,11 +2245,6 @@ class ExpressCompiler:
                     condition, message = self._compile_check(rc, raw_symbols, ctx)
                     compiled_checks.append({"condition": condition, "message": message})
             if compiled_checks:
-                checks_key = (
-                    "checks"
-                    if has_custom_check_rules and not is_checkable
-                    else envelope_key("checks", ctx.at_least_v10)
-                )
                 # `_` leaves a slot as None; a bare `checks` keyword collides with
                 # the v1.0 `@checks` envelope too.
                 if comp_dict.get(checks_key) is not None or (

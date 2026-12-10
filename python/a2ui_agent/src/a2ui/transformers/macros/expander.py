@@ -42,11 +42,9 @@ from a2ui.transformers.macros.macro import (
     _normalize_version_family,
     _validate_v1_0_macro_name,
 )
-from a2ui.transformers.macros.processor import (
-    _MacroProcessor,
-    _is_standard_check_rule_sequence_type,
-)
+from a2ui.transformers.macros.processor import _MacroProcessor
 from a2ui.utils import to_version_number
+from a2ui.utils._schema_helper import _is_standard_checks_schema
 from a2ui.utils.component_envelope import (
     ENVELOPE_MIXIN_NAMES,
     envelope_key,
@@ -267,6 +265,7 @@ class MacroExpander:
         self.catalog_id: str | None = catalog_id
         self._catalog_base_components: dict[str, set[str]] = {}
         self._catalog_helpers: dict[str, CatalogSchemaHelper] = {}
+        self._macro_has_standard_checks: dict[str, bool] = {}
         self._registered_base_catalog_ids: list[str] = []
         if catalog_id is not None:
             self._catalog_base_components[catalog_id] = set()
@@ -983,6 +982,15 @@ class MacroExpander:
             )
         }
 
+    def _has_standard_checks_param(self, meta: _MacroMetadata) -> bool:
+        """Returns whether ``meta`` synthesizes ``checks`` with the standard mixin schema."""
+        cached = self._macro_has_standard_checks.get(meta.name)
+        if cached is None:
+            props = meta.to_json_schema(use_v1_0=True).get("properties", {})
+            cached = _is_standard_checks_schema(props.get("checks"))
+            self._macro_has_standard_checks[meta.name] = cached
+        return cached
+
     def _expand_single_macro(
         self,
         comp: dict[str, Any],
@@ -1011,7 +1019,7 @@ class MacroExpander:
             and not checks_param.required
             and "checks" not in params
             and comp.get("@checks") is not None
-            and _is_standard_check_rule_sequence_type(checks_param.type_hint)
+            and self._has_standard_checks_param(meta)
         ):
             params["checks"] = comp["@checks"]
             checks_consumed_by_param = True

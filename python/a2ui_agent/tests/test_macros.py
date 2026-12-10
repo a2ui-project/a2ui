@@ -18,7 +18,7 @@ Cross-language macro expansion, parameter coercion, schema synthesis, catalog
 scoping, and error semantics are covered by ``conformance/agent/macros/macros.yaml``.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableSequence
 import copy
 from enum import Enum
 import json
@@ -2388,12 +2388,12 @@ def test_v10_macros_declaring_checks_and_accessibility_work_in_express_and_direc
             '<a2ui>\nsurface("e")\nroot = IntChecksField("C", 3,'
             ' ?required($/ok, "R"))\n</a2ui>'
         )
-    with pytest.raises(A2uiError, match="checks"):
+    with pytest.raises(A2uiError, match="provided multiple times"):
         parser2.parse_response(
             '<a2ui>\nsurface("e")\nroot = FormCard("E", checks=[{condition: $/ok,'
             ' message: "M"}], ?required($/ok, "R"))\n</a2ui>'
         )
-    with pytest.raises(A2uiError, match="checks"):
+    with pytest.raises(A2uiError, match="provided multiple times"):
         parser2.parse_response(
             '<a2ui>\nsurface("e")\nroot = OptionalFormCard("E", checks=[{condition:'
             ' $/ok, message: "M"}], ?required($/ok, "R"))\n</a2ui>'
@@ -2407,3 +2407,37 @@ def test_v10_macros_declaring_checks_and_accessibility_work_in_express_and_direc
     )
     root = default_lowered[0].create_surface.components[0]
     assert [c["message"] for c in root["@checks"]] == ["Default"]
+
+
+def test_v10_macro_unmapped_check_sequence_does_not_consume_at_checks():
+    """Optional checks hints not synthesized as CheckRule arrays leave @checks on the root."""
+
+    @macro
+    def MutableChecksField(
+        label: str,
+        checks: MutableSequence[builder_v1_0.CheckRule] | None = None,
+    ) -> builder_v1_0.TextField:
+        tag = "none" if checks is None else f"param:{len(checks)}"
+        return builder_v1_0.TextField(
+            label=f"{label}|{tag}",
+            value=builder_v1_0.DataBinding(path="/mut"),
+        )
+
+    exp = MacroExpander([MutableChecksField])
+    msg = UpdateComponentsMessageV10(
+        version="1.0",
+        updateComponents=UpdateComponentsV10(
+            surfaceId="s",
+            components=[{
+                "id": "m1",
+                "component": "MutableChecksField",
+                "@catalogId": exp.macro_catalog_id,
+                "label": "Field",
+                "@checks": [{"condition": {"@path": "/ok"}, "message": "Env"}],
+            }],
+        ),
+    )
+    lowered = exp.transform_to_transport([msg])
+    comp = lowered[0].update_components.components[0]
+    assert comp["label"] == "Field|none"
+    assert [c["message"] for c in comp["@checks"]] == ["Env"]
