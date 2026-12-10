@@ -607,6 +607,85 @@ surface("s1")
         ]),
       );
     });
+
+    test('compile accepts optional surfaceId override', () {
+      final compiler = ExpressCompiler([v1Basic]);
+
+      final List<AgentToRendererMessage> implicitSurface = compiler.compile(
+        'root = Text("Hello")',
+        surfaceId: 'custom_surface',
+      );
+      expect(
+        (implicitSurface.single.toJson()['createSurface']! as Map)['surfaceId'],
+        'custom_surface',
+      );
+
+      final List<AgentToRendererMessage> directiveWithoutId = compiler.compile(
+        'surface(sendDataModel=true)\nroot = Text("Hello")',
+        surfaceId: 'custom_surface',
+      );
+      expect(
+        (directiveWithoutId.single.toJson()['createSurface']!
+            as Map)['surfaceId'],
+        'custom_surface',
+      );
+
+      final List<AgentToRendererMessage> explicitDirective = compiler.compile(
+        'surface("explicit_surface")\nroot = Text("Hello")',
+        surfaceId: 'custom_surface',
+      );
+      expect(
+        (explicitDirective.single.toJson()['createSurface']!
+            as Map)['surfaceId'],
+        'explicit_surface',
+      );
+
+      final List<AgentToRendererMessage> dataOnly = compiler.compile(
+        r'$/count = 1',
+        surfaceId: 'data_surface',
+      );
+      expect(
+        (dataOnly.single.toJson()['updateDataModel']! as Map)['surfaceId'],
+        'data_surface',
+      );
+
+      final CatalogApi fnCatalog = Catalog.fromJson({
+        'catalogId': 'https://example.com/fn_surface.json',
+        'protocolVersion': '1.0',
+        'components': {
+          'Text': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'Text'},
+              'text': {'type': 'string'},
+            },
+            'required': ['component', 'text'],
+          },
+        },
+        'functions': {
+          'notify': {
+            'description': 'Shows a notification.',
+            'allowedCallers': 'agentOnly',
+            'parameters': {
+              'type': 'object',
+              'properties': {
+                'message': {'type': 'string'},
+              },
+              'required': ['message'],
+            },
+            'returnType': 'void',
+          },
+        },
+      });
+      final List<AgentToRendererMessage> callThenSurface = ExpressCompiler([
+        fnCatalog,
+      ]).compile('notify("Saved")\nroot = Text("Hi")', surfaceId: 'call_surf');
+      expect(callThenSurface, hasLength(2));
+      expect(
+        (callThenSurface[1].toJson()['createSurface']! as Map)['surfaceId'],
+        'call_surf',
+      );
+    });
   });
 
   group('rejects', () {

@@ -18,6 +18,12 @@ description: >-
   teaches the model the catalog, and parses its reply into A2UI messages.
 version: 0.6.0
 repository: https://github.com/a2ui-project/a2ui/tree/main/dart/a2ui_agent
+topics:
+  - a2ui
+  - generative-ui
+  - ai
+  - agents
+  - llm
 
 resolution: workspace
 
