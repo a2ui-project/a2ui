@@ -325,7 +325,8 @@ final class UpdateCheck {
   /// print on standard error, or `null`.
   ///
   /// A notice is returned when the newest known release is newer than
-  /// [currentVersion] and no notice was returned in the last [interval].
+  /// [currentVersion], no notice was returned in the last [interval], and
+  /// the time of this notice could be saved.
   Future<String?> finish() async {
     final io.File? file = _stateFile;
     if (!_started || file == null) {
@@ -344,7 +345,9 @@ final class UpdateCheck {
           latestVersion: newest,
           lastNotified: notify ? now : null,
         );
-        _writeState(file, _state);
+        if (!_writeState(file, _state) && notify) {
+          return null;
+        }
       }
       if (!notify) {
         return null;

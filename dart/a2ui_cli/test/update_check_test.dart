@@ -612,6 +612,28 @@ void main() {
       expect(seen, isEmpty);
     });
 
+    test('returns nothing when the time of the notice cannot be '
+        'saved', () async {
+      stateFile()
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          '{"last_checked":"2026-12-01T00:00:00.000Z",'
+          '"latest_version":"0.7.0"}',
+        );
+      Process.runSync('chmod', ['444', stateFile().path]);
+      try {
+        stateFile().openSync(mode: FileMode.append).closeSync();
+        markTestSkipped('this user can write to a read-only file');
+        return;
+      } on FileSystemException {
+        // The file is read-only for this user, as the test needs.
+      }
+
+      expect(await run(newCheck()), isNull);
+      expect(await run(newCheck()), isNull);
+      expect(seen, isEmpty);
+    }, skip: Platform.isWindows ? 'needs chmod' : null);
+
     test('finish returns nothing when start was not called', () async {
       expect(await newCheck().finish(), isNull);
       expect(seen, isEmpty);
