@@ -146,8 +146,6 @@ export class DataModel {
       return this;
     }
 
-    const lastSegment = segments.pop()!;
-
     const removes = value === undefined || (!preserveNull && value === null);
     if (removes && this.get(path) === undefined) {
       return this;
@@ -157,130 +155,130 @@ export class DataModel {
     // value the caller put there, and writing a path through it is the same
     // error as writing through a primitive at any other depth.
     if (this.data === undefined || this.data === null) {
-      this.data = {};
-    } else if (typeof this.data !== 'object') {
+      const root: Record<string, unknown> = {};
+      root[segments[0]] =
+        segments.length === 1
+          ? cloneValue(value)
+          : this.buildDetachedSubtree(path, segments.slice(1), value);
+      this.data = root;
+      this.notifySignals(path);
+      return this;
+    }
+
+    if (typeof this.data !== 'object') {
       throw new A2uiDataError(
         `Cannot set path '${path}': the data model root is a primitive value.`,
         path,
       );
     }
-    let current: any = this.data;
-    for (let i = 0; i < segments.length; i++) {
+
+    let current: Record<string, unknown> | unknown[] = this.data;
+    for (let i = 0; i < segments.length - 1; i++) {
       const segment = segments[i];
+      let nextVal: unknown;
 
       if (Array.isArray(current)) {
-        if (!isNumeric(segment)) {
-          throw new A2uiDataError(
-            `Cannot use non-numeric segment '${segment}' on an array in path '${path}'.`,
-            path,
-          );
-        }
-
-        const index = parseInt(segment, 10);
-        if (index > MAX_ARRAY_INDEX) {
-          throw new A2uiDataError(
-            `Cannot set path '${path}': array index '${segment}' exceeds maximum supported index (${MAX_ARRAY_INDEX}).`,
-            path,
-          );
-        }
-
-        // If we encounter a primitive where a container is expected, we cannot
-        // proceed. We allow undefined/null to be overwritten by a new
-        // container.
-        const val = current[index];
-        if (val !== undefined && val !== null && typeof val !== 'object') {
-          throw new A2uiDataError(
-            `Cannot set path '${path}': segment '${segment}' is a primitive value.`,
-            path,
-          );
-        }
-
-        if (val === undefined || val === null) {
-          const nextSegment = i < segments.length - 1 ? segments[i + 1] : lastSegment;
-          if (isNumeric(nextSegment)) {
-            const nextIdx = parseInt(nextSegment, 10);
-            if (nextIdx > MAX_ARRAY_INDEX) {
-              throw new A2uiDataError(
-                `Cannot set path '${path}': array index '${nextSegment}' exceeds maximum supported index (${MAX_ARRAY_INDEX}).`,
-                path,
-              );
-            }
-            current[index] = [];
-          } else {
-            current[index] = {};
-          }
+        const index = this.parseArrayIndex(path, segment);
+        nextVal = current[index];
+        if (nextVal === undefined || nextVal === null) {
+          current[index] = this.buildDetachedSubtree(path, segments.slice(i + 1), value);
+          this.notifySignals(path);
+          return this;
         }
       } else {
         // Ensure we only inspect own properties to prevent inherited
         // Object.prototype properties (e.g., toString) from being treated as
         // existing state.
-        const hasOwnProp = Object.prototype.hasOwnProperty.call(current, segment);
-        if (hasOwnProp) {
-          const propVal = current[segment];
-          // If we encounter a primitive where a container is expected, we
-          // cannot proceed. We allow undefined/null to be overwritten by a new
-          // container.
-          if (propVal !== undefined && propVal !== null && typeof propVal !== 'object') {
-            throw new A2uiDataError(
-              `Cannot set path '${path}': segment '${segment}' is a primitive value.`,
-              path,
-            );
-          }
-        }
-
-        if (!hasOwnProp || current[segment] === undefined || current[segment] === null) {
-          const nextSegment = i < segments.length - 1 ? segments[i + 1] : lastSegment;
-          if (isNumeric(nextSegment)) {
-            const nextIdx = parseInt(nextSegment, 10);
-            if (nextIdx > MAX_ARRAY_INDEX) {
-              throw new A2uiDataError(
-                `Cannot set path '${path}': array index '${nextSegment}' exceeds maximum supported index (${MAX_ARRAY_INDEX}).`,
-                path,
-              );
-            }
-            current[segment] = [];
-          } else {
-            current[segment] = {};
-          }
+        nextVal = Object.prototype.hasOwnProperty.call(current, segment)
+          ? current[segment]
+          : undefined;
+        if (nextVal === undefined || nextVal === null) {
+          current[segment] = this.buildDetachedSubtree(path, segments.slice(i + 1), value);
+          this.notifySignals(path);
+          return this;
         }
       }
 
-      current = current[segment];
+      if (typeof nextVal !== 'object') {
+        throw new A2uiDataError(
+          `Cannot set path '${path}': segment '${segment}' is a primitive value.`,
+          path,
+        );
+      }
+
+      current = nextVal as Record<string, unknown> | unknown[];
     }
 
+    const lastSegment = segments[segments.length - 1];
     if (Array.isArray(current)) {
-      if (!isNumeric(lastSegment)) {
-        throw new A2uiDataError(
-          `Cannot use non-numeric segment '${lastSegment}' on an array in path '${path}'.`,
-          path,
-        );
-      }
-      const lastIndex = parseInt(lastSegment, 10);
-      if (lastIndex > MAX_ARRAY_INDEX) {
-        throw new A2uiDataError(
-          `Cannot set path '${path}': array index '${lastSegment}' exceeds maximum supported index (${MAX_ARRAY_INDEX}).`,
-          path,
-        );
-      }
-    }
-
-    if (removes) {
-      if (Array.isArray(current)) {
-        const idx = parseInt(lastSegment, 10);
+      const lastIndex = this.parseArrayIndex(path, lastSegment);
+      if (removes) {
         // Deleting an index past the end of the array is a no-op. Assigning
         // here would extend `length` and materialise entries never set.
-        if (idx < current.length) {
-          current[idx] = undefined;
+        if (lastIndex < current.length) {
+          current[lastIndex] = undefined;
         }
       } else {
-        delete current[lastSegment];
+        current[lastIndex] = cloneValue(value);
       }
+    } else if (removes) {
+      delete current[lastSegment];
     } else {
       current[lastSegment] = cloneValue(value);
     }
 
     this.notifySignals(path);
     return this;
+  }
+
+  // Builds newly auto-vivified containers off `this.data` so a later bounds
+  // error or clone failure throws without leaving partial mutations behind.
+  private buildDetachedSubtree(
+    path: string,
+    remainingSegments: readonly string[],
+    value: unknown,
+  ): Record<string, unknown> | unknown[] {
+    const root: Record<string, unknown> | unknown[] = isNumeric(remainingSegments[0]) ? [] : {};
+    let current = root;
+
+    for (let i = 0; i < remainingSegments.length - 1; i++) {
+      const segment = remainingSegments[i];
+      const child: Record<string, unknown> | unknown[] = isNumeric(remainingSegments[i + 1])
+        ? []
+        : {};
+      if (Array.isArray(current)) {
+        current[this.parseArrayIndex(path, segment)] = child;
+      } else {
+        current[segment] = child;
+      }
+      current = child;
+    }
+
+    const leafSegment = remainingSegments[remainingSegments.length - 1];
+    if (Array.isArray(current)) {
+      const leafIndex = this.parseArrayIndex(path, leafSegment);
+      current[leafIndex] = cloneValue(value);
+    } else {
+      current[leafSegment] = cloneValue(value);
+    }
+    return root;
+  }
+
+  private parseArrayIndex(path: string, segment: string): number {
+    if (!isNumeric(segment)) {
+      throw new A2uiDataError(
+        `Cannot use non-numeric segment '${segment}' on an array in path '${path}'.`,
+        path,
+      );
+    }
+    const index = parseInt(segment, 10);
+    if (index > MAX_ARRAY_INDEX) {
+      throw new A2uiDataError(
+        `Cannot set path '${path}': array index '${segment}' exceeds maximum supported index (${MAX_ARRAY_INDEX}).`,
+        path,
+      );
+    }
+    return index;
   }
 
   /**

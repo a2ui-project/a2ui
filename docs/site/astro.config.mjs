@@ -184,6 +184,10 @@ export default defineConfig({
               slug: 'quickstart/step-by-step',
             },
             {
+              label: 'When to Use A2UI',
+              slug: 'when-to-use-a2ui',
+            },
+            {
               label: 'Playground ↗',
               link: 'https://go.copilotkit.ai/a2ui-playground',
               attrs: {target: '_blank', rel: 'noopener noreferrer'},

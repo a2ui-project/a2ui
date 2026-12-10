@@ -99,7 +99,7 @@ class _TriagePageState extends State<TriagePage> {
               ),
           ],
         ),
-        title: const SelectionArea(child: Text('A2UI triage')),
+        title: const SelectionArea(child: Text('go/a2ui-triage-ui')),
         actions: [
           if (controller.isConnected) ...[
             Tooltip(
