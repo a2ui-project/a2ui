@@ -218,24 +218,94 @@ class DataModel {
   /// sets an in-bounds list slot to `null`, or resets the root to `{}`.
   void delete(String path) => set(path, null);
 
+  static int _requireListIndex(String segment, String path) {
+    final int? index = _parseListIndex(segment);
+    if (index == null) {
+      throw A2uiDataError(
+        "Cannot use non-numeric segment '$segment' on a list.",
+        path: path,
+      );
+    }
+    if (index < 0 || index > maxAutoVivifyIndex) {
+      throw A2uiDataError(
+        'List index out of bounds: $index (max $maxAutoVivifyIndex)',
+        path: path,
+      );
+    }
+    return index;
+  }
+
+  /// Validates every segment of a non-empty [set] path before mutating [_data].
+  static void _validateSetPath(
+    Object? root,
+    List<String> segments,
+    String path,
+  ) {
+    if (root != null && root is! Map && root is! List) {
+      throw A2uiDataError(
+        "Cannot set path '$path': "
+        'the data model root is a primitive value.',
+        path: path,
+      );
+    }
+
+    Object? current = root ?? const <String, Object?>{};
+    for (var i = 0; i < segments.length - 1; i++) {
+      final String segment = segments[i];
+      final String nextSegment = segments[i + 1];
+      final isNextNumeric = _parseListIndex(nextSegment) != null;
+
+      if (current is Map<String, Object?>) {
+        current =
+            current[segment] ??
+            (isNextNumeric ? const <Object?>[] : const <String, Object?>{});
+      } else if (current is List<Object?>) {
+        final int index = _requireListIndex(segment, path);
+        final Object? next = index < current.length ? current[index] : null;
+        current =
+            next ??
+            (isNextNumeric ? const <Object?>[] : const <String, Object?>{});
+      } else {
+        throw A2uiDataError(
+          "Cannot set path '$path': intermediate segment '$segment' is a "
+          'primitive.',
+          path: path,
+        );
+      }
+    }
+
+    final String lastSegment = segments.last;
+    if (current is Map<String, Object?>) {
+      return;
+    }
+    if (current is List<Object?>) {
+      _requireListIndex(lastSegment, path);
+      return;
+    }
+    // The parent resolved to a primitive, so there is nothing to write into.
+    // Dropping the write would hide a malformed path.
+    throw A2uiDataError(
+      "Cannot set path '$path': '$lastSegment' is a property of a "
+      'primitive value.',
+      path: path,
+    );
+  }
+
   /// Updates data at a specific path and notifies subscribers.
   void set(String path, Object? value) {
     final List<String> segments = _parsePointer(path);
     if (segments.isNotEmpty && value == null && !_hasSegments(segments)) {
       return;
     }
+    if (segments.isNotEmpty) {
+      _validateSetPath(_data, segments, path);
+    }
+    final Object? ownedValue = value == null ? null : _own(value);
 
     batch(() {
       if (segments.isEmpty) {
-        _data = _own(value) ?? <String, Object?>{};
+        _data = ownedValue ?? <String, Object?>{};
       } else {
-        if (_data != null && _data is! Map && _data is! List) {
-          throw A2uiDataError(
-            "Cannot set path '$path': "
-            'the data model root is a primitive value.',
-            path: path,
-          );
-        }
         _data ??= <String, Object?>{};
         Object? current = _data;
         for (var i = 0; i < segments.length - 1; i++) {
@@ -250,77 +320,37 @@ class DataModel {
                   : <String, Object?>{};
             }
             current = current[segment];
-          } else if (current is List<Object?>) {
-            final int? index = _parseListIndex(segment);
-            if (index == null) {
-              throw A2uiDataError(
-                "Cannot use non-numeric segment '$segment' on a list.",
-                path: path,
-              );
-            }
-            if (index < 0 || index > maxAutoVivifyIndex) {
-              throw A2uiDataError(
-                'List index out of bounds: $index (max $maxAutoVivifyIndex)',
-                path: path,
-              );
-            }
-            while (current.length <= index) {
-              current.add(null);
-            }
-            if (current[index] == null) {
-              current[index] = isNextNumeric
-                  ? <Object?>[]
-                  : <String, Object?>{};
-            }
-            current = current[index];
           } else {
-            throw A2uiDataError(
-              "Cannot set path '$path': intermediate segment '$segment' is a "
-              'primitive.',
-              path: path,
-            );
+            final list = current! as List<Object?>;
+            final int index = _parseListIndex(segment)!;
+            while (list.length <= index) {
+              list.add(null);
+            }
+            list[index] ??= isNextNumeric ? <Object?>[] : <String, Object?>{};
+            current = list[index];
           }
         }
 
         final String lastSegment = segments.last;
         if (current is Map<String, Object?>) {
-          if (value == null) {
+          if (ownedValue == null) {
             current.remove(lastSegment);
           } else {
-            current[lastSegment] = _own(value);
-          }
-        } else if (current is List<Object?>) {
-          final int? index = _parseListIndex(lastSegment);
-          if (index == null) {
-            throw A2uiDataError(
-              "Cannot use non-numeric segment '$lastSegment' on a list.",
-              path: path,
-            );
-          }
-          if (index < 0 || index > maxAutoVivifyIndex) {
-            throw A2uiDataError(
-              'List index out of bounds: $index (max $maxAutoVivifyIndex)',
-              path: path,
-            );
-          }
-          // A delete of an index that does not exist leaves the list
-          // unchanged. Only a write may extend a list.
-          if (value != null) {
-            while (current.length <= index) {
-              current.add(null);
-            }
-            current[index] = _own(value);
-          } else if (index < current.length) {
-            current[index] = null;
+            current[lastSegment] = ownedValue;
           }
         } else {
-          // The parent resolved to a primitive, so there is nothing to
-          // write into. Dropping the write would hide a malformed path.
-          throw A2uiDataError(
-            "Cannot set path '$path': '$lastSegment' is a property of a "
-            'primitive value.',
-            path: path,
-          );
+          final list = current! as List<Object?>;
+          final int index = _parseListIndex(lastSegment)!;
+          // A delete of an index that does not exist leaves the list
+          // unchanged. Only a write may extend a list.
+          if (ownedValue != null) {
+            while (list.length <= index) {
+              list.add(null);
+            }
+            list[index] = ownedValue;
+          } else if (index < list.length) {
+            list[index] = null;
+          }
         }
       }
 
