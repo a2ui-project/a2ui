@@ -230,13 +230,14 @@ def _should_include_dataset(
     filter_names: Sequence[str] | None,
     default_datasets: frozenset[str] | None,
     file_path: str | Path | None,
+    allow_opt_in: bool = False,
 ) -> bool:
     """Returns True when `item_dataset` passes explicit, default, and opt-in filters."""
     if filter_names:
         return item_dataset in filter_names
     if default_datasets is not None:
         return item_dataset in default_datasets
-    return bool(file_path) or item_dataset not in OPT_IN_DATASETS
+    return bool(file_path) or allow_opt_in or item_dataset not in OPT_IN_DATASETS
 
 
 def load_a2ui_dataset(
@@ -305,11 +306,16 @@ def load_a2ui_dataset(
         for yaml_file in sorted(DATASETS_DIR.glob("*.yaml")):
             target_files.append(yaml_file)
 
-    is_json = format_name is None or format_name == "direct_json"
     is_decision = format_name == "decision" or strategy == "decision"
+    is_json = not is_decision and (format_name is None or format_name == "direct_json")
     default_datasets = (
         OPT_IN_DATASETS
-        if (is_decision and not file_path and track == "all" and split == "all")
+        if (
+            is_decision
+            and not file_path
+            and track in ("all", "cuj")
+            and split in ("all", "dev")
+        )
         else None
     )
     samples: list[Sample] = []
@@ -328,6 +334,7 @@ def load_a2ui_dataset(
                 filter_names=filter_names,
                 default_datasets=default_datasets,
                 file_path=file_path,
+                allow_opt_in=is_decision,
             ):
                 continue
 
@@ -366,7 +373,7 @@ def load_a2ui_dataset(
             )
             default_workflow = (
                 ""
-                if format_name == "decision"
+                if is_decision
                 else (
                     DEFAULT_WORKFLOW_DESCRIPTION
                     if is_json

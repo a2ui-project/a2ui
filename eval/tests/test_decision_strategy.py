@@ -195,7 +195,7 @@ def test_express_fallback_includes_original_user_request(monkeypatch: Any) -> No
 
         async def generate(self, messages: list[Any]) -> Any:
             captured_messages.extend(messages)
-            return SimpleNamespace(completion="")
+            return SimpleNamespace(completion='<a2ui>\nroot = Text("ok")\n</a2ui>')
 
     monkeypatch.setattr(decision_mod, "get_model", lambda: _FakeModel())
     fake_state = SimpleNamespace(
@@ -284,7 +284,9 @@ def test_express_fallback_accumulates_usage(
             usage_state["output"] += 80
             usage_state["cache_read"] += 20
             usage_state["reasoning"] += 15
-            return SimpleNamespace(completion="", time=1.25)
+            return SimpleNamespace(
+                completion='<a2ui>\nroot = Text("ok")\n</a2ui>', time=1.25
+            )
 
     monkeypatch.setattr(utils_mod, "sample_model_usage", fake_sample_usage)
     monkeypatch.setattr(decision_mod, "get_model", lambda: _FakeModel())
@@ -795,3 +797,256 @@ def test_main_rejects_unpaired_decision_multi_strategy_without_dataset(
     )
     with pytest.raises(ValueError, match="requires an explicit --dataset"):
         eval_main.main()
+
+
+def test_empty_express_fallback_raises_a2ui_error() -> None:
+    """M1: _compile_fallback_express raises A2uiError when no <a2ui> block compiles."""
+    from a2ui.agent import ExpressFormat
+    from a2ui.core import A2uiError
+    from a2ui_eval.runner import build_catalogs_and_examples
+    from a2ui_eval.strategies.decision import _compile_fallback_express
+
+    catalog_path = str(
+        Path(__file__).resolve().parents[2] / "catalogs/basic/v1/catalog.json"
+    )
+    catalogs, _ = build_catalogs_and_examples(catalog_path, "1.0", None)
+    fmt = ExpressFormat(catalogs, surface_id="main", version="1.0")
+    with pytest.raises(A2uiError, match="produced no A2UI messages"):
+        _compile_fallback_express(fmt, "Sorry, I cannot render that.")
+
+
+def test_record_decision_metadata_skips_zero_stats_on_empty_results() -> None:
+    """M2: empty results do not stamp 0.0 latency / 0 calls and clear stale outcomes."""
+    from types import SimpleNamespace
+
+    from a2ui_eval.strategies.decision import _record_decision_metadata
+
+    state = SimpleNamespace(
+        metadata={
+            "decision_tier": "template",
+            "decision_template_id": "status_card",
+        }
+    )
+    _record_decision_metadata(state, "gemini", "gemini-decision-1", [])  # type: ignore[arg-type]
+    assert state.metadata["decision_backend"] == "gemini"
+    assert "decision_latency_ms" not in state.metadata
+    assert "decision_calls" not in state.metadata
+    assert state.metadata["decision_tier"] is None
+    assert state.metadata["decision_template_id"] is None
+
+
+def test_summarize_log_groups_separates_decision_model_ids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """M3: logs with different decision_model_id on the same backend stay separate."""
+    import compare_strategies
+
+    logs = {
+        "m1.eval": {
+            "eval": {
+                "model": "google/gemini-3.6-flash",
+                "task_args": {"dataset": "decision_v1_0"},
+                "metadata": {"version": "1.0", "strategy": "decision"},
+            },
+            "samples": [{
+                "scores": {},
+                "metadata": {
+                    "decision_backend": "gemini",
+                    "decision_model_id": "decision-v1",
+                    "decision_latency_ms": 40.0,
+                },
+            }],
+        },
+        "m2.eval": {
+            "eval": {
+                "model": "google/gemini-3.6-flash",
+                "task_args": {"dataset": "decision_v1_0"},
+                "metadata": {"version": "1.0", "strategy": "decision"},
+            },
+            "samples": [{
+                "scores": {},
+                "metadata": {
+                    "decision_backend": "gemini",
+                    "decision_model_id": "decision-v2",
+                    "decision_latency_ms": 80.0,
+                },
+            }],
+        },
+    }
+    monkeypatch.setattr(compare_strategies, "load_log_data", lambda p: logs[p])
+    rows = compare_strategies.summarize_log_groups(["m1.eval", "m2.eval"])
+    assert len(rows) == 2
+    assert {r["decision_model_id"] for r in rows} == {"decision-v1", "decision-v2"}
+
+
+def test_main_scopes_strategy_options_and_rejects_unknown_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """M6 & M7: strategy_options are validated upfront and scoped per strategy."""
+    import main as eval_main
+
+    # Unknown key for non-decision strategy raises immediately.
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "main.py",
+            "--strategies",
+            "express",
+            "--strategy-option",
+            "decision_backend=mock",
+        ],
+    )
+    with pytest.raises(ValueError, match="Unknown --strategy-option"):
+        eval_main.main()
+
+    # In a paired run, decision_* options go only to decision, not express.
+    parser = eval_main._build_arg_parser()
+    args = parser.parse_args([
+        "--dataset",
+        "decision_v1_0",
+        "--strategies",
+        "decision,express",
+        "--strategy-option",
+        "decision_backend=mock",
+        "--strategy-option",
+        "decision_model=custom-m",
+    ])
+    captured: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_task(**kwargs: Any) -> Any:
+        captured.append((kwargs["strategy"], kwargs))
+        return object()
+
+    monkeypatch.setattr(eval_main, "_task_function", lambda _v: fake_task)
+    runtime = eval_main.resolve_runtime_settings(args)
+    parsed_opts = eval_main.parse_strategy_options(args.strategy_options)
+    eval_main._build_single_task(
+        "express",
+        "1.0",
+        ["decision_v1_0"],
+        args=args,
+        grading_model="google/gemini-3.6-flash",
+        runtime=runtime,
+        tags=None,
+        parsed_strategy_options=parsed_opts,
+    )
+    eval_main._build_single_task(
+        "decision",
+        "1.0",
+        ["decision_v1_0"],
+        args=args,
+        grading_model="google/gemini-3.6-flash",
+        runtime=runtime,
+        tags=None,
+        parsed_strategy_options=parsed_opts,
+    )
+    assert "strategy_options" not in captured[0][1]
+    assert captured[1][1]["strategy_options"] == {
+        "decision_backend": "mock",
+        "decision_model": "custom-m",
+    }
+
+
+def test_decision_system_prompt_and_compile_happy_path_end_to_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """M8 & L1: real decision_system_prompt + compile_decision_payload happy path."""
+    import asyncio
+    import json as json_mod
+    from types import SimpleNamespace
+
+    from inspect_ai.model import (
+        ChatCompletionChoice,
+        ChatMessageAssistant,
+        ChatMessageSystem,
+        ChatMessageUser,
+        ModelName,
+        ModelOutput,
+    )
+    from inspect_ai.solver import TaskState
+
+    from a2ui_eval.strategies import decision as decision_mod
+
+    class _FakeFallbackModel:
+        name = "google/gemini-3.6-flash"
+
+        async def generate(self, messages: list[Any], **kwargs: Any) -> Any:
+            del messages, kwargs
+            return SimpleNamespace(
+                completion='<a2ui>\nroot = Text("prod-1: healthy")\n</a2ui>',
+                time=0.25,
+            )
+
+    monkeypatch.setattr(decision_mod, "get_model", lambda: _FakeFallbackModel())
+
+    state = TaskState(
+        model=ModelName("google/gemini-3.6-flash"),
+        sample_id="happy",
+        epoch=1,
+        input="Show server health",
+        messages=[ChatMessageUser(content="Show server health")],
+        metadata={
+            "catalog": "catalogs/basic/v1/catalog.json",
+            "system_prompt": "Keep summaries concise.",
+            "allowed_surface_ids": ["main"],
+            "initial_state": [
+                {
+                    "version": "1.0",
+                    "createSurface": {
+                        "surfaceId": "main",
+                        "catalogId": (
+                            "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+                        ),
+                    },
+                },
+                {
+                    "version": "1.0",
+                    "updateComponents": {
+                        "surfaceId": "main",
+                        "components": [
+                            {"id": "root", "component": "Text", "text": "Old"}
+                        ],
+                    },
+                },
+            ],
+        },
+        output=ModelOutput(
+            model="google/gemini-3.6-flash",
+            choices=[
+                ChatCompletionChoice(
+                    message=ChatMessageAssistant(
+                        content=(
+                            "Here is the status:\n\n<a2ui>\n"
+                            + json_mod.dumps({
+                                "surfaceId": "main",
+                                "intent": "Display server health summary",
+                                "payload": {"host": "prod-1", "status": "healthy"},
+                            })
+                            + "\n</a2ui>"
+                        )
+                    )
+                )
+            ],
+        ),
+    )
+
+    async def unused_generate(s: TaskState, **kwargs: Any) -> TaskState:
+        raise AssertionError("generate should not be called on clean first attempt")
+
+    prompt_solver = decision_mod.decision_system_prompt("1.0")
+    asyncio.run(prompt_solver(state, unused_generate))
+    assert isinstance(state.messages[0], ChatMessageSystem)
+    assert "Keep summaries concise." in str(state.messages[0].content)
+    assert "<a2ui>" in str(state.messages[0].content)
+
+    compile_solver = decision_mod.compile_decision_payload(
+        "1.0", decision_backend="mock"
+    )
+    asyncio.run(compile_solver(state, unused_generate))
+    assert state.metadata["compile_status"] == "clean"
+    assert state.metadata["compiled_messages"]
+    assert "<a2ui-json>" in (state.output.completion or "")
+    assert "Here is the status:" in (state.output.completion or "")
+    assert state.metadata["decision_backend"] == "mock"
+    assert state.metadata["decision_calls"] >= 1

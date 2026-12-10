@@ -31,7 +31,7 @@ from a2ui_eval.runner import (
     validate_strategy,
     validate_version,
 )
-from a2ui_eval.strategies import STRATEGIES
+from a2ui_eval.strategies import STRATEGIES, STRATEGY_SPECIFIC_OPTIONS
 from tasks import (
     a2ui_v0_9_1_eval,
     a2ui_v1_0_eval,
@@ -547,6 +547,7 @@ def _build_single_task(
     grading_model: str,
     runtime: dict[str, Any],
     tags: str | None,
+    parsed_strategy_options: dict[str, str] | None = None,
 ) -> Task:
     """Builds and filters a single Inspect `Task` for `(strat, task_version)`.
 
@@ -582,9 +583,17 @@ def _build_single_task(
         task_kwargs["track"] = args.track
     if args.score_all_stage3:
         task_kwargs["score_all_stage3"] = True
-    strategy_options = parse_strategy_options(args.strategy_options)
-    if strategy_options:
-        task_kwargs["strategy_options"] = strategy_options
+    all_strategy_options = (
+        parsed_strategy_options
+        if parsed_strategy_options is not None
+        else parse_strategy_options(args.strategy_options)
+    )
+    accepted = STRATEGY_SPECIFIC_OPTIONS.get(strat, frozenset())
+    scoped_options = {
+        key: value for key, value in all_strategy_options.items() if key in accepted
+    }
+    if scoped_options:
+        task_kwargs["strategy_options"] = scoped_options
 
     task_obj = task_func(**task_kwargs)
     _filter_task_prompts(task_obj, args.prompt)
@@ -658,6 +667,17 @@ def main() -> None:
 
     selected_datasets = split_dataset_names(args.datasets or args.dataset)
     selected_strategies = parse_strategies(args.strategies)
+    parsed_strategy_options = parse_strategy_options(args.strategy_options)
+    if parsed_strategy_options:
+        accepted_keys = set().union(*(
+            STRATEGY_SPECIFIC_OPTIONS.get(s, frozenset()) for s in selected_strategies
+        ))
+        unknown_keys = sorted(set(parsed_strategy_options) - accepted_keys)
+        if unknown_keys:
+            raise ValueError(
+                "Unknown --strategy-option key(s) for strategies"
+                f" {', '.join(selected_strategies)}: {', '.join(unknown_keys)}"
+            )
     if (
         not selected_datasets
         and "decision" in selected_strategies
@@ -692,6 +712,7 @@ def main() -> None:
             grading_model=grading_model,
             runtime=runtime,
             tags=tags,
+            parsed_strategy_options=parsed_strategy_options,
         )
         for strat, task_version, task_datasets in task_plan
     ]

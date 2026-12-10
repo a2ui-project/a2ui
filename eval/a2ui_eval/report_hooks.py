@@ -57,7 +57,9 @@ def _first_meta_str(samples: Sequence[Mapping[str, Any]], key: str) -> str | Non
     return None
 
 
-def _numeric_meta(samples: Sequence[Mapping[str, Any]], key: str) -> list[float]:
+def numeric_metadata_values(
+    samples: Sequence[Mapping[str, Any]], key: str
+) -> list[float]:
     """Collects non-null numeric metadata values for `key` across `samples`."""
     values: list[float] = []
     for sample in samples:
@@ -74,8 +76,8 @@ def decision_summarize_samples(
     if not samples or not _has_decision_metadata(samples):
         return {}
 
-    decision_lats = _numeric_meta(samples, "decision_latency_ms")
-    decision_calls = _numeric_meta(samples, "decision_calls")
+    decision_lats = numeric_metadata_values(samples, "decision_latency_ms")
+    decision_calls = numeric_metadata_values(samples, "decision_calls")
     fallback_count = sum(
         1 for s in samples if (s.get("metadata") or {}).get("decision_fallback")
     )
@@ -94,11 +96,7 @@ def decision_summarize_samples(
 
 def decision_group_variant(samples: Sequence[Mapping[str, Any]]) -> str | None:
     """Returns the decision backend name used by `samples`, if any."""
-    for sample in samples:
-        backend = (sample.get("metadata") or {}).get("decision_backend")
-        if backend:
-            return str(backend)
-    return None
+    return _first_meta_str(samples, "decision_backend")
 
 
 def _format_decision_path(sample: Mapping[str, Any]) -> str:
@@ -120,13 +118,7 @@ def decision_sample_columns(
     samples: Sequence[Mapping[str, Any]],
 ) -> list[tuple[str, Callable[[Mapping[str, Any]], str]]]:
     """Returns extra markdown summary columns when `samples` carry decision metadata."""
-    if not any(
-        (s.get("metadata") or {}).get("decision_tier")
-        or (s.get("metadata") or {}).get("decision_template_id")
-        or (s.get("metadata") or {}).get("decision_backend")
-        or (s.get("metadata") or {}).get("decision_latency_ms") is not None
-        for s in samples
-    ):
+    if not _has_decision_metadata(samples):
         return []
     return [
         ("Path", _format_decision_path),
@@ -211,4 +203,5 @@ __all__ = [
     "decision_group_variant",
     "decision_sample_columns",
     "decision_summarize_samples",
+    "numeric_metadata_values",
 ]

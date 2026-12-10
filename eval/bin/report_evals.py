@@ -32,6 +32,7 @@ if str(EVAL_DIR) not in sys.path:
 from a2ui_eval.report_hooks import (  # noqa: E402
     collect_sample_columns,
     collect_strategy_summary,
+    numeric_metadata_values,
 )
 
 STAGE1_SCORER = "stage1_schema_scorer"
@@ -554,16 +555,6 @@ def print_results_summary(
     print("==================================")
 
 
-def _numeric_metadata_values(samples: list[dict[str, Any]], key: str) -> list[float]:
-    """Collects non-null numeric metadata values for `key` across `samples`."""
-    values: list[float] = []
-    for sample in samples:
-        raw = (sample.get("metadata") or {}).get(key)
-        if raw is not None:
-            values.append(float(raw))
-    return values
-
-
 def _optional_median(values: list[float]) -> float | None:
     """Returns `statistics.median(values)` when `values` is non-empty."""
     return statistics.median(values) if values else None
@@ -587,7 +578,7 @@ def _uncached_samples(
     samples: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], bool]:
     """Filters out cached 0-token samples and reports whether any sample was cached."""
-    inputs = _numeric_metadata_values(samples, "inference_input_tokens")
+    inputs = numeric_metadata_values(samples, "inference_input_tokens")
     cached = any(tok == 0.0 for tok in inputs)
     if not cached:
         return samples, False
@@ -626,13 +617,13 @@ def strategy_summary(log_data: dict[str, Any]) -> dict[str, Any]:
         "judge_pass_rate": judge_pass_cnt / total,
         "combined_pass_rate": both_pass_cnt / total,
         "median_input_tokens": _optional_median(
-            _numeric_metadata_values(uncached, "inference_input_tokens")
+            numeric_metadata_values(uncached, "inference_input_tokens")
         ),
         "median_output_tokens": _optional_median(
-            _numeric_metadata_values(uncached, "inference_output_tokens")
+            numeric_metadata_values(uncached, "inference_output_tokens")
         ),
         "median_duration_seconds": _optional_median(
-            _numeric_metadata_values(uncached, "inference_duration_seconds")
+            numeric_metadata_values(uncached, "inference_duration_seconds")
         ),
         "cached": cached,
     }

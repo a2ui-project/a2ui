@@ -592,10 +592,18 @@ def test_decision_v1_0_dataset_is_default_for_decision_and_opt_in_for_others(
         version="1.0", format_name="decision", split="held_out"
     )
     assert [s.metadata["name"] for s in heldout_ds if s.metadata] == ["heldoutPrompt"]
+    # H1: --split dev and --track cuj keep decision_v1_0 for decision runs.
+    dev_ds = load_a2ui_dataset(version="1.0", format_name="decision", split="dev")
+    assert [s.metadata["name"] for s in dev_ds if s.metadata] == ["decisionPrompt"]
+    cuj_ds = load_a2ui_dataset(version="1.0", format_name="decision", track="cuj")
+    assert [s.metadata["name"] for s in cuj_ds if s.metadata] == ["decisionPrompt"]
+    # M4: strategy="decision" without format_name omits Direct JSON workflow rules.
     strategy_only_ds = load_a2ui_dataset(version="1.0", strategy="decision")
     assert [s.metadata["name"] for s in strategy_only_ds if s.metadata] == [
         "decisionPrompt"
     ]
+    assert strategy_only_ds[0].metadata is not None
+    assert strategy_only_ds[0].metadata["generation_rules"] == ""
 
     real_decision_file = GIT_ROOT / "eval" / "datasets" / "decision_v1_0.yaml"
     if real_decision_file.is_file() and not real_decision_file.read_bytes().startswith(

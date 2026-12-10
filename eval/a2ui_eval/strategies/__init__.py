@@ -21,17 +21,6 @@ from typing import Any
 
 from inspect_ai.solver import Solver
 
-from ..report_hooks import (
-    STRATEGY_REPORT_HOOKS,
-    SampleColumn,
-    StrategyReportHooks,
-    collect_group_variant,
-    collect_sample_columns,
-    collect_strategy_summary,
-    decision_group_variant,
-    decision_sample_columns,
-    decision_summarize_samples,
-)
 from ..runner import validate_strategy
 from .decision import decision_solver
 from .format import (
@@ -88,15 +77,24 @@ def _skill_mode(version: str, **options: Any) -> list[Solver]:
     )
 
 
+# Names each strategy accepts inside `strategy_options`.
+STRATEGY_SPECIFIC_OPTIONS: dict[str, frozenset[str]] = {
+    "decision": frozenset({"decision_backend", "decision_model", "decision_url"}),
+}
+
+
 def _decision_strategy(version: str, **options: Any) -> list[Solver]:
     """Constructs the decision strategy solver chain."""
     strategy_options = options.get("strategy_options") or {}
-    unknown = sorted(set(strategy_options) - {"decision_backend"})
+    allowed = STRATEGY_SPECIFIC_OPTIONS["decision"]
+    unknown = sorted(set(strategy_options) - allowed)
     if unknown:
         raise ValueError(f"Unknown decision strategy option(s): {', '.join(unknown)}")
     return decision_solver(
         version,
         decision_backend=strategy_options.get("decision_backend"),
+        decision_model=strategy_options.get("decision_model"),
+        decision_url=strategy_options.get("decision_url"),
         max_validation_retries=options.get("max_validation_retries", 0),
     )
 
@@ -139,13 +137,8 @@ __all__ = [
     "PAYLOAD_STORE_KEY",
     "STRATEGIES",
     "STRATEGY_OPTION_KEYS",
-    "STRATEGY_REPORT_HOOKS",
-    "SampleColumn",
-    "StrategyReportHooks",
+    "STRATEGY_SPECIFIC_OPTIONS",
     "a2ui_specialist",
-    "collect_group_variant",
-    "collect_sample_columns",
-    "collect_strategy_summary",
     "compile_format_payload",
     "extract_subagent_payload",
     "format_solver",

@@ -91,9 +91,10 @@ def summarize_log_groups(
     Returns:
         List of per-group summary dictionaries sorted by group key.
     """
-    groups: dict[tuple[str, str | None, str | None, str, str], list[dict[str, Any]]] = (
-        {}
-    )
+    groups: dict[
+        tuple[str, str | None, str | None, str | None, str, str],
+        list[dict[str, Any]],
+    ] = {}
     for path in log_paths:
         try:
             data = load_log_data(path)
@@ -105,16 +106,38 @@ def summarize_log_groups(
         raw_strategy = labels.get("strategy")
         samples = data.get("samples") or []
         variant = collect_group_variant(samples, strategy=raw_strategy)
+        decision_model_id = next(
+            (
+                str(val)
+                for s in samples
+                if (val := (s.get("metadata") or {}).get("decision_model_id"))
+            ),
+            None,
+        )
         model, dataset = _extract_model_and_dataset(data, samples)
-        key = (version, raw_strategy, variant, model, dataset)
+        key = (version, raw_strategy, variant, decision_model_id, model, dataset)
         groups.setdefault(key, []).extend(
             {"scores": s.get("scores"), "metadata": s.get("metadata")} for s in samples
         )
 
     rows: list[dict[str, Any]] = []
-    for (version, raw_strategy, variant, model, dataset), samples in sorted(
+    for (
+        version,
+        raw_strategy,
+        variant,
+        _decision_model_id,
+        model,
+        dataset,
+    ), samples in sorted(
         groups.items(),
-        key=lambda kv: (kv[0][0], kv[0][1] or "", kv[0][2] or "", kv[0][3], kv[0][4]),
+        key=lambda kv: (
+            kv[0][0],
+            kv[0][1] or "",
+            kv[0][2] or "",
+            kv[0][3] or "",
+            kv[0][4],
+            kv[0][5],
+        ),
     ):
         synthetic_log = {
             "eval": {

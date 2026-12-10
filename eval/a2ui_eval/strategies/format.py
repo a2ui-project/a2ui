@@ -230,12 +230,12 @@ def _retry_prompt(error: str) -> str:
 async def retry_until_ok(
     state: TaskState,
     generate: Generate,
-    attempt: Callable[[str], Awaitable[Any]],
+    attempt: Callable[[str], Awaitable[_CompileResult]],
     *,
     max_retries: int,
     retry_prompt: Callable[[str], str],
     measured: Solver | None = None,
-) -> tuple[Any, str, int]:
+) -> tuple[_CompileResult, str, int]:
     """Runs an initial attempt and retries up to max_retries when invalid."""
     if measured is None:
         measured = measured_generate()

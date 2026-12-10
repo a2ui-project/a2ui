@@ -48,11 +48,6 @@ from a2ui_decision_adapters import create_decision_model
 from inspect_ai.model import ChatMessageSystem, ChatMessageUser, get_model
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 
-from ..report_hooks import (
-    decision_group_variant,
-    decision_sample_columns,
-    decision_summarize_samples,
-)
 from ..runner import (
     DEFAULT_PARSE_TIMEOUT_SEC,
     build_catalogs_and_examples,
@@ -126,6 +121,8 @@ def _compile_fallback_express(
             msgs.extend(
                 to_message_models(parser.compile(raw.part.a2ui_raw, is_final=True))
             )
+    if not msgs:
+        raise A2uiError("Tier-3 Express fallback produced no A2UI messages.")
     return msgs
 
 
@@ -172,7 +169,9 @@ def _make_express_fallback(
             duration,
             accumulate=True,
         )
-        return _compile_fallback_express(fmt, out.completion or "")
+        return await asyncio.to_thread(
+            _compile_fallback_express, fmt, out.completion or ""
+        )
 
     return fallback
 
@@ -184,7 +183,8 @@ def decision_system_prompt(version: str) -> Solver:
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         resolved_catalog_path = str(GIT_ROOT / state.metadata["catalog"])
         options = runner_options_from_metadata(state.metadata, resolved_catalog_path)
-        catalogs, _ = build_catalogs_and_examples(
+        catalogs, _ = await asyncio.to_thread(
+            build_catalogs_and_examples,
             resolved_catalog_path,
             version,
             options.to_dict() if options else None,
@@ -235,17 +235,17 @@ def _record_decision_metadata(
 
     state.metadata["decision_backend"] = backend_kind
     state.metadata["decision_model_id"] = model_id
-    state.metadata["decision_latency_ms"] = (
-        float(state.metadata.get("decision_latency_ms") or 0.0) + total_latency_ms
-    )
-    state.metadata["decision_calls"] = (
-        int(state.metadata.get("decision_calls") or 0) + total_calls
-    )
+    if results:
+        state.metadata["decision_latency_ms"] = (
+            float(state.metadata.get("decision_latency_ms") or 0.0) + total_latency_ms
+        )
+        state.metadata["decision_calls"] = (
+            int(state.metadata.get("decision_calls") or 0) + total_calls
+        )
     state.metadata["decision_fallback"] = (
         bool(state.metadata.get("decision_fallback")) or used_fallback
     )
-    if results:
-        _record_result_outcome(state, results)
+    _record_result_outcome(state, results)
 
 
 def _seed_renderer_state(
@@ -355,11 +355,18 @@ def compile_decision_payload(
     version: str,
     *,
     decision_backend: str | None = None,
+    decision_model: str | None = None,
+    decision_url: str | None = None,
     max_validation_retries: int = 0,
 ) -> Solver:
     """Synthesizes `<a2ui>` decision blocks into validated A2UI v1.0 messages."""
     measured = measured_generate()
-    backend = create_decision_model(decision_backend)
+    backend_kwargs: dict[str, Any] = {}
+    if decision_model is not None:
+        backend_kwargs["model"] = decision_model
+    if decision_url is not None:
+        backend_kwargs["endpoint_url"] = decision_url
+    backend = create_decision_model(decision_backend, **backend_kwargs)
     backend_kind, model_id = _backend_info(backend, decision_backend)
 
     async def solve(state: TaskState, generate: Generate) -> TaskState:
@@ -374,7 +381,8 @@ def compile_decision_payload(
         resolved_catalog_path = str(GIT_ROOT / state.metadata["catalog"])
         options = runner_options_from_metadata(state.metadata, resolved_catalog_path)
         allowed_surface_ids = state.metadata.get("allowed_surface_ids") or ["main"]
-        catalogs, _ = build_catalogs_and_examples(
+        catalogs, _ = await asyncio.to_thread(
+            build_catalogs_and_examples,
             resolved_catalog_path,
             version,
             options.to_dict() if options else None,
@@ -415,19 +423,24 @@ def compile_decision_payload(
                 fallback_fn=turn_fallback,
             )
 
-        result, completion, _ = await retry_until_ok(
-            state,
-            generate,
-            attempt,
-            max_retries=max_validation_retries,
-            retry_prompt=lambda err: (
-                f"Validation failed: {err}. Fix the <a2ui> DecisionBlock JSON"
-                " and reply with the complete corrected block only."
-            ),
-            measured=measured,
-        )
-        _apply_compile_result(state, result, completion)
-        return state
+        try:
+            result, completion, _ = await retry_until_ok(
+                state,
+                generate,
+                attempt,
+                max_retries=max_validation_retries,
+                retry_prompt=lambda err: (
+                    f"Validation failed: {err}. Fix the <a2ui> DecisionBlock JSON"
+                    " and reply with the complete corrected block only."
+                ),
+                measured=measured,
+            )
+            _apply_compile_result(state, result, completion)
+            return state
+        finally:
+            batches = getattr(backend, "batches", None)
+            if isinstance(batches, list):
+                batches.clear()
 
     return solve
 
@@ -436,6 +449,8 @@ def decision_solver(
     version: str,
     *,
     decision_backend: str | None = None,
+    decision_model: str | None = None,
+    decision_url: str | None = None,
     max_validation_retries: int = 0,
 ) -> list[Solver]:
     """Assembles the Inspect AI solver chain for the `decision` strategy."""
@@ -449,6 +464,8 @@ def decision_solver(
     compile_step = compile_decision_payload(
         norm_version,
         decision_backend=decision_backend,
+        decision_model=decision_model,
+        decision_url=decision_url,
         max_validation_retries=max_validation_retries,
     )
     return [
@@ -458,12 +475,6 @@ def decision_solver(
     ]
 
 
-# Reporting hooks are defined in `a2ui_eval.report_hooks` (stdlib-only) and
-# re-exported above so `eval/bin/run_ci_evals.py` and `eval/bin/report_evals.py`
-# can run under system Python without `inspect_ai`.
 __all__ = [
-    "decision_group_variant",
-    "decision_sample_columns",
     "decision_solver",
-    "decision_summarize_samples",
 ]
