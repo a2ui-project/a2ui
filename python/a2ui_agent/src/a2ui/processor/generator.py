@@ -16,9 +16,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
-from a2ui.core import A2uiCatalogError
+from a2ui.catalog_transformers import (
+    TransformerPipeline,
+    TransformerStage,
+)
+from a2ui.core import A2uiCatalogError, CatalogApi
 from a2ui.core.schema import A2uiRendererCapabilities, AgentToRendererMessage
 from a2ui.inference_format import InferenceFormatFactory
 from a2ui.inference_formats.express import ExpressFormatFactory
@@ -29,6 +33,12 @@ from .processor import A2uiRequestProcessor
 
 __all__ = [
     "A2uiGenerator",
+    "TransformerFactory",
+]
+
+TransformerFactory = Callable[
+    [Sequence[CatalogApi]],
+    Sequence[TransformerStage] | TransformerPipeline | None,
 ]
 
 
@@ -48,15 +58,34 @@ class A2uiGenerator:
         inference_format_factory: InferenceFormatFactory | None = None,
         *,
         accepts_inline_catalogs: bool = False,
+        transformers: Sequence[TransformerStage] | TransformerPipeline | None = None,
+        transformer_factory: TransformerFactory | None = None,
     ):
-        """Initializes A2uiGenerator with supported catalog configurations and format factory.
+        """Initializes A2uiGenerator with supported catalog configurations, format factory, and optional inference-layer transformers.
 
         Args:
             catalogs: List of supported CatalogConfig configurations.
             examples: Optional list of prompt example turns.
             inference_format_factory: Optional default InferenceFormatFactory (defaults to ExpressFormatFactory).
             accepts_inline_catalogs: Whether inline catalogs sent in renderer capabilities become active.
+            transformers: Optional stateless inference-layer transformers (e.g.
+                ``MacroExpander``, ``ComponentPruningTransformer``) applied in
+                ``create_processor``. Mutually exclusive with
+                ``transformer_factory``.
+            transformer_factory: Optional callable receiving the negotiated transport
+                catalogs and returning session-specific transformers. Mutually exclusive
+                with ``transformers``.
+
+        Raises:
+            ValueError: If both ``transformers`` and ``transformer_factory`` are
+                provided, or if any entry in ``catalogs`` sets non-empty
+                ``CatalogConfig.transformers`` together with non-empty
+                ``transformers`` or ``transformer_factory``.
         """
+        if transformers is not None and transformer_factory is not None:
+            raise ValueError(
+                "Pass either 'transformers' or 'transformer_factory', not both."
+            )
         self.catalogs = list(catalogs)
         self.examples = (
             [list(turn) for turn in examples] if examples is not None else None
@@ -67,6 +96,33 @@ class A2uiGenerator:
             else ExpressFormatFactory()
         )
         self.accepts_inline_catalogs = accepts_inline_catalogs
+        pipeline: TransformerPipeline | None = None
+        if transformers is not None:
+            candidate = (
+                transformers
+                if isinstance(transformers, TransformerPipeline)
+                else TransformerPipeline(transformers)
+            )
+            if candidate.transformers:
+                pipeline = candidate
+        self._transformers: TransformerPipeline | None = pipeline
+        self._transformer_factory: TransformerFactory | None = transformer_factory
+        if (
+            self._transformers is not None or self._transformer_factory is not None
+        ) and any(cfg.transformers for cfg in self.catalogs):
+            raise ValueError(
+                "CatalogConfig.transformers cannot be combined with generator-level"
+                " 'transformers' or 'transformer_factory', because"
+                " CatalogConfig.transformers rewrites transport catalogs while the"
+                " pipeline rewrites inference catalogs. Pass catalog-scoped pruning"
+                " transformers (catalog_id=...) in A2uiGenerator(transformers=...)"
+                " instead."
+            )
+
+    @property
+    def transformers(self) -> TransformerPipeline | None:
+        """Returns the configured inference-layer transformer pipeline, if any."""
+        return self._transformers
 
     def create_processor(
         self,
@@ -84,7 +140,8 @@ class A2uiGenerator:
             inference_format_factory: Optional override format factory for this processor.
             state: The renderer state a canvas agent keeps for the
                 conversation, bound to the processor so that its
-                `parse_response` and `open_stream` use it.
+                `process_response`, `create_stream`, and deprecated
+                `parse_response` / `open_stream` methods use it.
 
         Returns:
             Pre-negotiated client-bound A2uiRequestProcessor instance.
@@ -108,9 +165,15 @@ class A2uiGenerator:
             if inference_format_factory is not None
             else self.factory
         )
+        session_transformers = (
+            self._transformer_factory(tuple(active_catalogs))
+            if self._transformer_factory is not None
+            else self._transformers
+        )
         return A2uiRequestProcessor(
             catalogs=active_catalogs,
             examples=self.examples,
             format_factory=factory,
             state=state,
+            transformers=session_transformers,
         )

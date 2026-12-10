@@ -88,6 +88,24 @@ The instance's `catalogId` (`@catalogId` in v1.0) selects the macro catalog and 
 
 ## Integrating with inference formats
 
+### Recommended: `A2uiGenerator` and `A2uiRequestProcessor`
+
+Pass `MacroExpander` (alongside optional catalog/message transformers) directly into `A2uiGenerator(transformers=[...])` or `A2uiRequestProcessor(transformers=[...])`. The processor handles catalog transformation, prompt generation, inference validation, async macro lowering (`await processor.process_response(...)` / `processor.create_stream(...)`), and transactional transport validation automatically:
+
+```python
+from a2ui.core.basic_catalog import BasicCatalog
+from a2ui.processor import A2uiGenerator, CatalogConfig
+from a2ui.transformers.macros import MacroExpander
+
+expander = MacroExpander([ProductCard])
+generator = A2uiGenerator(
+    catalogs=[CatalogConfig(BasicCatalog("1.0"))],
+    transformers=[expander],
+)
+processor = generator.create_processor(renderer_capabilities)
+parts = await processor.process_response(llm_output)
+```
+
 ### Mixable catalogs in v1.0 (`transform_catalogs` and sidecar catalogs)
 
 In A2UI v1.0, a surface can mix components from multiple catalogs by tagging each component with its `@catalogId`. Pass your transport catalogs through `expander.transform_catalogs([...])`. In v1.0, `transform_catalogs` appends the standalone macro sidecar catalog (and rejects any transport catalog whose `catalog_id` collides with `expander.macro_catalog_id`); in v0.9, it augments the single catalog in place.
@@ -210,6 +228,10 @@ transport_messages = [
     for msg in await expander.transform_to_transport(part.a2ui)
 ]
 ```
+
+### Streaming with a scoped expander
+
+`processor.create_stream()` lowers each streamed batch on its own, and `MacroExpander` only reads `createSurface.catalogId` from the batch it lowers. A scoped `MacroExpander(catalog_id=...)` that relies on the surface's `catalogId` (rather than a per-component `@catalogId`, which v1.0 Express and Direct JSON write for every macro) can therefore miss macros in batches after the one holding `createSurface`. Prefer an unscoped expander when streaming, or use `process_response`.
 
 ### Component-to-catalog resolution
 

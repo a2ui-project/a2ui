@@ -252,7 +252,7 @@ Because a macro is regular Python running on your server, it can also take an id
 
 ### Step 3: Set up the expander and request processor
 
-Create a `MacroExpander` with your macro list, create the inference catalogs that include the macro schemas, and pass those catalogs to `A2uiRequestProcessor`:
+Create a `MacroExpander` with your macro list and pass it to `A2uiRequestProcessor` as a transformer. The processor adds the macro schemas to the catalogs the model sees and expands macro calls before it validates the messages for the client:
 
 ```python title="agent.py"
 from a2ui.core.basic_catalog import BasicCatalog
@@ -262,40 +262,35 @@ from a2ui.transformers.macros import MacroExpander
 from flight_macros import FlightCard
 
 expander = MacroExpander([FlightCard])
-inference_catalogs = expander.transform_catalogs([BasicCatalog("1.0")])
-
-processor = A2uiRequestProcessor(catalogs=inference_catalogs)
+processor = A2uiRequestProcessor(
+    catalogs=[BasicCatalog("1.0")],
+    transformers=[expander],
+)
 system_prompt = processor.prompt_snippet  # Append to your model's system instruction.
 ```
 
-`MacroExpander` runs alongside `A2uiRequestProcessor` rather than as a `CatalogConfig.transformers` entry because it acts both before inference (exposing macros in a dedicated inference-only sidecar catalog) and after parsing (expanding macro calls in outgoing messages). `MacroExpander` is pure and stateless, so a single instance can be safely shared across concurrent sessions without per-session surface tracking. `A2uiRequestProcessor` uses the Express inference format by default, and works with any format factory you pass via `format_factory`.
+`MacroExpander` is a transformer rather than a `CatalogConfig.transformers` entry because it acts both before inference (exposing macros in a dedicated inference-only catalog) and after parsing (expanding macro calls in outgoing messages); `CatalogConfig` rejects it. `MacroExpander` is pure and stateless, so a single instance can be safely shared across concurrent sessions. To negotiate catalogs per renderer, pass the same `transformers=[expander]` to `A2uiGenerator`. `A2uiRequestProcessor` uses the Express inference format by default, and works with any format factory you pass via `format_factory`.
 
 ### Step 4: Parse model output and expand macros
 
-After your model responds, parse the response with `processor.parse_response` and pass each `A2uiPart` through `expander.transform_to_transport` before serializing the messages for the client:
+After your model responds, process the response with `await processor.process_response(...)`. Macros may be `async def`, so a processor with a transformer pipeline runs asynchronously; it expands every macro and validates the expanded messages before returning them:
 
 ```python title="agent.py (continued)"
-from a2ui.parser import A2uiPart, TextPart
+from a2ui.parser import A2uiPart, TextPart, to_message_dicts
 
 # llm_output = call_your_model(system_prompt, user_message)
-parts = processor.parse_response(llm_output)
+parts = await processor.process_response(llm_output)
 
-text_reply: list[str] = []
-transport_messages = []
-
-for part in parts:
-    if isinstance(part, TextPart):
-        text_reply.append(part.text)
-    elif isinstance(part, A2uiPart):
-        transport_messages.extend(await expander.transform_to_transport(part.a2ui))
-
+text_reply = [part.text for part in parts if isinstance(part, TextPart)]
 wire_payload = [
-    msg.model_dump(by_alias=True, exclude_none=True)
-    for msg in transport_messages
+    message
+    for part in parts
+    if isinstance(part, A2uiPart)
+    for message in to_message_dicts(part.a2ui)
 ]
 ```
 
-Send `wire_payload` over your transport to the renderer alongside any conversational text in `text_reply`.
+Send `wire_payload` over your transport to the renderer alongside any conversational text in `text_reply`. To stream, use `processor.create_stream()`, which holds back each macro call until it is complete and then expands it. In ADK agents, `SendA2uiToClientToolset` runs the processor for you.
 
 ## Macros with custom catalogs
 
@@ -413,7 +408,7 @@ def TripSummary(passenger: str, seat: str, gate: DynamicString) -> Card:
     )
 ```
 
-Load your custom catalog with `Catalog.from_json` and pass all transport catalogs to `expander.transform_catalogs`. If your agent uses only your custom catalog without the Basic Catalog, pass `[travel_catalog]` instead:
+Load your custom catalog with `Catalog.from_json` and pass all transport catalogs to `A2uiRequestProcessor` together with the expander. If your agent uses only your custom catalog without the Basic Catalog, pass `[travel_catalog]` instead:
 
 ```python title="agent.py"
 import json
@@ -433,20 +428,20 @@ travel_catalog = Catalog.from_json(
 basic_catalog = BasicCatalog("1.0")
 
 expander = MacroExpander([TripSummary])
-inference_catalogs = expander.transform_catalogs([basic_catalog, travel_catalog])
-
-processor = A2uiRequestProcessor(catalogs=inference_catalogs)
+processor = A2uiRequestProcessor(
+    catalogs=[basic_catalog, travel_catalog],
+    transformers=[expander],
+)
 system_prompt = processor.prompt_snippet
 
 # After receiving llm_output from the model:
-parts = processor.parse_response(llm_output)
-inference_messages = [
+parts = await processor.process_response(llm_output)
+transport_messages = [
     msg for part in parts if isinstance(part, A2uiPart) for msg in part.a2ui
 ]
-transport_messages = await expander.transform_to_transport(inference_messages)
 ```
 
-In v1.0, `transform_catalogs` purely appends an inference-only sidecar catalog for your macros without mutating the expander. Because generated v1.0 builders self-stamp their own `CATALOG_ID`, expanding `TripSummary` emits `Card`, `Column`, `Text`, and `BoardingPass` components already tagged with their owning `@catalogId` and strips any macro-sidecar `createSurface.catalogId` to produce a defaultless v1.0 surface.
+In v1.0, the processor's inference catalogs are your catalogs plus an inference-only catalog for your macros (`expander.transform_catalogs(...)` computes them); the renderer only ever sees your catalogs. Because generated v1.0 builders self-stamp their own `CATALOG_ID`, expanding `TripSummary` emits `Card`, `Column`, `Text`, and `BoardingPass` components already tagged with their owning `@catalogId` and strips any macro-sidecar `createSurface.catalogId` to produce a defaultless v1.0 surface.
 
 ## Reference
 
@@ -477,7 +472,7 @@ The table below lists the most common parameter annotations (showing v1.0 schema
 
 ### Protocol versions
 
-To target A2UI v0.9.1 instead of v1.0, import builders from `a2ui.builder.v0_9` and pass a single catalog (such as `BasicCatalog("0.9.1")`) to `expander.transform_to_inference_catalog`. Do not mix `v1_0` and `v0_9` builders or catalogs on the same `MacroExpander`.
+To target A2UI v0.9.1 instead of v1.0, import builders from `a2ui.builder.v0_9` and pass a single catalog (such as `BasicCatalog("0.9.1")`) to `A2uiRequestProcessor(catalogs=[...], transformers=[expander])`. Do not mix `v1_0` and `v0_9` builders or catalogs on the same `MacroExpander`.
 
 ### Additional configuration options
 

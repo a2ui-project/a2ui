@@ -1083,6 +1083,39 @@ class RendererState:
         }
 
 
+class _InferenceRendererState(RendererState):
+    """Internal stateless inference state that defers topology checks until after lowering."""
+
+    def check_topology(self, surface_ids: Iterable[str]) -> None:
+        self.mark_checked(surface_ids)
+
+
+def _create_stateless_state(
+    catalogs: Sequence[CatalogApi],
+    *,
+    surface_catalog_ids: Mapping[str, str | None] | None = None,
+    checks_topology: bool = True,
+) -> RendererState:
+    """Creates a state that, like `validate_payload`, assumes unknown surfaces exist.
+
+    Internal to the agent SDK (used by `A2uiRequestProcessor`).
+
+    Args:
+        catalogs: The catalogs the state holds.
+        surface_catalog_ids: The default catalog of each surface the caller
+            knows exists (`None` for a v1.0 surface with no default catalog).
+        checks_topology: Whether `check_topology` checks trees. An inference
+            state sets False, since a transformer may still reshape the tree;
+            the transport state checks it after lowering.
+    """
+    cls = RendererState if checks_topology else _InferenceRendererState
+    return cls(
+        catalogs,
+        assume_unknown_surfaces=True,
+        surface_catalog_ids=surface_catalog_ids,
+    )
+
+
 def validate_payload(
     catalogs: Sequence[CatalogApi],
     payload: _MessagePayload,

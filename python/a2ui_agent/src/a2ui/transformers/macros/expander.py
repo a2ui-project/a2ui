@@ -27,7 +27,10 @@ from typing import Any, Literal
 from pydantic_core import PydanticSerializationError
 
 from a2ui.builder.core import ComponentBuilderNode
-from a2ui.catalog_transformers import ComponentPruningTransformer
+from a2ui.catalog_transformers import (
+    CatalogMessageTransformer,
+    ComponentPruningTransformer,
+)
 from a2ui.constants import CATALOG_COMPONENTS_KEY
 from a2ui.core import (
     A2uiCatalogError,
@@ -207,7 +210,7 @@ class _PreparedMessageBody:
     ctx: _ExpansionContext
 
 
-class MacroExpander:
+class MacroExpander(CatalogMessageTransformer):
     """Stateless transformer expanding composite macros into A2UI primitive subtrees.
 
     Acts as both a catalog transformer and a message transformer without holding
@@ -347,6 +350,35 @@ class MacroExpander:
     def macro_names(self) -> tuple[str, ...]:
         """Returns the registered macro names in registration order."""
         return tuple(m.name for m in self.macros)
+
+    @property
+    def has_message_transforms(self) -> bool:
+        """Whether this expander registers any macros to expand."""
+        return bool(self.macros)
+
+    @property
+    def streaming_held_components(self) -> frozenset[str]:
+        """Macro component names held from progressive healing until complete."""
+        return frozenset(self.macro_names)
+
+    def transform(self, catalog: CatalogApi) -> CatalogApi:
+        """Transforms one catalog into exactly one inference catalog.
+
+        Matches ``TransformerPipeline.transform``: a v0.9 catalog is augmented in
+        place, while a v1.0 catalog (which gains a separate macro catalog) raises.
+
+        Raises:
+            A2uiCatalogError: If the catalog does not map to exactly one
+                inference catalog, as in v1.0; use ``transform_catalogs``.
+        """
+        transformed = self.transform_catalogs([catalog])
+        if len(transformed) != 1:
+            raise A2uiCatalogError(
+                "MacroExpander.transform() must map one catalog to exactly one,"
+                f" but got {len(transformed)} catalogs; in v1.0 macros live in"
+                " their own catalog, so use transform_catalogs() instead."
+            )
+        return transformed[0]
 
     def has_macro(self, name: str) -> bool:
         """Returns whether a macro with ``name`` is registered on this expander."""
