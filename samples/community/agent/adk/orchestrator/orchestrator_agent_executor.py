@@ -428,9 +428,7 @@ class OrchestratorAgentExecutor(A2aAgentExecutor):
                             )
                         ]
                     )
-                    invocation_context = runner._new_invocation_context(
-                        session=session
-                    )
+                    invocation_context = runner._new_invocation_context(session=session)
 
                     async def _run_subagent_bg(
                         subagent=subagent_obj,
