@@ -233,94 +233,32 @@ else
   echo "✓ Successfully installed A2UI CLI ($TAG) to $TARGET_BIN"
 fi
 
-is_same_file() {
-  [ "$1" = "$2" ] && return 0
-  if [ "$1" -ef "$2" ] 2>/dev/null; then
-    return 0
-  fi
-  _dir1="$(CDPATH= cd -- "$(dirname -- "$1")" >/dev/null 2>&1 && pwd -P)" || _dir1=""
-  _dir2="$(CDPATH= cd -- "$(dirname -- "$2")" >/dev/null 2>&1 && pwd -P)" || _dir2=""
-  if [ -n "$_dir1" ] && [ -n "$_dir2" ] && [ "$_dir1/$(basename -- "$1")" = "$_dir2/$(basename -- "$2")" ]; then
-    return 0
-  fi
-  if command -v readlink >/dev/null 2>&1; then
-    _real1="$(readlink -f "$1" 2>/dev/null || true)"
-    _real2="$(readlink -f "$2" 2>/dev/null || true)"
-    if [ -n "$_real1" ] && [ -n "$_real2" ] && [ "$_real1" = "$_real2" ]; then
-      return 0
-    fi
-  fi
-  return 1
-}
-
-RESOLVED_A2UI="$(command -v a2ui 2>/dev/null || true)"
-RESOLVED_PATH=""
-case "$RESOLVED_A2UI" in
-  */*) RESOLVED_PATH="$RESOLVED_A2UI" ;;
-  a2ui)
-    if [ -f "./a2ui" ] && [ -x "./a2ui" ]; then
-      RESOLVED_PATH="./a2ui"
+case ":${PATH:-}:" in
+  *":$INSTALL_DIR:"*|*":$INSTALL_DIR/:"*)
+    echo "✓ $INSTALL_DIR is already in your PATH."
+    if [ -z "$INSTALLED_VERSION" ]; then
+      echo ""
+      echo "Get started by running:"
+      echo "  a2ui --help"
     fi
     ;;
+  *)
+    echo ""
+    echo "ℹ️  $INSTALL_DIR is not currently in your PATH."
+    echo "Add it to your shell configuration file to run 'a2ui' from anywhere:"
+    echo ""
+    CURRENT_SHELL="$(basename "${SHELL:-bash}")"
+    if [ "$CURRENT_SHELL" = "zsh" ]; then
+      echo "  echo 'export PATH=\"$INSTALL_DIR:\$PATH\"' >> ~/.zshrc"
+      echo "  source ~/.zshrc"
+    elif [ "$CURRENT_SHELL" = "bash" ]; then
+      echo "  echo 'export PATH=\"$INSTALL_DIR:\$PATH\"' >> ~/.bashrc"
+      echo "  source ~/.bashrc"
+    else
+      echo "  export PATH=\"$INSTALL_DIR:\$PATH\""
+    fi
+    echo ""
+    echo "Or run directly:"
+    echo "  $TARGET_BIN --help"
+    ;;
 esac
-
-SHADOWED_BY=""
-RESOLVED_IS_TARGET=0
-if [ -n "$RESOLVED_PATH" ]; then
-  if is_same_file "$RESOLVED_PATH" "$TARGET_BIN"; then
-    RESOLVED_IS_TARGET=1
-  else
-    SHADOWED_BY="$RESOLVED_PATH"
-  fi
-fi
-
-ON_PATH=0
-if [ "$RESOLVED_IS_TARGET" -eq 1 ]; then
-  ON_PATH=1
-else
-  case ":${PATH:-}:" in
-    *":$INSTALL_DIR:"*|*":$INSTALL_DIR/:"*) ON_PATH=1 ;;
-  esac
-fi
-
-if [ "$ON_PATH" -eq 1 ]; then
-  echo "✓ $INSTALL_DIR is already in your PATH."
-  if [ -n "$SHADOWED_BY" ]; then
-    echo ""
-    echo "⚠️  Warning: Another 'a2ui' comes earlier on your PATH:"
-    echo "  Active:    $SHADOWED_BY"
-    echo "  Installed: $TARGET_BIN"
-    echo "Running 'a2ui' will use $SHADOWED_BY until you remove it or move $INSTALL_DIR earlier in PATH."
-    echo "Run 'which -a a2ui' to see all copies on your PATH."
-  elif [ -z "$INSTALLED_VERSION" ]; then
-    echo ""
-    echo "Get started by running:"
-    echo "  a2ui --help"
-  fi
-else
-  echo ""
-  echo "ℹ️  $INSTALL_DIR is not currently in your PATH."
-  echo "Add it to your shell configuration file to run 'a2ui' from anywhere:"
-  echo ""
-  CURRENT_SHELL="$(basename "${SHELL:-bash}")"
-  if [ "$CURRENT_SHELL" = "zsh" ]; then
-    echo "  echo 'export PATH=\"$INSTALL_DIR:\$PATH\"' >> ~/.zshrc"
-    echo "  source ~/.zshrc"
-  elif [ "$CURRENT_SHELL" = "bash" ]; then
-    echo "  echo 'export PATH=\"$INSTALL_DIR:\$PATH\"' >> ~/.bashrc"
-    echo "  source ~/.bashrc"
-  else
-    echo "  export PATH=\"$INSTALL_DIR:\$PATH\""
-  fi
-  echo ""
-  echo "Or run directly:"
-  echo "  $TARGET_BIN --help"
-  if [ -n "$SHADOWED_BY" ]; then
-    echo ""
-    echo "⚠️  Warning: Another 'a2ui' is already on your PATH:"
-    echo "  Active:    $SHADOWED_BY"
-    echo "  Installed: $TARGET_BIN"
-    echo "Remove $SHADOWED_BY or place $INSTALL_DIR before it in PATH so 'a2ui' runs $TARGET_BIN."
-    echo "Run 'which -a a2ui' to see all copies on your PATH."
-  fi
-fi

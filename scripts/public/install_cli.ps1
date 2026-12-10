@@ -210,69 +210,7 @@
         if ($EnvKey) { $EnvKey.Dispose() }
     }
 
-    function Resolve-CanonicalPath {
-        param([string]$InputPath)
-        $FullPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InputPath)
-        try {
-            $Item = Get-Item -LiteralPath $FullPath -ErrorAction Stop
-            if ($Item.PSObject.Methods.Match("ResolveLinkTarget").Count -gt 0) {
-                $Resolved = $Item.ResolveLinkTarget($true)
-                if ($Resolved -and $Resolved.FullName) {
-                    $FullPath = $Resolved.FullName
-                }
-            } elseif ($Item.PSObject.Properties.Match("Target").Count -gt 0 -and $Item.Target) {
-                $TargetVal = ([string](@($Item.Target)[0])) -replace '^\\\\\?\\', ''
-                if ($TargetVal) {
-                    if (-not [System.IO.Path]::IsPathRooted($TargetVal)) {
-                        $TargetVal = Join-Path (Split-Path -Parent $FullPath) $TargetVal
-                    }
-                    $FullPath = [System.IO.Path]::GetFullPath($TargetVal)
-                }
-            }
-            $ParentPath = Split-Path -Parent $FullPath
-            $LeafName = Split-Path -Leaf $FullPath
-            if ($ParentPath) {
-                $ParentItem = Get-Item -LiteralPath $ParentPath -ErrorAction Stop
-                if ($ParentItem.PSObject.Methods.Match("ResolveLinkTarget").Count -gt 0) {
-                    $ResolvedParent = $ParentItem.ResolveLinkTarget($true)
-                    if ($ResolvedParent -and $ResolvedParent.FullName) {
-                        $FullPath = Join-Path $ResolvedParent.FullName $LeafName
-                    }
-                } elseif ($ParentItem.PSObject.Properties.Match("Target").Count -gt 0 -and $ParentItem.Target) {
-                    $ParentTarget = ([string](@($ParentItem.Target)[0])) -replace '^\\\\\?\\', ''
-                    if ($ParentTarget) {
-                        if (-not [System.IO.Path]::IsPathRooted($ParentTarget)) {
-                            $ParentTarget = Join-Path (Split-Path -Parent $ParentPath) $ParentTarget
-                        }
-                        $FullPath = Join-Path ([System.IO.Path]::GetFullPath($ParentTarget)) $LeafName
-                    }
-                }
-            }
-        } catch {
-            # Fall back to the lexically normalized path
-        }
-        return $FullPath.TrimEnd('\', '/')
-    }
-
-    # Warn if another 'a2ui' executable takes precedence on PATH
-    $ResolvedCmd = Get-Command a2ui -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    $ShadowedBy = $null
-    if ($ResolvedCmd -and $ResolvedCmd.Source) {
-        $ResolvedCanonical = Resolve-CanonicalPath $ResolvedCmd.Source
-        $TargetCanonical = Resolve-CanonicalPath $TargetExe
-        if (-not [System.String]::Equals($ResolvedCanonical, $TargetCanonical, [System.StringComparison]::OrdinalIgnoreCase)) {
-            $ShadowedBy = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ResolvedCmd.Source)
-            $TargetFull = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($TargetExe)
-            Write-Host ""
-            Write-Host "[WARN] Another 'a2ui' executable comes earlier on your PATH:"
-            Write-Host "  Active:    $ShadowedBy"
-            Write-Host "  Installed: $TargetFull"
-            Write-Host "Running 'a2ui' will use $ShadowedBy until you remove it or move $InstallDir earlier in PATH."
-            Write-Host "Run 'where.exe a2ui' to see all copies on your PATH."
-        }
-    }
-
-    if (($AddedToPath -or -not $InstalledVersion) -and -not $ShadowedBy) {
+    if ($AddedToPath -or -not $InstalledVersion) {
         Write-Host "`nGet started by opening a new terminal and running:"
         Write-Host "  a2ui --help"
     }

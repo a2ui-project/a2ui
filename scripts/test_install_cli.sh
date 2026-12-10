@@ -585,10 +585,10 @@ run_installer_expect_ok() {
   RUN_OUTPUT="$out"
 }
 
-# Build a minimal PATH with standard system utilities and stub binaries (excluding any host a2ui)
+# Build a minimal PATH with standard system utilities
 MINIMAL_SYS_PATH=""
 for _d in /usr/bin /bin /usr/local/bin; do
-  if [ -d "$_d" ] && [ ! -x "$_d/a2ui" ]; then
+  if [ -d "$_d" ]; then
     MINIMAL_SYS_PATH="${MINIMAL_SYS_PATH:+$MINIMAL_SYS_PATH:}$_d"
   fi
 done
@@ -868,220 +868,82 @@ EOF
 done
 echo "✓ Test 16 passed"
 
-# Test 17: PATH matching, shadowing, links, trailing slashes, spaces, CDPATH, and empty PATH entry
-echo "Test 17: PATH matching and shadowing across shells"
-MOCK_SHADOW_DIR="$TEST_TMP/shadow_bin"
-mkdir -p "$MOCK_SHADOW_DIR"
-cat <<'EOF' > "$MOCK_SHADOW_DIR/a2ui"
-#!/bin/sh
-echo "0.1.0"
-EOF
-chmod +x "$MOCK_SHADOW_DIR/a2ui"
-
+# Test 17: PATH matching, trailing slashes, and directories with spaces
+echo "Test 17: PATH matching, trailing slashes, and directories with spaces across shells"
 for SH in $SHELLS_TO_TEST; do
-  echo "  Testing PATH and shadowing with shell: $SH"
+  echo "  Testing PATH handling with shell: $SH"
 
-  # Subcase 17a: INSTALL_DIR is in PATH, but shadowed by an earlier a2ui
+  # Subcase 17a: Fresh install with INSTALL_DIR on PATH shows Get started hint
   MOCK_INSTALL_DIR_17A="$TEST_TMP/bin17a_${SH##*/}"
   mkdir -p "$MOCK_INSTALL_DIR_17A"
-  run_installer_expect_ok "Test 17a shadowed ($SH)" \
-    env PATH="$STUB_BIN:$MOCK_SHADOW_DIR:$MOCK_INSTALL_DIR_17A:$MINIMAL_SYS_PATH" \
+  run_installer_expect_ok "Test 17a on PATH ($SH)" \
+    env PATH="$STUB_BIN:$MOCK_INSTALL_DIR_17A:$MINIMAL_SYS_PATH" \
     MOCK_ARCHIVE_FILE="$MOCK_ASSETS_DIR/$ARCHIVE_NAME" \
     MOCK_CHECKSUMS_FILE="$MOCK_ASSETS_DIR/checksums.txt" \
     A2UI_VERSION="$VERSION" \
     A2UI_INSTALL_DIR="$MOCK_INSTALL_DIR_17A" \
     "$SH" "$INSTALLER"
 
-  if [[ "$RUN_OUTPUT" != *"Another 'a2ui' comes earlier on your PATH"* ]] || \
-     [[ "$RUN_OUTPUT" != *"$MOCK_SHADOW_DIR/a2ui"* ]] || \
-     [[ "$RUN_OUTPUT" != *"Installed: $MOCK_INSTALL_DIR_17A/a2ui"* ]] || \
-     [[ "$RUN_OUTPUT" != *"which -a a2ui"* ]]; then
-    echo "FAIL: Expected complete PATH shadow warning with $SH, got:"
-    echo "$RUN_OUTPUT"
-    exit 1
-  fi
-  if [[ "$RUN_OUTPUT" == *"Get started by running:"* ]]; then
-    echo "FAIL: Did not expect 'Get started' hint when shadowed with $SH, got:"
+  if [[ "$RUN_OUTPUT" != *"is already in your PATH"* ]] || \
+     [[ "$RUN_OUTPUT" != *"Get started by running:"* ]]; then
+    echo "FAIL: Expected on-PATH message and 'Get started' hint on fresh install with $SH, got:"
     echo "$RUN_OUTPUT"
     exit 1
   fi
 
-  # Subcase 17b: Clean fresh install with INSTALL_DIR first on PATH shows Get started and no warning
+  # Subcase 17b: INSTALL_DIR not on PATH shows informational PATH hint
   MOCK_INSTALL_DIR_17B="$TEST_TMP/bin17b_${SH##*/}"
   mkdir -p "$MOCK_INSTALL_DIR_17B"
-  run_installer_expect_ok "Test 17b clean unshadowed ($SH)" \
-    env PATH="$STUB_BIN:$MOCK_INSTALL_DIR_17B:$MINIMAL_SYS_PATH" \
+  run_installer_expect_ok "Test 17b off PATH ($SH)" \
+    env PATH="$STUB_BIN:$MINIMAL_SYS_PATH" \
     MOCK_ARCHIVE_FILE="$MOCK_ASSETS_DIR/$ARCHIVE_NAME" \
     MOCK_CHECKSUMS_FILE="$MOCK_ASSETS_DIR/checksums.txt" \
     A2UI_VERSION="$VERSION" \
     A2UI_INSTALL_DIR="$MOCK_INSTALL_DIR_17B" \
     "$SH" "$INSTALLER"
 
-  if [[ "$RUN_OUTPUT" == *"Another 'a2ui'"* ]]; then
-    echo "FAIL: Did not expect PATH shadow warning on clean install with $SH, got:"
-    echo "$RUN_OUTPUT"
-    exit 1
-  fi
-  if [[ "$RUN_OUTPUT" != *"Get started by running:"* ]]; then
-    echo "FAIL: Expected 'Get started' hint on clean fresh install with $SH, got:"
+  if [[ "$RUN_OUTPUT" != *"ℹ️  $MOCK_INSTALL_DIR_17B is not currently in your PATH."* ]] || \
+     [[ "$RUN_OUTPUT" == *"Action Required"* ]] || \
+     [[ "$RUN_OUTPUT" == *"Get started by running:"* ]]; then
+    echo "FAIL: Expected informational missing-PATH hint without 'Get started' with $SH, got:"
     echo "$RUN_OUTPUT"
     exit 1
   fi
 
-  # Subcase 17c: INSTALL_DIR is not on PATH, while another a2ui is on PATH
+  # Subcase 17c: Trailing slash in PATH and multiple trailing slashes on A2UI_INSTALL_DIR
   MOCK_INSTALL_DIR_17C="$TEST_TMP/bin17c_${SH##*/}"
   mkdir -p "$MOCK_INSTALL_DIR_17C"
-  run_installer_expect_ok "Test 17c off-PATH with shadow ($SH)" \
-    env PATH="$STUB_BIN:$MOCK_SHADOW_DIR:$MINIMAL_SYS_PATH" \
+  run_installer_expect_ok "Test 17c trailing slashes ($SH)" \
+    env PATH="$STUB_BIN:$MOCK_INSTALL_DIR_17C/:$MINIMAL_SYS_PATH" \
     MOCK_ARCHIVE_FILE="$MOCK_ASSETS_DIR/$ARCHIVE_NAME" \
     MOCK_CHECKSUMS_FILE="$MOCK_ASSETS_DIR/checksums.txt" \
     A2UI_VERSION="$VERSION" \
-    A2UI_INSTALL_DIR="$MOCK_INSTALL_DIR_17C" \
+    A2UI_INSTALL_DIR="${MOCK_INSTALL_DIR_17C}//" \
     "$SH" "$INSTALLER"
 
-  if [[ "$RUN_OUTPUT" != *"is not currently in your PATH"* ]] || \
-     [[ "$RUN_OUTPUT" != *"Another 'a2ui' is already on your PATH"* ]] || \
-     [[ "$RUN_OUTPUT" != *"$MOCK_SHADOW_DIR/a2ui"* ]]; then
-    echo "FAIL: Expected both missing-PATH and shadow warnings with $SH, got:"
-    echo "$RUN_OUTPUT"
-    exit 1
-  fi
-
-  # Subcase 17d: Earlier PATH entry is a file symlink to the installed binary
-  MOCK_INSTALL_DIR_17D="$TEST_TMP/bin17d_${SH##*/}"
-  MOCK_LINK_DIR_17D="$TEST_TMP/link17d_${SH##*/}"
-  mkdir -p "$MOCK_INSTALL_DIR_17D" "$MOCK_LINK_DIR_17D"
-  ln -s "$MOCK_INSTALL_DIR_17D/a2ui" "$MOCK_LINK_DIR_17D/a2ui"
-  run_installer_expect_ok "Test 17d file symlink ($SH)" \
-    env PATH="$STUB_BIN:$MOCK_LINK_DIR_17D:$MOCK_INSTALL_DIR_17D:$MINIMAL_SYS_PATH" \
-    MOCK_ARCHIVE_FILE="$MOCK_ASSETS_DIR/$ARCHIVE_NAME" \
-    MOCK_CHECKSUMS_FILE="$MOCK_ASSETS_DIR/checksums.txt" \
-    A2UI_VERSION="$VERSION" \
-    A2UI_INSTALL_DIR="$MOCK_INSTALL_DIR_17D" \
-    "$SH" "$INSTALLER"
-
-  if [[ "$RUN_OUTPUT" == *"Another 'a2ui'"* ]]; then
-    echo "FAIL: Did not expect shadow warning for file symlink with $SH, got:"
-    echo "$RUN_OUTPUT"
-    exit 1
-  fi
-
-  # Subcase 17e: Earlier PATH entry is a hardlink to the installed binary
-  MOCK_INSTALL_DIR_17E="$TEST_TMP/bin17e_${SH##*/}"
-  MOCK_HARDLINK_DIR_17E="$TEST_TMP/hardlink17e_${SH##*/}"
-  mkdir -p "$MOCK_INSTALL_DIR_17E" "$MOCK_HARDLINK_DIR_17E"
-  cp "$MOCK_STAGING/a2ui" "$MOCK_INSTALL_DIR_17E/a2ui"
-  ln "$MOCK_INSTALL_DIR_17E/a2ui" "$MOCK_HARDLINK_DIR_17E/a2ui"
-  # Re-test after replacing the installed file would break hardlink identity, so test direct hardlink match via a fresh copy
-  rm -f "$MOCK_HARDLINK_DIR_17E/a2ui"
-  run_installer_expect_ok "Test 17e setup ($SH)" \
-    env PATH="$STUB_BIN:$MOCK_INSTALL_DIR_17E:$MINIMAL_SYS_PATH" \
-    MOCK_ARCHIVE_FILE="$MOCK_ASSETS_DIR/$ARCHIVE_NAME" \
-    MOCK_CHECKSUMS_FILE="$MOCK_ASSETS_DIR/checksums.txt" \
-    A2UI_VERSION="$VERSION" \
-    A2UI_INSTALL_DIR="$MOCK_INSTALL_DIR_17E" \
-    "$SH" "$INSTALLER"
-  # Verify is_same_file matches hardlinks when checking same-inode files directly
-  ln "$MOCK_INSTALL_DIR_17E/a2ui" "$MOCK_HARDLINK_DIR_17E/a2ui"
-  if ! "$SH" -c '[ "$1" -ef "$2" ]' _ "$MOCK_HARDLINK_DIR_17E/a2ui" "$MOCK_INSTALL_DIR_17E/a2ui"; then
-    echo "FAIL: Expected -ef to match hardlink under $SH"
-    exit 1
-  fi
-
-  # Subcase 17f: PATH holds a symlinked directory to INSTALL_DIR (no false PATH notice or shadow)
-  MOCK_INSTALL_DIR_17F="$TEST_TMP/bin17f_${SH##*/}"
-  MOCK_SYMDIR_17F="$TEST_TMP/symdir17f_${SH##*/}"
-  mkdir -p "$MOCK_INSTALL_DIR_17F"
-  ln -s "$MOCK_INSTALL_DIR_17F" "$MOCK_SYMDIR_17F"
-  run_installer_expect_ok "Test 17f symlinked PATH dir ($SH)" \
-    env PATH="$STUB_BIN:$MOCK_SYMDIR_17F:$MINIMAL_SYS_PATH" \
-    MOCK_ARCHIVE_FILE="$MOCK_ASSETS_DIR/$ARCHIVE_NAME" \
-    MOCK_CHECKSUMS_FILE="$MOCK_ASSETS_DIR/checksums.txt" \
-    A2UI_VERSION="$VERSION" \
-    A2UI_INSTALL_DIR="$MOCK_INSTALL_DIR_17F" \
-    "$SH" "$INSTALLER"
-
-  if [[ "$RUN_OUTPUT" == *"is not currently in your PATH"* ]] || [[ "$RUN_OUTPUT" == *"Another 'a2ui'"* ]]; then
-    echo "FAIL: Expected no PATH notice or shadow warning for symlinked PATH dir with $SH, got:"
-    echo "$RUN_OUTPUT"
-    exit 1
-  fi
-
-  # Subcase 17g: Trailing slash in PATH and multiple trailing slashes on A2UI_INSTALL_DIR
-  MOCK_INSTALL_DIR_17G="$TEST_TMP/bin17g_${SH##*/}"
-  mkdir -p "$MOCK_INSTALL_DIR_17G"
-  run_installer_expect_ok "Test 17g trailing slashes ($SH)" \
-    env PATH="$STUB_BIN:$MOCK_INSTALL_DIR_17G/:$MINIMAL_SYS_PATH" \
-    MOCK_ARCHIVE_FILE="$MOCK_ASSETS_DIR/$ARCHIVE_NAME" \
-    MOCK_CHECKSUMS_FILE="$MOCK_ASSETS_DIR/checksums.txt" \
-    A2UI_VERSION="$VERSION" \
-    A2UI_INSTALL_DIR="${MOCK_INSTALL_DIR_17G}//" \
-    "$SH" "$INSTALLER"
-
-  if [[ "$RUN_OUTPUT" != *"is already in your PATH"* ]] || [[ "$RUN_OUTPUT" == *"is not currently in your PATH"* ]]; then
+  if [[ "$RUN_OUTPUT" != *"is already in your PATH"* ]] || \
+     [[ "$RUN_OUTPUT" == *"is not currently in your PATH"* ]]; then
     echo "FAIL: Expected trailing-slash PATH match with $SH, got:"
     echo "$RUN_OUTPUT"
     exit 1
   fi
 
-  # Subcase 17h: Install directory with spaces and exported CDPATH with relative A2UI_INSTALL_DIR
-  MOCK_SPACE_DIR_17H="$TEST_TMP/dir with spaces ${SH##*/}"
-  MOCK_CDPATH_BASE="$TEST_TMP/cdpath_base_${SH##*/}"
-  mkdir -p "$MOCK_SPACE_DIR_17H" "$MOCK_CDPATH_BASE/rel_bin"
-  run_installer_expect_ok "Test 17h spaces ($SH)" \
-    env PATH="$STUB_BIN:$MOCK_SPACE_DIR_17H:$MINIMAL_SYS_PATH" \
+  # Subcase 17d: Install directory with spaces
+  MOCK_SPACE_DIR_17D="$TEST_TMP/dir with spaces ${SH##*/}"
+  mkdir -p "$MOCK_SPACE_DIR_17D"
+  run_installer_expect_ok "Test 17d spaces ($SH)" \
+    env PATH="$STUB_BIN:$MOCK_SPACE_DIR_17D:$MINIMAL_SYS_PATH" \
     MOCK_ARCHIVE_FILE="$MOCK_ASSETS_DIR/$ARCHIVE_NAME" \
     MOCK_CHECKSUMS_FILE="$MOCK_ASSETS_DIR/checksums.txt" \
     A2UI_VERSION="$VERSION" \
-    A2UI_INSTALL_DIR="$MOCK_SPACE_DIR_17H" \
+    A2UI_INSTALL_DIR="$MOCK_SPACE_DIR_17D" \
     "$SH" "$INSTALLER"
 
-  if [[ "$RUN_OUTPUT" == *"Another 'a2ui'"* ]] || [ ! -x "$MOCK_SPACE_DIR_17H/a2ui" ]; then
+  if [[ "$RUN_OUTPUT" != *"is already in your PATH"* ]] || [ ! -x "$MOCK_SPACE_DIR_17D/a2ui" ]; then
     echo "FAIL: Expected clean install into directory with spaces under $SH, got:"
     echo "$RUN_OUTPUT"
     exit 1
   fi
-
-  mkdir -p "$TEST_TMP/rel_work_${SH##*/}/rel_bin"
-  (
-    cd "$TEST_TMP/rel_work_${SH##*/}"
-    run_installer_expect_ok "Test 17h CDPATH relative dir ($SH)" \
-      env CDPATH="$MOCK_CDPATH_BASE" \
-      PATH="$STUB_BIN:$TEST_TMP/rel_work_${SH##*/}/rel_bin:$MINIMAL_SYS_PATH" \
-      MOCK_ARCHIVE_FILE="$MOCK_ASSETS_DIR/$ARCHIVE_NAME" \
-      MOCK_CHECKSUMS_FILE="$MOCK_ASSETS_DIR/checksums.txt" \
-      A2UI_VERSION="$VERSION" \
-      A2UI_INSTALL_DIR="rel_bin" \
-      "$SH" "$INSTALLER"
-
-    if [[ "$RUN_OUTPUT" == *"is not currently in your PATH"* ]] || [[ "$RUN_OUTPUT" == *"Another 'a2ui'"* ]]; then
-      echo "FAIL: CDPATH corrupted relative A2UI_INSTALL_DIR check under $SH, got:"
-      echo "$RUN_OUTPUT"
-      exit 1
-    fi
-  )
-
-  # Subcase 17i: Leading empty PATH component resolves ./a2ui as a shadow in dash and bash
-  MOCK_INSTALL_DIR_17I="$TEST_TMP/bin17i_${SH##*/}"
-  MOCK_CWD_SHADOW="$TEST_TMP/cwd_shadow_${SH##*/}"
-  mkdir -p "$MOCK_INSTALL_DIR_17I" "$MOCK_CWD_SHADOW"
-  cp "$MOCK_SHADOW_DIR/a2ui" "$MOCK_CWD_SHADOW/a2ui"
-  (
-    cd "$MOCK_CWD_SHADOW"
-    run_installer_expect_ok "Test 17i empty PATH entry ($SH)" \
-      env PATH=":$STUB_BIN:$MOCK_INSTALL_DIR_17I:$MINIMAL_SYS_PATH" \
-      MOCK_ARCHIVE_FILE="$MOCK_ASSETS_DIR/$ARCHIVE_NAME" \
-      MOCK_CHECKSUMS_FILE="$MOCK_ASSETS_DIR/checksums.txt" \
-      A2UI_VERSION="$VERSION" \
-      A2UI_INSTALL_DIR="$MOCK_INSTALL_DIR_17I" \
-      "$SH" "$INSTALLER"
-
-    if [[ "$RUN_OUTPUT" != *"Another 'a2ui' comes earlier on your PATH"* ]]; then
-      echo "FAIL: Expected empty-PATH shadow warning under $SH, got:"
-      echo "$RUN_OUTPUT"
-      exit 1
-    fi
-  )
 done
 echo "✓ Test 17 passed"
 

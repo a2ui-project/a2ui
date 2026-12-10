@@ -182,8 +182,7 @@ try {
     $StagingDir = Join-Path $TestTmp "staging"
     $AssetsDir = Join-Path $TestTmp "assets"
     $InstallDir = Join-Path $TestTmp "install_bin"
-    $ShadowDir = Join-Path $TestTmp "shadow_bin"
-    New-Item -ItemType Directory -Path $FixturesDir, $StagingDir, $AssetsDir, $InstallDir, $ShadowDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $FixturesDir, $StagingDir, $AssetsDir, $InstallDir -Force | Out-Null
 
     $Exe080 = Join-Path $FixturesDir "a2ui-0.8.0.exe"
     $Exe099 = Join-Path $FixturesDir "a2ui-0.9.9.exe"
@@ -296,15 +295,11 @@ class Program {
 ]
 "@
 
-    # Strip any ambient host a2ui directory from PATH for deterministic shadow tests
-    $CleanBasePath = ($SavedEnv.Path -split ";" | Where-Object {
-        $Entry = $_.Trim().Trim('"')
-        $Entry -and -not (Test-Path -LiteralPath (Join-Path $Entry "a2ui.exe") -PathType Leaf)
-    }) -join ";"
+    $BasePath = $SavedEnv.Path
 
     # Test 1: Fresh install via mocked latest release API and registry PATH registration
     Write-Host "Test 1: Fresh install via latest API and registry PATH update"
-    Reset-CaseEnv $CleanBasePath
+    Reset-CaseEnv $BasePath
     $env:A2UI_INSTALL_DIR = $InstallDir
     $script:MockArchiveFile = $ArchivePath
     $script:MockChecksumsFile = $ChecksumsPath
@@ -314,7 +309,6 @@ class Program {
     Assert-True $Res1.Succeeded "Test 1 failed: $($Res1.Output)"
     Assert-Contains $Res1.Output "Successfully installed A2UI CLI (cli-v$Version)" "Test 1 fresh install"
     Assert-Contains $Res1.Output "Get started by opening a new terminal" "Test 1 get started"
-    Assert-NotContains $Res1.Output "Another 'a2ui'" "Test 1 no shadow"
     $InstalledExe = Join-Path $InstallDir "a2ui.exe"
     $VerOut1 = (& $InstalledExe --version).Trim()
     Assert-True ($VerOut1 -eq $Version) "Expected installed version $Version, got $VerOut1"
@@ -326,7 +320,7 @@ class Program {
 
     # Test 2: Upgrade 0.8.0 -> 0.9.9 reports Replaced and keeps registry PATH idempotent
     Write-Host "Test 2: Upgrade 0.8.0 to 0.9.9 and registry PATH idempotency"
-    Reset-CaseEnv "$InstallDir;$CleanBasePath"
+    Reset-CaseEnv "$InstallDir;$BasePath"
     Copy-Item -LiteralPath $Exe080 -Destination $InstalledExe -Force
     $env:A2UI_INSTALL_DIR = $InstallDir
     $env:A2UI_VERSION = $Version
@@ -345,7 +339,7 @@ class Program {
 
     # Test 3: Downgrade 1.0.0 -> 0.9.9 reports neutral Replaced wording
     Write-Host "Test 3: Downgrade 1.0.0 to 0.9.9"
-    Reset-CaseEnv "$InstallDir;$CleanBasePath"
+    Reset-CaseEnv "$InstallDir;$BasePath"
     Copy-Item -LiteralPath $Exe100 -Destination $InstalledExe -Force
     $env:A2UI_INSTALL_DIR = $InstallDir
     $env:A2UI_VERSION = $Version
@@ -357,7 +351,7 @@ class Program {
 
     # Test 4: Same-version reinstall downloads, verifies, and replaces the binary
     Write-Host "Test 4: Same-version reinstall replaces existing binary"
-    Reset-CaseEnv "$InstallDir;$CleanBasePath"
+    Reset-CaseEnv "$InstallDir;$BasePath"
     Copy-Item -LiteralPath $Exe099Old -Destination $InstalledExe -Force
     $env:A2UI_INSTALL_DIR = $InstallDir
     $env:A2UI_VERSION = $Version
@@ -373,7 +367,7 @@ class Program {
 
     # Test 5: Existing binary writing to stderr with exit 0 still detects version under PS 5.1 and 7
     Write-Host "Test 5: Existing binary with stderr output and exit 0"
-    Reset-CaseEnv "$InstallDir;$CleanBasePath"
+    Reset-CaseEnv "$InstallDir;$BasePath"
     Copy-Item -LiteralPath $ExeNoisy -Destination $InstalledExe -Force
     $env:A2UI_INSTALL_DIR = $InstallDir
     $env:A2UI_VERSION = $Version
@@ -386,7 +380,7 @@ class Program {
 
     # Test 6: Broken existing binary (stderr + exit 1) is overwritten and LASTEXITCODE is reset to 0
     Write-Host "Test 6: Broken existing binary is overwritten without leaking LASTEXITCODE"
-    Reset-CaseEnv "$InstallDir;$CleanBasePath"
+    Reset-CaseEnv "$InstallDir;$BasePath"
     Copy-Item -LiteralPath $ExeBroken -Destination $InstalledExe -Force
     $env:A2UI_INSTALL_DIR = $InstallDir
     $env:A2UI_VERSION = $Version
@@ -401,7 +395,7 @@ class Program {
 
     # Test 7: Checksum mismatch during update preserves existing binary
     Write-Host "Test 7: Checksum mismatch preserves existing binary"
-    Reset-CaseEnv "$InstallDir;$CleanBasePath"
+    Reset-CaseEnv "$InstallDir;$BasePath"
     Copy-Item -LiteralPath $Exe080 -Destination $InstalledExe -Force
     $env:A2UI_INSTALL_DIR = $InstallDir
     $env:A2UI_VERSION = $Version
@@ -415,64 +409,25 @@ class Program {
     $script:MockChecksumsFile = $ChecksumsPath
     Write-Host "[OK] Test 7 passed"
 
-    # Test 8: PATH shadowing warning, unshadowed PATH, and NTFS directory junction
-    Write-Host "Test 8: PATH shadowing warning and NTFS junction handling"
-    $ShadowExe = Join-Path $ShadowDir "a2ui.exe"
-    Copy-Item -LiteralPath $Exe080 -Destination $ShadowExe -Force
-
-    # 8a: Shadow binary earlier on PATH triggers warning and suppresses Get started
-    Reset-CaseEnv "$ShadowDir;$InstallDir;$CleanBasePath"
-    Remove-Item -LiteralPath $InstalledExe -Force -ErrorAction SilentlyContinue
-    $env:A2UI_INSTALL_DIR = $InstallDir
-    $env:A2UI_VERSION = $Version
-
-    $Res8a = Invoke-InstallerScript
-    Assert-True $Res8a.Succeeded "Test 8a failed: $($Res8a.Output)"
-    Assert-Contains $Res8a.Output "[WARN] Another 'a2ui' executable comes earlier on your PATH:" "Test 8a warning"
-    Assert-Contains $Res8a.Output $ShadowExe "Test 8a shadow path"
-    Assert-Contains $Res8a.Output "where.exe a2ui" "Test 8a where.exe hint"
-    Assert-NotContains $Res8a.Output "Get started" "Test 8a no get started"
-
-    # 8b: Install directory ahead of shadow directory emits no warning
-    Reset-CaseEnv "$InstallDir;$ShadowDir;$CleanBasePath"
-    $env:A2UI_INSTALL_DIR = $InstallDir
-    $env:A2UI_VERSION = $Version
-
-    $Res8b = Invoke-InstallerScript
-    Assert-True $Res8b.Succeeded "Test 8b failed: $($Res8b.Output)"
-    Assert-NotContains $Res8b.Output "Another 'a2ui'" "Test 8b unshadowed"
-
-    # 8c: NTFS directory junction pointing to install dir emits no false shadow warning
-    $JunctionDir = Join-Path $TestTmp "junction_bin"
-    New-Item -ItemType Junction -Path $JunctionDir -Target $InstallDir | Out-Null
-    Reset-CaseEnv "$JunctionDir;$CleanBasePath"
-    $env:A2UI_INSTALL_DIR = $InstallDir
-    $env:A2UI_VERSION = $Version
-
-    $Res8c = Invoke-InstallerScript
-    Assert-True $Res8c.Succeeded "Test 8c failed: $($Res8c.Output)"
-    Assert-NotContains $Res8c.Output "Another 'a2ui'" "Test 8c junction"
-    Write-Host "[OK] Test 8 passed"
-
-    # Test 9: Install directory containing square brackets works with -LiteralPath
-    Write-Host "Test 9: Install directory with square brackets"
+    # Test 8: Install directory containing square brackets works with -LiteralPath
+    Write-Host "Test 8: Install directory with square brackets"
     $BracketDir = Join-Path $TestTmp "a2ui[test]"
     New-Item -ItemType Directory -Path $BracketDir -Force | Out-Null
     $BracketExe = Join-Path $BracketDir "a2ui.exe"
     Copy-Item -LiteralPath $Exe080 -Destination $BracketExe -Force
-    Reset-CaseEnv "$BracketDir;$CleanBasePath"
+    Reset-CaseEnv "$BracketDir;$BasePath"
     $env:A2UI_INSTALL_DIR = $BracketDir
     $env:A2UI_VERSION = $Version
 
-    $Res9 = Invoke-InstallerScript
-    Assert-True $Res9.Succeeded "Test 9 failed: $($Res9.Output)"
-    Assert-Contains $Res9.Output "Replaced a2ui 0.8.0 with $Version (cli-v$Version)" "Test 9 bracketed path"
+    $Res8 = Invoke-InstallerScript
+    Assert-True $Res8.Succeeded "Test 8 failed: $($Res8.Output)"
+    Assert-Contains $Res8.Output "Replaced a2ui 0.8.0 with $Version (cli-v$Version)" "Test 8 bracketed path"
     $BracketLeftovers = @(Get-ChildItem -LiteralPath $BracketDir -Filter "a2ui.exe.*.old" -File -ErrorAction SilentlyContinue)
     Assert-True ($BracketLeftovers.Count -eq 0) "Expected no lingering a2ui.exe.*.old files in $BracketDir, got $($BracketLeftovers.Count)"
-    Write-Host "[OK] Test 9 passed"
+    Write-Host "[OK] Test 8 passed"
 
-    # Test 10: Locked older backup does not block updates and lingering a2ui.exe.*.old files are cleaned up
-    Write-Host "Test 10: Unique backup name with locked process and lingering .old cleanup"
+    # Test 9: Locked older backup does not block updates and lingering a2ui.exe.*.old files are cleaned up
+    Write-Host "Test 9: Unique backup name with locked process and lingering .old cleanup"
     $LockedDir = Join-Path $TestTmp "locked_bin"
     New-Item -ItemType Directory -Path $LockedDir -Force | Out-Null
     $LockedExe = Join-Path $LockedDir "a2ui.exe"
@@ -489,50 +444,50 @@ class Program {
     Assert-True (Test-Path -LiteralPath $ReadyFile -PathType Leaf) "Expected holder process to signal readiness"
     Assert-True (-not $HolderProc.HasExited) "Expected holder process to stay running during updates"
 
-    # 10a: First update renames running a2ui.exe to a2ui.exe.<8-hex>.old and cleans unlocked lingering .old files
-    Reset-CaseEnv "$LockedDir;$CleanBasePath"
+    # 9a: First update renames running a2ui.exe to a2ui.exe.<8-hex>.old and cleans unlocked lingering .old files
+    Reset-CaseEnv "$LockedDir;$BasePath"
     $env:A2UI_INSTALL_DIR = $LockedDir
     $env:A2UI_VERSION = $Version
 
-    $Res10a = Invoke-InstallerScript
-    Assert-True $Res10a.Succeeded "Test 10a failed: $($Res10a.Output)"
-    Assert-Contains $Res10a.Output "Replaced a2ui 0.8.0 with $Version (cli-v$Version)" "Test 10a replaced"
+    $Res9a = Invoke-InstallerScript
+    Assert-True $Res9a.Succeeded "Test 9a failed: $($Res9a.Output)"
+    Assert-Contains $Res9a.Output "Replaced a2ui 0.8.0 with $Version (cli-v$Version)" "Test 9a replaced"
     Assert-True (-not (Test-Path -LiteralPath $StaleOldFile -PathType Leaf)) "Expected unlocked stale .old file to be removed"
-    $OldFiles10a = @(Get-ChildItem -LiteralPath $LockedDir -Filter "a2ui.exe.*.old" -File)
-    Assert-True ($OldFiles10a.Count -eq 1) "Expected 1 locked a2ui.exe.<8-hex>.old file after Test 10a, got $($OldFiles10a.Count)"
-    Assert-True ($OldFiles10a[0].Name -match '^a2ui\.exe\.[0-9a-f]{8}\.old$') "Unexpected backup filename: $($OldFiles10a[0].Name)"
-    $LockedOldName = $OldFiles10a[0].Name
-    $VerOut10a = (& $LockedExe --version).Trim()
-    Assert-True ($VerOut10a -eq $Version) "Expected $Version after Test 10a, got $VerOut10a"
+    $OldFiles9a = @(Get-ChildItem -LiteralPath $LockedDir -Filter "a2ui.exe.*.old" -File)
+    Assert-True ($OldFiles9a.Count -eq 1) "Expected 1 locked a2ui.exe.<8-hex>.old file after Test 9a, got $($OldFiles9a.Count)"
+    Assert-True ($OldFiles9a[0].Name -match '^a2ui\.exe\.[0-9a-f]{8}\.old$') "Unexpected backup filename: $($OldFiles9a[0].Name)"
+    $LockedOldName = $OldFiles9a[0].Name
+    $VerOut9a = (& $LockedExe --version).Trim()
+    Assert-True ($VerOut9a -eq $Version) "Expected $Version after Test 9a, got $VerOut9a"
 
-    # 10b: Second update succeeds while first backup is still locked and removes its own unlocked backup
-    Reset-CaseEnv "$LockedDir;$CleanBasePath"
+    # 9b: Second update succeeds while first backup is still locked and removes its own unlocked backup
+    Reset-CaseEnv "$LockedDir;$BasePath"
     $env:A2UI_INSTALL_DIR = $LockedDir
     $env:A2UI_VERSION = $Version
 
-    $Res10b = Invoke-InstallerScript
-    Assert-True $Res10b.Succeeded "Test 10b failed: $($Res10b.Output)"
-    Assert-Contains $Res10b.Output "Reinstalled a2ui $Version (cli-v$Version)" "Test 10b reinstalled"
-    Assert-True (-not $HolderProc.HasExited) "Expected holder process to still be running after Test 10b"
-    $OldFiles10b = @(Get-ChildItem -LiteralPath $LockedDir -Filter "a2ui.exe.*.old" -File)
-    Assert-True ($OldFiles10b.Count -eq 1 -and $OldFiles10b[0].Name -eq $LockedOldName) "Expected only locked backup $LockedOldName to remain after Test 10b, got: $(($OldFiles10b | ForEach-Object { $_.Name }) -join ', ')"
-    $VerOut10b = (& $LockedExe --version).Trim()
-    Assert-True ($VerOut10b -eq $Version) "Expected $Version after Test 10b, got $VerOut10b"
+    $Res9b = Invoke-InstallerScript
+    Assert-True $Res9b.Succeeded "Test 9b failed: $($Res9b.Output)"
+    Assert-Contains $Res9b.Output "Reinstalled a2ui $Version (cli-v$Version)" "Test 9b reinstalled"
+    Assert-True (-not $HolderProc.HasExited) "Expected holder process to still be running after Test 9b"
+    $OldFiles9b = @(Get-ChildItem -LiteralPath $LockedDir -Filter "a2ui.exe.*.old" -File)
+    Assert-True ($OldFiles9b.Count -eq 1 -and $OldFiles9b[0].Name -eq $LockedOldName) "Expected only locked backup $LockedOldName to remain after Test 9b, got: $(($OldFiles9b | ForEach-Object { $_.Name }) -join ', ')"
+    $VerOut9b = (& $LockedExe --version).Trim()
+    Assert-True ($VerOut9b -eq $Version) "Expected $Version after Test 9b, got $VerOut9b"
 
-    # 10c: After the old process exits, the next update silently cleans up the lingering backup
+    # 9c: After the old process exits, the next update silently cleans up the lingering backup
     Stop-Process -Id $HolderProc.Id -Force -ErrorAction SilentlyContinue
     Wait-Process -Id $HolderProc.Id -Timeout 5 -ErrorAction SilentlyContinue
     $HolderProc = $null
 
-    Reset-CaseEnv "$LockedDir;$CleanBasePath"
+    Reset-CaseEnv "$LockedDir;$BasePath"
     $env:A2UI_INSTALL_DIR = $LockedDir
     $env:A2UI_VERSION = $Version
 
-    $Res10c = Invoke-InstallerScript
-    Assert-True $Res10c.Succeeded "Test 10c failed: $($Res10c.Output)"
-    $OldFiles10c = @(Get-ChildItem -LiteralPath $LockedDir -Filter "a2ui.exe.*.old" -File -ErrorAction SilentlyContinue)
-    Assert-True ($OldFiles10c.Count -eq 0) "Expected all lingering a2ui.exe.*.old files to be removed after Test 10c, got: $(($OldFiles10c | ForEach-Object { $_.Name }) -join ', ')"
-    Write-Host "[OK] Test 10 passed"
+    $Res9c = Invoke-InstallerScript
+    Assert-True $Res9c.Succeeded "Test 9c failed: $($Res9c.Output)"
+    $OldFiles9c = @(Get-ChildItem -LiteralPath $LockedDir -Filter "a2ui.exe.*.old" -File -ErrorAction SilentlyContinue)
+    Assert-True ($OldFiles9c.Count -eq 0) "Expected all lingering a2ui.exe.*.old files to be removed after Test 9c, got: $(($OldFiles9c | ForEach-Object { $_.Name }) -join ', ')"
+    Write-Host "[OK] Test 9 passed"
 
     Write-Host "=== All A2UI CLI Windows Installer tests passed successfully! ==="
 } finally {
@@ -565,11 +520,6 @@ class Program {
         Wait-Process -Id $HolderProc.Id -Timeout 5 -ErrorAction SilentlyContinue
     }
 
-    # Delete the junction reparse point before recursive temp cleanup (PS 5.1 safety)
-    $JunctionCleanup = Join-Path $TestTmp "junction_bin"
-    if (Test-Path -LiteralPath $JunctionCleanup) {
-        [System.IO.Directory]::Delete($JunctionCleanup)
-    }
     Remove-Item -LiteralPath $TestTmp -Recurse -Force -ErrorAction SilentlyContinue
     $global:LASTEXITCODE = 0
 }
