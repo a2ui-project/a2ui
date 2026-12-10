@@ -422,6 +422,11 @@ describe('A2uiLitElement', () => {
 
     // A child that is still a placeholder renders nothing.
     assert.strictEqual((el as any).renderNode('missing'), nothing);
+    // The deprecated isChildResolved still reports whether the child itself has resolved.
+    assert.strictEqual(el.isChildResolved('child_id'), true);
+    assert.strictEqual(el.isChildResolved(childNode), true);
+    assert.strictEqual(el.isChildResolved('missing'), false);
+    assert.strictEqual(el.isChildResolved(missingNode), false);
     // Passing a ComponentNode directly to renderNode renders that node.
     const host = document.createElement('div');
     render((el as any).renderNode(childNode), host);

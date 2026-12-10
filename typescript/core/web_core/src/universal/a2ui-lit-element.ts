@@ -43,7 +43,7 @@ import {
   type ResolvedAccessibilityAttributes,
   resolveAccessibilityProps,
 } from './host_accessibility.js';
-import {renderA2uiNode, renderA2uiNodeOrNull} from './render-a2ui-node.js';
+import {canRenderA2uiNode, renderA2uiNode, renderA2uiNodeOrNull} from './render-a2ui-node.js';
 import {onFallbacksChanged} from './fallback_renderer.js';
 import type {WebComponentImplementation} from './web_component_implementation.js';
 
@@ -447,6 +447,23 @@ export abstract class A2uiLitElement<
     const childCatalog: Catalog<WebComponentImplementation> = childContext.componentModel.catalog;
     const rendered = renderA2uiNode(childContext, childCatalog);
     return rendered === nothing ? null : rendered;
+  }
+
+  /**
+   * Whether the child `renderNode(childRef, customPath)` would render has resolved: its
+   * component has arrived and its type has an implementation.
+   *
+   * @deprecated Use `renderNodeOrNull`, which also accounts for the surface's fallbacks: an
+   * unresolved child with a fallback renders it and takes a slot. This method still reports
+   * only whether the child itself has resolved.
+   */
+  protected isChildResolved(childRef?: ComponentNode | A2uiChildRef, customPath?: string): boolean {
+    const child = this.resolveChild(childRef, customPath);
+    if (!child) return false;
+    if ('node' in child) return canRenderA2uiNode(child.node);
+    const model = child.surface.componentsModel.get(child.componentId);
+    const catalog = model?.catalog as Catalog<WebComponentImplementation> | undefined;
+    return !!model && !!catalog?.components.get(model.type)?.tagName;
   }
 
   /**
