@@ -25,6 +25,13 @@ List<Map<String, Object?>> nodesOf(Object? connection) => [
     if (node != null) asMap(node),
 ];
 
+/// The cursor of the page after the one that [connection] holds, or null if
+/// it holds the last page.
+String? nextCursorOf(Object? connection) {
+  final Map<String, Object?> page = asMap(asMap(connection)['pageInfo']);
+  return page['hasNextPage'] == true ? page['endCursor'] as String? : null;
+}
+
 DateTime? dateOf(Object? value) =>
     value == null ? null : DateTime.parse(value as String);
 

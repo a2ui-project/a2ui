@@ -36,8 +36,8 @@ The system prompt becomes `system_prompt`, the conversation is cut after the
 final user turn that precedes the golden assistant A2UI payload (the last
 assistant message holding an `<a2ui-json>` or `<a2ui>` block), secrets and
 personal data are redacted, and Stage 2 `assertions` are derived from the
-golden payload when it is Direct JSON. The entry is checked against
-`datasets/dataset_schema.json` and appended to the output YAML.
+golden payload when it is Direct JSON or compilable Express. The entry is
+checked against `datasets/dataset_schema.json` and appended to the output YAML.
 
 Output files must live under `eval/datasets/`, whose `.gitattributes` encrypts
 every YAML file through transcrypt. The tool refuses to write a YAML file
@@ -432,16 +432,48 @@ def _parse_json_lines(block: str) -> list[dict[str, Any]] | None:
     return items or None
 
 
-def derive_assertions(payload: list[dict[str, Any]]) -> dict[str, list[str]]:
-    """Builds Stage 2 assertions from a golden Direct JSON payload."""
+def derive_assertions(
+    payload: list[dict[str, Any]],
+    *,
+    strict_components: bool = False,
+    sanitize: bool = True,
+) -> dict[str, Any]:
+    """Builds Stage 2 assertions from a golden A2UI payload.
+
+    By default emits format-agnostic semantic assertions (`requires_action`,
+    plus up to 5 non-trivial `required_data_values`). Pass
+    `strict_components=True` to derive strict widget/path/action assertions.
+    """
     facts = collect_payload_facts(payload)
-    assertions: dict[str, list[str]] = {}
-    if facts.component_types:
-        assertions["required_components"] = sorted(facts.component_types)
-    if facts.bound_paths:
-        assertions["required_bindings"] = sorted(facts.bound_paths)
+    assertions: dict[str, Any] = {}
+    if strict_components:
+        if facts.component_types:
+            assertions["required_components"] = sorted(facts.component_types)
+        if facts.bound_paths:
+            assertions["required_bindings"] = sorted(facts.bound_paths)
+        if facts.action_names:
+            assertions["required_actions"] = sorted(facts.action_names)
+        return assertions
+
     if facts.action_names:
-        assertions["required_actions"] = sorted(facts.action_names)
+        assertions["requires_action"] = True
+    seen: set[str] = set()
+    values: list[str] = []
+    for raw in facts.data_values:
+        cleaned = " ".join(str(raw).split()).strip()
+        if cleaned.lower() in {"true", "false"}:
+            continue
+        if sanitize:
+            sanitized = sanitize_text(cleaned)
+            if sanitized != cleaned:
+                continue
+        if len(cleaned) >= 3 and cleaned.lower() not in seen:
+            seen.add(cleaned.lower())
+            values.append(cleaned)
+        if len(values) >= 5:
+            break
+    if values:
+        assertions["required_data_values"] = values
     return assertions
 
 
@@ -484,6 +516,9 @@ def build_entry(
     description: str | None,
     tags: list[str],
     sanitize: bool = True,
+    split: str | None = None,
+    cuj_category: str | None = None,
+    strict_components: bool = False,
 ) -> dict[str, Any]:
     """Turns a normalised conversation into a schema-shaped dataset entry."""
     system_prompt, conversation = split_system_prompt(messages)
@@ -500,27 +535,61 @@ def build_entry(
         "description": description,
         "catalog": catalog,
     }
+    if split:
+        entry["split"] = split
+    if cuj_category:
+        entry["cuj_category"] = cuj_category
     if system_prompt:
         entry["system_prompt"] = system_prompt
     entry["messages"] = kept
     entry["target"] = description
     if tags:
         entry["tags"] = tags
-    assertions = _golden_assertions(conversation, golden_index)
+    assertions = _golden_assertions(
+        conversation,
+        golden_index,
+        catalog=catalog,
+        strict_components=strict_components,
+        sanitize=sanitize,
+    )
     if assertions:
         entry["assertions"] = assertions
     return entry
 
 
 def _golden_assertions(
-    conversation: list[dict[str, Any]], golden_index: int | None
-) -> dict[str, list[str]]:
-    """Derives assertions from the golden message, or returns an empty dict."""
+    conversation: list[dict[str, Any]],
+    golden_index: int | None,
+    *,
+    catalog: str = DEFAULT_CATALOG,
+    strict_components: bool = False,
+    sanitize: bool = True,
+) -> dict[str, Any]:
+    """Derives assertions from a Direct JSON or Express golden message."""
     if golden_index is None:
         return {}
-    block = extract_a2ui_block(conversation[golden_index].get("content") or "")
+    content = conversation[golden_index].get("content") or ""
+    block = extract_a2ui_block(content)
     payload = parse_payload(block) if block else None
-    return derive_assertions(payload) if payload else {}
+    if payload is None and block:
+        try:
+            from a2ui_eval.dataset import interpolate_version
+            from a2ui_eval.runner import parse_and_validate
+
+            cat_path = str(REPO_ROOT / interpolate_version(catalog, "1.0"))
+            compiled = parse_and_validate(
+                "express", "1.0", cat_path, "main", content, validate=False
+            )
+            payload = compiled.get("compiled_jsons") or None
+        except Exception:  # pylint: disable=broad-exception-caught
+            payload = None
+    return (
+        derive_assertions(
+            payload, strict_components=strict_components, sanitize=sanitize
+        )
+        if payload
+        else {}
+    )
 
 
 def load_schema() -> dict[str, Any]:
@@ -642,6 +711,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--tags", help="Comma-separated tags, e.g. smoke,real.")
     parser.add_argument(
+        "--split",
+        choices=["dev", "held_out"],
+        default=None,
+        help="Optional dataset split ('dev' or 'held_out').",
+    )
+    parser.add_argument(
+        "--cuj-category",
+        default=None,
+        help="Optional CUJ category (e.g. entity_card, form_validation).",
+    )
+    parser.add_argument(
+        "--strict-component-assertions",
+        action="store_true",
+        help=(
+            "Derive strict required_components/bindings/actions instead of semantic"
+            " defaults."
+        ),
+    )
+    parser.add_argument(
         "--sample-id", help="Sample id to import from an Inspect AI .eval log."
     )
     parser.add_argument(
@@ -671,6 +759,9 @@ def run(args: argparse.Namespace) -> int:
         description=args.description,
         tags=parse_tags(args.tags),
         sanitize=not args.no_sanitize,
+        split=args.split,
+        cuj_category=args.cuj_category,
+        strict_components=args.strict_component_assertions,
     )
     validate_entries([entry])
     if args.dry_run:
