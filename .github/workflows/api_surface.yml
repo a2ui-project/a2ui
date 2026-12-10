@@ -23,8 +23,7 @@ name: API Surface Check
 
 on:
   pull_request:
-    branches:
-      - main
+    types: [opened, synchronize, reopened, edited]
     paths:
       - ".github/scripts/api_surface.py"
       - ".github/workflows/api_surface.yml"
@@ -44,16 +43,19 @@ on:
       - "python/a2ui_agent_experimental/**"
       - "catalogs/mcp/**"
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref_name || github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
 
 jobs:
   api_surface:
-    if: github.repository == 'a2ui-project/a2ui'
+    if: >-
+      github.repository == 'a2ui-project/a2ui' &&
+      (github.event.action != 'edited' || github.event.changes.base != null)
+    # Job-level concurrency ensures skipped `edited` runs (title/body edits)
+    # do not cancel an in-flight `opened` or `synchronize` run.
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref_name || github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

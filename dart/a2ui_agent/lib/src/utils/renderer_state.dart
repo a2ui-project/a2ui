@@ -224,9 +224,32 @@ class RendererState {
       surface.id,
   ];
 
+  /// A snapshot mapping each tracked surface id to its default catalog id, or
+  /// `null` when the surface has no default catalog.
+  Map<String, String?> get surfaceCatalogs =>
+      Map<String, String?>.unmodifiable({
+        for (final String surfaceId in surfaceIds)
+          surfaceId: getSurface(surfaceId)?.defaultCatalog?.id,
+      });
+
   /// The surface with [surfaceId], or null. Callers must not modify it.
   SurfaceModel<ComponentApi>? getSurface(String surfaceId) =>
       _processor.model.getSurface(surfaceId);
+
+  /// Applies and topology-checks [messages] atomically, rolling back on error.
+  ///
+  /// Equivalent to running [apply] and [checkTopology] inside [transaction].
+  /// Returns the ids of the surfaces the messages create, update, or delete,
+  /// in the order the messages first name them.
+  ///
+  /// Throws [A2uiValidationError] if any message or resulting surface topology
+  /// is invalid; the state is rolled back unchanged.
+  List<String> commit(Iterable<AgentToRendererMessage> messages) =>
+      transaction(() {
+        final List<String> touched = apply(messages);
+        checkTopology(touched);
+        return touched;
+      });
 
   /// Removes or restores a provisional component on [surfaceId] when a later
   /// statement in the same scope supersedes its wire ID.

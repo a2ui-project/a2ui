@@ -5,7 +5,7 @@ The staleness pinger asks the assignees of [stale items](#stale-items) to act be
 The [triage bot](../../../../../../.agents/skills/a2ui-triage-bot/SKILL.md) runs the pinger hourly. For each stale item without a [current ping](#staleness-pings) that is not [overdue](#staleness-pings), the pinger:
 
 1. Posts a [triage bot](../../core.blueprint.md#contributors) comment on the issue or PR.
-2. Sends each assignee a [direct message](#the-direct-message) in Google Chat.
+2. Sends each assignee a [direct message](#the-direct-message) in Google Chat. An assignee of several stale items gets one message per run, with all of them.
 
 The pinger keeps no state between runs. It finds its earlier pings by the marker in its comments, and uses the comment's creation time as the time of the ping.
 
@@ -53,14 +53,28 @@ The marker and the first sentence for each case, where `{days}` is the age of th
 
 ## The direct message
 
-Each assignee gets a direct message in Google Chat from the triager's Google account, so that the ping reaches them even when they miss GitHub's notifications. The message starts with `From triage bot, ping:` in bold, written `*From triage bot, ping:*` in the Google Chat format, so that readers can tell it from messages that people write. After that, it has the item's title and link, with the title on one line and `|` written as `｜`, so that the title cannot break out of the link, and the text of the comment without its prefix, mentions and marker, starting with a capital letter:
+Each assignee gets a direct message in Google Chat from the triager's Google account, so that the ping reaches them even when they miss GitHub's notifications. The message starts with `From triage bot, ping:` in bold, written `*From triage bot, ping:*` in the Google Chat format, so that readers can tell it from messages that people write.
+
+Each item in the message has a link labeled with the item's number and title, and the text of the comment without its prefix, mentions and marker, starting with a capital letter. So that the title cannot break out of the link, it goes on one line, `&`, `<` and `>` become `&amp;`, `&lt;` and `&gt;`, and `|` becomes `｜`:
 
 ```text
-*From triage bot, ping:* <https://github.com/a2ui-project/a2ui/issues/123|Row with no children crashes the surface>
+*From triage bot, ping:* <https://github.com/a2ui-project/a2ui/issues/123|#123: Row with no children crashes the surface>
 This `P1` issue has had no update from the team for 30 days. Please post an update, or change the priority or assignee if the plan has changed. If nothing changes in 7 days, the issue gets `status: needs-triage` and goes back to the weekly triage.
 ```
 
-The pinger has no Google credentials, so it does not send the messages itself. With `--messages <file>`, it writes them to the file, one JSON object per line with the assignee's GitHub login in `login`, their Google account in `to`, and the message in `text`. The triage bot then sends each message with its Google Chat tool.
+An assignee gets one message per run, however many items the run pings them on, rather than a message for each item. With more than one item, the message counts them and lists them, separated by empty lines:
+
+```text
+*From triage bot, ping:* 2 items need your action:
+
+• <https://github.com/a2ui-project/a2ui/issues/123|#123: Row with no children crashes the surface>
+This `P1` issue has had no update from the team for 30 days. ...
+
+• <https://github.com/a2ui-project/a2ui/pull/456|#456: Add a Slider component>
+This PR from an out-of-team contributor has had no response from the team for 14 days. ...
+```
+
+The pinger has no Google credentials, so it does not send the messages itself. With `--messages <file>`, it writes them to the file once it has pinged every item, one JSON object per line and per Google account, with the assignee's GitHub login in `login`, their Google account in `to`, and the message in `text`. Assignees whose GitHub logins map to the same Google account share one message, which lists each item once and gives one of their logins in `login`. A message lists its items in ascending order of number. The triage bot then sends each message with its Google Chat tool.
 
 The pinger reads the assignees' Google accounts from `TRIAGE_CHAT_USERS`, a JSON object that maps GitHub logins to Google accounts, such as `{"octocat": "octocat@google.com"}`. Logins match in any case, since GitHub logins are not case-sensitive. Nobody sets it up front: before each run, the triage bot finds the accounts of the assignees that the run pings in the go/github registry, where Googlers link their GitHub accounts, and keeps the accounts it found for later runs. An assignee missing from the map, such as one who has not linked their accounts, gets only the GitHub comment, and the pinger says so.
 
