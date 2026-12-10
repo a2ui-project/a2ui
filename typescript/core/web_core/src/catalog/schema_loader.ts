@@ -279,7 +279,7 @@ function convertTypelessToZod(
   return z.unknown().superRefine((val, ctx) => {
     if (!isPlainObject(val)) return;
     for (const key of requiredKeys) {
-      if (!Object.hasOwn(val, key)) {
+      if (!Object.hasOwn(val, key) || val[key] === undefined) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           message: `Required property "${key}" is missing`,

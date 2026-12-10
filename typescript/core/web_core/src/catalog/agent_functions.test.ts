@@ -1106,6 +1106,8 @@ describe('PayloadValidator with AgentFunction', () => {
     assert.deepStrictEqual(validateWith(required, {p: 'text'}), {p: 'text'});
     assert.deepStrictEqual(validateWith(required, {p: ['b']}), {p: ['b']});
     assert.throws(() => validateWith(required, {p: {a: 1}}), isValidationError);
+    // An explicit `undefined` is not a value for a required property.
+    assert.throws(() => validateWith(required, {p: {b: undefined}}), isValidationError);
 
     const bounded = {type: 'object', properties: {p: {minProperties: 1, maxProperties: 2}}};
     assert.deepStrictEqual(validateWith(bounded, {p: {a: 1}}), {p: {a: 1}});
