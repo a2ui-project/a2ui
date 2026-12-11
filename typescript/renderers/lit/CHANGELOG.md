@@ -1,8 +1,5 @@
 ## Unreleased
 
-- (v0_8) `<a2ui-surface>` renders the surface logo only when `styles.logoUrl` passes the built-in media URL checks, as `Image`, `Video`, and `AudioPlayer` do. All four now use the URL security baseline directly instead of the deprecated `sanitizeMediaUrl`, so a URL with leading or trailing whitespace is blocked instead of trimmed, as in the Angular and React v0.8 renderers. [#4115](https://github.com/a2ui-project/a2ui/pull/4115)
-- **BREAKING CHANGE**: (v0_8) The `markdown` directive's `@a2ui/markdown-it` fallback now follows the A2UI Markdown subset, so `Text` renders links as their text and images as their alt text by default. Recommended migration: to keep links or images, pass a renderer from `createMarkdownRenderer({allowLinks: true, allowImages: true})` in `@a2ui/markdown-it`. [#4115](https://github.com/a2ui-project/a2ui/pull/4115)
-
 ## 0.17.0
 
 - Bump dependencies for compatibility with `@a2ui/web_core: ^0.17.0`.
