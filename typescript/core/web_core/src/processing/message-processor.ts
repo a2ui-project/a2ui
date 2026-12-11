@@ -860,7 +860,9 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
       }
     }
     const itemOps = adapter.extractOperations(item, this.validationConfig);
-    const itemVer = envelopeContext.version;
+    // Only the version a message names: one that names none, such as a v0.8
+    // message, may be read by more than one version's adapter.
+    const itemVer = extractEnvelopeErrorContext(item).version;
     for (const op of itemOps) {
       if (itemVer && toCanonicalVersion(itemVer)) {
         if (!('version' in op && op.version)) {
@@ -1348,6 +1350,10 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
 
   private processDeleteSurfaceOp(op: InternalDeleteSurfaceOp): void {
     if (!op.surfaceId) return;
+    const surface = this.model.getSurface(op.surfaceId);
+    if (surface) {
+      this.checkSurfaceVersion(op, surface);
+    }
     // Deleting the surface cancels its pending calls through the
     // `onSurfaceDeleted` subscription set up in the constructor.
     this.model.deleteSurface(op.surfaceId);
@@ -1810,6 +1816,36 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     }
   }
 
+  /**
+   * Throws unless the message `op` came from speaks a protocol version
+   * compatible with the one `surface` was created at.
+   *
+   * A message is read by the adapter of the version it names but applied
+   * under the rules of its surface, so one of another version would be
+   * judged and drawn by rules it was not written for.
+   *
+   * @throws {A2uiValidationError} If the versions are not compatible.
+   */
+  private checkSurfaceVersion(
+    op: InternalUpdateComponentsOp | InternalUpdateDataModelOp | InternalDeleteSurfaceOp,
+    surface: SurfaceModel<T>,
+  ): void {
+    const msgVersion = 'version' in op && typeof op.version === 'string' ? op.version : undefined;
+    if (
+      !msgVersion ||
+      !surface.protocolVersion ||
+      isCatalogVersionCompatible(surface.protocolVersion, msgVersion)
+    ) {
+      return;
+    }
+    throw new A2uiValidationError(
+      `Message '${op.type}' protocol version (${msgVersion}) does not match surface '${surface.id}' version (${surface.protocolVersion}).`,
+      undefined,
+      'VALIDATION_ERROR',
+      {surfaceId: surface.id},
+    );
+  }
+
   private processUpdateComponentsOp(op: InternalUpdateComponentsOp): void {
     if (!op.surfaceId) return;
 
@@ -1822,6 +1858,7 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
         {surfaceId: op.surfaceId},
       );
     }
+    this.checkSurfaceVersion(op, surface);
 
     // 1. Validation pass: validate all components before mutating state
     this.validateComponentsBatch(op, surface);
@@ -1850,6 +1887,7 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
         {surfaceId: op.surfaceId},
       );
     }
+    this.checkSurfaceVersion(op, surface);
 
     if (
       op.path !== undefined &&

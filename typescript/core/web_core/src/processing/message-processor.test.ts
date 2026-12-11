@@ -1974,6 +1974,90 @@ describe('MessageProcessor', () => {
       }
     });
 
+    it("refuses a message for an existing surface whose version is not the surface's", () => {
+      for (const validationConfig of [undefined, {...STRICT_VALIDATION, allowMissingRoot: true}]) {
+        const proc = new MessageProcessor<ComponentApi>(
+          [
+            new Catalog<ComponentApi>('v09', '0.9', [textApi]),
+            new Catalog<ComponentApi>('v10', '1.0', [textApi]),
+          ],
+          undefined,
+          {validationConfig},
+        );
+        proc.processMessages([
+          {version: 'v0.9', createSurface: {surfaceId: 'old', catalogId: 'v09'}},
+          {version: '1.0', createSurface: {surfaceId: 'new', catalogId: 'v10'}},
+        ] as any);
+        const text = (version: string, surfaceId: string, value: string) => ({
+          version,
+          updateComponents: {surfaceId, components: [{id: 'root', component: 'Text', text: value}]},
+        });
+
+        const refused: [unknown, RegExp][] = [
+          [
+            text('v0.9', 'new', 'from v0.9'),
+            /'updateComponents' protocol version \(v0\.9\) does not match surface 'new' version \(1\.0\)/,
+          ],
+          [
+            {version: 'v0.9', updateDataModel: {surfaceId: 'new', path: '/x', value: 1}},
+            /'updateDataModel' protocol version \(v0\.9\) does not match surface 'new'/,
+          ],
+          [
+            {version: 'v0.9', deleteSurface: {surfaceId: 'new'}},
+            /'deleteSurface' protocol version \(v0\.9\) does not match surface 'new'/,
+          ],
+          [
+            text('1.0', 'old', 'from v1.0'),
+            /'updateComponents' protocol version \(1\.0\) does not match surface 'old' version \(v0\.9\)/,
+          ],
+        ];
+        for (const [message, error] of refused) {
+          assert.throws(
+            () => proc.processMessages(message as any),
+            (err: unknown) => {
+              assert.ok(err instanceof A2uiValidationError);
+              assert.match(err.message, error);
+              return true;
+            },
+          );
+        }
+        const newSurface = proc.getSurface('new');
+        assert.ok(newSurface);
+        assert.strictEqual(newSurface.componentsModel.get('root'), undefined);
+        assert.strictEqual(newSurface.dataModel.get('/x'), undefined);
+        assert.strictEqual(proc.getSurface('old')?.componentsModel.get('root'), undefined);
+
+        // A compatible version is applied.
+        proc.processMessages(text('1.0', 'new', 'one') as any);
+        proc.processMessages(text('v0.9.1', 'old', 'two') as any);
+        assert.strictEqual(newSurface.componentsModel.get('root')?.properties.text, 'one');
+        assert.strictEqual(
+          proc.getSurface('old')?.componentsModel.get('root')?.properties.text,
+          'two',
+        );
+      }
+    });
+
+    it('applies a message that names no version to its surface whatever version the processor defaults to', () => {
+      const proc = new MessageProcessor<ComponentApi>(
+        [new Catalog<ComponentApi>('v08', '0.8', [textApi])],
+        undefined,
+        {version: 'v0.9'},
+      );
+      proc.processMessages([
+        {beginRendering: {surfaceId: 's', root: 'root', catalogId: 'v08'}},
+        {
+          surfaceUpdate: {
+            surfaceId: 's',
+            components: [{id: 'root', component: {Text: {text: {literalString: 'Hi'}}}}],
+          },
+        },
+        {deleteSurface: {surfaceId: 's'}},
+      ] as any);
+
+      assert.strictEqual(proc.getSurface('s'), undefined);
+    });
+
     it('evaluates @index on a surface without a default catalog', () => {
       const base = new Catalog<ComponentApi>('base', '1.0', [textApi]);
       const proc = new MessageProcessor<ComponentApi>([base]);
