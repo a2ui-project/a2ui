@@ -80,3 +80,53 @@ dart run dart/a2ui_cli/bin/a2ui.dart lint \
 ### Options
 
 Pass `--fatal-warnings` to treat warning findings as fatal and exit with code `1` in CI checks.
+
+## Analytics
+
+This version of the A2UI CLI contains no measurement identifiers and sends nothing. The rest of this section describes how analytics behaves once measurement identifiers are added to the source or passed at build time. Once configured, official release binaries, installs from pub.dev, and runs from a source checkout send pseudonymous usage data to Google Analytics 4 to help improve A2UI.
+
+On the first active run whose `stderr` is attached to a terminal, the CLI prints a notice to `stderr` and sends nothing on that run. Nothing is sent until the notice has been shown. Requests run in the background, wait at most 250 ms before exit, ignore network errors, and never change a command's output or exit code. This data is collected in accordance with the [Google Privacy Policy](https://policies.google.com/privacy).
+
+### Data Sent
+
+Only allowlisted fields and fixed value sets are sent:
+
+| Scope                     | Field                  | Values                                                                                                                                                                          |
+| :------------------------ | :--------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Event `command_finished`  | `command`              | Registered command name (`codegen`, `lint`, or future commands) or `unknown`                                                                                                    |
+|                           | `outcome`              | `success` (exit `0`), `usage_error` (exit `64`), or `failure` (any other non-zero exit)                                                                                         |
+|                           | `duration_ms`          | Non-negative integer command duration in milliseconds                                                                                                                           |
+|                           | `lang`                 | `codegen` only: `python` or `other` (unrecognized values become `other`)                                                                                                        |
+|                           | `fatal_warnings`       | `lint` only: boolean (`true` or `false`)                                                                                                                                        |
+| Event `analytics_enabled` | `enabled`              | Boolean (`true` on opt-in, `false` on opt-out)                                                                                                                                  |
+| Every event               | `cli_version`          | Compiled CLI version string (for example `0.6.0`)                                                                                                                               |
+|                           | `os`                   | `linux`, `macos`, `windows`, or `other`                                                                                                                                         |
+|                           | `arch`                 | `x64`, `arm64`, or `other`                                                                                                                                                      |
+|                           | `install_channel`      | `release_binary`, `pub`, `npm`, or `other` (including source checkouts)                                                                                                         |
+|                           | `interactive`          | Boolean indicating whether `stdin` and `stdout` are attached to a terminal                                                                                                      |
+|                           | `ai_agent`             | `Aider`, `Amp`, `Antigravity`, `Augment`, `Claude Code`, `Codex`, `Copilot`, `Cursor`, `Devin`, `Gemini`, `OpenCode`, `Pi`, `Replit`, `other`, or `none`                        |
+| Identity and session      | `client_id`            | Random UUID v4 stored in `~/.a2ui/analytics_session.json` (`%APPDATA%\a2ui\analytics_session.json` on Windows), created on the first run that sends data and deleted on opt-out |
+|                           | `session_id`           | Positive integer epoch milliseconds that rolls over after 30 minutes of inactivity                                                                                              |
+|                           | `engagement_time_msec` | Positive integer duration in milliseconds (at least `1`)                                                                                                                        |
+
+### Never Collected
+
+The CLI never sends:
+
+- Values of `--catalog`, `--out`, `--base-import`, or `--catalog-name`, or any file path, file name, module name, or catalog name.
+- Unrecognized commands or flags.
+- Catalog contents, component names, generated code, or prompts.
+- Error message text or stack traces.
+- Environment variable values. Detection checks only known variable presence or fixed values, and free-text `AGENT` or `AI_AGENT` values become `other`.
+- User names, email addresses, host names, working directories, git remotes, or API keys.
+
+### Opting Out and Controls
+
+You can inspect or control analytics at any time:
+
+- **Disable permanently:** run `a2ui --disable-analytics`. This sends one final `analytics_enabled` (`false`) event and deletes the local `client_id` (`~/.a2ui/analytics_session.json`).
+- **Re-enable:** run `a2ui --enable-analytics`. This generates a new `client_id` and sends one `analytics_enabled` (`true`) event.
+- **Disable for a single run:** pass `--suppress-analytics` before or after the subcommand.
+- **Disable via environment:** set `A2UI_DISABLE_ANALYTICS=1` or `DO_NOT_TRACK=1`.
+
+Analytics and the first-run notice are automatically suppressed when running in CI environments (such as `CI=true`, `GITHUB_ACTIONS`, or `JENKINS_URL`), when no writable home directory is available, or when the binary was built without analytics credentials.

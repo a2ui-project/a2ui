@@ -20,34 +20,7 @@ import 'package:a2ui_cli/a2ui_cli.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
-String _findRepoRoot() {
-  Directory dir = Directory.current;
-  while (!File(p.join(dir.path, 'pubspec.yaml')).existsSync() ||
-      !Directory(p.join(dir.path, 'specification')).existsSync()) {
-    final Directory parent = dir.parent;
-    if (parent.path == dir.path) break;
-    dir = parent;
-  }
-  return dir.path;
-}
-
-/// The `dart` CLI executable (`Platform.resolvedExecutable` when running under
-/// `dart`, or locating `dart-sdk/bin/dart` when running under `flutter_tester`).
-String get _dartExecutable {
-  final String exe = Platform.resolvedExecutable;
-  final String name = p.basename(exe);
-  if (name == 'dart' || name == 'dart.exe') return exe;
-  final dartBin = Platform.isWindows ? 'dart.exe' : 'dart';
-  for (
-    Directory dir = File(exe).parent;
-    dir.parent.path != dir.path;
-    dir = dir.parent
-  ) {
-    final candidate = File(p.join(dir.path, 'dart-sdk', 'bin', dartBin));
-    if (candidate.existsSync()) return candidate.path;
-  }
-  return dartBin;
-}
+import 'test_helpers.dart';
 
 /// Helper that runs [runCli] while capturing [stdout] and [stderr].
 Future<({int exitCode, String stdout, String stderr})> _captureCli(
@@ -66,7 +39,7 @@ Future<({int exitCode, String stdout, String stderr})> _captureCli(
 }
 
 void main() {
-  final String repoRoot = _findRepoRoot();
+  final String repoRoot = findRepoRoot();
   final String minimalCatalogPath = p.join(
     repoRoot,
     'dart/a2ui_cli/test/fixtures/catalogs/minimal.json',
@@ -101,7 +74,7 @@ void main() {
     });
 
     test('honors -DCLI_VERSION compile-time override', () {
-      final ProcessResult result = Process.runSync(_dartExecutable, [
+      final ProcessResult result = Process.runSync(dartExecutable, [
         'run',
         '-DCLI_VERSION=9.9.9-test',
         'bin/a2ui.dart',
@@ -406,7 +379,7 @@ void main() {
         'compile.dart',
       );
       for (final flag in ['--help', '-h']) {
-        final ProcessResult result = Process.runSync(_dartExecutable, [
+        final ProcessResult result = Process.runSync(dartExecutable, [
           compileScript,
           flag,
         ]);
@@ -426,7 +399,7 @@ void main() {
         'tool',
         'compile.dart',
       );
-      final ProcessResult result = Process.runSync(_dartExecutable, [
+      final ProcessResult result = Process.runSync(dartExecutable, [
         compileScript,
         '--invalid-option',
       ]);
@@ -445,7 +418,7 @@ void main() {
         'tool',
         'compile.dart',
       );
-      final ProcessResult result = Process.runSync(_dartExecutable, [
+      final ProcessResult result = Process.runSync(dartExecutable, [
         compileScript,
         '--target',
         'nonexistent-arch',

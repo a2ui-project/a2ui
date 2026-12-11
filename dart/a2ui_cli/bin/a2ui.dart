@@ -15,8 +15,20 @@
 import 'dart:io';
 
 import 'package:a2ui_cli/a2ui_cli.dart';
+import 'package:a2ui_cli/src/analytics/analytics_client.dart';
 
 Future<void> main(List<String> args) async {
-  final int exitCode = await runCli(args);
+  Analytics analytics;
+  try {
+    analytics = createCliAnalytics(args: args);
+  } catch (_) {
+    analytics = const NoOpAnalytics();
+  }
+  final int exitCode;
+  try {
+    exitCode = await runCli(args, analytics: analytics);
+  } finally {
+    await analytics.close();
+  }
   exit(exitCode);
 }

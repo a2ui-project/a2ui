@@ -17,6 +17,9 @@ import 'dart:io' as io;
 import 'package:args/args.dart';
 import 'package:args/command_runner.dart';
 
+import 'analytics/analytics_client.dart';
+import 'analytics/analytics_event.dart';
+import 'analytics/analytics_state.dart' show analyticsFirstRunNotice;
 import 'commands/codegen_command.dart';
 import 'commands/lint_command.dart';
 
@@ -32,20 +35,46 @@ const String packageVersion = String.fromEnvironment(
 class A2uiCommandRunner extends CommandRunner<int> {
   final StringSink outSink;
   final StringSink errSink;
+  final Analytics analytics;
 
-  A2uiCommandRunner({StringSink? outSink, StringSink? errSink})
-    : outSink = outSink ?? io.stdout,
-      errSink = errSink ?? io.stderr,
-      super(
-        'a2ui',
-        'A2UI CLI developer tool and typesafe component generator',
-      ) {
-    argParser.addFlag(
-      'version',
-      abbr: 'v',
-      negatable: false,
-      help: 'Output the current version.',
-    );
+  String? _lastCommandName;
+  CodegenLanguage? _lastCodegenLang;
+  bool? _lastLintFatalWarnings;
+  bool _skipCommandFinishedEvent = false;
+
+  A2uiCommandRunner({
+    StringSink? outSink,
+    StringSink? errSink,
+    Analytics? analytics,
+  }) : outSink = outSink ?? io.stdout,
+       errSink = errSink ?? io.stderr,
+       analytics = analytics ?? const NoOpAnalytics(),
+       super(
+         'a2ui',
+         'A2UI CLI developer tool and typesafe component generator',
+       ) {
+    argParser
+      ..addFlag(
+        'version',
+        abbr: 'v',
+        negatable: false,
+        help: 'Output the current version.',
+      )
+      ..addFlag(
+        'suppress-analytics',
+        negatable: false,
+        help: 'Suppress usage analytics for this invocation.',
+      )
+      ..addFlag(
+        'disable-analytics',
+        negatable: false,
+        help: 'Disable usage analytics and delete the local client id.',
+      )
+      ..addFlag(
+        'enable-analytics',
+        negatable: false,
+        help: 'Enable usage analytics.',
+      );
     addCommand(CodegenCommand(outSink: this.outSink, errSink: this.errSink));
     addCommand(LintCommand(outSink: this.outSink, errSink: this.errSink));
   }
@@ -57,56 +86,240 @@ class A2uiCommandRunner extends CommandRunner<int> {
 
   @override
   Future<int?> runCommand(ArgResults topLevelResults) async {
+    _lastCommandName = null;
+    _lastCodegenLang = null;
+    _lastLintFatalWarnings = null;
+    _skipCommandFinishedEvent = false;
+
+    // The preference is changed and nothing else runs. `--disable-analytics`
+    // wins when both flags are given.
+    final disableAnalytics = topLevelResults['disable-analytics'] == true;
+    if (disableAnalytics || topLevelResults['enable-analytics'] == true) {
+      _skipCommandFinishedEvent = true;
+      return _setAnalyticsEnabled(!disableAnalytics);
+    }
+
     if (topLevelResults['version'] == true) {
+      _skipCommandFinishedEvent = true;
       outSink.writeln(packageVersion);
       return 0;
     }
+
+    if (topLevelResults['help'] == true) {
+      _skipCommandFinishedEvent = true;
+      return super.runCommand(topLevelResults);
+    }
+
+    final ArgResults? cmdResults = topLevelResults.command;
+    if (cmdResults != null) {
+      final String? cmdName = cmdResults.name;
+      if (cmdName != null && commands.containsKey(cmdName)) {
+        _lastCommandName = cmdName;
+      }
+
+      if (cmdName == 'help' || _hasHelpFlag(cmdResults)) {
+        _skipCommandFinishedEvent = true;
+      } else if (cmdName == 'codegen') {
+        if (cmdResults.options.contains('lang')) {
+          final Object? rawLang = cmdResults['lang'];
+          if (rawLang is String) {
+            _lastCodegenLang = CodegenLanguage.fromFlag(rawLang);
+          }
+        }
+      } else if (cmdName == 'lint') {
+        if (cmdResults.options.contains('fatal-warnings')) {
+          final Object? rawFatal = cmdResults['fatal-warnings'];
+          if (rawFatal is bool) {
+            _lastLintFatalWarnings = rawFatal;
+          }
+        }
+      }
+    }
+
     return super.runCommand(topLevelResults);
+  }
+
+  Future<int> _setAnalyticsEnabled(bool enabled) async {
+    final bool updated = await analytics.setEnabled(enabled);
+    if (!updated) {
+      errSink.writeln(
+        'Error: Could not update analytics preferences in the user state '
+        'directory.',
+      );
+      return 1;
+    }
+
+    if (!analytics.isConfigured) {
+      outSink.writeln(
+        'Preference saved. This build of the A2UI CLI has no analytics '
+        'configured and never sends usage data.',
+      );
+      return 0;
+    }
+
+    if (enabled) {
+      outSink.writeln('A2UI CLI usage analytics enabled.');
+    } else {
+      outSink.writeln('A2UI CLI usage analytics disabled.');
+    }
+    return 0;
+  }
+
+  static bool _hasHelpFlag(ArgResults results) {
+    ArgResults? current = results;
+    while (current != null) {
+      if (current.options.contains('help') && current['help'] == true) {
+        return true;
+      }
+      current = current.command;
+    }
+    return false;
   }
 }
 
+/// Runs the A2UI CLI with [args] and returns the process exit code.
+///
+/// When [analytics] is omitted, an [Analytics] client is created for this run
+/// and closed before returning. When [analytics] is supplied by the caller,
+/// the caller owns closing it.
 Future<int> runCli(
   List<String> args, {
   StringSink? stdout,
   StringSink? stderr,
+  Analytics? analytics,
 }) async {
   final StringSink out = stdout ?? io.stdout;
   final StringSink err = stderr ?? io.stderr;
-  final runner = A2uiCommandRunner(outSink: out, errSink: err);
-
-  if (args.isEmpty) {
-    runner.printUsage();
-    return 0;
+  final ownsAnalytics = analytics == null;
+  Analytics resolvedAnalytics;
+  if (analytics != null) {
+    resolvedAnalytics = analytics;
+  } else {
+    try {
+      resolvedAnalytics = createCliAnalytics(
+        args: args,
+        measurementId: '',
+        apiSecret: '',
+      );
+    } catch (_) {
+      resolvedAnalytics = const NoOpAnalytics();
+    }
   }
 
+  final runner = A2uiCommandRunner(
+    outSink: out,
+    errSink: err,
+    analytics: resolvedAnalytics,
+  );
+  final stopwatch = Stopwatch()..start();
+
+  var exitCode = 0;
+  var shouldSendCommandEvent = false;
   try {
-    final int? result = await runner.run(args);
-    return result ?? 0;
-  } on UsageException catch (e) {
-    final RegExpMatch? unknownOpt = RegExp(
-      r'Could not find an option named "([^"]+)"',
-    ).firstMatch(e.message);
-    final RegExpMatch? unknownFlag = RegExp(
-      r'Could not find an option or flag "([^"]+)"',
-    ).firstMatch(e.message);
-    if (unknownOpt != null) {
-      final String name = unknownOpt.group(1)!;
-      final formatted = name.startsWith('-') ? name : '--$name';
-      err.writeln("error: unknown option '$formatted'");
-    } else if (unknownFlag != null) {
-      final String name = unknownFlag.group(1)!;
-      final formatted = name.startsWith('-') ? name : '-$name';
-      err.writeln("error: unknown option '$formatted'");
+    if (args.isEmpty) {
+      runner.printUsage();
+      exitCode = 0;
     } else {
-      err.writeln(e.message);
+      shouldSendCommandEvent = true;
+      try {
+        final int? result = await runner.run(args);
+        exitCode = result ?? 0;
+      } on UsageException catch (e) {
+        final RegExpMatch? unknownOpt = RegExp(
+          r'Could not find an option named "([^"]+)"',
+        ).firstMatch(e.message);
+        final RegExpMatch? unknownFlag = RegExp(
+          r'Could not find an option or flag "([^"]+)"',
+        ).firstMatch(e.message);
+        if (unknownOpt != null) {
+          final String name = unknownOpt.group(1)!;
+          final formatted = name.startsWith('-') ? name : '--$name';
+          err.writeln("error: unknown option '$formatted'");
+        } else if (unknownFlag != null) {
+          final String name = unknownFlag.group(1)!;
+          final formatted = name.startsWith('-') ? name : '-$name';
+          err.writeln("error: unknown option '$formatted'");
+        } else {
+          err.writeln(e.message);
+        }
+        exitCode = 64;
+      } catch (e) {
+        if (e is ArgumentError) {
+          err.writeln('Error: ${e.message}');
+          exitCode = 64;
+        } else {
+          err.writeln('Error: $e');
+          exitCode = 1;
+        }
+      }
     }
-    return 64;
-  } catch (e) {
-    if (e is ArgumentError) {
-      err.writeln('Error: ${e.message}');
-      return 64;
+
+    stopwatch.stop();
+    _finishAnalytics(
+      analytics: resolvedAnalytics,
+      runner: runner,
+      args: args,
+      errSink: err,
+      exitCode: exitCode,
+      durationMs: stopwatch.elapsedMilliseconds,
+      shouldSendCommandEvent: shouldSendCommandEvent,
+    );
+    return exitCode;
+  } finally {
+    if (ownsAnalytics) {
+      await resolvedAnalytics.close();
     }
-    err.writeln('Error: $e');
-    return 1;
   }
+}
+
+void _finishAnalytics({
+  required Analytics analytics,
+  required A2uiCommandRunner runner,
+  required List<String> args,
+  required StringSink errSink,
+  required int exitCode,
+  required int durationMs,
+  required bool shouldSendCommandEvent,
+}) {
+  try {
+    if (shouldSendCommandEvent && !runner._skipCommandFinishedEvent) {
+      final String command =
+          runner._lastCommandName ??
+          _resolveRegisteredCommandName(args, runner.commands.keys.toSet());
+      analytics.send(
+        CommandFinishedEvent(
+          command: command,
+          outcome: CommandOutcome.fromExitCode(exitCode),
+          durationMs: durationMs,
+          lang: command == 'codegen' ? runner._lastCodegenLang : null,
+          fatalWarnings: command == 'lint'
+              ? runner._lastLintFatalWarnings
+              : null,
+        ),
+      );
+    }
+
+    if (analytics.shouldShowNotice && analytics.recordNoticeShown()) {
+      errSink.writeln();
+      errSink.writeln(analyticsFirstRunNotice);
+    }
+  } catch (_) {
+    // Analytics must never alter command output or exit code.
+  }
+}
+
+String _resolveRegisteredCommandName(
+  List<String> args,
+  Set<String> registeredCommands,
+) {
+  for (final arg in args) {
+    if (arg == '--') {
+      break;
+    }
+    if (arg.startsWith('-')) {
+      continue;
+    }
+    return registeredCommands.contains(arg) ? arg : 'unknown';
+  }
+  return 'unknown';
 }
