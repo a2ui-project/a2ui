@@ -24,7 +24,7 @@ import {capCspByUrlPolicy, cspSourceToUrls, isCspSourceAllowed} from './mcp_app_
 
 /** The check `ComponentContext.sanitizeUrl` runs, reduced to the policy itself. */
 function checkWith(policy: UrlSecurityPolicy) {
-  return (url: string, context: UrlContext) => policy.sanitizeUrl(url, context);
+  return (url: string, context: UrlContext) => policy.sanitizeUrl(url, context) ?? undefined;
 }
 
 describe('cspSourceToUrls', () => {
@@ -92,6 +92,7 @@ describe('isCspSourceAllowed', () => {
   const allowlist = checkWith(
     new AllowlistUrlSecurityPolicy({
       media: ['cdn.example.com', '*.assets.example.com', 'localhost:8080'],
+      allowHttp: ['media'],
     }),
   );
 
@@ -112,7 +113,9 @@ describe('isCspSourceAllowed', () => {
     expect(isCspSourceAllowed('https:', 'media', httpsOnly)).toBeTrue();
     expect(isCspSourceAllowed('https://cdn.example.com', 'media', httpsOnly)).toBeTrue();
 
-    const port80Only = checkWith(new AllowlistUrlSecurityPolicy({media: ['api.example.com:80']}));
+    const port80Only = checkWith(
+      new AllowlistUrlSecurityPolicy({media: ['api.example.com:80'], allowHttp: ['media']}),
+    );
     expect(isCspSourceAllowed('http://api.example.com', 'media', port80Only)).toBeFalse();
     expect(isCspSourceAllowed('http://api.example.com:80', 'media', port80Only)).toBeTrue();
   });
@@ -123,8 +126,15 @@ describe('isCspSourceAllowed', () => {
     expect(isCspSourceAllowed('http://localhost:9090', 'media', allowlist)).toBeFalse();
   });
 
-  it('leaves contexts without a host list at the baseline', () => {
-    expect(isCspSourceAllowed('https://anywhere.example', 'embed', allowlist)).toBeTrue();
+  it('blocks contexts without a host list (fail-closed)', () => {
+    expect(isCspSourceAllowed('https://anywhere.example', 'embed', allowlist)).toBeFalse();
+  });
+
+  it('blocks http and scheme-less sources unless allowHttp opts in', () => {
+    const httpsDefault = checkWith(new AllowlistUrlSecurityPolicy({media: ['cdn.example.com']}));
+    expect(isCspSourceAllowed('https://cdn.example.com', 'media', httpsDefault)).toBeTrue();
+    expect(isCspSourceAllowed('http://cdn.example.com', 'media', httpsDefault)).toBeFalse();
+    expect(isCspSourceAllowed('cdn.example.com', 'media', httpsDefault)).toBeFalse();
   });
 
   it('allows a wildcard source only when an allowlist wildcard covers it', () => {
