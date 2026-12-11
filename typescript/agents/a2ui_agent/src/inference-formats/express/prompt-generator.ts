@@ -85,6 +85,17 @@ The host compiler will compile your A2UI Express output into the correct JSON en
 
 7. Logic and validation: prefix client check rules with '?', e.g., ?required or ?regex("^[0-9]{5}$"). To specify a custom error message for validation failures, append it as an extra string argument, e.g. ?regex("^[0-9]{5}$", "Postal code must be 5 digits"). Use \`_\` to skip optional positional arguments before the message (never pass \`null\`).`;
 
+// Rule 15 when both surface creation and component updates are allowed. It is
+// the last rule of `EXPRESS_RULES_SUFFIX`, and `generateBaseRules` swaps it for
+// one of the narrower variants below when `allowedMessages` restricts either.
+const SURFACE_RULE_CREATE_AND_UPDATE =
+  '\n\n15. Surface targeting: Output `surface(surfaceId)` to target a surface. A scope that defines `root` creates a new surface; to update an existing surface (including `root`), pass `update=true`:\n' +
+  '    surface("dashboard-surface-1")\n' +
+  '    root = ComponentA(...)\n' +
+  '    # Update an existing surface:\n' +
+  '    surface("dashboard-surface-1", update=true)\n' +
+  '    root = ...';
+
 const EXPRESS_RULES_SUFFIX = `9. Nested functions: call client functions directly using catalog signatures, for example myFunction("value").
 
 10. Data model population: Assign a value directly to an absolute data path (e.g. $/path/to/key = "value") to populate or initialize values inside the shared dataModel. The value can be a primitive, array, or map.
@@ -99,17 +110,7 @@ const EXPRESS_RULES_SUFFIX = `9. Nested functions: call client functions directl
 
 13. Static properties: Arguments annotated with '(static)' in the signatures below MUST be defined as literal values or arrays inline. You CANNOT use a dynamic data binding path (prefixed by $) for these arguments.
 
-14. Required actions: Parameters named 'action' (or annotated in component signatures) are strictly required. You must pass a valid Event (e.g. Event("click")) or function call. If no specific action is described in the user request, you must provide a dummy click event like Event("click") instead of passing null or omitting the parameter.
-
-15. Surface targeting: Output \`surface(surfaceId)\` to target a surface. A scope that defines \`root\` creates a new surface; to update an existing surface (including \`root\`), pass \`update=true\`:
-    surface("dashboard-surface-1")
-    root = ComponentA(...)
-    # Update an existing surface:
-    surface("dashboard-surface-1", update=true)
-    root = ...`;
-
-const SURFACE_RULE_FULL_PATTERN =
-  /\n\n15\. Surface targeting: Output `surface\(surfaceId\)` to target a surface\. A scope that defines `root` creates a new surface; to update an existing surface \(including `root`\), pass `update=true`:\n {4}surface\("dashboard-surface-1"\)\n {4}root = ComponentA\(\.\.\.\)\n {4}# Update an existing surface:\n {4}surface\("dashboard-surface-1", update=true\)\n {4}root = \.\.\.$/;
+14. Required actions: Parameters named 'action' (or annotated in component signatures) are strictly required. You must pass a valid Event (e.g. Event("click")) or function call. If no specific action is described in the user request, you must provide a dummy click event like Event("click") instead of passing null or omitting the parameter.${SURFACE_RULE_CREATE_AND_UPDATE}`;
 
 const SURFACE_RULE_CREATE_ONLY =
   '\n\n15. Surface targeting: Output `surface(surfaceId)` to target a surface. A scope that defines `root` creates a new surface:\n' +
@@ -125,7 +126,7 @@ const SURFACE_RULE_DATA_ONLY =
   '    surface("dashboard-surface-1")';
 
 /**
- * Selects the replacement text for rule 15 (`SURFACE_RULE_FULL_PATTERN`), or
+ * Selects the replacement text for rule 15 (`SURFACE_RULE_CREATE_AND_UPDATE`), or
  * `undefined` when both surface creation and component updates are allowed.
  */
 function selectSurfaceRuleReplacement(
@@ -709,16 +710,9 @@ export class ExpressPromptGenerator extends PromptGenerator {
           '',
         );
       }
-      const surfaceRuleReplacement = selectSurfaceRuleReplacement(
-        creates,
-        updates,
-        writesData,
-      );
+      const surfaceRuleReplacement = selectSurfaceRuleReplacement(creates, updates, writesData);
       if (surfaceRuleReplacement !== undefined) {
-        rules = rules.replace(
-          SURFACE_RULE_FULL_PATTERN,
-          surfaceRuleReplacement,
-        );
+        rules = rules.replace(SURFACE_RULE_CREATE_AND_UPDATE, surfaceRuleReplacement);
       }
     }
 

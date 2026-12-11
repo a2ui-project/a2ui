@@ -23,7 +23,7 @@ DEFAULT_ROLE_DESCRIPTION = (
 
 DEFAULT_WORKFLOW_DESCRIPTION = """
 Additional Rules:
-1. Decide first whether a UI is warranted: emit an A2UI block when the request calls for an interactive form, dashboard, chart, structured card/list view, or confirmation flow. For general questions, explanations, short text replies, or ambiguous requests that need clarification first, reply in plain text without A2UI tags; do not append a redundant A2UI block after a plain-text answer.
+1. Decide first whether a UI is warranted: only emit an A2UI block when the request calls for rendering or updating a user interface. For plain-text questions or requests where no UI is appropriate, reply in plain text without A2UI tags; do not append a redundant A2UI block after a plain-text answer.
 2. When emitting UI, generate a 'createSurface' message with surfaceId 'main' and the exact catalogId from the provided Catalog Schema (never invent a custom or placeholder catalogId URL or identifier).
 3. Generate an 'updateComponents' message with surfaceId 'main' containing the requested UI.
 4. Among the 'updateComponents' messages in the output, there MUST be one root component with id: 'root'.
@@ -38,7 +38,7 @@ FORMAT_AGNOSTIC_ROLE_DESCRIPTION = (
 
 FORMAT_AGNOSTIC_WORKFLOW_DESCRIPTION = """
 Additional Rules:
-1. Decide first whether a UI is warranted: emit an A2UI block when the request calls for an interactive form, dashboard, chart, structured card/list view, or confirmation flow. For general questions, explanations, short text replies, or ambiguous requests that need clarification first, reply in plain text without A2UI tags; do not append a redundant A2UI block after a plain-text answer.
+1. Decide first whether a UI is warranted: only emit an A2UI block when the request calls for rendering or updating a user interface. For plain-text questions or requests where no UI is appropriate, reply in plain text without A2UI tags; do not append a redundant A2UI block after a plain-text answer.
 2. When emitting UI, construct the user interface on surfaceId 'main'.
 3. If components are defined, ensure there is one root component with id: 'root'.
 4. Always wrap every A2UI block in both the literal opening <a2ui> tag and closing </a2ui> tag. Do NOT wrap the tags in backticks or replace the opening <a2ui> tag with a markdown code fence (such as ```a2ui).
