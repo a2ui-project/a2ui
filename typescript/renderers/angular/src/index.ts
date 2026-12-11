@@ -41,12 +41,15 @@ export {DefaultMarkdownRenderer, MarkdownRenderer, provideMarkdownRenderer} from
 // Catalog Types and Web Component utilities
 export {
   AngularCatalog,
+  type AngularCatalogComponent,
   type AngularComponentImplementation,
+  type AngularWebComponentImplementation,
   type AnyDuringSchemaAlignment,
+  type OnElementConnectedCallback,
   createComponentImplementation,
 } from './catalog/types';
+export {isAngularComponentImplementation} from './catalog/is_angular_component_implementation';
 export {toWebComponent} from './catalog/to_web_component';
-export {UniversalOnlyComponent} from './catalog/universal_only.component';
 
 // v1.0 BasicCatalog
 export {

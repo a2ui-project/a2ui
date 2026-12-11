@@ -64,8 +64,7 @@ import {BoundProperty} from './types';
 import {registerUniversalHostInjector} from '../catalog/angular_wc_host';
 import {isAngularComponentImplementation} from '../catalog/is_angular_component_implementation';
 import {isAngularWcHostImplementation} from '../catalog/to_web_component';
-import type {AngularCatalog, AngularComponentImplementation} from '../catalog/types';
-import {UniversalOnlyComponent} from '../catalog/universal_only.component';
+import type {AngularCatalog, AngularCatalogComponent} from '../catalog/types';
 import {CatalogComponentInstance} from './catalog_component_instance';
 
 interface UniversalComponentHostElement extends HTMLElement {
@@ -94,7 +93,7 @@ const handledConnectedEvents = new WeakSet<Event>();
 /** The key of the component to render: an ID string or a {@link Child} reference. */
 export type ComponentKey = string | Child;
 
-type AngularNode = ComponentNode<AngularComponentImplementation>;
+type AngularNode = ComponentNode<AngularCatalogComponent>;
 
 /**
  * Finds the node for `componentId` at `dataPath` in the tree below `value`.
@@ -222,7 +221,7 @@ export class ComponentHostComponent {
   private readonly surfaceRetry = signal(0);
   private currentBoundProps?: Record<string, BoundProperty>;
   private resolvedNode?: AngularNode;
-  private activeSurface?: SurfaceModel<AngularComponentImplementation>;
+  private activeSurface?: SurfaceModel<AngularCatalogComponent>;
   private mountedWcEl: UniversalComponentHostElement | null = null;
 
   protected resolvedComponentId: string = '';
@@ -336,7 +335,7 @@ export class ComponentHostComponent {
     }
   }
 
-  private resolverFor(surface: SurfaceModel<AngularComponentImplementation>) {
+  private resolverFor(surface: SurfaceModel<AngularCatalogComponent>) {
     if (this.sharedResolver) {
       return this.sharedResolver.resolverFor(surface);
     }
@@ -349,7 +348,7 @@ export class ComponentHostComponent {
    * used as is; otherwise the node is looked up from the surface root (tracked).
    */
   private resolveNode(
-    surface: SurfaceModel<AngularComponentImplementation>,
+    surface: SurfaceModel<AngularCatalogComponent>,
     key: ComponentKey,
     id: string,
     basePath: string,
@@ -366,7 +365,7 @@ export class ComponentHostComponent {
   }
 
   private mount(
-    surface: SurfaceModel<AngularComponentImplementation>,
+    surface: SurfaceModel<AngularCatalogComponent>,
     node: AngularNode | undefined,
     id: string,
     basePath: string,
@@ -402,7 +401,7 @@ export class ComponentHostComponent {
   }
 
   private reportUnresolved(
-    surface: SurfaceModel<AngularComponentImplementation>,
+    surface: SurfaceModel<AngularCatalogComponent>,
     node: AngularNode | undefined,
     id: string,
   ): void {
@@ -425,10 +424,8 @@ export class ComponentHostComponent {
   ): void {
     this.componentType.set(componentClass);
     // Set here rather than in a host binding so it changes in step with the mounted element. A
-    // mounted Web Component carries the id itself, and the placeholder renders nothing.
-    if (componentClass !== UniversalOnlyComponent) {
-      this.elementRef.nativeElement.setAttribute('data-a2ui-id', node.componentId);
-    }
+    // mounted Web Component carries the id itself.
+    this.elementRef.nativeElement.setAttribute('data-a2ui-id', node.componentId);
     this.updateProps();
     this.metadata.set(getValue(node.metadata));
     // A Web Component applies its own accessibility attributes; an Angular
