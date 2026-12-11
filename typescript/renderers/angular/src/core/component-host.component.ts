@@ -26,7 +26,6 @@ import {
   inject,
   input,
   effect,
-  reflectComponentType,
   signal,
   untracked,
   NgZone,
@@ -39,7 +38,6 @@ import {
   ResolvedBinding,
   SurfaceModel,
   Subscription,
-  effect as webCoreEffect,
   getValue,
   isComponentNode,
 } from '@a2ui/web_core';
@@ -55,6 +53,11 @@ import {
 import {A2UI_ACCESSIBILITY_TARGETS, provideAccessibilityTargets} from './accessibility';
 import {A2uiRendererService} from './a2ui-renderer.service';
 import {Child, ComponentBinder} from './component-binder.service';
+import {
+  componentAcceptsMetadata,
+  subscribeToNodeMetadata,
+  subscribeToNodeProps,
+} from './node_prop_sync';
 import {SurfaceNodeResolver} from './surface-node-resolver.service';
 import {BoundProperty} from './types';
 
@@ -180,12 +183,9 @@ export class ComponentHostComponent {
   protected readonly hasWebComponent = signal(false);
   protected readonly props = signal<Record<string, BoundProperty>>({});
   protected readonly metadata = signal<A2uiMetadata | undefined>(undefined);
-  protected readonly acceptsMetadata = computed(() => {
-    const type = this.componentType();
-    if (!type) return false;
-    const mirror = reflectComponentType(type);
-    return mirror?.inputs.some(i => i.templateName === 'metadata') ?? false;
-  });
+  protected readonly acceptsMetadata = computed(() =>
+    componentAcceptsMetadata(this.componentType()),
+  );
   protected readonly componentInputs = computed<Record<string, unknown>>(() => {
     // prettier-ignore
     const inputs: Record<string, unknown> = {
@@ -392,28 +392,20 @@ export class ComponentHostComponent {
       this.accessibilityTargets,
     );
 
-    let lastProps = getValue(node.props);
-    this.stopProps = webCoreEffect(() => {
-      const nextProps = getValue(node.props);
-      if (nextProps === lastProps) return;
-      lastProps = nextProps;
-      this.ngZone.run(() => {
-        if (this.hasSameBoundKeys(nextProps, node.context?.componentModel.properties)) {
-          this.cdr.markForCheck();
-        } else {
-          this.updateProps();
-        }
-      });
+    this.stopProps = subscribeToNodeProps({
+      node,
+      ngZone: this.ngZone,
+      getBoundProps: () => this.currentBoundProps,
+      onValuesChanged: () => this.cdr.markForCheck(),
+      onKeysChanged: () => this.updateProps(),
     });
-    let lastMeta = getValue(node.metadata);
-    this.stopMetadata = webCoreEffect(() => {
-      const nextMeta = getValue(node.metadata);
-      if (nextMeta === lastMeta) return;
-      lastMeta = nextMeta;
-      this.ngZone.run(() => {
+    this.stopMetadata = subscribeToNodeMetadata({
+      node,
+      ngZone: this.ngZone,
+      onMetadataChanged: nextMeta => {
         this.metadata.set(nextMeta);
         this.cdr.markForCheck();
-      });
+      },
     });
   }
 
@@ -427,21 +419,6 @@ export class ComponentHostComponent {
     this.currentBoundProps = nextProps;
     this.props.set(nextProps);
     this.cdr.markForCheck();
-  }
-
-  private hasSameBoundKeys(
-    nextProps: Record<string, unknown>,
-    rawProps?: Record<string, unknown>,
-  ): boolean {
-    if (!this.currentBoundProps) return false;
-    const boundKeys = Object.keys(this.currentBoundProps);
-    const nextKeys = Object.keys(nextProps);
-    if (boundKeys.length !== nextKeys.length) return false;
-    return nextKeys.every(
-      key =>
-        Object.prototype.hasOwnProperty.call(this.currentBoundProps, key) &&
-        (!rawProps || this.currentBoundProps![key].raw === rawProps[key]),
-    );
   }
 
   private setupWebComponent(implementation: WebComponentImplementation, node: AngularNode): void {

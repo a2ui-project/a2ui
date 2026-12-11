@@ -26,7 +26,6 @@ import {
   ComponentContext,
   type ComponentNode,
   type SurfaceGroupModel,
-  effect,
   getValue,
 } from '@a2ui/web_core';
 import {
@@ -40,6 +39,11 @@ import {UniversalOnlyComponent} from './universal_only.component';
 
 import {A2UI_ACCESSIBILITY_TARGETS} from '../core/accessibility';
 import {ComponentBinder} from '../core/component-binder.service';
+import {
+  componentAcceptsMetadata,
+  subscribeToNodeMetadata,
+  subscribeToNodeProps,
+} from '../core/node_prop_sync';
 import type {BoundProperty} from '../core/types';
 
 const activeInjectors: Injector[] = [];
@@ -169,6 +173,7 @@ export class AngularWcHost extends HTMLElement {
   private _node?: ComponentNode;
   private _context?: ComponentContext;
   private boundProps?: Record<string, BoundProperty>;
+  private acceptsMetadata = false;
   private contextSubscription?: {unsubscribe: () => void};
   private _injector?: Injector;
   /**
@@ -225,6 +230,7 @@ export class AngularWcHost extends HTMLElement {
       this.binder = injector.get(ComponentBinder);
       this.ngZone = injector.get(NgZone, null);
       this.accessibilityTargets ??= createAccessibilityTargets();
+      this.acceptsMetadata = componentAcceptsMetadata(entry.component);
       this.componentRef = createComponent(entry.component, {
         environmentInjector: injector.get(EnvironmentInjector),
         // The component marks its elements in this element's targets, not in
@@ -251,40 +257,29 @@ export class AngularWcHost extends HTMLElement {
 
   private subscribeToNode(node: ComponentNode) {
     this.contextSubscription?.unsubscribe();
-    let lastProps = getValue(node.props);
-    const stop = effect(() => {
-      const nextProps = getValue(node.props);
-      if (nextProps === lastProps) return;
-      lastProps = nextProps;
-      const notify = () => {
-        if (this.hasSameBoundKeys(nextProps, node.context?.componentModel.properties)) {
-          this.componentRef?.changeDetectorRef.detectChanges();
-        } else {
-          this.updateContext();
-        }
-      };
-      if (this.ngZone) {
-        this.ngZone.run(notify);
-      } else {
-        notify();
-      }
+    const stopProps = subscribeToNodeProps({
+      node,
+      ngZone: this.ngZone,
+      getBoundProps: () => this.boundProps,
+      onValuesChanged: () => this.componentRef?.changeDetectorRef.detectChanges(),
+      onKeysChanged: () => this.updateContext(),
     });
-    this.contextSubscription = {unsubscribe: stop};
-  }
-
-  private hasSameBoundKeys(
-    nextProps: Record<string, unknown>,
-    rawProps?: Record<string, unknown>,
-  ): boolean {
-    if (!this.boundProps) return false;
-    const boundKeys = Object.keys(this.boundProps);
-    const nextKeys = Object.keys(nextProps);
-    if (boundKeys.length !== nextKeys.length) return false;
-    return nextKeys.every(
-      key =>
-        Object.prototype.hasOwnProperty.call(this.boundProps, key) &&
-        (!rawProps || this.boundProps![key].raw === rawProps[key]),
-    );
+    const stopMetadata = this.acceptsMetadata
+      ? subscribeToNodeMetadata({
+          node,
+          ngZone: this.ngZone,
+          onMetadataChanged: nextMeta => {
+            this.componentRef?.setInput('metadata', nextMeta);
+            this.componentRef?.changeDetectorRef.detectChanges();
+          },
+        })
+      : undefined;
+    this.contextSubscription = {
+      unsubscribe: () => {
+        stopProps();
+        stopMetadata?.();
+      },
+    };
   }
 
   private subscribeToContext(ctx: ComponentContext) {
@@ -359,6 +354,9 @@ export class AngularWcHost extends HTMLElement {
     this.componentRef.setInput('surfaceId', context?.dataContext.surface?.id);
     this.componentRef.setInput('componentId', node?.componentId ?? context!.componentModel.id);
     this.componentRef.setInput('dataContextPath', node?.dataPath ?? context!.dataContext.path);
+    if (this.acceptsMetadata && node) {
+      this.componentRef.setInput('metadata', getValue(node.metadata));
+    }
 
     this.componentRef.changeDetectorRef.detectChanges();
   }
@@ -391,6 +389,7 @@ export class AngularWcHost extends HTMLElement {
     const ref = this.componentRef;
     const appRef = this.appRef;
     this.componentRef = undefined;
+    this.acceptsMetadata = false;
     this.appRef = undefined;
     this.binder = undefined;
     this.ngZone = undefined;
