@@ -215,13 +215,50 @@ void main() {
       }
     });
 
-    test('matches an entry with an empty label, as browsers keep it', () {
-      final policy = AllowlistUrlSecurityPolicy(media: ['a..b']);
+    test('rejects entries with empty labels, trailing dots, or bad ports', () {
+      for (final entry in [
+        'a..b',
+        'example.com.',
+        'example.com.:443',
+        'example.com:',
+        'example.com:080',
+        '*.com',
+      ]) {
+        expect(
+          () => AllowlistUrlSecurityPolicy(media: [entry]),
+          throwsArgumentError,
+          reason: entry,
+        );
+      }
       expect(
-        policy.sanitizeUrl('https://a..b/x.png', UrlContext.media),
-        'https://a..b/x.png',
+        applyUrlSecurityPolicy(
+          PermissiveUrlSecurityPolicy(),
+          'https://a..b/x.png',
+          UrlContext.media,
+        ),
+        isNull,
       );
-      expect(policy.sanitizeUrl('https://a.b/x.png', UrlContext.media), isNull);
+      expect(
+        applyUrlSecurityPolicy(
+          PermissiveUrlSecurityPolicy(),
+          '\u00a0javascript:alert(1)',
+          UrlContext.navigation,
+        ),
+        isNull,
+      );
+      expect(
+        applyUrlSecurityPolicy(
+          PermissiveUrlSecurityPolicy(),
+          'data:image/png;base64',
+          UrlContext.media,
+        ),
+        isNull,
+      );
+      expect(redactUrl('data:token/SECRET'), 'data:');
+      expect(
+        UrlSchema.embed().value[urlContextKeyword],
+        UrlContext.embed.jsonValue,
+      );
     });
 
     test('checks what the rewrite hook returns with the baseline', () {
@@ -508,8 +545,17 @@ void main() {
       };
       for (final prop in <Map<String, Object?>>[
         {'type': 'string', urlContextKeyword: 'Media'},
-        {'type': 'object', 'additionalProperties': mark},
         {'type': 'object', 'unevaluatedProperties': mark},
+      ]) {
+        expect(
+          () => Catalog.fromJson(document(prop)),
+          throwsA(isA<A2uiCatalogError>()),
+          reason: '$prop',
+        );
+      }
+      for (final prop in <Map<String, Object?>>[
+        mark,
+        {'type': 'object', 'additionalProperties': mark},
         {
           'type': 'object',
           'patternProperties': {'^img': mark},
@@ -524,15 +570,6 @@ void main() {
             },
           },
         },
-      ]) {
-        expect(
-          () => Catalog.fromJson(document(prop)),
-          throwsA(isA<A2uiCatalogError>()),
-          reason: '$prop',
-        );
-      }
-      for (final prop in <Map<String, Object?>>[
-        mark,
         // A property named like a keyword, data values and "none" under a
         // map keyword are fine.
         {
@@ -553,7 +590,7 @@ void main() {
       }
     });
 
-    test('a non-string value of a URL prop resolves to null', () {
+    test('a non-string value of a URL prop is preserved', () {
       final surface = SurfaceModel<ComponentApi>(
         's',
         defaultCatalog: _productCatalog(),
@@ -566,7 +603,7 @@ void main() {
           'imageUrl': {'@path': '/photo'},
         }),
       );
-      expect(_props(surface, 'card')['imageUrl'], isNull);
+      expect(_props(surface, 'card')['imageUrl'], 42);
     });
 
     test('basic components keep their URL props in a derived catalog', () {

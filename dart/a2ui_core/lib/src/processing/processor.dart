@@ -1291,9 +1291,12 @@ class MessageProcessor<T extends ComponentApi> {
     CreateSurfaceOp operation,
   ) {
     final Object? iconUrl = theme['iconUrl'];
-    if (catalog == null ||
-        !basicCatalogIds.contains(catalog.id) ||
-        iconUrl is! String) {
+    final Object? themeProps = catalog?.themeSchema?.value['properties'];
+    final bool hasThemeIconUrl =
+        catalog != null &&
+        (basicCatalogIds.contains(catalog.id) ||
+            (themeProps is Map && themeProps.containsKey('iconUrl')));
+    if (!hasThemeIconUrl || iconUrl is! String) {
       return (theme, null);
     }
     final String? allowed = applyUrlSecurityPolicy(

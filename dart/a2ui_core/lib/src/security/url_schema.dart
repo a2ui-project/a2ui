@@ -59,7 +59,7 @@ abstract final class UrlSchema {
 
   /// A property holding a URL the renderer embeds in a frame. See [media]
   /// for [base].
-  static Schema iframe({String? description, Schema? base}) =>
+  static Schema embed({String? description, Schema? base}) =>
       _mark(UrlContext.embed, description, base);
 
   static Schema _mark(UrlContext context, String? description, Schema? base) =>

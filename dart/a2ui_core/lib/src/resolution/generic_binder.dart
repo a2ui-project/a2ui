@@ -601,7 +601,7 @@ class GenericBinder {
           _filterUrl(value[i], [...path, '$i'], urlContext),
       ];
     }
-    if (value is! String) return null;
+    if (value is! String) return value;
     return context.sanitizeUrl(
       value,
       urlContext,

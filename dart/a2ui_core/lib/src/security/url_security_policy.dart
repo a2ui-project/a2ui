@@ -226,6 +226,20 @@ bool _hasUnsafeCharacter(String url) {
   for (var i = 0; i < url.length; i++) {
     final int unit = url.codeUnitAt(i);
     if (unit <= 0x20 || unit == 0x7f || unit == 0x5c) return true;
+    // Unicode White_Space code points, plus U+FEFF.
+    if (unit >= 0x85 &&
+        (unit == 0x85 ||
+            unit == 0xa0 ||
+            unit == 0x1680 ||
+            (unit >= 0x2000 && unit <= 0x200a) ||
+            unit == 0x2028 ||
+            unit == 0x2029 ||
+            unit == 0x202f ||
+            unit == 0x205f ||
+            unit == 0x3000 ||
+            unit == 0xfeff)) {
+      return true;
+    }
   }
   return false;
 }
@@ -239,7 +253,7 @@ final RegExp _httpWithAuthority = RegExp(
 );
 // The authority of a URL written with `//`, as written.
 final RegExp _rawAuthority = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*://([^/?#]*)');
-final RegExp _asciiDigits = RegExp(r'^[0-9]*$');
+final RegExp _asciiDigits = RegExp(r'^(?:0|[1-9][0-9]*)$');
 final RegExp _dataMediaTypeWithSep = RegExp(
   r'^data:([a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+)[;,]',
   caseSensitive: false,
@@ -250,6 +264,7 @@ final RegExp _dataMediaType = RegExp(
 );
 
 bool _isAllowedDataMediaUrl(String url, List<String> allowedMediaDataTypes) {
+  if (!url.contains(',')) return false;
   final String? mediaType = _dataMediaTypeWithSep
       .firstMatch(url)
       ?.group(1)
@@ -437,6 +452,15 @@ String? applyUrlSecurityPolicy(
       : checkUrlBaseline(result, context, allowedMediaDataTypes: allowedTypes);
 }
 
+bool _hasEmptyHostLabel(String host) {
+  if (host.contains(':')) return false;
+  final String trimmed = host.endsWith('.')
+      ? host.substring(0, host.length - 1)
+      : host;
+  if (trimmed.isEmpty) return true;
+  return trimmed.split('.').any((label) => label.isEmpty);
+}
+
 /// The parsed form of the `http(s)` [url] when its host passes the baseline
 /// checks of [classifyBaselineUrl], or null.
 Uri? _baselineHttpUrl(String url) {
@@ -448,6 +472,7 @@ Uri? _baselineHttpUrl(String url) {
   return parsed == null ||
           parsed.host.startsWith('[') ||
           _hasEscapedHostCharacter(parsed.host) ||
+          _hasEmptyHostLabel(parsed.host) ||
           isAmbiguousNumericHost(parsed.host)
       ? null
       : parsed;
@@ -470,7 +495,9 @@ String redactUrl(String url) {
   final String? scheme = _scheme.firstMatch(url)?.group(1)?.toLowerCase();
   if (scheme == null) return 'relative';
   if (scheme == 'data') {
-    final String? mediaType = _dataMediaType.firstMatch(url)?.group(1);
+    final String? mediaType = !_hasUnsafeCharacter(url) && url.contains(',')
+        ? _dataMediaTypeWithSep.firstMatch(url)?.group(1)
+        : null;
     return mediaType == null ? 'data:' : 'data:${mediaType.toLowerCase()}';
   }
   final Uri? parsed =

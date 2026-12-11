@@ -306,7 +306,12 @@ Future<void>? openUrl(
   DataContext context,
   OpenUrlCallback? onOpen,
 ) {
-  if (url is! String || url.isEmpty) return null;
+  if (url is! String) {
+    throw A2uiExpressionError(
+      'openUrl requires a string url argument.',
+      expression: 'openUrl',
+    );
+  }
   // The block is reported once, as the URL_BLOCKED error thrown below,
   // rather than also as a warning.
   final String? allowed = checkUrlWithoutReport(

@@ -206,6 +206,8 @@ void main() {
     ) async {
       for (final (String url, bool fails) in [
         ('', false),
+        // Baseline-allowed relative URL that the player cannot play.
+        ('assets/trailer.mp4', true),
         // The URL security policy blocks these, so the player gets no URL.
         ('http://[::1', false),
         ('file:///tmp/trailer.mp4', false),

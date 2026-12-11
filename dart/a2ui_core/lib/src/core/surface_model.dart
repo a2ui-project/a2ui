@@ -174,8 +174,6 @@ class SurfaceModel<T extends ComponentApi> {
   /// properties annotated as URLs.
   final UrlSecurityPolicy urlSecurityPolicy;
 
-  /// Opens the URLs `openUrl` was allowed to open, in place of the callback
-  /// the basic catalog was built with. Set once at construction from
   /// Keys of blocked URLs already reported, oldest first, so each is
   /// reported once.
   final Set<String> _reportedBlockedUrls = <String>{};

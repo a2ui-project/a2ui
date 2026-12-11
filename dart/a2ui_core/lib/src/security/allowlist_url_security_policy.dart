@@ -206,8 +206,12 @@ class _HostMatcher {
           'Numeric hosts must be IPv4 addresses in dotted-decimal form, such '
           "as '127.0.0.1'.";
     } else if (isWildcard &&
-        (bareHost.contains(':') || _dottedDecimal.hasMatch(bareHost))) {
-      problem = 'A subdomain wildcard needs a domain name, not an IP address.';
+        (bareHost.contains(':') ||
+            _dottedDecimal.hasMatch(bareHost) ||
+            !bareHost.contains('.'))) {
+      problem =
+          'A subdomain wildcard needs a multi-label domain name, not an IP '
+          'address or single-label TLD.';
     }
     if (problem != null) {
       throw ArgumentError.value(entry, context.jsonValue, problem);
@@ -231,7 +235,7 @@ class _HostMatcher {
 
   static final RegExp _invalidEntryCharacters = RegExp(r'[/?#@*%\s\\]');
   static final RegExp _explicitPort = RegExp(r':(\d+)$');
-  static final RegExp _portDigits = RegExp(r'^[0-9]*$');
+  static final RegExp _portDigits = RegExp(r'^(?:0|[1-9][0-9]*)$');
 
   /// Normalizes a host entry the way the URL parser normalizes hosts (lower
   /// case, no trailing dot), keeping a port written out even when it is the
@@ -246,8 +250,12 @@ class _HostMatcher {
     // `Uri` reads a port such as `+80` or `-1` as no port at all, which
     // would let the entry match every port.
     final int portStart = entry.lastIndexOf(':');
-    if (portStart > entry.lastIndexOf(']') &&
-        !_portDigits.hasMatch(entry.substring(portStart + 1))) {
+    final bool hasPort = portStart > entry.lastIndexOf(']');
+    if (hasPort && !_portDigits.hasMatch(entry.substring(portStart + 1))) {
+      return null;
+    }
+    final String rawHost = hasPort ? entry.substring(0, portStart) : entry;
+    if (rawHost.isEmpty || rawHost.endsWith('.') || rawHost.contains('..')) {
       return null;
     }
     final Uri? parsed = Uri.tryParse('https://$entry');

@@ -157,17 +157,18 @@ A URL security policy decides which URLs components and functions may load,
 open, or embed. Set one on the processor; every surface it creates uses it.
 Without one, `PermissiveUrlSecurityPolicy` applies a built-in baseline that
 blocks script schemes, unlisted `data:` URLs, and URLs a parser could read as
-a different host.
+a different host. The baseline still allows any `http(s)` host, so configure an
+`AllowlistUrlSecurityPolicy` (which defaults to HTTPS-only and blocks relative
+URLs and omitted contexts unless opted in) when limiting outbound hosts:
 
 ```dart
 final processor = MessageProcessor(
-  catalogs: [BasicCatalog.v1_0()],
+  // Receives only URLs the policy allowed, for example to ask the user.
+  catalogs: [BasicCatalog.v1_0(openUrl: launchUrl)],
   urlSecurityPolicy: AllowlistUrlSecurityPolicy(
     media: ['cdn.example.com', '*.googleusercontent.com'],
     navigation: ['*.example.com'],
   ),
-  // Receives only URLs the policy allowed, for example to ask the user.
-  onOpenUrl on the basic catalog: launchUrl,
 );
 ```
 
