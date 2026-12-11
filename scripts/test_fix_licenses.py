@@ -158,17 +158,39 @@ class TestFixLicenses(unittest.TestCase):
         with self.assertRaises(SystemExit):
             fix_licenses.ensure_addlicense()
 
+    def test_is_valid_google_copyright_year(self):
+        self.assertTrue(fix_licenses.is_valid_google_copyright_year("2024", 2026))
+        self.assertTrue(fix_licenses.is_valid_google_copyright_year("2025", 2026))
+        self.assertTrue(fix_licenses.is_valid_google_copyright_year("2026", 2026))
+        self.assertFalse(fix_licenses.is_valid_google_copyright_year("2023", 2026))
+        self.assertFalse(fix_licenses.is_valid_google_copyright_year("2008", 2026))
+        self.assertFalse(fix_licenses.is_valid_google_copyright_year("2027", 2026))
+        self.assertFalse(fix_licenses.is_valid_google_copyright_year("2024-2026", 2026))
+        self.assertFalse(
+            fix_licenses.is_valid_google_copyright_year("2024, 2025", 2026)
+        )
+        self.assertFalse(fix_licenses.is_valid_google_copyright_year("26", 2026))
+
     @patch("subprocess.run")
     def test_run_addlicense(self, mock_run):
         mock_run.return_value.returncode = 0
-        res = fix_licenses.run_addlicense("/bin/addlicense", False, self.repo_root)
+        res = fix_licenses.run_addlicense(
+            "/bin/addlicense", False, self.repo_root, year=2026
+        )
         self.assertTrue(res)
         mock_run.assert_called_once()
+        cmd = mock_run.call_args.args[0]
+        self.assertEqual(cmd[cmd.index("-y") + 1], "2026")
 
         mock_run.reset_mock()
         mock_run.return_value.returncode = 1
         res_check = fix_licenses.run_addlicense("/bin/addlicense", True, self.repo_root)
         self.assertFalse(res_check)
+        check_cmd = mock_run.call_args.args[0]
+        self.assertEqual(
+            check_cmd[check_cmd.index("-y") + 1],
+            str(fix_licenses.current_copyright_year()),
+        )
 
     @patch("subprocess.run")
     def test_get_tracked_files(self, mock_run):
@@ -183,7 +205,7 @@ class TestFixLicenses(unittest.TestCase):
         )
 
     def test_process_files_check_mode_errors(self):
-        sample_copyright = "# Copyright " + "2026 Google LLC\n"
+        sample_copyright = "# Copyright " + "2023 Google LLC\n"
         sample_http_url = "# http:" + "//www.apache.org/licenses\n"
         file1 = os.path.join(self.repo_root, "file1.py")
         with open(file1, "w", encoding="utf-8") as f:
@@ -196,8 +218,37 @@ class TestFixLicenses(unittest.TestCase):
         with patch(
             "fix_licenses.get_tracked_files", return_value=[file1, license_path]
         ):
-            errors = fix_licenses.process_files(self.repo_root, check_mode=True)
+            errors = fix_licenses.process_files(
+                self.repo_root, check_mode=True, current_year=2026
+            )
             self.assertEqual(len(errors), 3)
+
+    def test_process_files_accepts_and_preserves_valid_years(self):
+        files = []
+        for year in (2024, 2025, 2026):
+            path = os.path.join(self.repo_root, f"file_{year}.py")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(
+                    f"# Copyright {year} Google LLC\n"
+                    "# Licensed under the Apache License, Version 2.0\n"
+                )
+            files.append((year, path))
+
+        tracked = [path for _, path in files]
+        with patch("fix_licenses.get_tracked_files", return_value=tracked):
+            errors = fix_licenses.process_files(
+                self.repo_root, check_mode=True, current_year=2026
+            )
+            self.assertEqual(errors, [])
+
+            fix_errors = fix_licenses.process_files(
+                self.repo_root, check_mode=False, current_year=2026
+            )
+            self.assertEqual(fix_errors, [])
+
+        for year, path in files:
+            with open(path, "r", encoding="utf-8") as f:
+                self.assertIn(f"# Copyright {year} Google LLC\n", f.read())
 
     def test_process_files_license_http_enforcement(self):
         license_path = os.path.join(self.repo_root, "LICENSE")
@@ -235,25 +286,64 @@ class TestFixLicenses(unittest.TestCase):
                 third_party_content, "https:" + "//www.apache.org/licenses\n"
             )
 
-    def test_process_files_check_mode_years_prior_2010_and_ranges(self):
-        file1 = os.path.join(self.repo_root, "file1.py")
-        with open(file1, "w", encoding="utf-8") as f:
-            f.write(
-                "# Copyright "
-                + "2008 Google LLC\n# Licensed under the Apache License, Version 2.0\n"
-            )
+    def test_process_files_check_mode_invalid_years_and_ranges(self):
+        cases = [
+            ("file_old.py", "2008"),
+            ("file_range_old.py", "2020-2026"),
+            ("file_range_valid_start.py", "2024-2026"),
+            ("file_future.py", "2027"),
+        ]
+        paths = []
+        for filename, years in cases:
+            path = os.path.join(self.repo_root, filename)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(
+                    f"# Copyright {years} Google LLC\n"
+                    "# Licensed under the Apache License, Version 2.0\n"
+                )
+            paths.append(path)
 
-        file2 = os.path.join(self.repo_root, "file2.py")
-        with open(file2, "w", encoding="utf-8") as f:
-            f.write(
-                "# Copyright "
-                + "2020-2026 Google LLC\n# Licensed under the Apache License, Version"
-                " 2.0\n"
+        with patch("fix_licenses.get_tracked_files", return_value=paths):
+            errors = fix_licenses.process_files(
+                self.repo_root, check_mode=True, current_year=2026
             )
+            self.assertEqual(len(errors), len(cases))
 
-        with patch("fix_licenses.get_tracked_files", return_value=[file1, file2]):
-            errors = fix_licenses.process_files(self.repo_root, check_mode=True)
-            self.assertEqual(len(errors), 2)
+    def test_process_files_fix_mode_normalizes_invalid_years(self):
+        cases = [
+            ("file_old.py", "2008", "2026"),
+            ("file_range_old.py", "2020-2026", "2026"),
+            ("file_range_valid_start.py", "2024-2026", "2024"),
+            ("file_future.py", "2099", "2026"),
+            ("file_valid_2026.py", "2026", "2026"),
+        ]
+        paths = []
+        for filename, years, _ in cases:
+            path = os.path.join(self.repo_root, filename)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(
+                    f"# Copyright {years} Google LLC\n"
+                    "# Licensed under the Apache License, Version 2.0\n"
+                )
+            paths.append(path)
+
+        with patch("fix_licenses.get_tracked_files", return_value=paths):
+            fix_errors = fix_licenses.process_files(
+                self.repo_root, check_mode=False, current_year=2026
+            )
+            self.assertEqual(fix_errors, [])
+            check_errors = fix_licenses.process_files(
+                self.repo_root, check_mode=True, current_year=2026
+            )
+            self.assertEqual(check_errors, [])
+
+        for (filename, _, expected_year), path in zip(cases, paths):
+            with open(path, "r", encoding="utf-8") as f:
+                self.assertIn(
+                    f"# Copyright {expected_year} Google LLC\n",
+                    f.read(),
+                    msg=filename,
+                )
 
     def test_process_files_skips_empty_and_generated(self):
         empty_file = os.path.join(self.repo_root, "empty.py")
@@ -265,13 +355,15 @@ class TestFixLicenses(unittest.TestCase):
             f.write(
                 "# GENERATED CODE - DO NOT EDIT\n"
                 + "# Copyright "
-                + "2026 Google LLC\n"
+                + "2008 Google LLC\n"
             )
 
         with patch(
             "fix_licenses.get_tracked_files", return_value=[empty_file, gen_file]
         ):
-            errors = fix_licenses.process_files(self.repo_root, check_mode=True)
+            errors = fix_licenses.process_files(
+                self.repo_root, check_mode=True, current_year=2026
+            )
             self.assertEqual(len(errors), 0)
 
     def test_process_files_check_mode_javadoc_header(self):

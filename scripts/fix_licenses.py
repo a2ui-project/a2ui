@@ -16,20 +16,30 @@
 """Fixes and validates copyright notices and Apache 2.0 license headers.
 
 This script ensures that all source files in the repository contain proper
-Apache 2.0 license headers, copyright year 2024 for Google LLC, and HTTPS
-links for Apache license URLs. It also ensures that all LICENSE files use HTTP
-links for Apache license URLs (required for SPDX and package registry tooling like
-pub.dev's pana). It handles edge cases such as generated files, empty files,
-shebang preservation, line ending normalization, and custom ignore patterns.
+Apache 2.0 license headers, valid single Google LLC copyright years (2024
+through the current year), and HTTPS links for Apache license URLs. It also
+ensures that all LICENSE files use HTTP links for Apache license URLs (required
+for SPDX and package registry tooling like pub.dev's pana). It handles edge
+cases such as generated files, empty files, shebang preservation, line ending
+normalization, and custom ignore patterns.
 """
 
 import argparse
+import datetime
 import fnmatch
 import os
 import re
 import shutil
 import subprocess
 import sys
+
+# Earliest valid Google LLC copyright year for files in this repository.
+MIN_COPYRIGHT_YEAR = 2024
+
+# Matches Google LLC copyright notices and captures the year specification.
+_GOOGLE_COPYRIGHT_PATTERN = re.compile(
+    r"Copyright\s+(?P<years>\d[\d\s,-]*?)\s+Google LLC"
+)
 
 # Configuration: Relative glob patterns for files and directories ignored
 # during license header scanning and processing.
@@ -208,22 +218,54 @@ def ensure_addlicense() -> str:
     sys.exit(1)
 
 
-def run_addlicense(addlicense_bin: str, check_mode: bool, repo_root: str) -> bool:
+def current_copyright_year() -> int:
+    """Returns the current calendar year, clamped to MIN_COPYRIGHT_YEAR."""
+    return max(MIN_COPYRIGHT_YEAR, datetime.date.today().year)
+
+
+def is_valid_google_copyright_year(years: str, max_year: int) -> bool:
+    """Returns True if years is a single year in [MIN_COPYRIGHT_YEAR, max_year]."""
+    if not re.fullmatch(r"\d{4}", years):
+        return False
+    return MIN_COPYRIGHT_YEAR <= int(years) <= max_year
+
+
+def _normalize_google_copyright(match: re.Match[str], max_year: int) -> str:
+    """Normalizes an invalid Google LLC copyright notice to a valid single year."""
+    years = match.group("years")
+    if is_valid_google_copyright_year(years, max_year):
+        return match.group(0)
+    first_year_match = re.match(r"\d{4}", years)
+    if first_year_match:
+        first_year = int(first_year_match.group(0))
+        if MIN_COPYRIGHT_YEAR <= first_year <= max_year:
+            return f"Copyright {first_year} Google LLC"
+    return f"Copyright {max_year} Google LLC"
+
+
+def run_addlicense(
+    addlicense_bin: str,
+    check_mode: bool,
+    repo_root: str,
+    year: int | None = None,
+) -> bool:
     """Runs the addlicense Go tool across the repository.
 
     Args:
         addlicense_bin: Path to the addlicense binary.
         check_mode: Whether to run in check-only mode (-check).
         repo_root: Absolute path to the repository root directory.
+        year: Copyright year for newly added headers. Defaults to the current year.
 
     Returns:
         True if addlicense completed successfully (or found no missing headers
         in check mode), False otherwise.
     """
+    target_year = current_copyright_year() if year is None else year
     cmd = [addlicense_bin]
     if check_mode:
         cmd.append("-check")
-    cmd.extend(["-l", "apache", "-c", "Google LLC", "-y", "2024"])
+    cmd.extend(["-l", "apache", "-c", "Google LLC", "-y", str(target_year)])
     for pat in IGNORE_PATTERNS:
         if pat != "LICENSE":
             cmd.extend(["-ignore", pat])
@@ -252,30 +294,31 @@ def get_tracked_files(repo_root: str) -> list[str]:
     return [os.path.join(repo_root, f) for f in res.stdout.splitlines()]
 
 
-def process_files(repo_root: str, check_mode: bool) -> list[str]:
+def process_files(
+    repo_root: str, check_mode: bool, current_year: int | None = None
+) -> list[str]:
     """Scans and fixes or checks copyright years and Apache URL schemes.
 
     addlicense only adds missing headers to un-headared files; it skips
     files with existing headers. This function inspects existing headers
-    to standardize Google LLC copyright years to 2024, strip non-compliant
-    headers so addlicense can insert Apache headers, and convert HTTP Apache
-    license links to HTTPS. Handles edge cases like empty files, generated files,
-    multi-year ranges, and CRLF line endings.
+    to validate Google LLC copyright years (2024 through the current year),
+    strip non-compliant headers so addlicense can insert Apache headers,
+    and convert HTTP Apache license links to HTTPS. Handles edge cases like
+    empty files, generated files, multi-year ranges, and CRLF line endings.
 
     Args:
         repo_root: Absolute path to the repository root directory.
         check_mode: Whether to return errors without modifying files.
+        current_year: Upper bound for valid copyright years. Defaults to the
+          current calendar year.
 
     Returns:
         A list of error message strings found in check mode (empty if compliant).
     """
+    max_year = current_copyright_year() if current_year is None else current_year
     files = get_tracked_files(repo_root)
     errors = []
 
-    # Pattern matching any Google LLC copyright notice where the year(s) is not strictly 2024
-    google_year_pattern = re.compile(
-        r"Copyright\s+(?!\b2024\s+Google LLC\b)(?:[\d\s,-]+)\s+Google LLC"
-    )
     # Pattern matching HTTP Apache license URLs
     http_apache_pattern = re.compile(r"http:" + r"//www.apache.org/licenses")
     # Pattern matching top-of-file copyright headers
@@ -338,14 +381,19 @@ def process_files(repo_root: str, check_mode: bool) -> list[str]:
                     if "apache license" not in hdr and "apache.org/licenses" not in hdr:
                         errors.append(f"Non-Apache license header found in: {rel_path}")
 
-            if google_year_pattern.search(normalized_content):
-                errors.append(f"Non-2024 Google copyright year found in: {rel_path}")
+            if any(
+                not is_valid_google_copyright_year(m.group("years"), max_year)
+                for m in _GOOGLE_COPYRIGHT_PATTERN.finditer(normalized_content)
+            ):
+                errors.append(
+                    f"Invalid Google copyright year found in: {rel_path}"
+                    f" (expected a single year in {MIN_COPYRIGHT_YEAR}-{max_year})"
+                )
             if http_apache_pattern.search(normalized_content):
                 errors.append(f"HTTP Apache license URL found in: {rel_path}")
         else:
-            new_content = re.sub(
-                r"Copyright\s+(?:[\d\s,-]+)\s+Google LLC",
-                "Copyright 2024 Google LLC",
+            new_content = _GOOGLE_COPYRIGHT_PATTERN.sub(
+                lambda m: _normalize_google_copyright(m, max_year),
                 normalized_content,
             )
             new_content = http_apache_pattern.sub(
