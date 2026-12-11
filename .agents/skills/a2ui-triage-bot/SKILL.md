@@ -99,7 +99,7 @@ An item with `status: needs-team-input` gets a response comment only if it has r
 
 ## Step 2: Fetch each item
 
-[item.graphql](references/item.graphql) fetches an issue or a PR with its labels, assignees, comments, reviews with their inline comments, changed files and timeline events:
+[item.graphql](references/item.graphql) fetches an issue or a PR with its labels, assignees, milestone (for issues), comments, reviews with their inline comments, changed files and timeline events:
 
 ```bash
 gh api graphql -F owner=a2ui-project -F repo=a2ui -F number=<number> \

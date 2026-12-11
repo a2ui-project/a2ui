@@ -26,6 +26,9 @@ query ($owner: String!, $repo: String!, $number: Int!) {
             login
           }
         }
+        milestone {
+          title
+        }
         comments(last: 100) {
           nodes {
             databaseId
@@ -51,6 +54,8 @@ query ($owner: String!, $repo: String!, $number: Int!) {
             REOPENED_EVENT
             CROSS_REFERENCED_EVENT
             RENAMED_TITLE_EVENT
+            MILESTONED_EVENT
+            DEMILESTONED_EVENT
           ]
         ) {
           nodes {
@@ -80,6 +85,12 @@ query ($owner: String!, $repo: String!, $number: Int!) {
               createdAt
             }
             ... on RenamedTitleEvent {
+              createdAt
+            }
+            ... on MilestonedEvent {
+              createdAt
+            }
+            ... on DemilestonedEvent {
               createdAt
             }
             ... on CrossReferencedEvent {
