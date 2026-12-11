@@ -738,8 +738,10 @@ export function executePluralize(
  * @throws {A2uiUrlBlockedError} If the policy blocks the URL.
  */
 export function executeOpenUrl(urlInput: unknown, context?: DataContext): void {
-  const target = typeof urlInput === 'string' ? urlInput : undefined;
-  if (!target) return;
+  if (typeof urlInput !== 'string') {
+    throw new A2uiExpressionError('openUrl requires a string url argument.', 'openUrl');
+  }
+  const target = urlInput;
 
   const surfaceId = context?.surface?.id;
   const info = {functionName: 'openUrl', surfaceId};
@@ -765,13 +767,24 @@ export function executeOpenUrl(urlInput: unknown, context?: DataContext): void {
     typeof window.location !== 'undefined' && window.location.href
       ? window.location.href
       : undefined;
-  let url: URL;
-  try {
-    url = baseHref ? new URL(allowed, baseHref) : new URL(allowed);
-  } catch (e) {
-    throw new A2uiExpressionError(`Invalid URL specified: ${allowed}`, 'openUrl', e);
+  let targetHref = allowed;
+  if (baseHref) {
+    let url: URL;
+    try {
+      url = new URL(allowed, baseHref);
+    } catch (e) {
+      throw new A2uiExpressionError(`Invalid URL specified: ${allowed}`, 'openUrl', e);
+    }
+    if (!['http:', 'https:', 'mailto:', 'tel:'].includes(url.protocol)) {
+      throw new A2uiUrlBlockedError(
+        'The URL security policy blocked the URL passed to openUrl.',
+        'openUrl',
+        {surfaceId},
+      );
+    }
+    targetHref = url.href;
   }
-  window.open(url.href, '_blank', 'noopener,noreferrer');
+  window.open(targetHref, '_blank', 'noopener,noreferrer');
 }
 
 // ---------------------------------------------------------------------------

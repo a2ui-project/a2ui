@@ -628,7 +628,7 @@ describe('URL marks in composite schemas', () => {
 
   it('rejects JSON catalogs with URL marks it could not apply', () => {
     for (const src of [
-      {type: 'object', additionalProperties: {type: 'string', 'x-a2ui-url-context': 'media'}},
+      {type: 'object', unevaluatedProperties: {type: 'string', 'x-a2ui-url-context': 'media'}},
       {type: 'object', patternProperties: {'^i': {type: 'string', 'x-a2ui-url-context': 'media'}}},
       {type: 'string', 'x-a2ui-url-context': 'Media'},
     ]) {
@@ -667,7 +667,12 @@ describe('URL marks in composite schemas', () => {
 
 describe('openUrl and the URL security policy', () => {
   function withWindow<T>(fn: (opened: string[]) => T): T {
+    const hadWindow = 'window' in globalThis;
     const original = (globalThis as {window?: unknown}).window;
+    const restore = () => {
+      if (hadWindow) (globalThis as {window?: unknown}).window = original;
+      else delete (globalThis as {window?: unknown}).window;
+    };
     const opened: string[] = [];
     (globalThis as {window?: unknown}).window = {
       location: {href: 'https://host.example/page'},
@@ -676,9 +681,15 @@ describe('openUrl and the URL security policy', () => {
       },
     };
     try {
-      return fn(opened);
-    } finally {
-      (globalThis as {window?: unknown}).window = original;
+      const result = fn(opened);
+      if (result && typeof (result as unknown as PromiseLike<unknown>).then === 'function') {
+        return (result as unknown as Promise<unknown>).finally(restore) as unknown as T;
+      }
+      restore();
+      return result;
+    } catch (err) {
+      restore();
+      throw err;
     }
   }
 
@@ -977,14 +988,14 @@ describe('URL security edge cases', () => {
     );
   });
 
-  it('resolves a bound value that is not a string to undefined', () => {
+  it('preserves a bound value that is not a string', () => {
     const {processor} = createProcessor(new PermissiveUrlSecurityPolicy());
     const {surface} = createSurface(
       processor,
       [{id: 'root', component: 'Image', url: {'@path': '/u'}}],
       {dataModel: {u: {href: GOOD}}},
     );
-    assert.strictEqual(bind(surface, 'root').snapshot.url, undefined);
+    assert.deepStrictEqual(bind(surface, 'root').snapshot.url, {href: GOOD});
   });
 
   it('uses the strictest context of union branches', () => {
@@ -1072,14 +1083,14 @@ describe('URL security edge cases', () => {
           Probe: {
             type: 'object',
             properties: {
-              src: {type: 'object', additionalProperties: {type: 'object', properties: {u: mark}}},
+              src: {type: 'object', unevaluatedProperties: {type: 'object', properties: {u: mark}}},
             },
           },
         },
       },
       ...['$defs', 'definitions'].map(keyword => ({
         catalogId: CUSTOM_ID,
-        [keyword]: {M: {type: 'object', additionalProperties: mark}},
+        [keyword]: {M: {type: 'object', unevaluatedProperties: mark}},
         components: {
           Probe: {type: 'object', properties: {m: {$ref: `#/${keyword}/M`}}},
         },
@@ -1155,9 +1166,9 @@ describe('URL security edge cases', () => {
     it('tells apart long URLs that share their first 2048 characters', async () => {
       const {surface, warnings} = reportingSurface();
       const long = `https://evil.example/${'a'.repeat(3000)}`;
-      surface.sanitizeUrl(long, 'media');
+      surface.sanitizeUrl(`${long}a`, 'media');
       surface.sanitizeUrl(`${long}b`, 'media');
-      surface.sanitizeUrl(long, 'media');
+      surface.sanitizeUrl(`${long}a`, 'media');
       await flush();
       assert.strictEqual(warnings.length, 2);
     });

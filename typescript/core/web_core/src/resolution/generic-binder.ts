@@ -1458,7 +1458,7 @@ export class GenericBinder<T> {
     if (Array.isArray(value)) {
       return value.map((item, index) => this.filterUrl(item, [...path, String(index)], urlContext));
     }
-    if (typeof value !== 'string') return undefined;
+    if (typeof value !== 'string') return value;
     return this.context.sanitizeUrl(value, urlContext, {propertyName: propertyNameOf(path)});
   }
 
@@ -2037,14 +2037,23 @@ function strictestUrlContext(
  * The URL context a schema declares: its own mark, or the strictest mark of
  * its union branches (`mediaUrl().or(z.null())`, or a JSON `anyOf`).
  */
-function declaredUrlContext(type: z.ZodTypeAny): UrlContextAnnotation | undefined {
+function declaredUrlContext(
+  type: z.ZodTypeAny,
+  visited = new Set<z.ZodTypeAny>(),
+): UrlContextAnnotation | undefined {
+  if (visited.has(type)) return undefined;
   const own = urlContextOf(type);
   if (own !== undefined) return own;
-  const unionOptions = getUnionOptions(unwrapZodField(type).schema);
+  const unwrapped = unwrapZodField(type);
+  if (visited.has(unwrapped.schema)) return undefined;
+  const unionOptions = getUnionOptions(unwrapped.schema);
   if (!unionOptions) return undefined;
+  const nextVisited = new Set(visited);
+  nextVisited.add(type);
+  nextVisited.add(unwrapped.schema);
   let merged: UrlContextAnnotation | undefined;
   for (const option of flattenUnionOptions(unionOptions)) {
-    merged = strictestUrlContext(merged, declaredUrlContext(option));
+    merged = strictestUrlContext(merged, declaredUrlContext(option, nextVisited));
   }
   return merged;
 }

@@ -372,14 +372,44 @@ export {
   type RegexNode,
   type RegexRejection,
 } from '../common/regex_subset.js';
+import type {z} from 'zod';
+import {
+  embedUrl as coreEmbedUrl,
+  mediaUrl as coreMediaUrl,
+  navigationUrl as coreNavigationUrl,
+  type UrlSchema,
+} from '../security/index.js';
+import {DynamicStringSchema as V09DynamicStringSchema} from './schema/common-types.js';
+
+/** v0.9-bound {@link coreMediaUrl} defaulting `base` to the v0.9 `DynamicStringSchema`. */
+export function mediaUrl<T extends z.ZodTypeAny = typeof V09DynamicStringSchema>(
+  description?: string,
+  base?: T,
+): UrlSchema<T> {
+  return coreMediaUrl(description, base ?? (V09DynamicStringSchema as unknown as T));
+}
+
+/** v0.9-bound {@link coreNavigationUrl} defaulting `base` to the v0.9 `DynamicStringSchema`. */
+export function navigationUrl<T extends z.ZodTypeAny = typeof V09DynamicStringSchema>(
+  description?: string,
+  base?: T,
+): UrlSchema<T> {
+  return coreNavigationUrl(description, base ?? (V09DynamicStringSchema as unknown as T));
+}
+
+/** v0.9-bound {@link coreEmbedUrl} defaulting `base` to the v0.9 `DynamicStringSchema`. */
+export function embedUrl<T extends z.ZodTypeAny = typeof V09DynamicStringSchema>(
+  description?: string,
+  base?: T,
+): UrlSchema<T> {
+  return coreEmbedUrl(description, base ?? (V09DynamicStringSchema as unknown as T));
+}
+
 export {
   AllowlistUrlSecurityPolicy,
   type AllowlistUrlSecurityPolicyOptions,
   applyUrlSecurityPolicy,
   BASIC_CATALOG_URL_PROPERTIES,
-  embedUrl,
-  mediaUrl,
-  navigationUrl,
   PermissiveUrlSecurityPolicy,
   redactUrl,
   URL_CONTEXT_KEYWORD,

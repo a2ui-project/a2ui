@@ -440,30 +440,34 @@ function convertPropertyToZod(
 /** Keywords whose value is a map from names or patterns to schemas. */
 const SCHEMA_MAP_KEYWORDS = new Set(['properties', '$defs', 'definitions', 'dependentSchemas']);
 /** Keywords whose schemas apply to keys the binder doesn't know by name. */
-const UNNAMED_PROPERTY_KEYWORDS = new Set([
-  'additionalProperties',
-  'unevaluatedProperties',
-  'patternProperties',
-]);
+const UNNAMED_PROPERTY_KEYWORDS = new Set(['unevaluatedProperties', 'patternProperties']);
 /** Keywords whose value is data, not a schema. */
 const DATA_KEYWORDS = new Set(['const', 'enum', 'default', 'examples']);
 
 /**
  * Checks every `x-a2ui-url-context` annotation in a catalog schema: its value
- * must be a known context, and it must not sit under `additionalProperties`,
- * `unevaluatedProperties` or `patternProperties`, whose values the binder
- * can't find by name and so couldn't check. Failing here keeps such a URL
- * from reaching components unchecked.
+ * must be a known context, and it must not sit under `unevaluatedProperties`
+ * or `patternProperties`, whose values the binder can't find by name and so
+ * couldn't check. Failing here keeps such a URL from reaching components
+ * unchecked.
  *
  * @param node The JSON Schema to check.
  * @param where Where the schema is, for the error message.
+ * @param rootDoc Root catalog document for resolving local `#/` `$ref`s.
  * @param unnamed Whether the schema applies to unnamed properties.
+ * @param visitedRefs Local `$ref` pointers already visited on this path.
  * @throws {A2uiCatalogError} If an annotation has an unknown value or can't
  *   be applied.
  */
-function assertUrlMarksSupported(node: unknown, where: string, unnamed = false): void {
+function assertUrlMarksSupported(
+  node: unknown,
+  where: string,
+  rootDoc?: Record<string, unknown>,
+  unnamed = false,
+  visitedRefs = new Set<string>(),
+): void {
   if (Array.isArray(node)) {
-    for (const item of node) assertUrlMarksSupported(item, where, unnamed);
+    for (const item of node) assertUrlMarksSupported(item, where, rootDoc, unnamed, visitedRefs);
     return;
   }
   if (!node || typeof node !== 'object') return;
@@ -478,9 +482,22 @@ function assertUrlMarksSupported(node: unknown, where: string, unnamed = false):
     }
     if (unnamed && value !== 'none') {
       throw new A2uiCatalogError(
-        `In ${where}, '${URL_CONTEXT_KEYWORD}' can't be used under additionalProperties, ` +
-          'unevaluatedProperties or patternProperties. Declare the URL properties by name.',
+        `In ${where}, '${URL_CONTEXT_KEYWORD}' can't be used under unevaluatedProperties ` +
+          'or patternProperties. Declare the URL properties by name.',
       );
+    }
+  }
+  if (
+    typeof schema.$ref === 'string' &&
+    schema.$ref.startsWith('#/') &&
+    rootDoc &&
+    !visitedRefs.has(schema.$ref)
+  ) {
+    const target = resolveJsonPointer(rootDoc, schema.$ref);
+    if (target) {
+      const nextVisited = new Set(visitedRefs);
+      nextVisited.add(schema.$ref);
+      assertUrlMarksSupported(target, where, rootDoc, unnamed, nextVisited);
     }
   }
   for (const [keyword, child] of Object.entries(schema)) {
@@ -492,9 +509,11 @@ function assertUrlMarksSupported(node: unknown, where: string, unnamed = false):
       typeof child === 'object' &&
       !Array.isArray(child)
     ) {
-      for (const value of Object.values(child)) assertUrlMarksSupported(value, where, childUnnamed);
+      for (const value of Object.values(child)) {
+        assertUrlMarksSupported(value, where, rootDoc, childUnnamed, visitedRefs);
+      }
     } else {
-      assertUrlMarksSupported(child, where, childUnnamed);
+      assertUrlMarksSupported(child, where, rootDoc, childUnnamed, visitedRefs);
     }
   }
 }
@@ -652,15 +671,40 @@ function convertPropertyShapeToZod(
             defCache,
           ),
         );
+        const additionalSchema =
+          typeof propSchema.additionalProperties === 'object' &&
+          propSchema.additionalProperties !== null &&
+          !Array.isArray(propSchema.additionalProperties)
+            ? convertPropertyToZod(
+                propSchema.additionalProperties as Record<string, unknown>,
+                rootDoc,
+                visitedPointers,
+                defCache,
+              )
+            : undefined;
+        const baseObjWithCatchall = additionalSchema ? baseObj.catchall(additionalSchema) : baseObj;
         const forbidExtra =
           propSchema.additionalProperties === false || propSchema.unevaluatedProperties === false;
         obj = closeObjectSchema(
-          baseObj,
+          baseObjWithCatchall,
           [propSchema],
           forbidExtra,
           rootDoc,
           visitedPointers,
           defCache,
+        );
+      } else if (
+        typeof propSchema.additionalProperties === 'object' &&
+        propSchema.additionalProperties !== null &&
+        !Array.isArray(propSchema.additionalProperties)
+      ) {
+        obj = z.record(
+          convertPropertyToZod(
+            propSchema.additionalProperties as Record<string, unknown>,
+            rootDoc,
+            visitedPointers,
+            defCache,
+          ),
         );
       } else {
         obj = z.record(z.unknown());
@@ -1585,11 +1629,11 @@ function parseCatalogComponents(
   const components: ComponentApi[] = [];
   const defCache = new Map<string, z.ZodTypeAny>();
 
-  assertUrlMarksSupported(catalogSchema['$defs'], 'catalog $defs');
-  assertUrlMarksSupported(catalogSchema['definitions'], 'catalog definitions');
+  assertUrlMarksSupported(catalogSchema['$defs'], 'catalog $defs', catalogSchema);
+  assertUrlMarksSupported(catalogSchema['definitions'], 'catalog definitions', catalogSchema);
   for (const [name, rawCompSchema] of Object.entries(componentsMap)) {
     const rawComp = (rawCompSchema as Record<string, unknown>) || {};
-    assertUrlMarksSupported(rawComp, `component '${name}'`);
+    assertUrlMarksSupported(rawComp, `component '${name}'`, catalogSchema);
     if (atLeastV10) {
       assertUax31Identifier(name, `component identifier: '${name}'`);
       const props = rawComp.properties;
