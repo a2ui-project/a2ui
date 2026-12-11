@@ -903,7 +903,7 @@
     "UrlHostList": {
       "type": "array",
       "items": {"type": "string"},
-      "description": "Allowed hosts for one context. An entry is a hostname (compared on any port), host:port, or *.example.com (subdomains at any depth, not the apex). Setting the list, even to [], blocks relative URLs for that context unless allowRelative names it."
+      "description": "Allowed hosts for one context. An entry is a hostname (compared on any port), host:port, or *.example.com (subdomains at any depth, not the apex). Omitting a context defaults to [] (fail-closed for http(s) and relative URLs)."
     },
     "UrlSecurityPolicyConfig": {
       "type": "object",
@@ -926,7 +926,13 @@
           "type": "array",
           "items": {"enum": ["media", "navigation"]},
           "uniqueItems": true,
-          "description": "Contexts that keep relative URLs even though they have a host list."
+          "description": "Contexts that keep relative URLs in an allowlist policy."
+        },
+        "allowHttp": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/UrlContext"},
+          "uniqueItems": true,
+          "description": "Contexts that allow plaintext http: URLs to match the host list in an allowlist policy. Omitted contexts allow https: only."
         },
         "rewrite": {
           "type": "object",

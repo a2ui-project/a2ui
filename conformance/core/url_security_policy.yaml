@@ -240,6 +240,12 @@
     - url: "https://cdn.example.com\\@evil.example/a.png"
       context: media
       expect: null
+    - url: "https://user@example.com:8443/a?b#c"
+      context: navigation
+      expect: null
+    - url: "https://user:secret@10.0.0.255:8080/page"
+      context: navigation
+      expect: null
     - url: "/\\evil.example/a.png"
       context: media
       expect: null
@@ -416,7 +422,7 @@
     An exact entry matches only that hostname, compared without regard to case and
     on any port. Look-alike hosts, subdomains, and an allowed host hidden in the
     userinfo, query or fragment don't match.
-    Contexts without a list keep the baseline only.
+    Omitted contexts fail closed and block http(s) URLs.
   action: url_policy_check
   policy:
     type: allowlist
@@ -457,10 +463,10 @@
       expect: null
     - url: "https://any.example.org/page"
       context: navigation
-      expect: "https://any.example.org/page"
+      expect: null
     - url: "https://any.example.org/app"
       context: embed
-      expect: "https://any.example.org/app"
+      expect: null
 
 - name: allowlist_matches_ascii_hosts_and_ipv6_addresses
   features: [F-CORE-47]
@@ -544,6 +550,7 @@
   policy:
     type: allowlist
     media: ["localhost:8080", cdn.example.com, "secure.example.com:443"]
+    allowHttp: [media]
   steps:
     - url: "http://localhost:8080/a.png"
       context: media
@@ -572,6 +579,38 @@
     - url: "https://secure.example.com:8443/a.png"
       context: media
       expect: null
+
+- name: allowlist_https_only_by_default_and_allow_http_opt_in
+  features: [F-CORE-47]
+  description: >-
+    Allowlist policies match https: URLs only by default. Plaintext http: URLs
+    pass only for contexts listed in allowHttp whose host also matches the list.
+  action: url_policy_check
+  policy:
+    type: allowlist
+    media: [cdn.example.com]
+    navigation: [example.com]
+    embed: [apps.example.com]
+    allowHttp: [navigation]
+  steps:
+    - url: "https://cdn.example.com/a.png"
+      context: media
+      expect: "https://cdn.example.com/a.png"
+    - url: "http://cdn.example.com/a.png"
+      context: media
+      expect: null
+    - url: "http://example.com/page"
+      context: navigation
+      expect: "http://example.com/page"
+    - url: "http://evil.example/page"
+      context: navigation
+      expect: null
+    - url: "http://apps.example.com/app"
+      context: embed
+      expect: null
+    - url: "https://apps.example.com/app"
+      context: embed
+      expect: "https://apps.example.com/app"
 
 - name: allowlist_blocks_relative_urls_once_a_list_is_set
   features: [F-CORE-47]
@@ -611,7 +650,9 @@
 
 - name: allowlist_relative_urls_without_a_list
   features: [F-CORE-47]
-  description: A context without a host list keeps the baseline rule for relative URLs.
+  description: >-
+    Omitted contexts fail closed in an allowlist policy, blocking both http(s)
+    and relative URLs unless allowRelative opts in.
   action: url_policy_check
   policy:
     type: allowlist
@@ -619,17 +660,17 @@
   steps:
     - url: "images/a.png"
       context: media
-      expect: "images/a.png"
+      expect: null
     - url: "/help"
       context: navigation
-      expect: "/help"
+      expect: null
     - url: "/embedded/app"
       context: embed
       expect: null
 
 - name: allowlist_empty_list_blocks_every_host
   features: [F-CORE-47]
-  description: An empty list sets a host list that matches nothing.
+  description: An empty or omitted list matches no http(s) host.
   action: url_policy_check
   policy:
     type: allowlist
@@ -640,7 +681,7 @@
       expect: null
     - url: "https://apps.example.com/page"
       context: navigation
-      expect: "https://apps.example.com/page"
+      expect: null
 
 - name: allowlist_hostless_schemes_skip_host_lists
   features: [F-CORE-47]
@@ -702,6 +743,7 @@
   policy:
     type: allowlist
     media: [cdn.example.com]
+    navigation: [example.com]
     allowRelative: [media]
     rewrite:
       media: {prefix: "https://proxy.example.com/?u="}
@@ -724,16 +766,18 @@
 
 - name: allowlist_rewrite_without_a_host_list
   features: [F-CORE-47]
-  description: A rewrite without a host list proxies every http(s) URL the baseline allows.
+  description: >-
+    A rewrite on an omitted context does not bypass fail-closed host filtering;
+    http(s) URLs stay blocked unless a host list allows them.
   action: url_policy_check
   policy:
     type: allowlist
     rewrite:
       media: {prefix: "https://proxy.example.com/?u="}
   steps:
-    - url: "http://any.example.org/a.png"
+    - url: "https://any.example.org/a.png"
       context: media
-      expect: "https://proxy.example.com/?u=http%3A%2F%2Fany.example.org%2Fa.png"
+      expect: null
     - url: "javascript:alert(1)"
       context: media
       expect: null
@@ -1182,7 +1226,7 @@
     - url: "https://cdn.example.com/a.png?token=SECRET#frag"
       expect: "https://cdn.example.com"
     - url: "https://user:SECRET@cdn.example.com:8443/x"
-      expect: "https://cdn.example.com:8443"
+      expect: "https:"
     - url: "https://cdn.example.com:443/x"
       expect: "https://cdn.example.com"
     - url: "https://CDN.Example.COM/x"
