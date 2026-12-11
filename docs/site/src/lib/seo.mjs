@@ -56,3 +56,58 @@ export function buildRobotsTxt({site = DEFAULT_SITE_ORIGIN, base = ''} = {}) {
     '',
   ].join('\n');
 }
+
+/**
+ * Builds a schema.org `TechArticle` JSON-LD object for a Starlight doc page
+ * when at least one ISO date (`datePublished` or `dateModified`) is provided.
+ * Returns `null` if neither date is set.
+ *
+ * @param {{
+ *   title: string,
+ *   description?: string,
+ *   url: string,
+ *   datePublished?: string,
+ *   dateModified?: string,
+ *   siteName?: string,
+ *   image?: string,
+ * }} options
+ * @returns {Record<string, unknown> | null}
+ */
+export function buildArticleJsonLd({
+  title,
+  description,
+  url,
+  datePublished,
+  dateModified,
+  siteName = SITE_NAME,
+  image,
+}) {
+  if (!datePublished && !dateModified) {
+    return null;
+  }
+  const normalizedUrl = stripHashFromUrl(url);
+  /** @type {Record<string, unknown>} */
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'TechArticle',
+    headline: title,
+    url: normalizedUrl,
+    publisher: {
+      '@type': 'Organization',
+      name: siteName,
+    },
+  };
+  if (description) {
+    jsonLd.description = description;
+  }
+  if (datePublished) {
+    jsonLd.datePublished = datePublished;
+  }
+  if (dateModified) {
+    jsonLd.dateModified = dateModified;
+  }
+  if (image) {
+    jsonLd.image = image;
+  }
+  return jsonLd;
+}

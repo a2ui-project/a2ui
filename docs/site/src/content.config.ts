@@ -14,13 +14,20 @@
  * limitations under the License.
  */
 
-import {defineCollection} from 'astro:content';
+import {defineCollection, z} from 'astro:content';
 import {docsLoader} from '@astrojs/starlight/loaders';
 import {docsSchema} from '@astrojs/starlight/schema';
+
+const isoDateString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD');
 
 export const collections = {
   docs: defineCollection({
     loader: docsLoader(),
-    schema: docsSchema(),
+    schema: docsSchema({
+      extend: z.object({
+        datePublished: isoDateString.optional(),
+        dateModified: isoDateString.optional(),
+      }),
+    }),
   }),
 };
