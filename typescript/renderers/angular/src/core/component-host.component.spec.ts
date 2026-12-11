@@ -27,7 +27,12 @@ import {
   SurfaceModel,
   getValue,
 } from '@a2ui/web_core';
-import {A2UI_ELEMENT_CONNECTED_EVENT, WebComponentImplementation} from '@a2ui/web_core/universal';
+import {
+  A2UI_ELEMENT_CONNECTED_EVENT,
+  WebComponentImplementation,
+  getMarkdownRenderer,
+  setMarkdownRenderer,
+} from '@a2ui/web_core/universal';
 import {ComponentIdSchema, DynamicStringSchema} from '@a2ui/web_core/v0_9';
 import {A2uiColumn, A2uiText} from '@a2ui/web_core/v0_9/basic_catalog';
 import {
@@ -46,6 +51,7 @@ import {
 import {CatalogComponent} from './catalog_component';
 import {CatalogComponentInstance} from './catalog_component_instance';
 import {A2UI_RENDERER_CONFIG} from './a2ui-renderer.service';
+import {provideMarkdownRenderer} from './markdown';
 import {SurfaceComponent} from './surface.component';
 import {
   AngularCatalog,
@@ -1284,6 +1290,249 @@ describe('ComponentHostComponent', () => {
       );
 
       expect(onElementConnected).toHaveBeenCalledOnceWith(inner, context, jasmine.anything());
+    });
+  });
+
+  describe('Per-surface MarkdownRenderer context', () => {
+    afterEach(() => {
+      setMarkdownRenderer(undefined);
+    });
+
+    async function settleTextElements(container: HTMLElement): Promise<void> {
+      for (let i = 0; i < 4; i++) {
+        await settle();
+        const elements = Array.from(container.querySelectorAll('*'));
+        for (const el of elements) {
+          const litEl = el as unknown as {updateComplete?: Promise<boolean>};
+          if (litEl.updateComplete) {
+            await litEl.updateComplete;
+          }
+        }
+      }
+      await settle();
+    }
+
+    it('renders concurrent surfaces with distinct MarkdownRenderer providers independently without overwriting global setMarkdownRenderer', async () => {
+      const globalRenderer = jasmine
+        .createSpy('globalRenderer')
+        .and.callFake(async (text: string) => `<span class="from-global">${text}</span>`);
+      const rendererA = jasmine
+        .createSpy('rendererA')
+        .and.callFake(async (text: string) => `<em class="from-a">${text}</em>`);
+      const rendererB = jasmine
+        .createSpy('rendererB')
+        .and.callFake(async (text: string) => `<strong class="from-b">${text}</strong>`);
+
+      setMarkdownRenderer(globalRenderer);
+
+      const mdCatalog = new AngularCatalog('md-catalog', '0.9', [A2uiColumn, A2uiText]);
+
+      @Component({
+        selector: 'test-md-panel-a',
+        imports: [SurfaceComponent],
+        providers: [provideMarkdownRenderer(rendererA)],
+        template: '<a2ui-v09-surface surfaceId="surf-a" />',
+      })
+      class PanelAComponent {}
+
+      @Component({
+        selector: 'test-md-panel-b',
+        imports: [SurfaceComponent],
+        providers: [provideMarkdownRenderer(rendererB)],
+        template: '<a2ui-v09-surface surfaceId="surf-b" />',
+      })
+      class PanelBComponent {}
+
+      @Component({
+        selector: 'test-md-panel-global',
+        imports: [SurfaceComponent],
+        template: '<a2ui-v09-surface surfaceId="surf-global" />',
+      })
+      class PanelGlobalComponent {}
+
+      @Component({
+        selector: 'test-md-multi-surface-host',
+        imports: [PanelAComponent, PanelBComponent, PanelGlobalComponent],
+        providers: [
+          {provide: A2UI_RENDERER_CONFIG, useValue: {catalogs: [mdCatalog]}},
+          A2uiRendererService,
+        ],
+        template:
+          '<test-md-panel-a class="panel-a" />' +
+          '<test-md-panel-b class="panel-b" />' +
+          '<test-md-panel-global class="panel-global" />',
+      })
+      class MultiSurfaceHostComponent {
+        readonly renderer = inject(A2uiRendererService);
+      }
+
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({imports: [MultiSurfaceHostComponent]});
+
+      const hostFixture = TestBed.createComponent(MultiSurfaceHostComponent);
+      document.body.appendChild(hostFixture.nativeElement);
+
+      hostFixture.componentInstance.renderer.processMessages([
+        {version: 'v0.9', createSurface: {surfaceId: 'surf-a', catalogId: 'md-catalog'}},
+        {
+          version: 'v0.9',
+          updateComponents: {
+            surfaceId: 'surf-a',
+            components: [
+              {id: 'root', component: 'Column', children: ['t-a']},
+              {id: 't-a', component: 'Text', text: 'Alpha text', variant: 'body'},
+            ],
+          },
+        },
+        {version: 'v0.9', createSurface: {surfaceId: 'surf-b', catalogId: 'md-catalog'}},
+        {
+          version: 'v0.9',
+          updateComponents: {
+            surfaceId: 'surf-b',
+            components: [
+              {id: 'root', component: 'Column', children: ['t-b']},
+              {id: 't-b', component: 'Text', text: 'Beta text', variant: 'body'},
+            ],
+          },
+        },
+        {version: 'v0.9', createSurface: {surfaceId: 'surf-global', catalogId: 'md-catalog'}},
+        {
+          version: 'v0.9',
+          updateComponents: {
+            surfaceId: 'surf-global',
+            components: [{id: 'root', component: 'Text', text: 'Global text', variant: 'body'}],
+          },
+        },
+      ]);
+
+      flush(hostFixture);
+      await settleTextElements(hostFixture.nativeElement);
+      flush(hostFixture);
+
+      const panelA = hostFixture.nativeElement.querySelector('.panel-a') as HTMLElement;
+      const panelB = hostFixture.nativeElement.querySelector('.panel-b') as HTMLElement;
+      const panelGlobal = hostFixture.nativeElement.querySelector('.panel-global') as HTMLElement;
+
+      expect(panelA.querySelector('em.from-a')?.textContent).toBe('Alpha text');
+      expect(panelA.querySelector('strong.from-b')).toBeNull();
+      expect(panelA.querySelector('span.from-global')).toBeNull();
+
+      expect(panelB.querySelector('strong.from-b')?.textContent).toBe('Beta text');
+      expect(panelB.querySelector('em.from-a')).toBeNull();
+      expect(panelB.querySelector('span.from-global')).toBeNull();
+
+      expect(panelGlobal.querySelector('span.from-global')?.textContent).toBe('Global text');
+      expect(panelGlobal.querySelector('em.from-a')).toBeNull();
+      expect(panelGlobal.querySelector('strong.from-b')).toBeNull();
+
+      expect(rendererA).toHaveBeenCalledWith('Alpha text', undefined);
+      expect(rendererB).toHaveBeenCalledWith('Beta text', undefined);
+      expect(globalRenderer).toHaveBeenCalledWith('Global text', undefined);
+      expect(getMarkdownRenderer()).toBe(globalRenderer);
+
+      hostFixture.destroy();
+      hostFixture.nativeElement.remove();
+    });
+
+    it('lets a nested component subtree override an ancestor MarkdownRenderer without blocking unrelated context requests', async () => {
+      const outerRenderer = jasmine
+        .createSpy('outerRenderer')
+        .and.callFake(async (text: string) => `<span class="outer-md">${text}</span>`);
+      const innerRenderer = jasmine
+        .createSpy('innerRenderer')
+        .and.callFake(async (text: string) => `<span class="inner-md">${text}</span>`);
+
+      @Component({
+        selector: 'test-inner-md-wrapper',
+        imports: [ComponentHostComponent],
+        providers: [provideMarkdownRenderer(innerRenderer)],
+        template:
+          '<a2ui-v09-component-host [componentKey]="props().child.value()" [surfaceId]="surfaceId()" />',
+      })
+      class InnerMdWrapperComponent extends CatalogComponent<
+        ComponentApi<z.ZodObject<{child: typeof ComponentIdSchema}>>
+      > {}
+
+      const nestedCatalog = new AngularCatalog('nested-md-catalog', '0.9', [
+        A2uiColumn,
+        A2uiText,
+        createComponentImplementation(
+          {name: 'InnerWrapper', schema: z.object({child: ComponentIdSchema})},
+          InnerMdWrapperComponent,
+        ),
+      ]);
+
+      @Component({
+        selector: 'test-nested-md-host',
+        imports: [SurfaceComponent],
+        providers: [
+          {provide: A2UI_RENDERER_CONFIG, useValue: {catalogs: [nestedCatalog]}},
+          A2uiRendererService,
+          provideMarkdownRenderer(outerRenderer),
+        ],
+        template: '<a2ui-v09-surface surfaceId="surf-nested-md" />',
+      })
+      class NestedMdHostComponent {
+        readonly renderer = inject(A2uiRendererService);
+      }
+
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({imports: [NestedMdHostComponent]});
+
+      const nestedFixture = TestBed.createComponent(NestedMdHostComponent);
+      document.body.appendChild(nestedFixture.nativeElement);
+
+      nestedFixture.componentInstance.renderer.processMessages([
+        {
+          version: 'v0.9',
+          createSurface: {surfaceId: 'surf-nested-md', catalogId: 'nested-md-catalog'},
+        },
+        {
+          version: 'v0.9',
+          updateComponents: {
+            surfaceId: 'surf-nested-md',
+            components: [
+              {id: 'root', component: 'Column', children: ['outer-text', 'wrapper']},
+              {id: 'outer-text', component: 'Text', text: 'Outer copy', variant: 'body'},
+              {id: 'wrapper', component: 'InnerWrapper', child: 'inner-text'},
+              {id: 'inner-text', component: 'Text', text: 'Inner copy', variant: 'body'},
+            ],
+          },
+        },
+      ]);
+
+      flush(nestedFixture);
+      await settleTextElements(nestedFixture.nativeElement);
+      flush(nestedFixture);
+
+      expect(nestedFixture.nativeElement.querySelector('span.outer-md')?.textContent).toBe(
+        'Outer copy',
+      );
+      expect(nestedFixture.nativeElement.querySelector('span.inner-md')?.textContent).toBe(
+        'Inner copy',
+      );
+
+      // Unrelated context-request events continue bubbling past ComponentHostComponent.
+      const otherContext = Symbol('OtherContext');
+      const otherReceived = jasmine.createSpy('otherReceived');
+      nestedFixture.nativeElement.addEventListener('context-request', (event: Event) => {
+        const req = event as Event & {context?: unknown; callback?: (value: unknown) => void};
+        if (req.context === otherContext && req.callback) {
+          req.callback('other-value');
+        }
+      });
+      const hostEl = nestedFixture.nativeElement.querySelector(
+        'a2ui-v09-component-host',
+      ) as HTMLElement;
+      const otherEvent = Object.assign(
+        new Event('context-request', {bubbles: true, composed: true}),
+        {context: otherContext, callback: otherReceived},
+      );
+      hostEl.dispatchEvent(otherEvent);
+      expect(otherReceived).toHaveBeenCalledOnceWith('other-value');
+
+      nestedFixture.destroy();
+      nestedFixture.nativeElement.remove();
     });
   });
 });
