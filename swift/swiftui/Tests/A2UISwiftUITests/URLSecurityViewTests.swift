@@ -162,7 +162,7 @@ struct URLSecurityViewTests {
     #expect(MediaURL.url(from: resolved)?.absoluteString == "https://proxy.example.net/?u=29")
     let svg = "data:image/svg+xml;base64,PHN2Zz4="
     #expect(MediaURL.url(from: svg) == nil)
-    #expect(MediaURL.url(from: svg, allowSVGDataURLs: true) != nil)
+    #expect(MediaURL.url(from: svg, allowedMediaDataTypes: ["image/svg+xml"]) != nil)
     #expect(MediaURL.url(from: "/a.png") == nil)
   }
 
@@ -177,11 +177,11 @@ struct URLSecurityViewTests {
     let surface = SurfaceViewModel(
       surfaceID: "main",
       catalogs: [],
-      urlSecurityPolicy: PermissiveURLSecurityPolicy(allowSVGDataURLs: true)
+      urlSecurityPolicy: PermissiveURLSecurityPolicy(allowedMediaDataTypes: ["image/svg+xml"])
     )
 
-    #expect(A2UIURLSanitizer(surface: surface).allowSVGDataURLs)
-    #expect(!A2UIURLSanitizer.baseline.allowSVGDataURLs)
+    #expect(A2UIURLSanitizer(surface: surface).allowedMediaDataTypes == ["image/svg+xml"])
+    #expect(A2UIURLSanitizer.baseline.allowedMediaDataTypes.isEmpty)
   }
 
   @Test func audioPlayerLoadsOnlyURLsThatPassTheBaseline() {
