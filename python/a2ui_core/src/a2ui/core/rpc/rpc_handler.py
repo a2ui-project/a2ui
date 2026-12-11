@@ -402,6 +402,7 @@ class RpcHandler:
                         "CATALOG_ERROR",
                         "EXPRESSION_ERROR",
                         "EXECUTION_ERROR",
+                        "URL_BLOCKED",
                     )
                 ):
                     expression_error = str(

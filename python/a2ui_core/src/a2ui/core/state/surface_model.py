@@ -202,7 +202,6 @@ class SurfaceModel:
                 on the surface may load, open, or embed. Defaults to
                 `PermissiveUrlSecurityPolicy`, which applies only the built-in
                 baseline checks.
-                Without one, an allowed `openUrl` call does nothing.
 
         Raises:
             ValueError: If `max_agent_call_cache_entries` isn't a positive

@@ -136,7 +136,8 @@ class UrlSecurityPolicy(Protocol):
 # Control characters, spaces, DEL, and backslashes. URL parsers strip or ignore
 # some of them and browsers treat backslashes as path separators, either of
 # which can hide a different host from a check.
-_UNSAFE_CHARACTERS: Final = re.compile(r"[\x00-\x20\x7f\\]")
+_UNSAFE_CHARACTERS: Final = re.compile(r"[\x00-\x20\x7f\\\s]")
+_PORT_DIGITS: Final = re.compile(r"^(?:0|[1-9][0-9]*)$")
 _SCHEME: Final = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.\-]*):")
 # `https://` followed by a host, not by another slash (which a URL parser
 # would otherwise skip, turning `https:///evil.example` into a host).
@@ -165,21 +166,43 @@ def check_url_context(context: object) -> UrlContext:
     Package-internal.
 
     Raises:
-        ValueError: If `context` is not `"media"`, `"navigation"`, or `"iframe"`.
+        ValueError: If `context` is not `"media"`, `"navigation"`, or `"embed"`.
     """
     if context not in URL_CONTEXTS:
         raise ValueError(
-            f"Unknown URL context {context!r}: use 'media', 'navigation', or 'iframe'."
+            f"Unknown URL context {context!r}: use 'media', 'navigation', or 'embed'."
         )
     return context
 
 
 def is_url_context_annotation(value: object) -> bool:
-    """Whether a value is `"media"`, `"navigation"`, `"iframe"`, or `"none"`.
+    """Whether a value is `"media"`, `"navigation"`, `"embed"`, or `"none"`.
 
     Package-internal.
     """
     return isinstance(value, str) and value in _URL_CONTEXT_ANNOTATIONS
+
+
+def validate_url_properties(url_properties: UrlPropertyMap | None) -> None:
+    """Validates every URL context annotation in a `url_properties` map.
+
+    Package-internal.
+    """
+    if not url_properties:
+        return
+    for catalog_id, components in url_properties.items():
+        if not isinstance(components, Mapping):
+            continue
+        for component_name, props in components.items():
+            if not isinstance(props, Mapping):
+                continue
+            for prop_name, url_context in props.items():
+                if not is_url_context_annotation(url_context):
+                    raise ValueError(
+                        f"Invalid URL context {url_context!r} for"
+                        f" {catalog_id}/{component_name}.{prop_name}: use"
+                        " 'media', 'navigation', 'embed', or 'none'."
+                    )
 
 
 def normalize_hostname(hostname: str, *, bracketed: bool = False) -> str | None:
@@ -233,6 +256,8 @@ def normalize_hostname(hostname: str, *, bracketed: bool = False) -> str | None:
     if not host:
         return None
     labels = host.split(".")
+    if any(not label for label in labels):
+        return None
     if _NUMERIC_LABEL.match(labels[-1]) and not (
         len(labels) == 4 and all(_IPV4_PART.match(label) for label in labels)
     ):
@@ -264,6 +289,13 @@ def parse_http_authority(url: str) -> tuple[str, int] | None:
         return None
     if not hostname or "@" in parts.netloc:
         return None
+    tail = (
+        parts.netloc.partition("]")[2] if parts.netloc.startswith("[") else parts.netloc
+    )
+    if ":" in tail:
+        raw_port = tail.split(":", 1)[1]
+        if not _PORT_DIGITS.match(raw_port):
+            return None
     host = normalize_hostname(hostname, bracketed=is_bracketed_host(parts.netloc))
     if host is None:
         return None
@@ -273,6 +305,8 @@ def parse_http_authority(url: str) -> tuple[str, int] | None:
 def _is_allowed_data_media_url(
     url: str, allowed_media_data_types: Sequence[str] | None
 ) -> bool:
+    if "," not in url:
+        return False
     match = _DATA_MEDIA_TYPE_WITH_SEP.match(url)
     if match is None:
         return False
@@ -397,6 +431,7 @@ class PermissiveUrlSecurityPolicy:
         self.allowed_media_data_types: tuple[str, ...] = tuple(
             allowed_media_data_types or ()
         )
+        validate_url_properties(url_properties)
         self.url_properties = url_properties
 
     def sanitize_url(
@@ -468,7 +503,9 @@ def redact_url(url: str) -> str:
         return "relative"
     scheme = match.group(1).lower()
     if scheme == "data":
-        media_type = _DATA_MEDIA_TYPE.match(url)
+        if "," not in url or _UNSAFE_CHARACTERS.search(url):
+            return "data:"
+        media_type = _DATA_MEDIA_TYPE_WITH_SEP.match(url)
         return f"data:{media_type.group(1).lower()}" if media_type else "data:"
     # Without `//` (as in `https:evil.example`) a parser could still find a
     # host, but the baseline treats such a URL as having none. A URL with
