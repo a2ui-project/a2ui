@@ -6,6 +6,7 @@
 - Allow the basic catalog's `numeric`, `pluralize`, `formatNumber`, and `formatCurrency` functions to accept resolved string values (such as values written by `TextField(variant: "number")`) at runtime without widening static wire validation or `Catalog.toJson()`, and treat blank strings, `null`, and `undefined` as invalid numbers instead of `0` ([#4460](https://github.com/a2ui-project/a2ui/issues/4460)).
 - Add Lit-free `@a2ui/web_core/universal/host` entry point exporting Web Component registration, element-connected event, host accessibility, and Markdown renderer registration APIs while keeping `@a2ui/web_core/universal` intact ([#4488](https://github.com/a2ui-project/a2ui/issues/4488), [#4502](https://github.com/a2ui-project/a2ui/pull/4502)).
 - (v1_0) `Catalog.fromJson()` accepts the `@catalogId`, `@metadata`, `@accessibility`, and `@checks` mixin keys under a component's `properties`, so a v1.0 `Catalog.validationSchema` loads instead of throwing `A2uiCatalogError` ([#4555](https://github.com/a2ui-project/a2ui/issues/4555), [#4558](https://github.com/a2ui-project/a2ui/pull/4558)).
+- `renderA2uiNode` sets `data-a2ui-id` to the component id on each element it renders, so tools can select the element for an A2UI component with `[data-a2ui-id="…"]`. Elements spawned by a list template share their component's id. [#2434](https://github.com/a2ui-project/a2ui/issues/2434), [#4445](https://github.com/a2ui-project/a2ui/pull/4445)
 
 ## 0.17.0
 
