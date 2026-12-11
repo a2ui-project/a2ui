@@ -267,6 +267,7 @@ void main() {
       ],
       catalog: _catalog,
       urlSecurityPolicy: AllowlistUrlSecurityPolicy(
+        media: ['cdn.test'],
         rewrite: {UrlContext.media: (url, _, _) => _wide},
       ),
     );
