@@ -52,6 +52,11 @@ describe('Angular package exports', () => {
         `Expected ${name} to share identity between root and v0_9`,
       );
     }
+    assert.strictEqual(
+      root.provideA2UI,
+      root.provideA2Ui,
+      'Expected provideA2UI to alias provideA2Ui directly',
+    );
   });
 
   it('isolates v0_8 from root runtime identity', () => {

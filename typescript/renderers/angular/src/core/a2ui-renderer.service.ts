@@ -105,7 +105,6 @@ export function provideA2Ui(
 @Injectable({providedIn: 'root'})
 export class A2uiRendererService implements OnDestroy {
   private _messageProcessor: MessageProcessor<AngularComponentImplementation>;
-  private _catalogs: AngularCatalog[] = [];
   private readonly _injector = inject(Injector);
   private readonly _config = inject(A2UI_RENDERER_CONFIG, {optional: true});
 
@@ -119,9 +118,8 @@ export class A2uiRendererService implements OnDestroy {
     if (markdownRenderer) {
       setMarkdownRenderer((markdown, options) => markdownRenderer.render(markdown, options));
     }
-    this._catalogs = this._config?.catalogs ?? [];
     this._messageProcessor = new MessageProcessor<AngularComponentImplementation>(
-      this._catalogs,
+      this._config?.catalogs ?? [],
       this._config?.actionHandler,
       this._config?.processorOptions,
     );
