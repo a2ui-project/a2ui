@@ -26,6 +26,28 @@ void main() {
       (part! as Map<String, Object?>)['text']! as String,
   ];
 
+  test('fails on an error or a blocked prompt in the stream', () {
+    expect(
+      () => GeminiAssistant.checkFailure({
+        'error': {'message': 'Quota exceeded'},
+      }),
+      throwsA(
+        isA<Exception>().having(
+          (e) => '$e',
+          'message',
+          contains('Quota exceeded'),
+        ),
+      ),
+    );
+    expect(
+      () => GeminiAssistant.checkFailure({
+        'promptFeedback': {'blockReason': 'SAFETY'},
+      }),
+      throwsA(isA<Exception>()),
+    );
+    GeminiAssistant.checkFailure({'candidates': []});
+  });
+
   test('alternates user and model turns', () {
     final contents = GeminiAssistant.contentsOf([
       ChatMessage.user('hi'),

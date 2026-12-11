@@ -66,17 +66,21 @@ class MessageBubble extends StatelessWidget {
             if (isUser)
               SelectableText(text)
             else
-              // TODO(flutter_markdown_plus#144): Remove
-              // MaterialUiCompatibilityBridge once flutter_markdown_plus
-              // migrates to package:material_ui.
-              // ignore: deprecated_member_use
-              MaterialUiCompatibilityBridge(
-                child: MarkdownBody(
-                  data: text,
-                  selectable: true,
-                  onTapLink: (text, href, title) => openLink(href),
-                  imageBuilder: (uri, title, alt) =>
-                      _MarkdownImage(uri: uri, alt: alt),
+              // Selectable through `SelectionArea` rather than
+              // `MarkdownBody.selectable`, which takes over the gestures that
+              // `onTapLink` needs.
+              SelectionArea(
+                // TODO(flutter_markdown_plus#144): Remove
+                // MaterialUiCompatibilityBridge once flutter_markdown_plus
+                // migrates to package:material_ui.
+                // ignore: deprecated_member_use
+                child: MaterialUiCompatibilityBridge(
+                  child: MarkdownBody(
+                    data: text,
+                    onTapLink: (text, href, title) => openLink(href),
+                    imageBuilder: (uri, title, alt) =>
+                        _MarkdownImage(uri: uri, alt: alt),
+                  ),
                 ),
               ),
             if (interrupted)

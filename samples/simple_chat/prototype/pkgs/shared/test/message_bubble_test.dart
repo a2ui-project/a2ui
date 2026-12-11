@@ -14,6 +14,9 @@
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:plugin_platform_interface/plugin_platform_interface.dart';
+import 'package:url_launcher_platform_interface/link.dart';
+import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
 import 'package:shared_ui/shared_ui.dart';
 
@@ -41,6 +44,23 @@ void main() {
       find.textContaining('Pick the Slim.', findRichText: true),
       findsOneWidget,
     );
+  });
+
+  testWidgets('opens a link that is tapped in a model message', (tester) async {
+    final launcher = _FakeUrlLauncher();
+    UrlLauncherPlatform.instance = launcher;
+    await pumpBubble(
+      tester,
+      const MessageBubble(
+        text: 'See [the Slim](https://example.com/slim).',
+        isUser: false,
+      ),
+    );
+
+    await tester.tapOnText(find.textRange.ofSubstring('the Slim'));
+    await tester.pumpAndSettle();
+
+    expect(launcher.launched, ['https://example.com/slim']);
   });
 
   testWidgets('marks an interrupted answer as paused or stopped', (
@@ -77,4 +97,22 @@ void main() {
 
     expect(find.text('Just Shining Eco'), findsOneWidget);
   });
+}
+
+/// Records the URLs that `url_launcher` is asked to open.
+class _FakeUrlLauncher extends UrlLauncherPlatform
+    with MockPlatformInterfaceMixin {
+  final List<String> launched = [];
+
+  @override
+  LinkDelegate? get linkDelegate => null;
+
+  @override
+  Future<bool> canLaunch(String url) async => true;
+
+  @override
+  Future<bool> launchUrl(String url, LaunchOptions options) async {
+    launched.add(url);
+    return true;
+  }
 }
