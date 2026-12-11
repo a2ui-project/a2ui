@@ -75,6 +75,27 @@ void main() {
     expect(github.addedFlags, isEmpty);
   });
 
+  // Regression: an assigned external PR lost the label once a team member
+  // approved it, though it still waited to be merged.
+  test('flags an assigned external PR approved by a team member more than '
+      '4 hours ago', () async {
+    final github = FakeGitHub(
+      [pr(number: 11, assignees: 1, createdAt: daysAgo(5))],
+      itemReviews: {
+        11: [memberReview('APPROVED', 1)],
+      },
+    );
+    final String log = await run(github);
+
+    expect(github.addedFlags, [11]);
+    expect(
+      log,
+      contains(
+        'this PR is approved, and has had no update for more than 4 hours.',
+      ),
+    );
+  });
+
   test('removes the label from a PR converted to a draft', () async {
     final github = FakeGitHub([
       pr(number: 10, draft: true, labels: [needsTriageLabel]),
@@ -87,7 +108,7 @@ void main() {
 
   test('does nothing when the labels are already right', () async {
     final github = FakeGitHub([
-      externalIssue(number: 9, labels: [needsTriageLabel]), // Matches step 4.
+      externalIssue(number: 9, labels: [needsTriageLabel]), // Matches step 5.
       issue(number: 10, labels: ['P3']), // Matches no rule.
     ]);
     await run(github);
@@ -146,7 +167,7 @@ void main() {
   });
 
   test('skips an item that the listing has as open but is closed', () async {
-    // GitHub's index lags: the listing matches step 4, but the item is
+    // GitHub's index lags: the listing matches step 5, but the item is
     // closed, and a closed item is nobody's triage work.
     final github = FakeGitHub(
       [externalIssue(number: 25)],
@@ -242,7 +263,7 @@ void main() {
       expect(github.removedLabels, isEmpty);
     });
 
-    // Were it an answer, step 4 would take this team issue off the queue.
+    // Were it an answer, step 5 would take this team issue off the queue.
     test('do not answer an out-of-team comment', () async {
       final github = FakeGitHub(
         [
@@ -313,7 +334,7 @@ void main() {
         'replies', () async {
       // With no replies, the opening post is the last human contribution,
       // and it predates the label, so it is not a response.
-      final FakeGitHub github = parked(15); // Would otherwise match step 4.
+      final FakeGitHub github = parked(15); // Would otherwise match step 5.
       await run(github);
 
       expect(github.itemCalls, isEmpty); // Nothing to change.
@@ -322,7 +343,7 @@ void main() {
     });
 
     test('clears the label once the reporter has replied', () async {
-      // The reply is itself an unanswered out-of-team comment, so step 4
+      // The reply is itself an unanswered out-of-team comment, so step 5
       // puts the item back on the triage queue at once.
       final FakeGitHub github = parked(
         16,
@@ -472,7 +493,7 @@ void main() {
     });
 
     test('flags in the same run in which it clears the label', () async {
-      // Step 4 matches once the label is gone; that must not wait a run.
+      // Step 5 matches once the label is gone; that must not wait a run.
       final FakeGitHub github = parked(17, comments: 1);
       await run(github);
 

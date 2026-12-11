@@ -19,6 +19,15 @@ A draft PR is still in its author's hands, so it is not triage work until the au
 
 To take an unfinished PR off the triage queue, the triager converts it to a draft.
 
+## PR changes
+
+The [triage UI](features/ui.blueprint.md#details) and the [analysis comments](features/triage_bot/analysis.blueprint.md#the-analysis-comment) say what a PR changes in the same two lines:
+
+1. The lines that the PR adds and removes, as in "Lines: +25 / -11".
+2. How many files of each extension it changes, the most frequent extension first, as in "Files: 25 ts, 11 json". A file without an extension, such as `LICENSE`, counts under "without extension".
+
+[pr_changes.dart](../pkgs/shared/lib/src/shared/pr_changes.dart) writes the lines for both, so they always agree.
+
 ## Triage jobs
 
 1. The [flagger](features/flagger.blueprint.md) adds `status: needs-triage` to the items that need triage, and removes it from the rest.

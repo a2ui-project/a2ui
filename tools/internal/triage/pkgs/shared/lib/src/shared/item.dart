@@ -16,6 +16,8 @@
 /// request. `RestItemReader` reads it from the GitHub REST API.
 library;
 
+import 'triage_bot_comment.dart';
+
 /// A GitHub account, or null for a deleted one.
 final class User {
   const User({this.login, this.type});
@@ -101,6 +103,7 @@ final class Contribution {
     required this.association,
     this.user,
     this.body,
+    this.reviewState,
   });
 
   final DateTime createdAt;
@@ -113,6 +116,34 @@ final class Contribution {
 
   /// The text, or null for a review submitted without a summary.
   final String? body;
+
+  /// For a review, its state, such as `APPROVED`, `CHANGES_REQUESTED`,
+  /// `COMMENTED` or `DISMISSED`. Null for a comment or a review comment.
+  final String? reviewState;
+}
+
+/// Whether the team approved a pull request with [contributions], its
+/// comments, reviews and review comments: a team member's latest review
+/// that approves or requests changes approves it, and no other team
+/// member's latest such review requests changes.
+///
+/// A review that only comments does not change the reviewer's verdict, and
+/// a dismissed review takes it back. Reviews from outside the team do not
+/// count, as GitHub does not count them toward the approvals that a merge
+/// requires.
+bool isApprovedByTeam(List<Contribution> contributions) {
+  final List<Contribution> reviews = [
+    for (final c in contributions)
+      if (c.reviewState != null &&
+          c.reviewState != 'COMMENTED' &&
+          isTeamMember(c.association))
+        c,
+  ]..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+  final verdicts = <String?, String>{
+    for (final r in reviews) r.user?.login: r.reviewState!,
+  };
+  return verdicts.containsValue('APPROVED') &&
+      !verdicts.containsValue('CHANGES_REQUESTED');
 }
 
 /// An entry in an item's history.

@@ -114,6 +114,12 @@ Then get why the flagger flags each item. [flag_reason.dart](../../../tools/inte
 dart run tools/internal/triage/pkgs/flagger/bin/flag_reason.dart <number> <number>
 ```
 
+Then get what each PR changes. [pr_changes.dart](../../../tools/internal/triage/pkgs/shared/bin/pr_changes.dart) prints a JSON array with one `{"url", "lines", "files"}` entry per PR: `lines` has the lines that the PR adds and removes, such as `Lines: +67 / -5`, and `files` has how many files of each extension it changes, such as `Files: 2 ts, 1 md`. Pass the numbers of all the PRs in one call, and no issues: the script fails on a number that is not a PR. Skip the call when no item is a PR.
+
+```bash
+dart run tools/internal/triage/pkgs/shared/bin/pr_changes.dart <number> <number>
+```
+
 ## Step 3: Decide what to post
 
 A triage bot comment is posted by a team member or a bot, and starts with `**From triage bot`. A bot's `author.__typename` is `Bot`; its `authorAssociation` can be `NONE`, like an out-of-team contributor's. The [flagger](../../../tools/internal/triage/blueprints/features/flagger.blueprint.md) recognizes triage bot comments by this prefix and ignores them, so that they do not count as a team reply. Never start a triage bot comment any other way. The first line names the kind of comment:
@@ -231,7 +237,7 @@ Rules for links in `tldr`, `summary`, `suggestion` and `reply`:
 
 ### Analysis comment
 
-An analysis comment follows this template: the line `**From triage bot, analysis:**`, then two collapsed sections, and the disclaimer. **For humans** has the analysis in plain English, and the link and the command that open the item in the triage UI. **For software** has the analysis for the triage UI. Both must say the same thing.
+An analysis comment follows this template: the line `**From triage bot, analysis:**`, then two collapsed sections, and the disclaimer. **For humans** has the analysis in plain English, what a PR changes, and the link and the command that open the item in the triage UI. **For software** has the analysis for the triage UI. Both must say the same thing.
 
 ````markdown
 **From triage bot, analysis:**
@@ -245,6 +251,9 @@ Suggestion: <short suggestion>
 
 **Summary:**
 <item summary>
+
+Lines: +<added> / -<removed>
+Files: <count> <extension>, <count> <extension>
 
 **Targeting PRs:**
 https://github.com/a2ui-project/a2ui/pull/<number>
@@ -310,12 +319,13 @@ This analysis is auto-created to help humans to triage this item. Please, do not
 Formatting rules:
 
 1. Leave out the **Targeting PRs**, **Targeted issues** and **Why flagged for triage** paragraphs when their property has no value. Under **Targeting PRs** and **Targeted issues**, put the URL of each item on its own line. In the numbered list, keep only the lines for properties that have values, and number them from 1. Quote every line of the reply with `>`, under the heading that the triage UI posts it with: `**From triage:**`, or `**Requires team input. Note for the discussion:**` when `added_labels` has `status: needs-team-input`. The `reply` property has no heading.
-2. Write logins in backticks without `@`, in every property. An analysis is not a decision, so it must not notify the people it names.
-3. In the link to the hosted triage UI and in the command, use the item's URL, such as `https://github.com/a2ui-project/a2ui/issues/123` or `https://github.com/a2ui-project/a2ui/pull/123`. The link is `http://go/a2ui-triage-ui?item=` followed by the URL, as it is.
-4. Keep a blank line after each `<summary>` line and before each `</details>`, so that GitHub renders the Markdown inside the section.
-5. In the A2UI block, use the [A2UI Express](../../../specification/inference_formats/express/Express.g4) syntax: one `root = TriageAnalysis(...)` statement with keyword arguments named exactly like the properties. Write strings in `"..."`, escaping `"` and `\` as `\"` and `\\`, or in `"""..."""` when they span several lines. Write numbers without `#`.
-6. Keep the A2UI block inside the code fence, so GitHub shows it as written. The triage UI reads the text between `<a2ui>` and `</a2ui>`. Neither tag may appear inside a string.
-7. End the comment with the disclaimer, outside the collapsed sections, exactly as in the template.
+2. For a PR, put what it changes after the summary, as a paragraph of two lines, such as `Lines: +67 / -5` and `Files: 2 ts, 1 md`. Copy the `lines` and the `files` unchanged from the output of `pr_changes.dart` in step 2. Do not count the lines or the files yourself: the script uses the same code as the triage UI, so the two always agree. Leave the paragraph out for an issue. The A2UI block does not have it: the triage UI reads it from GitHub.
+3. Write logins in backticks without `@`, in every property. An analysis is not a decision, so it must not notify the people it names.
+4. In the link to the hosted triage UI and in the command, use the item's URL, such as `https://github.com/a2ui-project/a2ui/issues/123` or `https://github.com/a2ui-project/a2ui/pull/123`. The link is `http://go/a2ui-triage-ui?item=` followed by the URL, as it is.
+5. Keep a blank line after each `<summary>` line and before each `</details>`, so that GitHub renders the Markdown inside the section.
+6. In the A2UI block, use the [A2UI Express](../../../specification/inference_formats/express/Express.g4) syntax: one `root = TriageAnalysis(...)` statement with keyword arguments named exactly like the properties. Write strings in `"..."`, escaping `"` and `\` as `\"` and `\\`, or in `"""..."""` when they span several lines. Write numbers without `#`.
+7. Keep the A2UI block inside the code fence, so GitHub shows it as written. The triage UI reads the text between `<a2ui>` and `</a2ui>`. Neither tag may appear inside a string.
+8. End the comment with the disclaimer, outside the collapsed sections, exactly as in the template.
 
 Example of a bug report, issue #1235, with an illustrative login and item numbers:
 
@@ -496,8 +506,9 @@ When the activity after the latest analysis does not change it significantly (se
    ```
 
 2. If the comment already has this line, replace it with one that lists everything since the analysis was posted.
-3. Leave the rest of the comment as it is.
-4. Write the new body to a file in your scratch directory, and update the comment by its `databaseId` from [item.graphql](references/item.graphql):
+3. For a PR, replace the `Lines:` and `Files:` lines with the ones that `pr_changes.dart` prints now, since new commits change them. If the comment has none, add them after the summary, as in the template.
+4. Leave the rest of the comment as it is.
+5. Write the new body to a file in your scratch directory, and update the comment by its `databaseId` from [item.graphql](references/item.graphql):
 
    ```bash
    gh api -X PATCH repos/a2ui-project/a2ui/issues/comments/<databaseId> -F body=@<file> -q .html_url

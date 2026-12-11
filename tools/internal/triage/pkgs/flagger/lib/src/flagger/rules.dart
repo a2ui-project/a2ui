@@ -19,13 +19,17 @@ library;
 import 'package:shared/shared.dart';
 
 /// Priorities urgent enough that an unassigned issue is flagged at once
-/// (step 5). Every entry is one of [priorityLabels].
+/// (step 6). Every entry is one of [priorityLabels].
 const Set<String> assigneeRequiredPriorities = {'P0'};
 
 /// Priorities whose unassigned issues are flagged until they have a
-/// milestone (step 5): a milestone plans the work as well as an assignee
+/// milestone (step 6): a milestone plans the work as well as an assignee
 /// does. Every entry is one of [priorityLabels].
 const Set<String> assigneeOrMilestonePriorities = {'P1'};
+
+/// How long an approved PR goes without an update before it is flagged
+/// (step 2), so that the author or the reviewer can merge it first.
+const Duration approvedPrWait = Duration(hours: 4);
 
 /// What the flagger decides for an item.
 final class Decision {
@@ -135,7 +139,17 @@ String? flagReason(
   // label once someone outside the team responds, which puts it back.
   if (labels.contains(waitingForAuthorResponseLabel)) return null;
 
-  // Step 2: a stale item goes back to triage once the staleness pinger has
+  // Step 2: an approved PR waits only for someone to merge it. Once it has
+  // waited [approvedPrWait] without an update, the triager sees to it,
+  // whoever is assigned. Until then, the steps below judge it.
+  if (item.isPullRequest &&
+      isApprovedByTeam(contributions) &&
+      now.difference(latest.createdAt) > approvedPrWait) {
+    return 'this PR is approved, and has had no update for more than '
+        '${approvedPrWait.inHours} hours.';
+  }
+
+  // Step 3: a stale item goes back to triage once the staleness pinger has
   // asked its assignees to act and the grace period has passed. This
   // applies whoever opened the item, since the ping promised it. An item
   // that nobody pinged, because nobody ran the pinger, goes back once it
@@ -158,34 +172,34 @@ String? flagReason(
     }
   }
 
-  // Step 3: an item handed to a team member for triage is judged on that
+  // Step 4: an item handed to a team member for triage is judged on that
   // assignment alone, whoever opened it; the steps below would flag it for
   // the very things the assignee is there to sort out. An assignment that
-  // runs late is flagged by step 2.
+  // runs late is flagged by step 3.
   if (labels.contains(assignedForTriageLabel)) {
     return item.assignees.isEmpty
         ? "'$assignedForTriageLabel' is set, but nobody is assigned."
         : null;
   }
 
-  // Step 4: the team manages its own items. One that a team member opened
+  // Step 5: the team manages its own items. One that a team member opened
   // stays off the queue unless the last human word on it is from outside
   // the team, which a team reply settles.
   if (!openedByExternal && !_isExternal(latest.association)) return null;
 
-  // Step 6: a PR needs triage until a team member takes it on by being
+  // Step 7: a PR needs triage until a team member takes it on by being
   // assigned; a team comment alone does not take it off the queue. Once
-  // assigned, it is flagged by step 2 when it goes stale.
+  // assigned, it is flagged by step 3 when it goes stale.
   if (item.isPullRequest) {
     return item.assignees.isEmpty ? 'this PR has no assignee.' : null;
   }
 
-  // Step 5: issues.
+  // Step 6: issues.
   final String? priority = priorityLabels.where(labels.contains).firstOrNull;
   const noPriorityReason = 'this issue has no priority label.';
 
   // An assigned issue has a team member on it, so it is flagged only when
-  // it has no priority, or by step 2 when it goes stale. A comment from
+  // it has no priority, or by step 3 when it goes stale. A comment from
   // outside the team is the assignee's to answer.
   if (item.assignees.isNotEmpty) {
     return priority == null ? noPriorityReason : null;

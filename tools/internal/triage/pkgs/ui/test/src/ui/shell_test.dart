@@ -110,9 +110,9 @@ void main() {
     await pumpApp(tester);
 
     expect(controller.isConnected, isTrue);
-    expect(inList('#10 Crash on an empty Row'), findsOneWidget);
-    expect(inList('#11 Docs are unclear'), findsOneWidget);
-    expect(inList('#12 Add a Slider'), findsOneWidget);
+    expect(inList('author10, #10 Crash on an empty Row'), findsOneWidget);
+    expect(inList('author11, #11 Docs are unclear'), findsOneWidget);
+    expect(inList('author12, #12 Add a Slider'), findsOneWidget);
     expect(controller.selected?.ref, a2ui(10));
     expect(controller.selectedGroup, ItemGroup.newItems);
   });
@@ -173,7 +173,7 @@ void main() {
     await pumpUntil(tester, () => controller.error == null);
     expect(access.state, SignInState.signedIn);
     expect(controller.error, isNull);
-    expect(inList('#10 Crash on an empty Row'), findsOneWidget);
+    expect(inList('author10, #10 Crash on an empty Row'), findsOneWidget);
   });
 
   testWidgets('signs out without a page to reload, as on macOS', (
