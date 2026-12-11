@@ -64,6 +64,19 @@ export class VideoComponent extends BasicCatalogComponent<typeof VideoApi> {
   readonly url = computed(() => this.checkedMediaUrl(this.props()['url']?.value()));
   readonly posterUrl = computed(() => {
     const p = this.props() as unknown as Record<string, BoundProperty<string | undefined>>;
-    return this.checkedMediaUrl(p['posterUrl']?.value() || p['poster']?.value()) ?? null;
+    const posterUrl = this.checkedMediaUrl(p['posterUrl']?.value());
+    if (posterUrl) return posterUrl;
+    const poster = p['poster']?.value();
+    if (typeof poster !== 'string' || !poster) return null;
+    const surface = this.surface();
+    return (
+      (surface
+        ? surface.sanitizeUrl(poster, 'media', {
+            componentType: 'Video',
+            componentId: this.componentId(),
+            propertyName: 'poster',
+          })
+        : this.checkedMediaUrl(poster)) ?? null
+    );
   });
 }

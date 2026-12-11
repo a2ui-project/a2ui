@@ -18,7 +18,8 @@ import {Injectable, inject, Signal as AngularSignal, EnvironmentInjector} from '
 import type {z} from 'zod';
 import {
   BASIC_CATALOG_URL_PROPERTIES,
-  urlContextOf,
+  scrapeComponentBehavior,
+  type BehaviorNode,
   type UrlContext,
   type UrlPropertyMap,
 } from '@a2ui/web_core';
@@ -219,6 +220,21 @@ export class ComponentBinder {
     const isBoundPath =
       value && typeof value === 'object' && 'path' in value && !('componentId' in value);
 
+    const urlContext = urlContextOfProperty(context, key);
+    if (!urlContext && !['child', 'trigger', 'content', 'children'].includes(key)) {
+      const nestedSignal = nestedUrls.signalFor(key);
+      if (nestedSignal) {
+        return {
+          value: nestedSignal as AngularSignal<unknown>,
+          raw: value,
+          template: undefined,
+          onUpdate: isBoundPath
+            ? (newValue: unknown) => context.dataContext.set(value.path, newValue)
+            : () => {},
+        };
+      }
+    }
+
     const baseSignal = isChildListTemplate
       ? this.createChildListSignal(value, context, cleanups)
       : context.dataContext.resolveSignal(value);
@@ -233,10 +249,9 @@ export class ComponentBinder {
     if (structuralSignal?.unsubscribe) {
       cleanups.push(() => structuralSignal.unsubscribe!());
     }
-    const urlContext = urlContextOfProperty(context, key);
     const valueSignal = urlContext
       ? this.filterUrlSignal(structuralSignal, key, urlContext, context)
-      : (nestedUrls.signalFor(key) ?? structuralSignal);
+      : structuralSignal;
 
     return {
       value: valueSignal as AngularSignal<unknown>,
@@ -417,20 +432,22 @@ export class ComponentBinder {
  */
 class NestedUrlProperties {
   private binder?: GenericBinder<Record<string, unknown>>;
-  private readonly schema: z.AnyZodObject | undefined;
+  private readonly schema: z.ZodTypeAny | undefined;
+  private readonly behavior: BehaviorNode | undefined;
 
   constructor(
     private readonly context: ComponentContext,
     private readonly cleanups: Array<() => void>,
   ) {
     const {catalog, type} = context.componentModel;
-    this.schema = catalog?.components.get(type)?.schema as z.AnyZodObject | undefined;
+    this.schema = catalog?.components.get(type)?.schema;
+    this.behavior = this.schema ? scrapeComponentBehavior(this.schema) : undefined;
   }
 
   /** Returns a signal of the filtered value, or undefined when the property marks no nested URL. */
   signalFor(key: string) {
-    const propertySchema = this.schema?.shape?.[key] as z.ZodTypeAny | undefined;
-    if (!this.schema || !propertySchema || !hasNestedUrlMark(propertySchema)) return undefined;
+    const propertyBehavior = propertyBehaviorOf(this.behavior, key);
+    if (!this.schema || !hasUrlContextInBehavior(propertyBehavior)) return undefined;
     // The binder disposes itself when its last listener unsubscribes.
     this.binder ??= new GenericBinder<Record<string, unknown>>(this.context, this.schema);
     const binder = this.binder;
@@ -441,35 +458,33 @@ class NestedUrlProperties {
   }
 }
 
-/** Whether a property schema marks a URL anywhere below its top level. */
-function hasNestedUrlMark(schema: z.ZodTypeAny, depth = 0): boolean {
-  if (depth > 32) return false;
-  const def = (schema as {_def?: Record<string, unknown>})._def ?? {};
-  const children: unknown[] = [
-    def['innerType'],
-    def['schema'],
-    def['type'],
-    def['valueType'],
-    def['left'],
-    def['right'],
-    def['in'],
-    def['out'],
-    def['catchall'],
-    ...(Array.isArray(def['options']) ? def['options'] : []),
-    ...(Array.isArray(def['items']) ? def['items'] : []),
-    ...(typeof def['shape'] === 'function'
-      ? Object.values((def['shape'] as () => Record<string, unknown>)())
-      : []),
-  ];
-  return children.some(
-    child =>
-      isZodSchema(child) &&
-      (urlContextOf(child) !== undefined || hasNestedUrlMark(child, depth + 1)),
-  );
+function propertyBehaviorOf(
+  behavior: BehaviorNode | undefined,
+  key: string,
+): BehaviorNode | undefined {
+  if (behavior?.type !== 'OBJECT') return undefined;
+  return Object.hasOwn(behavior.shape, key) ? behavior.shape[key] : behavior.catchall;
 }
 
-function isZodSchema(value: unknown): value is z.ZodTypeAny {
-  return typeof value === 'object' && value !== null && '_def' in value;
+function hasUrlContextInBehavior(node: BehaviorNode | undefined): boolean {
+  if (!node) return false;
+  switch (node.type) {
+    case 'DYNAMIC':
+    case 'STATIC':
+      return node.urlContext !== undefined && node.urlContext !== 'none';
+    case 'ARRAY':
+      return (
+        (node.urlContext !== undefined && node.urlContext !== 'none') ||
+        hasUrlContextInBehavior(node.element)
+      );
+    case 'OBJECT':
+      return (
+        hasUrlContextInBehavior(node.catchall) ||
+        Object.values(node.shape).some(hasUrlContextInBehavior)
+      );
+    default:
+      return false;
+  }
 }
 
 /**
@@ -485,12 +500,15 @@ function urlContextOfProperty(context: ComponentContext, key: string): UrlContex
     const component = properties && Object.hasOwn(properties, type) ? properties[type] : undefined;
     return component && Object.hasOwn(component, key) ? component[key] : undefined;
   };
-  const schema = (catalog.components.get(type)?.schema as z.AnyZodObject | undefined)?.shape?.[
-    key
-  ] as z.ZodTypeAny | undefined;
+  const rootSchema = catalog.components.get(type)?.schema;
+  const node = rootSchema
+    ? propertyBehaviorOf(scrapeComponentBehavior(rootSchema), key)
+    : undefined;
+  const schemaContext =
+    node && (node.type === 'DYNAMIC' || node.type === 'STATIC') ? node.urlContext : undefined;
   const annotation =
     lookup(context.dataContext.surface?.urlSecurityPolicy?.urlProperties) ??
-    (schema ? urlContextOf(schema) : undefined) ??
+    schemaContext ??
     lookup(BASIC_CATALOG_URL_PROPERTIES);
   return annotation === 'none' ? undefined : annotation;
 }

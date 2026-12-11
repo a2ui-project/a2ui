@@ -41,6 +41,8 @@ export interface MarkdownItRendererOptions {
    * When `false` (the default), an image renders as its alt text.
    */
   readonly allowImages?: boolean;
+  /** Extra `data:` media types allowed as `media` when checking sanitized image URLs. */
+  readonly allowedMediaDataTypes?: readonly string[];
 }
 
 /** Applies the built-in baseline checks when the caller passes no sanitizer. */
@@ -70,6 +72,7 @@ export class MarkdownItRenderer {
   private markdownIt = markdownit();
   private readonly allowLinks: boolean;
   private readonly allowImages: boolean;
+  private readonly baselinePolicy: PermissiveUrlSecurityPolicy;
 
   /**
    * Creates a renderer.
@@ -79,6 +82,9 @@ export class MarkdownItRenderer {
   constructor(options: MarkdownItRendererOptions = {}) {
     this.allowLinks = options.allowLinks ?? false;
     this.allowImages = options.allowImages ?? false;
+    this.baselinePolicy = options.allowedMediaDataTypes?.length
+      ? new PermissiveUrlSecurityPolicy({allowedMediaDataTypes: options.allowedMediaDataTypes})
+      : BASELINE_POLICY;
     // markdown-it drops links with some schemes (such as `javascript:`) while
     // parsing, which leaves the raw Markdown source in the output. Keep them
     // as links: the URL rules check every URL and render a blocked one as its
@@ -143,7 +149,7 @@ export class MarkdownItRenderer {
     const linkOpen: RenderRule = (tokens, idx, options, env: RenderEnv, self) => {
       const token = tokens[idx];
       const href = this.allowLinks
-        ? checkAttr(token.attrGet('href'), 'navigation', env)
+        ? checkAttr(token.attrGet('href'), 'navigation', env, this.baselinePolicy)
         : undefined;
       env.openLinks.push(href !== undefined);
       if (href === undefined) return '';
@@ -154,7 +160,9 @@ export class MarkdownItRenderer {
       env.openLinks.pop() ? self.renderToken(tokens, idx, options) : '';
     const image: RenderRule = (tokens, idx, options, env: RenderEnv, self) => {
       const token = tokens[idx];
-      const src = this.allowImages ? checkAttr(token.attrGet('src'), 'media', env) : undefined;
+      const src = this.allowImages
+        ? checkAttr(token.attrGet('src'), 'media', env, this.baselinePolicy)
+        : undefined;
       if (src !== undefined) {
         token.attrSet('src', src);
         return renderImage
@@ -189,11 +197,17 @@ export class MarkdownItRenderer {
   }
 }
 
-function checkAttr(url: string | null, context: UrlContext, env: RenderEnv): string | undefined {
+function checkAttr(
+  url: string | null,
+  context: UrlContext,
+  env: RenderEnv,
+  baselinePolicy: PermissiveUrlSecurityPolicy,
+): string | undefined {
   if (!url) return undefined;
   try {
     const result = env.sanitizeUrl(url, context);
-    return typeof result === 'string' && result ? result : undefined;
+    if (typeof result !== 'string' || !result) return undefined;
+    return baselinePolicy.sanitizeUrl(result, context) ?? undefined;
   } catch {
     // A sanitizer that throws blocks the URL.
     return undefined;

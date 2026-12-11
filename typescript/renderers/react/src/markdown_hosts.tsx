@@ -69,13 +69,23 @@ const blockAllUrls: UrlChecker = () => undefined;
 const hostUrlCheckers = new WeakMap<Element, UrlChecker>();
 
 /** The URL check a host was rendered with. */
-function urlCheckerOf(host: Element): UrlChecker {
+function urlCheckerOf(host: Element, owner: HostOwner): UrlChecker {
   let checker = hostUrlCheckers.get(host);
   if (!checker) {
     const id = host.getAttribute(URL_CHECK_ATTRIBUTE);
-    if (id === null) return baselineUrlChecker;
-    checker = pendingUrlCheckers.get(id) ?? blockAllUrls;
-    pendingUrlCheckers.delete(id);
+    const surface = owner.surface;
+    if (id === null) {
+      checker = surface ? (url, context) => surface.sanitizeUrl(url, context) : baselineUrlChecker;
+    } else {
+      const pending = pendingUrlCheckers.get(id);
+      pendingUrlCheckers.delete(id);
+      checker =
+        pending ??
+        (surface
+          ? (url, context) =>
+              surface.sanitizeUrl(url, context, {componentType: 'Text', propertyName: 'text'})
+          : blockAllUrls);
+    }
     hostUrlCheckers.set(host, checker);
   }
   return checker;
@@ -102,7 +112,7 @@ class MarkdownHosts {
     const current = this.hosts.get(host);
     if (current?.owner === owner) return;
     const key = current?.entry.key ?? String(this.nextKey++);
-    const sanitizeUrl = urlCheckerOf(host);
+    const sanitizeUrl = urlCheckerOf(host, owner);
     this.hosts.set(host, {entry: {host, markdown, sanitizeUrl, key}, owner});
     if (current) this.publish(current.owner);
     this.publish(owner);
