@@ -68,10 +68,14 @@ class AllowlistUrlSecurityPolicy:
     form (`xn--bcher-kva.example`). The baseline blocks URLs whose host has
     non-ASCII characters (`bücher.example`), so they never reach the lists.
 
-    Once a context has a list, relative URLs are blocked for it unless the
-    context is in `allow_relative`. URLs without a host (`data:` media,
-    `mailto:` and `tel:` links) make no request to a server, so the lists
-    don't apply to them; the baseline still limits them to their contexts.
+    Omitted contexts fail closed: leaving out `media`, `navigation`, or
+    `embed` defaults to an empty host list, blocking every `http(s)` and
+    relative URL in that context (unless `allow_relative` opts in). Only
+    `https:` URLs are allowed by default; pass a context in `allow_http` to
+    opt into plaintext `http:` for that context. URLs without a host (`data:`
+    media, `mailto:` and `tel:` links) make no request to a server, so the
+    lists don't apply to them; the baseline still limits them to their
+    contexts.
 
     Example:
         ::
@@ -99,6 +103,7 @@ class AllowlistUrlSecurityPolicy:
         navigation: Sequence[str] | None = None,
         embed: Sequence[str] | None = None,
         allow_relative: Iterable[UrlContext] = (),
+        allow_http: Iterable[UrlContext] = (),
         rewrite: Mapping[UrlContext, UrlRewriteHook] | None = None,
         allowed_media_data_types: Sequence[str] | None = None,
         url_properties: UrlPropertyMap | None = None,
@@ -106,14 +111,16 @@ class AllowlistUrlSecurityPolicy:
         """Creates an allowlist policy.
 
         Args:
-            media: Hosts that media URLs may point to. Leaving it out keeps
-                media at the baseline checks; an empty list blocks every
-                http(s) media URL.
-            navigation: Hosts that navigation URLs may point to.
-            embed: Hosts that embed URLs may point to.
-            allow_relative: Contexts that keep allowing relative URLs even
-                though they have a host list. A context with a host list
-                blocks relative URLs by default.
+            media: Hosts that media URLs may point to. Leaving it out defaults
+                to an empty list, blocking every http(s) and relative media URL.
+            navigation: Hosts that navigation URLs may point to. Defaults to an
+                empty list when omitted.
+            embed: Hosts that embed URLs may point to. Defaults to an empty list
+                when omitted.
+            allow_relative: Contexts that allow relative URLs. Relative URLs
+                are blocked in every context by default.
+            allow_http: Contexts that allow plaintext `http:` URLs in addition
+                to `https:`. Only `https:` is allowed by default.
             rewrite: Hooks that rewrite URLs the lists allowed, per context.
                 The rewritten URL still has to pass the baseline checks.
             allowed_media_data_types: Extra `data:` media types allowed as media.
@@ -121,8 +128,8 @@ class AllowlistUrlSecurityPolicy:
 
         Raises:
             ValueError: If a host entry is not a host, a host with a port, or a
-                `*.` wildcard, or if `allow_relative` or `rewrite` names an
-                unknown context.
+                `*.` wildcard, or if `allow_relative`, `allow_http`, or
+                `rewrite` names an unknown context.
         """
         self.allowed_media_data_types: tuple[str, ...] = tuple(
             allowed_media_data_types or ()
@@ -131,15 +138,17 @@ class AllowlistUrlSecurityPolicy:
         self._allow_relative: frozenset[str] = frozenset(
             check_url_context(context) for context in allow_relative
         )
+        self._allow_http: frozenset[str] = frozenset(
+            check_url_context(context) for context in allow_http
+        )
         self._rewrite: dict[str, UrlRewriteHook] = {
             check_url_context(context): hook
             for context, hook in (rewrite or {}).items()
         }
         hosts_by_context = {"media": media, "navigation": navigation, "embed": embed}
         self._matchers: dict[str, _HostMatcher] = {
-            context: _compile_hosts(hosts, context)
+            context: _compile_hosts(() if hosts is None else hosts, context)
             for context, hosts in hosts_by_context.items()
-            if hosts is not None
         }
 
     def sanitize_url(
@@ -149,11 +158,13 @@ class AllowlistUrlSecurityPolicy:
         kind = classify_baseline_url(url, context, self.allowed_media_data_types)
         if kind is None:
             return None
-        matcher = self._matchers.get(context)
-        if matcher is not None:
-            if kind == "relative" and context not in self._allow_relative:
+        matcher = self._matchers[context]
+        if kind == "relative" and context not in self._allow_relative:
+            return None
+        if kind == "http":
+            if url[:5].lower() == "http:" and context not in self._allow_http:
                 return None
-            if kind == "http" and not _matches_host(matcher, url):
+            if not _matches_host(matcher, url):
                 return None
         hook = self._rewrite.get(context)
         if hook is None:

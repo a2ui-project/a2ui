@@ -248,11 +248,13 @@ def is_bracketed_host(netloc: str) -> bool:
 def parse_http_authority(url: str) -> tuple[str, int] | None:
     """Returns the normalized hostname and effective port of an http(s) URL.
 
+    URLs with userinfo (`@` in the authority) are rejected.
+
     Package-internal.
 
     Returns:
         The hostname and port (the scheme's default when the URL names none),
-        or None when the URL has no valid host.
+        or None when the URL has no valid host or contains userinfo.
     """
     try:
         parts = urlsplit(url)
@@ -260,7 +262,7 @@ def parse_http_authority(url: str) -> tuple[str, int] | None:
         port = parts.port
     except ValueError:
         return None
-    if not hostname:
+    if not hostname or "@" in parts.netloc:
         return None
     host = normalize_hostname(hostname, bracketed=is_bracketed_host(parts.netloc))
     if host is None:
@@ -294,10 +296,11 @@ def classify_baseline_url(
 
     - Control characters, spaces, and backslashes are rejected anywhere in the
       URL, including at its ends.
-    - `http:` and `https:` URLs need `//` and a host (`https:evil.example` and
-      protocol-relative `//evil.example` are rejected). The host, once
-      percent-decoded, must be ASCII, and a host whose last label is a
-      number must be a dotted-decimal IPv4 address (`127.1` is rejected).
+    - `http:` and `https:` URLs need `//`, a host, and no userinfo (`@` in the
+      authority is rejected, as are `https:evil.example` and protocol-relative
+      `//evil.example`). The host, once percent-decoded, must be ASCII, and a
+      host whose last label is a number must be a dotted-decimal IPv4 address
+      (`127.1` is rejected).
     - `data:` URLs are allowed only as `"media"`, only with an `image/*`,
       `audio/*`, or `video/*` type (excluding `image/svg+xml` unless opted in
       via `allowed_media_data_types`), or another type listed in
