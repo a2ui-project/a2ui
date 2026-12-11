@@ -50,7 +50,7 @@ public final class LengthFunction: FunctionImplementation, Sendable {
     let count: Int
     switch arguments["value"] ?? .null {
     case .string(let string):
-      count = string.count
+      count = string.unicodeScalars.count
     case .array(let array):
       count = array.count
     case .null:

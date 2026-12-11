@@ -259,9 +259,9 @@ Because `formatString` contains dynamic expressions embedded _within_ a string l
 
 ### `length`
 
-**Description:** Validates string length constraints.
+**Description:** Validates string length constraints in Unicode code points.
 
-**Logic:** Ensure the length of the string `args.value` is `>= args.min` (if `min` is provided) and `<= args.max` (if `max` is provided).
+**Logic:** Ensure the length of `args.value` is `>= args.min` (if `min` is provided) and `<= args.max` (if `max` is provided). For strings, measure length in Unicode code points (matching JSON Schema `minLength` and `maxLength`), not UTF-16 code units or extended grapheme clusters (see [The `length` function](../../../specification/v1_0/docs/a2ui_protocol.md#the-length-function)). For arrays, count elements. A missing or `null` value has length `0`.
 
 ### `numeric`
 

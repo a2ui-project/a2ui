@@ -92,7 +92,7 @@ class LengthApi(FunctionApi):
     name = "length"
     schema = LengthArgs
     return_type = "validationResult"
-    description = "Checks string length constraints."
+    description = "Checks string length constraints in Unicode code points."
 
 
 class NumericArgs(StrictBaseModel):

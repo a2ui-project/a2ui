@@ -1270,7 +1270,7 @@ The [`catalogs/basic/catalog.json`] provides the baseline set of components and 
 | **@index**         | Returns the 0-based index of the current item during template rendering.        |
 | **required**       | Checks that the value is not null, undefined, or empty.                         |
 | **regex**          | Checks that the value contains a match for a pattern in the A2UI regex dialect. |
-| **length**         | Checks string length constraints.                                               |
+| **length**         | Checks string length constraints in Unicode code points.                        |
 | **numeric**        | Checks numeric range constraints.                                               |
 | **email**          | Checks that the value is a valid email address.                                 |
 | **formatString**   | Does string interpolation of data model values and registered functions.        |
@@ -1368,6 +1368,14 @@ A value longer than 4,096 code points does not match; `regex` returns `{"valid":
 
 - **Accepted**: `^[a-z]+@[a-z]+\.com$`, `^(?=.*\d).{8,}$`, `\w+\s+\w+`.
 - **Rejected**: `(a+)+$` (rule 2), `(a|ab)*c` (rule 3), `\d+\s*\d+` (rule 4), `(\w)\1` (backreference).
+
+### The `length` function
+
+The `length` validation function checks whether a string's length or an array's element count falls within optional `min` and `max` bounds:
+
+- **Strings**: Length is counted in Unicode code points, matching JSON Schema `minLength` and `maxLength` (RFC 8259), not UTF-16 code units or extended grapheme clusters. For example, `"Thumbs 👍"` has length 8 and `"👍🏽"` (U+1F44D followed by U+1F3FD) has length 2.
+- **Arrays**: Length is the number of elements in the array.
+- **Missing or `null` values**: Evaluated as length `0`.
 
 ### The `@index` function
 
