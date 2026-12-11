@@ -534,7 +534,7 @@
 - id: F-AGT-10
   title: Surface state tracking across turns during validation (RendererState integration)
   specAnchor: specification/v1_0/docs/a2ui_protocol.md#composition-validation-rules
-  blueprintAnchor: blueprints/modules/a2ui_agent.blueprint.md#surface-state-during-validation
+  blueprintAnchor: blueprints/modules/a2ui_agent.blueprint.md#rendererstate-a2uiutils
   claimedBy:
     - python-agent
     - ts-agent
