@@ -841,3 +841,23 @@ def test_numeric_functions_reject_non_decimal_non_finite_and_null(
         )
         == "items"
     )
+
+
+def test_v10_length_schema_accepts_list_and_rejects_int() -> None:
+    from pydantic import ValidationError
+    from a2ui.core.basic_catalog import v1_0
+
+    impls = {impl.name: impl for impl in v1_0.BASIC_FUNCTION_IMPLEMENTATIONS}
+    length_impl = impls["length"]
+
+    parsed_list = v1_0.LengthApi.schema.model_validate(
+        {"value": ["A", "B"], "min": 2, "max": 3}
+    )
+    assert parsed_list.value == ["A", "B"]
+    assert length_impl.execute({"value": ["A", "B"], "min": 2, "max": 3}) == {
+        "valid": True
+    }
+    assert length_impl.execute({"value": [], "min": 2, "max": 3}) == {"valid": False}
+
+    with pytest.raises(ValidationError):
+        v1_0.LengthApi.schema.model_validate({"value": 42, "min": 1})
