@@ -14,16 +14,8 @@
 
 import SwiftUI
 
-/// Environment key for the ``A2UIURLSanitizer`` of the surface being rendered.
-public struct A2UIURLSanitizerKey: EnvironmentKey {
-  public static let defaultValue = A2UIURLSanitizer.baseline
-}
-
 extension EnvironmentValues {
   /// Checks URLs a view builds or finds itself against the surface's URL security policy.
   /// ``Surface`` sets it; elsewhere it runs the built-in baseline checks only.
-  public var a2uiURLSanitizer: A2UIURLSanitizer {
-    get { self[A2UIURLSanitizerKey.self] }
-    set { self[A2UIURLSanitizerKey.self] = newValue }
-  }
+  @Entry public var a2uiURLSanitizer = A2UIURLSanitizer.baseline
 }

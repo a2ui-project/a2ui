@@ -228,32 +228,6 @@ extension View {
   }
 }
 
-/// How ``A2UIText`` treats the targets of Markdown links.
-struct MarkdownLinkPolicy {
-  /// Strips every link target, so link syntax renders as plain text.
-  static let stripped = MarkdownLinkPolicy(sanitizer: nil, info: nil)
-
-  /// Checks link targets as navigation, or `nil` to strip them.
-  let sanitizer: A2UIURLSanitizer?
-  /// Where the links come from, for the policy and its warnings.
-  let info: URLCheckInfo?
-
-  /// Returns the target to keep for a link, or `nil` to render the link as plain text.
-  ///
-  /// A link without a scheme, such as `/docs`, has no base URL to resolve against here, so it
-  /// renders as plain text without asking the policy.
-  @MainActor
-  func allowedTarget(for url: URL) -> URL? {
-    guard let sanitizer, url.scheme != nil,
-      let allowed = sanitizer(url.absoluteString, context: .navigation, info: info),
-      let target = URL(string: allowed), target.scheme != nil
-    else {
-      return nil
-    }
-    return target
-  }
-}
-
 /// Parses inline Markdown into an `AttributedString`, stripping link and image URL attributes
 /// because Basic Catalog `Text` renders link and image syntax as plain text without targets.
 func attributedMarkdown(_ text: String) -> AttributedString {

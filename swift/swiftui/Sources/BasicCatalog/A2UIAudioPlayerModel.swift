@@ -53,8 +53,10 @@ public final class A2UIAudioPlayerModel {
 
   public init() {}
 
-  public func load(urlString: String) {
-    guard let url = MediaURL.url(from: urlString) else {
+  public func load(urlString: String, allowedMediaDataTypes: [String] = []) {
+    guard
+      let url = MediaURL.url(from: urlString, allowedMediaDataTypes: allowedMediaDataTypes)
+    else {
       cleanUp()
       return
     }
