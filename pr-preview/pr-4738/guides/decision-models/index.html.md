@@ -15,7 +15,7 @@ A [decision model](/concepts/glossary/#decision-model) answers a batch of typed 
 
 ## The five decisions
 
-Each decision is optional and independent, and each has its own class in the package. Hand over only the decisions your use case needs, in any combination, or all five at once with `DecisionFormat`. If none of them fits, you can still [ask your own questions](#ask-a-question) with `ask()`.
+Each decision is optional and independent, and each has its own class in the package. Hand over only the decisions your use case needs, in any combination. `DecisionFormat` composes the strategies too, but it does not run all of them: by default it leaves the gate and pruning off, and each turn takes only the path it needs. If none of them fits, you can still [ask your own questions](#ask-a-question) with `ask()`.
 
 | Decision    | The question                         | Hand it over with                          | What changes                                                                                          |
 | :---------- | :----------------------------------- | :----------------------------------------- | :---------------------------------------------------------------------------------------------------- |
@@ -24,11 +24,11 @@ Each decision is optional and independent, and each has its own class in the pac
 | Templates   | How is the screen laid out?          | `DecisionCascadeRouter` and your templates | A template you registered is selected instead of a layout the LLM invents.                            |
 | Gated parts | Which optional parts appear?         | `GatedTemplateEvaluator`                   | Components marked `a2ui_gate` or `a2ui_variant` in a template are kept or removed.                    |
 | Binding     | Which value goes in which slot?      | `ToolPointerBinder`                        | Each slot gets a path into the [data model](/concepts/data-binding/). The LLM retypes no values. |
-| All five    |                                      | `DecisionFormat`                           | The LLM writes a small JSON block with no components in it.                                           |
+| As needed   | Templates, gated parts and binding   | `DecisionFormat`                           | The LLM writes a small JSON block with no components in it.                                           |
 
 The content of the screen (the data, the labels and the actions) stays with the LLM in every setup.
 
-The diagram below shows the [Express](/concepts/inference-formats/) block an LLM writes for "Where is my order A-1042?", with each token marked by the decision behind it. Select any decision to hand it to a decision model, or pick an example setup. Most setups hand over one decision and skip the rest: a chat agent needs only the gate, a catalog with a few components needs no pruning, and a large catalog can stop at pruning and leave the layout to the LLM. Each row says when you need that decision and when you can skip it. The tokens of each handed-over decision change color. With all five handed over, the Express block is replaced by the `DecisionBlock` the LLM writes under `DecisionFormat`. Once a template is in play, the "not sure" button shows what happens when an answer falls below your threshold.
+The diagram below shows the [Express](/concepts/inference-formats/) block an LLM writes for "Where is my order A-1042?", with each token marked by the decision behind it. Select any decision to hand it to a decision model, or pick a setup named after the class that does the work. The router setups show that you can skip a decision: without registered templates the router asks no template question, and with a small catalog it asks no pruning questions. The tokens of each handed-over decision change color, and the panels below the code say what changes and which class does it. The `DecisionFormat` setup replaces the Express block with the `DecisionBlock` the LLM writes, and marks the gate and pruning as not used. Once a template is in play, the "not sure" button shows what happens when an answer falls below your threshold.
 
 <DecisionDelegation />
 
@@ -100,7 +100,7 @@ pruned_catalog 20
 
 For the Basic catalog the batch has 20 questions (one gate, one template and 18 components) and goes out in one call. `decision.tier` is one of `text_only`, `template`, `pruned_catalog`, `full_catalog` or `sandbox_app`, and `decision.catalogs` holds the catalogs to prompt with. Pass `latency_budget_ms` to `route()` when a turn has a deadline, such as a voice session.
 
-## Hand over all five with DecisionFormat
+## Hand over the layout with DecisionFormat
 
 `DecisionFormat` is an [inference format](/concepts/inference-formats/). Under it the LLM writes a `DecisionBlock`: what to show and what the user can do, with no component names. The decision model then picks a layout and binds the values.
 
@@ -150,7 +150,13 @@ message: updateComponents
 message: updateDataModel
 ```
 
-That block took two decision calls. The prompt rules that teach the LLM the block contain no catalog schema, so the prompt stays the same size however many components you have.
+That block took two decision calls. `DecisionFormat` does not run every strategy on every turn:
+
+- It asks no gate question by default, because the LLM already chose to write a block, and no pruning questions, because the LLM reads no catalog. `default_cascade_config()` sets both off. Pass your own `cascade_config` in `DecisionFormatConfig` to prune the catalogs handed to `fallback_fn`.
+- Each turn takes one path, reported in `SynthesisResult.tier`: a template with its optional parts, direct binding onto catalog components, the cached layout, or a fallback.
+- You can switch paths off in `DecisionFormatConfig` with `enable_direct_catalog_binding`, `enable_cache` and `fallback_to_express`.
+
+The prompt rules that teach the LLM the block contain no catalog schema, so the prompt stays the same size however many components you have.
 
 `BASIC_CATALOG_PRESET` supplies layouts for the [Basic catalog](/specification/v1.0-basic-catalog-implementation-guide/). For your own catalog, pass your own `presets`, `templates` or `macros`. Without any, `DecisionFormat` binds the payload directly onto catalog components.
 
@@ -202,8 +208,17 @@ A turn that falls back costs what it costs with Express today. The decision path
 
 Two more strategies in the package do not replace a decision inside the generation.
 
-- `ProseSurfaceUpgrader` runs after a plain-text agent has replied. One decision batch checks whether the reply holds a record worth a card, and which card. The agent's prompt does not change. See the [Card Dealer sample](https://github.com/a2ui-project/labs/tree/main/samples/card-dealer).
-- `build_predicate_agent_functions` registers server-side yes-or-no checks that a form can call through [`@checks`](/concepts/actions-and-functions/), such as "is this agenda about the launch?" The question text stays on your server. See the [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/typeahead).
+### Add a card after a plain-text reply
+
+`ProseSurfaceUpgrader` runs after a plain-text agent has replied, so the agent's prompt does not change. One decision batch asks `gate:has_structured_content` and `select:template`. A `FieldExtractor` then fills each `TypedFieldSpec` of the chosen `ProseTemplateSpec` from the reply. If any check fails, `upgrade()` abstains and the user sees the text alone. The diagram below runs three replies through it; the probabilities are illustrative, and the reasons are the ones the package returns. See the [Card Dealer sample](https://github.com/a2ui-project/labs/tree/main/samples/card-dealer).
+
+<ProseUpgrade />
+
+### Answer a form check on the server
+
+`build_predicate_agent_functions` turns each `NamedPredicateSpec` into an `AgentFunction` that a form can call from [`@checks`](/concepts/actions-and-functions/), such as "is this agenda about the launch?" The question text stays on your server, the renderer sends only the value, and a `SessionRateLimiter` caps calls per session. The diagram below shows the `callAgentFunction` and `agentFunctionResponse` messages for three inputs. See the [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/typeahead).
+
+<PredicateCheck />
 
 ## Connect your own decision model
 
