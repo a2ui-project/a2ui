@@ -46,6 +46,7 @@ interface PolicySpec {
   navigation?: string[];
   embed?: string[];
   allowRelative?: UrlContext[];
+  allowHttp?: UrlContext[];
   allowedMediaDataTypes?: string[];
   rewrite?: Partial<Record<UrlContext, {prefix: string}>>;
 }
@@ -100,6 +101,7 @@ const KNOWN_KEYS = {
     'navigation',
     'embed',
     'allowRelative',
+    'allowHttp',
     'allowedMediaDataTypes',
     'rewrite',
   ]),
@@ -149,6 +151,7 @@ function buildPolicy(spec: PolicySpec, where: string): UrlSecurityPolicy {
     navigation: spec.navigation,
     embed: spec.embed,
     allowRelative: spec.allowRelative,
+    allowHttp: spec.allowHttp,
     allowedMediaDataTypes: spec.allowedMediaDataTypes,
     rewrite,
   });
