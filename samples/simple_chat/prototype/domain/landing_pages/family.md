@@ -15,13 +15,13 @@ price difference when it saves a second cycle.
 
 ## Specifications
 
-* Size: 60 cm wide, 60 cm deep, 85 cm high
-* Capacity: 16 place settings
-* Noise: 44 dB
-* Water: 11.5 liters per eco cycle
-* Energy class: B
-* Programs: eco (3 h 30 min), auto, quick 60, intensive, pots and pans, glass, hygiene, half load, rinse, self-clean
-* Baskets: third cutlery rack, height-adjustable middle basket, folding tines in both baskets
+- Size: 60 cm wide, 60 cm deep, 85 cm high
+- Capacity: 16 place settings
+- Noise: 44 dB
+- Water: 11.5 liters per eco cycle
+- Energy class: B
+- Programs: eco (3 h 30 min), auto, quick 60, intensive, pots and pans, glass, hygiene, half load, rinse, self-clean
+- Baskets: third cutlery rack, height-adjustable middle basket, folding tines in both baskets
 
 ## What is in the box
 

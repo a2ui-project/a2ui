@@ -14,13 +14,13 @@ removed.
 
 ## Specifications
 
-* Size: 45 cm wide, 60 cm deep, 85 cm high
-* Capacity: 10 place settings
-* Noise: 44 dB
-* Water: 9 liters per eco cycle
-* Energy class: C
-* Programs: eco (3 h), auto, intensive, quick 40, glass, hygiene, rinse, self-clean
-* Baskets: lower basket with folding tines, upper basket adjustable over two heights
+- Size: 45 cm wide, 60 cm deep, 85 cm high
+- Capacity: 10 place settings
+- Noise: 44 dB
+- Water: 9 liters per eco cycle
+- Energy class: C
+- Programs: eco (3 h), auto, intensive, quick 40, glass, hygiene, rinse, self-clean
+- Baskets: lower basket with folding tines, upper basket adjustable over two heights
 
 ## What is in the box
 

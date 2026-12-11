@@ -20,15 +20,15 @@ back.
 
 ## Specifications
 
-* Size: 60 cm wide, 60 cm deep, 85 cm high
-* Capacity: 14 place settings
-* Noise: 42 dB
-* Water: 6.8 liters per eco cycle
-* Energy: 0.62 kWh per eco cycle
-* Energy class: A
-* Drying: heat exchanger, no heating element
-* Sensors: load weight and water turbidity, adjusting water volume and cycle length
-* Programs: eco (3 h 40 min), auto, quick 60, intensive, glass, hygiene, half load, rinse, self-clean
+- Size: 60 cm wide, 60 cm deep, 85 cm high
+- Capacity: 14 place settings
+- Noise: 42 dB
+- Water: 6.8 liters per eco cycle
+- Energy: 0.62 kWh per eco cycle
+- Energy class: A
+- Drying: heat exchanger, no heating element
+- Sensors: load weight and water turbidity, adjusting water volume and cycle length
+- Programs: eco (3 h 40 min), auto, quick 60, intensive, glass, hygiene, half load, rinse, self-clean
 
 ## What is in the box
 

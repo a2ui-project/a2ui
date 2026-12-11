@@ -14,15 +14,15 @@ goes out instead, so a cycle that finishes at two in the morning wakes nobody.
 
 ## Specifications
 
-* Size: 60 cm wide, 60 cm deep, 85 cm high
-* Capacity: 14 place settings
-* Noise: 39 dB
-* Water: 9.5 liters per eco cycle
-* Energy class: A
-* Motor: brushless inverter
-* Programs: eco (3 h 20 min), night (4 h), auto, quick 60, intensive, glass, hygiene, rinse, self-clean
-* Delay start: 3, 6, or 9 hours
-* Insulation: double-walled tub with a bitumen damping layer
+- Size: 60 cm wide, 60 cm deep, 85 cm high
+- Capacity: 14 place settings
+- Noise: 39 dB
+- Water: 9.5 liters per eco cycle
+- Energy class: A
+- Motor: brushless inverter
+- Programs: eco (3 h 20 min), night (4 h), auto, quick 60, intensive, glass, hygiene, rinse, self-clean
+- Delay start: 3, 6, or 9 hours
+- Insulation: double-walled tub with a bitumen damping layer
 
 ## What is in the box
 
