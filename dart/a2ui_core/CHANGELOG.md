@@ -56,6 +56,7 @@
   `MessageProcessor.catalogs` lists the added catalog too, and still cannot
   be modified ([#3303](https://github.com/a2ui-project/a2ui/issues/3303),
   [#3304](https://github.com/a2ui-project/a2ui/pull/3304)).
+- Format `lib/src/processing/processor.dart` and `test/processor_test.dart` with Dart 3.13 `dart format` ([#4191](https://github.com/a2ui-project/a2ui/pull/4191)).
 - Resolve component properties that reference `FunctionCall` directly in `GenericBinder`, and (v1_0) coerce inline `oneOf` unions of `boolean`, `DataBinding`, and `FunctionCall` to a boolean as `DynamicBoolean` properties are ([#3809](https://github.com/a2ui-project/a2ui/issues/3809)).
 - `MessageProcessor` reports unknown envelope keys, including misspelled message
   types, at the key's JSON Pointer instead of `/version`. Validation error
