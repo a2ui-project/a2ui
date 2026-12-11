@@ -23,11 +23,12 @@ public typealias URLRewriteHook = @Sendable (String, URLContext, URLCheckInfo?) 
 /// regard to case. An entry with a port (`localhost:8080`) matches only that port; one without
 /// matches any port.
 ///
-/// A context without a list keeps the baseline checks only. Once a context has a list, an
-/// `http(s)` URL passes only if its host matches an entry (an empty list matches nothing), and
-/// relative URLs are blocked unless the context is in `allowRelative`. URLs without a host
-/// (`data:` media, `mailto:` and `tel:` links) make no request to a server, so the lists don't
-/// apply to them; the baseline still limits them to their contexts.
+/// Omitted contexts fail closed: leaving out `media`, `navigation`, or `embed` defaults to an
+/// empty host list, blocking every `http(s)` and relative URL in that context (unless
+/// `allowRelative` opts in). Only `https:` URLs are allowed by default; list a context in
+/// `allowHTTP` to opt into plaintext `http:` for that context. URLs without a host (`data:` media,
+/// `mailto:` and `tel:` links) make no request to a server, so the lists don't apply to them; the
+/// baseline still limits them to their contexts.
 ///
 /// A rewrite hook runs after the host check, and the baseline checks what it returns again.
 ///
@@ -48,16 +49,19 @@ public struct AllowlistURLSecurityPolicy: URLSecurityPolicy {
   public let urlProperties: URLPropertyMap?
   private let hostLists: [URLContext: [AllowlistHostEntry]]
   private let allowRelative: Set<URLContext>
+  private let allowHTTP: Set<URLContext>
   private let rewrite: [URLContext: URLRewriteHook]
 
   /// Creates an allowlist policy.
   ///
   /// - Parameters:
-  ///   - media: Hosts that media URLs may point to. `nil` keeps media at the baseline checks; an
-  ///     empty list blocks every `http(s)` media URL.
-  ///   - navigation: Hosts that navigation URLs may point to.
-  ///   - embed: Hosts that embed URLs may point to.
-  ///   - allowRelative: Contexts that keep allowing relative URLs even though they have a list.
+  ///   - media: Hosts that media URLs may point to. `nil` defaults to an empty list, blocking
+  ///     every `http(s)` and relative media URL.
+  ///   - navigation: Hosts that navigation URLs may point to. Defaults to an empty list when `nil`.
+  ///   - embed: Hosts that embed URLs may point to. Defaults to an empty list when `nil`.
+  ///   - allowRelative: Contexts that allow relative URLs. Blocked in every context by default.
+  ///   - allowHTTP: Contexts that allow plaintext `http:` URLs in addition to `https:`. Only
+  ///     `https:` is allowed by default.
   ///   - rewrite: Hooks that rewrite allowed URLs, per context.
   ///   - allowedMediaDataTypes: Extra `data:` media types allowed as media.
   ///   - urlProperties: URL properties of catalogs the host can't annotate.
@@ -68,6 +72,7 @@ public struct AllowlistURLSecurityPolicy: URLSecurityPolicy {
     navigation: [String]? = nil,
     embed: [String]? = nil,
     allowRelative: Set<URLContext> = [],
+    allowHTTP: Set<URLContext> = [],
     rewrite: [URLContext: URLRewriteHook] = [:],
     allowedMediaDataTypes: [String] = [],
     urlProperties: URLPropertyMap? = nil
@@ -77,8 +82,7 @@ public struct AllowlistURLSecurityPolicy: URLSecurityPolicy {
       (.media, media), (.navigation, navigation), (.embed, embed),
     ]
     for (context, hosts) in lists {
-      guard let hosts else { continue }
-      hostLists[context] = try hosts.map { entry -> AllowlistHostEntry in
+      hostLists[context] = try (hosts ?? []).map { entry -> AllowlistHostEntry in
         guard let parsed = AllowlistHostEntry(entry) else {
           throw A2UIValidationError(
             "Invalid \(context.rawValue) host entry '\(entry)': use a host such as "
@@ -91,6 +95,7 @@ public struct AllowlistURLSecurityPolicy: URLSecurityPolicy {
     }
     self.hostLists = hostLists
     self.allowRelative = allowRelative
+    self.allowHTTP = allowHTTP
     self.rewrite = rewrite
     self.allowedMediaDataTypes = allowedMediaDataTypes
     self.urlProperties = urlProperties
@@ -103,18 +108,19 @@ public struct AllowlistURLSecurityPolicy: URLSecurityPolicy {
     else {
       return nil
     }
-    if let entries = hostLists[context] {
-      switch kind {
-      case .relative:
-        guard allowRelative.contains(context) else { return nil }
-      case .http:
-        guard let authority = HTTPAuthority(url), entries.contains(where: { $0.matches(authority) })
-        else {
-          return nil
-        }
-      case .data, .mailto, .tel:
-        break
+    let entries = hostLists[context] ?? []
+    switch kind {
+    case .relative:
+      guard allowRelative.contains(context) else { return nil }
+    case .http:
+      guard let authority = HTTPAuthority(url),
+        authority.scheme == "https" || allowHTTP.contains(context),
+        entries.contains(where: { $0.matches(authority) })
+      else {
+        return nil
       }
+    case .data, .mailto, .tel:
+      break
     }
     guard let hook = rewrite[context] else { return url }
     guard let rewritten = hook(url, context, info) else { return nil }

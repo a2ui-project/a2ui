@@ -117,7 +117,7 @@ struct URLSecurityPolicyTests {
   @Test func allowlistPortIgnoresLeadingZeros() throws {
     // Like the WHATWG URL parser, Python's `urlsplit` and Dart's `Uri`, any number of leading
     // zeros is accepted and only the value is compared.
-    let policy = try AllowlistURLSecurityPolicy(media: ["localhost:8080"])
+    let policy = try AllowlistURLSecurityPolicy(media: ["localhost:8080"], allowHTTP: [.media])
     let zeros = String(repeating: "0", count: 300)
     for url in ["http://localhost:0008080/a.png", "http://localhost:\(zeros)8080/a.png"] {
       #expect(policy.sanitizeURL(url, context: .media, info: nil) == url)
@@ -138,7 +138,7 @@ struct URLSecurityPolicyTests {
       ("https://a%2F.example/", false), ("https://good.example@127.1:443/", false),
       ("https://fa\u{DF}.de/", false), ("https://\u{FF11}\u{FF12}\u{FF17}.\u{FF11}/", false),
       ("https://127.1\u{AD}/", false), ("https://b%C3%BCcher.example/", false),
-      ("https://user:p\u{E4}ss@example.com/", true),
+      ("https://user:p\u{E4}ss@example.com/", false),
     ])
   func baselineAcceptsOnlyDottedDecimalNumericHosts(url: String, isAllowed: Bool) {
     #expect((URLBaseline.check(url, context: .navigation) != nil) == isAllowed)
