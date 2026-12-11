@@ -1,0 +1,182 @@
+---
+/*
+ * Copyright 2024 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Interactive diagram: a renderer check calls a named predicate built by build_predicate_agent_functions.
+// The script fills parts of the diagram, so each style rule is anchored to the
+// scoped .pc-frame root and reaches the generated nodes through :global().
+import DiagramCard from './common/DiagramCard.astro';
+
+const mermaid = `sequenceDiagram
+  participant R as Renderer
+  participant A as Agent: AgentFunction agenda_on_topic
+  participant D as Decision model
+  R->>A: callAgentFunction {"@call": "agenda_on_topic", args: {value}}
+  A->>A: max_input_length, SessionRateLimiter(session_id)
+  alt within quota
+    A->>D: DecisionBatch(state=value, one yes-or-no question)
+    D-->>A: P(yes)
+    A-->>R: agentFunctionResponse {value: P(yes) >= 0.5}
+  else over quota
+    A-->>R: agentFunctionResponse {error: RATE_LIMITED}
+  end`;
+---
+
+<DiagramCard title="build_predicate_agent_functions and callAgentFunction" mermaid={mermaid}>
+<div class="pc-frame">
+<div class="pc" data-predicate-check>
+<div class="pc-tabs" role="group" aria-label="Agent responses">
+<span class="pc-tabs-l">Agent response:</span>
+<button type="button" data-x="0" aria-current="true"><code>value: true</code></button>
+<button type="button" data-x="1"><code>value: false</code></button>
+<button type="button" data-x="2"><code>RATE_LIMITED</code> error</button>
+</div>
+
+<div class="pc-board" aria-live="polite">
+<section class="pc-pane">
+<h3>Renderer</h3>
+<p class="pc-sub">A <code>TextField</code> and a <code>Button</code> with a check that calls <code>agenda_on_topic</code>. The renderer has no local implementation, so it sends the call to the agent.</p>
+<div class="pc-field"><span class="pc-label">Agenda</span><div class="pc-input" data-ref="val"></div><p class="pc-msg" data-ref="msg"></p></div>
+<span class="pc-btn" data-ref="btn" aria-disabled="false">Book meeting</span>
+<pre class="pc-code" aria-label="The check in the component">"@checks": [&#123;
+  "condition": &#123;"@call": "agenda_on_topic",
+    "args": &#123;"value": &#123;"@path": "/meeting/agenda"&#125;&#125;&#125;,
+  "message": "Keep the agenda on the launch."
+&#125;]</pre>
+<div class="pc-wire"><h4>Renderer to agent</h4><pre class="pc-code" data-ref="call"></pre></div>
+</section>
+
+<section class="pc-pane">
+<h3>Agent: the <code>AgentFunction</code> from <code>build_<wbr>predicate_<wbr>agent_<wbr>functions</code></h3>
+<div class="pc-st" data-ref="s1"><span class="pc-n">1</span><span><b><code>NamedPredicateSpec</code></b><code>name="agenda_on_topic"</code> and <code>question_prompt="Is this meeting agenda about the product launch?"</code>, which stays on your server. The renderer sends only <code>value</code>.<span class="pc-r"></span></span></div>
+<div class="pc-st" data-ref="s2"><span class="pc-n">2</span><span><b>Guards</b><code>value</code> at most <code>max_input_length</code>, and <code>SessionRateLimiter</code> keyed on the verified <code>session_id</code>, never on <code>surfaceId</code>.<span class="pc-r"></span></span></div>
+<div class="pc-st" data-ref="s3"><span class="pc-n">3</span><span><b>One <code>DecisionBatch</code></b><code>state</code> is the value; one yes-or-no question, <code>predicate:agenda_on_topic</code>. True when P(yes) is at least 0.5.<span class="pc-r"></span></span></div>
+<div class="pc-wire"><h4>Agent to renderer</h4><pre class="pc-code" data-ref="resp"></pre></div>
+</section>
+</div>
+
+<div class="pc-cap">
+<div><h4>What happens</h4><p data-ref="c-plain"></p></div>
+<div><h4>In A2UI terms</h4><p data-ref="c-a2ui"></p></div>
+<div><h4>In the package</h4><p data-ref="c-pkg"></p></div>
+</div>
+</div>
+
+</div>
+</DiagramCard>
+
+<style>
+.pc-frame{--dd-panel:var(--sl-color-bg);--dd-code:var(--sl-color-gray-6);--dd-ink:var(--sl-color-white);--dd-mute:var(--sl-color-gray-2);--dd-line:var(--sl-color-hairline);--dd-dm:var(--sl-color-accent);--dd-dm-soft:var(--sl-color-accent-low);--dd-on-dm:var(--sl-color-accent-high);--dd-on-solid:var(--sl-color-black);--dd-llm:var(--sl-color-orange);--dd-llm-soft:var(--sl-color-orange-low);--dd-new:var(--sl-color-green);--dd-new-soft:var(--sl-color-green-low);--dd-on-new:var(--sl-color-green-high);--dd-mono:var(--sl-font-mono)}
+.pc-frame :global(.pc){container-type:inline-size;display:flex;flex-direction:column;gap:14px;color:var(--dd-ink);font-size:15px;line-height:1.5}
+.pc-frame :global(.pc *){box-sizing:border-box}
+.pc-frame :global(.pc h3),.pc-frame :global(.pc h4),.pc-frame :global(.pc p){margin:0}
+.pc-frame :global(.pc button){font:inherit;color:inherit;cursor:pointer}
+.pc-frame :global(.pc button:focus-visible){outline:2px solid var(--dd-dm);outline-offset:2px}
+.pc-frame :global(.pc code){font-family:var(--dd-mono);font-size:.88em}
+.pc-frame :global(.pc-tabs){display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.pc-frame :global(.pc-tabs-l){font-size:13px;font-weight:600;color:var(--dd-mute);margin-right:2px}
+.pc-frame :global(.pc-tabs button){border:1px solid var(--dd-line);background:var(--dd-panel);border-radius:999px;padding:5px 12px;font-size:13.5px;font-weight:500}
+.pc-frame :global(.pc-tabs button[aria-current="true"]){background:var(--dd-dm);border-color:var(--dd-dm);color:var(--dd-on-solid)}
+.pc-frame :global(.pc-board){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+.pc-frame :global(.pc-pane){background:var(--dd-panel);border:1px solid var(--dd-line);border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.pc-frame :global(.pc-pane h3){font-size:16px;font-weight:600;line-height:1.25}
+.pc-frame :global(.pc-pane h3 code){font-weight:500}
+.pc-frame :global(.pc-sub){font-size:13.5px;color:var(--dd-mute)}
+.pc-frame :global(.pc-code){margin:0;background:var(--dd-code);border-radius:12px;padding:10px 12px;font:400 12px/1.6 var(--dd-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.pc-frame :global(.pc-st){display:grid;grid-template-columns:26px minmax(0,1fr);gap:10px;align-items:start;border:1px solid var(--dd-line);border-radius:12px;padding:9px 12px;font-size:14px;transition:background .4s,border-color .4s,opacity .4s}
+.pc-frame :global(.pc-st b){display:block;font-weight:600}
+.pc-frame :global(.pc-st small){display:block;font-size:12.5px;color:var(--dd-mute)}
+.pc-frame :global(.pc-st .pc-r){display:block;font-family:var(--dd-mono);font-size:12.5px;margin-top:3px}
+.pc-frame :global(.pc-st[data-v="pass"]){border-color:var(--dd-dm);background:var(--dd-dm-soft);color:var(--dd-on-dm)}
+.pc-frame :global(.pc-st[data-v="pass"] small){color:inherit;opacity:.85}
+.pc-frame :global(.pc-st[data-v="fail"]){border-color:var(--dd-llm);background:var(--dd-llm-soft)}
+.pc-frame :global(.pc-st[data-v="skip"]){border-style:dashed;opacity:.55}
+.pc-frame :global(.pc-n){width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12.5px;font-weight:600;background:var(--dd-panel);border:1px solid currentColor}
+.pc-frame :global(.pc-cap){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.pc-frame :global(.pc-cap>div){background:var(--dd-panel);border:1px solid var(--dd-line);border-radius:14px;padding:12px 14px;min-height:104px}
+.pc-frame :global(.pc-cap h4){font-size:11.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--dd-dm);margin-bottom:4px}
+.pc-frame :global(.pc-cap p){font-size:14px}
+@container (max-width:560px){.pc-frame :global(.pc-board),.pc-frame :global(.pc-cap){grid-template-columns:minmax(0,1fr)}
+.pc-frame :global(.pc-cap>div){min-height:0}}
+@media (prefers-reduced-motion:reduce){.pc-frame :global(.pc *){transition:none!important}}
+.pc-frame :global(.pc-tabs button code){font-size:12.5px;color:inherit}
+.pc-frame :global(.pc-field){display:flex;flex-direction:column;gap:6px}
+.pc-frame :global(.pc-label){font-size:13px;color:var(--dd-mute)}
+.pc-frame :global(.pc-input){border:1px solid var(--dd-line);border-radius:10px;padding:8px 12px;font-size:14.5px;background:var(--dd-code)}
+.pc-frame :global(.pc-msg){font-size:13.5px;min-height:1.4em}
+.pc-frame :global(.pc-msg[data-v="pass"]){color:var(--dd-dm)}
+.pc-frame :global(.pc-msg[data-v="fail"]),.pc-frame :global(.pc-msg[data-v="error"]){color:var(--dd-llm)}
+.pc-frame :global(.pc-btn){align-self:flex-start;cursor:default;border-radius:999px;padding:6px 16px;font-size:14px;font-weight:500;border:1px solid var(--dd-dm);background:var(--dd-dm);color:var(--dd-on-solid)}
+.pc-frame :global(.pc-btn[aria-disabled="true"]){opacity:.45}
+.pc-frame :global(.pc-wire){display:flex;flex-direction:column;gap:6px}
+.pc-frame :global(.pc-wire h4){font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--dd-mute)}
+</style>
+
+<script>
+(function () {
+  // Each copy of the diagram on a page runs on its own root.
+  function init(root) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    var q = function (s) { return root.querySelector(s); };
+    var tabs = [].slice.call(root.querySelectorAll('[data-x]'));
+
+    // Probabilities are illustrative; message shapes, error codes and texts are the protocol's and package's own.
+    var CASES = [
+      {value: 'Launch review: timeline, owners, go or no-go', id: 'chk_7',
+       s: [['pass', 'found'], ['pass', '44 of 2000 characters, call 3 of 10'], ['pass', 'P(yes) = 0.91, so true']],
+       resp: '"value": true', msg: ['pass', 'Looks good.'], btn: true,
+       plain: 'The decision model reads the agenda and answers one question: is this about the launch? It is, so the check passes and the button stays enabled.',
+       a2ui: 'The check is a <code>FunctionCall</code>. With no local implementation, the renderer sends <code>callAgentFunction</code>, and the agent answers with <code>agentFunctionResponse</code> carrying the same <code>functionCallId</code>.',
+       pkg: 'Attach the functions with <code>catalog.copy_with(agent_functions=...)</code> and serve calls through <code>RendererToAgentMessageProcessor</code>. The function accepts only a string <code>value</code>, so to validate a surface whose check binds <code>{"@path": ...}</code>, declare it with a schema that also accepts a path, as the Typeahead sample does.'},
+      {value: 'Q3 budget review: vendor costs', id: 'chk_8',
+       s: [['pass', 'found'], ['pass', '30 of 2000 characters, call 4 of 10'], ['fail', 'P(yes) = 0.06, so false']],
+       resp: '"value": false', msg: ['fail', 'Keep the agenda on the launch.'], btn: false,
+       plain: 'Same call, different answer. The check fails, the renderer shows the check message, and the button is disabled until the agenda changes.',
+       a2ui: 'The field shows the check message. The <code>Button</code> carries the same check, and a button with a failed check is disabled. Renderers may reuse a settled answer for an identical call, so the same text is not sent twice.',
+       pkg: 'The handler returns a plain boolean. Nothing about the question reaches the renderer.'},
+      {value: 'Launch review: timeline, owners, go or no-go (edited)', id: 'chk_18',
+       s: [['pass', 'found'], ['fail', 'call 11 of 10 in the window'], ['skip', 'not asked']],
+       resp: '"error": {\n  "code": "RATE_LIMITED",\n  "message": "Decision predicate rate limit exceeded."\n}', msg: ['error', 'Check unavailable. Try again shortly.'], btn: false,
+       plain: 'This session has used its quota for the window, so the agent refuses before it calls the decision model. A busy form cannot run up your model bill.',
+       a2ui: 'The agent returns <code>agentFunctionResponse</code> with an <code>error</code> instead of a <code>value</code>, and the renderer handles the error locally.',
+       pkg: 'Share one <code>SessionRateLimiter</code> across requests so counts persist. Model failures map to <code>EXECUTION_ERROR</code> with a fixed message, so no details leak.'}
+    ];
+
+    function show(x) {
+      var c = CASES[x];
+      tabs.forEach(function (t) { t.setAttribute('aria-current', String(+t.dataset.x === x)); });
+      q('[data-ref="val"]').textContent = c.value;
+      var m = q('[data-ref="msg"]'); m.dataset.v = c.msg[0]; m.textContent = c.msg[1];
+      q('[data-ref="btn"]').setAttribute('aria-disabled', String(!c.btn));
+      q('[data-ref="call"]').textContent = '{\n  "version": "1.0",\n  "callAgentFunction": {\n    "surfaceId": "meeting",\n    "functionCallId": "' + c.id + '",\n    "callFunction": {\n      "@call": "agenda_on_topic",\n      "catalogId": "https://example.com/meeting.json",\n      "args": {"value": ' + JSON.stringify(c.value) + '}\n    }\n  }\n}';
+      q('[data-ref="resp"]').textContent = '{\n  "version": "1.0",\n  "agentFunctionResponse": {\n    "functionCallId": "' + c.id + '",\n    ' + c.resp.replace(/\n/g, '\n    ') + '\n  }\n}';
+      ['[data-ref="s1"]', '[data-ref="s2"]', '[data-ref="s3"]'].forEach(function (id, i) {
+        var el = q(id);
+        el.dataset.v = c.s[i][0];
+        el.querySelector('.pc-r').textContent = (c.s[i][0] === 'pass' ? '✓ ' : c.s[i][0] === 'fail' ? '✗ ' : '') + c.s[i][1];
+      });
+      q('[data-ref="c-plain"]').textContent = c.plain;
+      q('[data-ref="c-a2ui"]').innerHTML = c.a2ui;
+      q('[data-ref="c-pkg"]').innerHTML = c.pkg;
+    }
+    tabs.forEach(function (t) { t.addEventListener('click', function () { show(+t.dataset.x); }); });
+    show(0);
+  }
+  [].forEach.call(document.querySelectorAll('[data-predicate-check]'), init);
+})();
+
+</script>

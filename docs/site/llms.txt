@@ -50,6 +50,7 @@ Parallel Markdown editions of documentation pages are available by appending `.m
 - [How to Define a Catalog](https://a2ui.org/guides/defining-a-catalog/) ([Markdown](https://a2ui.org/guides/defining-a-catalog.md))
 - [Using Macros](https://a2ui.org/guides/macros/) ([Markdown](https://a2ui.org/guides/macros.md))
 - [How to Extend the A2UI Agent SDK](https://a2ui.org/guides/extending-the-agent-sdk/) ([Markdown](https://a2ui.org/guides/extending-the-agent-sdk.md))
+- [How to Use Decision Models with A2UI (experimental, Python)](https://a2ui.org/guides/decision-models/) ([Markdown](https://a2ui.org/guides/decision-models.md))
 - [MCP Overview](https://a2ui.org/guides/mcp-overview/) ([Markdown](https://a2ui.org/guides/mcp-overview.md))
 - [Call MCP Tools from A2UI](https://a2ui.org/guides/mcp-catalog/) ([Markdown](https://a2ui.org/guides/mcp-catalog.md))
 - [Serve A2UI Layouts from an MCP Server](https://a2ui.org/guides/a2ui-over-mcp/) ([Markdown](https://a2ui.org/guides/a2ui-over-mcp.md))
@@ -69,6 +70,7 @@ Parallel Markdown editions of documentation pages are available by appending `.m
 ## Ecosystem & Optional
 
 - [Roadmap](https://a2ui.org/roadmap/) ([Markdown](https://a2ui.org/roadmap.md))
+- [Agent SDK Extensions](https://a2ui.org/ecosystem/extensions/) ([Markdown](https://a2ui.org/ecosystem/extensions.md))
 - [Community Projects (including Lynx, Svelte, Vue, Compose Multiplatform, and Go)](https://a2ui.org/ecosystem/renderers/) ([Markdown](https://a2ui.org/ecosystem/renderers.md))
 - [Get Help & Agent Skills](https://a2ui.org/get-help/)
 - [Full Documentation Corpus (llms-full.txt)](https://a2ui.org/llms-full.txt)

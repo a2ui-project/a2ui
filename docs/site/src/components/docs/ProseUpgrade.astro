@@ -1,0 +1,176 @@
+---
+/*
+ * Copyright 2024 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Interactive diagram: how ProseSurfaceUpgrader turns a plain-text reply into a companion surface, or abstains.
+// The script fills parts of the diagram, so each style rule is anchored to the
+// scoped .pu-frame root and reaches the generated nodes through :global().
+import DiagramCard from './common/DiagramCard.astro';
+
+const mermaid = `flowchart LR
+  reply(["LLM reply in plain text"]) --> batch
+  subgraph batch["One DecisionBatch"]
+    g["gate:has_structured_content >= gate_threshold"] --> s["select:template >= min_template_confidence"]
+  end
+  s --> ex["FieldExtractor fills each TypedFieldSpec"]
+  ex -->|"all required fields grounded"| card["ProseUpgradeResult.messages: a companion surface"]
+  g -->|"below threshold"| none["abstained=True, prose only"]
+  s -->|"none or low confidence"| none
+  ex -->|"missing, truncated or ungrounded"| none`;
+---
+
+<DiagramCard title="ProseSurfaceUpgrader.upgrade()" mermaid={mermaid}>
+<div class="pu-frame">
+<div class="pu" data-prose-upgrade>
+<div class="pu-tabs" role="group" aria-label="Outcomes">
+<span class="pu-tabs-l">Outcome:</span>
+<button type="button" data-x="0" aria-current="true">Surface created</button>
+<button type="button" data-x="1">Abstained at the gate</button>
+<button type="button" data-x="2">Abstained on a missing field</button>
+</div>
+
+<div class="pu-board" aria-live="polite">
+<section class="pu-pane">
+<h3>What the user sees</h3>
+<p class="pu-sub">The agent's prompt and reply do not change. The upgrader runs after the reply.</p>
+<p class="pu-bubble" data-ref="prose"></p>
+<div class="pu-out" data-ref="out"></div>
+</section>
+
+<section class="pu-pane">
+<h3><code>ProseSurfaceUpgrader.<wbr>upgrade(prose)</code></h3>
+<div class="pu-group"><span>One DecisionBatch, one call</span>
+<div class="pu-st" data-ref="s1"><span class="pu-n">1</span><span><b><code>gate:<wbr>has_<wbr>structured_<wbr>content</code></b>Does the reply hold concrete record values, not advice or chat?<small>Yes or no. Passes at <code>gate_threshold</code> 0.50.</small><span class="pu-r"></span></span></div>
+<div class="pu-st" data-ref="s2"><span class="pu-n">2</span><span><b><code>select:template</code></b>Which registered <code>ProseTemplateSpec</code> fits, or none?<small>Pick one. Passes at <code>min_template_confidence</code> 0.65.</small><span class="pu-r"></span></span></div>
+</div>
+<div class="pu-st" data-ref="s3"><span class="pu-n">3</span><span><b><code>FieldExtractor</code></b>Fill each <code>TypedFieldSpec</code> of that template from the reply.<small>Every required field must pass <code>ExtractionThresholds</code> and be grounded in the prose.</small><span class="pu-r"></span></span></div>
+<pre class="pu-code" data-ref="res" aria-label="ProseUpgradeResult"></pre>
+</section>
+</div>
+
+<div class="pu-cap">
+<div><h4>What happens</h4><p data-ref="c-plain"></p></div>
+<div><h4>In A2UI terms</h4><p data-ref="c-a2ui"></p></div>
+<div><h4>In the package</h4><p data-ref="c-pkg"></p></div>
+</div>
+</div>
+
+</div>
+</DiagramCard>
+
+<style>
+.pu-frame{--dd-panel:var(--sl-color-bg);--dd-code:var(--sl-color-gray-6);--dd-ink:var(--sl-color-white);--dd-mute:var(--sl-color-gray-2);--dd-line:var(--sl-color-hairline);--dd-dm:var(--sl-color-accent);--dd-dm-soft:var(--sl-color-accent-low);--dd-on-dm:var(--sl-color-accent-high);--dd-on-solid:var(--sl-color-black);--dd-llm:var(--sl-color-orange);--dd-llm-soft:var(--sl-color-orange-low);--dd-new:var(--sl-color-green);--dd-new-soft:var(--sl-color-green-low);--dd-on-new:var(--sl-color-green-high);--dd-mono:var(--sl-font-mono)}
+.pu-frame :global(.pu){container-type:inline-size;display:flex;flex-direction:column;gap:14px;color:var(--dd-ink);font-size:15px;line-height:1.5}
+.pu-frame :global(.pu *){box-sizing:border-box}
+.pu-frame :global(.pu h3),.pu-frame :global(.pu h4),.pu-frame :global(.pu p){margin:0}
+.pu-frame :global(.pu button){font:inherit;color:inherit;cursor:pointer}
+.pu-frame :global(.pu button:focus-visible){outline:2px solid var(--dd-dm);outline-offset:2px}
+.pu-frame :global(.pu code){font-family:var(--dd-mono);font-size:.88em}
+.pu-frame :global(.pu-tabs){display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.pu-frame :global(.pu-tabs-l){font-size:13px;font-weight:600;color:var(--dd-mute);margin-right:2px}
+.pu-frame :global(.pu-tabs button){border:1px solid var(--dd-line);background:var(--dd-panel);border-radius:999px;padding:5px 12px;font-size:13.5px;font-weight:500}
+.pu-frame :global(.pu-tabs button[aria-current="true"]){background:var(--dd-dm);border-color:var(--dd-dm);color:var(--dd-on-solid)}
+.pu-frame :global(.pu-board){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+.pu-frame :global(.pu-pane){background:var(--dd-panel);border:1px solid var(--dd-line);border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.pu-frame :global(.pu-pane h3){font-size:16px;font-weight:600;line-height:1.25}
+.pu-frame :global(.pu-pane h3 code){font-weight:500}
+.pu-frame :global(.pu-sub){font-size:13.5px;color:var(--dd-mute)}
+.pu-frame :global(.pu-code){margin:0;background:var(--dd-code);border-radius:12px;padding:10px 12px;font:400 12px/1.6 var(--dd-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.pu-frame :global(.pu-st){display:grid;grid-template-columns:26px minmax(0,1fr);gap:10px;align-items:start;border:1px solid var(--dd-line);border-radius:12px;padding:9px 12px;font-size:14px;transition:background .4s,border-color .4s,opacity .4s}
+.pu-frame :global(.pu-st b){display:block;font-weight:600}
+.pu-frame :global(.pu-st small){display:block;font-size:12.5px;color:var(--dd-mute)}
+.pu-frame :global(.pu-st .pu-r){display:block;font-family:var(--dd-mono);font-size:12.5px;margin-top:3px}
+.pu-frame :global(.pu-st[data-v="pass"]){border-color:var(--dd-dm);background:var(--dd-dm-soft);color:var(--dd-on-dm)}
+.pu-frame :global(.pu-st[data-v="pass"] small){color:inherit;opacity:.85}
+.pu-frame :global(.pu-st[data-v="fail"]){border-color:var(--dd-llm);background:var(--dd-llm-soft)}
+.pu-frame :global(.pu-st[data-v="skip"]){border-style:dashed;opacity:.55}
+.pu-frame :global(.pu-n){width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12.5px;font-weight:600;background:var(--dd-panel);border:1px solid currentColor}
+.pu-frame :global(.pu-cap){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.pu-frame :global(.pu-cap>div){background:var(--dd-panel);border:1px solid var(--dd-line);border-radius:14px;padding:12px 14px;min-height:104px}
+.pu-frame :global(.pu-cap h4){font-size:11.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--dd-dm);margin-bottom:4px}
+.pu-frame :global(.pu-cap p){font-size:14px}
+@container (max-width:560px){.pu-frame :global(.pu-board),.pu-frame :global(.pu-cap){grid-template-columns:minmax(0,1fr)}
+.pu-frame :global(.pu-cap>div){min-height:0}}
+@media (prefers-reduced-motion:reduce){.pu-frame :global(.pu *){transition:none!important}}
+.pu-frame :global(.pu-tabs button code){font-size:12.5px;color:inherit}
+.pu-frame :global(.pu-bubble){background:var(--dd-code);border-radius:14px 14px 14px 4px;padding:10px 14px;font-size:14.5px}
+.pu-frame :global(.pu-card){border:1px solid var(--dd-dm);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;background:var(--dd-panel)}
+.pu-frame :global(.pu-card h4){font-size:15px;font-weight:600}
+.pu-frame :global(.pu-card dl){margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:14px}
+.pu-frame :global(.pu-card dt){color:var(--dd-mute)}
+.pu-frame :global(.pu-card dd){margin:0;font-weight:500}
+.pu-frame :global(.pu-none){border:1px dashed var(--dd-line);border-radius:14px;padding:12px 14px;font-size:14px;color:var(--dd-mute)}
+.pu-frame :global(.pu-out){display:flex;flex-direction:column;gap:8px}
+.pu-frame :global(.pu-group){display:flex;flex-direction:column;gap:8px;border:1px dashed var(--dd-line);border-radius:14px;padding:8px}
+.pu-frame :global(.pu-group>span){font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--dd-mute);padding:0 4px}
+</style>
+
+<script>
+(function () {
+  // Each copy of the diagram on a page runs on its own root.
+  function init(root) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    var q = function (s) { return root.querySelector(s); };
+    var tabs = [].slice.call(root.querySelectorAll('[data-x]'));
+
+    // Probabilities are illustrative; question ids, thresholds and reasons are the package's own.
+    var CASES = [
+      {prose: 'Your order A-1042 shipped on Dec 9 and should arrive on Dec 14.',
+       s: [['pass', 'P(yes) = 0.93'], ['pass', 'order_details, 0.88'], ['pass', '/orderId "A-1042"  /status "shipped"  /estimatedDelivery "Dec 14"']],
+       res: 'ProseUpgradeResult(\n  abstained=False,\n  template_id="order_details",\n  messages=[createSurface, updateDataModel],\n  decision_calls=1)',
+       card: true,
+       plain: 'The reply names one order with concrete values, so the user gets a card next to the same text. The decision model answered two questions in one call, and the extractor copied the three fields out of the reply.',
+       a2ui: 'A companion surface: <code>createSurface</code> carrying the template\'s components, and <code>updateDataModel</code> with the extracted values. The messages are validated against your v1.0 catalogs before they are returned.',
+       pkg: 'Pass <code>result.messages</code> to the renderer next to the prose. <code>result.extracted_data</code> holds the values.'},
+      {prose: 'Refunds usually reach your card within 5 to 7 business days.',
+       s: [['fail', 'P(yes) = 0.04'], ['skip', 'not used'], ['skip', 'not run']],
+       res: 'ProseUpgradeResult(\n  abstained=True,\n  reason="structured-content gate 0.040\n          below gate_threshold 0.500",\n  messages=[])',
+       plain: 'The reply is general guidance with no record values, so the user sees the text alone. The extractor never runs.',
+       a2ui: 'No surface is created and no messages are sent.',
+       pkg: '<code>result.abstained</code> is true and <code>result.reason</code> says which check stopped it.'},
+      {prose: 'Your order is on its way and should arrive on Dec 14.',
+       s: [['pass', 'P(yes) = 0.81'], ['pass', 'order_details, 0.74'], ['fail', '/orderId missing']],
+       res: 'ProseUpgradeResult(\n  abstained=True,\n  template_id="order_details",\n  reason="missing field \'/orderId\'",\n  messages=[])',
+       plain: 'The reply looks like an order update, but it never says which order. A card with a guessed number would be worse than none, so the upgrader abstains.',
+       a2ui: 'No surface is created. The upgrader never invents a value: a required field must appear in the reply.',
+       pkg: 'A required <code>TypedFieldSpec</code> that is missing, truncated, flagged for review or not grounded in the prose makes <code>upgrade()</code> abstain.'}
+    ];
+
+    function show(x) {
+      var c = CASES[x];
+      tabs.forEach(function (t) { t.setAttribute('aria-current', String(+t.dataset.x === x)); });
+      q('[data-ref="prose"]').textContent = c.prose;
+      ['[data-ref="s1"]', '[data-ref="s2"]', '[data-ref="s3"]'].forEach(function (id, i) {
+        var el = q(id);
+        el.dataset.v = c.s[i][0];
+        el.querySelector('.pu-r').textContent = (c.s[i][0] === 'pass' ? '✓ ' : c.s[i][0] === 'fail' ? '✗ ' : '') + c.s[i][1];
+      });
+      q('[data-ref="res"]').textContent = c.res;
+      q('[data-ref="out"]').innerHTML = c.card
+        ? '<div class="pu-card"><h4>Order A-1042</h4><dl><dt>Status</dt><dd>Shipped</dd><dt>Arrives</dt><dd>Dec 14</dd></dl></div>'
+        : '<p class="pu-none">No card. The text reply stands on its own.</p>';
+      q('[data-ref="c-plain"]').textContent = c.plain;
+      q('[data-ref="c-a2ui"]').innerHTML = c.a2ui;
+      q('[data-ref="c-pkg"]').innerHTML = c.pkg;
+    }
+    tabs.forEach(function (t) { t.addEventListener('click', function () { show(+t.dataset.x); }); });
+    show(0);
+  }
+  [].forEach.call(document.querySelectorAll('[data-prose-upgrade]'), init);
+})();
+
+</script>
