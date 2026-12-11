@@ -443,17 +443,14 @@ class RendererState {
   ///
   /// Uses [MessageProcessor.processMessagesWithErrors] so that a call whose
   /// target surface was deleted later in the same frame does not throw after
-  /// commit or drop the held calls after it. The processor reports that call
-  /// as an `error` message carrying its `functionCallId`, not as a
-  /// `rendererFunctionResponse`.
+  /// commit or drop the held calls after it. The calls were checked when they
+  /// were held, so they run under the processor's own config, and the
+  /// renderer answers such a call as it answers any call on a missing surface.
   void _runCalls() {
     if (_calls.isEmpty) return;
     final List<CallRendererFunctionMessage> calls = [..._calls];
     _calls.clear();
-    _processor.processMessagesWithErrors(
-      calls,
-      validationConfig: _inProgressValidation,
-    );
+    _processor.processMessagesWithErrors(calls);
   }
 
   /// Checks [message] and holds it back until the outermost [apply] or
