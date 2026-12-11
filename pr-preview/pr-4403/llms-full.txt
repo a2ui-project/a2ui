@@ -3920,7 +3920,11 @@ npx a2ui-embed build
 The command writes two files relative to `a2ui-embed.config.ts`:
 
 - `dist/a2ui-app.html`, a self-contained HTML file with the Lit renderer, your catalog, and optional `@a2ui/markdown-it` support inlined so the app makes no network requests under the default MCP Apps Content Security Policy.
-- `dist/a2ui-app.catalog.json`, the JSON Schemas, `protocolVersion`, and optional `instructions` of your bundled catalogs keyed by catalog ID, used by `@a2ui/embed/mcp/server` for validation, Express guide generation, and Express-to-JSON compilation in Node.js without importing browser component code.
+- `dist/a2ui-app.catalog.json`, the JSON Schemas, `protocolVersion`, and
+  optional `instructions` of your bundled catalogs keyed by catalog ID, used by
+  `@a2ui/embed/mcp/server` for validation, Express guide generation, and
+  Express-to-JSON transformation in Node.js without importing browser component
+  code.
 
 Keep two rules in mind when building catalogs with `a2ui-embed build`:
 
@@ -3931,10 +3935,21 @@ Keep two rules in mind when building catalogs with `a2ui-embed build`:
 
 Call `createA2uiApp` from `@a2ui/embed/mcp/server` to serve `dist/a2ui-app.html` as `ui://a2ui/app.html`, then call `app.registerExpressTools`:
 
-- `app.registerExpressTools` registers two tools automatically: a plain-text guide tool (`get_flights_ui_guide`) returning your catalog signatures, registered actions, and optional Express examples, and an MCP App render tool (`render_flights_view`) that compiles host-authored Express format into A2UI v1.0 JSON format, enables `sendDataModel: true` by default, validates every message against `dist/a2ui-app.catalog.json`, and returns actionable repair diagnostics on error.
+- `app.registerExpressTools` registers two tools automatically: a plain-text
+  guide tool (`get_flights_ui_guide`) returning your catalog signatures,
+  registered actions, and optional Express examples, and an MCP App render tool
+  (`render_flights_view`) that transforms host-authored Express format into A2UI
+  v1.0 JSON format, enables `sendDataModel: true` by default, validates every
+  message against `dist/a2ui-app.catalog.json`, and returns actionable repair
+  diagnostics on error.
 - Setting `allowSubmit: true` registers a built-in `submit` action (`Event("submit", {action: "...", summary: $/...})`) so interactive user selections post back into chat via `ui/message` without writing any backend database or API handlers.
 
-Create `src/server.ts`. Pass `new URL(..., import.meta.url)` rather than relative paths so the server finds `dist/` regardless of the working directory chosen by the MCP host; `createA2uiApp` re-reads `html` on every `resources/read` request so rebuilding the bundle updates the app without restarting the server:
+Create `src/server.ts`. Pass `new URL(..., import.meta.url)` rather than
+relative paths so the server finds `dist/` regardless of the working directory
+chosen by the MCP host. `createA2uiApp` re-reads `html` on every
+`resources/read` request so UI-only rebuilds take effect without restarting,
+while `catalogSchema` is read and compiled once at startup and requires a
+restart after schema or `instructions` changes:
 
 ```typescript
 // src/server.ts
@@ -4157,7 +4172,13 @@ app.action(
 
 ## Compose surfaces with a server-side agent
 
-Hosted 1P or SaaS MCP servers that already run a backend agent, want single-turn latency, and prefer to keep A2UI invisible to the outer host model can compose surfaces on the server instead of calling `app.registerExpressTools`. Install `@a2ui/agent`, invoke `A2uiGenerator` and `CatalogConfig` inside `app.tool(...)`, describe any registered `app.action` names in `catalog.instructions`, and append a server-owned `updateDataModel` message with your verified domain data:
+Hosted 1P or SaaS MCP servers that already run a backend agent, want single-turn
+latency, and prefer to keep A2UI invisible to the outer host model can compose
+surfaces on the server instead of calling `app.registerExpressTools`. Install
+`@a2ui/agent`, initialize `CatalogConfig` and `A2uiGenerator` once at startup,
+describe any registered `app.action` names in `catalog.instructions`, append a
+server-owned `updateDataModel` message with your verified domain data, and call
+the composer inside `app.tool(...)`:
 
 ```typescript
 // src/composer.ts
@@ -4212,6 +4233,38 @@ export function createFlightsComposer(
 }
 ```
 
+Create the composer once outside the handler and wire it into `app.tool(...)`,
+which takes `inputSchema` and returns `{text, a2ui}` (`callModel` and
+`searchFlights` represent your own model client and backend flight lookup):
+
+```typescript
+// src/server.ts (server-authored tool)
+import {z} from 'zod';
+
+import {createFlightsComposer} from './composer.js';
+
+const composeFlights = createFlightsComposer(callModel);
+
+app.tool(
+  'search_flights',
+  {
+    description: 'Searches flights and displays interactive options.',
+    inputSchema: {origin: z.string(), destination: z.string()},
+  },
+  async ({origin, destination}) => {
+    const itineraries = await searchFlights(origin, destination);
+    const a2ui = await composeFlights(
+      `Compare flights from ${origin} to ${destination}.`,
+      itineraries,
+    );
+    return {
+      text: `Found ${itineraries.length} flights from ${origin} to ${destination}.`,
+      a2ui,
+    };
+  },
+);
+```
+
 ---
 
 ## Additional topics
@@ -4220,7 +4273,15 @@ export function createFlightsComposer(
 
 Setting `sendDataModel: true` on [`createSurface`](/specification/v1.0/schemas/#agent_to_renderer.json/$defs/CreateSurfaceMessage) (`app.registerExpressTools` sets this by default) tells `@a2ui/embed` to share user-driven changes to the surface [Data Model](/concepts/data-binding/) with the outer host model.
 
-Whenever the user edits a bound input or triggers an action whose response mutates the surface Data Model, `@a2ui/embed` waits for 300 ms of inactivity and sends `ui/update-model-context` to the host. Supporting hosts attach that JSON snapshot to the user's next chat message without starting a new turn, so the user can ask follow-up questions about their current selection without calling another tool. Initial renders and new tool results do not trigger context updates, and updates default to a 16 KiB size cap (`modelContext.maxBytes`), omitting the largest surface data models by name if exceeded so the model never receives truncated JSON.
+Whenever the user edits a bound input or triggers an action whose response
+mutates the surface Data Model, `@a2ui/embed` waits for 300 ms of inactivity and
+sends `ui/update-model-context` to the host. Supporting hosts attach that JSON
+snapshot to the user's next chat message without starting a new turn, so the
+user can ask follow-up questions about their current selection without calling
+another tool. Initial renders do not send a context update, and a new tool
+result only clears any previously shared context. Updates are capped at 16 KiB
+of JSON, omitting the largest surface data models by name if exceeded so the
+model never receives truncated JSON.
 
 ### Serve the app bundle from Python or other languages
 
@@ -4270,8 +4331,17 @@ return types.CallToolResult(
 
 MCP Apps iframes default to `default-src 'none'` with inline `<script>` and `<style>` tags plus `data:` and `blob:` media. Wildcard origins such as `https:` are dropped by compliant hosts, and servers should never fetch arbitrary LLM-authored URLs on the user's behalf (doing so creates a covert data-exfiltration channel via URL paths or query strings, defeating the MCP Apps no-egress sandbox). Choose one of three image strategies depending on where your images live:
 
-- **Known domain CDN (`csp.resourceDomains`)**: For servers backed by a predictable image host, allowlist those explicit origins on `createA2uiApp` (also used for external font stylesheets such as `https://fonts.googleapis.com` and `https://fonts.gstatic.com` if you use the Basic Catalog `Icon` font rather than inline SVG icons).
-- **Bundled static assets**: Import `.webp`, `.png`, `.jpg`, or `.svg` assets inside your custom catalog components and let `a2ui-embed build` inline them as `data:` URIs in `dist/a2ui-app.html` with zero network requests and zero CSP changes.
+- **Known domain CDN (`csp.resourceDomains`)**: For servers backed by a
+  predictable image host, allowlist those explicit origins on `createA2uiApp`.
+  This applies only to URLs loaded at runtime (such as image URLs in tool
+  results). `a2ui-embed build` rejects static external references in the bundle
+  (`<link href>`, `@import`, and `url()` with external URLs), so static
+  external font stylesheets fail the build; bundle local font files or use
+  inline SVG icons instead.
+- **Bundled static assets**: Import images (`.webp`, `.png`, `.jpg`, `.svg`) or
+  fonts (`.woff`, `.woff2`, `.ttf`) inside your custom catalog components and
+  let `a2ui-embed build` inline them as `data:` URIs in `dist/a2ui-app.html`
+  with zero network requests and zero CSP changes.
 - **Server-side `data:` URI hydration (`transformMessages`)**: When your server hydrates partner image hosts across varying origins, pass a `transformMessages` hook to `app.registerExpressTools` that fetches and downscales **only server-owned or allowlisted URLs** with SSRF checks and inlines `data:` URIs into **component props** rather than `dataModel` so `sendDataModel` context stays below its 16 KiB limit.
 
 `createA2uiApp` also accepts optional `csp.connectDomains`, `resourceUri` (default: `'ui://a2ui/app.html'`), `resourceName` (default: `'A2UI app'`), `prefersBorder` (default: host decides), and `maxUserMessageBytes` (default: `4096` bytes / 4 KiB; pass `null` to disable):
