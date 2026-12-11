@@ -17,6 +17,7 @@ import asyncio
 from unittest.mock import MagicMock, AsyncMock, patch
 
 from google.genai import types as genai_types
+from google.adk.a2a.executor.executor_context import ExecutorContext
 from google.adk.models.llm_request import LlmRequest
 from a2a.types import AgentCard
 from a2a.client.middleware import ClientCallContext
@@ -26,41 +27,30 @@ from orchestrator_agent_executor import (
     OrchestratorAgentExecutor,
     A2UIMetadataInterceptor,
 )
+from a2ui.a2a import create_a2ui_part
 from a2ui.adk import A2uiSubagentMap
 from a2ui.constants import (
     A2UI_CLIENT_DATA_MODEL_KEY,
     A2UI_CLIENT_DATA_MODEL_SURFACES_KEY,
 )
-from a2a.types import DataPart
-
-
-class DummyA2aPart:
-
-    def __init__(self, root_data):
-        self.root = MagicMock()
-        self.root.__class__ = DataPart
-        self.root.data = root_data
 
 
 class TestOrchestratorAgentExecutor(unittest.IsolatedAsyncioTestCase):
 
     @patch("orchestrator_agent_executor.convert_genai_part_to_a2a_part")
-    @patch("a2ui.adk.orchestration.a2ui_subagent_map.is_a2ui_part")
     @patch.object(A2uiSubagentMap, "get_subagent_name")
     async def test_programmatically_route_client_event_to_subagent(
         self,
         mock_get_route,
-        mock_is_a2ui_part,
         mock_convert,
     ):
         # Use Case 1: subagent creates a surface -> user triggers action -> route to subagent
 
         # Setup mocks
         mock_get_route.return_value = "target_subagent_123"
-        mock_is_a2ui_part.return_value = True
 
         a2a_part_data = {"action": {"surfaceId": "surface_123", "name": "click"}}
-        mock_convert.return_value = DummyA2aPart(a2a_part_data)
+        mock_convert.return_value = create_a2ui_part(a2a_part_data)
 
         # Create dummy LLM request
         mock_part = genai_types.Part()
@@ -89,18 +79,15 @@ class TestOrchestratorAgentExecutor(unittest.IsolatedAsyncioTestCase):
         )
 
     @patch("orchestrator_agent_executor.convert_genai_part_to_a2a_part")
-    @patch("a2ui.adk.orchestration.a2ui_subagent_map.is_a2ui_part")
     @patch.object(A2uiSubagentMap, "get_subagent_name")
     async def test_programmatically_route_client_error_to_subagent(
         self,
         mock_get_route,
-        mock_is_a2ui_part,
         mock_convert,
     ):
         # Use Case 1b: client sends validation error -> route to subagent
 
         mock_get_route.return_value = "target_subagent_123"
-        mock_is_a2ui_part.return_value = True
 
         a2a_part_data = {
             "error": {
@@ -109,7 +96,7 @@ class TestOrchestratorAgentExecutor(unittest.IsolatedAsyncioTestCase):
                 "message": "Field invalid",
             }
         }
-        mock_convert.return_value = DummyA2aPart(a2a_part_data)
+        mock_convert.return_value = create_a2ui_part(a2a_part_data)
 
         mock_part = genai_types.Part()
         mock_content = genai_types.Content(parts=[mock_part])
@@ -190,15 +177,12 @@ class TestOrchestratorAgentExecutor(unittest.IsolatedAsyncioTestCase):
         self.assertIn("surface_C", filtered_surfaces)
         self.assertNotIn("surface_B", filtered_surfaces)
 
-    @patch("a2ui.adk.orchestration.a2ui_subagent_map.is_a2ui_part")
     @patch.object(A2uiSubagentMap, "set_subagent")
-    async def test_surface_id_collision(self, mock_set_subagent, mock_is_a2ui_part):
+    async def test_surface_id_collision(self, mock_set_subagent):
         # Use Case 3: surfaceId collision between subagents
 
         event = MagicMock()
         event.author = "subagent_2"
-
-        invocation_context = MagicMock()
 
         # Mock subagent_2
         mock_subagent_2 = MagicMock()
@@ -206,25 +190,34 @@ class TestOrchestratorAgentExecutor(unittest.IsolatedAsyncioTestCase):
         mock_subagent_2.description = "{}"
         mock_subagent_2.run_async = AsyncMock()
 
-        invocation_context.agent.sub_agents = [mock_subagent_2]
-
+        session = MagicMock()
         # Return subagent_1 to simulate collision
-        invocation_context.session.state.get.return_value = "subagent_1"
+        session.state.get.return_value = "subagent_1"
+
+        runner = MagicMock()
+        runner.agent.sub_agents = [mock_subagent_2]
+        runner.session_service.get_session = AsyncMock(return_value=session)
+        runner._new_invocation_context.return_value = MagicMock()
 
         a2a_part_data = {"beginRendering": {"surfaceId": "surface_123"}}
-        dummy_a2a_part = DummyA2aPart(a2a_part_data)
+        dummy_a2a_part = create_a2ui_part(a2a_part_data)
 
         a2a_event = MagicMock()
         # Ensure metadata is accessible to avoid NoneType errors
         a2a_event.metadata = {}
         a2a_event.status.message.parts = [dummy_a2a_part]
 
-        executor_context = MagicMock()
-        executor_context.invocation_context = invocation_context
+        executor_context = ExecutorContext(
+            app_name="test_app",
+            user_id="test_user",
+            session_id="test_session",
+            runner=runner,
+        )
 
         result_event = await OrchestratorAgentExecutor.after_event_save_surface_id_to_subagent_name(
             executor_context, a2a_event, event
         )
+        await asyncio.sleep(0)
 
         mock_set_subagent.assert_not_called()
 
@@ -249,25 +242,29 @@ class TestOrchestratorAgentExecutor(unittest.IsolatedAsyncioTestCase):
             error_json["error"]["message"],
         )
 
-    @patch("a2ui.adk.orchestration.a2ui_subagent_map.is_a2ui_part")
     @patch.object(A2uiSubagentMap, "remove_subagent")
-    async def test_delete_surface_removes_from_map(
-        self, mock_remove_subagent, mock_is_a2ui_part
-    ):
+    async def test_delete_surface_removes_from_map(self, mock_remove_subagent):
         event = MagicMock()
         event.author = "subagent_1"
 
-        invocation_context = MagicMock()
+        session = MagicMock()
+        runner = MagicMock()
+        runner.agent.sub_agents = []
+        runner.session_service.get_session = AsyncMock(return_value=session)
 
         a2a_part_data = {"deleteSurface": {"surfaceId": "surface_to_delete"}}
-        dummy_a2a_part = DummyA2aPart(a2a_part_data)
+        dummy_a2a_part = create_a2ui_part(a2a_part_data)
 
         a2a_event = MagicMock()
         a2a_event.metadata = {}
         a2a_event.status.message.parts = [dummy_a2a_part]
 
-        executor_context = MagicMock()
-        executor_context.invocation_context = invocation_context
+        executor_context = ExecutorContext(
+            app_name="test_app",
+            user_id="test_user",
+            session_id="test_session",
+            runner=runner,
+        )
 
         result_event = await OrchestratorAgentExecutor.after_event_save_surface_id_to_subagent_name(
             executor_context, a2a_event, event
@@ -276,8 +273,8 @@ class TestOrchestratorAgentExecutor(unittest.IsolatedAsyncioTestCase):
         # Verify remove_subagent was called
         mock_remove_subagent.assert_called_once_with(
             "surface_to_delete",
-            invocation_context.session_service,
-            invocation_context.session,
+            runner.session_service,
+            session,
         )
 
 

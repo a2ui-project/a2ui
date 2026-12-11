@@ -62,7 +62,7 @@ def main(host, port):
   "version": "v0.9",
   "createSurface": {
     "surfaceId": "room_service",
-    "catalogId": "basic"
+    "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
   }
 }
 </a2ui-json>

@@ -65,6 +65,7 @@ app.post('/a2a', (req, res) => {
           a2uiClientCapabilities: {
             supportedCatalogIds: [
               'https://a2ui.org/specification/v0_8/standard_catalog_definition.json',
+              'https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json',
             ],
           },
         },
