@@ -539,33 +539,28 @@ def check_payload_urls(
                     if binding is not None:
                         data_path = _resolved_binding_path(binding, live.template_child)
                         if data_path is not None:
-                            bound_val = _get_data(surface.data_model, data_path)
+                            bound_val = surface.data_model.get(data_path)
                             if isinstance(bound_val, str):
                                 segs = _data_segments(data_path)
                                 write = surface.writes.last_write(segs)
-                                check(
-                                    bound_val,
-                                    "navigation",
-                                    replace(
-                                        _found(
-                                            write.message_index
-                                            if write is not None
-                                            else message_index,
-                                            surface_id,
-                                            _property_name_of(path),
-                                            catalog_id=live.catalog_id,
-                                            component_type=live.component_type,
-                                            component_id=live.component_id,
-                                            data_path=data_path,
+                                if write is not None:
+                                    check(
+                                        bound_val,
+                                        "navigation",
+                                        replace(
+                                            _found(
+                                                write.message_index,
+                                                surface_id,
+                                                _property_name_of(path),
+                                                catalog_id=live.catalog_id,
+                                                component_type=live.component_type,
+                                                component_id=live.component_id,
+                                                data_path=data_path,
+                                            ),
+                                            function_name="openUrl",
                                         ),
-                                        function_name="openUrl",
-                                    ),
-                                    (
-                                        write.location + segs[len(write.segments) :]
-                                        if write is not None
-                                        else None
-                                    ),
-                                )
+                                        write.location + segs[len(write.segments) :],
+                                    )
 
     def recheck_bound_values(
         surface_id: str, surface: _PayloadSurface, written: tuple[str, ...]
