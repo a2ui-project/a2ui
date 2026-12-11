@@ -38,19 +38,24 @@ export type UrlRewriteHook = (
 /** Options of {@link AllowlistUrlSecurityPolicy}. */
 export interface AllowlistUrlSecurityPolicyOptions extends UrlSecurityPolicyOptions {
   /**
-   * Hosts that `media` URLs may point to. Leaving it out keeps `media` at the
-   * baseline checks; an empty list blocks every `http(s)` media URL.
+   * Hosts that `media` URLs may point to. Leaving it out fails closed (blocks
+   * every `http(s)` and relative `media` URL unless `allowRelative` opts in).
    */
   readonly media?: readonly string[];
-  /** Hosts that `navigation` URLs may point to. */
+  /** Hosts that `navigation` URLs may point to. Leaving it out fails closed. */
   readonly navigation?: readonly string[];
-  /** Hosts that `embed` URLs may point to. */
+  /** Hosts that `embed` URLs may point to. Leaving it out fails closed. */
   readonly embed?: readonly string[];
   /**
-   * Contexts that keep allowing relative URLs even though they have a host
-   * list. A context with a host list blocks relative URLs by default.
+   * Contexts that allow relative URLs. Relative URLs are blocked by default in
+   * every context of an allowlist policy.
    */
   readonly allowRelative?: readonly UrlContext[];
+  /**
+   * Contexts that allow plaintext `http:` URLs to match the host list. By
+   * default, allowlist policies match `https:` URLs only.
+   */
+  readonly allowHttp?: readonly UrlContext[];
   /**
    * Hooks that rewrite URLs the lists allowed, per context. The rewritten URL
    * still has to pass the baseline checks.
@@ -97,36 +102,39 @@ interface HostMatcher {
 export class AllowlistUrlSecurityPolicy implements UrlSecurityPolicy {
   readonly allowedMediaDataTypes: readonly string[];
   readonly urlProperties?: UrlPropertyMap;
-  private readonly matchers: Partial<Record<UrlContext, HostMatcher>> = {};
+  private readonly matchers: Record<UrlContext, HostMatcher>;
   private readonly allowRelative: ReadonlySet<UrlContext>;
+  private readonly allowHttp: ReadonlySet<UrlContext>;
   private readonly rewrite: Partial<Readonly<Record<UrlContext, UrlRewriteHook>>>;
 
   /**
    * Creates an allowlist policy.
    *
-   * @param options Host lists per context, plus relative URL, rewrite, media
-   *   data types, and URL property options.
+   * @param options Host lists per context, plus relative URL, plaintext HTTP,
+   *   rewrite, media data types, and URL property options.
    * @throws {TypeError} If a host entry is not an ASCII host or a `*.` wildcard.
    */
   constructor(options: AllowlistUrlSecurityPolicyOptions = {}) {
     this.allowedMediaDataTypes = [...(options.allowedMediaDataTypes ?? [])];
     this.urlProperties = options.urlProperties;
     this.allowRelative = new Set(options.allowRelative ?? []);
+    this.allowHttp = new Set(options.allowHttp ?? []);
     this.rewrite = {...options.rewrite};
+    const matchers = {} as Record<UrlContext, HostMatcher>;
     for (const context of URL_CONTEXTS) {
-      const hosts = options[context];
-      if (hosts !== undefined) this.matchers[context] = compileHosts(hosts, context);
+      matchers[context] = compileHosts(options[context] ?? [], context);
     }
+    this.matchers = matchers;
   }
 
   /** {@inheritDoc UrlSecurityPolicy.sanitizeUrl} */
   sanitizeUrl(url: string, context: UrlContext, info?: UrlCheckInfo): string | undefined {
     const kind = classifyBaselineUrl(url, context, this.allowedMediaDataTypes);
     if (kind === undefined) return undefined;
-    const matcher = this.matchers[context];
-    if (matcher) {
-      if (kind === 'relative' && !this.allowRelative.has(context)) return undefined;
-      if (kind === 'http' && !matchesHost(matcher, url)) return undefined;
+    if (kind === 'relative' && !this.allowRelative.has(context)) return undefined;
+    if (kind === 'http') {
+      if (/^http:/i.test(url) && !this.allowHttp.has(context)) return undefined;
+      if (!matchesHost(this.matchers[context], url)) return undefined;
     }
     const rewrite = this.rewrite[context];
     if (!rewrite) return url;

@@ -832,7 +832,7 @@ describe('URL security follow-ups', () => {
     });
     const cases: Array<[string, UrlContext, string]> = [
       ['https://evil.example:8443/c?d=SECRET#SECRET', 'media', 'https://evil.example:8443'],
-      ['https://user:SECRET@evil.example/x', 'media', 'https://evil.example'],
+      ['https://user:SECRET@evil.example/x', 'media', 'https:'],
       ['data:image/svg+xml;base64,SECRET', 'media', 'data:image/svg+xml'],
       ['data:,SECRET', 'media', 'data:'],
       ['javascript:alert("SECRET")', 'navigation', 'javascript:'],

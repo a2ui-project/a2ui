@@ -226,10 +226,10 @@ function rawHttpHost(url: string): string | undefined {
   const start = url.indexOf('//') + 2;
   const end = url.slice(start).search(/[/?#]/);
   const authority = end === -1 ? url.slice(start) : url.slice(start, start + end);
-  const hostAndPort = authority.slice(authority.lastIndexOf('@') + 1);
-  const host = hostAndPort.startsWith('[')
-    ? hostAndPort.slice(0, hostAndPort.indexOf(']') + 1)
-    : hostAndPort.split(':', 1)[0];
+  if (authority.includes('@')) return undefined;
+  const host = authority.startsWith('[')
+    ? authority.slice(0, authority.indexOf(']') + 1)
+    : authority.split(':', 1)[0];
   try {
     return decodeURIComponent(host);
   } catch {

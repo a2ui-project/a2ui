@@ -31,10 +31,8 @@ describe('URL baseline', () => {
     ['https://example.com/a.png', 'media'],
     ['http://example.com/a.png', 'media'],
     ['HTTPS://EXAMPLE.COM/a.png', 'media'],
-    ['https://user@example.com:8443/a?b#c', 'navigation'],
     ['https://[::1]/a', 'embed'],
     ['https://127.0.0.1/a.png', 'media'],
-    ['https://user:secret@10.0.0.255:8080/page', 'navigation'],
     ['https://example.com./a.png', 'media'],
     ['https://v2.example.com3a/a.png', 'media'],
     ['https://127.0.0.1./a.png', 'media'],
@@ -104,6 +102,10 @@ describe('URL baseline', () => {
     ['https://example.123./page', 'navigation'],
     ['https://127%2E1/a.png', 'media'],
     ['https://good.example@127.1:443/a.png', 'media'],
+    // Userinfo in http(s) URLs is blocked.
+    ['https://user@example.com:8443/a?b#c', 'navigation'],
+    ['https://user:secret@10.0.0.255:8080/page', 'navigation'],
+    ['http://user@example.com/a.png', 'media'],
     // The host follows the last `@`, as the URL parser reads it.
     ['https://u@x:p@127.1/a.png', 'media'],
     ['https://u@x:p@fa%C3%9F.de/a.png', 'media'],
@@ -161,12 +163,25 @@ describe('AllowlistUrlSecurityPolicy', () => {
   it('matches exact hosts case-insensitively', () => {
     assert.ok(policy.sanitizeUrl('https://cdn.example.com/a.png', 'media'));
     assert.ok(policy.sanitizeUrl('https://CDN.Example.COM/a.png', 'media'));
-    assert.ok(policy.sanitizeUrl('http://cdn.example.com:9999/a.png', 'media'));
+    assert.ok(policy.sanitizeUrl('https://cdn.example.com:9999/a.png', 'media'));
     assert.strictEqual(
       policy.sanitizeUrl('https://cdn.example.com.evil/a.png', 'media'),
       undefined,
     );
     assert.strictEqual(policy.sanitizeUrl('https://evilcdn.example.com/a.png', 'media'), undefined);
+  });
+
+  it('requires https by default and allows http only when allowHttp opts in', () => {
+    assert.strictEqual(policy.sanitizeUrl('http://cdn.example.com/a.png', 'media'), undefined);
+    assert.strictEqual(policy.sanitizeUrl('http://shop.example.com/', 'navigation'), undefined);
+    const withHttp = new AllowlistUrlSecurityPolicy({
+      media: ['cdn.example.com', 'localhost:8080'],
+      navigation: ['*.example.com'],
+      allowHttp: ['media'],
+    });
+    assert.ok(withHttp.sanitizeUrl('http://cdn.example.com/a.png', 'media'));
+    assert.ok(withHttp.sanitizeUrl('http://localhost:8080/a.png', 'media'));
+    assert.strictEqual(withHttp.sanitizeUrl('http://shop.example.com/', 'navigation'), undefined);
   });
 
   it('matches wildcards against subdomains at any depth, but not the apex', () => {
@@ -185,9 +200,9 @@ describe('AllowlistUrlSecurityPolicy', () => {
   });
 
   it('compares entries with a port against host and port', () => {
-    assert.ok(policy.sanitizeUrl('http://localhost:8080/a.png', 'media'));
-    assert.strictEqual(policy.sanitizeUrl('http://localhost:8081/a.png', 'media'), undefined);
-    assert.strictEqual(policy.sanitizeUrl('http://localhost/a.png', 'media'), undefined);
+    assert.ok(policy.sanitizeUrl('https://localhost:8080/a.png', 'media'));
+    assert.strictEqual(policy.sanitizeUrl('https://localhost:8081/a.png', 'media'), undefined);
+    assert.strictEqual(policy.sanitizeUrl('https://localhost/a.png', 'media'), undefined);
   });
 
   it("keeps an entry's port when it is the default port of https", () => {
@@ -216,10 +231,12 @@ describe('AllowlistUrlSecurityPolicy', () => {
     assert.ok(policy.sanitizeUrl('https://shop.example.com/p/1', 'navigation'));
   });
 
-  it('leaves contexts without a list at the baseline', () => {
+  it('blocks omitted contexts by default (fail-closed)', () => {
     const mediaOnly = new AllowlistUrlSecurityPolicy({media: ['cdn.example.com']});
-    assert.ok(mediaOnly.sanitizeUrl('https://anywhere.example/', 'navigation'));
-    assert.ok(mediaOnly.sanitizeUrl('/page', 'navigation'));
+    assert.strictEqual(mediaOnly.sanitizeUrl('https://anywhere.example/', 'navigation'), undefined);
+    assert.strictEqual(mediaOnly.sanitizeUrl('/page', 'navigation'), undefined);
+    assert.strictEqual(mediaOnly.sanitizeUrl('https://anywhere.example/', 'embed'), undefined);
+    assert.ok(mediaOnly.sanitizeUrl('mailto:a@example.org', 'navigation'));
   });
 
   it('blocks every http(s) URL of a context with an empty list', () => {
@@ -296,6 +313,7 @@ describe('AllowlistUrlSecurityPolicy', () => {
   it('checks what a rewrite hook returns when called directly', () => {
     for (const result of [null, 42, '', 'javascript:alert(1)', '//evil.example/x', ' https://a/']) {
       const policy = new AllowlistUrlSecurityPolicy({
+        navigation: ['example.com'],
         rewrite: {navigation: () => result as string | undefined},
       });
       assert.strictEqual(
@@ -305,6 +323,7 @@ describe('AllowlistUrlSecurityPolicy', () => {
       );
     }
     const proxy = new AllowlistUrlSecurityPolicy({
+      media: ['example.com'],
       rewrite: {media: url => `https://proxy.example.com/?u=${encodeURIComponent(url)}`},
     });
     assert.strictEqual(
