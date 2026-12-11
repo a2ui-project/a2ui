@@ -39,12 +39,10 @@ import {
   TextApi,
 } from '@a2ui/web_core/catalogs/basic/v1';
 import {ComponentApi} from '@a2ui/web_core';
-import {isWebComponentImplementation} from '@a2ui/web_core/universal';
 import {z} from 'zod';
 import {CatalogComponent} from '../core/catalog_component';
 import {ɵcreateBasicCatalogFactory} from './basic_catalog_components';
 import {createComponentImplementation} from './types';
-import {UniversalOnlyComponent} from './universal_only.component';
 
 @Component({
   selector: 'test-basic-override',
@@ -111,14 +109,8 @@ describe('ɵcreateBasicCatalogFactory', () => {
       'slider',
       'dateTimeInput',
     ]);
-    const textEntry = factory.defaultComponents['text'];
-    expect(textEntry.component).toBe(UniversalOnlyComponent);
-    expect(isWebComponentImplementation(textEntry) && textEntry.tagName).toBe(A2uiText.tagName);
-    const dateEntry = factory.defaultComponents['dateTimeInput'];
-    expect(dateEntry.component).toBe(UniversalOnlyComponent);
-    expect(isWebComponentImplementation(dateEntry) && dateEntry.tagName).toBe(
-      A2uiDateTimeInput.tagName,
-    );
+    expect(factory.defaultComponents['text']).toBe(A2uiText);
+    expect(factory.defaultComponents['dateTimeInput']).toBe(A2uiDateTimeInput);
   });
 
   it('resolves default catalog arguments and merges overrides and extra components', () => {

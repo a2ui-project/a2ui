@@ -17,7 +17,7 @@
 import {Inject, Injectable, InjectionToken, Optional} from '@angular/core';
 import {
   AngularCatalog,
-  type AngularComponentImplementation,
+  type AngularCatalogComponent,
   ɵcreateBasicCatalogFactory,
 } from '@a2ui/angular';
 import type {WebComponentImplementation} from '@a2ui/web_core/universal';
@@ -75,7 +75,7 @@ const V09_BASIC_CATALOG = ɵcreateBasicCatalogFactory({
   defaultThemeSchema: BasicCatalogThemeSchema,
 });
 
-const DEFAULT_COMPONENT_IMPLEMENTATIONS: Record<string, AngularComponentImplementation> =
+const DEFAULT_COMPONENT_IMPLEMENTATIONS: Record<string, WebComponentImplementation> =
   V09_BASIC_CATALOG.defaultComponents;
 
 /**
@@ -96,9 +96,7 @@ export interface BasicCatalogOptions {
    * Optional overrides for individual components in the catalog.
    */
   components?: Partial<{
-    [K in keyof typeof DEFAULT_COMPONENT_IMPLEMENTATIONS]:
-      | AngularComponentImplementation
-      | WebComponentImplementation;
+    [K in keyof typeof DEFAULT_COMPONENT_IMPLEMENTATIONS]: AngularCatalogComponent;
   }>;
 
   /**
@@ -107,7 +105,7 @@ export interface BasicCatalogOptions {
    *
    * @deprecated Use AngularCatalog constructor directly to combine BASIC_COMPONENTS with custom ones.
    */
-  extraComponents?: Array<AngularComponentImplementation | WebComponentImplementation>;
+  extraComponents?: AngularCatalogComponent[];
 
   /**
    * An optional set of function implementations to use instead of the defaults.
@@ -125,7 +123,7 @@ export interface BasicCatalogOptions {
 /**
  * The set of UI components provided by the v0.9 basic catalog.
  */
-export const BASIC_COMPONENTS: AngularComponentImplementation[] = Object.values(
+export const BASIC_COMPONENTS: WebComponentImplementation[] = Object.values(
   DEFAULT_COMPONENT_IMPLEMENTATIONS,
 );
 

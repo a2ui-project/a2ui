@@ -17,8 +17,7 @@
 import type {FunctionImplementation} from '@a2ui/web_core';
 import type {WebComponentImplementation} from '@a2ui/web_core/universal';
 import type {z} from 'zod';
-import {type AngularComponentImplementation, createComponentImplementation} from './types';
-import {UniversalOnlyComponent} from './universal_only.component';
+import type {AngularCatalogComponent} from './types';
 
 /**
  * The 18 universal Web Component implementations that compose a basic catalog.
@@ -50,8 +49,8 @@ export interface BasicCatalogWebComponents {
 export interface BasicCatalogOptionsLike<TTheme = unknown> {
   id?: string;
   locale?: string;
-  components?: Partial<Record<string, AngularComponentImplementation | WebComponentImplementation>>;
-  extraComponents?: Array<AngularComponentImplementation | WebComponentImplementation>;
+  components?: Partial<Record<string, AngularCatalogComponent>>;
+  extraComponents?: AngularCatalogComponent[];
   functions?: FunctionImplementation[];
   themeSchema?: z.ZodType<TTheme>;
 }
@@ -72,13 +71,13 @@ export interface BasicCatalogFactoryConfig<TTheme = unknown> {
  * the v1.0 (`@a2ui/angular`) and v0.9 (`@a2ui/angular/v0_9`) basic catalogs.
  */
 export interface BasicCatalogFactory<TTheme = unknown> {
-  readonly defaultComponents: Record<string, AngularComponentImplementation>;
+  readonly defaultComponents: Record<string, WebComponentImplementation>;
   resolveCatalogArgs(
     options?: BasicCatalogOptionsLike<TTheme>,
   ): [
     id: string,
     protocolVersion: string,
-    components: Array<AngularComponentImplementation | WebComponentImplementation>,
+    components: AngularCatalogComponent[],
     functions: FunctionImplementation[],
     themeSchema: z.ZodType<TTheme>,
   ];
@@ -96,25 +95,25 @@ export function ɵcreateBasicCatalogFactory<TTheme>(
   const {components} = config;
   // Ignore Prettier to preserve quoted keys, needed to survive property renaming under Closure Compiler.
   // prettier-ignore
-  const defaultComponents: Record<string, AngularComponentImplementation> = {
-    'text': createComponentImplementation(components.A2uiText, UniversalOnlyComponent),
-    'row': createComponentImplementation(components.A2uiRow, UniversalOnlyComponent),
-    'column': createComponentImplementation(components.A2uiColumn, UniversalOnlyComponent),
-    'button': createComponentImplementation(components.A2uiButton, UniversalOnlyComponent),
-    'textField': createComponentImplementation(components.A2uiTextField, UniversalOnlyComponent),
-    'image': createComponentImplementation(components.A2uiImage, UniversalOnlyComponent),
-    'icon': createComponentImplementation(components.A2uiIcon, UniversalOnlyComponent),
-    'video': createComponentImplementation(components.A2uiVideo, UniversalOnlyComponent),
-    'audioPlayer': createComponentImplementation(components.A2uiAudioPlayer, UniversalOnlyComponent),
-    'list': createComponentImplementation(components.A2uiList, UniversalOnlyComponent),
-    'card': createComponentImplementation(components.A2uiCard, UniversalOnlyComponent),
-    'tabs': createComponentImplementation(components.A2uiTabs, UniversalOnlyComponent),
-    'modal': createComponentImplementation(components.A2uiModal, UniversalOnlyComponent),
-    'divider': createComponentImplementation(components.A2uiDivider, UniversalOnlyComponent),
-    'checkBox': createComponentImplementation(components.A2uiCheckBox, UniversalOnlyComponent),
-    'choicePicker': createComponentImplementation(components.A2uiChoicePicker, UniversalOnlyComponent),
-    'slider': createComponentImplementation(components.A2uiSlider, UniversalOnlyComponent),
-    'dateTimeInput': createComponentImplementation(components.A2uiDateTimeInput, UniversalOnlyComponent),
+  const defaultComponents: Record<string, WebComponentImplementation> = {
+    'text': components.A2uiText,
+    'row': components.A2uiRow,
+    'column': components.A2uiColumn,
+    'button': components.A2uiButton,
+    'textField': components.A2uiTextField,
+    'image': components.A2uiImage,
+    'icon': components.A2uiIcon,
+    'video': components.A2uiVideo,
+    'audioPlayer': components.A2uiAudioPlayer,
+    'list': components.A2uiList,
+    'card': components.A2uiCard,
+    'tabs': components.A2uiTabs,
+    'modal': components.A2uiModal,
+    'divider': components.A2uiDivider,
+    'checkBox': components.A2uiCheckBox,
+    'choicePicker': components.A2uiChoicePicker,
+    'slider': components.A2uiSlider,
+    'dateTimeInput': components.A2uiDateTimeInput,
   };
 
   return {
@@ -123,14 +122,13 @@ export function ɵcreateBasicCatalogFactory<TTheme>(
       const id = options.id ?? config.defaultId;
       const functions = options.functions ?? config.createFunctions({locale: options.locale});
       const overrides = options.components ?? {};
-      const resolvedComponents: Array<AngularComponentImplementation | WebComponentImplementation> =
-        [
-          ...Object.entries(defaultComponents).map(([key, defaultValue]) => {
-            const impl = overrides[key] ?? defaultValue;
-            return impl.name ? impl : {...impl, name: defaultValue.name || key};
-          }),
-          ...(options.extraComponents ?? []),
-        ];
+      const resolvedComponents: AngularCatalogComponent[] = [
+        ...Object.entries(defaultComponents).map(([key, defaultValue]) => {
+          const impl = overrides[key] ?? defaultValue;
+          return impl.name ? impl : {...impl, name: defaultValue.name || key};
+        }),
+        ...(options.extraComponents ?? []),
+      ];
       return [
         id,
         config.protocolVersion,

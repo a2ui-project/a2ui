@@ -19,7 +19,7 @@ import {TestBed} from '@angular/core/testing';
 import {
   CatalogComponent,
   createComponentImplementation,
-  UniversalOnlyComponent,
+  isAngularComponentImplementation,
 } from '@a2ui/angular';
 import {isWebComponentImplementation} from '@a2ui/web_core/universal';
 import {A2uiText, TextApi} from '@a2ui/web_core/v0_9/basic_catalog';
@@ -79,7 +79,7 @@ describe('BasicCatalog', () => {
     for (const name of expectedNames) {
       const impl = catalog.components.get(name);
       expect(impl).withContext(`Missing component ${name}`).toBeDefined();
-      expect(impl?.component).toBe(UniversalOnlyComponent);
+      expect(isAngularComponentImplementation(impl)).toBeFalse();
       expect(isWebComponentImplementation(impl)).toBeTrue();
     }
   });
@@ -95,7 +95,8 @@ describe('BasicCatalog', () => {
       components: {text: A2uiText},
     });
     const wcText = wcCatalog.components.get('Text');
-    expect(wcText?.component).toBe(UniversalOnlyComponent);
+    expect(wcText).toBe(A2uiText);
+    expect(isAngularComponentImplementation(wcText)).toBeFalse();
     expect(isWebComponentImplementation(wcText) && wcText.tagName).toBe(A2uiText.tagName);
   });
 
