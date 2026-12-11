@@ -1,3 +1,11 @@
+## 0.14.1
+
+<!-- release-notes: a2ui-agent-sdk 0.14.1 range python/a2ui-agent-sdk/v0.14.0..ac188cda530814754cd65fe45de01e31933431a7 -->
+
+- Fix the `ExpressPromptGenerator` prompt so that models reply in plain text when no user interface is needed, instead of being told to always output A2UI Express ([#4675](https://github.com/a2ui-project/a2ui/issues/4675), [#4692](https://github.com/a2ui-project/a2ui/pull/4692)).
+- Fix the `ExpressPromptGenerator` surface targeting rule, which never described `surface(surfaceId, update=true)`. The rule now follows `allowed_messages`: it documents creating a surface when `createSurface` is allowed, `update=true` when `updateComponents` is allowed, and both when both are allowed or when `allowed_messages` is not set ([#4621](https://github.com/a2ui-project/a2ui/issues/4621), [#4692](https://github.com/a2ui-project/a2ui/pull/4692)).
+- Fix the `ExpressPromptGenerator` grammar rules to tell models to skip optional positional arguments with `_` and never with `null`, including before a validation message in `?` check rules ([#4675](https://github.com/a2ui-project/a2ui/issues/4675), [#4692](https://github.com/a2ui-project/a2ui/pull/4692)).
+
 ## 0.14.0
 
 <!-- release-notes: a2ui-agent-sdk 0.14.0 range python/a2ui-agent-sdk/v0.13.0..e832da6f4c03324164b0ce31fb73533c7ebb428d -->
