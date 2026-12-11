@@ -30,8 +30,11 @@ import {
   isChildSchema,
 } from './reference-map.js';
 import {Catalog, ComponentApi} from './types.js';
+import {ComponentModel} from '../state/component-model.js';
+import {SurfaceComponentsModel} from '../state/surface-components-model.js';
 import {V08_CHILD_REF_OPTIONS} from '../v0_8/standard_defs.js';
 import {V09_CHILD_REF_OPTIONS} from '../v0_9/standard_defs.js';
+import {ComponentIdSchema} from '../v1_0/schema/common-types.js';
 import {V10_CHILD_REF_OPTIONS} from '../v1_0/standard_defs.js';
 import {z} from 'zod';
 
@@ -614,6 +617,56 @@ describe('reference-map schema introspection', () => {
     assert.deepStrictEqual(
       analyzeChildRefSchema(z.union([sharedChild, sharedChild]), V10_CHILD_REF_OPTIONS),
       {isChild: true, isChildList: false},
+    );
+  });
+
+  it('excludes top-level envelope id from componentRefMap for Zod and raw JSON schemas', () => {
+    const zodTextApi: ComponentApi = {
+      name: 'Text',
+      schema: z.object({
+        id: ComponentIdSchema.optional(),
+        text: z.string(),
+      }),
+    };
+    const zodCardApi: ComponentApi = {
+      name: 'Card',
+      schema: z.object({
+        id: ComponentIdSchema.optional(),
+        child: ComponentIdSchema.optional(),
+      }),
+    };
+    const rawJsonApi = {
+      name: 'RawText',
+      schema: {
+        type: 'object',
+        properties: {
+          id: {$ref: 'https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentId'},
+          childSlot: {
+            $ref: 'https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentId',
+          },
+        },
+      },
+    } as unknown as ComponentApi;
+
+    const refMap = buildComponentRefMap(
+      [zodTextApi, zodCardApi, rawJsonApi],
+      V10_CHILD_REF_OPTIONS,
+    );
+    assert.deepStrictEqual(Array.from(refMap['Text'].singleRefs), []);
+    assert.deepStrictEqual(Array.from(refMap['Card'].singleRefs), ['child']);
+    assert.deepStrictEqual(Array.from(refMap['RawText'].singleRefs), ['childSlot']);
+
+    const catalog = new Catalog('envelope-id-cat', '1.0', [zodTextApi, zodCardApi]);
+    const model = new SurfaceComponentsModel(catalog);
+    model.addComponent(new ComponentModel('root', 'Card', {child: 'leaf'}, catalog));
+    model.addComponent(new ComponentModel('leaf', 'Text', {text: 'Hello'}, catalog));
+    assert.doesNotThrow(() => model.validateTopology({allowMissingRoot: false}));
+
+    const selfRefModel = new SurfaceComponentsModel(catalog);
+    selfRefModel.addComponent(new ComponentModel('root', 'Card', {child: 'root'}, catalog));
+    assert.throws(
+      () => selfRefModel.validateTopology({allowMissingRoot: false}),
+      (err: unknown) => err instanceof Error && err.name === 'A2uiRecursionError',
     );
   });
 });
