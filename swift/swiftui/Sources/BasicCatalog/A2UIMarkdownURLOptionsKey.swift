@@ -14,11 +14,6 @@
 
 import SwiftUI
 
-/// Environment key for the ``A2UIMarkdownURLOptions`` that ``A2UIText`` uses.
-public struct A2UIMarkdownURLOptionsKey: EnvironmentKey {
-  public static let defaultValue: A2UIMarkdownURLOptions = []
-}
-
 extension EnvironmentValues {
   /// The Markdown URL constructs that ``A2UIText`` renders, such as
   /// ``A2UIMarkdownURLOptions/links``. Empty by default.
@@ -27,8 +22,5 @@ extension EnvironmentValues {
   /// Surface(viewModel: surface, catalog: catalog)
   ///   .environment(\.a2uiMarkdownURLOptions, .links)
   /// ```
-  public var a2uiMarkdownURLOptions: A2UIMarkdownURLOptions {
-    get { self[A2UIMarkdownURLOptionsKey.self] }
-    set { self[A2UIMarkdownURLOptionsKey.self] = newValue }
-  }
+  @Entry public var a2uiMarkdownURLOptions: A2UIMarkdownURLOptions = []
 }

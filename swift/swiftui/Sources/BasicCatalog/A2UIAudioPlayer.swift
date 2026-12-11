@@ -34,6 +34,7 @@ extension BasicCatalogImplementation {
 /// SwiftUI component view for the A2UI Basic Catalog `AudioPlayer` component.
 public struct A2UIAudioPlayer: View {
   public let node: Node
+  @Environment(\.a2uiURLSanitizer) private var urlSanitizer
   @State private var model: A2UIAudioPlayerModel
 
   public init(
@@ -105,11 +106,12 @@ public struct A2UIAudioPlayer: View {
     .clipShape(.rect(cornerRadius: 10))
     .frame(maxWidth: .infinity)
     .onAppear {
-      model.load(urlString: urlString)
+      model.load(
+        urlString: urlString, allowedMediaDataTypes: urlSanitizer.allowedMediaDataTypes)
     }
     .a2uiAccessibilityElement(for: node, children: .contain)
     .onChange(of: urlString) { _, newURL in
-      model.load(urlString: newURL)
+      model.load(urlString: newURL, allowedMediaDataTypes: urlSanitizer.allowedMediaDataTypes)
     }
     .onDisappear {
       model.cleanUp()
