@@ -194,17 +194,14 @@ void main() {
       );
     });
 
-    test('a block cut off by the end of the response skips the tree '
-        'checks only for the surface it touches', () {
-      final open =
-          '<a2ui-json>${jsonEncode([
+    test('rejects an unclosed block with A2uiParseError and rolls back '
+        'state', () {
+      final state = RendererState([basic]);
+      final twoBlocks =
+          'First. ${block([
             create,
-            update([
-              column(['a']),
-            ]),
-          ])}';
-      final otherOpen =
-          '<a2ui-json>${jsonEncode([
+            update([text('root')]),
+          ])} Second. <a2ui-json>${jsonEncode([
             {
               'version': 'v0.9',
               'createSurface': {'surfaceId': 's2', 'catalogId': basic.id},
@@ -220,34 +217,46 @@ void main() {
             },
           ])}';
 
-      expect(emitted(parser().parseResponse(open)), hasLength(2));
+      late A2uiParseError caught;
       expect(
-        () => parser().parseResponse(
-          '${block([
-            create,
-            update([
-              column(['missing']),
-            ]),
-          ])} $otherOpen',
+        () {
+          try {
+            parser().parseResponse(twoBlocks, state: state);
+          } on A2uiParseError catch (e) {
+            caught = e;
+            rethrow;
+          }
+        },
+        throwsA(
+          isA<A2uiParseError>().having(
+            (e) => e.message,
+            'message',
+            contains('ended inside'),
+          ),
         ),
-        throwsIntegrity("non-existent component 'missing'"),
       );
+      expect(caught.partialResults, hasLength(3));
+      expect(caught.partialResults[0], isA<TextPart>());
+      expect(caught.partialResults[1], isA<A2uiPart>());
+      expect(caught.partialResults[2], isA<TextPart>());
+      expect(state.surfaceIds, isEmpty);
     });
 
-    test('a truncated block does not hold its components against later '
-        'turns', () {
-      // Direct JSON compiles a cut-off block that holds whole JSON, as
-      // Express compiles one as far as it goes.
+    test('leaves prior canvas state intact when a turn ends inside an '
+        'unclosed block', () {
       final RendererState state = canvas();
 
-      parser().parseResponse(
-        '<a2ui-json>${jsonEncode([
-          update([text('orphan')]),
-        ])}',
-        state: state,
+      expect(
+        () => parser().parseResponse(
+          '<a2ui-json>${jsonEncode([
+            update([text('orphan')]),
+          ])}',
+          state: state,
+        ),
+        throwsA(isA<A2uiParseError>()),
       );
 
-      expect(componentIds(state), contains('orphan'));
+      expect(componentIds(state), isNot(contains('orphan')));
       parser().parseResponse(block([changeA]), state: state);
       expect(components(state)['a'], containsPair('text', 'Changed'));
     });

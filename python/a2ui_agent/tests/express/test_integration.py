@@ -20,7 +20,7 @@ import os
 import unittest
 from typing import Any
 
-from a2ui.core import Catalog
+from a2ui.core import A2uiParseError, Catalog
 from a2ui.inference_formats import to_message_dicts, to_message_models
 from a2ui.inference_formats._shared import CatalogSchemaHelper
 from a2ui.inference_formats.express import ExpressCompiler, ExpressParser
@@ -186,7 +186,7 @@ This is bold.
         self.assertEqual(compiled_text, "# Heading 1\n\nThis is bold.\n\n- Item 1")
 
     def test_parser_unclosed_tag_parsing(self):
-        """Verify parser unclosed tag auto-closing and compilation with is_final=False."""
+        """Verify parse_response rejects unclosed tags while compile(is_final=False) tolerates them."""
         truncated_response = (
             "Here is the partial UI:\n"
             "<a2ui>\n"
@@ -194,12 +194,19 @@ This is bold.
             'text1 = Text("Hello")\n'
             'btn = Button("Cli'
         )
-        parts = ExpressParser([self.catalog]).parse_response(truncated_response)
-        self.assertEqual(len(parts), 2)
-        self.assertEqual(parts[0].text, "Here is the partial UI:")
-        self.assertIsNotNone(parts[1].a2ui)
+        parser = ExpressParser([self.catalog])
+        with self.assertRaises(A2uiParseError) as ctx:
+            parser.parse_response(truncated_response)
+        self.assertEqual(len(ctx.exception.partial_results), 1)
+        self.assertEqual(
+            ctx.exception.partial_results[0].text, "Here is the partial UI:"
+        )
 
-        compiled_components = to_message_dicts(parts[1].a2ui)[0]["createSurface"][
+        raw_parts = parser.unwrap(truncated_response)
+        self.assertEqual(len(raw_parts), 2)
+        self.assertFalse(raw_parts[1].is_final)
+        messages = parser.compile(raw_parts[1].part.a2ui_raw, is_final=False)
+        compiled_components = to_message_dicts(messages)[0]["createSurface"][
             "components"
         ]
         self.assertEqual(len(compiled_components), 2)

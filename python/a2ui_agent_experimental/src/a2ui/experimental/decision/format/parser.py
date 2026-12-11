@@ -34,7 +34,7 @@ from a2ui.agent import (
     TextPart,
     to_message_dicts,
 )
-from a2ui.core import A2uiError, CatalogApi
+from a2ui.core import A2uiError, A2uiParseError, CatalogApi
 from a2ui.core.schema import AgentToRendererMessage
 from a2ui.parser import JSON_PAYLOAD_START_RE, BlockLexer
 
@@ -273,7 +273,8 @@ class DecisionParser(Parser):
         """Parses a whole response, synthesizing each block in order.
 
         All blocks are committed to the state together: if any block fails,
-        the state is left as it was. Truncated blocks are skipped.
+        the state is left as it was. A block cut off before its closing tag
+        raises `A2uiParseError`.
 
         Args:
             content: The response text.
@@ -298,7 +299,12 @@ class DecisionParser(Parser):
                 for raw_part in raw_parts:
                     if isinstance(raw_part.part, TextPart):
                         parts.append(raw_part.part)
-                    elif isinstance(raw_part.part, RawA2uiPart) and raw_part.is_final:
+                    elif isinstance(raw_part.part, RawA2uiPart):
+                        if not raw_part.is_final:
+                            raise A2uiParseError(
+                                "The response ended inside an unclosed A2UI block,"
+                                " before its closing tag."
+                            )
                         messages = await self.compile_async(
                             raw_part.part.a2ui_raw,
                             renderer_state=target,

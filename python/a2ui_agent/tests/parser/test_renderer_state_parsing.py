@@ -210,13 +210,21 @@ def test_parse_response_rejects_an_unclosed_block():
         parser.parse_response("<a2ui-json>" + json.dumps([_CREATE]))
 
 
-def test_a_truncated_block_only_skips_the_surface_it_touches():
+def test_parse_response_rejects_an_unclosed_express_block_and_rolls_back():
     parser = ExpressParser([_BASIC])
-    closed_dangling = '<a2ui>\nsurface("s1")\nroot = Column([missing])\n</a2ui>'
-    truncated_other = '<a2ui>\nsurface("s2")\nroot = Column([a])\na = Text("hi"'
+    state = RendererState([_BASIC])
+    two_blocks = (
+        'First.\n<a2ui>\nsurface("a")\nroot = Text("one")\n</a2ui>\n'
+        'Second.\n<a2ui>\nsurface("b")\nroot = Column([x, y])\nx = Text("two")'
+    )
 
-    with pytest.raises(A2uiIntegrityError, match="Dangling reference"):
-        parser.parse_response(closed_dangling + "\n" + truncated_other)
+    with pytest.raises(A2uiParseError, match="ended inside") as excinfo:
+        parser.parse_response(two_blocks, state=state)
+
+    partial = getattr(excinfo.value, "partial_results")
+    assert [type(p) for p in partial] == [TextPart, A2uiPart, TextPart]
+    assert _text_of(partial) == "First.Second."
+    assert state.surface_ids == []
 
 
 def test_close_checks_the_tree_of_an_unwrapped_stream():
@@ -464,24 +472,18 @@ def test_a_failed_tree_check_keeps_only_the_text_in_partial_results():
     assert state.surface_ids == []
 
 
-class _TruncationTolerantParser(DirectJsonParser):
-    """Compiles a cut-off block as far as it goes, as Express does."""
+def test_unclosed_block_leaves_prior_canvas_state_intact():
+    direct = DirectJsonParser([_BASIC])
+    express = ExpressParser([_BASIC])
+    state = _canvas(direct)
 
-    def compile(self, format_content: str, *, is_final: bool = True) -> list[Any]:
-        del is_final
-        return super().compile(format_content)
+    with pytest.raises(A2uiParseError, match="ended inside"):
+        express.parse_response(
+            '<a2ui>\nsurface("s")\norphan = Text("orphan")\n', state=state
+        )
 
-
-def test_a_truncated_block_does_not_hold_its_components_against_later_turns():
-    parser = _TruncationTolerantParser([_BASIC])
-    state = _canvas(parser)
-
-    parser.parse_response(
-        "<a2ui-json>" + json.dumps([_update(_text("orphan"))]), state=state
-    )
-
-    assert "orphan" in _component_ids(state)
-    parser.parse_response(_block(_CHANGE_A), state=state)
+    assert "orphan" not in _component_ids(state)
+    direct.parse_response(_block(_CHANGE_A), state=state)
     assert _components(state)["a"]["text"] == "Changed"
 
 
