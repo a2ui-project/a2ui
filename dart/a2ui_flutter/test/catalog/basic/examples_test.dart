@@ -19,18 +19,16 @@ import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:a2ui_flutter/basic_catalog.dart' as v1_0;
 import 'package:a2ui_flutter/v0_9/basic_catalog.dart' as v0_9;
-// ignore: deprecated_member_use, see https://github.com/a2ui-project/a2ui/issues/3235
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:json_schema_builder/json_schema_builder.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../support/fake_video_player_platform.dart';
 import '../../support/image_server.dart';
 import '../../support/surface_harness.dart';
 
 final Schema _dynamicNumber = Schema.fromMap({
-  r'$ref':
-      'https://a2ui.org/specification/v0_9/common_types.json#/\$defs/DynamicNumber',
+  r'$ref': 'https://a2ui.org/specification/v0_9/common_types.json#/\$defs/DynamicNumber',
 });
 
 /// Stand-ins for the custom components an example names in
@@ -146,7 +144,7 @@ List<_Example> _examplesIn(
 void main() {
   final Map<String, List<_Example>> examplesByVersion = {
     'v0.9': _examplesIn(
-      '../../specification/v0_9/catalogs/basic/examples',
+      '../../catalogs/basic/v0_9/examples',
       v0_9.basicCatalog,
     ),
     '1.0': _examplesIn('../../catalogs/basic/v1/examples', v1_0.basicCatalog),

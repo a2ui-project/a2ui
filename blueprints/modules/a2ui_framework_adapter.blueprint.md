@@ -393,7 +393,7 @@ Angular passes a `TemplateRef`, Angular's way to hand over a view factory, rende
 5. **Layout.** A fallback that renders UI is a real child and takes a slot like any other. Any container that gives each child a slot of its own (a widget per child, an item element such as `<li>`, a per-item layout modifier) must leave out children that render nothing, wrapper included, so they get no slot, marker or gap. Where every child needs a widget (Flutter), the adapter provides a per-child helper that returns the child's view or its fallback, or no widget when it renders nothing (for example `buildChildOrNull(context, node) -> Widget?`). A container can then keep each surviving widget paired with its node (for per-child weights), and simple containers can write `[for (final c in nodes) ?buildChildOrNull(context, c)]`. Containers in the basic catalog use it, and custom containers should too.
 6. **Identity.** A fallback renders in the node's slot, under the node's `instanceId` key. When the component arrives, the real view replaces it in place without remounting the parent.
 7. **No reporting.** Builders run during rendering and must not be relied on for error reporting. The resolver (or the adapter, for errors it detects itself) has already reported the error once to the surface's error channel. An exception thrown by a builder is logged, and that node renders nothing.
-8. **No built-in timing.** Adapters do not delay fallbacks. A fallback that should appear only after a node has been pending for a while does its own timing, so the delay can depend on `parentComponentType`.
+8. **No built-in timing.** Adapters do not delay fallbacks. A fallback that should appear only after a node has been pending for a while does its own timing, so the delay can depend on `parentComponentType`. Where containers decide a child's slot from what its builder returns (rule 5), a fallback that returns a view holds its slot from the start, even while that view shows nothing. To take no slot until it is ready, the fallback returns null and its surface is rebuilt when it should appear.
 
 #### Not in this version
 
@@ -428,7 +428,7 @@ The v1.0 basic catalog adds `TextField.placeholder`, `Video.posterUrl`, and `Sli
    - Register the Core SDK's basic catalog `FunctionImplementation`s for that protocol version alongside the components, since Core evaluates every function call in props and actions.
    - Export the v1.0 catalog from the primary catalog entrypoint (with `protocolVersion: 'v1.0'`) and the v0.9 catalog from the `./v0_9` subpath (with `protocolVersion: 'v0.9'`).
 
-Follow the Basic Catalog Implementation Guide for each catalog version: [v1.0](../../catalogs/basic/v1/basic_catalog_implementation_guide.md) and [v0.9.1](../../specification/v0_9_1/docs/basic_catalog_implementation_guide.md).
+Follow the Basic Catalog Implementation Guide for each catalog version: [v1.0](../../catalogs/basic/v1/basic_catalog_implementation_guide.md) and [v0.9.1](../../catalogs/basic/v0_9_1/basic_catalog_implementation_guide.md).
 
 ---
 
@@ -527,7 +527,7 @@ The Gallery App is a comprehensive development, demonstration, and debugging too
 
 The Gallery App implements a three-column layout:
 
-1. **Left Column (Sample Navigation)**: A list of available A2UI sample scenarios, grouped by protocol version, with a version selector. Each version loads its own example set: the v0.9 examples from `specification/v0_9/catalogs/basic/examples` and the v1.0 examples from `catalogs/basic/v1/examples`.
+1. **Left Column (Sample Navigation)**: A list of available A2UI sample scenarios, grouped by protocol version, with a version selector. Each version loads its own example set: the v0.9 examples from `catalogs/basic/v0_9/examples` and the v1.0 examples from `catalogs/basic/v1/examples`.
 2. **Center Column (Rendering & Messages)**:
    - **Surface Preview**: Renders the active A2UI `Surface`.
    - **JSON Message Stream**: Displays the sequence of A2UI messages.

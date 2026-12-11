@@ -148,9 +148,15 @@ String _stripSentinelTags(String text) {
 /// no catalog, its `surface(...)` line may not name one, and every component
 /// and function call carries the id of its catalog.
 class ExpressCompiler {
-  /// The first of [catalogs] is the default for a surface that does not name
-  /// its catalog.
-  ExpressCompiler(this.catalogs);
+  /// A lone catalog in [catalogs] is the catalog of every surface; with several
+  /// v1.0 catalogs, a surface has no catalog of its own.
+  ///
+  /// Throws [A2uiCatalogError] if two of [catalogs] share an id, if they
+  /// target different protocol versions, or if several target a version before
+  /// v1.0.
+  ExpressCompiler(this.catalogs) {
+    checkMixedCatalogs(catalogs);
+  }
 
   final List<CatalogApi> catalogs;
 
@@ -173,15 +179,20 @@ class ExpressCompiler {
 
   /// Compiles the content of one block, without its sentinel tags.
   ///
+  /// When [surfaceId] is provided, statements that do not declare a `surface()`
+  /// directive (or a `surface()` directive without an explicit `surfaceId`)
+  /// target [surfaceId] instead of [defaultSurfaceId].
+  ///
   /// Throws [A2uiParseError] if [source] is not valid Express,
   /// [A2uiValidationError] if it names anything the catalogs do not declare,
   /// a component does not match its schema, or the block uses something the
   /// catalogs' version has no message for, and [A2uiCatalogError] if there are
-  /// no [catalogs] or they target different versions.
-  List<AgentToRendererMessage> compile(String source) {
+  /// no [catalogs].
+  List<AgentToRendererMessage> compile(String source, {String? surfaceId}) {
     if (catalogs.isEmpty) {
       throw A2uiCatalogError('Compiling Express needs at least one catalog.');
     }
+    final String effectiveSurfaceId = surfaceId ?? defaultSurfaceId;
     final List<ExpressStatement> statements = parseExpress(
       _stripSentinelTags(source),
     );
@@ -194,14 +205,17 @@ class ExpressCompiler {
     final envelopes = <Map<String, Object?>>[];
     var calls = 0;
     final callIds = <String>{};
-    for (final Object operation in _operations(statements)) {
+    for (final Object operation in _operations(
+      statements,
+      defaultSurface: effectiveSurfaceId,
+    )) {
       switch (operation) {
         case _Surface():
           envelopes.addAll(_SurfaceCompiler(this, operation).compile());
         case _StandaloneCall(:final CallNode call, :final _Surface? surface):
           final Map<String, Object?> envelope = _SurfaceCompiler(
             this,
-            surface ?? _Surface(defaultSurfaceId, _surfaceHelper(null)),
+            surface ?? _Surface(effectiveSurfaceId, _surfaceHelper(null)),
           ).callRendererFunction(call, ++calls);
           // The renderer answers each call by its id, so no two may share
           // one.
@@ -245,7 +259,10 @@ class ExpressCompiler {
   /// function calls, in block order.
   ///
   /// A deletion is the id of the surface to delete.
-  List<Object> _operations(List<ExpressStatement> statements) {
+  List<Object> _operations(
+    List<ExpressStatement> statements, {
+    String defaultSurface = defaultSurfaceId,
+  }) {
     final operations = <Object>[];
     _Surface? current;
     for (final statement in statements) {
@@ -267,7 +284,7 @@ class ExpressCompiler {
             );
           }
           current = _Surface(
-            _stringArgument(call, 0, 'surfaceId') ?? defaultSurfaceId,
+            _stringArgument(call, 0, 'surfaceId') ?? defaultSurface,
             _surfaceHelper(_stringArgument(call, 1, 'catalogId')),
             rawExtensions: rawExtensions,
             hasSurfaceDirective: true,
@@ -288,7 +305,7 @@ class ExpressCompiler {
             when _v1 && !_declaresComponent(call):
           // A call before any surface line names the variables of the
           // default surface, which the lines after it may assign.
-          current ??= _Surface(defaultSurfaceId, _surfaceHelper(null));
+          current ??= _Surface(defaultSurface, _surfaceHelper(null));
           operations.add(_StandaloneCall(call, current));
         case ExpressionStatement(value: CallNode(:final String name)):
           throw A2uiValidationError(
@@ -304,7 +321,7 @@ class ExpressCompiler {
             'An expression must be assigned to a variable or a data path.',
           );
         case AssignmentStatement():
-          current ??= _Surface(defaultSurfaceId, _surfaceHelper(null));
+          current ??= _Surface(defaultSurface, _surfaceHelper(null));
           // The default surface is created on its first assignment, even
           // when a call before it named its variables.
           if (!operations.contains(current)) operations.add(current);
@@ -1230,9 +1247,8 @@ class _SurfaceCompiler {
               return enumOf(helper.propertySchema(name, prop)) != null;
             }
 
-            if ([
-              for (int idx = position; idx < target; idx++) idx,
-            ].every(canSkip)) {
+            if ([for (int idx = position; idx < target; idx++) idx]
+                .every(canSkip)) {
               position = target;
               moved = true;
             }
@@ -1453,9 +1469,8 @@ class _SurfaceCompiler {
   (List<ExpressNode>, String?) _checkArguments(CheckNode check) {
     if (!_v1) return (check.args, null);
     for (final (int index, ExpressNode arg) in check.args.indexed) {
-      if (arg case MapNode(
-        entries: {'catalogId': final ExpressNode node},
-      ) when arg.entries.length == 1) {
+      if (arg case MapNode(entries: {'catalogId': final ExpressNode node})
+          when arg.entries.length == 1) {
         if (node case LiteralNode(value: final String catalogId)) {
           return ([...check.args]..removeAt(index), catalogId);
         }

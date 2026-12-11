@@ -17,6 +17,7 @@ import 'dart:convert';
 
 import 'package:json_schema_builder/json_schema_builder.dart'
     hide ValidationResult;
+import 'package:preact_signals/preact_signals.dart' show SignalEffectException;
 
 import '../core/catalog.dart';
 import '../core/common.dart';
@@ -28,6 +29,7 @@ import '../primitives/protocol_version.dart';
 import '../primitives/reactivity.dart';
 import '../validation/component_graph.dart' show maxFunctionCallArgs;
 import '../validation/schema_resolution.dart';
+import 'schema_defaults.dart';
 import 'validation_result_coercion.dart';
 
 /// A function that invokes a catalog function by name.
@@ -80,7 +82,8 @@ class _SignalDataSubscription<T extends Object?>
 
 /// A dynamic value as [DataContext.resolveSignalWithPending] reports it:
 /// its current `value`, and whether that value is a placeholder for an
-/// agent call whose response has not arrived (`pending`).
+/// agent call or asynchronous local function whose result has not arrived
+/// (`pending`).
 typedef DynamicValueState = ({Object? value, bool pending});
 
 /// Provides data access relative to a specific path in the DataModel.
@@ -124,16 +127,24 @@ class DataContext {
   /// [FunctionApi.requiresUserActivation] is set runs only when this is true.
   final bool isUserActivated;
 
-  /// With [onError], failed invocations are reported and resolve to null.
+  /// Whether this context evaluates an agent-initiated `callRendererFunction`.
+  final bool _isAgentCall;
+
+  /// Optional package-internal precheck run before evaluating nested `@call`
+  /// arguments in agent-initiated contexts.
+  final void Function(String name, String? catalogId, DataContext context)?
+  _precheckFunction;
+
+  /// With [_onError], failed invocations are reported and resolve to null.
   /// Without it, the original exception is rethrown.
   ///
   /// A function call naming no `catalogId` runs through [invoke]. From v1.0
-  /// one that names a catalog runs through the invoker [invokerForCatalog]
-  /// returns for it; without [invokerForCatalog], such a call fails with
+  /// one that names a catalog runs through the invoker [_invokerForCatalog]
+  /// returns for it; without [_invokerForCatalog], such a call fails with
   /// [A2uiCatalogError]. Before v1.0 a call carries no `catalogId`, so every
   /// call runs through [invoke].
   ///
-  /// On a v1.0 context with [callAgentFunction], a call whose catalog
+  /// On a v1.0 context with [_callAgentFunction], a call whose catalog
   /// resolves but has no function of that name is sent to the agent instead,
   /// naming the catalog it resolved to, wherever its result can wait: in a
   /// [resolveSignal] binding, a check, or an action; see
@@ -152,24 +163,23 @@ class DataContext {
     this.dataModel,
     FunctionInvoker invoke,
     this.path, {
-    ExpressionErrorReporter? onError,
+    this._onError,
     this.protocolVersion,
-    CatalogInvokerResolver? invokerForCatalog,
+    this._invokerForCatalog,
     this.parent,
     int? index,
     MissingDataReporter? onMissingData,
     this.isUserActivated = false,
-    AgentFunctionCaller? callAgentFunction,
-  })  : _invoke = invoke,
-        _onError = onError,
-        _invokerForCatalog = invokerForCatalog,
-        _explicitIndex = index,
-        _callCatalogId = parent?._callCatalogId,
-        _callCatalogInvoker = parent?._callCatalogInvoker,
-        _onMissingData = onMissingData ?? parent?._onMissingData,
-        _warnedPaths = parent?._warnedPaths ?? <String>{},
-        _callAgentFunction = callAgentFunction,
-        _agentCalls = parent?._agentCalls ?? _AgentCallCache();
+    this._callAgentFunction,
+  }) : _invoke = invoke,
+       _isAgentCall = parent?._isAgentCall ?? false,
+       _precheckFunction = parent?._precheckFunction,
+       _explicitIndex = index,
+       _callCatalogId = parent?._callCatalogId,
+       _callCatalogInvoker = parent?._callCatalogInvoker,
+       _onMissingData = onMissingData ?? parent?._onMissingData,
+       _warnedPaths = parent?._warnedPaths ?? <String>{},
+       _agentCalls = parent?._agentCalls ?? _AgentCallCache();
 
   static const String _inheritCallCatalog = '\x00inherit';
 
@@ -177,31 +187,31 @@ class DataContext {
     this.dataModel,
     this._invoke,
     this.path, {
-    required ExpressionErrorReporter? onError,
+    required this._onError,
     required this.protocolVersion,
-    required CatalogInvokerResolver? invokerForCatalog,
+    required this._invokerForCatalog,
     required this.isUserActivated,
-    required AgentFunctionCaller? callAgentFunction,
-    required _AgentCallCache agentCalls,
+    required this._isAgentCall,
+    void Function(String name, String? catalogId, DataContext context)?
+    precheckFunction,
+    required this._callAgentFunction,
+    required this._agentCalls,
     this.parent,
     int? index,
     String? callCatalogId = _inheritCallCatalog,
     FunctionInvoker? callCatalogInvoker,
     MissingDataReporter? onMissingData,
     Set<String>? warnedPaths,
-  })  : _onError = onError,
-        _invokerForCatalog = invokerForCatalog,
-        _callAgentFunction = callAgentFunction,
-        _agentCalls = agentCalls,
-        _explicitIndex = index,
-        _callCatalogId = identical(callCatalogId, _inheritCallCatalog)
-            ? parent?._callCatalogId
-            : callCatalogId,
-        _callCatalogInvoker = identical(callCatalogId, _inheritCallCatalog)
-            ? (callCatalogInvoker ?? parent?._callCatalogInvoker)
-            : callCatalogInvoker,
-        _onMissingData = onMissingData ?? parent?._onMissingData,
-        _warnedPaths = warnedPaths ?? parent?._warnedPaths ?? <String>{};
+  }) : _precheckFunction = precheckFunction ?? parent?._precheckFunction,
+       _explicitIndex = index,
+       _callCatalogId = identical(callCatalogId, _inheritCallCatalog)
+           ? parent?._callCatalogId
+           : callCatalogId,
+       _callCatalogInvoker = identical(callCatalogId, _inheritCallCatalog)
+           ? (callCatalogInvoker ?? parent?._callCatalogInvoker)
+           : callCatalogInvoker,
+       _onMissingData = onMissingData ?? parent?._onMissingData,
+       _warnedPaths = warnedPaths ?? parent?._warnedPaths ?? <String>{};
 
   String? get _activeCallCatalogId => _callCatalogId;
 
@@ -217,10 +227,9 @@ class DataContext {
     for (DataContext? ctx = this; ctx != null; ctx = ctx.parent) {
       final int? explicit = ctx._explicitIndex;
       if (explicit != null) return explicit;
-      final String last = ctx.path.split('/').lastWhere(
-            (segment) => segment.isNotEmpty,
-            orElse: () => '',
-          );
+      final String last = ctx.path
+          .split('/')
+          .lastWhere((segment) => segment.isNotEmpty, orElse: () => '');
       // tryParse: a digit run too long for an int is not an index.
       final int? parsed = _digits.hasMatch(last) ? int.tryParse(last) : null;
       if (parsed != null) return parsed;
@@ -308,14 +317,15 @@ class DataContext {
       final callName = part['call'] as String;
       final Object? rawArgs = part['args'];
       final Object? existingCatalogId = part['catalogId'];
-      final String? catalogId =
-          !callName.startsWith('@') ? _activeCallCatalogId : null;
+      final String? catalogId = !callName.startsWith('@')
+          ? _activeCallCatalogId
+          : null;
       return <String, Object?>{
         '@call': callName,
         if (existingCatalogId != null)
           'catalogId': existingCatalogId
-        else if (catalogId != null)
-          'catalogId': catalogId,
+        else
+          'catalogId': ?catalogId,
         'args': <String, Object?>{
           if (rawArgs is Map)
             for (final MapEntry<Object?, Object?> entry in rawArgs.entries)
@@ -411,6 +421,13 @@ class DataContext {
           return keepFailed ? _failedArg : null;
         }
         final call = FunctionCall.fromJson(_asStringKeyedMap(value));
+        if (_isAgentCall && !call.call.startsWith('@')) {
+          _precheckFunction?.call(
+            call.call,
+            call.catalogId ?? _activeCallCatalogId,
+            this,
+          );
+        }
         final args = <String, dynamic>{};
         for (final MapEntry<String, dynamic> entry in call.args.entries) {
           args[entry.key] = _resolveDynamicValue(
@@ -440,8 +457,9 @@ class DataContext {
         final result = <String, dynamic>{};
         for (final MapEntry<String, dynamic> entry in stringMap.entries) {
           final String keyStr = entry.key;
-          final String unescapedKey =
-              keyStr.startsWith('@@') ? keyStr.substring(1) : keyStr;
+          final String unescapedKey = keyStr.startsWith('@@')
+              ? keyStr.substring(1)
+              : keyStr;
           result[unescapedKey] = _resolveDynamicValue(
             entry.value,
             depth + 1,
@@ -523,7 +541,9 @@ class DataContext {
     Object? value,
     int depth, {
     bool keepFailed = false,
+    bool keepPending = false,
   }) {
+    final bool propagatePending = keepPending || keepFailed;
     if (depth > maxDynamicValueDepth) {
       _reportDepthExceeded();
       return signal(keepFailed ? _failedArg : null);
@@ -541,44 +561,12 @@ class DataContext {
             return keepFailed ? _failedArg : null;
           });
         }
-        final call = FunctionCall.fromJson(_asStringKeyedMap(value));
-        final Map<String, ReadonlySignal<Object?>> argSignals = {
-          for (final MapEntry<String, dynamic> entry in call.args.entries)
-            entry.key: _resolveSignal(
-              entry.value,
-              depth + 1,
-              keepFailed: true,
-            ),
-        };
-        String? lastAgentKey;
-        _AgentCall? lastAgentCall;
-        return computed(() {
-          final args = <String, dynamic>{
-            for (final MapEntry<String, ReadonlySignal<Object?>> entry
-                in argSignals.entries)
-              entry.key: entry.value.value,
-          };
-          if (_containsFailedArg(args)) return keepFailed ? _failedArg : null;
-          if (_containsPendingArg(args)) {
-            return keepFailed ? _pendingArg : null;
-          }
-          final Object? result = _evaluateFunction(
-            call,
-            args,
-            keepFailed: keepFailed,
-            canSend: true,
-            lastAgentKey: lastAgentKey,
-            lastAgentCall: lastAgentCall,
-            onAgentCall: (key, entry) {
-              lastAgentKey = key;
-              lastAgentCall = entry;
-            },
-          );
-          if (result is ReadonlySignal) {
-            return result.value;
-          }
-          return result;
-        });
+        return _resolveFunctionCallSignal(
+          FunctionCall.fromJson(_asStringKeyedMap(value)),
+          depth,
+          keepFailed: keepFailed,
+          propagatePending: propagatePending,
+        );
       }
       if (value is Map) {
         final Map<String, dynamic> stringMap = _asStringKeyedMap(value);
@@ -588,12 +576,18 @@ class DataContext {
         }
         final entries = <String, ReadonlySignal<Object?>>{
           for (final MapEntry<String, dynamic> e in stringMap.entries)
-            (e.key.startsWith('@@') ? e.key.substring(1) : e.key):
-                _resolveSignal(e.value, depth + 1, keepFailed: keepFailed),
+            (e.key.startsWith('@@')
+                ? e.key.substring(1)
+                : e.key): _resolveSignal(
+              e.value,
+              depth + 1,
+              keepFailed: keepFailed,
+              keepPending: propagatePending,
+            ),
         };
-        return computed(() => {
-              for (final e in entries.entries) e.key: e.value.value,
-            });
+        return computed(
+          () => {for (final e in entries.entries) e.key: e.value.value},
+        );
       }
     } else {
       if (isDataBinding(value)) {
@@ -601,23 +595,12 @@ class DataContext {
         return _watchBinding(resolvePath(pathVal));
       }
       if (isFunctionCall(value)) {
-        final call = FunctionCall.fromJson(_asStringKeyedMap(value as Map));
-        final Map<String, ReadonlySignal<Object?>> argSignals = {
-          for (final MapEntry<String, dynamic> entry in call.args.entries)
-            entry.key: _resolveSignal(entry.value, depth + 1),
-        };
-        return computed(() {
-          final args = <String, dynamic>{
-            for (final MapEntry<String, ReadonlySignal<Object?>> entry
-                in argSignals.entries)
-              entry.key: entry.value.value,
-          };
-          final Object? result = _evaluateFunction(call, args);
-          if (result is ReadonlySignal) {
-            return result.value;
-          }
-          return result;
-        });
+        return _resolveFunctionCallSignal(
+          FunctionCall.fromJson(_asStringKeyedMap(value as Map)),
+          depth,
+          keepFailed: keepFailed,
+          propagatePending: propagatePending,
+        );
       }
       if (value is Map) {
         final Map<String, dynamic> stringMap = _asStringKeyedMap(value);
@@ -626,7 +609,11 @@ class DataContext {
         }
         final Map<String, ReadonlySignal<Object?>> entries = {
           for (final MapEntry<String, dynamic> entry in stringMap.entries)
-            entry.key: _resolveSignal(entry.value, depth + 1),
+            entry.key: _resolveSignal(
+              entry.value,
+              depth + 1,
+              keepPending: propagatePending,
+            ),
         };
         return computed(
           () => {
@@ -643,11 +630,119 @@ class DataContext {
       }
       final List<ReadonlySignal<Object?>> items = [
         for (final item in value)
-          _resolveSignal(item, depth + 1, keepFailed: keepFailed),
+          _resolveSignal(
+            item,
+            depth + 1,
+            keepFailed: keepFailed,
+            keepPending: propagatePending,
+          ),
       ];
       return computed(() => [for (final item in items) item.value]);
     }
     return signal(value);
+  }
+
+  /// Resolves a reactive [call] signal for both v1.0 (`@call`) and pre-1.0
+  /// (`call`) expressions, tracking any [Future] returned by a local function
+  /// per binding so the binding stays pending until settled and ignores stale
+  /// completions when arguments change.
+  ReadonlySignal<Object?> _resolveFunctionCallSignal(
+    FunctionCall call,
+    int depth, {
+    required bool keepFailed,
+    required bool propagatePending,
+  }) {
+    final Map<String, ReadonlySignal<Object?>> argSignals = {
+      for (final MapEntry<String, dynamic> entry in call.args.entries)
+        entry.key: _resolveSignal(
+          entry.value,
+          depth + 1,
+          keepFailed: atLeastV10,
+          keepPending: true,
+        ),
+    };
+    String? lastAgentKey;
+    _AgentCall? lastAgentCall;
+    Object? lastAsyncArgs;
+    _LocalAsyncCall? lastAsyncCall;
+    void invalidateAsync() {
+      lastAsyncCall?.stale = true;
+      lastAsyncCall = null;
+      lastAsyncArgs = null;
+    }
+
+    final ReadonlySignal<Object?> invocation = computed(() {
+      if (_isAgentCall && !call.call.startsWith('@')) {
+        _precheckFunction?.call(
+          call.call,
+          call.catalogId ?? _activeCallCatalogId,
+          this,
+        );
+      }
+      final args = <String, dynamic>{
+        for (final MapEntry<String, ReadonlySignal<Object?>> entry
+            in argSignals.entries)
+          entry.key: entry.value.value,
+      };
+      if (atLeastV10 && _containsFailedArg(args)) {
+        invalidateAsync();
+        return keepFailed ? _failedArg : null;
+      }
+      if (_containsPendingArg(args)) {
+        invalidateAsync();
+        return propagatePending ? _pendingArg : null;
+      }
+      if (lastAsyncCall != null && _argsEqual(lastAsyncArgs, args)) {
+        return _localAsyncCallValue(
+          lastAsyncCall!,
+          keepFailed: keepFailed,
+          keepPending: propagatePending,
+        );
+      }
+      invalidateAsync();
+      // Snapshot before invoking so a function that mutates `args` cannot
+      // cause `_argsEqual` to fail on re-evaluation and loop.
+      final Object? argsSnapshot = _frozen(args);
+      final Object? result = atLeastV10
+          ? _evaluateFunction(
+              call,
+              args,
+              keepFailed: keepFailed,
+              canSend: true,
+              lastAgentKey: lastAgentKey,
+              lastAgentCall: lastAgentCall,
+              onAgentCall: (key, entry) {
+                lastAgentKey = key;
+                lastAgentCall = entry;
+              },
+            )
+          : _evaluateFunction(call, args);
+      if (result is Future<Object?>) {
+        final _LocalAsyncCall entry = _startLocalAsyncCall(result, call.call);
+        lastAsyncCall = entry;
+        lastAsyncArgs = argsSnapshot;
+        return _localAsyncCallValue(
+          entry,
+          keepFailed: keepFailed,
+          keepPending: propagatePending,
+        );
+      }
+      return result;
+    });
+    // Read any returned ReadonlySignal in a separate computed so updates to it
+    // do not re-invoke the function (e.g. formatString with an async part).
+    return computed(() {
+      final Object? result;
+      try {
+        result = invocation.value;
+      } on SignalEffectException catch (wrapped) {
+        Error.throwWithStackTrace(
+          wrapped.error as Object,
+          wrapped.stackTrace ?? StackTrace.current,
+        );
+      }
+      return result is ReadonlySignal ? result.value : result;
+    });
   }
 
   /// The error for a v1.0 call to a reserved `@` system function that has a
@@ -732,7 +827,8 @@ class DataContext {
         // or failed, even after the shared cache evicts it, so a failing
         // agent is not asked again in a loop. A cancelled call is not kept:
         // it is sent again the next time the binding evaluates.
-        final _AgentCall? own = lastAgentKey == key &&
+        final _AgentCall? own =
+            lastAgentKey == key &&
                 lastAgentCall != null &&
                 !lastAgentCall.cancelled
             ? lastAgentCall
@@ -744,11 +840,18 @@ class DataContext {
           return _agentCallValue(existing, keepFailed: keepFailed);
         }
         if (caller == null) rethrow;
-        final _AgentCall entry = _agentCall(call, catalogId, args, caller);
+        final _AgentCall entry = _agentCall(
+          call,
+          catalogId,
+          args,
+          caller,
+          outboundArgs: _outboundArgs(error, args),
+        );
         onAgentCall?.call(key, entry);
         return _agentCallValue(entry, keepFailed: keepFailed);
       }
     } catch (error) {
+      if (_isAgentCall && isInvalidFunctionCallError(error)) rethrow;
       if (_onError == null) rethrow;
       _report(error, call.call);
       return keepFailed ? _failedArg : null;
@@ -763,6 +866,78 @@ class DataContext {
     if (entry.pending) return keepFailed ? _pendingArg : null;
     if (entry.failed) return keepFailed ? _failedArg : null;
     return entry.value.value;
+  }
+
+  /// Tracks [future] returned by a local catalog function named [functionName]
+  /// so the binding stays pending until it settles, ignores completions after
+  /// the call becomes stale, and reports errors as `EXPRESSION_ERROR`.
+  _LocalAsyncCall _startLocalAsyncCall(
+    Future<Object?> future,
+    String functionName,
+  ) {
+    final entry = _LocalAsyncCall();
+    future.then<void>(
+      (Object? value) {
+        if (entry.stale) return;
+        batch(() {
+          entry.pending = false;
+          entry.value.value = value;
+          entry.version.value++;
+        });
+      },
+      onError: (Object error) {
+        if (entry.stale) return;
+        batch(() {
+          entry.pending = false;
+          entry.failed = true;
+          entry.version.value++;
+        });
+        _report(error, functionName);
+      },
+    );
+    return entry;
+  }
+
+  /// The value a tracked local async call gives a binding: the settled value
+  /// (unwrapping a [ReadonlySignal]), or null / [_pendingArg] / [_failedArg]
+  /// while pending or after failure.
+  static Object? _localAsyncCallValue(
+    _LocalAsyncCall entry, {
+    required bool keepFailed,
+    required bool keepPending,
+  }) {
+    entry.version.value;
+    if (entry.pending) return keepPending ? _pendingArg : null;
+    if (entry.failed) return keepFailed ? _failedArg : null;
+    final Object? value = entry.value.value;
+    if (value is ReadonlySignal) return value.value;
+    return value;
+  }
+
+  /// Deep equality for function-call arguments that treats two `double.nan`
+  /// values as equal so a `NaN` argument does not trigger repeated async
+  /// invocations when a binding re-evaluates.
+  static bool _argsEqual(Object? a, Object? b) {
+    if (identical(a, b)) return true;
+    if (a is double && b is double && a.isNaN && b.isNaN) return true;
+    if (a is List && b is List) {
+      if (a.length != b.length) return false;
+      for (var i = 0; i < a.length; i++) {
+        if (!_argsEqual(a[i], b[i])) return false;
+      }
+      return true;
+    }
+    if (a is Map && b is Map) {
+      if (a.length != b.length) return false;
+      for (final MapEntry<Object?, Object?> entry in a.entries) {
+        if (!b.containsKey(entry.key) ||
+            !_argsEqual(entry.value, b[entry.key])) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return a == b;
   }
 
   static const String _indexFunctionName = '@index';
@@ -857,7 +1032,7 @@ class DataContext {
     if (catalogId == null) {
       final DataContext callContext = atLeastV10 && _callCatalogId != null
           ? (_withCallCatalog(null)
-            .._marksExecutionFailures = _marksExecutionFailures)
+              .._marksExecutionFailures = _marksExecutionFailures)
           : this;
       if (!identical(callContext, this)) _marksExecutionFailures = false;
       return _invoke(name, args, callContext);
@@ -872,9 +1047,10 @@ class DataContext {
     final CatalogInvokerResolver? invokerForCatalog = _invokerForCatalog;
     if (invokerForCatalog != null) {
       final FunctionInvoker resolvedInvoker = invokerForCatalog(catalogId);
-      final DataContext callContext =
-          _withCallCatalog(catalogId, resolvedInvoker)
-            .._marksExecutionFailures = _marksExecutionFailures;
+      final DataContext callContext = _withCallCatalog(
+        catalogId,
+        resolvedInvoker,
+      ).._marksExecutionFailures = _marksExecutionFailures;
       _marksExecutionFailures = false;
       return resolvedInvoker(name, args, callContext);
     }
@@ -903,42 +1079,47 @@ class DataContext {
     return error.catalogId;
   }
 
+  /// The arguments a call that failed locally with [error] sends to the
+  /// agent: for a [SchemaOnlyFunction], the ones its schema checked, with
+  /// defaults, and otherwise its resolved [args] as they are.
+  static Map<String, Object?> _outboundArgs(
+    A2uiCatalogResolutionError error,
+    Map<String, Object?> args,
+  ) => error is _SchemaOnlyCall ? error.args : args;
+
   /// Reports [error], raised evaluating the function [name], through the
   /// reporter. Callers without a reporter rethrow instead.
   void _report(Object error, String name) {
     final ExpressionErrorReporter? onError = _onError;
     if (onError == null) return;
-    onError(
-      switch (error) {
-        _ExecutionFailure(error: final Object cause) => A2uiExpressionError(
-            "Function '$name' failed: "
-            '${cause is A2uiError ? cause.message : cause}',
-            expression: name,
-            code: 'EXECUTION_ERROR',
-            cause: cause,
-          ),
-        A2uiExpressionError() => error,
-        A2uiCatalogError() => A2uiExpressionError(
-            error.message,
-            expression: name,
-            code: error is A2uiCatalogResolutionError &&
-                    error.functionName != null
-                ? 'EXPRESSION_ERROR'
-                : 'CATALOG_ERROR',
-            cause: error,
-          ),
-        A2uiError() => A2uiExpressionError(
-            error.message,
-            expression: name,
-            cause: error,
-          ),
-        _ => A2uiExpressionError(
-            error.toString(),
-            expression: name,
-            cause: error,
-          ),
-      },
-    );
+    onError(switch (error) {
+      _ExecutionFailure(error: final Object cause) => A2uiExpressionError(
+        "Function '$name' failed: "
+        '${cause is A2uiError ? cause.message : cause}',
+        expression: name,
+        code: 'EXECUTION_ERROR',
+        cause: cause,
+      ),
+      A2uiExpressionError() => error,
+      A2uiCatalogError() => A2uiExpressionError(
+        error.message,
+        expression: name,
+        code: error is A2uiCatalogResolutionError && error.functionName != null
+            ? 'EXPRESSION_ERROR'
+            : 'CATALOG_ERROR',
+        cause: error,
+      ),
+      A2uiError() => A2uiExpressionError(
+        error.message,
+        expression: name,
+        cause: error,
+      ),
+      _ => A2uiExpressionError(
+        error.toString(),
+        expression: name,
+        cause: error,
+      ),
+    });
   }
 
   /// The agent call for [call] with [args], started now if no call with the
@@ -956,13 +1137,16 @@ class DataContext {
   /// it, and calls that resolve to the same catalog share one entry whether
   /// or not they named it.
   ///
-  /// [args] must be plain JSON (see [_checkJsonArguments]).
+  /// The entry is filed under [args], which must be plain JSON (see
+  /// [_checkJsonArguments]), and the outbound call carries [outboundArgs],
+  /// which default to [args].
   _AgentCall _agentCall(
     FunctionCall call,
     String catalogId,
     Map<String, dynamic> args,
-    AgentFunctionCaller caller,
-  ) {
+    AgentFunctionCaller caller, {
+    Map<String, Object?>? outboundArgs,
+  }) {
     final _AgentCall? existing = _agentCalls.lookup(call, catalogId, args);
     if (existing != null) return existing;
     // A call that names no catalog is filed under the one it resolved to,
@@ -979,7 +1163,7 @@ class DataContext {
 
     final outbound = FunctionCall(
       call: call.call,
-      args: args,
+      args: outboundArgs ?? args,
       returnType: call.returnType,
       catalogId: catalogId,
       reservedKeys: true,
@@ -1053,12 +1237,11 @@ class DataContext {
     String name,
     String? catalogId,
     Map<String, dynamic> args,
-  ) =>
-      jsonEncode(<String, Object?>{
-        'name': name,
-        'catalogId': catalogId,
-        'args': _canonicalize(args),
-      });
+  ) => jsonEncode(<String, Object?>{
+    'name': name,
+    'catalogId': catalogId,
+    'args': _canonicalize(args),
+  });
 
   /// Throws an [A2uiExpressionError] when [args] of a call to [name] that is
   /// about to go to the agent hold a value with no faithful JSON form, such
@@ -1090,16 +1273,15 @@ class DataContext {
 
   /// [value] with every map and list in it, at any depth, made unmodifiable.
   static Object? _frozen(Object? value) => switch (value) {
-        final List<Object?> list =>
-          List<Object?>.unmodifiable(list.map(_frozen)),
-        final Map<String, Object?> map => Map<String, Object?>.unmodifiable(
-            map.map((key, item) => MapEntry(key, _frozen(item))),
-          ),
-        final Map<Object?, Object?> map => Map<Object?, Object?>.unmodifiable(
-            map.map((key, item) => MapEntry(key, _frozen(item))),
-          ),
-        _ => value,
-      };
+    final List<Object?> list => List<Object?>.unmodifiable(list.map(_frozen)),
+    final Map<String, Object?> map => Map<String, Object?>.unmodifiable(
+      map.map((key, item) => MapEntry(key, _frozen(item))),
+    ),
+    final Map<Object?, Object?> map => Map<Object?, Object?>.unmodifiable(
+      map.map((key, item) => MapEntry(key, _frozen(item))),
+    ),
+    _ => value,
+  };
 
   /// Whether evaluating [value] now would read an agent call that is still
   /// awaiting its response.
@@ -1117,8 +1299,11 @@ class DataContext {
       final call = FunctionCall.fromJson(_asStringKeyedMap(value));
       if (call.args.values.any(isPendingAgentCall)) return true;
       if (!_agentCalls.hasPendingFor(call.call)) return false;
-      final _AgentCall? entry =
-          _agentCalls.lookup(call, null, _peekArguments(call));
+      final _AgentCall? entry = _agentCalls.lookup(
+        call,
+        null,
+        _peekArguments(call),
+      );
       return entry != null && entry.pending;
     }
     return value.values.any(isPendingAgentCall);
@@ -1134,6 +1319,7 @@ class DataContext {
       protocolVersion: protocolVersion,
       invokerForCatalog: _invokerForCatalog,
       isUserActivated: isUserActivated,
+      isAgentCall: _isAgentCall,
       callAgentFunction: null,
       agentCalls: _agentCalls,
       parent: parent,
@@ -1150,19 +1336,21 @@ class DataContext {
   }
 
   /// [resolveSignal], paired with whether the value is a placeholder for
-  /// a pending agent call. The signal updates when the value changes and
-  /// when a pending call it reads settles, even if its value stays null.
-  ReadonlySignal<DynamicValueState> resolveSignalWithPending(
-    Object? value,
-  ) {
-    final ReadonlySignal<Object?> resolved =
-        _resolveSignal(value, 0, keepFailed: true);
+  /// a pending agent call or asynchronous local function. The signal updates
+  /// when the value changes and when a pending call it reads settles, even if
+  /// its value stays null.
+  ReadonlySignal<DynamicValueState> resolveSignalWithPending(Object? value) {
+    final ReadonlySignal<Object?> resolved = _resolveSignal(
+      value,
+      0,
+      keepFailed: true,
+    );
     return computed(() {
       final Object? current = resolved.value;
       final bool pending = _containsPendingArg(current);
       return (
         value: pending ? null : _withoutMarkers(current),
-        pending: pending
+        pending: pending,
       );
     });
   }
@@ -1184,9 +1372,7 @@ class DataContext {
   /// with null without running. A nested agent call
   /// that is cancelled (an [A2uiRpcError] with [RpcErrorCode.cancelled]), as
   /// when its surface is deleted, does the same without a report.
-  Future<Object?> evaluateFunctionCall(
-    Map<String, Object?> functionCall,
-  ) =>
+  Future<Object?> evaluateFunctionCall(Map<String, Object?> functionCall) =>
       _evaluateActionCall(functionCall, 0, reportTopLevelAgentError: false);
 
   Future<Object?> _evaluateActionCall(
@@ -1206,8 +1392,8 @@ class DataContext {
       return failed;
     }
     final call = FunctionCall.fromJson(_asStringKeyedMap(functionCall));
-    final List<MapEntry<String, dynamic>> argEntries =
-        call.args.entries.toList();
+    final List<MapEntry<String, dynamic>> argEntries = call.args.entries
+        .toList();
     final List<Object?> argValues;
     try {
       final FutureOr<List<Object?>> pendingArgs = _resolveActionValuesTogether(
@@ -1238,6 +1424,7 @@ class DataContext {
     Object? result;
     AgentFunctionCaller? agentCaller;
     String? agentCatalogId;
+    Map<String, Object?> agentArgs = args;
     try {
       if (atLeastV10 &&
           call.call.startsWith('@') &&
@@ -1255,6 +1442,7 @@ class DataContext {
         agentCaller = agentCatalogId == null ? null : _agentCallerOrNull;
         if (agentCaller == null) rethrow;
         _checkJsonArguments(call.call, args);
+        agentArgs = _outboundArgs(error, args);
       } finally {
         _marksExecutionFailures = false;
       }
@@ -1268,7 +1456,7 @@ class DataContext {
         result = await agentCaller(
           FunctionCall(
             call: call.call,
-            args: args,
+            args: agentArgs,
             returnType: call.returnType,
             catalogId: agentCatalogId,
             reservedKeys: true,
@@ -1404,11 +1592,12 @@ class DataContext {
   }) {
     final List<String> keys = map.keys.toList();
     Map<String, dynamic> build(List<Object?> values) => <String, dynamic>{
-          for (var i = 0; i < values.length; i++)
-            unescapeKeys && keys[i].startsWith('@@')
+      for (var i = 0; i < values.length; i++)
+        unescapeKeys && keys[i].startsWith('@@')
                 ? keys[i].substring(1)
-                : keys[i]: values[i],
-        };
+                : keys[i]:
+            values[i],
+    };
     final FutureOr<List<Object?>> values = _resolveActionValuesTogether(
       map.values.toList(),
       depth + 1,
@@ -1559,49 +1748,52 @@ class DataContext {
   /// the user. Shares the data model, reporter, parent chain, missing-data
   /// reporter and pending agent calls.
   DataContext withUserActivation() => DataContext._derived(
-        dataModel,
-        _invoke,
-        path,
-        onError: _onError,
-        protocolVersion: protocolVersion,
-        invokerForCatalog: _invokerForCatalog,
-        isUserActivated: true,
-        callAgentFunction: _callAgentFunction,
-        agentCalls: _agentCalls,
-        parent: parent,
-        index: _explicitIndex,
-        callCatalogId: _callCatalogId,
-        callCatalogInvoker: _callCatalogInvoker,
-        onMissingData: _onMissingData,
-        warnedPaths: _warnedPaths,
-      );
+    dataModel,
+    _invoke,
+    path,
+    onError: _onError,
+    protocolVersion: protocolVersion,
+    invokerForCatalog: _invokerForCatalog,
+    isUserActivated: true,
+    isAgentCall: _isAgentCall,
+    precheckFunction: _precheckFunction,
+    callAgentFunction: _callAgentFunction,
+    agentCalls: _agentCalls,
+    parent: parent,
+    index: _explicitIndex,
+    callCatalogId: _callCatalogId,
+    callCatalogInvoker: _callCatalogInvoker,
+    onMissingData: _onMissingData,
+    warnedPaths: _warnedPaths,
+  );
 
   DataContext _withCallCatalog(
     String? catalogId, [
     FunctionInvoker? catalogInvoker,
-  ]) =>
-      DataContext._derived(
-        dataModel,
-        _invoke,
-        path,
-        onError: _onError,
-        protocolVersion: protocolVersion,
-        invokerForCatalog: _invokerForCatalog,
-        isUserActivated: isUserActivated,
-        callAgentFunction: _callAgentFunction,
-        agentCalls: _agentCalls,
-        parent: parent,
-        index: _explicitIndex,
-        callCatalogId: catalogId,
-        callCatalogInvoker: catalogId == null
-            ? null
-            : (catalogInvoker ??
-                (catalogId == _activeCallCatalogId
-                    ? _activeInvokerFor(catalogId)
-                    : null)),
-        onMissingData: _onMissingData,
-        warnedPaths: _warnedPaths,
-      );
+  ]) => DataContext._derived(
+    dataModel,
+    _invoke,
+    path,
+    onError: _onError,
+    protocolVersion: protocolVersion,
+    invokerForCatalog: _invokerForCatalog,
+    isUserActivated: isUserActivated,
+    isAgentCall: _isAgentCall,
+    precheckFunction: _precheckFunction,
+    callAgentFunction: _callAgentFunction,
+    agentCalls: _agentCalls,
+    parent: parent,
+    index: _explicitIndex,
+    callCatalogId: catalogId,
+    callCatalogInvoker: catalogId == null
+        ? null
+        : (catalogInvoker ??
+              (catalogId == _activeCallCatalogId
+                  ? _activeInvokerFor(catalogId)
+                  : null)),
+    onMissingData: _onMissingData,
+    warnedPaths: _warnedPaths,
+  );
 
   /// Returns a context scoped to [relativePath] whose [parent] is this
   /// context. Pass [index] when the new context scopes a collection template
@@ -1615,6 +1807,7 @@ class DataContext {
       protocolVersion: protocolVersion,
       invokerForCatalog: _invokerForCatalog,
       isUserActivated: isUserActivated,
+      isAgentCall: _isAgentCall,
       callAgentFunction: _callAgentFunction,
       agentCalls: _agentCalls,
       parent: this,
@@ -1656,7 +1849,7 @@ class DataContext {
     if (action is String) {
       if (action.isEmpty) return null;
       return {
-        'event': {'name': action, 'context': <String, Object?>{}}
+        'event': {'name': action, 'context': <String, Object?>{}},
       };
     }
     if (action is! Map) return null;
@@ -1738,7 +1931,7 @@ class DataContext {
     if (action is String) {
       if (action.isEmpty) return null;
       return {
-        'event': {'name': action, 'context': <String, Object?>{}}
+        'event': {'name': action, 'context': <String, Object?>{}},
       };
     }
     if (action is! Map) return null;
@@ -1781,12 +1974,13 @@ class DataContext {
   }
 }
 
-/// Sentinel marking a function argument whose synchronous evaluation failed and
-/// was already reported on the surface.
+/// Sentinel marking a function argument whose evaluation failed and was already
+/// reported on the surface.
 const Object _failedArg = _Marker('failed');
 
-/// Sentinel marking a function argument that reads an agent call still
-/// awaiting its answer, so the enclosing call waits instead of running.
+/// Sentinel marking a function argument that reads an agent call or a local
+/// function's `Future` that has not settled, so the enclosing call waits
+/// instead of running.
 const Object _pendingArg = _Marker('pending');
 
 /// A distinct marker object. Two `const Object()` are the same instance.
@@ -1859,6 +2053,24 @@ class _ActionGroup {
   bool get aborted => _aborted || (_parent?.aborted ?? false);
 
   void abort() => _aborted = true;
+}
+
+/// One asynchronous local catalog function call tracked by a reactive binding.
+class _LocalAsyncCall {
+  /// The call's resolved value, null while pending or after a failure.
+  final Signal<Object?> value = signal<Object?>(null);
+
+  /// Bumped when this call settles (with a value, including null, or an error).
+  final Signal<int> version = signal<int>(0);
+
+  /// Whether the call is still awaiting its future.
+  bool pending = true;
+
+  /// Whether the call settled with an error.
+  bool failed = false;
+
+  /// Whether this call was superseded by a newer evaluation of the binding.
+  bool stale = false;
 }
 
 /// One function call sent to the agent on a context's behalf.
@@ -1976,6 +2188,8 @@ DataContext dataContextWithoutAgentCalls(DataContext context) =>
       protocolVersion: context.protocolVersion,
       invokerForCatalog: context._invokerForCatalog,
       isUserActivated: context.isUserActivated,
+      isAgentCall: context._isAgentCall,
+      precheckFunction: context._precheckFunction,
       callAgentFunction: null,
       agentCalls: _AgentCallCache(),
       parent: context.parent,
@@ -1986,6 +2200,55 @@ DataContext dataContextWithoutAgentCalls(DataContext context) =>
       warnedPaths: context._warnedPaths,
     );
 
+/// Package-internal: [context] marked as an agent-initiated
+/// `callRendererFunction` evaluation so nested `@call` and `${...}` expressions
+/// enforce the agent caller boundary.
+DataContext dataContextForAgentCall(
+  DataContext context, {
+  void Function(String name, String? catalogId, DataContext context)?
+  precheckFunction,
+}) => DataContext._derived(
+  context.dataModel,
+  context._invoke,
+  context.path,
+  onError: context._onError,
+  protocolVersion: context.protocolVersion,
+  invokerForCatalog: context._invokerForCatalog,
+  isUserActivated: context.isUserActivated,
+  isAgentCall: true,
+  precheckFunction: precheckFunction ?? context._precheckFunction,
+  callAgentFunction: context._callAgentFunction,
+  agentCalls: context._agentCalls,
+  parent: context.parent,
+  index: context._explicitIndex,
+  callCatalogId: context._callCatalogId,
+  callCatalogInvoker: context._callCatalogInvoker,
+  onMissingData: context._onMissingData,
+  warnedPaths: context._warnedPaths,
+);
+
+const Map<String, bool> _invalidFunctionCallDetail = {
+  'invalidFunctionCall': true,
+};
+
+/// Package-internal: unwraps any [SignalEffectException] wrappers around
+/// [error] thrown while evaluating a `Computed` signal.
+Object unwrapSignalError(Object error) {
+  var current = error;
+  while (current is SignalEffectException && current.error != null) {
+    current = current.error!;
+  }
+  return current;
+}
+
+/// Package-internal: whether [error] was thrown because a function violated its
+/// caller boundary or `requiresUserActivation` gate.
+bool isInvalidFunctionCallError(Object error) {
+  final Object unwrapped = unwrapSignalError(error);
+  return unwrapped is A2uiExpressionError &&
+      identical(unwrapped.details, _invalidFunctionCallDetail);
+}
+
 /// Package-internal: [context] with [catalogId] set as the active function
 /// catalog, so `${...}` template calls evaluated inside `formatString` inherit
 /// the catalog `formatString` itself resolved to.
@@ -1993,8 +2256,7 @@ DataContext dataContextWithCallCatalog(
   DataContext context,
   String catalogId,
   FunctionInvoker catalogInvoker,
-) =>
-    context._withCallCatalog(catalogId, catalogInvoker);
+) => context._withCallCatalog(catalogId, catalogInvoker);
 
 /// Shared [_AgentCallCache] per [SurfaceModel] so all component contexts on a
 /// surface deduplicate in-flight agent calls.
@@ -2010,45 +2272,101 @@ DataContext createSurfaceDataContext(
   int? index,
   MissingDataReporter? onMissingData,
   required ExpressionErrorReporter defaultErrorReporter,
-}) =>
-    DataContext._derived(
-      surface.dataModel,
-      (name, args, context) =>
-          surface.resolveCatalog(null).invoke(name, args, context),
-      basePath ?? '/',
-      onError: onError ?? parentDataContext?._onError ?? defaultErrorReporter,
-      protocolVersion: surface.protocolVersion == null
-          ? null
-          : A2uiProtocolVersion.tryParseSemVer(surface.protocolVersion!),
-      invokerForCatalog: (catalogId) =>
-          surface.resolveCatalog(catalogId).invoke,
-      isUserActivated: false,
-      callAgentFunction: surface.callAgentFunction,
-      agentCalls: _surfaceAgentCalls[surface] ??= _AgentCallCache(
-        defaultCatalogId: surface.defaultCatalog?.id,
-        maxEntries: surface.maxAgentCallCacheEntries,
-      ),
-      parent: parentDataContext,
-      index: index,
-      onMissingData: onMissingData ??
-          (parentDataContext == null
-              ? (path) {
-                  surface.dispatchWarning(missingDataBindingWarning(path));
-                }
-              : null),
-    );
+}) => DataContext._derived(
+  surface.dataModel,
+  (name, args, context) =>
+      surface.resolveCatalog(null).invoke(name, args, context),
+  basePath ?? '/',
+  onError: onError ?? parentDataContext?._onError ?? defaultErrorReporter,
+  protocolVersion: surface.protocolVersion == null
+      ? null
+      : A2uiProtocolVersion.tryParseSemVer(surface.protocolVersion!),
+  invokerForCatalog: (catalogId) => surface.resolveCatalog(catalogId).invoke,
+  isUserActivated: false,
+  isAgentCall: parentDataContext?._isAgentCall ?? false,
+  callAgentFunction: surface.callAgentFunction,
+  agentCalls: _surfaceAgentCalls[surface] ??= _AgentCallCache(
+    defaultCatalogId: surface.defaultCatalog?.id,
+    maxEntries: surface.maxAgentCallCacheEntries,
+  ),
+  parent: parentDataContext,
+  index: index,
+  onMissingData:
+      onMissingData ??
+      (parentDataContext == null
+          ? (path) {
+              surface.dispatchWarning(missingDataBindingWarning(path));
+            }
+          : null),
+);
 
 /// The `MISSING_DATA_BINDING` warning for a binding to the absent [path].
 A2uiWarning missingDataBindingWarning(String path) => A2uiWarning(
-      code: 'MISSING_DATA_BINDING',
-      path: path,
-      message: "Data binding path '$path' does not exist in the data model; "
-          'it resolves to null.',
-    );
+  code: 'MISSING_DATA_BINDING',
+  path: path,
+  message:
+      "Data binding path '$path' does not exist in the data model; "
+      'it resolves to null.',
+);
 
 /// Resolved function argument schemas, per catalog and then per function.
 final Expando<Map<FunctionImplementation, Map<String, Object?>>>
-    _resolvedArgumentSchemas = Expando();
+_resolvedArgumentSchemas = Expando();
+
+/// Function argument schemas with only their references resolved, per
+/// catalog and then per function.
+final Expando<Map<FunctionImplementation, Map<String, Object?>>>
+_argumentSchemasWithRefsResolved = Expando();
+
+/// The failure [CatalogInvokerExtension.invoke] reports for a call to a
+/// [SchemaOnlyFunction] whose arguments passed its checks: there is no local
+/// implementation, so the call may go to the agent with [args].
+class _SchemaOnlyCall extends A2uiCatalogResolutionError {
+  /// The checked arguments with the schema's defaults, which the outbound
+  /// `callAgentFunction` carries.
+  final Map<String, Object?> args;
+
+  _SchemaOnlyCall(
+    super.message, {
+    required String super.catalogId,
+    required String super.functionName,
+    required this.args,
+  });
+}
+
+/// Package-internal: enforces `allowedCallers` and `requiresUserActivation`
+/// for [fn] against [context].
+void assertCatalogFunctionPermissions(
+  FunctionImplementation fn,
+  String name,
+  DataContext context,
+) {
+  if (!name.startsWith('@')) {
+    if (context._isAgentCall) {
+      if (fn.allowedCallers == AllowedCallers.rendererOnly) {
+        throw A2uiExpressionError(
+          "Function '$name' cannot be called by agent (allowedCallers is "
+          'rendererOnly).',
+          expression: name,
+          details: _invalidFunctionCallDetail,
+        );
+      }
+    } else if (fn.allowedCallers == AllowedCallers.agentOnly) {
+      throw A2uiExpressionError(
+        "Function '$name' cannot be called by renderer (allowedCallers is "
+        'agentOnly).',
+        expression: name,
+      );
+    }
+  }
+  if (fn.requiresUserActivation && !context.isUserActivated) {
+    throw A2uiExpressionError(
+      "Function '$name' requires user activation context to execute.",
+      expression: name,
+      details: context._isAgentCall ? _invalidFunctionCallDetail : null,
+    );
+  }
+}
 
 extension CatalogInvokerExtension
     on Catalog<ComponentApi, FunctionImplementation> {
@@ -2069,6 +2387,11 @@ extension CatalogInvokerExtension
   /// to the `ValidationResult` a validation function returns; it is read by
   /// its validity, as the specification defines the type (see
   /// [coerceValidationResults]).
+  ///
+  /// A [SchemaOnlyFunction] passes the same checks and then, instead of
+  /// running, throws an [A2uiCatalogResolutionError] as an undeclared
+  /// function does, so that [DataContext] sends the call to the agent with the
+  /// checked arguments and the schema's defaults.
   Object? invoke(String name, Map<String, dynamic> args, DataContext context) {
     final FunctionImplementation? fn = functions[name];
     if (fn == null) {
@@ -2078,19 +2401,7 @@ extension CatalogInvokerExtension
         functionName: name,
       );
     }
-    if (fn.allowedCallers == AllowedCallers.agentOnly) {
-      throw A2uiExpressionError(
-        "Function '$name' cannot be called by renderer (allowedCallers is "
-        'agentOnly).',
-        expression: name,
-      );
-    }
-    if (fn.requiresUserActivation && !context.isUserActivated) {
-      throw A2uiExpressionError(
-        "Function '$name' requires user activation context to execute.",
-        expression: name,
-      );
-    }
+    assertCatalogFunctionPermissions(fn, name, context);
     final Map<String, dynamic> callArgs = coerceValidationResultArgs(
       fn.argumentSchema.value,
       args,
@@ -2098,10 +2409,41 @@ extension CatalogInvokerExtension
     final List<ValidationError> errors = argumentErrors(fn, callArgs);
     if (errors.isNotEmpty) {
       throw A2uiExpressionError(
-        "Arguments to '$name' do not match its schema in catalog '$id': "
+        "Validation failed for function '$name' in catalog '$id': "
         '${errors.map((e) => e.toErrorString()).join('; ')}',
         expression: name,
         details: callArgs,
+      );
+    }
+    if (fn is SchemaOnlyFunction) {
+      // The call goes over the wire, so the arguments it carries are checked
+      // whole, with the schema's defaults and without the null exemption
+      // above: a required argument whose data has not arrived is not sent
+      // as null for the agent to reject, as TypeScript and Python do not
+      // send it either.
+      final Map<String, Object?> outbound = withSchemaDefaults(
+        callArgs,
+        _argumentSchemaWithRefsResolved(fn),
+      );
+      final List<ValidationError> outboundErrors =
+          Schema.fromMap(_resolvedArgumentSchema(fn)).validateSync({
+            for (final MapEntry<String, Object?> entry in outbound.entries)
+              entry.key: _asJson(entry.value),
+          });
+      if (outboundErrors.isNotEmpty) {
+        throw A2uiExpressionError(
+          "Validation failed for function '$name' in catalog '$id': "
+          '${outboundErrors.map((e) => e.toErrorString()).join('; ')}',
+          expression: name,
+          details: outbound,
+        );
+      }
+      throw _SchemaOnlyCall(
+        "Function '$name' in catalog '$id' is schema-only and has no "
+        'implementation on this renderer.',
+        catalogId: id,
+        functionName: name,
+        args: outbound,
       );
     }
     final bool markFailures = context._marksExecutionFailures;
@@ -2131,21 +2473,60 @@ extension CatalogInvokerExtension
     return byFunction[fn] ??= _resolveArgumentSchema(fn);
   }
 
-  /// The argument schema of [fn] with its references resolved and, in a
-  /// catalog for v1.0 or later, each boolean position also accepting an
-  /// object with a boolean `valid`, as a DynamicBoolean coerces one to that
-  /// boolean.
-  Map<String, Object?> _resolveArgumentSchema(FunctionImplementation fn) {
-    final Map<String, Object?> schema = resolveSchemaRefs(
+  /// The argument schema of [fn] with its references resolved and nothing
+  /// else changed, cached like [_resolvedArgumentSchema].
+  Map<String, Object?> _argumentSchemaWithRefsResolved(
+    FunctionImplementation fn,
+  ) {
+    final Map<FunctionImplementation, Map<String, Object?>> byFunction =
+        _argumentSchemasWithRefsResolved[this] ??= Map.identity();
+    return byFunction[fn] ??= resolveSchemaRefs(
       fn.argumentSchema.value,
       validationSchema,
       commonTypes: commonTypesSchema,
     );
+  }
+
+  /// The argument schema of [fn] with its references resolved, any
+  /// string-coercible numeric properties widened for runtime validation, and,
+  /// in a catalog for v1.0 or later, each boolean position also accepting an
+  /// object with a boolean `valid`, as a DynamicBoolean coerces one to that
+  /// boolean.
+  Map<String, Object?> _resolveArgumentSchema(FunctionImplementation fn) {
+    Map<String, Object?> schema = _argumentSchemaWithRefsResolved(fn);
+    final Set<String>? stringNumeric = _stringNumericArgs[fn];
+    if (stringNumeric != null && stringNumeric.isNotEmpty) {
+      schema = _withStringInProperties(schema, stringNumeric);
+    }
     final A2uiProtocolVersion? version = protocolVersion;
     if (version == null || !version.isAtLeast(A2uiProtocolVersion.v1_0)) {
       return schema;
     }
     return _withValidityInBooleans(schema) as Map<String, Object?>;
+  }
+
+  /// [schema] with each property named in [argNames] also accepting a JSON
+  /// `string`, without modifying shared `$defs`.
+  static Map<String, Object?> _withStringInProperties(
+    Map<String, Object?> schema,
+    Set<String> argNames,
+  ) {
+    final Object? props = schema['properties'];
+    if (props is! Map<String, Object?>) return schema;
+    return <String, Object?>{
+      ...schema,
+      'properties': <String, Object?>{
+        for (final MapEntry<String, Object?> entry in props.entries)
+          entry.key: argNames.contains(entry.key)
+              ? <String, Object?>{
+                  'anyOf': <Object?>[
+                    entry.value,
+                    const <String, Object?>{'type': 'string'},
+                  ],
+                }
+              : entry.value,
+      },
+    };
   }
 
   /// The ways [args] fail [fn]'s argument schema, or an empty list when they
@@ -2154,11 +2535,10 @@ extension CatalogInvokerExtension
   List<ValidationError> argumentErrors(
     FunctionImplementation fn,
     Map<String, dynamic> args,
-  ) =>
-      _errorsOf(fn, {
-        for (final MapEntry<String, dynamic> entry in args.entries)
-          entry.key: _asJson(entry.value),
-      });
+  ) => _errorsOf(fn, {
+    for (final MapEntry<String, dynamic> entry in args.entries)
+      entry.key: _asJson(entry.value),
+  });
 
   /// The ways [args] fail [fn]'s argument schema, leaving null arguments
   /// unchecked.
@@ -2189,45 +2569,46 @@ extension CatalogInvokerExtension
   /// [value] with each [ValidationResult] in it, at any depth, replaced by its
   /// JSON object.
   static Object? _asJson(Object? value) => switch (value) {
-        final ValidationResult result => result.toJson(),
-        final List<Object?> list => [
-            for (final Object? item in list) _asJson(item),
-          ],
-        final Map<String, Object?> map => <String, Object?>{
-            for (final MapEntry<String, Object?> entry in map.entries)
-              entry.key: _asJson(entry.value),
-          },
-        _ => value,
-      };
+    final ValidationResult result => result.toJson(),
+    final List<Object?> list => [
+      for (final Object? item in list) _asJson(item),
+    ],
+    final Map<String, Object?> map => <String, Object?>{
+      for (final MapEntry<String, Object?> entry in map.entries)
+        entry.key: _asJson(entry.value),
+    },
+    _ => value,
+  };
 
   /// [schema] with each boolean position in it, at any depth, also accepting
   /// an object with a boolean `valid`, unless it is a branch of a `oneOf`
   /// that already accepts any `object` (such as `DynamicValue`).
   static Object? _withValidityInBooleans(Object? schema) => switch (schema) {
-        {'type': 'boolean'} => {
-            'anyOf': [schema, _validityObject],
-          },
-        final Map<String, Object?> map => <String, Object?>{
-            for (final MapEntry<String, Object?> entry in map.entries)
-              entry.key: entry.key == 'oneOf' &&
-                      entry.value is List<Object?> &&
-                      _acceptsAnyObject(entry.value! as List<Object?>)
-                  ? entry.value
-                  : _withValidityInBooleans(entry.value),
-          },
-        final List<Object?> list => [
-            for (final Object? item in list) _withValidityInBooleans(item),
-          ],
-        _ => schema,
-      };
+    {'type': 'boolean'} => {
+      'anyOf': [schema, _validityObject],
+    },
+    final Map<String, Object?> map => <String, Object?>{
+      for (final MapEntry<String, Object?> entry in map.entries)
+        entry.key:
+            entry.key == 'oneOf' &&
+                entry.value is List<Object?> &&
+                _acceptsAnyObject(entry.value! as List<Object?>)
+            ? entry.value
+            : _withValidityInBooleans(entry.value),
+    },
+    final List<Object?> list => [
+      for (final Object? item in list) _withValidityInBooleans(item),
+    ],
+    _ => schema,
+  };
 
   static bool _acceptsAnyObject(List<Object?> branches) => branches.any(
-        (Object? branch) =>
-            branch is Map &&
-            branch['type'] == 'object' &&
-            !branch.containsKey('properties') &&
-            !branch.containsKey('required'),
-      );
+    (Object? branch) =>
+        branch is Map &&
+        branch['type'] == 'object' &&
+        !branch.containsKey('properties') &&
+        !branch.containsKey('required'),
+  );
 }
 
 /// The schema of an object with a boolean `valid`, which a DynamicBoolean
@@ -2239,6 +2620,23 @@ const Map<String, Object?> _validityObject = {
   },
   'required': ['valid'],
 };
+
+/// Package-internal: argument names of [FunctionImplementation]s that accept a
+/// resolved `String` at runtime even when the catalog schema types them as
+/// `DynamicNumber` (for example, values from `TextField(variant: 'number')`).
+final Expando<Set<String>> _stringNumericArgs = Expando<Set<String>>(
+  'a2ui.stringNumericArgs',
+);
+
+/// Package-internal: allows [argNames] on [fn] to accept resolved `String`
+/// values during [CatalogInvokerExtension.invoke] without altering
+/// [FunctionApi.argumentSchema] (which [Catalog.toJson] serializes).
+void registerStringNumericArgs(
+  FunctionImplementation fn,
+  Set<String> argNames,
+) {
+  _stringNumericArgs[fn] = argNames;
+}
 
 /// Package-internal: clears [surface]'s shared agent calls when it is
 /// disposed, so no answer, even one that arrives later, is kept for it.

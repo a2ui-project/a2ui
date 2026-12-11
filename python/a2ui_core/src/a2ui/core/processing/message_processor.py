@@ -192,6 +192,19 @@ def _merge_validation_errors(
     )
 
 
+class _ReadOnlyCatalogSequence(Sequence[CatalogApi]):
+    """Read-only view over a processor's mutable catalog list."""
+
+    def __init__(self, catalogs: list[CatalogApi]) -> None:
+        self._catalogs = catalogs
+
+    def __len__(self) -> int:
+        return len(self._catalogs)
+
+    def __getitem__(self, index: int | slice) -> Any:
+        return self._catalogs[index]
+
+
 class MessageProcessor:
     """Core processor for handling A2UI messages, updating state, and executing operations."""
 
@@ -215,7 +228,9 @@ class MessageProcessor:
         """
         if not catalogs:
             raise ValueError("At least one catalog must be provided.")
-        self.catalogs = catalogs
+        # A list of its own, which add_catalog appends to, so the sequence
+        # passed in is not changed.
+        self._catalogs = list(catalogs)
         self.model = SurfaceGroupModel()
         opts = options or MessageProcessorOptions()
         self.validation_config = opts.validation_config
@@ -226,7 +241,7 @@ class MessageProcessor:
             opts.max_agent_call_cache_entries
         )
         self.rpc = RpcHandler(
-            catalogs=catalogs,
+            catalogs=_ReadOnlyCatalogSequence(self._catalogs),
             outbound_listener=opts.outbound_listener,
             default_timeout_ms=opts.default_timeout_ms,
         )
@@ -235,6 +250,34 @@ class MessageProcessor:
             self.model.on_action.subscribe(action_handler)
         if self.error_handler:
             self.model.on_error.subscribe(self.error_handler)
+
+    @property
+    def catalogs(self) -> list[CatalogApi]:
+        """The catalogs the processor holds, in priority order.
+
+        These are the catalogs it was created with, then the ones `add_catalog`
+        added. The list is a copy, so changing it does not change the processor.
+        """
+        return list(self._catalogs)
+
+    def add_catalog(self, catalog: CatalogApi) -> None:
+        """Adds a catalog to the ones this processor holds.
+
+        `createSurface` messages, renderer function calls and
+        `get_renderer_capabilities` see the catalog from this call on. Surfaces
+        created before the call keep the catalogs they were created with.
+
+        Args:
+            catalog: The catalog to add.
+
+        Raises:
+            A2uiCatalogError: If the processor already holds a catalog with the
+                same ID.
+        """
+        if any(c.catalog_id == catalog.catalog_id for c in self._catalogs):
+            raise A2uiCatalogError(f"Catalog already registered: {catalog.catalog_id}")
+        # The RPC handler holds this same list, so it is updated in place.
+        self._catalogs.append(catalog)
 
     def _extract_operations(
         self, messages: AgentToRendererMessagePayload
@@ -346,7 +389,7 @@ class MessageProcessor:
                 context=data_context,
                 is_user_activated=is_user_activated or op.is_user_activated,
             )
-        self.process_operation(op)
+        self.process_operation(op, context)
         return None
 
     def call_agent_function(
@@ -565,13 +608,13 @@ class MessageProcessor:
             version_caps: dict[str, Any] = {
                 "supportedCatalogIds": [
                     cat_id
-                    for c in self.catalogs
+                    for c in self._catalogs
                     if (cat_id := getattr(c, "catalog_id", None)) is not None
                 ]
             }
             if effective_include_inline:
                 inline_catalogs: list[dict[str, Any]] = []
-                for c in self.catalogs:
+                for c in self._catalogs:
                     if is_at_least_version(ver_str, ProtocolVersion.V1_0):
                         inline = self._generate_inline_catalog(c)
                         if inline is not None:
@@ -644,16 +687,31 @@ class MessageProcessor:
         op: InternalOperation,
         context: ExecutionContext | None = None,
     ) -> None:
-        """Executes a single canonical internal state operation."""
+        """Executes a single canonical internal state operation.
+
+        A `validation_config` in `context` replaces the processor's own while
+        this operation is checked and applied.
+        """
+        call_config = context.validation_config if context is not None else None
+        config = call_config if call_config is not None else self.validation_config
+        self._process_operation(op, context, config)
+
+    def _process_operation(
+        self,
+        op: InternalOperation,
+        context: ExecutionContext | None,
+        validation_config: ValidationConfig | None,
+    ) -> None:
+        """Executes a single operation under `validation_config`."""
         try:
             if isinstance(op, InternalCreateSurfaceOp):
-                self._process_create_surface_op(op)
+                self._process_create_surface_op(op, validation_config)
             elif isinstance(op, InternalDeleteSurfaceOp):
                 # Deleting the surface cancels its pending agent calls, through
                 # the on_surface_deleted subscription.
                 self.model.delete_surface(op.surface_id)
             elif isinstance(op, InternalUpdateComponentsOp):
-                self._process_update_components_op(op)
+                self._process_update_components_op(op, validation_config)
             elif isinstance(op, InternalUpdateDataModelOp):
                 self._process_update_data_model_op(op)
             elif isinstance(op, InternalCallRendererFunctionOp):
@@ -682,7 +740,7 @@ class MessageProcessor:
 
         available_catalogs = {
             getattr(cat, "catalog_id", f"cat_{i}"): cat
-            for i, cat in enumerate(self.catalogs)
+            for i, cat in enumerate(self._catalogs)
         }
         fallback_surface = SurfaceModel(
             surface_id=f"_rpc_fallback_{op.function_call_id or 'default'}",
@@ -739,7 +797,11 @@ class MessageProcessor:
         }
         self.rpc.handle_agent_function_response(msg_dict)
 
-    def _process_create_surface_op(self, op: InternalCreateSurfaceOp) -> None:
+    def _process_create_surface_op(
+        self,
+        op: InternalCreateSurfaceOp,
+        validation_config: ValidationConfig | None,
+    ) -> None:
         """Processes a createSurface operation, validating catalog and theme compatibility."""
         surface_id = op.surface_id
         catalog_id = op.catalog_id
@@ -759,9 +821,9 @@ class MessageProcessor:
         surface_catalog: Any
         if no_default_catalog:
             surface_catalog = None
-        elif catalog_id is None and self.catalogs:
+        elif catalog_id is None and self._catalogs:
             # Before v1.0, fall back to the first catalog.
-            surface_catalog = self.catalogs[0]
+            surface_catalog = self._catalogs[0]
         else:
             surface_catalog = cast(Any, self._resolve_catalog(catalog_id))
         if not surface_catalog and not no_default_catalog:
@@ -780,7 +842,9 @@ class MessageProcessor:
             )
 
         if theme and surface_catalog is not None:
-            self._validate_surface_theme(surface_id, surface_catalog, theme)
+            self._validate_surface_theme(
+                surface_id, surface_catalog, theme, validation_config
+            )
 
         surface_proto_ver = getattr(surface_catalog, "protocol_version", None) or (
             to_protocol_version(msg_version)
@@ -803,7 +867,7 @@ class MessageProcessor:
 
         matching_available_catalogs = {
             getattr(cat, "catalog_id", f"cat_{i}"): cat
-            for i, cat in enumerate(self.catalogs)
+            for i, cat in enumerate(self._catalogs)
             if is_catalog_version_compatible(
                 getattr(cat, "protocol_version", None),
                 surface_proto_ver,
@@ -862,13 +926,18 @@ class MessageProcessor:
                 self._process_update_components_op(
                     InternalUpdateComponentsOp(
                         surface_id=surface_id, components=op.components
-                    )
+                    ),
+                    validation_config,
                 )
         except Exception:
             self.model.delete_surface(surface_id)
             raise
 
-    def _process_update_components_op(self, op: InternalUpdateComponentsOp) -> None:
+    def _process_update_components_op(
+        self,
+        op: InternalUpdateComponentsOp,
+        validation_config: ValidationConfig | None,
+    ) -> None:
         """Processes an updateComponents operation, validating catalog and component consistency."""
         surface_id = op.surface_id
         surface = self.model.get_surface(surface_id)
@@ -1021,9 +1090,12 @@ class MessageProcessor:
                             path=f"/components/{comp_idx}/{cat_id_key}",
                             surface_id=surface_id,
                         )
-                    comp_catalog = self._resolve_catalog(comp_cat_id)
+                    # A component runs in a catalog its surface holds, so a
+                    # catalog added after the surface was created is not found.
+                    comp_catalog = surface.available_catalogs.get(comp_cat_id)
+                    known = comp_catalog or self._resolve_catalog(comp_cat_id)
                     if has_at_cat and has_bare_cat:
-                        check_cat = comp_catalog or surface.default_catalog
+                        check_cat = known or surface.default_catalog
                         if "catalogId" not in get_custom_envelope_properties(
                             check_cat, c_type
                         ):
@@ -1045,22 +1117,23 @@ class MessageProcessor:
                                 path=f"/components/{comp_idx}/@catalogId",
                                 surface_id=surface_id,
                             )
-                    if not comp_catalog:
+                    if comp_catalog is None:
+                        comp_ver = getattr(known, "protocol_version", None)
+                        surface_ver = surface.protocol_version
+                        if (
+                            comp_ver
+                            and surface_ver
+                            and not is_catalog_version_compatible(comp_ver, surface_ver)
+                        ):
+                            raise A2uiCatalogError(
+                                f"Component {c_id} catalog '{comp_cat_id}' has"
+                                " different protocol version"
+                                f" {_version_label(comp_ver)} than surface"
+                                f" {surface_id} ({_version_label(surface_ver)}).",
+                                surface_id=surface_id,
+                            )
                         raise A2uiCatalogError(
                             f"Catalog not found: {comp_cat_id}",
-                            surface_id=surface_id,
-                        )
-                    comp_ver = getattr(comp_catalog, "protocol_version", None)
-                    surface_ver = surface.protocol_version
-                    if (
-                        comp_ver
-                        and surface_ver
-                        and not is_catalog_version_compatible(comp_ver, surface_ver)
-                    ):
-                        raise A2uiCatalogError(
-                            f"Component {c_id} catalog '{comp_cat_id}' has different"
-                            f" protocol version {_version_label(comp_ver)} than"
-                            f" surface {surface_id} ({_version_label(surface_ver)}).",
                             surface_id=surface_id,
                         )
                 elif surface.default_catalog is not None:
@@ -1182,7 +1255,9 @@ class MessageProcessor:
         nested_error: A2uiValidationError | None = None
         if surface_at_least_v10:
             try:
-                self._validate_nested_function_calls(surface, new_component_models)
+                self._validate_nested_function_calls(
+                    surface, new_component_models, validation_config
+                )
             except A2uiValidationError as e:
                 nested_error = e
 
@@ -1190,7 +1265,7 @@ class MessageProcessor:
             surface.components_model.validate_components_update(
                 new_component_models,
                 root_id=surface.root_id or "root",
-                config=self.validation_config,
+                config=validation_config,
                 surface_id=surface_id,
             )
         except A2uiValidationError as e:
@@ -1219,7 +1294,10 @@ class MessageProcessor:
         surface.components_model.components_update_applied(new_component_models)
 
     def _validate_nested_function_calls(
-        self, surface: SurfaceModel, components: list[ComponentModel]
+        self,
+        surface: SurfaceModel,
+        components: list[ComponentModel],
+        validation_config: ValidationConfig | None,
     ) -> None:
         """Checks each v1.0 nested function call against the catalog it runs in.
 
@@ -1256,7 +1334,14 @@ class MessageProcessor:
             name = node.get("@call")
             if isinstance(name, str) and not is_system_function_name(name):
                 self._validate_nested_function_call(
-                    surface, comp, name, node, path, errors, summaries
+                    surface,
+                    comp,
+                    name,
+                    node,
+                    path,
+                    errors,
+                    summaries,
+                    validation_config,
                 )
             for key, value in node.items():
                 visit(comp, value, f"{path}.{key}")
@@ -1275,13 +1360,17 @@ class MessageProcessor:
             )
 
     def _validate_surface_theme(
-        self, surface_id: str, surface_catalog: Any, theme: Any
+        self,
+        surface_id: str,
+        surface_catalog: Any,
+        theme: Any,
+        validation_config: ValidationConfig | None,
     ) -> None:
         """Validates a createSurface theme against the catalog schema."""
         try:
             PayloadValidator(
                 catalog=surface_catalog,
-                config=self.validation_config,
+                config=validation_config,
             ).validate_theme(theme)
         except Exception as e:
             details = e.details if isinstance(e, A2uiValidationError) else []
@@ -1317,6 +1406,7 @@ class MessageProcessor:
         path: str,
         errors: list[A2uiErrorDetail],
         summaries: list[str],
+        validation_config: ValidationConfig | None,
     ) -> None:
         """Resolves one nested call's catalog and checks the call.
 
@@ -1332,7 +1422,7 @@ class MessageProcessor:
         call_path = f"components.{comp_id}.{path}"
         catalog_id = call.get("catalogId")
         if catalog_id is not None and not isinstance(catalog_id, str):
-            if self.validation_config is not None:
+            if validation_config is not None:
                 # Component validation reports it.
                 return
             summaries.append(
@@ -1352,7 +1442,12 @@ class MessageProcessor:
         try:
             catalog = surface.resolve_catalog(catalog_id, subject=subject)
         except A2uiCatalogError as err:
-            if catalog_id is not None and self._resolve_catalog(catalog_id) is not None:
+            known = (
+                self._resolve_catalog(catalog_id) if catalog_id is not None else None
+            )
+            if known is not None and not is_catalog_version_compatible(
+                getattr(known, "protocol_version", None), surface.protocol_version
+            ):
                 raise A2uiCatalogError(
                     f"Catalog '{catalog_id}' is not available on surface"
                     f" {surface.id}: its protocol version does not match the"
@@ -1363,7 +1458,7 @@ class MessageProcessor:
                 err.surface_id = surface.id
             raise
 
-        if self.validation_config is None:
+        if validation_config is None:
             return
         if nested_call_runs_in_catalog(
             catalog_id,
@@ -1375,7 +1470,7 @@ class MessageProcessor:
             return
         try:
             check_renderer_may_call(catalog, name)
-            PayloadValidator(catalog, config=self.validation_config).validate_function(
+            PayloadValidator(catalog, config=validation_config).validate_function(
                 name, call.get("args")
             )
         except A2uiValidationError as e:

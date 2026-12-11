@@ -17,7 +17,7 @@
 from collections.abc import Sequence
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import jsonschema
 import yaml
@@ -33,6 +33,7 @@ from inspect_ai.tool import ToolCall
 
 from a2ui_eval.shared.utils import GIT_ROOT
 from datasets.defaults import (
+    DECISION_WORKFLOW_DESCRIPTION,
     DEFAULT_CATALOG_PATH,
     DEFAULT_ROLE_DESCRIPTION,
     DEFAULT_WORKFLOW_DESCRIPTION,
@@ -42,6 +43,7 @@ from datasets.defaults import (
 
 SCHEMA_PATH = GIT_ROOT / "eval" / "datasets" / "dataset_schema.json"
 DATASETS_DIR = GIT_ROOT / "eval" / "datasets"
+OPT_IN_DATASETS: frozenset[str] = frozenset({"decision_v1_0"})
 
 
 def _version_to_dir_name(version: str) -> str:
@@ -51,8 +53,11 @@ def _version_to_dir_name(version: str) -> str:
 
 # Catalogs that moved from `specification/<version>/catalogs/` to the top-level
 # `catalogs/` directory. Dataset entries (including the encrypted ones) may still
-# use the old location, so both spellings resolve to the same file.
+# use the old location, so both paths resolve to the same file.
 _MOVED_CATALOG_PREFIXES = {
+    "specification/v0_9/catalogs/basic/": "catalogs/basic/v0_9/",
+    "specification/v0_9/catalogs/minimal/": "catalogs/minimal/v0_9/",
+    "specification/v0_9_1/catalogs/basic/": "catalogs/basic/v0_9_1/",
     "specification/v1_0/catalogs/basic/": "catalogs/basic/v1/",
 }
 
@@ -65,11 +70,14 @@ def _resolve_catalog_path(catalog_path: str) -> str:
     return catalog_path
 
 
-def _interpolate_version(path: str, version: str | None) -> str:
+def interpolate_version(path: str, version: str | None) -> str:
     """Fills the '{version}' placeholder and maps moved catalog locations."""
     if version:
         path = path.replace("{version}", _version_to_dir_name(version))
     return _resolve_catalog_path(path)
+
+
+_interpolate_version = interpolate_version
 
 
 def _normalize_catalog_specs(
@@ -94,19 +102,19 @@ def _normalize_catalog_specs(
     specs: list[dict[str, Any]] = []
     for raw in raw_specs:
         specs.append({
-            "path": _interpolate_version(raw["path"], version),
+            "path": interpolate_version(raw["path"], version),
             "catalog_id": raw.get("catalog_id"),
             "allowed_components": raw.get("allowed_components"),
             "allowed_functions": raw.get("allowed_functions"),
             "examples": [
-                _interpolate_version(e, version) for e in raw.get("examples") or []
+                interpolate_version(e, version) for e in raw.get("examples") or []
             ],
         })
     return specs
 
 
 def _matches_tags(item: dict[str, Any], tags: list[str] | None) -> bool:
-    """True when no tag filter is set or the item carries one of the tags."""
+    """Returns True when no tag filter is set or the item carries one of `tags`."""
     if not tags:
         return True
     return bool(set(item.get("tags") or ()) & set(tags))
@@ -205,6 +213,34 @@ def _parse_messages(item: dict[str, Any]) -> list[ChatMessage]:
         )
 
 
+VALID_SPLITS = frozenset({"dev", "held_out", "all"})
+VALID_TRACKS = frozenset({"cuj", "protocol", "all"})
+PROTOCOL_DATASET_PREFIXES = ("protocol_",)
+
+
+def _dataset_track(dataset_name: str) -> Literal["cuj", "protocol"]:
+    """Classifies a dataset name into Track 2 ('protocol') or Track 1 ('cuj')."""
+    if dataset_name.startswith(PROTOCOL_DATASET_PREFIXES):
+        return "protocol"
+    return "cuj"
+
+
+def _should_include_dataset(
+    item_dataset: str,
+    *,
+    filter_names: Sequence[str] | None,
+    default_datasets: frozenset[str] | None,
+    file_path: str | Path | None,
+    allow_opt_in: bool = False,
+) -> bool:
+    """Returns True when `item_dataset` passes explicit, default, and opt-in filters."""
+    if filter_names:
+        return item_dataset in filter_names
+    if default_datasets is not None:
+        return item_dataset in default_datasets
+    return bool(file_path) or allow_opt_in or item_dataset not in OPT_IN_DATASETS
+
+
 def load_a2ui_dataset(
     file_path: str | Path | None = None,
     dataset: str | Sequence[str] | None = None,
@@ -212,12 +248,16 @@ def load_a2ui_dataset(
     version: str | None = None,
     format_name: str | None = None,
     tags: str | Sequence[str] | None = None,
+    split: Literal["dev", "held_out", "all"] = "all",
+    track: Literal["cuj", "protocol", "all"] = "all",
+    strategy: str | None = None,
 ) -> MemoryDataset:
     """Loads A2UI evaluation samples from YAML dataset files.
 
     Args:
         file_path: One dataset file to load; defaults to every YAML file in
-            `eval/datasets/`.
+            `eval/datasets/` (non-recursive, so `eval/datasets/calibration/` is
+            excluded).
         dataset: Dataset name(s) to keep, as a list or comma-separated string.
         default_catalog_path: Catalog used by samples that name none.
         version: Protocol version that fills the '{version}' placeholder and
@@ -226,7 +266,29 @@ def load_a2ui_dataset(
             workflow descriptions.
         tags: Tag(s) a sample must carry to be kept, as a list or
             comma-separated string. None keeps every sample.
+        split: Partition filter ('dev', 'held_out', or 'all'). Missing `split`
+            on legacy samples defaults to 'dev'.
+        track: Track filter ('cuj', 'protocol', or 'all'). When `strategy` is
+            'decision' and `track` is 'all', protocol datasets are excluded
+            unless explicitly named in `dataset`.
+        strategy: Optional strategy name (e.g. 'decision') for track routing.
+
+    Returns:
+        An Inspect AI `MemoryDataset` containing the loaded `Sample` objects.
+
+    Raises:
+        FileNotFoundError: If `file_path` does not exist.
     """
+    if split not in VALID_SPLITS:
+        raise ValueError(
+            f"Unsupported split '{split}'. Valid choices:"
+            f" {', '.join(sorted(VALID_SPLITS))}"
+        )
+    if track not in VALID_TRACKS:
+        raise ValueError(
+            f"Unsupported track '{track}'. Valid choices:"
+            f" {', '.join(sorted(VALID_TRACKS))}"
+        )
     with open(SCHEMA_PATH, "r", encoding="utf-8") as f:
         schema = json.load(f)
 
@@ -245,7 +307,18 @@ def load_a2ui_dataset(
         for yaml_file in sorted(DATASETS_DIR.glob("*.yaml")):
             target_files.append(yaml_file)
 
-    is_json = format_name is None or format_name == "direct_json"
+    is_decision = format_name == "decision" or strategy == "decision"
+    is_json = not is_decision and (format_name is None or format_name == "direct_json")
+    default_datasets = (
+        OPT_IN_DATASETS
+        if (
+            is_decision
+            and not file_path
+            and track in ("all", "cuj")
+            and split in ("all", "dev")
+        )
+        else None
+    )
     samples: list[Sample] = []
 
     for target_file in target_files:
@@ -257,17 +330,34 @@ def load_a2ui_dataset(
 
         for item in data:
             item_dataset = item.get("dataset") or inferred_dataset
-            if filter_names and item_dataset not in filter_names:
+            if not _should_include_dataset(
+                item_dataset,
+                filter_names=filter_names,
+                default_datasets=default_datasets,
+                file_path=file_path,
+                allow_opt_in=is_decision,
+            ):
                 continue
 
             # Skip datasets specifically targeted at another protocol version if version is set
-            if version == "0.9.1" and (
-                item_dataset.endswith("v1_0") or item_dataset == "core_v1_0"
-            ):
+            if version == "0.9.1" and item_dataset.endswith("v1_0"):
                 continue
             if version == "1.0" and (
                 item_dataset.endswith("v0_9_1") or item_dataset == "core_v0_9_1"
             ):
+                continue
+            item_track = _dataset_track(item_dataset)
+            if track != "all" and item_track != track:
+                continue
+            if (
+                not filter_names
+                and track == "all"
+                and (strategy == "decision" or format_name == "decision")
+                and item_track == "protocol"
+            ):
+                continue
+            item_split = item.get("split") or "dev"
+            if split != "all" and item_split != split:
                 continue
             if not _matches_tags(item, filter_tags):
                 continue
@@ -283,9 +373,13 @@ def load_a2ui_dataset(
                 else FORMAT_AGNOSTIC_ROLE_DESCRIPTION
             )
             default_workflow = (
-                DEFAULT_WORKFLOW_DESCRIPTION
-                if is_json
-                else FORMAT_AGNOSTIC_WORKFLOW_DESCRIPTION
+                DECISION_WORKFLOW_DESCRIPTION
+                if is_decision
+                else (
+                    DEFAULT_WORKFLOW_DESCRIPTION
+                    if is_json
+                    else FORMAT_AGNOSTIC_WORKFLOW_DESCRIPTION
+                )
             )
 
             protocol_role = (
@@ -331,6 +425,10 @@ def load_a2ui_dataset(
                         "initial_state": item.get("initial_state"),
                         "stream_chunk_size": item.get("stream_chunk_size"),
                         "tags": list(item.get("tags") or []),
+                        "split": item_split,
+                        "track": item_track,
+                        "cuj_category": item.get("cuj_category"),
+                        "rubric_criteria": list(item.get("rubric_criteria") or []),
                         "assertions": item.get("assertions") or {},
                     },
                 )

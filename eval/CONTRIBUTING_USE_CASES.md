@@ -107,7 +107,7 @@ Core fields:
 
 - `name` (required, string): Unique identifier for the sample (lowercase with underscores).
 - `description` (required, string): A concise summary of what the scenario tests.
-- `catalog` (string): Repo-relative path to the component catalog. Use `'catalogs/basic/v1/catalog.json'` for standard v1.0 components; older versions live at `'specification/{version}/catalogs/basic/catalog.json'`. Either `catalog` or `catalogs` is required.
+- `catalog` (string): Repo-relative path to the component catalog. Use `'catalogs/basic/v1/catalog.json'` for standard v1.0 components (`'catalogs/basic/v0_9_1/catalog.json'` for v0.9.1; legacy `'specification/{version}/catalogs/basic/catalog.json'` spellings are also mapped automatically). Either `catalog` or `catalogs` is required.
 - `messages` (required, array): Ordered list of conversation turns (`user`, `assistant` with optional `tool_calls`, `tool` with `tool_call_id`, and `system`).
 - `system_prompt` (optional, string): Domain-specific system instructions.
 - `target` (optional, string): Grading rubric for the LLM-as-a-judge. Defaults to `description` if omitted.
@@ -160,14 +160,14 @@ Once a sample passes, `bin/expand_cases.py` can derive harder variants from it w
 
 ```bash
 cd eval
-uv run ./bin/expand_cases.py --input datasets/core_v1_0.yaml \
+uv run ./bin/expand_cases.py --input datasets/cuj_v1_0.yaml \
   --output datasets/expanded_v1_0.yaml \
-  --mutations multi_catalog,pruned,stateful_update --names booking_confirmation_card
+  --mutations multi_catalog,pruned,stateful_update,mutated_catalog --names cuj_entity_recipe_pasta
 ```
 
 Each variant is named `<name>__<mutation>` and tagged with the mutation. `multi_catalog` adds the MCP app catalog as a second catalog. `pruned` limits the catalog to `assertions.required_components` plus the layout set (`Column`, `Row`, `Card`, `Text`, `Button`), so it needs `required_components`.
 
-`stateful_update` seeds `initial_state` with a surface, appends a follow-up user turn, and limits `allowed_messages` to updates. Like `import_trace.py`, it writes only under `eval/datasets/`.
+`stateful_update` seeds `initial_state` with a surface, appends a follow-up user turn, and limits `allowed_messages` to updates. `mutated_catalog` re-targets single-catalog, non-stateful v1.0 samples onto `datasets/catalogs/mutated_basic_v1.json`. Like `import_trace.py`, it writes only under `eval/datasets/`.
 
 ## Working with dataset encryption
 

@@ -31,13 +31,13 @@ split it when the agent and the renderer are not released together.
 
 Read the manifests in the repository, not just the file extensions:
 
-| Manifest                                         | Dependency names to look for                                                                                          |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `pubspec.yaml`, Bazel `BUILD` with `dart_*`      | `genui`, `a2ui_core`, `a2ui_flutter`, `a2ui_agent`, `a2ui_cli`, `genai_primitives`                                    |
-| `package.json`                                   | `@a2ui/web_core`, `@a2ui/lit`, `@a2ui/angular`, `@a2ui/react`, `@a2ui/markdown-it`, `@a2ui/agent`, `@a2ui/catalog-*`  |
-| `pyproject.toml`, `requirements*.txt`, `uv.lock` | `a2ui-core`, `a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`, `a2ui-catalog-*`                                               |
-| `Package.swift`                                  | `A2UISwiftCore`, `A2UISwiftUI`, `BasicCatalog`, `BasicCatalogSwiftUI` (products of this repository's `Package.swift`) |
-| `build.gradle*`                                  | the legacy Kotlin agent SDK under `kotlin/agent_sdk_legacy/`                                                          |
+| Manifest                                         | Dependency names to look for                                                                                                                                                  |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pubspec.yaml`, Bazel `BUILD` with `dart_*`      | `genui`, `a2ui_core`, `a2ui_flutter`, `a2ui_agent`, `a2ui_cli`, `genai_primitives`                                                                                            |
+| `package.json`                                   | `@a2ui/web_core`, `@a2ui/lit`, `@a2ui/angular`, `@a2ui/react`, `@a2ui/markdown-it`, `@a2ui/agent`, `@a2ui/catalog-*`                                                          |
+| `pyproject.toml`, `requirements*.txt`, `uv.lock` | `a2ui-core`, `a2ui-agent-sdk`, `a2ui-a2a`, `a2ui-adk`, `a2ui-catalog-*`                                                                                                       |
+| `Package.swift`                                  | `A2UISwiftCore`, `A2UISwiftUI`, `BasicCatalog`, `BasicCatalogSwiftUI` (products of this repository's `Package.swift`)                                                         |
+| `build.gradle*`                                  | `androidx.a2ui`, `androidx.a2ui.compose`, `androidx.compose.material3:material3-a2ui` (hosted in AndroidX; check AndroidX release notes instead of an in-repo `CHANGELOG.md`) |
 
 Record the exact version constraint, and read that package's `CHANGELOG.md`
 in this repository for the release line the code is on.
@@ -55,9 +55,9 @@ the code sends or expects (fixtures, goldens, prompts, transport code):
 | `"version": "1.0"`; bindings as `{"@path": ...}`, calls as `{"@call": ...}`; per-component `catalogId`; `callRendererFunction` / `callAgentFunction`       | v1.0     |
 
 Other signs: catalog ids (`.../specification/v0_9/catalogs/basic/catalog.json`
-is v0.9, `.../specification/v1_0/catalogs/basic/catalog.json` is v1.0; the
-v1.0 catalog files live under `catalogs/<name>/v1/`, but their ids keep the
-`specification/v1_0` path), the metadata keys for capabilities
+is v0.9, `.../specification/v1_0/catalogs/basic/catalog.json` is v1.0; catalog
+files live under `catalogs/`, but their ids keep the `specification/<version>`
+path), the metadata keys for capabilities
 (`a2uiClientCapabilities` is v0.9, `a2uiRendererCapabilities` is v1.0), and
 the names of the schema directories a project validates against
 (`specification/v0_9/json` versus `specification/v1_0/json`).
@@ -128,8 +128,11 @@ package on pub.dev that depends on `genui`:
    release you cannot install, relax the pin only to run the checks, then
    restore it everywhere it is recorded.
 2. Keep the package's name and public class names. Keep its API shape where
-   the new SDK allows, and list each breaking change in its `CHANGELOG.md`
-   under an `Unreleased` heading; leave the version number to the maintainer.
+   the new SDK allows, and document each breaking change clearly (under an
+   `Unreleased` heading in `CHANGELOG.md` if that repository maintains
+   per-PR changelogs, or in a `!` title and `BREAKING CHANGE:` PR description if
+   it generates changelogs at release time); leave the version number to the
+   maintainer.
 3. Update the README, examples and agent instructions that show the old
    SDK's API, so they do not teach code that no longer compiles.
 4. Commit only the migration:

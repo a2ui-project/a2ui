@@ -34,10 +34,13 @@ The stub writes the notice and example as the model would in the configured form
 
 ### With a real model
 
-Provide a `GEMINI_API_KEY`:
+Provide a `GEMINI_API_KEY` (via `.env` or environment variable):
 
 ```bash
 cp .env.example .env    # add your GEMINI_API_KEY
+yarn workspace @a2ui/agent-restaurant-node run start
+
+# Or pass GEMINI_API_KEY inline:
 GEMINI_API_KEY=... yarn workspace @a2ui/agent-restaurant-node run start
 ```
 
@@ -69,7 +72,7 @@ Endpoints provided by the server:
 
 `src/index.ts` builds the Express app: CORS, the static images, and the A2A agent card and JSON-RPC routes from `@a2a-js/sdk`. `createApp()` builds everything without listening, which is what the tests use, and `main()` listens. Configuration is read in `src/config.ts`.
 
-`@a2ui/agent` bundles no catalog, so `createApp()` first loads the basic catalog of each served version from this repository (`src/catalogs.ts`): `specification/v0_9/catalogs/basic/catalog.json` for v0.9 and `catalogs/basic/v1/catalog.json` for v1.0.
+`@a2ui/agent` bundles no catalog, so `createApp()` first loads the basic catalog of each served version from this repository (`src/catalogs.ts`): `catalogs/basic/v0_9/catalog.json` for v0.9 and `catalogs/basic/v1/catalog.json` for v1.0.
 
 `RestaurantExecutor` in `src/agent.ts` is the entry point: the A2A SDK calls its `execute` method for each message, and its `run` method answers the turn in these steps:
 
@@ -88,7 +91,7 @@ The system prompt (`src/prompt.ts`) is the agent's role and UI rules followed by
 
 Start the agent, in either format, and then start one of the sample clients. Build the shared packages first with `yarn install && yarn build:all` from the repository root, as each client's README describes.
 
-- Lit shell (`samples/client/lit/shell`): run `yarn dev`. The browser calls the agent directly, which is why the agent allows CORS from any `http://localhost:<port>` origin.
+- Lit shell (`samples/client/lit/shell`): run `yarn dev` (or from `samples/client/lit`, run `yarn demo:restaurant:node` or `yarn demo:restaurant:stub` to start both the shell and this agent together). The browser calls the agent directly, which is why the agent allows CORS from any `http://localhost:<port>` origin.
 - React shell (`samples/client/react/shell`): run `yarn dev`, then open port 5003.
 - Angular (`samples/client/angular`): run `yarn start restaurant`, then open port 4200.
 

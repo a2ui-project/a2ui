@@ -126,7 +126,7 @@ class ReadState {
  * @param progressiveKeys Keys whose string values are closed where they stand while they
  *     arrive.
  * @param options What to read and what earlier reads found.
- * @returns The messages read, after those earlier reads saw close. When the text is not
+ * @return The messages read, after those earlier reads saw close. When the text is not
  *     JSON, no messages.
  */
 export function readPartialMessages(
@@ -553,7 +553,9 @@ class Reader {
     if (this.atEnd && this.partial) this.end();
     const literal = this.text.slice(start, this.i);
     if (!NUMBER_RE.test(literal)) this.fail(`invalid number '${literal}'`);
-    return Number(literal);
+    const value = Number(literal);
+    if (!Number.isFinite(value)) this.fail(`number '${literal}' is out of range`);
+    return value;
   }
 
   private skipSpace(): void {

@@ -446,6 +446,15 @@
     - ts-web-core
     - dart-core
     - swift-core
+- id: F-CORE-46
+  title: MessageProcessor.catalogs and a per-call validationConfig in ExecutionContext
+  specAnchor: specification/v1_0/docs/sdks_spec.md#a2ui-core-sdk-a2ui_core-a2uicore
+  blueprintAnchor: blueprints/modules/a2ui_core.blueprint.md#catalogs-and-a-validation-config-for-one-call
+  claimedBy:
+    - python-core
+    - ts-web-core
+    - dart-core
+    - swift-core
 - id: F-AGT-01
   title: CatalogTransformer base pipeline and sequential chaining
   specAnchor: specification/v1_0/docs/sdks_spec.md#inference-sdk-a2ui_inference-a2uiinference
@@ -497,8 +506,6 @@
     - python-agent
     - ts-agent
     - dart-agent
-  knownGaps:
-    dart-agent: a2ui_agent for Dart does not implement the skill generation API.
 - id: F-AGT-07
   title: Common Parser interface (has_a2ui_content, unwrap, wrap, parse_response,
     parse_chunk)
@@ -786,13 +793,6 @@
     - python-agent
     - ts-agent
     - dart-agent
-- id: F-AGT-43
-  title: Legacy Kotlin A2uiAgent multi-turn streaming loop with tool registry
-  specAnchor: specification/v0_9_1/docs/a2ui_protocol.md#protocol-overview-data-flow
-  blueprintAnchor: blueprints/modules/a2ui_agent.blueprint.md#1-unified-architecture-overview
-  claimedBy: []
-  uncovered: Legacy Kotlin demo agent excluded from active multi-language conformance
-    harnesses.
 - id: F-AGT-44
   title: Format-locked tag parsing (DirectJSON ignores <a2ui>, Express ignores <a2ui-json>)
   specAnchor: specification/v1_0/docs/sdks_spec.md#inference-sdk-a2ui_inference-a2uiinference

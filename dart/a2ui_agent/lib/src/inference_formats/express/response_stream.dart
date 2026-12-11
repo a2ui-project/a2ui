@@ -66,17 +66,19 @@ final RegExp _ident = RegExp(
   unicode: true,
 );
 final RegExp _dataAssign = RegExp(r'^\s*\$([a-zA-Z0-9_/]*)\s*=(?!=)');
+final RegExp _trailingIdentChar = RegExp(r'\p{XID_Continue}$', unicode: true);
 
 final RegExp _token = RegExp(
-  r'[rR]"""[\s\S]*?"""'
-  r'|[rR](?!""")"[^\r\n"]*"'
+  r'(?<!\p{XID_Continue})[rR]"""[\s\S]*?"""'
+  r'|(?<!\p{XID_Continue})[rR](?!""")"[^\r\n"]*"'
   r'|"""(?:\\[\s\S]|[^\\])*?"""'
   r'|(?!""")"(?:\\[\s\S]|[^\\"\r\n])*?"'
   r'|(?:#|//|--)[^\r\n]*'
   r'|/\*[\s\S]*?\*/'
   r'|\$[a-zA-Z0-9_/]*'
   r'|\?[\p{XID_Start}_]\p{XID_Continue}*'
-  r'|[\p{XID_Start}_]\p{XID_Continue}*',
+  // Let unclosed `r"`/`R"` fall through to `_isUnclosedDelimiter`.
+  r'|(?!(?<!\p{XID_Continue})[rR]")[\p{XID_Start}_]\p{XID_Continue}*',
   unicode: true,
 );
 
@@ -124,10 +126,19 @@ bool _isPartialCloseTag(String content, int i) {
   return _closeTagPrefix.matchAsPrefix(content, i) != null;
 }
 
+bool _hasPrecedingIdentChar(String source, int i) =>
+    i > 0 &&
+    _trailingIdentChar.hasMatch(source.substring(i > 2 ? i - 2 : 0, i));
+
+bool _isRawStringStart(String source, int i, int n) =>
+    (source[i] == 'r' || source[i] == 'R') &&
+    i + 1 < n &&
+    source[i + 1] == '"' &&
+    !_hasPrecedingIdentChar(source, i);
+
 bool _isUnclosedDelimiter(String content, int i) =>
     content.startsWith('"', i) ||
-    content.startsWith('r"', i) ||
-    content.startsWith('R"', i) ||
+    _isRawStringStart(content, i, content.length) ||
     content.startsWith('/*', i);
 
 bool _isAmbiguousEmptyQuoteAtEof(String content, int start, int end) {
@@ -181,8 +192,10 @@ bool _isAmbiguousEmptyQuoteAtEof(String content, int start, int end) {
     }
   }
   final String lastChar = n > 0 ? content[n - 1] : '';
-  final int resumePos =
-      lastChar == 'r' || lastChar == 'R' || lastChar == '/' || lastChar == '-'
+  final bool trailingRawPrefix =
+      (lastChar == 'r' || lastChar == 'R') &&
+      !_hasPrecedingIdentChar(content, n - 1);
+  final int resumePos = trailingRawPrefix || lastChar == '/' || lastChar == '-'
       ? n - 1
       : n;
   return (null, n, resumePos);
@@ -254,9 +267,7 @@ class _ScanCursor {
 }
 
 (int, bool) _stepStringOrComment(String source, int i, int n) {
-  if ((source[i] == 'r' || source[i] == 'R') &&
-      i + 1 < n &&
-      source[i + 1] == '"') {
+  if (_isRawStringStart(source, i, n)) {
     final int? end = _scanDoubleQuoted(source, i + 1, n, raw: true);
     if (end != null) {
       if (end == n && end - (i + 1) == 2) return (n, false);
@@ -457,10 +468,7 @@ _UnclosedStringState? _scanFragmentForUnclosedString(String fragment) {
   int n,
   _FragmentScanState st,
 ) {
-  final bool isRaw =
-      (fragment[i] == 'r' || fragment[i] == 'R') &&
-      i + 1 < n &&
-      fragment[i + 1] == '"';
+  final bool isRaw = _isRawStringStart(fragment, i, n);
   if (!isRaw && fragment[i] != '"') return null;
   final int quotePos = isRaw ? i + 1 : i;
   final delim = fragment.startsWith('"""', quotePos) ? '"""' : '"';
@@ -616,11 +624,10 @@ abstract class _ExpressStream<P extends StreamPart> extends ResponseReader<P> {
     this._parser, {
     required bool wrapped,
     required this.state,
-    required bool continues,
+    required this._continues,
     Set<String>? progressiveKeys,
   }) : _compiler = ExpressCompiler(_parser.catalogs),
        _wrapped = wrapped,
-       _continues = continues,
        _inBlock = !wrapped,
        _progressiveKeys = Set.unmodifiable(
          progressiveKeys ?? _parser.progressiveKeys,

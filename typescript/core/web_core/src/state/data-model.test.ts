@@ -16,7 +16,7 @@
 
 import * as assert from 'node:assert';
 import {describe, it, beforeEach} from 'node:test';
-import {DataModel} from './data-model.js';
+import {DataModel, MAX_ARRAY_INDEX} from './data-model.js';
 import {A2uiDataError} from '../errors.js';
 
 describe('DataModel', () => {
@@ -155,5 +155,123 @@ describe('DataModel', () => {
     const root = model.get('/') as Record<string, unknown>;
     assert.strictEqual((root as {polluted?: unknown}).polluted, undefined);
     assert.ok(Object.hasOwn(root, '__proto__'));
+  });
+
+  // --- Atomic writes when path validation fails (#4628) ---
+
+  // Regression cases that left partial mutations before detached subtree assembly.
+  for (const {name, initial, path, value = 'x', preserveNull = false} of [
+    {name: 'deep auto-vivified array', initial: {}, path: `/a/newArray/${MAX_ARRAY_INDEX + 1}`},
+    {
+      name: 'deep auto-vivified array with trailing segment',
+      initial: {},
+      path: `/a/newArray/${MAX_ARRAY_INDEX + 1}/field`,
+    },
+    {
+      name: 'null intermediate object slot',
+      initial: {user: null},
+      path: `/user/items/${MAX_ARRAY_INDEX + 1}`,
+    },
+    {
+      name: 'nested array past end of existing array',
+      initial: {items: ['a']},
+      path: `/items/5/nested/${MAX_ARRAY_INDEX + 1}`,
+    },
+    {
+      name: 'null element in existing array',
+      initial: {items: [null]},
+      path: `/items/0/nested/${MAX_ARRAY_INDEX + 1}`,
+    },
+    {
+      name: 'multi-dimensional auto-vivified arrays',
+      initial: {},
+      path: `/a/0/${MAX_ARRAY_INDEX + 1}`,
+    },
+    {
+      name: 'preserveNull write on over-limit deep path',
+      initial: {},
+      path: `/a/newArray/${MAX_ARRAY_INDEX + 1}`,
+      value: null,
+      preserveNull: true,
+    },
+    {
+      name: 'array root with nested over-limit array',
+      initial: ['a'] as unknown as Record<string, unknown>,
+      path: `/5/nested/${MAX_ARRAY_INDEX + 1}`,
+    },
+    {
+      name: 'null root with nested over-limit array',
+      initial: null as unknown as Record<string, unknown>,
+      path: `/a/${MAX_ARRAY_INDEX + 1}`,
+    },
+  ] as Array<{
+    name: string;
+    initial: Record<string, unknown>;
+    path: string;
+    value?: unknown;
+    preserveNull?: boolean;
+  }>) {
+    it(`leaves data unchanged and skips notifications on over-limit path (${name})`, () => {
+      const dm = new DataModel(initial);
+      let notifications = 0;
+      const sub = dm.subscribe('/', () => notifications++);
+
+      assert.throws(
+        () => dm.set(path, value, preserveNull),
+        (err: unknown) => err instanceof A2uiDataError && err.path === path,
+      );
+
+      assert.deepStrictEqual(dm.get('/'), initial);
+      if (Array.isArray(initial)) {
+        assert.strictEqual((dm.get('/') as unknown[]).length, initial.length);
+      } else if (initial !== null && Array.isArray(initial['items'])) {
+        assert.strictEqual((dm.get('/items') as unknown[]).length, initial['items'].length);
+      }
+      assert.strictEqual(notifications, 0);
+      sub.unsubscribe();
+    });
+  }
+
+  // Behavior guards preserving existing semantics for numeric object keys,
+  // boundary indices, inherited prototype names, and primitive traversal.
+  it('allows numeric keys over MAX_ARRAY_INDEX on existing objects and absent roots, and exact MAX_ARRAY_INDEX on arrays', () => {
+    const over = String(MAX_ARRAY_INDEX + 1);
+    const dm = new DataModel({a: {}});
+
+    dm.set(`/a/${over}`, 'nested');
+    dm.set(`/${over}`, 'root');
+    assert.strictEqual(dm.get(`/a/${over}`), 'nested');
+    assert.strictEqual(dm.get(`/${over}`), 'root');
+
+    dm.set(`/b/arr/${MAX_ARRAY_INDEX}`, 'boundary');
+    assert.strictEqual(dm.get(`/b/arr/${MAX_ARRAY_INDEX}`), 'boundary');
+
+    const nullRoot = new DataModel(null as unknown as Record<string, unknown>);
+    nullRoot.set(`/${over}`, 'ok');
+    assert.deepStrictEqual(nullRoot.get('/'), {[over]: 'ok'});
+  });
+
+  it('rejects invalid paths through numeric object keys, inherited prototype names, and primitives without mutating', () => {
+    const over = MAX_ARRAY_INDEX + 1;
+    const guards: Array<{initial: Record<string, unknown>; path: string}> = [
+      {initial: {a: {[String(over)]: null}}, path: `/a/${over}/${over + 1}`},
+      {initial: {}, path: `/toString/${over}`},
+      {initial: {a: 'primitive'}, path: `/a/b/${over}`},
+    ];
+
+    for (const {initial, path} of guards) {
+      const dm = new DataModel(initial);
+      let notifications = 0;
+      const sub = dm.subscribe('/', () => notifications++);
+
+      assert.throws(
+        () => dm.set(path, 'x'),
+        (err: unknown) => err instanceof A2uiDataError && err.path === path,
+      );
+      assert.deepStrictEqual(dm.get('/'), initial);
+      assert.strictEqual(Object.hasOwn(dm.get('/') as object, 'toString'), false);
+      assert.strictEqual(notifications, 0);
+      sub.unsubscribe();
+    }
   });
 });

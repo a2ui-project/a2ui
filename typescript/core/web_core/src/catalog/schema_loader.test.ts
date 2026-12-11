@@ -19,6 +19,7 @@ import {describe, it} from 'node:test';
 import {promises as fsPromises, readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {z} from 'zod';
+import {basicCatalog as v10BasicCatalog} from '../catalogs/basic/v1/catalog.js';
 import {A2uiCatalogError, A2uiValidationError} from '../errors.js';
 import {Catalog} from './types.js';
 import {analyzeChildRefSchema} from './reference-map.js';
@@ -27,10 +28,7 @@ import {STRICT_VALIDATION} from '../validation/integrity-checker.js';
 import {PayloadValidator} from '../validation/payload-validator.js';
 
 describe('Catalog.fromJson & schema_loader', () => {
-  const basicCatalogPath = resolve(
-    process.cwd(),
-    '../../../specification/v0_9_1/catalogs/basic/catalog.json',
-  );
+  const basicCatalogPath = resolve(process.cwd(), '../../../catalogs/basic/v0_9_1/catalog.json');
   const basicCatalogJson = JSON.parse(readFileSync(basicCatalogPath, 'utf-8'));
 
   it('loads basic catalog successfully and dynamically resolves weight and accessibility', () => {
@@ -217,6 +215,19 @@ describe('Catalog.fromJson & schema_loader', () => {
     assert.ok(widget);
     const shape = (widget.schema as z.ZodObject<any>).shape;
     assert.deepStrictEqual(Object.keys(shape), ['label']);
+  });
+
+  it('loads a v1.0 validation schema that declares the @ mixin keys as properties', () => {
+    // A validation schema is flattened: its Checkable components declare
+    // `@checks` under `properties` instead of referencing the mixin.
+    const validationSchema = v10BasicCatalog.validationSchema;
+    const button = (validationSchema.components as Record<string, {properties: object}>).Button;
+    assert.ok(Object.hasOwn(button.properties, '@checks'));
+
+    const reloaded = Catalog.fromJson(validationSchema, '1.0');
+
+    assert.strictEqual(reloaded.components.size, v10BasicCatalog.components.size);
+    assert.deepStrictEqual(reloaded.validationSchema, validationSchema);
   });
 
   describe('v1.0 external $ref targets', () => {

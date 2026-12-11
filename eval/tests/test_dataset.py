@@ -115,7 +115,7 @@ def test_load_a2ui_dataset_multi_turn(tmp_path: Path) -> None:
 - name: multiTurnPrompt
   dataset: customer_data
   description: A multi turn prompt with tool calls.
-  catalog: "specification/v0_9_1/catalogs/basic/catalog.json"
+  catalog: "catalogs/basic/v0_9_1/catalog.json"
   system_prompt: "Domain prompt"
   messages:
     - role: user
@@ -416,10 +416,227 @@ def test_runner_options_round_trip_through_dict() -> None:
 def test_stage2_assertions_from_mapping() -> None:
     assert Stage2Assertions.from_mapping(None).is_empty
     assert Stage2Assertions.from_mapping({}).is_empty
-    parsed = Stage2Assertions.from_mapping(
-        {"required_components": ["Button"], "catalog_ids": ["basic"]}
-    )
+    parsed = Stage2Assertions.from_mapping({
+        "required_components": ["Button"],
+        "catalog_ids": ["basic"],
+        "requires_any_component": [["ChoicePicker", "CheckBox"]],
+        "requires_action": True,
+        "required_data_values": ["Acme Corp", "$1,500.00"],
+        "expect_no_ui": True,
+    })
     assert parsed.required_components == ("Button",)
     assert parsed.catalog_ids == ("basic",)
+    assert parsed.requires_any_component == (("ChoicePicker", "CheckBox"),)
+    assert parsed.requires_action is True
+    assert parsed.required_data_values == ("Acme Corp", "$1,500.00")
+    assert parsed.expect_no_ui is True
     assert parsed.required_bindings == ()
     assert not parsed.is_empty
+
+
+def test_load_dataset_split_track_and_decision_filtering(tmp_path: Path) -> None:
+    cuj = _write_dataset(
+        tmp_path,
+        "cuj_v1_0.yaml",
+        """
+- name: dev_case
+  description: Dev CUJ.
+  catalog: "catalogs/basic/v1/catalog.json"
+  split: dev
+  cuj_category: entity_card
+  rubric_criteria:
+    - id: data
+      check: Shows host status.
+  messages:
+    - role: user
+      content: "Show host status"
+- name: heldout_case
+  description: Held-out CUJ.
+  catalog: "catalogs/basic/v1/catalog.json"
+  split: held_out
+  cuj_category: negative_adversarial
+  assertions:
+    expect_no_ui: true
+  messages:
+    - role: user
+      content: "What is 2+2?"
+""",
+    )
+    dev_ds = load_a2ui_dataset(file_path=str(cuj), split="dev")
+    assert [s.metadata["name"] for s in dev_ds] == ["dev_case"]
+    held_ds = load_a2ui_dataset(file_path=str(cuj), split="held_out")
+    assert [s.metadata["name"] for s in held_ds] == ["heldout_case"]
+    assert held_ds[0].metadata["cuj_category"] == "negative_adversarial"
+    assert dev_ds[0].metadata["rubric_criteria"] == [
+        {"id": "data", "check": "Shows host status."}
+    ]
+
+    proto = _write_dataset(
+        tmp_path,
+        "protocol_v1_0.yaml",
+        """
+- name: delete_surface
+  description: Delete surface wire op.
+  catalog: "catalogs/basic/v1/catalog.json"
+  messages:
+    - role: user
+      content: "Delete surface main"
+""",
+    )
+    assert len(load_a2ui_dataset(file_path=str(proto), track="cuj")) == 0
+    assert len(load_a2ui_dataset(file_path=str(proto), track="protocol")) == 1
+    assert (
+        len(load_a2ui_dataset(file_path=str(proto), track="all", strategy="decision"))
+        == 0
+    )
+
+    with pytest.raises(ValueError, match="Unsupported split"):
+        load_a2ui_dataset(file_path=str(cuj), split="invalid")  # type: ignore[arg-type]
+
+
+def test_real_eval_datasets_conform_to_schema() -> None:
+    """Validates all decrypted YAML datasets under eval/datasets/ against schema."""
+    datasets_dir = GIT_ROOT / "eval" / "datasets"
+    for yaml_path in sorted(datasets_dir.glob("*.yaml")):
+        raw = yaml_path.read_bytes()
+        if raw.startswith((b"Salted__", b"U2FsdGVkX1")) or b"\x00" in raw:
+            continue
+        loaded = load_a2ui_dataset(file_path=yaml_path)
+        assert len(loaded) > 0
+
+
+def test_decision_v1_0_dataset_is_default_for_decision_and_opt_in_for_others(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _write_dataset(
+        tmp_path,
+        "core_v1_0.yaml",
+        """
+- name: corePrompt
+  description: Core v1.0 prompt.
+  catalog: "catalogs/basic/v1/catalog.json"
+  messages:
+    - role: user
+      content: "Show core card"
+""",
+    )
+    _write_dataset(
+        tmp_path,
+        "decision_v1_0.yaml",
+        """
+- name: decisionPrompt
+  description: Decision v1.0 prompt.
+  catalog: "catalogs/basic/v1/catalog.json"
+  messages:
+    - role: user
+      content: "Show host health"
+""",
+    )
+    monkeypatch.setattr("a2ui_eval.dataset.DATASETS_DIR", tmp_path / "sub")
+
+    decision_default = load_a2ui_dataset(version="1.0", format_name="decision")
+    express_default = load_a2ui_dataset(version="1.0", format_name="express")
+    express_explicit = load_a2ui_dataset(
+        dataset="decision_v1_0", version="1.0", format_name="express"
+    )
+
+    assert len(decision_default) == 1
+    assert all(
+        sample.metadata["dataset"] == "decision_v1_0"
+        for sample in decision_default
+        if sample.metadata
+    )
+    assert len(express_default) == 1
+    assert all(
+        sample.metadata["dataset"] != "decision_v1_0"
+        for sample in express_default
+        if sample.metadata
+    )
+    assert len(express_explicit) == 1
+    assert [
+        sample.metadata["name"] for sample in express_explicit if sample.metadata
+    ] == ["decisionPrompt"]
+
+    # M3: track/split filters bypass OPT_IN_DATASETS default restriction.
+    _write_dataset(
+        tmp_path,
+        "protocol_v1_0.yaml",
+        """
+- name: protoPrompt
+  description: Protocol v1.0 prompt.
+  catalog: "catalogs/basic/v1/catalog.json"
+  messages:
+    - role: user
+      content: "Send deleteSurface"
+""",
+    )
+    _write_dataset(
+        tmp_path,
+        "cuj_v1_0.yaml",
+        """
+- name: heldoutPrompt
+  description: Held-out CUJ prompt.
+  catalog: "catalogs/basic/v1/catalog.json"
+  split: held_out
+  messages:
+    - role: user
+      content: "Show heldout card"
+""",
+    )
+    proto_ds = load_a2ui_dataset(
+        version="1.0", format_name="decision", track="protocol"
+    )
+    assert [s.metadata["name"] for s in proto_ds if s.metadata] == ["protoPrompt"]
+    heldout_ds = load_a2ui_dataset(
+        version="1.0", format_name="decision", split="held_out"
+    )
+    assert [s.metadata["name"] for s in heldout_ds if s.metadata] == ["heldoutPrompt"]
+    # H1: --split dev and --track cuj keep decision_v1_0 for decision runs.
+    dev_ds = load_a2ui_dataset(version="1.0", format_name="decision", split="dev")
+    assert [s.metadata["name"] for s in dev_ds if s.metadata] == ["decisionPrompt"]
+    cuj_ds = load_a2ui_dataset(version="1.0", format_name="decision", track="cuj")
+    assert [s.metadata["name"] for s in cuj_ds if s.metadata] == ["decisionPrompt"]
+    # strategy="decision" without format_name uses DECISION_WORKFLOW_DESCRIPTION
+    # (preserving the plain-text opt-out rule while omitting the conflicting root rule).
+    from datasets.defaults import DECISION_WORKFLOW_DESCRIPTION
+
+    strategy_only_ds = load_a2ui_dataset(version="1.0", strategy="decision")
+    assert [s.metadata["name"] for s in strategy_only_ds if s.metadata] == [
+        "decisionPrompt"
+    ]
+    assert strategy_only_ds[0].metadata is not None
+    rules = strategy_only_ds[0].metadata["generation_rules"]
+    assert rules == DECISION_WORKFLOW_DESCRIPTION
+    assert "reply in plain text without A2UI tags" in rules
+    assert "id: 'root'" not in rules
+
+    real_decision_file = GIT_ROOT / "eval" / "datasets" / "decision_v1_0.yaml"
+    if real_decision_file.is_file() and not real_decision_file.read_bytes().startswith(
+        (b"Salted__", b"U2FsdGVkX1")
+    ):
+        real_ds = load_a2ui_dataset(
+            file_path=real_decision_file, version="1.0", format_name="decision"
+        )
+        assert len(real_ds) > 0
+
+
+def test_resolve_moved_v09_catalog_paths() -> None:
+    from a2ui_eval.dataset import _interpolate_version
+
+    assert (
+        _interpolate_version(
+            "specification/{version}/catalogs/basic/catalog.json", "0.9"
+        )
+        == "catalogs/basic/v0_9/catalog.json"
+    )
+    assert (
+        _interpolate_version(
+            "specification/{version}/catalogs/basic/catalog.json", "0.9.1"
+        )
+        == "catalogs/basic/v0_9_1/catalog.json"
+    )
+    assert (
+        _interpolate_version("specification/v0_9/catalogs/minimal/catalog.json", None)
+        == "catalogs/minimal/v0_9/catalog.json"
+    )

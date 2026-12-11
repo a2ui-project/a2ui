@@ -24,7 +24,7 @@ replace the [`genui`](https://pub.dev/packages/genui) package.
 ### Install
 
 ```bash
-flutter pub add a2ui_flutter a2ui_core
+flutter pub add a2ui_flutter a2ui_core material_ui
 ```
 
 ### Render a surface
@@ -37,7 +37,7 @@ one surface. This app renders a surface from two messages written by hand:
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:a2ui_flutter/basic_catalog.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() => runApp(const MaterialApp(home: HelloA2ui()));
 
@@ -228,9 +228,69 @@ A2uiMarkdown(
 ```
 
 A Text that no `A2uiMarkdown` renders, which includes every heading and
-caption Text, shows its text without common Markdown markers. A body Text
-that is one heading line, such as `## Summary`, also takes the style of that
-heading level.
+caption Text, renders simple Markdown itself: emphasis, strong text,
+strikethrough and code spans are styled, and links and images show only their
+text. A body Text also styles each heading line by its level, such as
+`## Summary`, and starts list items with a bullet.
+
+## Loading and Error States
+
+Until a component arrives, and in place of one with an unknown type or one
+that repeats an ancestor, a surface shows nothing. To show your own widgets
+there, give the surface `fallbacks`:
+
+```dart
+A2uiSurface(
+  surface: surface,
+  fallbacks: A2uiFallbacks(
+    pending: (context, info) => switch (info.parentComponentType) {
+      null => const Center(child: CircularProgressIndicator()),
+      'List' || 'Column' => const SkeletonRow(), // your own widget
+      _ => null,
+    },
+    error: (context, info) => const Text('This part can’t be shown'),
+  ),
+);
+```
+
+`pending` covers a component that has not arrived yet, including the root,
+and the component replaces its fallback in place when it arrives. `error`
+covers one that will not render unless the agent changes it; `info.error.type`
+says why (`unknown-type` or `cyclic`). Each builder gets the component's id and
+the type of its parent, null for the root, and returns null to show nothing.
+Nothing takes no space, while a fallback takes a slot like any other child.
+The surface still reports unknown types and cycles to its error listeners, so
+the builders need not report them. A builder that throws is logged, and its
+component shows nothing.
+
+A Row, Column or List decides whether a child takes a slot when it builds,
+from what the child's builder returns. So a fallback that returns a widget
+holds its slot, with its gaps, from the start, even while that widget shows
+nothing, such as one that waits before appearing. To take no slot until it
+is ready, a fallback returns null, and the app builds the surface again when
+it should appear: a builder runs again only when the surface rebuilds, for
+example after a `setState` in the widget that builds the `A2uiSurface`, or
+when an `InheritedWidget` the builder reads from its `context` changes. The
+builder gets no timing, so the app tracks when it first saw each
+`componentId`:
+
+```dart
+static const _delay = Duration(milliseconds: 300);
+final Map<String, DateTime> _firstSeen = {};
+
+Widget? _pending(BuildContext context, A2uiPendingInfo info) {
+  final DateTime seen = _firstSeen.putIfAbsent(info.componentId, () {
+    // Build the surface again once the delay has passed.
+    Timer(_delay, () {
+      if (mounted) setState(() {});
+    });
+    return DateTime.now();
+  });
+  return DateTime.now().difference(seen) < _delay ? null : const SkeletonRow();
+}
+```
+
+Pass it as `A2uiFallbacks(pending: _pending)` from the same `State`.
 
 ## Defining Custom Components
 
@@ -306,6 +366,20 @@ a `ChildWidgetBuilder`:
 - Render children with `buildChild`. A builder that wraps each child puts
   `KeyedSubtree(key: NodeKey(child.instanceId), ...)` outermost, so children
   keep their state when the list changes.
+- Lay out a list of children with `buildChildOrNull`. It returns null for a
+  child that shows nothing, so that child gets no slot or gap, and the
+  child's widget or fallback otherwise. Call it with the builder's context,
+  or a context below it in the widgets the builder returns:
+
+  ```dart
+  Column(
+    children: [
+      for (final child in props.children('children'))
+        ?buildChildOrNull(context, child),
+    ],
+  )
+  ```
+
 - Expect an unbounded height or width, as in a scroll view. Give a widget
   that needs a bound, such as a `TextField`, one with a `LimitedBox`.
 
@@ -360,7 +434,7 @@ agent you trust.
 ## Protocol v0.9
 
 `package:a2ui_flutter/v0_9/basic_catalog.dart` implements the
-[v0.9 basic catalog](../../specification/v0_9/catalogs/basic/catalog.json)
+[v0.9 basic catalog](../../catalogs/basic/v0_9/catalog.json)
 under the same names, with the v0.9 differences: Text has the `h1` to `h5`
 variants, TextField checks `validationRegexp`, and the components take the
 surface theme's `primaryColor` as the Material theme's primary color.
@@ -415,4 +489,4 @@ surface's data model and a log of actions and errors.
 
 `test/catalog/basic/examples_test.dart` renders every
 [v1.0 basic catalog example](../../catalogs/basic/v1/examples) and every
-[v0.9 one](../../specification/v0_9/catalogs/basic/examples).
+[v0.9 one](../../catalogs/basic/v0_9/examples).

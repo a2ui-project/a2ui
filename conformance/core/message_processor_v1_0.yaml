@@ -637,6 +637,7 @@
 # uses the processor's own rules again.
 
 - name: test_v10_call_validation_config_relaxes_strict_processor
+  features: [F-CORE-46]
   description: A strict processor accepts an orphan component in a call whose validationConfig allows orphans, and rejects one in the next call, which has no validationConfig.
   action: process_messages
   protocolVersion: "1.0"
@@ -683,6 +684,7 @@
         message: "is not reachable from"
 
 - name: test_v10_call_validation_config_tightens_permissive_processor
+  features: [F-CORE-46]
   description: A processor created without validation rules rejects an orphan component in a call whose validationConfig is strict, and accepts one in the next call, which has no validationConfig.
   action: process_messages
   protocolVersion: "1.0"
@@ -728,6 +730,7 @@
                 component: "Text"
 
 - name: test_v10_call_validation_config_leaves_out_rules_as_strict
+  features: [F-CORE-46]
   description: A call whose validationConfig allows only orphans still rejects a dangling child reference, since the rules it leaves out are strict, even on a processor created without validation rules.
   action: process_messages
   protocolVersion: "1.0"
@@ -3046,7 +3049,7 @@
   protocolVersion: "1.0"
   catalogPaths:
     - "catalogs/basic/v1/catalog.json"
-    - "specification/v0_9/catalogs/basic/catalog.json"
+    - "catalogs/basic/v0_9/catalog.json"
   steps:
     - messages:
         - version: "1.0"
