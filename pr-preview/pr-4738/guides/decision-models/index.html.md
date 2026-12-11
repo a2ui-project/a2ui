@@ -15,7 +15,7 @@ A [decision model](/concepts/glossary/#decision-model) answers a batch of typed 
 
 ## The five decisions
 
-Each decision has its own class in the package. You can hand over one decision, several, or all five at once with `DecisionFormat`.
+Each decision is optional and independent, and each has its own class in the package. Hand over only the decisions your use case needs, in any combination, or all five at once with `DecisionFormat`. If none of them fits, you can still [ask your own questions](#ask-a-question) with `ask()`.
 
 | Decision    | The question                         | Hand it over with                          | What changes                                                                                          |
 | :---------- | :----------------------------------- | :----------------------------------------- | :---------------------------------------------------------------------------------------------------- |
@@ -28,7 +28,7 @@ Each decision has its own class in the package. You can hand over one decision, 
 
 The content of the screen (the data, the labels and the actions) stays with the LLM in every setup.
 
-The diagram below shows the [Express](/concepts/inference-formats/) block an LLM writes for "Where is my order A-1042?", with each token marked by the decision behind it. Select a decision to hand it to a decision model: its tokens change color, and the panels below the code say what changes and which class does it. With all five handed over, the Express block is replaced by the `DecisionBlock` the LLM writes under `DecisionFormat`. Once a template is in play, the "not sure" button shows what happens when an answer falls below your threshold.
+The diagram below shows the [Express](/concepts/inference-formats/) block an LLM writes for "Where is my order A-1042?", with each token marked by the decision behind it. Select any decision to hand it to a decision model, or pick an example setup. Most setups hand over one decision and skip the rest: a chat agent needs only the gate, a catalog with a few components needs no pruning, and a large catalog can stop at pruning and leave the layout to the LLM. Each row says when you need that decision and when you can skip it. The tokens of each handed-over decision change color. With all five handed over, the Express block is replaced by the `DecisionBlock` the LLM writes under `DecisionFormat`. Once a template is in play, the "not sure" button shows what happens when an answer falls below your threshold.
 
 <DecisionDelegation />
 
