@@ -17,12 +17,18 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import importlib.util
 import json
+from pathlib import Path
+import types
 from typing import Any
 
 from a2a.server.agent_execution import RequestContext
 from a2a.types import DataPart, Message, MessageSendParams, Part, Role
+from click.testing import CliRunner
 import pytest
+from starlette.testclient import TestClient
+import uvicorn
 
 from a2ui.experimental.decision import (
     DecisionAnswer,
@@ -1377,3 +1383,92 @@ async def test_runtime_draining_closes_retired_backends_and_rotated_prose_client
     assert closed_prose == [{"api_key": "key-1"}]
     await renderers.aclose()
     assert closed_prose == [{"api_key": "key-1"}, {"api_key": "key-2"}]
+
+
+def _load_playground_main(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
+    """Loads `decision_playground/__main__.py` without touching user `.env` files."""
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *_args, **_kwargs: False)
+    main_path = Path(__file__).resolve().parent.parent / "__main__.py"
+    spec = importlib.util.spec_from_file_location("decision_playground_main", main_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_build_app_serves_agent_card_and_closes_renderers_on_shutdown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    main_mod = _load_playground_main(monkeypatch)
+    closed_backends: list[str] = []
+
+    class _ClosableBackend:
+        backend_kind = "mock"
+        model_id = "closable"
+        endpoint_url = None
+
+        async def answer(self, batch: Any, **_: Any) -> tuple[Any, ...]:
+            del batch
+            return ()
+
+        async def aclose(self) -> None:
+            closed_backends.append("primary")
+
+    renderers = PlaygroundRenderers(backend=_ClosableBackend())  # type: ignore[arg-type]
+    agent = PlaygroundAgent(renderers, initial_mode=RenderMode.CASCADE)
+    app = main_mod.build_app("http://localhost:10010", agent, renderers)
+
+    with TestClient(app) as client:
+        card_resp = client.get(
+            "/.well-known/agent-card.json",
+            headers={"Origin": "http://localhost:5174"},
+        )
+        assert card_resp.status_code == 200
+        assert card_resp.json()["name"] == "A2UI Decision Playground"
+        assert (
+            card_resp.headers.get("access-control-allow-origin")
+            == "http://localhost:5174"
+        )
+        assert closed_backends == []
+
+    assert closed_backends == ["primary"]
+
+
+def test_main_cli_builds_runnable_starlette_app(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    main_mod = _load_playground_main(monkeypatch)
+    monkeypatch.setenv("A2UI_DECISION_BACKEND", "mock")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_GENAI_USE_VERTEXAI", raising=False)
+    captured: dict[str, Any] = {}
+
+    def _fake_uvicorn_run(app: Any, *, host: str, port: int) -> None:
+        captured["app"] = app
+        captured["host"] = host
+        captured["port"] = port
+
+    monkeypatch.setattr(uvicorn, "run", _fake_uvicorn_run)
+
+    result = CliRunner().invoke(
+        main_mod.main,
+        [
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "10011",
+            "--mode",
+            "cascade",
+            "--backend",
+            "mock",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert captured["host"] == "127.0.0.1"
+    assert captured["port"] == 10011
+
+    with TestClient(captured["app"]) as client:
+        card_resp = client.get("/.well-known/agent-card.json")
+        assert card_resp.status_code == 200
+        assert card_resp.json()["url"] == "http://127.0.0.1:10011"

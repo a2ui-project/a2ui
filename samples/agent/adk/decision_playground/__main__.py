@@ -16,7 +16,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 import logging
 import os
 from pathlib import Path
@@ -30,6 +31,7 @@ from a2a.server.tasks import InMemoryTaskStore
 from a2a.types import AgentCapabilities, AgentCard, AgentSkill
 import click
 from dotenv import load_dotenv
+from starlette.applications import Starlette
 from starlette.middleware.cors import CORSMiddleware
 
 from a2ui.a2a import get_a2ui_agent_extension
@@ -295,6 +297,40 @@ def build_agent_card(base_url: str) -> AgentCard:
     )
 
 
+def build_app(
+    base_url: str,
+    agent: PlaygroundAgent,
+    renderers: PlaygroundRenderers,
+) -> Starlette:
+    """Builds the A2A Starlette app with CORS and shutdown cleanup."""
+    agent_card = build_agent_card(base_url)
+    request_handler = DefaultRequestHandler(
+        agent_executor=PlaygroundAgentExecutor(agent, agent_card=agent_card),
+        task_store=InMemoryTaskStore(),
+    )
+    server = A2AStarletteApplication(
+        agent_card=agent_card,
+        http_handler=request_handler,
+    )
+
+    @asynccontextmanager
+    async def _lifespan(_app: Starlette) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            await renderers.aclose()
+
+    app = server.build(lifespan=_lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origin_regex=r"http://localhost:\d+",
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    return app
+
+
 @click.command()
 @click.option("--host", default="localhost")
 @click.option("--port", default=10010)
@@ -342,26 +378,9 @@ def main(host: str, port: int, mode: str, backend: str | None) -> None:
             renderers.model_id,
         )
 
-        agent_card = build_agent_card(base_url)
-        request_handler = DefaultRequestHandler(
-            agent_executor=PlaygroundAgentExecutor(agent, agent_card=agent_card),
-            task_store=InMemoryTaskStore(),
-        )
-        server = A2AStarletteApplication(
-            agent_card=agent_card,
-            http_handler=request_handler,
-        )
         import uvicorn
 
-        app = server.build()
-        app.add_event_handler("shutdown", renderers.aclose)
-        app.add_middleware(
-            CORSMiddleware,
-            allow_origin_regex=r"http://localhost:\d+",
-            allow_credentials=True,
-            allow_methods=["*"],
-            allow_headers=["*"],
-        )
+        app = build_app(base_url, agent, renderers)
         uvicorn.run(app, host=host, port=port)
     except Exception as exc:
         logger.error("An error occurred during server startup: %s", exc)
