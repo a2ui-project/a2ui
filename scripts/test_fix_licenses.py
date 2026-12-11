@@ -219,7 +219,7 @@ class TestFixLicenses(unittest.TestCase):
             "fix_licenses.get_tracked_files", return_value=[file1, license_path]
         ):
             errors = fix_licenses.process_files(
-                self.repo_root, check_mode=True, current_year=2026
+                self.repo_root, check_mode=True, max_year=2026
             )
             self.assertEqual(len(errors), 3)
 
@@ -237,12 +237,12 @@ class TestFixLicenses(unittest.TestCase):
         tracked = [path for _, path in files]
         with patch("fix_licenses.get_tracked_files", return_value=tracked):
             errors = fix_licenses.process_files(
-                self.repo_root, check_mode=True, current_year=2026
+                self.repo_root, check_mode=True, max_year=2026
             )
             self.assertEqual(errors, [])
 
             fix_errors = fix_licenses.process_files(
-                self.repo_root, check_mode=False, current_year=2026
+                self.repo_root, check_mode=False, max_year=2026
             )
             self.assertEqual(fix_errors, [])
 
@@ -305,7 +305,7 @@ class TestFixLicenses(unittest.TestCase):
 
         with patch("fix_licenses.get_tracked_files", return_value=paths):
             errors = fix_licenses.process_files(
-                self.repo_root, check_mode=True, current_year=2026
+                self.repo_root, check_mode=True, max_year=2026
             )
             self.assertEqual(len(errors), len(cases))
 
@@ -314,6 +314,7 @@ class TestFixLicenses(unittest.TestCase):
             ("file_old.py", "2008", "2026"),
             ("file_range_old.py", "2020-2026", "2026"),
             ("file_range_valid_start.py", "2024-2026", "2024"),
+            ("file_five_digit.py", "20245", "2026"),
             ("file_future.py", "2099", "2026"),
             ("file_valid_2026.py", "2026", "2026"),
         ]
@@ -329,11 +330,11 @@ class TestFixLicenses(unittest.TestCase):
 
         with patch("fix_licenses.get_tracked_files", return_value=paths):
             fix_errors = fix_licenses.process_files(
-                self.repo_root, check_mode=False, current_year=2026
+                self.repo_root, check_mode=False, max_year=2026
             )
             self.assertEqual(fix_errors, [])
             check_errors = fix_licenses.process_files(
-                self.repo_root, check_mode=True, current_year=2026
+                self.repo_root, check_mode=True, max_year=2026
             )
             self.assertEqual(check_errors, [])
 
@@ -362,7 +363,7 @@ class TestFixLicenses(unittest.TestCase):
             "fix_licenses.get_tracked_files", return_value=[empty_file, gen_file]
         ):
             errors = fix_licenses.process_files(
-                self.repo_root, check_mode=True, current_year=2026
+                self.repo_root, check_mode=True, max_year=2026
             )
             self.assertEqual(len(errors), 0)
 

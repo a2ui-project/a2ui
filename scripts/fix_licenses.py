@@ -235,7 +235,7 @@ def _normalize_google_copyright(match: re.Match[str], max_year: int) -> str:
     years = match.group("years")
     if is_valid_google_copyright_year(years, max_year):
         return match.group(0)
-    first_year_match = re.match(r"\d{4}", years)
+    first_year_match = re.match(r"\d{4}\b", years)
     if first_year_match:
         first_year = int(first_year_match.group(0))
         if MIN_COPYRIGHT_YEAR <= first_year <= max_year:
@@ -295,7 +295,7 @@ def get_tracked_files(repo_root: str) -> list[str]:
 
 
 def process_files(
-    repo_root: str, check_mode: bool, current_year: int | None = None
+    repo_root: str, check_mode: bool, max_year: int | None = None
 ) -> list[str]:
     """Scans and fixes or checks copyright years and Apache URL schemes.
 
@@ -309,13 +309,14 @@ def process_files(
     Args:
         repo_root: Absolute path to the repository root directory.
         check_mode: Whether to return errors without modifying files.
-        current_year: Upper bound for valid copyright years. Defaults to the
+        max_year: Upper bound for valid copyright years. Defaults to the
           current calendar year.
 
     Returns:
         A list of error message strings found in check mode (empty if compliant).
     """
-    max_year = current_copyright_year() if current_year is None else current_year
+    if max_year is None:
+        max_year = current_copyright_year()
     files = get_tracked_files(repo_root)
     errors = []
 
