@@ -7,7 +7,7 @@ skill does the work this document describes.
 
 ## Glossary
 
-A2UI complexity: in this process, the number of lines of code added to the
+**A2UI complexity**: in this process, the number of lines of code added to the
 text-only prototype to enable A2UI.
 
 ## Deliverables
