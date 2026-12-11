@@ -820,15 +820,25 @@ describe('docs_site_preview', () => {
 
       const numericNow = partitionActiveOpenPrs(openPrs, {now: now.getTime()});
       assert.deepEqual(numericNow, result);
+
+      const stringDays = partitionActiveOpenPrs(openPrs, {now, staleAfterDays: '30'});
+      assert.deepEqual(stringDays, result);
     });
 
-    it('reflects custom or disabled staleAfterDays in formatActivePreviewComment', () => {
+    it('reflects numeric, string, or disabled staleAfterDays in preview comments', () => {
       const custom = formatActivePreviewComment({
         prNumber: 42,
         headSha: SHA_A,
-        staleAfterDays: 14,
+        staleAfterDays: '14',
       });
       assert.match(custom, /when the PR closes or after 14 days of inactivity\./);
+
+      const removed = formatRemovedPreviewComment({
+        prNumber: 42,
+        reason: 'stale',
+        staleAfterDays: '14',
+      });
+      assert.match(removed, /after 14 days of inactivity/);
 
       const disabled = formatActivePreviewComment({
         prNumber: 42,
@@ -920,6 +930,17 @@ describe('docs_site_preview', () => {
         closedRemovedPrNumbers: [],
         staleRemovedPrNumbers: [],
       });
+
+      await assert.rejects(
+        () =>
+          reconcileMainSitePreviews({
+            github,
+            context: {repo: {owner: 'a2ui-project', repo: 'a2ui'}},
+            siteDir: '',
+            now,
+          }),
+        /siteDir must be a non-empty path string/,
+      );
     });
 
     it('fails open without deleting previews when pulls.list throws in reconcileMainSitePreviews', async () => {

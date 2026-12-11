@@ -554,6 +554,12 @@ export function collectChangedPreviewLinks({
   return links;
 }
 
+function parseStaleAfterDays(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const days = Number(value);
+  return Number.isFinite(days) && days > 0 ? days : null;
+}
+
 function isStaleOpenPr(pr, prNum, keepNum, nowMs, maxAgeMs) {
   if (maxAgeMs === null || prNum === keepNum) return false;
   const updatedAt = pr?.updated_at;
@@ -575,10 +581,8 @@ export function partitionActiveOpenPrs(
 ) {
   const nowMs =
     now instanceof Date ? now.getTime() : typeof now === 'number' ? now : Date.parse(String(now));
-  const maxAgeMs =
-    Number.isFinite(staleAfterDays) && staleAfterDays > 0 && Number.isFinite(nowMs)
-      ? staleAfterDays * MS_PER_DAY
-      : null;
+  const days = parseStaleAfterDays(staleAfterDays);
+  const maxAgeMs = days !== null && Number.isFinite(nowMs) ? days * MS_PER_DAY : null;
   const keepNum = keepPrNumber == null ? null : parsePositivePrNumber(keepPrNumber);
 
   const activeSet = new Set();
@@ -600,7 +604,7 @@ export function partitionActiveOpenPrs(
 
 function prunePreviewSubdirs(previewRoot, keepSet) {
   const removedPrNumbers = [];
-  if (!fs.existsSync(previewRoot)) {
+  if (!fs.existsSync(previewRoot) || !fs.statSync(previewRoot).isDirectory()) {
     return removedPrNumbers;
   }
   for (const entry of fs.readdirSync(previewRoot, {withFileTypes: true})) {
@@ -821,10 +825,9 @@ export function formatActivePreviewComment({
   const metaParts = [];
   if (shortSha) metaParts.push(`Built from commit \`${shortSha}\``);
   if (runUrl) metaParts.push(`[Workflow run](${runUrl})`);
+  const days = parseStaleAfterDays(staleAfterDays);
   const expiryNotice =
-    Number.isFinite(staleAfterDays) && staleAfterDays > 0
-      ? `when the PR closes or after ${staleAfterDays} days of inactivity`
-      : 'when the PR closes';
+    days !== null ? `when the PR closes or after ${days} days of inactivity` : 'when the PR closes';
   metaParts.push(
     `GitHub Pages may take ~30–60s to propagate updates. This preview is removed automatically ${expiryNotice}.`,
   );
@@ -839,9 +842,10 @@ export function formatRemovedPreviewComment({
   staleAfterDays = DEFAULT_STALE_PREVIEW_DAYS,
 }) {
   const parsedPr = parsePositivePrNumber(prNumber);
+  const days = parseStaleAfterDays(staleAfterDays) ?? DEFAULT_STALE_PREVIEW_DAYS;
   const detail =
     reason === 'stale'
-      ? `The preview for PR #${parsedPr} has been cleaned up after ${staleAfterDays} days of inactivity. Pushing a new commit to this pull request will rebuild and publish a fresh preview.`
+      ? `The preview for PR #${parsedPr} has been cleaned up after ${days} days of inactivity. Pushing a new commit to this pull request will rebuild and publish a fresh preview.`
       : `The preview for PR #${parsedPr} has been cleaned up because the pull request is closed.`;
   return [PREVIEW_COMMENT_MARKER, '### 🧹 Docs Site Preview Removed', '', detail].join('\n');
 }
@@ -1042,6 +1046,10 @@ export async function reconcileMainSitePreviews({
   staleAfterDays = DEFAULT_STALE_PREVIEW_DAYS,
   now = new Date(),
 }) {
+  if (typeof siteDir !== 'string' || !siteDir.trim()) {
+    throw new Error('siteDir must be a non-empty path string');
+  }
+
   const emptyResult = {
     removedPrNumbers: [],
     closedRemovedPrNumbers: [],
