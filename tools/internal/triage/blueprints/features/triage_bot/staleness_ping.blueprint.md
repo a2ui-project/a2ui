@@ -30,9 +30,9 @@ A **staleness ping** is a triage bot comment that the staleness pinger posts on 
 
 A ping is **current** when it was posted for the item's current case after that case's clock started. A ping posted before the clock restarted, by a new `status: assigned-for-triage` labeling or a team member's contribution, is no longer current.
 
-A current ping is **expired** when it is older than the grace period of its case and the item is still stale. The [flagger](../flagger.blueprint.md) then flags the item, in its step 2.
+A current ping is **expired** when it is older than the grace period of its case and the item is still stale. The [flagger](../flagger.blueprint.md) then flags the item, in its step 3.
 
-A stale item is **overdue** when its clock is older than its case's days plus its grace period, as long as a ping posted the moment it went stale would have taken to expire. An overdue item with no current ping went without a ping because nobody ran the pinger. The flagger flags it in its step 2 without a ping, and the pinger does not ping it, since a ping would promise a grace period that the flagger does not give.
+A stale item is **overdue** when its clock is older than its case's days plus its grace period, as long as a ping posted the moment it went stale would have taken to expire. An overdue item with no current ping went without a ping because nobody ran the pinger. The flagger flags it in its step 3 without a ping, and the pinger does not ping it, since a ping would promise a grace period that the flagger does not give.
 
 ## The GitHub comment
 

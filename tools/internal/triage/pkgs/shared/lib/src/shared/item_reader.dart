@@ -145,6 +145,8 @@ Contribution? _contributionFromJson(Map<String, Object?> json) {
     association: json['author_association']! as String,
     user: _userFromJson(json['user']),
     body: json['body'] as String?,
+    // Only reviews have a state.
+    reviewState: json['state'] as String?,
   );
 }
 

@@ -262,6 +262,19 @@ void main() {
     expect(find.text('PR #20: Fix the Row crash'), findsOneWidget);
   });
 
+  testWidgets('lists the approved PRs of a group in a subgroup of their '
+      'own', (tester) async {
+    github.items[20]!['reviewDecision'] = 'APPROVED';
+    await pumpApp(tester, selectFirst: false);
+
+    await expand(tester, 'Needs triage (3/3)');
+    expect(find.text('PRs with issues (1/1)'), findsNothing);
+    await expand(tester, 'Approved PRs (1/1)');
+
+    expect(inList('author20, #20 Fix the Row crash'), findsOneWidget);
+    expect(find.byTooltip('Approved PR'), findsOneWidget);
+  });
+
   testWidgets('does not flag "$needsTeamInputLabel" in its own group', (
     tester,
   ) async {
@@ -275,7 +288,7 @@ void main() {
     await expand(tester, 'Needs team input (1/1)');
     await expand(tester, 'Issues without open PRs (1/1)');
 
-    expect(inList('#11 Docs are unclear'), findsOneWidget);
+    expect(inList('author11, #11 Docs are unclear'), findsOneWidget);
     expect(inList('needs team input'), findsNothing);
   });
 
@@ -329,7 +342,7 @@ void main() {
     final Finder spinner = find.descendant(
       of: find.widgetWithText(
         ListTile,
-        '#10 Flutter renderer crashes on an empty Row',
+        'author10, #10 Flutter renderer crashes on an empty Row',
       ),
       matching: find.byType(CircularProgressIndicator),
     );
@@ -651,7 +664,9 @@ void main() {
     expect(find.byIcon(Icons.groups), findsOneWidget);
     await tester.tap(find.text('Issues with open PRs (0/1)').first);
     await tester.pumpAndSettle();
-    final Finder sent = inList('#10 Flutter renderer crashes on an empty Row');
+    final Finder sent = inList(
+      'author10, #10 Flutter renderer crashes on an empty Row',
+    );
     expect(sent, findsNWidgets(2));
     expect(find.byIcon(Icons.groups), findsNWidgets(2));
 
@@ -767,7 +782,9 @@ void main() {
     );
 
     // Back on the issue, its Edit tab says what failed.
-    await tester.tap(inList('#10 Flutter renderer crashes on an empty Row'));
+    await tester.tap(
+      inList('author10, #10 Flutter renderer crashes on an empty Row'),
+    );
     await tester.pumpAndSettle();
     expect(find.textContaining('Some changes failed.'), findsOneWidget);
 
@@ -918,17 +935,28 @@ void main() {
 
     await expand(tester, 'Needs triage (3/3)');
     await expand(tester, 'Issues without open PRs (1/1)');
-    final Rect unselected = tester.getRect(inList('#11 Docs are unclear'));
-    expect(hasSelectionBorder(tester, '#11 Docs are unclear'), isFalse);
-    await tester.tap(inList('#11 Docs are unclear'));
+    final Rect unselected = tester.getRect(
+      inList('author11, #11 Docs are unclear'),
+    );
+    expect(
+      hasSelectionBorder(tester, 'author11, #11 Docs are unclear'),
+      isFalse,
+    );
+    await tester.tap(inList('author11, #11 Docs are unclear'));
     await tester.pumpAndSettle();
     expect(controller.selected!.number, 11);
     expect(find.text('Issue #11: Docs are unclear'), findsOneWidget);
     // The border of the selected item does not move its text.
-    expect(hasSelectionBorder(tester, '#11 Docs are unclear'), isTrue);
-    expect(tester.getRect(inList('#11 Docs are unclear')), unselected);
+    expect(
+      hasSelectionBorder(tester, 'author11, #11 Docs are unclear'),
+      isTrue,
+    );
+    expect(
+      tester.getRect(inList('author11, #11 Docs are unclear')),
+      unselected,
+    );
 
-    await tester.tap(inList('#11 Docs are unclear'));
+    await tester.tap(inList('author11, #11 Docs are unclear'));
     await tester.pumpAndSettle();
     expect(controller.selected, isNull);
     expect(find.text('Select an item.'), findsOneWidget);
@@ -997,9 +1025,11 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tester.tap(inList('#10 Flutter renderer crashes on an empty Row'));
+    await tester.tap(
+      inList('author10, #10 Flutter renderer crashes on an empty Row'),
+    );
     await tester.pumpAndSettle();
-    await shiftTap('#11 Docs are unclear');
+    await shiftTap('author11, #11 Docs are unclear');
 
     expect([for (final i in controller.multiSelection) i.number], [10, 11]);
     expect(find.text('2 items selected'), findsOneWidget);
@@ -1007,11 +1037,14 @@ void main() {
     expect(
       hasSelectionBorder(
         tester,
-        '#10 Flutter renderer crashes on an empty Row',
+        'author10, #10 Flutter renderer crashes on an empty Row',
       ),
       isTrue,
     );
-    expect(hasSelectionBorder(tester, '#11 Docs are unclear'), isTrue);
+    expect(
+      hasSelectionBorder(tester, 'author11, #11 Docs are unclear'),
+      isTrue,
+    );
     final Finder view = find.byType(MultiSelectionView);
     Finder inView(Finder finder) => find.descendant(of: view, matching: finder);
     // Not editable.
@@ -1040,12 +1073,28 @@ void main() {
       inView(
         find.widgetWithText(
           LinkText,
-          '#10 Flutter renderer crashes on an empty Row',
+          'author10, #10 Flutter renderer crashes on an empty Row',
         ),
       ),
       findsOneWidget,
     );
     expect(inView(find.textContaining('#11 Docs are unclear')), findsNothing);
+
+    // Open all opens every selected item in the browser.
+    final launched = <Object?>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/url_launcher'),
+      (MethodCall call) async {
+        launched.add((call.arguments as Map)['url']);
+        return true;
+      },
+    );
+    await tester.tap(inView(find.widgetWithText(OutlinedButton, 'Open all')));
+    await tester.pumpAndSettle();
+    expect(launched, [
+      'https://github.com/a2ui-project/a2ui/issues/10',
+      'https://github.com/a2ui-project/a2ui/issues/11',
+    ]);
 
     await tester.tap(find.widgetWithText(FilledButton, 'Apply to 2 items'));
     await tester.pump();
@@ -1073,13 +1122,15 @@ void main() {
     expect(find.byType(MultiSelectionView), findsNothing);
 
     // Shift-click takes an item out of the selection.
-    await shiftTap('#11 Docs are unclear');
-    await shiftTap('#10 Flutter renderer crashes on an empty Row');
+    await shiftTap('author11, #11 Docs are unclear');
+    await shiftTap('author10, #10 Flutter renderer crashes on an empty Row');
     expect([for (final i in controller.multiSelection) i.number], [20, 11, 10]);
-    await shiftTap('#11 Docs are unclear');
+    await shiftTap('author11, #11 Docs are unclear');
     expect([for (final i in controller.multiSelection) i.number], [20, 10]);
     // A plain click selects one item.
-    await tester.tap(inList('#10 Flutter renderer crashes on an empty Row'));
+    await tester.tap(
+      inList('author10, #10 Flutter renderer crashes on an empty Row'),
+    );
     await tester.pumpAndSettle();
     expect(controller.multiSelection, isEmpty);
     expect(controller.selected!.number, 10);
@@ -1092,10 +1143,12 @@ void main() {
     await expand(tester, 'Needs triage (3/3)');
     await expand(tester, 'Issues with open PRs (1/1)');
     await expand(tester, 'Issues without open PRs (1/1)');
-    await tester.tap(inList('#10 Flutter renderer crashes on an empty Row'));
+    await tester.tap(
+      inList('author10, #10 Flutter renderer crashes on an empty Row'),
+    );
     await tester.pumpAndSettle();
     await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-    await tester.tap(inList('#11 Docs are unclear'));
+    await tester.tap(inList('author11, #11 Docs are unclear'));
     await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await tester.pumpAndSettle();
 
@@ -1131,7 +1184,7 @@ void main() {
     expect(find.text('PR #20: Fix the Row crash'), findsOneWidget);
     final ListTile tile = tester.widget(
       find.ancestor(
-        of: find.text('#20 Fix the Row crash'),
+        of: find.text('author20, #20 Fix the Row crash'),
         matching: find.byType(ListTile),
       ),
     );
@@ -1171,7 +1224,7 @@ void main() {
 
     await locate();
     final Finder tile = find.ancestor(
-      of: find.text('#10 Flutter renderer crashes on an empty Row'),
+      of: find.text('author10, #10 Flutter renderer crashes on an empty Row'),
       matching: find.byType(ListTile),
     );
     expect(tile, findsOneWidget);
@@ -1182,7 +1235,7 @@ void main() {
       2,
     );
     // Only the item's subgroup expands.
-    expect(find.text('#11 Docs are unclear'), findsNothing);
+    expect(find.text('author11, #11 Docs are unclear'), findsNothing);
 
     // Again after the triager collapses the group.
     await expand(tester, 'Needs triage (3/3)');
@@ -1228,7 +1281,7 @@ void main() {
     expect(find.text('4/4'), findsOneWidget);
     await expand(tester, 'Needs triage (4/4)');
     await expand(tester, 'PRs without issues (1/1)');
-    await tester.tap(inList('genui #7 Add a Slider'));
+    await tester.tap(inList('author7, genui #7 Add a Slider'));
     await tester.pumpAndSettle();
 
     expect(controller.selected!.ref, genui(7));
@@ -1288,7 +1341,7 @@ void main() {
     // So does another item.
     await expand(tester, 'Needs triage (3/3)');
     await expand(tester, 'Issues without open PRs (1/1)');
-    await tester.tap(inList('#11 Docs are unclear'));
+    await tester.tap(inList('author11, #11 Docs are unclear'));
     await tester.pumpAndSettle();
     expect(tester.getSize(find.byType(ItemInfo).first).width, after);
   });
@@ -1333,7 +1386,7 @@ void main() {
     await pumpApp(tester);
     await expand(tester, 'Needs triage (3/3)');
     await expand(tester, 'Issues without open PRs (1/1)');
-    await tester.tap(inList('#11 Docs are unclear'));
+    await tester.tap(inList('author11, #11 Docs are unclear'));
     await tester.pumpAndSettle();
 
     expect(find.textContaining('no analysis yet'), findsNothing);

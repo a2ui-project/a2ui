@@ -109,12 +109,18 @@ Contribution contribution({
   String association = 'MEMBER',
   User? user = maintainer,
   String? body,
+  String? reviewState,
 }) => Contribution(
   createdAt: createdAt ?? daysAgo(0),
   association: association,
   user: user,
   body: body,
+  reviewState: reviewState,
 );
+
+/// A team member's review with [state], such as `APPROVED`, [days] days ago.
+Contribution memberReview(String state, num days) =>
+    contribution(createdAt: daysAgo(days), reviewState: state);
 
 /// A comment from someone outside the team, [days] days ago.
 Contribution externalComment(num days, {User user = reporter}) =>
@@ -146,6 +152,7 @@ class FakeGitHub implements FlaggerGitHub {
   FakeGitHub(
     List<Item> items, {
     this.itemComments = const {},
+    this.itemReviews = const {},
     this.itemEvents = const {},
     this.fresh = const {},
     this.failingComments = const {},
@@ -155,6 +162,9 @@ class FakeGitHub implements FlaggerGitHub {
 
   /// The comments on each item, by number.
   final Map<int, List<Contribution>> itemComments;
+
+  /// The reviews of each pull request, by number.
+  final Map<int, List<Contribution>> itemReviews;
 
   /// The history of each item, by number.
   final Map<int, List<IssueEvent>> itemEvents;
@@ -194,7 +204,8 @@ class FakeGitHub implements FlaggerGitHub {
   }
 
   @override
-  Future<List<Contribution>> reviews(int number) async => const [];
+  Future<List<Contribution>> reviews(int number) async =>
+      itemReviews[number] ?? const [];
 
   @override
   Future<List<Contribution>> reviewComments(int number) async => const [];

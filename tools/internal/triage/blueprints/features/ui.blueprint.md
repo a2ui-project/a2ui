@@ -45,11 +45,13 @@ The list of items holds the issues and PRs of [`a2ui-project/a2ui`](https://gith
 
 The groups are set when the items load. An item that the triager adds `status: needs-team-input` to in this session stays in its group, and also shows in **Needs team input**, so it is listed twice until a refresh or **Hide triaged**. The triager selects such an item in one of its groups, and only that copy shows as selected. The next item after **Apply** is the next one in that group that the triager has not handled yet, and after the end of the group, the next one in the groups below.
 
+Each item shows its author, number and title, as in "octocat, #12 Crash on an empty Row". An item whose author's account was deleted shows "A deleted account" in place of the author.
+
 An item in `flutter/genui` shows "genui" before its number, as in "genui #12", because the two repositories number their items separately. The tool triages it as an item in `a2ui-project/a2ui`, except that its changes go to `flutter/genui`, and its label, assignee and milestone choices are those of `flutter/genui`. The triage bot comments only on `a2ui-project/a2ui`, so items in `flutter/genui` have no analysis.
 
-The groups list issues with open PRs first, then issues without open PRs, then PRs with issues, then PRs without issues. Each of these lists starts with the items that have an analysis, current or outdated, and then the items without one. Within each of these, the least recently updated item comes first.
+The groups list issues with open PRs first, then issues without open PRs, then PRs with issues, then PRs without issues, then approved PRs. Each of these lists starts with the items that have an analysis, current or outdated, and then the items without one. Within each of these, the least recently updated item comes first.
 
-Each group and subgroup shows how many of its items the triager has not handled yet, out of all of them, as in "Needs triage (40/45)". Each group has a subgroup for each type of item it has. An issue's open PRs are the open PRs linked to close it, whoever opened them, and the PRs in its suggestion's `targeting_prs`. Closed and merged PRs linked to close it do not count. A PR's issues are the issues it is linked to close and the issues in its suggestion's `targeted_issues`. The suggestion counts whether it is current or outdated. For example, a PR that says "Part of #12" is not linked to close #12, but it is under PRs with issues once its suggestion lists #12 in `targeted_issues`. When the tool loads the items, it expands **Needs triage** and its subgroups, and selects the first item that the triager has not handled yet. The other groups start collapsed. When the tool selects an item itself, such as an item opened from its analysis comment or the next item after **Apply**, the list expands the item's group and subgroup, and scrolls to the item.
+Each group and subgroup shows how many of its items the triager has not handled yet, out of all of them, as in "Needs triage (40/45)". Each group has a subgroup for each type of item it has. An issue's open PRs are the open PRs linked to close it, whoever opened them, and the PRs in its suggestion's `targeting_prs`. Closed and merged PRs linked to close it do not count. A PR's issues are the issues it is linked to close and the issues in its suggestion's `targeted_issues`. The suggestion counts whether it is current or outdated. For example, a PR that says "Part of #12" is not linked to close #12, but it is under PRs with issues once its suggestion lists #12 in `targeted_issues`. An approved PR is a PR that its reviewers approved, which is when GitHub's review decision for it is "approved". It is under Approved PRs, whether or not it has issues, so that the triager sees the PRs that wait only to be merged. When the tool loads the items, it expands **Needs triage** and its subgroups, and selects the first item that the triager has not handled yet. The other groups start collapsed. When the tool selects an item itself, such as an item opened from its analysis comment or the next item after **Apply**, the list expands the item's group and subgroup, and scrolls to the item.
 
 An item's flags show:
 
@@ -68,6 +70,7 @@ Issues are green and PRs are orange, in every group. Each type of item has its o
 - Issues without open PRs: an empty circle, for the missing PR.
 - PRs with issues
 - PRs without issues: a broken link, for the missing issue.
+- Approved PRs: a thumbs-up, for the approval.
 
 The icon of a closed item has the color that GitHub gives its state instead, in the list and on the item's tab: purple for a closed issue or a merged PR, and red for a PR closed without merging. The icon's tooltip in the list names the state too, as in "PR with issues, merged". The tool sees that an item is closed when it loads the item again, as the **Refresh** of its tab does, or after **Apply** closes it.
 
@@ -88,7 +91,7 @@ To the right of **Copy context**, **Remove from the list**, with an X icon, take
 Each tab shows its item in two columns, on the page background, without a card frame:
 
 1. On the left, what the triager should know about the item, in this order:
-   1. What GitHub says: its title, age, author, labels, assignees and milestone, notices about its state, and why the flagger flagged it, which the analysis's `reason` copies. For a PR, two more lines follow the author: the lines that the PR adds and removes, as in "Lines: +25 / -11", and how many files of each extension it changes, the most frequent extension first, as in "Files: 25 ts, 11 json". A file without an extension, such as `LICENSE`, counts under "without extension".
+   1. What GitHub says: its title, age, author, labels, assignees and milestone, notices about its state, and why the flagger flagged it, which the analysis's `reason` copies. For a PR, two more lines follow the author, which say [what the PR changes](../core.blueprint.md#pr-changes), as in "Lines: +25 / -11" and "Files: 25 ts, 11 json".
    2. The triage bot's `tldr`, `summary` and `suggestion`, in a box of their own under the heading "Triage bot analysis (agent-generated)", with a "Current" or "Outdated" label and a link to the analysis comment, so that the triager can tell the agent's text from the facts. A long summary or suggestion shows only its start, with **Show more**.
    3. The comment for the team, and the related items.
    4. The item's description and comments, oldest first, as GitHub shows them, each with its author, age and a link to it, so that the triager can check the analysis without opening GitHub. The triager can collapse them.
@@ -102,10 +105,10 @@ When the tool loads the items, it selects the first item that the triager has no
 
 ### Several selected items
 
-When the triager selects more than one item with Shift, the details show what **Apply** would change on each of them, instead of the tabs. At the top, the details list the selected items by number, each a link that opens the item in the browser. Below them:
+When the triager selects more than one item with Shift, the details show what **Apply** would change on each of them, instead of the tabs. At the top, **Open all** opens every selected item in the browser, in the order the triager selected them. On the web, a browser opens one tab for a click and blocks the rest as pop-ups until the triager allows pop-ups for the site, which the button's tooltip says. Below the button, the details list the selected items by number, each a link that opens the item in the browser. Below them:
 
 1. **Shared changes**: the changes that every selected item has, such as adding the same label or closing as not planned. The same reply counts as a shared change only if its text is the same.
-2. **Individual changes**: each selected item that has other changes, with its icon, and its number and title as a link that opens the item in the browser, followed by those changes. An item without other changes is not listed here. When no item has other changes, the section says "No items with individual changes."
+2. **Individual changes**: each selected item that has other changes, with its icon, and its author, number and title, as in the list, as a link that opens the item in the browser, followed by those changes. An item without other changes is not listed here. When no item has other changes, the section says "No items with individual changes."
 
 The changes are those of each item's [editable analysis](#editable-analysis), with the triager's edits: closing, the labels to add and remove, the assignees to add and remove, the milestone, and the reply. They are not editable here. To change an item's analysis, the triager selects the item alone. The linked items of the selected items are not included.
 

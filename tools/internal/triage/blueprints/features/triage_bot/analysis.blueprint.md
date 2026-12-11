@@ -33,7 +33,7 @@ A mention of the item in another item does not count: the triage bot's analyses 
 
 ## The analysis comment
 
-The analysis comment is a [triage bot](../../core.blueprint.md#contributors) comment with an `<a2ui>` block. It follows the template below: the line `**From triage bot, analysis:**`, two collapsed sections, and a disclaimer. **For humans** has the analysis in plain English and the command that opens the item in the triage UI, and **For software** has the analysis as a component for the triage UI. Both sections say the same thing.
+The analysis comment is a [triage bot](../../core.blueprint.md#contributors) comment with an `<a2ui>` block. It follows the template below: the line `**From triage bot, analysis:**`, two collapsed sections, and a disclaimer. **For humans** has the analysis in plain English, what a PR changes, and the command that opens the item in the triage UI, and **For software** has the analysis as a component for the triage UI. Both sections say the same thing.
 
 For example, the analysis comment on an illustrative issue #1235:
 
@@ -116,10 +116,12 @@ The parts of the comment, in order:
 1. The line `**From triage bot, analysis:**`.
 2. The **For humans** section, collapsed:
    1. The `tldr`, under **TL;DR**. The part is left out when there is no TL;DR.
-   2. The `summary`, the `targeting_prs`, the `targeted_issues`, the `reason` and the `suggestion`, as paragraphs under **Summary**, **Targeting PRs**, **Targeted issues**, **Why flagged for triage** and **Suggestion**. **Targeting PRs** and **Targeted issues** have the URL of each item on its own line. The **Targeting PRs**, **Targeted issues** and **Why flagged for triage** paragraphs are left out when their property has no value.
-   3. The other properties that have values, as a numbered list: **Close as**, **Add labels**, **Remove labels**, **Assign**, **Unassign**, **Related items**. An example of **Close as** is "Close as: duplicate of #1100".
-   4. The `reply`, quoted, under **Reply**, after the heading that the triage UI posts it under (see `reply` below).
-   5. The link to the item in the hosted triage UI, and the command that opens it in the triage UI on macOS.
+   2. The `summary`, under **Summary**.
+   3. For a PR, the two lines that say [what the PR changes](../../core.blueprint.md#pr-changes), as in "Lines: +67 / -5" and "Files: 2 ts, 1 md". [pr_changes.dart](../../../pkgs/shared/bin/pr_changes.dart) prints them for the triage bot. The component does not have them: the triage UI reads them from GitHub.
+   4. The `targeting_prs`, the `targeted_issues`, the `reason` and the `suggestion`, as paragraphs under **Targeting PRs**, **Targeted issues**, **Why flagged for triage** and **Suggestion**. **Targeting PRs** and **Targeted issues** have the URL of each item on its own line. The **Targeting PRs**, **Targeted issues** and **Why flagged for triage** paragraphs are left out when their property has no value.
+   5. The other properties that have values, as a numbered list: **Close as**, **Add labels**, **Remove labels**, **Assign**, **Unassign**, **Related items**. An example of **Close as** is "Close as: duplicate of #1100".
+   6. The `reply`, quoted, under **Reply**, after the heading that the triage UI posts it under (see `reply` below).
+   7. The link to the item in the hosted triage UI, and the command that opens it in the triage UI on macOS.
 3. The **For software** section, collapsed: the component.
 4. The line that [Updating an analysis](#updating-an-analysis) adds, if the triage bot updated the analysis.
 5. The disclaimer: "This analysis is auto-created to help humans to triage this item. Please, do not treat it as a team decision."
@@ -149,7 +151,7 @@ Otherwise, the triage bot does not post a new analysis. It edits the latest anal
 This analysis does not change after taking the later submitted comments into account: [comment](https://github.com/a2ui-project/a2ui/issues/1235#issuecomment-1) from `octocat`.
 ```
 
-A later update replaces the line, and lists everything since the analysis was posted. The edit makes the analysis current.
+A later update replaces the line, and lists everything since the analysis was posted. On a PR, the edit also sets the two lines that say what the PR changes to the current ones, since new commits change them. The edit makes the analysis current.
 
 ## Balanced assignments for triage
 

@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../model/analysis_draft.dart';
@@ -25,9 +26,10 @@ import 'links.dart';
 import 'triage_scope.dart';
 
 /// The details when the triager selected several [items] with Shift-click:
-/// links to the items, the changes that **Apply** makes to all of them, then
-/// the other changes of each item that has some, not editable, and **Apply**
-/// below them. See "Several selected items" in `ui.blueprint.md`.
+/// **Open all**, which opens the items in the browser, links to the items,
+/// the changes that **Apply** makes to all of them, then the other changes
+/// of each item that has some, not editable, and **Apply** below them. See
+/// "Several selected items" in `ui.blueprint.md`.
 class MultiSelectionView extends StatelessWidget {
   const MultiSelectionView({super.key, required this.items});
 
@@ -62,9 +64,28 @@ class MultiSelectionView extends StatelessWidget {
               return ListView(
                 padding: const EdgeInsets.all(24),
                 children: [
-                  Text(
-                    '${items.length} items selected',
-                    style: text.titleLarge,
+                  Row(
+                    spacing: 16,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          '${items.length} items selected',
+                          style: text.titleLarge,
+                        ),
+                      ),
+                      Tooltip(
+                        message: _openAllTooltip,
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.open_in_new, size: 18),
+                          onPressed: () async {
+                            for (final TriageItem i in items) {
+                              await openUrl(i.url);
+                            }
+                          },
+                          label: const Text('Open all'),
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   Wrap(
@@ -105,7 +126,14 @@ class MultiSelectionView extends StatelessWidget {
   }
 }
 
-/// An item's icon, and its short name and title as a link to it, above its
+/// The tooltip of **Open all**. A browser opens one tab for a click, and
+/// blocks the rest as pop-ups until the triager allows them for the site.
+const String _openAllTooltip = kIsWeb
+    ? 'Open the selected items in the browser. If only one opens, allow '
+          'pop-ups for this site.'
+    : 'Open the selected items in the browser';
+
+/// An item's icon, and its [TriageItem.longName] as a link to it, above its
 /// changes.
 class _ItemHeading extends StatelessWidget {
   const _ItemHeading(this.item);
@@ -121,7 +149,7 @@ class _ItemHeading extends StatelessWidget {
         Icon(icon, size: 18, color: color, semanticLabel: kind),
         Flexible(
           child: LinkText(
-            '${item.shortName} ${item.title}',
+            item.longName,
             url: item.url,
             style: Theme.of(context).textTheme.titleSmall,
           ),

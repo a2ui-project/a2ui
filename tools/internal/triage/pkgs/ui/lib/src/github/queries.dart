@@ -51,6 +51,7 @@ fragment IssueFields on Issue {
 
 fragment PullRequestFields on PullRequest {
   id number title body url createdAt updatedAt lastEditedAt state isDraft
+  reviewDecision
   author { login }
   labels(first: 50) { nodes { name } }
   assignees(first: 20) { nodes { login } }

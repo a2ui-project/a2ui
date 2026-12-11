@@ -101,12 +101,14 @@ void main() {
             'author_association': 'MEMBER',
             'user': {'login': 'maintainer', 'type': 'User'},
             'body': null,
+            'state': 'APPROVED',
           },
           {'author_association': 'MEMBER', 'user': null},
         ],
       ).reviews(7);
       expect(reviews.single.createdAt, DateTime.utc(2026, 6, 2, 10));
       expect(reviews.single.body, isNull);
+      expect(reviews.single.reviewState, 'APPROVED');
     });
 
     test('reads the labelings in the history', () async {

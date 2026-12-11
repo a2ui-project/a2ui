@@ -114,13 +114,16 @@ void main() {
 
     // The click leaves a caret in the list, which used to keep a drag on
     // the card from selecting anything.
-    await click(tester, '#10 Crash');
+    await click(tester, 'author10, #10 Crash');
 
     expect(
       await dragAndCopy(tester, find.textContaining('Author:')),
       'Author: author10.',
     );
-    expect(await dragAndCopy(tester, find.text('#11 Docs')), '#11 Docs');
+    expect(
+      await dragAndCopy(tester, find.text('author11, #11 Docs')),
+      'author11, #11 Docs',
+    );
     expect(
       await dragAndCopy(tester, find.textContaining('Age:')),
       startsWith('Age: '),
@@ -130,7 +133,7 @@ void main() {
   testWidgets('text on the card can be copied after the mouse is held down '
       'before the drag', (tester) async {
     await pumpApp(tester);
-    await click(tester, '#10 Crash');
+    await click(tester, 'author10, #10 Crash');
 
     // Held past the press timeout, a press used to give the focus to the
     // page's selection area, around the card's one, so Cmd+C copied

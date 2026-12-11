@@ -83,6 +83,31 @@ void main() {
     expect(controller.repositoryInfo(a2uiRepository).labels, contains('P1'));
   });
 
+  test('lists the approved PRs of a group last, with or without '
+      'issues', () async {
+    github
+      // The least recently updated PR with issues, if it were not approved.
+      ..items[22] = itemNode(
+        22,
+        pr: true,
+        approved: true,
+        createdAt: day(1),
+        linked: [10],
+      )
+      ..items[42] = itemNode(
+        42,
+        pr: true,
+        approved: true,
+        labels: [needsTeamInputLabel],
+        createdAt: day(1),
+      );
+
+    await controller.start();
+
+    expect(numbers(controller.newItems), [11, 10, 20, 21, 22]);
+    expect(numbers(controller.teamInputItems), [40, 41, 42]);
+  });
+
   test('triages the PRs on genui in the same groups as the items of a2ui, '
       'and changes them on genui', () async {
     github.genuiItems

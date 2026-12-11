@@ -63,8 +63,8 @@ class ItemInfo extends StatelessWidget {
             Text('Age: ${age(item.createdAt)}.'),
             Text('Author: ${item.author ?? 'a deleted account'}.'),
             if (item.isPullRequest) ...[
-              Text('Lines: +${item.additions} / -${item.deletions}'),
-              Text('Files: ${_changedFiles(item)}'),
+              Text(item.changes.linesLine),
+              Text(item.changes.filesLine),
             ],
             Wrap(
               spacing: 6,
@@ -138,17 +138,6 @@ class ItemInfo extends StatelessWidget {
       ],
     );
   }
-}
-
-/// How many files of each extension the PR [item] changes, as in
-/// "25 ts, 11 json".
-String _changedFiles(TriageItem item) {
-  final Map<String, int> counts = item.changedFilesByExtension;
-  if (counts.isEmpty) return 'none';
-  return [
-    for (final MapEntry(key: extension, value: count) in counts.entries)
-      '$count ${extension.isEmpty ? 'without extension' : extension}',
-  ].join(', ');
 }
 
 /// The triage bot's TL;DR, summary and suggestion, in a box of their own
