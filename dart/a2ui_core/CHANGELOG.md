@@ -35,6 +35,10 @@
   reported as "Validation failed for function '<name>' in catalog '<id>'", as
   in the TypeScript and Python SDKs
   ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
+- Fix `formatString` clamping whole doubles outside the signed 64-bit range,
+  including values nested in lists and objects. Large bounds in `numeric` and
+  `length` validation messages also keep their value
+  ([#4193](https://github.com/a2ui-project/a2ui/issues/4193)).
 
 ## 0.10.0
 
