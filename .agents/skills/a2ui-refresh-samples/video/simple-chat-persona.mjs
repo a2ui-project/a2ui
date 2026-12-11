@@ -37,7 +37,7 @@ export const PERSONA = [
     want: /under|fitted|built|plumbed|water line|water and drain|drain/i,
     avoid: /countertop|counter top|rent|portable|tank|studio|no plumbing/i,
     reply:
-      'It goes under the counter in my own kitchen. There is a water ' + 'connection and a drain.',
+      'It goes under the counter in my own kitchen. There is a water connection and a drain.',
   },
   {
     name: 'gap width',

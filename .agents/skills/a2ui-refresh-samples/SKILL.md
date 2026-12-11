@@ -6,6 +6,8 @@ description: >
   prototype, records a video of each, files issues for the problems found,
   and reports the A2UI complexity. Use when asked to refresh, regenerate or
   add the generated samples.
+metadata:
+  internal: true
 ---
 
 # Refresh the generated samples

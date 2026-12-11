@@ -74,6 +74,7 @@ class GeminiAssistant implements Assistant {
       await for (final String line in lines) {
         if (!line.startsWith('data:')) continue;
         final json = jsonDecode(line.substring(5)) as Map<String, Object?>;
+        checkFailure(json);
         for (final part in _parts(json)) {
           final text = part['text'] as String?;
           if (text == null || text.isEmpty) continue;
@@ -82,6 +83,22 @@ class GeminiAssistant implements Assistant {
       }
     } finally {
       client.close();
+    }
+  }
+
+  /// Throws when a streamed [json] response reports an error or a blocked
+  /// prompt, which come without candidates and would otherwise end the
+  /// answer empty and silently.
+  @visibleForTesting
+  static void checkFailure(Map<String, Object?> json) {
+    final error = json['error'] as Map<String, Object?>?;
+    if (error != null) {
+      throw http.ClientException('Gemini failed: ${error['message']}');
+    }
+    final feedback = json['promptFeedback'] as Map<String, Object?>?;
+    final Object? blockReason = feedback?['blockReason'];
+    if (blockReason != null) {
+      throw http.ClientException('Gemini blocked the prompt: $blockReason.');
     }
   }
 

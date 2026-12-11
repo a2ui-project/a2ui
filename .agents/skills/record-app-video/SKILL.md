@@ -6,6 +6,8 @@ description: >
   scenario, attach it to a GitHub issue or pull request as a comment, and give
   the user the link. Use when asked to record, re-record or share a video of
   an app.
+metadata:
+  internal: true
 ---
 
 # Record an app video

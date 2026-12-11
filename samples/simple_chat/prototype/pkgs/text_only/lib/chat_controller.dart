@@ -18,8 +18,6 @@ import 'package:flutter/foundation.dart';
 
 import 'package:shared_ui/shared_ui.dart';
 
-export 'package:shared_ui/shared_ui.dart' show ChatStatus;
-
 enum Role { user, model }
 
 class ChatMessage {
@@ -185,7 +183,8 @@ class ChatController extends ChangeNotifier {
 
   /// Stops the answer and keeps what has been written of it.
   void _interrupt() {
-    _answer?.cancel();
+    // The answer can still fail before it stops, and nothing waits for it.
+    _answer?.cancel().ignore();
     _answer = null;
     _status = ChatStatus.paused;
     // A thinking box still on screen stays there, with its dots stopped.
@@ -195,7 +194,7 @@ class ChatController extends ChangeNotifier {
 
   @override
   void dispose() {
-    _answer?.cancel();
+    _answer?.cancel().ignore();
     thinking.dispose();
     super.dispose();
   }
