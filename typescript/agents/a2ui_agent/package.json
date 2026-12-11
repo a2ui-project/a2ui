@@ -25,6 +25,10 @@
     ".": {
       "types": "./dist/src/index.d.ts",
       "default": "./dist/src/index.js"
+    },
+    "./experimental": {
+      "types": "./dist/src/experimental.d.ts",
+      "default": "./dist/src/experimental.js"
     }
   },
   "type": "module",

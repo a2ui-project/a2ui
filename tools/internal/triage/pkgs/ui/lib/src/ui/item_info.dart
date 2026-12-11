@@ -28,7 +28,8 @@ import 'triage_scope.dart';
 /// What the triager should know about [item], in this order:
 ///
 /// 1. What GitHub says: its title, age, author, labels, assignees and
-///    milestone, notices about its state, and why the flagger flagged it.
+///    milestone, the lines and files that a PR changes, notices about its
+///    state, and why the flagger flagged it.
 /// 2. The triage bot's analysis, apart from the facts, since an agent
 ///    wrote it: the TL;DR, summary and suggestion.
 /// 3. The comment for the team, and the related items.
@@ -61,6 +62,10 @@ class ItemInfo extends StatelessWidget {
           children: [
             Text('Age: ${age(item.createdAt)}.'),
             Text('Author: ${item.author ?? 'a deleted account'}.'),
+            if (item.isPullRequest) ...[
+              Text('Lines: +${item.additions} / -${item.deletions}'),
+              Text('Files: ${_changedFiles(item)}'),
+            ],
             Wrap(
               spacing: 6,
               runSpacing: 4,
@@ -133,6 +138,17 @@ class ItemInfo extends StatelessWidget {
       ],
     );
   }
+}
+
+/// How many files of each extension the PR [item] changes, as in
+/// "25 ts, 11 json".
+String _changedFiles(TriageItem item) {
+  final Map<String, int> counts = item.changedFilesByExtension;
+  if (counts.isEmpty) return 'none';
+  return [
+    for (final MapEntry(key: extension, value: count) in counts.entries)
+      '$count ${extension.isEmpty ? 'without extension' : extension}',
+  ].join(', ');
 }
 
 /// The triage bot's TL;DR, summary and suggestion, in a box of their own

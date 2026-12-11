@@ -1,4 +1,9 @@
-## Unreleased
+## 0.5.0
+
+<!-- release-notes: a2ui-adk 0.5.0 range python/a2ui-adk/v0.4.0..ac188cda530814754cd65fe45de01e31933431a7 -->
+
+- Add the `assume_unknown_surfaces` keyword argument to `a2a.A2uiPartConverter.__init__` and `a2a.A2uiEventConverter.__init__`. When `True`, a converter whose processor has no `RendererState` checks each conversion call or streamed response against a fresh `RendererState(..., assume_unknown_surfaces=True)`, so a stateless deployment accepts updates to surfaces created in earlier turns. Passing `True` with a processor that already has a `RendererState` raises `ValueError` at construction. With a processor provider, `A2uiEventConverter` raises it when it converts an event whose processor has a `RendererState` ([#4676](https://github.com/a2ui-project/a2ui/pull/4676)).
+- Raise the `a2ui-agent-sdk` requirement from `>0.10.0` to `>0.13.0`, the first releases with `RendererState(..., assume_unknown_surfaces=...)` ([#4676](https://github.com/a2ui-project/a2ui/pull/4676)).
 
 ## 0.4.0 (2026-12-02)
 

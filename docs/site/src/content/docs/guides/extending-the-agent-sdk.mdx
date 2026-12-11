@@ -9,15 +9,16 @@ Extend the A2UI [Agent SDK](../../concepts/sdks/#agent-sdk) through public, fram
 
 ## Extension points at a glance
 
-| Goal                                                   | Public interface                                                                                    | Scope                                                       |
-| :----------------------------------------------------- | :-------------------------------------------------------------------------------------------------- | :---------------------------------------------------------- |
-| Add a new LLM syntax or wire notation                  | `InferenceFormatFactory`, `InferenceFormat`, `PromptGenerator`, `Parser`, `ResponseStream`          | TypeScript, Python, Dart                                    |
-| Prune or rewrite a catalog before prompting/validation | `CatalogTransformer` on `CatalogConfig`                                                             | TypeScript, Python, Dart                                    |
-| Load catalogs from a database, service, or registry    | `CatalogProvider`                                                                                   | TypeScript, Python, Dart                                    |
-| Define server-side composite components                | `@macro`, `MacroExpander`                                                                           | Python                                                      |
-| Validate and commit messages from a custom loop        | `RendererState.commit`, `validate_payload`                                                          | Python (`RendererState` + `validatePayload` in TS and Dart) |
-| Inspect component properties dynamically               | `a2ui.utils.experimental.CatalogSchemaInspector` (`@experimental`, transitioning to `CatalogModel`) | Python                                                      |
-| Handle renderer-to-agent RPC and client actions        | `RendererToAgentMessageProcessor`, `RendererFunctionCalls`                                          | TypeScript, Python, Dart                                    |
+| Goal                                                   | Public interface                                                                                                                                                                                       | Scope                    |
+| :----------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------- |
+| Add a new LLM syntax or wire notation                  | `InferenceFormatFactory`, `InferenceFormat`, `PromptGenerator`, `Parser`, `ResponseStream`                                                                                                             | TypeScript, Python, Dart |
+| Compile Express DSL templates directly                 | `ExpressCompiler` (root entry point in TypeScript and Dart; `a2ui.inference_formats.express` in Python)                                                                                                | TypeScript, Python, Dart |
+| Prune or rewrite a catalog before prompting/validation | `CatalogTransformer` on `CatalogConfig`                                                                                                                                                                | TypeScript, Python, Dart |
+| Load catalogs from a database, service, or registry    | `CatalogProvider`                                                                                                                                                                                      | TypeScript, Python, Dart |
+| Define server-side composite components                | `@macro`, `MacroExpander`                                                                                                                                                                              | Python                   |
+| Validate and commit messages from a custom loop        | `RendererState.commit`, `RendererState.surfaceCatalogs` (`surface_catalogs`), `validatePayload` (`validate_payload`)                                                                                   | TypeScript, Python, Dart |
+| Inspect component properties dynamically               | `CatalogSchemaInspector`, `resolveDefaultCatalogId` (`@a2ui/agent/experimental`, `a2ui.utils.experimental`, `package:a2ui_agent/experimental.dart`, interim until `CatalogModel` lands in `a2ui-core`) | TypeScript, Python, Dart |
+| Handle renderer-to-agent RPC and client actions        | `RendererToAgentMessageProcessor`, `RendererFunctionCalls`                                                                                                                                             | TypeScript, Python, Dart |
 
 ## Import from the single SDK entry point
 
@@ -32,6 +33,7 @@ import {
   A2uiRequestProcessor,
   type CatalogProvider,
   type CatalogTransformer,
+  ExpressCompiler,
   type InferenceFormat,
   type InferenceFormatFactory,
   Parser,
@@ -309,13 +311,45 @@ The A2UI Agent SDK stays intentionally agnostic to LLM client libraries, network
 
 ## Validate and commit messages from a custom loop
 
-If your extension synthesizes A2UI messages directly instead of parsing LLM text, use `RendererState.commit` to validate and commit batches atomically to a `RendererState`, or `validate_payload` for stateless validation:
+If your extension synthesizes A2UI messages directly (for example from a structured template or `ExpressCompiler`) instead of parsing LLM text, use `RendererState.commit` to validate and commit batches atomically and inspect tracked surfaces with `surfaceCatalogs` (`surface_catalogs` in Python). For stateless validation without mutating a session's `RendererState`, call `validatePayload` (`validate_payload` in Python).
+
+<Tabs syncKey="sdk-lang">
+  <TabItem label="TypeScript">
+
+```ts
+import {
+  type AgentToRendererMessage,
+  type CatalogApi,
+  ExpressCompiler,
+  RendererState,
+  validatePayload,
+} from '@a2ui/agent';
+
+declare const catalogs: CatalogApi[];
+
+const compiler = new ExpressCompiler(catalogs);
+const candidateMessages: AgentToRendererMessage[] = compiler.compile(
+  'root = Text("Ready")',
+  'status_1',
+);
+
+const state = new RendererState(catalogs);
+const touched = state.commit(candidateMessages);
+console.log(touched, state.surfaceCatalogs);
+
+// Or validate statelessly without mutating state:
+validatePayload(catalogs, candidateMessages);
+```
+
+  </TabItem>
+  <TabItem label="Python">
 
 ```python
 from a2ui.agent import (
     RendererState,
     to_message_dicts,
     to_message_models,
+    validate_payload,
 )
 from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.core.schema import ProtocolVersion
@@ -342,15 +376,65 @@ candidate_messages = to_message_models([
     },
 ])
 
-state.commit(candidate_messages)
+touched = state.commit(candidate_messages)
+print(touched, state.surface_catalogs)
 wire_payload = to_message_dicts(candidate_messages)
+
+# Or validate statelessly without mutating state:
+validate_payload(catalogs, candidate_messages)
 ```
 
-For stateless validation without mutating a session's `RendererState`, call `validate_payload(catalogs, candidate_messages)`.
+  </TabItem>
+  <TabItem label="Dart">
+
+```dart
+import 'package:a2ui_agent/a2ui_agent.dart';
+import 'package:a2ui_core/a2ui_core.dart';
+
+void commitStatus(List<CatalogApi> catalogs) {
+  final compiler = ExpressCompiler(catalogs);
+  final List<AgentToRendererMessage> candidateMessages = compiler.compile(
+    'root = Text("Ready")',
+    surfaceId: 'status_1',
+  );
+
+  final state = RendererState(catalogs);
+  final List<String> touched = state.commit(candidateMessages);
+  print('$touched ${state.surfaceCatalogs}');
+
+  // Or validate statelessly without mutating state:
+  validatePayload(catalogs, candidateMessages);
+}
+```
+
+  </TabItem>
+</Tabs>
 
 ## Inspect catalog schemas dynamically
 
-Extensions that generate UI generically across arbitrary catalogs can inspect components, child slots, actions, and bindable properties with `CatalogSchemaInspector` (`@experimental` in `a2ui.utils.experimental`, scheduled to be superseded by canonical `CatalogModel` in `a2ui-core`):
+Extensions that generate UI generically across arbitrary catalogs can inspect components, child slots, actions, and bindable properties with `CatalogSchemaInspector` and `resolveDefaultCatalogId` (`resolve_default_catalog_id` in Python). These experimental helpers are exported from each SDK's opt-in experimental entry point and are interim APIs until canonical `CatalogModel` lands in `a2ui-core`.
+
+<Tabs syncKey="sdk-lang">
+  <TabItem label="TypeScript">
+
+```ts
+import {type CatalogApi} from '@a2ui/agent';
+import {CatalogSchemaInspector, resolveDefaultCatalogId} from '@a2ui/agent/experimental';
+
+declare const catalogs: CatalogApi[];
+
+const inspectors = CatalogSchemaInspector.forCatalogs(catalogs);
+const defaultCid = resolveDefaultCatalogId(catalogs);
+if (defaultCid !== null) {
+  const inspector = inspectors.get(defaultCid)!;
+  for (const prop of inspector.componentPropertyInfos('Button')) {
+    console.log(`Button.${prop.name}: kind=${prop.kind}, required=${prop.required}`);
+  }
+}
+```
+
+  </TabItem>
+  <TabItem label="Python">
 
 ```python
 from a2ui.core.basic_catalog import BasicCatalog
@@ -367,12 +451,35 @@ for prop in inspector.component_property_infos("Button"):
     print(f"Button.{prop.name}: kind={prop.kind}, required={prop.required}")
 ```
 
+  </TabItem>
+  <TabItem label="Dart">
+
+```dart
+import 'package:a2ui_agent/experimental.dart';
+import 'package:a2ui_core/a2ui_core.dart';
+
+void inspectButtons(List<CatalogApi> catalogs) {
+  final Map<String, CatalogSchemaInspector> inspectors =
+      CatalogSchemaInspector.forCatalogs(catalogs);
+  final String? defaultCid = resolveDefaultCatalogId(catalogs);
+  if (defaultCid != null) {
+    final CatalogSchemaInspector inspector = inspectors[defaultCid]!;
+    for (final PropertyInfo prop in inspector.componentPropertyInfos('Button')) {
+      print('Button.${prop.name}: kind=${prop.kind.name}, required=${prop.required}');
+    }
+  }
+}
+```
+
+  </TabItem>
+</Tabs>
+
 ## Package a standalone Python extension
 
 To ship a reusable third-party extension package:
 
 1. Depend only on `a2ui-core` and `a2ui-agent-sdk` in `pyproject.toml`, keeping core logic free of agent framework, transport, and LLM client dependencies.
-2. Import only from top-level public facade modules (`a2ui.agent`, `a2ui.constants`, `a2ui.core`, `a2ui.core.basic_catalog`, `a2ui.core.schema`, `a2ui.builder.v1_0`, and `a2ui.utils.experimental` for opt-in experimental schema inspection). Never deep-import internal submodules, even those without a leading underscore.
+2. Import only from top-level public facade modules (`a2ui.agent`, `a2ui.constants`, `a2ui.core`, `a2ui.core.basic_catalog`, `a2ui.core.schema`, `a2ui.builder.v1_0`, `a2ui.inference_formats.express`, and `a2ui.utils.experimental` for opt-in experimental schema inspection). Never deep-import internal submodules, even those without a leading underscore.
 3. Enforce the boundary in CI with Ruff's `[tool.ruff.lint.flake8-tidy-imports.banned-api]` (banning internal `a2ui.*` submodules and any agent framework or transport imports in your core package).
 
 ```toml

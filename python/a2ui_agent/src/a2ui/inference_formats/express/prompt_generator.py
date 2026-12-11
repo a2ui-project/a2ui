@@ -68,7 +68,7 @@ _EVENT_RULE_PRE_V1_0 = (
 
 _EXPRESS_RULES_PREFIX = r'''# A2UI Express DSL Output Contract
 
-You must output the user interface using A2UI Express.
+When your response includes a user interface, output it using A2UI Express. You may include conversational text around A2UI Express blocks, or reply in plain text when no user interface is needed.
 
 IMPORTANT: You MUST always surround the entire A2UI Express block with the literal sentinel tags `<a2ui>` and `</a2ui>` (always include both the opening and closing tags; do NOT wrap the tags in backticks or replace the opening tag with a markdown code fence such as ```a2ui).
 
@@ -80,7 +80,7 @@ The host compiler will compile your A2UI Express output into the correct JSON en
    header = ComponentA(prop1="val1")
    root = ComponentB([header, ComponentC("Click", action=Event("submit"))])
 
-   Keyword arguments (`param=value`) and positional arguments with `_` placeholders are supported.
+   Keyword arguments (`param=value`) and positional arguments with `_` placeholders are supported. Use `_` (or keyword arguments on component/function calls) to skip optional positional arguments; never pass `null` as a placeholder.
 
    Variable names MUST start with a letter or underscore, and only contain letters, digits, and underscores.
 
@@ -106,7 +106,7 @@ The host compiler will compile your A2UI Express output into the correct JSON en
    Prefix relative list scopes with '$', e.g., $firstName.
    A lone '$' represents an empty relative path which resolves to the root of the current context (e.g. inside a template, representing the entire item itself).
 
-7. Logic and validation: prefix client check rules with '?', e.g., ?required or ?regex("^[0-9]{5}$"). To specify a custom error message for validation failures, append it as an extra string argument, e.g. ?regex("^[0-9]{5}$", "Postal code must be 5 digits").'''
+7. Logic and validation: prefix client check rules with '?', e.g., ?required or ?regex("^[0-9]{5}$"). To specify a custom error message for validation failures, append it as an extra string argument, e.g. ?regex("^[0-9]{5}$", "Postal code must be 5 digits"). Use `_` to skip optional positional arguments before the message (never pass `null`).'''
 
 _EXPRESS_RULES_SUFFIX = r"""9. Nested functions: call client functions directly using catalog signatures, for example myFunction("value").
 
@@ -124,9 +124,32 @@ _EXPRESS_RULES_SUFFIX = r"""9. Nested functions: call client functions directly 
 
 14. Required actions: Parameters named 'action' (or annotated in component signatures) are strictly required. You must pass a valid Event (e.g. Event("click")) or function call. If no specific action is described in the user request, you must provide a dummy click event like Event("click") instead of passing null or omitting the parameter.
 
-15. Surface targeting: Output `surface(surfaceId)` to specify or target a user interface surface:
+15. Surface targeting: Output `surface(surfaceId)` to target a surface. A scope that defines `root` creates a new surface; to update an existing surface (including `root`), pass `update=true`:
     surface("dashboard-surface-1")
-    root = ComponentA(...)"""
+    root = ComponentA(...)
+    # Update an existing surface:
+    surface("dashboard-surface-1", update=true)
+    root = ..."""
+
+_CREATE_SURFACE_RULE = (
+    "Surface targeting: Output `surface(surfaceId)` to target a surface."
+    " A scope that defines `root` creates a new surface:\n"
+    'surface("dashboard-surface-1")\n'
+    "root = ComponentA(...)"
+)
+
+_UPDATE_SURFACE_RULE = (
+    "Surface targeting: Output `surface(surfaceId, update=true)` to update an"
+    " existing surface (including `root`), or `surface(surfaceId)` when"
+    " updating components without defining `root`:\n"
+    'surface("dashboard-surface-1", update=true)'
+)
+
+_DATA_SURFACE_RULE = (
+    "Surface targeting: Output `surface(surfaceId)` to specify or target a"
+    " user interface surface:\n"
+    'surface("dashboard-surface-1")'
+)
 
 EXPRESS_RULES = (
     f"{_EXPRESS_RULES_PREFIX}\n\n{_EVENT_RULE_V1_0}\n\n{_EXPRESS_RULES_SUFFIX}"
@@ -627,15 +650,12 @@ def _filter_express_rules(
     """Filters Express rules to only the rules for the allowed message types."""
     rules_source = rules_source.replace("\r\n", "\n")
     if allowed_messages is None:
-        creates = components = data = delete = call_renderer = True
+        creates = updates = components = data = delete = call_renderer = True
     else:
         allowed = set(allowed_messages)
         creates = "createSurface" in allowed or "CreateSurfaceMessage" in allowed
-        components = (
-            creates
-            or "updateComponents" in allowed
-            or "UpdateComponentsMessage" in allowed
-        )
+        updates = "updateComponents" in allowed or "UpdateComponentsMessage" in allowed
+        components = creates or updates
         data = "updateDataModel" in allowed or "UpdateDataModelMessage" in allowed
         delete = "deleteSurface" in allowed or "DeleteSurfaceMessage" in allowed
         call_renderer = (
@@ -667,11 +687,14 @@ def _filter_express_rules(
         selected.append(_renderer_call_rule(callable_fns))
     if components:
         selected.extend(rule_bodies[12:14])
-    if components or data:
-        surface_rule = rule_bodies[14]
-        if not creates:
-            surface_rule = "\n".join(surface_rule.splitlines()[:-1])
-        selected.append(surface_rule)
+    if creates and updates:
+        selected.append(rule_bodies[14])
+    elif creates:
+        selected.append(_CREATE_SURFACE_RULE)
+    elif updates:
+        selected.append(_UPDATE_SURFACE_RULE)
+    elif data:
+        selected.append(_DATA_SURFACE_RULE)
 
     out = [f"{contract}## Grammar Rules"]
     for idx, body in enumerate(selected, start=1):

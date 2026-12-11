@@ -1,0 +1,719 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Conformance suite for experimental `CatalogSchemaInspector`, `PropertyInfo`,
+# and `resolveDefaultCatalogId`.
+
+- name: test_catalog_inspector_v1_all_property_kinds_and_value_types
+  description: Inspecting a v1.0 catalog classifies all 8 PropertyKind values, all 6 PropertyValueType values, isInteger, enumValues, named_child_array keys, descriptions, hierarchy hints, and excludes structural envelope properties.
+  action: catalog_inspector
+  protocolVersion: "1.0"
+  operation: inspect
+  catalog:
+    catalogId: "https://example.com/cat/full/v1"
+    protocolVersion: "1.0"
+    components:
+      Card:
+        type: object
+        description: "A container card."
+        allowedParents: ["Column", "Row"]
+        allowedChildren: ["Text", "Button"]
+        properties:
+          id:
+            type: string
+          component:
+            const: "Card"
+          "@catalogId":
+            type: string
+          "@metadata":
+            type: object
+          "@accessibility":
+            $ref: "common_types.json#/$defs/AccessibilityAttributes"
+          "@checks":
+            type: array
+            items:
+              $ref: "common_types.json#/$defs/CheckRule"
+          child:
+            $ref: "common_types.json#/$defs/ComponentId"
+            description: "Primary child component."
+          children:
+            $ref: "common_types.json#/$defs/ChildList"
+          tabs:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                panel:
+                  $ref: "common_types.json#/$defs/ComponentId"
+              required: ["title", "panel"]
+          action:
+            $ref: "common_types.json#/$defs/Action"
+          variant:
+            type: string
+            enum: ["elevated", "outlined"]
+          label:
+            $ref: "common_types.json#/$defs/DynamicString"
+          amount:
+            $ref: "common_types.json#/$defs/DynamicNumber"
+          enabled:
+            $ref: "common_types.json#/$defs/DynamicBoolean"
+          tags:
+            $ref: "common_types.json#/$defs/DynamicStringList"
+          anything:
+            $ref: "common_types.json#/$defs/DynamicValue"
+          caption:
+            type: string
+          count:
+            type: integer
+          ratio:
+            type: number
+          dense:
+            type: boolean
+          rawList:
+            type: array
+            items:
+              type: string
+          extra:
+            type: object
+          untyped: {}
+        required: ["id", "component", "child", "label"]
+      Badge:
+        type: object
+        properties:
+          id:
+            type: string
+          component:
+            const: "Badge"
+          text:
+            type: string
+        required: ["id", "component", "text"]
+  expect:
+    catalog_id: "https://example.com/cat/full/v1"
+    protocol_version: "1.0"
+    component_names: ["Card", "Badge"]
+    components:
+      Card:
+        description: "A container card."
+        properties:
+          - "child"
+          - "children"
+          - "tabs"
+          - "action"
+          - "variant"
+          - "label"
+          - "amount"
+          - "enabled"
+          - "tags"
+          - "anything"
+          - "caption"
+          - "count"
+          - "ratio"
+          - "dense"
+          - "rawList"
+          - "extra"
+          - "untyped"
+        required: ["child", "label"]
+        is_checkable: true
+        custom_envelope_properties: []
+        allowed_parents: ["Column", "Row"]
+        allowed_children: ["Text", "Button"]
+        property_infos:
+          child:
+            required: true
+            kind: "child"
+            value_type: null
+            is_integer: false
+            description: "Primary child component."
+          children:
+            required: false
+            kind: "child_list"
+            value_type: null
+            is_integer: false
+          tabs:
+            required: false
+            kind: "named_child_array"
+            value_type: null
+            is_integer: false
+            child_id_key: "panel"
+            label_key: "title"
+          action:
+            required: false
+            kind: "action"
+            value_type: null
+            is_integer: false
+          variant:
+            required: false
+            kind: "enum"
+            value_type: null
+            is_integer: false
+            enum_values: ["elevated", "outlined"]
+          label:
+            required: true
+            kind: "data_value"
+            value_type: "string"
+            is_integer: false
+          amount:
+            required: false
+            kind: "data_value"
+            value_type: "number"
+            is_integer: false
+          enabled:
+            required: false
+            kind: "data_value"
+            value_type: "boolean"
+            is_integer: false
+          tags:
+            required: false
+            kind: "data_value"
+            value_type: "array"
+            is_integer: false
+          anything:
+            required: false
+            kind: "data_value"
+            value_type: "any"
+            is_integer: false
+          caption:
+            required: false
+            kind: "literal"
+            value_type: "string"
+            is_integer: false
+          count:
+            required: false
+            kind: "literal"
+            value_type: "number"
+            is_integer: true
+          ratio:
+            required: false
+            kind: "literal"
+            value_type: "number"
+            is_integer: false
+          dense:
+            required: false
+            kind: "literal"
+            value_type: "boolean"
+            is_integer: false
+          rawList:
+            required: false
+            kind: "structured"
+            value_type: "array"
+            is_integer: false
+          extra:
+            required: false
+            kind: "structured"
+            value_type: "object"
+            is_integer: false
+          untyped:
+            required: false
+            kind: "structured"
+            value_type: "any"
+            is_integer: false
+      Badge:
+        description: null
+        properties: ["text"]
+        required: ["text"]
+        is_checkable: false
+        custom_envelope_properties: []
+        allowed_parents: []
+        allowed_children: []
+
+- name: test_catalog_inspector_integer_and_open_enum_unions
+  description: Nullable integers, allOf integers, and integer+DataBinding unions set isInteger=true while mixed numeric/string unions set isInteger=false; nullable enums remain enum while open enums do not.
+  action: catalog_inspector
+  protocolVersion: "1.0"
+  operation: inspect
+  catalog:
+    catalogId: "https://example.com/cat/unions/v1"
+    protocolVersion: "1.0"
+    components:
+      Widget:
+        type: object
+        properties:
+          nullableInt:
+            type: ["integer", "null"]
+          oneOfNullableInt:
+            oneOf:
+              - type: integer
+              - type: "null"
+          allOfInt:
+            allOf:
+              - type: integer
+              - minimum: 0
+          boundInt:
+            oneOf:
+              - allOf:
+                  - type: ["integer", "null"]
+              - $ref: "common_types.json#/$defs/DataBinding"
+          mixedIntNum:
+            anyOf:
+              - type: integer
+              - type: number
+          mixedIntStr:
+            oneOf:
+              - type: integer
+              - type: string
+          nullableEnum:
+            oneOf:
+              - enum: ["a", "b"]
+              - type: "null"
+          openEnumStr:
+            oneOf:
+              - enum: ["a", "b"]
+              - type: string
+          multiDynamic:
+            oneOf:
+              - $ref: "common_types.json#/$defs/DynamicString"
+              - $ref: "common_types.json#/$defs/DynamicNumber"
+  expect:
+    catalog_id: "https://example.com/cat/unions/v1"
+    protocol_version: "1.0"
+    components:
+      Widget:
+        property_infos:
+          nullableInt:
+            required: false
+            kind: "literal"
+            value_type: "number"
+            is_integer: true
+          oneOfNullableInt:
+            required: false
+            kind: "structured"
+            value_type: "any"
+            is_integer: true
+          allOfInt:
+            required: false
+            kind: "literal"
+            value_type: "number"
+            is_integer: true
+          boundInt:
+            required: false
+            kind: "data_value"
+            value_type: "number"
+            is_integer: true
+          mixedIntNum:
+            required: false
+            kind: "structured"
+            value_type: "any"
+            is_integer: false
+          mixedIntStr:
+            required: false
+            kind: "structured"
+            value_type: "any"
+            is_integer: false
+          nullableEnum:
+            required: false
+            kind: "enum"
+            value_type: null
+            is_integer: false
+            enum_values: ["a", "b"]
+          openEnumStr:
+            required: false
+            kind: "structured"
+            value_type: "any"
+            is_integer: false
+          multiDynamic:
+            required: false
+            kind: "data_value"
+            value_type: "any"
+            is_integer: false
+
+- name: test_catalog_inspector_custom_envelope_properties_all_four_mixins
+  description: Components overriding catalogId, metadata, accessibility, or checks with custom schemas expose them in customEnvelopeProperties, componentProperties, and componentRequired, whereas standard envelope mixins remain excluded.
+  action: catalog_inspector
+  protocolVersion: "1.0"
+  operation: inspect
+  catalog:
+    catalogId: "https://example.com/cat/envelope/v1"
+    protocolVersion: "1.0"
+    components:
+      CustomAll:
+        type: object
+        properties:
+          id:
+            type: string
+          component:
+            const: "CustomAll"
+          catalogId:
+            type: string
+          metadata:
+            type: string
+          accessibility:
+            type: string
+          checks:
+            type: string
+        required: ["id", "component", "catalogId", "metadata", "accessibility", "checks"]
+      StandardMixin:
+        type: object
+        properties:
+          id:
+            type: string
+          component:
+            const: "StandardMixin"
+          "@catalogId":
+            type: string
+          "@metadata":
+            type: object
+          "@accessibility":
+            $ref: "common_types.json#/$defs/AccessibilityAttributes"
+          "@checks":
+            type: array
+            items:
+              $ref: "common_types.json#/$defs/CheckRule"
+          title:
+            type: string
+        required: ["id", "component", "title"]
+  expect:
+    components:
+      CustomAll:
+        properties: ["catalogId", "metadata", "accessibility", "checks"]
+        required: ["catalogId", "metadata", "accessibility", "checks"]
+        is_checkable: false
+        custom_envelope_properties: ["accessibility", "catalogId", "checks", "metadata"]
+      StandardMixin:
+        properties: ["title"]
+        required: ["title"]
+        is_checkable: true
+        custom_envelope_properties: []
+
+- name: test_catalog_inspector_v09_catalog_inspection
+  description: Inspecting a v0.9 catalog reports protocol_version v0.9, classifies v0.9 properties, detects Checkable via checks, and excludes standard envelope keys.
+  action: catalog_inspector
+  protocolVersion: "v0.9"
+  operation: inspect
+  catalog:
+    catalogId: "https://example.com/cat/v09"
+    protocolVersion: "v0.9"
+    components:
+      InputBox:
+        type: object
+        description: "A v0.9 text input."
+        properties:
+          id:
+            type: string
+          component:
+            const: "InputBox"
+          checks:
+            type: array
+            items:
+              $ref: "common_types.json#/$defs/CheckRule"
+          value:
+            $ref: "common_types.json#/$defs/DynamicString"
+          maxLength:
+            type: integer
+        required: ["id", "component", "value"]
+  expect:
+    catalog_id: "https://example.com/cat/v09"
+    protocol_version: "v0.9"
+    component_names: ["InputBox"]
+    components:
+      InputBox:
+        description: "A v0.9 text input."
+        properties: ["value", "maxLength"]
+        required: ["value"]
+        is_checkable: true
+        custom_envelope_properties: []
+        property_infos:
+          value:
+            required: true
+            kind: "data_value"
+            value_type: "string"
+            is_integer: false
+          maxLength:
+            required: false
+            kind: "literal"
+            value_type: "number"
+            is_integer: true
+
+- name: test_catalog_inspector_rejects_v08_catalog
+  description: Constructing CatalogSchemaInspector on a deprecated v0.8 catalog raises CatalogError.
+  action: catalog_inspector
+  protocolVersion: "v0.8"
+  operation: inspect
+  catalog:
+    catalogId: "https://example.com/cat/v08"
+    protocolVersion: "v0.8"
+    components:
+      Text:
+        type: object
+        properties:
+          text:
+            type: string
+  expect_error:
+    category: "CatalogError"
+    message: "0\\.8"
+
+- name: test_catalog_inspector_for_catalogs_v1_preserves_order
+  description: forCatalogs accepts multiple v1.0 catalogs and preserves their catalogId order.
+  action: catalog_inspector
+  protocolVersion: "1.0"
+  operation: for_catalogs
+  catalogs:
+    - catalogId: "https://example.com/cat/a"
+      protocolVersion: "1.0"
+      components:
+        Text:
+          type: object
+          properties:
+            text:
+              type: string
+    - catalogId: "https://example.com/cat/b"
+      protocolVersion: "1.0"
+      components:
+        Badge:
+          type: object
+          properties:
+            label:
+              type: string
+  expect:
+    catalog_ids:
+      - "https://example.com/cat/a"
+      - "https://example.com/cat/b"
+
+- name: test_catalog_inspector_for_catalogs_rejects_empty
+  description: forCatalogs rejects an empty catalog sequence with CatalogError.
+  action: catalog_inspector
+  protocolVersion: "1.0"
+  operation: for_catalogs
+  catalogs: []
+  expect_error:
+    category: "CatalogError"
+
+- name: test_catalog_inspector_for_catalogs_rejects_duplicate_ids
+  description: forCatalogs rejects catalogs sharing the same catalogId with CatalogError.
+  action: catalog_inspector
+  protocolVersion: "1.0"
+  operation: for_catalogs
+  catalogs:
+    - catalogId: "https://example.com/cat/dup"
+      protocolVersion: "1.0"
+      components:
+        A:
+          type: object
+          properties: {}
+    - catalogId: "https://example.com/cat/dup"
+      protocolVersion: "1.0"
+      components:
+        B:
+          type: object
+          properties: {}
+  expect_error:
+    category: "CatalogError"
+
+- name: test_catalog_inspector_for_catalogs_rejects_mixed_release_lines
+  description: forCatalogs rejects mixing v1.0 and v0.9 catalogs with CatalogError.
+  action: catalog_inspector
+  protocolVersion: "1.0"
+  operation: for_catalogs
+  catalogs:
+    - catalogId: "https://example.com/cat/v1"
+      protocolVersion: "1.0"
+      components:
+        A:
+          type: object
+          properties: {}
+    - catalogId: "https://example.com/cat/v09"
+      protocolVersion: "v0.9"
+      components:
+        B:
+          type: object
+          properties: {}
+  expect_error:
+    category: "CatalogError"
+
+- name: test_catalog_inspector_for_catalogs_rejects_multiple_pre_v1_catalogs
+  description: forCatalogs rejects multiple v0.9 catalogs with CatalogError because pre-v1.0 supports only one active catalog.
+  action: catalog_inspector
+  protocolVersion: "v0.9"
+  operation: for_catalogs
+  catalogs:
+    - catalogId: "https://example.com/cat/v09_a"
+      protocolVersion: "v0.9"
+      components:
+        A:
+          type: object
+          properties: {}
+    - catalogId: "https://example.com/cat/v09_b"
+      protocolVersion: "v0.9"
+      components:
+        B:
+          type: object
+          properties: {}
+  expect_error:
+    category: "CatalogError"
+
+- name: test_catalog_inspector_unknown_component_raises_lookup_error
+  description: Looking up an unknown component raises LookupError naming the missing component.
+  action: catalog_inspector
+  protocolVersion: "1.0"
+  operation: lookup_component
+  method: component_properties
+  component: "MissingWidget"
+  catalog:
+    catalogId: "https://example.com/cat/lookup/v1"
+    protocolVersion: "1.0"
+    components:
+      Card:
+        type: object
+        properties:
+          title:
+            type: string
+  expect_error:
+    category: "LookupError"
+    message: "MissingWidget"
+
+- name: test_catalog_inspector_unknown_property_raises_lookup_error
+  description: Looking up an unknown property on an existing component raises LookupError naming the missing property.
+  action: catalog_inspector
+  protocolVersion: "1.0"
+  operation: lookup_property
+  component: "Card"
+  property: "nonexistentProp"
+  catalog:
+    catalogId: "https://example.com/cat/lookup/v1"
+    protocolVersion: "1.0"
+    components:
+      Card:
+        type: object
+        properties:
+          title:
+            type: string
+  expect_error:
+    category: "LookupError"
+    message: "nonexistentProp"
+
+- name: test_catalog_inspector_resolve_default_catalog_id_single
+  description: resolveDefaultCatalogId returns the catalogId when a single catalog is active.
+  action: catalog_inspector
+  protocolVersion: "1.0"
+  operation: resolve_default_catalog_id
+  catalogs:
+    - catalogId: "https://example.com/cat/sole"
+      protocolVersion: "1.0"
+      components:
+        Text:
+          type: object
+          properties: {}
+  expect:
+    default_catalog_id: "https://example.com/cat/sole"
+
+- name: test_catalog_inspector_resolve_default_catalog_id_multiple_v1_returns_null
+  description: resolveDefaultCatalogId returns null when multiple v1.0 catalogs are active.
+  action: catalog_inspector
+  protocolVersion: "1.0"
+  operation: resolve_default_catalog_id
+  catalogs:
+    - catalogId: "https://example.com/cat/a"
+      protocolVersion: "1.0"
+      components:
+        Text:
+          type: object
+          properties: {}
+    - catalogId: "https://example.com/cat/b"
+      protocolVersion: "1.0"
+      components:
+        Badge:
+          type: object
+          properties: {}
+  expect:
+    default_catalog_id: null
+
+- name: test_catalog_inspector_local_defs_ref_and_allof_mixin
+  description: Inspecting a component composed with allOf referencing a local #/$defs mixin and local #/$defs property schemas resolves inherited properties, required fields, and property kinds.
+  action: catalog_inspector
+  protocolVersion: "1.0"
+  operation: inspect
+  catalog:
+    catalogId: "https://example.com/cat/local-defs/v1"
+    protocolVersion: "1.0"
+    "$defs":
+      LabeledMixin:
+        type: object
+        properties:
+          heading:
+            $ref: "common_types.json#/$defs/DynamicString"
+          emphasis:
+            $ref: "#/$defs/EmphasisLevel"
+        required: ["heading"]
+      EmphasisLevel:
+        type: string
+        enum: ["subtle", "strong"]
+    components:
+      Banner:
+        allOf:
+          - type: object
+            properties:
+              id:
+                type: string
+              component:
+                const: "Banner"
+              dismissible:
+                type: boolean
+            required: ["id", "component"]
+          - $ref: "#/$defs/LabeledMixin"
+  expect:
+    catalog_id: "https://example.com/cat/local-defs/v1"
+    protocol_version: "1.0"
+    component_names: ["Banner"]
+    components:
+      Banner:
+        properties: ["dismissible", "heading", "emphasis"]
+        required: ["heading"]
+        property_infos:
+          heading:
+            required: true
+            kind: "data_value"
+            value_type: "string"
+            is_integer: false
+          emphasis:
+            required: false
+            kind: "enum"
+            value_type: null
+            is_integer: false
+            enum_values: ["subtle", "strong"]
+          dismissible:
+            required: false
+            kind: "literal"
+            value_type: "boolean"
+            is_integer: false
+
+- name: test_catalog_inspector_resolve_default_catalog_id_rejects_empty
+  description: resolveDefaultCatalogId rejects an empty catalog list with CatalogError.
+  action: catalog_inspector
+  protocolVersion: "1.0"
+  operation: resolve_default_catalog_id
+  catalogs: []
+  expect_error:
+    category: "CatalogError"
+
+- name: test_catalog_inspector_resolve_default_catalog_id_rejects_mixed_release_lines
+  description: resolveDefaultCatalogId rejects mixing v1.0 and v0.9 catalogs with CatalogError.
+  action: catalog_inspector
+  protocolVersion: "1.0"
+  operation: resolve_default_catalog_id
+  catalogs:
+    - catalogId: "https://example.com/cat/v1"
+      protocolVersion: "1.0"
+      components:
+        A:
+          type: object
+          properties: {}
+    - catalogId: "https://example.com/cat/v09"
+      protocolVersion: "v0.9"
+      components:
+        B:
+          type: object
+          properties: {}
+  expect_error:
+    category: "CatalogError"

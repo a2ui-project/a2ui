@@ -370,6 +370,91 @@ void main() {
           throwsA(isA<A2uiValidationError>()),
         );
       });
+
+      group('on a surface that a later message of the frame deletes', () {
+        final createEphemeral = CreateSurfaceMessage(
+          version: '1.0',
+          surfaceId: 'ephemeral',
+          catalogId: fnCatalogId,
+        );
+        final callOnEphemeral = CallRendererFunctionMessage(
+          version: '1.0',
+          surfaceId: 'ephemeral',
+          functionCallId: 'c-deleted',
+          callFunction: {
+            '@call': 'ping',
+            'catalogId': fnCatalogId,
+            'args': <String, Object?>{},
+          },
+        );
+        final deleteEphemeral = DeleteSurfaceMessage(
+          version: '1.0',
+          surfaceId: 'ephemeral',
+        );
+
+        test('is answered with an error rendererFunctionResponse by a '
+            'renderer created without a config', () async {
+          final errors = <A2uiRendererError>[];
+          final sent = <RendererToAgentMessage>[];
+          final renderer = MessageProcessor<ComponentApi>(
+            catalogs: [
+              fnCatalog.withFunctions([ping]),
+            ],
+            onError: errors.add,
+            outboundListener: sent.add,
+          );
+
+          RendererState.of(renderer)
+              .apply([createEphemeral, callOnEphemeral, deleteEphemeral, call]);
+          await pumpEventQueue();
+
+          expect(renderer.model.getSurface('ephemeral'), isNull);
+          expect(errors, isEmpty);
+          final Map<String, A2uiFunctionResponse> responses = {
+            for (final RendererFunctionResponseMessage message
+                in sent.whereType<RendererFunctionResponseMessage>())
+              message.response.functionCallId: message.response,
+          };
+          expect(responses.keys, unorderedEquals(['c-deleted', 'c1']));
+          expect(
+            responses['c-deleted']!.error?.code,
+            RpcErrorCode.invalidFunctionCall.wireValue,
+          );
+          // The held call after it still runs.
+          expect(responses['c1']!.error, isNull);
+          expect(responses['c1']!.value, 'pong');
+          expect(ping.runs, 1);
+        });
+
+        test('is reported as an error, without a throw after commit, by a '
+            'renderer created with a config', () async {
+          final errors = <A2uiRendererError>[];
+          final sent = <RendererToAgentMessage>[];
+          final renderer = MessageProcessor<ComponentApi>(
+            catalogs: [
+              fnCatalog.withFunctions([ping]),
+            ],
+            validationConfig: ValidationConfig.strict,
+            onError: errors.add,
+            outboundListener: sent.add,
+          );
+
+          RendererState.of(renderer)
+              .apply([createEphemeral, callOnEphemeral, deleteEphemeral, call]);
+          await pumpEventQueue();
+
+          expect(renderer.model.getSurface('ephemeral'), isNull);
+          expect(errors.map((e) => e.functionCallId), ['c-deleted']);
+          // The held call after it still runs.
+          expect(
+            sent.whereType<RendererFunctionResponseMessage>().map(
+              (m) => m.response.functionCallId,
+            ),
+            ['c1'],
+          );
+          expect(ping.runs, 1);
+        });
+      });
     });
   });
 }
