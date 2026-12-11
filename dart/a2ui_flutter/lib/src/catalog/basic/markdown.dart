@@ -45,7 +45,11 @@ typedef A2uiMarkdownUrlSanitizer = String? Function(
 ///   onTapLink: (text, href, title) {
 ///     final String? url =
 ///         href == null ? null : sanitizeUrl(href, UrlContext.navigation);
-///     if (url != null) launchUrl(Uri.parse(url)).ignore();
+///     final Uri? uri = url == null ? null : Uri.tryParse(url);
+///     if (uri != null &&
+///         (uri.hasScheme || !uri.toString().startsWith('//'))) {
+///       launchUrl(uri).ignore();
+///     }
 ///   },
 ///   imageBuilder: (uri, title, alt) {
 ///     final String? src = sanitizeUrl('$uri', UrlContext.media);

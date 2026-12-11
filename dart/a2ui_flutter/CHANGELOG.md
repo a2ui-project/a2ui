@@ -26,43 +26,10 @@
   in an `A2uiMarkdown` to render Markdown with a package of your choice
   ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
 - **Breaking:** Migrates from `package:flutter/material.dart` to the standalone `material_ui` package (`package:material_ui/material_ui.dart`, `^1.0.0`). Migrate your app to the standalone `material_ui` package following the [Flutter Material UI migration guide](https://docs.flutter.dev/release/breaking-changes/material-ui-and-cupertino-ui) (or wrap legacy `package:flutter/material.dart` subtrees with `MaterialUiCompatibilityBridge` during incremental migration) ([#3235](https://github.com/a2ui-project/a2ui/issues/3235), [#4280](https://github.com/a2ui-project/a2ui/pull/4280)).
-- **Breaking:** `A2uiMarkdownBuilder` takes a fourth argument, an
-  `A2uiMarkdownUrlSanitizer` bound to the Text and the surface's URL security
-  policy. A builder that renders links or images passes each link target
-  through it as `UrlContext.navigation` and each image source as
-  `UrlContext.media`, and opens or loads only the URL it returns; a blocked
-  URL returns null and is reported as a `URL_BLOCKED` warning. To migrate, add
-  the parameter to your builder and route link and image URLs through it
-  ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
-  [#4120](https://github.com/a2ui-project/a2ui/pull/4120)).
-- **Breaking:** `Image`, `Video` and `AudioPlayer` load the URLs the surface's
-  URL security policy resolved, in place of their own `http`/`https` check.
-  A URL the policy blocks (by default `javascript:`, `file:`, SVG and
-  non-media `data:` URLs, and `http(s)` URLs without a host) resolves to no
-  URL: `Image` renders nothing, where it used to show a broken-image icon,
-  and `Video` and `AudioPlayer` show an idle player with playback disabled,
-  as for a missing URL, where they used to show a failure icon. A player
-  shows a failure for an allowed URL it can't stream, such as a `data:` or
-  relative URL. Set `urlSecurityPolicy` on `MessageProcessor` to limit which
-  hosts media loads from
-  ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
-  [#4120](https://github.com/a2ui-project/a2ui/pull/4120)).
-- Adds `A2uiMediaImage`, which shows an image from a URL the policy allowed:
-  it fetches an `http` or `https` URL, decodes a `data:` URL of an `image/*`
-  type in memory, and builds its error widget for any other URL, such as a
-  relative one, a `data:` URL that doesn't decode, or a URL the URL baseline
-  blocks. `Image` and the `Video` poster use it. Use it in an
-  `A2uiMarkdownBuilder` image builder so allowed `data:` images in markdown
-  show too
-  ([#4045](https://github.com/a2ui-project/a2ui/issues/4045),
-  [#4120](https://github.com/a2ui-project/a2ui/pull/4120)).
 - `Image` renders a `data:` URL of an `image/*` type, such as an inline
   base64 PNG, as the web renderers do since
-  [#3108](https://github.com/a2ui-project/a2ui/pull/3108). The URL security
-  policy blocks a `data:` URL of a type other than raster image, audio or
-  video, which renders nothing; an allowed one that does not decode shows the
-  broken-image icon ([#3963](https://github.com/a2ui-project/a2ui/pull/3963),
-  [#4120](https://github.com/a2ui-project/a2ui/pull/4120)).
+  [#3108](https://github.com/a2ui-project/a2ui/pull/3108). A `data:` URL of
+  another type, or one that does not decode, shows the broken-image icon.
 
 ## 0.6.0
 

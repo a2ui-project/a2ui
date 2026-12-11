@@ -447,7 +447,10 @@ Widget _markdown(
               ? null
               : sanitizeUrl(href, UrlContext.navigation);
           final Uri? uri = url == null ? null : Uri.tryParse(url);
-          if (uri != null) launchUrl(uri).ignore();
+          if (uri != null &&
+              (uri.hasScheme || !uri.toString().startsWith('//'))) {
+            launchUrl(uri).ignore();
+          }
         },
         imageBuilder: (uri, title, alt) {
           final String? src = sanitizeUrl('$uri', UrlContext.media);
