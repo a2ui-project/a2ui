@@ -473,7 +473,7 @@ class CatalogAssembler:
             logger.warning(
                 f"URL annotation: {problem}. Renderers check a URL"
                 " property against the URL security policy only when it is marked with"
-                ' x-a2ui-url-context (media, navigation, or iframe); mark it "none" if'
+                ' x-a2ui-url-context (media, navigation, or embed); mark it "none" if'
                 " it does not hold a URL."
             )
 

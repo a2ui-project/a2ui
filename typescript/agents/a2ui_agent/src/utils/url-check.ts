@@ -150,6 +150,8 @@ interface SurfaceState {
   readonly bindings: Map<string, BoundUrl[]>;
   /** The same bindings, indexed by data model path. */
   readonly bindingIndex: BindingNode;
+  /** Last known component type and catalog ID per component ID, for partial updates. */
+  readonly components: Map<string, {readonly type: string; readonly catalogId?: string}>;
 }
 
 /** A node of a trie of bindings keyed by data model path segments. */
@@ -396,6 +398,7 @@ export function checkPayloadUrls(
         writes: newWriteIndex(),
         bindings: new Map(),
         bindingIndex: newBindingNode(),
+        components: new Map(),
       };
       surfaces.set(surfaceId, surface);
     }
@@ -489,12 +492,13 @@ export function checkPayloadUrls(
         }
         surface.bindings.delete(componentId);
       }
-      const type = component['component'];
+      const prev = componentId !== undefined ? surface.components.get(componentId) : undefined;
+      const type = typeof component['component'] === 'string' ? component['component'] : prev?.type;
       if (typeof type !== 'string') return;
       const namedId = atLeastV10
         ? componentCatalogId(component, catalogs, surface.catalogId, type)
         : undefined;
-      const effectiveId = namedId ?? surface.catalogId;
+      const effectiveId = namedId ?? prev?.catalogId ?? surface.catalogId;
       const catalog = findCatalog(catalogs, effectiveId, type);
       let catalogId: string | undefined;
       if (catalog !== undefined) {
@@ -503,6 +507,9 @@ export function checkPayloadUrls(
         // The component's catalog isn't one the agent holds. Its schema is unknown, so only the
         // properties the built-in list or the policy's `urlProperties` name for it are checked.
         catalogId = effectiveId;
+      }
+      if (componentId !== undefined) {
+        surface.components.set(componentId, {type, catalogId});
       }
       if (catalogId !== undefined) {
         checkMarkedUrls(component, componentId, type, catalogId, catalog, {
@@ -515,7 +522,7 @@ export function checkPayloadUrls(
       }
       // The renderer checks the URL of an `openUrl` call, such as a button action, as
       // `navigation` when the call runs.
-      for (const {url, path} of openUrlLiterals(component, atLeastV10)) {
+      for (const {url, path} of openUrlLiterals(component)) {
         checkString(
           url,
           'navigation',
@@ -561,6 +568,7 @@ export function checkPayloadUrls(
         writes: existing?.writes ?? newWriteIndex(),
         bindings: new Map(),
         bindingIndex: newBindingNode(),
+        components: new Map(),
       };
       surfaces.set(surfaceId, surface);
       for (const [componentId, bindings] of existing?.bindings ?? []) {
@@ -889,7 +897,9 @@ function urlBehaviorOf(
   const shape: Record<string, BehaviorNode> = tree.type === 'OBJECT' ? {...tree.shape} : {};
   const catchall = tree.type === 'OBJECT' ? tree.catchall : undefined;
   const apply = (property: string, urlContext: UrlContextAnnotation, overrideSchema: boolean) => {
-    const node = Object.hasOwn(shape, property) ? shape[property] : (catchall ?? {type: 'STATIC'});
+    const node = Object.hasOwn(shape, property)
+      ? shape[property]
+      : (catchall ?? (api ? {type: 'STATIC'} : {type: 'DYNAMIC'}));
     if (node.type !== 'DYNAMIC' && node.type !== 'STATIC' && node.type !== 'ARRAY') return;
     if (!overrideSchema && urlContextOfNode(node) !== undefined) return;
     shape[property] = withUrlContext(node, urlContext);
@@ -978,11 +988,7 @@ function walkUrls(
  * Finds the literal URLs of the `openUrl` calls in a component, with their paths in the
  * component, such as `['action', 'functionCall', 'args', 'url']`.
  */
-function openUrlLiterals(
-  component: JsonObject,
-  atLeastV10: boolean,
-): {url: string; path: (string | number)[]}[] {
-  const callKey = atLeastV10 ? '@call' : 'call';
+function openUrlLiterals(component: JsonObject): {url: string; path: (string | number)[]}[] {
   const found: {url: string; path: (string | number)[]}[] = [];
   const visit = (value: unknown, path: (string | number)[]) => {
     if (Array.isArray(value)) {
@@ -991,10 +997,17 @@ function openUrlLiterals(
     }
     if (!isJsonObject(value)) return;
     const args = value['args'];
-    if (value[callKey] === 'openUrl' && isJsonObject(args) && typeof args['url'] === 'string') {
+    if (
+      (value['@call'] === 'openUrl' || value['call'] === 'openUrl') &&
+      isJsonObject(args) &&
+      typeof args['url'] === 'string'
+    ) {
       found.push({url: args['url'], path: [...path, 'args', 'url']});
     }
-    for (const [key, child] of Object.entries(value)) visit(child, [...path, key]);
+    for (const [key, child] of Object.entries(value)) {
+      if (path.length === 0 && isEnvelopeKey(key)) continue;
+      visit(child, [...path, key]);
+    }
   };
   visit(component, []);
   return found;

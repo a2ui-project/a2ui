@@ -110,7 +110,7 @@ def _contains_url_mark(schema: Any, depth: int = 0, is_map: bool = False) -> boo
     ):
         return True
     return any(
-        keyword not in _DATA_KEYWORDS
+        (is_map or keyword not in _DATA_KEYWORDS)
         and _contains_url_mark(
             value, depth + 1, not is_map and keyword in _SCHEMA_MAP_KEYWORDS
         )
@@ -346,7 +346,7 @@ def main(argv: list[str] | None = None) -> int:
     if failed:
         print(
             f"\nMark each URL property with {URL_CONTEXT_KEYWORD} (media, navigation,"
-            ' or iframe), or with "none" if it does not hold a URL.'
+            ' or embed), or with "none" if it does not hold a URL.'
         )
     return 1 if failed else 0
 
