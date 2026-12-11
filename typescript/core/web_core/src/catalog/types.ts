@@ -1329,7 +1329,10 @@ function routeToAgent(
       }
       args = parsed.data as Record<string, unknown>;
     }
-    return surface.callAgentFunction({'@call': name, catalogId, args}, {abortSignal, bypassCache});
+    return surface.callAgentFunction(
+      {'@call': name, 'catalogId': catalogId, 'args': args},
+      {abortSignal, bypassCache},
+    );
   });
 }
 

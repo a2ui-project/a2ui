@@ -16,11 +16,10 @@
  */
 
 import type {z} from 'zod';
-import {zodToJsonSchema} from 'zod-to-json-schema';
 
 import {isAtLeastVersion, toCanonicalVersion} from '../common/semver.js';
 import {isAgentFunction} from './agent_function_brand.js';
-import {exclusiveUnionOverride} from './exclusive_union.js';
+import {zodSchemaToJsonSchema} from './zod_to_json.js';
 import {loadedDefinition} from './json_entries.js';
 import {getSpecAnnotation, type JsonSchemaObject} from './spec_annotations.js';
 import {
@@ -119,7 +118,7 @@ function collectLocalDefNames(node: unknown, found: Set<string>): void {
     return;
   }
   if (!isObject(node)) return;
-  const ref = node.$ref;
+  const ref = node['$ref'];
   if (typeof ref === 'string' && ref.startsWith('#/$defs/')) {
     found.add(ref.slice('#/$defs/'.length).split('/')[0].replace(/~1/g, '/').replace(/~0/g, '~'));
   }
@@ -246,25 +245,25 @@ function rewriteRefMarkers(
   }
   if (!isObject(node)) return;
 
-  if (typeof node.description === 'string' && node.description.startsWith('REF:')) {
-    const content = node.description.substring(4);
+  if (typeof node['description'] === 'string' && node['description'].startsWith('REF:')) {
+    const content = node['description'].substring(4);
     const pipeIndex = content.indexOf('|');
     const ref = pipeIndex === -1 ? content : content.substring(0, pipeIndex);
     const desc = pipeIndex === -1 ? '' : content.substring(pipeIndex + 1);
-    const savedDefault = node.default;
+    const savedDefault = node['default'];
     for (const key of Object.keys(node)) delete node[key];
     // The first segment names the definition; a deeper pointer into it, such as
     // `/oneOf/0`, is kept whole.
     const pointer = ref.split(/#\/(?:\$defs|definitions)\//)[1];
     const defName = pointer?.split('/')[0];
-    node.$ref =
+    node['$ref'] =
       defName === undefined
         ? ref
         : ref.startsWith('#') && localDefs.has(defName)
           ? ref
           : `${commonTypesUri}#/$defs/${pointer}`;
-    if (savedDefault !== undefined) node.default = savedDefault;
-    if (desc) node.description = desc;
+    if (savedDefault !== undefined) node['default'] = savedDefault;
+    if (desc) node['description'] = desc;
     return;
   }
 
@@ -272,7 +271,7 @@ function rewriteRefMarkers(
     const value = node[key];
     if (isObject(value) && Object.keys(value).length === 0) node[key] = true;
   }
-  delete node.$schema;
+  delete node['$schema'];
   for (const value of Object.values(node)) rewriteRefMarkers(value, localDefs, commonTypesUri);
 }
 
@@ -284,16 +283,16 @@ function zodToUnbundledJson(
   localDefs: ReadonlySet<string>,
   commonTypesUri: string = DEFAULT_COMMON_TYPES_URI,
 ): JsonObject {
-  if (!schema || typeof schema !== 'object' || !('safeParse' in schema)) {
-    return {type: 'object', properties: {}};
+  if (
+    !schema ||
+    typeof schema !== 'object' ||
+    typeof (schema as {safeParse?: unknown}).safeParse !== 'function'
+  ) {
+    return {'type': 'object', 'properties': {}};
   }
-  const json = zodToJsonSchema(schema, {
-    target: 'jsonSchema2019-09',
-    $refStrategy: 'none',
-    override: exclusiveUnionOverride,
-  }) as JsonObject;
-  delete json.definitions;
-  delete json.$defs;
+  const json = zodSchemaToJsonSchema(schema);
+  delete json['definitions'];
+  delete json['$defs'];
   rewriteRefMarkers(json, localDefs, commonTypesUri);
   return json;
 }
@@ -303,10 +302,10 @@ function zodToUnbundledJson(
  * defaulting to `false`.
  */
 function closeObjectSchema(json: JsonObject): void {
-  if (json.type !== 'object') return;
-  const extra = json.unevaluatedProperties ?? json.additionalProperties;
-  delete json.additionalProperties;
-  json.unevaluatedProperties =
+  if (json['type'] !== 'object') return;
+  const extra = json['unevaluatedProperties'] ?? json['additionalProperties'];
+  delete json['additionalProperties'];
+  json['unevaluatedProperties'] =
     typeof extra === 'boolean' || isObject(extra) ? extra : (false as unknown);
 }
 
@@ -321,15 +320,13 @@ function serializeComponentModel(
   commonTypesUri: string = DEFAULT_COMMON_TYPES_URI,
 ): JsonObject {
   const json = zodToUnbundledJson(comp.schema, localDefs, commonTypesUri);
-  const {
-    component: _component,
-    id: _id,
-    ...props
-  } = (isObject(json.properties) ? json.properties : {}) as JsonObject;
-  const required = Array.isArray(json.required)
-    ? (json.required as string[]).filter(r => r !== 'component' && r !== 'id')
+  const props: JsonObject = isObject(json['properties']) ? {...json['properties']} : {};
+  delete props['component'];
+  delete props['id'];
+  const required = Array.isArray(json['required'])
+    ? (json['required'] as string[]).filter(r => r !== 'component' && r !== 'id')
     : [];
-  const extra = json.unevaluatedProperties ?? json.additionalProperties;
+  const extra = json['unevaluatedProperties'] ?? json['additionalProperties'];
   // From v1.0 the protocol's Component envelope combines the entry with
   // ComponentCommon in a sibling `allOf` branch under an outer
   // `unevaluatedProperties: false` (and forbids wrapping ComponentCommon
@@ -343,19 +340,19 @@ function serializeComponentModel(
       ? extra
       : false;
   const result: JsonObject = {
-    type: 'object',
-    properties: {component: {const: name}, ...props},
-    required: ['component', ...required],
-    ...(closure !== undefined ? {unevaluatedProperties: closure} : {}),
+    'type': 'object',
+    'properties': {'component': {'const': name}, ...props},
+    'required': ['component', ...required],
+    ...(closure !== undefined ? {'unevaluatedProperties': closure} : {}),
   };
   if (comp.allowedParents && comp.allowedParents.length > 0) {
-    result.allowedParents = [...comp.allowedParents];
+    result['allowedParents'] = [...comp.allowedParents];
   }
   if (comp.allowedChildren && comp.allowedChildren.length > 0) {
-    result.allowedChildren = [...comp.allowedChildren];
+    result['allowedChildren'] = [...comp.allowedChildren];
   }
   if (comp.metadata !== undefined) {
-    result.metadata = deepCopyJson(comp.metadata);
+    result['metadata'] = deepCopyJson(comp.metadata);
   }
   return result;
 }
@@ -382,37 +379,43 @@ function serializeFunctionModel(
     : fn.requiresUserActivation;
   if (asListItem) {
     return {
-      name,
-      ...(fn.description ? {description: fn.description} : {}),
-      returnType: fn.returnType,
-      parameters: args,
-      ...(allowedCallers ? {allowedCallers} : {}),
-      ...(requiresUserActivation !== undefined ? {requiresUserActivation} : {}),
+      'name': name,
+      ...(fn.description ? {'description': fn.description} : {}),
+      'returnType': fn.returnType,
+      'parameters': args,
+      ...(allowedCallers ? {'allowedCallers': allowedCallers} : {}),
+      ...(requiresUserActivation !== undefined
+        ? {'requiresUserActivation': requiresUserActivation}
+        : {}),
     };
   }
   closeObjectSchema(args);
   // A call to a function without required parameters may omit `args`, as in
   // the validation schema.
   const argsRequired = schemaRequiresArgs(args, defs);
-  const result: JsonObject = {type: 'object'};
-  if (fn.description) result.description = fn.description;
+  const result: JsonObject = {'type': 'object'};
+  if (fn.description) result['description'] = fn.description;
   if (isAtLeastV10) {
-    result.returnType = fn.returnType;
-    if (allowedCallers) result.allowedCallers = allowedCallers;
+    result['returnType'] = fn.returnType;
+    if (allowedCallers) result['allowedCallers'] = allowedCallers;
     if (requiresUserActivation !== undefined) {
-      result.requiresUserActivation = requiresUserActivation;
+      result['requiresUserActivation'] = requiresUserActivation;
     }
-    result.properties = {'@call': {const: name}, args};
-    result.required = argsRequired ? ['@call', 'args'] : ['@call'];
+    result['properties'] = {'@call': {'const': name}, 'args': args};
+    result['required'] = argsRequired ? ['@call', 'args'] : ['@call'];
     return result;
   }
-  if (allowedCallers) result.allowedCallers = allowedCallers;
+  if (allowedCallers) result['allowedCallers'] = allowedCallers;
   if (requiresUserActivation !== undefined) {
-    result.requiresUserActivation = requiresUserActivation;
+    result['requiresUserActivation'] = requiresUserActivation;
   }
-  result.properties = {call: {const: name}, args, returnType: {const: fn.returnType}};
-  result.required = argsRequired ? ['call', 'args'] : ['call'];
-  result.unevaluatedProperties = false;
+  result['properties'] = {
+    'call': {'const': name},
+    'args': args,
+    'returnType': {'const': fn.returnType},
+  };
+  result['required'] = argsRequired ? ['call', 'args'] : ['call'];
+  result['unevaluatedProperties'] = false;
   return result;
 }
 
@@ -426,11 +429,13 @@ function serializeThemeModel(
 ): JsonObject {
   const json = zodToUnbundledJson(theme, localDefs, commonTypesUri);
   return {
-    type: 'object',
-    properties: isObject(json.properties) ? json.properties : {},
-    ...(Array.isArray(json.required) && json.required.length > 0 ? {required: json.required} : {}),
-    additionalProperties:
-      json.additionalProperties !== undefined ? json.additionalProperties : true,
+    'type': 'object',
+    'properties': isObject(json['properties']) ? json['properties'] : {},
+    ...(Array.isArray(json['required']) && json['required'].length > 0
+      ? {'required': json['required']}
+      : {}),
+    'additionalProperties':
+      json['additionalProperties'] !== undefined ? json['additionalProperties'] : true,
   };
 }
 
@@ -438,17 +443,17 @@ function serializeThemeModel(
  * A union that no value matches. JSON Schema requires `oneOf` to list at least
  * one schema, so an empty union cannot be written as `{oneOf: []}`.
  */
-const EMPTY_UNION: Readonly<JsonObject> = {not: {}};
+const EMPTY_UNION: Readonly<JsonObject> = {'not': {}};
 
 export function buildComponentUnion(names: Iterable<string>): JsonObject {
-  const oneOf = [...names].map(name => ({$ref: `#/components/${escapePointer(name)}`}));
+  const oneOf = [...names].map(name => ({'$ref': `#/components/${escapePointer(name)}`}));
   if (oneOf.length === 0) return {...EMPTY_UNION};
-  return {oneOf, discriminator: {propertyName: 'component'}};
+  return {'oneOf': oneOf, 'discriminator': {'propertyName': 'component'}};
 }
 
 export function buildFunctionUnion(names: Iterable<string>): JsonObject {
-  const oneOf = [...names].map(name => ({$ref: `#/functions/${escapePointer(name)}`}));
-  return oneOf.length === 0 ? {...EMPTY_UNION} : {oneOf};
+  const oneOf = [...names].map(name => ({'$ref': `#/functions/${escapePointer(name)}`}));
+  return oneOf.length === 0 ? {...EMPTY_UNION} : {'oneOf': oneOf};
 }
 
 function escapePointer(token: string): string {
@@ -597,17 +602,17 @@ export function serializeCatalogDocument(catalog: SerializableCatalog): JsonObje
   const localDefs = new Set(Object.keys(model.defs));
 
   const doc: JsonObject = {};
-  if (catalog.schemaUri !== undefined) doc.$schema = catalog.schemaUri;
-  if (catalog.schemaId !== undefined) doc.$id = catalog.schemaId;
+  if (catalog.schemaUri !== undefined) doc['$schema'] = catalog.schemaUri;
+  if (catalog.schemaId !== undefined) doc['$id'] = catalog.schemaId;
   if (typeof catalog.declaredProtocolVersion === 'string') {
-    doc.protocolVersion = catalog.declaredProtocolVersion;
+    doc['protocolVersion'] = catalog.declaredProtocolVersion;
   } else if (catalog.declaredProtocolVersion === undefined) {
-    doc.protocolVersion = toCanonicalVersion(catalog.protocolVersion) ?? catalog.protocolVersion;
+    doc['protocolVersion'] = toCanonicalVersion(catalog.protocolVersion) ?? catalog.protocolVersion;
   }
-  if (catalog.title !== undefined) doc.title = catalog.title;
-  if (catalog.description !== undefined) doc.description = catalog.description;
-  if (catalog.declaresCatalogId !== false) doc.catalogId = catalog.id;
-  if (catalog.instructions !== undefined) doc.instructions = catalog.instructions;
+  if (catalog.title !== undefined) doc['title'] = catalog.title;
+  if (catalog.description !== undefined) doc['description'] = catalog.description;
+  if (catalog.declaresCatalogId !== false) doc['catalogId'] = catalog.id;
+  if (catalog.instructions !== undefined) doc['instructions'] = catalog.instructions;
 
   // Components, unless the document has no `components` key and the catalog
   // has none.
@@ -620,7 +625,7 @@ export function serializeCatalogDocument(catalog: SerializableCatalog): JsonObje
         ? deepCopyJson(definition)
         : serializeComponentModel(name, comp, localDefs, isAtLeastV10, commonTypesUri);
     }
-    doc.components = components;
+    doc['components'] = components;
   }
 
   // Functions, in the document's layout. System functions such as `@index`
@@ -631,7 +636,7 @@ export function serializeCatalogDocument(catalog: SerializableCatalog): JsonObje
   );
   const functionNames = functionEntries.map(([name]) => name);
   if (catalog.functionsLayout === 'list') {
-    doc.functions = functionEntries.map(([name, fn]) => {
+    doc['functions'] = functionEntries.map(([name, fn]) => {
       const definition = model.functions.get(name);
       return definition && isFunctionListItem(definition)
         ? deepCopyJson(definition)
@@ -662,7 +667,7 @@ export function serializeCatalogDocument(catalog: SerializableCatalog): JsonObje
               model.defs,
             );
     }
-    doc.functions = functions;
+    doc['functions'] = functions;
   }
 
   // Any other top-level keys of the document, such as a v0.8 `styles` theme.
@@ -676,7 +681,7 @@ export function serializeCatalogDocument(catalog: SerializableCatalog): JsonObje
   const defs: JsonObject = deepCopyJson({...model.defs});
   const themeLocation = catalog.themeLocation ?? (isAtLeastV10 ? undefined : 'defs');
   if (themeLocation === 'defs' && catalog.themeSchema && !hasAuthoredTheme(model)) {
-    defs.theme = getSpecAnnotation(catalog.themeSchema)
+    defs['theme'] = getSpecAnnotation(catalog.themeSchema)
       ? new SpecShaper(catalog.protocolVersion, catalog.commonTypesUri).defSchema(
           catalog.themeSchema,
         )
@@ -687,16 +692,16 @@ export function serializeCatalogDocument(catalog: SerializableCatalog): JsonObje
     anyFunction: isAtLeastV10 || functionNames.length > 0,
   };
   if (unions.anyComponent && !('anyComponent' in defs)) {
-    const savedAnyFunction = defs.anyFunction;
-    if (savedAnyFunction !== undefined) delete defs.anyFunction;
-    defs.anyComponent = buildComponentUnion(catalog.components.keys());
-    if (savedAnyFunction !== undefined) defs.anyFunction = savedAnyFunction;
+    const savedAnyFunction = defs['anyFunction'];
+    if (savedAnyFunction !== undefined) delete defs['anyFunction'];
+    defs['anyComponent'] = buildComponentUnion(catalog.components.keys());
+    if (savedAnyFunction !== undefined) defs['anyFunction'] = savedAnyFunction;
   }
   if (unions.anyFunction && !('anyFunction' in defs)) {
-    defs.anyFunction = buildFunctionUnion(functionNames);
+    defs['anyFunction'] = buildFunctionUnion(functionNames);
   }
   if (catalog.defs !== undefined || Object.keys(defs).length > 0) {
-    doc.$defs = defs;
+    doc['$defs'] = defs;
   }
   return doc;
 }

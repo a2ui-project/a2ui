@@ -64,7 +64,7 @@ export class A2uiDividerElement extends BasicCatalogA2uiLitElement<DividerSuppor
     const props = this.controller.props;
     if (!props) return nothing;
 
-    const axis = props.axis ?? 'horizontal';
+    const axis = props['axis'] ?? 'horizontal';
     const classes = {
       'a2ui-divider': true,
       ['a2ui-divider-' + axis]: true,
@@ -73,8 +73,8 @@ export class A2uiDividerElement extends BasicCatalogA2uiLitElement<DividerSuppor
     return html`<hr
       class=${classMap(classes)}
       aria-orientation=${axis === 'vertical' ? 'vertical' : nothing}
-      aria-label=${getAccessibilityLabel(props.accessibility)}
-      aria-description=${getAccessibilityDescription(props.accessibility)}
+      aria-label=${getAccessibilityLabel(props['accessibility'])}
+      aria-description=${getAccessibilityDescription(props['accessibility'])}
     />`;
   }
 }

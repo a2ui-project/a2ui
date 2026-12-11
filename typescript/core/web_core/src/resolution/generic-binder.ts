@@ -187,7 +187,7 @@ function augmentRootObjectShape(
   }
   const accessibility = getFieldBehavior(AccessibilityAttributesSchema, new Set(), options);
   if (!Object.hasOwn(nextShape, 'accessibility')) {
-    nextShape.accessibility = accessibility;
+    nextShape['accessibility'] = accessibility;
   }
   if (!Object.hasOwn(nextShape, AT_ACCESSIBILITY)) {
     nextShape[AT_ACCESSIBILITY] = accessibility;
@@ -284,12 +284,12 @@ function getRefDefName(type: z.ZodTypeAny, visited = new Set<z.ZodTypeAny>()): s
       nextVisited.add(s);
     }
     const def = field.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-    const inRef = getRefDefName(def['in'], nextVisited);
+    const inRef = getRefDefName(def.in, nextVisited);
     if (inRef) {
       return inRef;
     }
-    if (!unwrapZodField(def['in']).hasTransform) {
-      return getRefDefName(def['out'], nextVisited);
+    if (!unwrapZodField(def.in).hasTransform) {
+      return getRefDefName(def.out, nextVisited);
     }
   }
   return '';
@@ -315,11 +315,11 @@ function hasChildRefKind(
       nextVisited.add(s);
     }
     const def = field.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-    if (hasChildRefKind(def['in'], kind, nextVisited)) {
+    if (hasChildRefKind(def.in, kind, nextVisited)) {
       return true;
     }
-    if (!unwrapZodField(def['in']).hasTransform) {
-      return hasChildRefKind(def['out'], kind, nextVisited);
+    if (!unwrapZodField(def.in).hasTransform) {
+      return hasChildRefKind(def.out, kind, nextVisited);
     }
   }
   return false;
@@ -342,12 +342,12 @@ function somePipelineLeaf(
       nextVisited.add(s);
     }
     const def = field.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-    if (somePipelineLeaf(def['in'], predicate, nextVisited)) {
+    if (somePipelineLeaf(def.in, predicate, nextVisited)) {
       return true;
     }
-    const inField = unwrapZodField(def['in']);
-    if (!inField.hasTransform || canSchemaHoldObjectOrArray(def['in'])) {
-      return somePipelineLeaf(def['out'], predicate, nextVisited);
+    const inField = unwrapZodField(def.in);
+    if (!inField.hasTransform || canSchemaHoldObjectOrArray(def.in)) {
+      return somePipelineLeaf(def.out, predicate, nextVisited);
     }
     return false;
   }
@@ -484,10 +484,10 @@ function flattenUnionOptions(
       }
       if (unwrapped.schema?._def?.typeName === 'ZodPipeline') {
         const def = unwrapped.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-        const inField = unwrapZodField(def['in']);
+        const inField = unwrapZodField(def.in);
         const inTypeName = inField.schema?._def?.typeName as string | undefined;
         if (!inField.hasTransform && (inTypeName === 'ZodAny' || inTypeName === 'ZodUnknown')) {
-          result.push(...flattenUnionOptions([def['out']], nextVisited));
+          result.push(...flattenUnionOptions([def.out], nextVisited));
           continue;
         }
       }
@@ -724,10 +724,10 @@ function canObjectSchemaPassKey(
         return true;
       }
       const def = current._def as {unknownKeys?: string; catchall?: z.ZodTypeAny};
-      if (def['unknownKeys'] === 'passthrough') {
+      if (def.unknownKeys === 'passthrough') {
         return true;
       }
-      return Boolean(def['catchall'] && def['catchall']._def?.typeName !== 'ZodNever');
+      return Boolean(def.catchall && def.catchall._def?.typeName !== 'ZodNever');
     }
     case 'ZodIntersection': {
       const def = current._def as {left: z.ZodTypeAny; right: z.ZodTypeAny};
@@ -738,17 +738,17 @@ function canObjectSchemaPassKey(
     }
     case 'ZodPipeline': {
       const def = current._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-      const inField = unwrapZodField(def['in']);
+      const inField = unwrapZodField(def.in);
       if (inField.hasTransform) {
         const inIsObject = (inField.schema?._def?.typeName as string | undefined) === 'ZodObject';
         return (
-          (!inIsObject || canObjectSchemaPassKey(def['in'], key, nextVisited)) &&
-          canObjectSchemaPassKey(def['out'], key, nextVisited)
+          (!inIsObject || canObjectSchemaPassKey(def.in, key, nextVisited)) &&
+          canObjectSchemaPassKey(def.out, key, nextVisited)
         );
       }
       return (
-        canObjectSchemaPassKey(def['in'], key, nextVisited) &&
-        canObjectSchemaPassKey(def['out'], key, nextVisited)
+        canObjectSchemaPassKey(def.in, key, nextVisited) &&
+        canObjectSchemaPassKey(def.out, key, nextVisited)
       );
     }
     case 'ZodUnion':
@@ -957,7 +957,7 @@ function getFieldBehavior(
 
   if (typeName === 'ZodPipeline') {
     const def = current._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-    const merged = pipeBehaviors(def['in'], def['out'], nextVisited, options);
+    const merged = pipeBehaviors(def.in, def.out, nextVisited, options);
     return merged.type === 'STRUCTURAL' && !canSchemaHoldListRef(current, options)
       ? {type: 'STATIC'}
       : merged;
@@ -1417,7 +1417,7 @@ export class GenericBinder<T> {
       }
       const valObj = value as Record<string, unknown>;
       const isFunctionCall =
-        Boolean(valObj.functionCall && typeof valObj.functionCall === 'object') ||
+        Boolean(valObj['functionCall'] && typeof valObj['functionCall'] === 'object') ||
         'call' in valObj ||
         '@call' in valObj;
       if (isFunctionCall) {
@@ -1453,8 +1453,8 @@ export class GenericBinder<T> {
     const arr = getSafeChildList(rawArray);
     const listContext = this.context.dataContext.nested(templatePath);
     return arr.map((_, i) => ({
-      id: templateComponentId,
-      basePath: listContext.nested(String(i)).path,
+      'id': templateComponentId,
+      'basePath': listContext.nested(String(i)).path,
     }));
   }
 
@@ -1468,9 +1468,9 @@ export class GenericBinder<T> {
     }
 
     const templateObj = value as Record<string, unknown>;
-    const templatePath = typeof templateObj.path === 'string' ? templateObj.path : undefined;
+    const templatePath = typeof templateObj['path'] === 'string' ? templateObj['path'] : undefined;
     const templateComponentId =
-      typeof templateObj.componentId === 'string' ? templateObj.componentId : undefined;
+      typeof templateObj['componentId'] === 'string' ? templateObj['componentId'] : undefined;
 
     if (!templatePath || !templateComponentId) {
       return value;
@@ -1499,11 +1499,11 @@ export class GenericBinder<T> {
     fallbackMessage = 'Validation failed',
   ): {valid: boolean; message: string; code?: string; severity: 'error' | 'warning' | 'info'} {
     if (typeof val === 'object' && val !== null && 'valid' in val) {
-      const rec = val as {valid: unknown; message?: unknown; code?: unknown; severity?: unknown};
-      const customMessage = rec.message;
-      const severity =
-        rec.severity === 'warning' || rec.severity === 'info' ? rec.severity : 'error';
-      const code = typeof rec.code === 'string' ? rec.code : undefined;
+      const rec = val as Record<string, unknown>;
+      const customMessage = rec['message'];
+      const rawSeverity = rec['severity'];
+      const severity = rawSeverity === 'warning' || rawSeverity === 'info' ? rawSeverity : 'error';
+      const code = typeof rec['code'] === 'string' ? rec['code'] : undefined;
       const message =
         explicitRuleMessage !== undefined
           ? explicitRuleMessage
@@ -1511,16 +1511,16 @@ export class GenericBinder<T> {
             ? String(customMessage)
             : fallbackMessage;
       return {
-        valid: rec.valid === true,
-        message,
-        ...(code !== undefined ? {code} : {}),
-        severity,
+        'valid': rec['valid'] === true,
+        'message': message,
+        ...(code !== undefined ? {'code': code} : {}),
+        'severity': severity,
       };
     }
     return {
-      valid: Boolean(val),
-      message: explicitRuleMessage ?? fallbackMessage,
-      severity: 'error',
+      'valid': Boolean(val),
+      'message': explicitRuleMessage ?? fallbackMessage,
+      'severity': 'error',
     };
   }
 
@@ -1537,16 +1537,16 @@ export class GenericBinder<T> {
       code?: string;
       severity: 'error' | 'warning' | 'info';
     }[] = rules.map(() => ({
-      valid: true,
-      message: '',
-      severity: 'error',
+      'valid': true,
+      'message': '',
+      'severity': 'error',
     }));
 
     const computeValidationState = () => {
       const errors = ruleResults
-        .filter(r => !r.valid && r.severity === 'error')
-        .map(r => r.message);
-      const failedResults = ruleResults.filter(r => !r.valid);
+        .filter(r => !r['valid'] && r['severity'] === 'error')
+        .map(r => r['message']);
+      const failedResults = ruleResults.filter(r => !r['valid']);
       return {
         isValid: errors.length === 0,
         validationErrors: errors,
@@ -1568,15 +1568,15 @@ export class GenericBinder<T> {
     rules.forEach((rule: unknown, index: number) => {
       const ruleObj =
         typeof rule === 'object' && rule !== null ? (rule as Record<string, unknown>) : undefined;
-      const condition = ruleObj && ruleObj.condition !== undefined ? ruleObj.condition : rule;
-      const ruleMessage = typeof ruleObj?.message === 'string' ? ruleObj.message : undefined;
+      const condition = ruleObj && ruleObj['condition'] !== undefined ? ruleObj['condition'] : rule;
+      const ruleMessage = typeof ruleObj?.['message'] === 'string' ? ruleObj['message'] : undefined;
       // An explicit rule message overrides the message a condition function
       // returns. A path-bound check reads a result the agent or application
       // wrote, whose message carries the finding, so there the rule message
       // is only the fallback.
       const explicitMessage = this.isPathBoundCondition(condition) ? undefined : ruleMessage;
       const fallbackMessage = ruleMessage ?? 'Validation failed';
-      ruleResults[index].message = fallbackMessage;
+      ruleResults[index]['message'] = fallbackMessage;
 
       if (this.context.dataContext.atLeastV10) {
         this.bindCheckCondition(
@@ -1615,9 +1615,9 @@ export class GenericBinder<T> {
     // state at root, nested object, and array-element levels.
     if (initialTarget) {
       const state = computeValidationState();
-      initialTarget.isValid = state.isValid;
-      initialTarget.validationErrors = state.validationErrors;
-      initialTarget.validationResults = state.validationResults;
+      initialTarget['isValid'] = state.isValid;
+      initialTarget['validationErrors'] = state.validationErrors;
+      initialTarget['validationResults'] = state.validationResults;
     }
 
     return value;

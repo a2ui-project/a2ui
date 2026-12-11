@@ -117,12 +117,12 @@ describe('reference-map schema introspection', () => {
     };
 
     const refMap = buildComponentRefMap([customSplitPaneApi], V09_CHILD_REF_OPTIONS);
-    assert.ok(refMap.CustomSplitPane);
-    assert.deepStrictEqual(Array.from(refMap.CustomSplitPane.singleRefs).sort(), [
+    assert.ok(refMap['CustomSplitPane']);
+    assert.deepStrictEqual(Array.from(refMap['CustomSplitPane'].singleRefs).sort(), [
       'bottomSlot',
       'topSlot',
     ]);
-    assert.deepStrictEqual(Array.from(refMap.CustomSplitPane.listRefs), ['sidePanels']);
+    assert.deepStrictEqual(Array.from(refMap['CustomSplitPane'].listRefs), ['sidePanels']);
   });
 
   it('prioritizes isChildList over isChild when inspecting oneOf combiners with both', () => {
@@ -155,9 +155,9 @@ describe('reference-map schema introspection', () => {
     };
 
     const refMap = buildComponentRefMap([rawJsonSchemaApi as any], V10_CHILD_REF_OPTIONS);
-    assert.ok(refMap.PlainJsonComponent);
-    assert.deepStrictEqual(Array.from(refMap.PlainJsonComponent.singleRefs), ['headerSlot']);
-    assert.deepStrictEqual(Array.from(refMap.PlainJsonComponent.listRefs), ['itemsSlot']);
+    assert.ok(refMap['PlainJsonComponent']);
+    assert.deepStrictEqual(Array.from(refMap['PlainJsonComponent'].singleRefs), ['headerSlot']);
+    assert.deepStrictEqual(Array.from(refMap['PlainJsonComponent'].listRefs), ['itemsSlot']);
   });
 
   it('extracts definition names from various JSON Schema $ref pointer formats', () => {
@@ -242,8 +242,8 @@ describe('reference-map schema introspection', () => {
     const refMap1 = catalog.componentRefMap;
     const refMap2 = catalog.componentRefMap;
     assert.strictEqual(refMap1, refMap2);
-    assert.ok(refMap1.Drawer);
-    assert.deepStrictEqual(Array.from(refMap1.Drawer.singleRefs), ['slot']);
+    assert.ok(refMap1['Drawer']);
+    assert.deepStrictEqual(Array.from(refMap1['Drawer'].singleRefs), ['slot']);
   });
 
   it('safely defaults componentRefMap to standard options when refOptions is omitted', () => {
@@ -255,8 +255,8 @@ describe('reference-map schema introspection', () => {
     };
     const catalogWithoutOptions = new Catalog('drawer-cat', '1.0', [drawerApi]);
     const refMap = catalogWithoutOptions.componentRefMap;
-    assert.ok(refMap.Drawer);
-    assert.deepStrictEqual(Array.from(refMap.Drawer.singleRefs), ['slot']);
+    assert.ok(refMap['Drawer']);
+    assert.deepStrictEqual(Array.from(refMap['Drawer'].singleRefs), ['slot']);
   });
 
   it('handles recursive z.lazy() component schemas without cycle overflow', () => {
@@ -280,8 +280,8 @@ describe('reference-map schema introspection', () => {
 
     const catalog = new Catalog('tree-cat', '1.0', [treeApi]);
     const refMap = catalog.componentRefMap;
-    assert.ok(refMap.TreeNode);
-    assert.deepStrictEqual(Array.from(refMap.TreeNode.singleRefs), ['childSlot']);
+    assert.ok(refMap['TreeNode']);
+    assert.deepStrictEqual(Array.from(refMap['TreeNode'].singleRefs), ['childSlot']);
   });
 
   it('handles recursive z.lazy() union schemas with arrays without cycle overflow', () => {
@@ -307,9 +307,9 @@ describe('reference-map schema introspection', () => {
 
     const catalog = new Catalog('json-cat', '1.0', [customApi]);
     const refMap = catalog.componentRefMap;
-    assert.ok(refMap.JsonViewer);
-    assert.deepStrictEqual(Array.from(refMap.JsonViewer.singleRefs), ['childSlot']);
-    assert.strictEqual(refMap.JsonViewer.listRefs.size, 0);
+    assert.ok(refMap['JsonViewer']);
+    assert.deepStrictEqual(Array.from(refMap['JsonViewer'].singleRefs), ['childSlot']);
+    assert.strictEqual(refMap['JsonViewer'].listRefs.size, 0);
   });
 
   it('correctly identifies multiple sibling references sharing the same schema reference', () => {
@@ -328,9 +328,9 @@ describe('reference-map schema introspection', () => {
 
     const catalog = new Catalog('dual-cat', '1.0', [customApi]);
     const refMap = catalog.componentRefMap;
-    assert.ok(refMap.DualSlotContainer);
-    assert.ok(refMap.DualSlotContainer.listRefs.has('items'));
-    const nested = refMap.DualSlotContainer.nestedRefs?.items;
+    assert.ok(refMap['DualSlotContainer']);
+    assert.ok(refMap['DualSlotContainer'].listRefs.has('items'));
+    const nested = refMap['DualSlotContainer'].nestedRefs?.['items'];
     assert.ok(nested);
     assert.ok(nested.has('left'));
     assert.ok(nested.has('right'));
@@ -355,9 +355,9 @@ describe('reference-map schema introspection', () => {
 
     const catalog = new Catalog('counter-cat', '1.0', [customApi]);
     const refMap = catalog.componentRefMap;
-    assert.ok(refMap.CardCounter);
-    assert.deepStrictEqual(Array.from(refMap.CardCounter.singleRefs), ['mainSlot']);
-    assert.strictEqual(refMap.CardCounter.listRefs.size, 0);
+    assert.ok(refMap['CardCounter']);
+    assert.deepStrictEqual(Array.from(refMap['CardCounter'].singleRefs), ['mainSlot']);
+    assert.strictEqual(refMap['CardCounter'].listRefs.size, 0);
   });
 
   it('extracts nested child references and child lists from raw JSON schemas with array items', () => {
@@ -383,10 +383,10 @@ describe('reference-map schema introspection', () => {
 
     const catalog = new Catalog('section-cat', '1.0', [rawComponent as any]);
     const refMap = catalog.componentRefMap;
-    assert.ok(refMap.SectionList);
-    assert.ok(refMap.SectionList.listRefs.has('sections'));
-    assert.ok(refMap.SectionList.nestedRefs?.sections.has('headerChild'));
-    assert.strictEqual(refMap.SectionList.nestedRefs?.sections.has('title'), false);
+    assert.ok(refMap['SectionList']);
+    assert.ok(refMap['SectionList'].listRefs.has('sections'));
+    assert.ok(refMap['SectionList'].nestedRefs?.['sections'].has('headerChild'));
+    assert.strictEqual(refMap['SectionList'].nestedRefs?.['sections'].has('title'), false);
   });
 
   it('recognizes v0.8 inline string child properties (child, entryPointChild, contentChild)', () => {
@@ -417,13 +417,13 @@ describe('reference-map schema introspection', () => {
 
     const v08Catalog = new Catalog('v08-cat', '0.8', [cardApi, modalApi, tabsApi]);
     const refMap = v08Catalog.componentRefMap;
-    assert.deepStrictEqual(Array.from(refMap.Card.singleRefs), ['child']);
-    assert.deepStrictEqual(Array.from(refMap.Modal.singleRefs).sort(), [
+    assert.deepStrictEqual(Array.from(refMap['Card'].singleRefs), ['child']);
+    assert.deepStrictEqual(Array.from(refMap['Modal'].singleRefs).sort(), [
       'contentChild',
       'entryPointChild',
     ]);
-    assert.deepStrictEqual(Array.from(refMap.Tabs.listRefs), ['tabItems']);
-    assert.ok(refMap.Tabs.nestedRefs?.tabItems.has('child'));
+    assert.deepStrictEqual(Array.from(refMap['Tabs'].listRefs), ['tabItems']);
+    assert.ok(refMap['Tabs'].nestedRefs?.['tabItems'].has('child'));
   });
 
   it('includes z.object({}) containers in componentRefMap while keeping strict and raw empty schemas empty', () => {
@@ -515,11 +515,11 @@ describe('reference-map schema introspection', () => {
       );
     }
 
-    assert.deepStrictEqual(Array.from(refMap.UnmarkedAndWrapped.singleRefs).sort(), [
+    assert.deepStrictEqual(Array.from(refMap['UnmarkedAndWrapped'].singleRefs).sort(), [
       'child',
       'extraSlot',
     ]);
-    assert.deepStrictEqual(Array.from(refMap.UnmarkedAndWrapped.listRefs), ['children']);
+    assert.deepStrictEqual(Array.from(refMap['UnmarkedAndWrapped'].listRefs), ['children']);
   });
 
   it('analyzes ZodPipeline, ZodIntersection, and ZodDiscriminatedUnion in analyzeChildRefSchema', () => {

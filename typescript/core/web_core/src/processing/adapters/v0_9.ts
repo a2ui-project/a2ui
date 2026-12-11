@@ -36,45 +36,47 @@ export class V0Point9Adapter extends BaseVersionAdapter {
   protected extractOperationsFromObject(msgObj: Record<string, unknown>): InternalOperation[] {
     const ops: InternalOperation[] = [];
     if ('createSurface' in msgObj) {
-      const cs = msgObj.createSurface as Record<string, unknown>;
+      const cs = msgObj['createSurface'] as Record<string, unknown>;
       ops.push({
         type: 'createSurface',
-        surfaceId: String(cs?.surfaceId || ''),
-        catalogId: typeof cs?.catalogId === 'string' ? cs.catalogId : undefined,
-        theme: cs?.theme,
-        sendDataModel: Boolean(cs?.sendDataModel),
-        components: Array.isArray(cs?.components)
-          ? (cs.components as InternalComponentPayload[])
+        surfaceId: String(cs?.['surfaceId'] || ''),
+        catalogId: typeof cs?.['catalogId'] === 'string' ? cs['catalogId'] : undefined,
+        theme: cs?.['theme'],
+        sendDataModel: Boolean(cs?.['sendDataModel']),
+        components: Array.isArray(cs?.['components'])
+          ? (cs['components'] as InternalComponentPayload[])
           : undefined,
         dataModel:
-          cs?.dataModel && typeof cs.dataModel === 'object' && !Array.isArray(cs.dataModel)
-            ? (cs.dataModel as Record<string, unknown>)
+          cs?.['dataModel'] &&
+          typeof cs['dataModel'] === 'object' &&
+          !Array.isArray(cs['dataModel'])
+            ? (cs['dataModel'] as Record<string, unknown>)
             : undefined,
-        version: typeof msgObj.version === 'string' ? msgObj.version : this.version,
+        version: typeof msgObj['version'] === 'string' ? msgObj['version'] : this.version,
       });
     }
     if ('updateComponents' in msgObj) {
-      const uc = msgObj.updateComponents as Record<string, unknown>;
+      const uc = msgObj['updateComponents'] as Record<string, unknown>;
       ops.push({
         type: 'updateComponents',
-        surfaceId: String(uc?.surfaceId || ''),
-        components: Array.isArray(uc?.components) ? uc.components : [],
+        surfaceId: String(uc?.['surfaceId'] || ''),
+        components: Array.isArray(uc?.['components']) ? uc['components'] : [],
       });
     }
     if ('updateDataModel' in msgObj) {
-      const ud = msgObj.updateDataModel as Record<string, unknown>;
+      const ud = msgObj['updateDataModel'] as Record<string, unknown>;
       ops.push({
         type: 'updateDataModel',
-        surfaceId: String(ud?.surfaceId || ''),
-        path: typeof ud?.path === 'string' ? ud.path : undefined,
-        value: ud?.value,
+        surfaceId: String(ud?.['surfaceId'] || ''),
+        path: typeof ud?.['path'] === 'string' ? ud['path'] : undefined,
+        value: ud?.['value'],
       });
     }
     if ('deleteSurface' in msgObj) {
-      const ds = msgObj.deleteSurface as Record<string, unknown>;
+      const ds = msgObj['deleteSurface'] as Record<string, unknown>;
       ops.push({
         type: 'deleteSurface',
-        surfaceId: String(ds?.surfaceId || ''),
+        surfaceId: String(ds?.['surfaceId'] || ''),
       });
     }
     return ops;

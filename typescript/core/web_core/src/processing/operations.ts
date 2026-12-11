@@ -176,9 +176,9 @@ export function isInternalOperation(payload: unknown): payload is InternalOperat
     typeof payload === 'object' &&
     payload !== null &&
     'type' in payload &&
-    typeof (payload as Record<string, unknown>).type === 'string' &&
+    typeof (payload as Record<string, unknown>)['type'] === 'string' &&
     (INTERNAL_OPERATION_TYPES as readonly string[]).includes(
-      (payload as Record<string, unknown>).type as string,
+      (payload as Record<string, unknown>)['type'] as string,
     )
   );
 }

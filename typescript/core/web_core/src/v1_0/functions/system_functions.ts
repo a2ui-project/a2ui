@@ -53,7 +53,8 @@ export const IndexApi = {
  * @throws {A2uiValidationError} If called outside a collection template iteration scope.
  */
 export const IndexImplementation = createFunctionImplementation(IndexApi, (args, context) => {
-  const offset = typeof args.offset === 'number' && Number.isFinite(args.offset) ? args.offset : 0;
+  const offset =
+    typeof args['offset'] === 'number' && Number.isFinite(args['offset']) ? args['offset'] : 0;
   const index = resolveContextIndex(context);
 
   if (index === undefined || !Number.isFinite(index)) {

@@ -20,10 +20,10 @@ import {BasicCatalogA2uiLitElement} from './basic-catalog-a2ui-lit-element.js';
 import type {IconSupportedApis} from './supported_apis.js';
 
 const ICON_NAME_OVERRIDES: Record<string, string> = {
-  play: 'play_arrow',
-  rewind: 'fast_rewind',
-  favoriteOff: 'favorite_border',
-  starOff: 'star_border',
+  'play': 'play_arrow',
+  'rewind': 'fast_rewind',
+  'favoriteOff': 'favorite_border',
+  'starOff': 'star_border',
 };
 
 function toMaterialIconName(name: string): string {
@@ -84,15 +84,15 @@ export class A2uiIconElement extends BasicCatalogA2uiLitElement<IconSupportedApi
     const props = this.controller.props;
     if (!props) return nothing;
 
-    const name = props.name;
+    const name = props['name'];
     const isSvgPath = typeof name === 'object' && name !== null && 'svgPath' in name;
-    const a11yLabel = getAccessibilityLabel(props.accessibility);
-    const a11yDescription = getAccessibilityDescription(props.accessibility);
+    const a11yLabel = getAccessibilityLabel(props['accessibility']);
+    const a11yDescription = getAccessibilityDescription(props['accessibility']);
     const hasLabel = a11yLabel !== nothing;
     const isDecorative = !hasLabel && a11yDescription === nothing;
 
     if (isSvgPath) {
-      const svgPath = (name as {svgPath: string}).svgPath;
+      const svgPath = (name as Record<string, unknown>)['svgPath'] as string;
       return html`
         <svg
           class="a2ui-icon a2ui-icon-svg"

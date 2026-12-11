@@ -494,7 +494,7 @@ export class SurfaceModel<
     }
     let args: Record<string, unknown>;
     try {
-      args = toJsonValue(call.args ?? {}) as Record<string, unknown>;
+      args = toJsonValue(call['args'] ?? {}) as Record<string, unknown>;
     } catch (e: unknown) {
       return Promise.reject(
         new A2uiExpressionError(
@@ -503,9 +503,11 @@ export class SurfaceModel<
         ),
       );
     }
-    call = {...call, args};
+    call = {...call, 'args': args};
     const bypassCache = Boolean(options?.bypassCache);
-    const key = bypassCache ? undefined : canonicalJsonKey([call.catalogId, call['@call'], args]);
+    const key = bypassCache
+      ? undefined
+      : canonicalJsonKey([call['catalogId'], call['@call'], args]);
     if (key !== undefined) {
       const settled = this.settledAgentCalls.get(key);
       if (settled !== undefined) {
@@ -596,7 +598,7 @@ export class SurfaceModel<
    * Convenience view of `metadata.extensions`.
    */
   get extensions(): Extensions | undefined {
-    return peekValue(this._metadataSignal)?.extensions;
+    return peekValue(this._metadataSignal)?.['extensions'];
   }
 
   /**
@@ -615,12 +617,12 @@ export class SurfaceModel<
     }
     const current = peekValue(this._metadataSignal);
     const nextExtensions: Record<string, unknown> = {
-      ...(current?.extensions ?? {}),
+      ...(current?.['extensions'] ?? {}),
       [key]: value,
     };
     this.metadata = {
       ...(current ?? {}),
-      extensions: nextExtensions,
+      'extensions': nextExtensions,
     };
   }
 
@@ -632,16 +634,16 @@ export class SurfaceModel<
    */
   removeExtension(key: string): void {
     const current = peekValue(this._metadataSignal);
-    const currentExtensions = current?.extensions;
+    const currentExtensions = current?.['extensions'];
     if (!currentExtensions || !(key in currentExtensions)) {
       return;
     }
     const nextExtensions: Record<string, unknown> = {...currentExtensions};
     delete nextExtensions[key];
     const rest: Record<string, unknown> = {...current};
-    delete rest.extensions;
+    delete rest['extensions'];
     if (Object.keys(nextExtensions).length > 0) {
-      this.metadata = {...rest, extensions: nextExtensions};
+      this.metadata = {...rest, 'extensions': nextExtensions};
     } else if (Object.keys(rest).length > 0) {
       this.metadata = rest;
     } else {
@@ -695,7 +697,7 @@ export class SurfaceModel<
       return;
     }
 
-    const name = eventPayload.name;
+    const name = eventPayload['name'];
     if (!name || typeof name !== 'string') {
       return;
     }
@@ -703,7 +705,7 @@ export class SurfaceModel<
     let context: Record<string, unknown> = {};
     let resolvedUserMessage: unknown = undefined;
     try {
-      const settledContext = settleDeep(eventPayload.context);
+      const settledContext = settleDeep(eventPayload['context']);
       const rawContext = isThenable(settledContext) ? await settledContext : settledContext;
       if (findFailedArgument(rawContext)) {
         return;
@@ -712,8 +714,8 @@ export class SurfaceModel<
         context = rawContext as Record<string, unknown>;
       }
 
-      if (eventPayload.userMessage !== undefined) {
-        const settledMsg = settleDeep(eventPayload.userMessage);
+      if (eventPayload['userMessage'] !== undefined) {
+        const settledMsg = settleDeep(eventPayload['userMessage']);
         resolvedUserMessage = isThenable(settledMsg) ? await settledMsg : settledMsg;
         if (findFailedArgument(resolvedUserMessage)) {
           return;
@@ -734,7 +736,8 @@ export class SurfaceModel<
 
     // Only set the key when the payload named a catalog, so listeners can
     // distinguish an explicit override from default-catalog resolution.
-    const catalogId = eventPayload.catalogId ?? payload.catalogId;
+    const catalogId =
+      eventPayload['catalogId'] ?? (payload as Record<string, unknown>)['catalogId'];
     if (typeof catalogId === 'string' && catalogId) {
       actionToDispatch.catalogId = catalogId;
     }
@@ -743,7 +746,8 @@ export class SurfaceModel<
       actionToDispatch.userMessage = resolvedUserMessage;
     }
 
-    const payloadMetadata = eventPayload.metadata ?? payload.metadata;
+    const payloadMetadata =
+      eventPayload['metadata'] ?? (payload as Record<string, unknown>)['metadata'];
     const mergedMetadata = mergeActionMetadata(payloadMetadata, metadata);
     if (mergedMetadata !== undefined) {
       actionToDispatch.metadata = mergedMetadata;
@@ -851,10 +855,10 @@ function isCancellation(e: unknown): boolean {
  * @return The unwrapped action object, or `null` if none is present.
  */
 function extractActionTarget(payload: Record<string, any>): Record<string, any> | null {
-  if ('event' in payload && payload.event && typeof payload.event === 'object') {
-    return payload.event;
+  if ('event' in payload && payload['event'] && typeof payload['event'] === 'object') {
+    return payload['event'];
   }
-  if ('name' in payload && typeof payload.name === 'string') {
+  if ('name' in payload && typeof payload['name'] === 'string') {
     return payload;
   }
   return null;

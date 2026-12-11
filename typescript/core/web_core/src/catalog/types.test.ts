@@ -158,9 +158,9 @@ describe('Catalog Types', () => {
     const catalog = new Catalog('guid-1234', '1.0', [mockComponent]);
     assert.doesNotThrow(() => {
       const refMap = catalog.componentRefMap;
-      assert.ok(refMap.Container);
-      assert.deepStrictEqual(Array.from(refMap.Container.singleRefs), ['child']);
-      assert.deepStrictEqual(Array.from(refMap.Container.listRefs), []);
+      assert.ok(refMap['Container']);
+      assert.deepStrictEqual(Array.from(refMap['Container'].singleRefs), ['child']);
+      assert.deepStrictEqual(Array.from(refMap['Container'].listRefs), []);
     });
   });
 
@@ -177,7 +177,7 @@ describe('Catalog Types', () => {
     const schema = catalog.validationSchema;
     const defs = schema['$defs'] as Record<string, any>;
     assert.ok(defs);
-    assert.ok(defs.DynamicString);
+    assert.ok(defs['DynamicString']);
   });
 
   describe('invoker with pending arguments', () => {

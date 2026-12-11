@@ -101,12 +101,12 @@ export function childList(options: RefSchemaOptions = {}): typeof ChildListSchem
  * `metadata`, `catalogId`, `accessibility`, or `checks`.
  */
 export const AnyComponentSchema: z.ZodType<any> = z.lazy(() =>
-  ComponentCommonSchema.pick({id: true})
+  ComponentCommonSchema.pick({'id': true})
     .extend({
-      component: z.string(),
+      'component': z.string(),
     })
     .passthrough()
-    .refine(comp => comp.component !== 'Surface', {
+    .refine(comp => comp['component'] !== 'Surface', {
       message:
         'Component type cannot be "Surface". "Surface" is a top-level protocol container defined in createSurface, not a child component.',
     }),

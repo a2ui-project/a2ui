@@ -79,13 +79,13 @@ function assertConformsToV10CatalogDefinition(doc: Record<string, any>): void {
   for (const key of Object.keys(doc)) {
     assert.ok(allowedKeys.includes(key), `Unexpected top-level key '${key}'`);
   }
-  assert.strictEqual(typeof doc.catalogId, 'string');
-  if (doc.protocolVersion !== undefined) {
-    assert.match(doc.protocolVersion, /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?$/);
+  assert.strictEqual(typeof doc['catalogId'], 'string');
+  if (doc['protocolVersion'] !== undefined) {
+    assert.match(doc['protocolVersion'], /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?$/);
   }
-  assert.ok('anyComponent' in (doc.$defs ?? {}), 'Expected $defs.anyComponent');
-  assert.ok('anyFunction' in (doc.$defs ?? {}), 'Expected $defs.anyFunction');
-  assert.ok(!('Surface' in (doc.components ?? {})), "'Surface' is not a valid component name");
+  assert.ok('anyComponent' in (doc['$defs'] ?? {}), 'Expected $defs.anyComponent');
+  assert.ok('anyFunction' in (doc['$defs'] ?? {}), 'Expected $defs.anyFunction');
+  assert.ok(!('Surface' in (doc['components'] ?? {})), "'Surface' is not a valid component name");
   const returnTypes = [
     'string',
     'number',
@@ -105,17 +105,17 @@ function assertConformsToV10CatalogDefinition(doc: Record<string, any>): void {
     'allowedCallers',
     'requiresUserActivation',
   ];
-  for (const [name, fn] of Object.entries<Record<string, any>>(doc.functions ?? {})) {
+  for (const [name, fn] of Object.entries<Record<string, any>>(doc['functions'] ?? {})) {
     for (const key of Object.keys(fn)) {
       assert.ok(functionKeys.includes(key), `Function '${name}' has unexpected key '${key}'`);
     }
-    assert.strictEqual(fn.type, 'object');
-    assert.ok(returnTypes.includes(fn.returnType), `Function '${name}' has no valid returnType`);
-    assert.strictEqual(typeof fn.properties['@call'].const, 'string');
-    for (const key of Object.keys(fn.properties)) {
+    assert.strictEqual(fn['type'], 'object');
+    assert.ok(returnTypes.includes(fn['returnType']), `Function '${name}' has no valid returnType`);
+    assert.strictEqual(typeof fn['properties']['@call'].const, 'string');
+    for (const key of Object.keys(fn['properties'])) {
       assert.ok(['@call', 'args'].includes(key), `Function '${name}' has property '${key}'`);
     }
-    assert.ok(fn.required.includes('@call'));
+    assert.ok(fn['required'].includes('@call'));
   }
 }
 
@@ -194,15 +194,15 @@ describe('MessageProcessor', () => {
       const inlineCat = (caps['1.0'] as any).inlineCatalogs?.[0] as Record<string, any>;
 
       assertConformsToV10CatalogDefinition(inlineCat);
-      assert.deepStrictEqual(Object.keys(inlineCat.$defs).sort(), [
+      assert.deepStrictEqual(Object.keys(inlineCat['$defs']).sort(), [
         'Weight',
         'anyComponent',
         'anyFunction',
       ]);
-      assert.strictEqual(inlineCat.protocolVersion, '1.0');
-      assert.strictEqual(inlineCat.theme, undefined);
+      assert.strictEqual(inlineCat['protocolVersion'], '1.0');
+      assert.strictEqual(inlineCat['theme'], undefined);
       assert.strictEqual(
-        inlineCat.components.Text.properties.text.$ref,
+        inlineCat['components'].Text.properties.text.$ref,
         'common_types.json#/$defs/DynamicString',
       );
       assert.deepStrictEqual(inlineCat, cat.toJson());
@@ -281,8 +281,8 @@ describe('MessageProcessor', () => {
         $defs: unionsOnly,
       };
       const inlineCat = inlineV10Catalog(Catalog.fromJson(document) as Catalog<any>);
-      assert.strictEqual(inlineCat.catalogId, 'https://example.com/by-id.json');
-      assert.strictEqual(inlineCat.protocolVersion, '1.0');
+      assert.strictEqual(inlineCat['catalogId'], 'https://example.com/by-id.json');
+      assert.strictEqual(inlineCat['protocolVersion'], '1.0');
       assertConformsToV10CatalogDefinition(inlineCat);
     });
 
@@ -293,8 +293,8 @@ describe('MessageProcessor', () => {
       ]) {
         const catalog = Catalog.fromJson(document, '1.0', 'https://example.com/override');
         const inlineCat = inlineV10Catalog(catalog as Catalog<any>);
-        assert.strictEqual(inlineCat.catalogId, 'https://example.com/override');
-        assert.strictEqual(inlineCat.protocolVersion, '1.0');
+        assert.strictEqual(inlineCat['catalogId'], 'https://example.com/override');
+        assert.strictEqual(inlineCat['protocolVersion'], '1.0');
         assertConformsToV10CatalogDefinition(inlineCat);
       }
     });
@@ -693,7 +693,7 @@ describe('MessageProcessor', () => {
             returnType: 'string',
             allowedCallers: 'rendererOrAgent',
             schema: z.object({user: z.string()}),
-            execute: args => `Hi ${args.user}`,
+            execute: args => `Hi ${args['user']}`,
           },
         ],
       );
@@ -765,7 +765,7 @@ describe('MessageProcessor', () => {
               returnType: 'string',
               allowedCallers: 'rendererOrAgent',
               schema: z.object({user: z.string()}),
-              execute: args => `Hi ${args.user}`,
+              execute: args => `Hi ${args['user']}`,
             },
           ],
         ),
@@ -857,7 +857,7 @@ describe('MessageProcessor', () => {
       assert.strictEqual(surface.componentsModel.size, 2);
       assert.strictEqual(surface.componentsModel.has('orphan_comp'), false);
       assert.strictEqual(
-        surface.componentsModel.get('c1')?.properties.text,
+        surface.componentsModel.get('c1')?.properties['text'],
         'Initial Child', // Not updated to 'Updated Child'
       );
       assert.strictEqual(eventFired, false);
@@ -894,7 +894,7 @@ describe('MessageProcessor', () => {
       );
 
       // Verify that 'root' was NOT mutated
-      assert.strictEqual(surface.componentsModel.get('root')?.properties.text, 'Initial');
+      assert.strictEqual(surface.componentsModel.get('root')?.properties['text'], 'Initial');
       assert.strictEqual(surface.componentsModel.has('new_comp'), false);
     });
 
@@ -948,7 +948,7 @@ describe('MessageProcessor', () => {
         },
       ]);
       assert.deepStrictEqual(
-        relaxedProc.getSurface('s1')?.componentsModel.get('root')?.properties.children,
+        relaxedProc.getSurface('s1')?.componentsModel.get('root')?.properties['children'],
         [],
       );
       assert.strictEqual(relaxedProc.getSurface('s1')?.componentsModel.get('h')?.type, 'Header');
@@ -1602,7 +1602,7 @@ describe('MessageProcessor', () => {
       });
       const dataModel = proc.getClientDataModel('v0.9');
       assert.deepStrictEqual(dataModel, proc.getRendererDataModel('v0.9'));
-      assert.deepStrictEqual((dataModel?.surfaces as any)?.s1, {user: {name: 'Alice'}});
+      assert.deepStrictEqual((dataModel?.['surfaces'] as any)?.s1, {user: {name: 'Alice'}});
     });
 
     it('records the createSurface message protocol version on the surface and falls back to catalog version', () => {

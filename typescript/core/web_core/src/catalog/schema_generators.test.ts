@@ -404,7 +404,7 @@ describe('generate-catalog-schemas.mjs', () => {
     assert.strictEqual(
       code,
       "spec(DynamicStringSchema.describe('REF:#/$defs/DynamicString|The minimum.'), " +
-        '{allOf: [{if: {type: "string"}, then: {format: "date"}}]}).optional()',
+        '{allOf: [{"if": {"type": "string"}, "then": {"format": "date"}}]}).optional()',
     );
     const plainCode = generatePropertyZod(
       'date',
@@ -414,7 +414,7 @@ describe('generate-catalog-schemas.mjs', () => {
       usedImports,
       uri,
     );
-    assert.strictEqual(plainCode, 'spec(z.string(), {keywords: {format: "date"}})');
+    assert.strictEqual(plainCode, 'spec(z.string(), {keywords: {"format": "date"}})');
   });
 
   it('derives annotations from the difference to the published schema', () => {
@@ -443,8 +443,8 @@ describe('generate-catalog-schemas.mjs', () => {
     );
   });
 
-  it('writes annotation literals with bare identifier keys', () => {
-    assert.strictEqual(literal({a: 1, 'b-c': [true, null]}), '{a: 1, "b-c": [true, null]}');
+  it('writes annotation literals with quoted object keys for Closure safety', () => {
+    assert.strictEqual(literal({a: 1, 'b-c': [true, null]}), '{"a": 1, "b-c": [true, null]}');
   });
 
   it('merges properties across multiple component schemas', () => {
@@ -454,8 +454,8 @@ describe('generate-catalog-schemas.mjs', () => {
     };
     const source = {properties: {b: {type: 'number'}}, required: ['b']};
     mergeSchemaProperties(target, source);
-    assert.ok(target.properties.a);
-    assert.ok(target.properties.b);
+    assert.ok(target.properties['a']);
+    assert.ok(target.properties['b']);
     assert.deepStrictEqual(target.required, ['a', 'b']);
   });
 

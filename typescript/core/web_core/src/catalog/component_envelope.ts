@@ -434,13 +434,17 @@ export function componentPayloadState(
   options?: {readonly defaultCatalogSchema: z.ZodTypeAny | undefined},
 ): ComponentPayloadState {
   if (!isAtLeastVersion(protocolVersion, '1.0')) {
-    const {id: _id, component: _component, ...properties} = comp;
+    const properties: Record<string, unknown> = {...comp};
+    delete properties['id'];
+    delete properties['component'];
     return {properties, metadata: undefined};
   }
   let layout = componentMixinLayout(schema);
   if (options) layout = routeLegacyCatalogId(layout, comp, options.defaultCatalogSchema);
   const {properties, mixins} = splitComponentEnvelope(comp, layout);
-  if (mixins.accessibility) properties[atMixinKey('accessibility')] = mixins.accessibility.value;
-  if (mixins.checks) properties[atMixinKey('checks')] = mixins.checks.value;
-  return {properties, metadata: mixins.metadata?.value};
+  if (mixins['accessibility']) {
+    properties[atMixinKey('accessibility')] = mixins['accessibility'].value;
+  }
+  if (mixins['checks']) properties[atMixinKey('checks')] = mixins['checks'].value;
+  return {properties, metadata: mixins['metadata']?.value};
 }

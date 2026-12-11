@@ -115,8 +115,8 @@ export function validateRequired(val: unknown): ValidationResult {
   else if (typeof val === 'string' && val === '') isValid = false;
   else if (Array.isArray(val) && val.length === 0) isValid = false;
   return {
-    valid: isValid,
-    ...(isValid ? {} : {message: 'This field is required.'}),
+    'valid': isValid,
+    ...(isValid ? {} : {'message': 'This field is required.'}),
   };
 }
 
@@ -163,14 +163,14 @@ export function validateRegex(val: unknown, pattern: string): ValidationResult {
   const strVal = String(val ?? '');
   if (countCodePoints(strVal) > MAX_REGEX_VALUE_CODE_POINTS) {
     return {
-      valid: false,
-      message: 'Value exceeds the maximum length for pattern matching.',
+      'valid': false,
+      'message': 'Value exceeds the maximum length for pattern matching.',
     };
   }
   const isValid = compiled.test(strVal);
   return {
-    valid: isValid,
-    ...(isValid ? {} : {message: 'Value does not match required pattern.'}),
+    'valid': isValid,
+    ...(isValid ? {} : {'message': 'Value does not match required pattern.'}),
   };
 }
 
@@ -192,8 +192,8 @@ export function validateLength(val: unknown, min?: number, max?: number): Valida
   }
 
   return {
-    valid: isValid,
-    ...(message ? {message} : {}),
+    'valid': isValid,
+    ...(message ? {'message': message} : {}),
   };
 }
 
@@ -237,7 +237,7 @@ export function withStringValue(impl: FunctionImplementation): FunctionImplement
   if (valueSchema.description !== undefined) {
     widenedValue = widenedValue.describe(valueSchema.description);
   }
-  const baseObj = z.object({...inner.shape, value: widenedValue});
+  const baseObj = z.object({...inner.shape, 'value': widenedValue});
   let widened: z.ZodTypeAny =
     inner._def.unknownKeys === 'strict'
       ? baseObj.strict()
@@ -273,7 +273,7 @@ export function withStringValue(impl: FunctionImplementation): FunctionImplement
 export function validateNumeric(val: unknown, min?: number, max?: number): ValidationResult {
   const num = parseNumericValue(val);
   if (!Number.isFinite(num)) {
-    return {valid: false, message: 'Value must be a valid number.'};
+    return {'valid': false, 'message': 'Value must be a valid number.'};
   }
   let isValid = true;
   let message: string | undefined;
@@ -287,8 +287,8 @@ export function validateNumeric(val: unknown, min?: number, max?: number): Valid
   }
 
   return {
-    valid: isValid,
-    ...(message ? {message} : {}),
+    'valid': isValid,
+    ...(message ? {'message': message} : {}),
   };
 }
 
@@ -298,13 +298,13 @@ const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 export function validateEmail(val: unknown): ValidationResult {
   const isValid = typeof val === 'string' && EMAIL_REGEX.test(val);
   return {
-    valid: isValid,
+    'valid': isValid,
     ...(isValid
       ? {}
       : {
-          code: 'INVALID_EMAIL',
-          severity: 'error',
-          message: 'Please enter a valid email address (e.g. user@example.com).',
+          'code': 'INVALID_EMAIL',
+          'severity': 'error',
+          'message': 'Please enter a valid email address (e.g. user@example.com).',
         }),
   };
 }
@@ -535,33 +535,38 @@ function adaptAstPartForV10(part: any, catalogId?: string): any {
   if (typeof part !== 'object' || part === null) {
     return part;
   }
+  const rec = part as Record<string, unknown>;
   if (
-    typeof part.path === 'string' &&
-    part.componentId === undefined &&
-    part['@path'] === undefined
+    typeof rec['path'] === 'string' &&
+    rec['componentId'] === undefined &&
+    rec['@path'] === undefined
   ) {
-    return {'@path': part.path};
+    return {'@path': rec['path']};
   }
-  const hasCall = typeof part.call === 'string';
-  const hasAtCall = typeof part['@call'] === 'string';
+  const hasCall = typeof rec['call'] === 'string';
+  const hasAtCall = typeof rec['@call'] === 'string';
   const callName: string | undefined =
-    hasCall && !hasAtCall ? part.call : hasAtCall ? part['@call'] : undefined;
+    hasCall && !hasAtCall
+      ? (rec['call'] as string)
+      : hasAtCall
+        ? (rec['@call'] as string)
+        : undefined;
   if (callName !== undefined) {
     const args: Record<string, unknown> = {};
-    if (part.args && typeof part.args === 'object' && !Array.isArray(part.args)) {
-      for (const [k, v] of Object.entries(part.args)) {
+    if (rec['args'] && typeof rec['args'] === 'object' && !Array.isArray(rec['args'])) {
+      for (const [k, v] of Object.entries(rec['args'] as Record<string, unknown>)) {
         defineOwn(args, k, adaptAstPartForV10(v, catalogId));
       }
     }
     const resolvedCatalogId: unknown =
-      part.catalogId !== undefined && part.catalogId !== null
-        ? part.catalogId
+      rec['catalogId'] !== undefined && rec['catalogId'] !== null
+        ? rec['catalogId']
         : catalogId !== undefined && !callName.startsWith('@')
           ? catalogId
           : undefined;
     return resolvedCatalogId !== undefined
-      ? {'@call': callName, args, catalogId: resolvedCatalogId}
-      : {'@call': callName, args};
+      ? {'@call': callName, 'args': args, 'catalogId': resolvedCatalogId}
+      : {'@call': callName, 'args': args};
   }
   const adaptedObj: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(part)) {
@@ -769,26 +774,26 @@ export function createAndImplementation(
   api: any,
   {truthy = coerceDynamicBoolean}: LogicalFunctionOptions = {},
 ): FunctionImplementation {
-  return createFunctionImplementation(api, args => executeAnd(args.values, truthy));
+  return createFunctionImplementation(api, args => executeAnd(args['values'], truthy));
 }
 
 export function createOrImplementation(
   api: any,
   {truthy = coerceDynamicBoolean}: LogicalFunctionOptions = {},
 ): FunctionImplementation {
-  return createFunctionImplementation(api, args => executeOr(args.values, truthy));
+  return createFunctionImplementation(api, args => executeOr(args['values'], truthy));
 }
 
 export function createNotImplementation(
   api: any,
   {truthy = coerceDynamicBoolean}: LogicalFunctionOptions = {},
 ): FunctionImplementation {
-  return createFunctionImplementation(api, args => executeNot(args.value, truthy));
+  return createFunctionImplementation(api, args => executeNot(args['value'], truthy));
 }
 
 export function createFormatStringImplementation(api: any): FunctionImplementation {
   return createFunctionImplementation(api, (args, context) =>
-    executeFormatString(args.value, context),
+    executeFormatString(args['value'], context),
   );
 }
 
@@ -799,7 +804,7 @@ export function createFormatNumberImplementation(
   const resolvedLocale = resolveLocale(locale);
   return withStringValue(
     createFunctionImplementation(api, args =>
-      executeFormatNumber(args.value, args.decimals, args.grouping, resolvedLocale),
+      executeFormatNumber(args['value'], args['decimals'], args['grouping'], resolvedLocale),
     ),
   );
 }
@@ -812,10 +817,10 @@ export function createFormatCurrencyImplementation(
   return withStringValue(
     createFunctionImplementation(api, args =>
       executeFormatCurrency(
-        args.value,
-        args.currency,
-        args.decimals ?? 2,
-        args.grouping,
+        args['value'],
+        args['currency'],
+        args['decimals'] ?? 2,
+        args['grouping'],
         resolvedLocale,
       ),
     ),
@@ -825,7 +830,7 @@ export function createFormatCurrencyImplementation(
 export function createFormatDateImplementation(api: any, locale?: string): FunctionImplementation {
   const resolvedLocale = resolveLocale(locale);
   return createFunctionImplementation(api, args =>
-    executeFormatDate(args.value, args.format, resolvedLocale),
+    executeFormatDate(args['value'], args['format'], resolvedLocale),
   );
 }
 
@@ -833,11 +838,11 @@ export function createPluralizeImplementation(api: any, locale?: string): Functi
   const resolvedLocale = resolveLocale(locale);
   return withStringValue(
     createFunctionImplementation(api, args =>
-      executePluralize(args.value, args as Record<string, unknown>, resolvedLocale),
+      executePluralize(args['value'], args as Record<string, unknown>, resolvedLocale),
     ),
   );
 }
 
 export function createOpenUrlImplementation(api: any): FunctionImplementation {
-  return createFunctionImplementation(api, args => executeOpenUrl(args.url));
+  return createFunctionImplementation(api, args => executeOpenUrl(args['url']));
 }

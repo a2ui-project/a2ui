@@ -218,7 +218,7 @@ export class ExpressionParser {
       if (!token) {
         return '';
       }
-      return {path: token};
+      return {'path': token};
     }
   }
 
@@ -297,7 +297,7 @@ export class ExpressionParser {
       throw new A2uiExpressionError(`Expected ')' after function arguments for '${funcName}'`);
     }
 
-    return {call: funcName, args, returnType: 'any'};
+    return {'call': funcName, 'args': args, 'returnType': 'any'};
   }
 
   private scanIdentifier(scanner: Scanner): string {

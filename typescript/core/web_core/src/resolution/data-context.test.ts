@@ -219,10 +219,10 @@ describe('DataContext', () => {
 
   it('resolves nested DynamicValues inside and/or function args', () => {
     const fnInvoker = (name: string, args: Record<string, any>) => {
-      if (name === 'and') return args.values.every((v: unknown) => !!v);
-      if (name === 'or') return args.values.some((v: unknown) => !!v);
+      if (name === 'and') return args['values'].every((v: unknown) => !!v);
+      if (name === 'or') return args['values'].some((v: unknown) => !!v);
       if (name === 'required') {
-        const val = args.value;
+        const val = args['value'];
         if (val === null || val === undefined) return false;
         if (typeof val === 'string' && val === '') return false;
         return true;
@@ -285,7 +285,7 @@ describe('DataContext', () => {
 
   it('resolves function calls synchronously', () => {
     const fnInvoker = (name: string, args: Record<string, any>) => {
-      if (name === 'add') return args.a + args.b;
+      if (name === 'add') return args['a'] + args['b'];
       return null;
     };
     const ctx = createTestDataContext(model, '/user', fnInvoker);
@@ -436,13 +436,13 @@ describe('DataContext', () => {
       const errors: unknown[] = [];
       const fnInvoker = (name: string, args: Record<string, unknown>) => {
         // Mirrors `areComponentsValid(...)`: takes arguments and returns a Signal.
-        if (name === 'isAlice') return computed(() => args.name === 'Alice');
+        if (name === 'isAlice') return computed(() => args['name'] === 'Alice');
         // Mirrors `not(...)`: rejects an undefined argument with a ZodError.
         if (name === 'not') {
           z.any()
             .refine(v => v !== undefined, 'Required')
-            .parse(args.value);
-          return !args.value;
+            .parse(args['value']);
+          return !args['value'];
         }
         return null;
       };

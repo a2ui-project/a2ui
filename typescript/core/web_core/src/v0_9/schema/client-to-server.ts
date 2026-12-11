@@ -73,10 +73,13 @@ export type A2uiClientError = z.infer<typeof A2uiClientErrorSchema>;
 
 export const A2uiClientMessageSchema = z
   .object({
-    version: z.enum(['v0.9', 'v0.9.1']),
+    'version': z.enum(['v0.9', 'v0.9.1']),
   })
   .and(
-    z.union([z.object({action: A2uiClientActionSchema}), z.object({error: A2uiClientErrorSchema})]),
+    z.union([
+      z.object({'action': A2uiClientActionSchema}),
+      z.object({'error': A2uiClientErrorSchema}),
+    ]),
   );
 export type A2uiClientMessage = z.infer<typeof A2uiClientMessageSchema>;
 
@@ -105,7 +108,7 @@ export type A2uiClientMessageList = z.infer<typeof A2uiClientMessageListSchema>;
 
 export const A2uiClientMessageListWrapperSchema = z
   .object({
-    messages: A2uiClientMessageListSchema,
+    'messages': A2uiClientMessageListSchema,
   })
   .strict()
   .describe('An object wrapping a list of client messages.');

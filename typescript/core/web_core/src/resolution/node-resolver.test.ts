@@ -236,7 +236,7 @@ describe('NodeResolver conformance (port of test_node_graph.py)', () => {
     const nodes = [first, second].flatMap(({resolver}) => {
       const root = getValue(resolver.rootNode);
       assert.ok(root);
-      return [root, ...(props(root).children as ComponentNode[])];
+      return [root, ...(props(root)['children'] as ComponentNode[])];
     });
     assert.strictEqual(nodes.length, 6);
     assert.strictEqual(new Set(nodes.map(n => n.id)).size, 6);
@@ -260,7 +260,7 @@ describe('NodeResolver conformance (port of test_node_graph.py)', () => {
     assert.notStrictEqual(after, before);
     assert.notStrictEqual(after.id, before.id);
     // The serialized form keeps naming the component, not the node.
-    assert.strictEqual(root.toJSON().id, 'root');
+    assert.strictEqual(root.toJSON()['id'], 'root');
 
     first.resolver.dispose();
     second.resolver.dispose();
@@ -273,7 +273,7 @@ describe('NodeResolver conformance (port of test_node_graph.py)', () => {
     add(surface, 'c2', 'Text', {text: 'C2'});
     const root = getValue(resolver.rootNode);
     assert.ok(root);
-    const children = props(root).children as ComponentNode[];
+    const children = props(root)['children'] as ComponentNode[];
     assert.strictEqual(children.length, 2);
     assert.strictEqual(bound(children[0], 'text'), 'C1');
     assert.strictEqual(bound(children[1], 'text'), 'C2');
@@ -286,7 +286,7 @@ describe('NodeResolver conformance (port of test_node_graph.py)', () => {
     add(surface, 'a', 'Text', {text: 'dup'});
     const root = getValue(resolver.rootNode);
     assert.ok(root);
-    const children = props(root).children as ComponentNode[];
+    const children = props(root)['children'] as ComponentNode[];
     assert.strictEqual(children.length, 2);
     assert.notStrictEqual(children[0], children[1]);
     assert.strictEqual(children[0].instanceId, 'a');
@@ -298,7 +298,7 @@ describe('NodeResolver conformance (port of test_node_graph.py)', () => {
     const rootModel = surface.componentsModel.get('root');
     assert.ok(rootModel);
     rootModel.properties = {children: ['x', 'a', 'a']};
-    const after = props(root).children as ComponentNode[];
+    const after = props(root)['children'] as ComponentNode[];
     assert.deepStrictEqual(
       after.map(n => n.instanceId),
       ['x', 'a', 'a#2'],
@@ -322,7 +322,7 @@ describe('NodeResolver conformance (port of test_node_graph.py)', () => {
 
     const root = getValue(resolver.rootNode);
     assert.ok(root);
-    const children = props(root).children as ComponentNode[];
+    const children = props(root)['children'] as ComponentNode[];
     assert.strictEqual(children.length, 2);
     assert.ok(isComponentNode(children[0]));
     assert.ok(isComponentNode(children[1]));
@@ -354,7 +354,7 @@ describe('NodeResolver conformance (port of test_node_graph.py)', () => {
       add(surface, 'a#2', 'Text', {text: 'y'});
       const root = getValue(resolver.rootNode);
       assert.ok(root);
-      const ids = (props(root).children as ComponentNode[]).map(n => n.instanceId);
+      const ids = (props(root)['children'] as ComponentNode[]).map(n => n.instanceId);
       assert.strictEqual(new Set(ids).size, ids.length, `collision in ${ids.join(', ')}`);
       resolver.dispose();
     }
@@ -374,7 +374,10 @@ describe('NodeResolver conformance (port of test_node_graph.py)', () => {
       const root = getValue(resolver.rootNode);
       assert.ok(root);
       const rootProps = props(root);
-      const nodes = [rootProps.main, ...(rootProps.items as ComponentNode[])] as ComponentNode[];
+      const nodes = [
+        rootProps['main'],
+        ...(rootProps['items'] as ComponentNode[]),
+      ] as ComponentNode[];
       const ids = nodes.map(n => n.instanceId);
       assert.strictEqual(new Set(ids).size, ids.length, `collision in ${ids.join(', ')}`);
       resolver.dispose();
@@ -400,7 +403,7 @@ describe('NodeResolver conformance (port of test_node_graph.py)', () => {
 
     const root = getValue(resolver.rootNode);
     assert.ok(root);
-    const children = props(root).children as ComponentNode[];
+    const children = props(root)['children'] as ComponentNode[];
     assert.strictEqual(children.length, MAX_DYNAMIC_CHILD_LIST_SIZE);
     assert.strictEqual(children[0].dataPath, '/items/0');
     assert.strictEqual(
@@ -454,7 +457,7 @@ describe('NodeResolver conformance (port of test_node_graph.py)', () => {
     add(surface, 'item_tpl', 'Text', {text: {path: 'name'}});
     const root = getValue(resolver.rootNode);
     assert.ok(root);
-    const children = props(root).children as ComponentNode[];
+    const children = props(root)['children'] as ComponentNode[];
     assert.strictEqual(children.length, 2);
     assert.strictEqual(children[0].instanceId, 'item_tpl-[/items/0]');
     assert.strictEqual(children[0].dataPath, '/items/0');
@@ -476,7 +479,7 @@ describe('NodeResolver conformance (port of test_node_graph.py)', () => {
     });
     const root = getValue(resolver.rootNode);
     assert.ok(root);
-    const fire = props(root).action;
+    const fire = props(root)['action'];
     assert.strictEqual(typeof fire, 'function');
     (fire as () => void)();
     await flush();
@@ -506,13 +509,13 @@ describe('NodeResolver conformance (port of test_node_graph.py)', () => {
     add(surface, 'c3', 'Text', {text: 'C3'});
     const root = getValue(resolver.rootNode);
     assert.ok(root);
-    const before = props(root).children as ComponentNode[];
+    const before = props(root)['children'] as ComponentNode[];
 
     const rootModel = surface.componentsModel.get('root');
     assert.ok(rootModel);
     rootModel.properties = {children: ['c1', 'c3']};
 
-    const after = props(root).children as ComponentNode[];
+    const after = props(root)['children'] as ComponentNode[];
     assert.strictEqual(after.length, 2);
     assert.strictEqual(after[0], before[0]);
     assert.strictEqual(bound(after[1], 'text'), 'C3');
@@ -534,7 +537,7 @@ describe('NodeResolver conformance (port of test_node_graph.py)', () => {
     assert.ok(rootModel);
     rootModel.properties = {children: {componentId: 'item_tpl', path: '/items'}};
 
-    const children = props(root).children as ComponentNode[];
+    const children = props(root)['children'] as ComponentNode[];
     assert.strictEqual(children.length, 1);
     assert.strictEqual(bound(children[0], 'text'), 'T0');
     assert.strictEqual(explicitChild.disposed, true);
@@ -566,13 +569,13 @@ describe('NodeResolver conformance (port of test_node_graph.py)', () => {
     add(surface, 't2', 'Text', {text: 'Second'});
     const root = getValue(resolver.rootNode);
     assert.ok(root);
-    const items = props(root).items as Array<Record<string, unknown>>;
+    const items = props(root)['items'] as Array<Record<string, unknown>>;
     assert.strictEqual(items.length, 2);
-    assert.strictEqual(items[0].title, 'One');
-    const first = items[0].child;
+    assert.strictEqual(items[0]['title'], 'One');
+    const first = items[0]['child'];
     assert.ok(isComponentNode(first));
     assert.strictEqual(bound(first, 'text'), 'First');
-    const second = items[1].child;
+    const second = items[1]['child'];
     assert.ok(isComponentNode(second));
     assert.strictEqual(bound(second, 'text'), 'Second');
     resolver.dispose();
@@ -585,11 +588,11 @@ describe('NodeResolver conformance (port of test_node_graph.py)', () => {
     add(surface, 'c2', 'Text', {text: 'C2'});
     const root = getValue(resolver.rootNode);
     assert.ok(root);
-    const before = props(root).children as ComponentNode[];
+    const before = props(root)['children'] as ComponentNode[];
 
     surface.componentsModel.removeComponent('c2');
 
-    const after = props(root).children as ComponentNode[];
+    const after = props(root)['children'] as ComponentNode[];
     assert.strictEqual(after[0], before[0]);
     assert.strictEqual(after[1].type, PLACEHOLDER_TYPE);
     assert.strictEqual(before[1].disposed, true);
@@ -737,7 +740,7 @@ describe('NodeResolver malformed and unusual payloads', () => {
     assert.strictEqual(backReference.type, PLACEHOLDER_TYPE);
     assert.strictEqual(backReference.state, 'cyclic');
     assert.strictEqual(backReference.componentId, 'a');
-    assert.ok(errors.some(e => e.code === 'CYCLIC_REFERENCE'));
+    assert.ok(errors.some(e => e['code'] === 'CYCLIC_REFERENCE'));
     assert.ok(resolver.activeNodeCount <= 5);
     resolver.dispose();
   });
@@ -777,11 +780,11 @@ describe('NodeResolver malformed and unusual payloads', () => {
     add(surface, 'weird', 'Bogus', {});
     add(surface, 'root', 'Column', {children: ['weird', 'weird']});
     assert.ok(getValue(resolver.rootNode));
-    assert.strictEqual(errors.filter(e => e.code === 'UNKNOWN_COMPONENT_TYPE').length, 1);
+    assert.strictEqual(errors.filter(e => e['code'] === 'UNKNOWN_COMPONENT_TYPE').length, 1);
 
     surface.componentsModel.removeComponent('weird');
     add(surface, 'weird', 'Bogus', {});
-    assert.strictEqual(errors.filter(e => e.code === 'UNKNOWN_COMPONENT_TYPE').length, 2);
+    assert.strictEqual(errors.filter(e => e['code'] === 'UNKNOWN_COMPONENT_TYPE').length, 2);
     resolver.dispose();
   });
 
@@ -871,11 +874,11 @@ describe('NodeResolver malformed and unusual payloads', () => {
     });
     add(surface, 'root', 'Column', {children: ['weird:x']});
     add(surface, 'weird:x', 'Bogus', {});
-    assert.strictEqual(errors.filter(e => e.code === 'UNKNOWN_COMPONENT_TYPE').length, 1);
+    assert.strictEqual(errors.filter(e => e['code'] === 'UNKNOWN_COMPONENT_TYPE').length, 1);
 
     surface.componentsModel.removeComponent('weird:x');
     add(surface, 'weird:x', 'Bogus', {});
-    assert.strictEqual(errors.filter(e => e.code === 'UNKNOWN_COMPONENT_TYPE').length, 2);
+    assert.strictEqual(errors.filter(e => e['code'] === 'UNKNOWN_COMPONENT_TYPE').length, 2);
     resolver.dispose();
   });
 
@@ -888,15 +891,15 @@ describe('NodeResolver malformed and unusual payloads', () => {
     add(surface, 'root', 'Card', {child: 'card'});
     add(surface, 'card', 'Card', {child: 'card'});
     add(surface, 'leaf', 'Text', {text: 'ok'});
-    assert.strictEqual(errors.filter(e => e.code === 'CYCLIC_REFERENCE').length, 1);
+    assert.strictEqual(errors.filter(e => e['code'] === 'CYCLIC_REFERENCE').length, 1);
 
     const cardModel = surface.componentsModel.get('card');
     assert.ok(cardModel);
     cardModel.properties = {child: 'leaf'};
-    assert.strictEqual(errors.filter(e => e.code === 'CYCLIC_REFERENCE').length, 1);
+    assert.strictEqual(errors.filter(e => e['code'] === 'CYCLIC_REFERENCE').length, 1);
 
     cardModel.properties = {child: 'card'};
-    assert.strictEqual(errors.filter(e => e.code === 'CYCLIC_REFERENCE').length, 2);
+    assert.strictEqual(errors.filter(e => e['code'] === 'CYCLIC_REFERENCE').length, 2);
     resolver.dispose();
   });
 
@@ -919,7 +922,7 @@ describe('NodeResolver malformed and unusual payloads', () => {
       type: 'Bogus',
       state: 'unknown-type',
     });
-    const reportsBefore = errors.filter(e => e.code === 'UNKNOWN_COMPONENT_TYPE').length;
+    const reportsBefore = errors.filter(e => e['code'] === 'UNKNOWN_COMPONENT_TYPE').length;
 
     const rootModel = surface.componentsModel.get('root');
     assert.ok(rootModel);
@@ -928,7 +931,7 @@ describe('NodeResolver malformed and unusual payloads', () => {
 
     assert.strictEqual(child(root, 'child'), placeholder);
     assert.strictEqual(
-      errors.filter(e => e.code === 'UNKNOWN_COMPONENT_TYPE').length,
+      errors.filter(e => e['code'] === 'UNKNOWN_COMPONENT_TYPE').length,
       reportsBefore,
     );
     resolver.dispose();
@@ -957,14 +960,14 @@ describe('NodeResolver absent dynamic properties', () => {
     const root = getValue(resolver.rootNode);
     assert.ok(root);
     const rootProps = props(root);
-    const title = rootProps.title;
+    const title = rootProps['title'];
     assert.ok(title instanceof ResolvedBinding && !isWritable(title));
     assert.strictEqual(title.value, undefined);
-    const group = rootProps.group as Record<string, unknown>;
-    const value = group.value;
+    const group = rootProps['group'] as Record<string, unknown>;
+    const value = group['value'];
     assert.ok(value instanceof ResolvedBinding && !isWritable(value), 'nested omitted dynamic');
     assert.strictEqual(value.value, undefined);
-    assert.strictEqual(group.label, 'x');
+    assert.strictEqual(group['label'], 'x');
     resolver.dispose();
   });
 });
@@ -984,7 +987,7 @@ describe('NodeResolver child markers survive schema description', () => {
 
     const root = getValue(resolver.rootNode);
     assert.ok(root);
-    const child = props(root).child;
+    const child = props(root)['child'];
     assert.ok(isComponentNode(child), 'expected a resolved child node');
     assert.strictEqual((child as ComponentNode).componentId, 'kid');
     resolver.dispose();
@@ -1005,7 +1008,7 @@ describe('NodeResolver child markers survive schema description', () => {
 
     const root = getValue(resolver.rootNode);
     assert.ok(root);
-    const children = props(root).children as ComponentNode[];
+    const children = props(root)['children'] as ComponentNode[];
     assert.strictEqual(children.length, 2);
     assert.ok(children.every(isComponentNode));
     resolver.dispose();
@@ -1030,7 +1033,7 @@ describe('NodeResolver child markers survive schema description', () => {
 
     const root = getValue(resolver.rootNode);
     assert.ok(root);
-    assert.ok(isComponentNode(props(root).child), 'expected a resolved child node');
+    assert.ok(isComponentNode(props(root)['child']), 'expected a resolved child node');
     resolver.dispose();
   });
 });
@@ -1045,19 +1048,19 @@ describe('NodeResolver resolved bindings (write path)', () => {
     add(surface, 'call', 'Text', {text: {call: 'shout', args: {value: {path: '/username'}}}});
     const root = getValue(resolver.rootNode);
     assert.ok(root);
-    const [literalNode, boundNode, callNode] = props(root).children as ComponentNode[];
+    const [literalNode, boundNode, callNode] = props(root)['children'] as ComponentNode[];
 
-    const literal = props(literalNode).text as ResolvedBinding<unknown>;
+    const literal = props(literalNode)['text'] as ResolvedBinding<unknown>;
     assert.strictEqual(literal.value, 'Literal');
     assert.strictEqual(isWritable(literal), false);
     assert.strictEqual('set' in literal, false);
 
-    const call = props(callNode).text as ResolvedBinding<unknown>;
+    const call = props(callNode)['text'] as ResolvedBinding<unknown>;
     assert.strictEqual(call.value, 'ALICE');
     assert.strictEqual(isWritable(call), false);
     assert.strictEqual('set' in call, false);
 
-    const pathBound = props(boundNode).text as ResolvedBinding<unknown>;
+    const pathBound = props(boundNode)['text'] as ResolvedBinding<unknown>;
     assert.strictEqual(pathBound.value, 'alice');
     if (!isWritable(pathBound)) {
       assert.fail('expected a writable binding');
@@ -1078,7 +1081,7 @@ describe('NodeResolver resolved bindings (write path)', () => {
 
     surface.componentsModel.get('root')!.properties = {text: {path: '/b'}};
 
-    const binding = props(root).text as ResolvedBinding<unknown>;
+    const binding = props(root)['text'] as ResolvedBinding<unknown>;
     if (!isWritable(binding)) {
       assert.fail('expected a writable binding');
     }
@@ -1138,7 +1141,7 @@ describe('NodeResolver stale event delivery', () => {
     });
     add(surface, 'root', 'Card', {child: 'weird'});
     add(surface, 'weird', 'Bogus', {});
-    assert.strictEqual(errors.filter(e => e.code === 'UNKNOWN_COMPONENT_TYPE').length, 1);
+    assert.strictEqual(errors.filter(e => e['code'] === 'UNKNOWN_COMPONENT_TYPE').length, 1);
 
     surface.componentsModel.removeComponent('weird');
     add(surface, 'weird', 'Bogus2', {});
@@ -1150,7 +1153,7 @@ describe('NodeResolver stale event delivery', () => {
     const node = child(root, 'child');
     assert.strictEqual(node.type, 'Bogus2');
     assert.strictEqual(node.state, 'unknown-type');
-    assert.strictEqual(errors.filter(e => e.code === 'UNKNOWN_COMPONENT_TYPE').length, 2);
+    assert.strictEqual(errors.filter(e => e['code'] === 'UNKNOWN_COMPONENT_TYPE').length, 2);
     resolver.dispose();
   });
 
@@ -1449,12 +1452,12 @@ describe('NodeResolver on a surface without a default catalog', () => {
     assert.strictEqual(metaCounter.count, 1);
     assert.deepStrictEqual(peekValue(root.metadata), {extensions: {trace: {spanId: '2'}}});
 
-    const invokeAction = props(root).action as (opts?: {
+    const invokeAction = props(root)['action'] as (opts?: {
       metadata?: Record<string, unknown>;
     }) => void;
     await invokeAction({metadata: {extensions: {click_source: 'keyboard'}}});
     assert.strictEqual(actions.length, 1);
-    assert.deepStrictEqual(actions[0].metadata, {extensions: {click_source: 'keyboard'}});
+    assert.deepStrictEqual(actions[0]['metadata'], {extensions: {click_source: 'keyboard'}});
 
     propsCounter.dispose();
     metaCounter.dispose();
@@ -1511,11 +1514,11 @@ describe('NodeResolver omitted property pruning on update (#3779)', () => {
     assert.ok(root);
     const c1Node = child(root, 'child');
     const c2Node = child(root, 'children', 0);
-    assert.strictEqual(props(root).variant, 'filled');
-    assert.deepStrictEqual(props(root).tags, ['one', 'two']);
+    assert.strictEqual(props(root)['variant'], 'filled');
+    assert.deepStrictEqual(props(root)['tags'], ['one', 'two']);
     assert.strictEqual(bound(root, 'value'), 'Initial');
-    assert.strictEqual(isWritable(props(root).value as ResolvedBinding<unknown>), true);
-    assert.strictEqual(typeof props(root).action, 'function');
+    assert.strictEqual(isWritable(props(root)['value'] as ResolvedBinding<unknown>), true);
+    assert.strictEqual(typeof props(root)['action'], 'function');
 
     // Update omitting variant, tags, accessibility.description, value, action, child, and children
     const rootModel = surface.componentsModel.get('root')!;
@@ -1535,12 +1538,12 @@ describe('NodeResolver omitted property pruning on update (#3779)', () => {
 
     // Omitted DYNAMIC property resets to a read-only ResolvedBinding(undefined)
     assert.strictEqual(bound(root, 'value'), undefined);
-    assert.strictEqual(isWritable(props(root).value as ResolvedBinding<unknown>), false);
+    assert.strictEqual(isWritable(props(root)['value'] as ResolvedBinding<unknown>), false);
 
-    const a11y = props(root).accessibility as Record<string, unknown>;
+    const a11y = props(root)['accessibility'] as Record<string, unknown>;
     assert.strictEqual(Object.hasOwn(a11y, 'description'), false);
-    assert.ok(a11y.label instanceof ResolvedBinding);
-    assert.strictEqual(a11y.label.value, 'Save');
+    assert.ok(a11y['label'] instanceof ResolvedBinding);
+    assert.strictEqual(a11y['label'].value, 'Save');
 
     // Old /val data binding is unsubscribed and does not emit or resurrect value
     const counter = countEmissions(root.props);
@@ -1575,7 +1578,7 @@ describe('NodeResolver omitted property pruning on update (#3779)', () => {
       name: 'required',
       returnType: 'boolean',
       schema: z.object({value: z.unknown()}),
-      execute: (args: Record<string, unknown>) => Boolean(args.value),
+      execute: (args: Record<string, unknown>) => Boolean(args['value']),
     };
     const ValidatedInputApi = {
       name: 'ValidatedInput',
@@ -1609,9 +1612,9 @@ describe('NodeResolver omitted property pruning on update (#3779)', () => {
 
     const root = getValue(resolver.rootNode);
     assert.ok(root);
-    assert.strictEqual(props(root).placeholder, 'Enter name');
-    assert.strictEqual(props(root).isValid, false);
-    assert.deepStrictEqual(props(root).validationErrors, ['Name is required']);
+    assert.strictEqual(props(root)['placeholder'], 'Enter name');
+    assert.strictEqual(props(root)['isValid'], false);
+    assert.deepStrictEqual(props(root)['validationErrors'], ['Name is required']);
 
     // Update omitting placeholder while keeping checks preserves validation state
     const rootModel = surface.componentsModel.get('root')!;
@@ -1620,15 +1623,15 @@ describe('NodeResolver omitted property pruning on update (#3779)', () => {
       checks,
     };
     assert.strictEqual(Object.hasOwn(props(root), 'placeholder'), false);
-    assert.strictEqual(props(root).isValid, false);
-    assert.deepStrictEqual(props(root).validationErrors, ['Name is required']);
+    assert.strictEqual(props(root)['isValid'], false);
+    assert.deepStrictEqual(props(root)['validationErrors'], ['Name is required']);
 
     // Reactive data update still updates validation state
     surface.dataModel.set('/name', 'Alice');
     await flush();
-    assert.strictEqual(props(root).isValid, true);
-    assert.deepStrictEqual(props(root).validationErrors, []);
-    assert.deepStrictEqual(props(root).validationResults, []);
+    assert.strictEqual(props(root)['isValid'], true);
+    assert.deepStrictEqual(props(root)['validationErrors'], []);
+    assert.deepStrictEqual(props(root)['validationResults'], []);
 
     // Omitting checks clears checks, isValid, validationErrors, and validationResults
     rootModel.properties = {};
@@ -1713,9 +1716,9 @@ describe('NodeResolver omitted property pruning on update (#3779)', () => {
     const resolver = new NodeResolver(surface, catalog);
     const root = getValue(resolver.rootNode);
     assert.ok(root);
-    assert.strictEqual(props(root).variant, 'outlined');
+    assert.strictEqual(props(root)['variant'], 'outlined');
     assert.strictEqual(child(root, 'child').state, 'pending');
-    assert.strictEqual((props(root).children as ComponentNode[]).length, 2);
+    assert.strictEqual((props(root)['children'] as ComponentNode[]).length, 2);
 
     // Update rootModel setting `variant: null`, omitting `extraMap.drop`,
     // `badge`, the second cell, and `c2` from `children`, while keeping
@@ -1735,18 +1738,18 @@ describe('NodeResolver omitted property pruning on update (#3779)', () => {
     // cleared `variant: null`, omitted `extraMap.drop`, nested `badge`, shrunk
     // array elements, and shrunk static `children` must already be reflected.
     assert.strictEqual(child(root, 'child').type, 'Text');
-    assert.strictEqual(props(root).variant, null);
-    assert.deepStrictEqual(props(root).extraMap, {keep: 'yes'});
-    assert.deepStrictEqual(props(root).grid, [[{title: 'Cell 1'}]]);
-    assert.strictEqual((props(root).children as ComponentNode[]).length, 1);
+    assert.strictEqual(props(root)['variant'], null);
+    assert.deepStrictEqual(props(root)['extraMap'], {keep: 'yes'});
+    assert.deepStrictEqual(props(root)['grid'], [[{title: 'Cell 1'}]]);
+    assert.strictEqual((props(root)['children'] as ComponentNode[]).length, 1);
     assert.strictEqual(child(root, 'children', 0).componentId, 'c1');
 
     releaseGate();
     await flush();
-    assert.strictEqual(props(root).variant, null);
-    assert.deepStrictEqual(props(root).extraMap, {keep: 'yes'});
-    assert.deepStrictEqual(props(root).grid, [[{title: 'Cell 1'}]]);
-    assert.strictEqual((props(root).children as ComponentNode[]).length, 1);
+    assert.strictEqual(props(root)['variant'], null);
+    assert.deepStrictEqual(props(root)['extraMap'], {keep: 'yes'});
+    assert.deepStrictEqual(props(root)['grid'], [[{title: 'Cell 1'}]]);
+    assert.strictEqual((props(root)['children'] as ComponentNode[]).length, 1);
 
     resolver.dispose();
     surface.dispose();
@@ -1824,13 +1827,13 @@ describe('NodeResolver dynamic and unannotated ref schemas (#3783)', () => {
 
       const root = getValue(resolver.rootNode);
       assert.ok(root, `${label}: expected root node`);
-      assert.strictEqual(props(root).title, 'Header');
+      assert.strictEqual(props(root)['title'], 'Header');
 
-      const singleChild = props(root).child;
+      const singleChild = props(root)['child'];
       assert.ok(isComponentNode(singleChild), `${label}: expected single child node`);
       assert.strictEqual(singleChild.componentId, 'single-kid');
 
-      const listChildren = props(root).children as ComponentNode[];
+      const listChildren = props(root)['children'] as ComponentNode[];
       assert.strictEqual(listChildren.length, 2, `${label}: expected 2 list children`);
       assert.ok(listChildren.every(isComponentNode), `${label}: expected resolved list nodes`);
       assert.deepStrictEqual(
@@ -1849,7 +1852,7 @@ describe('NodeResolver dynamic and unannotated ref schemas (#3783)', () => {
         `${label}: omitted single child should dispose`,
       );
       assert.strictEqual(Object.hasOwn(props(root), 'child'), false);
-      assert.strictEqual((props(root).children as ComponentNode[]).length, 1);
+      assert.strictEqual((props(root)['children'] as ComponentNode[]).length, 1);
 
       resolver.dispose();
     }
@@ -1882,12 +1885,12 @@ describe('NodeResolver dynamic and unannotated ref schemas (#3783)', () => {
 
     const root = getValue(resolver.rootNode);
     assert.ok(root);
-    const [ptNode, caNode] = props(root).children as ComponentNode[];
+    const [ptNode, caNode] = props(root)['children'] as ComponentNode[];
     assert.ok(isComponentNode(ptNode));
     assert.ok(isComponentNode(caNode));
-    assert.ok(isComponentNode(props(ptNode).child));
-    assert.strictEqual((props(ptNode).child as ComponentNode).componentId, 'leaf-1');
-    const caChildren = props(caNode).children as ComponentNode[];
+    assert.ok(isComponentNode(props(ptNode)['child']));
+    assert.strictEqual((props(ptNode)['child'] as ComponentNode).componentId, 'leaf-1');
+    const caChildren = props(caNode)['children'] as ComponentNode[];
     assert.strictEqual(caChildren.length, 1);
     assert.ok(isComponentNode(caChildren[0]));
     assert.strictEqual(caChildren[0].componentId, 'leaf-2');
@@ -1944,12 +1947,12 @@ describe('NodeResolver dynamic and unannotated ref schemas (#3783)', () => {
 
     const jsonRoot = getValue(jsonResolver.rootNode);
     assert.ok(jsonRoot);
-    const stackNode = props(jsonRoot).child as ComponentNode;
+    const stackNode = props(jsonRoot)['child'] as ComponentNode;
     assert.ok(isComponentNode(stackNode));
     assert.strictEqual(stackNode.componentId, 'stack');
-    assert.ok(isComponentNode(props(stackNode).child));
-    assert.strictEqual((props(stackNode).child as ComponentNode).componentId, 'lbl-1');
-    const stackChildren = props(stackNode).children as ComponentNode[];
+    assert.ok(isComponentNode(props(stackNode)['child']));
+    assert.strictEqual((props(stackNode)['child'] as ComponentNode).componentId, 'lbl-1');
+    const stackChildren = props(stackNode)['children'] as ComponentNode[];
     assert.strictEqual(stackChildren.length, 1);
     assert.ok(isComponentNode(stackChildren[0]));
     assert.strictEqual(stackChildren[0].componentId, 'lbl-2');
@@ -1992,15 +1995,15 @@ describe('NodeResolver dynamic and unannotated ref schemas (#3783)', () => {
 
     const root = getValue(resolver.rootNode);
     assert.ok(root);
-    assert.ok(isComponentNode(props(root).header));
-    assert.strictEqual((props(root).header as ComponentNode).componentId, 'hdr');
-    assert.ok(isComponentNode(props(root).child));
-    assert.strictEqual((props(root).child as ComponentNode).componentId, 'body');
+    assert.ok(isComponentNode(props(root)['header']));
+    assert.strictEqual((props(root)['header'] as ComponentNode).componentId, 'hdr');
+    assert.ok(isComponentNode(props(root)['child']));
+    assert.strictEqual((props(root)['child'] as ComponentNode).componentId, 'body');
 
-    const [incNode] = props(root).children as ComponentNode[];
+    const [incNode] = props(root)['children'] as ComponentNode[];
     assert.ok(isComponentNode(incNode));
-    assert.strictEqual(props(incNode).child, true);
-    assert.strictEqual(props(incNode).children, 3);
+    assert.strictEqual(props(incNode)['child'], true);
+    assert.strictEqual(props(incNode)['children'], 3);
 
     resolver.dispose();
   });
@@ -2056,11 +2059,11 @@ describe('NodeResolver dynamic and unannotated ref schemas (#3783)', () => {
 
     const root = getValue(resolver.rootNode);
     assert.ok(root);
-    const containers = props(root).children as ComponentNode[];
+    const containers = props(root)['children'] as ComponentNode[];
     assert.strictEqual(containers.length, 3);
 
     for (const container of containers) {
-      const resolvedItems = props(container).children as ComponentNode[];
+      const resolvedItems = props(container)['children'] as ComponentNode[];
       assert.ok(Array.isArray(resolvedItems), `${container.type}: expected children array`);
       assert.strictEqual(resolvedItems.length, 2, `${container.type}: expected 2 expanded items`);
       assert.ok(resolvedItems.every(isComponentNode));
@@ -2071,7 +2074,7 @@ describe('NodeResolver dynamic and unannotated ref schemas (#3783)', () => {
     // Verify unmarked union itself also expands a { componentId, path } template.
     const rootModel = surface.componentsModel.get('root')!;
     rootModel.properties = {children: {componentId: 'item-tpl', path: '/items'}};
-    const expandedRootChildren = props(root).children as ComponentNode[];
+    const expandedRootChildren = props(root)['children'] as ComponentNode[];
     assert.strictEqual(expandedRootChildren.length, 2);
     assert.strictEqual(bound(expandedRootChildren[0], 'text'), 'First');
     assert.strictEqual(bound(expandedRootChildren[1], 'text'), 'Second');
@@ -2133,13 +2136,13 @@ describe('NodeResolver dynamic and unannotated ref schemas (#3783)', () => {
     assert.ok(root);
     assert.strictEqual(bound(root, 'title'), 'Hello Composite');
     assert.strictEqual(bound(root, 'subtitle'), 'Subtext');
-    const a11y = props(root).accessibility as Record<string, unknown>;
-    assert.ok(a11y.label instanceof ResolvedBinding);
-    assert.strictEqual((a11y.label as ResolvedBinding<unknown>).value, 'Accessible Container');
-    assert.ok(isComponentNode(props(root).child));
-    assert.strictEqual((props(root).child as ComponentNode).componentId, 'kid-1');
-    assert.strictEqual(typeof props(root).onTap, 'function');
-    (props(root).onTap as () => void)();
+    const a11y = props(root)['accessibility'] as Record<string, unknown>;
+    assert.ok(a11y['label'] instanceof ResolvedBinding);
+    assert.strictEqual((a11y['label'] as ResolvedBinding<unknown>).value, 'Accessible Container');
+    assert.ok(isComponentNode(props(root)['child']));
+    assert.strictEqual((props(root)['child'] as ComponentNode).componentId, 'kid-1');
+    assert.strictEqual(typeof props(root)['onTap'], 'function');
+    (props(root)['onTap'] as () => void)();
     assert.strictEqual(actions.length, 1);
 
     // Switch variant to `list` and update bound data.
@@ -2151,7 +2154,7 @@ describe('NodeResolver dynamic and unannotated ref schemas (#3783)', () => {
     };
     assert.strictEqual(bound(root, 'title'), 'Updated Composite');
     assert.strictEqual(Object.hasOwn(props(root), 'child'), false);
-    const listKids = props(root).children as ComponentNode[];
+    const listKids = props(root)['children'] as ComponentNode[];
     assert.strictEqual(listKids.length, 2);
     assert.deepStrictEqual(
       listKids.map(k => k.componentId),
@@ -2189,10 +2192,13 @@ describe('NodeResolver dynamic and unannotated ref schemas (#3783)', () => {
 
     const root = getValue(resolver.rootNode);
     assert.ok(root);
-    assert.ok(isComponentNode(props(root).entryPointChild));
-    assert.strictEqual((props(root).entryPointChild as ComponentNode).componentId, 'trigger-btn');
-    assert.ok(isComponentNode(props(root).contentChild));
-    assert.strictEqual((props(root).contentChild as ComponentNode).componentId, 'dialog-body');
+    assert.ok(isComponentNode(props(root)['entryPointChild']));
+    assert.strictEqual(
+      (props(root)['entryPointChild'] as ComponentNode).componentId,
+      'trigger-btn',
+    );
+    assert.ok(isComponentNode(props(root)['contentChild']));
+    assert.strictEqual((props(root)['contentChild'] as ComponentNode).componentId, 'dialog-body');
 
     resolver.dispose();
   });
@@ -2240,29 +2246,29 @@ describe('NodeResolver dynamic and unannotated ref schemas (#3783)', () => {
 
     const root = getValue(resolver.rootNode);
     assert.ok(root);
-    assert.strictEqual(props(root).staticTag, 'plain-tag');
+    assert.strictEqual(props(root)['staticTag'], 'plain-tag');
     assert.strictEqual(Object.hasOwn(props(root), 'setBoundField'), false);
     assert.strictEqual(Object.hasOwn(props(root), 'setLiteralField'), false);
 
-    const boundField = props(root).boundField;
+    const boundField = props(root)['boundField'];
     assert.ok(boundField instanceof WritableBinding);
     assert.strictEqual((boundField as WritableBinding<unknown>).value, 'Initial Greeting');
     (boundField as WritableBinding<unknown>).set('Updated Via Catchall');
     assert.strictEqual(surface.dataModel.get('/greeting'), 'Updated Via Catchall');
     assert.strictEqual(
-      (props(root).boundField as WritableBinding<unknown>).value,
+      (props(root)['boundField'] as WritableBinding<unknown>).value,
       'Updated Via Catchall',
     );
 
-    const literalField = props(root).literalField;
+    const literalField = props(root)['literalField'];
     assert.ok(literalField instanceof ResolvedBinding);
     assert.strictEqual(literalField instanceof WritableBinding, false);
     assert.strictEqual((literalField as ResolvedBinding<unknown>).value, 'Static Catchall');
 
-    const actionsNode = props(root).child as ComponentNode;
+    const actionsNode = props(root)['child'] as ComponentNode;
     assert.ok(isComponentNode(actionsNode));
-    assert.strictEqual(typeof props(actionsNode).primaryTap, 'function');
-    (props(actionsNode).primaryTap as () => void)();
+    assert.strictEqual(typeof props(actionsNode)['primaryTap'], 'function');
+    (props(actionsNode)['primaryTap'] as () => void)();
     assert.strictEqual(dispatched.length, 1);
 
     // Removing `dropField` prunes it cleanly while retaining `boundField`.
@@ -2332,33 +2338,33 @@ describe('NodeResolver dynamic and unannotated ref schemas (#3783)', () => {
 
     // 1. Structured array payload resolves `child` to ComponentNode and binds `title` to WritableBinding.
     const structuredNode = child(root, 'children', 0);
-    const structuredSections = props(structuredNode).sections as Array<Record<string, unknown>>;
+    const structuredSections = props(structuredNode)['sections'] as Array<Record<string, unknown>>;
     assert.strictEqual(structuredSections.length, 1);
-    assert.ok(structuredSections[0].title instanceof WritableBinding);
+    assert.ok(structuredSections[0]['title'] instanceof WritableBinding);
     assert.strictEqual(
-      (structuredSections[0].title as WritableBinding<unknown>).value,
+      (structuredSections[0]['title'] as WritableBinding<unknown>).value,
       'Dynamic Section Title',
     );
-    assert.ok(isComponentNode(structuredSections[0].child));
-    assert.strictEqual(bound(structuredSections[0].child as ComponentNode, 'text'), 'Leaf One');
+    assert.ok(isComponentNode(structuredSections[0]['child']));
+    assert.strictEqual(bound(structuredSections[0]['child'] as ComponentNode, 'text'), 'Leaf One');
 
     // 2. Template payload `{componentId, path}` expands into ComponentNode[] even when `nested` keys exist,
     //    and `[single, nested]` union resolves string `slot` into a ComponentNode.
     const templateNode = child(root, 'children', 1);
-    const expandedSections = props(templateNode).sections as ComponentNode[];
+    const expandedSections = props(templateNode)['sections'] as ComponentNode[];
     assert.strictEqual(expandedSections.length, 2);
     assert.ok(isComponentNode(expandedSections[0]));
     assert.ok(isComponentNode(expandedSections[1]));
     assert.strictEqual(bound(expandedSections[0], 'text'), 'Row A');
     assert.strictEqual(bound(expandedSections[1], 'text'), 'Row B');
 
-    const slotChild = props(templateNode).slot as ComponentNode;
+    const slotChild = props(templateNode)['slot'] as ComponentNode;
     assert.ok(isComponentNode(slotChild));
     assert.strictEqual(bound(slotChild, 'text'), 'Leaf Two');
 
     // 3. Plain string ID list payload resolves into ComponentNode[].
     const idsNode = child(root, 'children', 2);
-    const resolvedIds = props(idsNode).sections as ComponentNode[];
+    const resolvedIds = props(idsNode)['sections'] as ComponentNode[];
     assert.strictEqual(resolvedIds.length, 2);
     assert.strictEqual(bound(resolvedIds[0], 'text'), 'Leaf One');
     assert.strictEqual(bound(resolvedIds[1], 'text'), 'Leaf Two');
@@ -2511,29 +2517,29 @@ describe('NodeResolver dynamic and unannotated ref schemas (#3783)', () => {
       [1, 'Leaf 2'],
     ] as const) {
       const snNode = child(root, 'children', idx);
-      const slotItems = props(snNode).slot as Array<Record<string, unknown>>;
+      const slotItems = props(snNode)['slot'] as Array<Record<string, unknown>>;
       assert.strictEqual(slotItems.length, 1);
-      assert.ok(slotItems[0].title instanceof WritableBinding);
+      assert.ok(slotItems[0]['title'] instanceof WritableBinding);
       assert.strictEqual(
-        (slotItems[0].title as WritableBinding<unknown>).value,
+        (slotItems[0]['title'] as WritableBinding<unknown>).value,
         'Bound Item Title',
       );
-      assert.ok(isComponentNode(slotItems[0].child));
-      assert.strictEqual(bound(slotItems[0].child as ComponentNode, 'text'), expectedText);
+      assert.ok(isComponentNode(slotItems[0]['child']));
+      assert.strictEqual(bound(slotItems[0]['child'] as ComponentNode, 'text'), expectedText);
     }
 
     const prevNestedLeaf = (
-      props(child(root, 'children', 0)).slot as Array<Record<string, unknown>>
-    )[0].child as ComponentNode;
+      props(child(root, 'children', 0))['slot'] as Array<Record<string, unknown>>
+    )[0]['child'] as ComponentNode;
     surface.componentsModel.get('sn-first')!.properties = {slot: 'leaf-3'};
     assert.strictEqual(prevNestedLeaf.disposed, true);
-    const switchedSingle = props(child(root, 'children', 0)).slot as ComponentNode;
+    const switchedSingle = props(child(root, 'children', 0))['slot'] as ComponentNode;
     assert.ok(isComponentNode(switchedSingle));
     assert.strictEqual(bound(switchedSingle, 'text'), 'Leaf 3');
 
     // 3: Narrowed [list, nested] -> list expands {componentId, path} template into ComponentNode[].
     const narrowedNode = child(root, 'children', 2);
-    const expanded = props(narrowedNode).sections as ComponentNode[];
+    const expanded = props(narrowedNode)['sections'] as ComponentNode[];
     assert.strictEqual(expanded.length, 2);
     assert.strictEqual(bound(expanded[0], 'text'), 'First');
     assert.strictEqual(bound(expanded[1], 'text'), 'Second');
@@ -2541,38 +2547,38 @@ describe('NodeResolver dynamic and unannotated ref schemas (#3783)', () => {
     // 4: Catchall + ComponentId + Action resolves `child` to ComponentNode, keeps `fixed` callable,
     // binds catchall `extra`, and leaves omitted `child` undefined instead of ResolvedBinding(undefined).
     const catchallNode = child(root, 'children', 3);
-    assert.strictEqual(typeof props(catchallNode).fixed, 'function');
-    assert.ok(isComponentNode(props(catchallNode).child));
-    assert.strictEqual(bound(props(catchallNode).child as ComponentNode, 'text'), 'Leaf 3');
-    assert.ok(props(catchallNode).extra instanceof WritableBinding);
+    assert.strictEqual(typeof props(catchallNode)['fixed'], 'function');
+    assert.ok(isComponentNode(props(catchallNode)['child']));
+    assert.strictEqual(bound(props(catchallNode)['child'] as ComponentNode, 'text'), 'Leaf 3');
+    assert.ok(props(catchallNode)['extra'] instanceof WritableBinding);
     assert.strictEqual(
-      (props(catchallNode).extra as WritableBinding<unknown>).value,
+      (props(catchallNode)['extra'] as WritableBinding<unknown>).value,
       'Bound Extra',
     );
 
     const catchallNoKidNode = child(root, 'children', 4);
-    assert.strictEqual(typeof props(catchallNoKidNode).fixed, 'function');
+    assert.strictEqual(typeof props(catchallNoKidNode)['fixed'], 'function');
     assert.strictEqual(Object.hasOwn(props(catchallNoKidNode), 'child'), false);
-    assert.strictEqual(props(catchallNoKidNode).child, undefined);
+    assert.strictEqual(props(catchallNoKidNode)['child'], undefined);
 
     // 5: Nested-ref array item omitting optional `iconChild` is preserved as a plain object
     // rather than mistaken for a `{componentId, path}` template placeholder.
     const actionRowsNode = child(root, 'children', 5);
-    const resolvedRows = props(actionRowsNode).rows as Array<Record<string, unknown>>;
+    const resolvedRows = props(actionRowsNode)['rows'] as Array<Record<string, unknown>>;
     assert.strictEqual(resolvedRows.length, 2);
     assert.strictEqual(isComponentNode(resolvedRows[0]), false);
     assert.deepStrictEqual(resolvedRows[0], {
       componentId: 'not-a-template-id',
       path: '/route/settings',
     });
-    assert.ok(isComponentNode(resolvedRows[1].iconChild));
-    assert.strictEqual(bound(resolvedRows[1].iconChild as ComponentNode, 'text'), 'Leaf 3');
+    assert.ok(isComponentNode(resolvedRows[1]['iconChild']));
+    assert.strictEqual(bound(resolvedRows[1]['iconChild'] as ComponentNode, 'text'), 'Leaf 3');
 
     // 6: Catalog.fromJson oneOf DynamicString on `child` binds to DataModel instead of ComponentNode.
     const oneOfNode = child(root, 'children', 6);
-    assert.ok(props(oneOfNode).child instanceof WritableBinding);
+    assert.ok(props(oneOfNode)['child'] instanceof WritableBinding);
     assert.strictEqual(
-      (props(oneOfNode).child as WritableBinding<unknown>).value,
+      (props(oneOfNode)['child'] as WritableBinding<unknown>).value,
       'Bound Item Title',
     );
 
@@ -2590,7 +2596,7 @@ describe('NodeResolver dynamic and unannotated ref schemas (#3783)', () => {
     const root = getValue(resolver.rootNode);
     assert.ok(root);
     assert.strictEqual(root.state, 'resolved');
-    assert.strictEqual(props(root).label, 'Hello');
+    assert.strictEqual(props(root)['label'], 'Hello');
 
     resolver.dispose();
     surface.dispose();

@@ -199,7 +199,7 @@ function assertAllUnsupportedMatched(cases: AccessibilityTestCase[] = []): void 
 }
 
 function writeManifestRecord(rec: ManifestRecord): void {
-  const manifestDir = process.env.A2UI_CONFORMANCE_MANIFEST_DIR;
+  const manifestDir = process.env['A2UI_CONFORMANCE_MANIFEST_DIR'];
   if (!manifestDir) {
     return;
   }
@@ -212,7 +212,7 @@ function writeManifestRecord(rec: ManifestRecord): void {
     status: rec.status,
   };
   if (rec.reason) {
-    payload.reason = rec.reason;
+    payload['reason'] = rec.reason;
   }
   fs.appendFileSync(filePath, `${JSON.stringify(payload)}\n`, 'utf8');
 }

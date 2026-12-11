@@ -40,15 +40,18 @@ export function setContainerAccessibilityAttributes(
   host: HTMLElement,
   a11y?: ResolvedAccessibilityAttributes,
 ): void {
-  if (hasAttributeValue(a11y?.label)) {
+  const record = a11y as Record<string, unknown> | undefined;
+  const label = record?.['label'];
+  const description = record?.['description'];
+  if (hasAttributeValue(label)) {
     host.setAttribute('role', 'group');
-    host.setAttribute('aria-label', String(a11y?.label));
+    host.setAttribute('aria-label', String(label));
   } else {
     host.removeAttribute('role');
     host.removeAttribute('aria-label');
   }
-  if (hasAttributeValue(a11y?.description)) {
-    host.setAttribute('aria-description', String(a11y?.description));
+  if (hasAttributeValue(description)) {
+    host.setAttribute('aria-description', String(description));
   } else {
     host.removeAttribute('aria-description');
   }
@@ -61,13 +64,15 @@ export function hasAttributeValue(value: unknown): boolean {
 export function getAccessibilityLabel(
   a11y?: ResolvedAccessibilityAttributes,
 ): string | typeof nothing {
-  return hasAttributeValue(a11y?.label) ? String(a11y?.label) : nothing;
+  const label = (a11y as Record<string, unknown> | undefined)?.['label'];
+  return hasAttributeValue(label) ? String(label) : nothing;
 }
 
 export function getAccessibilityDescription(
   a11y?: ResolvedAccessibilityAttributes,
 ): string | typeof nothing {
-  return hasAttributeValue(a11y?.description) ? String(a11y?.description) : nothing;
+  const description = (a11y as Record<string, unknown> | undefined)?.['description'];
+  return hasAttributeValue(description) ? String(description) : nothing;
 }
 
 export function getValidationErrorId(
@@ -84,7 +89,7 @@ export function renderValidationErrors(
   if (hasValidationErrors(props)) {
     return html`
       <div id="${domId}-error" class="a2ui-validation-errors">
-        ${props!.validationErrors!.map(
+        ${((props as Record<string, unknown>)['validationErrors'] as string[]).map(
           (msg: string) => html`<div class="a2ui-error-message">${msg}</div>`,
         )}
       </div>

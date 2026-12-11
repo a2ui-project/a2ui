@@ -40,7 +40,7 @@ describe('SurfaceComponentsModel', () => {
     assert.ok(retrieved);
     assert.strictEqual(retrieved?.id, 'c1');
     assert.strictEqual(retrieved?.type, 'Button');
-    assert.strictEqual(retrieved?.properties.label, 'Click');
+    assert.strictEqual(retrieved?.properties['label'], 'Click');
   });
 
   it('updates an existing component', () => {
@@ -55,7 +55,7 @@ describe('SurfaceComponentsModel', () => {
 
     c1.properties = {label: 'Updated'};
 
-    assert.strictEqual(c1.properties.label, 'Updated');
+    assert.strictEqual(c1.properties['label'], 'Updated');
     assert.strictEqual(updateCount, 1);
   });
 

@@ -146,7 +146,7 @@ export function* getComponentReferences(
   const refFieldsMap: ComponentRefMap =
     catalogOrRefMap instanceof Catalog ? getOrCreateRefMap(catalogOrRefMap) : catalogOrRefMap;
 
-  const compVal = component.component;
+  const compVal = component['component'];
   let compType = '';
   let props: Record<string, unknown> = component;
 
@@ -237,7 +237,7 @@ function traverseRecursionAndPaths(item: unknown, globalDepth: number): void {
   if (typeof item === 'object' && item !== null) {
     const obj = item as Record<string, unknown>;
     // v1.0 binds data with `@path`; earlier versions and templates use `path`.
-    for (const path of [obj.path, obj['@path']]) {
+    for (const path of [obj['path'], obj['@path']]) {
       if (typeof path === 'string' && !RELAXED_PATH_PATTERN.test(path)) {
         throw new A2uiValidationError(`Invalid path syntax: '${path}'`);
       }

@@ -614,11 +614,11 @@ export class NodeResolver<
               const entry = item as Record<string, unknown>;
               // The binder resolves a {componentId, path} template into
               // {id, basePath} pairs, one per array element.
-              if (typeof entry.id === 'string' && typeof entry.basePath === 'string') {
-                return resolveChild(slotKey, entry.id, entry.basePath);
+              if (typeof entry['id'] === 'string' && typeof entry['basePath'] === 'string') {
+                return resolveChild(slotKey, entry['id'], entry['basePath']);
               }
-              if (typeof entry.componentId === 'string' && entry.componentId) {
-                return resolveChild(slotKey, entry.componentId, record.node.dataPath);
+              if (typeof entry['componentId'] === 'string' && entry['componentId']) {
+                return resolveChild(slotKey, entry['componentId'], record.node.dataPath);
               }
             }
             return item;
@@ -647,8 +647,8 @@ export class NodeResolver<
             }
             const rawEntry = item as Record<string, unknown>;
             if (fromTemplate) {
-              if (typeof rawEntry.id === 'string' && typeof rawEntry.basePath === 'string') {
-                return resolveChild(slotKey, rawEntry.id, rawEntry.basePath);
+              if (typeof rawEntry['id'] === 'string' && typeof rawEntry['basePath'] === 'string') {
+                return resolveChild(slotKey, rawEntry['id'], rawEntry['basePath']);
               }
               return item;
             }
@@ -676,13 +676,20 @@ export class NodeResolver<
                   }
                   if (subItem && typeof subItem === 'object' && !Array.isArray(subItem)) {
                     const subEntry = subItem as Record<string, unknown>;
-                    if (typeof subEntry.id === 'string' && typeof subEntry.basePath === 'string') {
+                    if (
+                      typeof subEntry['id'] === 'string' &&
+                      typeof subEntry['basePath'] === 'string'
+                    ) {
                       resolvedSubList = true;
-                      return resolveChild(subSlotKey, subEntry.id, subEntry.basePath);
+                      return resolveChild(subSlotKey, subEntry['id'], subEntry['basePath']);
                     }
-                    if (typeof subEntry.componentId === 'string' && subEntry.componentId) {
+                    if (typeof subEntry['componentId'] === 'string' && subEntry['componentId']) {
                       resolvedSubList = true;
-                      return resolveChild(subSlotKey, subEntry.componentId, record.node.dataPath);
+                      return resolveChild(
+                        subSlotKey,
+                        subEntry['componentId'],
+                        record.node.dataPath,
+                      );
                     }
                   }
                   return subItem;

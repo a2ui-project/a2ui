@@ -63,8 +63,8 @@ export class A2uiCardElement extends BasicCatalogA2uiLitElement<CardSupportedApi
     const props = this.controller.props;
     if (!props) return nothing;
 
-    const a11yLabel = getAccessibilityLabel(props.accessibility);
-    const a11yDescription = getAccessibilityDescription(props.accessibility);
+    const a11yLabel = getAccessibilityLabel(props['accessibility']);
+    const a11yDescription = getAccessibilityDescription(props['accessibility']);
 
     return html`
       <div
@@ -73,7 +73,7 @@ export class A2uiCardElement extends BasicCatalogA2uiLitElement<CardSupportedApi
         aria-label=${a11yLabel}
         aria-description=${a11yDescription}
       >
-        ${props.child ? this.renderNode(props.child) : nothing}
+        ${props['child'] ? this.renderNode(props['child']) : nothing}
       </div>
     `;
   }

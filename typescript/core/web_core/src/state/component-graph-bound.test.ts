@@ -576,12 +576,12 @@ describe('MessageProcessor composition cases of the Dart core, against a whole-s
             const type = types[random(types.length)];
             const component: Record<string, unknown> = {id, component: type};
             if (type === 'Box' || type === 'Strict') {
-              component.children = Array.from({length: random(4)}, pick);
+              component['children'] = Array.from({length: random(4)}, pick);
             } else if (type === 'Card') {
-              component.child = pick();
+              component['child'] = pick();
             }
             if (type !== 'Card' && type !== 'Header' && random(2) === 0) {
-              component.catalogId = 'other';
+              component['catalogId'] = 'other';
             }
             batch.set(id, component);
           }

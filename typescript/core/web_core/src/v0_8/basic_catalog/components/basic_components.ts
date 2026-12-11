@@ -46,7 +46,7 @@ export const TextApi = {
           .optional(),
       })
       .strict(),
-    {mixins: []},
+    {'mixins': []},
   ),
 } satisfies ComponentApi;
 
@@ -91,7 +91,7 @@ export const ImageApi = {
           .optional(),
       })
       .strict(),
-    {mixins: []},
+    {'mixins': []},
   ),
 } satisfies ComponentApi;
 
@@ -164,7 +164,7 @@ export const IconApi = {
         ),
       })
       .strict(),
-    {mixins: []},
+    {'mixins': []},
   ),
 } satisfies ComponentApi;
 
@@ -186,7 +186,7 @@ export const VideoApi = {
         ),
       })
       .strict(),
-    {mixins: []},
+    {'mixins': []},
   ),
 } satisfies ComponentApi;
 
@@ -219,7 +219,7 @@ export const AudioPlayerApi = {
         ).optional(),
       })
       .strict(),
-    {mixins: []},
+    {'mixins': []},
   ),
 } satisfies ComponentApi;
 
@@ -263,7 +263,7 @@ export const RowApi = {
           .optional(),
       })
       .strict(),
-    {mixins: []},
+    {'mixins': []},
   ),
 } satisfies ComponentApi;
 
@@ -307,7 +307,7 @@ export const ColumnApi = {
           .optional(),
       })
       .strict(),
-    {mixins: []},
+    {'mixins': []},
   ),
 } satisfies ComponentApi;
 
@@ -347,7 +347,7 @@ export const ListApi = {
           .optional(),
       })
       .strict(),
-    {mixins: []},
+    {'mixins': []},
   ),
 } satisfies ComponentApi;
 
@@ -359,7 +359,7 @@ export const CardApi = {
         'child': z.string().describe('The ID of the component to be rendered inside the card.'),
       })
       .strict(),
-    {mixins: []},
+    {'mixins': []},
   ),
 } satisfies ComponentApi;
 
@@ -393,7 +393,7 @@ export const TabsApi = {
           ),
       })
       .strict(),
-    {mixins: []},
+    {'mixins': []},
   ),
 } satisfies ComponentApi;
 
@@ -408,7 +408,7 @@ export const DividerApi = {
           .optional(),
       })
       .strict(),
-    {mixins: []},
+    {'mixins': []},
   ),
 } satisfies ComponentApi;
 
@@ -427,7 +427,7 @@ export const ModalApi = {
           .describe('The ID of the component to be displayed inside the modal.'),
       })
       .strict(),
-    {mixins: []},
+    {'mixins': []},
   ),
 } satisfies ComponentApi;
 
@@ -480,7 +480,7 @@ export const ButtonApi = {
         ),
       })
       .strict(),
-    {mixins: []},
+    {'mixins': []},
   ),
 } satisfies ComponentApi;
 
@@ -513,7 +513,7 @@ export const CheckBoxApi = {
         ),
       })
       .strict(),
-    {mixins: []},
+    {'mixins': []},
   ),
 } satisfies ComponentApi;
 
@@ -554,7 +554,7 @@ export const TextFieldApi = {
           .optional(),
       })
       .strict(),
-    {mixins: []},
+    {'mixins': []},
   ),
 } satisfies ComponentApi;
 
@@ -578,7 +578,7 @@ export const DateTimeInputApi = {
         'enableTime': z.boolean().describe('If true, allows the user to select a time.').optional(),
       })
       .strict(),
-    {mixins: []},
+    {'mixins': []},
   ),
 } satisfies ComponentApi;
 
@@ -636,7 +636,7 @@ export const MultipleChoiceApi = {
           .optional(),
       })
       .strict(),
-    {mixins: []},
+    {'mixins': []},
   ),
 } satisfies ComponentApi;
 
@@ -671,7 +671,7 @@ export const SliderApi = {
         'maxValue': z.number().describe('The maximum value of the slider.').optional(),
       })
       .strict(),
-    {mixins: []},
+    {'mixins': []},
   ),
 } satisfies ComponentApi;
 
@@ -690,7 +690,7 @@ export const ThemeSchema = spec(
         .optional(),
     })
     .strict(),
-  {closure: 'none'},
+  {'closure': 'none'},
 );
 
 export const BASIC_COMPONENTS: ComponentApi[] = [

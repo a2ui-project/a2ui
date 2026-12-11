@@ -567,8 +567,10 @@ export const DateTimeInputApi = {
           {
             allOf: [
               {
-                if: {type: 'string'},
-                then: {oneOf: [{format: 'date'}, {format: 'time'}, {format: 'date-time'}]},
+                'if': {'type': 'string'},
+                'then': {
+                  'oneOf': [{'format': 'date'}, {'format': 'time'}, {'format': 'date-time'}],
+                },
               },
             ],
           },
@@ -580,8 +582,10 @@ export const DateTimeInputApi = {
           {
             allOf: [
               {
-                if: {type: 'string'},
-                then: {oneOf: [{format: 'date'}, {format: 'time'}, {format: 'date-time'}]},
+                'if': {'type': 'string'},
+                'then': {
+                  'oneOf': [{'format': 'date'}, {'format': 'time'}, {'format': 'date-time'}],
+                },
               },
             ],
           },

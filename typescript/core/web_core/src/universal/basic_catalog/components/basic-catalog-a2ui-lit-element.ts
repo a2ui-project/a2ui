@@ -26,15 +26,6 @@ import {
 } from './accessibility.js';
 
 /**
- * The resolved props this base class reads. Not every protocol version
- * defines all of them, so each one is optional.
- */
-interface CommonResolvedProps {
-  weight?: number;
-  accessibility?: ResolvedAccessibilityAttributes;
-}
-
-/**
  * Internal base class for the built-in Basic Catalog components.
  *
  * Extends `A2uiLitElement` to inject global basic catalog CSS, map `props.weight` to flex,
@@ -66,14 +57,14 @@ export abstract class BasicCatalogA2uiLitElement<Api extends ComponentApi> exten
   override willUpdate(changedProperties: Map<string, any>) {
     super.willUpdate(changedProperties);
 
-    const props = this.controller?.props as CommonResolvedProps | undefined;
-    if (props && props.weight !== undefined) {
-      this.style.flex = String(props.weight);
+    const props = this.controller?.props as Record<string, unknown> | undefined;
+    if (props && props['weight'] !== undefined) {
+      this.style.flex = String(props['weight']);
     } else {
       this.style.removeProperty('flex');
     }
 
-    const primaryColor = this.context?.theme?.primaryColor;
+    const primaryColor = this.context?.theme?.['primaryColor'];
     if (typeof primaryColor === 'string' && isValidCssColor(primaryColor)) {
       this.style.setProperty('--a2ui-color-primary', primaryColor);
       this.style.setProperty(

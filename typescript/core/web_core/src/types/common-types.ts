@@ -50,7 +50,7 @@ export const DataBindingSchema = z
     'path': z.string().describe('A JSON Pointer path to a value in the data model.').optional(),
     '@path': z.string().describe('A JSON Pointer path to a value in the data model.').optional(),
   })
-  .refine(data => data['@path'] !== undefined || data.path !== undefined, {
+  .refine(data => data['@path'] !== undefined || data['path'] !== undefined, {
     message: "Either '@path' or 'path' must be provided.",
   })
   .describe('REF:common_types.json#/$defs/DataBinding');
@@ -77,7 +77,7 @@ export const FunctionCallSchema = z
       .optional(),
   })
   .strict()
-  .refine(data => data['@call'] !== undefined || data.call !== undefined, {
+  .refine(data => data['@call'] !== undefined || data['call'] !== undefined, {
     message: "Either '@call' or 'call' must be provided.",
   })
   .describe(
@@ -328,7 +328,7 @@ export const FunctionCommonSchema = z
       .describe('The catalog ID for this function, overriding any surface-level default catalogId.')
       .optional(),
   })
-  .refine(data => data['@call'] !== undefined || data.call !== undefined, {
+  .refine(data => data['@call'] !== undefined || data['call'] !== undefined, {
     message: "Either '@call' or 'call' must be provided.",
   })
   .describe(
@@ -347,7 +347,7 @@ export const IndexSystemFunctionSchema = z
       })
       .optional(),
   })
-  .refine(data => data['@call'] !== undefined || data.call !== undefined, {
+  .refine(data => data['@call'] !== undefined || data['call'] !== undefined, {
     message: "Either '@call' or 'call' must be '@index'.",
   })
   .describe(

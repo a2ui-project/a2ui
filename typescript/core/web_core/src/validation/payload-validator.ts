@@ -262,7 +262,7 @@ export class PayloadValidator {
     const properties = split.properties;
     // Decides which nested calls run in this catalog; see
     // `nestedCallRunsInCatalog`.
-    const rawCatalogId = split.mixins.catalogId?.value;
+    const rawCatalogId = split.mixins['catalogId']?.value;
     const componentCatalogId = typeof rawCatalogId === 'string' ? rawCatalogId : undefined;
 
     if (!componentApi) {
@@ -820,18 +820,17 @@ export class PayloadValidator {
 function zodIssuesToDetails(issues: readonly z.ZodIssue[], prefix = ''): A2uiErrorDetail[] {
   return issues.map(issue => {
     const segments = issue.path.map(s => String(s).replace(/~/g, '~0').replace(/\//g, '~1'));
-    if (
-      issue.code === 'unrecognized_keys' &&
-      'keys' in issue &&
-      Array.isArray(issue.keys) &&
-      issue.keys.length > 0
-    ) {
-      segments.push(String(issue.keys[0]).replace(/~/g, '~0').replace(/\//g, '~1'));
+    if (issue.code === 'unrecognized_keys') {
+      const keys = (issue as z.ZodUnrecognizedKeysIssue).keys;
+      if (Array.isArray(keys) && keys.length > 0) {
+        segments.push(String(keys[0]).replace(/~/g, '~0').replace(/\//g, '~1'));
+      }
     }
     const relPath = segments.length > 0 ? `/${segments.join('/')}` : '';
     const fullPath = `${prefix}${relPath}` || '/';
     const isMissing =
-      (issue.code === 'invalid_type' && 'received' in issue && issue.received === 'undefined') ||
+      (issue.code === 'invalid_type' &&
+        (issue as z.ZodInvalidTypeIssue).received === 'undefined') ||
       issue.message === 'Required';
     return {
       path: fullPath,
@@ -852,7 +851,9 @@ function zodIssuesToDetails(issues: readonly z.ZodIssue[], prefix = ''): A2uiErr
  * @return New object without `id` or `component`.
  */
 function stripStructuralKeys(comp: Record<string, unknown>): Record<string, unknown> {
-  const {id: _id, component: _component, ...properties} = comp;
+  const properties: Record<string, unknown> = {...comp};
+  delete properties['id'];
+  delete properties['component'];
   return properties;
 }
 
@@ -887,11 +888,11 @@ const DYNAMIC_TYPE_REF =
   /^REF:[^|#]*#\/\$defs\/(DynamicString|DynamicNumber|DynamicBoolean|DynamicStringList|DynamicValue)(?:\||$)/;
 
 const EXPECTED_DYNAMIC_RETURN_TYPES: Readonly<Record<string, string>> = {
-  DynamicString: 'string',
-  DynamicNumber: 'number',
-  DynamicBoolean: 'boolean',
-  DynamicStringList: 'array',
-  DynamicValue: 'any',
+  'DynamicString': 'string',
+  'DynamicNumber': 'number',
+  'DynamicBoolean': 'boolean',
+  'DynamicStringList': 'array',
+  'DynamicValue': 'any',
 };
 
 /** Unwraps one layer of Zod modifier (`optional`, `default`, `effects`, `lazy`, etc.). */

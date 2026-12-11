@@ -47,6 +47,7 @@ jobs:
       # `steps.all` only runs for scheduled and manual runs; when it is
       # skipped its output is empty and the filter result is used.
       renderers: ${{ steps.all.outputs.yes || steps.filter.outputs.renderers }}
+      web_core: ${{ steps.all.outputs.yes || steps.filter.outputs.web_core }}
       tools: ${{ steps.all.outputs.yes || steps.filter.outputs.tools }}
       samples: ${{ steps.all.outputs.yes || steps.filter.outputs.samples }}
       other: ${{ steps.all.outputs.yes || steps.filter.outputs.other }}
@@ -76,6 +77,14 @@ jobs:
             # branch protection required status checks.
             renderers:
               - 'typescript/**'
+              - 'conformance/**'
+              - 'catalogs/**'
+              - 'package.json'
+              - 'yarn.lock'
+              - '.github/workflows/web_ci.yml'
+              - '.github/actions/setup-node/**'
+            web_core:
+              - 'typescript/core/web_core/**'
               - 'conformance/**'
               - 'catalogs/**'
               - 'package.json'
@@ -132,6 +141,9 @@ jobs:
         env:
           A2UI_CONFORMANCE_MANIFEST_DIR: ${{ runner.temp }}/a2ui-manifest
         run: eval "yarn workspaces foreach -A $RENDERERS_INC -p --topological-dev run test"
+      - name: Test @a2ui/web_core Closure ADVANCED
+        if: ${{ needs.changes.outputs.web_core == 'true' }}
+        run: yarn workspace @a2ui/web_core run test:closure
       - uses: ./.github/actions/setup-python
       - name: Check web_core executed cases
         run: |

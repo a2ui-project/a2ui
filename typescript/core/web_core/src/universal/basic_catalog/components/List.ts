@@ -23,16 +23,16 @@ import type {ListSupportedApis} from './supported_apis.js';
 import type {ResolvedChildList} from '../../index.js';
 
 const ALIGN_MAP: Record<string, string> = {
-  start: 'flex-start',
-  center: 'center',
-  end: 'flex-end',
-  stretch: 'stretch',
-  baseline: 'baseline',
+  'start': 'flex-start',
+  'center': 'center',
+  'end': 'flex-end',
+  'stretch': 'stretch',
+  'baseline': 'baseline',
 };
 
 function getChildKey(child: any): string {
   return typeof child === 'object' && child !== null
-    ? `${child.basePath ?? ''}/${child.id}`
+    ? `${child['basePath'] ?? ''}/${child['id']}`
     : String(child);
 }
 
@@ -81,17 +81,17 @@ export class A2uiListElement extends BasicCatalogA2uiLitElement<ListSupportedApi
     const props = this.controller.props;
     if (!props) return nothing;
 
-    const children: ResolvedChildList = (Array.isArray(props.children) ? props.children : [])
+    const children: ResolvedChildList = (Array.isArray(props['children']) ? props['children'] : [])
       // An unresolved child renders nothing and gets no item: an empty <li> would still show a
       // marker and take a gap.
       .filter(child => this.isChildResolved(child));
     const listStyle = (props as any).listStyle;
-    const direction = props.direction || 'vertical';
-    const alignItems = props.align ? (ALIGN_MAP[props.align] ?? 'stretch') : undefined;
-    const listInlineStyle = alignItems ? styleMap({alignItems}) : nothing;
+    const direction = props['direction'] || 'vertical';
+    const alignItems = props['align'] ? (ALIGN_MAP[props['align']] ?? 'stretch') : undefined;
+    const listInlineStyle = alignItems ? styleMap({'alignItems': alignItems}) : nothing;
 
-    const a11yLabel = getAccessibilityLabel(props.accessibility);
-    const a11yDescription = getAccessibilityDescription(props.accessibility);
+    const a11yLabel = getAccessibilityLabel(props['accessibility']);
+    const a11yDescription = getAccessibilityDescription(props['accessibility']);
 
     if (listStyle === 'ordered') {
       return html`

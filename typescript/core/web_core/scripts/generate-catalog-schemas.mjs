@@ -120,18 +120,29 @@ export function findReferencedDefName(schema, commonDefs) {
 }
 
 /**
- * Returns a JSON value as a JS expression, with identifier keys unquoted.
+ * Returns a JSON value as a JS expression with all object keys quoted so
+ * Closure Compiler ADVANCED mode preserves JSON Schema keywords.
  */
 export function literal(value) {
   if (Array.isArray(value)) return `[${value.map(literal).join(', ')}]`;
   if (value && typeof value === 'object') {
     const entries = Object.entries(value).map(
-      ([key, item]) =>
-        `${/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key) ? key : JSON.stringify(key)}: ${literal(item)}`,
+      ([key, item]) => `${JSON.stringify(key)}: ${literal(item)}`,
     );
     return `{${entries.join(', ')}}`;
   }
   return JSON.stringify(value);
+}
+
+/**
+ * Formats a `SpecAnnotation` object literal: its top-level TypeScript interface
+ * fields (`closure`, `keywords`, `allOf`, `required`) stay unquoted so Closure
+ * Compiler matches them with dot accesses in `spec_shape.ts`, while nested JSON
+ * Schema values (`keywords`, `allOf`) have all keys quoted.
+ */
+function annotationLiteral(annotation) {
+  const entries = Object.entries(annotation).map(([key, item]) => `${key}: ${literal(item)}`);
+  return `{${entries.join(', ')}}`;
 }
 
 /**
@@ -441,7 +452,7 @@ function annotatedNode(schema, ctx, generated = generateNode(schema, ctx)) {
   if (ctx.commonTypesUri === undefined) return {code: generated.code, prediction: schema};
   const annotation = annotationFor(schema, generated.prediction);
   if (!annotation) return {code: generated.code, prediction: schema};
-  return {code: `spec(${generated.code}, ${literal(annotation)})`, prediction: schema};
+  return {code: `spec(${generated.code}, ${annotationLiteral(annotation)})`, prediction: schema};
 }
 
 /**
@@ -674,7 +685,7 @@ function generateDefModel(name, schema, ctx) {
     ({code, prediction} = generateNode(effectiveSchema, ctx));
   }
   const annotation = annotationFor(effectiveSchema, prediction);
-  const extra = annotation ? `, ${literal(annotation)}` : '';
+  const extra = annotation ? `, ${annotationLiteral(annotation)}` : '';
   return `export const ${defModelName(name)} = specDef('${name}', ${code}${extra});\n\n`;
 }
 
@@ -948,7 +959,7 @@ export function generateFunctionsFile(version, catalogJson, commonDefs, options 
       // Every argument model is annotated, which marks it as one whose call
       // schema `toJson` computes.
       const annotation = annotationFor(argsSchema ?? {type: 'object', properties: {}}, prediction);
-      bodyCode += `, ${literal(annotation ?? {closure: 'none'})})`;
+      bodyCode += `, ${annotationLiteral(annotation ?? {closure: 'none'})})`;
     }
     bodyCode += `,\n`;
     bodyCode += `};\n\n`;

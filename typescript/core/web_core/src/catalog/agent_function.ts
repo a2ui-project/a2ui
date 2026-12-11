@@ -322,7 +322,7 @@ function referencesCatalogDefs(
   jsonSchema: Readonly<Record<string, unknown>>,
   catalogDefs: Readonly<Record<string, unknown>>,
 ): boolean {
-  const localDefs = isPlainDefsMap(jsonSchema.$defs) ? jsonSchema.$defs : undefined;
+  const localDefs = isPlainDefsMap(jsonSchema['$defs']) ? jsonSchema['$defs'] : undefined;
   const visited = new Set<unknown>();
   const scan = (node: unknown): boolean => {
     if (typeof node !== 'object' || node === null || visited.has(node)) return false;
@@ -331,8 +331,8 @@ function referencesCatalogDefs(
       return node.some(scan);
     }
     const obj = node as Record<string, unknown>;
-    if (typeof obj.$ref === 'string' && obj.$ref.startsWith('#/$defs/')) {
-      const defName = obj.$ref
+    if (typeof obj['$ref'] === 'string' && obj['$ref'].startsWith('#/$defs/')) {
+      const defName = obj['$ref']
         .slice('#/$defs/'.length)
         .split('/')[0]
         .replace(/~1/g, '/')
@@ -370,11 +370,11 @@ export function bindAgentFunctionDefs(
   if (!hasCatalogRefs && fn.boundCatalogDefs === undefined) {
     return fn;
   }
-  const localDefs = isPlainDefsMap(jsonSchema.$defs) ? jsonSchema.$defs : undefined;
+  const localDefs = isPlainDefsMap(jsonSchema['$defs']) ? jsonSchema['$defs'] : undefined;
   const rootDoc: Record<string, unknown> = hasCatalogRefs
     ? {
         ...jsonSchema,
-        $defs: {...catalogDefs, ...localDefs},
+        '$defs': {...catalogDefs, ...localDefs},
       }
     : {...jsonSchema};
   const resolvedSchema =

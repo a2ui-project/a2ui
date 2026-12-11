@@ -396,7 +396,7 @@ describe('A2uiLitElement', () => {
     const nodeSurface = nodeProcessor.model.getSurface('node-surface')!;
     const resolver = new NodeResolver(nodeSurface, basicCatalog);
     const root = getValue(resolver.rootNode)!;
-    const [childNode, missingNode] = peekValue(root.props).children as any[];
+    const [childNode, missingNode] = peekValue(root.props)['children'] as any[];
     assert.strictEqual(childNode.componentId, 'child_id');
     assert.strictEqual(missingNode.isPlaceholder, true);
 

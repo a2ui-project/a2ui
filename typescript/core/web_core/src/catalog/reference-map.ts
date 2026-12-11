@@ -115,12 +115,16 @@ function checkJsonSchemaRef(
   schema: Record<string, unknown>,
   options: ChildRefAnalysisOptions,
 ): ChildRefAnalysis {
-  const ref = typeof schema.$ref === 'string' ? schema.$ref : '';
+  const ref = typeof schema['$ref'] === 'string' ? schema['$ref'] : '';
   const directMatch = checkDirectJsonRef(ref, options);
   if (directMatch) return directMatch;
 
-  if (schema.type === 'array' && typeof schema.items === 'object' && schema.items !== null) {
-    const itemsRes = checkJsonSchemaRef(schema.items as Record<string, unknown>, options);
+  if (
+    schema['type'] === 'array' &&
+    typeof schema['items'] === 'object' &&
+    schema['items'] !== null
+  ) {
+    const itemsRes = checkJsonSchemaRef(schema['items'] as Record<string, unknown>, options);
     if (itemsRes.isChild || itemsRes.isChildList) {
       return {isChild: false, isChildList: true};
     }
@@ -130,11 +134,11 @@ function checkJsonSchemaRef(
   if (combinerMatch) return combinerMatch;
 
   const props =
-    typeof schema.properties === 'object' && schema.properties !== null
-      ? (schema.properties as Record<string, unknown>)
+    typeof schema['properties'] === 'object' && schema['properties'] !== null
+      ? (schema['properties'] as Record<string, unknown>)
       : undefined;
   if (
-    schema.type === 'object' &&
+    schema['type'] === 'object' &&
     props &&
     ((Object.hasOwn(props, 'componentId') &&
       (Object.hasOwn(props, 'path') || Object.hasOwn(props, 'dataBinding'))) ||
@@ -328,7 +332,7 @@ function analyzeSchemaNode(
   options: ChildRefAnalysisOptions,
   path: Set<unknown>,
 ): ChildRefAnalysis {
-  if (!('_def' in schema) || !(schema as z.ZodTypeAny)._def) {
+  if (!(schema as {_def?: unknown})._def) {
     return checkJsonSchemaRef(schema as Record<string, unknown>, options);
   }
 
@@ -397,8 +401,8 @@ function analyzeSchemaNode(
 
   if (typeName === 'ZodPipeline') {
     const def = current._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-    const pipeIn = def['in'];
-    const pipeOut = def['out'];
+    const pipeIn = def.in;
+    const pipeOut = def.out;
     const inField = unwrapZodField(pipeIn);
     if (inField.hasTransform) {
       const inRes = analyzeChildRefSchemaOnPath(pipeIn, options, nextPath);

@@ -49,7 +49,7 @@ export function isValidCssColor(color: unknown): boolean {
  */
 export const BasicCatalogThemeSchema = z
   .object({
-    primaryColor: z
+    'primaryColor': z
       .string()
       .refine(
         val => isValidCssColor(val),
@@ -59,13 +59,13 @@ export const BasicCatalogThemeSchema = z
       .describe(
         "The primary brand color used for highlights (e.g., primary buttons, active borders). Renderers may generate variants of this color for different contexts. Format: Hexadecimal code, named color, or functional notation (e.g., '#00BFFF', 'red', 'rgb(255, 0, 0)').",
       ),
-    iconUrl: z
+    'iconUrl': z
       .string()
       .optional()
       .describe(
         'A URL for an image that identifies the agent or tool associated with the surface.',
       ),
-    agentDisplayName: z
+    'agentDisplayName': z
       .string()
       .optional()
       .describe(

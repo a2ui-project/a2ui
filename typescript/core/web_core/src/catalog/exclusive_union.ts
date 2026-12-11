@@ -25,6 +25,11 @@ import {ignoreOverride, parseDef, type OverrideCallback} from 'zod-to-json-schem
  */
 const exclusiveGuards = new WeakSet<z.ZodTypeDef>();
 
+/** Whether `def` is the guard definition created by {@link exclusiveUnion}. */
+export function isExclusiveUnionGuard(def: z.ZodTypeDef | undefined): boolean {
+  return def !== undefined && exclusiveGuards.has(def);
+}
+
 /**
  * Returns a schema that accepts a value only when exactly one of `branches`
  * accepts it, the semantics of a JSON Schema `oneOf`. A plain `z.union` has
@@ -66,5 +71,7 @@ export const exclusiveUnionOverride: OverrideCallback = (def, refs) => {
       parseDef(option._def, {...refs, currentPath: [...refs.currentPath, 'oneOf', `${index}`]}),
     )
     .filter(branch => branch !== undefined);
-  return def.description === undefined ? {oneOf} : {oneOf, description: def.description};
+  return def.description === undefined
+    ? {'oneOf': oneOf}
+    : {'oneOf': oneOf, 'description': def.description};
 };

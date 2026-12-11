@@ -53,16 +53,16 @@ describe('GenericBinder Checkable Trait', () => {
         name: 'required',
         returnType: 'boolean',
         schema: z.object({value: z.unknown()}),
-        execute: (args: Record<string, unknown>) => !!args.value,
+        execute: (args: Record<string, unknown>) => !!args['value'],
       },
       {
         name: 'min_length',
         returnType: 'boolean',
         schema: z.object({value: z.unknown(), min: z.number()}),
         execute: (args: Record<string, unknown>) =>
-          typeof args.value === 'string' &&
-          typeof args.min === 'number' &&
-          args.value.length >= args.min,
+          typeof args['value'] === 'string' &&
+          typeof args['min'] === 'number' &&
+          args['value'].length >= args['min'],
       },
     ];
     const mockCatalog = new Catalog('test', '0.9', [], mockFunctions);
@@ -196,8 +196,8 @@ describe('GenericBinder Checkable Trait', () => {
     const context = new ComponentContext(surface, 'c3');
     const binder = new GenericBinder<Record<string, unknown>>(context, schema);
 
-    assert.strictEqual(binder.snapshot.isValid, false);
-    assert.deepStrictEqual(binder.snapshot.validationErrors, ['Validation failed']);
+    assert.strictEqual(binder.snapshot['isValid'], false);
+    assert.deepStrictEqual(binder.snapshot['validationErrors'], ['Validation failed']);
   });
 
   it('should default to valid if checks array is empty', () => {
@@ -217,8 +217,8 @@ describe('GenericBinder Checkable Trait', () => {
     const context = new ComponentContext(surface, 'c4');
     const binder = new GenericBinder<Record<string, unknown>>(context, schema);
 
-    assert.strictEqual(binder.snapshot.isValid, true);
-    assert.deepStrictEqual(binder.snapshot.validationErrors, []);
+    assert.strictEqual(binder.snapshot['isValid'], true);
+    assert.deepStrictEqual(binder.snapshot['validationErrors'], []);
   });
 
   it('should resolve ACTION binding and dispatch resolved payload', () => {
@@ -855,10 +855,10 @@ describe('GenericBinder Checkable Trait', () => {
       const behavior = scrapeSchemaBehavior(objSchema);
       assert.strictEqual(behavior.type, 'OBJECT');
       if (behavior.type === 'OBJECT') {
-        assert.strictEqual(behavior.shape.checkableField.type, 'CHECKABLE');
-        assert.strictEqual(behavior.shape.rulesField.type, 'CHECKABLE');
-        assert.strictEqual(behavior.shape.checks.type, 'STATIC');
-        assert.strictEqual(behavior.shape.customProp.type, 'STATIC');
+        assert.strictEqual(behavior.shape['checkableField'].type, 'CHECKABLE');
+        assert.strictEqual(behavior.shape['rulesField'].type, 'CHECKABLE');
+        assert.strictEqual(behavior.shape['checks'].type, 'STATIC');
+        assert.strictEqual(behavior.shape['customProp'].type, 'STATIC');
       }
 
       // Do not short-circuit to DYNAMIC if property is a nested ZodObject or ZodArray
@@ -871,8 +871,8 @@ describe('GenericBinder Checkable Trait', () => {
       const nestedBehavior = scrapeSchemaBehavior(nestedSchema);
       assert.strictEqual(nestedBehavior.type, 'OBJECT');
       if (nestedBehavior.type === 'OBJECT') {
-        assert.strictEqual(nestedBehavior.shape.value.type, 'OBJECT');
-        assert.strictEqual(nestedBehavior.shape.text.type, 'ARRAY');
+        assert.strictEqual(nestedBehavior.shape['value'].type, 'OBJECT');
+        assert.strictEqual(nestedBehavior.shape['text'].type, 'ARRAY');
       }
     });
   });
@@ -908,9 +908,9 @@ describe('GenericBinder Checkable Trait', () => {
       const binder = new GenericBinder<Record<string, unknown>>(context, unannotatedSchema);
 
       // Data is passed through as-is rather than being misinterpreted as reactive bindings
-      assert.deepStrictEqual(binder.snapshot.customProp, {path: '/rawTitle'});
-      assert.deepStrictEqual(binder.snapshot.items, {componentId: 'card-view', path: '/cards'});
-      assert.deepStrictEqual(binder.snapshot.handleClick, {
+      assert.deepStrictEqual(binder.snapshot['customProp'], {path: '/rawTitle'});
+      assert.deepStrictEqual(binder.snapshot['items'], {componentId: 'card-view', path: '/cards'});
+      assert.deepStrictEqual(binder.snapshot['handleClick'], {
         event: {
           name: 'custom_click',
           context: {userId: {path: '/user/id'}},
@@ -1416,11 +1416,11 @@ describe('GenericBinder Checkable Trait', () => {
       schema,
     );
 
-    assert.strictEqual(binder.snapshot.label, 'Pick');
-    assert.strictEqual(binder.snapshot.event, 'picked');
-    assert.strictEqual(binder.snapshot.functionCall, 'pick');
-    assert.deepStrictEqual(binder.snapshot.options, [{label: 'Red', event: 'red'}, 'Blue']);
-    assert.strictEqual(typeof binder.snapshot.onPick, 'function');
+    assert.strictEqual(binder.snapshot['label'], 'Pick');
+    assert.strictEqual(binder.snapshot['event'], 'picked');
+    assert.strictEqual(binder.snapshot['functionCall'], 'pick');
+    assert.deepStrictEqual(binder.snapshot['options'], [{label: 'Red', event: 'red'}, 'Blue']);
+    assert.strictEqual(typeof binder.snapshot['onPick'], 'function');
   });
 
   it('scrapeSchemaBehavior returns the same tree for the same schema', () => {
@@ -1880,7 +1880,7 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
       name: 'required',
       returnType: 'boolean',
       schema: z.object({value: z.unknown()}),
-      execute: (args: Record<string, unknown>) => Boolean(args.value),
+      execute: (args: Record<string, unknown>) => Boolean(args['value']),
     };
     const catalog = new Catalog('test-v1', '1.0', [], [required]);
     const surface = new SurfaceModel('s1', catalog);
@@ -1933,15 +1933,16 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
     );
 
     // Synchronous initial snapshot includes top-level, nested, and array-element validation state
-    assert.strictEqual(binder.snapshot.isValid, false);
-    assert.deepStrictEqual(binder.snapshot.validationErrors, ['Top required']);
-    assert.strictEqual((binder.snapshot.nested as Record<string, unknown>).isValid, false);
-    assert.deepStrictEqual((binder.snapshot.nested as Record<string, unknown>).validationErrors, [
-      'Nested required',
-    ]);
-    const initialItems = binder.snapshot.items as Record<string, unknown>[];
-    assert.strictEqual(initialItems[0].isValid, false);
-    assert.deepStrictEqual(initialItems[0].validationErrors, ['Item 0 required']);
+    assert.strictEqual(binder.snapshot['isValid'], false);
+    assert.deepStrictEqual(binder.snapshot['validationErrors'], ['Top required']);
+    assert.strictEqual((binder.snapshot['nested'] as Record<string, unknown>)['isValid'], false);
+    assert.deepStrictEqual(
+      (binder.snapshot['nested'] as Record<string, unknown>)['validationErrors'],
+      ['Nested required'],
+    );
+    const initialItems = binder.snapshot['items'] as Record<string, unknown>[];
+    assert.strictEqual(initialItems[0]['isValid'], false);
+    assert.deepStrictEqual(initialItems[0]['validationErrors'], ['Item 0 required']);
 
     const sub = binder.subscribe(() => {});
 
@@ -1955,30 +1956,31 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
       items: [{checks: checkRule('Item 0 required')}],
     };
     assert.strictEqual(Object.hasOwn(binder.snapshot, 'extra'), false);
-    assert.strictEqual(binder.snapshot.isValid, false);
-    assert.deepStrictEqual(binder.snapshot.validationErrors, ['Top required']);
-    assert.strictEqual((binder.snapshot.nested as Record<string, unknown>).isValid, false);
-    assert.deepStrictEqual((binder.snapshot.nested as Record<string, unknown>).validationErrors, [
-      'Nested required',
-    ]);
-    const updatedItems = binder.snapshot.items as Record<string, unknown>[];
-    assert.strictEqual(updatedItems[0].isValid, false);
-    assert.deepStrictEqual(updatedItems[0].validationErrors, ['Item 0 required']);
+    assert.strictEqual(binder.snapshot['isValid'], false);
+    assert.deepStrictEqual(binder.snapshot['validationErrors'], ['Top required']);
+    assert.strictEqual((binder.snapshot['nested'] as Record<string, unknown>)['isValid'], false);
+    assert.deepStrictEqual(
+      (binder.snapshot['nested'] as Record<string, unknown>)['validationErrors'],
+      ['Nested required'],
+    );
+    const updatedItems = binder.snapshot['items'] as Record<string, unknown>[];
+    assert.strictEqual(updatedItems[0]['isValid'], false);
+    assert.deepStrictEqual(updatedItems[0]['validationErrors'], ['Item 0 required']);
 
     // Reactive data update updates top-level, nested, and array-element validation state
     surface.dataModel.set('/v', 'non-empty');
     await new Promise(resolve => setTimeout(resolve, 0));
-    assert.strictEqual(binder.snapshot.isValid, true);
-    assert.deepStrictEqual(binder.snapshot.validationErrors, []);
-    assert.deepStrictEqual(binder.snapshot.validationResults, []);
-    assert.strictEqual((binder.snapshot.nested as Record<string, unknown>).isValid, true);
+    assert.strictEqual(binder.snapshot['isValid'], true);
+    assert.deepStrictEqual(binder.snapshot['validationErrors'], []);
+    assert.deepStrictEqual(binder.snapshot['validationResults'], []);
+    assert.strictEqual((binder.snapshot['nested'] as Record<string, unknown>)['isValid'], true);
     assert.deepStrictEqual(
-      (binder.snapshot.nested as Record<string, unknown>).validationErrors,
+      (binder.snapshot['nested'] as Record<string, unknown>)['validationErrors'],
       [],
     );
-    const reactiveItems = binder.snapshot.items as Record<string, unknown>[];
-    assert.strictEqual(reactiveItems[0].isValid, true);
-    assert.deepStrictEqual(reactiveItems[0].validationErrors, []);
+    const reactiveItems = binder.snapshot['items'] as Record<string, unknown>[];
+    assert.strictEqual(reactiveItems[0]['isValid'], true);
+    assert.deepStrictEqual(reactiveItems[0]['validationErrors'], []);
 
     // Component update omitting `checks`, `nested`, `items`, and `value` clears validation state
     compModel.properties = {};
@@ -2047,8 +2049,8 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
     const scrapedObj = scrapeSchemaBehavior(RecObject);
     assert.strictEqual(scrapedObj.type, 'OBJECT');
     if (scrapedObj.type === 'OBJECT') {
-      assert.deepStrictEqual(scrapedObj.shape.label, {type: 'DYNAMIC'});
-      assert.deepStrictEqual(scrapedObj.shape.next, {type: 'STATIC'});
+      assert.deepStrictEqual(scrapedObj.shape['label'], {type: 'DYNAMIC'});
+      assert.deepStrictEqual(scrapedObj.shape['next'], {type: 'STATIC'});
     }
 
     const RecPipe: z.ZodTypeAny = z.lazy(() => RecPipe.pipe(z.boolean()));
@@ -2057,7 +2059,7 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
     );
     assert.strictEqual(scrapedRecPipe.type, 'OBJECT');
     if (scrapedRecPipe.type === 'OBJECT') {
-      assert.deepStrictEqual(scrapedRecPipe.shape.flag, {type: 'DYNAMIC', isBoolean: true});
+      assert.deepStrictEqual(scrapedRecPipe.shape['flag'], {type: 'DYNAMIC', isBoolean: true});
     }
   });
 
@@ -2096,15 +2098,15 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
     const scrapedOpenRecord = scrapeSchemaBehavior(z.record(z.unknown()));
     assert.strictEqual(scrapedOpenRecord.type, 'OBJECT');
     if (scrapedOpenRecord.type === 'OBJECT') {
-      assert.deepStrictEqual(scrapedOpenRecord.shape.children, {type: 'STRUCTURAL'});
-      assert.strictEqual(scrapedOpenRecord.shape.accessibility?.type, 'OBJECT');
+      assert.deepStrictEqual(scrapedOpenRecord.shape['children'], {type: 'STRUCTURAL'});
+      assert.strictEqual(scrapedOpenRecord.shape['accessibility']?.type, 'OBJECT');
     }
 
     const scrapedNumericRecord = scrapeSchemaBehavior(z.record(z.number()));
     assert.strictEqual(scrapedNumericRecord.type, 'OBJECT');
     if (scrapedNumericRecord.type === 'OBJECT') {
       assert.strictEqual(Object.hasOwn(scrapedNumericRecord.shape, 'children'), false);
-      assert.strictEqual(scrapedNumericRecord.shape.accessibility?.type, 'OBJECT');
+      assert.strictEqual(scrapedNumericRecord.shape['accessibility']?.type, 'OBJECT');
     }
 
     const compositeSchema = z
@@ -2150,20 +2152,22 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
     );
     const sub = binder.subscribe(() => {});
 
-    assert.strictEqual(binder.snapshot.title, 'Bound Heading');
-    assert.strictEqual(binder.snapshot.subtitle, 'Bound Sub');
-    assert.deepStrictEqual(binder.snapshot.children, [
+    assert.strictEqual(binder.snapshot['title'], 'Bound Heading');
+    assert.strictEqual(binder.snapshot['subtitle'], 'Bound Sub');
+    assert.deepStrictEqual(binder.snapshot['children'], [
       {id: 'item-tpl', basePath: '/items/0'},
       {id: 'item-tpl', basePath: '/items/1'},
     ]);
-    assert.deepStrictEqual(binder.snapshot.accessibility, {
+    assert.deepStrictEqual(binder.snapshot['accessibility'], {
       label: 'Bound Heading',
-      setLabel: (binder.snapshot.accessibility as Record<string, unknown>).setLabel,
-      setDescription: (binder.snapshot.accessibility as Record<string, unknown>).setDescription,
-      setHidden: (binder.snapshot.accessibility as Record<string, unknown>).setHidden,
+      setLabel: (binder.snapshot['accessibility'] as Record<string, unknown>)['setLabel'],
+      setDescription: (binder.snapshot['accessibility'] as Record<string, unknown>)[
+        'setDescription'
+      ],
+      setHidden: (binder.snapshot['accessibility'] as Record<string, unknown>)['setHidden'],
     });
-    assert.strictEqual(typeof binder.snapshot.onPress, 'function');
-    (binder.snapshot.onPress as () => void)();
+    assert.strictEqual(typeof binder.snapshot['onPress'], 'function');
+    (binder.snapshot['onPress'] as () => void)();
     assert.strictEqual(dispatched.length, 1);
 
     sub.unsubscribe();
@@ -2199,8 +2203,8 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
       const scraped = scrapeSchemaBehavior(recSchema);
       assert.strictEqual(scraped.type, 'OBJECT');
       if (scraped.type === 'OBJECT') {
-        assert.deepStrictEqual(scraped.shape.children, {type: 'STRUCTURAL'});
-        assert.strictEqual(scraped.shape.accessibility?.type, 'OBJECT');
+        assert.deepStrictEqual(scraped.shape['children'], {type: 'STRUCTURAL'});
+        assert.strictEqual(scraped.shape['accessibility']?.type, 'OBJECT');
       }
     }
 
@@ -2234,11 +2238,11 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
     );
     const sub = binder.subscribe(() => {});
 
-    assert.strictEqual(binder.snapshot.label, 'Dynamic Label');
-    assert.strictEqual(binder.snapshot.isValid, false);
-    assert.deepStrictEqual(binder.snapshot.validationErrors, ['Must be valid']);
-    assert.strictEqual(typeof binder.snapshot.onSelect, 'function');
-    (binder.snapshot.onSelect as () => void)();
+    assert.strictEqual(binder.snapshot['label'], 'Dynamic Label');
+    assert.strictEqual(binder.snapshot['isValid'], false);
+    assert.deepStrictEqual(binder.snapshot['validationErrors'], ['Must be valid']);
+    assert.strictEqual(typeof binder.snapshot['onSelect'], 'function');
+    (binder.snapshot['onSelect'] as () => void)();
     assert.strictEqual(dispatched.length, 1);
 
     // Switching to the static variant passes static scalars through without wrapping or mutating isValid.
@@ -2248,9 +2252,9 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
       onSelect: 'noop-tag',
       checks: 'skip',
     };
-    assert.strictEqual(binder.snapshot.label, 'Literal Label');
-    assert.strictEqual(binder.snapshot.onSelect, 'noop-tag');
-    assert.strictEqual(binder.snapshot.checks, 'skip');
+    assert.strictEqual(binder.snapshot['label'], 'Literal Label');
+    assert.strictEqual(binder.snapshot['onSelect'], 'noop-tag');
+    assert.strictEqual(binder.snapshot['checks'], 'skip');
     assert.strictEqual(Object.hasOwn(binder.snapshot, 'isValid'), false);
 
     // Verify composite ZodRecord union binds both dynamic variant properties and open template children.
@@ -2269,8 +2273,8 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
       new ComponentContext(surface, 'c-rec-union'),
       recordInUnion,
     );
-    assert.strictEqual(recBinder.snapshot.heading, 'Dynamic Label');
-    assert.deepStrictEqual(recBinder.snapshot.children, [
+    assert.strictEqual(recBinder.snapshot['heading'], 'Dynamic Label');
+    assert.deepStrictEqual(recBinder.snapshot['children'], [
       {id: 'row-tpl', basePath: '/rows/0'},
       {id: 'row-tpl', basePath: '/rows/1'},
     ]);
@@ -2305,15 +2309,15 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
     const scrapedCatchall = scrapeSchemaBehavior(catchallDynamicSchema);
     assert.strictEqual(scrapedCatchall.type, 'OBJECT');
     if (scrapedCatchall.type === 'OBJECT') {
-      assert.deepStrictEqual(scrapedCatchall.shape.staticKey, {type: 'STATIC'});
-      assert.deepStrictEqual(scrapedCatchall.shape.chainedDynamic, {type: 'DYNAMIC'});
+      assert.deepStrictEqual(scrapedCatchall.shape['staticKey'], {type: 'STATIC'});
+      assert.deepStrictEqual(scrapedCatchall.shape['chainedDynamic'], {type: 'DYNAMIC'});
       assert.deepStrictEqual(scrapedCatchall.catchall, {type: 'DYNAMIC'});
     }
 
     const scrapedComposite = scrapeSchemaBehavior(compositeCatchallSchema);
     assert.strictEqual(scrapedComposite.type, 'OBJECT');
     if (scrapedComposite.type === 'OBJECT') {
-      assert.deepStrictEqual(scrapedComposite.shape.id, {type: 'DYNAMIC'});
+      assert.deepStrictEqual(scrapedComposite.shape['id'], {type: 'DYNAMIC'});
       assert.deepStrictEqual(scrapedComposite.catchall, {type: 'DYNAMIC'});
     }
     const scrapedCompositeReversed = scrapeSchemaBehavior(
@@ -2356,18 +2360,18 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
     );
     const sub = binder.subscribe(() => {});
 
-    assert.strictEqual(binder.snapshot.staticKey, 'keep-static');
-    assert.strictEqual(binder.snapshot.chainedDynamic, 'Chained Value');
-    assert.strictEqual(binder.snapshot.customBound, 'Hello Catchall');
-    assert.strictEqual(binder.snapshot.customLiteral, 'plain-text');
-    assert.strictEqual(typeof binder.snapshot.setCustomBound, 'function');
+    assert.strictEqual(binder.snapshot['staticKey'], 'keep-static');
+    assert.strictEqual(binder.snapshot['chainedDynamic'], 'Chained Value');
+    assert.strictEqual(binder.snapshot['customBound'], 'Hello Catchall');
+    assert.strictEqual(binder.snapshot['customLiteral'], 'plain-text');
+    assert.strictEqual(typeof binder.snapshot['setCustomBound'], 'function');
     assert.strictEqual(Object.hasOwn(binder.snapshot, 'setCustomLiteral'), false);
     assert.strictEqual(Object.hasOwn(binder.snapshot, 'setStaticKey'), false);
 
     // Invoking synthesized catchall setter updates dataModel and reactively updates snapshot.
-    (binder.snapshot.setCustomBound as (v: unknown) => void)('Updated Catchall');
+    (binder.snapshot['setCustomBound'] as (v: unknown) => void)('Updated Catchall');
     assert.strictEqual(surface.dataModel.get('/dyn'), 'Updated Catchall');
-    assert.strictEqual(binder.snapshot.customBound, 'Updated Catchall');
+    assert.strictEqual(binder.snapshot['customBound'], 'Updated Catchall');
 
     // Action record binds arbitrary action keys into dispatch closures.
     const actionComp = new ComponentModel(
@@ -2385,10 +2389,10 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
       recordActionSchema,
     );
     const actionSub = actionBinder.subscribe(() => {});
-    assert.strictEqual(typeof actionBinder.snapshot.onSave, 'function');
-    assert.strictEqual(typeof actionBinder.snapshot.onCancel, 'function');
-    (actionBinder.snapshot.onSave as () => void)();
-    (actionBinder.snapshot.onCancel as () => void)();
+    assert.strictEqual(typeof actionBinder.snapshot['onSave'], 'function');
+    assert.strictEqual(typeof actionBinder.snapshot['onCancel'], 'function');
+    (actionBinder.snapshot['onSave'] as () => void)();
+    (actionBinder.snapshot['onCancel'] as () => void)();
     assert.strictEqual(dispatched.length, 2);
 
     sub.unsubscribe();
@@ -2413,16 +2417,16 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
     assert.strictEqual(defaultBehavior.type, 'OBJECT');
     assert.strictEqual(customBehavior.type, 'OBJECT');
     if (defaultBehavior.type === 'OBJECT' && customBehavior.type === 'OBJECT') {
-      assert.deepStrictEqual(defaultBehavior.shape.customChildren, {type: 'STATIC'});
-      assert.deepStrictEqual(customBehavior.shape.customChildren, {type: 'STRUCTURAL'});
+      assert.deepStrictEqual(defaultBehavior.shape['customChildren'], {type: 'STATIC'});
+      assert.deepStrictEqual(customBehavior.shape['customChildren'], {type: 'STRUCTURAL'});
     }
 
     const defaultCompBehavior = scrapeComponentBehavior(customListSchema);
     const customCompBehavior = scrapeComponentBehavior(customListSchema, customOptions);
     assert.notStrictEqual(defaultCompBehavior, customCompBehavior);
     if (defaultCompBehavior.type === 'OBJECT' && customCompBehavior.type === 'OBJECT') {
-      assert.deepStrictEqual(defaultCompBehavior.shape.customChildren, {type: 'STATIC'});
-      assert.deepStrictEqual(customCompBehavior.shape.customChildren, {type: 'STRUCTURAL'});
+      assert.deepStrictEqual(defaultCompBehavior.shape['customChildren'], {type: 'STATIC'});
+      assert.deepStrictEqual(customCompBehavior.shape['customChildren'], {type: 'STRUCTURAL'});
     }
 
     const catalog = new Catalog('custom-opts-cat', '0.9', [], []);
@@ -2445,11 +2449,11 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
       customListSchema,
       customOptions,
     );
-    assert.deepStrictEqual(defaultBinder.snapshot.customChildren, {
+    assert.deepStrictEqual(defaultBinder.snapshot['customChildren'], {
       componentId: 'kid-tpl',
       path: '/items',
     });
-    assert.deepStrictEqual(customBinder.snapshot.customChildren, [
+    assert.deepStrictEqual(customBinder.snapshot['customChildren'], [
       {id: 'kid-tpl', basePath: '/items/0'},
       {id: 'kid-tpl', basePath: '/items/1'},
     ]);
@@ -2513,12 +2517,12 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
       compositeCatchallSchema,
     );
     const compositeSub = compositeBinder.subscribe(() => {});
-    assert.strictEqual(compositeBinder.snapshot.id, 'resolved-id-42');
-    assert.strictEqual(compositeBinder.snapshot.extra, 'extra-val');
-    assert.strictEqual(typeof compositeBinder.snapshot.setId, 'function');
-    (compositeBinder.snapshot.setId as (v: unknown) => void)('updated-id-99');
+    assert.strictEqual(compositeBinder.snapshot['id'], 'resolved-id-42');
+    assert.strictEqual(compositeBinder.snapshot['extra'], 'extra-val');
+    assert.strictEqual(typeof compositeBinder.snapshot['setId'], 'function');
+    (compositeBinder.snapshot['setId'] as (v: unknown) => void)('updated-id-99');
     assert.strictEqual(surface.dataModel.get('/dynId'), 'updated-id-99');
-    assert.strictEqual(compositeBinder.snapshot.id, 'updated-id-99');
+    assert.strictEqual(compositeBinder.snapshot['id'], 'updated-id-99');
 
     for (const [idx, schema] of [
       objUnionListFirst,
@@ -2538,7 +2542,7 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
         new ComponentContext(surface, tplId),
         schema,
       );
-      assert.deepStrictEqual(tplBinder.snapshot.sections, [
+      assert.deepStrictEqual(tplBinder.snapshot['sections'], [
         {id: 'row-tpl', basePath: '/rows/0'},
         {id: 'row-tpl', basePath: '/rows/1'},
       ]);
@@ -2557,10 +2561,10 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
         new ComponentContext(surface, arrId),
         schema,
       );
-      const boundSections = arrBinder.snapshot.sections as Array<Record<string, unknown>>;
+      const boundSections = arrBinder.snapshot['sections'] as Array<Record<string, unknown>>;
       assert.strictEqual(boundSections.length, 1);
-      assert.strictEqual(boundSections[0].title, 'Bound Section');
-      assert.strictEqual(boundSections[0].child, 'leaf-1');
+      assert.strictEqual(boundSections[0]['title'], 'Bound Section');
+      assert.strictEqual(boundSections[0]['child'], 'leaf-1');
       arrBinder.dispose();
     }
 
@@ -2724,10 +2728,10 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
       new ComponentContext(surface, 'c-list-arr-objs'),
       listOrActiveArraySchema,
     );
-    const listArrItems = listArrBinder.snapshot.content as Array<Record<string, unknown>>;
+    const listArrItems = listArrBinder.snapshot['content'] as Array<Record<string, unknown>>;
     assert.strictEqual(listArrItems.length, 1);
-    assert.strictEqual(listArrItems[0].title, 'Resolved Section');
-    assert.strictEqual(typeof listArrItems[0].setTitle, 'function');
+    assert.strictEqual(listArrItems[0]['title'], 'Resolved Section');
+    assert.strictEqual(typeof listArrItems[0]['setTitle'], 'function');
     listArrBinder.dispose();
 
     surface.componentsModel.addComponent(
@@ -2742,7 +2746,7 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
       new ComponentContext(surface, 'c-list-arr-tpl'),
       listOrActiveArraySchema,
     );
-    assert.deepStrictEqual(listTplBinder.snapshot.content, [
+    assert.deepStrictEqual(listTplBinder.snapshot['content'], [
       {id: 'tpl-1', basePath: '/rows/0'},
       {id: 'tpl-1', basePath: '/rows/1'},
     ]);
@@ -2763,11 +2767,11 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
         new ComponentContext(surface, arrCompId),
         slotSchema,
       );
-      const slotArrItems = slotArrBinder.snapshot.slot as Array<Record<string, unknown>>;
+      const slotArrItems = slotArrBinder.snapshot['slot'] as Array<Record<string, unknown>>;
       assert.strictEqual(slotArrItems.length, 1);
-      assert.strictEqual(slotArrItems[0].title, 'Resolved Section');
-      assert.strictEqual(slotArrItems[0].child, 'kid-1');
-      assert.strictEqual(typeof slotArrItems[0].setTitle, 'function');
+      assert.strictEqual(slotArrItems[0]['title'], 'Resolved Section');
+      assert.strictEqual(slotArrItems[0]['child'], 'kid-1');
+      assert.strictEqual(typeof slotArrItems[0]['setTitle'], 'function');
       slotArrBinder.dispose();
 
       const strCompId = `c-slot-str-${idx}`;
@@ -2778,7 +2782,7 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
         new ComponentContext(surface, strCompId),
         slotSchema,
       );
-      assert.strictEqual(slotStrBinder.snapshot.slot, 'kid-1');
+      assert.strictEqual(slotStrBinder.snapshot['slot'], 'kid-1');
       slotStrBinder.dispose();
     }
 
@@ -2795,9 +2799,9 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
       new ComponentContext(surface, 'c-transform-pipe'),
       transformedPipelineSchema,
     );
-    const resolvedPayload = pipeBinder.snapshot.payload as Record<string, unknown>;
-    assert.strictEqual(resolvedPayload.label, 'Resolved Section');
-    assert.strictEqual(typeof resolvedPayload.onTap, 'function');
+    const resolvedPayload = pipeBinder.snapshot['payload'] as Record<string, unknown>;
+    assert.strictEqual(resolvedPayload['label'], 'Resolved Section');
+    assert.strictEqual(typeof resolvedPayload['onTap'], 'function');
     pipeBinder.dispose();
 
     // Verify (4): Explicit ACTION and ComponentId intersected or unioned with dynamic catchall (both orders)
@@ -2810,8 +2814,8 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
       const scraped = scrapeComponentBehavior(catchallSchema);
       assert.strictEqual(scraped.type, 'OBJECT');
       if (scraped.type === 'OBJECT') {
-        assert.deepStrictEqual(scraped.shape.fixed, {type: 'ACTION'});
-        assert.deepStrictEqual(scraped.shape.child, {type: 'STATIC'});
+        assert.deepStrictEqual(scraped.shape['fixed'], {type: 'ACTION'});
+        assert.deepStrictEqual(scraped.shape['child'], {type: 'STATIC'});
         assert.deepStrictEqual(scraped.catchall, {type: 'DYNAMIC'});
       }
 
@@ -2832,9 +2836,9 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
         new ComponentContext(surface, cid),
         catchallSchema,
       );
-      assert.strictEqual(typeof andBinder.snapshot.fixed, 'function');
-      assert.strictEqual(andBinder.snapshot.child, 'child-id-1');
-      assert.strictEqual(andBinder.snapshot.extra, 'Extra Dynamic');
+      assert.strictEqual(typeof andBinder.snapshot['fixed'], 'function');
+      assert.strictEqual(andBinder.snapshot['child'], 'child-id-1');
+      assert.strictEqual(andBinder.snapshot['extra'], 'Extra Dynamic');
       andBinder.dispose();
     }
 
@@ -2856,8 +2860,8 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
         new ComponentContext(surface, cid),
         unionSchema,
       );
-      assert.deepStrictEqual(uBinder.snapshot.meta, {path: '/secTitle'});
-      assert.strictEqual(uBinder.snapshot.extra, 'Extra Dynamic');
+      assert.deepStrictEqual(uBinder.snapshot['meta'], {path: '/secTitle'});
+      assert.strictEqual(uBinder.snapshot['extra'], 'Extra Dynamic');
       uBinder.dispose();
     }
 
@@ -2879,10 +2883,10 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
       new ComponentContext(surface, 'c-oneof-comp'),
       oneOfCompSchema,
     );
-    assert.strictEqual(oneOfBinder.snapshot.child, 'Resolved Section');
-    assert.strictEqual(oneOfBinder.snapshot.disabled, false);
-    assert.strictEqual(typeof oneOfBinder.snapshot.onPress, 'function');
-    assert.deepStrictEqual(oneOfBinder.snapshot.items, [
+    assert.strictEqual(oneOfBinder.snapshot['child'], 'Resolved Section');
+    assert.strictEqual(oneOfBinder.snapshot['disabled'], false);
+    assert.strictEqual(typeof oneOfBinder.snapshot['onPress'], 'function');
+    assert.deepStrictEqual(oneOfBinder.snapshot['items'], [
       {id: 'tpl-1', basePath: '/rows/0'},
       {id: 'tpl-1', basePath: '/rows/1'},
     ]);
@@ -2966,11 +2970,11 @@ describe('GenericBinder @accessibility mirror', () => {
       new ComponentContext(surface, 'c1'),
       schema,
     );
-    assert.deepStrictEqual(binder.snapshot.children, [
+    assert.deepStrictEqual(binder.snapshot['children'], [
       {id: 'row', basePath: '/items/0'},
       {id: 'row', basePath: '/items/1'},
     ]);
-    assert.deepStrictEqual(binder.snapshot.invalidChildren, {
+    assert.deepStrictEqual(binder.snapshot['invalidChildren'], {
       componentId: 'row',
       '@path': '/items',
     });

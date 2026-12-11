@@ -87,19 +87,22 @@ function evaluateJsonSchema(
   }
   if (!isPlainRecord(schema)) return fail;
 
-  if (typeof schema.type === 'string') {
+  if (typeof schema['type'] === 'string') {
     const ok =
-      (schema.type === 'object' && isPlainRecord(value)) ||
-      (schema.type === 'string' && typeof value === 'string') ||
-      (schema.type === 'number' && typeof value === 'number') ||
-      (schema.type === 'integer' && typeof value === 'number' && Number.isInteger(value)) ||
-      (schema.type === 'boolean' && typeof value === 'boolean') ||
-      (schema.type === 'array' && Array.isArray(value)) ||
-      (schema.type === 'null' && value === null);
+      (schema['type'] === 'object' && isPlainRecord(value)) ||
+      (schema['type'] === 'string' && typeof value === 'string') ||
+      (schema['type'] === 'number' && typeof value === 'number') ||
+      (schema['type'] === 'integer' && typeof value === 'number' && Number.isInteger(value)) ||
+      (schema['type'] === 'boolean' && typeof value === 'boolean') ||
+      (schema['type'] === 'array' && Array.isArray(value)) ||
+      (schema['type'] === 'null' && value === null);
     if (!ok) return fail;
   }
-  if (Object.hasOwn(schema, 'const') && !isDeepStrictEqual(value, schema.const)) return fail;
-  if (Array.isArray(schema.enum) && !schema.enum.some(entry => isDeepStrictEqual(value, entry))) {
+  if (Object.hasOwn(schema, 'const') && !isDeepStrictEqual(value, schema['const'])) return fail;
+  if (
+    Array.isArray(schema['enum']) &&
+    !schema['enum'].some(entry => isDeepStrictEqual(value, entry))
+  ) {
     return fail;
   }
 
@@ -107,13 +110,13 @@ function evaluateJsonSchema(
   const localEvaluated = new Set<string>();
 
   if (isPlainRecord(value)) {
-    if (Array.isArray(schema.required)) {
-      for (const reqKey of schema.required) {
+    if (Array.isArray(schema['required'])) {
+      for (const reqKey of schema['required']) {
         if (typeof reqKey === 'string' && !Object.hasOwn(value, reqKey)) return fail;
       }
     }
-    if (isPlainRecord(schema.properties)) {
-      for (const [propKey, propSchema] of Object.entries(schema.properties)) {
+    if (isPlainRecord(schema['properties'])) {
+      for (const [propKey, propSchema] of Object.entries(schema['properties'])) {
         if (Object.hasOwn(value, propKey)) {
           if (!evaluateJsonSchema(value[propKey], propSchema, docName, docs).valid) return fail;
           localEvaluated.add(propKey);
@@ -121,8 +124,8 @@ function evaluateJsonSchema(
         }
       }
     }
-    if (isPlainRecord(schema.patternProperties)) {
-      for (const [pattern, patSchema] of Object.entries(schema.patternProperties)) {
+    if (isPlainRecord(schema['patternProperties'])) {
+      for (const [pattern, patSchema] of Object.entries(schema['patternProperties'])) {
         const regex = new RegExp(pattern, 'u');
         for (const propKey of Object.keys(value)) {
           if (regex.test(propKey)) {
@@ -135,12 +138,12 @@ function evaluateJsonSchema(
     }
     if (
       Object.hasOwn(schema, 'additionalProperties') &&
-      schema.additionalProperties !== undefined
+      schema['additionalProperties'] !== undefined
     ) {
       for (const propKey of Object.keys(value)) {
         if (!localEvaluated.has(propKey)) {
           if (
-            !evaluateJsonSchema(value[propKey], schema.additionalProperties, docName, docs).valid
+            !evaluateJsonSchema(value[propKey], schema['additionalProperties'], docName, docs).valid
           ) {
             return fail;
           }
@@ -150,44 +153,44 @@ function evaluateJsonSchema(
     }
   }
 
-  if (Array.isArray(value) && schema.items !== undefined) {
+  if (Array.isArray(value) && schema['items'] !== undefined) {
     for (const item of value) {
-      if (!evaluateJsonSchema(item, schema.items, docName, docs).valid) return fail;
+      if (!evaluateJsonSchema(item, schema['items'], docName, docs).valid) return fail;
     }
   }
 
-  if (typeof schema.$ref === 'string') {
-    const hashIdx = schema.$ref.indexOf('#');
-    const refDoc = hashIdx === -1 ? schema.$ref : schema.$ref.slice(0, hashIdx);
-    const pointer = hashIdx === -1 ? '' : schema.$ref.slice(hashIdx + 1);
+  if (typeof schema['$ref'] === 'string') {
+    const hashIdx = schema['$ref'].indexOf('#');
+    const refDoc = hashIdx === -1 ? schema['$ref'] : schema['$ref'].slice(0, hashIdx);
+    const pointer = hashIdx === -1 ? '' : schema['$ref'].slice(hashIdx + 1);
     const targetDocName = refDoc || docName;
     const targetRoot = docs[targetDocName];
     if (!targetRoot) throw new Error(`Unknown schema document: ${targetDocName}`);
     const targetSchema = resolvePointer(targetRoot, pointer);
     if (targetSchema === undefined) {
-      throw new Error(`Unresolved $ref: ${schema.$ref} in ${targetDocName}`);
+      throw new Error(`Unresolved $ref: ${schema['$ref']} in ${targetDocName}`);
     }
     const refResult = evaluateJsonSchema(value, targetSchema, targetDocName, docs);
     if (!refResult.valid) return fail;
     for (const p of refResult.evaluatedProps) evaluatedProps.add(p);
   }
 
-  if (Array.isArray(schema.allOf)) {
-    for (const sub of schema.allOf) {
+  if (Array.isArray(schema['allOf'])) {
+    for (const sub of schema['allOf']) {
       const subResult = evaluateJsonSchema(value, sub, docName, docs);
       if (!subResult.valid) return fail;
       for (const p of subResult.evaluatedProps) evaluatedProps.add(p);
     }
   }
-  if (Array.isArray(schema.oneOf)) {
-    const matches = schema.oneOf
+  if (Array.isArray(schema['oneOf'])) {
+    const matches = schema['oneOf']
       .map(sub => evaluateJsonSchema(value, sub, docName, docs))
       .filter(r => r.valid);
     if (matches.length !== 1) return fail;
     for (const p of matches[0].evaluatedProps) evaluatedProps.add(p);
   }
-  if (Array.isArray(schema.anyOf)) {
-    const matches = schema.anyOf
+  if (Array.isArray(schema['anyOf'])) {
+    const matches = schema['anyOf']
       .map(sub => evaluateJsonSchema(value, sub, docName, docs))
       .filter(r => r.valid);
     if (matches.length === 0) return fail;
@@ -195,19 +198,19 @@ function evaluateJsonSchema(
       for (const p of m.evaluatedProps) evaluatedProps.add(p);
     }
   }
-  if (Object.hasOwn(schema, 'not') && schema.not !== undefined) {
-    if (evaluateJsonSchema(value, schema.not, docName, docs).valid) return fail;
+  if (Object.hasOwn(schema, 'not') && schema['not'] !== undefined) {
+    if (evaluateJsonSchema(value, schema['not'], docName, docs).valid) return fail;
   }
 
   if (
     isPlainRecord(value) &&
     Object.hasOwn(schema, 'unevaluatedProperties') &&
-    schema.unevaluatedProperties !== undefined
+    schema['unevaluatedProperties'] !== undefined
   ) {
     for (const propKey of Object.keys(value)) {
       if (!evaluatedProps.has(propKey)) {
         if (
-          !evaluateJsonSchema(value[propKey], schema.unevaluatedProperties, docName, docs).valid
+          !evaluateJsonSchema(value[propKey], schema['unevaluatedProperties'], docName, docs).valid
         ) {
           return fail;
         }
@@ -223,7 +226,7 @@ function collectRefs(node: unknown, refs: string[] = []): string[] {
   if (Array.isArray(node)) {
     for (const item of node) collectRefs(item, refs);
   } else if (node && typeof node === 'object') {
-    const ref = (node as Record<string, unknown>).$ref;
+    const ref = (node as Record<string, unknown>)['$ref'];
     if (typeof ref === 'string') refs.push(ref);
     for (const value of Object.values(node)) collectRefs(value, refs);
   }
@@ -254,8 +257,8 @@ describe('Catalog.toJson', () => {
     const document = readRepoJson('catalogs/basic/v1/catalog.json');
     const catalog = Catalog.fromJson(document);
     const first = catalog.toJson();
-    (first.components as Record<string, any>).Text.type = 'mutated';
-    delete (first.$defs as Record<string, unknown>).anyComponent;
+    (first['components'] as Record<string, any>)['Text'].type = 'mutated';
+    delete (first['$defs'] as Record<string, unknown>)['anyComponent'];
     assert.deepStrictEqual(catalog.toJson(), document);
   });
 
@@ -287,9 +290,9 @@ describe('Catalog.toJson', () => {
     const {functions: _functions, $defs: outDefs, ...outFields} = out;
     const {functions: _f, $defs: documentDefs, ...documentFields} = document;
     assert.deepStrictEqual(outFields, documentFields);
-    assert.deepStrictEqual(out.functions, {});
-    assert.deepStrictEqual((outDefs as Record<string, unknown>).anyFunction, {not: {}});
-    assert.deepStrictEqual((outDefs as Record<string, unknown>).theme, documentDefs.theme);
+    assert.deepStrictEqual(out['functions'], {});
+    assert.deepStrictEqual((outDefs as Record<string, unknown>)['anyFunction'], {not: {}});
+    assert.deepStrictEqual((outDefs as Record<string, unknown>)['theme'], documentDefs.theme);
     assert.strictEqual(derived.themeSchema, loaded.themeSchema);
   });
 
@@ -307,9 +310,9 @@ describe('Catalog.toJson', () => {
 
   it('returns a v0.9 document without components unchanged', () => {
     const document = readRepoJson('catalogs/basic/v0_9/catalog.json');
-    delete document.components;
-    delete document.$defs.anyComponent;
-    delete document.$defs.CatalogComponentCommon;
+    delete document['components'];
+    delete document['$defs'].anyComponent;
+    delete document['$defs'].CatalogComponentCommon;
     const catalog = Catalog.fromJson(document);
     assert.strictEqual(catalog.declaresComponents, false);
     assert.deepStrictEqual(catalog.toJson(), document);
@@ -324,14 +327,14 @@ describe('Catalog.toJson', () => {
     const label: ComponentApi = {name: 'Label', schema: z.object({text: z.string()})};
     const derived = loaded.withEntries([label], [...loaded.functions.values()]);
     assert.strictEqual(derived.declaresComponents, false);
-    assert.deepStrictEqual(Object.keys(derived.toJson().components as object), ['Label']);
+    assert.deepStrictEqual(Object.keys(derived.toJson()['components'] as object), ['Label']);
     assert.ok(!('components' in loaded.withEntries([], []).toJson()));
   });
 
   it('writes an empty components map for a catalog defined in code', () => {
     const catalog = new Catalog('https://example.com/empty', '1.0');
     assert.strictEqual(catalog.declaresComponents, true);
-    assert.deepStrictEqual(catalog.toJson().components, {});
+    assert.deepStrictEqual(catalog.toJson()['components'], {});
   });
 
   it('does not add metadata, protocolVersion or $defs the document omits', () => {
@@ -387,7 +390,7 @@ describe('Catalog.toJson', () => {
     const declared = {catalogId: 'https://example.com/declared', ...document};
     const overridden = Catalog.fromJson(declared, '1.0', 'https://example.com/other');
     assert.strictEqual(overridden.id, 'https://example.com/other');
-    assert.strictEqual(overridden.toJson().catalogId, 'https://example.com/other');
+    assert.strictEqual(overridden.toJson()['catalogId'], 'https://example.com/other');
   });
 
   it('computes the definitions of the basic models in another code-defined catalog', () => {
@@ -398,9 +401,9 @@ describe('Catalog.toJson', () => {
       [...v10BasicCatalog.components.values()],
       [...v10BasicCatalog.functions.values()],
     ).toJson();
-    assert.deepStrictEqual(out.components, published.components);
-    assert.deepStrictEqual(out.functions, published.functions);
-    assert.deepStrictEqual(out.$defs, published.$defs);
+    assert.deepStrictEqual(out['components'], published['components']);
+    assert.deepStrictEqual(out['functions'], published['functions']);
+    assert.deepStrictEqual(out['$defs'], published['$defs']);
   });
 
   it('serializes a code-defined v1.0 catalog unbundled, with both unions', () => {
@@ -411,17 +414,17 @@ describe('Catalog.toJson', () => {
       [...v10BasicCatalog.functions.values()].map(plain),
     );
     const out = codeDefined.toJson();
-    assert.strictEqual(out.catalogId, v10BasicCatalog.id);
-    assert.strictEqual(out.protocolVersion, '1.0');
-    assert.strictEqual(out.theme, undefined);
-    assert.deepStrictEqual(Object.keys(out.$defs as object).sort(), [
+    assert.strictEqual(out['catalogId'], v10BasicCatalog.id);
+    assert.strictEqual(out['protocolVersion'], '1.0');
+    assert.strictEqual(out['theme'], undefined);
+    assert.deepStrictEqual(Object.keys(out['$defs'] as object).sort(), [
       'anyComponent',
       'anyFunction',
     ]);
-    const functions = out.functions as Record<string, any>;
+    const functions = out['functions'] as Record<string, any>;
     assert.ok(!('@index' in functions), 'system functions are not part of the document');
-    assert.deepStrictEqual(functions.formatNumber.properties['@call'], {const: 'formatNumber'});
-    assert.strictEqual(functions.formatNumber.returnType, 'string');
+    assert.deepStrictEqual(functions['formatNumber'].properties['@call'], {const: 'formatNumber'});
+    assert.strictEqual(functions['formatNumber'].returnType, 'string');
     for (const ref of collectRefs(out)) {
       assert.ok(
         ref.startsWith('common_types.json#/$defs/') ||
@@ -430,7 +433,7 @@ describe('Catalog.toJson', () => {
         `unexpected reference '${ref}'`,
       );
     }
-    const text = (out.components as Record<string, any>).Text;
+    const text = (out['components'] as Record<string, any>)['Text'];
     assert.deepStrictEqual(text.properties.component, {const: 'Text'});
     assert.ok(text.required.includes('component'));
     assert.ok(!('id' in text.properties));
@@ -461,11 +464,11 @@ describe('Catalog.toJson', () => {
       OpenComp,
       CatchallComp,
     ]).toJson();
-    const v10Comps = v10Doc.components as Record<string, Record<string, unknown>>;
-    assert.strictEqual(Object.hasOwn(v10Comps.DefaultComp, 'unevaluatedProperties'), false);
-    assert.strictEqual(Object.hasOwn(v10Comps.StrictComp, 'unevaluatedProperties'), false);
-    assert.strictEqual(v10Comps.OpenComp.unevaluatedProperties, true);
-    assert.strictEqual(Object.hasOwn(v10Comps.CatchallComp, 'unevaluatedProperties'), false);
+    const v10Comps = v10Doc['components'] as Record<string, Record<string, unknown>>;
+    assert.strictEqual(Object.hasOwn(v10Comps['DefaultComp'], 'unevaluatedProperties'), false);
+    assert.strictEqual(Object.hasOwn(v10Comps['StrictComp'], 'unevaluatedProperties'), false);
+    assert.strictEqual(v10Comps['OpenComp']['unevaluatedProperties'], true);
+    assert.strictEqual(Object.hasOwn(v10Comps['CatchallComp'], 'unevaluatedProperties'), false);
 
     const v09Doc = new Catalog('https://example.com/v09-closure', '0.9', [
       DefaultComp,
@@ -473,11 +476,11 @@ describe('Catalog.toJson', () => {
       OpenComp,
       CatchallComp,
     ]).toJson();
-    const v09Comps = v09Doc.components as Record<string, Record<string, unknown>>;
-    assert.strictEqual(v09Comps.DefaultComp.unevaluatedProperties, false);
-    assert.strictEqual(v09Comps.StrictComp.unevaluatedProperties, false);
-    assert.strictEqual(v09Comps.OpenComp.unevaluatedProperties, true);
-    assert.deepStrictEqual(v09Comps.CatchallComp.unevaluatedProperties, {type: 'number'});
+    const v09Comps = v09Doc['components'] as Record<string, Record<string, unknown>>;
+    assert.strictEqual(v09Comps['DefaultComp']['unevaluatedProperties'], false);
+    assert.strictEqual(v09Comps['StrictComp']['unevaluatedProperties'], false);
+    assert.strictEqual(v09Comps['OpenComp']['unevaluatedProperties'], true);
+    assert.deepStrictEqual(v09Comps['CatchallComp']['unevaluatedProperties'], {type: 'number'});
   });
 
   it('serializes code-defined functions in the call shape of the protocol version', () => {
@@ -493,7 +496,7 @@ describe('Catalog.toJson', () => {
       () => undefined,
     );
     const v10 = new Catalog('https://example.com/v10', '1.0', [], [fn]).toJson();
-    assert.deepStrictEqual((v10.functions as Record<string, unknown>).launch, {
+    assert.deepStrictEqual((v10['functions'] as Record<string, unknown>)['launch'], {
       type: 'object',
       description: 'Launches a URL.',
       returnType: 'void',
@@ -510,13 +513,13 @@ describe('Catalog.toJson', () => {
       },
       required: ['@call', 'args'],
     });
-    assert.deepStrictEqual(v10.$defs, {
+    assert.deepStrictEqual(v10['$defs'], {
       anyComponent: {not: {}},
       anyFunction: {oneOf: [{$ref: '#/functions/launch'}]},
     });
 
     const v09 = new Catalog('https://example.com/v09', '0.9', [], [fn]).toJson();
-    const launch = (v09.functions as Record<string, any>).launch;
+    const launch = (v09['functions'] as Record<string, any>)['launch'];
     assert.deepStrictEqual(launch.properties.call, {const: 'launch'});
     assert.deepStrictEqual(launch.properties.returnType, {const: 'void'});
     assert.deepStrictEqual(launch.required, ['call', 'args']);
@@ -530,12 +533,12 @@ describe('Catalog.toJson', () => {
       description: 'A catalog.',
       instructions: 'Be brief.',
     }).toJson();
-    assert.strictEqual(out.$schema, 'https://json-schema.org/draft/2020-12/schema');
-    assert.strictEqual(out.$id, 'https://example.com/meta.json');
-    assert.strictEqual(out.title, 'Meta');
-    assert.strictEqual(out.description, 'A catalog.');
-    assert.strictEqual(out.instructions, 'Be brief.');
-    assert.strictEqual(out.protocolVersion, '1.0');
+    assert.strictEqual(out['$schema'], 'https://json-schema.org/draft/2020-12/schema');
+    assert.strictEqual(out['$id'], 'https://example.com/meta.json');
+    assert.strictEqual(out['title'], 'Meta');
+    assert.strictEqual(out['description'], 'A catalog.');
+    assert.strictEqual(out['instructions'], 'Be brief.');
+    assert.strictEqual(out['protocolVersion'], '1.0');
   });
 
   it('serializes an entry without a definition from its model in a loaded catalog', () => {
@@ -547,26 +550,26 @@ describe('Catalog.toJson', () => {
     };
     const derived = loaded.withEntries([rewritten, loaded.components.get('Image')!], []);
     const out = derived.toJson();
-    assert.strictEqual(out.title, document.title);
-    assert.strictEqual(out.instructions, document.instructions);
-    const components = out.components as Record<string, any>;
-    assert.deepStrictEqual(components.Image, document.components.Image);
-    assert.deepStrictEqual(components.Text.properties.text, {
+    assert.strictEqual(out['title'], document['title']);
+    assert.strictEqual(out['instructions'], document['instructions']);
+    const components = out['components'] as Record<string, any>;
+    assert.deepStrictEqual(components['Image'], document['components'].Image);
+    assert.deepStrictEqual(components['Text'].properties.text, {
       $ref: 'common_types.json#/$defs/DynamicString',
     });
-    assert.deepStrictEqual((out.$defs as Record<string, unknown>).anyComponent, {
+    assert.deepStrictEqual((out['$defs'] as Record<string, unknown>)['anyComponent'], {
       oneOf: [{$ref: '#/components/Text'}, {$ref: '#/components/Image'}],
       discriminator: {propertyName: 'component'},
     });
-    assert.deepStrictEqual((out.$defs as Record<string, unknown>).anyFunction, {not: {}});
-    assert.deepStrictEqual(out.functions, {});
+    assert.deepStrictEqual((out['$defs'] as Record<string, unknown>)['anyFunction'], {not: {}});
+    assert.deepStrictEqual(out['functions'], {});
   });
 
   it('drops authored $defs that only removed entries referenced', () => {
     const document = readRepoJson('catalogs/basic/v0_9/catalog.json');
     const loaded = Catalog.fromJson(document);
     const derived = loaded.withEntries([], []);
-    const defs = derived.toJson().$defs as Record<string, unknown>;
+    const defs = derived.toJson()['$defs'] as Record<string, unknown>;
     assert.ok(!('CatalogComponentCommon' in defs), 'orphaned mixin is dropped');
     assert.ok('theme' in defs, 'a definition the source never referenced is kept');
   });
@@ -577,9 +580,9 @@ describe('Catalog.validationSchema', () => {
     const catalog = Catalog.fromJson(readRepoJson('catalogs/basic/v1/catalog.json'));
     const schema = catalog.validationSchema;
     assert.deepStrictEqual(catalog.catalogSchema, schema);
-    const defs = schema.$defs as Record<string, unknown>;
+    const defs = schema['$defs'] as Record<string, unknown>;
     assert.ok('DynamicString' in defs, 'common types are bundled');
-    for (const ref of collectRefs(schema.components)) {
+    for (const ref of collectRefs(schema['components'])) {
       assert.ok(ref.startsWith('#'), `reference '${ref}' is localized`);
     }
   });
@@ -605,7 +608,7 @@ describe('union export', () => {
 
   /** The `radius` property of the `Box` component in a catalog document. */
   function radiusSchema(document: Record<string, any>): Record<string, unknown> {
-    return document.components.Box.properties.radius;
+    return document['components'].Box.properties.radius;
   }
 
   /** A catalog document with a `Box` whose `radius` is the given union. */
@@ -646,8 +649,8 @@ describe('union export', () => {
         assert.strictEqual(acceptsRadius(catalog, '12px'), true);
         assert.strictEqual(acceptsRadius(catalog, false), false);
       }
-      const validation = original.validationSchema.components as Record<string, any>;
-      assert.deepStrictEqual(validation.Box.properties.radius, {anyOf: OVERLAPPING_BRANCHES});
+      const validation = original.validationSchema['components'] as Record<string, any>;
+      assert.deepStrictEqual(validation['Box'].properties.radius, {anyOf: OVERLAPPING_BRANCHES});
     });
 
     it(`keeps an authored oneOf exclusive and writes it back as oneOf in ${version}`, () => {
@@ -664,8 +667,8 @@ describe('union export', () => {
         {name: 'Box', schema: loaded.components.get('Box')!.schema},
       ]);
       assert.deepStrictEqual(radiusSchema(reused.toJson()), {oneOf: OVERLAPPING_BRANCHES});
-      const validation = reused.validationSchema.components as Record<string, any>;
-      assert.deepStrictEqual(validation.Box.properties.radius, {oneOf: OVERLAPPING_BRANCHES});
+      const validation = reused.validationSchema['components'] as Record<string, any>;
+      assert.deepStrictEqual(validation['Box'].properties.radius, {oneOf: OVERLAPPING_BRANCHES});
       const reloaded = Catalog.fromJson(reused.toJson());
       assert.strictEqual(acceptsRadius(reloaded, 'md'), false);
       assert.strictEqual(acceptsRadius(reloaded, '12px'), true);
@@ -692,13 +695,13 @@ describe('union export', () => {
         {name: 'Box', schema: boxSchema},
       ]);
       const document = catalog.toJson();
-      const box = (document.components as Record<string, any>).Box;
+      const box = (document['components'] as Record<string, any>)['Box'];
       // A v1.0 definition without mixins lists its properties itself; a v0.9
       // one lists them in its `allOf`.
       const properties = (box.properties ??
         box.allOf.find((m: any) => m.properties).properties) as Record<string, unknown>;
-      assert.deepStrictEqual(properties.radius, {anyOf: OVERLAPPING_BRANCHES});
-      assert.deepStrictEqual(properties.size, {
+      assert.deepStrictEqual(properties['radius'], {anyOf: OVERLAPPING_BRANCHES});
+      assert.deepStrictEqual(properties['size'], {
         oneOf: [
           {type: 'number'},
           {
@@ -729,8 +732,8 @@ describe('union export', () => {
         {name: 'Box', schema: loaded.components.get('Box')!.schema},
       ]);
       assert.deepStrictEqual(radiusSchema(reused.toJson()), radius);
-      const validation = reused.validationSchema.components as Record<string, any>;
-      assert.deepStrictEqual(validation.Box.properties.radius, radius);
+      const validation = reused.validationSchema['components'] as Record<string, any>;
+      assert.deepStrictEqual(validation['Box'].properties.radius, radius);
     });
 
     it(`writes function arguments as anyOf, or as oneOf when exclusive, in ${version}`, () => {
@@ -747,7 +750,7 @@ describe('union export', () => {
         () => '',
       );
       const catalog = new Catalog('https://example.org/functions.json', version, [], [fn]);
-      const args = (catalog.toJson().functions as Record<string, any>).round.properties.args;
+      const args = (catalog.toJson()['functions'] as Record<string, any>)['round'].properties.args;
       assert.deepStrictEqual(args.properties.inclusive, {anyOf: OVERLAPPING_BRANCHES});
       assert.deepStrictEqual(args.properties.exclusive, {oneOf: OVERLAPPING_BRANCHES});
 
@@ -768,7 +771,7 @@ describe('union export', () => {
         const catalog = new Catalog('https://example.org/shaped.json', version, [
           {name: 'Box', schema},
         ]);
-        const box = (catalog.toJson().components as Record<string, any>).Box;
+        const box = (catalog.toJson()['components'] as Record<string, any>)['Box'];
         const properties = box.properties ?? box.allOf.find((m: any) => m.properties).properties;
         const keywords = Object.keys(properties.value).filter(k => k === 'oneOf' || k === 'anyOf');
         assert.strictEqual(keywords.length, 1, JSON.stringify(properties.value));
@@ -849,26 +852,26 @@ describe('Catalog.fromJson', () => {
   it('captures document metadata and authored entries', () => {
     const document = readRepoJson('catalogs/basic/v1/catalog.json');
     const catalog = Catalog.fromJson(document);
-    assert.strictEqual(catalog.schemaUri, document.$schema);
-    assert.strictEqual(catalog.schemaId, document.$id);
-    assert.strictEqual(catalog.title, document.title);
-    assert.strictEqual(catalog.description, document.description);
+    assert.strictEqual(catalog.schemaUri, document['$schema']);
+    assert.strictEqual(catalog.schemaId, document['$id']);
+    assert.strictEqual(catalog.title, document['title']);
+    assert.strictEqual(catalog.description, document['description']);
     assert.strictEqual(catalog.declaredProtocolVersion, '1.0');
     assert.strictEqual(catalog.declaresCatalogId, true);
     assert.strictEqual(catalog.functionsLayout, 'map');
     // The unions list exactly the entries, so they are computed, not kept.
     assert.deepStrictEqual(catalog.unions, {anyComponent: true, anyFunction: true});
-    assert.deepStrictEqual(catalog.defs, {Weight: document.$defs.Weight});
+    assert.deepStrictEqual(catalog.defs, {Weight: document['$defs'].Weight});
     assert.strictEqual(catalog.extensionFields, undefined);
     const checkBox = catalog.components.get('CheckBox');
     const openUrl = catalog.functions.get('openUrl');
     assert.ok(checkBox instanceof JsonComponentApi);
     assert.ok(openUrl instanceof JsonFunctionApi);
-    assert.deepStrictEqual(checkBox.jsonSchema, document.components.CheckBox);
-    assert.deepStrictEqual(openUrl.jsonSchema, document.functions.openUrl);
+    assert.deepStrictEqual(checkBox.jsonSchema, document['components'].CheckBox);
+    assert.deepStrictEqual(openUrl.jsonSchema, document['functions'].openUrl);
     assert.strictEqual(openUrl.returnType, 'void');
     assert.strictEqual(openUrl.requiresUserActivation, true);
-    assert.strictEqual(openUrl.description, document.functions.openUrl.description);
+    assert.strictEqual(openUrl.description, document['functions'].openUrl.description);
   });
 
   it('derives the Zod schema of a loaded entry from its definition once, on first use', () => {
@@ -935,11 +938,11 @@ describe('Catalog.fromJson', () => {
     const json = JSON.stringify(catalog.toJson());
     const text = catalog.components.get('Text')!;
     const textSchemaResult = text.schema.safeParse({text: 'hi', variant: 'h1'}).success;
-    document.components.Text.properties.variant.enum = ['mutated'];
-    document.components.Text.description = 'mutated';
-    document.functions.openUrl.description = 'mutated';
-    document.$defs.anyComponent = {not: {}};
-    document.catalogId = 'mutated';
+    document['components'].Text.properties.variant.enum = ['mutated'];
+    document['components'].Text.description = 'mutated';
+    document['functions'].openUrl.description = 'mutated';
+    document['$defs'].anyComponent = {not: {}};
+    document['catalogId'] = 'mutated';
     const fresh = Catalog.fromJson(readRepoJson('catalogs/basic/v1/catalog.json'));
     assert.strictEqual(JSON.stringify(catalog.toJson()), json);
     assert.deepStrictEqual(catalog.validationSchema, fresh.validationSchema);
@@ -972,7 +975,7 @@ describe('Catalog.fromJson', () => {
     for (const version of ['0.9', '1.0']) {
       const codeCatalog = new Catalog(`https://example.com/now/${version}`, version, [], [fn]);
       const out = codeCatalog.toJson();
-      const call = (out.functions as Record<string, any>).now;
+      const call = (out['functions'] as Record<string, any>)['now'];
       assert.ok(!call.required.includes('args'), `args is optional in ${version}`);
       // The document declares the version the code-defined catalog only implies.
       const {protocolVersion, ...reloaded} = Catalog.fromJson(out, version).validationSchema;
@@ -1047,7 +1050,7 @@ describe('Catalog.fromJson', () => {
         'common_types.json': commonTypes,
         'catalog.json': catalogDoc,
       };
-      const componentWireSchema = agentToRenderer.$defs.Component;
+      const componentWireSchema = agentToRenderer['$defs'].Component;
       for (const closedType of ['Banner', 'StrictBanner', 'CatchallBanner'] as const) {
         assert.strictEqual(
           evaluateJsonSchema(
@@ -1135,11 +1138,11 @@ describe('Catalog.fromJson', () => {
     const envelopeWrapped = generateValidationSchema(roundTripped, {
       componentEnvelopeRef: 'common_types.json#/$defs/ComponentCommon',
     });
-    const wrappedComponents = envelopeWrapped.components as Record<string, unknown>;
+    const wrappedComponents = envelopeWrapped['components'] as Record<string, unknown>;
     assert.strictEqual(
       evaluateJsonSchema(
         {...basePayload, component: 'Banner'},
-        wrappedComponents.Banner,
+        wrappedComponents['Banner'],
         'wrapped.json',
         {'wrapped.json': envelopeWrapped, 'common_types.json': commonTypes},
       ).valid,
@@ -1238,8 +1241,8 @@ describe('composite catalogs', () => {
         // mixins, in any catalog of their version; common types references
         // are written against the catalog's common types URI.
         const published = basic.toJson();
-        const text = (doc.components as Record<string, any>).Text;
-        const publishedText = (published.components as Record<string, unknown>).Text;
+        const text = (doc['components'] as Record<string, any>)['Text'];
+        const publishedText = (published['components'] as Record<string, unknown>)['Text'];
         if (withUri || version === '1.0') {
           assert.deepStrictEqual(text, publishedText);
         } else {
@@ -1247,16 +1250,18 @@ describe('composite catalogs', () => {
         }
         if (version === '0.9') {
           assert.deepStrictEqual(
-            (doc.$defs as Record<string, unknown>).CatalogComponentCommon,
-            (published.$defs as Record<string, unknown>).CatalogComponentCommon,
+            (doc['$defs'] as Record<string, unknown>)['CatalogComponentCommon'],
+            (published['$defs'] as Record<string, unknown>)['CatalogComponentCommon'],
           );
         }
 
-        const validationText = (composite.validationSchema.components as Record<string, any>).Text;
+        const validationText = (composite.validationSchema['components'] as Record<string, any>)[
+          'Text'
+        ];
         assert.ok('weight' in validationText.properties, 'validationSchema keeps weight');
         assert.deepStrictEqual(
           validationText,
-          (basic.validationSchema.components as Record<string, unknown>).Text,
+          (basic.validationSchema['components'] as Record<string, unknown>)['Text'],
         );
 
         const reloaded = Catalog.fromJson(doc, version);
@@ -1274,10 +1279,10 @@ describe('composite catalogs', () => {
       [Custom],
       [],
     );
-    const defs = derived.toJson().$defs as Record<string, unknown>;
+    const defs = derived.toJson()['$defs'] as Record<string, unknown>;
     assert.ok(!('CatalogComponentCommon' in defs));
     assert.ok('theme' in defs, 'the theme model is kept');
-    assert.deepStrictEqual(defs.anyComponent, {
+    assert.deepStrictEqual(defs['anyComponent'], {
       oneOf: [{$ref: '#/components/Custom'}],
       discriminator: {propertyName: 'component'},
     });
@@ -1312,9 +1317,9 @@ describe('entry definitions', () => {
     };
     for (const entry of [changed, changedLoaded]) {
       const catalog = new Catalog('https://example.com/changed', '1.0', [entry]);
-      const text = (catalog.toJson().components as Record<string, any>).Text;
+      const text = (catalog.toJson()['components'] as Record<string, any>)['Text'];
       assert.deepStrictEqual(Object.keys(text.properties), ['component', 'text', 'extra']);
-      const validation = (catalog.validationSchema.components as Record<string, any>).Text;
+      const validation = (catalog.validationSchema['components'] as Record<string, any>)['Text'];
       assert.deepStrictEqual(Object.keys(validation.properties), [
         'id',
         'text',
@@ -1332,8 +1337,8 @@ describe('entry definitions', () => {
       defs: loaded.defs,
     });
     assert.deepStrictEqual(
-      (reused.toJson().components as Record<string, unknown>).Text,
-      document.components.Text,
+      (reused.toJson()['components'] as Record<string, unknown>)['Text'],
+      document['components'].Text,
     );
     // A spread copy keeps the derived schema but not the definition, so it
     // cannot write a definition that a changed field no longer matches.
@@ -1341,7 +1346,7 @@ describe('entry definitions', () => {
     assert.ok(!(copy instanceof JsonComponentApi));
     assert.strictEqual(copy.schema, loadedText.schema);
     const copied = new Catalog('https://example.com/copied', '1.0', [copy]);
-    const text = (copied.toJson().components as Record<string, any>).Text;
+    const text = (copied.toJson()['components'] as Record<string, any>)['Text'];
     assert.deepStrictEqual(Object.keys(text.properties).sort(), [
       'component',
       'text',
@@ -1356,16 +1361,16 @@ describe('entry definitions', () => {
     const text = catalog.components.get('Text') as JsonComponentApi;
     const openUrl = catalog.functions.get('openUrl') as JsonFunctionApi;
     assert.throws(() => {
-      (text.jsonSchema as Record<string, unknown>).description = 'changed';
+      (text.jsonSchema as Record<string, unknown>)['description'] = 'changed';
     }, TypeError);
     assert.throws(() => {
-      (openUrl.jsonSchema as Record<string, unknown>).description = 'changed';
+      (openUrl.jsonSchema as Record<string, unknown>)['description'] = 'changed';
     }, TypeError);
     assert.throws(() => {
-      (text as unknown as Record<string, unknown>).schema = z.object({});
+      (text as unknown as Record<string, unknown>)['schema'] = z.object({});
     }, TypeError);
     assert.throws(() => {
-      (catalog.defs as Record<string, unknown>).extra = {};
+      (catalog.defs as Record<string, unknown>)['extra'] = {};
     }, TypeError);
     assert.deepStrictEqual(catalog.toJson(), before);
   });
@@ -1379,9 +1384,9 @@ describe('entry definitions', () => {
     });
     defs.Shared.type = 'number';
     extensionFields.extensions.flag = false;
-    assert.deepStrictEqual(catalog.toJson().extensions, {flag: true});
+    assert.deepStrictEqual(catalog.toJson()['extensions'], {flag: true});
     assert.deepStrictEqual(catalog.defs, {Shared: {type: 'string'}});
-    assert.deepStrictEqual(catalog.toJson().$defs, {Shared: {type: 'string'}});
+    assert.deepStrictEqual(catalog.toJson()['$defs'], {Shared: {type: 'string'}});
   });
 });
 
@@ -1412,7 +1417,7 @@ describe('specification annotations', () => {
     const out = new Catalog('https://example.com/badges', '0.9', [Badge], [], {
       commonTypesUri: 'https://example.com/common_types.json',
     }).toJson();
-    assert.deepStrictEqual((out.components as Record<string, unknown>).Badge, {
+    assert.deepStrictEqual((out['components'] as Record<string, unknown>)['Badge'], {
       type: 'object',
       allOf: [
         {$ref: 'https://example.com/common_types.json#/$defs/ComponentCommon'},
@@ -1439,7 +1444,7 @@ describe('specification annotations', () => {
       ],
       unevaluatedProperties: false,
     });
-    assert.deepStrictEqual((out.$defs as Record<string, unknown>).Common, {
+    assert.deepStrictEqual((out['$defs'] as Record<string, unknown>)['Common'], {
       type: 'object',
       properties: {weight: {type: 'number', description: 'The weight.'}},
     });
@@ -1449,7 +1454,7 @@ describe('specification annotations', () => {
     const out = new Catalog('https://example.com/badges', '1.0', [
       {...Badge, schema: spec(Badge.schema, {mixins: []})},
     ]).toJson();
-    const badge = (out.components as Record<string, any>).Badge;
+    const badge = (out['components'] as Record<string, any>)['Badge'];
     assert.strictEqual(badge.description, 'A badge.');
     assert.strictEqual(badge.allOf, undefined);
     assert.deepStrictEqual(Object.keys(badge.properties), [
@@ -1459,7 +1464,7 @@ describe('specification annotations', () => {
       'tone',
       'size',
     ]);
-    assert.ok(!('Common' in (out.$defs as object)), 'no mixin, no definition');
+    assert.ok(!('Common' in (out['$defs'] as object)), 'no mixin, no definition');
   });
 
   it('does not change validation', () => {
@@ -1486,7 +1491,7 @@ describe('specification annotations', () => {
     const prunedReordered = reordered
       .withEntries([reordered.components.get('Label')!], [])
       .toJson();
-    assert.deepStrictEqual((prunedReordered.$defs as Record<string, unknown>).anyComponent, {
+    assert.deepStrictEqual((prunedReordered['$defs'] as Record<string, unknown>)['anyComponent'], {
       oneOf: [{$ref: '#/components/Label'}],
       discriminator: {propertyName: 'component'},
     });
@@ -1502,8 +1507,12 @@ describe('specification annotations', () => {
       commonTypesUri: uri,
     }).toJson();
     assert.strictEqual(
-      ((out.components as Record<string, any>).Label.properties.text as Record<string, unknown>)
-        .$ref,
+      (
+        (out['components'] as Record<string, any>)['Label'].properties.text as Record<
+          string,
+          unknown
+        >
+      )['$ref'],
       `${uri}#/$defs/DynamicString`,
     );
   });
@@ -1517,7 +1526,7 @@ describe('specification annotations', () => {
       }),
     };
     const out = new Catalog('https://example.com/form', '1.0', [comp]).toJson();
-    assert.deepStrictEqual((out.components as Record<string, any>).Form.required, [
+    assert.deepStrictEqual((out['components'] as Record<string, any>)['Form'].required, [
       'component',
       'b',
       'a',
@@ -1538,8 +1547,8 @@ describe('specification annotations', () => {
     );
     for (const version of ['0.9', '1.0']) {
       const cat = new Catalog(`https://example.com/spec-now/${version}`, version, [], [fn]);
-      const docFn = (cat.toJson().functions as Record<string, any>).now;
-      const valFn = (cat.validationSchema.functions as Record<string, any>).now;
+      const docFn = (cat.toJson()['functions'] as Record<string, any>)['now'];
+      const valFn = (cat.validationSchema['functions'] as Record<string, any>)['now'];
       assert.ok(!docFn.required.includes('args'), `toJson omits args in ${version}`);
       assert.deepStrictEqual(docFn.required, valFn.required);
     }
@@ -1576,12 +1585,12 @@ describe('specification annotations', () => {
         [],
         [choose, chooseSpec],
       );
-      const docFns = cat.toJson().functions as Record<string, any>;
-      const valFns = cat.validationSchema.functions as Record<string, any>;
-      assert.deepStrictEqual(docFns.choose.required, [callKey, 'args']);
-      assert.deepStrictEqual(valFns.choose.required, [callKey, 'args']);
-      assert.deepStrictEqual(docFns.chooseSpec.required, [callKey, 'args']);
-      assert.deepStrictEqual(valFns.chooseSpec.required, [callKey, 'args']);
+      const docFns = cat.toJson()['functions'] as Record<string, any>;
+      const valFns = cat.validationSchema['functions'] as Record<string, any>;
+      assert.deepStrictEqual(docFns['choose'].required, [callKey, 'args']);
+      assert.deepStrictEqual(valFns['choose'].required, [callKey, 'args']);
+      assert.deepStrictEqual(docFns['chooseSpec'].required, [callKey, 'args']);
+      assert.deepStrictEqual(valFns['chooseSpec'].required, [callKey, 'args']);
     }
   });
 
@@ -1616,12 +1625,12 @@ describe('specification annotations', () => {
         [],
         [chooseOptional, chooseOptionalSpec],
       );
-      const docFns = cat.toJson().functions as Record<string, any>;
-      const valFns = cat.validationSchema.functions as Record<string, any>;
-      assert.deepStrictEqual(docFns.chooseOptional.required, [callKey]);
-      assert.deepStrictEqual(valFns.chooseOptional.required, [callKey]);
-      assert.deepStrictEqual(docFns.chooseOptionalSpec.required, [callKey]);
-      assert.deepStrictEqual(valFns.chooseOptionalSpec.required, [callKey]);
+      const docFns = cat.toJson()['functions'] as Record<string, any>;
+      const valFns = cat.validationSchema['functions'] as Record<string, any>;
+      assert.deepStrictEqual(docFns['chooseOptional'].required, [callKey]);
+      assert.deepStrictEqual(valFns['chooseOptional'].required, [callKey]);
+      assert.deepStrictEqual(docFns['chooseOptionalSpec'].required, [callKey]);
+      assert.deepStrictEqual(valFns['chooseOptionalSpec'].required, [callKey]);
     }
   });
 });
@@ -1641,14 +1650,16 @@ describe('built-in basic catalogs', () => {
     functions: Record<string, Summary>;
   } {
     const components: Record<string, Summary> = {};
-    for (const [name, comp] of Object.entries((schema.components ?? {}) as Record<string, any>)) {
+    for (const [name, comp] of Object.entries(
+      (schema['components'] ?? {}) as Record<string, any>,
+    )) {
       components[name] = {
         properties: Object.keys(comp.properties ?? {}).sort(),
         required: [...(comp.required ?? [])].sort(),
       };
     }
     const functions: Record<string, Summary> = {};
-    for (const [name, fn] of Object.entries((schema.functions ?? {}) as Record<string, any>)) {
+    for (const [name, fn] of Object.entries((schema['functions'] ?? {}) as Record<string, any>)) {
       const args = fn.properties?.args ?? {};
       functions[name] = {
         returnType: fn.returnType ?? fn.properties?.returnType?.const,
@@ -1715,17 +1726,17 @@ describe('built-in basic catalogs', () => {
     };
     const cat = new Catalog('https://example.com/cat', '1.0', [BoxComponent], []);
     const doc = cat.toJson();
-    const defs = doc.$defs as Record<string, any>;
-    assert.deepStrictEqual(defs.ColorToken, {
+    const defs = doc['$defs'] as Record<string, any>;
+    assert.deepStrictEqual(defs['ColorToken'], {
       type: 'string',
       enum: ['primary', 'secondary'],
       title: 'ColorToken',
       default: 'primary',
     });
-    assert.deepStrictEqual(defs.ColorValue, {
+    assert.deepStrictEqual(defs['ColorValue'], {
       oneOf: [{$ref: '#/$defs/ColorToken'}, {type: 'number'}],
     });
-    const boxProps = (doc.components as Record<string, any>).Box.properties;
+    const boxProps = (doc['components'] as Record<string, any>)['Box'].properties;
     assert.deepStrictEqual(boxProps.color, {
       $ref: '#/$defs/ColorValue',
       description: 'Override color description',
@@ -1739,7 +1750,7 @@ describe('built-in basic catalogs', () => {
     const {LeafDefinitionSchema, ComponentDefinitionSchema} =
       await import('../v1_0/schema/catalog-definition.js');
     const suite = readRepoJson('specification/v1_0/test/cases/catalog_schema_relaxation.json');
-    const validCatalog = suite.tests[0].data;
+    const validCatalog = suite['tests'][0].data;
     for (const [defName, defSchema] of Object.entries(validCatalog.$defs)) {
       if (defName === 'anyComponent' || defName === 'anyFunction') continue;
       assert.strictEqual(
@@ -1756,19 +1767,19 @@ describe('built-in basic catalogs', () => {
       );
     }
     assert.strictEqual(
-      LeafDefinitionSchema.safeParse(suite.tests[1].data.$defs.BadComponentDef).success,
+      LeafDefinitionSchema.safeParse(suite['tests'][1].data.$defs.BadComponentDef).success,
       false,
     );
     assert.strictEqual(
-      LeafDefinitionSchema.safeParse(suite.tests[2].data.$defs.BadWrappedComponentDef).success,
+      LeafDefinitionSchema.safeParse(suite['tests'][2].data.$defs.BadWrappedComponentDef).success,
       false,
     );
     assert.strictEqual(
-      ComponentDefinitionSchema.safeParse(suite.tests[3].data.components.Card).success,
+      ComponentDefinitionSchema.safeParse(suite['tests'][3].data.components.Card).success,
       false,
     );
     assert.strictEqual(
-      ComponentDefinitionSchema.safeParse(suite.tests[4].data.components.Card).success,
+      ComponentDefinitionSchema.safeParse(suite['tests'][4].data.components.Card).success,
       false,
     );
   });
@@ -1793,14 +1804,14 @@ describe('Catalog.derive', () => {
     assert.deepStrictEqual([...derived.functions.keys()], ['openUrl']);
     assert.strictEqual(derived.themeSchema, basic.themeSchema);
     const out = derived.toJson();
-    assert.strictEqual(out.catalogId, 'https://example.com/chat');
-    assert.deepStrictEqual(Object.keys(out.components as object), ['Text', 'Button', 'Label']);
+    assert.strictEqual(out['catalogId'], 'https://example.com/chat');
+    assert.deepStrictEqual(Object.keys(out['components'] as object), ['Text', 'Button', 'Label']);
   });
 
   it("drops the source's $id, title, description and instructions", () => {
     const out = basic.derive({catalogId: 'https://example.com/chat'}).toJson();
 
-    assert.strictEqual(out.$schema, basic.schemaUri);
+    assert.strictEqual(out['$schema'], basic.schemaUri);
     assert.ok(!('$id' in out));
     assert.ok(!('title' in out));
     assert.ok(!('description' in out));
@@ -1814,7 +1825,7 @@ describe('Catalog.derive', () => {
     });
 
     assert.strictEqual(derived.instructions, 'Be brief.');
-    assert.strictEqual(derived.toJson().instructions, 'Be brief.');
+    assert.strictEqual(derived.toJson()['instructions'], 'Be brief.');
   });
 
   it('keeps every entry of a kind it is given no list for', () => {
@@ -1854,7 +1865,7 @@ describe('Catalog.derive', () => {
 
     const derived = loaded.derive({catalogId: 'https://example.com/chat', components: []});
 
-    const defs = derived.toJson().$defs as Record<string, unknown>;
+    const defs = derived.toJson()['$defs'] as Record<string, unknown>;
     assert.ok(!('CatalogComponentCommon' in defs));
     assert.ok('theme' in defs);
   });

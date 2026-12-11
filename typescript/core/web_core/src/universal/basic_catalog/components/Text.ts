@@ -118,13 +118,13 @@ export class A2uiBasicTextElement extends BasicCatalogA2uiLitElement<TextSupport
     const props = this.controller.props;
     if (!props) return nothing;
 
-    const variant = props.variant || 'body';
-    const text = typeof props.text === 'string' ? props.text : String(props.text ?? '');
+    const variant = props['variant'] || 'body';
+    const text = typeof props['text'] === 'string' ? props['text'] : String(props['text'] ?? '');
 
-    const flexStyle = typeof props.weight === 'number' ? `flex: ${props.weight};` : nothing;
+    const flexStyle = typeof props['weight'] === 'number' ? `flex: ${props['weight']};` : nothing;
 
-    const a11yLabel = getAccessibilityLabel(props.accessibility);
-    const a11yDescription = getAccessibilityDescription(props.accessibility);
+    const a11yLabel = getAccessibilityLabel(props['accessibility']);
+    const a11yDescription = getAccessibilityDescription(props['accessibility']);
 
     if (NON_MARKDOWN_VARIANTS.has(variant)) {
       let content = html`${text}`;

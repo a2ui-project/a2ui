@@ -329,7 +329,7 @@ describe('Integrity Verification', () => {
           }),
         },
       ]);
-      assert.strictEqual(nonSpecZodCatalog.componentRefMap.NotARepeater.listRefs.size, 0);
+      assert.strictEqual(nonSpecZodCatalog.componentRefMap['NotARepeater'].listRefs.size, 0);
 
       const nonSpecJsonCatalog = Catalog.fromJson({
         catalogId: 'v10-non-spec-json',
@@ -351,7 +351,7 @@ describe('Integrity Verification', () => {
           },
         },
       });
-      assert.strictEqual(nonSpecJsonCatalog.componentRefMap.NotARepeater.listRefs.size, 0);
+      assert.strictEqual(nonSpecJsonCatalog.componentRefMap['NotARepeater'].listRefs.size, 0);
     });
 
     it('extracts template componentId when a property has nestedRefs from a [list, nested] union regardless of branch order', () => {

@@ -48,8 +48,8 @@ export class A2uiVideoElement extends BasicCatalogA2uiLitElement<VideoSupportedA
     const props = this.controller.props;
     if (!props) return nothing;
 
-    const safeUrl = sanitizeMediaUrl(props.url);
-    const safePosterUrl = 'posterUrl' in props ? sanitizeMediaUrl(props.posterUrl) : undefined;
+    const safeUrl = sanitizeMediaUrl(props['url']);
+    const safePosterUrl = 'posterUrl' in props ? sanitizeMediaUrl(props['posterUrl']) : undefined;
 
     return html`
       <div class="a2ui-video-container">
@@ -58,8 +58,8 @@ export class A2uiVideoElement extends BasicCatalogA2uiLitElement<VideoSupportedA
           poster=${safePosterUrl ?? nothing}
           controls
           class="a2ui-video"
-          aria-label=${getAccessibilityLabel(props.accessibility)}
-          aria-description=${getAccessibilityDescription(props.accessibility)}
+          aria-label=${getAccessibilityLabel(props['accessibility'])}
+          aria-description=${getAccessibilityDescription(props['accessibility'])}
         >
           Your browser does not support the video tag.
         </video>

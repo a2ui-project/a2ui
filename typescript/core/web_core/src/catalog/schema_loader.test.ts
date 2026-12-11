@@ -221,7 +221,9 @@ describe('Catalog.fromJson & schema_loader', () => {
     // A validation schema is flattened: its Checkable components declare
     // `@checks` under `properties` instead of referencing the mixin.
     const validationSchema = v10BasicCatalog.validationSchema;
-    const button = (validationSchema.components as Record<string, {properties: object}>).Button;
+    const button = (validationSchema['components'] as Record<string, {properties: object}>)[
+      'Button'
+    ];
     assert.ok(Object.hasOwn(button.properties, '@checks'));
 
     const reloaded = Catalog.fromJson(validationSchema, '1.0');
@@ -800,7 +802,7 @@ describe('Catalog.fromJson & schema_loader', () => {
 
   it('lets a component override a property its mixins declare in validationSchema', () => {
     const schema = Catalog.fromJson(precedenceCatalog).validationSchema;
-    const toggle = (schema.components as Record<string, any>).Toggle;
+    const toggle = (schema['components'] as Record<string, any>)['Toggle'];
     assert.deepStrictEqual(toggle.properties.checks, {type: 'string', enum: ['strict']});
     assert.deepStrictEqual(toggle.properties.label, {type: 'number'});
     assert.deepStrictEqual(toggle.properties.size, {type: 'integer'});

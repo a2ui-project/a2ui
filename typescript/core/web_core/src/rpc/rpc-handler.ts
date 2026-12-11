@@ -173,8 +173,12 @@ export class RpcHandler {
       return validationError;
     }
 
-    const {version, callRendererFunction} = message;
-    const {surfaceId, functionCallId, callFunction} = callRendererFunction;
+    const msgRecord = message as unknown as Record<string, unknown>;
+    const version = msgRecord['version'] as CallRendererFunctionMessage['version'];
+    const crf = msgRecord['callRendererFunction'] as Record<string, unknown>;
+    const surfaceId = crf['surfaceId'] as string | undefined;
+    const functionCallId = crf['functionCallId'] as string;
+    const callFunction = crf['callFunction'] as Record<string, unknown>;
     if (surfaceId !== undefined && context?.surface?.id !== surfaceId) {
       const errorResponse = this.createResponseError(
         functionCallId,
@@ -185,22 +189,28 @@ export class RpcHandler {
       await this.emitOutboundResponse(errorResponse);
       return errorResponse;
     }
-    const call = ((callFunction as any)['@call'] ?? callFunction.call) as string;
-    const {catalogId, args} = callFunction;
+    const call = (callFunction['@call'] ?? callFunction['call']) as string;
+    const catalogId = callFunction['catalogId'] as string | undefined;
+    const args = callFunction['args'] as Record<string, unknown> | undefined;
 
     const resolved = this.resolveFunctionImplementation(catalogId, call, context, version);
-    if ('error' in resolved) {
+    if (typeof (resolved as {error?: unknown}).error === 'string') {
+      const errRes = resolved as {error: string};
       const errorResponse = this.createResponseError(
         functionCallId,
         RpcErrorCode.INVALID_FUNCTION_CALL,
-        resolved.error,
+        errRes.error,
         version,
       );
       await this.emitOutboundResponse(errorResponse);
       return errorResponse;
     }
+    const resolvedOk = resolved as {
+      funcImpl: FunctionImplementation;
+      catalog: Catalog<any, FunctionImplementation>;
+    };
 
-    const accessError = this.checkExecutionPermissions(resolved.funcImpl, call, isUserActivated);
+    const accessError = this.checkExecutionPermissions(resolvedOk.funcImpl, call, isUserActivated);
     if (accessError) {
       const errorResponse = this.createResponseError(
         functionCallId,
@@ -213,16 +223,16 @@ export class RpcHandler {
     }
 
     const effectiveContext = withAgentCaller(
-      this.ensureDataContext(context, resolved.catalog, functionCallId),
+      this.ensureDataContext(context, resolvedOk.catalog, functionCallId),
       isUserActivated,
     );
-    const scopedContext = resolved.catalog.id
-      ? withActiveCallCatalogId(effectiveContext, resolved.catalog.id, resolved.catalog)
+    const scopedContext = resolvedOk.catalog.id
+      ? withActiveCallCatalogId(effectiveContext, resolvedOk.catalog.id, resolvedOk.catalog)
       : effectiveContext;
     const nestedAccessError = this.checkNestedArgumentPermissions(
       args,
       scopedContext,
-      resolved.catalog,
+      resolvedOk.catalog,
       isUserActivated,
     );
     if (nestedAccessError) {
@@ -237,23 +247,27 @@ export class RpcHandler {
     }
 
     const resolvedArgsResult = this.resolveDynamicArguments(args, scopedContext, isUserActivated);
-    if ('error' in resolvedArgsResult) {
+    if (typeof (resolvedArgsResult as {error?: unknown}).error === 'string') {
+      const errArgs = resolvedArgsResult as {error: string; code: RpcErrorCode};
       const errorResponse = this.createResponseError(
         functionCallId,
-        resolvedArgsResult.code,
-        resolvedArgsResult.error,
+        errArgs.code,
+        errArgs.error,
         version,
       );
       await this.emitOutboundResponse(errorResponse);
       return errorResponse;
     }
 
-    const settledResult = await this.settleResolvedArguments(resolvedArgsResult.args);
-    if ('error' in settledResult) {
+    const settledResult = await this.settleResolvedArguments(
+      (resolvedArgsResult as {args: Record<string, unknown> | undefined}).args,
+    );
+    if (typeof (settledResult as {error?: unknown}).error === 'string') {
+      const errSettled = settledResult as {error: string; code: RpcErrorCode};
       const errorResponse = this.createResponseError(
         functionCallId,
-        settledResult.code,
-        settledResult.error,
+        errSettled.code,
+        errSettled.error,
         version,
       );
       await this.emitOutboundResponse(errorResponse);
@@ -261,16 +275,17 @@ export class RpcHandler {
     }
 
     const parsedArgsResult = this.parseArguments(
-      resolved.catalog,
-      resolved.funcImpl,
-      settledResult.args,
+      resolvedOk.catalog,
+      resolvedOk.funcImpl,
+      (settledResult as {args: Record<string, unknown> | undefined}).args,
       call,
     );
-    if ('error' in parsedArgsResult) {
+    if (typeof (parsedArgsResult as {error?: unknown}).error === 'string') {
+      const errParsed = parsedArgsResult as {error: string};
       const errorResponse = this.createResponseError(
         functionCallId,
         RpcErrorCode.INVALID_FUNCTION_CALL,
-        parsedArgsResult.error,
+        errParsed.error,
         version,
       );
       await this.emitOutboundResponse(errorResponse);
@@ -278,8 +293,8 @@ export class RpcHandler {
     }
 
     const response = await this.executeFunctionSafely(
-      resolved.funcImpl,
-      parsedArgsResult.args,
+      resolvedOk.funcImpl,
+      (parsedArgsResult as {args: Record<string, unknown>}).args,
       scopedContext,
       functionCallId,
       version,
@@ -294,15 +309,19 @@ export class RpcHandler {
    * @param message Inbound agent function response message.
    */
   handleAgentFunctionResponse(message: AgentFunctionResponseMessage): void {
-    if (!message || !message.agentFunctionResponse) return;
-    const {functionCallId, value, error} = message.agentFunctionResponse;
+    const msgRecord = message as unknown as Record<string, unknown> | undefined;
+    const afr = msgRecord?.['agentFunctionResponse'] as Record<string, unknown> | undefined;
+    if (!afr) return;
+    const functionCallId = afr['functionCallId'] as string;
+    const value = afr['value'];
+    const error = afr['error'] as Record<string, unknown> | undefined;
     const pending = this.pendingAgentCalls.get(functionCallId);
     if (!pending) return;
 
     this.pendingAgentCalls.delete(functionCallId);
     if (error) {
-      const errCode = error.code ?? RpcErrorCode.UNKNOWN_ERROR;
-      const errMsg = error.message ?? 'Agent function execution failed';
+      const errCode = (error['code'] as string | undefined) ?? RpcErrorCode.UNKNOWN_ERROR;
+      const errMsg = (error['message'] as string | undefined) ?? 'Agent function execution failed';
       pending.reject(new A2uiRpcError(errMsg, errCode, functionCallId, error));
     } else {
       pending.resolve(value);
@@ -338,7 +357,8 @@ export class RpcHandler {
       );
     }
 
-    const callName = ((call as any)?.['@call'] ?? (call as any)?.call) as string | undefined;
+    const callRecord = call as unknown as Record<string, unknown> | undefined;
+    const callName = (callRecord?.['@call'] ?? callRecord?.['call']) as string | undefined;
     if (!call || !callName) {
       return Promise.reject(
         new A2uiRpcError(
@@ -454,18 +474,21 @@ export class RpcHandler {
         'unknown',
       );
     }
-    const version = message.version;
+    const msgRecord = message as unknown as Record<string, unknown>;
+    const version = msgRecord['version'] as string;
+    const crf = msgRecord['callRendererFunction'] as Record<string, unknown> | undefined;
+    const callId = (crf?.['functionCallId'] as string | undefined) ?? 'unknown';
     if (this.isDisposed) {
       return this.createResponseError(
-        message.callRendererFunction?.functionCallId ?? 'unknown',
+        callId,
         RpcErrorCode.DISPOSED,
         'RpcHandler has been disposed.',
         version,
       );
     }
-    if (!message.callRendererFunction?.callFunction) {
+    if (!crf?.['callFunction']) {
       return this.createResponseError(
-        message.callRendererFunction?.functionCallId ?? 'unknown',
+        callId,
         RpcErrorCode.INVALID_FUNCTION_CALL,
         'Malformed message: missing callRendererFunction or callFunction.',
         version,
@@ -815,10 +838,10 @@ export class RpcHandler {
       const unwrapped = isSignal(rawResult) ? getValue(rawResult) : rawResult;
       const value = unwrapped !== undefined ? unwrapped : null;
       return {
-        version: respVersion,
-        rendererFunctionResponse: {
-          functionCallId,
-          value,
+        'version': respVersion,
+        'rendererFunctionResponse': {
+          'functionCallId': functionCallId,
+          'value': value,
         },
       };
     } catch (err: unknown) {
@@ -827,12 +850,12 @@ export class RpcHandler {
         ? RpcErrorCode.INVALID_FUNCTION_CALL
         : RpcErrorCode.EXECUTION_ERROR;
       return {
-        version: respVersion,
-        rendererFunctionResponse: {
-          functionCallId,
-          error: {
-            code,
-            message: errMsg || 'An error occurred during function execution.',
+        'version': respVersion,
+        'rendererFunctionResponse': {
+          'functionCallId': functionCallId,
+          'error': {
+            'code': code,
+            'message': errMsg || 'An error occurred during function execution.',
           },
         },
       };
@@ -876,7 +899,8 @@ export class RpcHandler {
         this.pendingAgentCalls.delete(functionCallId);
       };
 
-      const callName = (((call as any)['@call'] ?? (call as any).call) || 'unknown') as string;
+      const callRec = call as unknown as Record<string, unknown>;
+      const callName = ((callRec['@call'] ?? callRec['call']) || 'unknown') as string;
       timer = this.createTimeoutTimer(
         functionCallId,
         callName,
@@ -953,14 +977,21 @@ export class RpcHandler {
   ): void {
     // callAgentFunction only exists in v1.0, whose FunctionCall names the function with
     // '@call'. Rewrite a v0.9-style `call` key so the outbound message is valid on the wire.
-    const {call: unprefixedCallName, '@call': callName, ...rest} = call as Record<string, unknown>;
-    const callFunction = {'@call': callName ?? unprefixedCallName, ...rest} as FunctionCall;
+    const callRecord = call as unknown as Record<string, unknown>;
+    const callName = callRecord['@call'] ?? callRecord['call'];
+    const rest: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(callRecord)) {
+      if (k !== 'call' && k !== '@call') {
+        rest[k] = v;
+      }
+    }
+    const callFunction = {'@call': callName, ...rest} as FunctionCall;
     const outboundMsg: CallAgentFunctionMessage = {
-      version: (version || '1.0') as CallAgentFunctionMessage['version'],
-      callAgentFunction: {
-        surfaceId,
-        functionCallId,
-        callFunction,
+      'version': (version || '1.0') as CallAgentFunctionMessage['version'],
+      'callAgentFunction': {
+        'surfaceId': surfaceId,
+        'functionCallId': functionCallId,
+        'callFunction': callFunction,
       },
     };
 
@@ -1004,10 +1035,10 @@ export class RpcHandler {
     version: string,
   ): RendererFunctionResponseMessage {
     return {
-      version: (version || '1.0') as RendererFunctionResponseMessage['version'],
-      rendererFunctionResponse: {
-        functionCallId,
-        error: {code, message},
+      'version': (version || '1.0') as RendererFunctionResponseMessage['version'],
+      'rendererFunctionResponse': {
+        'functionCallId': functionCallId,
+        'error': {'code': code, 'message': message},
       },
     };
   }

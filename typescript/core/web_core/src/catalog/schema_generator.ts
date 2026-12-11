@@ -15,11 +15,9 @@
  * limitations under the License.
  */
 
-import {zodToJsonSchema} from 'zod-to-json-schema';
-
 import {isAtLeastVersion, toCanonicalVersion} from '../common/semver.js';
 import {CommonSchemas} from '../types/common-types.js';
-import {exclusiveUnionOverride} from './exclusive_union.js';
+import {zodSchemaToJsonSchema} from './zod_to_json.js';
 import {
   catalogDocumentModel,
   deepCopyJson,
@@ -84,15 +82,15 @@ function localDefName(ref: string): string | undefined {
  * Transforms a schema node with a REF description into a `$ref` definition node.
  */
 function transformRefDescriptionNode(obj: Record<string, unknown>): boolean {
-  if (typeof obj.description !== 'string' || !obj.description.startsWith('REF:')) {
+  if (typeof obj['description'] !== 'string' || !obj['description'].startsWith('REF:')) {
     return false;
   }
-  const content = obj.description.substring(4);
+  const content = obj['description'].substring(4);
   const pipeIndex = content.indexOf('|');
   const ref = pipeIndex === -1 ? content : content.substring(0, pipeIndex);
   const desc = pipeIndex === -1 ? '' : content.substring(pipeIndex + 1);
 
-  const savedDefault = obj.default;
+  const savedDefault = obj['default'];
   for (const key of Object.keys(obj)) {
     delete obj[key];
   }
@@ -119,8 +117,8 @@ function cleanSchemaProperties(
 ): void {
   // A Zod schema piped from `z.any()` comes out as `allOf: [{}, <schema>]`.
   // The empty member constrains nothing.
-  if (Array.isArray(obj.allOf)) {
-    const members = obj.allOf.filter(
+  if (Array.isArray(obj['allOf'])) {
+    const members = obj['allOf'].filter(
       m => !(typeof m === 'object' && m !== null && Object.keys(m).length === 0),
     );
     const only = members.length === 1 ? members[0] : undefined;
@@ -130,12 +128,12 @@ function cleanSchemaProperties(
       !Array.isArray(only) &&
       Object.keys(only).every(key => !(key in obj) || key === 'allOf')
     ) {
-      delete obj.allOf;
+      delete obj['allOf'];
       Object.assign(obj, only);
     } else if (members.length === 0) {
-      delete obj.allOf;
+      delete obj['allOf'];
     } else {
-      obj.allOf = members;
+      obj['allOf'] = members;
     }
   }
 
@@ -144,19 +142,19 @@ function cleanSchemaProperties(
     delete obj['unevaluatedProperties'];
   } else {
     if (
-      obj.additionalProperties &&
-      typeof obj.additionalProperties === 'object' &&
-      Object.keys(obj.additionalProperties).length === 0
+      obj['additionalProperties'] &&
+      typeof obj['additionalProperties'] === 'object' &&
+      Object.keys(obj['additionalProperties']).length === 0
     ) {
-      obj.additionalProperties = true;
+      obj['additionalProperties'] = true;
     }
 
     if (
-      obj.unevaluatedProperties &&
-      typeof obj.unevaluatedProperties === 'object' &&
-      Object.keys(obj.unevaluatedProperties).length === 0
+      obj['unevaluatedProperties'] &&
+      typeof obj['unevaluatedProperties'] === 'object' &&
+      Object.keys(obj['unevaluatedProperties']).length === 0
     ) {
-      obj.unevaluatedProperties = true;
+      obj['unevaluatedProperties'] = true;
     }
   }
 
@@ -377,8 +375,8 @@ function collectSourceSubSchemas(
     const mixin = name !== undefined ? context.standardDefs[name] : undefined;
     if (isJsonObject(mixin) && isJsonObject(mixin['properties'])) {
       const piece: JsonObject = {
-        properties: deepCopyJson(mixin['properties']),
-        ...(Array.isArray(mixin['required']) ? {required: mixin['required']} : {}),
+        'properties': deepCopyJson(mixin['properties']),
+        ...(Array.isArray(mixin['required']) ? {'required': mixin['required']} : {}),
       };
       standardMixinPieces.add(piece);
       mixins.push(piece);
@@ -451,18 +449,18 @@ function authoredFunctionArgs(
 ): Readonly<JsonObject> | undefined {
   const source = context.model.functions.get(name);
   if (!source) return undefined;
-  const props = isJsonObject(source.properties) ? source.properties : undefined;
-  const explicit = props?.args ?? source.args ?? source.parameters;
+  const props = isJsonObject(source['properties']) ? source['properties'] : undefined;
+  const explicit = props?.['args'] ?? source['args'] ?? source['parameters'];
   if (explicit !== undefined) {
     if (!isJsonObject(explicit)) return {};
     // A bare map of argument schemas, with the object keywords beside it.
     if (isShorthandParameterMap(explicit)) {
       return {
-        type: 'object',
-        properties: explicit,
-        ...(source.required !== undefined ? {required: source.required} : {}),
-        ...(source.additionalProperties !== undefined
-          ? {additionalProperties: source.additionalProperties}
+        'type': 'object',
+        'properties': explicit,
+        ...(source['required'] !== undefined ? {'required': source['required']} : {}),
+        ...(source['additionalProperties'] !== undefined
+          ? {'additionalProperties': source['additionalProperties']}
           : {}),
       };
     }
@@ -473,15 +471,13 @@ function authoredFunctionArgs(
   // arguments.
   const isCallSchema = props && ('call' in props || '@call' in props || 'function' in props);
   if (!props || isCallSchema) return {};
-  const {
-    description: _description,
-    title: _title,
-    name: _name,
-    returnType: _returnType,
-    allowedCallers: _allowedCallers,
-    requiresUserActivation: _requiresUserActivation,
-    ...args
-  } = source;
+  const args: JsonObject = {...source};
+  delete args['description'];
+  delete args['title'];
+  delete args['name'];
+  delete args['returnType'];
+  delete args['allowedCallers'];
+  delete args['requiresUserActivation'];
   return args;
 }
 
@@ -494,9 +490,9 @@ function authoredTheme(model: CatalogDocumentModel): Readonly<JsonObject> | unde
     THEME_DOCUMENT_KEYS.map(key => model.extensionFields[key]).find(value => value !== undefined) ??
     model.defs['theme'];
   if (!isJsonObject(theme)) return undefined;
-  return 'properties' in theme || 'allOf' in theme || theme.type === 'object'
+  return 'properties' in theme || 'allOf' in theme || theme['type'] === 'object'
     ? theme
-    : {type: 'object', properties: theme};
+    : {'type': 'object', 'properties': theme};
 }
 
 function isV08Catalog(catalog: CatalogInterface<ComponentApi, FunctionApi>): boolean {
@@ -536,31 +532,29 @@ function processTheme(
     return;
   }
 
-  const themeRaw = zodToJsonSchema(catalog.themeSchema, {
-    target: 'jsonSchema2019-09',
-    $refStrategy: 'none',
-    override: exclusiveUnionOverride,
-  }) as JsonObject;
+  const themeRaw = zodSchemaToJsonSchema(catalog.themeSchema);
   cleanSchemaNode(themeRaw);
   mergeGeneratedDefs(themeRaw, defs, generated);
 
-  const closed = themeRaw.additionalProperties === false;
+  const closed = themeRaw['additionalProperties'] === false;
   const themeObj: JsonObject = {
-    type: 'object',
-    ...(typeof themeRaw.description === 'string' && !themeRaw.description.startsWith('REF:')
-      ? {description: themeRaw.description}
+    'type': 'object',
+    ...(typeof themeRaw['description'] === 'string' && !themeRaw['description'].startsWith('REF:')
+      ? {'description': themeRaw['description']}
       : {}),
-    properties: (themeRaw.properties as JsonObject) || {},
-    ...(Array.isArray(themeRaw.required) && themeRaw.required.length > 0
-      ? {required: themeRaw.required}
+    'properties': (themeRaw['properties'] as JsonObject) || {},
+    ...(Array.isArray(themeRaw['required']) && themeRaw['required'].length > 0
+      ? {'required': themeRaw['required']}
       : {}),
     ...(closed
-      ? {additionalProperties: false}
+      ? {'additionalProperties': false}
       : isV08
         ? {}
         : {
-            additionalProperties:
-              themeRaw.additionalProperties !== undefined ? themeRaw.additionalProperties : true,
+            'additionalProperties':
+              themeRaw['additionalProperties'] !== undefined
+                ? themeRaw['additionalProperties']
+                : true,
           }),
   };
   generated.push(themeObj);
@@ -572,13 +566,13 @@ function processTheme(
  * them as generated.
  */
 function mergeGeneratedDefs(raw: JsonObject, defs: JsonObject, generated: unknown[]): void {
-  const nested = isJsonObject(raw.definitions)
-    ? raw.definitions
-    : isJsonObject(raw.$defs)
-      ? raw.$defs
+  const nested = isJsonObject(raw['definitions'])
+    ? raw['definitions']
+    : isJsonObject(raw['$defs'])
+      ? raw['$defs']
       : undefined;
-  delete raw.definitions;
-  delete raw.$defs;
+  delete raw['definitions'];
+  delete raw['$defs'];
   if (!nested) return;
   Object.assign(defs, nested);
   generated.push(nested);
@@ -596,22 +590,22 @@ function extractZodComponentSchema(
   reqList: string[];
   additionalProps: boolean | JsonObject | undefined;
 } {
-  if (!comp.schema || typeof comp.schema !== 'object' || !('safeParse' in comp.schema)) {
+  if (
+    !comp.schema ||
+    typeof comp.schema !== 'object' ||
+    typeof (comp.schema as {safeParse?: unknown}).safeParse !== 'function'
+  ) {
     return {props: {}, reqList: [], additionalProps: undefined};
   }
-  const rawZod = zodToJsonSchema(comp.schema, {
-    target: 'jsonSchema2019-09',
-    $refStrategy: 'none',
-    override: exclusiveUnionOverride,
-  }) as JsonObject;
+  const rawZod = zodSchemaToJsonSchema(comp.schema);
   cleanSchemaNode(rawZod);
   mergeGeneratedDefs(rawZod, defs, generated);
 
-  const props = (rawZod.properties as JsonObject) || {};
-  const reqList = Array.isArray(rawZod.required)
-    ? (rawZod.required as string[]).filter(r => r !== 'component' && r !== 'id')
+  const props = (rawZod['properties'] as JsonObject) || {};
+  const reqList = Array.isArray(rawZod['required'])
+    ? (rawZod['required'] as string[]).filter(r => r !== 'component' && r !== 'id')
     : [];
-  const rawExtra = rawZod.unevaluatedProperties ?? rawZod.additionalProperties;
+  const rawExtra = rawZod['unevaluatedProperties'] ?? rawZod['additionalProperties'];
   const additionalProps =
     typeof rawExtra === 'boolean' || isJsonObject(rawExtra)
       ? (rawExtra as boolean | JsonObject)
@@ -671,7 +665,9 @@ function processSingleComponent(
     closure = authoredClosure(source) ?? (context.isV10 ? undefined : false);
   } else {
     const extracted = extractZodComponentSchema(comp, defs, generated);
-    const {component: _ignoredComp, id: _ignoredId, ...sanitized} = extracted.props;
+    const sanitized: JsonObject = {...extracted.props};
+    delete sanitized['component'];
+    delete sanitized['id'];
     generated.push(sanitized);
     props = sanitized;
     reqList = extracted.reqList;
@@ -685,30 +681,30 @@ function processSingleComponent(
 
   const id: JsonObject = {};
   localizeStandardRef(id, 'ComponentId', context.standardDefs);
-  const innerProperties = {id, ...props, component: {const: name}};
+  const innerProperties: JsonObject = {'id': id, ...props, 'component': {'const': name}};
   const innerRequired = ['id', ...reqList, 'component'];
 
-  const closureEntry = closure !== undefined ? {unevaluatedProperties: closure} : {};
+  const closureEntry: JsonObject = closure !== undefined ? {'unevaluatedProperties': closure} : {};
   let compSchemaObj: JsonObject;
   if (options?.componentEnvelopeRef) {
     compSchemaObj = {
-      ...(description !== undefined ? {description} : {}),
-      allOf: [
-        {$ref: options.componentEnvelopeRef},
+      ...(description !== undefined ? {'description': description} : {}),
+      'allOf': [
+        {'$ref': options.componentEnvelopeRef},
         {
-          type: 'object',
-          properties: innerProperties,
-          required: innerRequired,
+          'type': 'object',
+          'properties': innerProperties,
+          'required': innerRequired,
         },
       ],
       ...closureEntry,
     };
   } else {
     compSchemaObj = {
-      type: 'object',
-      ...(description !== undefined ? {description} : {}),
-      properties: innerProperties,
-      required: innerRequired,
+      'type': 'object',
+      ...(description !== undefined ? {'description': description} : {}),
+      'properties': innerProperties,
+      'required': innerRequired,
       ...closureEntry,
     };
   }
@@ -744,11 +740,11 @@ function processComponents(
   schema['components'] = componentsMap;
 
   defs['anyComponent'] = {
-    oneOf: Array.from(catalog.components.keys()).map(name => ({
-      $ref: `#/components/${name}`,
+    'oneOf': Array.from(catalog.components.keys()).map(name => ({
+      '$ref': `#/components/${name}`,
     })),
-    discriminator: {
-      propertyName: 'component',
+    'discriminator': {
+      'propertyName': 'component',
     },
   };
 }
@@ -774,25 +770,25 @@ function buildFunctionArgsSchema(
   if (authored) {
     paramSchemaObj = deepCopyJson(authored);
     restoreSourceRefs(paramSchemaObj, context.standardDefs, false);
-  } else if (fn.schema && typeof fn.schema === 'object' && 'safeParse' in fn.schema) {
-    const rawZod = zodToJsonSchema(fn.schema, {
-      target: 'jsonSchema2019-09',
-      $refStrategy: 'none',
-      override: exclusiveUnionOverride,
-    }) as JsonObject;
+  } else if (
+    fn.schema &&
+    typeof fn.schema === 'object' &&
+    typeof (fn.schema as {safeParse?: unknown}).safeParse === 'function'
+  ) {
+    const rawZod = zodSchemaToJsonSchema(fn.schema);
     cleanSchemaNode(rawZod);
     mergeGeneratedDefs(rawZod, defs, generated);
     generated.push(rawZod);
     paramSchemaObj = rawZod;
   } else {
-    paramSchemaObj = {type: 'object', properties: {}};
+    paramSchemaObj = {'type': 'object', 'properties': {}};
   }
 
-  if (paramSchemaObj.type === 'object') {
-    const additional = paramSchemaObj.additionalProperties;
-    delete paramSchemaObj.additionalProperties;
-    paramSchemaObj.unevaluatedProperties =
-      paramSchemaObj.unevaluatedProperties ?? additional ?? false;
+  if (paramSchemaObj['type'] === 'object') {
+    const additional = paramSchemaObj['additionalProperties'];
+    delete paramSchemaObj['additionalProperties'];
+    paramSchemaObj['unevaluatedProperties'] =
+      paramSchemaObj['unevaluatedProperties'] ?? additional ?? false;
   }
 
   return paramSchemaObj;
@@ -821,30 +817,30 @@ function processSingleFunction(
     // combines it with FunctionCommon (`catalogId` and the like) under its own
     // `unevaluatedProperties: false`, which a closed entry would defeat.
     return {
-      type: 'object',
-      ...(fn.description ? {description: fn.description} : {}),
-      returnType: fn.returnType,
-      ...(fn.allowedCallers !== undefined ? {allowedCallers: fn.allowedCallers} : {}),
+      'type': 'object',
+      ...(fn.description ? {'description': fn.description} : {}),
+      'returnType': fn.returnType,
+      ...(fn.allowedCallers !== undefined ? {'allowedCallers': fn.allowedCallers} : {}),
       ...(fn.requiresUserActivation !== undefined
-        ? {requiresUserActivation: fn.requiresUserActivation}
+        ? {'requiresUserActivation': fn.requiresUserActivation}
         : {}),
-      properties: {
-        '@call': {const: name},
-        args: argsSchema,
+      'properties': {
+        '@call': {'const': name},
+        'args': argsSchema,
       },
-      required,
+      'required': required,
     };
   }
   return {
-    type: 'object',
-    ...(fn.description ? {description: fn.description} : {}),
-    properties: {
-      call: {const: name},
-      args: argsSchema,
-      returnType: {const: fn.returnType},
+    'type': 'object',
+    ...(fn.description ? {'description': fn.description} : {}),
+    'properties': {
+      'call': {'const': name},
+      'args': argsSchema,
+      'returnType': {'const': fn.returnType},
     },
-    required,
-    unevaluatedProperties: false,
+    'required': required,
+    'unevaluatedProperties': false,
   };
 }
 
@@ -874,8 +870,8 @@ function processFunctions(
   schema['functions'] = functionsMap;
 
   defs['anyFunction'] = {
-    oneOf: names.map(name => ({
-      $ref: `#/functions/${name}`,
+    'oneOf': names.map(name => ({
+      '$ref': `#/functions/${name}`,
     })),
   };
 }
@@ -1016,13 +1012,13 @@ export function generateValidationSchema<
   F extends FunctionApi = FunctionApi,
 >(catalog: CatalogInterface<T, F>, options?: GenerateValidationSchemaOptions): JsonObject {
   const schema: JsonObject = {
-    $schema: 'https://json-schema.org/draft/2020-12/schema',
+    '$schema': 'https://json-schema.org/draft/2020-12/schema',
     // The declared version, in the bare semantic version form
     // catalog_definition.json requires: `v0.9.1` becomes `0.9.1`.
     ...(typeof catalog.declaredProtocolVersion === 'string'
-      ? {protocolVersion: catalog.declaredProtocolVersion.trim().replace(/^[vV](?=\d)/, '')}
+      ? {'protocolVersion': catalog.declaredProtocolVersion.trim().replace(/^[vV](?=\d)/, '')}
       : {}),
-    catalogId: catalog.id,
+    'catalogId': catalog.id,
   };
 
   if (catalog.instructions) {
@@ -1037,7 +1033,7 @@ export function generateValidationSchema<
     standardDefs,
     model,
     defs: authoredDefs,
-    rootDoc: {$defs: authoredDefs},
+    rootDoc: {'$defs': authoredDefs},
     isV10: Boolean(version) && isAtLeastVersion(version, '1.0'),
   };
 
@@ -1092,7 +1088,7 @@ export function generateValidationSchema<
     // FunctionCall names the catalog's function union. A catalog without
     // functions gets the empty union, so the reference still resolves.
     if (referenced.has('anyFunction') && !('anyFunction' in defs)) {
-      defs['anyFunction'] = {not: {}};
+      defs['anyFunction'] = {'not': {}};
     }
   } while (Object.keys(defs).length > defsCountBefore);
 

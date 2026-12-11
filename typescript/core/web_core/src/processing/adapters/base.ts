@@ -169,8 +169,8 @@ function validateActionSurfaceIds(
       const actionObj = actionVal as Record<string, unknown>;
       if (
         'surfaceId' in actionObj &&
-        actionObj.surfaceId !== undefined &&
-        typeof actionObj.surfaceId !== 'string'
+        actionObj['surfaceId'] !== undefined &&
+        typeof actionObj['surfaceId'] !== 'string'
       ) {
         const msg = 'surfaceId must be a string';
         throw new A2uiValidationError(
@@ -255,8 +255,8 @@ export abstract class BaseVersionAdapter implements VersionAdapter {
       return payload.flatMap(item => this.extractOperations(item, options));
     }
     const msgObj = payload as Record<string, unknown>;
-    if (Array.isArray(msgObj.messages)) {
-      return this.extractOperations(msgObj.messages, options);
+    if (Array.isArray(msgObj['messages'])) {
+      return this.extractOperations(msgObj['messages'], options);
     }
 
     const nativeActionKeys = this.getNativeActionKeys();
@@ -308,9 +308,10 @@ export abstract class BaseVersionAdapter implements VersionAdapter {
         'VALIDATION_ERROR',
       );
       const mapped = mapErrorToRendererMessage(preliminaryErr, envCtx);
-      preliminaryErr.path = mapped.error.path;
-      preliminaryErr.surfaceId = mapped.error.surfaceId || undefined;
-      preliminaryErr.functionCallId = mapped.error.functionCallId;
+      const mappedError = mapped['error'];
+      preliminaryErr.path = mappedError['path'];
+      preliminaryErr.surfaceId = mappedError['surfaceId'] || undefined;
+      preliminaryErr.functionCallId = mappedError['functionCallId'];
       throw preliminaryErr;
     }
 
@@ -330,7 +331,7 @@ export abstract class BaseVersionAdapter implements VersionAdapter {
     msgObj: Record<string, unknown>,
     _options?: {allowUnknownElements?: boolean},
   ): Record<string, unknown> {
-    return 'version' in msgObj ? msgObj : {version: this.version, ...msgObj};
+    return 'version' in msgObj ? msgObj : {'version': this.version, ...msgObj};
   }
 
   /**

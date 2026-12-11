@@ -86,23 +86,23 @@ export class A2uiSliderElement extends BasicCatalogA2uiLitElement<SliderSupporte
     const props = this.controller.props;
     if (!props) return nothing;
 
-    const min = props.min ?? 0;
-    const max = props.max ?? 100;
+    const min = props['min'] ?? 0;
+    const max = props['max'] ?? 100;
     // `steps` is new in v1.0.
-    const steps = 'steps' in props ? props.steps : undefined;
+    const steps = 'steps' in props ? props['steps'] : undefined;
     const stepVal =
       typeof steps === 'number' && steps > 0 && max > min ? (max - min) / steps : nothing;
 
     const inputId = `${this.domId}-input`;
-    const isInvalid = props.isValid === false;
+    const isInvalid = props['isValid'] === false;
 
     return html`
       <div class="a2ui-slider-container">
         <div class="a2ui-slider-header">
-          ${hasAttributeValue(props.label)
-            ? html`<label class="a2ui-slider-label" for=${inputId}>${props.label}</label>`
+          ${hasAttributeValue(props['label'])
+            ? html`<label class="a2ui-slider-label" for=${inputId}>${props['label']}</label>`
             : html`<span class="a2ui-slider-label"></span>`}
-          <span class="a2ui-slider-value">${props.value}</span>
+          <span class="a2ui-slider-value">${props['value']}</span>
         </div>
         <input
           id=${inputId}
@@ -110,12 +110,12 @@ export class A2uiSliderElement extends BasicCatalogA2uiLitElement<SliderSupporte
           min=${min}
           max=${max}
           step=${stepVal}
-          aria-label=${getAccessibilityLabel(props.accessibility)}
-          aria-description=${getAccessibilityDescription(props.accessibility)}
+          aria-label=${getAccessibilityLabel(props['accessibility'])}
+          aria-description=${getAccessibilityDescription(props['accessibility'])}
           aria-invalid=${isInvalid ? 'true' : nothing}
           aria-describedby=${getValidationErrorId(this.domId, props)}
-          .value=${props.value?.toString() || '0'}
-          @input=${(e: Event) => props.setValue?.(Number((e.target as HTMLInputElement).value))}
+          .value=${props['value']?.toString() || '0'}
+          @input=${(e: Event) => props['setValue']?.(Number((e.target as HTMLInputElement).value))}
           class="a2ui-slider"
         />
         ${renderValidationErrors(this.domId, props)}

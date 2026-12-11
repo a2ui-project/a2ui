@@ -80,8 +80,8 @@ export function validateMetadata(metadata: unknown): asserts metadata is A2uiMet
       );
     }
   }
-  if ('extensions' in metadata && metadata.extensions !== undefined) {
-    validateExtensionsMap(metadata.extensions);
+  if ('extensions' in metadata && metadata['extensions'] !== undefined) {
+    validateExtensionsMap(metadata['extensions']);
   }
 }
 
@@ -128,8 +128,8 @@ export function mergeActionMetadata(
     return cloneMetadata(payloadMetadata);
   }
   const mergedExtensions: Record<string, unknown> = {};
-  if (isPlainObject(payloadMetadata.extensions)) {
-    for (const [key, val] of Object.entries(payloadMetadata.extensions)) {
+  if (isPlainObject(payloadMetadata['extensions'])) {
+    for (const [key, val] of Object.entries(payloadMetadata['extensions'])) {
       Object.defineProperty(mergedExtensions, key, {
         value: val,
         enumerable: true,
@@ -138,8 +138,8 @@ export function mergeActionMetadata(
       });
     }
   }
-  if (isPlainObject(callSiteMetadata.extensions)) {
-    for (const [key, val] of Object.entries(callSiteMetadata.extensions)) {
+  if (isPlainObject(callSiteMetadata['extensions'])) {
+    for (const [key, val] of Object.entries(callSiteMetadata['extensions'])) {
       Object.defineProperty(mergedExtensions, key, {
         value: val,
         enumerable: true,
@@ -149,7 +149,7 @@ export function mergeActionMetadata(
     }
   }
   const merged: A2uiMetadata =
-    Object.keys(mergedExtensions).length > 0 ? {extensions: mergedExtensions} : {};
+    Object.keys(mergedExtensions).length > 0 ? {'extensions': mergedExtensions} : {};
   return cloneMetadata(merged);
 }
 
@@ -162,7 +162,7 @@ export function mergeActionMetadata(
 export function cloneMetadata(metadata: A2uiMetadata | undefined): A2uiMetadata | undefined {
   if (metadata === undefined) return undefined;
   validateMetadata(metadata);
-  if (!metadata.extensions || Object.keys(metadata.extensions).length === 0) {
+  if (!metadata['extensions'] || Object.keys(metadata['extensions']).length === 0) {
     return undefined;
   }
   return cloneAndFreezeValue(metadata);

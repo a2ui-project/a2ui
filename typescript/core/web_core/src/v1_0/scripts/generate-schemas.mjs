@@ -82,7 +82,7 @@ function generateCommonTypes() {
     '@path': z.string().describe('A JSON Pointer path to a value in the data model.').optional(),
     'path': z.string().describe('A JSON Pointer path to a value in the data model.').optional(),
   })
-  .refine(data => data['@path'] !== undefined || data.path !== undefined, {
+  .refine(data => data['@path'] !== undefined || data['path'] !== undefined, {
     message: "Either '@path' or 'path' must be provided.",
   })
   .describe('REF:#/$defs/DataBinding');
@@ -97,7 +97,7 @@ export type DataBinding = z.infer<typeof DataBindingSchema>;`;
       .describe('The catalog ID for this function, overriding any surface-level default catalogId.')
       .optional(),
   })
-  .refine(data => data['@call'] !== undefined || data.call !== undefined, {
+  .refine(data => data['@call'] !== undefined || data['call'] !== undefined, {
     message: "Either '@call' or 'call' must be provided.",
   })
   .describe(
@@ -111,7 +111,7 @@ export type FunctionCommon = z.infer<typeof FunctionCommonSchema>;`;
     'call': z.literal('@index').optional(),
     'args': z.object({'offset': DynamicNumberSchema.optional()}).optional(),
   })
-  .refine(data => data['@call'] !== undefined || data.call !== undefined, {
+  .refine(data => data['@call'] !== undefined || data['call'] !== undefined, {
     message: "Either '@call' or 'call' must be '@index'.",
   })
   .describe('REF:#/$defs/IndexSystemFunction');
@@ -237,7 +237,7 @@ function generateCatalogDefinition({pureCommonNames, helperNames}) {
       code = code.replace(
         '.describe("Describes a function\'s validation schema and interface metadata.")',
         `.superRefine((val, ctx) => {
-        if (val && val.requiresUserActivation && val.allowedCallers !== 'rendererOnly') {
+        if (val && val['requiresUserActivation'] && val['allowedCallers'] !== 'rendererOnly') {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
             message: "requiresUserActivation=true must have allowedCallers='rendererOnly'.",
@@ -266,12 +266,12 @@ function generateCatalogDefinition({pureCommonNames, helperNames}) {
                     item &&
                       typeof item === 'object' &&
                       'properties' in item &&
-                      item.properties &&
-                      typeof item.properties === 'object' &&
-                      'component' in item.properties &&
-                      item.properties.component &&
-                      typeof item.properties.component === 'object' &&
-                      'const' in item.properties.component,
+                      item['properties'] &&
+                      typeof item['properties'] === 'object' &&
+                      'component' in item['properties'] &&
+                      item['properties']['component'] &&
+                      typeof item['properties']['component'] === 'object' &&
+                      'const' in item['properties']['component'],
                   ),
               ),
             'Contains component schema',

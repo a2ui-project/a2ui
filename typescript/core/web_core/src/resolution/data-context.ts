@@ -555,7 +555,7 @@ export class DataContext {
   private isDataBindingObject(val: Record<string, unknown>): boolean {
     const hasPath = this.atLeastV10
       ? '@path' in val && typeof val['@path'] === 'string'
-      : 'path' in val && typeof val.path === 'string';
+      : 'path' in val && typeof val['path'] === 'string';
     return hasPath && !('componentId' in val);
   }
 
@@ -570,7 +570,7 @@ export class DataContext {
   private isFunctionCallObject(val: Record<string, unknown>): boolean {
     return this.atLeastV10
       ? '@call' in val && typeof val['@call'] === 'string'
-      : 'call' in val && typeof val.call === 'string';
+      : 'call' in val && typeof val['call'] === 'string';
   }
 
   /**
@@ -686,7 +686,7 @@ export class DataContext {
     const rec = value as Record<string, unknown>;
 
     if (this.isDataBindingObject(rec)) {
-      const bindingPath = (rec['@path'] ?? rec.path) as string;
+      const bindingPath = (rec['@path'] ?? rec['path']) as string;
       const absolutePath = this.resolvePath(bindingPath);
       const val = this.dataModel.get(absolutePath);
       if (val === undefined) {
@@ -736,7 +736,7 @@ export class DataContext {
     keepPending: boolean,
     parentSignal?: AbortSignal,
   ): V {
-    const callName = (call['@call'] ?? call.call)!;
+    const callName = (call['@call'] ?? call['call'])!;
     // Resolve before validating: the arguments must be checked against the
     // catalog that will actually run the call, not the surface default.
     const targetCatalog = this.resolveCallCatalog(callName, call);
@@ -767,15 +767,16 @@ export class DataContext {
         return (keepPending ? scope.failedArgument(e) : undefined) as V;
       }
     }
+    const callArgs = call['args'];
     try {
-      validateFunctionArgs(callName, call.args, targetCatalog);
+      validateFunctionArgs(callName, callArgs, targetCatalog);
     } catch (e: unknown) {
       this.dispatchExpressionError(e, callName);
       return (keepPending ? this.failedArgument(e) : undefined) as V;
     }
     const abortController = linkedAbortController(parentSignal);
     const args: Record<string, unknown> = {};
-    for (const [key, argVal] of Object.entries(call.args ?? {})) {
+    for (const [key, argVal] of Object.entries(callArgs ?? {})) {
       const arg = this.resolveValue(argVal, depth + 1, userActivated, true, abortController.signal);
       const failed = findFailedArgument(arg);
       if (failed) {
@@ -938,7 +939,8 @@ export class DataContext {
       this.dispatchExpressionError(
         err,
         typeof value === 'object' && value && ('@call' in value || 'call' in value)
-          ? (((value as any)['@call'] ?? (value as any).call) as string)
+          ? (((value as Record<string, unknown>)['@call'] ??
+              (value as Record<string, unknown>)['call']) as string)
           : 'DynamicValue',
       );
       return signal((keepPending ? this.failedArgument(err) : undefined) as unknown as V);
@@ -980,7 +982,7 @@ export class DataContext {
 
     // 2. Path Check
     if (this.isDataBindingObject(rec)) {
-      const bindingPath = (rec['@path'] ?? rec.path) as string;
+      const bindingPath = (rec['@path'] ?? rec['path']) as string;
       const absolutePath = this.resolvePath(bindingPath);
       this.emitMissingDataBindingWarning(absolutePath);
       return this.dataModel.getSignal<V>(absolutePath) as Signal<V>;
@@ -989,7 +991,7 @@ export class DataContext {
     // 3. Function Call
     if (this.isFunctionCallObject(rec)) {
       const call = rec as unknown as FunctionCall;
-      const callName = (call['@call'] ?? call.call)!;
+      const callName = (call['@call'] ?? call['call'])!;
       // Resolve before validating: the arguments must be checked against the
       // catalog that will actually run the call, not the surface default.
       const targetCatalog = this.resolveCallCatalog(callName, call);
@@ -1017,15 +1019,16 @@ export class DataContext {
           return signal((keepPending ? scope.failedArgument(e) : undefined) as unknown as V);
         }
       }
+      const callArgs = call['args'];
       try {
-        validateFunctionArgs(callName, call.args, targetCatalog);
+        validateFunctionArgs(callName, callArgs, targetCatalog);
       } catch (e: unknown) {
         this.dispatchExpressionError(e, callName);
         return signal((keepPending ? this.failedArgument(e) : undefined) as unknown as V);
       }
       const argSignals: Record<string, Signal<unknown>> = {};
 
-      for (const [key, argVal] of Object.entries(call.args ?? {})) {
+      for (const [key, argVal] of Object.entries(callArgs ?? {})) {
         argSignals[key] = this.resolveSignalValue(argVal, depth + 1, true);
       }
 
@@ -1203,17 +1206,17 @@ export class DataContext {
     ev: Record<string, unknown>,
     options?: {userActivation?: boolean},
   ): Record<string, unknown> | undefined | Promise<Record<string, unknown> | undefined> {
-    if (typeof ev.name !== 'string' || ev.name.length === 0) {
+    if (typeof ev['name'] !== 'string' || ev['name'].length === 0) {
       return this.handleInvalidAction("Action event is missing required 'name' string.");
     }
     const userActivated = options?.userActivation ?? true;
     const scope = this.withFlags({action: true, passive: options?.userActivation === false});
 
     const contextEntries =
-      ev.context && typeof ev.context === 'object' && !Array.isArray(ev.context)
-        ? Object.entries(ev.context as Record<string, unknown>)
+      ev['context'] && typeof ev['context'] === 'object' && !Array.isArray(ev['context'])
+        ? Object.entries(ev['context'] as Record<string, unknown>)
         : undefined;
-    const hasUserMessage = ev.userMessage !== undefined;
+    const hasUserMessage = ev['userMessage'] !== undefined;
     const entryCount = (contextEntries?.length ?? 0) + (hasUserMessage ? 1 : 0);
     const resolvedContext: Record<string, unknown> = {};
     let resolvedUserMessage: unknown = undefined;
@@ -1221,20 +1224,20 @@ export class DataContext {
     const finish = (): Record<string, unknown> | undefined => {
       const resolvedEvent: Record<string, unknown> = {...ev};
       if (contextEntries) {
-        resolvedEvent.context = resolvedContext;
+        resolvedEvent['context'] = resolvedContext;
       }
-      if (ev.context === undefined) {
-        delete resolvedEvent.context;
+      if (ev['context'] === undefined) {
+        delete resolvedEvent['context'];
       }
       if (hasUserMessage) {
         // A `userMessage` that resolves to nothing, such as a binding to a
         // missing path, is absent; any other non-string is invalid.
         if (resolvedUserMessage === undefined || resolvedUserMessage === null) {
-          delete resolvedEvent.userMessage;
+          delete resolvedEvent['userMessage'];
         } else if (typeof resolvedUserMessage !== 'string') {
           return this.handleInvalidAction("Action event 'userMessage' must resolve to a string.");
         } else {
-          resolvedEvent.userMessage = resolvedUserMessage;
+          resolvedEvent['userMessage'] = resolvedUserMessage;
         }
       }
       return resolvedEvent;
@@ -1251,7 +1254,7 @@ export class DataContext {
         let value: unknown;
         try {
           value = scope.resolveValue(
-            contextEntry ? contextEntry[1] : ev.userMessage,
+            contextEntry ? contextEntry[1] : ev['userMessage'],
             0,
             userActivated,
             true,
@@ -1308,16 +1311,17 @@ export class DataContext {
     action: Record<string, unknown>,
     options?: {userActivation?: boolean},
   ): unknown {
-    let callTarget = 'functionCall' in action ? (action as any).functionCall : action;
+    let callTarget = 'functionCall' in action ? action['functionCall'] : action;
     if (callTarget && typeof callTarget === 'object') {
-      const callName = (callTarget['@call'] ?? callTarget.call) as string | undefined;
+      const targetRecord = callTarget as Record<string, unknown>;
+      const callName = (targetRecord['@call'] ?? targetRecord['call']) as string | undefined;
       if (typeof callName === 'string') {
         callTarget =
-          this.atLeastV10 && !('@call' in callTarget)
-            ? {'@call': callName, ...callTarget}
-            : !this.atLeastV10 && !('call' in callTarget)
-              ? {call: callName, ...callTarget}
-              : callTarget;
+          this.atLeastV10 && !('@call' in targetRecord)
+            ? {'@call': callName, ...targetRecord}
+            : !this.atLeastV10 && !('call' in targetRecord)
+              ? {'call': callName, ...targetRecord}
+              : targetRecord;
       }
     }
     const userActivated = options?.userActivation ?? true;
@@ -1353,13 +1357,18 @@ export class DataContext {
     action: Action | Record<string, unknown>,
     options?: {userActivation?: boolean},
   ): Action | unknown {
-    if ('event' in action && typeof action.event === 'object' && action.event !== null) {
+    const actionRecord = action as Record<string, unknown>;
+    if (
+      'event' in actionRecord &&
+      typeof actionRecord['event'] === 'object' &&
+      actionRecord['event'] !== null
+    ) {
       const resolvedEvent = this.resolveActionEventObject(
-        action.event as Record<string, unknown>,
+        actionRecord['event'] as Record<string, unknown>,
         options,
       );
       const withEvent = (event: Record<string, unknown> | undefined) =>
-        event === undefined ? undefined : {...action, event};
+        event === undefined ? undefined : {...actionRecord, 'event': event};
       return isThenable(resolvedEvent)
         ? Promise.resolve(resolvedEvent).then(withEvent)
         : withEvent(resolvedEvent);
@@ -1437,7 +1446,7 @@ export class DataContext {
    */
   private resolveCallCatalog(name: string, call: FunctionCall): Catalog<any> | undefined {
     try {
-      return this.resolveFunctionCatalog(name, call.catalogId, 'catalogId' in call);
+      return this.resolveFunctionCatalog(name, call['catalogId'], 'catalogId' in call);
     } catch (e: unknown) {
       // A call whose catalog can't be resolved is a catalog fault, not a
       // broken expression: the function may exist in a catalog this surface

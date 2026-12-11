@@ -19,10 +19,10 @@ import {DataValueSchema} from './common-types.js';
 
 const _validateValueProperty = (val: any, ctx: z.RefinementCtx) => {
   let count = 0;
-  if (val.valueString !== undefined) count++;
-  if (val.valueNumber !== undefined) count++;
-  if (val.valueBoolean !== undefined) count++;
-  if (val.valueMap !== undefined) count++;
+  if (val['valueString'] !== undefined) count++;
+  if (val['valueNumber'] !== undefined) count++;
+  if (val['valueBoolean'] !== undefined) count++;
+  if (val['valueMap'] !== undefined) count++;
   if (count !== 1) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
@@ -45,14 +45,14 @@ export const AnyComponentSchema = ComponentPropertiesSchema;
 
 export const ComponentInstanceSchema = z
   .object({
-    id: z.string().describe('The unique identifier for this component.'),
-    weight: z
+    'id': z.string().describe('The unique identifier for this component.'),
+    'weight': z
       .number()
       .optional()
       .describe(
         "The relative weight of this component within a Row or Column. This corresponds to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.",
       ),
-    component: ComponentPropertiesSchema.describe(
+    'component': ComponentPropertiesSchema.describe(
       "A wrapper object that MUST contain exactly one key, which is the name of the component type (e.g., 'Heading'). The value is an object containing the properties for that specific component.",
     ),
   })
@@ -63,18 +63,18 @@ export const ComponentInstanceSchema = z
 
 export const BeginRenderingMessageSchema = z
   .object({
-    surfaceId: z.string().describe('The unique identifier for the UI surface to be rendered.'),
-    catalogId: z
+    'surfaceId': z.string().describe('The unique identifier for the UI surface to be rendered.'),
+    'catalogId': z
       .string()
       .optional()
       .describe(
         'The identifier of the component catalog to use for this surface. If omitted, the client MUST default to the standard catalog for this A2UI version (https://a2ui.org/specification/v0_8/standard_catalog_definition.json).',
       ),
-    root: z.string().describe('The ID of the root component to render.'),
-    styles: z
+    'root': z.string().describe('The ID of the root component to render.'),
+    'styles': z
       .object({
-        font: z.string().optional().describe('The primary font for the UI.'),
-        primaryColor: z
+        'font': z.string().optional().describe('The primary font for the UI.'),
+        'primaryColor': z
           .string()
           .regex(/^#[0-9a-fA-F]{6}$/)
           .optional()
@@ -91,12 +91,12 @@ export const BeginRenderingMessageSchema = z
 
 export const SurfaceUpdateMessageSchema = z
   .object({
-    surfaceId: z
+    'surfaceId': z
       .string()
       .describe(
         'The unique identifier for the UI surface to be updated. If you are adding a new surface this *must* be a new, unique identified that has never been used for any existing surfaces shown.',
       ),
-    components: z
+    'components': z
       .array(ComponentInstanceSchema)
       .min(1)
       .describe('A list containing all UI components for the surface.'),
@@ -104,16 +104,17 @@ export const SurfaceUpdateMessageSchema = z
   .strict()
   .superRefine((data, ctx) => {
     const componentIds = new Set<string>();
-    for (const c of data.components) {
-      if (c.id) {
-        if (componentIds.has(c.id)) {
+    for (const c of data['components']) {
+      const cId = c['id'];
+      if (cId) {
+        if (componentIds.has(cId)) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
-            message: `Duplicate component ID found: ${c.id}`,
+            message: `Duplicate component ID found: ${cId}`,
             path: ['components'],
           });
         }
-        componentIds.add(c.id);
+        componentIds.add(cId);
       }
     }
 
@@ -129,46 +130,61 @@ export const SurfaceUpdateMessageSchema = z
       }
     };
 
-    for (const component of data.components) {
-      if (!component.id || !component.component) continue;
-      const componentTypes = Object.keys(component.component);
+    for (const component of data['components']) {
+      const compId = component['id'];
+      const compObj = component['component'];
+      if (!compId || !compObj) continue;
+      const componentTypes = Object.keys(compObj);
       if (componentTypes.length !== 1) continue;
 
       const componentType = componentTypes[0];
-      const properties: any = (component.component as any)[componentType];
+      const properties = (compObj as Record<string, unknown>)[componentType] as Record<
+        string,
+        unknown
+      >;
 
       switch (componentType) {
         case 'Row':
         case 'Column':
-        case 'List':
-          if (properties.children && !Array.isArray(properties.children)) {
-            const hasExplicit = !!properties.children.explicitList;
-            const hasTemplate = !!properties.children.template;
+        case 'List': {
+          const children = properties?.['children'] as Record<string, unknown> | undefined;
+          if (children && !Array.isArray(children)) {
+            const explicitList = children['explicitList'] as (string | undefined)[] | undefined;
+            const template = children['template'] as Record<string, unknown> | undefined;
+            const hasExplicit = !!explicitList;
+            const hasTemplate = !!template;
             if ((hasExplicit && hasTemplate) || (!hasExplicit && !hasTemplate)) {
               ctx.addIssue({
                 code: z.ZodIssueCode.custom,
-                message: `Component '${component.id}' must have either 'explicitList' or 'template' in children, but not both or neither.`,
+                message: `Component '${compId}' must have either 'explicitList' or 'template' in children, but not both or neither.`,
               });
             }
-            if (hasExplicit) checkRefs(properties.children.explicitList, component.id);
-            if (hasTemplate) checkRefs([properties.children.template?.componentId], component.id);
+            if (hasExplicit) checkRefs(explicitList, compId);
+            if (hasTemplate) checkRefs([template['componentId'] as string | undefined], compId);
           }
           break;
+        }
         case 'Card':
-          if (properties.child) checkRefs([properties.child], component.id);
+          if (properties?.['child']) checkRefs([properties['child'] as string], compId);
           break;
         case 'Tabs':
-          if (properties.tabItems && Array.isArray(properties.tabItems)) {
-            properties.tabItems.forEach((tab: any) => {
-              if (tab.child) checkRefs([tab.child], component.id);
+          if (properties?.['tabItems'] && Array.isArray(properties['tabItems'])) {
+            (properties['tabItems'] as Array<Record<string, unknown>>).forEach(tab => {
+              if (tab['child']) checkRefs([tab['child'] as string], compId);
             });
           }
           break;
         case 'Modal':
-          checkRefs([properties.entryPointChild, properties.contentChild], component.id);
+          checkRefs(
+            [
+              properties?.['entryPointChild'] as string | undefined,
+              properties?.['contentChild'] as string | undefined,
+            ],
+            compId,
+          );
           break;
         case 'Button':
-          if (properties.child) checkRefs([properties.child], component.id);
+          if (properties?.['child']) checkRefs([properties['child'] as string], compId);
           break;
       }
     }
@@ -177,16 +193,16 @@ export const SurfaceUpdateMessageSchema = z
 
 export const DataModelUpdateMessageSchema = z
   .object({
-    surfaceId: z
+    'surfaceId': z
       .string()
       .describe('The unique identifier for the UI surface this data model update applies to.'),
-    path: z
+    'path': z
       .string()
       .optional()
       .describe(
         "An optional path to a location within the data model (e.g., '/user/name'). If omitted, or set to '/', the entire data model will be replaced.",
       ),
-    contents: z
+    'contents': z
       .array(ValueMapSchema)
       .describe(
         "An array of data entries. Each entry must contain a 'key' and exactly one corresponding typed 'value*' property.",
@@ -197,17 +213,17 @@ export const DataModelUpdateMessageSchema = z
 
 export const DeleteSurfaceMessageSchema = z
   .object({
-    surfaceId: z.string().describe('The unique identifier for the UI surface to be deleted.'),
+    'surfaceId': z.string().describe('The unique identifier for the UI surface to be deleted.'),
   })
   .strict()
   .describe("Signals the client to delete the surface identified by 'surfaceId'.");
 
 export const A2uiMessageSchema = z
   .object({
-    beginRendering: BeginRenderingMessageSchema.optional(),
-    surfaceUpdate: SurfaceUpdateMessageSchema.optional(),
-    dataModelUpdate: DataModelUpdateMessageSchema.optional(),
-    deleteSurface: DeleteSurfaceMessageSchema.optional(),
+    'beginRendering': BeginRenderingMessageSchema.optional(),
+    'surfaceUpdate': SurfaceUpdateMessageSchema.optional(),
+    'dataModelUpdate': DataModelUpdateMessageSchema.optional(),
+    'deleteSurface': DeleteSurfaceMessageSchema.optional(),
   })
   .strict()
   .superRefine((data, ctx) => {

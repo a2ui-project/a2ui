@@ -90,7 +90,7 @@ export const LengthApi = {
       }),
     {
       closure: 'unevaluatedProperties',
-      keywords: {anyOf: [{required: ['min']}, {required: ['max']}]},
+      keywords: {'anyOf': [{'required': ['min']}, {'required': ['max']}]},
     },
   ),
 };
@@ -115,7 +115,7 @@ export const NumericApi = {
       }),
     {
       closure: 'unevaluatedProperties',
-      keywords: {anyOf: [{required: ['min']}, {required: ['max']}]},
+      keywords: {'anyOf': [{'required': ['min']}, {'required': ['max']}]},
     },
   ),
 };
@@ -278,7 +278,7 @@ export const OpenUrlApi = {
           .union([
             spec(
               z.string().refine(v => v.trim().length > 0 && !/\s/.test(v.trim()), 'Invalid URI'),
-              {keywords: {format: 'uri'}},
+              {keywords: {'format': 'uri'}},
             ),
             DataBindingSchema.describe('REF:#/$defs/DataBinding'),
             FunctionCallSchema.describe('REF:#/$defs/FunctionCall'),

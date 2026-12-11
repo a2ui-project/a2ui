@@ -147,15 +147,15 @@ export class A2uiLitModal extends BasicCatalogA2uiLitElement<ModalSupportedApis>
     return html`
       <div class="a2ui-modal-wrapper">
         <div @click=${() => this.openModal()} class="a2ui-modal-trigger">
-          ${props.trigger ? html`${this.renderNode(props.trigger)}` : nothing}
+          ${props['trigger'] ? html`${this.renderNode(props['trigger'])}` : nothing}
         </div>
         ${this.isOpen
           ? html`
               <dialog
                 ${ref(this.dialogRef)}
                 class="a2ui-modal-dialog"
-                aria-label=${getAccessibilityLabel(props.accessibility)}
-                aria-description=${getAccessibilityDescription(props.accessibility)}
+                aria-label=${getAccessibilityLabel(props['accessibility'])}
+                aria-description=${getAccessibilityDescription(props['accessibility'])}
                 @close=${() => this.closeModal()}
               >
                 <div class="a2ui-modal-overlay" @click=${() => this.closeModal()}>
@@ -168,7 +168,7 @@ export class A2uiLitModal extends BasicCatalogA2uiLitElement<ModalSupportedApis>
                     >
                       &times;
                     </button>
-                    ${props.content ? html`${this.renderNode(props.content)}` : nothing}
+                    ${props['content'] ? html`${this.renderNode(props['content'])}` : nothing}
                   </div>
                 </div>
               </dialog>

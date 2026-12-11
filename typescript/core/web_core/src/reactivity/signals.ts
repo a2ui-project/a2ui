@@ -66,7 +66,10 @@ export const _PRIVATE_DEFAULT_SIGNAL_IMPLEMENTATION: SignalImplementations = {
   batchWrite: preactBatch as SignalImplementations['batchWrite'],
   isSignal: (val: unknown): val is Signal<unknown> =>
     typeof val === 'function' ||
-    (!!val && typeof val === 'object' && ('value' in val || 'peek' in val)),
+    val instanceof PreactSignal ||
+    (!!val &&
+      typeof val === 'object' &&
+      (typeof (val as {peek?: unknown}).peek === 'function' || 'value' in val || 'peek' in val)),
   getValue: <T>(signal: Signal<T>): T => {
     if (typeof signal === 'function') {
       return (signal as () => T)();
@@ -90,8 +93,11 @@ export const _PRIVATE_DEFAULT_SIGNAL_IMPLEMENTATION: SignalImplementations = {
     if (typeof signal === 'function') {
       return (signal as () => T)();
     }
+    if (signal instanceof PreactSignal) {
+      return signal.value;
+    }
     if (signal && typeof signal === 'object' && 'value' in signal) {
-      return (signal as any).value;
+      return (signal as Record<string, unknown>)['value'] as T;
     }
     return signal as unknown as T;
   },

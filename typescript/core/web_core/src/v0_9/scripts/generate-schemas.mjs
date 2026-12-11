@@ -150,7 +150,7 @@ function generateIncomingMessageSchemas(commonDefNames) {
 
   bodyCode += `export const A2uiMessageListSchema = z.array(A2uiMessageSchema).describe('A list of messages.');\n`;
   bodyCode += `export type A2uiMessageList = z.infer<typeof A2uiMessageListSchema>;\n\n`;
-  bodyCode += `export const A2uiMessageListWrapperSchema = z\n  .object({\n    messages: A2uiMessageListSchema,\n  })\n  .strict()\n  .describe('An object wrapping a list of messages.');\n`;
+  bodyCode += `export const A2uiMessageListWrapperSchema = z\n  .object({\n    'messages': A2uiMessageListSchema,\n  })\n  .strict()\n  .describe('An object wrapping a list of messages.');\n`;
   bodyCode += `export type A2uiMessageListWrapper = z.infer<typeof A2uiMessageListWrapperSchema>;\n`;
 
   const neededImports = Array.from(commonDefNames)
@@ -198,14 +198,14 @@ function generateOutgoingMessageSchemas() {
 
   c2sTs += `export const A2uiClientErrorSchema = z.union([A2uiValidationErrorSchema, A2uiGenericErrorSchema]);\nexport type A2uiClientError = z.infer<typeof A2uiClientErrorSchema>;\n\n`;
 
-  c2sTs += `export const A2uiClientMessageSchema = z\n  .object({\n    version: z.enum(['v0.9', 'v0.9.1']),\n  })\n  .and(\n    z.union([z.object({action: A2uiClientActionSchema}), z.object({error: A2uiClientErrorSchema})]),\n  );\nexport type A2uiClientMessage = z.infer<typeof A2uiClientMessageSchema>;\n\n`;
+  c2sTs += `export const A2uiClientMessageSchema = z\n  .object({\n    'version': z.enum(['v0.9', 'v0.9.1']),\n  })\n  .and(\n    z.union([z.object({'action': A2uiClientActionSchema}), z.object({'error': A2uiClientErrorSchema})]),\n  );\nexport type A2uiClientMessage = z.infer<typeof A2uiClientMessageSchema>;\n\n`;
 
   let cdmCode = compileDefToZod(cdmJson, 'A2uiClientDataModel');
   cdmCode = cdmCode.replace(/z\.literal\("v0\.9"\)/g, 'z.enum(["v0.9", "v0.9.1"])');
   c2sTs += cdmCode + '\n\n';
 
   c2sTs += `export const A2uiClientMessageListSchema = z\n  .array(A2uiClientMessageSchema)\n  .describe('A list of client messages.');\nexport type A2uiClientMessageList = z.infer<typeof A2uiClientMessageListSchema>;\n\n`;
-  c2sTs += `export const A2uiClientMessageListWrapperSchema = z\n  .object({\n    messages: A2uiClientMessageListSchema,\n  })\n  .strict()\n  .describe('An object wrapping a list of client messages.');\nexport type A2uiClientMessageListWrapper = z.infer<typeof A2uiClientMessageListWrapperSchema>;\n`;
+  c2sTs += `export const A2uiClientMessageListWrapperSchema = z\n  .object({\n    'messages': A2uiClientMessageListSchema,\n  })\n  .strict()\n  .describe('An object wrapping a list of client messages.');\nexport type A2uiClientMessageListWrapper = z.infer<typeof A2uiClientMessageListWrapperSchema>;\n`;
 
   writeFileSync(join(destDir, 'client-to-server.ts'), c2sTs);
 }

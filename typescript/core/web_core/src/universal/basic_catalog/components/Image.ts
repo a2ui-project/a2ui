@@ -22,11 +22,11 @@ import {BasicCatalogA2uiLitElement} from './basic-catalog-a2ui-lit-element.js';
 import type {ImageSupportedApis} from './supported_apis.js';
 
 const FIT_MAP: Record<string, string> = {
-  contain: 'contain',
-  cover: 'cover',
-  fill: 'fill',
-  none: 'none',
-  scaleDown: 'scale-down',
+  'contain': 'contain',
+  'cover': 'cover',
+  'fill': 'fill',
+  'none': 'none',
+  'scaleDown': 'scale-down',
 };
 
 export class A2uiImageElement extends BasicCatalogA2uiLitElement<ImageSupportedApis> {
@@ -76,18 +76,18 @@ export class A2uiImageElement extends BasicCatalogA2uiLitElement<ImageSupportedA
     const props = this.controller.props;
     if (!props) return nothing;
 
-    const variant = props.variant || 'default';
-    const rawFit = props.fit || 'cover';
+    const variant = props['variant'] || 'default';
+    const rawFit = props['fit'] || 'cover';
     const fit = FIT_MAP[rawFit] ?? rawFit;
-    const safeUrl = sanitizeMediaUrl(props.url);
+    const safeUrl = sanitizeMediaUrl(props['url']);
 
-    const altText = props.accessibility?.label ?? props.description ?? '';
+    const altText = props['accessibility']?.label ?? props['description'] ?? '';
 
     return html`<img
       src=${safeUrl ?? nothing}
       alt=${altText}
-      aria-description=${getAccessibilityDescription(props.accessibility)}
-      style=${styleMap({objectFit: fit})}
+      aria-description=${getAccessibilityDescription(props['accessibility'])}
+      style=${styleMap({'objectFit': fit})}
       class="a2ui-image a2ui-image-${variant}"
     />`;
   }

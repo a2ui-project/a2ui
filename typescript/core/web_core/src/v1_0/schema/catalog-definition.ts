@@ -71,7 +71,7 @@ export const FunctionDefinitionSchema = z
     ),
   )
   .superRefine((val, ctx) => {
-    if (val && val.requiresUserActivation && val.allowedCallers !== 'rendererOnly') {
+    if (val && val['requiresUserActivation'] && val['allowedCallers'] !== 'rendererOnly') {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: "requiresUserActivation=true must have allowedCallers='rendererOnly'.",
@@ -109,12 +109,12 @@ export const LeafDefinitionSchema = z
                           item &&
                           typeof item === 'object' &&
                           'properties' in item &&
-                          item.properties &&
-                          typeof item.properties === 'object' &&
-                          'component' in item.properties &&
-                          item.properties.component &&
-                          typeof item.properties.component === 'object' &&
-                          'const' in item.properties.component,
+                          item['properties'] &&
+                          typeof item['properties'] === 'object' &&
+                          'component' in item['properties'] &&
+                          item['properties']['component'] &&
+                          typeof item['properties']['component'] === 'object' &&
+                          'const' in item['properties']['component'],
                         ),
                       ),
                     'Contains component schema',

@@ -56,12 +56,13 @@ const HOST_ACCESSIBILITY_SETTERS: Record<
   'label': () => {},
   'description': () => {},
   'live': (host, a11y) => {
-    const live = a11y && 'live' in a11y ? a11y.live : undefined;
+    const record = a11y as Record<string, unknown> | undefined;
+    const live = record && 'live' in record ? record['live'] : undefined;
     setOrRemove(host, 'aria-live', live != null ? String(live) : undefined);
   },
   'hidden': (host, a11y) => {
-    const hidden =
-      a11y && Object.hasOwn(a11y, 'hidden') ? (a11y as {hidden?: unknown}).hidden : undefined;
+    const record = a11y as Record<string, unknown> | undefined;
+    const hidden = record && Object.hasOwn(record, 'hidden') ? record['hidden'] : undefined;
     setOrRemove(host, 'aria-hidden', typeof hidden === 'boolean' ? String(hidden) : undefined);
     // aria-hidden alone leaves focusable descendants in the tab order, so a
     // hidden subtree is also made inert.
@@ -132,7 +133,9 @@ export interface CheckableResolvedProps {
 
 /** Whether `props` carries a failed validation check and at least one error message. */
 export function hasValidationErrors(props?: CheckableResolvedProps): boolean {
-  return props?.isValid === false && Boolean(props.validationErrors?.length);
+  const record = props as Record<string, unknown> | undefined;
+  const errors = record?.['validationErrors'];
+  return record?.['isValid'] === false && Array.isArray(errors) && errors.length > 0;
 }
 
 /** What a host reads from its node's props. */
@@ -251,8 +254,9 @@ export class HostAccessibility {
     }
     this.labelled = labelled;
 
-    const label = attributeText(accessibility?.label);
-    const description = attributeText(accessibility?.description);
+    const a11yRecord = accessibility as Record<string, unknown> | undefined;
+    const label = attributeText(a11yRecord?.['label']);
+    const description = attributeText(a11yRecord?.['description']);
     if (labelled === this.host) {
       // A generic element's `aria-label` is ignored; a group's is announced.
       // A role the app gave the host is kept.

@@ -81,27 +81,27 @@ export class A2uiLitTabs extends BasicCatalogA2uiLitElement<TabsSupportedApis> {
   override willUpdate(changedProperties: any) {
     super.willUpdate(changedProperties);
     const props = this.controller?.props;
-    if (props?.tabs && this.activeIndex >= props.tabs.length) {
+    if (props?.['tabs'] && this.activeIndex >= props['tabs'].length) {
       this.activeIndex = 0;
     }
   }
 
   override render() {
     const props = this.controller?.props;
-    if (!props || !props.tabs) return nothing;
+    if (!props || !props['tabs']) return nothing;
 
     const tabPanelId = `${this.domId}-tabpanel`;
-    const activeTab = props.tabs[this.activeIndex];
+    const activeTab = props['tabs'][this.activeIndex];
 
     return html`
       <div class="a2ui-tabs">
         <div
           class="a2ui-tab-bar"
           role="tablist"
-          aria-label=${getAccessibilityLabel(props.accessibility)}
-          aria-description=${getAccessibilityDescription(props.accessibility)}
+          aria-label=${getAccessibilityLabel(props['accessibility'])}
+          aria-description=${getAccessibilityDescription(props['accessibility'])}
         >
-          ${props.tabs?.map(
+          ${props['tabs']?.map(
             (tab, i) => html`
               <button
                 type="button"
@@ -115,7 +115,7 @@ export class A2uiLitTabs extends BasicCatalogA2uiLitElement<TabsSupportedApis> {
                 })}
                 @click=${() => (this.activeIndex = i)}
               >
-                ${tab.title}
+                ${tab['title']}
               </button>
             `,
           )}
@@ -126,7 +126,7 @@ export class A2uiLitTabs extends BasicCatalogA2uiLitElement<TabsSupportedApis> {
           id=${tabPanelId}
           aria-labelledby=${activeTab ? `${this.domId}-tab-${this.activeIndex}` : nothing}
         >
-          ${activeTab ? html`${this.renderNode(activeTab.child)}` : nothing}
+          ${activeTab ? html`${this.renderNode(activeTab['child'])}` : nothing}
         </div>
       </div>
     `;

@@ -30,18 +30,18 @@ describe('ComponentModel', () => {
   it('initializes properties', () => {
     assert.strictEqual(component.id, 'c1');
     assert.strictEqual(component.type, 'Button');
-    assert.strictEqual(component.properties.label, 'Click Me');
+    assert.strictEqual(component.properties['label'], 'Click Me');
   });
 
   it('constructs without a catalog for pre-1.0 callers', () => {
     const v09Component = new ComponentModel('c2', 'Text', {text: 'Hi'});
     assert.strictEqual(v09Component.catalog, undefined);
-    assert.strictEqual(v09Component.properties.text, 'Hi');
+    assert.strictEqual(v09Component.properties['text'], 'Hi');
   });
 
   it('updates properties', () => {
     component.properties = {label: 'Clicked'};
-    assert.strictEqual(component.properties.label, 'Clicked');
+    assert.strictEqual(component.properties['label'], 'Clicked');
   });
 
   it('notifies listeners on update', () => {
@@ -54,7 +54,7 @@ describe('ComponentModel', () => {
     component.properties = {label: 'New'};
 
     assert.strictEqual(updatedComponent, component);
-    assert.strictEqual(updatedComponent?.properties.label, 'New');
+    assert.strictEqual(updatedComponent?.properties['label'], 'New');
   });
 
   it('unsubscribes listeners', () => {

@@ -484,8 +484,8 @@ describe('MessageProcessor Dependency Injection', () => {
 
     const surface = processor.getSurface('s1');
     const comp = surface?.componentsModel.get('t1');
-    assert.strictEqual(comp?.properties.text, 'Hello');
-    assert.strictEqual(comp?.properties.color, 'blue');
+    assert.strictEqual(comp?.properties['text'], 'Hello');
+    assert.strictEqual(comp?.properties['color'], 'blue');
   });
 
   it('validates SUPPORTED_PROTOCOL_VERSIONS and DEFAULT_CATALOG_COMPATIBILITY', () => {

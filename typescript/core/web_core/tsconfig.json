@@ -32,6 +32,7 @@
     "noUnusedLocals": false,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
+    "noPropertyAccessFromIndexSignature": true,
 
     "paths": {
       "rxjs/operators": ["./node_modules/rxjs/operators/index.js"]

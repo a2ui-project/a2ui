@@ -154,11 +154,10 @@ export abstract class A2uiLitElement<
   ): TemplateResult | typeof nothing {
     const resolvedProps = props ?? (this.controller?.props as CheckableResolvedProps | undefined);
     if (hasValidationErrors(resolvedProps)) {
+      const errors = (resolvedProps as Record<string, unknown>)['validationErrors'] as string[];
       return html`
         <div id="${this.domId}-error" class="a2ui-validation-errors">
-          ${resolvedProps!.validationErrors!.map(
-            (msg: string) => html`<div class="a2ui-error-message">${msg}</div>`,
-          )}
+          ${errors.map((msg: string) => html`<div class="a2ui-error-message">${msg}</div>`)}
         </div>
       `;
     }
@@ -182,11 +181,12 @@ export abstract class A2uiLitElement<
   ): void {
     const errorId = `${this.domId}-error`;
     const errors = this.renderRoot.querySelector(`[id=${JSON.stringify(errorId)}]`);
+    const checkableRecord = checkable as Record<string, unknown> | undefined;
     this._hostAccessibility.apply(
       {
         accessibility,
-        isValid: checkable?.isValid,
-        validationErrors: checkable?.validationErrors,
+        isValid: checkableRecord?.['isValid'] as boolean | undefined,
+        validationErrors: checkableRecord?.['validationErrors'] as string[] | undefined,
       },
       this.accessibilityTarget(),
       errors,
@@ -265,7 +265,9 @@ export abstract class A2uiLitElement<
       const styleList = Array.isArray(styles) ? styles : [styles];
       const rawCss = styleList
         .map(s =>
-          s && typeof s === 'object' && 'cssText' in s ? String((s as any).cssText) : String(s),
+          s && typeof s === 'object' && typeof (s as {cssText?: unknown}).cssText === 'string'
+            ? (s as {cssText: string}).cssText
+            : String(s),
         )
         .join('\n');
 
@@ -412,7 +414,7 @@ export abstract class A2uiLitElement<
   protected renderNode(childRef?: ComponentNode | A2uiChildRef, customPath?: string) {
     const child = this.resolveChild(childRef, customPath);
     if (!child) return nothing;
-    if ('node' in child) return renderA2uiNode(child.node);
+    if (child.node !== undefined) return renderA2uiNode(child.node);
     const childContext = new ComponentContext(child.surface, child.componentId, child.path);
     const childCatalog: Catalog<WebComponentImplementation> = childContext.componentModel.catalog;
     return renderA2uiNode(childContext, childCatalog);
@@ -430,7 +432,7 @@ export abstract class A2uiLitElement<
   protected isChildResolved(childRef?: ComponentNode | A2uiChildRef, customPath?: string): boolean {
     const child = this.resolveChild(childRef, customPath);
     if (!child) return false;
-    if ('node' in child) return canRenderA2uiNode(child.node);
+    if (child.node !== undefined) return canRenderA2uiNode(child.node);
     const model = child.surface.componentsModel.get(child.componentId);
     const catalog = model?.catalog as Catalog<WebComponentImplementation> | undefined;
     return !!model && !!catalog?.components.get(model.type)?.tagName;
@@ -445,8 +447,8 @@ export abstract class A2uiLitElement<
     childRef?: ComponentNode | A2uiChildRef,
     customPath?: string,
   ):
-    | {node: ComponentNode}
-    | {surface: ChildSurface; componentId: ComponentId; path: string}
+    | {node: ComponentNode; surface?: undefined}
+    | {node?: undefined; surface: ChildSurface; componentId: ComponentId; path: string}
     | undefined {
     if (!childRef || !this.context?.dataContext) return undefined;
     const {surface, path: parentPath} = this.context.dataContext;
@@ -466,8 +468,9 @@ export abstract class A2uiLitElement<
     let componentId: ComponentId | undefined;
     let path = customPath;
     if (typeof childRef === 'object') {
-      componentId = (childRef as any).id || (childRef as any).componentId;
-      path = path ?? (childRef as any).basePath ?? (childRef as any).path;
+      const refRecord = childRef as Record<string, unknown>;
+      componentId = (refRecord['id'] || refRecord['componentId']) as string | undefined;
+      path = (path ?? refRecord['basePath'] ?? refRecord['path']) as string | undefined;
     } else {
       componentId = childRef;
     }

@@ -162,9 +162,9 @@ function finalizePropertyZod(
   defCache?: Map<string, z.ZodTypeAny>,
 ): z.ZodTypeAny {
   let result = baseZod;
-  if (propSchema.not && typeof propSchema.not === 'object') {
+  if (propSchema['not'] && typeof propSchema['not'] === 'object') {
     const notSchema = convertPropertyToZod(
-      propSchema.not as Record<string, unknown>,
+      propSchema['not'] as Record<string, unknown>,
       rootDoc,
       new Set(visitedPointers),
       defCache,
@@ -181,11 +181,11 @@ function finalizePropertyZod(
       return val;
     }, result);
   }
-  if (propSchema.default !== undefined) {
-    result = result.default(propSchema.default);
+  if (propSchema['default'] !== undefined) {
+    result = result.default(propSchema['default']);
   }
-  if (typeof propSchema.description === 'string') {
-    result = result.describe(propSchema.description);
+  if (typeof propSchema['description'] === 'string') {
+    result = result.describe(propSchema['description']);
   }
   return result;
 }
@@ -215,8 +215,8 @@ function convertRefToZod(
   if (resolvedProtocol) {
     const defName = ref.split(/#\/(?:\$defs|definitions)\//)[1];
     const desc =
-      typeof propSchema.description === 'string'
-        ? `REF:common_types.json#/$defs/${defName}|${propSchema.description}`
+      typeof propSchema['description'] === 'string'
+        ? `REF:common_types.json#/$defs/${defName}|${propSchema['description']}`
         : resolvedProtocol.description;
     return desc ? resolvedProtocol.describe(desc) : resolvedProtocol;
   }
@@ -250,8 +250,8 @@ function convertRefToZod(
       zodType = convertPropertyToZod(localTarget, rootDoc, nextVisited, defCache);
       defCache.set(ref, zodType);
     }
-    if (typeof propSchema.description === 'string') {
-      zodType = zodType.describe(propSchema.description);
+    if (typeof propSchema['description'] === 'string') {
+      zodType = zodType.describe(propSchema['description']);
     }
     return zodType;
   }
@@ -277,16 +277,16 @@ function convertUnionToZod(
   visitedPointers: Set<string>,
   defCache: Map<string, z.ZodTypeAny>,
 ): z.ZodTypeAny | undefined {
-  const isOneOf = Array.isArray(propSchema.oneOf);
-  const rawBranches = (propSchema.oneOf || propSchema.anyOf) as unknown[];
+  const isOneOf = Array.isArray(propSchema['oneOf']);
+  const rawBranches = (propSchema['oneOf'] || propSchema['anyOf']) as unknown[];
   const branches = rawBranches.filter(
     (b): b is Record<string, unknown> => typeof b === 'object' && b !== null,
   );
   if (branches.length === 0) return undefined;
 
-  const enumBranch = branches.find(b => Array.isArray(b.enum));
+  const enumBranch = branches.find(b => Array.isArray(b['enum']));
   const hasBinding = branches.some(
-    b => typeof b.$ref === 'string' && b.$ref.includes('DataBinding'),
+    b => typeof b['$ref'] === 'string' && b['$ref'].includes('DataBinding'),
   );
   const zodBranches = branches.map(b =>
     convertPropertyToZod(b, rootDoc, new Set(visitedPointers), defCache),
@@ -300,11 +300,11 @@ function convertUnionToZod(
     unionZod = isOneOf ? exclusiveUnion(tuple) : z.union(tuple);
   }
 
-  if (propSchema.default !== undefined) {
-    unionZod = unionZod.default(propSchema.default);
+  if (propSchema['default'] !== undefined) {
+    unionZod = unionZod.default(propSchema['default']);
   }
   const desc =
-    (typeof propSchema.description === 'string' ? propSchema.description : undefined) ||
+    (typeof propSchema['description'] === 'string' ? propSchema['description'] : undefined) ||
     (enumBranch && hasBinding ? 'REF:common_types.json#/$defs/DynamicString' : undefined);
   return desc ? unionZod.describe(desc) : unionZod;
 }
@@ -323,7 +323,7 @@ function convertAllOfPropertyToZod(
   visitedPointers: Set<string>,
   defCache: Map<string, z.ZodTypeAny>,
 ): z.ZodTypeAny | undefined {
-  const rawBranches = propSchema.allOf as unknown[];
+  const rawBranches = propSchema['allOf'] as unknown[];
   const branches = rawBranches.filter(
     (b): b is Record<string, unknown> => typeof b === 'object' && b !== null,
   );
@@ -339,14 +339,14 @@ function convertAllOfPropertyToZod(
     if (subSchemas.length > 0) {
       const requiredSet = new Set<string>();
       for (const s of subSchemas) {
-        if (s.kind === 'json' && Array.isArray(s.schema.required)) {
-          for (const r of s.schema.required) {
+        if (s.kind === 'json' && Array.isArray(s.schema['required'])) {
+          for (const r of s.schema['required']) {
             if (typeof r === 'string') requiredSet.add(r);
           }
         }
       }
-      if (Array.isArray(propSchema.required)) {
-        for (const r of propSchema.required) {
+      if (Array.isArray(propSchema['required'])) {
+        for (const r of propSchema['required']) {
           if (typeof r === 'string') requiredSet.add(r);
         }
       }
@@ -357,7 +357,7 @@ function convertAllOfPropertyToZod(
           continue;
         }
         const propShape = convertPropertiesToShape(
-          (s.schema.properties as Record<string, unknown>) || {},
+          (s.schema['properties'] as Record<string, unknown>) || {},
           requiredSet,
           false,
           rootDoc,
@@ -368,12 +368,13 @@ function convertAllOfPropertyToZod(
       }
       const baseObj = z.object(shape);
       const forbidExtra =
-        propSchema.additionalProperties === false ||
-        propSchema.unevaluatedProperties === false ||
+        propSchema['additionalProperties'] === false ||
+        propSchema['unevaluatedProperties'] === false ||
         subSchemas.some(
           s =>
             s.kind === 'json' &&
-            (s.schema.additionalProperties === false || s.schema.unevaluatedProperties === false),
+            (s.schema['additionalProperties'] === false ||
+              s.schema['unevaluatedProperties'] === false),
         );
       const obj = closeObjectSchema(
         baseObj,
@@ -429,9 +430,9 @@ function convertPropertyToZod(
     return propSchema;
   }
 
-  if (propSchema.$ref && typeof propSchema.$ref === 'string') {
+  if (propSchema['$ref'] && typeof propSchema['$ref'] === 'string') {
     const resolvedRef = convertRefToZod(
-      propSchema.$ref,
+      propSchema['$ref'],
       propSchema,
       rootDoc,
       visitedPointers,
@@ -441,48 +442,48 @@ function convertPropertyToZod(
   }
 
   // oneOf / anyOf inspection
-  if (Array.isArray(propSchema.oneOf) || Array.isArray(propSchema.anyOf)) {
+  if (Array.isArray(propSchema['oneOf']) || Array.isArray(propSchema['anyOf'])) {
     const resolvedUnion = convertUnionToZod(propSchema, rootDoc, visitedPointers, defCache);
     if (resolvedUnion) return resolvedUnion;
   }
 
   // allOf inspection
-  if (Array.isArray(propSchema.allOf) && propSchema.allOf.length > 0) {
+  if (Array.isArray(propSchema['allOf']) && propSchema['allOf'].length > 0) {
     const resolvedAllOf = convertAllOfPropertyToZod(propSchema, rootDoc, visitedPointers, defCache);
     if (resolvedAllOf) return resolvedAllOf;
   }
 
   // Const literal
-  if (propSchema.const !== undefined) {
-    const constZod = z.literal(propSchema.const as string | number | boolean);
+  if (propSchema['const'] !== undefined) {
+    const constZod = z.literal(propSchema['const'] as string | number | boolean);
     return finalizePropertyZod(constZod, propSchema, rootDoc, visitedPointers, defCache);
   }
 
   // Enums
-  if (Array.isArray(propSchema.enum) && propSchema.enum.length > 0) {
-    const enumZod = convertEnumToZod(propSchema.enum);
+  if (Array.isArray(propSchema['enum']) && propSchema['enum'].length > 0) {
+    const enumZod = convertEnumToZod(propSchema['enum']);
     return finalizePropertyZod(enumZod, propSchema, rootDoc, visitedPointers, defCache);
   }
 
   // Arrays
-  if (propSchema.type === 'array') {
+  if (propSchema['type'] === 'array') {
     const itemSchema =
-      propSchema.items && typeof propSchema.items === 'object'
+      propSchema['items'] && typeof propSchema['items'] === 'object'
         ? convertPropertyToZod(
-            propSchema.items as Record<string, unknown>,
+            propSchema['items'] as Record<string, unknown>,
             rootDoc,
             new Set(visitedPointers),
             defCache,
           )
         : z.unknown();
     let arr: z.ZodTypeAny = z.array(itemSchema);
-    if (typeof propSchema.minItems === 'number') {
-      arr = (arr as z.ZodArray<any>).min(propSchema.minItems);
+    if (typeof propSchema['minItems'] === 'number') {
+      arr = (arr as z.ZodArray<any>).min(propSchema['minItems']);
     }
-    if (typeof propSchema.maxItems === 'number') {
-      arr = (arr as z.ZodArray<any>).max(propSchema.maxItems);
+    if (typeof propSchema['maxItems'] === 'number') {
+      arr = (arr as z.ZodArray<any>).max(propSchema['maxItems']);
     }
-    if (propSchema.uniqueItems === true) {
+    if (propSchema['uniqueItems'] === true) {
       arr = arr.refine(
         (items: unknown[]) => new Set(items.map(canonicalJsonStringify)).size === items.length,
         {message: 'Array items must be unique'},
@@ -492,23 +493,23 @@ function convertPropertyToZod(
   }
 
   // Primitives
-  switch (propSchema.type) {
+  switch (propSchema['type']) {
     case 'string': {
       let s = z.string();
-      if (typeof propSchema.minLength === 'number') {
-        s = s.min(propSchema.minLength);
+      if (typeof propSchema['minLength'] === 'number') {
+        s = s.min(propSchema['minLength']);
       }
-      if (typeof propSchema.maxLength === 'number') {
-        s = s.max(propSchema.maxLength);
+      if (typeof propSchema['maxLength'] === 'number') {
+        s = s.max(propSchema['maxLength']);
       }
-      if (typeof propSchema.pattern === 'string') {
+      if (typeof propSchema['pattern'] === 'string') {
         try {
-          s = s.regex(new RegExp(propSchema.pattern, 'u'));
+          s = s.regex(new RegExp(propSchema['pattern'], 'u'));
         } catch {
           // ignore regex compilation failure
         }
       }
-      if (propSchema.format === 'uri') {
+      if (propSchema['format'] === 'uri') {
         return finalizePropertyZod(
           s.refine(v => v.trim().length > 0 && !/\s/.test(v.trim()), 'Invalid URI'),
           propSchema,
@@ -521,21 +522,21 @@ function convertPropertyToZod(
     }
     case 'integer':
     case 'number': {
-      let n = propSchema.type === 'integer' ? z.number().int() : z.number();
-      if (typeof propSchema.minimum === 'number') {
-        n = n.min(propSchema.minimum);
+      let n = propSchema['type'] === 'integer' ? z.number().int() : z.number();
+      if (typeof propSchema['minimum'] === 'number') {
+        n = n.min(propSchema['minimum']);
       }
-      if (typeof propSchema.maximum === 'number') {
-        n = n.max(propSchema.maximum);
+      if (typeof propSchema['maximum'] === 'number') {
+        n = n.max(propSchema['maximum']);
       }
-      if (typeof propSchema.exclusiveMinimum === 'number') {
-        n = n.gt(propSchema.exclusiveMinimum);
+      if (typeof propSchema['exclusiveMinimum'] === 'number') {
+        n = n.gt(propSchema['exclusiveMinimum']);
       }
-      if (typeof propSchema.exclusiveMaximum === 'number') {
-        n = n.lt(propSchema.exclusiveMaximum);
+      if (typeof propSchema['exclusiveMaximum'] === 'number') {
+        n = n.lt(propSchema['exclusiveMaximum']);
       }
-      if (typeof propSchema.multipleOf === 'number') {
-        n = n.multipleOf(propSchema.multipleOf);
+      if (typeof propSchema['multipleOf'] === 'number') {
+        n = n.multipleOf(propSchema['multipleOf']);
       }
       return finalizePropertyZod(n, propSchema, rootDoc, visitedPointers, defCache);
     }
@@ -547,13 +548,14 @@ function convertPropertyToZod(
       // rather than collapsed to an opaque record. Without this, a child
       // reference nested inside an array item is invisible to the reference map,
       // so the component graph would look as if it had no children there.
-      const props = propSchema.properties;
+      const props = propSchema['properties'];
       const hasPatterns =
-        typeof propSchema.patternProperties === 'object' && propSchema.patternProperties !== null;
+        typeof propSchema['patternProperties'] === 'object' &&
+        propSchema['patternProperties'] !== null;
       let obj: z.ZodTypeAny;
       if ((typeof props === 'object' && props !== null) || hasPatterns) {
-        const required = Array.isArray(propSchema.required)
-          ? new Set(propSchema.required.filter((r): r is string => typeof r === 'string'))
+        const required = Array.isArray(propSchema['required'])
+          ? new Set(propSchema['required'].filter((r): r is string => typeof r === 'string'))
           : new Set<string>();
         const baseObj = z.object(
           convertPropertiesToShape(
@@ -566,7 +568,8 @@ function convertPropertyToZod(
           ),
         );
         const forbidExtra =
-          propSchema.additionalProperties === false || propSchema.unevaluatedProperties === false;
+          propSchema['additionalProperties'] === false ||
+          propSchema['unevaluatedProperties'] === false;
         obj = closeObjectSchema(
           baseObj,
           [propSchema],
@@ -622,10 +625,10 @@ function isInlineStandardMixinProperty(
   if (!Object.hasOwn(properties, 'id') || !isPlainObject(propSchema)) return false;
   switch (propName) {
     case 'catalogId':
-      return propSchema.type === 'string';
+      return propSchema['type'] === 'string';
     case 'metadata': {
-      const metadataProps = propSchema.properties;
-      if (propSchema.type !== 'object' || !isPlainObject(metadataProps)) return false;
+      const metadataProps = propSchema['properties'];
+      if (propSchema['type'] !== 'object' || !isPlainObject(metadataProps)) return false;
       const keys = Object.keys(metadataProps);
       return keys.length === 1 && keys[0] === 'extensions';
     }
@@ -727,7 +730,7 @@ function closeObjectSchema(
 ): z.ZodTypeAny {
   const patterns: Array<{regex: RegExp; schema: z.ZodTypeAny}> = [];
   for (const piece of new Set(pieces)) {
-    const raw = piece.patternProperties;
+    const raw = piece['patternProperties'];
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
     for (const [pattern, patternSchema] of Object.entries(raw as Record<string, unknown>)) {
       let regex: RegExp;
@@ -846,12 +849,13 @@ function collectComponentSubSchemas(
   const local: ComponentSubSchema[] = [];
   const inline: ComponentSubSchema[] = [];
 
-  if (Array.isArray(schema.allOf)) {
-    for (const sub of schema.allOf) {
+  if (Array.isArray(schema['allOf'])) {
+    for (const sub of schema['allOf']) {
       if (!sub || typeof sub !== 'object') continue;
 
-      if (typeof sub.$ref === 'string') {
-        const ref = sub.$ref;
+      const subRec = sub as Record<string, unknown>;
+      if (typeof subRec['$ref'] === 'string') {
+        const ref = subRec['$ref'];
         if (ref.includes('common_types.json') && ref.includes('ComponentCommon')) {
           // Protocol common properties: accessibility attributes, and from
           // v1.0 also the component's metadata, under their bare or
@@ -889,7 +893,7 @@ function collectComponentSubSchemas(
   }
 
   const result = [...mixins, ...local, ...inline];
-  if (schema.properties) {
+  if (schema['properties']) {
     result.push({kind: 'json', schema});
   }
   return result;
@@ -920,8 +924,8 @@ function convertComponentJsonSchemaToZod(
 
   const requiredSet = new Set<string>();
   for (const s of schemasToMerge) {
-    if (s.kind === 'json' && Array.isArray(s.schema.required)) {
-      s.schema.required.forEach((r: unknown) => {
+    if (s.kind === 'json' && Array.isArray(s.schema['required'])) {
+      s.schema['required'].forEach((r: unknown) => {
         if (typeof r === 'string') requiredSet.add(r);
       });
     }
@@ -938,7 +942,7 @@ function convertComponentJsonSchemaToZod(
       continue;
     }
     const propShape = convertPropertiesToShape(
-      (s.schema.properties as Record<string, unknown>) || {},
+      (s.schema['properties'] as Record<string, unknown>) || {},
       requiredSet,
       omitEnvelopeFields,
       rootDoc,
@@ -950,11 +954,12 @@ function convertComponentJsonSchemaToZod(
 
   const obj = z.object(shape);
   const allowExtra =
-    rawSchema.unevaluatedProperties === true ||
-    (typeof rawSchema.unevaluatedProperties === 'object' &&
-      rawSchema.unevaluatedProperties !== null) ||
-    rawSchema.additionalProperties === true ||
-    (typeof rawSchema.additionalProperties === 'object' && rawSchema.additionalProperties !== null);
+    rawSchema['unevaluatedProperties'] === true ||
+    (typeof rawSchema['unevaluatedProperties'] === 'object' &&
+      rawSchema['unevaluatedProperties'] !== null) ||
+    rawSchema['additionalProperties'] === true ||
+    (typeof rawSchema['additionalProperties'] === 'object' &&
+      rawSchema['additionalProperties'] !== null);
   return allowExtra ? obj.passthrough() : obj.strict();
 }
 
@@ -970,8 +975,8 @@ export function isShorthandParameterMap(schema: unknown): boolean {
   const s = schema as Record<string, unknown>;
   return (
     Object.keys(s).length > 0 &&
-    s.properties === undefined &&
-    typeof s.type !== 'string' &&
+    s['properties'] === undefined &&
+    typeof s['type'] !== 'string' &&
     !('$ref' in s) &&
     !('allOf' in s) &&
     !('oneOf' in s) &&
@@ -986,10 +991,11 @@ export function isShorthandParameterMap(schema: unknown): boolean {
  */
 function isExplicitlyOpen(schema: Record<string, unknown>): boolean {
   return (
-    schema.unevaluatedProperties === true ||
-    (typeof schema.unevaluatedProperties === 'object' && schema.unevaluatedProperties !== null) ||
-    schema.additionalProperties === true ||
-    (typeof schema.additionalProperties === 'object' && schema.additionalProperties !== null)
+    schema['unevaluatedProperties'] === true ||
+    (typeof schema['unevaluatedProperties'] === 'object' &&
+      schema['unevaluatedProperties'] !== null) ||
+    schema['additionalProperties'] === true ||
+    (typeof schema['additionalProperties'] === 'object' && schema['additionalProperties'] !== null)
   );
 }
 
@@ -1015,14 +1021,14 @@ function collectArgSubSchemas(
 
   if (isShorthandParameterMap(schema)) {
     result.schemas.push({
-      type: 'object',
-      properties: schema,
+      'type': 'object',
+      'properties': schema,
     });
     return result;
   }
 
-  if (typeof schema.$ref === 'string') {
-    const ref = schema.$ref;
+  if (typeof schema['$ref'] === 'string') {
+    const ref = schema['$ref'];
     if (ref.startsWith('#/')) {
       if (!rootDoc) {
         result.hasUnresolvable = true;
@@ -1044,8 +1050,8 @@ function collectArgSubSchemas(
     }
   }
 
-  if (Array.isArray(schema.allOf)) {
-    for (const sub of schema.allOf) {
+  if (Array.isArray(schema['allOf'])) {
+    for (const sub of schema['allOf']) {
       if (sub && typeof sub === 'object' && !Array.isArray(sub)) {
         const subResult = collectArgSubSchemas(sub as Record<string, unknown>, rootDoc, visited);
         result.schemas.push(...subResult.schemas);
@@ -1056,18 +1062,18 @@ function collectArgSubSchemas(
     }
   }
 
-  const requiredDisjunction = extractRequiredDisjunction(schema.anyOf);
-  if ((Array.isArray(schema.anyOf) && !requiredDisjunction) || Array.isArray(schema.oneOf)) {
+  const requiredDisjunction = extractRequiredDisjunction(schema['anyOf']);
+  if ((Array.isArray(schema['anyOf']) && !requiredDisjunction) || Array.isArray(schema['oneOf'])) {
     result.hasUnresolvable = true;
   }
 
   if (
-    schema.properties ||
-    schema.required ||
+    schema['properties'] ||
+    schema['required'] ||
     requiredDisjunction ||
-    schema.patternProperties ||
-    schema.additionalProperties !== undefined ||
-    schema.unevaluatedProperties !== undefined
+    schema['patternProperties'] ||
+    schema['additionalProperties'] !== undefined ||
+    schema['unevaluatedProperties'] !== undefined
   ) {
     result.schemas.push(schema);
   }
@@ -1086,11 +1092,11 @@ function extractRequiredDisjunction(branches: unknown): string[][] | undefined {
   for (const branch of branches) {
     if (!isPlainObject(branch)) return undefined;
     const keys = Object.keys(branch);
-    if (keys.length !== 1 || keys[0] !== 'required' || !Array.isArray(branch.required)) {
+    if (keys.length !== 1 || keys[0] !== 'required' || !Array.isArray(branch['required'])) {
       return undefined;
     }
-    const req = branch.required.filter((r): r is string => typeof r === 'string');
-    if (req.length === 0 || req.length !== branch.required.length) return undefined;
+    const req = branch['required'].filter((r): r is string => typeof r === 'string');
+    if (req.length === 0 || req.length !== branch['required'].length) return undefined;
     groups.push(req);
   }
   return groups;
@@ -1117,8 +1123,8 @@ export function convertFunctionArgsJsonSchemaToZod(
   const collected = collectArgSubSchemas(rawSchema, rootDoc);
   const requiredSet = new Set<string>();
   for (const s of collected.schemas) {
-    if (Array.isArray(s.required)) {
-      for (const r of s.required) {
+    if (Array.isArray(s['required'])) {
+      for (const r of s['required']) {
         if (typeof r === 'string') {
           requiredSet.add(r);
         }
@@ -1128,9 +1134,9 @@ export function convertFunctionArgsJsonSchemaToZod(
 
   const shape: Record<string, z.ZodTypeAny> = {};
   for (const s of collected.schemas) {
-    if (s.properties && typeof s.properties === 'object' && !Array.isArray(s.properties)) {
+    if (s['properties'] && typeof s['properties'] === 'object' && !Array.isArray(s['properties'])) {
       const propShape = convertPropertiesToShape(
-        s.properties as Record<string, unknown>,
+        s['properties'] as Record<string, unknown>,
         requiredSet,
         false,
         rootDoc,
@@ -1156,7 +1162,7 @@ export function convertFunctionArgsJsonSchemaToZod(
     defCache,
   );
   for (const s of allSchemas) {
-    const groups = extractRequiredDisjunction(s.anyOf);
+    const groups = extractRequiredDisjunction(s['anyOf']);
     if (groups) {
       const label = groups.map(g => g.map(k => `'${k}'`).join('+')).join(', ');
       closed = closed.refine(
@@ -1256,24 +1262,24 @@ export function functionParameterNames(
   const extractProperties = (node: unknown): void => {
     if (!node || typeof node !== 'object' || Array.isArray(node)) return;
     const n = node as Record<string, unknown>;
-    if (typeof n.$ref === 'string' && rootDoc && n.$ref.startsWith('#/')) {
-      if (!visited.has(n.$ref)) {
-        visited.add(n.$ref);
-        const target = resolveJsonPointer(rootDoc, n.$ref);
+    if (typeof n['$ref'] === 'string' && rootDoc && n['$ref'].startsWith('#/')) {
+      if (!visited.has(n['$ref'])) {
+        visited.add(n['$ref']);
+        const target = resolveJsonPointer(rootDoc, n['$ref']);
         if (target) {
           extractProperties(target);
         }
       }
     }
     if (
-      n.properties &&
-      typeof n.properties === 'object' &&
-      n.properties !== null &&
-      !Array.isArray(n.properties)
+      n['properties'] &&
+      typeof n['properties'] === 'object' &&
+      n['properties'] !== null &&
+      !Array.isArray(n['properties'])
     ) {
-      names.push(...Object.keys(n.properties as Record<string, unknown>));
+      names.push(...Object.keys(n['properties'] as Record<string, unknown>));
     }
-    for (const combinator of [n.allOf, n.anyOf, n.oneOf]) {
+    for (const combinator of [n['allOf'], n['anyOf'], n['oneOf']]) {
       if (Array.isArray(combinator)) {
         for (const member of combinator) {
           extractProperties(member);
@@ -1283,14 +1289,14 @@ export function functionParameterNames(
   };
 
   if (
-    (s.properties &&
-      typeof s.properties === 'object' &&
-      s.properties !== null &&
-      !Array.isArray(s.properties)) ||
-    Array.isArray(s.allOf) ||
-    Array.isArray(s.anyOf) ||
-    Array.isArray(s.oneOf) ||
-    typeof s.$ref === 'string'
+    (s['properties'] &&
+      typeof s['properties'] === 'object' &&
+      s['properties'] !== null &&
+      !Array.isArray(s['properties'])) ||
+    Array.isArray(s['allOf']) ||
+    Array.isArray(s['anyOf']) ||
+    Array.isArray(s['oneOf']) ||
+    typeof s['$ref'] === 'string'
   ) {
     extractProperties(s);
     return names;
@@ -1354,10 +1360,12 @@ function parseFunctionDefinitions(
 
   if (Array.isArray(rawFunctions)) {
     for (const fn of rawFunctions) {
-      if (fn && typeof fn === 'object' && typeof fn.name === 'string') {
-        const paramNames = functionParameterNames(fn.parameters, rootDoc);
-        assertFunctionIdentifiers(fn.name, paramNames);
-        const entry = new JsonFunctionApi(fn.name, fn as Record<string, unknown>, definition =>
+      const fnRec = fn as Record<string, unknown> | null | undefined;
+      if (fnRec && typeof fnRec === 'object' && typeof fnRec['name'] === 'string') {
+        const fnName = fnRec['name'];
+        const paramNames = functionParameterNames(fnRec['parameters'], rootDoc);
+        assertFunctionIdentifiers(fnName, paramNames);
+        const entry = new JsonFunctionApi(fnName, fnRec, definition =>
           definition['parameters'] && typeof definition['parameters'] === 'object'
             ? convertFunctionArgsJsonSchemaToZod(
                 definition['parameters'] as Record<string, unknown>,
@@ -1367,7 +1375,7 @@ function parseFunctionDefinitions(
             : z.record(z.unknown()),
         );
         assertUserActivationCallers(entry);
-        if (permittedNames && !permittedNames.has(fn.name)) {
+        if (permittedNames && !permittedNames.has(fnName)) {
           continue;
         }
         result.push(entry);
@@ -1412,39 +1420,39 @@ function functionArgsSchema(
   d: Readonly<Record<string, unknown>>,
 ): Record<string, unknown> | undefined {
   let props =
-    d.properties &&
-    typeof d.properties === 'object' &&
-    d.properties !== null &&
-    !Array.isArray(d.properties)
-      ? (d.properties as Record<string, unknown>)
+    d['properties'] &&
+    typeof d['properties'] === 'object' &&
+    d['properties'] !== null &&
+    !Array.isArray(d['properties'])
+      ? (d['properties'] as Record<string, unknown>)
       : undefined;
-  if (!props?.args && Array.isArray(d.allOf)) {
-    for (const member of d.allOf) {
+  if (!props?.['args'] && Array.isArray(d['allOf'])) {
+    for (const member of d['allOf']) {
       if (
         member &&
         typeof member === 'object' &&
         !Array.isArray(member) &&
-        (member as Record<string, unknown>).properties &&
-        typeof (member as Record<string, unknown>).properties === 'object' &&
-        (member as Record<string, unknown>).properties !== null &&
-        !Array.isArray((member as Record<string, unknown>).properties)
+        (member as Record<string, unknown>)['properties'] &&
+        typeof (member as Record<string, unknown>)['properties'] === 'object' &&
+        (member as Record<string, unknown>)['properties'] !== null &&
+        !Array.isArray((member as Record<string, unknown>)['properties'])
       ) {
         props = {
           ...props,
-          ...((member as Record<string, unknown>).properties as Record<string, unknown>),
+          ...((member as Record<string, unknown>)['properties'] as Record<string, unknown>),
         };
       }
     }
   }
-  let argsSchema = props?.args ?? d.args ?? d.parameters;
+  let argsSchema = props?.['args'] ?? d['args'] ?? d['parameters'];
   if (!argsSchema && props && !('call' in props) && !('@call' in props) && !('function' in props)) {
     argsSchema = d;
   } else if (isShorthandParameterMap(argsSchema)) {
     argsSchema = {
       type: 'object',
       properties: argsSchema as Record<string, unknown>,
-      required: d.required,
-      additionalProperties: d.additionalProperties,
+      required: d['required'],
+      additionalProperties: d['additionalProperties'],
     };
   }
   return argsSchema && typeof argsSchema === 'object' && !Array.isArray(argsSchema)
@@ -1463,8 +1471,9 @@ function extractPermittedNames(oneOf: unknown, prefix: string): Set<string> | un
   if (!Array.isArray(oneOf)) return undefined;
   const permitted = new Set<string>();
   for (const item of oneOf) {
-    if (typeof item?.$ref === 'string' && item.$ref.startsWith(prefix)) {
-      const rawName = item.$ref.slice(prefix.length);
+    const itemRec = item as Record<string, unknown> | null | undefined;
+    if (typeof itemRec?.['$ref'] === 'string' && itemRec['$ref'].startsWith(prefix)) {
+      const rawName = itemRec['$ref'].slice(prefix.length);
       const unescapedName = rawName.replace(/~([01])/g, (_: string, p1: string) =>
         p1 === '1' ? '/' : '~',
       );
@@ -1502,7 +1511,7 @@ function parseCatalogComponents(
     const rawComp = (rawCompSchema as Record<string, unknown>) || {};
     if (atLeastV10) {
       assertUax31Identifier(name, `component identifier: '${name}'`);
-      const props = rawComp.properties;
+      const props = rawComp['properties'];
       if (props && typeof props === 'object') {
         for (const propName of Object.keys(props as Record<string, unknown>)) {
           // A flattened validation schema declares the envelope mixins as
@@ -1515,7 +1524,7 @@ function parseCatalogComponents(
           );
         }
       }
-      const rawMeta = rawComp.metadata;
+      const rawMeta = rawComp['metadata'];
       if (rawMeta !== undefined) {
         try {
           validateMetadata(rawMeta);
@@ -1556,22 +1565,22 @@ function parseThemeSchema(
   defs?: Record<string, unknown>,
 ): z.ZodObject<z.ZodRawShape> | undefined {
   const rawTheme =
-    catalogSchema.theme ??
-    catalogSchema.themeSchema ??
-    catalogSchema.styles ??
-    (defs?.theme as Record<string, unknown> | undefined);
+    catalogSchema['theme'] ??
+    catalogSchema['themeSchema'] ??
+    catalogSchema['styles'] ??
+    (defs?.['theme'] as Record<string, unknown> | undefined);
   if (rawTheme && typeof rawTheme === 'object') {
     const rawThemeObj = rawTheme as Record<string, unknown>;
     const normalizedThemeSchema =
-      'properties' in rawThemeObj || 'allOf' in rawThemeObj || rawThemeObj.type === 'object'
+      'properties' in rawThemeObj || 'allOf' in rawThemeObj || rawThemeObj['type'] === 'object'
         ? rawThemeObj
         : {type: 'object', properties: rawThemeObj};
     const themeZod = convertComponentJsonSchemaToZod(normalizedThemeSchema, catalogSchema, false);
     // Unlike a component, a theme is open unless its author closes it, as JSON
     // Schema itself defaults.
     const closed =
-      normalizedThemeSchema.additionalProperties === false ||
-      normalizedThemeSchema.unevaluatedProperties === false;
+      normalizedThemeSchema['additionalProperties'] === false ||
+      normalizedThemeSchema['unevaluatedProperties'] === false;
     return closed ? themeZod : themeZod.passthrough();
   }
   return undefined;
@@ -1662,19 +1671,19 @@ export function parseCatalogSchema(
   // comes from this copy, so mutating the input afterwards cannot change it.
   const catalogSchema = deepCopyJson(inputSchema);
   const catalogId =
-    catalogIdOverride ?? catalogSchema.catalogId ?? catalogSchema.$id ?? catalogSchema.id;
+    catalogIdOverride ?? catalogSchema['catalogId'] ?? catalogSchema['$id'] ?? catalogSchema['id'];
   if (!catalogId || typeof catalogId !== 'string') {
     throw new Error("Catalog ID must be specified via catalog metadata ('catalogId' or '$id').");
   }
 
   // Filter permitted components via anyComponent.oneOf if declared
-  const defs = catalogSchema.$defs as Record<string, unknown> | undefined;
-  const anyComp = defs?.anyComponent as Record<string, unknown> | undefined;
-  const permittedNames = extractPermittedNames(anyComp?.oneOf, '#/components/');
+  const defs = catalogSchema['$defs'] as Record<string, unknown> | undefined;
+  const anyComp = defs?.['anyComponent'] as Record<string, unknown> | undefined;
+  const permittedNames = extractPermittedNames(anyComp?.['oneOf'], '#/components/');
 
   const resolvedVersion =
     protocolVersion ??
-    (catalogSchema.protocolVersion as string | undefined) ??
+    (catalogSchema['protocolVersion'] as string | undefined) ??
     DEFAULT_PROTOCOL_VERSION;
   const atLeastV10 = isAtLeastVersion(resolvedVersion, '1.0');
   if (atLeastV10) {
@@ -1683,7 +1692,7 @@ export function parseCatalogSchema(
     assertSupportedV10Refs(catalogSchema, '');
   }
 
-  const componentsMap = (catalogSchema.components as Record<string, unknown>) ?? {};
+  const componentsMap = (catalogSchema['components'] as Record<string, unknown>) ?? {};
   const components = parseCatalogComponents(
     componentsMap,
     catalogSchema,
@@ -1692,11 +1701,11 @@ export function parseCatalogSchema(
   );
 
   // Filter permitted functions via anyFunction.oneOf if declared
-  const anyFunc = defs?.anyFunction as Record<string, unknown> | undefined;
-  const permittedFunctionNames = extractPermittedNames(anyFunc?.oneOf, '#/functions/');
+  const anyFunc = defs?.['anyFunction'] as Record<string, unknown> | undefined;
+  const permittedFunctionNames = extractPermittedNames(anyFunc?.['oneOf'], '#/functions/');
 
   const functions = parseFunctionDefinitions(
-    catalogSchema.functions,
+    catalogSchema['functions'],
     catalogSchema,
     permittedFunctionNames,
     atLeastV10,

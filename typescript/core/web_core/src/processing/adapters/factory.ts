@@ -101,11 +101,12 @@ export class VersionAdapterFactory implements VersionAdapterResolver {
   resolveFromPayload(payload: unknown): VersionAdapter {
     const item = Array.isArray(payload) ? payload[0] : payload;
     if (typeof item === 'object' && item !== null) {
-      if ('messages' in item && Array.isArray((item as any).messages)) {
-        return this.resolveFromPayload((item as any).messages);
+      const record = item as Record<string, unknown>;
+      if ('messages' in record && Array.isArray(record['messages'])) {
+        return this.resolveFromPayload(record['messages']);
       }
-      if ('version' in item) {
-        const ver = (item as {version: unknown}).version;
+      if ('version' in record) {
+        const ver = record['version'];
         if (typeof ver !== 'string') {
           throw new A2uiValidationError(
             `[VersionAdapterFactory] Message payload is missing a valid 'version' string: 'version' property must be a string, got ${typeof ver}.`,

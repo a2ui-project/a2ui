@@ -149,12 +149,18 @@ export class A2uiDateTimeInputElement extends BasicCatalogA2uiLitElement<DateTim
     const props = this.controller.props;
     if (!props) return nothing;
 
-    const enableTime = props.enableTime ?? false;
-    const enableDate = props.enableDate ?? !enableTime;
+    const enableTime = props['enableTime'] ?? false;
+    const enableDate = props['enableDate'] ?? !enableTime;
     const rawValue =
-      typeof props.value === 'string' ? props.value : props.value ? String(props.value) : '';
-    const rawMin = typeof props.min === 'string' ? props.min : props.min ? String(props.min) : '';
-    const rawMax = typeof props.max === 'string' ? props.max : props.max ? String(props.max) : '';
+      typeof props['value'] === 'string'
+        ? props['value']
+        : props['value']
+          ? String(props['value'])
+          : '';
+    const rawMin =
+      typeof props['min'] === 'string' ? props['min'] : props['min'] ? String(props['min']) : '';
+    const rawMax =
+      typeof props['max'] === 'string' ? props['max'] : props['max'] ? String(props['max']) : '';
 
     const dateValue = normalizeDateTimeValue(rawValue, 'date');
     const timeValue = normalizeDateTimeValue(rawValue, 'time');
@@ -171,9 +177,9 @@ export class A2uiDateTimeInputElement extends BasicCatalogA2uiLitElement<DateTim
           : rawValue.includes(':')
             ? rawValue
             : '00:00:00';
-        props.setValue?.(`${date}T${time}`);
+        props['setValue']?.(`${date}T${time}`);
       } else {
-        props.setValue?.(date);
+        props['setValue']?.(date);
       }
     };
 
@@ -185,28 +191,28 @@ export class A2uiDateTimeInputElement extends BasicCatalogA2uiLitElement<DateTim
           : rawValue.includes('-')
             ? rawValue
             : getLocalIsoDate();
-        props.setValue?.(`${date}T${time}:00`);
+        props['setValue']?.(`${date}T${time}:00`);
       } else {
-        props.setValue?.(time);
+        props['setValue']?.(time);
       }
     };
 
-    const isInvalid = props.isValid === false;
+    const isInvalid = props['isValid'] === false;
     const isCombined = enableDate && enableTime;
     const labelId = `${this.domId}-label`;
     const dateInputId = `${this.domId}-date`;
     const timeInputId = `${this.domId}-time`;
     const primaryInputId = enableDate ? dateInputId : timeInputId;
-    const hasVisibleLabel = hasAttributeValue(props.label);
-    const a11yLabel = getAccessibilityLabel(props.accessibility);
-    const a11yDescription = getAccessibilityDescription(props.accessibility);
+    const hasVisibleLabel = hasAttributeValue(props['label']);
+    const a11yLabel = getAccessibilityLabel(props['accessibility']);
+    const a11yDescription = getAccessibilityDescription(props['accessibility']);
     const errorId = getValidationErrorId(this.domId, props);
 
     return html`
       <div class="a2ui-date-time-container">
         ${hasVisibleLabel
           ? html`<label id=${labelId} class="a2ui-date-time-label" for=${primaryInputId}
-              >${props.label}</label
+              >${props['label']}</label
             >`
           : nothing}
         <div

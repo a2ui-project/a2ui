@@ -84,7 +84,7 @@ export const LengthApi = {
       }),
     {
       closure: 'unevaluatedProperties',
-      keywords: {anyOf: [{required: ['min']}, {required: ['max']}]},
+      keywords: {'anyOf': [{'required': ['min']}, {'required': ['max']}]},
     },
   ),
 };
@@ -109,7 +109,7 @@ export const NumericApi = {
       }),
     {
       closure: 'unevaluatedProperties',
-      keywords: {anyOf: [{required: ['min']}, {required: ['max']}]},
+      keywords: {'anyOf': [{'required': ['min']}, {'required': ['max']}]},
     },
   ),
 };
@@ -272,7 +272,7 @@ export const OpenUrlApi = {
             .string()
             .refine(v => v.trim().length > 0 && !/\s/.test(v.trim()), 'Invalid URI')
             .describe('The URL to open.'),
-          {keywords: {format: 'uri'}},
+          {keywords: {'format': 'uri'}},
         ),
       })
       .strict(),

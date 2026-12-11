@@ -22,26 +22,26 @@ import type {RowSupportedApis} from './supported_apis.js';
 import type {ResolvedChildList} from '../../index.js';
 
 const JUSTIFY_MAP: Record<string, string> = {
-  start: 'flex-start',
-  center: 'center',
-  end: 'flex-end',
-  spaceBetween: 'space-between',
-  spaceAround: 'space-around',
-  spaceEvenly: 'space-evenly',
-  stretch: 'stretch',
+  'start': 'flex-start',
+  'center': 'center',
+  'end': 'flex-end',
+  'spaceBetween': 'space-between',
+  'spaceAround': 'space-around',
+  'spaceEvenly': 'space-evenly',
+  'stretch': 'stretch',
 };
 
 const ALIGN_MAP: Record<string, string> = {
-  start: 'flex-start',
-  center: 'center',
-  end: 'flex-end',
-  stretch: 'stretch',
-  baseline: 'baseline',
+  'start': 'flex-start',
+  'center': 'center',
+  'end': 'flex-end',
+  'stretch': 'stretch',
+  'baseline': 'baseline',
 };
 
 function getChildKey(child: any): string {
   return typeof child === 'object' && child !== null
-    ? `${child.basePath ?? ''}/${child.id}`
+    ? `${child['basePath'] ?? ''}/${child['id']}`
     : String(child);
 }
 
@@ -74,25 +74,25 @@ export class A2uiBasicRowElement extends BasicCatalogA2uiLitElement<RowSupported
     super.updated(changedProperties);
     const props = this.controller.props;
     if (props) {
-      if (props.justify) {
-        this.style.justifyContent = JUSTIFY_MAP[props.justify] ?? 'flex-start';
+      if (props['justify']) {
+        this.style.justifyContent = JUSTIFY_MAP[props['justify']] ?? 'flex-start';
       } else {
         this.style.removeProperty('justify-content');
       }
-      if (props.align) {
-        this.style.alignItems = ALIGN_MAP[props.align] ?? 'stretch';
+      if (props['align']) {
+        this.style.alignItems = ALIGN_MAP[props['align']] ?? 'stretch';
       } else {
         this.style.removeProperty('align-items');
       }
     }
-    setContainerAccessibilityAttributes(this, props?.accessibility);
+    setContainerAccessibilityAttributes(this, props?.['accessibility']);
   }
 
   override render() {
     const props = this.controller.props;
     if (!props) return nothing;
 
-    const children: ResolvedChildList = Array.isArray(props.children) ? props.children : [];
+    const children: ResolvedChildList = Array.isArray(props['children']) ? props['children'] : [];
 
     return html` ${repeat(children, getChildKey, child => html`${this.renderNode(child)}`)} `;
   }

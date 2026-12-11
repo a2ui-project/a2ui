@@ -14,10 +14,9 @@
  * limitations under the License.
  */
 
-import {zodToJsonSchema} from 'zod-to-json-schema';
 import {SurfaceModel, ActionListener, type ActionPayload} from '../state/surface-model.js';
 import {Catalog, ComponentApi} from '../catalog/types.js';
-import {exclusiveUnionOverride} from '../catalog/exclusive_union.js';
+import {zodSchemaToJsonSchema} from '../catalog/zod_to_json.js';
 import {cleanSchemaNode} from '../catalog/schema_generator.js';
 import {SurfaceGroupModel} from '../state/surface-group-model.js';
 import {ComponentModel} from '../state/component-model.js';
@@ -369,7 +368,7 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
 
     for (const ver of versions) {
       const versionCaps: Record<string, any> = {
-        supportedCatalogIds: this.registeredCatalogs.map(c => c.id),
+        'supportedCatalogIds': this.registeredCatalogs.map(c => c.id),
       };
 
       const inlineCatalogs = options?.includeInlineCatalogs
@@ -385,7 +384,7 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
         : undefined;
 
       if (inlineCatalogs) {
-        versionCaps.inlineCatalogs = inlineCatalogs;
+        versionCaps['inlineCatalogs'] = inlineCatalogs;
       }
 
       result[ver] = versionCaps;
@@ -420,12 +419,12 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
    */
   private generateInlineCatalog(catalog: Catalog<T>): Record<string, unknown> {
     const doc = catalog.toJson();
-    doc.catalogId = catalog.id;
+    doc['catalogId'] = catalog.id;
     const version =
-      typeof doc.protocolVersion === 'string'
-        ? doc.protocolVersion
+      typeof doc['protocolVersion'] === 'string'
+        ? doc['protocolVersion']
         : (toCanonicalVersion(catalog.protocolVersion) ?? catalog.protocolVersion);
-    doc.protocolVersion = version.trim().replace(/^[vV](?=\d)/, '');
+    doc['protocolVersion'] = version.trim().replace(/^[vV](?=\d)/, '');
     return doc;
   }
 
@@ -444,28 +443,30 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     for (const [name, comp] of catalog.components.entries()) {
       let props: Record<string, unknown> = {};
       let reqList: string[] = [];
-      if (comp.schema && typeof comp.schema === 'object' && 'safeParse' in comp.schema) {
-        const rawZod = zodToJsonSchema(comp.schema, {
-          target: 'jsonSchema2019-09',
-          $refStrategy: 'none',
-          override: exclusiveUnionOverride,
-        }) as Record<string, unknown>;
+      if (
+        comp.schema &&
+        typeof comp.schema === 'object' &&
+        typeof (comp.schema as {safeParse?: unknown}).safeParse === 'function'
+      ) {
+        const rawZod = zodSchemaToJsonSchema(comp.schema);
         cleanSchemaNode(rawZod, undefined, {stripAdditionalProperties: true});
-        props = (rawZod.properties as Record<string, unknown>) || {};
-        reqList = Array.isArray(rawZod.required)
-          ? (rawZod.required as string[]).filter(r => r !== 'component' && r !== 'id')
+        props = (rawZod['properties'] as Record<string, unknown>) || {};
+        reqList = Array.isArray(rawZod['required'])
+          ? (rawZod['required'] as string[]).filter(r => r !== 'component' && r !== 'id')
           : [];
       }
-      const {component: _ignoredComp, id: _ignoredId, ...sanitizedProps} = props;
+      const sanitizedProps: Record<string, unknown> = {...props};
+      delete sanitizedProps['component'];
+      delete sanitizedProps['id'];
       components[name] = {
-        allOf: [
-          {$ref: componentEnvelopeRef},
+        'allOf': [
+          {'$ref': componentEnvelopeRef},
           {
-            properties: {
-              component: {const: name},
+            'properties': {
+              'component': {'const': name},
               ...sanitizedProps,
             },
-            required: ['component', ...reqList],
+            'required': ['component', ...reqList],
           },
         ],
       };
@@ -473,40 +474,36 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
 
     const functions: Array<Record<string, unknown>> = [];
     for (const fn of catalog.functions.values()) {
-      let paramSchema: Record<string, unknown> = {type: 'object', properties: {}};
-      if (fn.schema && typeof fn.schema === 'object' && 'safeParse' in fn.schema) {
-        const rawZod = zodToJsonSchema(fn.schema, {
-          target: 'jsonSchema2019-09',
-          $refStrategy: 'none',
-          override: exclusiveUnionOverride,
-        }) as Record<string, unknown>;
+      let paramSchema: Record<string, unknown> = {'type': 'object', 'properties': {}};
+      if (
+        fn.schema &&
+        typeof fn.schema === 'object' &&
+        typeof (fn.schema as {safeParse?: unknown}).safeParse === 'function'
+      ) {
+        const rawZod = zodSchemaToJsonSchema(fn.schema);
         cleanSchemaNode(rawZod, undefined, {stripAdditionalProperties: true});
         paramSchema = rawZod;
       }
       functions.push({
-        name: fn.name,
-        ...(fn.description ? {description: fn.description} : {}),
-        returnType: fn.returnType,
-        parameters: paramSchema,
+        'name': fn.name,
+        ...(fn.description ? {'description': fn.description} : {}),
+        'returnType': fn.returnType,
+        'parameters': paramSchema,
       });
     }
 
     let theme: Record<string, unknown> | undefined;
     if (catalog.themeSchema) {
-      const rawTheme = zodToJsonSchema(catalog.themeSchema, {
-        target: 'jsonSchema2019-09',
-        $refStrategy: 'none',
-        override: exclusiveUnionOverride,
-      }) as Record<string, unknown>;
+      const rawTheme = zodSchemaToJsonSchema(catalog.themeSchema);
       cleanSchemaNode(rawTheme, undefined, {stripAdditionalProperties: true});
-      theme = (rawTheme.properties as Record<string, unknown>) || undefined;
+      theme = (rawTheme['properties'] as Record<string, unknown>) || undefined;
     }
 
     return {
-      catalogId: catalog.id,
-      ...(Object.keys(components).length > 0 ? {components} : {}),
-      ...(functions.length > 0 ? {functions} : {}),
-      ...(theme ? {theme} : {}),
+      'catalogId': catalog.id,
+      ...(Object.keys(components).length > 0 ? {'components': components} : {}),
+      ...(functions.length > 0 ? {'functions': functions} : {}),
+      ...(theme ? {'theme': theme} : {}),
     };
   }
 
@@ -541,8 +538,8 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
         return undefined;
       }
       return {
-        version,
-        surfaces,
+        'version': version,
+        'surfaces': surfaces,
       };
     }
 
@@ -575,8 +572,8 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
       surfaces[surface.id] = surface.dataModel.get('/');
     }
     return {
-      version: verStr,
-      surfaces,
+      'version': verStr,
+      'surfaces': surfaces,
     };
   }
 
@@ -754,11 +751,16 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     op: InternalOperation,
     fallback: ErrorEnvelopeContext,
   ): ErrorEnvelopeContext {
-    const opContext = (op as {envelopeContext?: ErrorEnvelopeContext}).envelopeContext ?? fallback;
-    const surfaceId = 'surfaceId' in op && op.surfaceId ? op.surfaceId : opContext.surfaceId;
-    const functionCallId =
-      'functionCallId' in op && op.functionCallId ? op.functionCallId : opContext.functionCallId;
-    const opVersion = 'version' in op ? op.version : undefined;
+    const opFields = op as {
+      envelopeContext?: ErrorEnvelopeContext;
+      surfaceId?: string;
+      functionCallId?: string;
+      version?: string;
+    };
+    const opContext = opFields.envelopeContext ?? fallback;
+    const surfaceId = opFields.surfaceId || opContext.surfaceId;
+    const functionCallId = opFields.functionCallId || opContext.functionCallId;
+    const opVersion = opFields.version;
     const surfaceVersion = surfaceId
       ? this.model.getSurface(surfaceId)?.protocolVersion
       : undefined;
@@ -772,15 +774,15 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
 
   private handleProcessingError(err: unknown, context: ErrorEnvelopeContext): RendererErrorMessage {
     const errorMsg = mapErrorToRendererMessage(err, context);
+    const errorObj = errorMsg['error'];
+    const errorSurfaceId = errorObj['surfaceId'];
     const payload = {
-      code: errorMsg.error.code,
-      message: errorMsg.error.message,
-      surfaceId: errorMsg.error.surfaceId,
+      code: errorObj['code'],
+      message: errorObj['message'],
+      surfaceId: errorSurfaceId,
       details: err instanceof A2uiValidationError ? err.details : undefined,
     };
-    const surface = errorMsg.error.surfaceId
-      ? this.model.getSurface(errorMsg.error.surfaceId)
-      : undefined;
+    const surface = errorSurfaceId ? this.model.getSurface(errorSurfaceId) : undefined;
     if (surface) {
       surface.dispatchError(payload);
     } else {
@@ -796,7 +798,7 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
       effectiveVersion === context.version
         ? errorMsg
         : mapErrorToRendererMessage(err, {...context, version: effectiveVersion});
-    if (this.unifiedOutbound && compareSemVer(outboundErrorMsg.version, '0.8') !== 0) {
+    if (this.unifiedOutbound && compareSemVer(outboundErrorMsg['version'], '0.8') !== 0) {
       this.invokeOutboundListener(outboundErrorMsg);
     }
     return errorMsg;
@@ -863,7 +865,7 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     const itemVer = envelopeContext.version;
     for (const op of itemOps) {
       if (itemVer && toCanonicalVersion(itemVer)) {
-        if (!('version' in op && op.version)) {
+        if (!(op as {version?: string}).version) {
           (op as {version?: string}).version = itemVer;
         }
       }
@@ -933,7 +935,7 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     if (typeof item !== 'object' || item === null || isInternalOperation(item)) {
       return undefined;
     }
-    const candidate = (item as {messages?: unknown}).messages;
+    const candidate = (item as Record<string, unknown>)['messages'];
     if (!Array.isArray(candidate)) return undefined;
     if (this.validationConfig) {
       this.validateWrapperSiblingKeys(item as Record<string, unknown>, wrapperDepth);
@@ -1001,9 +1003,9 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
       typeof item === 'object' &&
       item !== null &&
       'messages' in item &&
-      Array.isArray((item as {messages?: unknown}).messages)
+      Array.isArray((item as Record<string, unknown>)['messages'])
     ) {
-      item = (item as {messages: unknown[]}).messages[0];
+      item = ((item as Record<string, unknown>)['messages'] as unknown[])[0];
     }
     if (typeof item !== 'object' || item === null || 'version' in item) {
       return false;
@@ -1019,7 +1021,7 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
 
     const checkMsg = (msg: unknown) => {
       if (typeof msg === 'object' && msg !== null && 'version' in msg) {
-        const msgVer = (msg as {version?: string}).version;
+        const msgVer = (msg as Record<string, unknown>)['version'] as string | undefined;
         if (msgVer) {
           const normMsg = toCanonicalVersion(msgVer) ?? msgVer;
           const normExpected = toCanonicalVersion(expected) ?? expected;
@@ -1066,11 +1068,11 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
         break;
       case 'agentFunctionResponse':
         this.rpc.handleAgentFunctionResponse({
-          version: (op.version ?? '1.0') as '1.0',
-          agentFunctionResponse: {
-            functionCallId: op.functionCallId,
-            value: op.value,
-            error: op.error,
+          'version': (op.version ?? '1.0') as '1.0',
+          'agentFunctionResponse': {
+            'functionCallId': op.functionCallId,
+            'value': op.value,
+            'error': op.error,
           },
         });
         break;
@@ -1142,14 +1144,14 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
       const dataContext = this.resolveRpcDataContext(op);
       const isUserActivated = context?.isUserActivated ?? op.isUserActivated ?? false;
       const callMsg: CallRendererFunctionMessage = {
-        version: (op.version ?? '1.0') as '1.0',
-        callRendererFunction: {
-          ...(op.surfaceId !== undefined ? {surfaceId: op.surfaceId} : {}),
-          functionCallId: op.functionCallId,
-          callFunction: {
+        'version': (op.version ?? '1.0') as '1.0',
+        'callRendererFunction': {
+          ...(op.surfaceId !== undefined ? {'surfaceId': op.surfaceId} : {}),
+          'functionCallId': op.functionCallId,
+          'callFunction': {
             '@call': op.call,
-            catalogId: op.catalogId,
-            args: op.args,
+            'catalogId': op.catalogId,
+            'args': op.args,
           },
         },
       };
@@ -1170,14 +1172,14 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
       const dataContext = this.resolveRpcDataContext(op);
       const isUserActivated = context?.isUserActivated ?? op.isUserActivated ?? false;
       const callMsg: CallRendererFunctionMessage = {
-        version: (op.version ?? '1.0') as '1.0',
-        callRendererFunction: {
-          ...(op.surfaceId !== undefined ? {surfaceId: op.surfaceId} : {}),
-          functionCallId: op.functionCallId,
-          callFunction: {
+        'version': (op.version ?? '1.0') as '1.0',
+        'callRendererFunction': {
+          ...(op.surfaceId !== undefined ? {'surfaceId': op.surfaceId} : {}),
+          'functionCallId': op.functionCallId,
+          'callFunction': {
             '@call': op.call,
-            catalogId: op.catalogId,
-            args: op.args,
+            'catalogId': op.catalogId,
+            'args': op.args,
           },
         },
       };
@@ -1357,7 +1359,8 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     comp: Record<string, unknown>,
     surface: SurfaceModel<T>,
   ): void {
-    const {id, component} = comp;
+    const id = comp['id'];
+    const component = comp['component'];
 
     if (typeof id !== 'string' || !id) {
       throw new A2uiValidationError(
@@ -1374,7 +1377,7 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
         comp,
         this.componentLayout(comp, surface, targetCatalog),
       );
-      validateMetadata(mixins.metadata?.value);
+      validateMetadata(mixins['metadata']?.value);
     }
 
     // A partial update names no component type; the existing model supplies it.
@@ -1490,7 +1493,8 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     surface: SurfaceModel<T>,
     catalog: Catalog<T> | undefined,
   ): ComponentApi['schema'] | undefined {
-    const {id, component} = comp;
+    const id = comp['id'];
+    const component = comp['component'];
     const type =
       typeof component === 'string' && component
         ? component
@@ -1519,7 +1523,8 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     comp: Record<string, unknown>,
     surface: SurfaceModel<T>,
   ): Catalog<T> {
-    const {id, component} = comp;
+    const id = comp['id'];
+    const component = comp['component'];
     const subject = `Component '${id}'`;
     const atLeastV1 = isAtLeastVersion(surface.protocolVersion, '1.0');
     // Only from v1.0 can a component name a catalog, and an empty catalogId
@@ -1673,7 +1678,7 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     for (const [key, value] of Object.entries(properties)) {
       visit(value, `/${key}`);
     }
-    for (const mixin of [mixins.accessibility, mixins.checks]) {
+    for (const mixin of [mixins['accessibility'], mixins['checks']]) {
       if (mixin) visit(mixin.value, `/${mixin.wireKey}`);
     }
   }
@@ -1710,7 +1715,8 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
   }
 
   private applyComponentUpdate(comp: Record<string, unknown>, surface: SurfaceModel<T>): void {
-    const {id, component} = comp;
+    const id = comp['id'];
+    const component = comp['component'];
     if (typeof id !== 'string') return;
     const targetCatalog = this.resolveComponentCatalog(comp, surface);
     const state = componentPayloadState(
@@ -1759,7 +1765,11 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
       err.path && err.path !== '/' ? `/components/${index}${err.path}` : `/components/${index}`;
     if (Array.isArray(err.details)) {
       for (const d of err.details) {
-        if (typeof d === 'object' && d !== null && !('surfaceId' in d)) {
+        if (
+          typeof d === 'object' &&
+          d !== null &&
+          (d as {surfaceId?: string}).surfaceId === undefined
+        ) {
           (d as {surfaceId?: string}).surfaceId = surfaceId;
         }
       }
@@ -1770,16 +1780,17 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     const seenBatchIds = new Set<string>();
     for (let i = 0; i < op.components.length; i++) {
       const comp = op.components[i];
-      if (comp && typeof comp === 'object' && typeof comp.id === 'string') {
-        if (seenBatchIds.has(comp.id)) {
+      const compId = comp && typeof comp === 'object' ? comp['id'] : undefined;
+      if (typeof compId === 'string') {
+        if (seenBatchIds.has(compId)) {
           throw new A2uiIntegrityError(
-            `Duplicate component ID: '${comp.id}'`,
-            [comp.id],
+            `Duplicate component ID: '${compId}'`,
+            [compId],
             'INTEGRITY_ERROR',
             {surfaceId: op.surfaceId, path: `/components/${i}/id`},
           );
         }
-        seenBatchIds.add(comp.id);
+        seenBatchIds.add(compId);
       }
       try {
         this.validateComponentProperties(comp, surface);

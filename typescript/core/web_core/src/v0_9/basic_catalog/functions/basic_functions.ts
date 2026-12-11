@@ -90,7 +90,10 @@ export {
  * @deprecated Define `add` in your own catalog instead; the v0.9 basic
  *   catalog document does not include it.
  */
-export const AddImplementation = createFunctionImplementation(AddApi, args => args.a + args.b);
+export const AddImplementation = createFunctionImplementation(
+  AddApi,
+  args => args['a'] + args['b'],
+);
 /**
  * Implementation of the legacy `subtract` function.
  *
@@ -99,7 +102,7 @@ export const AddImplementation = createFunctionImplementation(AddApi, args => ar
  */
 export const SubtractImplementation = createFunctionImplementation(
   SubtractApi,
-  args => args.a - args.b,
+  args => args['a'] - args['b'],
 );
 /**
  * Implementation of the legacy `multiply` function.
@@ -109,7 +112,7 @@ export const SubtractImplementation = createFunctionImplementation(
  */
 export const MultiplyImplementation = createFunctionImplementation(
   MultiplyApi,
-  args => args.a * args.b,
+  args => args['a'] * args['b'],
 );
 /**
  * Implementation of the legacy `divide` function.
@@ -118,8 +121,8 @@ export const MultiplyImplementation = createFunctionImplementation(
  *   catalog document does not include it.
  */
 export const DivideImplementation = createFunctionImplementation(DivideApi, args => {
-  const numA = Number(args.a);
-  const numB = Number(args.b);
+  const numA = Number(args['a']);
+  const numB = Number(args['b']);
   if (Number.isNaN(numA) || Number.isNaN(numB)) {
     return NaN;
   }
@@ -137,7 +140,7 @@ export const DivideImplementation = createFunctionImplementation(DivideApi, args
  */
 export const EqualsImplementation = createFunctionImplementation(
   EqualsApi,
-  args => args.a === args.b,
+  args => args['a'] === args['b'],
 );
 /**
  * Implementation of the legacy `not_equals` function.
@@ -147,7 +150,7 @@ export const EqualsImplementation = createFunctionImplementation(
  */
 export const NotEqualsImplementation = createFunctionImplementation(
   NotEqualsApi,
-  args => args.a !== args.b,
+  args => args['a'] !== args['b'],
 );
 /**
  * Implementation of the legacy `greater_than` function.
@@ -157,7 +160,7 @@ export const NotEqualsImplementation = createFunctionImplementation(
  */
 export const GreaterThanImplementation = createFunctionImplementation(
   GreaterThanApi,
-  args => args.a > args.b,
+  args => args['a'] > args['b'],
 );
 /**
  * Implementation of the legacy `less_than` function.
@@ -167,7 +170,7 @@ export const GreaterThanImplementation = createFunctionImplementation(
  */
 export const LessThanImplementation = createFunctionImplementation(
   LessThanApi,
-  args => args.a < args.b,
+  args => args['a'] < args['b'],
 );
 
 /**
@@ -177,7 +180,7 @@ export const LessThanImplementation = createFunctionImplementation(
  *   catalog document does not include it.
  */
 export const ContainsImplementation = createFunctionImplementation(ContainsApi, args =>
-  args.string.includes(args.substring),
+  args['string'].includes(args['substring']),
 );
 /**
  * Implementation of the legacy `starts_with` function.
@@ -186,7 +189,7 @@ export const ContainsImplementation = createFunctionImplementation(ContainsApi, 
  *   catalog document does not include it.
  */
 export const StartsWithImplementation = createFunctionImplementation(StartsWithApi, args =>
-  args.string.startsWith(args.prefix),
+  args['string'].startsWith(args['prefix']),
 );
 /**
  * Implementation of the legacy `ends_with` function.
@@ -195,7 +198,7 @@ export const StartsWithImplementation = createFunctionImplementation(StartsWithA
  *   catalog document does not include it.
  */
 export const EndsWithImplementation = createFunctionImplementation(EndsWithApi, args =>
-  args.string.endsWith(args.suffix),
+  args['string'].endsWith(args['suffix']),
 );
 
 /**
@@ -226,29 +229,29 @@ export const NotImplementation = createNotImplementation(NotApi);
 // Validation
 export const RequiredImplementation = createFunctionImplementation(
   RequiredApi,
-  args => validateRequired(args.value).valid,
+  args => validateRequired(args['value'])['valid'],
 );
 
 export const RegexImplementation = createFunctionImplementation(
   RegexApi,
-  args => validateRegex(args.value, args.pattern).valid,
+  args => validateRegex(args['value'], args['pattern'])['valid'],
 );
 
 export const LengthImplementation = createFunctionImplementation(
   LengthApi,
-  args => validateLength(args.value, args.min, args.max).valid,
+  args => validateLength(args['value'], args['min'], args['max'])['valid'],
 );
 
 export const NumericImplementation = withStringValue(
   createFunctionImplementation(
     NumericApi,
-    args => validateNumeric(args.value, args.min, args.max).valid,
+    args => validateNumeric(args['value'], args['min'], args['max'])['valid'],
   ),
 );
 
 export const EmailImplementation = createFunctionImplementation(
   EmailApi,
-  args => validateEmail(args.value).valid,
+  args => validateEmail(args['value'])['valid'],
 );
 
 // Formatting

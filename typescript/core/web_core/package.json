@@ -146,6 +146,7 @@
     "build:tsc": "wireit",
     "test": "wireit",
     "test:conformance": "wireit",
+    "test:closure": "wireit",
     "test:timing": "wireit",
     "test:coverage": "c8 node --test \"dist/**/*.test.js\"",
     "generate-zod-schemas": "wireit",
@@ -258,6 +259,20 @@
         "build"
       ]
     },
+    "test:closure": {
+      "command": "node tests/closure/run_closure_test.mjs",
+      "dependencies": [
+        "build"
+      ],
+      "files": [
+        "dist/**",
+        "tests/closure/**",
+        "../../../catalogs/basic/v1/**",
+        "../../../catalogs/basic/v0_9/**",
+        "../../../catalogs/mcp/v1/**"
+      ],
+      "output": []
+    },
     "test:timing": {
       "command": "node --expose-gc --test --test-concurrency=1 \"tests/timing/**/*_test.mjs\"",
       "dependencies": [
@@ -273,6 +288,7 @@
         "src/**/*.ts",
         "src/**/*.json",
         "tests/**/*.ts",
+        "tests/**/*.mjs",
         "scripts/**/*.js",
         "package.json",
         "tsconfig.json"
@@ -284,6 +300,7 @@
         "src/**/*.ts",
         "src/**/*.json",
         "tests/**/*.ts",
+        "tests/**/*.mjs",
         "scripts/**/*.js",
         "package.json",
         "tsconfig.json"
@@ -298,8 +315,10 @@
     "@types/jsdom": "^28.0.3",
     "@types/node": "^25.9.3",
     "c8": "^11.0.0",
+    "esbuild": "^0.28.1",
     "eslint": "^10.4.1",
     "google-artifactregistry-auth": "^3.5.0",
+    "google-closure-compiler": "^20260429.0.0",
     "gts": "^7.0.0",
     "js-yaml": "^4.3.0",
     "jsdom": "^29.1.1",

@@ -123,7 +123,7 @@ export type A2uiMessageList = z.infer<typeof A2uiMessageListSchema>;
 
 export const A2uiMessageListWrapperSchema = z
   .object({
-    messages: A2uiMessageListSchema,
+    'messages': A2uiMessageListSchema,
   })
   .strict()
   .describe('An object wrapping a list of messages.');

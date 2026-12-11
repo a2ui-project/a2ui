@@ -38,7 +38,7 @@ import {
  */
 export const RequiredV1Point0Implementation = createFunctionImplementation(
   RequiredV1Point0Api,
-  args => validateRequired(args.value),
+  args => validateRequired(args['value']),
 );
 
 /**
@@ -47,14 +47,14 @@ export const RequiredV1Point0Implementation = createFunctionImplementation(
  * @throws {A2uiExpressionError} If the pattern is invalid.
  */
 export const RegexV1Point0Implementation = createFunctionImplementation(RegexV1Point0Api, args =>
-  validateRegex(args.value, args.pattern),
+  validateRegex(args['value'], args['pattern']),
 );
 
 /**
  * Validates that string or array length falls within an optional range for v1.0 catalogs.
  */
 export const LengthV1Point0Implementation = createFunctionImplementation(LengthV1Point0Api, args =>
-  validateLength(args.value, args.min, args.max),
+  validateLength(args['value'], args['min'], args['max']),
 );
 
 /**
@@ -62,7 +62,7 @@ export const LengthV1Point0Implementation = createFunctionImplementation(LengthV
  */
 export const NumericV1Point0Implementation = withStringValue(
   createFunctionImplementation(NumericV1Point0Api, args =>
-    validateNumeric(args.value, args.min, args.max),
+    validateNumeric(args['value'], args['min'], args['max']),
   ),
 );
 
@@ -70,7 +70,7 @@ export const NumericV1Point0Implementation = withStringValue(
  * Validates that a string matches basic email address syntax for v1.0 catalogs.
  */
 export const EmailV1Point0Implementation = createFunctionImplementation(EmailV1Point0Api, args =>
-  validateEmail(args.value),
+  validateEmail(args['value']),
 );
 
 /** Standard validation function implementations for v1.0 catalogs. */

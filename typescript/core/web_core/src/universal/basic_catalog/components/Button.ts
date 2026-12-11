@@ -102,8 +102,8 @@ export class A2uiBasicButtonElement extends BasicCatalogA2uiLitElement<ButtonSup
     const props = this.controller.props;
     if (!props) return nothing;
 
-    const isDisabled = props.isValid === false;
-    const variant = props.variant ?? 'default';
+    const isDisabled = props['isValid'] === false;
+    const variant = props['variant'] ?? 'default';
 
     const classes = {
       'a2ui-button': true,
@@ -114,15 +114,15 @@ export class A2uiBasicButtonElement extends BasicCatalogA2uiLitElement<ButtonSup
       <button
         type="button"
         class=${classMap(classes)}
-        aria-label=${getAccessibilityLabel(props.accessibility)}
-        aria-description=${getAccessibilityDescription(props.accessibility)}
+        aria-label=${getAccessibilityLabel(props['accessibility'])}
+        aria-description=${getAccessibilityDescription(props['accessibility'])}
         @click=${() => {
           if (isDisabled) return;
-          props.action?.();
+          props['action']?.();
         }}
         ?disabled=${isDisabled}
       >
-        ${props.child ? html`${this.renderNode(props.child)}` : nothing}
+        ${props['child'] ? html`${this.renderNode(props['child'])}` : nothing}
       </button>
     `;
   }

@@ -31,7 +31,7 @@ export function validityOf(value: unknown): boolean | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return undefined;
   }
-  const valid = (value as {valid?: unknown}).valid;
+  const valid = (value as Record<string, unknown>)['valid'];
   return typeof valid === 'boolean' ? valid : undefined;
 }
 

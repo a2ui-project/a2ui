@@ -234,11 +234,11 @@ export class MutableComponentNode<TProps extends NodeProps = NodeProps> implemen
    */
   toJSON(): Record<string, unknown> {
     if (this.isPlaceholder) {
-      return {id: this.componentId, type: this.type, state: this.state};
+      return {'id': this.componentId, 'type': this.type, 'state': this.state};
     }
     const serialized: Record<string, unknown> = {
-      id: this.componentId,
-      type: this.type,
+      'id': this.componentId,
+      'type': this.type,
     };
     const props = peekValue(this.props);
     for (const [key, value] of Object.entries(props)) {
@@ -246,7 +246,7 @@ export class MutableComponentNode<TProps extends NodeProps = NodeProps> implemen
     }
     const metadata = peekValue(this.metadata);
     if (metadata !== undefined) {
-      serialized.metadata = metadata;
+      serialized['metadata'] = metadata;
     }
     return serialized;
   }

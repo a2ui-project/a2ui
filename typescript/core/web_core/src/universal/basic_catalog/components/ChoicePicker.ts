@@ -172,17 +172,17 @@ export class A2uiChoicePickerElement extends BasicCatalogA2uiLitElement<ChoicePi
     const props = this.controller?.props;
     if (!props) return nothing;
 
-    const rawVal = props.value;
+    const rawVal = props['value'];
     const selected: string[] = Array.isArray(rawVal)
       ? (rawVal as string[])
       : typeof rawVal === 'string'
         ? [rawVal]
         : [];
-    const isMulti = props.variant === 'multipleSelection';
-    const isChips = props.displayStyle === 'chips';
+    const isMulti = props['variant'] === 'multipleSelection';
+    const isChips = props['displayStyle'] === 'chips';
 
     const toggle = (val: string) => {
-      const setter = props.setValue;
+      const setter = props['setValue'];
       if (typeof setter !== 'function') return;
       if (isMulti) {
         if (selected.includes(val)) {
@@ -195,11 +195,11 @@ export class A2uiChoicePickerElement extends BasicCatalogA2uiLitElement<ChoicePi
       }
     };
 
-    const options = (props.options || []).filter(
+    const options = (props['options'] || []).filter(
       (opt: any) =>
-        !props.filterable ||
+        !props['filterable'] ||
         this.filter === '' ||
-        String(opt.label).toLowerCase().includes(this.filter.toLowerCase()),
+        String(opt['label']).toLowerCase().includes(this.filter.toLowerCase()),
     );
 
     // Radio group names are document-scoped while component ids are only
@@ -214,15 +214,15 @@ export class A2uiChoicePickerElement extends BasicCatalogA2uiLitElement<ChoicePi
       ? `a2ui-choice-${surfaceId}-${componentId}-${sanitizedPath}`
       : `${this.domId}-choices`;
     const labelId = `${this.domId}-label`;
-    const hasVisibleLabel = hasAttributeValue(props.label);
-    const a11yLabel = getAccessibilityLabel(props.accessibility);
-    const a11yDescription = getAccessibilityDescription(props.accessibility);
-    const isInvalid = props.isValid === false;
+    const hasVisibleLabel = hasAttributeValue(props['label']);
+    const a11yLabel = getAccessibilityLabel(props['accessibility']);
+    const a11yDescription = getAccessibilityDescription(props['accessibility']);
+    const isInvalid = props['isValid'] === false;
     const errorId = getValidationErrorId(this.domId, props);
 
     return html`
-      ${hasVisibleLabel ? html`<label id=${labelId}>${props.label}</label>` : nothing}
-      ${props.filterable
+      ${hasVisibleLabel ? html`<label id=${labelId}>${props['label']}</label>` : nothing}
+      ${props['filterable']
         ? html`
             <input
               type="text"
@@ -254,12 +254,12 @@ export class A2uiChoicePickerElement extends BasicCatalogA2uiLitElement<ChoicePi
                   type="button"
                   class=${classMap({
                     'a2ui-chip': true,
-                    'a2ui-chip-selected': selected.includes(opt.value),
+                    'a2ui-chip-selected': selected.includes(opt['value']),
                   })}
-                  aria-pressed=${selected.includes(opt.value)}
-                  @click=${() => toggle(opt.value)}
+                  aria-pressed=${selected.includes(opt['value'])}
+                  @click=${() => toggle(opt['value'])}
                 >
-                  ${opt.label}
+                  ${opt['label']}
                 </button>
               `
             : html`
@@ -267,12 +267,12 @@ export class A2uiChoicePickerElement extends BasicCatalogA2uiLitElement<ChoicePi
                   <input
                     type=${isMulti ? 'checkbox' : 'radio'}
                     name=${isMulti ? nothing : groupName}
-                    value=${opt.value}
-                    .checked=${selected.includes(opt.value)}
-                    @change=${() => toggle(opt.value)}
+                    value=${opt['value']}
+                    .checked=${selected.includes(opt['value'])}
+                    @change=${() => toggle(opt['value'])}
                     class="a2ui-option-input"
                   />
-                  <span class="a2ui-option-text">${opt.label}</span>
+                  <span class="a2ui-option-text">${opt['label']}</span>
                 </label>
               `,
         )}

@@ -527,7 +527,7 @@ import {markChildRef} from './child-ref-helpers.js';
   'path': z.string().describe('A JSON Pointer path to a value in the data model.').optional(),
   '@path': z.string().describe('A JSON Pointer path to a value in the data model.').optional(),
 })
-.refine(data => data['@path'] !== undefined || data.path !== undefined, {
+.refine(data => data['@path'] !== undefined || data['path'] !== undefined, {
   message: "Either '@path' or 'path' must be provided.",
 })
 .describe('${desc}')`;
@@ -540,7 +540,7 @@ import {markChildRef} from './child-ref-helpers.js';
     .describe('The catalog ID for this function, overriding any surface-level default catalogId.')
     .optional(),
 })
-.refine(data => data['@call'] !== undefined || data.call !== undefined, {
+.refine(data => data['@call'] !== undefined || data['call'] !== undefined, {
   message: "Either '@call' or 'call' must be provided.",
 })
 .describe('${desc}')`;
@@ -554,7 +554,7 @@ import {markChildRef} from './child-ref-helpers.js';
     })
     .optional(),
 })
-.refine(data => data['@call'] !== undefined || data.call !== undefined, {
+.refine(data => data['@call'] !== undefined || data['call'] !== undefined, {
   message: "Either '@call' or 'call' must be '@index'.",
 })
 .describe('${desc}')`;
@@ -576,7 +576,7 @@ import {markChildRef} from './child-ref-helpers.js';
     .optional(),
 })
 .strict()
-.refine(data => data['@call'] !== undefined || data.call !== undefined, {
+.refine(data => data['@call'] !== undefined || data['call'] !== undefined, {
   message: "Either '@call' or 'call' must be provided.",
 })
 .describe('${desc}')`;

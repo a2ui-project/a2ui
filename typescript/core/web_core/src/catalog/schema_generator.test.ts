@@ -95,7 +95,7 @@ describe('Catalog.validationSchema & schema_generator', () => {
       schema: z.object({
         name: z.string(),
       }),
-      execute: async args => `Hello, ${args.name}!`,
+      execute: async args => `Hello, ${args['name']}!`,
     };
 
     const themeSchema = z.object({
@@ -246,8 +246,8 @@ describe('Catalog.validationSchema & schema_generator', () => {
     const schema2 = catalog.validationSchema;
     assert.notStrictEqual(schema1, schema2);
     assert.deepStrictEqual(schema1, schema2);
-    (schema1.components as Record<string, unknown>).Added = {};
-    schema1.catalogId = 'mutated';
+    (schema1['components'] as Record<string, unknown>)['Added'] = {};
+    schema1['catalogId'] = 'mutated';
     assert.deepStrictEqual(catalog.validationSchema, schema2);
   });
 
@@ -429,7 +429,7 @@ describe('Catalog.validationSchema & schema_generator', () => {
       Object.hasOwn(codedComponents['StrictWidget'], 'unevaluatedProperties'),
       false,
     );
-    assert.strictEqual(codedComponents['OpenWidget'].unevaluatedProperties, true);
+    assert.strictEqual(codedComponents['OpenWidget']['unevaluatedProperties'], true);
     assert.strictEqual(
       Object.hasOwn(codedComponents['CatchallWidget'], 'unevaluatedProperties'),
       false,
@@ -575,7 +575,7 @@ describe('Catalog.validationSchema & schema_generator', () => {
     });
     const defs = schema['$defs'] as Record<string, any>;
     assert.ok(defs);
-    assert.deepStrictEqual(defs.CustomType, customDefs.CustomType);
+    assert.deepStrictEqual(defs['CustomType'], customDefs.CustomType);
   });
 
   it('emits unevaluatedProperties on function argument schemas', () => {

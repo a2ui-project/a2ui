@@ -555,7 +555,7 @@ describe('v1.0 Basic Catalog & Universal Custom Elements', () => {
         returnType: 'boolean' as const,
         schema: z.object({url: z.string()}),
         execute: (args: Record<string, unknown>, ctx: any) => {
-          ctx.dataModel.set('/targetUrl', args.url);
+          ctx.dataModel.set('/targetUrl', args['url']);
           return true;
         },
       };

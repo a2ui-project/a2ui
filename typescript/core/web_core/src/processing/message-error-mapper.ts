@@ -162,8 +162,11 @@ export function normalizeJsonPointer(rawPath: string | undefined): string | unde
 function collectLeafZodIssues(issues: readonly z.ZodIssue[], actionType?: string): z.ZodIssue[] {
   const leaves: z.ZodIssue[] = [];
   for (const issue of issues) {
-    if (issue.code === z.ZodIssueCode.invalid_union && 'unionErrors' in issue) {
-      const unionIssues = issue.unionErrors.flatMap(u => u.issues);
+    if (
+      issue.code === z.ZodIssueCode.invalid_union &&
+      Array.isArray((issue as z.ZodInvalidUnionIssue).unionErrors)
+    ) {
+      const unionIssues = (issue as z.ZodInvalidUnionIssue).unionErrors.flatMap(u => u.issues);
       leaves.push(...collectLeafZodIssues(unionIssues, actionType));
     } else {
       leaves.push(issue);
@@ -179,11 +182,12 @@ function extractPathFromZodDetails(details: unknown, actionType?: string): strin
   if (details instanceof z.ZodError) {
     issues = details.issues;
   } else if (Array.isArray(details) && details.length > 0) {
-    const first = details[0] as Record<string, unknown>;
-    if (typeof first?.['path'] === 'string') {
-      return normalizeJsonPointer(first['path']);
+    const first = details[0] as ({path?: unknown} & Record<string, unknown>) | undefined;
+    const firstPath = first?.path ?? first?.['path'];
+    if (typeof firstPath === 'string') {
+      return normalizeJsonPointer(firstPath);
     }
-    if (Array.isArray(first?.['path'])) {
+    if (Array.isArray(firstPath)) {
       issues = details as z.ZodIssue[];
     }
   }
@@ -192,13 +196,11 @@ function extractPathFromZodDetails(details: unknown, actionType?: string): strin
   const selected = collectLeafZodIssues(issues, actionType)[0];
   if (!selected) return undefined;
   const segments = selected.path.map(s => String(s).replace(/~/g, '~0').replace(/\//g, '~1'));
-  if (
-    selected.code === z.ZodIssueCode.unrecognized_keys &&
-    'keys' in selected &&
-    Array.isArray(selected.keys) &&
-    selected.keys.length > 0
-  ) {
-    segments.push(String(selected.keys[0]).replace(/~/g, '~0').replace(/\//g, '~1'));
+  if (selected.code === z.ZodIssueCode.unrecognized_keys) {
+    const keys = (selected as z.ZodUnrecognizedKeysIssue).keys;
+    if (Array.isArray(keys) && keys.length > 0) {
+      segments.push(String(keys[0]).replace(/~/g, '~0').replace(/\//g, '~1'));
+    }
   }
   const stripped = stripActionPrefix(segments);
   return stripped.length > 0 ? `/${stripped.join('/')}` : undefined;
@@ -258,21 +260,21 @@ export function mapErrorToRendererMessage(
     const rpcCode = err instanceof A2uiRpcError ? err.code : 'INVALID_FUNCTION_CALL';
     if (functionCallId !== undefined) {
       return {
-        version,
-        error: {
-          code: rpcCode,
-          functionCallId,
-          message,
+        'version': version,
+        'error': {
+          'code': rpcCode,
+          'functionCallId': functionCallId,
+          'message': message,
         },
       };
     }
     const surfaceId = a2uiErr?.surfaceId ?? context.surfaceId ?? '';
     return {
-      version,
-      error: {
-        code: rpcCode,
-        surfaceId,
-        message,
+      'version': version,
+      'error': {
+        'code': rpcCode,
+        'surfaceId': surfaceId,
+        'message': message,
       },
     };
   }
@@ -293,12 +295,12 @@ export function mapErrorToRendererMessage(
   }
 
   return {
-    version,
-    error: {
-      code,
-      surfaceId,
-      ...(path !== undefined ? {path} : {}),
-      message,
+    'version': version,
+    'error': {
+      'code': code,
+      'surfaceId': surfaceId,
+      ...(path !== undefined ? {'path': path} : {}),
+      'message': message,
     },
   };
 }

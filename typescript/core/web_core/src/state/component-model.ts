@@ -108,7 +108,7 @@ export class ComponentModel {
    * Convenience view of `metadata.extensions`.
    */
   get extensions(): Extensions | undefined {
-    return peekValue(this._metadataSignal)?.extensions;
+    return peekValue(this._metadataSignal)?.['extensions'];
   }
 
   /**
@@ -127,12 +127,12 @@ export class ComponentModel {
     }
     const current = peekValue(this._metadataSignal);
     const nextExtensions: Record<string, unknown> = {
-      ...(current?.extensions ?? {}),
+      ...(current?.['extensions'] ?? {}),
       [key]: value,
     };
     this.metadata = {
       ...(current ?? {}),
-      extensions: nextExtensions,
+      'extensions': nextExtensions,
     };
   }
 
@@ -144,16 +144,16 @@ export class ComponentModel {
    */
   removeExtension(key: string): void {
     const current = peekValue(this._metadataSignal);
-    const currentExtensions = current?.extensions;
+    const currentExtensions = current?.['extensions'];
     if (!currentExtensions || !(key in currentExtensions)) {
       return;
     }
     const nextExtensions: Record<string, unknown> = {...currentExtensions};
     delete nextExtensions[key];
     const rest: Record<string, unknown> = {...current};
-    delete rest.extensions;
+    delete rest['extensions'];
     if (Object.keys(nextExtensions).length > 0) {
-      this.metadata = {...rest, extensions: nextExtensions};
+      this.metadata = {...rest, 'extensions': nextExtensions};
     } else if (Object.keys(rest).length > 0) {
       this.metadata = rest;
     } else {

@@ -98,25 +98,25 @@ export class A2uiBasicTextFieldElement extends BasicCatalogA2uiLitElement<TextFi
     const props = this.controller.props;
     if (!props) return nothing;
 
-    const isInvalid = props.isValid === false;
-    const onInput = (e: Event) => props.setValue?.((e.target as HTMLInputElement).value);
+    const isInvalid = props['isValid'] === false;
+    const onInput = (e: Event) => props['setValue']?.((e.target as HTMLInputElement).value);
     let type: 'text' | 'number' | 'password' = 'text';
-    if (props.variant === 'number') type = 'number';
-    if (props.variant === 'obscured') type = 'password';
+    if (props['variant'] === 'number') type = 'number';
+    if (props['variant'] === 'obscured') type = 'password';
 
     const classes = {'a2ui-textfield': true, 'a2ui-invalid': isInvalid};
 
     // `placeholder` is new in v1.0.
-    const placeholder = ('placeholder' in props && props.placeholder) || nothing;
+    const placeholder = ('placeholder' in props && props['placeholder']) || nothing;
 
     const inputId = `${this.domId}-input`;
-    const a11yLabel = getAccessibilityLabel(props.accessibility);
-    const a11yDescription = getAccessibilityDescription(props.accessibility);
+    const a11yLabel = getAccessibilityLabel(props['accessibility']);
+    const a11yDescription = getAccessibilityDescription(props['accessibility']);
     const errorId = getValidationErrorId(this.domId, props);
 
     return html`
-      ${props.label ? html`<label for=${inputId}>${props.label}</label>` : nothing}
-      ${props.variant === 'longText'
+      ${props['label'] ? html`<label for=${inputId}>${props['label']}</label>` : nothing}
+      ${props['variant'] === 'longText'
         ? html`<textarea
             id=${inputId}
             class=${classMap(classes)}
@@ -125,7 +125,7 @@ export class A2uiBasicTextFieldElement extends BasicCatalogA2uiLitElement<TextFi
             aria-description=${a11yDescription}
             aria-invalid=${isInvalid ? 'true' : nothing}
             aria-describedby=${errorId}
-            .value=${props.value || ''}
+            .value=${props['value'] || ''}
             @input=${onInput}
           ></textarea>`
         : html`<input
@@ -137,7 +137,7 @@ export class A2uiBasicTextFieldElement extends BasicCatalogA2uiLitElement<TextFi
             aria-description=${a11yDescription}
             aria-invalid=${isInvalid ? 'true' : nothing}
             aria-describedby=${errorId}
-            .value=${props.value || ''}
+            .value=${props['value'] || ''}
             @input=${onInput}
           />`}
       ${renderValidationErrors(this.domId, props)}

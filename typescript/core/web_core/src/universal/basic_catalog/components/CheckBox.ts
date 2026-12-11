@@ -99,7 +99,7 @@ export class A2uiCheckBoxElement extends BasicCatalogA2uiLitElement<CheckBoxSupp
     const props = this.controller.props;
     if (!props) return nothing;
 
-    const isInvalid = props.isValid === false;
+    const isInvalid = props['isValid'] === false;
     const labelClasses = {'a2ui-checkbox': true, 'a2ui-invalid': isInvalid};
     const inputClasses = {'a2ui-invalid': isInvalid};
 
@@ -109,14 +109,14 @@ export class A2uiCheckBoxElement extends BasicCatalogA2uiLitElement<CheckBoxSupp
           <input
             type="checkbox"
             class=${classMap(inputClasses)}
-            .checked=${props.value || false}
-            aria-label=${getAccessibilityLabel(props.accessibility)}
-            aria-description=${getAccessibilityDescription(props.accessibility)}
+            .checked=${props['value'] || false}
+            aria-label=${getAccessibilityLabel(props['accessibility'])}
+            aria-description=${getAccessibilityDescription(props['accessibility'])}
             aria-invalid=${isInvalid ? 'true' : nothing}
             aria-describedby=${getValidationErrorId(this.domId, props)}
-            @change=${(e: Event) => props.setValue?.((e.target as HTMLInputElement).checked)}
+            @change=${(e: Event) => props['setValue']?.((e.target as HTMLInputElement).checked)}
           />
-          <span class="a2ui-check-box-text">${props.label}</span>
+          <span class="a2ui-check-box-text">${props['label']}</span>
         </label>
         ${renderValidationErrors(this.domId, props)}
       </div>

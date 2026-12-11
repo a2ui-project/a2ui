@@ -121,20 +121,34 @@ export class A2uiMessageProcessor implements MessageProcessor {
     for (const rawMessage of messages) {
       const message = A2uiMessageSchema.parse(rawMessage);
 
-      if (message.beginRendering) {
-        this.handleBeginRendering(message.beginRendering, message.beginRendering.surfaceId);
+      const msgRecord = message as unknown as Record<string, unknown>;
+      const beginRendering = msgRecord['beginRendering'] as BeginRenderingMessage | undefined;
+      if (beginRendering) {
+        this.handleBeginRendering(
+          beginRendering,
+          (beginRendering as unknown as Record<string, unknown>)['surfaceId'] as string,
+        );
       }
 
-      if (message.surfaceUpdate) {
-        this.handleSurfaceUpdate(message.surfaceUpdate, message.surfaceUpdate.surfaceId);
+      const surfaceUpdate = msgRecord['surfaceUpdate'] as SurfaceUpdateMessage | undefined;
+      if (surfaceUpdate) {
+        this.handleSurfaceUpdate(
+          surfaceUpdate,
+          (surfaceUpdate as unknown as Record<string, unknown>)['surfaceId'] as string,
+        );
       }
 
-      if (message.dataModelUpdate) {
-        this.handleDataModelUpdate(message.dataModelUpdate, message.dataModelUpdate.surfaceId);
+      const dataModelUpdate = msgRecord['dataModelUpdate'] as DataModelUpdate | undefined;
+      if (dataModelUpdate) {
+        this.handleDataModelUpdate(
+          dataModelUpdate,
+          (dataModelUpdate as unknown as Record<string, unknown>)['surfaceId'] as string,
+        );
       }
 
-      if (message.deleteSurface) {
-        this.handleDeleteSurface(message.deleteSurface);
+      const deleteSurface = msgRecord['deleteSurface'] as DeleteSurfaceMessage | undefined;
+      if (deleteSurface) {
+        this.handleDeleteSurface(deleteSurface);
       }
     }
   }
@@ -263,7 +277,7 @@ export class A2uiMessageProcessor implements MessageProcessor {
     for (const item of arr) {
       if (!isObject(item) || !('key' in item)) continue;
 
-      const key = item.key as string;
+      const key = item['key'] as string;
 
       // Find the value, which is in a property prefixed with "value".
       const valueKey = this.findValueKey(item);
@@ -287,7 +301,7 @@ export class A2uiMessageProcessor implements MessageProcessor {
     if (Array.isArray(value) && (value.length === 0 || (isObject(value[0]) && 'key' in value[0]))) {
       // Check for "set primitive at path" convention:
       // path: "/messages/123", contents: [{ key: ".", valueString: "hi" }]
-      if (value.length === 1 && isObject(value[0]) && value[0].key === '.') {
+      if (value.length === 1 && isObject(value[0]) && value[0]['key'] === '.') {
         const item = value[0];
         const valueKey = this.findValueKey(item);
 
@@ -428,28 +442,34 @@ export class A2uiMessageProcessor implements MessageProcessor {
 
   private handleBeginRendering(message: BeginRenderingMessage, surfaceId: SurfaceID): void {
     const surface = this.getOrCreateSurface(surfaceId);
-    surface.rootComponentId = message.root;
-    surface.styles = message.styles ?? {};
+    const msg = message as unknown as Record<string, unknown>;
+    surface.rootComponentId = msg['root'] as string;
+    surface.styles = (msg['styles'] as Record<string, string>) ?? {};
     this.rebuildComponentTree(surface);
   }
 
   private handleSurfaceUpdate(message: SurfaceUpdateMessage, surfaceId: SurfaceID): void {
     const surface = this.getOrCreateSurface(surfaceId);
-    for (const component of message.components) {
-      surface.components.set(component.id, component);
+    const components = (message as unknown as Record<string, unknown>)[
+      'components'
+    ] as SurfaceUpdateMessage['components'];
+    for (const component of components) {
+      const id = (component as unknown as Record<string, unknown>)['id'] as string;
+      surface.components.set(id, component);
     }
     this.rebuildComponentTree(surface);
   }
 
   private handleDataModelUpdate(message: DataModelUpdate, surfaceId: SurfaceID): void {
     const surface = this.getOrCreateSurface(surfaceId);
-    const path = message.path ?? '/';
-    this.setDataByPath(surface.dataModel, path, message.contents);
+    const msg = message as unknown as Record<string, unknown>;
+    const path = (msg['path'] as string | undefined) ?? '/';
+    this.setDataByPath(surface.dataModel, path, msg['contents'] as DataModelUpdate['contents']);
     this.rebuildComponentTree(surface);
   }
 
   private handleDeleteSurface(message: DeleteSurfaceMessage): void {
-    this.surfaces.delete(message.surfaceId);
+    this.surfaces.delete((message as unknown as Record<string, unknown>)['surfaceId'] as string);
   }
 
   /**
@@ -506,7 +526,8 @@ export class A2uiMessageProcessor implements MessageProcessor {
     visited.add(fullId);
 
     const componentData = components.get(baseComponentId)!;
-    const componentProps = componentData.component ?? {};
+    const componentDataRecord = componentData as unknown as Record<string, unknown>;
+    const componentProps = (componentDataRecord['component'] as Record<string, unknown>) ?? {};
     const componentType = Object.keys(componentProps)[0];
     const unresolvedProperties = componentProps[componentType as keyof typeof componentProps];
 
@@ -534,7 +555,7 @@ export class A2uiMessageProcessor implements MessageProcessor {
     const baseNode = {
       id: fullId,
       dataContextPath,
-      weight: componentData.weight ?? 'initial',
+      weight: (componentDataRecord['weight'] as number | undefined) ?? 'initial',
     };
     switch (componentType) {
       case 'Text':
@@ -750,16 +771,19 @@ export class A2uiMessageProcessor implements MessageProcessor {
     // 2. If it's a ComponentArrayReference (e.g., a `children` property),
     //    resolve the list and return an array of nodes.
     if (!isInsideAction && isComponentArrayReference(value)) {
-      if (value.explicitList) {
-        return value.explicitList.map(id =>
+      const refObj = value as unknown as Record<string, unknown>;
+      const explicitList = refObj['explicitList'] as string[] | undefined;
+      if (explicitList) {
+        return explicitList.map(id =>
           this.buildNodeRecursive(id, surface, visited, dataContextPath, idSuffix),
         );
       }
 
-      if (value.template) {
-        const fullDataPath = this.resolvePath(value.template.dataBinding, dataContextPath);
+      const template = refObj['template'] as Record<string, unknown> | undefined;
+      if (template) {
+        const fullDataPath = this.resolvePath(template['dataBinding'] as string, dataContextPath);
         const data = this.getDataByPath(surface.dataModel, fullDataPath);
-        const template = value.template;
+        const templateComponentId = template['componentId'] as string;
 
         // Handle Array data.
         if (Array.isArray(data)) {
@@ -775,7 +799,7 @@ export class A2uiMessageProcessor implements MessageProcessor {
             const childDataContextPath = `${fullDataPath}/${index}`;
 
             return this.buildNodeRecursive(
-              template.componentId, // baseId
+              templateComponentId, // baseId
               surface,
               visited,
               childDataContextPath,
@@ -792,7 +816,7 @@ export class A2uiMessageProcessor implements MessageProcessor {
             const childDataContextPath = `${fullDataPath}/${key}`;
 
             return this.buildNodeRecursive(
-              template.componentId, // baseId
+              templateComponentId, // baseId
               surface,
               visited,
               childDataContextPath,

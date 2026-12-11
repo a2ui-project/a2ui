@@ -182,7 +182,8 @@ function batchGraph<T extends ComponentApi>(
 ): BatchGraph<T> | undefined {
   const batch: BatchGraph<T> = {children: new Map(), types: new Map(), catalogs: new Map()};
   for (const comp of newComponents) {
-    const {id, component} = comp;
+    const id = comp['id'];
+    const component = comp['component'];
     if (typeof id !== 'string' || !id) continue;
     const catalog = resolveCatalog(comp, surface);
     const type =
@@ -195,7 +196,7 @@ function batchGraph<T extends ComponentApi>(
       {defaultCatalogSchema: surface.defaultCatalog?.components.get(type)?.schema},
     );
     const children = Array.from(
-      getComponentReferences({...properties, id, component: type}, catalog.componentRefMap),
+      getComponentReferences({...properties, 'id': id, 'component': type}, catalog.componentRefMap),
       ([childId]) => childId,
     );
     batch.children.set(id, children);
@@ -469,8 +470,13 @@ function buildCompositionTopology<T extends ComponentApi>(
 
   for (let i = 0; i < newComponents.length; i++) {
     const comp = newComponents[i];
-    const {id, component, ...props} = comp;
+    const id = comp['id'];
+    const component = comp['component'];
     if (typeof id !== 'string') continue;
+
+    const props: Record<string, unknown> = {...comp};
+    delete props['id'];
+    delete props['component'];
 
     compIndexMap.set(id, i);
     const compCatalog = resolveCatalog(comp, surface);
@@ -480,7 +486,7 @@ function buildCompositionTopology<T extends ComponentApi>(
     if (compType) {
       typeMap.set(id, compType);
     }
-    const compDef = {id, component: compType, ...props};
+    const compDef = {'id': id, 'component': compType, ...props};
     const refs = Array.from(getComponentReferences(compDef, compCatalog as Catalog<ComponentApi>));
     if (refs.length > 0) {
       childMap.set(
@@ -520,7 +526,7 @@ export function validateCompositionConstraints<T extends ComponentApi>(
   // The components of the batch have resolved their catalogs already, in
   // `validateComponentProperties`.
   const batchCatalogs = newComponents
-    .filter(comp => typeof comp.id === 'string')
+    .filter(comp => typeof comp['id'] === 'string')
     .map(comp => resolveCatalog(comp, surface));
   if (!hasCompositionRules(surface, batchCatalogs, validationConfig)) return;
 
@@ -591,7 +597,8 @@ export function validateCandidateTopology<T extends ComponentApi>(
   }
 
   for (const comp of newComponents) {
-    const {id, component} = comp;
+    const id = comp['id'];
+    const component = comp['component'];
     if (typeof id !== 'string' || !id) continue;
 
     const targetCatalog = resolveCatalog(comp, surface);

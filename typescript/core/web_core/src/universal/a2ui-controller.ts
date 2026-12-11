@@ -34,7 +34,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 function toControllerValue(parent: ComponentNode, value: unknown): unknown {
   if (isComponentNode(value)) {
     return value.dataPath !== parent.dataPath
-      ? {id: value.componentId, basePath: value.dataPath}
+      ? {'id': value.componentId, 'basePath': value.dataPath}
       : value.componentId;
   }
   if (value instanceof ResolvedBinding) {
@@ -120,7 +120,7 @@ export class A2uiController<
    * lazily subscribing to metadata changes on first access.
    */
   public get extensions(): Extensions | undefined {
-    return this.metadata?.extensions;
+    return this.metadata?.['extensions'];
   }
 
   /**
@@ -142,7 +142,7 @@ export class A2uiController<
    * lazily subscribing to surface metadata changes on first access.
    */
   public get surfaceExtensions(): Extensions | undefined {
-    return this.surfaceMetadata?.extensions;
+    return this.surfaceMetadata?.['extensions'];
   }
 
   private binder?: GenericBinder<InferredComponentApiSchemaType<Api>>;

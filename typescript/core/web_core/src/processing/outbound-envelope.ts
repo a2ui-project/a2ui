@@ -36,28 +36,29 @@ export function toOutboundActionMessage(
     return undefined;
   }
 
+  // Quoted keys preserve wire JSON names under Closure Compiler ADVANCED mode.
   const body = {
-    name: action.name,
-    surfaceId: action.surfaceId,
-    sourceComponentId: action.sourceComponentId,
-    timestamp: action.timestamp,
-    context: action.context,
-    ...(action.userMessage !== undefined ? {userMessage: action.userMessage} : {}),
-    ...(action.catalogId !== undefined ? {catalogId: action.catalogId} : {}),
-    ...(action.metadata !== undefined ? {metadata: action.metadata} : {}),
+    'name': action.name,
+    'surfaceId': action.surfaceId,
+    'sourceComponentId': action.sourceComponentId,
+    'timestamp': action.timestamp,
+    'context': action.context,
+    ...(action.userMessage !== undefined ? {'userMessage': action.userMessage} : {}),
+    ...(action.catalogId !== undefined ? {'catalogId': action.catalogId} : {}),
+    ...(action.metadata !== undefined ? {'metadata': action.metadata} : {}),
   };
 
   if (isAtLeastVersion(canonical, '1.0')) {
     return {
-      version: '1.0',
-      action: body,
+      'version': '1.0',
+      'action': body,
     };
   }
 
   if (canonical === '0.9' || canonical === '0.9.1') {
     return {
-      version: canonical === '0.9.1' ? 'v0.9.1' : 'v0.9',
-      action: body,
+      'version': canonical === '0.9.1' ? 'v0.9.1' : 'v0.9',
+      'action': body,
     };
   }
 

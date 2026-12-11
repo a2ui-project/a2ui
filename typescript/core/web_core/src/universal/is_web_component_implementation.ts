@@ -26,9 +26,7 @@ export function isWebComponentImplementation(api: unknown): api is WebComponentI
   return (
     typeof api === 'object' &&
     api !== null &&
-    'tagName' in api &&
     typeof (api as {tagName?: unknown}).tagName === 'string' &&
-    'element' in api &&
     typeof (api as {element?: unknown}).element === 'function'
   );
 }

@@ -435,8 +435,8 @@ function analyzeSchema(
         unknownKeys?: string;
         catchall?: z.ZodTypeAny;
       };
-      const unknownKeys = def['unknownKeys'];
-      const catchall = def['catchall'];
+      const unknownKeys = def.unknownKeys;
+      const catchall = def.catchall;
       let openSingle = false;
       let openList = false;
       let openChildFallback = false;
@@ -534,8 +534,8 @@ function analyzeSchema(
 
     case 'ZodPipeline': {
       const def = unwrapped.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-      const left = analyzeSchema(def['in'], new Set(visited), options);
-      const right = analyzeSchema(def['out'], new Set(visited), options);
+      const left = analyzeSchema(def.in, new Set(visited), options);
+      const right = analyzeSchema(def.out, new Set(visited), options);
       return pipeAnalyses(left, right);
     }
 
@@ -977,8 +977,8 @@ function classifyExplicitProperty(
 
   if (typeName === 'ZodPipeline') {
     const def = field.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-    const pipeIn = def['in'];
-    const pipeOut = def['out'];
+    const pipeIn = def.in;
+    const pipeOut = def.out;
     const inField = unwrapZodField(pipeIn);
     if (inField.hasTransform) {
       const inKind = classifyExplicitProperty(pipeIn, new Set(nextVisited), options);
@@ -1066,12 +1066,12 @@ function extractNestedElementAnalysis(
     case 'ZodPipeline': {
       const def = field.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
       const inElem = extractNestedElementAnalysis(
-        unwrapZodField(def['in']),
+        unwrapZodField(def.in),
         new Set(nextVisited),
         options,
       );
       const outElem = extractNestedElementAnalysis(
-        unwrapZodField(def['out']),
+        unwrapZodField(def.out),
         new Set(nextVisited),
         options,
       );
@@ -1298,8 +1298,8 @@ function isDynamicValueUnion(
         }
       } else if (unwrapped.schema?._def?.typeName === 'ZodPipeline') {
         const def = unwrapped.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-        const inField = unwrapZodField(def['in']);
-        visit([def['in']]);
+        const inField = unwrapZodField(def.in);
+        visit([def.in]);
         if (hasExplicitChildMarker) {
           return;
         }
@@ -1309,7 +1309,7 @@ function isDynamicValueUnion(
             canHoldSingleRef(inField, new Set(), options, true) ||
             canHoldListRef(inField, new Set(), options, true))
         ) {
-          visit([def['out']]);
+          visit([def.out]);
           if (hasExplicitChildMarker) {
             return;
           }
@@ -1374,13 +1374,13 @@ function canHoldSingleRef(
       return true;
     case 'ZodPipeline': {
       const def = field.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-      const inField = unwrapZodField(def['in']);
+      const inField = unwrapZodField(def.in);
       if (inField.hasTransform) {
         return canHoldSingleRef(inField, new Set(visited), options, allowDynamicValue);
       }
       return (
         canHoldSingleRef(inField, new Set(visited), options, allowDynamicValue) &&
-        canHoldSingleRef(unwrapZodField(def['out']), new Set(visited), options, allowDynamicValue)
+        canHoldSingleRef(unwrapZodField(def.out), new Set(visited), options, allowDynamicValue)
       );
     }
     default:
@@ -1448,13 +1448,13 @@ function canHoldListRef(
       return isTemplateRefObject(field.schema);
     case 'ZodPipeline': {
       const def = field.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-      const inField = unwrapZodField(def['in']);
+      const inField = unwrapZodField(def.in);
       if (inField.hasTransform) {
         return canHoldListRef(inField, new Set(visited), options, allowDynamicValue);
       }
       return (
         canHoldListRef(inField, new Set(visited), options, allowDynamicValue) &&
-        canHoldListRef(unwrapZodField(def['out']), new Set(visited), options, allowDynamicValue)
+        canHoldListRef(unwrapZodField(def.out), new Set(visited), options, allowDynamicValue)
       );
     }
     default:
@@ -1496,13 +1496,13 @@ function canHoldNestedRef(field: UnwrappedZodField, visited = new Set<z.ZodTypeA
     }
     case 'ZodPipeline': {
       const def = field.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-      const inField = unwrapZodField(def['in']);
+      const inField = unwrapZodField(def.in);
       if (inField.hasTransform) {
         return canHoldNestedRef(inField, new Set(visited));
       }
       return (
         canHoldNestedRef(inField, new Set(visited)) &&
-        canHoldNestedRef(unwrapZodField(def['out']), new Set(visited))
+        canHoldNestedRef(unwrapZodField(def.out), new Set(visited))
       );
     }
     default:
@@ -1543,13 +1543,13 @@ function canHoldObjectElement(field: UnwrappedZodField, visited: Set<z.ZodTypeAn
     }
     case 'ZodPipeline': {
       const def = field.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-      const inField = unwrapZodField(def['in']);
+      const inField = unwrapZodField(def.in);
       if (inField.hasTransform) {
         return canHoldObjectElement(inField, new Set(visited));
       }
       return (
         canHoldObjectElement(inField, new Set(visited)) &&
-        canHoldObjectElement(unwrapZodField(def['out']), new Set(visited))
+        canHoldObjectElement(unwrapZodField(def.out), new Set(visited))
       );
     }
     default:
@@ -1587,12 +1587,12 @@ function isChildListUnion(schema: z.ZodTypeAny, visited = new Set<z.ZodTypeAny>(
     }
     if (unwrapped.schema?._def?.typeName === 'ZodPipeline') {
       const def = unwrapped.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-      const inField = unwrapZodField(def['in']);
+      const inField = unwrapZodField(def.in);
       if (
         !inField.hasTransform &&
         canHoldListRef(inField, new Set(nextVisited)) &&
-        (isTemplateRefObject(unwrapZodField(def['out']).schema) ||
-          isChildListUnion(unwrapZodField(def['out']).schema, nextVisited))
+        (isTemplateRefObject(unwrapZodField(def.out).schema) ||
+          isChildListUnion(unwrapZodField(def.out).schema, nextVisited))
       ) {
         return true;
       }

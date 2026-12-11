@@ -86,7 +86,7 @@ function isStringValue(value: unknown): value is StringValue {
   return (
     isObject(value) &&
     ('path' in value ||
-      ('literal' in value && typeof value.literal === 'string') ||
+      ('literal' in value && typeof value['literal'] === 'string') ||
       'literalString' in value)
   );
 }
@@ -95,7 +95,7 @@ function isNumberValue(value: unknown): value is NumberValue {
   return (
     isObject(value) &&
     ('path' in value ||
-      ('literal' in value && typeof value.literal === 'number') ||
+      ('literal' in value && typeof value['literal'] === 'number') ||
       'literalNumber' in value)
   );
 }
@@ -104,17 +104,18 @@ function isBooleanValue(value: unknown): value is BooleanValue {
   return (
     isObject(value) &&
     ('path' in value ||
-      ('literal' in value && typeof value.literal === 'boolean') ||
+      ('literal' in value && typeof value['literal'] === 'boolean') ||
       'literalBoolean' in value)
   );
 }
 
 function isAnyComponentNode(value: unknown): value is AnyComponentNode {
   if (!isObject(value)) return false;
-  const hasBaseKeys = 'id' in value && 'type' in value && 'properties' in value;
-  if (!hasBaseKeys) return false;
-
-  return true;
+  const node = value as Partial<AnyComponentNode> & Record<string, unknown>;
+  const hasDottedKeys =
+    node.id !== undefined && node.type !== undefined && node.properties !== undefined;
+  const hasBracketKeys = 'id' in value && 'type' in value && 'properties' in value;
+  return hasDottedKeys || hasBracketKeys;
 }
 
 /**
@@ -124,7 +125,7 @@ function isAnyComponentNode(value: unknown): value is AnyComponentNode {
  * @return Whether the props match ResolvedAudioPlayer.
  */
 export function isResolvedAudioPlayer(props: unknown): props is ResolvedAudioPlayer {
-  return isObject(props) && 'url' in props && isStringValue(props.url);
+  return isObject(props) && 'url' in props && isStringValue(props['url']);
 }
 
 /**
@@ -135,7 +136,7 @@ export function isResolvedAudioPlayer(props: unknown): props is ResolvedAudioPla
  */
 export function isResolvedButton(props: unknown): props is ResolvedButton {
   return (
-    isObject(props) && 'child' in props && isAnyComponentNode(props.child) && 'action' in props
+    isObject(props) && 'child' in props && isAnyComponentNode(props['child']) && 'action' in props
   );
 }
 
@@ -151,11 +152,11 @@ export function isResolvedCard(props: unknown): props is ResolvedCard {
     if (!('children' in props)) {
       return false;
     } else {
-      return Array.isArray(props.children) && props.children.every(isAnyComponentNode);
+      return Array.isArray(props['children']) && props['children'].every(isAnyComponentNode);
     }
   }
 
-  return isAnyComponentNode(props.child);
+  return isAnyComponentNode(props['child']);
 }
 
 /**
@@ -168,9 +169,9 @@ export function isResolvedCheckbox(props: unknown): props is ResolvedCheckbox {
   return (
     isObject(props) &&
     'label' in props &&
-    isStringValue(props.label) &&
+    isStringValue(props['label']) &&
     'value' in props &&
-    isBooleanValue(props.value)
+    isBooleanValue(props['value'])
   );
 }
 
@@ -184,8 +185,8 @@ export function isResolvedColumn(props: unknown): props is ResolvedColumn {
   return (
     isObject(props) &&
     'children' in props &&
-    Array.isArray(props.children) &&
-    props.children.every(isAnyComponentNode)
+    Array.isArray(props['children']) &&
+    props['children'].every(isAnyComponentNode)
   );
 }
 
@@ -196,7 +197,7 @@ export function isResolvedColumn(props: unknown): props is ResolvedColumn {
  * @return Whether the props match ResolvedDateTimeInput.
  */
 export function isResolvedDateTimeInput(props: unknown): props is ResolvedDateTimeInput {
-  return isObject(props) && 'value' in props && isStringValue(props.value);
+  return isObject(props) && 'value' in props && isStringValue(props['value']);
 }
 
 /**
@@ -218,7 +219,7 @@ export function isResolvedDivider(props: unknown): props is ResolvedDivider {
  * @return Whether the props match ResolvedImage.
  */
 export function isResolvedImage(props: unknown): props is ResolvedImage {
-  return isObject(props) && 'url' in props && isStringValue(props.url);
+  return isObject(props) && 'url' in props && isStringValue(props['url']);
 }
 
 /**
@@ -228,7 +229,7 @@ export function isResolvedImage(props: unknown): props is ResolvedImage {
  * @return Whether the props match ResolvedIcon.
  */
 export function isResolvedIcon(props: unknown): props is ResolvedIcon {
-  return isObject(props) && 'name' in props && isStringValue(props.name);
+  return isObject(props) && 'name' in props && isStringValue(props['name']);
 }
 
 /**
@@ -241,8 +242,8 @@ export function isResolvedList(props: unknown): props is ResolvedList {
   return (
     isObject(props) &&
     'children' in props &&
-    Array.isArray(props.children) &&
-    props.children.every(isAnyComponentNode)
+    Array.isArray(props['children']) &&
+    props['children'].every(isAnyComponentNode)
   );
 }
 
@@ -256,9 +257,9 @@ export function isResolvedModal(props: unknown): props is ResolvedModal {
   return (
     isObject(props) &&
     'entryPointChild' in props &&
-    isAnyComponentNode(props.entryPointChild) &&
+    isAnyComponentNode(props['entryPointChild']) &&
     'contentChild' in props &&
-    isAnyComponentNode(props.contentChild)
+    isAnyComponentNode(props['contentChild'])
   );
 }
 
@@ -282,8 +283,8 @@ export function isResolvedRow(props: unknown): props is ResolvedRow {
   return (
     isObject(props) &&
     'children' in props &&
-    Array.isArray(props.children) &&
-    props.children.every(isAnyComponentNode)
+    Array.isArray(props['children']) &&
+    props['children'].every(isAnyComponentNode)
   );
 }
 
@@ -294,16 +295,16 @@ export function isResolvedRow(props: unknown): props is ResolvedRow {
  * @return Whether the props match ResolvedSlider.
  */
 export function isResolvedSlider(props: unknown): props is ResolvedSlider {
-  return isObject(props) && 'value' in props && isNumberValue(props.value);
+  return isObject(props) && 'value' in props && isNumberValue(props['value']);
 }
 
 function isResolvedTabItem(item: unknown): item is ResolvedTabItem {
   return (
     isObject(item) &&
     'title' in item &&
-    isStringValue(item.title) &&
+    isStringValue(item['title']) &&
     'child' in item &&
-    isAnyComponentNode(item.child)
+    isAnyComponentNode(item['child'])
   );
 }
 
@@ -317,8 +318,8 @@ export function isResolvedTabs(props: unknown): props is ResolvedTabs {
   return (
     isObject(props) &&
     'tabItems' in props &&
-    Array.isArray(props.tabItems) &&
-    props.tabItems.every(isResolvedTabItem)
+    Array.isArray(props['tabItems']) &&
+    props['tabItems'].every(isResolvedTabItem)
   );
 }
 
@@ -329,7 +330,7 @@ export function isResolvedTabs(props: unknown): props is ResolvedTabs {
  * @return Whether the props match ResolvedText.
  */
 export function isResolvedText(props: unknown): props is ResolvedText {
-  return isObject(props) && 'text' in props && isStringValue(props.text);
+  return isObject(props) && 'text' in props && isStringValue(props['text']);
 }
 
 /**
@@ -339,7 +340,7 @@ export function isResolvedText(props: unknown): props is ResolvedText {
  * @return Whether the props match ResolvedTextField.
  */
 export function isResolvedTextField(props: unknown): props is ResolvedTextField {
-  return isObject(props) && 'label' in props && isStringValue(props.label);
+  return isObject(props) && 'label' in props && isStringValue(props['label']);
 }
 
 /**
@@ -349,5 +350,5 @@ export function isResolvedTextField(props: unknown): props is ResolvedTextField 
  * @return Whether the props match ResolvedVideo.
  */
 export function isResolvedVideo(props: unknown): props is ResolvedVideo {
-  return isObject(props) && 'url' in props && isStringValue(props.url);
+  return isObject(props) && 'url' in props && isStringValue(props['url']);
 }

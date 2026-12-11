@@ -62,7 +62,7 @@ export const ThemeDefSchema = specDef(
         .describe(
           'A URL for an image that identifies the agent or tool associated with the surface.',
         ),
-      {keywords: {format: 'uri'}},
+      {keywords: {'format': 'uri'}},
     ).optional(),
     'agentDisplayName': z
       .string()
@@ -71,7 +71,7 @@ export const ThemeDefSchema = specDef(
       )
       .optional(),
   }),
-  {keywords: {additionalProperties: true}},
+  {keywords: {'additionalProperties': true}},
 );
 
 export const TextApi = {
@@ -666,8 +666,10 @@ export const DateTimeInputApi = {
           {
             allOf: [
               {
-                if: {type: 'string'},
-                then: {oneOf: [{format: 'date'}, {format: 'time'}, {format: 'date-time'}]},
+                'if': {'type': 'string'},
+                'then': {
+                  'oneOf': [{'format': 'date'}, {'format': 'time'}, {'format': 'date-time'}],
+                },
               },
             ],
           },
@@ -679,8 +681,10 @@ export const DateTimeInputApi = {
           {
             allOf: [
               {
-                if: {type: 'string'},
-                then: {oneOf: [{format: 'date'}, {format: 'time'}, {format: 'date-time'}]},
+                'if': {'type': 'string'},
+                'then': {
+                  'oneOf': [{'format': 'date'}, {'format': 'time'}, {'format': 'date-time'}],
+                },
               },
             ],
           },
