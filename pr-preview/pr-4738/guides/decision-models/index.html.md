@@ -1,0 +1,294 @@
+# How to Use Decision Models with A2UI
+
+> Hand the layout decisions an LLM makes while writing a screen to a decision model, one at a time or all together, with the experimental a2ui-agent-experimental package.
+
+Canonical URL: https://a2ui.org/guides/decision-models/
+
+When an LLM writes a screen, it makes five decisions on the way: whether to show a screen, which components to use, how to lay them out, which optional parts to include, and which value goes in which slot. All five happen inside one generation, so you cannot time, test or replace any one of them.
+
+A [decision model](/concepts/glossary/#decision-model) answers a batch of typed questions (yes or no, pick one, score this) in one short call and returns a probability with each answer. The [`a2ui-agent-experimental`](https://pypi.org/project/a2ui-agent-experimental/) package turns each of the five decisions into such a question, so you can hand any of them to a decision model and leave the rest with the LLM.
+
+> **Note**
+  Everything in `a2ui-agent-experimental` can change or be removed in any release. It is a Python
+  package, and its `DecisionFormat` supports v1.0 catalogs only. The A2UI messages it produces are
+  standard v1.0 messages, so renderers need no changes.
+
+## The five decisions
+
+Each decision has its own class in the package. You can hand over one decision, several, or all five at once with `DecisionFormat`.
+
+| Decision    | The question                         | Hand it over with                          | What changes                                                                                          |
+| :---------- | :----------------------------------- | :----------------------------------------- | :---------------------------------------------------------------------------------------------------- |
+| Gate        | Does this turn need a screen at all? | `DecisionCascadeRouter`                    | On a text-only turn no surface is created and the catalog stays out of the prompt.                    |
+| Pruning     | Which components does it need?       | `DecisionCascadeRouter`                    | A smaller [catalog](/concepts/catalogs/) goes into the prompt.                                   |
+| Templates   | How is the screen laid out?          | `DecisionCascadeRouter` and your templates | A template you registered is selected instead of a layout the LLM invents.                            |
+| Gated parts | Which optional parts appear?         | `GatedTemplateEvaluator`                   | Components marked `a2ui_gate` or `a2ui_variant` in a template are kept or removed.                    |
+| Binding     | Which value goes in which slot?      | `ToolPointerBinder`                        | Each slot gets a path into the [data model](/concepts/data-binding/). The LLM retypes no values. |
+| All five    |                                      | `DecisionFormat`                           | The LLM writes a small JSON block with no components in it.                                           |
+
+The content of the screen (the data, the labels and the actions) stays with the LLM in every setup.
+
+The diagram below shows the [Express](/concepts/inference-formats/) block an LLM writes for "Where is my order A-1042?", with each token marked by the decision behind it. Select a decision to hand it to a decision model: its tokens change color, and the panels below the code say what changes and which class does it. With all five handed over, the Express block is replaced by the `DecisionBlock` the LLM writes under `DecisionFormat`. Once a template is in play, the "not sure" button shows what happens when an answer falls below your threshold.
+
+<DecisionDelegation />
+
+## Install
+
+```bash
+pip install a2ui-agent-experimental
+```
+
+The package depends only on `a2ui-core` and `a2ui-agent-sdk`. Its entry points emit a `UserWarning` when used. Set `A2UI_SUPPRESS_EXPERIMENTAL_FEATURE_WARNINGS=1` to silence it.
+
+## Ask a question
+
+`ask()` sends one batch of questions and returns one answer per question. `MockDecisionModel` runs offline on a keyword heuristic, which is enough to wire your code and tests.
+
+```python
+import asyncio
+
+from a2ui.experimental.decision import MockDecisionModel, ask, choice, yes_no
+
+async def main() -> None:
+    answers = await ask(
+        MockDecisionModel(),
+        "Where is my order A-1042?",
+        needs_screen=yes_no("Does this request need a screen?"),
+        card=choice(
+            "Which card fits the request?",
+            ["order_details", "flight_status", "refund_form"],
+        ),
+    )
+    print("needs_screen:", round(answers["needs_screen"].yes, 2))
+    print("card:", answers["card"].top())
+
+asyncio.run(main())
+```
+
+```text title="Output"
+needs_screen: 0.5
+card: ('order_details', 0.9482491478153083)
+```
+
+The mock has no opinion on the yes-or-no question, which is why it reports 0.5. A real decision model returns a calibrated probability for every answer.
+
+## Hand over the gate and pruning
+
+`DecisionCascadeRouter` asks one batch before the LLM runs: one gate question, one template question, and one pruning question per component.
+
+```python
+import asyncio
+
+from a2ui.core.basic_catalog import BasicCatalog
+from a2ui.experimental.decision import MockDecisionModel
+from a2ui.experimental.decision.cascade import DecisionCascadeRouter
+
+async def main() -> None:
+    model = MockDecisionModel()
+    router = DecisionCascadeRouter(model)
+    decision = await router.route(
+        "Show a form to edit my shipping address", [BasicCatalog("v1.0")]
+    )
+    print(decision.tier.value, len(model.batches[-1].questions))
+
+asyncio.run(main())
+```
+
+```text title="Output"
+pruned_catalog 20
+```
+
+For the Basic catalog the batch has 20 questions (one gate, one template and 18 components) and goes out in one call. `decision.tier` is one of `text_only`, `template`, `pruned_catalog`, `full_catalog` or `sandbox_app`, and `decision.catalogs` holds the catalogs to prompt with. Pass `latency_budget_ms` to `route()` when a turn has a deadline, such as a voice session.
+
+## Hand over all five with DecisionFormat
+
+`DecisionFormat` is an [inference format](/concepts/inference-formats/). Under it the LLM writes a `DecisionBlock`: what to show and what the user can do, with no component names. The decision model then picks a layout and binds the values.
+
+```python
+import asyncio
+
+from a2ui.agent import A2uiPart, TextPart, to_message_dicts
+from a2ui.core.basic_catalog import BasicCatalog
+from a2ui.experimental.decision import MockDecisionModel
+from a2ui.experimental.decision.format import DecisionFormat
+from a2ui.experimental.decision.presets import BASIC_CATALOG_PRESET
+
+# What the LLM writes under DecisionFormat.
+LLM_REPLY = """Here is your order.
+<a2ui>
+{
+  "surfaceId": "order",
+  "intent": "Show the status of one order and let the user track it.",
+  "title": "Order A-1042",
+  "payload": {"order": {"id": "A-1042", "status": "Delayed", "eta": "Dec 14"}},
+  "actions": {"track": "Track package"}
+}
+</a2ui>"""
+
+async def main() -> None:
+    fmt = DecisionFormat(
+        [BasicCatalog("v1.0")],
+        MockDecisionModel(),
+        presets=[BASIC_CATALOG_PRESET],
+    )
+    system_prompt = fmt.prompt_generator.generate()  # Add this to your LLM call.
+    parts = await fmt.create_parser().parse_response_async(LLM_REPLY)
+    for part in parts:
+        if isinstance(part, TextPart):
+            print("text:", part.text.strip())
+        elif isinstance(part, A2uiPart):
+            for message in to_message_dicts(part.a2ui):
+                print("message:", next(k for k in message if k != "version"))
+
+asyncio.run(main())
+```
+
+```text title="Output"
+text: Here is your order.
+message: createSurface
+message: updateComponents
+message: updateDataModel
+```
+
+That block took two decision calls. The prompt rules that teach the LLM the block contain no catalog schema, so the prompt stays the same size however many components you have.
+
+`BASIC_CATALOG_PRESET` supplies layouts for the [Basic catalog](/specification/v1.0-basic-catalog-implementation-guide/). For your own catalog, pass your own `presets`, `templates` or `macros`. Without any, `DecisionFormat` binds the payload directly onto catalog components.
+
+> **Note**
+  `A2uiRequestProcessor.parse_response()` calls the parser synchronously, which raises
+  `RuntimeError` inside a running event loop such as ADK, A2A or FastAPI. In those, take the parser
+  from `fmt.create_parser()` and await `parse_response_async()` as shown above.
+
+## When the decision model is not sure
+
+For each `DecisionBlock`, `DecisionFormat` tries a fixed sequence of paths and stops at the first one that produces a surface. A block that sets `delete` removes the surface. A block whose payload has the same shape as the previous turn's reuses the cached layout and sends only the data. Otherwise the first decision call routes the turn and picks a template. If a preset or template wins, a second call answers its gates, variants and slot bindings together. If none fits, the payload is bound directly onto catalog components, and if that fails too, the turn falls back to Express or to your own generator.
+
+```mermaid
+sequenceDiagram
+    participant Agent as Agent server
+    participant LLM
+    participant Format as DecisionFormat
+    participant Model as Decision model
+    participant Renderer
+    Agent->>LLM: Prompt with the DecisionBlock rules
+    LLM-->>Agent: Reply text and a DecisionBlock
+    Agent->>Format: Parse the reply
+    Format->>Model: Call 1: route the turn and pick a template
+    Model-->>Format: Answers with probabilities
+    alt A preset or template wins
+        Format->>Model: Call 2: gates, variants and slot bindings
+        Model-->>Format: Answers with probabilities
+    else No template fits
+        Format->>Format: Bind directly onto catalog components, or fall back
+    end
+    Format-->>Agent: createSurface, updateComponents, updateDataModel
+    Agent->>Renderer: Standard A2UI v1.0 messages
+```
+
+Every answer carries a probability, and you set the thresholds in `DecisionFormatConfig`. `SynthesisResult.tier` reports which path ran:
+
+| Tier value                                         | What ran                                                             |
+| :------------------------------------------------- | :------------------------------------------------------------------- |
+| `template`                                         | A preset or template was selected and bound.                         |
+| `direct_binding`                                   | The payload was bound directly onto catalog components.              |
+| `fallback_dsl`                                     | The block's `fallback_dsl` was compiled with Express.                |
+| `fallback_full_catalog`, `fallback_pruned_catalog` | Your `fallback_fn` generated the screen, usually by calling the LLM. |
+| `cached`                                           | The payload had the same shape as before, so only the data was sent. |
+| `delete`                                           | The block removed the surface.                                       |
+
+A turn that falls back costs what it costs with Express today. The decision path does not have to cover every request to be worth adding.
+
+## Uses outside the five decisions
+
+Two more strategies in the package do not replace a decision inside the generation.
+
+- `ProseSurfaceUpgrader` runs after a plain-text agent has replied. One decision batch checks whether the reply holds a record worth a card, and which card. The agent's prompt does not change. See the [Card Dealer sample](https://github.com/a2ui-project/labs/tree/main/samples/card-dealer).
+- `build_predicate_agent_functions` registers server-side yes-or-no checks that a form can call through [`@checks`](/concepts/actions-and-functions/), such as "is this agenda about the launch?" The question text stays on your server. See the [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/typeahead).
+
+## Connect your own decision model
+
+A decision model is any async callable that takes a `DecisionBatch` and returns one `DecisionAnswer` per question. The package ships no network client, so you write the call to your model service. For each question, send its `prompt` and its `candidates()` (`yes` and `no` for a yes-or-no question, the options plus `none` for a choice), then wrap the probabilities you get back with `answer_from_distribution()`, which normalizes them for each question kind.
+
+```python
+import asyncio
+from collections.abc import Sequence
+
+from a2ui.experimental.decision import (
+    DecisionAnswer,
+    DecisionBatch,
+    DecisionDistribution,
+    answer_from_distribution,
+    ask,
+    choice,
+    yes_no,
+)
+
+async def score_candidates(
+    request: str | None, prompt: str, candidates: Sequence[str]
+) -> dict[str, float]:
+    # Replace this with a call to your decision model service.
+    return {candidate: 1 / len(candidates) for candidate in candidates}
+
+async def my_decision_model(batch: DecisionBatch) -> list[DecisionAnswer]:
+    scores = await asyncio.gather(
+        *(score_candidates(batch.state, q.prompt, q.candidates()) for q in batch.questions)
+    )
+    return [
+        answer_from_distribution(question, DecisionDistribution(probabilities))
+        for question, probabilities in zip(batch.questions, scores)
+    ]
+
+async def main() -> None:
+    answers = await ask(
+        my_decision_model,
+        "Where is my order A-1042?",
+        needs_screen=yes_no("Does this request need a screen?"),
+        card=choice("Which card fits the request?", ["order_details", "refund_form"]),
+    )
+    print("needs_screen:", answers["needs_screen"].yes)
+    print("card:", answers["card"].top())
+
+asyncio.run(main())
+```
+
+```text title="Output"
+needs_screen: 0.5
+card: ('order_details', 0.3333333333333333)
+```
+
+The stand-in scorer splits the probability evenly, so the choice question gives a third each to `order_details`, `refund_form` and `none`. Pass `my_decision_model` anywhere this guide passes `MockDecisionModel()`. If your service can answer a whole batch in one request, send the batch in one request instead of one per question: the latency figures below are per batch.
+
+The A2UI repository has HTTP adapters for Google's `gemini-decision-1` and for [Jev](https://docs.typesafe.ai/) from TypeSafe in [`tools/decision_adapters`](https://github.com/a2ui-project/a2ui/tree/main/tools/decision_adapters). It is an internal package used by the samples and evaluations and is not published on PyPI, but it shows a complete adapter for each service.
+
+## Measured latency
+
+The [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/typeahead) reports the latency of one decision batch with a median of five questions, over 30 batches per model:
+
+| Decision model      | Median | 95th percentile |
+| :------------------ | -----: | --------------: |
+| Jev (`jev-1.14.0`)  | 113 ms |          221 ms |
+| `gemini-decision-1` | 428 ms |          803 ms |
+
+These are per-batch figures from the sample's benchmark script, not end-to-end turn times. Timings vary by region and network.
+
+The [A2UI evaluation framework](https://github.com/a2ui-project/a2ui/tree/main/eval) also has a `decision` strategy that runs `DecisionFormat` on the project's datasets next to Express, for maintainers comparing the two formats.
+
+## Samples
+
+- [Typeahead](https://github.com/a2ui-project/labs/tree/main/samples/typeahead) builds a meeting card as you type, with a trace panel that shows every decision, its probability and the batch latency. It uses the router, the binder, gated templates and a predicate.
+- [Card Dealer](https://github.com/a2ui-project/labs/tree/main/samples/card-dealer) upgrades a plain-text agent's replies into cards with the prose upgrader.
+- The [decision playground](https://github.com/a2ui-project/a2ui/tree/main/samples/agent/adk/decision_playground) in the A2UI repository runs each strategy behind an ADK agent, with a Lit client that shows each decision batch and the messages it produced.
+
+Typeahead and Card Dealer start without an API key on a keyword stand-in and switch to a real decision model with `DECISION_BACKEND`. Each sample's README has a recording of it running.
+
+## Where it stops
+
+- Decision models choose among things you described in advance. For open-ended requests that need a component no template covers, keep Express, or keep the Express fallback on.
+- The descriptions you write for templates, cards, fields and conditions are what the decision model reads. Write them with the same care as a catalog.
+- The package is Python only.
+
+## Related pages
+
+- [Inference Formats](/concepts/inference-formats/) explains how a format turns model output into A2UI messages.
+- [How to Extend the A2UI Agent SDK](/guides/extending-the-agent-sdk/) documents the extension points this package is built on.
+- [Agent SDK Extensions](/ecosystem/extensions/) lists this package and other extensions.
