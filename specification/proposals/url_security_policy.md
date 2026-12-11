@@ -48,7 +48,7 @@ The baseline blocks a URL that:
 1. Is empty.
 2. Contains an ASCII control character (U+0000 to U+001F, U+007F), an ASCII space, or any Unicode whitespace character anywhere. URL parsers drop or trim these, which lets `java\tscript:` or leading whitespace hide a scheme or alter a port. A URL that contains them is blocked rather than cleaned up.
 3. Contains a backslash anywhere. Browsers read `\` as `/`, so `/\evil.example` reaches another host.
-4. Uses `http:` or `https:` without `//` followed by a non-empty host, such as `https:evil.example` or `https:///evil.example`.
+4. Uses `http:` or `https:` without `//` followed by a non-empty host (such as `https:evil.example` or `https:///evil.example`), or includes userinfo (`@` in the authority, such as `https://user:pass@example.com` or `https://good.example@evil.example`).
 5. Starts with `//` (a protocol-relative URL, which reaches another host).
 6. Uses `http:` or `https:` with a host that is invalid after percent-decoding (malformed `%` escapes, ASCII controls, whitespace, or forbidden host characters such as `/`, `\`, `?`, `#`, `@`, `:`, `[`, `]` outside a valid RFC 4291 IPv6 literal without a zone ID), has empty labels (such as `.example.com`, `a..b`, or `example.com..`), has an invalid port (ports must be ASCII digits `0` to `65535` without leading zeros except `0`), or has a last label (after dropping at most one trailing dot) that is a number (ASCII digits, `0x`/`0X` alone, or `0x`/`0X` followed by hex digits), unless the host is a dotted-decimal IPv4 address with four parts from 0 to 255 and no leading zeros. IPv4-mapped IPv6 addresses compare and redact in canonical RFC 5952 form and do not match bare IPv4 entries.
 7. Uses `http:` or `https:` with a host that contains a non-ASCII character after percent-decoding, such as `faß.de` or `１２７.１`. Browsers convert such hosts with IDNA rules that SDK URL parsers don't all follow, and some of them (fullwidth digits and dots, soft hyphens) become numeric IPv4 hosts. Write the punycode form (`xn--fa-hia.de`) instead.
@@ -71,10 +71,10 @@ Each core SDK provides two ready-made policies.
 
 The permissive policy is the default. It allows every URL the baseline allows. Its one option, `allowedMediaDataTypes`, accepts an allowlist of additional `data:` media types (such as `image/svg+xml`) for `media`, matched case-insensitively without parameters.
 
-The allowlist policy adds a host list per context, and accepts `allowedMediaDataTypes` too:
+The allowlist policy adds a host list per context, defaults to HTTPS-only and fail-closed for omitted contexts, and accepts `allowedMediaDataTypes` too:
 
-1. A context without a list keeps the baseline only.
-2. Once a context has a list, an `http(s)` URL passes only if its host matches an entry. An empty list matches nothing.
+1. An omitted context defaults to an empty host list (`[]`), failing closed for `http(s)` and relative URLs in that context so configuring `media` never accidentally leaves `navigation` or `embed` open.
+2. An `http(s)` URL passes only if its host matches an entry in that context's list **and** its scheme is `https:` (or `http:` when that context is listed in `allowHttp`). An empty list matches nothing.
 3. An entry is a hostname, a `*.domain` wildcard (single leading `*.` followed by at least two non-empty ASCII labels, with no other `*`), an IPv4 address, or a bracketed IPv6 address, each optionally followed by `:port` (ASCII digits `0` to `65535` without leading zeros except `0`). Matching strips one trailing dot from the URL host; trailing dots on entries are rejected.
    1. A hostname entry matches that host on any port.
    2. A `host:port` entry matches only that host and port, even when the port is the scheme's default: `example.com:443` matches `https://example.com/` but not `http://example.com/`.
@@ -83,7 +83,7 @@ The allowlist policy adds a host list per context, and accepts `allowedMediaData
    5. Entries match hosts written in ASCII only. A host with non-ASCII characters never matches an entry; the baseline already blocks it (item 7). Hosts that need an internationalized name list and use its punycode form. A policy rejects an entry with non-ASCII characters when it is created. Hosts are percent-decoded before matching.
    6. An IPv6 entry such as `[::1]` matches the same address written in any valid form, such as `[0:0::1]`.
    7. A policy rejects, when it is created, an entry that can never match a URL the baseline allows: a URL or path instead of a host, userinfo, a percent-escape, a leading dot, a numeric host the baseline blocks (`127.1`), a wildcard over an IP address (`*.10.0.0.1`), or a port that isn't a number from 0 to 65535 written in ASCII digits.
-4. Once a context has a list, relative URLs are blocked in that context unless the host opts in for it.
+4. Relative URLs are blocked in every context unless the host opts in for that context via `allowRelative`.
 5. `data:`, `mailto:`, and `tel:` URLs have no host, so host lists don't apply to them. They still pass only in the contexts the baseline allows.
 6. An optional rewrite per context changes an allowed URL, for example to send media through a proxy. The rewrite runs after the host check, and the baseline then checks the rewritten URL again, so a rewrite can't produce a URL the baseline blocks.
 
