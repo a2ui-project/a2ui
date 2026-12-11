@@ -399,6 +399,7 @@ describe('v0.9 Angular Renderer URL security policy', () => {
           provide: A2UI_RENDERER_CONFIG,
           useFactory: (basicCatalog: BasicCatalog) => ({
             catalogs: [basicCatalog],
+            useUniversalComponents: false,
             processorOptions: {
               urlSecurityPolicy: new AllowlistUrlSecurityPolicy({
                 media: ['cdn.example.com'],
