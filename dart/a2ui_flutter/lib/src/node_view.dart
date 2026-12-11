@@ -60,16 +60,13 @@ class _NodeViewState extends State<NodeView> with SignalState {
   void _subscribeAccessibility() {
     _unsubscribeAccessibility();
     final ComponentContext? componentContext = widget.node.context;
-    final SurfaceModel<ComponentImplementation>? surface = mounted
-        ? context.getInheritedWidgetOfExactType<SurfaceScope>()?.surface
-        : null;
+    if (componentContext == null) return;
+    // Reads the surface from the node's context rather than the ambient
+    // [SurfaceScope]: a props change can arrive while this element is
+    // deactivated, when an ancestor lookup is not allowed.
     final props = ComponentProps(widget.node.props.peek());
-    final Object? attributes = _readAccessibilityAttributes(
-      widget.node,
-      props,
-      surface: surface,
-    );
-    if (componentContext == null || attributes is! Map) return;
+    final Object? attributes = _readAccessibilityAttributes(widget.node, props);
+    if (attributes is! Map) return;
     for (final Object? raw in attributes.values) {
       final Object? unwrapped = ComponentProps.unwrap(raw);
       if (unwrapped is Map) {

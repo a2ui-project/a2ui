@@ -439,9 +439,10 @@ public struct Node: Identifiable, @preconcurrency Equatable, Sendable {
     if lhs.box === rhs.box {
       return true
     }
-    // `protocolVersion` is intentionally excluded from equality so tests comparing resolver-built
-    // nodes against standalone hand-constructed nodes stay unaffected.
+    // `protocolVersion` takes part in equality because `explicitAccessibilityAttributes` depends
+    // on it: the same properties give different attributes on a v1.0 node and a pre-1.0 one.
     guard
+      lhs.box.protocolVersion == rhs.box.protocolVersion,
       lhs.id == rhs.id,
       lhs.type == rhs.type,
       lhs.catalogID == rhs.catalogID,
