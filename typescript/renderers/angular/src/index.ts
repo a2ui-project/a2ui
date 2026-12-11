@@ -34,14 +34,12 @@ export {
   type ComponentTemplate,
   type ExtendedProps,
 } from './core/types';
-export {getNormalizedPath} from './core/utils';
 export {DefaultMarkdownRenderer, MarkdownRenderer, provideMarkdownRenderer} from './core/markdown';
 
 // Catalog Types and Web Component utilities
 export {
   AngularCatalog,
   type AngularComponentImplementation,
-  type AnyDuringSchemaAlignment,
   createComponentImplementation,
 } from './catalog/types';
 export {toWebComponent} from './catalog/to_web_component';
