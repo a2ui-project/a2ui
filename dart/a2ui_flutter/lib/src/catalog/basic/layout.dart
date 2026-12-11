@@ -18,6 +18,7 @@ import 'package:a2ui_core/a2ui_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../child_slots.dart';
 import '../../component_implementation.dart';
 import '../../component_props.dart';
 import '../../signal_state.dart';
@@ -50,19 +51,15 @@ CrossAxisAlignment alignOf(String? align) => switch (align) {
 /// the rest, wrapping their content. With weighted children, each child
 /// without a weight is at most an equal share of the width wide.
 ///
-/// Children that have not resolved (pending, unknown type or cyclic) take no
-/// part in the layout: they get no slot, no gap and no flex share, so the
-/// container looks as if they were absent until they resolve.
-Widget flexContainer(
-  Axis direction,
-  ComponentProps props,
-  ChildWidgetBuilder buildChild,
-) => _FlexContainer(
+/// Children that render nothing (unresolved, with no fallback to show) take
+/// no part in the layout: they get no slot, no gap and no flex share, so the
+/// container looks as if they were absent until they resolve. A fallback
+/// takes a slot like any other child.
+Widget flexContainer(Axis direction, ComponentProps props) => _FlexContainer(
   direction: direction,
   justify: justifyOf(props.string('justify')),
   align: alignOf(props.string('align')),
   children: props.children('children'),
-  buildChild: buildChild,
 );
 
 /// The flex factor of a child's `weight`: 100 per unit, from 1 to 1,000,000.
@@ -78,7 +75,11 @@ bool _ownWidth(String type, ComponentProps props) => switch (type) {
 };
 
 /// The flex factor of [child]'s weight, and whether it keeps its own width.
+///
+/// A placeholder shown as a fallback gets neither: it has no props, so no
+/// weight, and its fallback is not a component of its declared type.
 (int, bool) _slotOf(ComponentNode<ComponentImplementation> child) {
+  if (child.isPlaceholder) return (0, false);
   final props = ComponentProps(child.props.peek());
   return (_flexOf(props), _ownWidth(child.type, props));
 }
@@ -91,14 +92,12 @@ class _FlexContainer extends StatefulWidget {
     required this.justify,
     required this.align,
     required this.children,
-    required this.buildChild,
   });
 
   final Axis direction;
   final MainAxisAlignment justify;
   final CrossAxisAlignment align;
   final List<ComponentNode<ComponentImplementation>> children;
-  final ChildWidgetBuilder buildChild;
 
   @override
   State<_FlexContainer> createState() => _FlexContainerState();
@@ -106,18 +105,17 @@ class _FlexContainer extends StatefulWidget {
 
 class _FlexContainerState extends State<_FlexContainer> with SignalState {
   List<void Function()> _unsubscribes = const [];
-  List<(int, bool)> _slots = const [];
 
-  /// The children that have resolved. Unresolved ones render nothing, so they
-  /// take no slot, gap or flex share.
-  List<ComponentNode<ComponentImplementation>> get _resolved =>
-      widget.children.where((child) => !child.isPlaceholder).toList();
+  /// The children laid out in the last build, those that render something,
+  /// and their slots.
+  List<ComponentNode<ComponentImplementation>> _shown = const [];
+  List<(int, bool)> _slots = const [];
 
   void _subscribe() {
     _unsubscribes = [
       for (final child in widget.children)
         listenAfterFirst(child.props, (_) {
-          if (!listEquals(_resolved.map(_slotOf).toList(), _slots)) {
+          if (!listEquals(_shown.map(_slotOf).toList(), _slots)) {
             signalChanged();
           }
         }),
@@ -154,7 +152,16 @@ class _FlexContainerState extends State<_FlexContainer> with SignalState {
   @override
   Widget build(BuildContext context) {
     final horizontal = widget.direction == Axis.horizontal;
-    final List<ComponentNode<ComponentImplementation>> children = _resolved;
+    final children = <ComponentNode<ComponentImplementation>>[];
+    final built = <Widget>[];
+    for (final ComponentNode<ComponentImplementation> child
+        in widget.children) {
+      if (buildChildOrNull(context, child) case final Widget view) {
+        children.add(child);
+        built.add(view);
+      }
+    }
+    _shown = children;
     final List<(int, bool)> slots = _slots = children.map(_slotOf).toList();
     final bool weighted = slots.any((slot) => slot.$1 > 0);
     return LayoutBuilder(
@@ -183,7 +190,7 @@ class _FlexContainerState extends State<_FlexContainer> with SignalState {
                 constraints: BoxConstraints(
                   maxWidth: horizontal && factor == 0 ? share : double.infinity,
                 ),
-                child: widget.buildChild(children[i]),
+                child: built[i],
               ),
             ),
           );

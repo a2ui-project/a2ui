@@ -92,6 +92,16 @@ The `subagent_tool` strategy gives the outer model one tool, `a2ui_specialist`, 
 
 The `skill_mode` strategy does not put the A2UI prompt in the system message. It lists the available skills (`a2ui-core` plus one per catalog) and gives the model a `read_a2ui_skill` tool to load them. The skills the model read are recorded as `skills_read` in the sample metadata.
 
+The `decision` strategy runs the composed `DecisionFormat` (v1.0 only) against a decision-model backend (`mock`, `gemini`, `jev`, `systemone`, or `step0`). By default it evaluates the opt-in `decision_v1_0` dataset; pairing `decision` with other strategies requires an explicit `--dataset`. Pass backend overrides with `--strategy-option` (`decision_backend`, `decision_model`, `decision_url`) or via `A2UI_DECISION_BACKEND` / `A2UI_DECISION_MODEL` / `A2UI_DECISION_URL` environment variables (note that `A2UI_DECISION_MODEL` and `A2UI_DECISION_URL` apply only when `decision_backend` is unset or matches `A2UI_DECISION_BACKEND`; otherwise pass `decision_model` or `decision_url` via `--strategy-option`). Add `--cache-generations` to enable Inspect AI's eval-wide generation cache, and pass a dedicated `--log-dir` per comparison when comparing `.eval` logs across strategies with `bin/compare_strategies.py`:
+
+```bash
+uv run main.py --strategies decision --strategy-option decision_backend=mock
+uv run main.py --dataset decision_v1_0 --strategies decision,express \
+  --strategy-option decision_backend=gemini --cache-generations \
+  --log-dir logs/decision_vs_express
+uv run python bin/compare_strategies.py logs/decision_vs_express
+```
+
 For a quick 2-sample validation using `gemini-3.1-flash-lite`:
 
 ```bash
