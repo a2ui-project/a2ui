@@ -114,14 +114,12 @@ export const appConfig: ApplicationConfig = {
 ### `MarkdownFeature` (Recommended)
 
 This feature configures how Markdown is rendered. By default, text parts are
-rendered with `SanitizerMarkdownRendererService`, an implementation of
+rendered with
+[`SanitizerMarkdownRendererService`](src/lib/services/sanitizer-markdown-renderer-service.ts),
+an implementation of
 [`MarkdownRendererService`](src/lib/interfaces/markdown-renderer-service.ts)
-that delegates to `@a2ui/angular/v0_9`'s `MarkdownRenderer` token (configured
-via `provideMarkdownRenderer` from `@a2ui/angular/v0_9`, falling back to
-`DefaultMarkdownRenderer` and `@a2ui/markdown-it` in the browser) and sanitizes
-HTML output through Angular's `DomSanitizer`. Note that the root `@a2ui/angular`
-entrypoint defines a separate v0.8 `MarkdownRenderer` token that this service
-does not inject.
+that sanitizes its HTML output. Its doc comment describes which renderer it
+delegates to and when it falls back to escaped text.
 
 #### `usingMarkdownRenderer` (Advanced)
 

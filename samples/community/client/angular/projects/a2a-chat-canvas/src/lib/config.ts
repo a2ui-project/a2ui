@@ -96,10 +96,8 @@ export function usingMarkdownRenderer<T extends MarkdownRendererService>(
 }
 
 /**
- * Configures the Chat/Canvas to use the default Markdown renderer, which
- * delegates to the `@a2ui/angular/v0_9` `MarkdownRenderer` token (or
- * `DefaultMarkdownRenderer` in the browser) and sanitizes HTML output with
- * Angular's `DomSanitizer`.
+ * Configures the Chat/Canvas to use the default Markdown renderer,
+ * {@link SanitizerMarkdownRendererService}.
  */
 export function usingDefaultSanitizerMarkdownRenderer(): MarkdownFeature {
   return usingMarkdownRenderer(SanitizerMarkdownRendererService);

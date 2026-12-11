@@ -35,13 +35,15 @@ function escapeHtml(text: string): string {
  * {@link MarkdownRenderer} token (configured via `provideMarkdownRenderer` from
  * `@a2ui/angular/v0_9`, falling back to {@link DefaultMarkdownRenderer} and
  * `@a2ui/markdown-it` in browser environments) and sanitizes the rendered output
- * with Angular's {@link DomSanitizer}.
+ * with Angular's {@link DomSanitizer}. The root `@a2ui/angular` entrypoint
+ * defines a separate v0.8 `MarkdownRenderer` token that this service does not
+ * inject.
  *
- * Returns a plain sanitized HTML string instead of bypassing Angular's HTML
- * sanitizer, so Angular's `[innerHTML]` binding continues to enforce
- * `SecurityContext.HTML`. On server platforms without a custom renderer, or
- * when rendering fails or returns the input unchanged, raw text is HTML-escaped
- * before sanitization so untrusted markup is rendered as literal text.
+ * Returns a plain sanitized HTML string, so Angular's `[innerHTML]` binding
+ * also enforces `SecurityContext.HTML`. On server platforms without a custom
+ * renderer, or when rendering fails or returns the input unchanged, raw text is
+ * HTML-escaped before sanitization so untrusted markup is rendered as literal
+ * text.
  */
 export class SanitizerMarkdownRendererService implements MarkdownRendererService {
   private readonly platformId = inject(PLATFORM_ID);

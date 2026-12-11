@@ -20,6 +20,7 @@ import '@angular/compiler';
 
 import {provideMarkdownRenderer as provideV08MarkdownRenderer} from '@a2ui/angular';
 import {
+  DefaultMarkdownRenderer,
   MarkdownRenderer,
   provideMarkdownRenderer as provideV09MarkdownRenderer,
 } from '@a2ui/angular/v0_9';
@@ -139,7 +140,9 @@ describe('SanitizerMarkdownRendererService', () => {
 
   it('sanitizes unsanitized HTML returned by a custom MarkdownRenderer via Angular DomSanitizer', async () => {
     const unsafeRenderer: MarkdownRenderer = {
-      render: async () => '<img src="x" onerror="alert(1)"><script>alert(2)</script><p>safe</p>',
+      render: async () =>
+        '<img src="x" onerror="alert(1)"><script>alert(2)</script><p>safe</p>' +
+        '<a href="javascript:alert(3)">x</a><img src="javascript:alert(4)">',
     };
     const {service, bypassSpy} = createService([
       {provide: MarkdownRenderer, useValue: unsafeRenderer},
@@ -152,8 +155,15 @@ describe('SanitizerMarkdownRendererService', () => {
 
     const doc = parseHtml(result);
     expect(doc.querySelector('script')).toBeNull();
-    const img = doc.querySelector('img');
-    expect(img?.getAttribute('onerror')).toBeNull();
+    const images = Array.from(doc.querySelectorAll('img'));
+    expect(images.length).toBe(2);
+    for (const img of images) {
+      expect(img.getAttribute('onerror')).toBeNull();
+      expect(img.getAttribute('src')).not.toMatch(/^javascript:/i);
+    }
+    const anchors = Array.from(doc.querySelectorAll('a'));
+    expect(anchors.length).toBe(1);
+    expect(anchors[0].getAttribute('href')).not.toMatch(/^javascript:/i);
     expect(doc.querySelector('p')?.textContent).toBe('safe');
   });
 
@@ -184,14 +194,14 @@ describe('SanitizerMarkdownRendererService', () => {
   });
 
   it('escapes raw HTML on server platforms without invoking DefaultMarkdownRenderer', async () => {
-    const warnSpy = vi.spyOn(console, 'warn');
+    const defaultRenderSpy = vi.spyOn(DefaultMarkdownRenderer.prototype, 'render');
     const {service, bypassSpy} = createService([{provide: PLATFORM_ID, useValue: 'server'}]);
     const payload = '<img src="https://evil.example/track" onerror="alert(1)"> & List<String>';
 
     const result = await service.render(payload);
 
     expect(bypassSpy).not.toHaveBeenCalled();
-    expect(warnSpy).not.toHaveBeenCalled();
+    expect(defaultRenderSpy).not.toHaveBeenCalled();
 
     const doc = parseHtml(result);
     expect(doc.querySelector('img')).toBeNull();
