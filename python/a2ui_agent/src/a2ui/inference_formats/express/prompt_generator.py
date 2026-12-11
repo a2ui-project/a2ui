@@ -68,7 +68,7 @@ _EVENT_RULE_PRE_V1_0 = (
 
 _EXPRESS_RULES_PREFIX = r'''# A2UI Express DSL Output Contract
 
-You must output the user interface using A2UI Express.
+When your response includes a user interface, output it using A2UI Express. You may include conversational text around A2UI Express blocks, or reply in plain text when no user interface is needed.
 
 IMPORTANT: You MUST always surround the entire A2UI Express block with the literal sentinel tags `<a2ui>` and `</a2ui>` (always include both the opening and closing tags; do NOT wrap the tags in backticks or replace the opening tag with a markdown code fence such as ```a2ui).
 
@@ -80,7 +80,7 @@ The host compiler will compile your A2UI Express output into the correct JSON en
    header = ComponentA(prop1="val1")
    root = ComponentB([header, ComponentC("Click", action=Event("submit"))])
 
-   Keyword arguments (`param=value`) and positional arguments with `_` placeholders are supported.
+   Keyword arguments (`param=value`) and positional arguments with `_` placeholders are supported. Use `_` (or keyword arguments on component/function calls) to skip optional positional arguments; never pass `null` as a placeholder.
 
    Variable names MUST start with a letter or underscore, and only contain letters, digits, and underscores.
 
@@ -89,6 +89,10 @@ The host compiler will compile your A2UI Express output into the correct JSON en
 3. Primitives:
    - Strings: Quoted with `"` or `"""`. Support for `\n`, `\t`, `\\`, and `\"` escapes.
      Raw Strings: Prefaced by `r` (e.g., `r"..."` or `r"""..."""`), with no escape processing.
+     For code or long multi-line text, write a raw triple-quoted string inline as the argument. Nothing inside it is escaped, and it must never contain `"""` or end with `"` (use a standard `"""..."""` string with `\"` and `\\` escapes instead):
+     snippet = ComponentA(r"""if (ok) {
+       log("saved\n");
+     }""")
    - Numbers: write as integers or decimals, e.g., 42
    - Booleans: write true or false
    - Null values: write null
@@ -102,7 +106,7 @@ The host compiler will compile your A2UI Express output into the correct JSON en
    Prefix relative list scopes with '$', e.g., $firstName.
    A lone '$' represents an empty relative path which resolves to the root of the current context (e.g. inside a template, representing the entire item itself).
 
-7. Logic and validation: prefix client check rules with '?', e.g., ?required or ?regex("^[0-9]{5}$"). To specify a custom error message for validation failures, append it as an extra string argument, e.g. ?regex("^[0-9]{5}$", "Postal code must be 5 digits").'''
+7. Logic and validation: prefix client check rules with '?', e.g., ?required or ?regex("^[0-9]{5}$"). To specify a custom error message for validation failures, append it as an extra string argument, e.g. ?regex("^[0-9]{5}$", "Postal code must be 5 digits"). Use `_` to skip optional positional arguments before the message (never pass `null`).'''
 
 _EXPRESS_RULES_SUFFIX = r"""9. Nested functions: call client functions directly using catalog signatures, for example myFunction("value").
 
@@ -120,9 +124,32 @@ _EXPRESS_RULES_SUFFIX = r"""9. Nested functions: call client functions directly 
 
 14. Required actions: Parameters named 'action' (or annotated in component signatures) are strictly required. You must pass a valid Event (e.g. Event("click")) or function call. If no specific action is described in the user request, you must provide a dummy click event like Event("click") instead of passing null or omitting the parameter.
 
-15. Surface targeting: Output `surface(surfaceId)` to specify or target a user interface surface:
+15. Surface targeting: Output `surface(surfaceId)` to target a surface. A scope that defines `root` creates a new surface; to update an existing surface (including `root`), pass `update=true`:
     surface("dashboard-surface-1")
-    root = ComponentA(...)"""
+    root = ComponentA(...)
+    # Update an existing surface:
+    surface("dashboard-surface-1", update=true)
+    root = ..."""
+
+_CREATE_SURFACE_RULE = (
+    "Surface targeting: Output `surface(surfaceId)` to target a surface."
+    " A scope that defines `root` creates a new surface:\n"
+    'surface("dashboard-surface-1")\n'
+    "root = ComponentA(...)"
+)
+
+_UPDATE_SURFACE_RULE = (
+    "Surface targeting: Output `surface(surfaceId, update=true)` to update an"
+    " existing surface (including `root`), or `surface(surfaceId)` when"
+    " updating components without defining `root`:\n"
+    'surface("dashboard-surface-1", update=true)'
+)
+
+_DATA_SURFACE_RULE = (
+    "Surface targeting: Output `surface(surfaceId)` to specify or target a"
+    " user interface surface:\n"
+    'surface("dashboard-surface-1")'
+)
 
 EXPRESS_RULES = (
     f"{_EXPRESS_RULES_PREFIX}\n\n{_EVENT_RULE_V1_0}\n\n{_EXPRESS_RULES_SUFFIX}"
@@ -531,6 +558,45 @@ def _format_component_property_detail(
     return detail
 
 
+_COMMON_PROPERTIES_INTRO = (
+    "Properties shared across components (listed in component signatures"
+    " below when supported; component-specific notes override these):"
+)
+
+_ComponentSignatureEntry = tuple[
+    str, str | None, list[str], list[tuple[str, str]], frozenset[str]
+]
+
+
+def _common_component_property_details(
+    comp_entries: Sequence[_ComponentSignatureEntry],
+) -> dict[str, str]:
+    """Returns property details shared by a strict majority of components.
+
+    When a catalog has at least two components, any `(prop_name, detail)` pair
+    emitted by strictly more than half of the components is promoted to the
+    Common Component Properties section, unless another component declares
+    `prop_name` without a detail (which would otherwise falsely inherit the
+    common note). Because each component emits at most one detail per property
+    name, at most one detail can reach strict majority for any property name.
+    """
+    total = len(comp_entries)
+    if total < 2:
+        return {}
+    counts: dict[tuple[str, str], int] = {}
+    undocumented_props: set[str] = set()
+    for _, _, _, prop_details, undocumented in comp_entries:
+        undocumented_props.update(undocumented)
+        for prop_name, detail in prop_details:
+            key = (prop_name, detail)
+            counts[key] = counts.get(key, 0) + 1
+    return {
+        prop_name: detail
+        for (prop_name, detail), count in sorted(counts.items())
+        if count * 2 > total and prop_name not in undocumented_props
+    }
+
+
 def _renderer_call_rule(callable_fns: Sequence[str]) -> str:
     """Formats the Express grammar rule for standalone renderer function calls."""
     formatted = ", ".join(f"`{name}`" for name in callable_fns)
@@ -584,15 +650,12 @@ def _filter_express_rules(
     """Filters Express rules to only the rules for the allowed message types."""
     rules_source = rules_source.replace("\r\n", "\n")
     if allowed_messages is None:
-        creates = components = data = delete = call_renderer = True
+        creates = updates = components = data = delete = call_renderer = True
     else:
         allowed = set(allowed_messages)
         creates = "createSurface" in allowed or "CreateSurfaceMessage" in allowed
-        components = (
-            creates
-            or "updateComponents" in allowed
-            or "UpdateComponentsMessage" in allowed
-        )
+        updates = "updateComponents" in allowed or "UpdateComponentsMessage" in allowed
+        components = creates or updates
         data = "updateDataModel" in allowed or "UpdateDataModelMessage" in allowed
         delete = "deleteSurface" in allowed or "DeleteSurfaceMessage" in allowed
         call_renderer = (
@@ -624,11 +687,14 @@ def _filter_express_rules(
         selected.append(_renderer_call_rule(callable_fns))
     if components:
         selected.extend(rule_bodies[12:14])
-    if components or data:
-        surface_rule = rule_bodies[14]
-        if not creates:
-            surface_rule = "\n".join(surface_rule.splitlines()[:-1])
-        selected.append(surface_rule)
+    if creates and updates:
+        selected.append(rule_bodies[14])
+    elif creates:
+        selected.append(_CREATE_SURFACE_RULE)
+    elif updates:
+        selected.append(_UPDATE_SURFACE_RULE)
+    elif data:
+        selected.append(_DATA_SURFACE_RULE)
 
     out = [f"{contract}## Grammar Rules"]
     for idx, body in enumerate(selected, start=1):
@@ -789,25 +855,29 @@ class ExpressPromptGenerator(PromptGenerator):
             blocks.append(self.wrap_decompiled_blocks([dsl]))
         return "\n\n".join(blocks)
 
-    def _generate_component_signatures(
-        self, helper: CatalogSchemaHelper | None = None
-    ) -> str:
-        """Compiles component definitions into clean function-like signatures.
+    def _build_component_signatures(
+        self,
+        helper: CatalogSchemaHelper | None = None,
+    ) -> tuple[list[str], str]:
+        """Compiles component definitions into common property details and signatures.
 
         Returns:
-            A plain-text multi-line list of component signatures.
+            A `(common_details, signatures)` tuple where `common_details` holds
+            alphabetically sorted shared property bullet blocks and `signatures`
+            holds the plain-text multi-line list of component signatures.
         """
         h = helper or next(iter(self.helpers.values()), None)
         if not h:
-            return ""
-        signatures = []
+            return [], ""
+        comp_entries: list[_ComponentSignatureEntry] = []
         for name in sorted(h.component_properties.keys()):
             props = h.get_component_properties(name)
             reqs = h.get_component_required(name)
             comp_desc = h.get_component_description(name)
 
-            ordered_args = []
-            prop_details = []
+            ordered_args: list[str] = []
+            prop_details: list[tuple[str, str]] = []
+            undocumented: set[str] = set()
             for p in props:
                 p_schema = h.get_property_schema(name, p)
                 ordered_args.append(
@@ -819,16 +889,27 @@ class ExpressPromptGenerator(PromptGenerator):
                     p, p_schema, path_key=h.path_key, call_key=h.call_key
                 )
                 if detail:
-                    prop_details.append(detail)
+                    prop_details.append((p, detail))
+                else:
+                    undocumented.add(p)
+            comp_entries.append(
+                (name, comp_desc, ordered_args, prop_details, frozenset(undocumented))
+            )
 
+        common_details = _common_component_property_details(comp_entries)
+        signatures: list[str] = []
+        for name, comp_desc, ordered_args, prop_details, _ in comp_entries:
             sig = f"• {name}({', '.join(ordered_args)})"
             if comp_desc:
                 desc_indented = comp_desc.replace("\n", "\n    ")
                 sig += f"\n  - Description: {desc_indented}"
-            if prop_details:
-                sig += "\n" + "\n".join(prop_details)
+            kept_details = [
+                detail for p, detail in prop_details if common_details.get(p) != detail
+            ]
+            if kept_details:
+                sig += "\n" + "\n".join(kept_details)
             signatures.append(sig)
-        return "\n".join(signatures)
+        return list(common_details.values()), "\n".join(signatures)
 
     def _generate_function_signatures(
         self, helper: CatalogSchemaHelper | None = None
@@ -909,7 +990,7 @@ class ExpressPromptGenerator(PromptGenerator):
             if catalog
             else next(iter(self.helpers.values()), None)
         )
-        comp_sigs = self._generate_component_signatures(helper=h)
+        common_prop_lines, comp_sigs = self._build_component_signatures(helper=h)
         func_sigs = self._generate_function_signatures(helper=h)
         catalog_instructions = h.catalog.get("instructions", "") if h else ""
 
@@ -934,9 +1015,18 @@ class ExpressPromptGenerator(PromptGenerator):
                 f"\n\n## Catalog Instructions\n\n{catalog_instructions}"
             )
 
+        common_props_block = ""
+        if common_prop_lines:
+            common_lines_str = "\n".join(common_prop_lines)
+            common_props_block = (
+                "## Common Component Properties\n\n"
+                f"{_COMMON_PROPERTIES_INTRO}\n"
+                f"{common_lines_str}\n\n"
+            )
+
         desc = (
-            "## Positional Component Signatures\n\nUse these exact positional"
-            " signatures to instantiate components. Do not output property"
+            f"{common_props_block}## Positional Component Signatures\n\nUse these exact"
+            " positional signatures to instantiate components. Do not output property"
             f" keys:\n{comp_sigs}\n\n## Positional Function Signatures\n\nUse these"
             " exact positional signatures to instantiate check rules or logic"
             f" functions:\n{func_sigs}{catalog_instructions_block}"

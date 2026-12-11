@@ -1,6 +1,10 @@
 ## Unreleased
 
-- (v0_8) Re-render interactive input components and connected `Root` elements sharing the same processor and surface when bound values update on plain `A2uiMessageProcessor` instances, and preserve native `date`, `time`, and `datetime-local` values across `DateTimeInput` re-renders. [#4390](https://github.com/a2ui-project/a2ui/pull/4390)
+## 0.17.0
+
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.17.0`.
+- (v0_8) Fix `Text` `additionalStyles` detection so complete 7-key and partial hinted style maps apply without requiring `h6`. A partial map that omits the active `usageHint` applies no inline styles ([#602](https://github.com/a2ui-project/a2ui/issues/602), [#4355](https://github.com/a2ui-project/a2ui/pull/4355)).
+- `Modal` (from `@a2ui/web_core`) shows its overlay in a native `<dialog>` opened with `showModal()`, so it renders in the browser's top layer and is no longer covered by host UI when an ancestor of the surface creates a stacking context. It also closes on Escape. [#3807](https://github.com/a2ui-project/a2ui/issues/3807)
 
 ## 0.16.0
 
