@@ -1,8 +1,8 @@
 # A2UI Foundation Catalog
 
 An early prerelease (`v1.0.0-alpha.5`) schema for the A2UI Foundation Catalog,
-checked in without schema changes as a starting point for prototype implementations and
-follow-up iteration before `v1` freezes.
+serving as a starting point for prototype implementations and follow-up
+iteration before `v1` freezes.
 
 ## Schemas
 
@@ -37,8 +37,9 @@ functions**, and shared semantic token and layout definitions:
 
 ## Status and implementations
 
-No renderer packages exist for this catalog yet; checking in the schema first
-provides a shared target for upcoming prototypes. Expect breaking adjustments
-while `v1` is in alpha (for example, normalizing the `$id`/`catalogId` URL shape
-to match sibling catalogs, refining token prefixing and scope, and revisiting
-component decoupling and icon naming).
+No renderer packages exist for this catalog yet, and the catalog ID URL above is
+not yet published on `a2ui.org`; checking in the schema first provides a shared
+target for upcoming prototypes. Expect breaking adjustments while `v1` is in
+alpha (for example, normalizing the `$id`/`catalogId` URL shape to match sibling
+catalogs, refining token prefixing and scope, and revisiting component
+decoupling and icon naming).
