@@ -283,7 +283,7 @@ def test_non_string_urls_are_blocked_without_a_warning() -> None:
     assert warnings == []
 
 
-def test_data_bound_non_string_url_is_blocked() -> None:
+def test_data_bound_non_string_url_is_preserved() -> None:
     processor = _processor([v1_0.BasicCatalog()], AllowlistUrlSecurityPolicy())
     surface = _create_surface(
         processor,
@@ -292,7 +292,9 @@ def test_data_bound_non_string_url_is_blocked() -> None:
         dataModel={"img": {"href": "https://cdn.example.com/a.png"}},
     )
     warnings = _record_warnings(surface)
-    assert _props(surface, "root").get("url") is None
+    assert _props(surface, "root").get("url") == {
+        "href": "https://cdn.example.com/a.png"
+    }
     assert (
         ComponentContext.from_surface(surface, "root").sanitize_url(
             ["x"], "media"  # type: ignore[arg-type]
@@ -458,8 +460,18 @@ def test_allowlist_rejects_entries_that_could_never_match(entry: str) -> None:
         ("https://0x/a", False),
         ("https://1.2.3.04/a", False),
         ("https://127.0.0.1./a", True),
-        ("https://1.2.3.4../a", True),
+        ("https://1.2.3.4../a", False),
+        ("https://.example.com/a", False),
+        ("https://a..b/a", False),
         ("https://a.1b/a", True),
+        # Leading-zero and empty ports are rejected.
+        ("https://example.com:080/a", False),
+        ("https://example.com:/a", False),
+        # Non-ASCII Unicode whitespace is rejected.
+        ("\u00a0https://example.com/a", False),
+        ("https://example.com/a\u00a0b", False),
+        # Comma-less data: URLs are rejected.
+        ("data:image/png;base64", False),
         # Only an IPv6 address may be written in brackets.
         ("https://[v1.x]/a", False),
         ("https://[cdn.example.com]/a", False),
@@ -719,9 +731,7 @@ def test_url_marks_survive_unions_and_intersections(
     assert read(_props(surface, "root")["src"]) is None
 
 
-@pytest.mark.parametrize(
-    "keyword", ["additionalProperties", "patternProperties", "unevaluatedProperties"]
-)
+@pytest.mark.parametrize("keyword", ["patternProperties", "unevaluatedProperties"])
 def test_catalog_documents_marking_map_values_fail_to_load(keyword: str) -> None:
     values = {"^img": _MARKED} if keyword == "patternProperties" else _MARKED
     with pytest.raises(A2uiCatalogError, match="marks map values"):

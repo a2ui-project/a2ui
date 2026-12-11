@@ -32,6 +32,7 @@ from .url_security_policy import (
     is_bracketed_host,
     normalize_hostname,
     parse_http_authority,
+    validate_url_properties,
 )
 
 UrlRewriteHook = Callable[[str, UrlContext, "UrlCheckInfo | None"], "str | None"]
@@ -43,6 +44,7 @@ use, or None to block it.
 
 # Characters that can't appear in a bare host entry.
 _INVALID_HOST_ENTRY: Final = re.compile(r"[/?#@*%\s\\]")
+_PORT_DIGITS: Final = re.compile(r"^(?:0|[1-9][0-9]*)$")
 
 
 @dataclass(frozen=True)
@@ -134,6 +136,7 @@ class AllowlistUrlSecurityPolicy:
         self.allowed_media_data_types: tuple[str, ...] = tuple(
             allowed_media_data_types or ()
         )
+        validate_url_properties(url_properties)
         self.url_properties = url_properties
         self._allow_relative: frozenset[str] = frozenset(
             check_url_context(context) for context in allow_relative
@@ -187,9 +190,13 @@ def _compile_hosts(hosts: Sequence[str], context: str) -> _HostMatcher:
     for entry in hosts:
         is_wildcard = isinstance(entry, str) and entry.startswith("*.")
         normalized = _normalize_host_entry(entry[2:] if is_wildcard else entry)
-        if normalized is not None and is_wildcard and _is_ip_address(normalized[0]):
-            # No subdomain of an IP address exists.
-            normalized = None
+        if normalized is not None and is_wildcard:
+            host_only = (
+                normalized[0].rsplit(":", 1)[0] if normalized[1] else normalized[0]
+            )
+            if _is_ip_address(host_only) or "." not in host_only:
+                # No subdomain of an IP address or a single-label TLD.
+                normalized = None
         if normalized is None:
             raise ValueError(
                 f"Invalid {context} host entry {entry!r}: use a host such as"
@@ -215,13 +222,18 @@ def _normalize_host_entry(entry: object) -> tuple[str, bool] | None:
     """
     if not isinstance(entry, str) or not entry or _INVALID_HOST_ENTRY.search(entry):
         return None
+    tail = entry.partition("]")[2] if entry.startswith("[") else entry
+    if ":" in tail:
+        raw_port = tail.split(":", 1)[1]
+        if not _PORT_DIGITS.match(raw_port):
+            return None
     try:
         parts = urlsplit(f"https://{entry}")
         hostname = parts.hostname
         port = parts.port
     except ValueError:
         return None
-    if not hostname:
+    if not hostname or hostname.endswith("."):
         return None
     host = normalize_hostname(hostname, bracketed=is_bracketed_host(parts.netloc))
     if host is None or host.startswith(".") or "*" in host:

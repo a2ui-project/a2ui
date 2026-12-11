@@ -38,7 +38,7 @@ from a2ui.core import (
     redact_url,
 )
 from a2ui.core.basic_catalog import v0_9, v1_0
-from a2ui.core.basic_catalog._open_url import execute_open_url
+from a2ui.core.basic_catalog._open_url import resolve_open_url
 from a2ui.core.catalog.functions import FunctionImplementation
 from a2ui.core.resolution import ComponentContext, GenericBinder
 from a2ui.core.security.url_security_policy import check_url_baseline
@@ -243,26 +243,8 @@ def _record_open_url(
             def _open_url(
                 args: dict[str, Any], context: Any = None, *_rest: Any
             ) -> None:
-                execute_open_url(args, context)
-                url = args.get("url")
-                if isinstance(url, str) and url:
-                    surface = getattr(context, "surface", None)
-                    policy = getattr(surface, "url_security_policy", None)
-                    allowed = (
-                        apply_url_security_policy(
-                            policy,
-                            url,
-                            "navigation",
-                            UrlCheckInfo(
-                                function_name="openUrl",
-                                surface_id=getattr(surface, "id", None),
-                            ),
-                        )
-                        if policy is not None
-                        else check_url_baseline(url, "navigation")
-                    )
-                    if allowed is not None:
-                        opened_urls.append(allowed)
+                allowed = resolve_open_url(args, context)
+                opened_urls.append(allowed)
 
             catalog.functions["openUrl"] = FunctionImplementation(
                 name=base_fn.name,

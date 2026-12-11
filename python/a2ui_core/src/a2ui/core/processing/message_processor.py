@@ -1406,7 +1406,23 @@ class MessageProcessor:
             The theme to use, and the blocked `iconUrl`, if any.
         """
         catalog_id = getattr(surface_catalog, "catalog_id", None)
-        if catalog_id not in BASIC_CATALOG_IDS or not isinstance(theme, dict):
+        if not isinstance(theme, dict):
+            return theme, None
+        theme_schema = getattr(
+            surface_catalog, "resolved_theme_schema", None
+        ) or getattr(surface_catalog, "theme_schema", None)
+        theme_props = (
+            theme_schema.get("properties") if isinstance(theme_schema, dict) else None
+        )
+        icon_prop = (
+            theme_props.get("iconUrl") if isinstance(theme_props, dict) else None
+        )
+        icon_url_context: Any = None
+        if isinstance(icon_prop, dict):
+            icon_url_context = icon_prop.get("x-a2ui-url-context") or "media"
+        elif catalog_id in BASIC_CATALOG_IDS:
+            icon_url_context = "media"
+        if not icon_url_context or icon_url_context == "none":
             return theme, None
         icon_url = theme.get("iconUrl")
         if not isinstance(icon_url, str):
@@ -1414,7 +1430,7 @@ class MessageProcessor:
         allowed = apply_url_security_policy(
             self.url_security_policy,
             icon_url,
-            "media",
+            icon_url_context,
             UrlCheckInfo(
                 surface_id=surface_id,
                 catalog_id=catalog_id,

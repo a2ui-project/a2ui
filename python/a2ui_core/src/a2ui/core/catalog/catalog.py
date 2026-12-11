@@ -648,7 +648,6 @@ def _reachable_defs(roots: Sequence[Any], defs: Mapping[str, Any]) -> set[str]:
 
 # Keywords whose subschemas describe map values, which can't carry a URL mark.
 _MAP_VALUE_KEYWORDS: Final = frozenset({
-    "additionalProperties",
     "patternProperties",
     "unevaluatedProperties",
 })

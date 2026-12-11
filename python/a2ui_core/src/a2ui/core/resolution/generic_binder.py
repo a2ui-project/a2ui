@@ -266,14 +266,16 @@ def _union_url_context(nodes: list[BehaviorNode]) -> UrlContextAnnotation | None
 
 
 def _url_catchall(
-    schema: dict[str, Any], defs: Mapping[str, Any]
+    schema: dict[str, Any],
+    defs: Mapping[str, Any],
+    seen: frozenset[str] = frozenset(),
 ) -> BehaviorNode | None:
     """Returns the `additionalProperties` behavior of an object schema when it
     holds a URL, or None."""
     additional = schema.get("additionalProperties")
     if not isinstance(additional, dict):
         return None
-    node = classify_schema_behavior(additional, defs)
+    node = classify_schema_behavior(additional, defs, seen=seen)
     return node if _has_url_node(node) else None
 
 
@@ -297,16 +299,19 @@ def _merge_all_of_branch(
 
 
 def _classify_all_of(
-    schema: dict[str, Any], defs: Mapping[str, Any], all_of: list[Any]
+    schema: dict[str, Any],
+    defs: Mapping[str, Any],
+    all_of: list[Any],
+    seen: frozenset[str] = frozenset(),
 ) -> BehaviorNode | None:
     """Classifies an allOf combiner into a merged OBJECT or special BehaviorNode."""
     merged_shape: dict[str, BehaviorNode] = {}
     merged_catchall: BehaviorNode | None = None
-    first_special: BehaviorNode | None = None
+    merged_non_object: BehaviorNode | None = None
     found_object = False
     for branch in all_of:
         if isinstance(branch, dict):
-            node = classify_schema_behavior(branch, defs)
+            node = classify_schema_behavior(branch, defs, seen=seen)
             if node.type == BehaviorType.OBJECT and node.shape is not None:
                 found_object = True
                 for key, child in node.shape.items():
@@ -320,19 +325,19 @@ def _classify_all_of(
             elif _extract_ref_name(branch.get("$ref")) == "Checkable":
                 merged_shape["checks"] = BehaviorNode(BehaviorType.CHECKABLE)
                 merged_shape["@checks"] = BehaviorNode(BehaviorType.CHECKABLE)
-                if first_special is None:
-                    first_special = BehaviorNode(BehaviorType.CHECKABLE)
-            elif node.type in _SPECIAL_BEHAVIORS and first_special is None:
-                first_special = node
+                if merged_non_object is None:
+                    merged_non_object = BehaviorNode(BehaviorType.CHECKABLE)
+            else:
+                merged_non_object = _merge_keeping_urls(merged_non_object, node)
     own_props = schema.get("properties")
     if isinstance(own_props, dict):
         found_object = True
         for k, v in own_props.items():
             if isinstance(v, dict):
                 merged_shape[k] = _merge_keeping_urls(
-                    merged_shape.get(k), classify_schema_behavior(v, defs)
+                    merged_shape.get(k), classify_schema_behavior(v, defs, seen=seen)
                 )
-    own_catchall = _url_catchall(schema, defs)
+    own_catchall = _url_catchall(schema, defs, seen=seen)
     if own_catchall is not None:
         found_object = True
         merged_catchall = _merge_keeping_urls(merged_catchall, own_catchall)
@@ -341,17 +346,30 @@ def _classify_all_of(
         and merged_shape["checks"].type == BehaviorType.CHECKABLE
     ):
         merged_shape.setdefault("@checks", BehaviorNode(BehaviorType.CHECKABLE))
-    if first_special is not None and first_special.type != BehaviorType.CHECKABLE:
-        return first_special
+    if (
+        merged_non_object is not None
+        and merged_non_object.type != BehaviorType.CHECKABLE
+        and not found_object
+        and not merged_shape
+    ):
+        return merged_non_object
+    if (
+        merged_non_object is not None
+        and merged_non_object.type in _SPECIAL_BEHAVIORS
+        and merged_non_object.type != BehaviorType.CHECKABLE
+    ):
+        return merged_non_object
     if found_object or merged_shape:
         return BehaviorNode(
             BehaviorType.OBJECT, shape=merged_shape, catchall=merged_catchall
         )
-    return first_special
+    return merged_non_object
 
 
 def _classify_combiners(
-    schema: dict[str, Any], defs: Mapping[str, Any]
+    schema: dict[str, Any],
+    defs: Mapping[str, Any],
+    seen: frozenset[str] = frozenset(),
 ) -> BehaviorNode | None:
     """Classifies oneOf/anyOf/allOf combiners into a BehaviorNode if recognized."""
     one_of = schema.get("oneOf")
@@ -372,7 +390,7 @@ def _classify_combiners(
         branch.get("type") == "boolean" for branch in literal_branches
     )
     branch_nodes = [
-        classify_schema_behavior(branch, defs)
+        classify_schema_behavior(branch, defs, seen=seen)
         for branch in branches
         if isinstance(branch, dict)
     ]
@@ -385,12 +403,20 @@ def _classify_combiners(
                 and not node.is_boolean
             ):
                 node = BehaviorNode(BehaviorType.DYNAMIC, is_boolean=True)
-            if node.type in _URL_BEHAVIORS and node.url_context is None:
-                node = replace(node, url_context=url_context)
+            if node.type in _URL_BEHAVIORS:
+                merged_ctx = _stricter_url_context(node.url_context, url_context)
+                if merged_ctx != node.url_context:
+                    node = replace(node, url_context=merged_ctx)
             return node
     if url_context is not None:
         # A URL branch next to `null` or a literal type.
         return BehaviorNode(BehaviorType.STATIC, url_context=url_context)
+    arrays = [node for node in branch_nodes if node.type == BehaviorType.ARRAY]
+    if any(_has_url_node(node) for node in arrays):
+        merged_arr: BehaviorNode | None = None
+        for node in arrays:
+            merged_arr = _merge_keeping_urls(merged_arr, node)
+        return merged_arr
     objects = [node for node in branch_nodes if node.type == BehaviorType.OBJECT]
     if any(_has_url_node(node) for node in objects):
         # Object variants with URLs: one object holding every variant's keys.
@@ -401,20 +427,22 @@ def _classify_combiners(
 
     all_of = schema.get("allOf")
     if isinstance(all_of, list):
-        return _classify_all_of(schema, defs, all_of)
+        return _classify_all_of(schema, defs, all_of, seen=seen)
 
     return None
 
 
 def _classify_container(
-    schema: dict[str, Any], defs: Mapping[str, Any]
+    schema: dict[str, Any],
+    defs: Mapping[str, Any],
+    seen: frozenset[str] = frozenset(),
 ) -> BehaviorNode | None:
     """Classifies object or array schemas into structured BehaviorNodes."""
     schema_type = schema.get("type")
     if schema_type == "array" or "items" in schema:
         items = schema.get("items")
         elem_node = (
-            classify_schema_behavior(items, defs)
+            classify_schema_behavior(items, defs, seen=seen)
             if isinstance(items, dict)
             else BehaviorNode(BehaviorType.STATIC)
         )
@@ -432,16 +460,18 @@ def _classify_container(
             if "condition" in props:
                 return BehaviorNode(BehaviorType.CHECKABLE)
             shape = {
-                k: classify_schema_behavior(v, defs)
+                k: classify_schema_behavior(v, defs, seen=seen)
                 for k, v in props.items()
                 if isinstance(v, dict)
             }
             if "checks" in shape and shape["checks"].type == BehaviorType.CHECKABLE:
                 shape.setdefault("@checks", BehaviorNode(BehaviorType.CHECKABLE))
             return BehaviorNode(
-                BehaviorType.OBJECT, shape=shape, catchall=_url_catchall(schema, defs)
+                BehaviorType.OBJECT,
+                shape=shape,
+                catchall=_url_catchall(schema, defs, seen=seen),
             )
-        catchall = _url_catchall(schema, defs)
+        catchall = _url_catchall(schema, defs, seen=seen)
         if catchall is not None:
             return BehaviorNode(BehaviorType.OBJECT, shape={}, catchall=catchall)
 
@@ -449,7 +479,10 @@ def _classify_container(
 
 
 def classify_schema_behavior(
-    schema: Any, defs: Mapping[str, Any] | None = None
+    schema: Any,
+    defs: Mapping[str, Any] | None = None,
+    *,
+    seen: frozenset[str] = frozenset(),
 ) -> BehaviorNode:
     """Classifies a JSON Schema dictionary into a runtime BehaviorNode.
 
@@ -461,7 +494,7 @@ def classify_schema_behavior(
         defs: The `$defs` that `$ref`s resolve against. Defaults to the
             schema's own `$defs`.
     """
-    node = _classify_schema_shape(schema, defs)
+    node = _classify_schema_shape(schema, defs, seen=seen)
     url_context = url_context_of(schema)
     if url_context is None:
         return node
@@ -484,7 +517,10 @@ def classify_schema_behavior(
 
 
 def _classify_schema_shape(
-    schema: Any, defs: Mapping[str, Any] | None = None
+    schema: Any,
+    defs: Mapping[str, Any] | None = None,
+    *,
+    seen: frozenset[str] = frozenset(),
 ) -> BehaviorNode:
     """Classifies a schema, ignoring its `x-a2ui-url-context` annotation."""
     if not isinstance(schema, dict):
@@ -508,16 +544,22 @@ def _classify_schema_shape(
             )
         # A catalog-defined dynamic def (e.g. `DynamicDate`) is recognized by
         # the shape of the def it references.
-        if "$defs/" in ref and _is_dynamic_def(defs.get(ref_name)):
-            return BehaviorNode(
-                BehaviorType.DYNAMIC, is_boolean=(ref_name == "DynamicBoolean")
-            )
+        if "$defs/" in ref and ref_name in defs:
+            target = defs[ref_name]
+            if _is_dynamic_def(target):
+                return BehaviorNode(
+                    BehaviorType.DYNAMIC,
+                    is_boolean=(ref_name == "DynamicBoolean"),
+                    url_context=url_context_of(target),
+                )
+            if ref.startswith("#/$defs/") and ref_name not in seen:
+                return classify_schema_behavior(target, defs, seen=seen | {ref_name})
 
-    combiner = _classify_combiners(schema, defs)
+    combiner = _classify_combiners(schema, defs, seen=seen)
     if combiner is not None:
         return combiner
 
-    container = _classify_container(schema, defs)
+    container = _classify_container(schema, defs, seen=seen)
     if container is not None:
         return container
 
@@ -966,7 +1008,7 @@ class GenericBinder:
                 for index, item in enumerate(value)
             ]
         if not isinstance(value, str):
-            return None
+            return value
         return self.context.sanitize_url(
             value, url_context, UrlCheckInfo(property_name=_property_name_of(path))
         )
@@ -1257,7 +1299,10 @@ def _with_url_property_overrides(
 
     def apply(prop: str, url_context: Any, override_schema: bool) -> None:
         if not is_url_context_annotation(url_context):
-            return
+            raise ValueError(
+                f"Invalid URL context {url_context!r} for {model.type}.{prop}:"
+                " use 'media', 'navigation', 'embed', or 'none'."
+            )
         node = shape.get(prop) or tree.catchall or BehaviorNode(BehaviorType.STATIC)
         if node.type == BehaviorType.ARRAY:
             elem = node.element or BehaviorNode(BehaviorType.STATIC)
