@@ -51,6 +51,8 @@ You may follow these steps to contribute:
 
 Here are some additional things to keep in mind during the process:
 
+- **Follow conventional PR titles.** Use `<type>(<scope>): <subject>` (120 characters or fewer). If a PR makes a breaking change, add `!` after the type or scope (for example, `feat(web_core)!: ...`) and include either the `breaking-change` label or a `BREAKING CHANGE:` footer with migration details in the PR description.
+- **Do not edit `CHANGELOG.md` in feature PRs.** Package changelogs are generated at release time from commits, PR descriptions, and API diffs (enforced by [pr_lint.yml](.github/workflows/pr_lint.yml)). Only release PRs (or PRs carrying the `changelog-edit` label to fix an already-released section) modify package `CHANGELOG.md` files.
 - **Test your changes.** Before you submit a pull request, make sure that your changes work as expected.
 - **Be patient.** It may take some time for your pull request to be reviewed and merged.
 

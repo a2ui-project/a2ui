@@ -28,6 +28,7 @@ from .component_graph_bound import ComponentGraphBound
 from .component_model import ComponentModel
 from .validation_helpers import (
     MAX_GLOBAL_DEPTH,
+    ROOT_ID,
     analyze_topology,
     declares_composition_rules,
     validate_component_integrity,
@@ -290,9 +291,10 @@ class SurfaceComponentsModel:
         cfg = (config or ValidationConfig()).model_copy(
             update={"allow_orphan_components": True}
         )
+        root_id = cfg.root_id if cfg.root_id is not None else ROOT_ID
         return analyze_topology(
             self._components,
-            root_id=cfg.root_id,
+            root_id=root_id,
             config=cfg,
         )
 
@@ -304,8 +306,9 @@ class SurfaceComponentsModel:
         if not self._components:
             return
         cfg = config or ValidationConfig()
-        validate_component_integrity(self._components, root_id=cfg.root_id, config=cfg)
-        analyze_topology(self._components, root_id=cfg.root_id, config=cfg)
+        root_id = cfg.root_id if cfg.root_id is not None else ROOT_ID
+        validate_component_integrity(self._components, root_id=root_id, config=cfg)
+        analyze_topology(self._components, root_id=root_id, config=cfg)
 
     def validate_references(
         self,
@@ -339,11 +342,11 @@ class SurfaceComponentsModel:
         Args:
             new_components: The inbound component models.
             root_id: The surface root component id. A config whose `root_id`
-                is not the default `"root"` overrides it.
+                is not None overrides it.
             config: Validation settings; validation is skipped when None.
             surface_id: Optional ID of the target surface for error metadata.
         """
-        if config is not None and config.root_id != "root":
+        if config is not None and config.root_id is not None:
             root_id = config.root_id
         batch_index_map = self._build_batch_index_map(new_components, surface_id)
         if config is None:
