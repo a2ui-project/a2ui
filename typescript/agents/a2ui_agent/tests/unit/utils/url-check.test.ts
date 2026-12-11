@@ -157,6 +157,7 @@ describe('checkPayloadUrls', () => {
     );
     expect(result.blocked.map(b => [b.propertyName, b.context])).toEqual([
       ['imageUrl', 'media'],
+      ['pageUrl', 'navigation'],
       ['gallery[].thumbnailUrl', 'media'],
     ]);
   });
