@@ -20,15 +20,15 @@ import {fileURLToPath} from 'url';
 
 import {describe, expect, it} from 'vitest';
 
+import {Catalog} from '../../../src/internal/web-core.js';
 import {
   CatalogSchemaHelper,
   commonDefName,
   expectsOptionObjects,
   isActionSlot,
-} from '../../../../src/inference-formats/express/schema-helper.js';
-import {Catalog} from '../../../../src/internal/web-core.js';
-import {loadBasicCatalog} from '../../../helpers/basic-catalogs.js';
-import {loadConformanceCatalog} from '../../../helpers/conformance-catalogs.js';
+} from '../../../src/utils/schema-helper.js';
+import {loadBasicCatalog} from '../../helpers/basic-catalogs.js';
+import {loadConformanceCatalog} from '../../helpers/conformance-catalogs.js';
 
 const basicCatalogV10 = loadBasicCatalog('1.0');
 const basicCatalogV09 = loadBasicCatalog('v0.9');
@@ -36,7 +36,7 @@ const basicCatalogs = {'1.0': basicCatalogV10, 'v0.9': basicCatalogV09};
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const REPO_ROOT = path.resolve(__dirname, '../../../../../../..');
+const REPO_ROOT = path.resolve(__dirname, '../../../../../..');
 
 type Schema = Record<string, unknown>;
 
@@ -271,7 +271,7 @@ describe('CatalogSchemaHelper and Express schema utilities', () => {
     it('reproduces golden (static) labels for all 75 properties (51 static, 24 non-static)', () => {
       const instructionsPath = path.resolve(
         __dirname,
-        '../../../../../../../conformance/test_data/skills/express_catalog_instructions.txt',
+        '../../../../../../conformance/test_data/skills/express_catalog_instructions.txt',
       );
       const content = fs.readFileSync(instructionsPath, 'utf8');
 

@@ -31,6 +31,7 @@ import {ResponsePart, StreamPart} from '../../parser/response-part.js';
 import {ResponseStream} from '../../parser/response-stream.js';
 import {TextRun} from '../../parser/text-run.js';
 import {RendererState} from '../../utils/renderer-state.js';
+import {CatalogSchemaHelper} from '../../utils/schema-helper.js';
 import {ExpressCompiler, ExpressScopeSession, formatErrorMessage} from './compiler.js';
 import {
   ExpressCompilerError,
@@ -38,7 +39,6 @@ import {
   ExpressSyntaxError,
   ExpressValidationError,
 } from './errors.js';
-import {CatalogSchemaHelper} from './schema-helper.js';
 
 function createFrozenSet<T>(values: Iterable<T>): ReadonlySet<T> {
   const set = new Set<T>(values);
