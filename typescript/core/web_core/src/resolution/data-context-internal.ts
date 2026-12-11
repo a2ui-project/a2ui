@@ -24,6 +24,12 @@ import {A2uiExpressionError} from '../errors.js';
 import type {Signal} from '../reactivity/signals.js';
 import type {DataContext} from './data-context.js';
 
+/**
+ * The maximum allowed recursion depth for evaluating nested dynamic values or function calls.
+ * Prevents call stack exhaustion on deeply nested expression payloads.
+ */
+export const MAX_DYNAMIC_VALUE_DEPTH = 1_000;
+
 /** Evaluation flags carried by a scoped `DataContext` view. */
 export interface DataContextFlags {
   userActivated?: boolean;

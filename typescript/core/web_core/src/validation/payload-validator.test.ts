@@ -1000,7 +1000,7 @@ describe('PayloadValidator', () => {
             'component': 'Checked',
             '@metadata': {extensions: {com_example_trace: 't1'}},
             '@accessibility': {label: 'Name'},
-            '@checks': [{condition: true, message: 'Required'}],
+            '@checks': [{condition: {'@path': '/valid'}, message: 'Required'}],
           }),
         );
         assert.doesNotThrow(() =>
@@ -1009,7 +1009,7 @@ describe('PayloadValidator', () => {
             component: 'Checked',
             metadata: {extensions: {com_example_trace: 't1'}},
             accessibility: {label: 'Name'},
-            checks: [{condition: true, message: 'Required'}],
+            checks: [{condition: {'@path': '/valid'}, message: 'Required'}],
           }),
         );
       });

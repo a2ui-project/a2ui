@@ -17,6 +17,7 @@
 import type {z} from 'zod';
 
 import {A2uiMetadata} from '../common/metadata.js';
+import type {ComponentDefinition, FunctionDefinition} from './model/catalog_model.js';
 import type {JsonSchemaObject} from './spec_annotations.js';
 
 /**
@@ -26,6 +27,7 @@ import type {JsonSchemaObject} from './spec_annotations.js';
  * definition that no longer describes it.
  */
 const definitions = new WeakMap<object, JsonSchemaObject>();
+const modelDefinitions = new WeakMap<object, ComponentDefinition | FunctionDefinition>();
 
 /**
  * Returns the JSON Schema definition of a catalog entry that
@@ -120,9 +122,11 @@ export class JsonComponentApi {
     name: string,
     jsonSchema: JsonSchemaObject,
     deriveSchema: (jsonSchema: JsonSchemaObject) => z.ZodTypeAny,
+    modelDefinition?: ComponentDefinition,
   ) {
     this.name = name;
     definitions.set(this, jsonSchema);
+    if (modelDefinition) modelDefinitions.set(this, modelDefinition);
     defineViews(this, {
       schema: () => deriveSchema(jsonSchema),
       allowedParents: () => stringList(jsonSchema['allowedParents']),
@@ -136,6 +140,11 @@ export class JsonComponentApi {
   /** The component's JSON Schema definition, as its catalog document writes it. */
   get jsonSchema(): JsonSchemaObject {
     return definitions.get(this)!;
+  }
+
+  /** Canonical zero-dependency component definition derived from `jsonSchema`. */
+  get definition(): ComponentDefinition | undefined {
+    return modelDefinitions.get(this) as ComponentDefinition | undefined;
   }
 }
 
@@ -177,9 +186,11 @@ export class JsonFunctionApi {
     name: string,
     jsonSchema: JsonSchemaObject,
     deriveSchema: (jsonSchema: JsonSchemaObject) => z.ZodTypeAny,
+    modelDefinition?: FunctionDefinition,
   ) {
     this.name = name;
     definitions.set(this, jsonSchema);
+    if (modelDefinition) modelDefinitions.set(this, modelDefinition);
     // A map entry may write the call metadata as constant properties of the
     // call schema, before v1.0 lifted it to keywords.
     const props = isObject(jsonSchema['properties']) ? jsonSchema['properties'] : undefined;
@@ -205,5 +216,10 @@ export class JsonFunctionApi {
   /** The function's JSON Schema definition, as its catalog document writes it. */
   get jsonSchema(): JsonSchemaObject {
     return definitions.get(this)!;
+  }
+
+  /** Canonical zero-dependency function definition derived from `jsonSchema`. */
+  get definition(): FunctionDefinition | undefined {
+    return modelDefinitions.get(this) as FunctionDefinition | undefined;
   }
 }

@@ -14,164 +14,36 @@
  * limitations under the License.
  */
 
-import {z} from 'zod';
+import {getLegacySchemaAdapter} from './legacy_schema_adapter.js';
+import {isPlainRecord} from './model/format_validators.js';
+import {
+  coerceModelDynamicBoolean,
+  coerceModelTypeDynamicBooleans,
+} from './model/model_validator.js';
 
-/**
- * Matches the `REF:` description a `DynamicBoolean` schema carries, whether
- * it was defined in code (`REF:#/$defs/DynamicBoolean|...`) or loaded from a
- * catalog document (`REF:common_types.json#/$defs/DynamicBoolean|...`).
- */
-const DYNAMIC_BOOLEAN_REF = /^REF:[^|#]*#\/\$defs\/DynamicBoolean(?:\||$)/;
+/** The validity a v1.0 `ValidationResult` object carries, or `undefined`. */
+export const validityOf = (value: unknown): boolean | undefined =>
+  isPlainRecord(value) && typeof value['valid'] === 'boolean' ? value['valid'] : undefined;
 
-/**
- * The validity a v1.0 `ValidationResult` object carries, or `undefined` when
- * `value` is not one: an object whose `valid` member is a boolean.
- */
-export function validityOf(value: unknown): boolean | undefined {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return undefined;
-  }
-  const valid = (value as {valid?: unknown}).valid;
-  return typeof valid === 'boolean' ? valid : undefined;
+/** Coerces a resolved `DynamicBoolean` value to a boolean. */
+export const coerceDynamicBoolean = (value: unknown): boolean => coerceModelDynamicBoolean(value);
+
+/** Whether `schema` is the common `DynamicBoolean` type, possibly wrapped. */
+export function isDynamicBooleanSchema(schema: unknown): boolean {
+  const adapter = getLegacySchemaAdapter();
+  if (!schema || !adapter?.isLegacySchema(schema)) return false;
+  const {type} = adapter.toTypeDefinition(schema);
+  return type.type === 'boolean' && type.dynamic === true;
 }
 
-/**
- * Coerces a resolved `DynamicBoolean` value to a boolean.
- *
- * - A boolean is returned unchanged.
- * - A `ValidationResult` object (an object with a boolean `valid` member)
- *   coerces to its `valid` boolean.
- * - A string coerces to `true` only when it equals `"true"`
- *   case-insensitively; `"false"` and all other strings coerce to `false`.
- * - A number coerces to `value !== 0` (`NaN` coerces to `false`).
- * - `null`, `undefined`, any other object, or any array coerces to `false`.
- */
-export function coerceDynamicBoolean(value: unknown): boolean {
-  if (typeof value === 'boolean') {
-    return value;
-  }
-  const valid = validityOf(value);
-  if (valid !== undefined) {
-    return valid;
-  }
-  if (typeof value === 'string') {
-    return value.toLowerCase() === 'true';
-  }
-  if (typeof value === 'number') {
-    return value !== 0 && !Number.isNaN(value);
-  }
-  return false;
+/** Coerces every value in `value` that `schema` types as `DynamicBoolean` to a boolean. */
+export function coerceDynamicBooleans(schema: unknown, value: unknown): unknown {
+  const adapter = getLegacySchemaAdapter();
+  if (!schema || !adapter?.isLegacySchema(schema)) return value;
+  const {type, types} = adapter.toTypeDefinition(schema);
+  return coerceModelTypeDynamicBooleans(type, value, types);
 }
 
-/** The schema inside a wrapper such as `optional()`, or `undefined`. */
-function innerSchema(schema: z.ZodTypeAny): z.ZodTypeAny | undefined {
-  const def = schema._def as {
-    typeName?: string;
-    innerType?: z.ZodTypeAny;
-    schema?: z.ZodTypeAny;
-    type?: z.ZodTypeAny;
-    getter?: () => z.ZodTypeAny;
-  };
-  switch (def.typeName) {
-    case 'ZodOptional':
-    case 'ZodNullable':
-    case 'ZodDefault':
-    case 'ZodCatch':
-    case 'ZodBranded':
-    case 'ZodReadonly':
-      return def.innerType;
-    case 'ZodEffects':
-      return def.schema;
-    case 'ZodLazy':
-      return def.getter?.();
-    default:
-      return undefined;
-  }
-}
-
-/**
- * Whether `schema` is the common `DynamicBoolean` type, possibly wrapped.
- *
- * The type is recognized by the `REF:` description every copy of it carries,
- * so a schema defined in code and one loaded from a catalog document are
- * treated alike.
- */
-export function isDynamicBooleanSchema(schema: z.ZodTypeAny): boolean {
-  let current: z.ZodTypeAny | undefined = schema;
-  while (current) {
-    if (typeof current.description === 'string' && DYNAMIC_BOOLEAN_REF.test(current.description)) {
-      return true;
-    }
-    current = innerSchema(current);
-  }
-  return false;
-}
-
-/** The schema under every wrapper, such as `optional()` or `default()`. */
-function unwrap(schema: z.ZodTypeAny): z.ZodTypeAny {
-  let current = schema;
-  for (let inner = innerSchema(current); inner; inner = innerSchema(current)) {
-    current = inner;
-  }
-  return current;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/**
- * Coerces every value in `value` that `schema` types as `DynamicBoolean`
- * to a boolean using {@link coerceDynamicBoolean}.
- *
- * Follows the schema through object properties, array items and wrappers
- * such as `optional()`. Returns `value` itself when nothing is coerced.
- *
- * @param schema The schema of `value`, such as a function's argument schema.
- * @param value The resolved value to coerce.
- * @return `value`, with every `DynamicBoolean` position coerced to a boolean.
- */
-export function coerceDynamicBooleans(schema: z.ZodTypeAny, value: unknown): unknown {
-  if (isDynamicBooleanSchema(schema)) {
-    return coerceDynamicBoolean(value);
-  }
-  if (typeof value !== 'object' || value === null) {
-    return value;
-  }
-  const core = unwrap(schema);
-  const def = core._def as {typeName?: string; type?: z.ZodTypeAny};
-  if (def.typeName === 'ZodArray' && Array.isArray(value) && def.type) {
-    const itemSchema = def.type;
-    let changed = false;
-    const items = value.map(item => {
-      const coerced = coerceDynamicBooleans(itemSchema, item);
-      changed ||= coerced !== item;
-      return coerced;
-    });
-    return changed ? items : value;
-  }
-  if (def.typeName === 'ZodObject' && isPlainObject(value)) {
-    const shape = (core as z.ZodObject<z.ZodRawShape>).shape;
-    let changed = false;
-    const result: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value)) {
-      const propertySchema = shape[key];
-      const coerced = propertySchema ? coerceDynamicBooleans(propertySchema, item) : item;
-      changed ||= coerced !== item;
-      result[key] = coerced;
-    }
-    return changed ? result : value;
-  }
-  return value;
-}
-
-/**
- * Coerces every `DynamicBoolean` position in `value` according to `schema`.
- *
- * @param schema The schema of `value`, such as a function's argument schema.
- * @param value The resolved value to coerce.
- * @return `value`, with every `DynamicBoolean` position coerced to a boolean.
- */
-export function coerceValidationResults(schema: z.ZodTypeAny, value: unknown): unknown {
-  return coerceDynamicBooleans(schema, value);
-}
+/** Coerces every `DynamicBoolean` position in `value` according to `schema`. */
+export const coerceValidationResults = (schema: unknown, value: unknown): unknown =>
+  coerceDynamicBooleans(schema, value);
