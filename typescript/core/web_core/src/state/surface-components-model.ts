@@ -243,50 +243,63 @@ export class SurfaceComponentsModel {
       }
     }
 
-    const visited = new Set<string>();
+    // Memoize subtree heights so revisiting a cached node still enforces
+    // `maxDepth` regardless of traversal order or shared-node DAG paths.
+    const heights = new Map<string, number>();
     const recursionStack = new Set<string>();
 
-    const dfs = (nodeId: string, depth: number) => {
+    const dfs = (nodeId: string, depth: number): number => {
       if (depth > maxDepth) {
         throw new A2uiRecursionError(
           `Global recursion limit exceeded: logical depth > ${maxDepth}`,
         );
       }
 
-      visited.add(nodeId);
+      const cachedHeight = heights.get(nodeId);
+      if (cachedHeight !== undefined) {
+        if (depth + cachedHeight > maxDepth) {
+          throw new A2uiRecursionError(
+            `Global recursion limit exceeded: logical depth > ${maxDepth}`,
+          );
+        }
+        return cachedHeight;
+      }
+
       recursionStack.add(nodeId);
 
-      const childIds = this.getChildIds(nodeId);
-      for (const childId of childIds) {
+      let height = 0;
+      for (const childId of this.getChildIds(nodeId)) {
         if (!this.components.has(childId)) {
           continue;
         }
-        if (!visited.has(childId)) {
-          dfs(childId, depth + 1);
-        } else if (recursionStack.has(childId)) {
+        if (recursionStack.has(childId)) {
           throw new A2uiRecursionError(
             `Circular reference detected involving component '${childId}'`,
           );
         }
+        const childHeight = dfs(childId, depth + 1);
+        if (childHeight + 1 > height) {
+          height = childHeight + 1;
+        }
       }
 
       recursionStack.delete(nodeId);
+      heights.set(nodeId, height);
+      return height;
     };
 
     if (allowMissingRoot) {
       const sortedIds = Array.from(this.components.keys()).sort();
       for (const nodeId of sortedIds) {
-        if (!visited.has(nodeId)) {
+        if (!heights.has(nodeId)) {
           dfs(nodeId, 0);
         }
       }
-    } else {
-      if (this.components.has(rootId)) {
-        dfs(rootId, 0);
-      }
+    } else if (this.components.has(rootId)) {
+      dfs(rootId, 0);
     }
 
-    return visited;
+    return new Set(heights.keys());
   }
 
   /**
