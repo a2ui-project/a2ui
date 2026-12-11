@@ -428,4 +428,122 @@ void main() {
       },
     );
   });
+
+  group('DataModel atomic writes on invalid paths', () {
+    const int overLimit = maxAutoVivifyIndex + 1;
+
+    final cases = <({String name, Object? initial, String path})>[
+      (
+        name: 'empty root auto-vivified list',
+        initial: <String, Object?>{},
+        path: '/newArray/$overLimit',
+      ),
+      (
+        name: 'deep auto-vivified list with trailing segment',
+        initial: <String, Object?>{},
+        path: '/a/newArray/$overLimit/field',
+      ),
+      (
+        name: 'null intermediate map slot',
+        initial: <String, Object?>{'user': null},
+        path: '/user/items/$overLimit',
+      ),
+      (
+        name: 'existing list padded before out-of-bounds child index',
+        initial: <String, Object?>{
+          'items': <Object?>['a'],
+        },
+        path: '/items/5/$overLimit',
+      ),
+      (
+        name: 'null element inside existing list',
+        initial: <String, Object?>{
+          'items': <Object?>[null],
+        },
+        path: '/items/0/nested/$overLimit',
+      ),
+      (
+        name: 'multi-dimensional auto-vivified lists',
+        initial: <String, Object?>{},
+        path: '/a/0/$overLimit',
+      ),
+      (
+        name: 'list root padded before out-of-bounds child index',
+        initial: <Object?>['a'],
+        path: '/5/$overLimit',
+      ),
+      (
+        name: 'non-numeric segment on nested existing list',
+        initial: <String, Object?>{
+          'items': <Object?>[
+            <Object?>['a'],
+          ],
+        },
+        path: '/items/0/bad',
+      ),
+      (
+        name: 'primitive intermediate segment',
+        initial: <String, Object?>{'a': 'primitive'},
+        path: '/a/b/$overLimit',
+      ),
+    ];
+
+    for (final testCase in cases) {
+      test(
+        'leaves state unchanged and skips notifications (${testCase.name})',
+        () {
+          final model = DataModel(testCase.initial);
+          addTearDown(model.dispose);
+
+          var notifications = 0;
+          model.subscribe<Object?>('/', (_) => notifications++);
+
+          expect(
+            () => model.set(testCase.path, 'x'),
+            throwsA(
+              isA<A2uiDataError>().having(
+                (A2uiDataError e) => e.path,
+                'path',
+                testCase.path,
+              ),
+            ),
+          );
+
+          expect(model.get('/'), equals(testCase.initial));
+          if (testCase.initial is List<Object?>) {
+            expect(
+              (model.get('/')! as List<Object?>).length,
+              (testCase.initial! as List<Object?>).length,
+            );
+          } else if (testCase.initial is Map<String, Object?>) {
+            final Object? initialItems =
+                (testCase.initial! as Map<String, Object?>)['items'];
+            if (initialItems is List<Object?>) {
+              expect(
+                (model.get('/items')! as List<Object?>).length,
+                initialItems.length,
+              );
+            }
+          }
+          expect(notifications, 0);
+        },
+      );
+    }
+
+    test(
+      'allows large numeric keys on existing maps and exact maxAutoVivifyIndex',
+      () {
+        final model = DataModel(<String, Object?>{'map': <String, Object?>{}});
+        addTearDown(model.dispose);
+
+        model.set('/map/$overLimit', 'nested');
+        model.set('/$overLimit', 'root');
+        expect(model.get('/map/$overLimit'), 'nested');
+        expect(model.get('/$overLimit'), 'root');
+
+        model.set('/b/arr/$maxAutoVivifyIndex', 'boundary');
+        expect(model.get('/b/arr/$maxAutoVivifyIndex'), 'boundary');
+      },
+    );
+  });
 }
