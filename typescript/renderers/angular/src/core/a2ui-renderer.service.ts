@@ -39,8 +39,6 @@ import {
   registerSurfaceGroupInjector,
   setDefaultUniversalInjector,
 } from '../catalog/angular_wc_host';
-import {setMarkdownRenderer} from '@a2ui/web_core/universal';
-import {MarkdownRenderer} from './markdown';
 import {initializeAngularReactivity} from './reactivity';
 
 /**
@@ -113,11 +111,6 @@ export class A2uiRendererService implements OnDestroy {
     // Angular components wrapped as Web Components need an injector when a universal container
     // creates them outside of ComponentHostComponent.
     setDefaultUniversalInjector(this._injector);
-    // Universal basic catalog elements render markdown through web_core's global renderer.
-    const markdownRenderer = this._injector.get(MarkdownRenderer, null);
-    if (markdownRenderer) {
-      setMarkdownRenderer((markdown, options) => markdownRenderer.render(markdown, options));
-    }
     this._messageProcessor = new MessageProcessor<AngularComponentImplementation>(
       this._config?.catalogs ?? [],
       this._config?.actionHandler,
