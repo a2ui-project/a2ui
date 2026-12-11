@@ -33,12 +33,13 @@ typedef UrlRewriteHook = String? Function(
 /// expect only URLs written that way to pass. An IPv6 entry (`[::1]`)
 /// matches the same address in any valid form (`[0:0::1]`).
 ///
-/// A context left out (null) keeps the baseline checks only; an empty list
-/// blocks every `http(s)` URL in that context. Once a context has a list,
-/// relative URLs are blocked for it unless the context is in
-/// `allowRelative`. URLs without a host (`data:` media, `mailto:` and `tel:`
-/// links) make no request to a server, so the lists don't apply to them; the
-/// baseline still limits them to their contexts.
+/// Omitted contexts fail closed: leaving out `media`, `navigation`, or
+/// `embed` defaults to an empty list, blocking every `http(s)` and relative
+/// URL in that context (unless `allowRelative` opts in). Only `https:` URLs
+/// are allowed by default; list a context in `allowHttp` to opt into
+/// plaintext `http:` for that context. URLs without a host (`data:` media,
+/// `mailto:` and `tel:` links) make no request to a server, so the lists
+/// don't apply to them; the baseline still limits them to their contexts.
 ///
 /// ```dart
 /// MessageProcessor(
@@ -54,10 +55,12 @@ typedef UrlRewriteHook = String? Function(
 /// );
 /// ```
 class AllowlistUrlSecurityPolicy extends UrlSecurityPolicy {
-  /// Creates an allowlist policy from host lists per context, plus the
-  /// contexts that keep relative URLs ([allowRelative]), rewrite hooks per
-  /// context ([rewrite], whose output still has to pass the baseline), the
-  /// SVG data URL opt-in, and URL properties of catalogs the host can't edit.
+  /// Creates an allowlist policy from host lists per context (omitted
+  /// contexts default to empty lists), plus the contexts that allow relative
+  /// URLs ([allowRelative]), the contexts that opt into plaintext `http:`
+  /// ([allowHttp]), rewrite hooks per context ([rewrite], whose output still
+  /// has to pass the baseline), the SVG data URL opt-in, and URL properties
+  /// of catalogs the host can't edit.
   ///
   /// Throws [ArgumentError] if a host entry is not a host, a host with a
   /// port, or a `*.` subdomain wildcard, if it has non-ASCII characters
@@ -69,21 +72,26 @@ class AllowlistUrlSecurityPolicy extends UrlSecurityPolicy {
     List<String>? navigation,
     List<String>? embed,
     Set<UrlContext> allowRelative = const {},
+    Set<UrlContext> allowHttp = const {},
     Map<UrlContext, UrlRewriteHook> rewrite = const {},
     this.allowedMediaDataTypes = const <String>[],
     this.urlProperties,
   }) : _allowRelative = Set.unmodifiable(allowRelative),
+       _allowHttp = Set.unmodifiable(allowHttp),
        _rewrite = Map.unmodifiable(rewrite),
        _matchers = Map.unmodifiable({
-         if (media != null)
-           UrlContext.media: _HostMatcher.compile(media, UrlContext.media),
-         if (navigation != null)
-           UrlContext.navigation: _HostMatcher.compile(
-             navigation,
-             UrlContext.navigation,
-           ),
-         if (embed != null)
-           UrlContext.embed: _HostMatcher.compile(embed, UrlContext.embed),
+         UrlContext.media: _HostMatcher.compile(
+           media ?? const <String>[],
+           UrlContext.media,
+         ),
+         UrlContext.navigation: _HostMatcher.compile(
+           navigation ?? const <String>[],
+           UrlContext.navigation,
+         ),
+         UrlContext.embed: _HostMatcher.compile(
+           embed ?? const <String>[],
+           UrlContext.embed,
+         ),
        });
 
   @override
@@ -94,6 +102,7 @@ class AllowlistUrlSecurityPolicy extends UrlSecurityPolicy {
 
   final Map<UrlContext, _HostMatcher> _matchers;
   final Set<UrlContext> _allowRelative;
+  final Set<UrlContext> _allowHttp;
   final Map<UrlContext, UrlRewriteHook> _rewrite;
 
   @override
@@ -104,13 +113,17 @@ class AllowlistUrlSecurityPolicy extends UrlSecurityPolicy {
       allowedMediaDataTypes: allowedMediaDataTypes,
     );
     if (kind == null) return null;
-    final _HostMatcher? matcher = _matchers[context];
-    if (matcher != null) {
-      if (kind == BaselineUrlKind.relative &&
-          !_allowRelative.contains(context)) {
+    final _HostMatcher matcher = _matchers[context]!;
+    if (kind == BaselineUrlKind.relative && !_allowRelative.contains(context)) {
+      return null;
+    }
+    if (kind == BaselineUrlKind.http) {
+      if (url.length >= 5 &&
+          url.substring(0, 5).toLowerCase() == 'http:' &&
+          !_allowHttp.contains(context)) {
         return null;
       }
-      if (kind == BaselineUrlKind.http && !matcher.matches(url)) return null;
+      if (!matcher.matches(url)) return null;
     }
     final UrlRewriteHook? rewrite = _rewrite[context];
     if (rewrite == null) return url;

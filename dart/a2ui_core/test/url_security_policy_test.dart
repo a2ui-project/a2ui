@@ -226,6 +226,7 @@ void main() {
 
     test('checks what the rewrite hook returns with the baseline', () {
       final policy = AllowlistUrlSecurityPolicy(
+        media: ['cdn.example.com'],
         rewrite: {UrlContext.media: (_, _, _) => 'javascript:alert(1)'},
       );
 
@@ -238,6 +239,7 @@ void main() {
     test('passes the context and info to the rewrite hook', () {
       final seen = <(UrlContext, UrlCheckInfo?)>[];
       final policy = AllowlistUrlSecurityPolicy(
+        media: ['a.example'],
         rewrite: {
           UrlContext.media: (url, context, info) {
             seen.add((context, info));
@@ -252,6 +254,38 @@ void main() {
         info: info,
       );
       expect(seen, [(UrlContext.media, info)]);
+    });
+
+    test('requires https by default and allows http only via allowHttp', () {
+      final httpsOnly = AllowlistUrlSecurityPolicy(media: ['cdn.example.com']);
+      expect(
+        httpsOnly.sanitizeUrl('http://cdn.example.com/a.png', UrlContext.media),
+        isNull,
+      );
+      final withHttp = AllowlistUrlSecurityPolicy(
+        media: ['cdn.example.com'],
+        allowHttp: {UrlContext.media},
+      );
+      expect(
+        withHttp.sanitizeUrl('http://cdn.example.com/a.png', UrlContext.media),
+        'http://cdn.example.com/a.png',
+      );
+    });
+
+    test('blocks omitted contexts by default (fail-closed)', () {
+      final mediaOnly = AllowlistUrlSecurityPolicy(media: ['cdn.example.com']);
+      expect(
+        mediaOnly.sanitizeUrl(
+          'https://anywhere.example/',
+          UrlContext.navigation,
+        ),
+        isNull,
+      );
+      expect(mediaOnly.sanitizeUrl('/page', UrlContext.navigation), isNull);
+      expect(
+        mediaOnly.sanitizeUrl('mailto:a@example.org', UrlContext.navigation),
+        'mailto:a@example.org',
+      );
     });
   });
 
@@ -874,6 +908,7 @@ void main() {
       final processor = MessageProcessor<ComponentApi>(
         catalogs: [BasicCatalog.v0_9()],
         urlSecurityPolicy: AllowlistUrlSecurityPolicy(
+          media: ['cdn.example.com'],
           rewrite: {
             UrlContext.media: (url, _, _) =>
                 'https://proxy.example.com/?u=${Uri.encodeComponent(url)}',
@@ -1119,6 +1154,7 @@ void main() {
     final processor = MessageProcessor<ComponentApi>(
       catalogs: [BasicCatalog.v1_0(openUrl: opened.add)],
       urlSecurityPolicy: AllowlistUrlSecurityPolicy(
+        navigation: ['example.com'],
         rewrite: {
           UrlContext.navigation: (url, _, _) =>
               'https://go.example.com/?u=${Uri.encodeComponent(url)}',

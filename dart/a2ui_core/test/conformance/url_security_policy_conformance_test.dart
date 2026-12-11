@@ -31,6 +31,7 @@ const Map<String, Set<String>> _knownKeys = {
     'navigation',
     'embed',
     'allowRelative',
+    'allowHttp',
     'allowedMediaDataTypes',
     'rewrite',
   },
@@ -119,6 +120,10 @@ UrlSecurityPolicy _buildPolicy(Map<String, Object?> spec) {
     embed: _hosts(spec['embed']),
     allowRelative: {
       for (final Object? context in spec['allowRelative'] as List? ?? const [])
+        _context(context),
+    },
+    allowHttp: {
+      for (final Object? context in spec['allowHttp'] as List? ?? const [])
         _context(context),
     },
     rewrite: rewrite,

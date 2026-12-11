@@ -270,9 +270,10 @@ bool _isAllowedDataMediaUrl(String url, List<String> allowedMediaDataTypes) {
 ///
 /// 1. Control characters, spaces, and backslashes are rejected anywhere in
 ///    the URL, including at its ends.
-/// 2. `http:` and `https:` URLs need `//` and a host (`https:evil.example`
-///    and protocol-relative `//evil.example` are rejected). A host whose
-///    last label is a number must be a dotted-decimal IPv4 address (see
+/// 2. `http:` and `https:` URLs need `//`, a host, and no userinfo (`@` in
+///    the authority is rejected, as are `https:evil.example` and
+///    protocol-relative `//evil.example`). A host whose last label is a
+///    number must be a dotted-decimal IPv4 address (see
 ///    [isAmbiguousNumericHost]), and a host may not contain non-ASCII
 ///    characters or escapes browsers reject.
 /// 3. `data:` URLs are allowed only as `media`, only with an `image/*`,
@@ -375,16 +376,17 @@ String? checkUrlBaseline(
     : url! as String;
 
 /// The parsed URL of an absolute `http(s)` [url] with a non-empty host, or
-/// null when it can't be parsed, has no host, or has a port above 65535 or
-/// with characters other than ASCII digits (both of which `Uri` accepts, as
-/// `:8080\u00a0`, but the other SDKs' URL parsers reject).
+/// null when it can't be parsed, has userinfo (`@` in the authority), has no
+/// host, or has a port above 65535 or with characters other than ASCII digits
+/// (both of which `Uri` accepts, as `:8080\u00a0`, but the other SDKs' URL
+/// parsers reject).
 ///
 /// Package-internal.
 Uri? parseUrlHost(String url) {
   final String authority = _rawAuthority.firstMatch(url)?.group(1) ?? '';
+  if (authority.contains('@')) return null;
   final int portStart = authority.lastIndexOf(':');
   if (portStart > authority.lastIndexOf(']') &&
-      portStart > authority.lastIndexOf('@') &&
       !_asciiDigits.hasMatch(authority.substring(portStart + 1))) {
     return null;
   }
