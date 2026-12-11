@@ -265,6 +265,8 @@ This message is used to send or update the data that populates the UI components
 - `path` (string, optional): A JSON Pointer to the location in the data model to update. Defaults to `/`.
 - `value` (any, required): The new value for the specified path. To delete the key/value at `path`, set `value` explicitly to `null`.
 
+**Array Index Limit:** Renderers MUST reject any path containing a numeric array index greater than 10000 (whether targeting an existing array or auto-vivifying a new one, as an intermediate or leaf segment) without applying partial mutations to the data model, reporting the failure to the agent as a validation error with the VALIDATION_FAILED error code. This prevents a single message from allocating oversized lists or amplifying sparse arrays into huge serialized payloads.
+
 **Example:**
 
 ```json
@@ -1040,6 +1042,7 @@ The agent sends `updateDataModel` messages to modify the renderer's data model. 
 - If the path exists, the value is updated.
 - If the path does not exist, the value is created.
 - If the value is `null`, the key at that path is removed.
+- Any numeric array index in path greater than 10000 MUST be rejected without mutating the data model, raising a VALIDATION_FAILED error.
 
 The `updateDataModel` message replaces the value at the specified `path` with the new content. If `path` is omitted (or is `/`), the entire data model for the surface is replaced.
 
