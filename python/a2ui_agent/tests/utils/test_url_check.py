@@ -173,6 +173,7 @@ def test_custom_catalog_marks_nested_props_and_none() -> None:
     )
     assert [(b.property_name, b.context) for b in result.blocked] == [
         ("imageUrl", "media"),
+        ("pageUrl", "navigation"),
         ("gallery[].thumbnailUrl", "media"),
     ]
 
