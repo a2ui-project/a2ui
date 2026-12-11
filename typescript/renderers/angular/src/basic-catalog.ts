@@ -14,14 +14,9 @@
  * limitations under the License.
  */
 
-import {EnvironmentProviders, Inject, Injectable, InjectionToken, Optional} from '@angular/core';
-import {provideA2Ui, type RendererConfiguration} from './core/a2ui-renderer.service';
-import {
-  AngularCatalog,
-  type AngularComponentImplementation,
-  createComponentImplementation,
-} from './catalog/types';
-import {UniversalOnlyComponent} from './catalog/universal_only.component';
+import {Inject, Injectable, InjectionToken, Optional} from '@angular/core';
+import {AngularCatalog, type AngularComponentImplementation} from './catalog/types';
+import {ɵcreateBasicCatalogFactory} from './catalog/basic_catalog_components';
 import {
   BASIC_FUNCTIONS,
   createBasicCatalogFunctions,
@@ -50,32 +45,35 @@ import {FunctionImplementation} from '@a2ui/web_core';
 import type {WebComponentImplementation} from '@a2ui/web_core/universal';
 import {z} from 'zod';
 
-/**
- * The set of default Angular universal implementations for each component in the v1.0 basic catalog.
- * Using string literals as keys, to survive property renaming, as these names need to match the JSON payload.
- */
-// Ignore Prettier to preserve quoted keys, needed to survive property renaming.
-// prettier-ignore
-const DEFAULT_COMPONENT_IMPLEMENTATIONS: Record<string, AngularComponentImplementation> = {
-  'text': createComponentImplementation(A2uiText, UniversalOnlyComponent),
-  'row': createComponentImplementation(A2uiRow, UniversalOnlyComponent),
-  'column': createComponentImplementation(A2uiColumn, UniversalOnlyComponent),
-  'button': createComponentImplementation(A2uiButton, UniversalOnlyComponent),
-  'textField': createComponentImplementation(A2uiTextField, UniversalOnlyComponent),
-  'image': createComponentImplementation(A2uiImage, UniversalOnlyComponent),
-  'icon': createComponentImplementation(A2uiIcon, UniversalOnlyComponent),
-  'video': createComponentImplementation(A2uiVideo, UniversalOnlyComponent),
-  'audioPlayer': createComponentImplementation(A2uiAudioPlayer, UniversalOnlyComponent),
-  'list': createComponentImplementation(A2uiList, UniversalOnlyComponent),
-  'card': createComponentImplementation(A2uiCard, UniversalOnlyComponent),
-  'tabs': createComponentImplementation(A2uiTabs, UniversalOnlyComponent),
-  'modal': createComponentImplementation(A2uiModal, UniversalOnlyComponent),
-  'divider': createComponentImplementation(A2uiDivider, UniversalOnlyComponent),
-  'checkBox': createComponentImplementation(A2uiCheckBox, UniversalOnlyComponent),
-  'choicePicker': createComponentImplementation(A2uiChoicePicker, UniversalOnlyComponent),
-  'slider': createComponentImplementation(A2uiSlider, UniversalOnlyComponent),
-  'dateTimeInput': createComponentImplementation(A2uiDateTimeInput, UniversalOnlyComponent),
-} as const;
+const V1_BASIC_CATALOG = ɵcreateBasicCatalogFactory({
+  defaultId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+  protocolVersion: '1.0',
+  components: {
+    A2uiText,
+    A2uiRow,
+    A2uiColumn,
+    A2uiButton,
+    A2uiTextField,
+    A2uiImage,
+    A2uiIcon,
+    A2uiVideo,
+    A2uiAudioPlayer,
+    A2uiList,
+    A2uiCard,
+    A2uiTabs,
+    A2uiModal,
+    A2uiDivider,
+    A2uiCheckBox,
+    A2uiChoicePicker,
+    A2uiSlider,
+    A2uiDateTimeInput,
+  },
+  createFunctions: createBasicCatalogFunctions,
+  defaultThemeSchema: BasicCatalogThemeSchema,
+});
+
+const DEFAULT_COMPONENT_IMPLEMENTATIONS: Record<string, AngularComponentImplementation> =
+  V1_BASIC_CATALOG.defaultComponents;
 
 /**
  * Interface for specifying overrides and configuration for the v1.0 basic catalog.
@@ -134,19 +132,7 @@ export {BASIC_FUNCTIONS};
  */
 export class BasicCatalogBase extends AngularCatalog {
   constructor(options: BasicCatalogOptions = {}) {
-    const id = options.id ?? 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
-    const functions = options.functions ?? createBasicCatalogFunctions({locale: options.locale});
-
-    const overrides = options.components ?? {};
-    const components: Array<AngularComponentImplementation | WebComponentImplementation> = [
-      ...Object.entries(DEFAULT_COMPONENT_IMPLEMENTATIONS).map(([key, defaultValue]) => {
-        const impl = overrides[key] ?? defaultValue;
-        return impl.name ? impl : {...impl, name: defaultValue.name || key};
-      }),
-      ...(options.extraComponents ?? []),
-    ];
-
-    super(id, '1.0', components, functions, options.themeSchema ?? BasicCatalogThemeSchema);
+    super(...V1_BASIC_CATALOG.resolveCatalogArgs(options));
   }
 }
 
@@ -168,12 +154,5 @@ export class BasicCatalog extends BasicCatalogBase {
 
 /**
  * Provides the A2UI v1.0 renderer configuration.
- *
- * @param configOrFactory The configuration or a factory function that returns the configuration.
- * @return The providers for the A2UI renderer.
  */
-export function provideA2UI(
-  configOrFactory: RendererConfiguration | (() => RendererConfiguration),
-): EnvironmentProviders {
-  return provideA2Ui(configOrFactory);
-}
+export {provideA2Ui as provideA2UI} from './core/a2ui-renderer.service';

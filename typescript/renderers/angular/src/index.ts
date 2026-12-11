@@ -57,3 +57,4 @@ export {
   type BasicCatalogOptions,
   provideA2UI,
 } from './basic-catalog';
+export {ɵcreateBasicCatalogFactory} from './catalog/basic_catalog_components';
