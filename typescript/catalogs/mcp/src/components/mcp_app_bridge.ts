@@ -500,7 +500,7 @@ export class McpAppBridge {
       return {isError: true};
     }
     const href = this.options.sanitizeUrl
-      ? this.options.sanitizeUrl(parsed.href, 'navigation')
+      ? this.options.sanitizeUrl(url, 'navigation')
       : parsed.href;
     if (href === undefined) {
       console.warn(`${LOG_PREFIX} ui/open-link URL blocked by the URL security policy`);

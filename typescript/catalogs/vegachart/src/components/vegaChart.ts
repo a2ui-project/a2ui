@@ -146,19 +146,23 @@ async function defaultVegaLoader(): Promise<VegaBaseLoader> {
 }
 
 let tooltipFormatter: VegaTooltipFormatter | undefined;
+let tooltipFormatterPromise: Promise<void> | undefined;
 
 /**
- * Starts loading `vega-tooltip`'s formatter, which `vega-embed` loads too.
- * Until it has loaded, tooltips render empty.
+ * Loads `vega-tooltip`'s formatter, which `vega-embed` loads too.
+ * Clears the cached promise on rejection so a transient failure can retry.
  */
-function loadTooltipFormatter(): void {
-  if (tooltipFormatter) return;
-  void import('vega-tooltip').then(
+function loadTooltipFormatter(): Promise<void> {
+  if (tooltipFormatter) return Promise.resolve();
+  tooltipFormatterPromise ??= import('vega-tooltip').then(
     module => {
       tooltipFormatter = (module as unknown as {formatValue: VegaTooltipFormatter}).formatValue;
     },
-    () => {},
+    () => {
+      tooltipFormatterPromise = undefined;
+    },
   );
+  return tooltipFormatterPromise;
 }
 
 const defaultTooltipFormatter: VegaTooltipFormatter = (...args) =>
@@ -864,7 +868,11 @@ export class A2uiVegaChartElement extends A2uiLitElement<
 
       const sanitizeUrl = (url: string, context: UrlContext) => this.sanitizeChartUrl(url, context);
       const loader = createUrlPolicyLoader(defaultVegaLoader(), sanitizeUrl);
-      loadTooltipFormatter();
+      await loadTooltipFormatter();
+      if (abortController.signal.aborted) {
+        releaseCssUrlGuard();
+        return;
+      }
       const formatTooltip = createUrlPolicyTooltipFormatter(defaultTooltipFormatter, sanitizeUrl);
       const embed = this.embedFn ?? A2uiVegaChartElement.defaultEmbedFn;
       const result = await embed(wrapper, transformedSpec, {
@@ -896,7 +904,10 @@ export class A2uiVegaChartElement extends A2uiLitElement<
       }
     } catch (e) {
       releaseCssUrlGuard();
+      // A failed embed can leave a live Vega view in its wrapper. Detach it so
+      // that view can't load URLs without the guard.
       if (!abortController.signal.aborted) {
+        container.replaceChildren();
         console.error('A2uiVegaChart Error:', e);
       }
     }

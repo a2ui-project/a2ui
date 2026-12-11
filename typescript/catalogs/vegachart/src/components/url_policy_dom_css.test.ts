@@ -163,9 +163,10 @@ describe('url_policy_dom_css', () => {
     assert.strictEqual(root.style.cursor, 'default');
     assert.strictEqual(rect.hasAttribute('fill'), false);
 
+    // Host document.body cursor is not mutated by the chart's observer.
     document.body.style.cursor = `url(${EVIL_URL}), auto`;
     await Promise.resolve();
-    assert.strictEqual(document.body.style.cursor, 'default');
+    assert.strictEqual(document.body.style.cursor, `url(${EVIL_URL}), auto`);
     document.body.style.cursor = '';
   });
 });
