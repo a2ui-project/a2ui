@@ -36,6 +36,7 @@ import {
   type A2uiMetadata,
   ComponentContext,
   type ComponentNode,
+  type MarkdownRenderer as MarkdownRendererFn,
   ResolvedBinding,
   SurfaceModel,
   Subscription,
@@ -43,6 +44,7 @@ import {
   getValue,
   isComponentNode,
 } from '@a2ui/web_core';
+import {Context} from '@a2ui/web_core/catalogs/basic/v1';
 import {
   A2UI_ELEMENT_CONNECTED_EVENT,
   bindHostAccessibility,
@@ -55,6 +57,7 @@ import {
 import {A2UI_ACCESSIBILITY_TARGETS, provideAccessibilityTargets} from './accessibility';
 import {A2uiRendererService} from './a2ui-renderer.service';
 import {Child, ComponentBinder} from './component-binder.service';
+import {MarkdownRenderer} from './markdown';
 import {SurfaceNodeResolver} from './surface-node-resolver.service';
 import {BoundProperty} from './types';
 
@@ -70,6 +73,16 @@ interface UniversalComponentHostElement extends HTMLElement {
   /** @deprecated Assign `node` instead. */
   context?: ComponentContext;
   injector?: Injector;
+}
+
+/**
+ * Structural shape of `@lit/context`'s `ContextRequestEvent`.
+ * Properties are accessed via dot notation to match `@lit/context`'s own property names under
+ * Closure Compiler renaming.
+ */
+interface LitContextRequestEvent extends Event {
+  readonly context?: unknown;
+  readonly callback?: (value: unknown, unsubscribe?: () => void) => void;
 }
 
 /**
@@ -175,6 +188,10 @@ export class ComponentHostComponent {
   private readonly injector = inject(Injector);
   private readonly sharedResolver = inject(SurfaceNodeResolver, {optional: true});
   private readonly accessibilityTargets = inject(A2UI_ACCESSIBILITY_TARGETS, {self: true});
+  private readonly markdownRenderer = inject(MarkdownRenderer, {optional: true});
+  private readonly markdownRendererFn: MarkdownRendererFn | undefined = this.markdownRenderer
+    ? (markdown, options) => this.markdownRenderer!.render(markdown, options)
+    : undefined;
   private ownResolver?: SurfaceNodeResolver;
 
   protected readonly componentType = signal<Type<CatalogComponentInstance> | null>(null);
@@ -222,6 +239,9 @@ export class ComponentHostComponent {
       A2UI_ELEMENT_CONNECTED_EVENT,
       this.onElementConnected,
     );
+    if (this.markdownRendererFn) {
+      this.elementRef.nativeElement.addEventListener('context-request', this.onContextRequest);
+    }
 
     effect(() => {
       const key = this.componentKey();
@@ -246,6 +266,9 @@ export class ComponentHostComponent {
         A2UI_ELEMENT_CONNECTED_EVENT,
         this.onElementConnected,
       );
+      if (this.markdownRendererFn) {
+        this.elementRef.nativeElement.removeEventListener('context-request', this.onContextRequest);
+      }
       this.resetState();
       this.ownResolver?.ngOnDestroy();
       this.ownResolver = undefined;
@@ -269,6 +292,24 @@ export class ComponentHostComponent {
     const catalog = componentModel.catalog as AngularCatalog;
     const entry = catalog?.components?.get(componentModel.type);
     entry?.onElementConnected?.(element, context, this.injector);
+  };
+
+  /**
+   * Answers Lit `context-request` events for `Context.markdown` using this host's Angular DI
+   * `MarkdownRenderer`, scoping markdown rendering to the component tree without mutating
+   * `@a2ui/web_core`'s global singleton.
+   */
+  private readonly onContextRequest = (event: Event): void => {
+    const request = event as LitContextRequestEvent;
+    if (
+      request.context !== Context.markdown ||
+      typeof request.callback !== 'function' ||
+      !this.markdownRendererFn
+    ) {
+      return;
+    }
+    event.stopPropagation();
+    request.callback(this.markdownRendererFn);
   };
 
   private waitForSurface(surfaceId: string): void {

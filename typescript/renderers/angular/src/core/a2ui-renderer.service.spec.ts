@@ -73,7 +73,10 @@ describe('A2uiRendererService', () => {
       expect(service.surfaceGroup).toBeDefined();
     });
 
-    it('should configure web_core setMarkdownRenderer when MarkdownRenderer is in the injector', async () => {
+    it('should not overwrite web_core global markdown renderer when MarkdownRenderer is in the injector', () => {
+      const existing = async (markdown: string) => `<global>${markdown}</global>`;
+      setMarkdownRenderer(existing);
+
       const mockRenderer: MarkdownRenderer = {
         render: jasmine.createSpy('render').and.resolveTo('<p>rendered</p>'),
       };
@@ -95,20 +98,14 @@ describe('A2uiRendererService', () => {
 
       const svc = TestBed.inject(A2uiRendererService);
       expect(svc).toBeTruthy();
-
-      const registeredFn = getMarkdownRenderer();
-      expect(registeredFn).toBeDefined();
-
-      const result = await registeredFn!('# heading', {tagClassMap: {h1: ['custom-h1']}});
-      expect(result).toBe('<p>rendered</p>');
-      expect(mockRenderer.render).toHaveBeenCalledWith('# heading', {
-        tagClassMap: {h1: ['custom-h1']},
-      });
+      expect(getMarkdownRenderer()).toBe(existing);
+      expect(mockRenderer.render).not.toHaveBeenCalled();
     });
 
-    it('should leave the web_core markdown renderer untouched when MarkdownRenderer is not in the injector', () => {
-      const existing = async (markdown: string) => markdown;
-      setMarkdownRenderer(existing);
+    it('should leave web_core global markdown renderer undefined when only DI MarkdownRenderer is provided', () => {
+      const mockRenderer: MarkdownRenderer = {
+        render: jasmine.createSpy('render').and.resolveTo('<p>rendered</p>'),
+      };
 
       TestBed.resetTestingModule();
       TestBed.configureTestingModule({
@@ -118,11 +115,15 @@ describe('A2uiRendererService', () => {
             provide: A2UI_RENDERER_CONFIG,
             useValue: {catalogs: [mockCatalog]},
           },
+          {
+            provide: MarkdownRenderer,
+            useValue: mockRenderer,
+          },
         ],
       });
-      TestBed.inject(A2uiRendererService);
 
-      expect(getMarkdownRenderer()).toBe(existing);
+      TestBed.inject(A2uiRendererService);
+      expect(getMarkdownRenderer()).toBeUndefined();
     });
   });
 
