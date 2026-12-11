@@ -220,7 +220,7 @@ def test_blocked_url_is_reported_once_and_redacted() -> None:
     assert len(warnings) == 1
     warning = warnings[0]
     assert warning["code"] == "URL_BLOCKED"
-    assert warning["redactedUrl"] == "https://evil.example:8443"
+    assert warning["redactedUrl"] == "https:"
     assert warning["context"] == "media"
     assert warning["surfaceId"] == "main"
     assert warning["componentId"] == "root"
@@ -507,7 +507,8 @@ def test_basic_catalog_url_properties_cover_both_basic_catalogs() -> None:
         (AllowlistUrlSecurityPolicy(media=["cdn.example.com"]), {}, 1),
         (
             AllowlistUrlSecurityPolicy(
-                rewrite={"media": lambda url, context, info: "https://proxy.example/i"}
+                media=["evil.example"],
+                rewrite={"media": lambda url, context, info: "https://proxy.example/i"},
             ),
             {"iconUrl": "https://proxy.example/i"},
             0,

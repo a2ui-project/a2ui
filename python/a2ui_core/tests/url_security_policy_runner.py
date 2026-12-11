@@ -57,6 +57,7 @@ _POLICY_KEYS = frozenset({
     "navigation",
     "embed",
     "allowRelative",
+    "allowHttp",
     "allowedMediaDataTypes",
     "rewrite",
 })
@@ -124,6 +125,7 @@ def _build_policy(spec: Mapping[str, Any], where: str) -> UrlSecurityPolicy:
         navigation=spec.get("navigation"),
         embed=spec.get("embed"),
         allow_relative=spec.get("allowRelative") or (),
+        allow_http=spec.get("allowHttp") or (),
         rewrite=rewrite,
         allowed_media_data_types=allowed_media_data_types,
     )
