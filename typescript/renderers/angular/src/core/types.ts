@@ -78,22 +78,10 @@ type DynamicSchemaValueToRaw<Input> = Exclude<Input, DataBindingType | FunctionC
  * The resolved value of a property. A property marked as a URL (see `mediaUrl()`) may resolve
  * to `undefined`, since the URL security policy may block its value.
  */
-type ResolvedNested<Raw, Depth extends unknown[] = []> = Depth['length'] extends 4
-  ? Raw
-  : Raw extends readonly (infer Item)[]
-    ? ResolvedValue<Item, [...Depth, unknown]>[]
-    : Raw extends (...args: never[]) => unknown
-      ? Raw
-      : Raw extends object
-        ? string extends keyof Raw
-          ? Raw
-          : {[K in keyof Raw]: ResolvedValue<Raw[K], [...Depth, unknown]>}
-        : Raw;
-
-type ResolvedValue<Input, Depth extends unknown[] = []> =
+type ResolvedValue<Input> =
   undefined extends ResolveA2uiProp<Input>
-    ? ResolvedNested<DynamicSchemaValueToRaw<Input>, Depth> | undefined
-    : ResolvedNested<DynamicSchemaValueToRaw<Input>, Depth>;
+    ? DynamicSchemaValueToRaw<Input> | undefined
+    : DynamicSchemaValueToRaw<Input>;
 
 type InferredInterfaceToProps<InferredSchema> = {
   [K in keyof InferredSchema]: K extends 'children'
