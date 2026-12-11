@@ -46,26 +46,29 @@ from a2ui.processor import A2uiGenerator, CatalogConfig
 
 # At startup: the catalogs that the agent supports (basic or bring your own)
 catalogs = [
-    CatalogConfig(BasicCatalog(ProtocolVersion.V0_9)),
+    CatalogConfig(BasicCatalog(ProtocolVersion.V1_0)),
     CatalogConfig.from_path("path/to/catalog.json"),
 ]
-# ExpressFormatFactory is used by default; pass DirectJsonFormatFactory for
-# multi-catalog v0.9 or incremental streaming
+# ExpressFormatFactory is the default and supports incremental streaming via
+# processor.open_stream(); pass DirectJsonFormatFactory for JSON output or
+# multi-catalog v0.9
 generator = A2uiGenerator(catalogs)
 
 # Per request: the capabilities that the client sent, keyed by protocol version
 processor = generator.create_processor({
-    "v0.9": {"supportedCatalogIds": [BasicCatalog(ProtocolVersion.V0_9).catalog_id]}
+    "1.0": {"supportedCatalogIds": [BasicCatalog(ProtocolVersion.V1_0).catalog_id]}
 })
 ```
 
 The client sends its capabilities in the metadata of the A2A message, under
-`a2uiClientCapabilities` (`A2UI_CLIENT_CAPABILITIES_KEY` in `a2ui.constants`),
+`a2uiRendererCapabilities` (`A2UI_RENDERER_CAPABILITIES_KEY` in `a2ui.constants`),
 keyed by protocol version as above, so the agent passes them to
-`create_processor` unchanged. v0.8 capabilities may also be the entry itself,
-`{"supportedCatalogIds": [...]}`, as the v0.8 specification defines them. A web client built on `@a2ui/web_core` can get
-them from its renderer with `processor.getRendererCapabilities({versions:
-['v0.9']})`. `create_processor` raises an `A2uiError` if the client sent no
+`create_processor` unchanged. For v0.8 and v0.9/v0.9.1, capabilities are sent
+under `a2uiClientCapabilities` (`A2UI_CLIENT_CAPABILITIES_KEY`), and v0.8
+capabilities may also be the entry itself, `{"supportedCatalogIds": [...]}`, as
+the v0.8 specification defines them. A web client built on `@a2ui/web_core` can
+get them from its renderer with `processor.getRendererCapabilities({versions:
+['1.0']})`. `create_processor` raises an `A2uiError` if the client sent no
 capabilities, or if they are malformed or name none of the agent's catalogs.
 
 Notes:
@@ -91,26 +94,27 @@ The inference format is the notation the model writes A2UI in. The generator's
 format factory decides it, and every processor the generator creates uses it
 for both the prompt snippet and the parser.
 
-- **Direct JSON** (`DirectJsonFormatFactory`, the default): the model writes
-  A2UI messages as JSON inside `<a2ui-json>` tags. It is the only format that
-  streams: `processor.open_stream()` emits an `updateComponents` or
+- **Express** (`ExpressFormatFactory`, the default): the model writes a compact
+  notation inside `<a2ui>` tags, which the SDK compiles into A2UI messages. It
+  needs far fewer output tokens than JSON, so responses arrive sooner, and it
+  supports incremental streaming via `processor.open_stream()` as well as
+  whole-response parsing via `processor.parse_response()`.
+- **Direct JSON** (`DirectJsonFormatFactory`): the model writes A2UI messages
+  as JSON inside `<a2ui-json>` tags. It also supports incremental streaming via
+  `processor.open_stream()` (emitting an `updateComponents` or
   `updateDataModel` as soon as part of it reads, and again each time it grows,
-  and any other message once its object closes (see
-  [Option B](#option-b-incremental-streaming-parsing-advanced)).
-- **Express** (`ExpressFormatFactory`): the model writes a compact notation
-  inside `<a2ui>` tags, which the SDK compiles into A2UI messages. It needs far
-  fewer output tokens than JSON, so a whole response arrives sooner. An Express
-  block resolves references across its whole body, so it doesn't stream:
-  parse the response with `processor.parse_response()`.
+  and any other message once its object closes; see
+  [Option B](#option-b-incremental-streaming-parsing-advanced)) and supports
+  multi-catalog v0.9 payloads.
 
 ```python
 from a2ui.inference_formats import DirectJsonFormatFactory, ExpressFormatFactory
 
-# The default, written out.
-generator = A2uiGenerator(catalogs, inference_format_factory=DirectJsonFormatFactory())
-
-# Express, for lower latency on whole responses.
+# The default, written out (compact notation, supports streaming).
 generator = A2uiGenerator(catalogs, inference_format_factory=ExpressFormatFactory())
+
+# Direct JSON, for raw JSON output or multi-catalog v0.9 (also supports streaming).
+generator = A2uiGenerator(catalogs, inference_format_factory=DirectJsonFormatFactory())
 ```
 
 `create_processor` also takes an `inference_format_factory` that overrides the
@@ -154,25 +158,25 @@ generator:
 
 ```python
 from a2ui.catalog_transformers import ComponentPruningTransformer
-from a2ui.inference_formats import DirectJsonFormatFactory
+from a2ui.inference_formats import ExpressFormatFactory
 from a2ui.processor import A2uiGenerator, CatalogConfig
 
 generator = A2uiGenerator(
     [
         # Keep only some components of the catalog.
         CatalogConfig(
-            BasicCatalog(ProtocolVersion.V0_9),
+            BasicCatalog(ProtocolVersion.V1_0),
             transformers=[ComponentPruningTransformer(["Text", "Button", "Column"])],
         )
     ],
     # Keep only some messages of the agent-to-renderer schema.
-    inference_format_factory=DirectJsonFormatFactory(
+    inference_format_factory=ExpressFormatFactory(
         allowed_messages=["createSurface", "updateComponents"],
     ),
 )
 ```
 
-`ExpressFormatFactory` takes `allowed_messages` too.
+`DirectJsonFormatFactory` takes `allowed_messages` too.
 
 ### Step 3: Build an LLM Agent with the System Prompt
 
@@ -237,14 +241,15 @@ Before processing a request, negotiate which version of the A2UI extension to ac
 
 ```python
 from a2ui.a2a import try_activate_a2ui_extension
-from a2ui.constants import A2UI_CLIENT_CAPABILITIES_KEY
+from a2ui.constants import A2UI_RENDERER_CAPABILITIES_KEY
 
 # In your request handler:
 version = try_activate_a2ui_extension(context, agent_card)
 
 if version:
     # Negotiate the request's processor with the generator of that version
-    capabilities = (context.message.metadata or {}).get(A2UI_CLIENT_CAPABILITIES_KEY)
+    # (for v0.8/v0.9, read A2UI_CLIENT_CAPABILITIES_KEY instead)
+    capabilities = (context.message.metadata or {}).get(A2UI_RENDERER_CAPABILITIES_KEY)
     processor = generators[version].create_processor(capabilities)
 ```
 
@@ -299,7 +304,7 @@ version requires, so you give the version once.
 
 ##### Option B: Incremental Streaming Parsing (Advanced)
 
-Use this approach for sub-second UI updates. It needs the Direct JSON format, the only one that streams; `open_stream()` raises `NotImplementedError` for Express. The stream parses, heals and checks the JSON _incrementally_ as chunks arrive from the LLM. It emits an `updateComponents` or `updateDataModel` (v0.8's `surfaceUpdate` or `dataModelUpdate`) as soon as part of it reads, by closing the open braces and brackets, and emits it again each time it grows. Any other message, such as `createSurface`, `deleteSurface` or `callRendererFunction`, waits until its object closes, and the messages after it wait with it. Each chunk is read once: the stream goes on from where the previous chunk left off and checks a growing message only for what it gains, so streaming a response takes time in proportion to its length. Open the stream with `processor.open_stream()`, so that it checks each message against `processor.active_catalogs`: each component is checked against the catalog its surface uses or, from v1.0 on, the catalog the component names.
+Use this approach for sub-second UI updates. Both `ExpressFormatFactory` (the default) and `DirectJsonFormatFactory` support incremental streaming via `processor.open_stream()`. The stream parses, heals, and checks output _incrementally_ as chunks arrive from the LLM. For Direct JSON, it emits an `updateComponents` or `updateDataModel` (v0.8's `surfaceUpdate` or `dataModelUpdate`) as soon as part of it reads, by closing the open braces and brackets, and emits it again each time it grows. Any other message, such as `createSurface`, `deleteSurface` or `callRendererFunction`, waits until its object closes, and the messages after it wait with it. Each chunk is read once: the stream goes on from where the previous chunk left off and checks a growing message only for what it gains, so streaming a response takes time in proportion to its length. Open the stream with `processor.open_stream()`, so that it checks each message against `processor.active_catalogs`: each component is checked against the catalog its surface uses or, from v1.0 on, the catalog the component names.
 
 A string still being written is emitted only for the format's progressive keys, whose open strings the stream closes where they stand. The default `DirectJsonFormatFactory()` has none, so a message with an open string waits until the string closes. To show text as it is written, pass `progressive_keys`, for example `DirectJsonFormatFactory(progressive_keys=DEFAULT_PROGRESSIVE_KEYS)` with `DEFAULT_PROGRESSIVE_KEYS` from `a2ui.constants`.
 
@@ -316,12 +321,8 @@ A string still being written is emitted only for the format's progressive keys, 
 
 ```python
 from a2ui.a2a import to_a2a_parts
-from a2ui.inference_formats.direct_json import DirectJsonFormatFactory
 
-processor = generator.create_processor(
-    capabilities,
-    inference_format_factory=DirectJsonFormatFactory(),
-)
+processor = generator.create_processor(capabilities)
 # One stream per response.
 stream = processor.open_stream()
 
@@ -497,7 +498,7 @@ of each session's latest request in memory.
 
 ```python
 from a2ui.adk import A2uiProcessorStore
-from a2ui.constants import A2UI_CLIENT_CAPABILITIES_KEY
+from a2ui.constants import A2UI_RENDERER_CAPABILITIES_KEY
 
 processors = A2uiProcessorStore()
 
@@ -508,9 +509,10 @@ async def _prepare_session(self, context, run_request, runner):
 
   processor = None
   if try_activate_a2ui_extension(context, self.agent_card):
-    # 1. Determine client capabilities from metadata, keyed by protocol
-    #    version, for example {"v0.9": {"supportedCatalogIds": [...]}}
-    capabilities = (context.message.metadata or {}).get(A2UI_CLIENT_CAPABILITIES_KEY)
+    # 1. Determine renderer capabilities from metadata, keyed by protocol
+    #    version, for example {"1.0": {"supportedCatalogIds": [...]}}
+    #    (for v0.8/v0.9, read A2UI_CLIENT_CAPABILITIES_KEY instead)
+    capabilities = (context.message.metadata or {}).get(A2UI_RENDERER_CAPABILITIES_KEY)
 
     # 2. Negotiate a request processor for the client capabilities
     processor = self.generator.create_processor(capabilities)
@@ -594,19 +596,19 @@ When the LLM calls the UI tool, the toolset uses the request's processor
 
 ### 3. Multiple Version Support
 
-To support multiple protocol versions (e.g., v0.8 and v0.9), create one
+To support multiple protocol versions (for example, v0.9 and v1.0), create one
 `A2uiGenerator` for each version when the agent starts, and list each in the
 agent card. At runtime, use `try_activate_a2ui_extension` to negotiate the
 version, and create the request's processor with that version's generator.
 
 ```python
-from a2ui.inference_formats.direct_json import DirectJsonFormatFactory
+from a2ui.constants import A2UI_CLIENT_CAPABILITIES_KEY, A2UI_RENDERER_CAPABILITIES_KEY
+from a2ui.inference_formats import DirectJsonFormatFactory
 
 # During initialization: one generator per supported version
 generators = {
-    ProtocolVersion.V0_8: A2uiGenerator(
-        [CatalogConfig(BasicCatalog(ProtocolVersion.V0_8))],
-        inference_format_factory=DirectJsonFormatFactory(),
+    ProtocolVersion.V1_0: A2uiGenerator(
+        [CatalogConfig(BasicCatalog(ProtocolVersion.V1_0))],
     ),
     ProtocolVersion.V0_9: A2uiGenerator(
         [CatalogConfig(BasicCatalog(ProtocolVersion.V0_9))],
@@ -627,7 +629,12 @@ extensions = [
 version = try_activate_a2ui_extension(context, self.agent_card)
 
 if version:
-    capabilities = (context.message.metadata or {}).get(A2UI_CLIENT_CAPABILITIES_KEY)
+    capabilities_key = (
+        A2UI_RENDERER_CAPABILITIES_KEY
+        if version == ProtocolVersion.V1_0
+        else A2UI_CLIENT_CAPABILITIES_KEY
+    )
+    capabilities = (context.message.metadata or {}).get(capabilities_key)
     processor = generators[version].create_processor(capabilities)
     runner = build_runner(build_instruction(processor))
 else:
@@ -652,7 +659,7 @@ supported_catalog_ids = set()
 for subagent in subagents:
   # ... fetch subagent_card ...
   for extension in subagent_card.capabilities.extensions:
-    if extension.uri == get_a2ui_extension_uri(ProtocolVersion.V0_9):
+    if extension.uri == get_a2ui_extension_uri(ProtocolVersion.V1_0):
       supported_catalog_ids.update(
         extension.params.get("supportedCatalogIds") or [])
 
@@ -661,7 +668,7 @@ agent_card = AgentCard(
     capabilities=AgentCapabilities(
         extensions=[
             get_a2ui_agent_extension(
-                version=ProtocolVersion.V0_9,  # Specify the version to advertise
+                version=ProtocolVersion.V1_0,  # Specify the version to advertise
                 supported_catalog_ids=list(supported_catalog_ids),
             )
         ]
@@ -669,19 +676,19 @@ agent_card = AgentCard(
 )
 ```
 
-#### Setting or Propagating Client Capabilities on Remote A2A Agents
+#### Setting or Propagating Renderer Capabilities on Remote A2A Agents
 
-When calling remote A2A agents (such as delegating to a sub-agent or proxying to a backend A2A stubby agent) via ADK `RemoteA2aAgent`, you must ensure that the remote agent receives the client's UI capabilities in the `metadata` field of the A2A `Message` under the key `a2uiClientCapabilities`.
+When calling remote A2A agents (such as delegating to a sub-agent or proxying to a backend A2A stubby agent) via ADK `RemoteA2aAgent`, you must ensure that the remote agent receives the client's UI capabilities in the `metadata` field of the A2A `Message` under the key `a2uiRendererCapabilities` (or `a2uiClientCapabilities` for v0.8/v0.9).
 
 You can configure an `A2aRemoteAgentConfig` with a `before_request` interceptor (`RequestInterceptor`) to inject this metadata. There are two common scenarios:
 
 ##### Scenario 1: Propagating Capabilities from Session State (Orchestrator)
 
-When an orchestrator receives an A2A request from a client, it captures the client capabilities into session state. When calling a sub-agent via `RemoteA2aAgent`, the interceptor propagates those capabilities from `ctx.session.state`:
+When an orchestrator receives an A2A request from a client, it captures the renderer capabilities into session state. When calling a sub-agent via `RemoteA2aAgent`, the interceptor propagates those capabilities from `ctx.session.state`:
 
 ```python
 from a2a.types import Message as A2AMessage
-from a2ui.constants import A2UI_CLIENT_CAPABILITIES_KEY
+from a2ui.constants import A2UI_RENDERER_CAPABILITIES_KEY
 from google.adk.a2a.agent.config import A2aRemoteAgentConfig, ParametersConfig, RequestInterceptor
 from google.adk.agents.invocation_context import InvocationContext
 from google.adk.agents.remote_a2a_agent import RemoteA2aAgent
@@ -693,11 +700,11 @@ async def propagate_capabilities_interceptor(
 ) -> tuple[A2AMessage, ParametersConfig]:
   # Retrieve capabilities saved earlier in session context state
   if ctx.session and ctx.session.state:
-    client_capabilities = ctx.session.state.get("client_capabilities")
-    if client_capabilities:
+    renderer_capabilities = ctx.session.state.get("renderer_capabilities")
+    if renderer_capabilities:
       if message.metadata is None:
         message.metadata = {}
-      message.metadata[A2UI_CLIENT_CAPABILITIES_KEY] = client_capabilities
+      message.metadata[A2UI_RENDERER_CAPABILITIES_KEY] = renderer_capabilities
   return message, params
 
 remote_agent_config = A2aRemoteAgentConfig(
@@ -716,11 +723,11 @@ remote_a2a_agent = RemoteA2aAgent(
 
 ##### Scenario 2: Explicitly Setting Capabilities for Proxy Agents
 
-When acting as a proxy connecting a non-A2A frontend (such as Orcas UI) to a remote A2A backend stubby agent, the incoming frontend request does not have A2A metadata. The proxy agent configures a `before_request` interceptor to explicitly construct and inject the supported client capabilities on outgoing requests:
+When acting as a proxy connecting a non-A2A frontend (such as Orcas UI) to a remote A2A backend stubby agent, the incoming frontend request does not have A2A metadata. The proxy agent configures a `before_request` interceptor to explicitly construct and inject the supported renderer capabilities on outgoing requests:
 
 ```python
 from a2a.types import Message as A2AMessage
-from a2ui.constants import A2UI_CLIENT_CAPABILITIES_KEY
+from a2ui.constants import A2UI_RENDERER_CAPABILITIES_KEY
 from google.adk.a2a.agent.config import A2aRemoteAgentConfig, ParametersConfig, RequestInterceptor
 from google.adk.agents.invocation_context import InvocationContext
 from google.adk.agents.remote_a2a_agent import RemoteA2aAgent
@@ -734,10 +741,10 @@ async def set_proxy_capabilities_interceptor(
     message.metadata = {}
 
   # Explicitly define what the proxy or UI client supports
-  message.metadata[A2UI_CLIENT_CAPABILITIES_KEY] = {
-      "v0.9": {
+  message.metadata[A2UI_RENDERER_CAPABILITIES_KEY] = {
+      "1.0": {
           "supportedCatalogIds": [
-              "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+              "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
           ],
       },
   }

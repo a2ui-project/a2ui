@@ -1,19 +1,19 @@
 # A2UI Core Library (`a2ui_core`)
 
-`a2ui_core` is a framework-agnostic Python library containing the core data models, reactive state management, and JSON schema validation logic for the A2UI protocol (v0.9 and onwards).
+`a2ui_core` is a framework-agnostic Python library containing the core data models, reactive state management, and JSON schema validation logic for the A2UI protocol (v1.0, v0.9.1/v0.9, and legacy v0.8).
 
 It provides the logic-neutral, visual-agnostic layer used by python-based server agents, rendering backends, and conformance testing frameworks.
 
 ## Features
 
-- **Protocol Handling**: Symmetrical processing and validation of A2UI specification envelope messages (`CreateSurface`, `UpdateComponents`, `UpdateDataModel`, and `DeleteSurface`).
+- **Protocol Handling**: Symmetrical processing and validation of A2UI specification envelope messages (`CreateSurface`, `UpdateComponents`, `UpdateDataModel`, `DeleteSurface`, `CallRendererFunction`, and `AgentFunctionResponse`).
 - **State Management**: Reactive state tracking driven by a high-performance custom `Signal` implementation and decoupled hierarchical models (`SurfaceGroupModel`, `SurfaceModel`, and `SurfaceComponentsModel`).
 - **DataContext**: Advanced data binding and function execution environment with support for dynamic path resolution and automatic dependency updates.
 - **Catalog System**: Extensible catalog registry supporting compiled object models (`ModelCatalog`) and raw text-based schemas (`JsonCatalog`) for LLM prompt integration.
 - **Validation & Integrity**: Strict validation engine combining **Pydantic** (compiled envelopes) and **JSON Schema Draft 2020-12** (dynamic catalogs) with advanced topological and integrity checks (cyclic layout detection, reachability analysis, orphan tracking, and recursive reference verification).
 
 > [!IMPORTANT]
-> **Specification Support**: The `a2ui_core` library strictly targets the **A2UI specification v0.9 and onwards**. Unlike client-side renderers that may support legacy v0.8 layouts for backward compatibility, this Python core library does not support legacy v0.8 protocol definitions.
+> **Specification Support**: `a2ui_core` supports A2UI protocol **v1.0**, **v0.9.1** (accepting v0.9 wire envelopes and catalog IDs), and legacy **v0.8** (via `V0Point8Adapter` and `a2ui.core.basic_catalog.v0_8`). For new projects, use v1.0; v0.8 is deprecated.
 
 ## Architecture
 
