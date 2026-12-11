@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {Component, InjectionToken, Injector, OnDestroy, inject} from '@angular/core';
+import {Component, InjectionToken, Injector, OnDestroy, inject, input} from '@angular/core';
 
 import {TestBed} from '@angular/core/testing';
 import {z} from 'zod';
@@ -789,5 +789,96 @@ describe('toWebComponent', () => {
     document.body.removeChild(hostContainerB);
     groupA.dispose();
     groupB.dispose();
+  });
+
+  it('forwards initial and reactive metadata and extensions to components declaring a metadata input', () => {
+    // Inject the binder first so Angular reactivity is active before NodeResolver runs.
+    TestBed.inject(ComponentBinder);
+
+    @Component({
+      selector: 'test-metadata-wc',
+      template:
+        '<span class="meta-badge">{{ extensions()?.["badge"] ?? "" }}</span>' +
+        '<span class="meta-text">{{ props()?.text?.value() }}</span>',
+      standalone: true,
+    })
+    class TestMetadataComponent extends CatalogComponent<TextTestApi> {}
+
+    const impl = createUniversalImplementation(
+      {name: 'MetadataWcTest', schema: z.object({text: DynamicStringSchema})},
+      TestMetadataComponent,
+    );
+    const catalog = new AngularCatalog('test-catalog', '0.9', [impl]);
+    const surface = new SurfaceModel('surface-metadata-wc', catalog);
+    const model = new ComponentModel('root', 'MetadataWcTest', {text: 'Hello'}, catalog);
+    model.metadata = {extensions: {badge: 'initial'}};
+    surface.componentsModel.addComponent(model);
+
+    const resolver = new NodeResolver(surface, catalog);
+    const rootNode = getValue(resolver.rootNode)!;
+
+    registerUniversalElement(impl);
+    const el = document.createElement(impl.tagName) as AngularWcHost;
+    el.injector = injector;
+    el.node = rootNode;
+    document.body.appendChild(el);
+
+    expect(el.querySelector('.meta-badge')!.textContent).toBe('initial');
+    expect(el.querySelector('.meta-text')!.textContent).toBe('Hello');
+
+    model.setExtension('badge', 'updated');
+    TestBed.tick();
+    expect(el.querySelector('.meta-badge')!.textContent).toBe('updated');
+
+    model.removeExtension('badge');
+    TestBed.tick();
+    expect(el.querySelector('.meta-badge')!.textContent).toBe('');
+
+    document.body.removeChild(el);
+    resolver.dispose();
+  });
+
+  it('skips setting metadata on wrapped components that do not declare a metadata input', () => {
+    TestBed.inject(ComponentBinder);
+
+    @Component({
+      selector: 'test-no-metadata-input-wc',
+      template: '<span class="no-meta-text">{{ props().text?.value() }}</span>',
+      standalone: true,
+    })
+    class TestNoMetadataInputComponent {
+      readonly props = input<{text?: {value: () => string}}>({});
+      readonly surfaceId = input.required<string>();
+      readonly componentId = input.required<string>();
+      readonly dataContextPath = input<string>('/');
+    }
+
+    const impl = createUniversalImplementation(
+      {name: 'NoMetadataInputTest', schema: z.object({text: DynamicStringSchema})},
+      TestNoMetadataInputComponent,
+    );
+    const catalog = new AngularCatalog('test-catalog', '0.9', [impl]);
+    const surface = new SurfaceModel('surface-no-metadata-wc', catalog);
+    const model = new ComponentModel('root', 'NoMetadataInputTest', {text: 'Safe'}, catalog);
+    model.metadata = {extensions: {badge: 'ignored'}};
+    surface.componentsModel.addComponent(model);
+
+    const resolver = new NodeResolver(surface, catalog);
+    const rootNode = getValue(resolver.rootNode)!;
+
+    registerUniversalElement(impl);
+    const el = document.createElement(impl.tagName) as AngularWcHost;
+    el.injector = injector;
+    el.node = rootNode;
+    document.body.appendChild(el);
+    expect(el.querySelectorAll('test-no-metadata-input-wc').length).toBe(1);
+    expect(el.querySelector('.no-meta-text')!.textContent).toBe('Safe');
+
+    model.setExtension('badge', 'still-ignored');
+    TestBed.tick();
+    expect(el.querySelector('.no-meta-text')!.textContent).toBe('Safe');
+
+    document.body.removeChild(el);
+    resolver.dispose();
   });
 });
