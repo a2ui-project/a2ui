@@ -9568,7 +9568,7 @@ The mock has no opinion on the yes-or-no question, which is why it reports 0.5. 
 
 ## Hand over the gate and pruning
 
-`DecisionCascadeRouter` asks one batch before the LLM runs: one gate question, one template question, and one pruning question per component.
+`DecisionCascadeRouter` asks one batch before the LLM runs: a gate question (`gate:needs_ui`), a tier question (`route:tier`), a `route:template` question when you register templates, and one `prune:*` question per component.
 
 ```python
 import asyncio
@@ -9592,7 +9592,7 @@ asyncio.run(main())
 pruned_catalog 20
 ```
 
-For the Basic catalog the batch has 20 questions (one gate, one template and 18 components) and goes out in one call. `decision.tier` is one of `text_only`, `template`, `pruned_catalog`, `full_catalog` or `sandbox_app`, and `decision.catalogs` holds the catalogs to prompt with. Pass `latency_budget_ms` to `route()` when a turn has a deadline, such as a voice session.
+For the Basic catalog the batch has 20 questions (one gate, one tier and 18 pruning questions; this example registers no templates) and goes out in one call. `decision.tier` is one of `text_only`, `template`, `pruned_catalog`, `full_catalog` or `sandbox_app`, and `decision.catalogs` holds the catalogs to prompt with. Pass `latency_budget_ms` to `route()` when a turn has a deadline, such as a voice session. To skip pruning, for example with a small catalog, set `config=CascadeConfig(max_questions=...)` below the batch size: the router leaves out the `prune:*` questions and returns `full_catalog` instead of `pruned_catalog`.
 
 ## Hand over the layout with DecisionFormat
 
@@ -9646,7 +9646,7 @@ message: updateDataModel
 
 That block took two decision calls. `DecisionFormat` does not run every strategy on every turn:
 
-- It asks no gate question by default, because the LLM already chose to write a block, and no pruning questions, because the LLM reads no catalog. `default_cascade_config()` sets both off. Pass your own `cascade_config` in `DecisionFormatConfig` to prune the catalogs handed to `fallback_fn`.
+- It asks no pruning questions by default, because the LLM reads no catalog, and it does not act on the gate, because the LLM already chose to write a block. `default_cascade_config()` sets `max_questions=2` and `needs_ui_threshold=0.0`. Pass your own `cascade_config` in `DecisionFormatConfig` to prune the catalogs handed to `fallback_fn`.
 - Each turn takes one path, reported in `SynthesisResult.tier`: a template with its optional parts, direct binding onto catalog components, the cached layout, or a fallback.
 - You can switch paths off in `DecisionFormatConfig` with `enable_direct_catalog_binding`, `enable_cache` and `fallback_to_express`.
 
@@ -9710,7 +9710,7 @@ Two more strategies in the package do not replace a decision inside the generati
 
 ### Answer a form check on the server
 
-`build_predicate_agent_functions` turns each `NamedPredicateSpec` into an `AgentFunction` that a form can call from [`@checks`](/concepts/actions-and-functions/), such as "is this agenda about the launch?" The question text stays on your server, the renderer sends only the value, and a `SessionRateLimiter` caps calls per session. The diagram below shows the `callAgentFunction` and `agentFunctionResponse` messages for three inputs. See the [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/typeahead).
+`build_predicate_agent_functions` turns each `NamedPredicateSpec` into an `AgentFunction` that a form can call from [`@checks`](/concepts/actions-and-functions/), such as "is this agenda about the launch?" The question text stays on your server, the renderer sends only the value, and a `SessionRateLimiter` caps calls per session. The function's schema accepts only a string `value`, so if you validate a surface whose check binds `{"@path": ...}`, declare the function with a schema that also accepts a path, as the Typeahead sample does. The diagram below shows the `callAgentFunction` and `agentFunctionResponse` messages for three inputs. See the [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/typeahead).
 
 <PredicateCheck />
 
