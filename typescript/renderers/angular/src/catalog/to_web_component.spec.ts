@@ -19,6 +19,7 @@ import {Component, InjectionToken, Injector, OnDestroy, inject} from '@angular/c
 import {TestBed} from '@angular/core/testing';
 import {z} from 'zod';
 import {
+  Catalog,
   ComponentApi,
   ComponentContext,
   ComponentModel,
@@ -46,7 +47,6 @@ import {ComponentBinder} from '../core/component-binder.service';
 import {CatalogComponent} from '../core/catalog_component';
 import {
   AngularCatalog,
-  type AngularCatalogComponent,
   AngularComponentImplementation,
   createComponentImplementation,
 } from './types';
@@ -597,7 +597,7 @@ describe('toWebComponent', () => {
     expect(() => el.connectedCallback()).toThrowError(/'context' must be set/);
   });
 
-  it('throws on connect when the catalog entry has no Angular component', () => {
+  it('throws on connect when the catalog entry has no real Angular component', () => {
     const impl = toWebComponent({
       name: 'OwningEntryTest',
       schema: z.object({}),
@@ -609,17 +609,31 @@ describe('toWebComponent', () => {
       tagName: impl.tagName,
       element: impl.element,
     };
-    const catalog = new AngularCatalog('test-catalog', '0.9', [wcOnlyEntry]);
-    const surface = new SurfaceModel('surface-1', catalog);
-    surface.componentsModel.addComponent(
-      new ComponentModel('comp-6', 'OwningEntryTest', {}, catalog),
+    // Both a base Catalog entry with no `component` and an AngularCatalog entry carrying
+    // `UniversalOnlyComponent` must be rejected by AngularWcHost.
+    const rawCatalog = new Catalog<AngularComponentImplementation>('raw-catalog', '0.9', [
+      wcOnlyEntry as unknown as AngularComponentImplementation,
+    ]);
+    const rawSurface = new SurfaceModel('surface-raw', rawCatalog);
+    rawSurface.componentsModel.addComponent(
+      new ComponentModel('comp-6', 'OwningEntryTest', {}, rawCatalog),
     );
 
     registerUniversalElement(impl);
-    const el = document.createElement(impl.tagName) as AngularWcHost;
-    el.injector = injector;
-    el.context = new ComponentContext(surface, 'comp-6', '/');
-    expect(() => el.connectedCallback()).toThrowError(/has no Angular component/);
+    const rawEl = document.createElement(impl.tagName) as AngularWcHost;
+    rawEl.injector = injector;
+    rawEl.context = new ComponentContext(rawSurface, 'comp-6', '/');
+    expect(() => rawEl.connectedCallback()).toThrowError(/has no Angular component/);
+
+    const angularCatalog = new AngularCatalog('angular-catalog', '0.9', [wcOnlyEntry]);
+    const angularSurface = new SurfaceModel('surface-angular', angularCatalog);
+    angularSurface.componentsModel.addComponent(
+      new ComponentModel('comp-7', 'OwningEntryTest', {}, angularCatalog),
+    );
+    const angularEl = document.createElement(impl.tagName) as AngularWcHost;
+    angularEl.injector = injector;
+    angularEl.context = new ComponentContext(angularSurface, 'comp-7', '/');
+    expect(() => angularEl.connectedCallback()).toThrowError(/has no Angular component/);
   });
 
   it('binds via binder.bindNode when el.node is assigned from NodeResolver', () => {
@@ -728,8 +742,8 @@ describe('toWebComponent', () => {
       TestScopedInjectorComponent,
     );
     const catalog = new AngularCatalog('test-catalog', '0.9', [impl]);
-    const groupA = new SurfaceGroupModel<AngularCatalogComponent>();
-    const groupB = new SurfaceGroupModel<AngularCatalogComponent>();
+    const groupA = new SurfaceGroupModel<AngularComponentImplementation>();
+    const groupB = new SurfaceGroupModel<AngularComponentImplementation>();
     const surfaceA = new SurfaceModel('surf-a', catalog);
     const surfaceB = new SurfaceModel('surf-b', catalog);
     surfaceA.componentsModel.addComponent(

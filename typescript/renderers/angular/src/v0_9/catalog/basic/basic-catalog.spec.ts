@@ -16,9 +16,13 @@
 
 import {Component} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
-import {CatalogComponent, createComponentImplementation} from '@a2ui/angular';
+import {
+  CatalogComponent,
+  createComponentImplementation,
+  UniversalOnlyComponent,
+} from '@a2ui/angular';
 import {isWebComponentImplementation} from '@a2ui/web_core/universal';
-import {TextApi} from '@a2ui/web_core/v0_9/basic_catalog';
+import {A2uiText, TextApi} from '@a2ui/web_core/v0_9/basic_catalog';
 import {
   BASIC_CATALOG_OPTIONS,
   BASIC_COMPONENTS,
@@ -75,16 +79,24 @@ describe('BasicCatalog', () => {
     for (const name of expectedNames) {
       const impl = catalog.components.get(name);
       expect(impl).withContext(`Missing component ${name}`).toBeDefined();
+      expect(impl?.component).toBe(UniversalOnlyComponent);
       expect(isWebComponentImplementation(impl)).toBeTrue();
     }
   });
 
-  it('should allow overriding individual components with custom Angular components', () => {
+  it('should allow overriding individual components with custom Angular or Web Components', () => {
     const customText = createComponentImplementation(TextApi, TestOverrideTextComponent);
     const catalog = new BasicCatalogBase({
       components: {text: customText},
     });
     expect(catalog.components.get('Text')).toBe(customText);
+
+    const wcCatalog = new BasicCatalogBase({
+      components: {text: A2uiText},
+    });
+    const wcText = wcCatalog.components.get('Text');
+    expect(wcText?.component).toBe(UniversalOnlyComponent);
+    expect(isWebComponentImplementation(wcText) && wcText.tagName).toBe(A2uiText.tagName);
   });
 
   it('should be created with custom options when token is provided', () => {

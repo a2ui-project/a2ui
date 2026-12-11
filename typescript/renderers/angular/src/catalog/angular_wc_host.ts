@@ -35,7 +35,8 @@ import {
   createAccessibilityTargets,
 } from '@a2ui/web_core/universal';
 import {isAngularComponentImplementation} from './is_angular_component_implementation';
-import type {AngularCatalog, AngularCatalogComponent} from './types';
+import type {AngularCatalog, AngularComponentImplementation} from './types';
+import {UniversalOnlyComponent} from './universal_only.component';
 
 import {A2UI_ACCESSIBILITY_TARGETS} from '../core/accessibility';
 import {ComponentBinder} from '../core/component-binder.service';
@@ -43,7 +44,10 @@ import type {BoundProperty} from '../core/types';
 
 const activeInjectors: Injector[] = [];
 const hostInjectors = new WeakMap<Node, Injector>();
-const surfaceGroupInjectors = new Map<SurfaceGroupModel<AngularCatalogComponent>, Injector>();
+const surfaceGroupInjectors = new Map<
+  SurfaceGroupModel<AngularComponentImplementation>,
+  Injector
+>();
 
 /**
  * Sets the Angular `Injector` used by wrapped Angular components whose host element was not
@@ -103,7 +107,7 @@ export function registerUniversalHostInjector(host: Node, injector: Injector | u
  * @param injector The renderer's injector, or `undefined` to drop the association.
  */
 export function registerSurfaceGroupInjector(
-  group: SurfaceGroupModel<AngularCatalogComponent>,
+  group: SurfaceGroupModel<AngularComponentImplementation>,
   injector: Injector | undefined,
 ): void {
   if (injector) {
@@ -206,12 +210,12 @@ export class AngularWcHost extends HTMLElement {
       }
       // The catalog entry that owns this element pairs it with the Angular component to mount.
       const entry = node
-        ? (node.impl as AngularCatalogComponent | undefined)
+        ? (node.impl as AngularComponentImplementation | undefined)
         : (context!.componentModel.catalog as AngularCatalog).components.get(
             context!.componentModel.type,
           );
       const type = node?.type ?? context!.componentModel.type;
-      if (!isAngularComponentImplementation(entry)) {
+      if (!isAngularComponentImplementation(entry) || entry.component === UniversalOnlyComponent) {
         throw new Error(
           `Cannot instantiate Web Component '${this.tagName.toLowerCase()}': catalog entry ` +
             `'${type}' has no Angular component.`,

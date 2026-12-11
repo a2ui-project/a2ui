@@ -16,7 +16,7 @@
 
 import {Injector, Type} from '@angular/core';
 import {Catalog, ComponentApi, ComponentContext, FunctionImplementation} from '@a2ui/web_core';
-import type {WebComponentImplementation} from '@a2ui/web_core/universal';
+import {WebComponentImplementation, isWebComponentImplementation} from '@a2ui/web_core/universal';
 import {z} from 'zod';
 import {CatalogComponentInstance} from '../core/catalog_component_instance';
 import {isAngularComponentImplementation} from './is_angular_component_implementation';
@@ -25,6 +25,7 @@ import {
   isAngularWcHostImplementation,
   toWebComponent,
 } from './to_web_component';
+import {UniversalOnlyComponent} from './universal_only.component';
 
 /**
  * Temporary type used during basic catalog schema alignment to bypass strict type checking.
@@ -65,21 +66,6 @@ export interface AngularComponentImplementation extends ComponentApi {
 }
 
 /**
- * Any component entry an {@link AngularCatalog} can hold: a native Angular component
- * (`AngularComponentImplementation`) or a universal Web Component (`WebComponentImplementation`),
- * optionally carrying an `onElementConnected` hook.
- */
-export type AngularCatalogComponent =
-  | AngularComponentImplementation
-  | (WebComponentImplementation & {
-      readonly onElementConnected?: (
-        element: HTMLElement,
-        context: ComponentContext,
-        injector: Injector,
-      ) => void;
-    });
-
-/**
  * A collection of component and function implementations mapped to
  * A2UI protocol types.
  *
@@ -90,11 +76,11 @@ export type AngularCatalogComponent =
  * definitions and by {@link ComponentHostComponent} to instantiate the
  * matching Angular component or universal Web Component.
  */
-export class AngularCatalog extends Catalog<AngularCatalogComponent> {
+export class AngularCatalog extends Catalog<AngularComponentImplementation> {
   constructor(
     id: string,
     protocolVersion: string,
-    components?: ReadonlyArray<AngularCatalogComponent>,
+    components?: ReadonlyArray<AngularComponentImplementation | WebComponentImplementation>,
     functions?: FunctionImplementation[],
     themeSchema?: z.ZodTypeAny,
     instructions?: string,
@@ -108,15 +94,19 @@ export class AngularCatalog extends Catalog<AngularCatalogComponent> {
    */
   constructor(
     id: string,
-    components?: ReadonlyArray<AngularCatalogComponent>,
+    components?: ReadonlyArray<AngularComponentImplementation | WebComponentImplementation>,
     functions?: FunctionImplementation[],
     themeSchema?: z.ZodTypeAny,
     instructions?: string,
   );
   constructor(
     id: string,
-    protocolVersionOrComponents?: string | ReadonlyArray<AngularCatalogComponent>,
-    componentsOrFunctions?: ReadonlyArray<AngularCatalogComponent> | FunctionImplementation[],
+    protocolVersionOrComponents?:
+      | string
+      | ReadonlyArray<AngularComponentImplementation | WebComponentImplementation>,
+    componentsOrFunctions?:
+      | ReadonlyArray<AngularComponentImplementation | WebComponentImplementation>
+      | FunctionImplementation[],
     functionsOrThemeSchema?: FunctionImplementation[] | z.ZodTypeAny,
     themeSchemaOrInstructions?: z.ZodTypeAny | string,
     instructions?: string,
@@ -132,7 +122,9 @@ export class AngularCatalog extends Catalog<AngularCatalogComponent> {
         themeSchemaOrInstructions as string | undefined,
       );
     } else {
-      const components = (componentsOrFunctions ?? []) as ReadonlyArray<AngularCatalogComponent>;
+      const components = (componentsOrFunctions ?? []) as ReadonlyArray<
+        AngularComponentImplementation | WebComponentImplementation
+      >;
       super(
         id,
         protocolVersionOrComponents,
@@ -145,16 +137,22 @@ export class AngularCatalog extends Catalog<AngularCatalogComponent> {
   }
 }
 
-function toAngularComponentImplementation(entry: AngularCatalogComponent): AngularCatalogComponent {
+function toAngularComponentImplementation(
+  entry: AngularComponentImplementation | WebComponentImplementation,
+): AngularComponentImplementation {
   if (!isAngularComponentImplementation(entry)) {
-    return entry;
+    // Attach the placeholder Angular component so every catalog entry satisfies
+    // `AngularComponentImplementation`; `ComponentHostComponent` mounts universal
+    // entries directly as Custom Elements without instantiating `UniversalOnlyComponent`.
+    return {...entry, component: UniversalOnlyComponent};
   }
-  if (!isAngularWcHostImplementation(entry)) {
+  if (entry.component !== UniversalOnlyComponent && !isAngularWcHostImplementation(entry)) {
     // Attach a lazy Web Component wrapper to plain `{...api, component}` entries (and replace
     // any foreign universal `tagName`/`element` carried over from spreading a
-    // `WebComponentImplementation` like `{...A2uiText, component: CustomText}`) so universal
-    // container elements (`a2ui-basic-column`, `a2ui-card`, etc.) resolve them to `AngularWcHost`
-    // via `renderA2uiNode` without requiring callers to wrap with `createComponentImplementation`.
+    // `WebComponentImplementation` or `BASIC_COMPONENTS` entry like
+    // `{...A2uiText, component: CustomText}`) so universal container elements
+    // (`a2ui-basic-column`, `a2ui-card`, etc.) resolve them to `AngularWcHost` via
+    // `renderA2uiNode` without requiring callers to wrap with `createComponentImplementation`.
     // The fields are added to the entry itself so callers keep entry identity (for example
     // `catalog.components.get('X') === X_IMPL`); only non-extensible entries are copied.
     const webComponent = toWebComponent(entry);
@@ -165,29 +163,33 @@ function toAngularComponentImplementation(entry: AngularCatalogComponent): Angul
 }
 
 /**
- * Creates a catalog entry for an Angular component that can be rendered both natively and inside
- * universal Web Component containers.
+ * Creates a catalog entry for an Angular component that can be rendered both natively and as a
+ * universal Web Component.
  *
- * The entry carries a generated Custom Element wrapper (`tagName`, `element`) created with
- * {@link toWebComponent}, so universal container components can render it by tag name.
- * `ComponentHostComponent` mounts `component` directly via `NgComponentOutlet`.
+ * The entry also carries a Custom Element (`tagName`, `element`): the one of `componentApi` when
+ * it is a `WebComponentImplementation` (for example a `@a2ui/web_core` basic catalog component),
+ * otherwise `component` wrapped with {@link toWebComponent}. Universal container components render
+ * the entry by tag in both cases. `ComponentHostComponent` mounts the Custom Element directly for
+ * universal Web Component entries, and mounts `component` via `NgComponentOutlet` for entries
+ * wrapped with {@link toWebComponent}.
  *
- * @param componentApi The ComponentApi defining the schema and name.
+ * @param componentApi The ComponentApi or WebComponentImplementation defining the schema and name.
  * @param component The Angular Component class.
- * @return The catalog entry for the Angular component.
+ * @return The entry, usable both natively and as a Web Component.
  */
 export function createComponentImplementation(
-  componentApi: ComponentApi,
+  componentApi: ComponentApi | WebComponentImplementation,
   component: Type<CatalogComponentInstance>,
 ): AngularComponentImplementation {
-  const fields = componentApiFields(componentApi);
-  const webComponent = toWebComponent({...fields, component});
+  const webComponent = isWebComponentImplementation(componentApi)
+    ? componentApi
+    : toWebComponent({...componentApiFields(componentApi), component});
 
   // Annotated wider than the return type so the Custom Element fields pass the object literal
   // check; to consumers the entry is an AngularComponentImplementation that also satisfies
   // `isWebComponentImplementation`.
   const implementation: AngularComponentImplementation & WebComponentImplementation = {
-    ...fields,
+    ...componentApiFields(componentApi),
     tagName: webComponent.tagName,
     element: webComponent.element,
     component,

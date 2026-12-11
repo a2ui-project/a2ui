@@ -61,7 +61,7 @@ import {BoundProperty} from './types';
 import {registerUniversalHostInjector} from '../catalog/angular_wc_host';
 import {isAngularComponentImplementation} from '../catalog/is_angular_component_implementation';
 import {isAngularWcHostImplementation} from '../catalog/to_web_component';
-import type {AngularCatalog, AngularCatalogComponent} from '../catalog/types';
+import type {AngularCatalog, AngularComponentImplementation} from '../catalog/types';
 import {CatalogComponentInstance} from './catalog_component_instance';
 
 interface UniversalComponentHostElement extends HTMLElement {
@@ -80,7 +80,7 @@ const handledConnectedEvents = new WeakSet<Event>();
 /** The key of the component to render: an ID string or a {@link Child} reference. */
 export type ComponentKey = string | Child;
 
-type AngularNode = ComponentNode<AngularCatalogComponent>;
+type AngularNode = ComponentNode<AngularComponentImplementation>;
 
 /**
  * Finds the node for `componentId` at `dataPath` in the tree below `value`.
@@ -204,7 +204,7 @@ export class ComponentHostComponent {
   private readonly surfaceRetry = signal(0);
   private currentBoundProps?: Record<string, BoundProperty>;
   private resolvedNode?: AngularNode;
-  private activeSurface?: SurfaceModel<AngularCatalogComponent>;
+  private activeSurface?: SurfaceModel<AngularComponentImplementation>;
   private mountedWcEl: UniversalComponentHostElement | null = null;
 
   protected resolvedComponentId: string = '';
@@ -294,7 +294,7 @@ export class ComponentHostComponent {
     }
   }
 
-  private resolverFor(surface: SurfaceModel<AngularCatalogComponent>) {
+  private resolverFor(surface: SurfaceModel<AngularComponentImplementation>) {
     if (this.sharedResolver) {
       return this.sharedResolver.resolverFor(surface);
     }
@@ -307,7 +307,7 @@ export class ComponentHostComponent {
    * used as is; otherwise the node is looked up from the surface root (tracked).
    */
   private resolveNode(
-    surface: SurfaceModel<AngularCatalogComponent>,
+    surface: SurfaceModel<AngularComponentImplementation>,
     key: ComponentKey,
     id: string,
     basePath: string,
@@ -324,7 +324,7 @@ export class ComponentHostComponent {
   }
 
   private mount(
-    surface: SurfaceModel<AngularCatalogComponent>,
+    surface: SurfaceModel<AngularComponentImplementation>,
     node: AngularNode | undefined,
     id: string,
     basePath: string,
@@ -360,7 +360,7 @@ export class ComponentHostComponent {
   }
 
   private reportUnresolved(
-    surface: SurfaceModel<AngularCatalogComponent>,
+    surface: SurfaceModel<AngularComponentImplementation>,
     node: AngularNode | undefined,
     id: string,
   ): void {
