@@ -48,7 +48,8 @@ struct URLSecurityPolicyConformanceTests {
   private static let entryStepKeys: Set<String> = ["entry", "valid"]
   private static let redactStepKeys: Set<String> = ["url", "expect"]
   private static let policyKeys: Set<String> = [
-    "type", "media", "navigation", "embed", "allowRelative", "allowedMediaDataTypes", "rewrite",
+    "type", "media", "navigation", "embed", "allowRelative", "allowHttp", "allowedMediaDataTypes",
+    "rewrite",
   ]
   private static let resolutionCaseKeys: Set<String> = [
     "action", "protocolVersion", "catalogPaths", "catalogs", "policy", "messages", "expect",
@@ -183,11 +184,19 @@ struct URLSecurityPolicyConformanceTests {
         }
         return context
       }
+      let httpNames = spec["allowHttp"] as? [String] ?? []
+      let allowHTTP = try httpNames.map { contextName -> URLContext in
+        guard let context = URLContext(rawValue: contextName) else {
+          throw UnknownConformanceKeyError("[\(name)] Unknown URL context '\(contextName)'")
+        }
+        return context
+      }
       return try AllowlistURLSecurityPolicy(
         media: spec["media"] as? [String],
         navigation: spec["navigation"] as? [String],
         embed: spec["embed"] as? [String],
         allowRelative: Set(allowRelative),
+        allowHTTP: Set(allowHTTP),
         rewrite: rewrite,
         allowedMediaDataTypes: allowedMediaDataTypes
       )

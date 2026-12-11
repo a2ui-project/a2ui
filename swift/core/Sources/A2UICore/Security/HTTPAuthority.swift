@@ -20,9 +20,8 @@
 /// dotted-decimal IPv4 address such as `127.0.0.1`; forms such as `127.1`, `0x7f.0.0.1`, or
 /// `256.0.0.1` make the URL invalid (see ``IPAddressHost``). A host with a non-ASCII character
 /// makes the URL invalid too: browsers map such hosts with IDNA, which can turn fullwidth digits
-/// (`１２７.１`) into `127.0.0.1`, and this parser doesn't. User info before the last `@` is
-/// dropped, as browsers drop it. In a URL, a port equal to the scheme's default port is treated
-/// as absent.
+/// (`１２７.１`) into `127.0.0.1`, and this parser doesn't. User info (`@` in the authority) makes
+/// the URL invalid. In a URL, a port equal to the scheme's default port is treated as absent.
 struct HTTPAuthority: Equatable, Sendable {
   /// `http` or `https`.
   let scheme: String
@@ -60,13 +59,9 @@ struct HTTPAuthority: Equatable, Sendable {
     guard rest.starts(with: "//".utf8) else { return nil }
     let afterSlashes = rest.dropFirst(2)
     let authority = afterSlashes.prefix { !Self.authorityTerminators.contains($0) }
-    guard !authority.isEmpty else { return nil }
-    // User info ends at the last `@`; browsers drop it.
-    let hostAndPort =
-      authority.lastIndex(of: UInt8(ascii: "@")).map { authority[authority.index(after: $0)...] }
-      ?? authority
+    guard !authority.isEmpty, !authority.contains(UInt8(ascii: "@")) else { return nil }
     let defaultPort: Int? = keepsDefaultPort ? nil : (scheme == "http" ? 80 : 443)
-    guard let parsed = Self.parseHostAndPort(Array(hostAndPort), defaultPort: defaultPort) else {
+    guard let parsed = Self.parseHostAndPort(Array(authority), defaultPort: defaultPort) else {
       return nil
     }
     self.scheme = scheme

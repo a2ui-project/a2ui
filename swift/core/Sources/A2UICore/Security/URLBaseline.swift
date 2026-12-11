@@ -21,7 +21,7 @@
 /// 2. Contains an ASCII control character, a space, or a backslash anywhere. URL parsers drop or
 ///    trim some of these and read `\` as `/`, which can hide a scheme or a host.
 /// 3. Uses `http:` or `https:` without `//` followed by a host, such as `https:evil.example` or
-///    `https:///evil.example`.
+///    `https:///evil.example`, or includes userinfo (`@` in the authority).
 /// 4. Starts with `//` (a protocol-relative URL).
 /// 5. Uses `http:` or `https:` with a host that, once percent-decoded, has a non-ASCII character,
 ///    or whose last label is a number while the host isn't a dotted-decimal IPv4 address such as
@@ -116,7 +116,7 @@ public enum URLBaseline {
   ///
   /// ```swift
   /// // "https://cdn.example.com"
-  /// URLBaseline.redact("https://user:pw@CDN.example.com:443/a.png?t=1")
+  /// URLBaseline.redact("https://CDN.example.com:443/a.png?t=1")
   /// ```
   public static func redact(_ url: String) -> String {
     guard let scheme = scheme(of: url) else { return "relative" }
