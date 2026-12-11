@@ -53,6 +53,8 @@ export const SPEC_DOC_ROUTES = {
   'specification/v1_0/docs/a2ui_protocol.md': 'specification/v1.0-a2ui',
   'specification/v1_0/extensions/a2a/docs/a2ui_extension_specification.md':
     'specification/v1.0-a2ui-extension-specification',
+  'specification/v1_0/extensions/mcp/docs/a2ui_extension_specification.md':
+    'specification/v1.0-mcp-extension-specification',
   'specification/v1_0/docs/evolution_guide.md': 'specification/v1.0-evolution-guide',
   'catalogs/basic/v1/basic_catalog_implementation_guide.md':
     'specification/v1.0-basic-catalog-implementation-guide',
@@ -61,7 +63,7 @@ export const SPEC_DOC_ROUTES = {
   'specification/v0_9_1/docs/a2ui_extension_specification.md':
     'specification/v0.9.1-a2ui-extension-specification',
   'specification/v0_9_1/docs/evolution_guide.md': 'specification/v0.9.1-evolution-guide',
-  'specification/v0_9_1/docs/basic_catalog_implementation_guide.md':
+  'catalogs/basic/v0_9_1/basic_catalog_implementation_guide.md':
     'specification/v0.9.1-basic-catalog-implementation-guide',
 
 };
@@ -226,7 +228,7 @@ export const SPEC_CATALOG_SCHEMAS = {
     {
       category: 'Catalog Schema',
       alias: 'basic_catalog.json',
-      sourcePath: 'specification/v0_9_1/catalogs/basic/catalog.json',
+      sourcePath: 'catalogs/basic/v0_9_1/catalog.json',
       rawPublicPath: '/specification/v0_9_1/catalogs/basic/catalog.json',
       guideRoute: 'specification/v0.9.1-basic-catalog-implementation-guide',
     },
@@ -255,9 +257,12 @@ export function resolveSchemaExplorerUrl(relRepoPath, rawAnchor = '', basePrefix
   const normalized = relRepoPath.replace(/\\/g, '/');
   let entry = SCHEMA_SOURCE_TO_EXPLORER.get(normalized);
 
-  // Also map specification/v0_9/... (schemas and basic catalog) to v0.9.1 explorer / guide
+  // Also map specification/v0_9/... and catalogs/basic/v0_9/... to v0.9.1 explorer / guide
   if (!entry && normalized.startsWith('specification/v0_9/')) {
     const as091 = normalized.replace(/^specification\/v0_9\//, 'specification/v0_9_1/');
+    entry = SCHEMA_SOURCE_TO_EXPLORER.get(as091);
+  } else if (!entry && normalized.startsWith('catalogs/basic/v0_9/')) {
+    const as091 = normalized.replace(/^catalogs\/basic\/v0_9\//, 'catalogs/basic/v0_9_1/');
     entry = SCHEMA_SOURCE_TO_EXPLORER.get(as091);
   }
   if (!entry) return null;

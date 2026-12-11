@@ -28,8 +28,9 @@ import 'suites.dart';
 /// joined v1.0 form, a `createSurface` carrying its `components` and
 /// `dataModel`.
 ///
-/// A case that needs something this SDK does not implement is skipped with
-/// the reason.
+/// A case whose catalog already declares a version before v1.0 has nothing to
+/// lower, so it runs as written in v1.0 only. A case that needs something
+/// this SDK does not implement is skipped with the reason.
 const Map<String, Set<String>> _knownKeys = {
   'case:compile': {
     ...caseMetadataKeys,
@@ -128,6 +129,10 @@ void main() {
         for (final testCase in cases) {
           final name = testCase['name']! as String;
           allCaseNames.add(name);
+          if (version == SuiteVersion.v0_9 &&
+              caseTargetsPreV1(testCase['args']! as Map<String, Object?>)) {
+            continue;
+          }
           test(name, () => _runCase(testCase, version));
         }
       });
@@ -157,9 +162,8 @@ const String _customEnvelopePropsTestName =
     'test_decompile_express_custom_metadata_and_catalog_id_properties_'
     'beside_mixins';
 
-/// Cases that state what v0.9 cannot, or that are already written against a
-/// v0.9 catalog, so they run in [SuiteVersion.v1_0] (as written) only, with
-/// the reason for each.
+/// Cases that state what v0.9 cannot, so they run in [SuiteVersion.v1_0] (as
+/// written) only, with the reason for each.
 const Map<String, String> _v1OnlyCases = {
   'test_compile_express_index_system_function': _noSystemFunctions,
   'test_compile_express_index_system_function_positional_offset':
@@ -205,13 +209,20 @@ const Map<String, String> _v1OnlyCases = {
   'test_express_snippet_teaches_event_user_message_from_v1_0': _noUserMessage,
   'test_compile_express_surface_targeting_names_a_catalog':
       _oneCatalogPerSurface,
+  'test_compile_express_component_outside_pinned_surface_catalog_'
+          'is_a_validation_error':
+      _oneCatalogPerSurface,
+  'test_express_snippet_names_both_catalogs_and_their_ids':
+      _oneCatalogPerSurface,
+  'test_express_snippet_with_two_catalogs_and_pruning': _oneCatalogPerSurface,
+  'test_express_snippet_renders_multi_catalog_examples': _oneCatalogPerSurface,
+  'test_express_snippet_preserves_supplied_example_order':
+      _oneCatalogPerSurface,
+  'test_express_snippet_is_deterministic': _oneCatalogPerSurface,
   'test_decompile_express_two_surfaces_in_two_catalogs': _oneCatalogPerSurface,
   'test_decompile_express_event_action_with_nested_context':
       'A v0.9 DynamicValue holds no map, so a map in an event\'s context runs '
       'as written in v1.0 only.',
-  'test_decompile_express_non_identifier_id_before_v1_0_derives_a_variable':
-      'Already written against a v0.9 catalog to test pre-v1.0 component id '
-      'derivation, so it runs as written without lowering.',
   'test_decompile_express_non_identifier_id_from_v1_0_is_a_validation_error':
       'Before v1.0, component ids that are not UAX 31 identifiers are derived '
       'into variables rather than rejected.',

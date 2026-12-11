@@ -241,6 +241,12 @@ public enum ConformanceTestHelper {
     if path.contains("/v1/") {
       candidates.append(
         repoRoot.appendingPathComponent("specification/v1_0/json/common_types.json"))
+    } else if path.contains("/v0_9_1/") {
+      candidates.append(
+        repoRoot.appendingPathComponent("specification/v0_9_1/json/common_types.json"))
+    } else if path.contains("/v0_9/") {
+      candidates.append(
+        repoRoot.appendingPathComponent("specification/v0_9/json/common_types.json"))
     }
     guard
       let commonTypesURL = candidates.first(where: {
@@ -882,6 +888,35 @@ public enum ConformanceTestHelper {
     return false
   }
 
+  /// The codes an error matches for a top-level `expectError.code`, as the
+  /// TypeScript and Dart harnesses read it: the code of the renderer error the
+  /// processor emitted for it, else the code `MessageErrorMapper` gives it for
+  /// `version`, and the codes of its structured details (deduplicated).
+  public static func errorCodes(
+    of error: any Error,
+    emitted: RendererError?,
+    version: A2UIProtocolVersion
+  ) -> [String] {
+    var codes: [String] = []
+    func appendUnique(_ code: String) {
+      if !codes.contains(code) {
+        codes.append(code)
+      }
+    }
+    if let emitted {
+      appendUnique(extractRendererErrorFields(emitted).code)
+    } else {
+      let mapped = MessageErrorMapper.map(error, version: version)
+      appendUnique(extractRendererErrorFields(mapped).code)
+    }
+    if let a2uiError = error as? (any A2UIError) {
+      for detail in a2uiError.details {
+        appendUnique(detail.code)
+      }
+    }
+    return codes
+  }
+
   private static func extractRendererErrorFields(
     _ error: RendererError
   ) -> (
@@ -1137,6 +1172,9 @@ extension ConformanceTestHelper {
     ],
     "core/actions.yaml": [
       "dispatch_action": "ActionsConformanceTests.swift"
+    ],
+    "core/add_catalog.yaml": [
+      "process_messages": "MessageProcessorConformanceTests.swift"
     ],
     "core/agent_function_routing.yaml": [
       "route_agent_function": "AgentFunctionRoutingConformanceTests.swift"

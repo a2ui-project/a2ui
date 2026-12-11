@@ -26,6 +26,7 @@ import {
   CatalogApi,
   ComponentApi,
   ComponentModel,
+  isAtLeastVersion,
   MessageProcessor,
   PayloadValidator,
   STRICT_VALIDATION,
@@ -75,6 +76,27 @@ const INDEX = /^(0|[1-9][0-9]*)$/;
 /** The processor that `RendererState.of` hands to the constructor it calls. */
 let sharedProcessor: MessageProcessor | undefined;
 
+/** Options for a `RendererState`. */
+export interface RendererStateOptions {
+  /**
+   * Whether to accept an update to a surface the state never saw created, such as one a
+   * sub-agent sends to a surface another agent created. The state then makes an empty
+   * placeholder for the surface, on the first catalog that defines the components of the
+   * payload's updates to it and accepts all of them. Those components are still checked, but
+   * the surface's tree is not: references to components the state never saw and a missing
+   * root are accepted there. A surface that the state saw deleted is not assumed again until
+   * it is created, nor is one that a later message of the payload creates. Defaults to false.
+   */
+  assumeUnknownSurfaces?: boolean;
+  /**
+   * The catalog id of each surface that another agent created, keyed by surface id. Only
+   * read with `assumeUnknownSurfaces`. A surface without one uses the catalog that fits the
+   * first payload that updates it, for as long as the state lives, so pass the ids when
+   * several catalogs are active.
+   */
+  surfaceCatalogIds?: Readonly<Record<string, string>>;
+}
+
 /**
  * The agent's mirror of the surfaces a renderer holds.
  *
@@ -106,7 +128,7 @@ let sharedProcessor: MessageProcessor | undefined;
  * The state holds the surfaces as they now stand, not the messages that built them.
  *
  * An update to a surface the state never saw created is rejected, as the renderer would
- * reject it.
+ * reject it, unless the state is made with `assumeUnknownSurfaces`.
  *
  * The state is authoritative for surfaces and their components. The data model values it
  * holds can drift from the renderer's, since the user edits bound inputs there, but no
@@ -157,17 +179,24 @@ export class RendererState {
    * made by `RendererState.of` does, since its processor is the renderer's own.
    */
   private readonly runsCalls: boolean;
+  /** Whether the state was made with `assumeUnknownSurfaces`. */
+  private readonly assumesUnknown: boolean;
+  /** The catalog ids of surfaces another agent created, keyed by surface id. */
+  private readonly surfaceCatalogIds: ReadonlyMap<string, string>;
+  /** The surfaces the state saw deleted and not created since, which it does not assume. */
+  private readonly deleted = new Set<string>();
 
   /**
    * Creates the empty state of a renderer that holds the catalogs.
    *
    * @param catalogs The active catalogs, which must target compatible protocol versions.
    *     Each surface is checked against the catalog its `catalogId` names.
+   * @param options The state's options. See `RendererStateOptions`.
    * @throws {A2uiCatalogError} If no catalogs are given, if two share an id, if their
    *     messages state different versions, for example v0.9 and v1.0 catalogs, or if they
    *     target a protocol version the state does not support, such as v0.8.
    */
-  constructor(catalogs: CatalogApi[]) {
+  constructor(catalogs: CatalogApi[], options: RendererStateOptions = {}) {
     if (!catalogs || catalogs.length === 0) {
       throw new A2uiCatalogError('A renderer state requires at least one catalog.');
     }
@@ -183,6 +212,8 @@ export class RendererState {
       );
     }
     this._catalogs = [...catalogs];
+    this.assumesUnknown = options.assumeUnknownSurfaces ?? false;
+    this.surfaceCatalogIds = new Map(Object.entries(options.surfaceCatalogIds ?? {}));
     this.runsCalls = sharedProcessor !== undefined;
     this.processor = sharedProcessor ?? new MessageProcessor(this._catalogs as never);
   }
@@ -222,6 +253,18 @@ export class RendererState {
   /** The ids of the surfaces the renderer holds, in no particular order. */
   get surfaceIds(): string[] {
     return [...this.processor.model.surfacesMap.keys()];
+  }
+
+  /**
+   * Returns a snapshot mapping each tracked surface id to its default catalog id (or `null`).
+   */
+  get surfaceCatalogs(): Readonly<Record<string, string | null>> {
+    const result: Record<string, string | null> = {};
+    for (const sid of this.surfaceIds) {
+      const surface = this.getSurface(sid);
+      result[sid] = surface?.defaultCatalog?.id ?? null;
+    }
+    return result;
   }
 
   /** Returns the surface with the id, if the renderer holds it. Callers must not modify it. */
@@ -294,11 +337,29 @@ export class RendererState {
 
   /**
    * Whether an update to a surface the state never saw created makes an empty placeholder
-   * for it instead of being rejected. Only a state that checks one payload on its own, with
-   * no record of earlier ones, says yes.
+   * for it instead of being rejected. Defaults to the `assumeUnknownSurfaces` option.
    */
   protected get assumesUnknownSurfaces(): boolean {
-    return false;
+    return this.assumesUnknown;
+  }
+
+  /**
+   * Applies and topology-checks `payload` atomically, rolling back on error.
+   *
+   * Equivalent to running `apply(payload)` and `checkTopology(touched)` inside `transaction`.
+   *
+   * @param payload One message or an iterable of messages, as parsed JSON objects.
+   * @return The ids of the surfaces the messages create, update, or delete, in the order the
+   *     messages first name them.
+   * @throws {A2uiValidationError} If any message or resulting surface topology is invalid;
+   *     the state is rolled back unchanged.
+   */
+  commit(payload: unknown): string[] {
+    return this.transaction(() => {
+      const touched = this.apply(payload);
+      this.checkTopology(touched);
+      return touched;
+    });
   }
 
   /**
@@ -314,7 +375,7 @@ export class RendererState {
    * A v1.0 `callRendererFunction` is checked, never run: the surface it names must exist,
    * its catalog must be active and declare the function, the agent must be allowed to call
    * the function, which must not require a user activation, its arguments must match the
-   * function's schema as written, and the calls nested in them must be calls the renderer
+   * function's schema as written, and the calls nested in them must also be calls the agent
    * can make. The arguments are resolved outside any list template, so they may not call
    * `@index`, and each data binding in them must hold a string `@path` and nothing else.
    *
@@ -322,7 +383,7 @@ export class RendererState {
    * costs what the messages change, not the size of the surfaces they touch.
    *
    * @param payload One message or an iterable of messages, as parsed JSON objects.
-   * @returns The ids of the surfaces the messages create, update or delete, in the order the
+   * @return The ids of the surfaces the messages create, update or delete, in the order the
    *     messages first name them.
    * @throws {A2uiValidationError} If a renderer in this state would reject a message. The
    *     error, or a subclass such as `A2uiIntegrityError`, describes the first problem found.
@@ -348,11 +409,14 @@ export class RendererState {
    *
    * The surface must have its root, and every reference must resolve. Every component added
    * or replaced since the surface's tree was last checked must be reachable from the root,
-   * within the depth limit. A component that an update left unreachable, by rewriting its
-   * parent's children, is accepted: the protocol has no message that removes one component,
-   * so replacing part of a canvas always leaves such components behind. A surface with no
-   * components yet passes, since its components may arrive later. Surfaces that are deleted
-   * or assumed are skipped.
+   * within the depth limit. On a v1.0 surface, no component reachable from the root without
+   * crossing a list template may contain a `{"@call": "@index"}` function call (string
+   * arguments evaluated at render time by catalog functions such as `formatString` are not
+   * parsed). A component that an update left unreachable, by
+   * rewriting its parent's children, is accepted: the protocol has no message that removes one
+   * component, so replacing part of a canvas always leaves such components behind. A surface
+   * with no components yet passes, since its components may arrive later. Surfaces that are
+   * deleted or assumed are skipped.
    *
    * @throws {A2uiValidationError} If a surface's tree is incomplete or invalid.
    */
@@ -379,6 +443,9 @@ export class RendererState {
           `Component '${unreachable[0]}' is not reachable from '${rootId}' (Orphaned component '${unreachable[0]}' is not reachable from root)`,
         );
       }
+      if (isAtLeastVersion(surface.protocolVersion ?? this.releaseLine, '1.0')) {
+        checkIndexTemplateScope(surface, rootId);
+      }
     }
     // An assumed surface was not checked, so what changed on it stays recorded for the check
     // after it is created.
@@ -392,9 +459,9 @@ export class RendererState {
    * of messages the renderer received that failed a check, such as a stream that failed after
    * it emitted them: no message removes a component, so a component the renderer already
    * holds can't be made reachable later, and the later turns are not held to it. Dangling
-   * references and a missing root are still reported, since `checkTopology` checks those on
-   * the whole surface. Like any other change, it is undone when the transaction it was made
-   * in fails.
+   * references, a missing root, and v1.0 out-of-scope `{"@call": "@index"}` function calls are
+   * still reported, since `checkTopology` checks those on the whole surface. Like any other
+   * change, it is undone when the transaction it was made in fails.
    */
   markChecked(surfaceIds: Iterable<string>): void {
     this.checkNoRunaway();
@@ -418,7 +485,7 @@ export class RendererState {
    * `transaction`, `checkTopology` and `markChecked` throw `TypeError`, whoever calls them, and a rejection
    * of the promise is handled, since the caller never got the promise to handle it.
    *
-   * @returns What `fn` returns.
+   * @return What `fn` returns.
    * @throws {TypeError} If `fn` returns a promise, which the type of `fn` rejects at compile
    *   time. The state is restored first. Also thrown while such a promise is running.
    */
@@ -510,6 +577,17 @@ export class RendererState {
     } else {
       this.assumed.delete(surfaceId);
       this.record(() => this.assumed.add(surfaceId));
+    }
+  }
+
+  private setDeleted(surfaceId: string, deleted: boolean): void {
+    if (!this.assumesUnknownSurfaces || this.deleted.has(surfaceId) === deleted) return;
+    if (deleted) {
+      this.deleted.add(surfaceId);
+      this.record(() => this.deleted.delete(surfaceId));
+    } else {
+      this.deleted.delete(surfaceId);
+      this.record(() => this.deleted.add(surfaceId));
     }
   }
 
@@ -919,9 +997,11 @@ export class RendererState {
     }
     if (creates) {
       this.process(message);
+      this.setDeleted(surfaceId, false);
     } else if (deletes) {
       this.process(message);
       this.setAssumed(surfaceId, false);
+      this.setDeleted(surfaceId, true);
       this.forgetChanged(surfaceId);
     } else if (
       !this.processor.model.getSurface(surfaceId) &&
@@ -972,10 +1052,12 @@ export class RendererState {
           `Function call '${String(body.functionCallId)}' names surface '${surfaceId}', which does not exist.`,
         );
       }
+      const assumed = !surface || this.assumed.has(surfaceId);
       home = surfaceHome(
         this._catalogs,
         surfaceId,
-        this.assumed.has(surfaceId) ? undefined : surface,
+        assumed ? undefined : surface,
+        assumed ? this.givenCatalog(surfaceId) : undefined,
       );
     }
     checkFunctionCall(this._catalogs, body, home);
@@ -984,13 +1066,13 @@ export class RendererState {
   /**
    * Whether an update to a surface the state lacks assumes the surface.
    *
-   * A payload state assumes a surface the payload never named before, but not one that an
-   * earlier message of the payload deleted, nor one that a later message creates before any
-   * message deletes it: a renderer rejects updates to either, since the surface does not
-   * exist yet when they arrive.
+   * A state that assumes unknown surfaces assumes a surface the payload never named before,
+   * but not one that it saw deleted, in this payload or an earlier one, nor one that a later
+   * message creates before any message deletes it: a renderer rejects updates to either,
+   * since the surface does not exist yet when they arrive.
    */
   private assumes(surfaceId: string, payload: Message[], index: number): boolean {
-    if (!this.assumesUnknownSurfaces) return false;
+    if (!this.assumesUnknownSurfaces || this.deleted.has(surfaceId)) return false;
     if (payload.slice(0, index).some(message => target(message)[0] === surfaceId)) {
       return false;
     }
@@ -1017,9 +1099,10 @@ export class RendererState {
     const message = payload[index];
     const updates = surfaceUpdates(surfaceId, payload, index);
     const types = componentTypes(updates);
-    let candidates = this._catalogs.filter(catalog =>
-      [...types].every(name => catalog.components.has(name)),
-    );
+    const given = this.givenCatalog(surfaceId);
+    let candidates = given
+      ? [given]
+      : this._catalogs.filter(catalog => [...types].every(name => catalog.components.has(name)));
     if (candidates.length === 0) candidates = [this._catalogs[0]];
 
     const errors: A2uiValidationError[] = [];
@@ -1044,6 +1127,19 @@ export class RendererState {
       return;
     }
     throw errors[0];
+  }
+
+  /** The catalog the caller gave for a surface, or undefined if it gave none. */
+  private givenCatalog(surfaceId: string): CatalogApi | undefined {
+    const catalogId = this.surfaceCatalogIds.get(surfaceId);
+    if (catalogId === undefined) return undefined;
+    const catalog = this._catalogs.find(c => c.id === catalogId);
+    if (!catalog) {
+      throw new A2uiValidationError(
+        `Surface '${surfaceId}' uses catalog '${catalogId}', which isn't one of the active catalogs.`,
+      );
+    }
+    return catalog;
   }
 
   /**
@@ -1124,13 +1220,15 @@ type NestedHome =
  * @param catalogs The active catalogs.
  * @param surfaceId The surface the `callRendererFunction` names.
  * @param surface The surface, or `undefined` if the state only assumes it.
+ * @param given The catalog the caller gave for an assumed surface, if any.
  */
 function surfaceHome(
   catalogs: CatalogApi[],
   surfaceId: string,
   surface: SurfaceModel<ComponentApi> | undefined,
+  given: CatalogApi | undefined,
 ): NestedHome {
-  if (!surface) return {kind: 'unknown'};
+  if (!surface) return given ? {kind: 'catalog', catalog: given} : {kind: 'unknown'};
   const defaultCatalog = surface.defaultCatalog;
   if (!defaultCatalog) return {kind: 'none', surfaceId};
   const catalog =
@@ -1244,15 +1342,15 @@ function checkArgs(catalog: CatalogApi, name: string, args: unknown, subject: st
 /**
  * Checks the function calls nested in a `callRendererFunction`'s arguments.
  *
- * The renderer resolves each one as it resolves the arguments, as a renderer call. Every
- * object in the arguments, a call or not, must hold no unrecognized reserved `@` directive.
- * An object with `@path` is a data binding, so it must hold a string `@path` and nothing
- * else; a relative path is allowed. A call must hold no field but `@call`, `catalogId` and
- * `args`, a string `catalogId` and an object `args`, if any; see `checkNestedCall`. An object
- * whose `@call` is not a string is no call, and the renderer resolves its values, so they
- * are checked too.
+ * The renderer resolves each one under the agent's caller boundary as it resolves the
+ * arguments. Every object in the arguments, a call or not, must hold no unrecognized reserved
+ * `@` directive. An object with `@path` is a data binding, so it must hold a string `@path`
+ * and nothing else; a relative path is allowed. A call must hold no field but `@call`,
+ * `catalogId` and `args`, a string `catalogId` and an object `args`, if any; see
+ * `checkNestedCall`. An object whose `@call` is not a string is no call, and the renderer
+ * resolves its values, so they are checked too.
  *
- * @throws {A2uiValidationError} If a nested call is one the renderer can't make, or a data
+ * @throws {A2uiValidationError} If a nested call is one the agent can't make, or a data
  *     binding is malformed.
  */
 function checkNestedCalls(context: NestedCallContext, value: unknown): void {
@@ -1296,7 +1394,7 @@ function checkDataBinding(subject: string, binding: Message): void {
  * Checks one call nested in a `callRendererFunction`'s arguments.
  *
  * A call that names a catalog runs in it, which must be one of the catalogs. One that names
- * none runs where `context.home` says. The renderer can't run an `agentOnly` function there,
+ * none runs where `context.home` says. The agent can't run a `rendererOnly` function there,
  * nor one that requires a user activation, since the agent's call has none. A reserved `@`
  * system function belongs to no catalog, so it must not name one. The renderer resolves the
  * arguments outside any list template, so `@index` has no item to report and is refused.
@@ -1340,12 +1438,12 @@ function checkNestedCall(context: NestedCallContext, record: Message, name: stri
     if (typeof record.catalogId !== 'string') {
       throw new A2uiValidationError(`${holds} whose 'catalogId' must be a string.`);
     }
-    checkRendererCall(heldCatalog(catalogs, record.catalogId, where), name, args, where);
+    checkAgentNestedCall(heldCatalog(catalogs, record.catalogId, where), name, args, where);
     return;
   }
   switch (home.kind) {
     case 'catalog':
-      checkRendererCall(home.catalog, name, args, where);
+      checkAgentNestedCall(home.catalog, name, args, where);
       return;
     case 'none':
       throw new A2uiValidationError(
@@ -1361,7 +1459,7 @@ function checkNestedCall(context: NestedCallContext, record: Message, name: stri
       const refusals: A2uiValidationError[] = [];
       for (const catalog of declaring) {
         try {
-          checkRendererCall(catalog, name, args, where);
+          checkAgentNestedCall(catalog, name, args, where);
           return;
         } catch (e) {
           if (!(e instanceof A2uiValidationError)) throw e;
@@ -1374,19 +1472,29 @@ function checkNestedCall(context: NestedCallContext, record: Message, name: stri
 }
 
 /**
- * Checks that the renderer may make a call to a function in a catalog, as one the agent's
- * `callRendererFunction` started, and that its arguments match.
+ * Checks that the agent may make a nested call to a function in a catalog inside
+ * `callRendererFunction` arguments, and that its arguments match.
  */
-function checkRendererCall(catalog: CatalogApi, name: string, args: unknown, where: string): void {
+function checkAgentNestedCall(
+  catalog: CatalogApi,
+  name: string,
+  args: unknown,
+  where: string,
+): void {
   const fn = catalog.functions.get(name);
-  if (fn?.allowedCallers === 'agentOnly') {
+  if (!fn) {
+    checkArgs(catalog, name, args, where);
+    return;
+  }
+  const allowedCallers = fn.allowedCallers ?? 'rendererOnly';
+  if (allowedCallers !== 'agentOnly' && allowedCallers !== 'rendererOrAgent') {
     throw new A2uiValidationError(
-      `${where} the renderer can't make: Function '${name}' cannot be called by renderer (allowedCallers is agentOnly).`,
+      `${where} the agent can't make: Function '${name}' cannot be called by agent (allowedCallers is ${allowedCallers}).`,
     );
   }
-  if (fn?.requiresUserActivation) {
+  if (fn.requiresUserActivation) {
     throw new A2uiValidationError(
-      `${where} the renderer can't make: Function '${name}' requires a user activation, and a call from the agent has none.`,
+      `${where} the agent can't make: Function '${name}' requires a user activation, and a call from the agent has none.`,
     );
   }
   checkArgs(catalog, name, args, where);
@@ -1542,4 +1650,104 @@ function restoreKey(container: Message, key: string, value: unknown, position: n
   after.forEach((k, i) => {
     container[k] = values[i];
   });
+}
+
+const NON_REF_OBJECT_KEYS = ['path', '@path', 'call', '@call'] as const;
+
+/** Whether a value is a `ChildList` template (`{componentId, path}`). */
+function isTemplateChildList(value: unknown): boolean {
+  return (
+    isPlainObject(value) &&
+    typeof value['componentId'] === 'string' &&
+    typeof value['path'] === 'string'
+  );
+}
+
+/** Yields static child IDs from a structured list item. */
+function* iterStaticIdsInNestedItem(
+  item: Message,
+  nestedKeys?: ReadonlySet<string>,
+): Generator<string> {
+  if (nestedKeys?.size) {
+    for (const [subKey, subVal] of Object.entries(item)) {
+      if (nestedKeys.has(subKey)) {
+        yield* iterStaticIdsInSlot(subVal);
+      }
+    }
+    return;
+  }
+  if (NON_REF_OBJECT_KEYS.some(k => Object.hasOwn(item, k))) return;
+  for (const subVal of Object.values(item)) {
+    yield* iterStaticIdsInSlot(subVal);
+  }
+}
+
+/** Yields static child component IDs from a single or list reference slot. */
+function* iterStaticIdsInSlot(value: unknown, nestedKeys?: ReadonlySet<string>): Generator<string> {
+  if (typeof value === 'string') {
+    if (value.length > 0) yield value;
+    return;
+  }
+  if (isTemplateChildList(value)) return;
+  if (isPlainObject(value)) {
+    yield* iterStaticIdsInNestedItem(value, nestedKeys);
+    return;
+  }
+  if (!Array.isArray(value)) return;
+  for (const item of value) {
+    if (typeof item === 'string' && item.length > 0) {
+      yield item;
+    } else if (!isTemplateChildList(item) && isPlainObject(item)) {
+      yield* iterStaticIdsInNestedItem(item, nestedKeys);
+    }
+  }
+}
+
+/** Yields child component IDs referenced statically (outside `_template`). */
+function* iterStaticChildIds(comp: ComponentModel): Generator<string> {
+  const refs = comp.catalog?.componentRefMap?.[comp.type];
+  if (!refs) return;
+  for (const [key, val] of Object.entries(comp.properties)) {
+    if (refs.singleRefs.has(key)) {
+      yield* iterStaticIdsInSlot(val);
+    } else if (refs.listRefs.has(key)) {
+      yield* iterStaticIdsInSlot(val, refs.nestedRefs?.[key]);
+    }
+  }
+}
+
+/** Whether a v1.0 property value invokes the `@index` system function. */
+function containsIndexCall(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.some(containsIndexCall);
+  }
+  if (isPlainObject(value)) {
+    if (Object.hasOwn(value, '@path')) return false;
+    if (value['@call'] === '@index') return true;
+    return Object.values(value).some(containsIndexCall);
+  }
+  return false;
+}
+
+/** Throws if a component reachable from `rootId` without a list template calls `@index`. */
+function checkIndexTemplateScope(surface: SurfaceModel, rootId: string): void {
+  const components = surface.componentsModel;
+  const visited = new Set<string>();
+  const stack = [rootId];
+  while (stack.length > 0) {
+    const compId = stack.pop()!;
+    if (visited.has(compId)) continue;
+    visited.add(compId);
+    const comp = components.get(compId);
+    if (!comp) continue;
+    if (containsIndexCall(comp.properties)) {
+      throw new A2uiValidationError(
+        `Component '${compId}' calls '@index' outside a list template.`,
+      );
+    }
+    const children = [...iterStaticChildIds(comp)];
+    for (let i = children.length - 1; i >= 0; i--) {
+      stack.push(children[i]);
+    }
+  }
 }

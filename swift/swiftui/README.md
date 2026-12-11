@@ -7,7 +7,7 @@ For the platform-agnostic rendering and layout specifications, see the
 [framework adapter blueprint][adapter-bp] and the [basic catalog guide][catalog-guide].
 
 [adapter-bp]: ../../blueprints/modules/a2ui_framework_adapter.blueprint.md
-[catalog-guide]: ../../specification/v0_9_1/docs/basic_catalog_implementation_guide.md
+[catalog-guide]: ../../catalogs/basic/v0_9_1/basic_catalog_implementation_guide.md
 
 ---
 
@@ -69,7 +69,11 @@ let customProfileImplementation = ComponentImplementation(api: UserCardAPI()) { 
 }
 ```
 
-2. Register the `ComponentImplementation` in a `Catalog<ComponentImplementation>` and pass it to `Surface(viewModel:catalogs:)`.
+2. Register the `ComponentImplementation` in a `Catalog<ComponentImplementation>` and pass it to
+   `Surface(viewModel:catalogs:)`, or provide it from an ancestor view with `.a2uiCatalog(_:)` or
+   `.a2uiCatalogs(_:)`. Descendant `Surface` views relying solely on ancestor-provided catalogs
+   pass `catalogs: []` (or use `Surface.makeWithBasicCatalogs(viewModel:)` to combine Basic Catalog
+   with ancestor custom catalogs).
 
 ### Accessibility
 

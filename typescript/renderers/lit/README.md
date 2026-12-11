@@ -86,6 +86,26 @@ export class MyApp extends LitElement {
 }
 ```
 
+## Markdown in `Text`
+
+`Text` renders Markdown with a renderer the app provides. Without one, it shows
+the raw source (`## Title`, `**bold**`) and logs a warning. To render it, install
+`@a2ui/markdown-it` and register its renderer once at startup:
+
+```bash
+yarn add @a2ui/markdown-it
+```
+
+```typescript
+import {setMarkdownRenderer} from '@a2ui/web_core/catalogs/basic/v1';
+import {renderMarkdown} from '@a2ui/markdown-it';
+
+setMarkdownRenderer(renderMarkdown);
+```
+
+For v0.9 and v0.9.1, import `setMarkdownRenderer` from
+`@a2ui/web_core/v0_9/basic_catalog` instead.
+
 ## Defining Custom Components
 
 A2UI separates a component's API (Schema) from its implementation.
