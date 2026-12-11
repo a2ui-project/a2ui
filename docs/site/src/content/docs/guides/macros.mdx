@@ -330,6 +330,8 @@ Installs `a2ui.exe` into `%LOCALAPPDATA%\Programs\a2ui\bin` and adds it to your 
   </TabItem>
 </Tabs>
 
+To update an existing installation later, re-run the same command. See [Updating the A2UI CLI](#updating-the-a2ui-cli) for version pinning and Dart SDK installs.
+
 ### Step 2: Generate builder classes for your catalog
 
 Suppose you have a `travel_catalog.json` file that defines a `BoardingPass` component (and your client renderer registers the matching `BoardingPass` widget).
@@ -504,6 +506,33 @@ By default, all components from your base catalogs remain visible to the model a
 #### Disambiguating duplicate component names (`catalog_id`)
 
 When multiple registered v1.0 catalogs define a component with the same name, specify the owning catalog when instantiating that builder class, such as `BoardingPass(..., catalog_id=TRAVEL_CATALOG_ID)`.
+
+### Updating the A2UI CLI
+
+Re-run the install script to update a standalone `a2ui` binary to the latest release (or reinstall your current version).
+
+Pass `A2UI_VERSION` to pin a release in CI or roll back to an earlier version (if you installed into a custom directory with `A2UI_INSTALL_DIR`, pass it here as well):
+
+<Tabs syncKey="os">
+  <TabItem label="macOS and Linux">
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public/install_cli.sh | A2UI_VERSION=0.6.0 sh
+```
+
+  </TabItem>
+  <TabItem label="Windows">
+
+```powershell
+$env:A2UI_VERSION = "0.6.0"
+irm https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public/install_cli.ps1 | iex
+Remove-Item Env:A2UI_VERSION
+```
+
+  </TabItem>
+</Tabs>
+
+If you installed the CLI from [pub.dev](https://pub.dev/packages/a2ui_cli) with the Dart SDK instead of the install script, run `dart install a2ui_cli` (or `dart pub global activate a2ui_cli` if activated with `dart pub global`).
 
 ### Related resources
 

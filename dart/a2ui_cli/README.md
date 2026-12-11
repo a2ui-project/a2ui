@@ -24,6 +24,14 @@ irm https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public/inst
 
 Verifies the cryptographic SHA-256 checksum against official release assets, installs `a2ui.exe` into `%LOCALAPPDATA%\Programs\a2ui\bin` (or `$env:A2UI_INSTALL_DIR`, with optional version pinning via `$env:A2UI_VERSION`), and ensures it is added to the user's `PATH`.
 
+### From pub.dev (Dart SDK)
+
+If you have the Dart SDK (`>=3.13.0`), install `a2ui` globally from [pub.dev](https://pub.dev/packages/a2ui_cli):
+
+```bash
+dart install a2ui_cli
+```
+
 ### Running from Source (Dart SDK)
 
 Run directly using `dart`:
@@ -80,3 +88,42 @@ dart run dart/a2ui_cli/bin/a2ui.dart lint \
 ### Options
 
 Pass `--fatal-warnings` to treat warning findings as fatal and exit with code `1` in CI checks.
+
+## Updating
+
+### Standalone Binary
+
+Re-run the install command from [Installation](#installation) to update to the latest release (or reinstall your current version). If you installed into a custom directory with `A2UI_INSTALL_DIR`, pass the same `A2UI_INSTALL_DIR` when updating.
+
+### Pinning or Rolling Back a Version
+
+Set `A2UI_VERSION` to install a specific release, pin CI builds, or roll back to an earlier version:
+
+macOS and Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public/install_cli.sh | A2UI_VERSION=0.6.0 sh
+```
+
+Windows (PowerShell):
+
+```powershell
+$env:A2UI_VERSION = "0.6.0"
+irm https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public/install_cli.ps1 | iex
+Remove-Item Env:A2UI_VERSION
+```
+
+### Installed from pub.dev (Dart SDK)
+
+Run `dart install a2ui_cli` again to upgrade to the latest release. If you activated `a2ui_cli` from pub.dev with `dart pub global activate a2ui_cli`, run that command again. If you activated it from a local checkout with `--source path`, pull the latest changes and re-run `dart pub global activate --source path dart/a2ui_cli`.
+
+## Uninstalling
+
+Remove the installed binary from the default directory (or the directory you set with `A2UI_INSTALL_DIR`):
+
+- macOS and Linux: `rm "${XDG_BIN_HOME:-$HOME/.local/bin}/a2ui"`
+- Windows (PowerShell): `Remove-Item "$env:LOCALAPPDATA\Programs\a2ui\bin\a2ui.exe"`
+
+On Windows, the installer also adds the install directory to your user `Path`. Remove that entry in Settings under "Edit environment variables for your account" if you no longer need it.
+
+For pub.dev installs, run `dart uninstall a2ui_cli` (or `dart pub global deactivate a2ui_cli` if activated with `dart pub global`).
