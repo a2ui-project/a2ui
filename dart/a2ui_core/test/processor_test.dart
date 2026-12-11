@@ -2013,6 +2013,157 @@ void main() {
         throwsA(isA<A2uiValidationError>()),
       );
     });
+
+    test('rejects updateDataModel path without leading slash under '
+        'per-call config', () async {
+      final processor = MessageProcessor<ComponentApi>(
+        catalogs: [TestCatalog()],
+      )..processMessages([create]);
+      final relativePathUpdate = UpdateDataModelMessage(
+        version: 'v0.9',
+        surfaceId: 's',
+        path: 'user/name',
+        value: 'Ada',
+      );
+
+      expect(
+        () => processor.processMessages([
+          relativePathUpdate,
+        ], validationConfig: ValidationConfig.strict),
+        throwsA(
+          isA<A2uiValidationError>().having(
+            (e) => e.message,
+            'message',
+            contains("Invalid path syntax: 'user/name'"),
+          ),
+        ),
+      );
+      await expectLater(
+        processor.processMessagesAsync([
+          relativePathUpdate,
+        ], validationConfig: ValidationConfig.strict),
+        throwsA(isA<A2uiValidationError>()),
+      );
+      expect(
+        processor.model.getSurface('s')!.dataModel.get('/user/name'),
+        isNull,
+      );
+
+      // Next call without per-call config restores permissive behavior.
+      processor.processMessages([relativePathUpdate]);
+      expect(
+        processor.model.getSurface('s')!.dataModel.get('/user/name'),
+        'Ada',
+      );
+    });
+
+    test('pre-checks callRendererFunction under per-call config', () async {
+      final v1Catalog = Catalog<ComponentApi, FunctionImplementation>(
+        id: 'https://example.com/v1_catalog.json',
+        protocolVersion: A2uiProtocolVersion.v1_0,
+        components: const [],
+      );
+      final sent = <RendererToAgentMessage>[];
+      final processor = MessageProcessor<ComponentApi>(
+        catalogs: [v1Catalog],
+        outboundListener: sent.add,
+      );
+      final callOnMissingSurface = CallRendererFunctionMessage(
+        version: '1.0',
+        functionCallId: 'call-1',
+        surfaceId: 'missing',
+        callFunction: {'@call': 'ping', 'catalogId': v1Catalog.id},
+      );
+
+      expect(
+        () => processor.processMessages([
+          callOnMissingSurface,
+        ], validationConfig: ValidationConfig.strict),
+        throwsA(
+          isA<A2uiValidationError>().having(
+            (e) => e.message,
+            'message',
+            contains("names surface 'missing', which does not exist"),
+          ),
+        ),
+      );
+      await expectLater(
+        processor.processMessagesAsync([
+          callOnMissingSurface,
+        ], validationConfig: ValidationConfig.strict),
+        throwsA(isA<A2uiValidationError>()),
+      );
+      expect(sent.whereType<RendererFunctionResponseMessage>(), isEmpty);
+
+      // Next call without per-call config restores permissive RPC handling.
+      await processor.processMessagesAsync([callOnMissingSurface]);
+      expect(sent.whereType<RendererFunctionResponseMessage>(), hasLength(1));
+    });
+
+    test(
+      'uses per-call targetVersion for fallback error wire version',
+      () async {
+        const perCallV091 = ValidationConfig(
+          targetVersion: A2uiProtocolVersion.v0_9_1,
+        );
+        final sent = <RendererToAgentMessage>[];
+        final processor = MessageProcessor<ComponentApi>(
+          catalogs: [TestCatalog()],
+          outboundListener: sent.add,
+        );
+
+        // Top-level shape error exercises _unwrapItems inside _withConfig.
+        expect(
+          () => processor.processMessages(42, validationConfig: perCallV091),
+          throwsA(isA<A2uiValidationError>()),
+        );
+        await expectLater(
+          processor.processMessagesAsync(42, validationConfig: perCallV091),
+          throwsA(isA<A2uiValidationError>()),
+        );
+        final List<ErrorMessage> withErrors = processor
+            .processMessagesWithErrors(42, validationConfig: perCallV091);
+
+        // Versionless invalid envelope exercises _route inside _withConfig.
+        final List<ErrorMessage> envelopeErrors = processor
+            .processMessagesWithErrors({
+              'updateComponents': <String, Object?>{},
+            }, validationConfig: perCallV091);
+
+        final List<ErrorMessage> emitted = sent
+            .whereType<ErrorMessage>()
+            .toList();
+        expect(emitted, hasLength(4));
+        for (final error in emitted) {
+          expect(error.version, 'v0.9.1');
+        }
+        expect(withErrors.single.version, 'v0.9.1');
+        expect(envelopeErrors.single.version, 'v0.9.1');
+      },
+    );
+
+    test(
+      'does not leak processor targetVersion when per-call config omits it',
+      () {
+        final processor = MessageProcessor<ComponentApi>(
+          catalogs: [TestCatalog()],
+          validationConfig: const ValidationConfig(
+            targetVersion: A2uiProtocolVersion.v0_9_1,
+          ),
+        );
+
+        final List<ErrorMessage> perCallErrors = processor
+            .processMessagesWithErrors(
+              42,
+              validationConfig: ValidationConfig.strict,
+            );
+        expect(perCallErrors.single.version, 'v0.9');
+
+        final List<ErrorMessage> restoredErrors = processor
+            .processMessagesWithErrors(42);
+        expect(restoredErrors.single.version, 'v0.9.1');
+      },
+    );
   });
 
   group('MessageProcessor.catalogs', () {

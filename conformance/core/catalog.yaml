@@ -728,6 +728,15 @@
         component: TextField
         label: Email
 
+- name: test_v10_published_foundation_catalog_is_self_contained
+  features: [F-CORE-44]
+  description: Tests that the published v0.1 Foundation catalog (protocol v1.0) loads with its common_types references localised, so every $ref resolves within the resolved catalog schema.
+  action: from_json
+  protocolVersion: "1.0"
+  catalogPath: "catalogs/foundation/v0_1/catalog.json"
+  expect:
+    selfContained: true
+
 - name: test_v10_published_mcp_catalog_is_self_contained
   features: [F-CORE-44]
   description: Tests that the published v1.0 MCP catalog loads with its common_types references localised, so every $ref resolves within the resolved catalog schema.

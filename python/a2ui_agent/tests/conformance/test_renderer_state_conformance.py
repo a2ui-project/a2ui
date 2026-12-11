@@ -59,6 +59,8 @@ _RENDERER_STATE_TURN_KEYS = frozenset({
     "payload",
     "response",
     "expect_surfaces",
+    "expect_touched",
+    "expect_surface_catalogs",
     "expectError",
     "expect_error",
 })
@@ -114,6 +116,11 @@ def test_renderer_state_conformance(
         skip_reason = v09_skip_reason(suite, test_case)
         if skip_reason:
             pytest.skip(skip_reason)
+        if any(
+            None in turn.get("expect_surface_catalogs", {}).values()
+            for turn in test_case["turns"]
+        ):
+            pytest.skip("Protocol v0.9 requires a default catalogId on every surface.")
         inj_id = first_catalog_id({"catalogs": raw_catalogs}, DEFAULT_CATALOG)
         raw_catalogs = [lower_catalog_entry(c) for c in raw_catalogs]
 
@@ -128,6 +135,7 @@ def test_renderer_state_conformance(
         assert_known_keys(turn, _RENDERER_STATE_TURN_KEYS, "renderer_state_turns turn")
         expect_err = turn.get("expect_error") or turn.get("expectError")
 
+        touched: list[str] | None = None
         if "payload" in turn:
             raw_payload = turn["payload"]
             messages = (
@@ -136,9 +144,8 @@ def test_renderer_state_conformance(
                 else raw_payload
             )
 
-            def apply_turn(msgs: Any = messages) -> None:
-                with state.transaction():
-                    state.check_topology(state.apply(msgs))
+            def apply_turn(msgs: Any = messages) -> list[str] | None:
+                return state.commit(msgs)
 
         else:
             fmt_name = turn.get("format", "direct_json")
@@ -152,15 +159,20 @@ def test_renderer_state_conformance(
                 else raw_response
             )
 
-            def apply_turn(p: Any = parser, inp: str = turn_input) -> None:
+            def apply_turn(p: Any = parser, inp: str = turn_input) -> list[str] | None:
                 p.parse_response(inp, state=state)
+                return None
 
         if expect_err is not None:
             with assert_raises(expect_err):
                 apply_turn()
             continue
 
-        apply_turn()
+        touched = apply_turn()
+        if "expect_touched" in turn:
+            assert touched == turn["expect_touched"]
+        if "expect_surface_catalogs" in turn:
+            assert state.surface_catalogs == turn["expect_surface_catalogs"]
         if "expect_surfaces" in turn:
             _assert_expected_surfaces(
                 state, turn["expect_surfaces"], is_lowered=is_lowered

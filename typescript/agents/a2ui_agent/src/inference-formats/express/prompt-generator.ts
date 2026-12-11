@@ -45,7 +45,7 @@ const EVENT_RULE_PRE_V10 = `8. Action events: represent server-side actions usin
 
 const EXPRESS_RULES_PREFIX = `# A2UI Express DSL Output Contract
 
-You must output the user interface using A2UI Express.
+When your response includes a user interface, output it using A2UI Express. You may include conversational text around A2UI Express blocks, or reply in plain text when no user interface is needed.
 
 IMPORTANT: You MUST always surround the entire A2UI Express block with the literal sentinel tags \`<a2ui>\` and \`</a2ui>\` (always include both the opening and closing tags; do NOT wrap the tags in backticks or replace the opening tag with a markdown code fence such as \`\`\`a2ui).
 
@@ -57,7 +57,7 @@ The host compiler will compile your A2UI Express output into the correct JSON en
    header = ComponentA(prop1="val1")
    root = ComponentB([header, ComponentC("Click", action=Event("submit"))])
 
-   Keyword arguments (\`param=value\`) and positional arguments with \`_\` placeholders are supported.
+   Keyword arguments (\`param=value\`) and positional arguments with \`_\` placeholders are supported. Use \`_\` (or keyword arguments on component/function calls) to skip optional positional arguments; never pass \`null\` as a placeholder.
 
    Variable names MUST start with a letter or underscore, and only contain letters, digits, and underscores.
 
@@ -83,7 +83,18 @@ The host compiler will compile your A2UI Express output into the correct JSON en
    Prefix relative list scopes with '$', e.g., $firstName.
    A lone '$' represents an empty relative path which resolves to the root of the current context (e.g. inside a template, representing the entire item itself).
 
-7. Logic and validation: prefix client check rules with '?', e.g., ?required or ?regex("^[0-9]{5}$"). To specify a custom error message for validation failures, append it as an extra string argument, e.g. ?regex("^[0-9]{5}$", "Postal code must be 5 digits").`;
+7. Logic and validation: prefix client check rules with '?', e.g., ?required or ?regex("^[0-9]{5}$"). To specify a custom error message for validation failures, append it as an extra string argument, e.g. ?regex("^[0-9]{5}$", "Postal code must be 5 digits"). Use \`_\` to skip optional positional arguments before the message (never pass \`null\`).`;
+
+// Rule 15 when both surface creation and component updates are allowed. It is
+// the last rule of `EXPRESS_RULES_SUFFIX`, and `generateBaseRules` swaps it for
+// one of the narrower variants below when `allowedMessages` restricts either.
+const SURFACE_RULE_CREATE_AND_UPDATE =
+  '\n\n15. Surface targeting: Output `surface(surfaceId)` to target a surface. A scope that defines `root` creates a new surface; to update an existing surface (including `root`), pass `update=true`:\n' +
+  '    surface("dashboard-surface-1")\n' +
+  '    root = ComponentA(...)\n' +
+  '    # Update an existing surface:\n' +
+  '    surface("dashboard-surface-1", update=true)\n' +
+  '    root = ...';
 
 const EXPRESS_RULES_SUFFIX = `9. Nested functions: call client functions directly using catalog signatures, for example myFunction("value").
 
@@ -99,11 +110,44 @@ const EXPRESS_RULES_SUFFIX = `9. Nested functions: call client functions directl
 
 13. Static properties: Arguments annotated with '(static)' in the signatures below MUST be defined as literal values or arrays inline. You CANNOT use a dynamic data binding path (prefixed by $) for these arguments.
 
-14. Required actions: Parameters named 'action' (or annotated in component signatures) are strictly required. You must pass a valid Event (e.g. Event("click")) or function call. If no specific action is described in the user request, you must provide a dummy click event like Event("click") instead of passing null or omitting the parameter.
+14. Required actions: Parameters named 'action' (or annotated in component signatures) are strictly required. You must pass a valid Event (e.g. Event("click")) or function call. If no specific action is described in the user request, you must provide a dummy click event like Event("click") instead of passing null or omitting the parameter.${SURFACE_RULE_CREATE_AND_UPDATE}`;
 
-15. Surface targeting: Output \`surface(surfaceId)\` to specify or target a user interface surface:
-    surface("dashboard-surface-1")
-    root = ComponentA(...)`;
+const SURFACE_RULE_CREATE_ONLY =
+  '\n\n15. Surface targeting: Output `surface(surfaceId)` to target a surface. A scope that defines `root` creates a new surface:\n' +
+  '    surface("dashboard-surface-1")\n' +
+  '    root = ComponentA(...)';
+
+const SURFACE_RULE_UPDATE_ONLY =
+  '\n\n15. Surface targeting: Output `surface(surfaceId, update=true)` to update an existing surface (including `root`), or `surface(surfaceId)` when updating components without defining `root`:\n' +
+  '    surface("dashboard-surface-1", update=true)';
+
+const SURFACE_RULE_DATA_ONLY =
+  '\n\n15. Surface targeting: Output `surface(surfaceId)` to specify or target a user interface surface:\n' +
+  '    surface("dashboard-surface-1")';
+
+/**
+ * Selects the replacement text for rule 15 (`SURFACE_RULE_CREATE_AND_UPDATE`), or
+ * `undefined` when both surface creation and component updates are allowed.
+ */
+function selectSurfaceRuleReplacement(
+  creates: boolean,
+  updates: boolean,
+  writesData: boolean,
+): string | undefined {
+  if (creates && updates) {
+    return undefined;
+  }
+  if (creates) {
+    return SURFACE_RULE_CREATE_ONLY;
+  }
+  if (updates) {
+    return SURFACE_RULE_UPDATE_ONLY;
+  }
+  if (writesData) {
+    return SURFACE_RULE_DATA_ONLY;
+  }
+  return '';
+}
 
 export const EXPRESS_RULES = `${EXPRESS_RULES_PREFIX}\n\n${EVENT_RULE_V10}\n\n${EXPRESS_RULES_SUFFIX}`;
 
@@ -646,26 +690,29 @@ export class ExpressPromptGenerator extends PromptGenerator {
       }
 
       // Rule 15 teaches `surface(...)`, which component and data statements both need to
-      // target a surface. Its `root = ...` line applies only to components, and the rule
-      // goes when neither kind of statement is allowed.
-      const writesComponents =
+      // target a surface. When `createSurface` is disallowed, drop rule 2 (`root` entry point)
+      // and tailor rule 15 to updates or data-only writes; drop rule 15 when neither is allowed.
+      const creates =
         allowedMessages.includes('createSurface') ||
-        allowedMessages.includes('CreateSurfaceMessage') ||
+        allowedMessages.includes('CreateSurfaceMessage');
+      const updates =
         allowedMessages.includes('updateComponents') ||
         allowedMessages.includes('UpdateComponentsMessage');
+      const writesComponents = creates || updates;
       const writesData =
         allowedMessages.includes('updateDataModel') ||
         allowedMessages.includes('UpdateDataModelMessage');
       wantsComponentsOrData = writesComponents || writesData;
       wantsComponents = writesComponents;
-      if (!writesComponents) {
-        rules = rules.replace(/\n {4}root = ComponentA\(\.\.\.\)$/, '');
-        if (!writesData) {
-          rules = rules.replace(
-            /\n\n15\. Surface targeting: Output `surface\(surfaceId\)` to specify or target a user interface surface:\n {4}surface\("dashboard-surface-1"\)$/,
-            '',
-          );
-        }
+      if (!creates) {
+        rules = rules.replace(
+          /\n\n2\. The interface tree must have a single entry point assigned to the reserved variable 'root'\./,
+          '',
+        );
+      }
+      const surfaceRuleReplacement = selectSurfaceRuleReplacement(creates, updates, writesData);
+      if (surfaceRuleReplacement !== undefined) {
+        rules = rules.replace(SURFACE_RULE_CREATE_AND_UPDATE, surfaceRuleReplacement);
       }
     }
 
