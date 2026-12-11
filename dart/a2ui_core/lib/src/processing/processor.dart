@@ -463,14 +463,17 @@ class MessageProcessor<T extends ComponentApi> {
       }
       for (var i = 0; i < items.length; i++) {
         final Object? item = items[i];
+        Map<String, Object?>? routedJson;
         try {
           final _RoutedMessage routed = _route(item);
+          routedJson = routed.json;
           for (final Future<void>? work in _apply(routed, isUserActivated)) {
             if (work != null) unawaited(work);
           }
         } on A2uiError catch (error) {
-          final A2uiError enriched = _enrichEnvelopeError(error, item, i);
-          errors.add(_emitAndForwardError(enriched, rawMessage: item));
+          final Object? rawMessage = routedJson ?? item;
+          final A2uiError enriched = _enrichEnvelopeError(error, rawMessage, i);
+          errors.add(_emitAndForwardError(enriched, rawMessage: rawMessage));
         }
       }
       return errors;
@@ -501,11 +504,10 @@ class MessageProcessor<T extends ComponentApi> {
       );
       return;
     }
-    final List<Object?> items = _unwrapItems(payload);
-    final List<_RoutedMessage> routed = _withConfig(
-      validationConfig,
-      () => [for (var i = 0; i < items.length; i++) _routeAt(items[i], i)],
-    );
+    final List<_RoutedMessage> routed = _withConfig(validationConfig, () {
+      final List<Object?> items = _unwrapItems(payload);
+      return [for (var i = 0; i < items.length; i++) _routeAt(items[i], i)];
+    });
     for (final message in routed) {
       final List<Future<void>?> started = _withConfig(
         validationConfig,
@@ -697,7 +699,7 @@ class MessageProcessor<T extends ComponentApi> {
 
   String _fallbackWireVersion() {
     final String? explicit =
-        defaultVersion?.jsonValue ?? validationConfig?.targetVersion?.jsonValue;
+        defaultVersion?.jsonValue ?? _config?.targetVersion?.jsonValue;
     if (explicit != null) return explicit;
     final bool allV1 =
         catalogs.isNotEmpty &&
@@ -806,7 +808,9 @@ class MessageProcessor<T extends ComponentApi> {
         );
       case final Map<Object?, Object?> envelope
           when envelope.keys.every((key) => key is String):
-        final Map<String, Object?> json = envelope.cast<String, Object?>();
+        final Map<String, Object?> json = _withoutDroppedTheme(
+          envelope.cast<String, Object?>(),
+        );
         return (
           json: json,
           operations: adapterRegistry.resolve(json).toOperations(json),
@@ -817,6 +821,34 @@ class MessageProcessor<T extends ComponentApi> {
           'got ${item.runtimeType}.',
         );
     }
+  }
+
+  /// [envelope] without the `theme` of a v1.0 `createSurface` when the
+  /// current config allows unknown elements, as
+  /// [ValidationConfig.relaxed] does and no config does.
+  ///
+  /// v1.0 removed `theme`, so strict validation rejects a `createSurface`
+  /// carrying one, and a relaxed processor drops it and creates the surface
+  /// as if it had none.
+  Map<String, Object?> _withoutDroppedTheme(Map<String, Object?> envelope) {
+    if (!(_config?.allowUnknownElements ?? true)) return envelope;
+    final Object? body = envelope['createSurface'];
+    if (body is! Map<Object?, Object?> ||
+        !body.containsKey('theme') ||
+        !body.keys.every((key) => key is String)) {
+      return envelope;
+    }
+    final Object? rawVersion = envelope['version'];
+    final A2uiProtocolVersion? version = rawVersion is String
+        ? A2uiProtocolVersion.tryParse(rawVersion)
+        : null;
+    if (version == null || !version.isAtLeast(A2uiProtocolVersion.v1_0)) {
+      return envelope;
+    }
+    return {
+      ...envelope,
+      'createSurface': Map<String, Object?>.from(body)..remove('theme'),
+    };
   }
 
   /// Applies [message]'s operations in order and returns, for each, the
@@ -856,7 +888,7 @@ class MessageProcessor<T extends ComponentApi> {
       case UpdateDataModelOp():
         final SurfaceModel<T> surface = _surfaceFor(operation.surfaceId);
         final String? opPath = operation.path;
-        if (validationConfig != null &&
+        if (_config != null &&
             opPath != null &&
             opPath.isNotEmpty &&
             !opPath.startsWith('/')) {
@@ -886,7 +918,7 @@ class MessageProcessor<T extends ComponentApi> {
           _checkRendererFunctionCall(operation, isUserActivated);
           return null;
         }
-        if (validationConfig != null) {
+        if (_config != null) {
           _checkRendererFunctionCall(operation, isUserActivated);
         }
         return _callRendererFunction(operation, isUserActivated);

@@ -110,7 +110,12 @@ describe('App', () => {
     const surfaceEl = compiled.querySelector('a2ui-v09-surface');
     expect(surfaceEl).toBeInstanceOf(HTMLElement);
 
-    const textEl = compiled.querySelector('a2ui-v09-text');
+    const textEl = compiled.querySelector('a2ui-basic-text') as
+      | (HTMLElement & {updateComplete?: Promise<boolean>})
+      | null;
+    expect(textEl).toBeInstanceOf(HTMLElement);
+    await textEl?.updateComplete;
+    await fixture.whenStable();
     expect(textEl?.textContent).toContain('Golden Dragon Bistro');
   });
 });

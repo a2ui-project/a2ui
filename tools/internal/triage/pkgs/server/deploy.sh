@@ -25,6 +25,10 @@
 #   --service <name>    The Cloud Run service (default: a2ui-triage).
 #   --env-file <path>   The secrets (default: ~/.config/a2ui-triage/deploy.env).
 #   --skip-build        Deploy the image of the current commit, built before.
+#   --skip-setup        Skip the one-time setup: the APIs, the image repository,
+#                       the Cloud Build bucket, their roles and the service's
+#                       service account. Use it to redeploy a service that was
+#                       deployed before, with fewer roles than the setup needs.
 #   --dry-run           Print the commands that change GCP, without running them.
 #   -h, --help          Show this help.
 
@@ -35,6 +39,7 @@ region="us-west1"
 service="a2ui-triage"
 env_file="${HOME}/.config/a2ui-triage/deploy.env"
 skip_build=0
+skip_setup=0
 dry_run=0
 
 usage() { sed -n '/^# Builds/,/^#   -h, --help/p' "$0" | sed 's/^# \{0,1\}//'; }
@@ -46,6 +51,7 @@ while [[ $# -gt 0 ]]; do
     --service) service="$2"; shift 2 ;;
     --env-file) env_file="$2"; shift 2 ;;
     --skip-build) skip_build=1; shift ;;
+    --skip-setup) skip_setup=1; shift ;;
     --dry-run) dry_run=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -139,7 +145,7 @@ echo "Callback URL: ${public_url}/auth/callback"
 echo "Sign in with GitHub: $([[ -n "${GITHUB_OAUTH_CLIENT_ID:-}" ]] && echo on || echo off)"
 echo
 
-if [[ "${skip_build}" -eq 0 ]]; then
+if [[ "${skip_build}" -eq 0 && "${skip_setup}" -eq 0 ]]; then
   echo "--> Enabling the APIs"
   run "${gcloud_bin}" services enable run.googleapis.com \
     cloudbuild.googleapis.com artifactregistry.googleapis.com \
@@ -177,7 +183,9 @@ if [[ "${skip_build}" -eq 0 ]]; then
   run "${gcloud_bin}" projects add-iam-policy-binding "${project}" \
     --member="serviceAccount:${build_sa}" --role=roles/logging.logWriter \
     --condition=None --format=none
+fi
 
+if [[ "${skip_build}" -eq 0 ]]; then
   echo "--> Building the image with Cloud Build"
   # Only the committed files, so the build is the same as the commit. The
   # Dockerfile goes to the root, where Cloud Build looks for it.
@@ -191,9 +199,9 @@ if [[ "${skip_build}" -eq 0 ]]; then
     --gcs-log-dir="${build_bucket}/logs"
 fi
 
-echo "--> Creating the service's service account, if it does not exist"
-if ! "${gcloud_bin}" iam service-accounts describe "${runtime_sa}" \
-    --project="${project}" >/dev/null 2>&1; then
+if [[ "${skip_setup}" -eq 0 ]] && ! "${gcloud_bin}" iam service-accounts \
+    describe "${runtime_sa}" --project="${project}" >/dev/null 2>&1; then
+  echo "--> Creating the service's service account"
   run "${gcloud_bin}" iam service-accounts create "${service}" \
     --project="${project}" \
     --display-name="${service} on Cloud Run, without roles"

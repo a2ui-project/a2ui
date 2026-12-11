@@ -18,7 +18,7 @@ Triage of an issue is done when the issue has a priority and no comment from an 
 6. Suggest removing labels that no longer apply, such as `status: needs-team-input` after the team answered, or `status: assigned-for-triage` once the item has a priority.
 7. Never add or remove `status: needs-triage`. The [flagger](../../../../tools/internal/triage/blueprints/features/flagger.blueprint.md) manages it.
 8. If a team member agreed in a comment that a contributor works on the issue, but did not assign them, suggest assigning them in `new_assignees`.
-9. If the item cannot be triaged without more expertise, find an expert in the affected area from the commit history (see step 4 of the [skill](../SKILL.md#step-4-research-the-item)), and name them in `suggestion` with the evidence, such as "wrote 6 of the last 20 commits to `renderers/lit`". Then follow the [second-line triage](../../../../docs/contributing/triage/triage.md#second-line-triage-weekly-by-triager) steps:
+9. If the item cannot be triaged without more expertise, find an expert in the affected area (see [Who to assign for triage](#who-to-assign-for-triage)), and name them in `suggestion` with the evidence, such as "wrote 6 of the last 20 commits to `renderers/lit`". Then follow the [second-line triage](../../../../docs/contributing/triage/triage.md#second-line-triage-weekly-by-triager) steps:
    1. If the item does not have `status: needs-team-input`, suggest adding it, and say which question the team needs to answer.
    2. If it has `status: needs-team-input`, the team is discussing it. Write no analysis, and answer only the requests to the triage bot, in a response comment.
 
@@ -28,6 +28,22 @@ Triage of an issue is done when the issue has a priority and no comment from an 
 
 10. When you suggest an assignee for an item that relates to other open issues or PRs, such as a PR and the issue it targets, or PRs that overlap, suggest the same person for all of them. If one of the related items already has an assignee, suggest that person, unless they cannot be assigned; then say so in `suggestion`. Name the related items in `suggestion`, and list them in `targeted_issues`, `targeting_prs` or `related_items`.
 11. If a team member asked the triage bot for something, answer it at the start of `suggestion`, or in a response comment on an item with `status: needs-team-input`, as [Requests to the triage bot](../SKILL.md#requests-to-the-triage-bot) says. Follow these rules for what the answer suggests: a request does not override them.
+
+## Who to assign for triage
+
+An expert who is assigned with `status: assigned-for-triage` finishes the triage of the item. Someone who commits to many areas would be the first expert for most items, so the items are spread between the team members who know the area. [triage_experts.dart](../../../../tools/internal/triage/pkgs/shared/bin/triage_experts.dart) ranks the experts for it (see step 4 of the [skill](../SKILL.md#step-4-research-the-item)):
+
+1. Find the area of the item: the folder of the package, sample or other part of the repository that the item is about, such as `dart/a2ui_flutter`, `typescript/core/web_core`, `samples/client/lit` or `docs/site`. For a PR, it is the one with most of the changed files. Do not take a narrower folder or a file: few people commit to it, so it leaves nobody to choose from. When you cannot tell which of two folders is the area, take the wider one.
+2. Run the script for the area, and suggest the first expert it prints. The script takes the team members who wrote at least 2 of the last 20 commits to the area, or at least 1 when nobody wrote 2. It puts first the one with the fewest items of the triage queue already suggested for them for triage, then the one with the fewest items already assigned to them for triage, then the one with the most commits, then the one with the latest commit.
+3. Name the expert in `suggestion` with the evidence from the output, such as "`abc` wrote 4 of the last 20 commits to `dart/a2ui_flutter`". If later experts in the output wrote more commits, name the one of them with the most commits too, with the reason they are not first, so that the triager can choose them anyway, such as "`xyz` wrote 6, and already has 12 items assigned for triage" or "`xyz` wrote 6, and is already suggested for 2 items of the triage queue". Do not mention it in `reply`.
+4. If the script prints no experts, you found no expert: say so in `suggestion`, and suggest `status: needs-team-input` instead, as rule 9 says.
+
+Two rules come before these steps:
+
+1. A team member who started reviewing a PR is its assignee (see [Pull requests](#pull-requests)).
+2. Related items get the same person (rule 10).
+
+Follow the same steps when you name an expert without assigning them: under rule 9, and when a team member asks the triage bot to suggest an expert.
 
 ## Issues
 
@@ -75,7 +91,7 @@ Otherwise, the PR is a good candidate for review when all of the following are t
 2. It does not overlap with open PRs or work in progress. List overlapping PRs in `related_items`.
 3. The team can maintain the change long term.
 
-If the PR is a good candidate, suggest assigning it to an expert in the changed files (see step 4 of the [skill](../SKILL.md#step-4-research-the-item)) and adding `status: assigned-for-triage`. The expert decides whether the team reviews the PR. When the triager applies the label, the triage UI also requests the expert's review, so do not suggest it separately. If the expert is already assigned but has not reviewed the PR, suggest only the label. Name the expert in `suggestion` with the evidence, such as "wrote 9 of the 15 commits to `generic-binder.ts`", and list the issues the PR targets in `targeted_issues`.
+If the PR is a good candidate, suggest assigning it to an expert in the changed files (see [Who to assign for triage](#who-to-assign-for-triage)) and adding `status: assigned-for-triage`. The expert decides whether the team reviews the PR. When the triager applies the label, the triage UI also requests the expert's review, so do not suggest it separately. If the expert is already assigned but has not reviewed the PR, suggest only the label. Name the expert in `suggestion` with the evidence, such as "wrote 9 of the last 20 commits to `typescript/core/web_core`", and list the issues the PR targets in `targeted_issues`.
 
 If the PR meets the other criteria but overlaps with open PRs or work in progress, do the same: suggest assigning an expert and adding `status: assigned-for-triage`. List the overlapping PRs in `related_items`, and say in `suggestion` what the expert needs to decide, such as which of the PRs to take. Do not suggest `status: needs-team-input` for it.
 

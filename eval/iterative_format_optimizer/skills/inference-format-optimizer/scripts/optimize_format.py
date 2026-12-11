@@ -322,6 +322,12 @@ def main(argv: list[str] | None = None) -> None:
         default=0.0,
         help="Generation temperature for evaluation model",
     )
+    parser.add_argument(
+        "--dataset",
+        type=str,
+        default=None,
+        help="Dataset name to evaluate (defaults to cuj_v1_0)",
+    )
     args = parser.parse_args(argv)
 
     if args.compile:
@@ -376,16 +382,9 @@ def main(argv: list[str] | None = None) -> None:
     # 1. Run Pytest unit tests
     pytest_results = run_unit_tests()
 
-    # 2. Setup prompts filter (small-scale by default, unless --full is provided)
+    # 2. Setup dataset & prompts filter (locked to --split dev to prevent leakage)
+    selected_dataset = args.dataset or "cuj_v1_0"
     selected_prompts = args.prompt
-    if not args.full and not args.sanity and not selected_prompts:
-        selected_prompts = [
-            "dogBreedGenerator",
-            "loginForm",
-            "settingsPage",
-            "productGallery",
-            "updateDataModel",
-        ]
 
     # 3. Run Evals
     temp_log_dir = os.path.join(
@@ -407,6 +406,8 @@ def main(argv: list[str] | None = None) -> None:
         thinking_budget=args.thinking_budget,
         epochs=args.epochs,
         temperature=args.temperature,
+        split="dev",
+        dataset=selected_dataset,
     )
 
     if not eval_success:
@@ -440,23 +441,30 @@ def main(argv: list[str] | None = None) -> None:
             algo_passed = False
             quality_passed = False
             if isinstance(s_scores, dict):
+                s1_obj = s_scores.get("stage1_schema_scorer") or s_scores.get(
+                    "a2ui_scorer"
+                )
                 algo_passed = (
-                    s_scores.get("a2ui_scorer", {}).get("value") == 1.0
-                    if isinstance(s_scores.get("a2ui_scorer"), dict)
-                    else False
+                    s1_obj.get("value") == 1.0 if isinstance(s1_obj, dict) else False
+                )
+                s3_obj = s_scores.get("stage3_rubric_judge") or s_scores.get(
+                    "measured_model_graded_qa"
                 )
                 quality_passed = (
-                    s_scores.get("measured_model_graded_qa", {}).get("value") == "C"
-                    if isinstance(s_scores.get("measured_model_graded_qa"), dict)
+                    s3_obj.get("value") in ("C", 1.0)
+                    if isinstance(s3_obj, dict)
                     else False
                 )
             elif isinstance(s_scores, list):
                 for sc in s_scores:
                     if isinstance(sc, dict):
-                        if sc.get("name") == "a2ui_scorer":
+                        if sc.get("name") in ("stage1_schema_scorer", "a2ui_scorer"):
                             algo_passed = sc.get("value") == 1.0
-                        elif sc.get("name") == "measured_model_graded_qa":
-                            quality_passed = sc.get("value") == "C"
+                        elif sc.get("name") in (
+                            "stage3_rubric_judge",
+                            "measured_model_graded_qa",
+                        ):
+                            quality_passed = sc.get("value") in ("C", 1.0)
 
             s_dur = None
             s_reas = None
@@ -507,7 +515,7 @@ def main(argv: list[str] | None = None) -> None:
             "thinking_budget": args.thinking_budget,
             "temperature": args.temperature,
             "model": args.model,
-            "dataset": "core_v1_0",
+            "dataset": selected_dataset,
             "epochs": epochs_val,
             "run_name": budget_name,
         }
@@ -516,7 +524,7 @@ def main(argv: list[str] | None = None) -> None:
             "model": args.model,
             "thinking_budget": args.thinking_budget,
             "temperature": args.temperature,
-            "dataset": "core_v1_0",
+            "dataset": selected_dataset,
             "epochs": epochs_val,
             "run_config": run_config,
             "metrics": {

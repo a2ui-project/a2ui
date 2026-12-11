@@ -85,6 +85,46 @@
         "items": {"type": "string"},
         "description": "Free-form tags used to select subsets of samples, such as 'smoke', 'multi_catalog', 'pruned' or 'stateful'."
       },
+      "split": {
+        "type": "string",
+        "enum": ["dev", "held_out"],
+        "description": "Dataset partition: 'dev' for iterative prompt/format optimization and 'held_out' for quarantined CI/release gating."
+      },
+      "cuj_category": {
+        "type": "string",
+        "enum": [
+          "entity_card",
+          "list_search",
+          "form_validation",
+          "dashboard_viz",
+          "multi_turn_edit",
+          "confirmation_gate",
+          "error_empty",
+          "negative_adversarial",
+          "multi_catalog"
+        ],
+        "description": "Customer user journey (CUJ) category for Track 1 stratification and reporting."
+      },
+      "rubric_criteria": {
+        "type": "array",
+        "minItems": 1,
+        "description": "Atomic binary checklist criteria graded Pass/Fail by the Stage 3 judge.",
+        "items": {
+          "type": "object",
+          "required": ["id", "check"],
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Short unique identifier for this criterion."
+            },
+            "check": {
+              "type": "string",
+              "description": "Binary Pass/Fail outcome requirement checked by the judge."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
       "assertions": {
         "type": "object",
         "description": "Deterministic checks on the compiled A2UI messages, run before the LLM judge. An empty list asserts nothing.",
@@ -121,6 +161,28 @@
             "type": "array",
             "items": {"type": "string"},
             "description": "Catalog ids that must be named by some surface or component."
+          },
+          "requires_any_component": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {"type": "string"},
+              "minItems": 1
+            },
+            "description": "List of component-type groups; at least one component type from each group must appear."
+          },
+          "requires_action": {
+            "type": "boolean",
+            "description": "When true, at least one action event or function call must appear."
+          },
+          "required_data_values": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Substrings that must appear (case-insensitive, whitespace-normalized) in compiled text, labels, or data model values."
+          },
+          "expect_no_ui": {
+            "type": "boolean",
+            "description": "When true, the completion must contain zero A2UI sentinel blocks and must not invoke a UI specialist tool."
           }
         },
         "additionalProperties": false
