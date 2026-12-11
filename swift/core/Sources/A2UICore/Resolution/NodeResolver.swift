@@ -3524,9 +3524,8 @@ extension NodeResolver {
         let filtered = filterURLList(items, context: context, info: info)
         return filtered == value ? binding : filtered
       }
-      guard let string = value.stringValue, let allowed = sanitize(string) else {
-        return JSONValue.null
-      }
+      guard let string = value.stringValue else { return binding }
+      guard let allowed = sanitize(string) else { return JSONValue.null }
       guard allowed != string else { return binding }
       return DataBinding<JSONValue>(identity: binding.identity, value: .string(allowed)) {
         binding.set($0)
@@ -3536,9 +3535,8 @@ extension NodeResolver {
       if let items = json.arrayValue {
         return filterURLList(items, context: context, info: info)
       }
-      guard let string = json.stringValue, let allowed = sanitize(string) else {
-        return JSONValue.null
-      }
+      guard let string = json.stringValue else { return json }
+      guard let allowed = sanitize(string) else { return JSONValue.null }
       return JSONValue.string(allowed)
     case let array as ResolvedArray:
       // A mark on a list applies to each item; a blocked item becomes null in place.
@@ -3554,7 +3552,7 @@ extension NodeResolver {
       let filtered = filterURLList(items, context: context, info: info)
       return filtered == .array(items) ? binding : filtered
     default:
-      return JSONValue.null
+      return resolved
     }
   }
 
@@ -3577,9 +3575,8 @@ extension NodeResolver {
         if let nested = item.arrayValue {
           return filterURLList(nested, context: context, info: itemInfo)
         }
-        return item.stringValue
-          .flatMap { sanitizeURL($0, context: context, info: itemInfo) }
-          .map(JSONValue.string) ?? .null
+        guard let string = item.stringValue else { return item }
+        return sanitizeURL(string, context: context, info: itemInfo).map(JSONValue.string) ?? .null
       }
     )
   }

@@ -21,7 +21,7 @@ public enum URLContextAnnotation: String, CaseIterable, Hashable, Sendable {
   case media
   /// The property holds a URL opened after a user action. See ``URLContext/navigation``.
   case navigation
-  /// The property holds a URL embedded in a frame. See ``URLContext/iframe``.
+  /// The property holds a URL embedded in a frame. See ``URLContext/embed``.
   case embed
   /// The property is not a URL.
   case notURL = "none"

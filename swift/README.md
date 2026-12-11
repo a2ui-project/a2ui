@@ -137,8 +137,9 @@ let policy = try AllowlistURLSecurityPolicy(
 let processor = MessageProcessor(catalog: catalog, urlSecurityPolicy: policy)
 ```
 
-The policy also applies to media URLs such as `Image.url`, and blocked URLs are published, redacted,
-on `MessageProcessor.urlBlockedPublisher`.
+The policy also applies to media URLs such as `Image.url`. Blocked media URLs are published,
+redacted, on `MessageProcessor.urlBlockedPublisher`. Blocked `openUrl` calls are not published
+there; the processor's `actionHandler` receives an error with the code `URL_BLOCKED`.
 
 The catalog holds the handler weakly, following the delegate pattern, so it never creates a retain
 cycle. Keep a strong reference to the handler outside the catalog, for example in the view or view

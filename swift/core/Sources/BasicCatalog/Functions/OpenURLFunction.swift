@@ -115,6 +115,12 @@ public final class OpenURLFunction: FunctionImplementation, @unchecked Sendable 
       throw FunctionError.invalidArgumentType(
         expected: "absolute URL, or a relative URL with a base URL", actual: "relative URL")
     }
+    guard URLBaseline.check(resolvedURL.absoluteString, context: .navigation) != nil else {
+      throw URLBlockedError(
+        "The URL security policy blocked the resolved URL passed to openUrl.",
+        functionName: api.name
+      )
+    }
 
     handler?.open(resolvedURL)
 

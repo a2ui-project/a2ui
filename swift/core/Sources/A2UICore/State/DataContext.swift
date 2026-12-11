@@ -176,14 +176,11 @@ public final class DataContext {
     info: URLCheckInfo? = nil,
     reportsBlockedURL: Bool = true
   ) -> String? {
-    guard reportsBlockedURL else {
-      let policy = functionHandler?.urlSecurityPolicy ?? urlSecurityPolicy
-      return URLPolicyEvaluator.apply(policy, to: url, context: context, info: info)
-    }
     guard let functionHandler else {
       return URLPolicyEvaluator.apply(urlSecurityPolicy, to: url, context: context, info: info)
     }
-    return functionHandler.sanitizeURL(url, context: context, info: info)
+    return functionHandler.sanitizeURL(
+      url, context: context, info: info, reportsBlockedURL: reportsBlockedURL)
   }
 
   /// Resolves a dynamic value to its current literal `JSONValue`.

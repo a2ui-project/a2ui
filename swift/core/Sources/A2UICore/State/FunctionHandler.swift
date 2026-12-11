@@ -77,6 +77,15 @@ public protocol FunctionHandler: AnyObject, Sendable {
   ///   - info: Where the URL comes from, when known.
   /// - Returns: The URL to use, possibly rewritten, or `nil` when it is blocked.
   func sanitizeURL(_ url: String, context: URLContext, info: URLCheckInfo?) -> String?
+
+  /// Checks a URL like ``sanitizeURL(_:context:info:)``, reporting blocked URLs only when
+  /// `reportsBlockedURL` is `true`.
+  func sanitizeURL(
+    _ url: String,
+    context: URLContext,
+    info: URLCheckInfo?,
+    reportsBlockedURL: Bool
+  ) -> String?
 }
 
 extension FunctionHandler {
@@ -102,5 +111,17 @@ extension FunctionHandler {
 
   public func sanitizeURL(_ url: String, context: URLContext, info: URLCheckInfo?) -> String? {
     URLPolicyEvaluator.apply(urlSecurityPolicy, to: url, context: context, info: info)
+  }
+
+  public func sanitizeURL(
+    _ url: String,
+    context: URLContext,
+    info: URLCheckInfo?,
+    reportsBlockedURL: Bool
+  ) -> String? {
+    if reportsBlockedURL {
+      return sanitizeURL(url, context: context, info: info)
+    }
+    return URLPolicyEvaluator.apply(urlSecurityPolicy, to: url, context: context, info: info)
   }
 }

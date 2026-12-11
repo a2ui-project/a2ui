@@ -67,7 +67,7 @@ public enum URLBaseline {
     context: URLContext,
     allowedMediaDataTypes: [String]
   ) -> Kind? {
-    guard !url.isEmpty, !url.utf8.contains(where: isUnsafeByte) else { return nil }
+    guard !url.isEmpty, !containsUnsafeCharacter(url) else { return nil }
     guard let scheme = scheme(of: url) else {
       if url.utf8.starts(with: "//".utf8) { return nil }
       return context == .embed ? nil : .relative
@@ -121,10 +121,15 @@ public enum URLBaseline {
   public static func redact(_ url: String) -> String {
     guard let scheme = scheme(of: url) else { return "relative" }
     if scheme == "data" {
-      guard let mediaType = dataMediaType(of: url) else { return "data:" }
+      guard !containsUnsafeCharacter(url),
+        let mediaType = dataMediaType(of: url),
+        mediaType.isTerminated
+      else {
+        return "data:"
+      }
       return "data:\(mediaType.type)/\(mediaType.subtype)"
     }
-    if scheme == "http" || scheme == "https", !url.utf8.contains(where: isUnsafeByte),
+    if scheme == "http" || scheme == "https", !containsUnsafeCharacter(url),
       let authority = HTTPAuthority(url)
     {
       return authority.origin
@@ -176,10 +181,25 @@ public enum URLBaseline {
       }
       guard isMediaTypeByte(byte) else {
         guard isInSubtype, !subtype.isEmpty else { return nil }
+        let hasComma: Bool
+        if byte == UInt8(ascii: ",") {
+          hasComma = true
+        } else if byte == UInt8(ascii: ";") {
+          var foundComma = false
+          while let next = bytes.next() {
+            if next == UInt8(ascii: ",") {
+              foundComma = true
+              break
+            }
+          }
+          hasComma = foundComma
+        } else {
+          hasComma = false
+        }
         return DataMediaType(
           type: String(decoding: type, as: UTF8.self).lowercased(),
           subtype: String(decoding: subtype, as: UTF8.self).lowercased(),
-          isTerminated: byte == UInt8(ascii: ";") || byte == UInt8(ascii: ",")
+          isTerminated: hasComma
         )
       }
       if isInSubtype {
@@ -194,6 +214,14 @@ public enum URLBaseline {
       subtype: String(decoding: subtype, as: UTF8.self).lowercased(),
       isTerminated: false
     )
+  }
+
+  /// Whether `url` contains a control character, Unicode whitespace, DEL, BOM, or backslash.
+  static func containsUnsafeCharacter(_ url: String) -> Bool {
+    url.unicodeScalars.contains { scalar in
+      scalar.value <= 0x20 || scalar.value == 0x7F || scalar.value == 0x5C
+        || scalar.value == 0xFEFF || scalar.properties.isWhitespace
+    }
   }
 
   /// Whether `byte` is a control character, a space, DEL, or a backslash.

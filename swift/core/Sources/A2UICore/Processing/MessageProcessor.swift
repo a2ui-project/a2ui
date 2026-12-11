@@ -1128,9 +1128,21 @@ public final class MessageProcessor: ObservableObject {
     catalog: AnyCatalog?,
     surfaceID: String
   ) -> (theme: [String: JSONValue]?, blockedIconURL: String?) {
-    guard var theme, let catalog, BasicCatalogURLProperties.catalogIDs.contains(catalog.id),
-      let iconURL = theme["iconUrl"]?.stringValue
-    else {
+    guard var theme, let catalog, let iconURL = theme["iconUrl"]?.stringValue else {
+      return (theme, nil)
+    }
+    let hasThemeIconURL: Bool
+    if BasicCatalogURLProperties.catalogIDs.contains(catalog.id) {
+      hasThemeIconURL = true
+    } else if let themeSchema = catalog.themeSchema,
+      let schemaJSON = schemaToJSONValue(themeSchema),
+      schemaJSON.objectValue?["properties"]?.objectValue?["iconUrl"] != nil
+    {
+      hasThemeIconURL = true
+    } else {
+      hasThemeIconURL = false
+    }
+    guard hasThemeIconURL else {
       return (theme, nil)
     }
     let allowed = URLPolicyEvaluator.apply(
