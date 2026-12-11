@@ -122,6 +122,10 @@ The loader, the tooltip options, and the binding patch are passed to the embed
 function as `options.loader`, `options.tooltip`, and `options.patch`. A custom
 embed function must pass all three on to `vega-embed` for the policy to apply.
 
+A renderer that runs Vega in another frame cannot receive these functions. It
+must apply the policy inside the frame or call back to the host for each
+`loader.sanitize` and `loader.load` request.
+
 ### Custom embed function
 
 `A2uiVegaChartElement.defaultEmbedFn` is the function used to render; it
