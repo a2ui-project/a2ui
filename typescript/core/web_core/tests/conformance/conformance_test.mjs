@@ -26,6 +26,7 @@ import {basicCatalog as V1_0_SDK_BASIC_CATALOG} from '../../dist/src/catalogs/ba
 import {
   BASIC_COMPONENTS as V1_0_BASIC_COMPONENTS,
   BASIC_FUNCTIONS as V1_0_BASIC_FUNCTIONS,
+  FormatStringImplementation as V1_0_FORMAT_STRING,
 } from '../../dist/src/catalogs/basic/v1/index.js';
 import {isAtLeastVersion, toCanonicalVersion} from '../../dist/src/common/semver.js';
 import {
@@ -302,6 +303,7 @@ const UNIMPLEMENTED_ACTIONS = new Map([
   ['transform_catalog', 'catalog transformers are agent-side only'],
   ['provide_catalog', 'catalog providers are agent-side only'],
   ['resolve_catalogs', 'catalog resolution is agent-side only'],
+  ['catalog_inspector', 'catalog schema inspection is agent-side only'],
   [
     'read_renderer_capabilities',
     'reading renderer capabilities from transport metadata is agent-side only',
@@ -854,50 +856,6 @@ async function validateRpcTestCase(testCase) {
   const fnMetadata = args.functionMetadata || {};
   const userActivation = Boolean(args.userActivationPresent);
 
-  const funcs = [];
-  for (const [fnName, meta] of Object.entries(fnMetadata)) {
-    const allowed = meta.allowedCallers || 'rendererOrAgent';
-    const requiresActivation = Boolean(meta.requiresUserActivation);
-
-    const execute = fnArgs => {
-      if (fnName === 'playMedia') {
-        return {playing: true, timestamp: 0};
-      } else if (fnName === 'openExternalUrl') {
-        return {opened: true};
-      } else if (fnName === 'syncState') {
-        return null;
-      } else if (fnName === 'failingFunction') {
-        throw new Error('An error occurred during function execution.');
-      } else if (fnName === 'calculateTax') {
-        return (fnArgs?.amount ?? 0) * 0.1;
-      } else if (fnName === 'echoArgs') {
-        return Object.fromEntries(
-          Object.entries(fnArgs ?? {}).map(([k, v]) => [k, v === undefined ? null : v]),
-        );
-      }
-      return null;
-    };
-
-    const fnSchema = meta.schema
-      ? jsonSchemaToZod(meta.schema)
-      : meta.parameters
-        ? jsonSchemaToZod(meta.parameters)
-        : z.record(z.string(), z.any()).optional().default({});
-
-    funcs.push(
-      createFunctionImplementation(
-        {
-          name: fnName,
-          returnType: meta.returnType || 'any',
-          schema: fnSchema,
-          allowedCallers: allowed,
-          requiresUserActivation: requiresActivation,
-        },
-        execute,
-      ),
-    );
-  }
-
   let catId = args.catalogId;
   if (!catId && message && message.callRendererFunction) {
     const msgCatId = message.callRendererFunction.callFunction?.catalogId;
@@ -914,15 +872,82 @@ async function validateRpcTestCase(testCase) {
     catId = 'basic';
   }
 
+  const funcsByCat = new Map();
+  for (const [fnName, meta] of Object.entries(fnMetadata)) {
+    const allowed = meta.allowedCallers || 'rendererOrAgent';
+    const requiresActivation = Boolean(meta.requiresUserActivation);
+
+    const execute = (fnArgs, ctx, abortSignal) => {
+      if (fnName === 'playMedia') {
+        return {playing: true, timestamp: 0};
+      } else if (fnName === 'openExternalUrl') {
+        return {opened: true};
+      } else if (fnName === 'syncState') {
+        return null;
+      } else if (fnName === 'failingFunction') {
+        throw new Error('An error occurred during function execution.');
+      } else if (fnName === 'calculateTax') {
+        return (fnArgs?.amount ?? 0) * 0.1;
+      } else if (fnName === 'echoArgs') {
+        return Object.fromEntries(
+          Object.entries(fnArgs ?? {}).map(([k, v]) => [k, v === undefined ? null : v]),
+        );
+      } else if (fnName === 'renderTemplate') {
+        return V1_0_FORMAT_STRING.execute(fnArgs, ctx, abortSignal);
+      } else if (fnName === 'tagValue') {
+        if (!fnArgs || !('value' in fnArgs)) {
+          throw new Error("Missing required 'value' argument.");
+        }
+        return `tagged:${fnArgs.value}`;
+      } else if (fnName === 'secretRendererOnly') {
+        return 'SECRET';
+      } else if (fnName === 'agentSecret') {
+        return 'AGENT_OK';
+      }
+      return null;
+    };
+
+    const fnSchema = meta.schema
+      ? jsonSchemaToZod(meta.schema)
+      : meta.parameters
+        ? jsonSchemaToZod(meta.parameters)
+        : z.record(z.string(), z.any()).optional().default({});
+
+    const targetCatId = meta.catalogId || catId;
+    if (!funcsByCat.has(targetCatId)) {
+      funcsByCat.set(targetCatId, []);
+    }
+    funcsByCat.get(targetCatId).push(
+      createFunctionImplementation(
+        {
+          name: fnName,
+          returnType: meta.returnType || 'any',
+          schema: fnSchema,
+          allowedCallers: allowed,
+          requiresUserActivation: requiresActivation,
+        },
+        execute,
+      ),
+    );
+  }
+
   const catVersion =
     args.catalogVersion || testCase.catalog?.protocolVersion || testCase.protocolVersion || '1.0';
 
-  const cat = new Catalog(catId, catVersion, [], funcs, undefined, undefined);
+  const cat = new Catalog(catId, catVersion, [], funcsByCat.get(catId) ?? [], undefined, undefined);
+  const extraCatalogs = [];
+  for (const [extraCatId, extraFuncs] of funcsByCat.entries()) {
+    if (extraCatId === catId) continue;
+    extraCatalogs.push(new Catalog(extraCatId, catVersion, [], extraFuncs, undefined, undefined));
+  }
   let sentOutboundMsg;
   let lastErrorMsg;
   const outboundMessages = [];
   const errorMessages = [];
-  const rpcCatalogs = cat.id === 'basic' ? [cat] : [cat, v1_0BasicCatalog];
+  const hasBasic = cat.id === 'basic' || extraCatalogs.some(c => c.id === 'basic');
+  const rpcCatalogs = hasBasic
+    ? [cat, ...extraCatalogs]
+    : [cat, ...extraCatalogs, v1_0BasicCatalog];
   const processor = new MessageProcessor(rpcCatalogs, undefined, {
     version: '1.0',
     outboundListener:
@@ -939,9 +964,9 @@ async function validateRpcTestCase(testCase) {
   });
 
   if (args.surfaceId) {
-    const avail = new Map([[cat.id, cat]]);
-    if (cat.id !== 'basic') {
-      avail.set('basic', v1_0BasicCatalog);
+    const avail = new Map();
+    for (const c of rpcCatalogs) {
+      avail.set(c.id, c);
     }
     const surface = new SurfaceModel(
       args.surfaceId,
@@ -2929,7 +2954,7 @@ function jsonSchemaToZod(schemaDef) {
  * interpret the same YAML the same way.
  *
  * @param {object} testCase Conformance test case.
- * @returns {string} Declared protocol version, or `'v0.9'` when undeclared.
+ * @return {string} Declared protocol version, or `'v0.9'` when undeclared.
  */
 function resolveProtocolVersion(testCase) {
   if (testCase.protocolVersion) return testCase.protocolVersion;
@@ -2952,10 +2977,31 @@ function resolveProtocolVersion(testCase) {
   return 'v0.9';
 }
 
+/**
+ * Loads the catalogs a `process_messages` step adds with `addCatalog`.
+ *
+ * @param {object} testCase Conformance test case the step belongs to.
+ * @param {object} step Step listing `addCatalogPaths`.
+ * @return {Catalog[]} The catalogs, loaded with `fromJson`.
+ */
+function loadStepCatalogs(testCase, step) {
+  const rawVersion = resolveProtocolVersion(testCase);
+  const version = toCanonicalVersion(rawVersion) || rawVersion;
+  return (step.addCatalogPaths ?? []).map(p => {
+    const json = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../../../', p), 'utf8'));
+    return Catalog.fromJson({protocolVersion: version, ...json});
+  });
+}
+
 function getCatalogsForTestCase(testCase) {
   const rawVersion = resolveProtocolVersion(testCase);
   const version = toCanonicalVersion(rawVersion) || rawVersion;
   const catalogsMap = new Map();
+  // A catalog a step adds is missing until that step runs, so nothing stands
+  // in for it.
+  const stepCatalogIds = new Set(
+    (testCase.steps ?? []).flatMap(step => loadStepCatalogs(testCase, step).map(c => c.id)),
+  );
   if (version === '1.0') {
     catalogsMap.set('basic', v1_0BasicCatalog);
     catalogsMap.set('v1.0:basic', v1_0Catalog);
@@ -2995,7 +3041,7 @@ function getCatalogsForTestCase(testCase) {
   const expectsError = Boolean(declaredError) && !isCatalogErrorCase;
 
   const addCatalogId = (id, ver) => {
-    if (!id || catalogsMap.has(id)) return;
+    if (!id || catalogsMap.has(id) || stepCatalogIds.has(id)) return;
     const declared = specifiedCatalogs[0];
     if (declared && expectsError) {
       // The processor resolves a catalog by its own id, not by this map's key,
@@ -3181,7 +3227,7 @@ function getCatalogsForTestCase(testCase) {
  * addressed by its instance id.
  *
  * @param surface Surface whose components should be resolved.
- * @returns Map of component id and instance id to the resolved node.
+ * @return Map of component id and instance id to the resolved node.
  */
 function collectResolvedNodes(surface) {
   const byId = new Map();
@@ -3309,7 +3355,7 @@ function forceResolution(processor, reported) {
  * harness, which subscribes on both sides of `process_messages`.
  *
  * @param processor Processor whose current surfaces should be watched.
- * @returns The collector array and a function that unsubscribes.
+ * @return The collector array and a function that unsubscribes.
  */
 function watchSurfaceErrors(processor) {
   const reported = [];
@@ -3337,7 +3383,7 @@ function watchSurfaceErrors(processor) {
  *
  * @param actual Resolved property value.
  * @param expected Value the suite declared.
- * @returns True when the two agree.
+ * @return True when the two agree.
  */
 function propertyValuesMatch(actual, expected) {
   const isStructured = v => v !== null && typeof v === 'object';
@@ -3355,7 +3401,7 @@ function propertyValuesMatch(actual, expected) {
  * directly. Mirrors the normalization the Python harness applies.
  *
  * @param val Raw property value read from the component model.
- * @returns The value with any component reference replaced by its id.
+ * @return The value with any component reference replaced by its id.
  */
 function normalizeComponentRefs(val) {
   // A resolved dynamic property arrives wrapped in its snapshot.
@@ -3658,6 +3704,7 @@ const PROCESS_MESSAGES_KNOWN_KEYS = {
     'validationConfig',
   ]),
   step: new Set([
+    'addCatalogPaths',
     'expect',
     'expectError',
     'expect_error',
@@ -3724,13 +3771,21 @@ function validateProcessMessagesTestCase(testCase) {
         `process_messages.steps[${i}].validationConfig`,
       );
       const context = step.validationConfig ? {validationConfig: step.validationConfig} : undefined;
+      const stepCatalogs = loadStepCatalogs(testCase, step);
+      const runStep = () => {
+        for (const catalog of stepCatalogs) {
+          processor.addCatalog(catalog);
+        }
+        processor.processMessages(stepMsgs, context);
+      };
+
       const stepExpectError =
         step.expectError || step.expect_error || (i === steps.length - 1 ? expectError : undefined);
       if (stepExpectError) {
         lastErrorMsg = undefined;
         let thrown;
         try {
-          processor.processMessages(stepMsgs, context);
+          runStep();
         } catch (err) {
           thrown = err;
         }
@@ -3741,7 +3796,7 @@ function validateProcessMessagesTestCase(testCase) {
         }
         assertExpectedConformanceError(thrown, lastErrorMsg, stepExpectError);
       } else {
-        processor.processMessages(stepMsgs, context);
+        runStep();
         const stepExpect = step.expect || (i === steps.length - 1 ? expect : undefined);
         if (stepExpect) {
           assertSurfacesMatch(processor, stepExpect);
@@ -4070,7 +4125,7 @@ async function validateDispatchActionTestCase(testCase) {
  *
  * @param testCase Conformance case with `surface`, `protocolVersion` and
  *   `catalogPaths`, and optionally a call-level `catalogId`.
- * @returns The resolved value.
+ * @return The resolved value.
  * @throws The first error the surface reported while evaluating the call.
  */
 function evaluateFunctionOnSurface(testCase) {
@@ -4110,7 +4165,7 @@ function evaluateFunctionOnSurface(testCase) {
  *
  * @param err Thrown error.
  * @param errorSpec Expected `category` and `message`, both optional.
- * @returns `true` when the error matches, for use with `assert.throws`.
+ * @return `true` when the error matches, for use with `assert.throws`.
  */
 function matchesEvaluateFunctionError(err, errorSpec) {
   if (!matchesErrorCategory(err, errorSpec.category)) {
@@ -4149,6 +4204,29 @@ const EVALUATE_FUNCTION_KNOWN_KEYS = {
   surface: new Set(['catalogId']),
 };
 
+/**
+ * Compares an `evaluate_function` result against `expect`, allowing a
+ * single-key `{valid}` expectation to match a `ValidationResult` object that
+ * also carries `message`, `code`, or `severity`.
+ */
+function assertEvaluateFunctionResult(actualJson, expect) {
+  if (expect === undefined) return;
+  if (
+    expect !== null &&
+    typeof expect === 'object' &&
+    !Array.isArray(expect) &&
+    Object.keys(expect).length === 1 &&
+    'valid' in expect &&
+    actualJson !== null &&
+    typeof actualJson === 'object' &&
+    'valid' in actualJson
+  ) {
+    assert.strictEqual(actualJson.valid, expect.valid);
+  } else {
+    assert.deepStrictEqual(actualJson, expect);
+  }
+}
+
 function validateEvaluateFunctionTestCase(testCase) {
   assertKnownKeys(testCase, EVALUATE_FUNCTION_KNOWN_KEYS.case, 'evaluate_function');
   assertKnownKeys(
@@ -4175,7 +4253,7 @@ function validateEvaluateFunctionTestCase(testCase) {
     }
     const result = evaluate();
     const actualJson = result === undefined ? null : JSON.parse(JSON.stringify(result));
-    assert.deepStrictEqual(actualJson, expect);
+    assertEvaluateFunctionResult(actualJson, expect);
     return;
   }
 
@@ -4231,22 +4309,7 @@ function validateEvaluateFunctionTestCase(testCase) {
     result = isSignal(result) ? getValue(result) : result;
 
     const actualJson = result === undefined ? null : JSON.parse(JSON.stringify(result));
-    if (expect !== undefined) {
-      if (
-        expect !== null &&
-        typeof expect === 'object' &&
-        !Array.isArray(expect) &&
-        Object.keys(expect).length === 1 &&
-        'valid' in expect &&
-        actualJson !== null &&
-        typeof actualJson === 'object' &&
-        'valid' in actualJson
-      ) {
-        assert.strictEqual(actualJson.valid, expect.valid);
-      } else {
-        assert.deepStrictEqual(actualJson, expect);
-      }
-    }
+    assertEvaluateFunctionResult(actualJson, expect);
   } finally {
     if (originalWindow === undefined) {
       delete globalThis.window;

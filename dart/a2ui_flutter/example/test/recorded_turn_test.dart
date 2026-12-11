@@ -19,17 +19,16 @@ import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:a2ui_flutter_example/chat_app.dart';
 import 'package:a2ui_flutter_example/chat_session.dart';
-// ignore: deprecated_member_use, see https://github.com/a2ui-project/a2ui/issues/3235
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'fake_client.dart';
 
 /// A model's streamed replies to a request for a newsletter form, and to
 /// the action the form's button sends once `ada@example.com` is typed.
-final Map<String, Object?> _recording =
-    jsonDecode(File('test/fixtures/newsletter_replies.json').readAsStringSync())
-        as Map<String, Object?>;
+final Map<String, Object?> _recording = jsonDecode(
+  File('test/fixtures/newsletter_replies.json').readAsStringSync(),
+) as Map<String, Object?>;
 
 void main() {
   testWidgets('replays a recorded form, its action and the reply to it', (

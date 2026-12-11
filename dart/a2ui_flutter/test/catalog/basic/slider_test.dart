@@ -14,9 +14,9 @@
 
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:a2ui_flutter/v0_9/basic_catalog.dart';
-// ignore: deprecated_member_use, see https://github.com/a2ui-project/a2ui/issues/3235
-import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../support/basic_test_catalog.dart';
 import '../../support/surface_harness.dart';
@@ -228,6 +228,36 @@ void main() {
     expect(slider.divisions, isNull);
   });
 
+  testWidgets('treats an infinite min or max as absent', (tester) async {
+    // A JSON number past the largest double, such as -1e400, decodes to an
+    // infinity.
+    final SurfaceHarness harness = await _pumpSlider(tester, {
+      'min': double.negativeInfinity,
+      'max': 10,
+      'value': 5,
+    });
+
+    expect(tester.takeException(), isNull);
+    expect(_slider(tester).min, 0);
+    expect(_slider(tester).max, 10);
+    expect(_slider(tester).value, 5);
+
+    await harness.send([
+      updateComponents([
+        {
+          'id': 'root',
+          'component': 'Slider',
+          'min': 2,
+          'max': double.infinity,
+          'value': 5,
+        },
+      ]),
+    ]);
+
+    expect(_slider(tester).min, 2);
+    expect(_slider(tester).max, 100);
+  });
+
   testWidgets('shows the first failing check and clears it when it passes', (
     tester,
   ) async {
@@ -249,5 +279,71 @@ void main() {
 
     await harness.send([updateDataModel(true, path: '/ok')]);
     expect(find.text('Pick a higher value'), findsNothing);
+  });
+
+  group('semantics', () {
+    late SemanticsHandle semantics;
+    setUp(() => semantics = SemanticsBinding.instance.ensureSemantics());
+    tearDown(() => semantics.dispose());
+
+    SemanticsData sliderNode(WidgetTester tester) =>
+        tester.getSemantics(find.byType(Slider)).getSemanticsData();
+
+    testWidgets('is named by its label and reads the value it shows', (
+      tester,
+    ) async {
+      await _pumpSlider(
+        tester,
+        {
+          'label': 'Volume',
+          'max': 10,
+          'value': {'path': '/volume'},
+        },
+        data: {'volume': 4},
+      );
+
+      final SemanticsData data = sliderNode(tester);
+      expect(data.label, 'Volume');
+      expect(data.value, '4');
+      expect(data.increasedValue, '5');
+      expect(data.flagsCollection.isSlider, isTrue);
+      expect(data.hasAction(SemanticsAction.increase), isTrue);
+    });
+
+    testWidgets('reads values on its steps, as it writes them', (tester) async {
+      // The value below 30 sits at 0.29 of the track, and 0.29 * 100 is
+      // 28.999999999999996 in a double.
+      await _pumpSlider(
+        tester,
+        {
+          'label': 'Volume',
+          'max': 100,
+          'value': {'path': '/volume'},
+        },
+        data: {'volume': 30},
+      );
+
+      final SemanticsData data = sliderNode(tester);
+      expect(data.value, '30');
+      expect(data.increasedValue, '31');
+      expect(data.decreasedValue, '29');
+    });
+
+    testWidgets('says its label and value once', (tester) async {
+      await _pumpSlider(
+        tester,
+        {
+          'label': 'Volume',
+          'max': 10,
+          'value': {'path': '/volume'},
+        },
+        data: {'volume': 4},
+      );
+
+      expect(find.bySemanticsLabel('Volume'), findsOneWidget);
+      expect(find.bySemanticsLabel('4'), findsNothing);
+      expect(find.text('Volume'), findsOneWidget);
+      expect(find.text('4'), findsOneWidget);
+    });
   });
 }

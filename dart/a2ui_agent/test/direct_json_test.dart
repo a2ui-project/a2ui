@@ -29,9 +29,8 @@ import 'package:test/test.dart';
 void main() {
   final CatalogApi basic = Catalog.fromJson(
     jsonDecode(
-          File('../../catalogs/basic/v0_9/catalog.json').readAsStringSync(),
-        )
-        as Map<String, Object?>,
+      File('../../catalogs/basic/v0_9/catalog.json').readAsStringSync(),
+    ) as Map<String, Object?>,
   );
   final CatalogApi custom = Catalog.fromJson({
     'catalogId': 'https://example.com/custom.json',
@@ -754,26 +753,62 @@ void main() {
       List<CatalogApi>? catalogs,
       List<String>? allowedMessages,
       List<List<AgentToRendererMessage>> examples = const [],
-    }) => DirectJsonFormatFactory(allowedMessages: allowedMessages)
-        .createFormat(catalogs ?? [basic], examples: examples)
-        .promptGenerator
-        .generate();
+    }) =>
+        DirectJsonFormatFactory(allowedMessages: allowedMessages)
+            .createFormat(catalogs ?? [basic], examples: examples)
+            .promptGenerator
+            .generate();
 
     test('embeds the published v0.9 message schema', () {
       final Object? published = jsonDecode(
-        File(
-          '../../specification/v0_9/json/server_to_client.json',
-        ).readAsStringSync(),
+        File('../../specification/v0_9/json/server_to_client.json')
+            .readAsStringSync(),
+      );
+      expect(snippet(), contains(jsonEncode(published)));
+    });
+
+    test('gives a v0.9.1 catalog the v0.9.1 message schema', () {
+      final String text = snippet(
+        catalogs: [
+          Catalog.fromJson({
+            'catalogId': 'https://example.com/v0_9_1.json',
+            'protocolVersion': '0.9.1',
+            'components': <String, Object?>{},
+          }),
+        ],
       );
       expect(
-        snippet(),
-        contains(jsonEncode(published)),
-        reason:
-            'lib/src/inference_formats/direct_json/server_to_client.g.dart '
-            'has drifted from the specification. Run '
-            '`dart run tool/generate_server_to_client.dart`.',
+        text,
+        contains(
+          '"\$id":"https://a2ui.org/specification/v0_9_1/server_to_client.json"',
+        ),
       );
+      expect(text, contains('"version":{"enum":["v0.9","v0.9.1"]}'));
     });
+
+    // v1.0 validators require UAX 31 component IDs; earlier versions allow
+    // hyphens, so only v1.0 prompts state the rule.
+    for (final (String version, bool hasRule) in [
+      ('0.9', false),
+      ('0.9.1', false),
+      ('1.0', true),
+    ]) {
+      test('states the component ID rule only from v1.0 ($version)', () {
+        final String text = snippet(
+          catalogs: [
+            Catalog.fromJson({
+              'catalogId': 'https://example.com/v$version.json',
+              'protocolVersion': version,
+              'components': <String, Object?>{},
+            }),
+          ],
+        );
+        expect(
+          text.contains('- Component IDs MUST be identifiers made of letters'),
+          hasRule,
+        );
+      });
+    }
 
     test('embeds the common types and the catalog', () {
       final String text = snippet();
@@ -814,11 +849,10 @@ void main() {
     test('rejects v1.0 helper definitions in the allowlist', () {
       final CatalogApi v10 = Catalog.fromJson(
         jsonDecode(
-              File(
-                '../../conformance/test_data/catalogs/simplified_catalog_v1_0.json',
-              ).readAsStringSync(),
-            )
-            as Map<String, Object?>,
+          File(
+            '../../conformance/test_data/catalogs/simplified_catalog_v1_0.json',
+          ).readAsStringSync(),
+        ) as Map<String, Object?>,
       );
       for (final helper in ['Component', 'ComponentsList', 'component']) {
         expect(

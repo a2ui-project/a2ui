@@ -15,6 +15,7 @@
 import 'dart:async';
 
 import 'package:a2ui_core/a2ui_core.dart';
+import 'package:a2ui_core/src/core/catalog.dart' show SchemaOnlyFunction;
 import 'package:json_schema_builder/json_schema_builder.dart';
 import 'package:test/test.dart';
 
@@ -37,33 +38,19 @@ void main() {
       cases,
       _runCase,
       suite: 'core/agent_function_routing.yaml',
-      skipReason: (testCase) {
-        final List<Object?> catalogs =
-            testCase['catalogs'] as List<Object?>? ?? const [];
-        final bool declaresAgentFunctions = catalogs.any(
-          (catalog) =>
-              (catalog! as Map<String, Object?>).containsKey('agentFunctions'),
-        );
-        if (declaresAgentFunctions) return _noSchemaOnlyFunctions;
-        return _knownDivergences[testCase['name']];
-      },
+      skipReason: (testCase) => _knownDivergences[testCase['name']],
     );
   });
 }
-
-/// Why a case that declares `agentFunctions` is skipped: a known divergence.
-const String _noSchemaOnlyFunctions =
-    'Known divergence: a Dart catalog holds FunctionImplementations, so it '
-    'cannot declare a function without an implementation (schema-only).';
 
 /// Cases this core's behavior does not fit, by name, with the reason.
 const Map<String, String> _knownDivergences = {
   'test_agent_routing_cancelled_call_is_sent_again_on_unrelated_change':
       'Known divergence: a nested call re-evaluates only when its own '
-          'arguments change, so an unrelated path change does not re-evaluate '
-          'it; the rule is covered by '
-          'test_agent_routing_cancelled_call_is_sent_again_when_its_value_'
-          'is_rewritten.',
+      'arguments change, so an unrelated path change does not re-evaluate '
+      'it; the rule is covered by '
+      'test_agent_routing_cancelled_call_is_sent_again_when_its_value_'
+      'is_rewritten.',
 };
 
 /// The component that check rules and actions are bound to, resolved by a
@@ -76,7 +63,8 @@ final Schema _probeSchema = Schema.combined(
 );
 
 /// Builds the catalogs of a case. `localFunctions` take this SDK's basic
-/// catalog implementations for the case's protocol version.
+/// catalog implementations for the case's protocol version, and
+/// `agentFunctions` are declared as [SchemaOnlyFunction]s.
 List<_RendererCatalog> _catalogs(
   ConformanceTestCase testCase,
   A2uiProtocolVersion version,
@@ -95,10 +83,32 @@ List<_RendererCatalog> _catalogs(
           for (final Object? name
               in raw['localFunctions'] as List<Object?>? ?? const [])
             basic.functions[name]!,
+          for (final MapEntry<String, Object?> entry
+              in (raw['agentFunctions'] as Map<String, Object?>? ?? const {})
+                  .entries)
+            _schemaOnly(entry.key, entry.value! as Map<String, Object?>),
         ],
       ),
   ];
 }
+
+/// The schema-only function [name] a case's `agentFunctions` declares.
+SchemaOnlyFunction _schemaOnly(String name, Map<String, Object?> declaration) =>
+    SchemaOnlyFunction(
+      name: name,
+      argumentSchema: Schema.fromMap(
+        declaration['args']! as Map<String, Object?>,
+      ),
+      returnType: switch (declaration['returnType']) {
+        final String returnType => A2uiReturnType.fromJson(returnType),
+        _ => A2uiReturnType.any,
+      },
+      allowedCallers: switch (declaration['allowedCallers']) {
+        final String callers => AllowedCallers.fromJson(callers),
+        _ => null,
+      },
+      requiresUserActivation: declaration['requiresUserActivation'] as bool?,
+    );
 
 /// Lets futures that already completed, and those they schedule, run.
 Future<void> _flush() async {
@@ -114,15 +124,16 @@ Object? _checkOutcome(GenericBinder binder) =>
 
 /// The fields of a dispatched [action] that a case compares.
 Map<String, Object?> _actionFields(A2uiRendererAction action) => {
-      'name': action.name,
-      'context': action.context,
-      if (action.userMessage case final String userMessage)
-        'userMessage': userMessage,
-    };
+  'name': action.name,
+  'context': action.context,
+  if (action.userMessage case final String userMessage)
+    'userMessage': userMessage,
+};
 
 Future<void> _runCase(ConformanceTestCase testCase) async {
-  final A2uiProtocolVersion version =
-      A2uiProtocolVersion.tryParseSemVer(caseVersion(testCase)!)!;
+  final A2uiProtocolVersion version = A2uiProtocolVersion.tryParseSemVer(
+    caseVersion(testCase)!,
+  )!;
   final Map<String, Object?> surfaceBlock =
       testCase['surface'] as Map<String, Object?>? ?? const {};
   final outbound = <CallAgentFunctionMessage>[];
@@ -271,7 +282,8 @@ Future<void> _runCase(ConformanceTestCase testCase) async {
     expect(
       reported,
       hasLength(expectedErrors.length),
-      reason: '$label: reported errors '
+      reason:
+          '$label: reported errors '
           '${[for (final e in reported) '${e.code}: ${e.message}']}',
     );
     for (var i = 0; i < expectedErrors.length; i++) {

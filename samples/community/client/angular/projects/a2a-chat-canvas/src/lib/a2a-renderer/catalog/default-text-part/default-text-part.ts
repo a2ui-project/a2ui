@@ -16,7 +16,6 @@
 
 import {TextPart} from '@a2a-js/sdk';
 import {RendererComponent} from '@a2a_chat_canvas/a2a-renderer/types';
-import {MARKDOWN_RENDERER_SERVICE} from '@a2a_chat_canvas/interfaces/markdown-renderer-service';
 import {UiMessageContent} from '@a2a_chat_canvas/types/ui-message';
 import {
   ChangeDetectionStrategy,
@@ -29,6 +28,8 @@ import {
   signal,
 } from '@angular/core';
 import {SafeHtml} from '@angular/platform-browser';
+
+import {MARKDOWN_RENDERER_SERVICE} from '../../../interfaces/markdown-renderer-service';
 
 /**
  * Default component for rendering a simple text part from an A2A message.
@@ -44,7 +45,7 @@ export class DefaultTextPart implements RendererComponent {
   /** The UiMessageContent containing the a2a.v1.TextPart. */
   readonly uiMessageContent = input.required<UiMessageContent>();
 
-  /** Service used to render Markdown to SafeHtml. */
+  /** Service used to render Markdown to HTML or SafeHtml. */
   private readonly markdownRendererService = inject(MARKDOWN_RENDERER_SERVICE);
 
   /** The raw text content from the TextPart. */
@@ -66,9 +67,26 @@ export class DefaultTextPart implements RendererComponent {
    * Constructor sets up an effect to re-render the Markdown whenever the text input changes.
    */
   constructor() {
-    effect(async () => {
-      // Render the text content using the markdown service and update the signal.
-      this.renderedHtml.set(await this.markdownRendererService.render(this.text()));
+    effect(onCleanup => {
+      let cancelled = false;
+      onCleanup(() => {
+        cancelled = true;
+      });
+
+      const text = this.text();
+      void (async () => {
+        try {
+          const rendered = await this.markdownRendererService.render(text);
+          if (!cancelled) {
+            this.renderedHtml.set(rendered);
+          }
+        } catch (error) {
+          if (!cancelled) {
+            console.error('[DefaultTextPart] Markdown rendering failed.', error);
+            this.renderedHtml.set('');
+          }
+        }
+      })();
     });
   }
 }

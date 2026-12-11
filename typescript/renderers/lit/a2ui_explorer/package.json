@@ -35,12 +35,12 @@
       ]
     },
     "copy-sandbox": {
-      "command": "rm -rf public/a2ui-sandbox && mkdir -p public && cp -R ../../../catalogs/mcp/dist/sandbox public/a2ui-sandbox",
+      "command": "rm -rf public/a2ui-sandbox && mkdir -p public && cp -R ../../../utilities/sandbox/dist/sandbox public/a2ui-sandbox",
       "dependencies": [
-        "../../../catalogs/mcp:build"
+        "../../../utilities/sandbox:build"
       ],
       "files": [
-        "../../../catalogs/mcp/dist/sandbox/**"
+        "../../../utilities/sandbox/dist/sandbox/**"
       ],
       "output": [
         "public/a2ui-sandbox/**"
@@ -106,7 +106,7 @@
     "karma-esbuild": "^2.3.0",
     "karma-jasmine": "^5.1.0",
     "prettier": "^3.8.4",
-    "typescript": "5.9.3",
+    "typescript": "6.0.3",
     "vite": "^8.0.16",
     "vitest": "^4.1.8",
     "wireit": "^0.15.0-pre.2"

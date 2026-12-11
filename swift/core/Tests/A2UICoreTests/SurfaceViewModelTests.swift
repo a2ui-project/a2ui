@@ -507,6 +507,105 @@ struct SurfaceViewModelTests {
     #expect(updatedBinding.value == 100.0)
   }
 
+  @Test func rejectedBindingWritesReportDataErrorAndLeaveDataModelUnchanged() throws {
+    let (processor, surface, handler) = try makeProcessor()
+    processor.updateDataModel(surfaceID: surface.surfaceID, path: "/name", value: "Ada")
+    processor.updateDataModel(surfaceID: surface.surfaceID, path: "/flag", value: true)
+    processor.updateDataModel(surfaceID: surface.surfaceID, path: "/score", value: 1)
+    processor.updateComponents(
+      surfaceID: surface.surfaceID,
+      components: [
+        [
+          "id": "root",
+          "component": "button",
+          "label": ["path": "/name/first"],
+          "enabled": ["path": "/flag/on"],
+          "count": ["path": "/score/value"],
+          "details": ["path": "/name/meta"],
+          "tags": ["path": "/name/tags"],
+          "checks": [
+            ["condition": ["path": "/flag/valid"], "message": "Invalid"]
+          ],
+        ]
+      ]
+    )
+    let before = surface.dataModel.get("/")
+    let node = try #require(surface.rootNode)
+    let label = try #require(node.properties["label"] as? DataBinding<String>)
+    let enabled = try #require(node.properties["enabled"] as? DataBinding<Bool>)
+    let count = try #require(node.properties["count"] as? DataBinding<Double>)
+    let details = try #require(node.properties["details"] as? DataBinding<JSONValue>)
+    let tags = try #require(node.properties["tags"] as? DataBinding<[String]>)
+    let checks = try #require(node.properties["checks"] as? [ResolvedCheck])
+    let checkCondition = try #require(checks.first?.condition)
+    #expect(handler.capturedErrors.isEmpty)
+
+    label.set("Grace")
+    enabled.set(false)
+    count.set(2)
+    details.set(.object(["role": .string("admin")]))
+    tags.set(["swift"])
+    checkCondition.set(true)
+
+    #expect(surface.dataModel.get("/") == before)
+    let errors = handler.capturedErrors.compactMap { error -> GenericError? in
+      guard case .generic(let generic) = error else { return nil }
+      return generic
+    }
+    let expectedPaths = [
+      "/name/first", "/flag/on", "/score/value", "/name/meta", "/name/tags", "/flag/valid",
+    ]
+    try #require(errors.count == expectedPaths.count)
+    #expect(errors.allSatisfy { $0.code == "DATA_ERROR" && $0.surfaceID == surface.surfaceID })
+    for (error, expectedPath) in zip(errors, expectedPaths) {
+      #expect(error.message.contains(expectedPath))
+    }
+  }
+
+  @Test func bindingWriteAfterSurfaceDisposeIsNoOp() throws {
+    let (processor, surface, handler) = try makeProcessor()
+    processor.updateDataModel(surfaceID: surface.surfaceID, path: "/name", value: "Ada")
+    processor.updateComponents(
+      surfaceID: surface.surfaceID,
+      components: [
+        [
+          "id": "root",
+          "component": "button",
+          "label": ["path": "/name/first"],
+          "count": ["path": "/score"],
+        ]
+      ]
+    )
+    let node = try #require(surface.rootNode)
+    let rejected = try #require(node.properties["label"] as? DataBinding<String>)
+    let accepted = try #require(node.properties["count"] as? DataBinding<Double>)
+    let before = surface.dataModel.get("/")
+
+    surface.dispose()
+    rejected.set("Grace")
+    accepted.set(2)
+
+    #expect(surface.dataModel.get("/") == before)
+    #expect(handler.capturedErrors.isEmpty)
+  }
+
+  @Test func acceptedBindingWriteReportsNoError() throws {
+    let (processor, surface, handler) = try makeProcessor()
+    processor.updateDataModel(surfaceID: surface.surfaceID, path: "/name/first", value: "Ada")
+    processor.updateComponents(
+      surfaceID: surface.surfaceID,
+      components: [
+        ["id": "root", "component": "button", "label": ["path": "/name/first"]]
+      ]
+    )
+    let label = try #require(surface.rootNode?.properties["label"] as? DataBinding<String>)
+
+    label.set("Grace")
+
+    #expect(surface.dataModel.get("/name/first")?.stringValue == "Grace")
+    #expect(handler.capturedErrors.isEmpty)
+  }
+
   @Test func sliderNumberPropertiesResolution() async throws {
     let (processor, surface, _) = try makeProcessor()
     processor.updateDataModel(surfaceID: surface.surfaceID, path: "/progress", value: 0.45)
@@ -1582,6 +1681,287 @@ struct DataModelTests {
     #expect(announced.count == 2)
     #expect(announced[1]["/user/name"]?.stringValue == "Alice")
     #expect(readBack[1]?.stringValue == "Alice")
+  }
+}
+
+@MainActor
+struct SurfaceDispatchActionTests {
+  @Test func dispatchActionDispatchesEventsValidatesMetadataAndGatesErrors() throws {
+    let handler = TestActionHandler()
+    let surface = SurfaceViewModel(
+      surfaceID: "main",
+      catalog: try makeTestCatalog(),
+      actionHandler: handler,
+      protocolVersion: .v10
+    )
+    surface.dataModel.set("/", value: ["items": [["label": "First"], ["label": "Second"]]])
+
+    try surface.dispatchAction(
+      [
+        "event": [
+          "name": "selectItem",
+          "context": [
+            "label": ["@path": "label"],
+            "position": ["@call": "@index", "args": ["offset": 1]],
+          ],
+        ]
+      ],
+      sourceComponentID: "item_row",
+      scope: "/items/1",
+      index: 1
+    )
+    #expect(handler.capturedErrors.isEmpty)
+    #expect(handler.capturedActions.count == 1)
+    if case .event(let name, let context, _) = handler.capturedActions.first?.identity {
+      #expect(name == "selectItem")
+      #expect(context?["label"] == .string("Second"))
+      #expect(context?["position"] == .integer(2))
+    } else {
+      Issue.record("Expected event identity")
+    }
+    #expect(handler.capturedActions.first?.sourceComponentID == "item_row")
+
+    try surface.dispatchAction(
+      ["event": ["context": ["a": 1]]],
+      sourceComponentID: "bad_btn"
+    )
+    #expect(handler.capturedErrors.count == 1)
+    if case .generic(let err) = handler.capturedErrors.first {
+      #expect(err.code == "INVALID_ACTION")
+      #expect(err.surfaceID == "main")
+    } else {
+      Issue.record("Expected INVALID_ACTION generic error")
+    }
+
+    #expect(throws: A2UIValidationError.self) {
+      try surface.dispatchAction(
+        ["event": ["name": "submit"]],
+        sourceComponentID: "btn",
+        metadata: ["extensions": ["bad-key": "val"]]
+      )
+    }
+    #expect(handler.capturedActions.count == 1)
+    #expect(handler.capturedErrors.count == 1)
+  }
+
+  @Test func dispatchActionEnforcesUserActivationOnGatedFunctionCalls() throws {
+    let handler = TestActionHandler()
+    let counter = InvocationCounter()
+    let gatedFunction = try GatedActionFunction {
+      counter.count += 1
+    }
+    let catalog = Catalog(
+      id: "gated",
+      protocolVersion: .v10,
+      components: Array(try makeTestCatalog().components.values),
+      functions: [gatedFunction]
+    )
+    let surface = SurfaceViewModel(
+      surfaceID: "main",
+      catalog: catalog,
+      actionHandler: handler,
+      protocolVersion: .v10
+    )
+
+    try surface.dispatchAction(
+      ["functionCall": ["@call": "openSensitive", "args": [:]]],
+      sourceComponentID: "link"
+    )
+    #expect(counter.count == 0)
+    #expect(handler.capturedActions.isEmpty)
+    #expect(handler.capturedErrors.count == 1)
+    if case .generic(let err) = handler.capturedErrors.last {
+      #expect(err.code == "EXPRESSION_ERROR")
+      #expect(err.expression == "openSensitive")
+      #expect(err.message.contains("openSensitive"))
+      #expect(err.message.contains("requires user activation"))
+    } else {
+      Issue.record("Expected EXPRESSION_ERROR when userActivation defaults to false")
+    }
+
+    try surface.dispatchAction(
+      ["functionCall": ["@call": "openSensitive", "args": [:]]],
+      sourceComponentID: "link",
+      userActivation: false
+    )
+    #expect(counter.count == 0)
+    #expect(handler.capturedActions.isEmpty)
+    #expect(handler.capturedErrors.count == 2)
+    if case .generic(let err) = handler.capturedErrors.last {
+      #expect(err.code == "EXPRESSION_ERROR")
+      #expect(err.expression == "openSensitive")
+      #expect(err.message.contains("openSensitive"))
+      #expect(err.message.contains("requires user activation"))
+    } else {
+      Issue.record("Expected EXPRESSION_ERROR for explicit userActivation: false")
+    }
+
+    try surface.dispatchAction(
+      ["functionCall": ["@call": "openSensitive", "args": [:]]],
+      sourceComponentID: "link",
+      userActivation: true
+    )
+    #expect(counter.count == 1)
+    #expect(handler.capturedActions.isEmpty)
+    #expect(handler.capturedErrors.count == 2)
+  }
+
+  @Test func dispatchActionHandlesObjectShorthandAndRejectsInvalidPayloads() throws {
+    let handler = TestActionHandler()
+    let surface = SurfaceViewModel(
+      surfaceID: "main",
+      catalog: try makeTestCatalog(),
+      actionHandler: handler,
+      protocolVersion: .v10
+    )
+
+    try surface.dispatchAction(["name": "shorthandEvent"], sourceComponentID: "shorthand_btn")
+    #expect(handler.capturedErrors.isEmpty)
+    #expect(handler.capturedActions.count == 1)
+    if case .event(let name, let context, _) = handler.capturedActions.first?.identity {
+      #expect(name == "shorthandEvent")
+      #expect((context ?? [:]).isEmpty)
+    } else {
+      Issue.record("Expected event identity")
+    }
+    #expect(handler.capturedActions.first?.sourceComponentID == "shorthand_btn")
+
+    let invalidPayloads: [JSONValue] = [
+      ["name": ""],
+      .string("shorthandEvent"),
+      .string(""),
+      .null,
+      .array([]),
+    ]
+    for (offset, payload) in invalidPayloads.enumerated() {
+      try surface.dispatchAction(payload, sourceComponentID: "invalid_\(offset)")
+      #expect(handler.capturedActions.count == 1)
+      #expect(handler.capturedErrors.count == offset + 1)
+      if case .generic(let err) = handler.capturedErrors.last {
+        #expect(err.code == "INVALID_ACTION")
+        #expect(err.surfaceID == "main")
+      } else {
+        Issue.record("Expected INVALID_ACTION generic error for payload \(payload)")
+      }
+    }
+  }
+
+  @Test func dispatchActionMergesPayloadAndCallSiteMetadataWithOverridePrecedence() throws {
+    let handler = TestActionHandler()
+    let surface = SurfaceViewModel(
+      surfaceID: "main",
+      catalog: try makeTestCatalog(),
+      actionHandler: handler,
+      protocolVersion: .v10
+    )
+
+    try surface.dispatchAction(
+      [
+        "event": [
+          "name": "submit",
+          "metadata": [
+            "extensions": [
+              "baseOnly": "fromPayload",
+              "shared": "fromPayload",
+            ]
+          ],
+        ]
+      ],
+      sourceComponentID: "submit_btn",
+      metadata: [
+        "extensions": [
+          "shared": "fromCallSite",
+          "overrideOnly": "fromCallSite",
+        ]
+      ]
+    )
+
+    #expect(handler.capturedErrors.isEmpty)
+    #expect(handler.capturedActions.count == 1)
+    let expectedMetadata: [String: JSONValue] = [
+      "extensions": [
+        "baseOnly": "fromPayload",
+        "shared": "fromCallSite",
+        "overrideOnly": "fromCallSite",
+      ]
+    ]
+    #expect(MetadataValidator.areEqual(handler.capturedActions.first?.metadata, expectedMetadata))
+  }
+
+  @Test func dispatchActionPreservesTopLevelContextKeysWhileUnescapingNestedObjects() throws {
+    let handler = TestActionHandler()
+    let surface = SurfaceViewModel(
+      surfaceID: "main",
+      catalog: try makeTestCatalog(),
+      actionHandler: handler,
+      protocolVersion: .v10
+    )
+
+    try surface.dispatchAction(
+      [
+        "event": [
+          "name": "send",
+          "context": [
+            "@handle": "singleAt",
+            "@@handle": "doubleAt",
+            "nested": ["@@path": "/literal"],
+          ],
+        ]
+      ],
+      sourceComponentID: "send_btn"
+    )
+
+    #expect(handler.capturedErrors.isEmpty)
+    #expect(handler.capturedActions.count == 1)
+    if case .event(_, let context, _) = handler.capturedActions.first?.identity {
+      #expect(context?["@handle"] == .string("singleAt"))
+      #expect(context?["@@handle"] == .string("doubleAt"))
+      #expect(context?["nested"] == .object(["@path": .string("/literal")]))
+    } else {
+      Issue.record("Expected event identity")
+    }
+  }
+
+  @Test func dispatchActionSuppressesInvalidActionErrorAfterDispose() throws {
+    let handler = TestActionHandler()
+    let surface = SurfaceViewModel(
+      surfaceID: "main",
+      catalog: try makeTestCatalog(),
+      actionHandler: handler,
+      protocolVersion: .v10
+    )
+
+    surface.dispose()
+    try surface.dispatchAction(.null, sourceComponentID: "btn")
+
+    #expect(handler.capturedActions.isEmpty)
+    #expect(handler.capturedErrors.isEmpty)
+  }
+}
+
+@MainActor
+private final class InvocationCounter {
+  var count = 0
+}
+
+private final class GatedActionFunction: FunctionImplementation, Sendable {
+  let api: FunctionAPI
+  private let onEvaluate: @MainActor @Sendable () -> Void
+
+  init(onEvaluate: @escaping @MainActor @Sendable () -> Void) throws {
+    self.api = FunctionAPI(
+      name: "openSensitive",
+      returnType: .void,
+      schema: try Schema(instance: #"{"type": "object"}"#),
+      requiresUserActivation: true
+    )
+    self.onEvaluate = onEvaluate
+  }
+
+  @MainActor
+  func evaluate(arguments: [String: JSONValue], context: DataContext) throws -> JSONValue {
+    onEvaluate()
+    return .null
   }
 }
 

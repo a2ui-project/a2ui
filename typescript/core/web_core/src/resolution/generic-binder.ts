@@ -162,7 +162,7 @@ function resolveChildRefOptions(
 }
 
 function augmentRootObjectShape(
-  schema: z.ZodTypeAny,
+  schema: z.ZodTypeAny | undefined,
   baseShape: Record<string, BehaviorNode>,
   options?: ChildRefAnalysisOptions,
 ): Record<string, BehaviorNode> {
@@ -211,12 +211,15 @@ const AT_CHECKS = '@checks';
  *
  * @param schema Zod schema to inspect.
  * @param options Optional child-reference analysis options forwarded to ref extraction.
- * @returns Root BehaviorNode describing schema properties.
+ * @return Root BehaviorNode describing schema properties.
  */
 export function scrapeSchemaBehavior(
-  schema: z.ZodTypeAny,
+  schema: z.ZodTypeAny | undefined,
   options?: ChildRefAnalysisOptions,
 ): BehaviorNode {
+  if (!schema) {
+    return {type: 'STATIC'};
+  }
   const cache = getOptionsBehaviorCache(behaviorCache, options);
   const cached = cache.get(schema);
   if (cached) {
@@ -241,9 +244,12 @@ export function scrapeSchemaBehavior(
  * and `accessibility` behaviors attached.
  */
 export function scrapeComponentBehavior(
-  schema: z.ZodTypeAny,
+  schema: z.ZodTypeAny | undefined,
   options?: ChildRefAnalysisOptions,
 ): BehaviorNode {
+  if (!schema) {
+    return makeObjectBehavior(augmentRootObjectShape(undefined, {}, options));
+  }
   const cache = getOptionsBehaviorCache(componentBehaviorCache, options);
   const cached = cache.get(schema);
   if (cached) {
@@ -892,10 +898,10 @@ function scrapeObjectShape(
  * @param type Zod schema to inspect.
  * @param visited Set of already visited schemas on the current branch for cycle detection.
  * @param options Optional child-reference analysis options.
- * @returns Behavior node representing runtime handling for the schema.
+ * @return Behavior node representing runtime handling for the schema.
  */
 function getFieldBehavior(
-  type: z.ZodTypeAny,
+  type: z.ZodTypeAny | undefined,
   visited = new Set<z.ZodTypeAny>(),
   options?: ChildRefAnalysisOptions,
   inArray = false,
@@ -1222,7 +1228,7 @@ export interface ResolvedAccessibility {
  * @param mirrorsAccessibility Whether the component's schema leaves
  *   `accessibility` free for the mirror, by declaring no custom property of
  *   that name.
- * @returns The finalized resolved props.
+ * @return The finalized resolved props.
  */
 function finalizeResolvedProps(
   resolved: unknown,
@@ -1321,10 +1327,10 @@ export class GenericBinder<T> {
   private connect() {
     if (this.isConnected) return;
     this.isConnected = true;
-    const sub = this.context.componentModel.onUpdated.subscribe(() => {
+    const sub = this.context.componentModel.onUpdated?.subscribe(() => {
       this.rebuildAllBindings();
     });
-    this.compUnsub = () => sub.unsubscribe();
+    this.compUnsub = sub ? () => sub.unsubscribe() : undefined;
     this.rebuildAllBindings();
   }
 
@@ -1378,7 +1384,7 @@ export class GenericBinder<T> {
    *
    * @param val Raw value, nested object, or dynamic expression to evaluate.
    * @param depth Current recursion depth, bounded by MAX_DYNAMIC_VALUE_DEPTH.
-   * @returns Evaluated data structure with dynamic expressions resolved.
+   * @return Evaluated data structure with dynamic expressions resolved.
    */
   private resolveDeepSync(val: unknown, depth = 0): unknown {
     if (typeof val !== 'object' || val === null) return val;
@@ -1470,11 +1476,7 @@ export class GenericBinder<T> {
       return value;
     }
 
-    const atLeastV10 = isAtLeastVersion(
-      this.context.dataContext.surface?.protocolVersion ??
-        this.context.dataContext.surface?.defaultCatalog?.protocolVersion,
-      '1.0',
-    );
+    const atLeastV10 = this.context.dataContext.atLeastV10;
     const binding = atLeastV10 ? {'@path': templatePath} : {path: templatePath};
     const bound = this.context.dataContext.subscribeDynamicValue(binding, newVal => {
       const resolvedChildren = this.mapTemplateChildren(newVal, templateComponentId, templatePath);
@@ -1509,7 +1511,7 @@ export class GenericBinder<T> {
             ? String(customMessage)
             : fallbackMessage;
       return {
-        valid: Boolean(rec.valid),
+        valid: rec.valid === true,
         message,
         ...(code !== undefined ? {code} : {}),
         severity,
@@ -1880,7 +1882,7 @@ export class GenericBinder<T> {
    * Subscribes to prop change notifications.
    *
    * @param listener Callback invoked whenever resolved properties update.
-   * @returns A subscription object to unsubscribe.
+   * @return A subscription object to unsubscribe.
    */
   subscribe(listener: (props: T) => void) {
     if (this.propsListeners.length === 0) {
@@ -1911,7 +1913,7 @@ export class GenericBinder<T> {
  *
  * @param a First value to compare.
  * @param b Second value to compare.
- * @returns Whether the two values are structurally equal.
+ * @return Whether the two values are structurally equal.
  */
 function jsonEquals(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;

@@ -153,7 +153,8 @@ void main() {
         expect(
           File(entry.output).readAsStringSync(),
           equals(generated),
-          reason: '${entry.output} is out of date with ${entry.source}. '
+          reason:
+              '${entry.output} is out of date with ${entry.source}. '
               'Run `dart run tool/generate_basic_catalogs.dart`.',
         );
       }
@@ -252,7 +253,8 @@ void main() {
         final String content = file.readAsStringSync();
         for (final RegExpMatch match in importPattern.allMatches(content)) {
           final String uri = match.group(1)!;
-          final bool isAllowedException = (normalizedPath.endsWith(
+          final bool isAllowedException =
+              (normalizedPath.endsWith(
                     'lib/src/basic_catalog/basic_catalog.dart',
                   ) ||
                   normalizedPath.endsWith(
@@ -275,9 +277,7 @@ void main() {
           .whereType<File>()
           .where((file) => file.path.endsWith('.dart'))
           .toList();
-      const allowedInboundImporters = <String>{
-        'lib/a2ui_core.dart',
-      };
+      const allowedInboundImporters = <String>{'lib/a2ui_core.dart'};
       for (final file in allLibFiles) {
         final String normalizedPath = file.path.replaceAll(r'\', '/');
         if (normalizedPath.contains('lib/src/basic_catalog/')) continue;
@@ -407,13 +407,14 @@ void main() {
           required Object? phone,
         }) =>
             _call(v10, 'and', {
-              'values': [
-                required(terms),
-                _call(v10, 'or', {
-                  'values': [required(email), required(phone)],
-                }),
-              ],
-            })! as bool;
+                  'values': [
+                    required(terms),
+                    _call(v10, 'or', {
+                      'values': [required(email), required(phone)],
+                    }),
+                  ],
+                })!
+                as bool;
 
         expect(buttonEnabled(terms: null, email: '', phone: ''), isFalse);
         expect(buttonEnabled(terms: true, email: '', phone: ''), isFalse);
@@ -427,64 +428,48 @@ void main() {
           protocolVersion: A2uiProtocolVersion.v1_0,
         );
         expect(
-          v10.invoke(
-              'and',
-              {
-                'values': [required('x'), required('')],
-              },
-              context),
+          v10.invoke('and', {
+            'values': [required('x'), required('')],
+          }, context),
           isFalse,
         );
         expect(
-          v10.invoke(
-              'or',
-              {
-                'values': [required(''), required('x')],
-              },
-              context),
+          v10.invoke('or', {
+            'values': [required(''), required('x')],
+          }, context),
           isTrue,
         );
         expect(v10.invoke('not', {'value': required('')}, context), isTrue);
       });
 
-      test(
-          'invoke checks a result object from the data model as its '
+      test('invoke checks a result object from the data model as its '
           'validity', () {
         final DataContext context = _contextFor(
           v10,
           protocolVersion: A2uiProtocolVersion.v1_0,
         );
         expect(
-          v10.invoke(
-              'not',
-              {
-                'value': {'valid': false, 'message': 'Too short.'},
-              },
-              context),
+          v10.invoke('not', {
+            'value': {'valid': false, 'message': 'Too short.'},
+          }, context),
           isTrue,
         );
         expect(
-          v10.invoke(
-              'and',
-              {
-                'values': [
-                  {'valid': true},
-                  {'valid': true, 'severity': 'warning', 'fieldPath': '/email'},
-                ],
-              },
-              context),
+          v10.invoke('and', {
+            'values': [
+              {'valid': true},
+              {'valid': true, 'severity': 'warning', 'fieldPath': '/email'},
+            ],
+          }, context),
           isTrue,
         );
       });
 
       test('a v0.9 invoke also coerces a result object by its validity', () {
         expect(
-          v09.invoke(
-              'not',
-              {
-                'value': {'valid': false},
-              },
-              _contextFor(v09)),
+          v09.invoke('not', {
+            'value': {'valid': false},
+          }, _contextFor(v09)),
           isTrue,
         );
       });
@@ -587,14 +572,11 @@ void main() {
         dataModel: dataModel,
       );
       expect(
-        _call(
-            v10,
-            'formatString',
-            {
-              'value': r"${/name}: ${pluralize(value: /count, one: 'one', "
-                  r"other: 'many')} ${not(value: false)}",
-            },
-            context: context),
+        _call(v10, 'formatString', {
+          'value':
+              r"${/name}: ${pluralize(value: /count, one: 'one', "
+              r"other: 'many')} ${not(value: false)}",
+        }, context: context),
         'Ada: many true',
       );
     });
@@ -669,8 +651,119 @@ void main() {
         _call(v10, 'numeric', {'value': -5, 'min': 0}),
         const ValidationResult(valid: false, message: 'Minimum value is 0.'),
       );
+      expect(
+        _call(v10, 'numeric', {'value': '', 'min': 0, 'max': 10}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(
+        _call(v10, 'numeric', {'value': '   ', 'min': 0, 'max': 10}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(
+        _call(v10, 'numeric', {'value': 'Infinity', 'min': 0}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(
+        _call(v10, 'numeric', {'value': '0x10', 'min': 0, 'max': 100}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(
+        _call(v10, 'numeric', {'value': '1_000', 'min': 0, 'max': 2000}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(
+        _call(v10, 'numeric', {'value': 'NaN', 'min': 0}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(_call(v10, 'formatNumber', {'value': 'Infinity'}), '');
+      expect(
+        _call(v10, 'formatCurrency', {'value': '-Infinity', 'currency': 'USD'}),
+        '',
+      );
       expect(_call(v09, 'numeric', {'value': '42.5', 'max': 100}), isTrue);
+      expect(
+        _call(v09, 'numeric', {'value': '', 'min': 0, 'max': 10}),
+        isFalse,
+      );
     });
+
+    test(
+      'invoke accepts numeric strings on value without widening decimals',
+      () {
+        final ctx10 = DataContext(
+          DataModel(),
+          v10.invoke,
+          '/',
+          protocolVersion: A2uiProtocolVersion.v1_0,
+        );
+        final ctx09 = DataContext(
+          DataModel(),
+          v09.invoke,
+          '/',
+          protocolVersion: A2uiProtocolVersion.v0_9,
+        );
+        expect(
+          v10.invoke('numeric', {'value': '3', 'min': 1, 'max': 10}, ctx10),
+          const ValidationResult(valid: true),
+        );
+        expect(
+          v10.invoke('numeric', {'value': '', 'min': 0, 'max': 10}, ctx10),
+          const ValidationResult(
+            valid: false,
+            message: 'Value must be a valid number.',
+          ),
+        );
+        expect(
+          v10.invoke('pluralize', {
+            'value': '1',
+            'one': 'item',
+            'other': 'items',
+          }, ctx10),
+          'item',
+        );
+        expect(
+          v10.invoke('formatNumber', {'value': '1234.5', 'decimals': 2}, ctx10),
+          '1,234.50',
+        );
+        expect(
+          v10.invoke('formatCurrency', {
+            'value': '1234.5',
+            'currency': 'USD',
+            'decimals': 2,
+          }, ctx10),
+          r'$1,234.50',
+        );
+        expect(
+          v09.invoke('numeric', {'value': '3', 'min': 1, 'max': 10}, ctx09),
+          isTrue,
+        );
+        expect(
+          () => v10.invoke('formatNumber', {
+            'value': '1234.5',
+            'decimals': '2',
+          }, ctx10),
+          throwsA(isA<A2uiExpressionError>()),
+        );
+      },
+    );
 
     test('email validates address syntax', () {
       expect(_call(v09, 'email', {'value': 'user@example.com'}), isTrue);
@@ -681,7 +774,10 @@ void main() {
         _call(v10, 'email', {'value': 'nope'}),
         const ValidationResult(
           valid: false,
-          message: 'Must be a valid email address.',
+          code: 'INVALID_EMAIL',
+          message:
+              'Please enter a valid email address (e.g. user@example.com).',
+          severity: 'error',
         ),
       );
       expect(

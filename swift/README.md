@@ -15,7 +15,7 @@ Add this repository to your `Package.swift` dependencies using Swift Package Man
 
 ```swift
 dependencies: [
-  .package(url: "https://github.com/a2ui-project/a2ui", .upToNextMinor(from: "0.11.0")),
+  .package(url: "https://github.com/a2ui-project/a2ui", .upToNextMinor(from: "0.13.0")),
 ],
 targets: [
   .target(
@@ -31,7 +31,7 @@ targets: [
 ```
 
 In Xcode, open `File > Add Package Dependencies...`, enter `https://github.com/a2ui-project/a2ui`,
-select version `0.11.0` (Up to Next Minor Version), and add the library products to your target.
+select version `0.13.0` (Up to Next Minor Version), and add the library products to your target.
 
 Swift Package Manager derives the `package: "a2ui"` identifier from the repository URL rather than
 the manifest's `name` field. `A2UISwiftCore` exposes the `A2UICore` and `A2UIJSON` modules for
@@ -133,6 +133,43 @@ In SwiftUI, `BasicCatalogImplementation.makeCatalog(version:locale:openURLHandle
 handler. Pass that catalog to both `MessageProcessor` and `Surface`, since
 `Catalog<ComponentImplementation>` conforms to `CatalogProtocol`. If you use separate catalogs, give
 `openURLHandler` to the `MessageProcessor` catalog, because that is where functions run.
+
+## Styling Basic Catalog components
+
+`BasicCatalogSwiftUI` has style protocols for some Basic Catalog components, in the spirit of
+SwiftUI's `ButtonStyle`: `A2UIButtonStyle`, `A2UICardStyle` and `A2UITextFieldStyle`. Set a style
+on a `Surface` or any view above it, and every matching component below uses it:
+
+```swift
+struct UnderlinedTextFieldStyle: A2UITextFieldStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      configuration.label?
+        .font(.caption)
+        .foregroundStyle(.secondary)
+      configuration.field
+        .padding(.vertical, 6)
+        .overlay(alignment: .bottom) {
+          Rectangle()
+            .frame(height: 1)
+            .foregroundStyle(configuration.hasError ? Color.red : Color.secondary)
+        }
+      configuration.checkMessage
+    }
+    .opacity(configuration.isDisabled ? 0.5 : 1)
+  }
+}
+
+Surface.makeWithBasicCatalogs(viewModel: viewModel)
+  .a2uiTextFieldStyle(UnderlinedTextFieldStyle())
+```
+
+A text field style lays out the whole field: the label, the input and the check message.
+`configuration.field` is the input control, bound to the component's `value` and carrying its
+accessibility label and identifier, so render it once. `configuration.checkMessage` shows the
+message of a failing check, as the default style does; leave it out to show
+`configuration.errorMessage` your own way. Styles can read `@Environment` values, such as
+`\.colorScheme`.
 
 ## Agent guidelines and coding standards
 
