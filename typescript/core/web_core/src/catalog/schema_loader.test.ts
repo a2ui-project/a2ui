@@ -940,10 +940,11 @@ describe('Catalog.fromJson & schema_loader', () => {
     assert.ok(unresolvableFunc);
     assert.strictEqual(unresolvableFunc.schema.safeParse({anything: 123}).success, true);
 
-    // 5. oneOfFunc falls back to passthrough
+    // 5. oneOfFunc checks its branches against the arguments object (#3998).
+    // Neither branch accepts an object, so no arguments are valid.
     const oneOfFunc = catalog.functions.get('oneOfFunc')!;
     assert.ok(oneOfFunc);
-    assert.strictEqual(oneOfFunc.schema.safeParse({anything: 'ok'}).success, true);
+    assert.strictEqual(oneOfFunc.schema.safeParse({anything: 'ok'}).success, false);
 
     assert.throws(
       () =>
