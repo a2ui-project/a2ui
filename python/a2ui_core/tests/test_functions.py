@@ -138,11 +138,19 @@ def test_validation_email():
     assert invoke("email", {"value": "test.name@example.com"}) is True
     assert invoke("email", {"value": "test+label@example.com"}) is True
     assert invoke("email", {"value": "test@example-domain.com"}) is True
+    assert invoke("email", {"value": "o'brien@example.com"}) is True
+    assert invoke("email", {"value": "user!#$%&'*+/=?^_`{|}~-@example.com"}) is True
+    assert invoke("email", {"value": "test@test.c"}) is True
 
     assert invoke("email", {"value": "invalid"}) is False
     assert invoke("email", {"value": "test@test"}) is False
-    assert invoke("email", {"value": "test@test.c"}) is False
     assert invoke("email", {"value": "test@.com"}) is False
+    assert invoke("email", {"value": "a..b@example.com"}) is False
+    assert invoke("email", {"value": ".user@example.com"}) is False
+    assert invoke("email", {"value": "user.@example.com"}) is False
+    assert invoke("email", {"value": "user@-example.com"}) is False
+    assert invoke("email", {"value": "user@example-.com"}) is False
+    assert invoke("email", {"value": "user@example.com\n"}) is False
 
     with pytest.raises(ValidationError):
         invoke("email", {})

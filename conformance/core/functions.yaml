@@ -641,13 +641,108 @@
     value: "invalid-email"
   expect: false
 
-- name: test_evaluate_function_email_invalid_single_char_tld
-  description: Verifies email returns false on single-character TLD (D22).
+- name: test_evaluate_function_email_valid_apostrophe
+  description: >-
+    Verifies email accepts RFC 5322 atext apostrophe in the local part (D22).
   action: evaluate_function
   function: email
   args:
-    value: "test@test.c"
+    value: "o'brien@example.com"
+  expect: true
+
+- name: test_evaluate_function_email_valid_single_char_tld
+  description: >-
+    Verifies email accepts a single-character TLD matching JSON Schema email
+    format (D22).
+  action: evaluate_function
+  function: email
+  args:
+    value: "user@example.x"
+  expect: true
+
+- name: test_evaluate_function_email_invalid_consecutive_dots
+  description: >-
+    Verifies email rejects consecutive dots in the local part (D22).
+  action: evaluate_function
+  function: email
+  args:
+    value: "a..b@example.com"
   expect: false
+
+- name: test_evaluate_function_email_invalid_leading_dot
+  description: >-
+    Verifies email rejects a leading dot in the local part (D22).
+  action: evaluate_function
+  function: email
+  args:
+    value: ".user@example.com"
+  expect: false
+
+- name: test_evaluate_function_email_invalid_domain_leading_hyphen
+  description: >-
+    Verifies email rejects a domain label starting with a hyphen (D22).
+  action: evaluate_function
+  function: email
+  args:
+    value: "user@-example.com"
+  expect: false
+
+- name: test_evaluate_function_email_invalid_domain_trailing_hyphen
+  description: >-
+    Verifies email rejects a domain label ending with a hyphen (D22).
+  action: evaluate_function
+  function: email
+  args:
+    value: "user@example-.com"
+  expect: false
+
+- name: test_evaluate_function_v10_email_valid_apostrophe
+  description: >-
+    Verifies v1.0 email accepts an apostrophe in the local part.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  function: email
+  args:
+    value: "o'brien@example.com"
+  expect:
+    valid: true
+
+- name: test_evaluate_function_v10_email_valid_single_char_tld
+  description: >-
+    Verifies v1.0 email accepts a single-character TLD.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  function: email
+  args:
+    value: "user@example.x"
+  expect:
+    valid: true
+
+- name: test_evaluate_function_v10_email_invalid_consecutive_dots
+  description: >-
+    Verifies v1.0 email rejects consecutive dots in the local part.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  function: email
+  args:
+    value: "a..b@example.com"
+  expect:
+    valid: false
+    code: "INVALID_EMAIL"
+    message: "Please enter a valid email address (e.g. user@example.com)."
+    severity: "error"
 
 # --- LengthFunction (D24) ---
 - name: test_evaluate_function_length_string_valid

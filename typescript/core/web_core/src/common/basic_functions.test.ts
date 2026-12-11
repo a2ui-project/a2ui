@@ -106,7 +106,16 @@ describe('Common Basic Functions', () => {
 
     it('validateEmail', () => {
       assert.strictEqual(validateEmail('test@example.com').valid, true);
+      assert.strictEqual(validateEmail("o'brien@example.com").valid, true);
+      assert.strictEqual(validateEmail("user!#$%&'*+/=?^_`{|}~-@example.com").valid, true);
+      assert.strictEqual(validateEmail('user@example.x').valid, true);
       assert.strictEqual(validateEmail('invalid-email').valid, false);
+      assert.strictEqual(validateEmail('a..b@example.com').valid, false);
+      assert.strictEqual(validateEmail('.user@example.com').valid, false);
+      assert.strictEqual(validateEmail('user.@example.com').valid, false);
+      assert.strictEqual(validateEmail('user@-example.com').valid, false);
+      assert.strictEqual(validateEmail('user@example-.com').valid, false);
+      assert.strictEqual(validateEmail('user@example.com\n').valid, false);
       assert.strictEqual(validateEmail(null).valid, false);
     });
   });

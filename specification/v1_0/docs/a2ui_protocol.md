@@ -1265,23 +1265,23 @@ The [`catalogs/basic/catalog.json`] provides the baseline set of components and 
 >
 > **Escaping via Prefix Doubling**: Plain objects that require literal property names starting with `@` must escape them by doubling the prefix: `"@@path"` evaluates to `"@path"`, `"@@type"` evaluates to `"@type"`, etc. Plain objects with `"path"` and `"call"` keys are literal objects and are never intercepted as dynamic bindings.
 
-| Function           | Description                                                                     |
-| :----------------- | :------------------------------------------------------------------------------ |
-| **@index**         | Returns the 0-based index of the current item during template rendering.        |
-| **required**       | Checks that the value is not null, undefined, or empty.                         |
-| **regex**          | Checks that the value contains a match for a pattern in the A2UI regex dialect. |
-| **length**         | Checks string length constraints.                                               |
-| **numeric**        | Checks numeric range constraints.                                               |
-| **email**          | Checks that the value is a valid email address.                                 |
-| **formatString**   | Does string interpolation of data model values and registered functions.        |
-| **formatNumber**   | Formats a number with grouping and precision.                                   |
-| **formatCurrency** | Formats a number as a currency string.                                          |
-| **formatDate**     | Formats a date/time using a pattern.                                            |
-| **pluralize**      | Selects a localized string based on a numeric count.                            |
-| **openUrl**        | Opens a URL in a browser (requires user activation).                            |
-| **and**            | Logical AND operation on a list of boolean values or validation results.        |
-| **or**             | Logical OR operation on a list of boolean values or validation results.         |
-| **not**            | Logical NOT operation on a boolean value or validation result.                  |
+| Function           | Description                                                                                                  |
+| :----------------- | :----------------------------------------------------------------------------------------------------------- |
+| **@index**         | Returns the 0-based index of the current item during template rendering.                                     |
+| **required**       | Checks that the value is not null, undefined, or empty.                                                      |
+| **regex**          | Checks that the value contains a match for a pattern in the A2UI regex dialect.                              |
+| **length**         | Checks string length constraints.                                                                            |
+| **numeric**        | Checks numeric range constraints.                                                                            |
+| **email**          | Checks that the value is a valid email address (RFC 5321 mailbox without quoted local parts or IP literals). |
+| **formatString**   | Does string interpolation of data model values and registered functions.                                     |
+| **formatNumber**   | Formats a number with grouping and precision.                                                                |
+| **formatCurrency** | Formats a number as a currency string.                                                                       |
+| **formatDate**     | Formats a date/time using a pattern.                                                                         |
+| **pluralize**      | Selects a localized string based on a numeric count.                                                         |
+| **openUrl**        | Opens a URL in a browser (requires user activation).                                                         |
+| **and**            | Logical AND operation on a list of boolean values or validation results.                                     |
+| **or**             | Logical OR operation on a list of boolean values or validation results.                                      |
+| **not**            | Logical NOT operation on a boolean value or validation result.                                               |
 
 ### The `formatString` function
 
@@ -1368,6 +1368,14 @@ A value longer than 4,096 code points does not match; `regex` returns `{"valid":
 
 - **Accepted**: `^[a-z]+@[a-z]+\.com$`, `^(?=.*\d).{8,}$`, `\w+\s+\w+`.
 - **Rejected**: `(a+)+$` (rule 2), `(a|ab)*c` (rule 3), `\d+\s*\d+` (rule 4), `(\w)\1` (backreference).
+
+### The `email` function
+
+The `email` validation function checks that a string matches RFC 5321 mailbox syntax without quoted local parts or IP address literals, aligning with JSON Schema `"format": "email"` (`ajv-formats`):
+
+- **Local part**: One or more dot-separated atoms made of ASCII RFC 5322 `atext` characters (`A-Z`, `a-z`, `0-9`, and ``!#$%&'*+/=?^_`{|}~-``). Leading, trailing, and consecutive dots (such as `.user@example.com`, `user.@example.com`, and `a..b@example.com`) are rejected.
+- **Domain part**: Two or more dot-separated labels of ASCII letters, digits, and hyphens where each label starts and ends with an ASCII letter or digit (including single-character labels such as `user@example.x`). Leading/trailing hyphens in labels (such as `user@-example.com` or `user@example-.com`) and single-label domains without a dot (`user@localhost`) are rejected.
+- **Reference pattern**: ``^[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?$``
 
 ### The `@index` function
 

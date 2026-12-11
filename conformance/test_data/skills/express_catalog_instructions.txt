@@ -91,7 +91,7 @@ Use these exact positional signatures to instantiate check rules or logic functi
   - Description: Performs a logical AND operation on a list of boolean values.
   - values: The list of boolean values to evaluate.
 • email(value)
-  - Description: Checks that the value is a valid email address.
+  - Description: Checks that the value is a valid email address (RFC 5321 mailbox without quoted local parts or IP literals).
 • formatCurrency(value, currency, decimals?, grouping?)
   - Description: Formats a number as a currency string.
   - value: The monetary amount.

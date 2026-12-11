@@ -271,9 +271,9 @@ Because `formatString` contains dynamic expressions embedded _within_ a string l
 
 ### `email`
 
-**Description:** Validates an email address.
+**Description:** Validates an email address (RFC 5321 mailbox without quoted local parts or IP literals).
 
-**Logic:** Test `args.value` against a standard email regex pattern (e.g., `/^[^\s@]+@[^\s@]+\.[^\s@]+$/`).
+**Logic:** Test `args.value` against the RFC 5321 / JSON Schema `"format": "email"` pattern ``^[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?$`` (see [The `email` function](../../../specification/v1_0/docs/a2ui_protocol.md#the-email-function)). Non-string values fail validation.
 
 ### `formatNumber`
 

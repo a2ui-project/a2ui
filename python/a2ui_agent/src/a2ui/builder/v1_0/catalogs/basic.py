@@ -414,7 +414,7 @@ class Numeric(FunctionCall):
 
 
 class Email(FunctionCall):
-    r"""Checks that the value is a valid email address."""
+    r"""Checks that the value is a valid email address (RFC 5321 mailbox without quoted local parts or IP literals)."""
 
     def __init__(self, *, value: str | DataBinding | FunctionCall, **kwargs: Any):
         super().__init__(call="email", args={"value": value}, **kwargs)

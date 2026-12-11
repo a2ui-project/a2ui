@@ -209,10 +209,14 @@ ValidationResult validateNumeric(Object? value, Object? min, Object? max) {
 }
 
 final RegExp _email = RegExp(
-  r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$',
+  r"^[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+"
+  r"(?:\.[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+)*@"
+  r'(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+'
+  r'[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?$',
 );
 
-/// Checks that [value] is a string with basic email address syntax.
+/// Checks that [value] is a string matching RFC 5321 mailbox syntax (without
+/// quoted local parts or IP literals).
 ///
 /// A failure carries the code `INVALID_EMAIL` and `error` severity.
 ValidationResult validateEmail(Object? value) =>

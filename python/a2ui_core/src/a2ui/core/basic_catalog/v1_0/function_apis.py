@@ -133,7 +133,10 @@ class EmailApi(FunctionApi):
     name = "email"
     schema = EmailArgs
     return_type = "validationResult"
-    description = "Checks that the value is a valid email address."
+    description = (
+        "Checks that the value is a valid email address (RFC 5321 mailbox"
+        " without quoted local parts or IP literals)."
+    )
 
 
 class FormatStringArgs(StrictBaseModel):

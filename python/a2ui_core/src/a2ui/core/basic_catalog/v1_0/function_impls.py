@@ -170,17 +170,21 @@ def _numeric_execute(
 NumericImplementation = create_function_implementation(NumericApi, _numeric_execute)
 
 
+_EMAIL_REGEX = re.compile(
+    r"[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+"
+    r"(?:\.[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+)*@"
+    r"(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+"
+    r"[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?"
+)
+
+
 def _email_execute(
     args: dict[str, Any],
     context: Any = None,
     abort_signal: Any | None = None,
 ) -> dict[str, Any]:
-    valid = bool(
-        re.match(
-            r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$",
-            _to_str(args.get("value", "")),
-        )
-    )
+    val = args.get("value")
+    valid = isinstance(val, str) and bool(_EMAIL_REGEX.fullmatch(val))
     if valid:
         return {"valid": True}
     return {
