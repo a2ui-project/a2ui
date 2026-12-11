@@ -33,7 +33,7 @@ import {
   SurfaceGroupModel,
   ActionListener,
 } from '@a2ui/web_core';
-import {AngularCatalog, type AngularComponentImplementation} from '../catalog/types';
+import {AngularCatalog, type AngularCatalogComponent} from '../catalog/types';
 import {
   clearDefaultUniversalInjector,
   registerSurfaceGroupInjector,
@@ -102,7 +102,7 @@ export function provideA2Ui(
  */
 @Injectable({providedIn: 'root'})
 export class A2uiRendererService implements OnDestroy {
-  private _messageProcessor: MessageProcessor<AngularComponentImplementation>;
+  private _messageProcessor: MessageProcessor<AngularCatalogComponent>;
   private readonly _injector = inject(Injector);
   private readonly _config = inject(A2UI_RENDERER_CONFIG, {optional: true});
 
@@ -111,7 +111,7 @@ export class A2uiRendererService implements OnDestroy {
     // Angular components wrapped as Web Components need an injector when a universal container
     // creates them outside of ComponentHostComponent.
     setDefaultUniversalInjector(this._injector);
-    this._messageProcessor = new MessageProcessor<AngularComponentImplementation>(
+    this._messageProcessor = new MessageProcessor<AngularCatalogComponent>(
       this._config?.catalogs ?? [],
       this._config?.actionHandler,
       this._config?.processorOptions,
@@ -172,7 +172,7 @@ export class A2uiRendererService implements OnDestroy {
   /**
    * The underlying MessageProcessor instance.
    */
-  get processor(): MessageProcessor<AngularComponentImplementation> {
+  get processor(): MessageProcessor<AngularCatalogComponent> {
     return this._messageProcessor;
   }
 
@@ -181,7 +181,7 @@ export class A2uiRendererService implements OnDestroy {
    *
    * Surfaces can be retrieved from this group using their `surfaceId`.
    */
-  get surfaceGroup(): SurfaceGroupModel<AngularComponentImplementation> {
+  get surfaceGroup(): SurfaceGroupModel<AngularCatalogComponent> {
     return this._messageProcessor.model;
   }
 
