@@ -54,6 +54,7 @@ _CHILD_LIST_REF_NAMES = frozenset(
 
 # How strict a URL context is, for a property marked with more than one.
 _CONTEXT_STRICTNESS: dict[str, int] = {"media": 0, "navigation": 1, "embed": 2}
+_URL_CONTEXT_ANNOTATIONS = frozenset({"media", "navigation", "embed", "none"})
 
 
 @dataclass(frozen=True)
@@ -235,6 +236,7 @@ class _PayloadSurface:
     data_model: DataModel = field(default_factory=DataModel)
     writes: _WriteIndex = field(default_factory=_WriteIndex)
     components: dict[str, _LiveComponent] = field(default_factory=dict)
+    component_meta: dict[str, tuple[str, str | None]] = field(default_factory=dict)
     bindings: _BindingIndex = field(default_factory=_BindingIndex)
 
 
@@ -475,15 +477,28 @@ def check_payload_urls(
         for list_index, component in enumerate(components):
             if not isinstance(component, dict):
                 continue
-            if isinstance(component.get("id"), str):
+            comp_id = component.get("id")
+            prior_meta = (
+                surface.component_meta.get(comp_id)
+                if isinstance(comp_id, str)
+                else None
+            )
+            if isinstance(comp_id, str):
                 # An update replaces the component and the bindings it held.
-                surface.components.pop(component["id"], None)
+                surface.components.pop(comp_id, None)
+            effective_component = component
+            if (
+                not at_least_v10
+                and not isinstance(component.get("component"), str)
+                and prior_meta is not None
+            ):
+                effective_component = {**component, "component": prior_meta[0]}
             live = _live_component(
                 catalogs,
                 schemas,
                 host_url_properties,
                 surface.catalog_id,
-                component,
+                effective_component,
                 message_index,
                 base + (list_index,),
                 at_least_v10,
@@ -491,28 +506,66 @@ def check_payload_urls(
             )
             if live is None:
                 continue
+            if live.component_id is not None:
+                surface.component_meta[live.component_id] = (
+                    live.component_type,
+                    live.catalog_id,
+                )
             if live.component_id is not None and live.url_values:
                 surface.components[live.component_id] = live
                 surface.bindings.add(live)
             for url_value in live.url_values:
                 check_value(surface_id, surface, live, url_value)
-            for url, path in _open_url_literals(component, at_least_v10):
-                check(
-                    url,
-                    "navigation",
-                    replace(
-                        _found(
-                            message_index,
-                            surface_id,
-                            _property_name_of(path),
-                            catalog_id=live.catalog_id,
-                            component_type=live.component_type,
-                            component_id=live.component_id,
+            for raw_url, path in _open_url_literals(component):
+                if isinstance(raw_url, str):
+                    check(
+                        raw_url,
+                        "navigation",
+                        replace(
+                            _found(
+                                message_index,
+                                surface_id,
+                                _property_name_of(path),
+                                catalog_id=live.catalog_id,
+                                component_type=live.component_type,
+                                component_id=live.component_id,
+                            ),
+                            function_name="openUrl",
                         ),
-                        function_name="openUrl",
-                    ),
-                    base + (list_index,) + path,
-                )
+                        base + (list_index,) + path,
+                    )
+                else:
+                    binding = _binding_path(raw_url, at_least_v10)
+                    if binding is not None:
+                        data_path = _resolved_binding_path(binding, live.template_child)
+                        if data_path is not None:
+                            bound_val = _get_data(surface.data_model, data_path)
+                            if isinstance(bound_val, str):
+                                segs = _data_segments(data_path)
+                                write = surface.writes.last_write(segs)
+                                check(
+                                    bound_val,
+                                    "navigation",
+                                    replace(
+                                        _found(
+                                            write.message_index
+                                            if write is not None
+                                            else message_index,
+                                            surface_id,
+                                            _property_name_of(path),
+                                            catalog_id=live.catalog_id,
+                                            component_type=live.component_type,
+                                            component_id=live.component_id,
+                                            data_path=data_path,
+                                        ),
+                                        function_name="openUrl",
+                                    ),
+                                    (
+                                        write.location + segs[len(write.segments) :]
+                                        if write is not None
+                                        else None
+                                    ),
+                                )
 
     def recheck_bound_values(
         surface_id: str, surface: _PayloadSurface, written: tuple[str, ...]
@@ -663,25 +716,30 @@ def _found(
 
 
 def _open_url_literals(
-    component: dict[str, Any], at_least_v10: bool
-) -> list[tuple[str, _Path]]:
-    """Finds the literal URLs of the `openUrl` calls in a component.
+    component: dict[str, Any],
+) -> list[tuple[Any, _Path]]:
+    """Finds the URLs (literal or data-bound) of `openUrl` calls in a component.
+
+    Checks both `@call` and `call` keys (matching the core binder) and skips
+    component envelope metadata keys (`id`, `component`, `@metadata`, `metadata`).
 
     Returns:
-        Each URL with its path in the component, such as
+        Each URL value with its path in the component, such as
         `("action", "functionCall", "args", "url")`.
     """
-    call_key = "@call" if at_least_v10 else "call"
-    found: list[tuple[str, _Path]] = []
+    found: list[tuple[Any, _Path]] = []
 
     def visit(value: Any, path: _Path) -> None:
         if isinstance(value, dict):
             args = value.get("args")
-            if value.get(call_key) == "openUrl" and isinstance(args, dict):
+            call_name = value.get("@call") or value.get("call")
+            if call_name == "openUrl" and isinstance(args, dict):
                 url = args.get("url")
-                if isinstance(url, str):
+                if isinstance(url, (str, dict)):
                     found.append((url, path + ("args", "url")))
             for key, child in value.items():
+                if not path and key in ("id", "component", "@metadata", "metadata"):
+                    continue
                 visit(child, path + (key,))
         elif isinstance(value, list):
             for index, item in enumerate(value):
@@ -691,12 +749,26 @@ def _open_url_literals(
     return found
 
 
+def _as_message_dict(item: Any) -> Any:
+    if isinstance(item, dict):
+        return item
+    if hasattr(item, "model_dump"):
+        return item.model_dump(by_alias=True, exclude_none=True)
+    if isinstance(item, Mapping):
+        return dict(item)
+    return item
+
+
 def _to_message_list(payload: Any) -> list[Any]:
     if isinstance(payload, list):
-        return payload
-    if isinstance(payload, Iterable) and not isinstance(payload, (str, bytes, dict)):
-        return list(payload)
-    return [payload]
+        return [_as_message_dict(m) for m in payload]
+    if (
+        isinstance(payload, Iterable)
+        and not isinstance(payload, (str, bytes, Mapping))
+        and not hasattr(payload, "model_dump")
+    ):
+        return [_as_message_dict(m) for m in payload]
+    return [_as_message_dict(payload)]
 
 
 def _template_children(
@@ -814,7 +886,14 @@ def _collect_template_ids(
         return
     if _is_child_list(schema):
         template = value.get("template", value) if isinstance(value, dict) else None
-        if isinstance(template, dict) and isinstance(template.get("componentId"), str):
+        if (
+            isinstance(template, dict)
+            and isinstance(template.get("componentId"), str)
+            and (
+                isinstance(template.get("path"), str)
+                or isinstance(template.get("dataBinding"), str)
+            )
+        ):
             into.add(template["componentId"])
         return
     target = _resolve(schema, defs, seen)
@@ -886,7 +965,7 @@ def _live_component(
     if catalog is not None:
         component_catalog_id = catalog.id
         schema = schemas.component(catalog, component_type)
-        defs = schemas.defs(catalog)
+        defs = schemas.defs(catalog, schema)
     elif named_catalog_id is not None and all(
         c.id != named_catalog_id for c in catalogs
     ):
@@ -1062,12 +1141,20 @@ def _walk_component(
     for name, context in built_in.items():
         if _declared_context(schema, name, defs) is None:
             top_level[name] = context
-    top_level.update(host)
+    for name, context in host.items():
+        if context not in _URL_CONTEXT_ANNOTATIONS:
+            raise ValueError(
+                f"Invalid URL context {context!r} for {name!r}: use 'media',"
+                " 'navigation', 'embed', or 'none'."
+            )
+        top_level[name] = context
     for name, context in top_level.items():
         if name not in component or context == "none":
             continue
         value = component[name]
-        if isinstance(value, list) and _is_array_property(schema, name, defs):
+        if isinstance(value, list) and (
+            schema is None or _is_array_property(schema, name, defs)
+        ):
             for i, item in enumerate(value):
                 found[(name, i)] = (item, context)
         else:
@@ -1088,12 +1175,16 @@ class _CatalogSchemas:
         self._defs: dict[int, Mapping[str, Any]] = {}
         self._components: dict[tuple[int, str], Any] = {}
 
-    def defs(self, catalog: CatalogApi) -> Mapping[str, Any]:
+    def defs(self, catalog: CatalogApi, schema: Any = None) -> Mapping[str, Any]:
         key = id(catalog)
         if key not in self._defs:
             defs = catalog.validation_schema.get("$defs")
             self._defs[key] = defs if isinstance(defs, Mapping) else {}
-        return self._defs[key]
+        base = self._defs[key]
+        own = schema.get("$defs") if isinstance(schema, Mapping) else None
+        if isinstance(own, Mapping) and own:
+            return {**base, **own}
+        return base
 
     def component(self, catalog: CatalogApi, component_type: str) -> Any:
         key = (id(catalog), component_type)
@@ -1219,7 +1310,6 @@ def _walk(
                 visit(item, context, path + (i,))
         else:
             visit(value, context, path)
-        return
     declared = inherited_declared | _declared_properties(schema, defs, seen)
     target = _resolve(schema, defs, seen)
     if target is not None:
@@ -1332,6 +1422,8 @@ def _resolved_binding_path(binding: str, template_child: bool) -> str | None:
     """
     if template_child and not binding.startswith("/"):
         return None
+    if binding == ".":
+        return "/"
     return DataModel.resolve_path(binding)
 
 

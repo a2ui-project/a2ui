@@ -72,11 +72,15 @@ The following directories contain the base protocol logic, parsing, and schema o
   reject it.
 - **`url_check.py`**: `check_payload_urls` checks a payload's URLs against a
   URL security policy before the agent sends it, as an optional earlier line
-  than the renderer's own check. It finds URL properties from the catalogs'
+  than the renderer's own check. `messages` may be a message dictionary, a
+  typed `AgentToRendererMessage` model (such as `A2uiPart.a2ui` from
+  `Parser.parse_response`), or an iterable of either. `policy` defaults to
+  `PermissiveUrlSecurityPolicy` (built-in baseline checks), and `on_blocked`
+  defaults to `"report"`. It finds URL properties from the catalogs'
   `x-a2ui-url-context` marks, the basic catalogs' built-in list, and the
   policy's `url_properties` map, and replays the payload in message order to
-  check literal values, literal `openUrl` URLs, and data bindings to values
-  the same payload sets. It
+  check literal values, literal and data-bound `openUrl` URLs, and data bindings
+  to values the same payload sets. It
   can't resolve function calls such as
   `formatString`, relative bindings inside list templates, or data set by
   earlier payloads; the renderer still checks those. With
