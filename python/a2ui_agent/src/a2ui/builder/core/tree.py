@@ -16,28 +16,47 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import json
-from typing import Any, Optional
+from typing import Any
 
 from .base_node import ComponentBuilderNode
-from .flattener import flatten_component_tree
+from .flattener import _flatten_root_entries
 
 
 class ComponentTree:
-    """Transport-agnostic container holding a root ``ComponentBuilderNode`` and optional ``surface_id``."""
+    """Transport-agnostic container holding a primary root, dangling subtrees, and surface metadata."""
 
     def __init__(
         self,
-        root: ComponentBuilderNode,
+        root: ComponentBuilderNode | None = None,
         surface_id: str | None = None,
+        *,
+        dangling_components: Sequence[ComponentBuilderNode] = (),
+        catalog_id: str | None = None,
     ):
         self.root = root
+        self.dangling_components: list[ComponentBuilderNode] = list(dangling_components)
         self.surface_id = surface_id
+        self.catalog_id = catalog_id
 
     def flatten(self) -> list[dict[str, Any]]:
-        """Serializes the primary tree into flat component dicts."""
-        return flatten_component_tree(self.root, root_id=self.root.id or "root")
+        """Serializes the primary root and dangling subtrees into flat component dicts.
 
-    def to_json(self, indent: Optional[int] = None) -> str:
+        Explicit component IDs on nodes inside a ``ComponentTree`` are preserved
+        verbatim so deserialized or explicitly addressed wire trees round-trip
+        without double-prefixing.
+        """
+        entries: list[tuple[ComponentBuilderNode, str | None, str]] = []
+        base_prefix = self.root.id if self.root and self.root.id else "root"
+        if self.root is not None:
+            entries.append((self.root, self.root.id or "root", base_prefix))
+        for item in self.dangling_components:
+            entries.append((item, item.id, item.id or base_prefix))
+        if not entries:
+            return []
+        return _flatten_root_entries(entries, preserve_ids=True)
+
+    def to_json(self, indent: int | None = None) -> str:
         """Serializes the component list into a JSON string."""
         return json.dumps(self.flatten(), indent=indent)
