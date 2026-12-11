@@ -32,7 +32,7 @@ export class AgentSession {
       urlSecurityPolicy: new AllowlistUrlSecurityPolicy({
         media: ['cdn.example.com', '*.googleusercontent.com'],
         navigation: ['*.example.com'],
-        iframe: ['apps.example.com'],
+        embed: ['apps.example.com'],
       }),
     },
   );
@@ -54,7 +54,7 @@ export class AgentSession {
       urlSecurityPolicy: new AllowlistUrlSecurityPolicy({
         media: ['cdn.example.com', '*.googleusercontent.com'],
         navigation: ['*.example.com'],
-        iframe: ['apps.example.com'],
+        embed: ['apps.example.com'],
       }),
     },
   );
@@ -76,7 +76,7 @@ export const appConfig: ApplicationConfig = {
         urlSecurityPolicy: new AllowlistUrlSecurityPolicy({
           media: ['cdn.example.com', '*.googleusercontent.com'],
           navigation: ['*.example.com'],
-          iframe: ['apps.example.com'],
+          embed: ['apps.example.com'],
         }),
       },
     }),
@@ -220,6 +220,7 @@ The baseline blocks everything else, including `javascript:`, `file:`, `blob:`, 
 
 - Any URL with a space, control character, or backslash anywhere in it.
 - Protocol-relative URLs (`//evil.example`), and `http(s)` URLs without `//` and a host (`https:evil.example`).
+- `http(s)` URLs with userinfo (`https://user:pass@example.com/`), which can spoof hosts or leak credentials.
 - `http(s)` URLs whose host ends in a number but isn't a dotted-decimal IPv4 address such as `127.0.0.1`. Browsers read `127.1`, `0x7f.0.0.1`, and `2130706433` as `127.0.0.1`, and SDK URL parsers disagree on these forms.
 - `http(s)` URLs whose host has a non-ASCII character, such as `faß.de` or `１２７.１`. Browsers convert these hosts with IDNA rules, and some of them turn into numeric addresses. Write the punycode form (`xn--fa-hia.de`) instead.
 
@@ -231,12 +232,13 @@ SVG `data:` URLs are blocked by default because SVG can carry script and links. 
 
 `AllowlistUrlSecurityPolicy` applies these rules to each context:
 
-- A context you leave out keeps the baseline checks only. An empty list (`media: []`) blocks every `http(s)` URL in that context.
+- Omitted contexts fail closed: leaving out `media`, `navigation`, or `embed` defaults to an empty list (`[]`), which blocks every `http(s)` and relative URL in that context.
+- Only `https:` URLs are allowed by default, even for listed hosts. Pass a context in `allowHttp` (for example `allowHttp: ['media']`) to opt into plaintext `http:` for that context.
 - An entry is a host (`cdn.example.com`), a host with a port (`localhost:8080`), an IP address (`127.0.0.1`, `[::1]`), or a subdomain wildcard (`*.example.com`). Hosts compare without regard to case, after percent-decoding, and an IPv6 entry matches the same address in any valid form (`[0:0::1]`).
 - An entry without a port matches the host on any port. An entry with a port matches only that port.
 - `*.example.com` matches `a.example.com` and `a.b.example.com`, but not `example.com` itself. List both if you need both.
 - An entry that could never match makes the constructor throw a `TypeError`: anything that isn't a host or a `*.` wildcard (such as `https://cdn.example.com` or `cdn.example.com/images`), a leading `.`, a `%`, an IP address after `*.`, a numeric host the baseline blocks (`127.1`), or a non-ASCII host. List an internationalized name in its punycode form.
-- Once a context has a list, relative URLs are blocked in it. List the context in `allowRelative` to keep allowing them, for example images served by your own app.
+- Relative URLs are blocked in every context by default. List a context in `allowRelative` to allow them, for example images served by your own app.
 - `data:`, `mailto:`, and `tel:` URLs have no host, so the lists don't apply to them. The baseline still limits them to their contexts.
 
 ```ts
@@ -337,7 +339,6 @@ The check replays the messages in order, the way the renderer applies them, and 
 
 A URL property without a mark isn't checked at all, so A2UI tools warn about properties whose name looks like a URL (`url`, `uri`, `href`, `src`, or a name ending in `Url`, `URL`, `Uri`, `URI`, `_url`, or `_uri`), whose schema may hold a string, and that have no `x-a2ui-url-context`:
 
-- `Catalog.fromJson()` in `@a2ui/web_core` logs a `console.warn` once per catalog.
 - `tools/build_catalog/assemble_catalog.py` logs a warning for each property while it assembles a catalog, and `tools/build_catalog/url_annotations.py` fails a check when any catalog under `catalogs/` has an unmarked URL property, an unknown context, or a mark under `additionalProperties`, `patternProperties`, or `unevaluatedProperties`.
 
 Mark each reported property with its context, or with `"x-a2ui-url-context": "none"` if it doesn't hold a URL. The basic catalog's built-in URL properties count as marked.
@@ -345,6 +346,10 @@ Mark each reported property with its context, or with `"x-a2ui-url-context": "no
 ### What the policy can't cover
 
 The policy sees only URLs that pass through a marked property or a `sanitizeUrl` call. It can't intercept a custom component that fetches a URL on its own: a hand-written `fetch`, an embedded web view, or a third-party SDK (such as a map library loading tiles) that loads its own resources. Follow one rule in every custom component and function: any URL it loads, opens, or embeds comes from a marked property or goes through `sanitizeUrl`.
+
+Match each property's context to the element that renders it. Render `media` URLs only in passive media elements such as `<img>`, `<video>`, or `<audio>`, never in script-capable elements such as `<object>`, `<embed>`, or `<iframe>` (which belong in the `embed` context).
+
+For embedded frames that execute active code (such as `McpApp`, whose `resourceDomains` and `connectDomains` permit active script and network requests rather than passive media), host the sandbox on a dedicated origin separate from your main application origin and keep the allowed domain lists narrow.
 
 On the web, set a Content Security Policy on the host page as a second layer. It limits what the page can load even when component code bypasses the policy.
 
