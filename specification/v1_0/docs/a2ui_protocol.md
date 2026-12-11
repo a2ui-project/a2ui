@@ -1042,7 +1042,7 @@ The agent sends `updateDataModel` messages to modify the renderer's data model. 
 - If the path exists, the value is updated.
 - If the path does not exist, the value is created.
 - If the value is `null`, the key at that path is removed.
-- Any numeric array index in `path` greater than `10000` MUST be rejected without mutating the data model.
+- Any numeric array index in path greater than 10000 MUST be rejected without mutating the data model, raising a VALIDATION_FAILED error.
 
 The `updateDataModel` message replaces the value at the specified `path` with the new content. If `path` is omitted (or is `/`), the entire data model for the surface is replaced.
 
