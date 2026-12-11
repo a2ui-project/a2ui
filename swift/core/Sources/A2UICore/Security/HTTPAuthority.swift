@@ -115,6 +115,8 @@ struct HTTPAuthority: Equatable, Sendable {
         hostBytes = hostBytes.dropLast()
       }
       guard !hostBytes.isEmpty,
+        !hostBytes.split(separator: UInt8(ascii: "."), omittingEmptySubsequences: false)
+          .contains(where: \.isEmpty),
         hostBytes.allSatisfy({ $0 > 0x20 && $0 < 0x7F && !forbiddenHostBytes.contains($0) }),
         IPAddressHost.hasAllowedNumericForm(hostBytes)
       else {
@@ -123,15 +125,15 @@ struct HTTPAuthority: Equatable, Sendable {
       host = String(decoding: hostBytes.map(lowercasedASCII), as: UTF8.self)
     }
     var port: Int?
-    if let portBytes, !portBytes.isEmpty {
-      guard portBytes.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }) else {
+    if let portBytes {
+      guard !portBytes.isEmpty,
+        portBytes.count == 1 || portBytes.first != UInt8(ascii: "0"),
+        portBytes.count <= 5,
+        portBytes.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) })
+      else {
         return nil
       }
-      // Leading zeros are allowed in any number, as in the WHATWG URL parser. Dropping them is
-      // a single pass over the slice, and the digit cap below keeps the value from overflowing.
-      let significant = portBytes.drop { $0 == UInt8(ascii: "0") }
-      guard significant.count <= 5 else { return nil }
-      let value = significant.reduce(0) { $0 * 10 + Int($1 - UInt8(ascii: "0")) }
+      let value = portBytes.reduce(0) { $0 * 10 + Int($1 - UInt8(ascii: "0")) }
       guard value <= 65535 else { return nil }
       port = value == defaultPort ? nil : value
     }

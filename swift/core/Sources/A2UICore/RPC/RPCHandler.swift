@@ -635,6 +635,20 @@ private final class RPCArgumentFunctionHandler: FunctionHandler {
     }
     return fallback.sanitizeURL(url, context: context, info: info)
   }
+
+  func sanitizeURL(
+    _ url: String,
+    context: URLContext,
+    info: URLCheckInfo?,
+    reportsBlockedURL: Bool
+  ) -> String? {
+    if let delegate {
+      return delegate.sanitizeURL(
+        url, context: context, info: info, reportsBlockedURL: reportsBlockedURL)
+    }
+    return fallback.sanitizeURL(
+      url, context: context, info: info, reportsBlockedURL: reportsBlockedURL)
+  }
 }
 
 private final class DummyContextFunctionHandler: FunctionHandler {

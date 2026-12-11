@@ -114,15 +114,33 @@ struct URLSecurityPolicyTests {
       policy.sanitizeURL("https://cdn.example.com/a.svg", context: .media, info: nil) == nil)
   }
 
-  @Test func allowlistPortIgnoresLeadingZeros() throws {
-    // Like the WHATWG URL parser, Python's `urlsplit` and Dart's `Uri`, any number of leading
-    // zeros is accepted and only the value is compared.
+  @Test func allowlistRejectsLeadingZeroAndEmptyPorts() throws {
     let policy = try AllowlistURLSecurityPolicy(media: ["localhost:8080"], allowHTTP: [.media])
-    let zeros = String(repeating: "0", count: 300)
-    for url in ["http://localhost:0008080/a.png", "http://localhost:\(zeros)8080/a.png"] {
-      #expect(policy.sanitizeURL(url, context: .media, info: nil) == url)
+    for url in [
+      "http://localhost:0008080/a.png",
+      "http://localhost:080/a.png",
+      "http://localhost:/a.png",
+      "https://example.com:080/a.png",
+    ] {
+      #expect(policy.sanitizeURL(url, context: .media, info: nil) == nil)
     }
-    #expect(policy.sanitizeURL("http://localhost:008081/a.png", context: .media, info: nil) == nil)
+    #expect(throws: (any Error).self) {
+      try AllowlistURLSecurityPolicy(media: ["example.com:"])
+    }
+    #expect(throws: (any Error).self) {
+      try AllowlistURLSecurityPolicy(media: ["example.com:080"])
+    }
+    #expect(throws: (any Error).self) {
+      try AllowlistURLSecurityPolicy(media: ["*.com"])
+    }
+    #expect(throws: (any Error).self) {
+      try AllowlistURLSecurityPolicy(media: ["cdn.example.com."])
+    }
+    #expect(URLBaseline.check("\u{00A0}javascript:alert(1)", context: .navigation) == nil)
+    #expect(URLBaseline.check("https://example.com/a\u{00A0}b", context: .media) == nil)
+    #expect(URLBaseline.check("data:image/png;base64", context: .media) == nil)
+    #expect(URLBaseline.redact("data:token/SECRET") == "data:")
+    #expect(URLBaseline.redact("data:image/png;base64") == "data:")
   }
 
   @Test(
@@ -133,7 +151,8 @@ struct URLSecurityPolicyTests {
       ("https://127.0.0.1.1/", false), ("https://127.0.1/", false), ("https://0X7F.0.0.1/", false),
       ("https://example.0x/", false), ("https://example.0xFF./", false), ("https://1/", false),
       ("https://00.0.0.1/", false), ("https://127%2E1/", false), ("https://%31%32%37.1/", false),
-      ("https://0x/", false), ("https://1.2.3.04/", false), ("https://1.2.3.4../", true),
+      ("https://0x/", false), ("https://1.2.3.04/", false), ("https://1.2.3.4../", false),
+      ("https://.example.com/", false), ("https://a..b/", false),
       ("https://a.1b/", true), ("https://ex%zzample.com/", false), ("https://%25.example/", false),
       ("https://a%2F.example/", false), ("https://good.example@127.1:443/", false),
       ("https://fa\u{DF}.de/", false), ("https://\u{FF11}\u{FF12}\u{FF17}.\u{FF11}/", false),
@@ -330,7 +349,7 @@ struct URLSecurityPolicyTests {
       srcs
         == .array([
           .null, .string("https://cdn.example.com/b.png"),
-          .array([.null, .string("https://cdn.example.com/d.png")]), .null,
+          .array([.null, .string("https://cdn.example.com/d.png")]), .number(7),
         ])
     )
     #expect(recorder.warnings.map(\.info.propertyName) == ["srcs[]", "srcs[][]"])
