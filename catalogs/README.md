@@ -28,6 +28,10 @@ catalogs/
 │       ├── catalog.json
 │       ├── examples/
 │       └── basic_catalog_implementation_guide.md
+├── foundation/             # Foundation catalog (prerelease v1 alpha)
+│   ├── README.md
+│   └── v1/                 # Foundation catalog, major version 1 (protocol v1.0)
+│       └── catalog.json
 ├── mcp/                    # MCP catalog
 │   ├── catalog.json        # Pre-1.0 MCP catalog, protocol v0.9
 │   └── v1/                 # MCP catalog, major version 1 (protocol v1.0)
@@ -59,6 +63,7 @@ catalogs/
   (`catalogs/<catalog>/catalog.json`) and add a version directory only when
   they need a breaking change. The MCP catalog for protocol v0.9 stays at
   `catalogs/mcp/catalog.json`; its v1.0 successor lives in `mcp/v1/`. The
+  Foundation catalog prerelease schema lives in `foundation/v1/`. The
   VegaChart catalog keeps one directory per protocol version (`v0_9/`, `v1/`).
 - Only the deprecated `v0.8` catalog schemas remain under
   `specification/v0_8/json/`.
