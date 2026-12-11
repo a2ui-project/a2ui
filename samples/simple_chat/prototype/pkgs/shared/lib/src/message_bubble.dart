@@ -1,4 +1,18 @@
-import 'package:flutter/material.dart';
+// Copyright 2024 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 import 'open_link.dart';
@@ -52,13 +66,18 @@ class MessageBubble extends StatelessWidget {
             if (isUser)
               SelectableText(text)
             else
-              MarkdownBody(
-                data: text,
-                selectable: true,
-                styleSheet: MarkdownStyleSheet.fromTheme(theme),
-                onTapLink: (text, href, title) => openLink(href),
-                imageBuilder: (uri, title, alt) =>
-                    _MarkdownImage(uri: uri, alt: alt),
+              // TODO(flutter_markdown_plus#144): Remove
+              // MaterialUiCompatibilityBridge once flutter_markdown_plus
+              // migrates to package:material_ui.
+              // ignore: deprecated_member_use
+              MaterialUiCompatibilityBridge(
+                child: MarkdownBody(
+                  data: text,
+                  selectable: true,
+                  onTapLink: (text, href, title) => openLink(href),
+                  imageBuilder: (uri, title, alt) =>
+                      _MarkdownImage(uri: uri, alt: alt),
+                ),
               ),
             if (interrupted)
               Padding(

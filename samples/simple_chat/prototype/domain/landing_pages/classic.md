@@ -15,13 +15,13 @@ program most owners use on weekdays.
 
 ## Specifications
 
-* Size: 60 cm wide, 60 cm deep, 85 cm high
-* Capacity: 14 place settings
-* Noise: 46 dB
-* Water: 10.5 liters per eco cycle
-* Energy class: C
-* Programs: eco (3 h 10 min), auto, quick 60, intensive, glass, hygiene, rinse, self-clean
-* Baskets: lower basket with folding tines, upper basket adjustable over two heights
+- Size: 60 cm wide, 60 cm deep, 85 cm high
+- Capacity: 14 place settings
+- Noise: 46 dB
+- Water: 10.5 liters per eco cycle
+- Energy class: C
+- Programs: eco (3 h 10 min), auto, quick 60, intensive, glass, hygiene, rinse, self-clean
+- Baskets: lower basket with folding tines, upper basket adjustable over two heights
 
 ## What is in the box
 

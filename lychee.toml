@@ -91,6 +91,10 @@ exclude_path = [
   # Astro route links (for example, /get-help/) that are rewritten for
   # ASTRO_BASE and verified post-build by docs/site/scripts/check-links.mjs.
   "^docs/site/src/content/docs",
+  # The simple chat prototype bundles its blueprints and domain documents as
+  # Flutter assets through symlinks. Check only the source copies, because
+  # relative links break when resolved from the symlinked path.
+  "^samples/simple_chat/prototype/pkgs/text_only/assets/",
   # Exclude Python virtual environment directories
   "\\.venv",
   "venv",

@@ -14,13 +14,13 @@ fill by hand.
 
 ## Specifications
 
-* Size: 55 cm wide, 50 cm deep, 44 cm high
-* Capacity: 6 place settings
-* Noise: 49 dB
-* Water: 6.5 liters per eco cycle
-* Energy class: F
-* Programs: eco (1 h 50 min), quick 40, intensive, glass, rinse, self-clean
-* Connection: faucet adapter, or the built-in 5 liter tank
+- Size: 55 cm wide, 50 cm deep, 44 cm high
+- Capacity: 6 place settings
+- Noise: 49 dB
+- Water: 6.5 liters per eco cycle
+- Energy class: F
+- Programs: eco (1 h 50 min), quick 40, intensive, glass, rinse, self-clean
+- Connection: faucet adapter, or the built-in 5 liter tank
 
 ## What is in the box
 
