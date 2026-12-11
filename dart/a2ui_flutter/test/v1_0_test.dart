@@ -16,6 +16,7 @@ import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:a2ui_flutter/basic_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:json_schema_builder/json_schema_builder.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
@@ -455,6 +456,149 @@ void main() {
       expect(find.bySemanticsLabel('Secret'), findsNothing);
       semantics.dispose();
     });
+
+    testWidgets(
+      'ignores a custom object-valued accessibility property on a v1.0 '
+      'component when @accessibility is omitted',
+      (tester) async {
+        const customCatalogId = 'https://example.com/custom-a11y.json';
+        Map<Object?, Object?>? seenAccessibility;
+        final CatalogImplementation customCatalog = CatalogImplementation(
+          id: customCatalogId,
+          protocolVersion: A2uiProtocolVersion.v1_0,
+          components: [
+            ComponentImplementation(
+              name: 'CustomVenue',
+              schema: Schema.object(
+                properties: {
+                  'accessibility': Schema.object(
+                    properties: {
+                      'label': CommonSchemasV1.dynamicString,
+                      'description': Schema.string(),
+                      'live': Schema.string(),
+                      'hidden': Schema.boolean(),
+                    },
+                  ),
+                },
+              ),
+              builder: (context, node, props, buildChild) {
+                final Object? raw = props.value('accessibility');
+                seenAccessibility = raw is Map
+                    ? Map<Object?, Object?>.from(raw)
+                    : null;
+                final String? customLabel = raw is Map
+                    ? ComponentProps.asString(raw['label'])
+                    : null;
+                return Text(customLabel ?? 'none');
+              },
+            ),
+          ],
+        );
+
+        final SemanticsHandle semantics = tester.ensureSemantics();
+        final SurfaceHarness harness = await pumpSurface(
+          tester,
+          [
+            {
+              'version': '1.0',
+              'createSurface': {
+                'surfaceId': testSurfaceId,
+                'catalogId': customCatalogId,
+                'dataModel': {'venueLabel': 'Step-free entrance'},
+                'components': [
+                  {
+                    'id': 'root',
+                    'component': 'CustomVenue',
+                    'accessibility': {
+                      'label': _bind('/venueLabel'),
+                      'description': 'Ramp at main door',
+                      'live': 'polite',
+                      'hidden': true,
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+          catalog: customCatalog,
+          validationConfig: ValidationConfig.strict,
+        );
+
+        expect(harness.errors, isEmpty);
+        expect(seenAccessibility?['description'], 'Ramp at main door');
+        // Because custom accessibility.hidden is not protocol @accessibility,
+        // the component stays visible in the semantics tree with its label.
+        expect(find.text('Step-free entrance'), findsOneWidget);
+        expect(find.bySemanticsLabel('Step-free entrance'), findsOneWidget);
+        expect(
+          tester.getSemantics(find.bySemanticsLabel('Step-free entrance')),
+          isSemantics(hint: '', isLiveRegion: false),
+        );
+
+        // When @accessibility is also provided, NodeView applies @accessibility
+        // while keeping the custom accessibility map intact for the builder.
+        harness.processor.processMessages([
+          _updateComponents([
+            {
+              'id': 'root',
+              'component': 'CustomVenue',
+              'accessibility': {
+                'label': _bind('/venueLabel'),
+                'description': 'Ramp at main door',
+                'live': 'assertive',
+              },
+              '@accessibility': {
+                'label': 'Venue card',
+                'description': 'Protocol description',
+                'live': 'polite',
+              },
+            },
+          ]),
+        ]);
+        await tester.pump();
+
+        expect(seenAccessibility?['description'], 'Ramp at main door');
+        expect(
+          tester.getSemantics(find.bySemanticsLabel(RegExp('^Venue card'))),
+          matchesSemantics(
+            label: 'Venue card\nStep-free entrance',
+            hint: 'Protocol description',
+            isLiveRegion: true,
+          ),
+        );
+
+        // Future 1.x surface versions (outside the closed enum) also keep
+        // bare custom accessibility isolated from protocol semantics even when
+        // no defaultCatalog is configured.
+        final futureSurface = SurfaceModel<ComponentImplementation>(
+          'future-v1-1',
+          availableCatalogs: [customCatalog],
+          protocolVersion: '1.1',
+        );
+        addTearDown(futureSurface.dispose);
+        futureSurface.componentsModel.addComponent(
+          ComponentModel('root', 'CustomVenue', {
+            'accessibility': {
+              'label': 'Future entrance',
+              'description': 'Lift at east door',
+              'live': 'polite',
+              'hidden': true,
+            },
+          }, catalog: customCatalogId),
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(body: A2uiSurface(surface: futureSurface)),
+          ),
+        );
+        expect(find.bySemanticsLabel('Future entrance'), findsOneWidget);
+        expect(
+          tester.getSemantics(find.bySemanticsLabel('Future entrance')),
+          isSemantics(hint: '', isLiveRegion: false),
+        );
+        semantics.dispose();
+      },
+    );
   });
 
   group('basic components', () {
