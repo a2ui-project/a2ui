@@ -115,15 +115,26 @@ export function markUrlContext<T extends z.ZodTypeAny>(
 }
 
 function unwrapOnce(schema: z.ZodTypeAny): z.ZodTypeAny | undefined {
-  const def = schema?._def as {typeName?: string; innerType?: z.ZodTypeAny; schema?: z.ZodTypeAny};
+  const def = schema?._def as {
+    typeName?: string;
+    innerType?: z.ZodTypeAny;
+    schema?: z.ZodTypeAny;
+    type?: z.ZodTypeAny;
+    getter?: () => z.ZodTypeAny;
+  };
   switch (def?.typeName) {
     case 'ZodOptional':
     case 'ZodNullable':
     case 'ZodDefault':
     case 'ZodReadonly':
+    case 'ZodCatch':
       return def.innerType;
     case 'ZodEffects':
       return def.schema;
+    case 'ZodBranded':
+      return def.type;
+    case 'ZodLazy':
+      return def.getter?.();
     default:
       return undefined;
   }
@@ -144,7 +155,10 @@ export function urlContextOf(
   schema: z.ZodTypeAny,
   forDocument = false,
 ): UrlContextAnnotation | undefined {
+  const visited = new Set<z.ZodTypeAny>();
   for (let current: z.ZodTypeAny | undefined = schema; current; current = unwrapOnce(current)) {
+    if (visited.has(current)) return undefined;
+    visited.add(current);
     const def = current._def as UrlContextDef | undefined;
     if (def?.a2uiUrlContext !== undefined) {
       return forDocument && def.a2uiUrlContextInDocument === false ? undefined : def.a2uiUrlContext;

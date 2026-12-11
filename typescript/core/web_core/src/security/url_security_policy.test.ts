@@ -36,7 +36,6 @@ describe('URL baseline', () => {
     ['https://example.com./a.png', 'media'],
     ['https://v2.example.com3a/a.png', 'media'],
     ['https://127.0.0.1./a.png', 'media'],
-    ['https://1.2.3.4../a.png', 'media'],
     ['https://a.1b/a.png', 'media'],
     ['/assets/logo.png', 'media'],
     ['assets/logo.png', 'media'],
@@ -94,6 +93,14 @@ describe('URL baseline', () => {
     ['https://256.0.0.1/a.png', 'media'],
     ['https://1.2.3.4.5/a.png', 'media'],
     ['https://127.1./a.png', 'media'],
+    ['https://1.2.3.4../a.png', 'media'],
+    ['https://.example.com/a.png', 'media'],
+    ['https://a..b/a.png', 'media'],
+    ['https://example.com:0443/a.png', 'media'],
+    ['https://example.com:/a.png', 'media'],
+    ['\u00a0javascript:alert(1)', 'navigation'],
+    ['https://example.com/a\u00a0b.png', 'media'],
+    ['data:image/png;base64', 'media'],
     ['https://1.2.3.04/a.png', 'media'],
     ['https://0x/a.png', 'media'],
     ['https://%31%32%37.1/a.png', 'media'],
@@ -266,7 +273,7 @@ describe('AllowlistUrlSecurityPolicy', () => {
 
   it('normalizes host entries the way the URL parser normalizes hosts', () => {
     const policy = new AllowlistUrlSecurityPolicy({
-      media: ['XN--BCHER-KVA.example.', '*.Example.ORG', '[0:0::1]'],
+      media: ['XN--BCHER-KVA.example', '*.Example.ORG', '[0:0::1]'],
     });
     assert.ok(policy.sanitizeUrl('https://xn--bcher-kva.example/a.png', 'media'));
     assert.ok(policy.sanitizeUrl('https://a.example.org/a.png', 'media'));
@@ -305,6 +312,9 @@ describe('AllowlistUrlSecurityPolicy', () => {
       'cdn%2Eexample.com',
       '*.[::1]',
       '*.10.0.0.1',
+      '*.com',
+      'cdn.example.com.',
+      'cdn.example.com.:443',
     ]) {
       assert.throws(() => new AllowlistUrlSecurityPolicy({media: [entry]}), TypeError, entry);
     }

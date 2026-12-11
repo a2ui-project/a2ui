@@ -120,7 +120,7 @@ export interface UrlSecurityPolicyOptions {
 // some of them and treat backslashes as path separators, either of which can
 // hide a different host from a check.
 // eslint-disable-next-line no-control-regex -- matching control characters is the point.
-const UNSAFE_CHARACTERS = /[\u0000-\u0020\u007f\\]/;
+const UNSAFE_CHARACTERS = /[\u0000-\u0020\u007f\\\s\p{White_Space}]/u;
 const SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
 // `https://` followed by a host, not by another slash (which the URL parser
 // would otherwise skip, turning `https:///evil.example` into a host).
@@ -128,6 +128,7 @@ const HTTP_WITH_AUTHORITY = /^https?:\/\/[^/?#]/i;
 const DATA_MEDIA_TYPE = /^data:([a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+)[;,]/i;
 
 function isAllowedDataMediaUrl(url: string, allowedMediaDataTypes?: readonly string[]): boolean {
+  if (!url.includes(',')) return false;
   const mediaType = DATA_MEDIA_TYPE.exec(url)?.[1]?.toLowerCase();
   if (!mediaType) return false;
   if (allowedMediaDataTypes?.some(t => t.toLowerCase() === mediaType)) return true;
@@ -227,9 +228,22 @@ function rawHttpHost(url: string): string | undefined {
   const end = url.slice(start).search(/[/?#]/);
   const authority = end === -1 ? url.slice(start) : url.slice(start, start + end);
   if (authority.includes('@')) return undefined;
-  const host = authority.startsWith('[')
-    ? authority.slice(0, authority.indexOf(']') + 1)
-    : authority.split(':', 1)[0];
+  let host: string;
+  let portPart = '';
+  if (authority.startsWith('[')) {
+    const close = authority.indexOf(']');
+    if (close === -1) return undefined;
+    host = authority.slice(0, close + 1);
+    portPart = authority.slice(close + 1);
+  } else {
+    const colon = authority.indexOf(':');
+    host = colon === -1 ? authority : authority.slice(0, colon);
+    portPart = colon === -1 ? '' : authority.slice(colon);
+  }
+  if (portPart) {
+    const port = portPart.startsWith(':') ? portPart.slice(1) : '';
+    if (!/^(?:0|[1-9]\d{0,4})$/.test(port) || Number(port) > 65535) return undefined;
+  }
   try {
     return decodeURIComponent(host);
   } catch {
@@ -271,6 +285,7 @@ function hasUnambiguousHost(url: string): boolean {
   // Like the URL parser, ignore one trailing dot (`127.0.0.1.`).
   const name = host.length > 1 && host.endsWith('.') ? host.slice(0, -1) : host;
   const labels = name.split('.');
+  if (labels.some(label => label.length === 0)) return false;
   return !NUMERIC_LABEL.test(labels[labels.length - 1]) || DOTTED_DECIMAL_IPV4.test(name);
 }
 
@@ -362,7 +377,8 @@ export function redactUrl(url: string): string {
   const scheme = SCHEME.exec(url)?.[1]?.toLowerCase();
   if (scheme === undefined) return 'relative';
   if (scheme === 'data') {
-    const mediaType = /^data:([a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+)/i.exec(url)?.[1];
+    if (UNSAFE_CHARACTERS.test(url) || !url.includes(',')) return 'data:';
+    const mediaType = DATA_MEDIA_TYPE.exec(url)?.[1];
     return mediaType ? `data:${mediaType.toLowerCase()}` : 'data:';
   }
   // The baseline's host checks keep out hosts that URL parsers read

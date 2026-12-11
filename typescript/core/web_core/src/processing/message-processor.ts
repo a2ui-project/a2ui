@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import {z} from 'zod';
 import {zodToJsonSchema} from 'zod-to-json-schema';
 import {
   reportBlockedSurfaceUrl,
@@ -23,6 +24,7 @@ import {
   type SurfaceModelOptions,
 } from '../state/surface-model.js';
 import {BASIC_CATALOG_IDS} from '../security/basic_catalog_url_properties.js';
+import {urlContextOf} from '../security/url_schema.js';
 import {
   applyUrlSecurityPolicy,
   DEFAULT_URL_SECURITY_POLICY,
@@ -1230,10 +1232,20 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     catalog: Catalog<T> | undefined,
     surfaceId: string,
   ): {theme: unknown; blockedIconUrl?: string} {
-    if (!catalog || !BASIC_CATALOG_IDS.has(catalog.id) || !isRecord(theme)) return {theme};
+    if (!catalog || !isRecord(theme)) return {theme};
+    const themeShape =
+      catalog.themeSchema instanceof z.ZodObject
+        ? (catalog.themeSchema.shape as Record<string, z.ZodTypeAny>)
+        : undefined;
+    const markedContext = themeShape?.['iconUrl'] ? urlContextOf(themeShape['iconUrl']) : undefined;
+    const context =
+      markedContext === 'none'
+        ? undefined
+        : (markedContext ?? (BASIC_CATALOG_IDS.has(catalog.id) ? 'media' : undefined));
+    if (!context) return {theme};
     const iconUrl = theme['iconUrl'];
     if (typeof iconUrl !== 'string') return {theme};
-    const allowed = applyUrlSecurityPolicy(this.urlSecurityPolicy, iconUrl, 'media', {
+    const allowed = applyUrlSecurityPolicy(this.urlSecurityPolicy, iconUrl, context, {
       surfaceId,
       catalogId: catalog.id,
       propertyName: 'theme.iconUrl',

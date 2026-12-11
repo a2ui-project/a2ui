@@ -17,6 +17,8 @@
 import {z} from 'zod';
 import validateColor from 'validate-color';
 
+import {markUrlContext} from '../../security/url_schema.js';
+
 export const HEX_COLOR_REGEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 
 /**
@@ -59,12 +61,16 @@ export const BasicCatalogThemeSchema = z
       .describe(
         "The primary brand color used for highlights (e.g., primary buttons, active borders). Renderers may generate variants of this color for different contexts. Format: Hexadecimal code, named color, or functional notation (e.g., '#00BFFF', 'red', 'rgb(255, 0, 0)').",
       ),
-    iconUrl: z
-      .string()
-      .optional()
-      .describe(
-        'A URL for an image that identifies the agent or tool associated with the surface.',
-      ),
+    iconUrl: markUrlContext(
+      z
+        .string()
+        .optional()
+        .describe(
+          'A URL for an image that identifies the agent or tool associated with the surface.',
+        ),
+      'media',
+      {inDocument: false},
+    ),
     agentDisplayName: z
       .string()
       .optional()

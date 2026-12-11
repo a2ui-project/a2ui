@@ -154,7 +154,10 @@ function compileHosts(hosts: readonly string[], context: UrlContext): HostMatche
   for (const entry of hosts) {
     const isWildcard = typeof entry === 'string' && entry.startsWith('*.');
     const host = normalizeHostEntry(isWildcard ? entry.slice(2) : entry);
-    if (host === undefined || (isWildcard && isIpAddress(host))) {
+    const hostname = host?.startsWith('[')
+      ? host.slice(0, host.indexOf(']') + 1)
+      : host?.split(':', 1)[0];
+    if (host === undefined || (isWildcard && (isIpAddress(host) || !hostname?.includes('.')))) {
       throw new TypeError(
         `Invalid ${context} host entry '${String(entry)}': use a host such as ` +
           "'cdn.example.com', a host with a port, or a subdomain wildcard such as '*.example.com'. " +
@@ -181,7 +184,9 @@ function normalizeHostEntry(entry: unknown): string | undefined {
     typeof entry !== 'string' ||
     !/^[\x21-\x7e]+$/.test(entry) ||
     /[/?#@*%\\]/.test(entry) ||
-    entry.startsWith('.')
+    entry.startsWith('.') ||
+    entry.endsWith('.') ||
+    entry.includes('.:')
   ) {
     return undefined;
   }

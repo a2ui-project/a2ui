@@ -165,28 +165,30 @@ describe('Text Component', () => {
       warnings.push(w as never);
     });
     const checked: Array<string | undefined> = [];
-    setMarkdownRenderer(async (text, options) => {
-      checked.push(options?.sanitizeUrl?.('https://docs.example.com/a', 'navigation'));
-      checked.push(options?.sanitizeUrl?.('https://evil.example/?d=secret', 'navigation'));
-      return `<strong>${text}</strong>`;
-    });
+    try {
+      setMarkdownRenderer(async (text, options) => {
+        checked.push(options?.sanitizeUrl?.('https://docs.example.com/a', 'navigation'));
+        checked.push(options?.sanitizeUrl?.('https://evil.example/?d=secret', 'navigation'));
+        return `<strong>${text}</strong>`;
+      });
 
-    const el = document.createElement('a2ui-basic-text') as A2uiWebComponentElement;
-    element = el;
-    document.body.appendChild(el);
-    await asyncUpdate(el, e => {
-      e.context = new ComponentContext(policySurface, 't_links');
-    });
-    await new Promise(r => setTimeout(r, 20));
+      const el = document.createElement('a2ui-basic-text') as A2uiWebComponentElement;
+      element = el;
+      document.body.appendChild(el);
+      await asyncUpdate(el, e => {
+        e.context = new ComponentContext(policySurface, 't_links');
+      });
+      await new Promise(r => setTimeout(r, 20));
 
-    assert.deepStrictEqual(checked, ['https://docs.example.com/a', undefined]);
-    assert.strictEqual(warnings.length, 1);
-    assert.strictEqual(warnings[0].code, 'URL_BLOCKED');
-    assert.strictEqual(warnings[0].propertyName, 'text');
-    assert.strictEqual(warnings[0].componentId, 't_links');
-
-    setMarkdownRenderer(undefined);
-    policyProcessor.dispose();
+      assert.deepStrictEqual(checked, ['https://docs.example.com/a', undefined]);
+      assert.strictEqual(warnings.length, 1);
+      assert.strictEqual(warnings[0].code, 'URL_BLOCKED');
+      assert.strictEqual(warnings[0].propertyName, 'text');
+      assert.strictEqual(warnings[0].componentId, 't_links');
+    } finally {
+      setMarkdownRenderer(undefined);
+      policyProcessor.dispose();
+    }
   });
 
   it('should apply caption variant styling structure', async () => {

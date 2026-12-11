@@ -194,7 +194,7 @@ export function reportBlockedSurfaceUrl(
   context: UrlContext,
   info: UrlCheckInfo,
 ): void {
-  surface['reportBlockedUrl'](url, context, {...info, surfaceId: surface.id});
+  surface.reportBlockedUrl(url, context, {...info, surfaceId: surface.id});
 }
 
 /**
@@ -375,7 +375,7 @@ export class SurfaceModel<
    *   default catalog's version when omitted.
    * @param maxAgentCallCacheEntries The most settled agent function answers
    *   to cache (256 by default). See {@link maxAgentCallCacheEntries}.
-   * @param options The surface's URL security policy and open-URL handler.
+   * @param options The surface's URL security policy.
    * @throws {RangeError} If `maxAgentCallCacheEntries` isn't a positive integer.
    */
   constructor(
@@ -889,13 +889,20 @@ export class SurfaceModel<
     return result;
   }
 
-  private reportBlockedUrl(url: string, context: UrlContext, info: UrlCheckInfo): void {
+  /** @internal */
+  reportBlockedUrl(url: string, context: UrlContext, info: UrlCheckInfo): void {
     if (this.isDisposed) return;
-    // Keys keep the URL's length and at most its first
-    // MAX_REPORTED_URL_KEY_LENGTH characters, so the report memory stays small
-    // for huge URLs.
+    // Keys keep the URL's length, an FNV-1a hash of the full URL, and at most
+    // its first MAX_REPORTED_URL_KEY_LENGTH characters, so the report memory
+    // stays small for huge URLs without colliding on equal-length suffixes.
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < url.length; i++) {
+      hash ^= url.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193);
+    }
     const key = JSON.stringify([
       url.length,
+      hash >>> 0,
       url.slice(0, MAX_REPORTED_URL_KEY_LENGTH),
       context,
       info.componentId,
