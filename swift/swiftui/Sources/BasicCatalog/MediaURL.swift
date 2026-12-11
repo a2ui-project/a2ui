@@ -23,19 +23,19 @@ public enum MediaURL {
   /// The resolver already passed the value through the surface's URL security policy, which may
   /// have rewritten it (for example, to a media proxy), so the policy doesn't run again: a
   /// second check would test a proxy URL against the allowlist. Only the built-in baseline runs,
-  /// with the policy's `allowSVGDataURLs`, which a policy's result always passes, so a catalog
-  /// that doesn't mark these properties still can't load `javascript:` or similar URLs.
+  /// with the policy's `allowedMediaDataTypes`, which a policy's result always passes, so a
+  /// catalog that doesn't mark these properties still can't load `javascript:` or similar URLs.
   ///
   /// A relative URL loads nothing: the views have no base URL to resolve it against, and
   /// AVFoundation could read a bare path as a local file.
   ///
   /// - Parameters:
   ///   - resolved: The resolved property value.
-  ///   - allowSVGDataURLs: Whether the surface's policy allows `data:image/svg+xml` URLs.
-  public static func url(from resolved: String?, allowSVGDataURLs: Bool = false) -> URL? {
+  ///   - allowedMediaDataTypes: Extra `data:` media types the surface's policy allows as media.
+  public static func url(from resolved: String?, allowedMediaDataTypes: [String] = []) -> URL? {
     guard let resolved,
       let allowed = URLBaseline.check(
-        resolved, context: .media, allowSVGDataURLs: allowSVGDataURLs),
+        resolved, context: .media, allowedMediaDataTypes: allowedMediaDataTypes),
       let url = URL(string: allowed), url.scheme != nil
     else {
       return nil

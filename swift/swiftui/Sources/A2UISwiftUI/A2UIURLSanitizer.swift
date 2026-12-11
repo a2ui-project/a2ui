@@ -38,20 +38,20 @@ import A2UICore
 public struct A2UIURLSanitizer: Sendable {
   private let sanitize: @MainActor @Sendable (String, URLContext, URLCheckInfo?) -> String?
 
-  /// Whether the policy allows `data:image/svg+xml` URLs as media, which media views pass to
-  /// the baseline check they run on resolved URLs.
-  public let allowSVGDataURLs: Bool
+  /// Extra `data:` media types (such as `image/svg+xml`) allowed as media, which media views pass
+  /// to the baseline check they run on resolved URLs.
+  public let allowedMediaDataTypes: [String]
 
   /// Creates a sanitizer from a function that returns the URL to use, or `nil` to block it.
   ///
   /// - Parameters:
-  ///   - allowSVGDataURLs: Whether the policy allows `data:image/svg+xml` URLs as media.
+  ///   - allowedMediaDataTypes: Extra `data:` media types allowed as media.
   ///   - sanitize: Returns the URL to use, possibly rewritten, or `nil` to block it.
   public init(
-    allowSVGDataURLs: Bool = false,
+    allowedMediaDataTypes: [String] = [],
     _ sanitize: @escaping @MainActor @Sendable (String, URLContext, URLCheckInfo?) -> String?
   ) {
-    self.allowSVGDataURLs = allowSVGDataURLs
+    self.allowedMediaDataTypes = allowedMediaDataTypes
     self.sanitize = sanitize
   }
 
@@ -61,7 +61,8 @@ public struct A2UIURLSanitizer: Sendable {
   /// update.
   @MainActor
   public init(surface: SurfaceViewModel) {
-    self.init(allowSVGDataURLs: surface.urlSecurityPolicy.allowSVGDataURLs) { url, context, info in
+    self.init(allowedMediaDataTypes: surface.urlSecurityPolicy.allowedMediaDataTypes) {
+      url, context, info in
       let allowed = surface.sanitizeURL(
         url, context: context, info: info, reportsBlockedURL: false)
       if allowed == nil {
