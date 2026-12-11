@@ -37,6 +37,7 @@ import {generateValidationSchema} from './schema_generator.js';
 import {
   deepCopyJson,
   frozenJson,
+  hasEagerSchema,
   retainedDefs,
   serializeCatalogDocument,
 } from './schema_serializer.js';
@@ -45,11 +46,38 @@ import {
   type ComponentChildRefs,
   type ComponentRefMap,
 } from './reference-map.js';
-import {V08_CHILD_REF_OPTIONS} from '../v0_8/standard_defs.js';
-import {V09_CHILD_REF_OPTIONS} from '../v0_9/standard_defs.js';
 import {IndexImplementation} from '../v1_0/functions/system_functions.js';
-import {V10_CHILD_REF_OPTIONS} from '../v1_0/standard_defs.js';
+import {registerZodSchemaAdapter} from '../compat/zod/zod_schema_adapter.js';
+import {getLegacySchemaAdapter} from './legacy_schema_adapter.js';
+import {
+  isCatalogDocument,
+  parseCatalogDocument,
+  serializeCatalogDocument as serializeCanonicalCatalogDocument,
+  validateComponentDefinition,
+  validateFunctionDefinition,
+} from './model/catalog_document.js';
+import {
+  CATALOG_DOCUMENT_FORMAT_VERSION,
+  functionReturnTypeName,
+  type CatalogMetadata,
+  type CatalogModel,
+  type ComponentDefinition,
+  type DataTypeDefinition,
+  type FunctionDefinition,
+  type SurfacePropertiesDefinition,
+} from './model/catalog_model.js';
+import type {ResolveFunctionDefinitionArgs} from './model/infer_definition_props.js';
+import {childRefOptionsForVersion, pickDefined} from './model/json_schema_codec.js';
+import {buildModelReferenceMap} from './model/model_semantics.js';
+import {
+  coerceModelDynamicBooleans,
+  formatValidationIssue,
+  validateFunctionArguments,
+} from './model/model_validator.js';
+import type {OpaqueTypeRegistry, OpaqueTypeSpec} from './model/opaque_types.js';
 import {coerceDynamicBooleans} from './validation_result_coercion.js';
+
+registerZodSchemaAdapter();
 
 export type {ComponentChildRefs};
 export {AgentFunction, isAgentFunction};
@@ -87,152 +115,222 @@ export type InferA2uiReturnType<T extends string> = T extends keyof A2uiReturnTy
   ? A2uiReturnTypeMap[T]
   : unknown;
 
-/**
- * Specification and schema for an A2UI function API.
- */
-export interface FunctionApi {
-  /** Name of the function as it appears in A2UI JSON payloads. */
+type FnExecute = (
+  args: Record<string, unknown>,
+  context: DataContext,
+  abortSignal?: AbortSignal,
+) => unknown | Signal<unknown>;
+
+/** Shared structural contract for legacy Zod {@link FunctionApi} and canonical {@link ModelFunctionApi}. */
+export interface FunctionApiLike<Def extends FunctionDefinition = FunctionDefinition> {
   readonly name: string;
-  /** Return type identifier for the function. */
   readonly returnType: A2uiReturnType;
-  /** Zod schema validating the function's input arguments. */
-  readonly schema: z.ZodTypeAny;
-  /** Allowed caller contexts for the function. */
+  readonly schema?: z.ZodTypeAny;
+  readonly definition?: Def;
   readonly allowedCallers?: 'rendererOnly' | 'agentOnly' | 'rendererOrAgent';
-  /** Whether the function requires explicit user interaction before execution. */
   readonly requiresUserActivation?: boolean;
-  /** Human-readable description of the function's purpose. */
   readonly description?: string;
+}
+
+/** Specification and schema for an A2UI function API. */
+export interface FunctionApi<
+  Def extends FunctionDefinition = FunctionDefinition,
+> extends FunctionApiLike<Def> {
+  readonly schema: z.ZodTypeAny;
+}
+
+/** Canonical zero-dependency function API backed by a {@link FunctionDefinition}. */
+export interface ModelFunctionApi<
+  Def extends FunctionDefinition = FunctionDefinition,
+> extends FunctionApiLike<Def> {
+  readonly definition: Def;
 }
 
 export type {JsonSchemaObject};
 
-/**
- * A function implementation that can be registered with a catalog or evaluator.
- */
-export interface FunctionImplementation extends FunctionApi {
-  /**
-   * Executes the function logic with the provided arguments and context.
-   *
-   * @param args Validated input arguments for the function.
-   * @param context Data context for expression and state resolution.
-   * @param abortSignal Optional abort signal to cancel async execution.
-   * @return The resolved function output value or reactive Signal.
-   */
-  execute(
-    args: Record<string, unknown>,
-    context: DataContext,
-    abortSignal?: AbortSignal,
-  ): unknown | Signal<unknown>;
+/** A function implementation that can be registered with a catalog or evaluator. */
+export interface FunctionImplementation<
+  Def extends FunctionDefinition = FunctionDefinition,
+> extends FunctionApi<Def> {
+  execute: FnExecute;
 }
 
-/**
- * Recursively unwraps dynamic wire AST nodes into their evaluated runtime values.
- */
+/** Canonical zero-dependency function implementation backed by a {@link FunctionDefinition}. */
+export interface ModelFunctionImplementation<
+  Def extends FunctionDefinition = FunctionDefinition,
+> extends ModelFunctionApi<Def> {
+  execute: FnExecute;
+}
+
+/** Union of legacy Zod and canonical zero-dependency function implementations. */
+export type AnyFunctionImplementation<Def extends FunctionDefinition = FunctionDefinition> =
+  | FunctionImplementation<Def>
+  | ModelFunctionImplementation<Def>;
+
+/** Recursively unwraps dynamic wire AST nodes into their evaluated runtime values. */
 export type ResolvedDynamic<T> = T extends (infer U)[]
   ? ResolvedDynamic<U>[]
   : T extends object
     ? {[K in keyof T]: ResolvedDynamic<T[K]>}
     : T;
 
-/**
- * Extracts and resolves execution-time argument types from a function's Zod validation schema.
- */
+/** Extracts and resolves execution-time argument types from a function's Zod validation schema. */
 export type ResolvedFunctionArgs<Schema extends z.ZodTypeAny> = z.infer<Schema>;
 
-const runtimeArgumentSchemas = new WeakMap<FunctionApi, z.ZodTypeAny>();
+const runtimeArgumentSchemas = new WeakMap<FunctionApiLike, z.ZodTypeAny>();
 
 /**
  * Package-internal helper that attaches a runtime-only argument schema to a
  * `FunctionImplementation` (used by `createCatalogInvoker`), leaving
  * `fn.schema` untouched for static wire validation and `Catalog.toJson()`.
  *
+ * @param fn Function implementation to register the runtime argument schema for.
+ * @param runtimeSchema Runtime-only Zod schema used during invocation validation.
  * @internal
  */
-export function registerRuntimeArgumentSchema(fn: FunctionApi, runtimeSchema: z.ZodTypeAny): void {
+export function registerRuntimeArgumentSchema(
+  fn: FunctionApiLike,
+  runtimeSchema: z.ZodTypeAny,
+): void {
   runtimeArgumentSchemas.set(fn, runtimeSchema);
 }
 
-function getRuntimeArgumentSchema(fn: FunctionApi): z.ZodTypeAny {
-  return runtimeArgumentSchemas.get(fn) ?? fn.schema;
+function getRuntimeArgumentSchema(fn: FunctionApiLike): z.ZodTypeAny | undefined {
+  return runtimeArgumentSchemas.get(fn);
 }
 
-/**
- * Creates a typed FunctionImplementation from an API definition and an execution callback.
- *
- * @param api The function API definition containing name, schema, and metadata.
- * @param execute The execution handler callback.
- * @return A complete FunctionImplementation object.
- */
-export function createFunctionImplementation<
-  Schema extends z.ZodTypeAny = z.ZodTypeAny,
-  TReturn extends A2uiReturnType = A2uiReturnType,
->(
-  api: {
-    name: string;
-    returnType: TReturn;
-    schema: Schema;
-    allowedCallers?: 'rendererOnly' | 'agentOnly' | 'rendererOrAgent';
-    requiresUserActivation?: boolean;
-    description?: string;
-  },
+/** Accepted inputs for {@link createFunctionImplementation}: Zod API, canonical API, or `FunctionDefinition`. */
+export type FunctionImplementationInput =
+  | FunctionDefinition
+  | (Omit<FunctionApiLike, 'returnType'> & {readonly returnType?: A2uiReturnType});
+
+type InferFnArgs<Api> = [Api] extends [{readonly schema: infer S extends z.ZodTypeAny}]
+  ? ResolvedFunctionArgs<S>
+  : [Api] extends [{readonly definition: infer D extends FunctionDefinition}]
+    ? ResolveFunctionDefinitionArgs<D>
+    : [Api] extends [FunctionDefinition]
+      ? ResolveFunctionDefinitionArgs<Api>
+      : Record<string, unknown>;
+
+type InferFnRet<Api> = [Api] extends [{readonly returnType: infer R extends A2uiReturnType}]
+  ? InferA2uiReturnType<R>
+  : unknown;
+
+type FnImplResult<Api> = [Api] extends [{readonly schema: z.ZodTypeAny}]
+  ? FunctionImplementation
+  : ModelFunctionImplementation;
+
+/** Creates a typed {@link FunctionImplementation} from a Zod API or canonical {@link FunctionDefinition}. */
+export function createFunctionImplementation<const Api extends FunctionImplementationInput>(
+  api: Api,
   execute: (
-    args: ResolvedFunctionArgs<Schema>,
+    args: InferFnArgs<Api>,
     context: DataContext,
     abortSignal?: AbortSignal,
-  ) => InferA2uiReturnType<TReturn> | Signal<InferA2uiReturnType<TReturn>>,
-): FunctionImplementation {
-  return {
+  ) => InferFnRet<Api> | Signal<InferFnRet<Api>>,
+): FnImplResult<Api> {
+  const rec = api as {schema?: z.ZodTypeAny; definition?: FunctionDefinition; returnType?: unknown};
+  const isRawDef =
+    rec.schema === undefined && rec.definition === undefined && rec.returnType !== undefined;
+  const def = isRawDef ? (api as FunctionDefinition) : rec.definition;
+  const returnType =
+    typeof api.returnType === 'string'
+      ? api.returnType
+      : def
+        ? functionReturnTypeName(def.returnType)
+        : 'any';
+  const entry = {
     name: api.name,
-    returnType: api.returnType,
-    schema: api.schema,
-    allowedCallers: api.allowedCallers,
-    requiresUserActivation: api.requiresUserActivation,
-    description: api.description,
-    execute: execute as (
-      args: Record<string, unknown>,
-      ctx: DataContext,
-      ab?: AbortSignal,
-    ) => unknown,
+    returnType,
+    ...(rec.schema !== undefined ? {schema: rec.schema} : {}),
+    ...(def !== undefined ? {definition: def} : {}),
+    allowedCallers: api.allowedCallers ?? def?.allowedCallers,
+    requiresUserActivation: api.requiresUserActivation ?? def?.requiresUserActivation,
+    description: api.description ?? def?.description,
+    execute: execute as FnExecute,
   };
+  return entry as unknown as FnImplResult<Api>;
+}
+
+const componentApiFields = (d: ComponentDefinition): Record<string, unknown> => ({
+  name: d.name,
+  definition: d,
+  ...pickDefined({
+    allowedParents: d.allowedParents ? [...d.allowedParents] : undefined,
+    allowedChildren: d.allowedChildren ? [...d.allowedChildren] : undefined,
+    metadata: d.metadata,
+  }),
+});
+
+const functionApiFields = (d: FunctionDefinition): Record<string, unknown> => ({
+  name: d.name,
+  returnType: functionReturnTypeName(d.returnType),
+  definition: d,
+  ...pickDefined({
+    allowedCallers: d.allowedCallers,
+    requiresUserActivation: d.requiresUserActivation,
+    description: d.description,
+  }),
+});
+
+/** Wraps a canonical {@link ComponentDefinition} as a zero-dependency {@link ModelComponentApi}. */
+export function defineComponentApi<const Def extends ComponentDefinition>(
+  def: Def,
+): ModelComponentApi<Def> {
+  validateComponentDefinition(def);
+  return Object.freeze(componentApiFields(def)) as unknown as ModelComponentApi<Def>;
+}
+
+/** Wraps a canonical {@link FunctionDefinition} as a zero-dependency {@link ModelFunctionApi}. */
+export function defineFunctionApi<const Def extends FunctionDefinition>(
+  def: Def,
+): ModelFunctionApi<Def> {
+  validateFunctionDefinition(def);
+  return Object.freeze(functionApiFields(def)) as unknown as ModelFunctionApi<Def>;
 }
 
 import {FunctionInvoker} from './function_invoker.js';
 
-/**
- * Contract for a component's capabilities and properties, independent of rendering implementation.
- *
- * @template Schema The Zod schema type for the component's properties.
- */
-export interface ComponentApi<Schema extends z.ZodTypeAny = z.ZodTypeAny> {
-  /** Name of the component as it appears in A2UI JSON (e.g., 'Button'). */
+/** Shared structural contract for legacy Zod {@link ComponentApi} and canonical {@link ModelComponentApi}. */
+export interface ComponentApiLike<
+  Schema extends z.ZodTypeAny | undefined = z.ZodTypeAny | undefined,
+  Def extends ComponentDefinition = ComponentDefinition,
+> {
   name: string;
-
-  /**
-   * Zod schema describing the properties of this component.
-   *
-   * Must include catalog-specific common properties (e.g. 'weight', 'accessibility')
-   * and must omit envelope fields like 'component' or 'id'.
-   */
-  readonly schema: Schema;
-
-  /** Optional allowed parent component types (e.g. ['Column', 'Surface']). */
+  readonly schema?: Schema;
+  readonly definition?: Def;
   readonly allowedParents?: string[];
-
-  /** Optional allowed child component types (e.g. ['Text', 'Button']). */
   readonly allowedChildren?: string[];
-
-  /** Optional component-level metadata from the catalog definition. */
   readonly metadata?: A2uiMetadata;
+}
+
+/** Contract for a component's capabilities and properties, independent of rendering implementation. */
+export interface ComponentApi<
+  Schema extends z.ZodTypeAny = z.ZodTypeAny,
+  Def extends ComponentDefinition = ComponentDefinition,
+> extends ComponentApiLike<Schema, Def> {
+  readonly schema: Schema;
+}
+
+/** Canonical zero-dependency component API backed by a {@link ComponentDefinition}. */
+export interface ModelComponentApi<
+  Def extends ComponentDefinition = ComponentDefinition,
+> extends ComponentApiLike<z.ZodTypeAny | undefined, Def> {
+  readonly definition: Def;
 }
 
 /**
  * Infers the schema type from a ComponentApi.
  *
- * Uses `z.infer` on the `schema` property of a `ComponentApi` object to access
- * component properties with type safety.
+ * Uses `z.infer` on the `schema` property of a legacy Zod `ComponentApi` object.
  */
-export type InferredComponentApiSchemaType<Api extends ComponentApi> = z.infer<Api['schema']>;
+export type InferredComponentApiSchemaType<Api extends ComponentApiLike> = [
+  NonNullable<Api['schema']>,
+] extends [never]
+  ? Record<string, unknown>
+  : NonNullable<Api['schema']> extends z.ZodTypeAny
+    ? z.infer<NonNullable<Api['schema']>>
+    : Record<string, unknown>;
 
 /**
  * The `anyComponent` and `anyFunction` unions a catalog document carries in
@@ -332,6 +430,8 @@ export interface CatalogDocumentOptions {
    * computes the definitions from them.
    */
   defModels?: readonly z.ZodTypeAny[];
+  /** Catalog-level metadata (`{ extensions?: ... }`). */
+  metadata?: CatalogMetadata;
   /**
    * Top-level document keys the fields above do not cover, as written: for
    * example `extensions`, or the theme of a v0.8 catalog (`styles`).
@@ -345,10 +445,28 @@ export interface CatalogDocumentOptions {
 export interface CatalogOptions extends CatalogDocumentOptions {
   /** Schema for this catalog's theme parameters. */
   themeSchema?: z.ZodTypeAny;
+  /** Canonical catalog-local reusable leaf data types (referenced by `{ type: 'ref' }`). */
+  types?: Readonly<Record<string, DataTypeDefinition>>;
+  /** Canonical surface-level properties definition (maps to v0.9 `theme`). */
+  surfaceProperties?: SurfacePropertiesDefinition;
+  /** The Catalog Document's `$schema` URI when loaded from a v1.0 Catalog Document. */
+  documentSchemaUri?: string;
+  /** Host-registered branded / opaque value types keyed by `StringTypeDefinition.format` name. */
+  opaqueTypes?: ReadonlyMap<string, OpaqueTypeSpec>;
+}
+
+/** Options for {@link Catalog.fromModel} and {@link Catalog.fromDocument}. */
+export interface CatalogFromModelOptions {
+  /** Optional protocol version override. */
+  readonly protocolVersion?: string;
+  /** Optional catalog ID override. */
+  readonly catalogId?: string;
+  /** Host-registered branded / opaque value types keyed by `StringTypeDefinition.format` name. */
+  readonly opaqueTypes?: ReadonlyMap<string, OpaqueTypeSpec>;
 }
 
 /** Options for {@link Catalog.copyWith}. */
-export interface CopyWithCatalogOptions<T extends ComponentApi, F extends FunctionApi> {
+export interface CopyWithCatalogOptions<T extends ComponentApiLike, F extends FunctionApiLike> {
   /** Replacement catalog ID. Defaults to this catalog's ID. */
   catalogId?: string;
   /** Replacement protocol version. Defaults to this catalog's protocol version. */
@@ -373,10 +491,12 @@ export interface CopyWithCatalogOptions<T extends ComponentApi, F extends Functi
   themeSchema?: z.ZodTypeAny;
   /** Replacement system instructions. Defaults to this catalog's instructions. */
   instructions?: string;
+  /** Replacement host opaque type registry. Defaults to this catalog's opaque types. */
+  opaqueTypes?: ReadonlyMap<string, OpaqueTypeSpec>;
 }
 
 /** What `Catalog.derive` builds a catalog from. */
-export interface DeriveCatalogOptions<T extends ComponentApi, F extends FunctionApi> {
+export interface DeriveCatalogOptions<T extends ComponentApiLike, F extends FunctionApiLike> {
   /** The ID of the new catalog. */
   catalogId: string;
   /**
@@ -401,8 +521,8 @@ export interface DeriveCatalogOptions<T extends ComponentApi, F extends Function
  * renaming during compilation.
  */
 export declare interface CatalogInterface<
-  T extends ComponentApi = ComponentApi,
-  F extends FunctionApi = FunctionImplementation,
+  T extends ComponentApiLike = ComponentApi,
+  F extends FunctionApiLike = FunctionImplementation,
 > {
   /** Unique identifier for the catalog (usually a URI). */
   readonly id: string;
@@ -418,12 +538,22 @@ export declare interface CatalogInterface<
   readonly rendererFunctions: ReadonlyMap<string, F>;
   /** Schema for theme parameters used by this catalog. */
   readonly themeSchema?: z.ZodTypeAny;
+  /** Canonical catalog-local reusable leaf data types. */
+  readonly types?: Readonly<Record<string, DataTypeDefinition>>;
+  /** Canonical surface-level properties definition (maps to v0.9 `theme`). */
+  readonly surfaceProperties?: SurfacePropertiesDefinition;
+  /** Catalog-level metadata (`{ extensions?: ... }`). */
+  readonly metadata?: CatalogMetadata;
+  /** Host-registered branded / opaque value types keyed by `StringTypeDefinition.format` name. */
+  readonly opaqueTypes?: OpaqueTypeRegistry;
   /** System instructions or usage guidelines for this catalog. */
   readonly instructions?: string;
   /** Invoker callback that delegates to this catalog's registered functions. */
   readonly invoker: FunctionInvoker;
   /** The document's `$schema`, if known. */
   readonly schemaUri?: string;
+  /** The Catalog Document's `$schema` URI, if loaded from a v1.0 Catalog Document. */
+  readonly documentSchemaUri?: string;
   /** The document's `$id`, if known. */
   readonly schemaId?: string;
   /** The document's `title`, if known. */
@@ -458,8 +588,10 @@ export declare interface CatalogInterface<
    * @deprecated Use `validationSchema` instead.
    */
   readonly catalogSchema: Record<string, unknown>;
-  /** Unbundled catalog document for this catalog. */
+  /** Unbundled JSON Schema catalog document for this catalog. */
   toJson(): Record<string, unknown>;
+  /** Canonical Catalog Document (`formatVersion: "1.0"`) for this catalog. */
+  toDocument?(): Record<string, unknown>;
   /** Component reference map for child reference extraction and topology validation. */
   readonly componentRefMap: ComponentRefMap;
 }
@@ -488,8 +620,8 @@ export declare interface CatalogInterface<
  * of a built-in basic catalog equals its published document.
  */
 export class Catalog<
-  T extends ComponentApi,
-  F extends FunctionApi = FunctionImplementation,
+  T extends ComponentApiLike,
+  F extends FunctionApiLike = FunctionImplementation,
 > implements CatalogInterface<T, F> {
   /** Unique identifier for the catalog. */
   readonly id: string;
@@ -528,6 +660,18 @@ export class Catalog<
    */
   readonly themeSchema?: z.ZodTypeAny;
 
+  /** Canonical catalog-local reusable leaf data types. */
+  readonly types?: Readonly<Record<string, DataTypeDefinition>>;
+
+  /** Canonical surface-level properties definition (maps to v0.9 `theme`). */
+  readonly surfaceProperties?: SurfacePropertiesDefinition;
+
+  /** Catalog-level metadata (`{ extensions?: ... }`). */
+  readonly metadata?: CatalogMetadata;
+
+  /** Host-registered branded / opaque value types keyed by `StringTypeDefinition.format` name. */
+  readonly opaqueTypes?: OpaqueTypeRegistry;
+
   /**
    * Optional system instructions or usage guidelines for this catalog.
    */
@@ -540,6 +684,8 @@ export class Catalog<
 
   /** The document's `$schema`, if known. */
   readonly schemaUri?: string;
+  /** The Catalog Document's `$schema` URI, if loaded from a v1.0 Catalog Document. */
+  readonly documentSchemaUri?: string;
 
   /** The document's `$id`, if known. */
   readonly schemaId?: string;
@@ -645,6 +791,60 @@ export class Catalog<
     return deepCopyJson(this.cachedDocument);
   }
 
+  /** Returns this catalog as a canonical in-memory {@link CatalogModel}. */
+  toModel(): CatalogModel {
+    const adapter = getLegacySchemaAdapter();
+    const collected: Record<string, DataTypeDefinition> = {};
+    const ver = String(this.protocolVersion);
+    const components: ComponentDefinition[] = [...this.components.values()].map(c => {
+      if (c.definition) return c.definition;
+      if (!c.schema || !adapter) return {name: c.name};
+      const conv = adapter.componentSchemaToDefinitionWithTypes(c.name, c.schema, c, {
+        protocolVersion: ver,
+      });
+      Object.assign(collected, conv.types);
+      return conv.definition;
+    });
+    const functions: FunctionDefinition[] = [];
+    for (const f of this.functions.values()) {
+      if (f.name.startsWith('@') && !f.definition) continue;
+      if (f.definition) functions.push(f.definition);
+      else if (f.schema && adapter) {
+        const conv = adapter.functionSchemaToDefinitionWithTypes(f.name, f.returnType, f.schema, f);
+        functions.push(conv.definition);
+        Object.assign(collected, conv.types);
+      } else functions.push({name: f.name, returnType: 'any'});
+    }
+    const types =
+      this.types || Object.keys(collected).length ? {...collected, ...this.types} : undefined;
+    const sp =
+      this.surfaceProperties ??
+      (this.themeSchema && adapter
+        ? adapter.themeSchemaToSurfaceProperties(this.themeSchema)
+        : undefined);
+    return {
+      formatVersion: CATALOG_DOCUMENT_FORMAT_VERSION,
+      catalogId: this.id,
+      protocolVersion: ver,
+      ...pickDefined({
+        $schema: this.documentSchemaUri,
+        title: this.title,
+        description: this.description,
+        instructions: this.instructions,
+        metadata: this.metadata,
+        types: types && Object.keys(types).length ? types : undefined,
+        surfaceProperties: sp,
+        components: components.length ? components : undefined,
+        functions: functions.length ? functions : undefined,
+      }),
+    };
+  }
+
+  /** Serializes this catalog into the canonical Catalog Document JSON format (`formatVersion: "1.0"`). */
+  toDocument(): Record<string, unknown> {
+    return serializeCanonicalCatalogDocument(this.toModel());
+  }
+
   /**
    * Returns a catalog with this catalog's ID, version, theme and
    * document-level fields, and the given entries instead of its own.
@@ -657,7 +857,7 @@ export class Catalog<
    * @param functions The functions of the new catalog.
    * @return A new catalog.
    */
-  withEntries<U extends ComponentApi = T, G extends FunctionApi = F>(
+  withEntries<U extends ComponentApiLike = T, G extends FunctionApiLike = F>(
     components: U[],
     functions: G[],
   ): Catalog<U, G> {
@@ -685,7 +885,7 @@ export class Catalog<
    *   `$defs` entry that the catalog's `$defs`, or another agent function's,
    *   defines differently.
    */
-  copyWith<U extends ComponentApi = T, G extends FunctionApi = F>(
+  copyWith<U extends ComponentApiLike = T, G extends FunctionApiLike = F>(
     options: CopyWithCatalogOptions<U, G> = {},
   ): Catalog<U, G> {
     const nextComponents: U[] =
@@ -719,6 +919,7 @@ export class Catalog<
       title: this.title,
       description: this.description,
       instructions: options.instructions ?? this.instructions,
+      opaqueTypes: options.opaqueTypes ?? this.opaqueTypes,
     });
   }
 
@@ -741,7 +942,7 @@ export class Catalog<
    * @return A new catalog.
    * @throws {A2uiCatalogError} If a name is not an entry of this catalog.
    */
-  derive<U extends ComponentApi = T, G extends FunctionApi = F>(
+  derive<U extends ComponentApiLike = T, G extends FunctionApiLike = F>(
     options: DeriveCatalogOptions<U, G>,
   ): Catalog<T | U, F | G> {
     const pick = <Own extends {name: string}, Extra extends {name: string}>(
@@ -772,7 +973,7 @@ export class Catalog<
    * Builds a catalog with this catalog's version, theme and layout, the given
    * entries and the given fields that describe the catalog.
    */
-  private rebuild<U extends ComponentApi, G extends FunctionApi>(
+  private rebuild<U extends ComponentApiLike, G extends FunctionApiLike>(
     components: U[],
     functions: G[],
     described: {
@@ -783,6 +984,7 @@ export class Catalog<
       title?: string;
       description?: string;
       instructions?: string;
+      opaqueTypes?: OpaqueTypeRegistry;
     },
   ): Catalog<U, G> {
     const componentsChanged =
@@ -813,6 +1015,7 @@ export class Catalog<
         themeSchema: described.themeSchema ?? this.themeSchema,
         instructions: described.instructions,
         schemaUri: this.schemaUri,
+        documentSchemaUri: this.documentSchemaUri,
         schemaId: described.schemaId,
         title: described.title,
         description: described.description,
@@ -831,23 +1034,26 @@ export class Catalog<
         commonTypesUri: this.commonTypesUri,
         themeLocation: this.themeLocation,
         defModels: this.defModels,
+        types: this.types,
+        surfaceProperties: this.surfaceProperties,
+        metadata: this.metadata,
+        opaqueTypes: described.opaqueTypes ?? this.opaqueTypes,
       },
     );
   }
 
   private _componentRefMap?: ComponentRefMap;
 
-  /**
-   * Lazily computed component reference map for child reference extraction and topology validation.
-   */
+  /** Lazily computed component reference map for child reference extraction and topology validation. */
   get componentRefMap(): ComponentRefMap {
     if (!this._componentRefMap) {
-      const options = isAtLeastVersion(this.protocolVersion, '1.0')
-        ? V10_CHILD_REF_OPTIONS
-        : isAtLeastVersion(this.protocolVersion, '0.9')
-          ? V09_CHILD_REF_OPTIONS
-          : V08_CHILD_REF_OPTIONS;
-      this._componentRefMap = buildComponentRefMap(this, options);
+      const comps = [...this.components.values()];
+      this._componentRefMap = comps.every(c => c.definition !== undefined)
+        ? buildModelReferenceMap(
+            comps.map(c => c.definition!),
+            this.types,
+          )
+        : buildComponentRefMap(this, childRefOptionsForVersion(this.protocolVersion));
     }
     return this._componentRefMap;
   }
@@ -993,8 +1199,18 @@ export class Catalog<
     this.rendererFunctions = rendererFuncMap;
 
     this.themeSchema = options.themeSchema;
+    this.types = options.types ? frozenJson(options.types) : undefined;
+    this.surfaceProperties = options.surfaceProperties
+      ? frozenJson(options.surfaceProperties)
+      : undefined;
+    this.metadata = options.metadata ? frozenJson(options.metadata) : undefined;
+    this.opaqueTypes =
+      options.opaqueTypes && options.opaqueTypes.size > 0
+        ? new Map(options.opaqueTypes)
+        : undefined;
     this.instructions = options.instructions ?? resolvedInstructions;
     this.schemaUri = options.schemaUri;
+    this.documentSchemaUri = options.documentSchemaUri;
     this.schemaId = options.schemaId;
     this.title = options.title;
     this.description = options.description;
@@ -1038,11 +1254,67 @@ export class Catalog<
    *   other than itself or `common_types.json`, such as another catalog. Such
    *   a reference is never fetched.
    */
+  /**
+   * Constructs a schema-only `Catalog` directly from a canonical in-memory
+   * {@link CatalogModel} with zero Zod compilation.
+   *
+   * @param model Canonical catalog model.
+   * @param options Optional catalog ID, protocol version, and host opaque type registrations.
+   * @return A new Catalog populated with canonical `ComponentDefinition` and `FunctionDefinition` entries.
+   */
+  static fromModel(
+    model: CatalogModel,
+    options?: CatalogFromModelOptions,
+  ): Catalog<ModelComponentApi, ModelFunctionApi> {
+    const effectiveModel: CatalogModel =
+      options?.protocolVersion !== undefined || options?.catalogId !== undefined
+        ? {
+            ...model,
+            ...(options.protocolVersion !== undefined
+              ? {protocolVersion: options.protocolVersion}
+              : {}),
+            ...(options.catalogId !== undefined ? {catalogId: options.catalogId} : {}),
+          }
+        : model;
+    return buildCatalogFromModel(effectiveModel, false, options?.opaqueTypes) as Catalog<
+      ModelComponentApi,
+      ModelFunctionApi
+    >;
+  }
+
+  /**
+   * Constructs a schema-only `Catalog` from a canonical Catalog Document
+   * (`formatVersion: "1.0"`) with zero Zod compilation.
+   *
+   * @param doc Serialized Catalog Document JSON object.
+   * @param protocolVersion Optional protocol version override.
+   * @param catalogId Optional catalog ID override.
+   * @param options Optional host opaque type registrations.
+   * @return A new Catalog populated with canonical `ComponentDefinition` and `FunctionDefinition` entries.
+   * @throws {A2uiCatalogError} If `doc` violates any Catalog Document rule.
+   */
+  static fromDocument(
+    doc: Record<string, unknown>,
+    protocolVersion?: string,
+    catalogId?: string,
+    options?: {readonly opaqueTypes?: OpaqueTypeRegistry},
+  ): Catalog<ModelComponentApi, ModelFunctionApi> {
+    const model = parseCatalogDocument(doc, {protocolVersion, catalogId});
+    return buildCatalogFromModel(model, false, options?.opaqueTypes) as Catalog<
+      ModelComponentApi,
+      ModelFunctionApi
+    >;
+  }
+
   static fromJson(
     json: Record<string, any>,
     protocolVersion?: string,
     catalogId?: string,
   ): CatalogApi {
+    if (isCatalogDocument(json)) {
+      const model = parseCatalogDocument(json, {protocolVersion, catalogId});
+      return buildCatalogFromModel(model, true) as CatalogApi;
+    }
     const {
       id,
       protocolVersion: resolvedVersion,
@@ -1078,11 +1350,69 @@ export class Catalog<
 export type CatalogApi = Catalog<ComponentApi, FunctionApi>;
 
 /**
+ * Supertype accepting both legacy Zod-backed {@link CatalogApi} instances and
+ * canonical zero-dependency catalogs built via {@link Catalog.fromDocument} or
+ * {@link defineComponentApi}.
+ */
+export type AnyCatalogApi = Catalog<ComponentApiLike, FunctionApiLike>;
+
+function buildCatalogFromModel(
+  model: CatalogModel,
+  lazyZod: boolean,
+  opaqueTypes?: OpaqueTypeRegistry,
+): AnyCatalogApi {
+  const ver = model.protocolVersion ?? '1.0';
+  const make = <E>(
+    entry: Record<string, unknown>,
+    build: (a: NonNullable<ReturnType<typeof getLegacySchemaAdapter>>) => unknown,
+  ): E => {
+    if (lazyZod) {
+      let cached: z.ZodTypeAny | undefined;
+      Object.defineProperty(entry, 'schema', {
+        enumerable: true,
+        get(): z.ZodTypeAny {
+          if (!cached) {
+            const adapter = getLegacySchemaAdapter();
+            cached = adapter ? (build(adapter) as z.ZodTypeAny) : z.record(z.any());
+          }
+          return cached;
+        },
+      });
+    }
+    return entry as unknown as E;
+  };
+  const opts = {protocolVersion: ver};
+  const components = (model.components ?? []).map(def =>
+    make<ComponentApiLike>(componentApiFields(def), a =>
+      a.componentDefinitionToLegacySchema(def, model.types, opts),
+    ),
+  );
+  const functions = (model.functions ?? []).map(def =>
+    make<FunctionApiLike>(functionApiFields(def), a =>
+      a.functionDefinitionToLegacySchema(def, model.types, opts),
+    ),
+  );
+  return new Catalog(model.catalogId, ver, components, functions, {
+    documentSchemaUri: model.$schema,
+    title: model.title,
+    description: model.description,
+    instructions: model.instructions,
+    metadata: model.metadata,
+    types: model.types,
+    surfaceProperties: model.surfaceProperties,
+    ...(opaqueTypes ? {opaqueTypes} : {}),
+  });
+}
+
+/**
  * Throws if two of `functions` share a name. Checked when the list holds an
  * agent function, so an agent function can't silently replace another
  * function, or be replaced by one.
  */
-function assertUniqueFunctionNames(catalogId: string, functions: ReadonlyArray<FunctionApi>): void {
+function assertUniqueFunctionNames(
+  catalogId: string,
+  functions: ReadonlyArray<FunctionApiLike>,
+): void {
   const seen = new Set<string>();
   for (const fn of functions) {
     if (seen.has(fn.name)) {
@@ -1147,7 +1477,7 @@ function assertAgentFunctionDefsAgree(
  *   another function, or a `fromApi` agent function wraps a declaration
  *   `functions` doesn't have.
  */
-function mergeAgentFunctions<F extends FunctionApi>(
+function mergeAgentFunctions<F extends FunctionApiLike>(
   catalogId: string,
   functions: ReadonlyArray<F>,
   agentFunctions: ReadonlyArray<AgentFunction> | undefined,
@@ -1198,7 +1528,48 @@ function mergeAgentFunctions<F extends FunctionApi>(
   return merged;
 }
 
-function createCatalogInvoker<F extends FunctionApi>(
+function validateFunctionCallArgs(
+  name: string,
+  fn: FunctionApiLike,
+  resolvedArgs: unknown,
+  protocolVersion: ProtocolVersion | string | undefined,
+  types?: Readonly<Record<string, DataTypeDefinition>>,
+  defs?: Readonly<Record<string, unknown>>,
+  opaqueTypes?: OpaqueTypeRegistry,
+): Record<string, unknown> {
+  const hasCustomLegacy =
+    hasEagerSchema(fn) && Boolean(getLegacySchemaAdapter()?.hasCustomValidation(fn.schema));
+  if (fn.definition && !hasCustomLegacy) {
+    const coerced = coerceModelDynamicBooleans(fn.definition, resolvedArgs, types);
+    const out = validateFunctionArguments(fn.definition, coerced ?? {}, {
+      types,
+      protocolVersion,
+      applyDefaults: true,
+      coerceDynamicBoolean: true,
+      rootDoc: defs ? {'$defs': defs} : undefined,
+      opaqueTypes,
+    });
+    if (!out.success) {
+      const msg = `Validation failed for function '${name}': ${out.issues.map(formatValidationIssue).join('; ')}`;
+      throw new A2uiExpressionError(msg, name, out.issues);
+    }
+    return out.data;
+  }
+  if (fn.schema) {
+    const parsed = fn.schema.safeParse(coerceDynamicBooleans(fn.schema, resolvedArgs));
+    if (!parsed.success) {
+      throw new A2uiExpressionError(
+        `Validation failed for function '${name}': ${parsed.error.message}`,
+        name,
+        parsed.error.errors ?? parsed.error.issues,
+      );
+    }
+    return parsed.data as Record<string, unknown>;
+  }
+  return (resolvedArgs ?? {}) as Record<string, unknown>;
+}
+
+function createCatalogInvoker<F extends FunctionApiLike>(
   catalogId: string,
   protocolVersion: ProtocolVersion | string,
   functions: ReadonlyMap<string, F>,
@@ -1212,16 +1583,23 @@ function createCatalogInvoker<F extends FunctionApi>(
     const execute = (fn as Partial<FunctionImplementation> | undefined)?.execute;
 
     if (typeof execute !== 'function') {
-      // From v1.0, a function the renderer does not implement (undeclared, or
-      // declared schema-only) runs on the agent: the fallback routing of
-      // `callAgentFunction`. Reserved `@` system functions never do, and
-      // neither do evaluations that cannot wait for the agent.
       const surface =
         atLeastV10 && !name.startsWith('@') && ctx && allowsAgentRouting(ctx)
           ? ctx.surface
           : undefined;
       if (surface?.agentFunctionCaller) {
-        return routeToAgent(surface, catalogId, name, fn, rawArgs, ctx, abortSignal);
+        return routeToAgent(
+          surface,
+          catalogId,
+          name,
+          fn,
+          rawArgs,
+          ctx,
+          abortSignal,
+          catalog?.types,
+          catalog?.defs,
+          catalog?.opaqueTypes,
+        );
       }
     }
 
@@ -1243,21 +1621,20 @@ function createCatalogInvoker<F extends FunctionApi>(
         : ctx;
 
     return whenArgumentsSettle(rawArgs, abortSignal, resolvedArgs => {
-      try {
-        const runtimeSchema = getRuntimeArgumentSchema(fn);
-        const args = coerceDynamicBooleans(runtimeSchema, resolvedArgs);
-        const safeArgs = runtimeSchema.parse(args);
-        return execute.call(fn, safeArgs, callCtx, abortSignal);
-      } catch (e: any) {
-        if (e?.name === 'ZodError' || e instanceof z.ZodError) {
-          throw new A2uiExpressionError(
-            `Validation failed for function '${name}': ${e.message}`,
-            name,
-            e.errors ?? e.issues,
-          );
-        }
-        throw e;
-      }
+      const runtimeSchema = getRuntimeArgumentSchema(fn);
+      const effectiveFn = runtimeSchema
+        ? {...fn, definition: undefined, schema: runtimeSchema}
+        : fn;
+      const safeArgs = validateFunctionCallArgs(
+        name,
+        effectiveFn,
+        resolvedArgs,
+        protocolVersion,
+        catalog?.types,
+        catalog?.defs,
+        catalog?.opaqueTypes,
+      );
+      return execute.call(fn, safeArgs, callCtx, abortSignal);
     });
   };
 }
@@ -1291,24 +1668,17 @@ function whenArgumentsSettle(
   );
 }
 
-/**
- * Sends a call the renderer does not implement to the agent.
- *
- * A declared (schema-only) function is refused if it is `agentOnly` or needs
- * a user gesture the evaluation lacks, and its settled arguments are
- * validated and parsed against its schema before sending, so the agent
- * receives what a local implementation would. The call always names the
- * catalog it resolved to, so the agent never has to know the surface's
- * default catalog. Action calls bypass the shared-call cache.
- */
 function routeToAgent(
   surface: SurfaceModel<any, any>,
   catalogId: string,
   name: string,
-  fn: FunctionApi | undefined,
+  fn: FunctionApiLike | undefined,
   rawArgs: unknown,
   ctx: DataContext,
   abortSignal: AbortSignal | undefined,
+  catalogTypes?: Readonly<Record<string, DataTypeDefinition>>,
+  catalogDefs?: Readonly<Record<string, unknown>>,
+  catalogOpaqueTypes?: OpaqueTypeRegistry,
 ): unknown {
   if (fn) {
     assertCallerBoundary(fn, ctx);
@@ -1316,19 +1686,17 @@ function routeToAgent(
   }
   const bypassCache = Boolean(ctx.isActionExecution);
   return whenArgumentsSettle(rawArgs, abortSignal, resolvedArgs => {
-    let args = (resolvedArgs ?? {}) as Record<string, unknown>;
-    if (fn) {
-      args = coerceDynamicBooleans(fn.schema, args) as Record<string, unknown>;
-      const parsed = fn.schema.safeParse(args);
-      if (!parsed.success) {
-        throw new A2uiExpressionError(
-          `Validation failed for function '${name}': ${parsed.error.message}`,
+    const args = fn
+      ? validateFunctionCallArgs(
           name,
-          parsed.error.errors,
-        );
-      }
-      args = parsed.data as Record<string, unknown>;
-    }
+          fn,
+          resolvedArgs ?? {},
+          surface.protocolVersion,
+          catalogTypes ?? surface.defaultCatalog?.types,
+          catalogDefs ?? surface.defaultCatalog?.defs,
+          catalogOpaqueTypes ?? surface.defaultCatalog?.opaqueTypes,
+        )
+      : ((resolvedArgs ?? {}) as Record<string, unknown>);
     return surface.callAgentFunction({'@call': name, catalogId, args}, {abortSignal, bypassCache});
   });
 }
@@ -1340,7 +1708,7 @@ function routeToAgent(
  *
  * @internal
  */
-export function assertFunctionPermissions(fn: FunctionApi, ctx: DataContext | undefined): void {
+export function assertFunctionPermissions(fn: FunctionApiLike, ctx: DataContext | undefined): void {
   assertCallerBoundary(fn, ctx);
   assertUserActivation(fn, ctx);
 }
@@ -1349,7 +1717,7 @@ export function assertFunctionPermissions(fn: FunctionApi, ctx: DataContext | un
  * Enforces `allowedCallers` against the active caller (`agent` when `ctx` was
  * initiated by `callRendererFunction`, `renderer` otherwise).
  */
-function assertCallerBoundary(fn: FunctionApi, ctx: DataContext | undefined): void {
+function assertCallerBoundary(fn: FunctionApiLike, ctx: DataContext | undefined): void {
   if (fn.name?.startsWith('@')) return;
   const boundary = fn.allowedCallers ?? 'rendererOnly';
   if (ctx instanceof DataContext && isAgentCaller(ctx)) {
@@ -1370,7 +1738,7 @@ function assertCallerBoundary(fn: FunctionApi, ctx: DataContext | undefined): vo
   }
 }
 
-function assertUserActivation(fn: FunctionApi, ctx: DataContext | undefined): void {
+function assertUserActivation(fn: FunctionApiLike, ctx: DataContext | undefined): void {
   if (!fn.requiresUserActivation) return;
   const isAgent = Boolean(ctx instanceof DataContext && isAgentCaller(ctx));
   const isPassive =

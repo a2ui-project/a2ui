@@ -1024,7 +1024,7 @@ describe('Catalog.fromJson & schema_loader', () => {
         count: 5,
         child: 'child_1',
         tone: 'info',
-        checks: [{condition: true, message: 'Valid'}],
+        checks: [{condition: {'@path': '/valid'}, message: 'Valid'}],
         accessibility: {label: 'Field label'},
       });
 
@@ -1113,7 +1113,7 @@ describe('Catalog.fromJson & schema_loader', () => {
       id: 'score_1',
       component: 'ScoreInput',
       checks: 3,
-      '@checks': [{condition: true, message: 'Must pass'}],
+      '@checks': [{condition: {'@path': '/valid'}, message: 'Must pass'}],
     });
   });
 

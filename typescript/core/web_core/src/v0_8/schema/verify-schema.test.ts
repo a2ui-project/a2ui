@@ -16,10 +16,10 @@
 
 import {describe, it} from 'node:test';
 import * as assert from 'node:assert';
-import {zodToJsonSchema} from 'zod-to-json-schema';
 import {readFileSync} from 'fs';
 import {resolve, join, dirname} from 'path';
 import {fileURLToPath} from 'url';
+import {zodToJsonSchemaWithDefs} from '../../compat/zod/zod_to_model.js';
 import {A2uiMessageSchema as V08A2uiMessageSchema} from './server-to-client.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -139,8 +139,7 @@ function verifySchema(
   console.log(`\nVerifying Zod schema for ${version}...`);
   // Generate JSON Schema from Zod
   const jsonSchemaString = JSON.stringify(
-    zodToJsonSchema(zodSchemaSpec, {
-      target: 'jsonSchema2019-09', // Better matches draft 2020-12
+    zodToJsonSchemaWithDefs(zodSchemaSpec, {
       definitions: definitionsMap || {},
       name: 'A2uiMessage',
     }),

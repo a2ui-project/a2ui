@@ -35,4 +35,7 @@ export {
 export {isWebComponentImplementation} from './is_web_component_implementation.js';
 export {getMarkdownRenderer, setMarkdownRenderer} from './markdown_renderer.js';
 export {registerUniversalElement} from './register_universal_element.js';
-export type {WebComponentImplementation} from './web_component_implementation.js';
+export type {
+  WebComponentImplementation,
+  WebComponentImplementationLike,
+} from './web_component_implementation.js';

@@ -37,5 +37,6 @@ export {
   type ResolvedAccessibilityAttributes,
   setMarkdownRenderer,
   type WebComponentImplementation,
+  type WebComponentImplementationLike,
 } from './host.js';
 export {renderA2uiNode} from './render-a2ui-node.js';

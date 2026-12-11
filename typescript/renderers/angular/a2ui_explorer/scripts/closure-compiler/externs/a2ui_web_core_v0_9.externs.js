@@ -330,6 +330,18 @@ function ZodExterns() {}
 /** @type {?} */ ZodExterns.prototype.left;
 /** @type {?} */ ZodExterns.prototype.right;
 /** @type {?} */ ZodExterns.prototype.a2uiChildRef;
+// Additional `_def` and check members read by `@a2ui/web_core`'s unified `zod_to_model.ts` AST walker.
+/** @type {?} */ ZodExterns.prototype.type;
+/** @type {?} */ ZodExterns.prototype.checks;
+/** @type {?} */ ZodExterns.prototype.kind;
+/** @type {?} */ ZodExterns.prototype.regex;
+/** @type {?} */ ZodExterns.prototype.inclusive;
+/** @type {?} */ ZodExterns.prototype.defaultValue;
+/** @type {?} */ ZodExterns.prototype.minLength;
+/** @type {?} */ ZodExterns.prototype.maxLength;
+/** @type {?} */ ZodExterns.prototype.exactLength;
+/** @type {?} */ ZodExterns.prototype.items;
+/** @type {?} */ ZodExterns.prototype.rest;
 
 /**
  * Externs for Zod's `ZodFirstPartyTypeKind` enum members.
