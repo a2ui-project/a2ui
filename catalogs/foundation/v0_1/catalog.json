@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://a2ui.org/specification/v1_0/catalogs/foundation/v1/catalog.json",
+  "$id": "https://a2ui.org/specification/v1_0/catalogs/foundation/v0_1/catalog.json",
   "protocolVersion": "1.0",
-  "title": "A2UI Foundation Catalog (v1.0.0-alpha.5)",
+  "title": "A2UI Foundation Catalog (v0.1)",
   "description": "A foundation A2UI component catalog.",
-  "catalogId": "https://a2ui.org/specification/v1_0/catalogs/foundation/v1/catalog.json",
+  "catalogId": "https://a2ui.org/specification/v1_0/catalogs/foundation/v0_1/catalog.json",
   "components": {
     "Column": {
       "description": "A container component for laying out child components vertically.",
