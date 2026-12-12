@@ -46,12 +46,14 @@ class TestFixLicenses(unittest.TestCase):
         self.assertFalse(fix_licenses.should_ignore("src/main.py"))
         self.assertTrue(
             fix_licenses.should_ignore(
-                "a2ui_agent/src/inference-formats/express/generated/ExpressLexer.ts"
+                "typescript/agents/a2ui_agent/src/inference-formats/"
+                "express/generated/ExpressLexer.ts"
             )
         )
         self.assertTrue(
             fix_licenses.should_ignore(
-                "a2ui_agent/inference_formats/express/generated/express_lexer.py"
+                "python/a2ui_agent/src/a2ui/inference_formats/express/"
+                "generated/express_lexer.py"
             )
         )
         self.assertFalse(
