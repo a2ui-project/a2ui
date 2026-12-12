@@ -17,7 +17,12 @@
 import Default from '@astrojs/starlight/components/Head.astro';
 import config from 'virtual:starlight/user-config';
 
-import {DEFAULT_OG_IMAGE_PATH, DEFAULT_SITE_ORIGIN, GOOGLE_FONTS_URL} from '../lib/seo.mjs';
+import {
+  buildArticleJsonLd,
+  DEFAULT_OG_IMAGE_PATH,
+  DEFAULT_SITE_ORIGIN,
+  GOOGLE_FONTS_URL,
+} from '../lib/seo.mjs';
 import {normalizeBasePrefix} from '../lib/spec-schemas.mjs';
 
 const {entry, lang, siteTitle} = Astro.locals.starlightRoute;
@@ -29,8 +34,23 @@ const shouldNoindex = is404 || Boolean(base);
 
 const siteUrl = Astro.site ?? new URL(DEFAULT_SITE_ORIGIN);
 const description = data.description || config.description;
+const canonicalHref = new URL(Astro.url.pathname, siteUrl).href;
 const ogImageHref = new URL(`${base}${DEFAULT_OG_IMAGE_PATH}`, siteUrl).href;
 const faviconHref = `${base}${config.favicon.href.startsWith('/') ? '' : '/'}${config.favicon.href}`;
+const articleJsonLd = shouldNoindex
+  ? null
+  : buildArticleJsonLd({
+      title: data.title,
+      description,
+      url: canonicalHref,
+      datePublished: data.datePublished,
+      dateModified: data.dateModified,
+      siteName: siteTitle,
+      image: ogImageHref,
+    });
+const articleJsonLdHtml = articleJsonLd
+  ? JSON.stringify(articleJsonLd).replace(/</g, '\\u003c')
+  : null;
 
 type HeadEntry = {
   tag: string;
@@ -93,6 +113,7 @@ const filteredNoindexHeadEntries = userHeadEntries.filter(item => {
       <meta name="twitter:title" content={data.title} />
       {description && <meta name="twitter:description" content={description} />}
       {!hasCustomTwitterImage && <meta name="twitter:image" content={ogImageHref} />}
+      {articleJsonLdHtml && <script type="application/ld+json" set:html={articleJsonLdHtml} />}
     </>
   )
 }

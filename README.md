@@ -15,7 +15,7 @@ _Examples of UI compositions that A2UI can express._
 ## Quick links
 
 - [Main website](https://a2ui.org).
-- Try it in your browser using [A2UI Composer](https://a2ui-project.github.io/composer/).
+- Try it in your browser using [A2UI Playground](https://go.copilotkit.ai/a2ui-playground).
 - [Supported renderers](https://a2ui.org/concepts/sdks/#renderer-sdk).
 - [Supported agents](https://a2ui.org/concepts/sdks/#agent-sdk).
 - [Protocol specification](https://a2ui.org/specification/v1.0-a2ui/).
@@ -105,11 +105,10 @@ connects the agent to the application:
 
 Pick the path that matches where you want to start:
 
-| Path                                                             | What you get                                                                                                        | Time   |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------ |
-| 🍜 **[Quickstart](https://a2ui.org/quickstart/)**                | A full-stack A2UI app with a backend and frontend. Learn A2UI end-to-end and customize to your use case.            | ~5 min |
-| 🎨 **[A2UI Composer](https://a2ui-project.github.io/composer/)** | Generate A2UI JSON from a visual editor and paste it into any agent prompt, with no install required.               | ~1 min |
-| 🎬 **[A2UI Theater](https://a2ui-composer.ag-ui.com/theater)**   | Step through pre-built A2UI streaming scenarios across Lit, React, and Angular renderers, with no install required. | ~1 min |
+| Path                                                               | What you get                                                                                             | Time   |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- | ------ |
+| 🍜 **[Quickstart](https://a2ui.org/quickstart/)**                  | A full-stack A2UI app with a backend and frontend. Learn A2UI end-to-end and customize to your use case. | ~5 min |
+| 🎨 **[A2UI Playground](https://go.copilotkit.ai/a2ui-playground)** | Try A2UI prompts, visual editing, and component catalogs in your browser, with no install required.      | ~1 min |
 
 ## Packages
 

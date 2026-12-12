@@ -1,6 +1,6 @@
 # A2UI Composer
 
-A tool for building A2UI widgets, powered by copilot kit. Run it yourself, or just go to https://a2ui-editor.ag-ui.com
+A local open-source visual editor for building A2UI widgets, powered by CopilotKit. Run it locally below, or try A2UI in the browser with [A2UI Playground](https://go.copilotkit.ai/a2ui-playground).
 
 ![A2UI Composer](images/composer.png)
 

@@ -29,6 +29,7 @@ import {
   sanitizeRedirectStubHtml,
 } from '../scripts/postbuild-seo.mjs';
 import {
+  buildArticleJsonLd,
   buildRobotsTxt,
   DEFAULT_OG_IMAGE_PATH,
   GOOGLE_FONTS_URL,
@@ -52,6 +53,55 @@ function walkFiles(dir, suffix, out = []) {
   }
   return out.sort();
 }
+
+test('buildArticleJsonLd returns null without dates and emits normalized TechArticle JSON-LD', () => {
+  assert.equal(
+    buildArticleJsonLd({
+      title: 'Quickstart',
+      url: 'https://a2ui.org/quickstart/',
+    }),
+    null,
+  );
+
+  assert.deepEqual(
+    buildArticleJsonLd({
+      title: 'v1.0 Protocol Specification',
+      description: 'A2UI v1.0 spec.',
+      url: 'https://a2ui.org/specification/v1.0-a2ui/#intro',
+      datePublished: '2026-11-11',
+      dateModified: '2026-12-11',
+      image: 'https://a2ui.org/assets/a2ui_gallery_examples.png',
+    }),
+    {
+      '@context': 'https://schema.org',
+      '@type': 'TechArticle',
+      headline: 'v1.0 Protocol Specification',
+      description: 'A2UI v1.0 spec.',
+      url: 'https://a2ui.org/specification/v1.0-a2ui/',
+      datePublished: '2026-11-11',
+      dateModified: '2026-12-11',
+      image: 'https://a2ui.org/assets/a2ui_gallery_examples.png',
+      author: {
+        '@type': 'Organization',
+        name: 'A2UI',
+      },
+      publisher: {
+        '@type': 'Organization',
+        name: 'A2UI',
+      },
+    },
+  );
+
+  const partial = buildArticleJsonLd({
+    title: 'v1.0 A2A Extension',
+    url: 'https://a2ui.org/specification/v1.0-a2ui-extension-specification/',
+    datePublished: '2026-11-11',
+  });
+  assert.ok(partial);
+  assert.equal('description' in partial, false);
+  assert.equal('dateModified' in partial, false);
+  assert.equal('image' in partial, false);
+});
 
 test('buildRobotsTxt emits root allow/disallow/sitemap directives and blocks subpath builds', () => {
   assert.equal(
@@ -436,6 +486,25 @@ test('built dist/ satisfies Search Console, robots.txt, sitemap, canonical, 404,
     ),
   );
   assert.doesNotMatch(quickstartHtml, /Playfair\+Display/i);
+  assert.doesNotMatch(quickstartHtml, /<script type="application\/ld\+json">/);
+
+  // v1.0 spec pages emit TechArticle JSON-LD with explicit ISO publication dates
+  for (const specRel of [
+    'specification/v1.0-a2ui/index.html',
+    'specification/v1.0-a2ui-extension-specification/index.html',
+    'specification/v1.0-mcp-extension-specification/index.html',
+  ]) {
+    const specHtml = fs.readFileSync(path.join(distDir, specRel), 'utf8');
+    const jsonLdMatch = specHtml.match(
+      /<script type="application\/ld\+json">(.*?)<\/script>/,
+    );
+    assert.ok(jsonLdMatch, `${specRel} missing TechArticle JSON-LD`);
+    const parsed = JSON.parse(jsonLdMatch[1]);
+    assert.equal(parsed['@type'], 'TechArticle');
+    assert.deepEqual(parsed.author, {'@type': 'Organization', name: 'A2UI'});
+    assert.equal(parsed.datePublished, '2026-11-11');
+    assert.equal(parsed.dateModified, '2026-12-11');
+  }
 
   // Every redirect stub in dist/ has noindex and a fragmentless canonical
   const allHtmlFiles = walkFiles(distDir, '.html');
